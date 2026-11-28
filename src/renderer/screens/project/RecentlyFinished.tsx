@@ -50,6 +50,7 @@ export function RecentlyFinished({ connection }: { connection: Connection }) {
               <button
                 type="button"
                 className="link small"
+                aria-label={`Pull request ${t.pullRequest.id}`}
                 onClick={() =>
                   void tryInvoke(
                     () =>

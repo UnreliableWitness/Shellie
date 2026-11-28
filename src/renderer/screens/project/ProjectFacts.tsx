@@ -23,7 +23,8 @@ type Fact = {
   note: string | null;
   /** The note says something waits for the owner. */
   waits?: boolean;
-  go: () => void;
+  /** Where the fact leads; none when there is nowhere to go. */
+  go: (() => void) | null;
 };
 
 /** How many pages the project's brains hold, one light call each. */
@@ -69,7 +70,7 @@ export function ProjectFacts({ connection }: { connection: Connection }) {
   );
   const { toRead } = useProjectBrains();
   const pages = usePages(brains.map((b) => b.id));
-  const { view, project } = useDreamsState();
+  const { view } = useDreamsState(id);
 
   const categoryOf = (type: string, state: string) =>
     types?.status === 'ok'
@@ -107,14 +108,12 @@ export function ProjectFacts({ connection }: { connection: Connection }) {
       note: waiting.length > 0 ? `${waiting.length} wait for you` : null,
       waits: waiting.length > 0,
       // To the first that waits; nowhere when none does.
-      go: () => {
-        if (waiting[0]) openTask(waiting[0].id);
-      },
+      go: waiting[0] ? () => openTask(waiting[0].id) : null,
     },
     {
       key: 'cost',
       label: 'AI cost this month',
-      value: eur(cost?.costEur ?? 0),
+      value: month === null ? '–' : eur(cost?.costEur ?? 0),
       note: cost ? plural(cost.tasks, 'task') : null,
       go: () => go({ kind: 'cost' }),
     },
@@ -140,30 +139,29 @@ export function ProjectFacts({ connection }: { connection: Connection }) {
       key: 'dreams',
       label: 'Dreams',
       value:
-        project === null
-          ? 'Not set up'
-          : dreamsWaiting > 0
-            ? `${dreamsWaiting} to review`
-            : 'Nothing to review',
-      note: project === null ? 'Set up' : null,
+        view === null
+          ? '–'
+          : !view.settings.enabled
+            ? 'Off'
+            : dreamsWaiting > 0
+              ? `${dreamsWaiting} to review`
+              : 'Nothing to review',
+      note: view && !view.settings.enabled ? 'Set up' : null,
       waits: dreamsWaiting > 0,
       go: () =>
-        go(project === null ? { kind: 'dream-setup' } : { kind: 'dreams' }),
+        go(
+          view && !view.settings.enabled
+            ? { kind: 'dream-setup' }
+            : { kind: 'dreams' },
+        ),
     },
   ];
 
   return (
     <ul aria-label="How the project stands" className="project-facts">
-      {facts.map((f) => (
-        <li key={f.key}>
-          <button
-            type="button"
-            className="project-fact"
-            onClick={() => {
-              track('project.fact', { fact: f.key });
-              f.go();
-            }}
-          >
+      {facts.map((f) => {
+        const body = (
+          <>
             <span className="project-fact-label">{f.label}</span>
             <span className="project-fact-value">{f.value}</span>
             {f.note && (
@@ -171,9 +169,28 @@ export function ProjectFacts({ connection }: { connection: Connection }) {
                 {f.note}
               </span>
             )}
-          </button>
-        </li>
-      ))}
+          </>
+        );
+        const to = f.go;
+        return (
+          <li key={f.key}>
+            {to ? (
+              <button
+                type="button"
+                className="project-fact"
+                onClick={() => {
+                  track('project.fact', { fact: f.key });
+                  to();
+                }}
+              >
+                {body}
+              </button>
+            ) : (
+              <div className="project-fact">{body}</div>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

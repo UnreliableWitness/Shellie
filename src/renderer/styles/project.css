@@ -246,8 +246,14 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
 }
-.project-facts li + li {
+.project-facts {
+  overflow: hidden;
+}
+/* Each fact draws its left and top lines; the strip clips them at its edges, so a wrapped row keeps them. */
+.project-facts li {
+  margin: -1px 0 0 -1px;
   border-left: 1px solid var(--line);
+  border-top: 1px solid var(--line);
 }
 .project-fact {
   width: 100%;
@@ -263,8 +269,16 @@
   font: inherit;
   text-align: left;
 }
-.project-fact:hover {
+button.project-fact {
+  cursor: pointer;
+}
+button.project-fact:hover {
   background: var(--bg-hover);
+}
+/* The repositories' head in the narrow column: its words wrap under the title, not in stacks. */
+.project-col .band-aside {
+  flex-wrap: wrap;
+  white-space: nowrap;
 }
 .project-fact-label {
   font-size: 11px;
@@ -275,9 +289,6 @@
 .project-fact-value {
   font-size: 17px;
   font-weight: 600;
-}
-.text-link {
-  color: var(--link);
 }
 /* The work, wide; the brains and repositories, narrow. */
 .project-cols {
@@ -295,9 +306,6 @@
 @media (max-width: 1000px) {
   .project-cols {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .project-facts li + li {
-    border-left: 0;
   }
 }
 .project-finished {
