@@ -20,6 +20,11 @@ import { PageHeader, PopupMenu } from '../components/ui';
 import { TerminalView } from '../components/TerminalView';
 import { useBrain } from '../hooks/useBrains';
 import { local } from '../localStorage';
+import { askFocusCommand } from '../components/ask';
+import { useContributeCommands } from '../commands/registry';
+import type { Command } from '../commands/types';
+import { brainAskKey } from '../../shared/askProgress';
+import { askOwner } from '../../shared/brainAsk';
 import { useStore } from '../store';
 
 type View = 'read' | 'ask' | 'add' | 'explore' | 'history';
@@ -124,6 +129,18 @@ export function BrainScreen({
         .catch(() => undefined);
   }, [brainId, isShared]);
 
+  // Mod+L: the Ask view, with the cursor in its box.
+  const askCommands = useMemo<Command[]>(
+    () => [
+      askFocusCommand(() => {
+        setSettle(null);
+        setView('ask');
+        useStore.getState().focusAsk(brainAskKey(askOwner(null, brainId)));
+      }),
+    ],
+    [brainId],
+  );
+  useContributeCommands('brain-ask', askCommands);
   if (!brain)
     return (
       <div className="page">

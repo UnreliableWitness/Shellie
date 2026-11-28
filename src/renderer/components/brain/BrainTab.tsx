@@ -9,7 +9,7 @@ import { type AskVia, useStore } from '../../store';
 import { track } from '../../telemetry';
 import { useReadsForTask } from '../reading/BeforeYouStart';
 import { brainAskKey } from '../../../shared/askProgress';
-import { ASK_HINT, AskComposer, useAskOnScreen } from '../ask';
+import { ASK_HINT, AskComposer, useAskFocus, useAskOnScreen } from '../ask';
 import { BrainAnswers, EarlierQuestions } from './BrainAnswers';
 import { openBrainTerminal, trackBrain } from './brainActions';
 import { BrainPage } from './BrainPage';
@@ -47,6 +47,9 @@ export function BrainTab({
   const askBrain = useStore((s) => s.askBrain);
   // The tab is what shows the task's thread: an answer that lands while it is up needs no sign.
   useAskOnScreen(brainAskKey(taskId));
+  // Mod+L: the start's box (the answers' follow-up box takes it while the answers show).
+  const startBox = useRef<HTMLTextAreaElement>(null);
+  useAskFocus(brainAskKey(taskId), startBox);
   const asked = useStore((s) => s.brainAsksByTask[taskId]?.length ?? 0);
   const asking = useStore(
     (s) =>
@@ -195,6 +198,7 @@ export function BrainTab({
               hint={ASK_HINT}
               waiting={asking ? 'Wait for the answer, or stop it' : null}
               primary
+              boxRef={startBox}
             />
             <div className="brain-guide-try">
               <span className="muted small">Try</span>

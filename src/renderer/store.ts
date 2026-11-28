@@ -346,6 +346,9 @@ export type Store = {
   takeQueuedAsk(key: string): AskDraft | null;
   /** The waiting ask goes back into the box (the run was stopped or could not finish, or it was taken back). */
   returnQueuedAsk(key: string): void;
+  /** The ask box last asked for (Mod+L), by its thread's key; `n` counts up so asking again counts. */
+  askFocus: { key: string; n: number } | null;
+  focusAsk(key: string): void;
   /** How many views show each ask's thread now, by its key: a run that ends in a thread on screen gets no sign. */
   askOnScreen: Record<string, number>;
   /** A view began or stopped showing a thread; showing it is having seen what it had to say. */
@@ -635,6 +638,9 @@ export const useStore = create<Store>((set, get) => ({
         },
       };
     }),
+  askFocus: null,
+  focusAsk: (key) =>
+    set((s) => ({ askFocus: { key, n: (s.askFocus?.n ?? 0) + 1 } })),
   askOnScreen: {},
   setAskOnScreen: (key, showing) =>
     set((s) => {

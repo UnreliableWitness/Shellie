@@ -1,4 +1,5 @@
 import { brainAskKey } from '../../shared/askProgress';
+import { askFocusCommand } from './ask';
 import {
   Brain16Regular,
   BranchCompare16Regular,
@@ -430,6 +431,10 @@ export const TerminalTabs = memo(function TerminalTabs({
                 setTab(id, BRAIN_TAB);
               },
             },
+            askFocusCommand(() => {
+              setTab(id, BRAIN_TAB);
+              useStore.getState().focusAsk(brainAskKey(id));
+            }),
           ]
         : []),
       ...terminals.map((t, i) =>

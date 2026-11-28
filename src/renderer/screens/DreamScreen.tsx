@@ -1,3 +1,4 @@
+import { askFocusCommand } from '../components/ask';
 import { dreamThreadKey } from '../../shared/askProgress';
 import { ChevronLeft16Regular } from '@fluentui/react-icons';
 import {
@@ -317,18 +318,22 @@ function Review({
   });
   const canOpen = kept > 0 && !closing && adjusting === null;
   const commands = useMemo<Command[]>(
-    () =>
-      canOpen
+    () => [
+      ...(canOpen
         ? [
             {
               id: 'dream.openAsTask',
               title: 'Open this dream as a task',
-              group: 'tasks',
+              group: 'tasks' as const,
               run: () => void openNow.current(),
             },
           ]
-        : [],
-    [canOpen],
+        : []),
+      ...(draftKey
+        ? [askFocusCommand(() => useStore.getState().focusAsk(draftKey))]
+        : []),
+    ],
+    [canOpen, draftKey],
   );
   useContributeCommands('dream', commands);
 

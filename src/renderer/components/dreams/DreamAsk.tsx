@@ -22,6 +22,7 @@ import {
   AskStopped,
   AskWorking,
   tookWords,
+  useAskFocus,
   useAskOnScreen,
 } from '../ask';
 
@@ -96,6 +97,7 @@ export function DreamAsk({
   const go = useStore((s) => s.go);
   const threadKey = dreamThreadKey(result.repoId, p.id);
   useAskOnScreen(threadKey);
+  useAskFocus(threadKey, box);
   // The one ask that waits for the run under way; sent when it is done (dreamAskEnded).
   const queued = useStore((s) => s.askQueue[threadKey]);
   const queueAsk = useStore((s) => s.queueAsk);

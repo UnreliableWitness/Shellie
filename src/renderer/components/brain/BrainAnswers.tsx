@@ -1,4 +1,4 @@
-import { type Ref, useEffect, useRef, useState } from 'react';
+import { type RefObject, useEffect, useRef, useState } from 'react';
 import type {
   BrainPageRow,
   BrainSourceRow,
@@ -25,6 +25,7 @@ import {
   AskStopped,
   AskWorking,
   tookWords,
+  useAskFocus,
 } from '../ask';
 import { MarkdownView } from '../docs/MarkdownView';
 import { openBrainTerminal, trackBrain } from './brainActions';
@@ -131,7 +132,7 @@ export function BrainAnswers({
   /** Whether the bar with New question and Earlier questions shows (the Brain page has its own list). */
   bar?: boolean;
   /** The follow-up box, for a page that puts the cursor in it. */
-  boxRef?: Ref<HTMLTextAreaElement>;
+  boxRef?: RefObject<HTMLTextAreaElement | null>;
   rows: BrainPageRow[];
   sources: BrainSourceRow[];
   /** The task has a Claude Code or OpenCode tab an answer can be handed to. */
@@ -155,6 +156,13 @@ export function BrainAnswers({
   // The follow-up as it is being written, and the one that waits for the answer on its way: in the store, by
   // the asker, so both are there on coming back.
   const askKey = brainAskKey(owner);
+  // Mod+L asks for the follow-up box; a thread only read here has none.
+  const followBox = useRef<HTMLTextAreaElement>(null);
+  useAskFocus(readOnly ? `read:${askKey}` : askKey, followBox);
+  const setFollowBox = (el: HTMLTextAreaElement | null) => {
+    followBox.current = el;
+    if (boxRef) boxRef.current = el;
+  };
   const followUp = useStore((s) => s.askDrafts[askKey]?.text ?? '');
   const queued = useStore((s) => s.askQueue[askKey]);
   const setAskDraft = useStore((s) => s.setAskDraft);
@@ -424,7 +432,7 @@ export function BrainAnswers({
         <div className="brain-qa-follow">
           <AskComposer
             label="Ask a follow-up"
-            boxRef={boxRef}
+            boxRef={setFollowBox}
             value={followUp}
             onChange={setFollowUp}
             onSend={submit}

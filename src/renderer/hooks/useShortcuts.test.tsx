@@ -47,6 +47,32 @@ describe('useShortcuts', () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
+  it('leaves a key that is not for terminals to the terminal that has the focus', () => {
+    const run = vi.fn();
+    const ask: Command = {
+      id: 'ask.focus',
+      title: 'Ask',
+      group: 'task',
+      shortcut: { code: 'KeyL' },
+      notInTerminal: true,
+      run,
+    };
+    render(<Host commands={[ask]} />);
+    const term = document.createElement('div');
+    term.className = 'xterm';
+    const input = document.createElement('textarea');
+    term.append(input);
+    document.body.append(term);
+    input.focus();
+    // Ctrl+L clears the shell: not taken.
+    expect(press('KeyL')).toBe(false);
+    expect(run).not.toHaveBeenCalled();
+    input.blur();
+    term.remove();
+    expect(press('KeyL')).toBe(true);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it('does nothing for the mod key itself or a key held down', () => {
     const run = vi.fn();
     const docs: Command = {

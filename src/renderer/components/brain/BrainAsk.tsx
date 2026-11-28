@@ -8,7 +8,7 @@ import { brainAskKey } from '../../../shared/askProgress';
 import { askOwner, type AskThread } from '../../../shared/brainAsk';
 import type { TerminalDef } from '../../../shared/types';
 import { askThreadsToSave, useStore } from '../../store';
-import { ASK_HINT, AskComposer, useAskOnScreen } from '../ask';
+import { ASK_HINT, AskComposer, useAskFocus, useAskOnScreen } from '../ask';
 import { trackBrain } from './brainActions';
 import { BrainAnswers } from './BrainAnswers';
 
@@ -57,6 +57,7 @@ export function BrainAsk({
   // The page's own thread counts as looked at while this view shows it, not a task's thread being read.
   useAskOnScreen(brainAskKey(owner), active && reading === null);
   const box = useRef<HTMLTextAreaElement>(null);
+  useAskFocus(brainAskKey(owner), box);
   /** Counts up when the cursor is wanted in the box once it is there (after New question). */
   const [wanted, setWanted] = useState(0);
   useEffect(() => {

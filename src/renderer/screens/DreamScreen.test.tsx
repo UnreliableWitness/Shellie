@@ -1,4 +1,12 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { useShortcuts } from '../hooks/useShortcuts';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -220,6 +228,11 @@ beforeEach(() => {
   });
 });
 
+function ShortcutHost() {
+  useShortcuts();
+  return null;
+}
+
 describe('DreamScreen', () => {
   it('has a way back to Dreams in its head, now that no breadcrumb leads there', async () => {
     fakeMain(twoProposals());
@@ -247,6 +260,24 @@ describe('DreamScreen', () => {
     expect(
       screen.queryByRole('button', { name: 'Change with an agent' }),
     ).toBeNull();
+  });
+
+  it('puts the cursor in the ask box on Mod+L, from anywhere on the page', async () => {
+    fakeMain(twoProposals());
+    render(
+      <>
+        <ShortcutHost />
+        <DreamScreen repoId="r1" />
+      </>,
+    );
+    await screen.findByRole('list', { name: 'Proposals' });
+    rowButton('Migrations').focus();
+    fireEvent.keyDown(window, { code: 'KeyL', key: 'l', ctrlKey: true });
+    expect(
+      screen.getByRole('textbox', {
+        name: 'Ask for a change to this proposal',
+      }),
+    ).toHaveFocus();
   });
 
   it('opens on the proposal the route names', async () => {
