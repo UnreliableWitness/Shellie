@@ -195,3 +195,38 @@ describe('move to Applications notice', () => {
     expect(screen.getByRole('button', { name: 'Move' })).toBeEnabled();
   });
 });
+
+describe('a notice with an action', () => {
+  beforeEach(() => {
+    installFakeApi({});
+    useStore.setState({ notices: [] });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('stays until it is acted on, and goes when it is', async () => {
+    const run = vi.fn();
+    render(<Notices />);
+    act(() =>
+      useStore
+        .getState()
+        .notify('info', 'The brain answered “Why?”', { label: 'Show', run }),
+    );
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(screen.getByText('The brain answered “Why?”')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Show' }));
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('The brain answered “Why?”')).toBeNull();
+  });
+
+  it('still goes by itself without one', () => {
+    render(<Notices />);
+    act(() => useStore.getState().notify('info', 'Saved'));
+    act(() => {
+      vi.advanceTimersByTime(7000);
+    });
+    expect(screen.queryByText('Saved')).toBeNull();
+  });
+});
