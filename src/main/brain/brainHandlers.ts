@@ -360,7 +360,10 @@ export function discardJobOutput(
       .filter((e) => e.length > 3)
       .map((e) => e.slice(3));
     if (!changed.length) return;
+    // The files come back as they were committed: no line-ending change (Windows' autocrlf) on pages put back.
     await git.run(brainDir, [
+      '-c',
+      'core.autocrlf=false',
       'stash',
       'push',
       '--include-untracked',
