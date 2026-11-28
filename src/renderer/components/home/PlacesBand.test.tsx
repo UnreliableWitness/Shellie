@@ -15,6 +15,7 @@ describe('PlacesBand', () => {
         costEur: 0,
         costByTool: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
         costByConnection: [],
+        activeByTask: {},
         activeSeconds: 0,
         agentSeconds: 0,
         accuracy: null,

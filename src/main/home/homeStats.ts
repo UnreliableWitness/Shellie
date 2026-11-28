@@ -80,6 +80,8 @@ export function homeStats(d: HomeStatsInput): HomeStats {
     opencode: 0,
   };
   const byConnection = new Map<string | null, number>();
+  const tasksByConnection = new Map<string | null, Set<string>>();
+  const activeByTask: Record<string, number> = {};
   let activeMs = 0;
   let agentMs = 0;
   let booked = 0;
@@ -98,8 +100,13 @@ export function homeStats(d: HomeStatsInput): HomeStats {
         connectionId,
         (byConnection.get(connectionId) ?? 0) + eur,
       );
+      const counted = tasksByConnection.get(connectionId) ?? new Set();
+      counted.add(task.id);
+      tasksByConnection.set(connectionId, counted);
     }
-    activeMs += totalMs(clip(d.time.activeIntervals(task.id), from, to));
+    const taskMs = totalMs(clip(d.time.activeIntervals(task.id), from, to));
+    activeMs += taskMs;
+    if (taskMs > 0) activeByTask[task.id] = Math.round(taskMs / 1000);
     const agent = d.time.agentIntervals(task.id);
     agentMs += unionMs(...AGENT_TOOLS.map((t) => clip(agent[t], from, to)));
 
@@ -129,9 +136,14 @@ export function homeStats(d: HomeStatsInput): HomeStats {
       costByTool.opencode,
     costByTool,
     costByConnection: [...byConnection.entries()]
-      .map(([connectionId, costEur]) => ({ connectionId, costEur }))
+      .map(([connectionId, costEur]) => ({
+        connectionId,
+        costEur,
+        tasks: tasksByConnection.get(connectionId)?.size ?? 0,
+      }))
       .sort((a, b) => b.costEur - a.costEur),
     activeSeconds: Math.round(activeMs / 1000),
+    activeByTask,
     agentSeconds: Math.round(agentMs / 1000),
     accuracy: accuracyTasks > 0 ? booked / estimated : null,
     accuracyTasks,

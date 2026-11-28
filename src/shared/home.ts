@@ -78,7 +78,7 @@ export const HomeSnapshotSchema = z.object({
 });
 export type HomeSnapshot = z.infer<typeof HomeSnapshotSchema>;
 
-export type HomePeriod = 'week' | 'month';
+export type HomePeriod = 'today' | 'week' | 'month';
 
 export type HomeStats = {
   period: HomePeriod;
@@ -86,9 +86,15 @@ export type HomeStats = {
   to: string;
   costEur: number;
   costByTool: Record<UsageTool, number>;
-  /** connectionId null: tasks whose repo has no connection. Largest first. */
-  costByConnection: { connectionId: string | null; costEur: number }[];
+  /** connectionId null: tasks whose repo has no connection. Largest first; `tasks` counts those with cost. */
+  costByConnection: {
+    connectionId: string | null;
+    costEur: number;
+    tasks: number;
+  }[];
   activeSeconds: number;
+  /** Each task's own active time in the period; tasks with none are absent. */
+  activeByTask: Record<string, number>;
   agentSeconds: number;
   /** Booked ÷ estimated over finished tasks with both; null when there are none. */
   accuracy: number | null;
@@ -97,7 +103,7 @@ export type HomeStats = {
   prsOpened: number;
 };
 
-/** The period as epoch ms in local time: this week from Monday 00:00, or this month from the 1st, up to now. */
+/** The period as epoch ms in local time: today from 00:00, this week from Monday 00:00, or this month from the 1st, up to now. */
 export function periodRange(
   period: HomePeriod,
   now: Date,
@@ -106,7 +112,7 @@ export function periodRange(
   start.setHours(0, 0, 0, 0);
   if (period === 'week')
     start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
-  else start.setDate(1);
+  else if (period === 'month') start.setDate(1);
   return { from: start.getTime(), to: now.getTime() };
 }
 
