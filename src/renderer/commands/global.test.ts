@@ -62,6 +62,7 @@ describe('globalCommands', () => {
         'goto.home',
         'goto.sprint',
         'goto.week',
+        'goto.cost',
         'goto.project',
         'goto.settings',
         'goto.newTask',

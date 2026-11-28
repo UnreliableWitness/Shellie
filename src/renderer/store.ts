@@ -173,6 +173,8 @@ export type Screen =
   | { kind: 'sprint' }
   /** Every task's time in one week, across projects (for timesheets). */
   | { kind: 'week' }
+  /** What AI cost: the stats and the budgets (out of Home since 2026-11-29). */
+  | { kind: 'cost' }
   /** The active project's overview page. */
   | { kind: 'project' }
   /** A brain: the local knowledge folder of one Azure DevOps project. */
@@ -1087,6 +1089,7 @@ const FOLLOWS_PROJECT: ReadonlySet<Screen['kind']> = new Set([
   'home',
   'sprint',
   'week',
+  'cost',
   'dreams',
   'project',
   'settings',

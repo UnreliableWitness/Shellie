@@ -95,8 +95,56 @@ describe('homeStats', () => {
     expect(s.costByTool['claude-code']).toBeCloseTo(11 * 0.92);
     expect(s.costByTool['copilot-cli']).toBeCloseTo(5 * 0.92);
     expect(s.costByConnection).toEqual([
-      { connectionId: 'c1', costEur: expect.closeTo(15 * 0.92) },
-      { connectionId: null, costEur: expect.closeTo(0.92) },
+      { connectionId: 'c1', costEur: expect.closeTo(15 * 0.92), tasks: 1 },
+      { connectionId: null, costEur: expect.closeTo(0.92), tasks: 1 },
+    ]);
+  });
+
+  it('counts today from midnight, and gives each task its own active time', () => {
+    const s = homeStats(
+      input({
+        period: 'today',
+        tasks: [task('t1'), task('t2')],
+        time: {
+          // t1: from 23:00 yesterday to 01:00 today, and 09:00 to 09:30; t2: last week only.
+          activeIntervals: (id) =>
+            id === 't1'
+              ? [
+                  [at(18, 23), at(19, 1)],
+                  [at(19, 9), at(19, 9) + 1_800_000],
+                ]
+              : [[at(12, 9), at(12, 10)]],
+          agentIntervals: () => ({
+            'claude-code': [],
+            'copilot-cli': [],
+            opencode: [],
+          }),
+          baseline: () => null,
+        },
+      }),
+    );
+    expect(s.period).toBe('today');
+    expect(new Date(s.from).getHours()).toBe(0);
+    expect(new Date(s.from).getDate()).toBe(19);
+    expect(s.activeSeconds).toBe(5400);
+    expect(s.activeByTask).toEqual({ t1: 5400 });
+  });
+
+  it('counts the tasks behind each project’s cost', () => {
+    const r = (id: string) => [
+      record(id, new Date(2026, 9, 19, 9).toISOString(), 1),
+    ];
+    const s = homeStats(
+      input({
+        tasks: [task('t1'), task('t2'), task('t3')],
+        usage: {
+          records: (id) => (id === 't3' ? [] : r(id)),
+          isBillable: () => true,
+        },
+      }),
+    );
+    expect(s.costByConnection).toEqual([
+      { connectionId: 'c1', costEur: expect.closeTo(2 * 0.92), tasks: 2 },
     ]);
   });
 

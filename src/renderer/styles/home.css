@@ -498,3 +498,154 @@
 .home-needs-more {
   margin: 4px 14px 10px;
 }
+
+/* Home's two columns: the work, wide; cost, time and places, narrow. */
+.home-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 20px;
+  align-items: start;
+}
+.home-work {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+@media (max-width: 1000px) {
+  .home-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* A task as a row in My tasks. */
+.home-rows {
+  display: flex;
+  flex-direction: column;
+}
+.home-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto 64px 72px;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 4px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.home-row:first-child {
+  border-top: 0;
+}
+.home-row:hover {
+  background: var(--bg-hover);
+}
+.home-row.is-attention .home-row-state {
+  color: var(--warn);
+}
+.home-row-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.home-row-num {
+  text-align: right;
+}
+/* The side column's cards. */
+.home-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.home-side-card {
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.home-side-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.home-side-title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.home-side-figure {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+}
+.home-side-big {
+  font-size: 22px;
+  font-weight: 600;
+}
+.home-side-budget-line {
+  display: flex;
+  justify-content: space-between;
+}
+.home-side-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line-strong);
+  overflow: hidden;
+}
+.home-side-bar > div {
+  height: 100%;
+  background: var(--accent);
+}
+.home-side-places ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.home-side-places li + li {
+  border-top: 1px solid var(--line);
+}
+.home-side-places button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 2px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.home-side-places button:hover {
+  color: var(--link);
+}
+
+.home-side-bar.is-over > div {
+  background: var(--red);
+}
+.home-side-note {
+  margin: 0;
+}
+
+.home-row-state.is-waits {
+  color: var(--warn);
+}
+.home-row-state.is-merged {
+  color: var(--green);
+}
+.home-rows-none {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}

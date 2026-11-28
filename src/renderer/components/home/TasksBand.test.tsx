@@ -5,7 +5,7 @@ import type { HomeSnapshot } from '../../../shared/home';
 import type { Repo, TaskView } from '../../../shared/types';
 import { useStore } from '../../store';
 import { installFakeApi, noOverrides } from '../../test-helpers/fakeApi';
-import { TasksBand } from './TasksBand';
+import { TasksBand, UpNextBand } from './TasksBand';
 
 const repo = {
   id: 'r1',
@@ -87,7 +87,7 @@ describe('TasksBand', () => {
     useStore.setState({
       tasks: [task({}), task({ id: 't2', status: 'done' })],
     });
-    render(<TasksBand snapshot={null} />);
+    render(<TasksBand />);
     const card = await screen.findByRole('button', {
       name: /Issue 42 Login loop/,
     });
@@ -99,12 +99,45 @@ describe('TasksBand', () => {
     expect(useStore.getState().selectedTaskId).toBe('t1');
   });
 
+  it('shows each task as a row: its tag, title, state, time today and cost', async () => {
+    installFakeApi();
+    useStore.setState({ tasks: [task({})] });
+    render(
+      <TasksBand
+        today={{
+          period: 'today',
+          from: '',
+          to: '',
+          costEur: 0,
+          costByTool: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
+          costByConnection: [],
+          activeSeconds: 6000,
+          activeByTask: { t1: 6000 },
+          agentSeconds: 0,
+          accuracy: null,
+          accuracyTasks: 0,
+          tasksFinished: 0,
+          prsOpened: 0,
+        }}
+      />,
+    );
+    const row = await screen.findByRole('button', {
+      name: /Issue 42 Login loop/,
+    });
+    expect(row).toHaveTextContent('42');
+    expect(row).toHaveTextContent('Login loop');
+    expect(await screen.findByText('1h 40m')).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Up next' })).toBeNull();
+    // No cost yet: a dash, as for time.
+    expect(row.querySelectorAll('.home-row-num')[1]).toHaveTextContent('–');
+  });
+
   it('marks a failed setup and lands on Setup', async () => {
     installFakeApi();
     useStore.setState({ tasks: [task({ status: 'setup-failed' })] });
-    render(<TasksBand snapshot={null} />);
+    render(<TasksBand />);
     const card = await screen.findByRole('button', {
-      name: /needs attention/,
+      name: /Setup failed/,
     });
     await userEvent.click(card);
     expect(useStore.getState().screen).toEqual({
@@ -129,7 +162,7 @@ describe('TasksBand', () => {
       }),
       'tasks:create': (input) => ({ id: 'new', ...input }) as never,
     });
-    render(<TasksBand snapshot={snapshot} />);
+    render(<UpNextBand snapshot={snapshot} />);
     await userEvent.click(
       await screen.findByRole('button', {
         name: 'Start a task for Issue 7 Reset mail',
@@ -167,7 +200,7 @@ describe('TasksBand', () => {
       }),
       'tasks:create': (input) => ({ id: 'new', ...input }) as never,
     });
-    render(<TasksBand snapshot={snapshot} />);
+    render(<UpNextBand snapshot={snapshot} />);
     // Plain buttons: a list of what could be next has no single primary action.
     for (const name of [
       'Start a task for Issue 7 Reset mail',
@@ -194,7 +227,7 @@ describe('TasksBand', () => {
   it('Up next opens New task to choose the repo when several repos share the project', async () => {
     const { calls } = installFakeApi();
     useStore.setState({ repos: [repo, { ...repo, id: 'r2', name: 'api' }] });
-    render(<TasksBand snapshot={snapshot} />);
+    render(<UpNextBand snapshot={snapshot} />);
     await userEvent.click(
       await screen.findByRole('button', {
         name: 'Start a task for Issue 7 Reset mail',
@@ -217,16 +250,27 @@ describe('TasksBand', () => {
   it('Up next without a linked repo explains why it cannot start', async () => {
     installFakeApi();
     useStore.setState({ repos: [] });
-    render(<TasksBand snapshot={snapshot} />);
+    render(<UpNextBand snapshot={snapshot} />);
     const start = await screen.findByRole('button', {
       name: 'Start a task for Issue 7 Reset mail',
     });
     expect(start.getAttribute('aria-disabled')).toBe('true');
   });
 
-  it('empty state', async () => {
+  it('empty state, with the way to a new task', async () => {
     installFakeApi();
-    render(<TasksBand snapshot={null} />);
+    render(<TasksBand />);
     expect(await screen.findByText('No open tasks.')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'New task' }));
+    expect(useStore.getState().screen).toEqual({ kind: 'new-task' });
+  });
+
+  it('says what a task waits for in the nav’s words', async () => {
+    installFakeApi();
+    useStore.setState({ tasks: [task({ worktreeMissing: true })] });
+    render(<TasksBand />);
+    expect(
+      await screen.findByText('Worktree folder missing'),
+    ).toBeInTheDocument();
   });
 });

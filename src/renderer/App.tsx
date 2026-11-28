@@ -32,6 +32,7 @@ import { SetupScreen } from './screens/SetupScreen';
 import { SprintScreen } from './screens/SprintScreen';
 import { hasTerminals, TaskScreen, TaskTerminals } from './screens/TaskScreen';
 import { WeekScreen } from './screens/WeekScreen';
+import { CostScreen } from './screens/CostScreen';
 import { useStore } from './store';
 import { useWorkItemTypes } from './workItemTypes';
 
@@ -62,6 +63,8 @@ function Page() {
       return <SprintScreen />;
     case 'week':
       return <WeekScreen />;
+    case 'cost':
+      return <CostScreen />;
     case 'project':
       return <ProjectScreen />;
     case 'brain':

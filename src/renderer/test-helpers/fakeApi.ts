@@ -127,6 +127,7 @@ const defaults: FakeHandlers = {
     costByTool: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
     costByConnection: [],
     activeSeconds: 0,
+    activeByTask: {},
     agentSeconds: 0,
     accuracy: null,
     accuracyTasks: 0,
