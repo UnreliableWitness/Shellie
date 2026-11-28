@@ -23,3 +23,14 @@ export const NO_PROGRESS: AskProgress = { steps: [], earlier: 0, text: '' };
 /** The key of a task's question to its brain, and of a dream's ask, in `ask:progress`. */
 export const brainAskKey = (taskId: string) => `brain:${taskId}`;
 export const dreamAskKey = (repoId: string) => `dream:${repoId}`;
+/** The key of one proposal's asks: what is on screen, what ended unseen, what waits to be asked next. */
+export const dreamThreadKey = (repoId: string, proposalId: string) =>
+  `dream:${repoId}:${proposalId}`;
+
+/** A dream's ask ended (`ask:ended`): which proposal, by its title, and what came of it. Not sent for a stop. */
+export type DreamAskEnded = {
+  repoId: string;
+  proposalId: string;
+  title: string;
+  outcome: 'changed' | 'answer' | 'failed';
+};

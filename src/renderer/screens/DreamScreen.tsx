@@ -58,7 +58,14 @@ const WHO_CAPTION: Record<DreamEvidence['who'], string> = {
  * One repo's dream result, for review (spec section 8): the proposals, each with where it comes from and what it
  * changes; drop some, ask for a change to one, send the rest as a pull request or discard the dream. Every count comes from the view main holds.
  */
-export function DreamScreen({ repoId }: { repoId: string }) {
+export function DreamScreen({
+  repoId,
+  proposalId,
+}: {
+  repoId: string;
+  /** The proposal to open on; the first that is kept otherwise. */
+  proposalId?: string;
+}) {
   const { view, failed, retry } = useDreamsState();
   const go = useStore((s) => s.go);
   const repo = view?.repos.find((r) => r.id === repoId) ?? null;
@@ -78,7 +85,14 @@ export function DreamScreen({ repoId }: { repoId: string }) {
       />
     );
   if (!repo || !res) return null;
-  return <Review key={res.id} repoName={repo.name} result={res} />;
+  return (
+    <Review
+      key={res.id}
+      repoName={repo.name}
+      result={res}
+      proposalId={proposalId}
+    />
+  );
 }
 
 type DiffState = { files: DreamFileDiff[] } | { error: string };
@@ -86,16 +100,30 @@ type DiffState = { files: DreamFileDiff[] } | { error: string };
 function Review({
   repoName,
   result,
+  proposalId,
 }: {
   repoName: string;
   result: DreamResult;
+  proposalId?: string;
 }) {
   const go = useStore((s) => s.go);
   const ids = useId();
   const { proposals } = result;
   const [chosenId, setChosenId] = useState(
-    () => (proposals.find((p) => !p.dropped) ?? proposals[0])?.id ?? null,
+    () =>
+      (
+        proposals.find((p) => p.id === proposalId) ??
+        proposals.find((p) => !p.dropped) ??
+        proposals[0]
+      )?.id ?? null,
   );
+  // A sign that an ask ended leads to its proposal, also when the page is already up.
+  const opened = useRef(proposalId);
+  useEffect(() => {
+    if (!proposalId || opened.current === proposalId) return;
+    opened.current = proposalId;
+    if (proposals.some((p) => p.id === proposalId)) setChosenId(proposalId);
+  }, [proposalId, proposals]);
   const chosen =
     proposals.find((p) => p.id === chosenId) ?? proposals[0] ?? null;
   // The call under way: `open` or `discard`.

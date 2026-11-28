@@ -1387,6 +1387,7 @@ async function boot(): Promise<void> {
       broadcast: () => broadcast('dream:changed', {}),
       progress: (repoId, p) =>
         broadcast('ask:progress', { key: dreamAskKey(repoId), ...p }),
+      askEnded: (e) => broadcast('ask:ended', e),
       event: (name, props) => telemetry.event(name, props),
     });
     /** The tasks as the last `tasks:changed` left them, to tell which repos' tasks changed. */

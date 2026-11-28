@@ -11,6 +11,7 @@ import {
   Document16Regular,
   Home20Regular,
   Open16Regular,
+  ChatSparkle20Regular,
   WeatherMoon20Regular,
   PanelLeftContract20Regular,
   PanelLeftExpand20Regular,
@@ -687,6 +688,8 @@ export function TaskNav() {
   usePlaceCommands(brains, toRead);
   const dreams = useDreamsState().view;
   const dreamsWaiting = dreams ? waitingCount(dreams) : 0;
+  const askUnseen = useStore((s) => s.askUnseen);
+  const showAsk = useStore((s) => s.showAsk);
   // The palette can open the Done list, which lives here.
   const hasDone = done.length > 0;
   const commands = useMemo<Command[]>(
@@ -820,6 +823,18 @@ export function TaskNav() {
                 onClick={() => go({ kind: 'dreams' })}
               />
             )}
+            {/* A run that ended while its thread was not looked at: the way to it, until it has been seen. */}
+            {Object.entries(askUnseen).map(([key, sign]) => (
+              <NavItem
+                key={key}
+                icon={<ChatSparkle20Regular aria-hidden="true" />}
+                label={sign.label}
+                rail={rail}
+                current={false}
+                dot
+                onClick={() => showAsk(key)}
+              />
+            ))}
             <DreamNavStatus rail={rail} />
             {!rail && connection && (
               <JoinCard

@@ -153,10 +153,11 @@ function NoticeItem({ notice }: { notice: Notice }) {
   const long = notice.message.length > LONG_NOTICE;
 
   useEffect(() => {
-    if (paused || expanded) return;
+    // One with something to do stays until it is done or dismissed.
+    if (paused || expanded || notice.action) return;
     const t = setTimeout(() => dismiss(notice.id), NOTICE_MS[notice.level]);
     return () => clearTimeout(t);
-  }, [paused, expanded, notice.id, notice.level, dismiss]);
+  }, [paused, expanded, notice.id, notice.level, notice.action, dismiss]);
 
   return (
     <div
@@ -186,6 +187,18 @@ function NoticeItem({ notice }: { notice: Notice }) {
           </button>
         )}
       </div>
+      {notice.action && (
+        <button
+          type="button"
+          className="btn btn-sm notice-action"
+          onClick={() => {
+            dismiss(notice.id);
+            notice.action?.run();
+          }}
+        >
+          {notice.action.label}
+        </button>
+      )}
       <button
         type="button"
         className="notice-close"

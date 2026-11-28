@@ -8,7 +8,7 @@ import {
   type DreamProposal,
   type DreamResult,
 } from '../../../shared/dreams';
-import { dreamAskKey } from '../../../shared/askProgress';
+import { dreamAskKey, dreamThreadKey } from '../../../shared/askProgress';
 import { errorMessage } from '../../../shared/errors';
 import { api } from '../../api';
 import { useStore } from '../../store';
@@ -22,6 +22,7 @@ import {
   AskStopped,
   AskWorking,
   tookWords,
+  useAskOnScreen,
 } from '../ask';
 
 /** An ask as it is being written: the text and the lines it is about. */
@@ -93,6 +94,7 @@ export function DreamAsk({
   const run = result.adjusting ?? null;
   const mine = run?.proposalId === p.id;
   const go = useStore((s) => s.go);
+  useAskOnScreen(dreamThreadKey(result.repoId, p.id));
   const progress = useStore((s) => s.askProgress[dreamAskKey(result.repoId)]);
   // A failure an older Shellie stored on the result shows as the proposal's last row.
   const old =

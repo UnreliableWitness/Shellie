@@ -2444,6 +2444,32 @@ describe('asking for a change to a proposal', () => {
     });
   });
 
+  it('says when an ask ended, with what came of it; not for one that was stopped', async () => {
+    await dreamWithThree();
+    const told: unknown[] = [];
+    deps.askEnded = (e) => told.push(e);
+    const a = api();
+    agent((_wt, data) => note(data, { note: 'It is about the build.' }));
+    await ask(a, 'what is this?');
+    agent(() => undefined);
+    await ask(a, 'do nothing');
+    expect(told).toEqual([
+      { repoId: 'r1', proposalId: 'p2', title: 'Rule 2', outcome: 'answer' },
+      { repoId: 'r1', proposalId: 'p2', title: 'Rule 2', outcome: 'failed' },
+    ]);
+    run.mockImplementation(
+      (_cmd: unknown, o: RunOpts) =>
+        new Promise<string>((_resolve, reject) => {
+          o.signal.addEventListener('abort', () => reject(new Error('killed')));
+        }),
+    );
+    vi.mocked(deps.broadcast).mockClear();
+    await a.handlers['dream:adjust']('r1', 'p2', 'stop me');
+    await a.handlers['dream:adjustStop']('r1');
+    await ended();
+    expect(told).toHaveLength(2);
+  });
+
   it('Undo finds the latest change under a stopped ask', async () => {
     const r = await dreamWithThree();
     const a = api();

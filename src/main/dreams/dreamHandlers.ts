@@ -11,6 +11,7 @@ import path from 'node:path';
 import {
   NO_PROGRESS,
   type AskProgress,
+  type DreamAskEnded,
   type AskStep,
 } from '../../shared/askProgress';
 import { opencodeStep, progressLog } from '../ask/steps';
@@ -258,6 +259,8 @@ export type DreamHandlerDeps = {
   dreamsDir: string;
   /** Sends `dream:changed`. */
   broadcast: () => void;
+  /** Told that a repo's ask ended in a change, an answer or a failure (`ask:ended`); not when it was stopped. */
+  askEnded?: (e: DreamAskEnded) => void;
   /** Told what a repo's ask is doing while its run is under way (`ask:progress`). */
   progress?: (repoId: string, p: AskProgress) => void;
   now?: () => number;
@@ -883,6 +886,22 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       asks.delete(repo.id);
       if (outcome) event('dream.adjust', { outcome });
       d.broadcast();
+      // After the result says so: the page that hears this reads the new result.
+      if (outcome && outcome !== 'stopped')
+        try {
+          d.askEnded?.({
+            repoId: repo.id,
+            proposalId: a.proposalId,
+            title:
+              d.store
+                .repo(repo.id)
+                .result?.proposals.find((x) => x.id === a.proposalId)?.title ??
+              '',
+            outcome: outcome === 'answered' ? 'answer' : outcome,
+          });
+        } catch (e) {
+          console.error('[dreams] an ask’s end could not be said', e);
+        }
     }
   };
 

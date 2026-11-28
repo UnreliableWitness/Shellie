@@ -4,10 +4,11 @@ import type {
   BrainSourceRow,
   BrainView,
 } from '../../../shared/brain';
+import { brainAskKey } from '../../../shared/askProgress';
 import { askOwner, type AskThread } from '../../../shared/brainAsk';
 import type { TerminalDef } from '../../../shared/types';
 import { askThreadsToSave, useStore } from '../../store';
-import { ASK_HINT, AskComposer } from '../ask';
+import { ASK_HINT, AskComposer, useAskOnScreen } from '../ask';
 import { trackBrain } from './brainActions';
 import { BrainAnswers } from './BrainAnswers';
 
@@ -53,6 +54,8 @@ export function BrainAsk({
   /** A task's thread chosen to read; null shows the brain's own. */
   const [reading, setReading] = useState<string | null>(null);
   // The box that shows: the first question's, or the open thread's follow-up.
+  // The page's own thread counts as looked at while this view shows it, not a task's thread being read.
+  useAskOnScreen(brainAskKey(owner), active && reading === null);
   const box = useRef<HTMLTextAreaElement>(null);
   /** Counts up when the cursor is wanted in the box once it is there (after New question). */
   const [wanted, setWanted] = useState(0);

@@ -1,4 +1,4 @@
-import type { AskProgress } from './askProgress';
+import type { AskProgress, DreamAskEnded } from './askProgress';
 import type {
   AddSourceResult,
   AdoWiki,
@@ -1142,6 +1142,8 @@ export type Events = {
    * is written. `key` is `brainAskKey(taskId)` or `dreamAskKey(repoId)`. At most four a second per run; never kept.
    */
   'ask:progress': { key: string } & AskProgress;
+  /** A dream's ask ended in a change, an answer or a failure: the renderer says so when nobody was looking. */
+  'ask:ended': DreamAskEnded;
 };
 
 /** `version` is null when the release name holds none. */

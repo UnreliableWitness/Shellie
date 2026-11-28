@@ -537,6 +537,8 @@ export type Notice = {
   id: string;
   level: 'info' | 'warn' | 'error';
   message: string;
+  /** One thing to do about it (the renderer's own notices only). A notice with one stays until it is dismissed or acted on. */
+  action?: { label: string; run: () => void };
 };
 
 const ConnectionStatusSchema = z.enum([

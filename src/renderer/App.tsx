@@ -10,6 +10,7 @@ import { useTimeFocus } from './hooks/useTimeFocus';
 import { useShortcuts } from './hooks/useShortcuts';
 import { AddRepoScreen } from './screens/AddRepoScreen';
 import { AgentsScreen } from './screens/AgentsScreen';
+import { dreamAskEnded } from './dreamAskEnded';
 import { DreamScreen } from './screens/DreamScreen';
 import { DreamsScreen } from './screens/DreamsScreen';
 import { DreamSetupScreen } from './screens/DreamSetupScreen';
@@ -48,7 +49,13 @@ function Page() {
     case 'dreams':
       return <DreamsScreen />;
     case 'dream':
-      return <DreamScreen key={screen.repoId} repoId={screen.repoId} />;
+      return (
+        <DreamScreen
+          key={screen.repoId}
+          repoId={screen.repoId}
+          proposalId={screen.proposalId}
+        />
+      );
     case 'dream-setup':
       return <DreamSetupScreen />;
     case 'sprint':
@@ -166,6 +173,7 @@ export function App() {
       api().on('ask:progress', ({ key, ...p }) =>
         useStore.getState().setAskProgress(key, p),
       ),
+      api().on('ask:ended', (e) => dreamAskEnded(e)),
     ];
     return () => offs.forEach((off) => off());
   }, [load, setTasks, setRepos, setConnections, notify]);

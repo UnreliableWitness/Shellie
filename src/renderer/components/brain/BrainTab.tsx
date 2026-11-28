@@ -8,7 +8,8 @@ import { openPiece } from '../../hooks/useReadingFeed';
 import { type AskVia, useStore } from '../../store';
 import { track } from '../../telemetry';
 import { useReadsForTask } from '../reading/BeforeYouStart';
-import { ASK_HINT, AskComposer } from '../ask';
+import { brainAskKey } from '../../../shared/askProgress';
+import { ASK_HINT, AskComposer, useAskOnScreen } from '../ask';
 import { BrainAnswers, EarlierQuestions } from './BrainAnswers';
 import { openBrainTerminal, trackBrain } from './brainActions';
 import { BrainPage } from './BrainPage';
@@ -44,6 +45,8 @@ export function BrainTab({
     return t?.workItem?.title || t?.name || 'this task';
   });
   const askBrain = useStore((s) => s.askBrain);
+  // The tab is what shows the task's thread: an answer that lands while it is up needs no sign.
+  useAskOnScreen(brainAskKey(taskId));
   const asked = useStore((s) => s.brainAsksByTask[taskId]?.length ?? 0);
   const asking = useStore(
     (s) =>

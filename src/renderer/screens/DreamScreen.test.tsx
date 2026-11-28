@@ -248,6 +248,16 @@ describe('DreamScreen', () => {
     ).toBeNull();
   });
 
+  it('opens on the proposal the route names', async () => {
+    fakeMain(twoProposals());
+    render(<DreamScreen repoId="r1" proposalId="p2" />);
+    await screen.findByRole('list', { name: 'Proposals' });
+    expect(rowButton('Skill release-notes')).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+  });
+
   it('chooses the first proposal that is not dropped on open', async () => {
     const r = twoProposals();
     r.proposals[0].dropped = true;

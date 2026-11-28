@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AskOutcome, AskThread } from '../shared/brainAsk';
 import type { TaskView } from '../shared/types';
 import { askThreadsToSave, useStore } from './store';
@@ -123,6 +123,52 @@ describe("a task's questions to its brain", () => {
     });
     void useStore.getState().askBrain('t1', 'b1', 'Why?', 'typed');
     expect(useStore.getState().askProgress['brain:t1']).toBeUndefined();
+  });
+
+  it('says so when an answer came while its thread was not looked at, and leads to it', async () => {
+    useStore.setState({
+      notices: [],
+      askUnseen: {},
+      askOnScreen: {},
+      tasks: [{ id: 't1', terminals: [] } as unknown as TaskView],
+    });
+    const p = useStore
+      .getState()
+      .askBrain('t1', 'b1', 'Why is cost local?', 'typed');
+    settle[0](answer('s1'));
+    await p;
+    const s = useStore.getState();
+    expect(s.askUnseen['brain:t1'].label).toBe(
+      'The brain answered “Why is cost local?”',
+    );
+    expect(s.notices.at(-1)?.action?.label).toBe('Show');
+    s.showAsk('brain:t1');
+    expect(useStore.getState().selectedTaskId).toBe('t1');
+    expect(useStore.getState().activeTab('t1')).toBe('brain');
+    expect(useStore.getState().brainAskOpenByTask.t1).toBe(true);
+  });
+
+  it('says so for an answer that could not be given, not for one that was stopped or is on screen', async () => {
+    useStore.setState({ notices: [], askUnseen: {}, askOnScreen: {} });
+    const a = useStore.getState().askBrain('t1', 'b1', 'Why?', 'typed');
+    fail[0](new Error('boom'));
+    await a;
+    expect(useStore.getState().askUnseen['brain:t1'].label).toBe(
+      'The brain could not answer “Why?”',
+    );
+    useStore.setState({ notices: [], askUnseen: {} });
+    const b = useStore.getState().askBrain('t1', 'b1', 'Why?', 'typed');
+    settle[1]({ ok: false, refused: null, message: 'Stopped', stopped: true });
+    await b;
+    expect(useStore.getState().askUnseen).toEqual({});
+    // In the window in front, with its thread showing: no sign.
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    useStore.getState().setAskOnScreen('brain:brain:b1', true);
+    const c = useStore.getState().askBrain('brain:b1', 'b1', 'Why?', 'typed');
+    settle[2](answer('s1'));
+    await c;
+    expect(useStore.getState().askUnseen).toEqual({});
+    focus.mockRestore();
   });
 
   it('does nothing for a second question while one runs, or for an empty one', () => {
