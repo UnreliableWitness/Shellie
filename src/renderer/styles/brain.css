@@ -2583,3 +2583,8 @@ button.brain-reads-row:hover {
   padding: 0;
   margin-bottom: 4px;
 }
+
+/* What a question is about, under it: as wide as the answer column. */
+.brain-qa > .ask-chip-text {
+  max-width: 640px;
+}

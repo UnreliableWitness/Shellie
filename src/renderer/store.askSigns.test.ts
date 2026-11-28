@@ -70,4 +70,28 @@ describe('a run that ended while its thread was not looked at', () => {
     ]);
     expect(s().notices).toHaveLength(2);
   });
+
+  it('has one notice per thread, which goes once the thread is seen another way', () => {
+    s().askEnded('brain:t1', sign('first'));
+    s().askEnded('brain:t1', sign('second'));
+    expect(s().notices.map((n) => n.message)).toEqual(['second']);
+    // Seen through the tab, not the notice.
+    s().setAskOnScreen('brain:t1', true);
+    expect(s().notices).toEqual([]);
+    s().setAskOnScreen('brain:t1', false);
+    s().askEnded('brain:t1', sign('third'));
+    s().showAsk('brain:t1');
+    expect(s().notices).toEqual([]);
+  });
+
+  it('counts as seen when the window comes back to the front with the thread showing', () => {
+    s().setAskOnScreen('brain:t1', true);
+    focused = false;
+    s().askEnded('brain:t1', sign());
+    s().askEnded('brain:t2', sign());
+    focused = true;
+    s().windowFocused();
+    expect(Object.keys(s().askUnseen)).toEqual(['brain:t2']);
+    expect(s().notices.map((n) => n.message)).toHaveLength(1);
+  });
 });

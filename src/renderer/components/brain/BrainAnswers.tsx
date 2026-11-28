@@ -169,7 +169,9 @@ export function BrainAnswers({
   const quote = useStore((s) => s.askDrafts[askKey]?.quote ?? null);
   // Text selected in an answer is what the follow-up is about.
   const answers = useRef<HTMLDivElement>(null);
-  const takeQuote = useSelectedQuote(answers, followBox, ASK_QUOTE_MAX, (q) =>
+  // The box with its chips: text selected there is the ask's own, not an answer's.
+  const followArea = useRef<HTMLDivElement>(null);
+  const takeQuote = useSelectedQuote(answers, followArea, ASK_QUOTE_MAX, (q) =>
     setAskDraft(askKey, (d) => ({ ...d, quote: q })),
   );
   const queued = useStore((s) => s.askQueue[askKey]);
@@ -462,7 +464,7 @@ export function BrainAnswers({
         );
       })}
       {thread.length > 0 && !readOnly && (
-        <div className="brain-qa-follow">
+        <div className="brain-qa-follow" ref={followArea}>
           <AskComposer
             label="Ask a follow-up"
             boxRef={setFollowBox}

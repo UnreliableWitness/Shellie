@@ -175,6 +175,10 @@ export function App() {
       ),
       api().on('ask:ended', (e) => dreamAskEnded(e)),
     ];
+    // Back in front: a thread that was on screen all along is seen.
+    const onFocus = () => useStore.getState().windowFocused();
+    window.addEventListener('focus', onFocus);
+    offs.push(() => window.removeEventListener('focus', onFocus));
     return () => offs.forEach((off) => off());
   }, [load, setTasks, setRepos, setConnections, notify]);
 

@@ -454,6 +454,7 @@ function NavItem({
   rail,
   dot = false,
   note,
+  oneLine = false,
   onClick,
 }: {
   icon: ReactNode;
@@ -464,6 +465,8 @@ function NavItem({
   dot?: boolean;
   /** What a dot on this item means, when its label does not say (a brain with something to read). */
   note?: string;
+  /** The label is cut to one line: its whole text shows on hover. */
+  oneLine?: boolean;
   onClick: () => void;
 }) {
   const named = note ? `${label}, ${note}` : label;
@@ -473,11 +476,15 @@ function NavItem({
       className="navitem"
       aria-current={current ? 'page' : undefined}
       aria-label={rail || note ? named : undefined}
-      title={rail || note ? named : undefined}
+      title={rail || note || oneLine ? named : undefined}
       onClick={onClick}
     >
       {icon}
-      {!rail && <span>{label}</span>}
+      {!rail && (
+        <span className={oneLine ? 'navitem-one-line' : undefined}>
+          {label}
+        </span>
+      )}
       {(dot || note) && <span className="navitem-dot" aria-hidden="true" />}
     </button>
   );
@@ -832,6 +839,7 @@ export function TaskNav() {
                 rail={rail}
                 current={false}
                 dot
+                oneLine
                 onClick={() => showAsk(key)}
               />
             ))}

@@ -309,6 +309,20 @@ describe('BrainAnswers', () => {
     });
   });
 
+  it('does not take the text of the box’s own chips as what a follow-up is about', async () => {
+    show([exchange({ status: 'running', answer: null })]);
+    const box = screen.getByRole('textbox', { name: 'Ask a follow-up' });
+    await userEvent.type(box, 'And then?{Enter}');
+    const chip = screen.getByText('Next: And then?');
+    const range = document.createRange();
+    range.selectNodeContents(chip);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    await new Promise((r) => setTimeout(r, 0));
+    act(() => box.focus());
+    expect(screen.queryByText(/^About:/)).toBeNull();
+  });
+
   it('puts an answer into the brain’s Add, as a note to send, without sending it', async () => {
     const a = show([exchange({})]);
     useStore.setState({ brainDrafts: {} });

@@ -280,6 +280,14 @@ describe('DreamScreen', () => {
     ).toHaveFocus();
   });
 
+  it('goes back to Dreams when the repo is not there any more', async () => {
+    fakeMain(twoProposals());
+    render(<DreamScreen repoId="gone" />);
+    await waitFor(() =>
+      expect(useStore.getState().screen).toEqual({ kind: 'dreams' }),
+    );
+  });
+
   it('opens on the proposal the route names', async () => {
     fakeMain(twoProposals());
     render(<DreamScreen repoId="r1" proposalId="p2" />);

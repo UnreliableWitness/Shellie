@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { useRef } from 'react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useStore } from '../../store';
 import { useAskFocus } from './useAskFocus';
 
@@ -43,5 +43,20 @@ describe('useAskFocus', () => {
     unmount();
     render(<Box k="brain:t1" />);
     expect(screen.getByLabelText('brain:t1')).not.toHaveFocus();
+  });
+
+  it('lets a request that found no box lapse, so a later box does not take the cursor', () => {
+    vi.useFakeTimers();
+    try {
+      act(() => useStore.getState().focusAsk('brain:t1'));
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(useStore.getState().askFocus).toBeNull();
+      render(<Box k="brain:t1" />);
+      expect(screen.getByLabelText('brain:t1')).not.toHaveFocus();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

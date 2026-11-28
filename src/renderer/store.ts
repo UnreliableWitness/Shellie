@@ -54,7 +54,25 @@ export type AskDraft = { text: string; quote: string | null };
 export const NO_ASK_DRAFT: AskDraft = { text: '', quote: null };
 
 /** What is said of a run that ended unseen, and the way to its thread. */
-export type AskSign = { label: string; go: () => void };
+export type AskSign = { label: string; go: () => void; noticeId?: string };
+
+/** How long a Mod+L request waits for its box to show. */
+const ASK_FOCUS_LAPSE_MS = 800;
+
+/** A thread is seen: its mark and its notice go. */
+function seenAsk(key: string): void {
+  useStore.setState((s) => {
+    const sign = s.askUnseen[key];
+    if (!sign) return {};
+    const { [key]: _seen, ...rest } = s.askUnseen;
+    return {
+      askUnseen: rest,
+      notices: sign.noticeId
+        ? s.notices.filter((n) => n.id !== sign.noticeId)
+        : s.notices,
+    };
+  });
+}
 
 /** Which thread an asker's current exchanges are: its id, its brain and when it began. */
 type ThreadMeta = { id: string; brainId: string; startedAt: number };
@@ -369,6 +387,8 @@ export type Store = {
   askEnded(key: string, sign: AskSign): void;
   /** Goes to an unseen thread and takes its mark away. */
   showAsk(key: string): void;
+  /** The window came back to the front: what is on screen there counts as seen. */
+  windowFocused(): void;
   dismiss(id: string): void;
   load(): Promise<void>;
   setTab(taskId: string, tab: string): void;
@@ -646,39 +666,55 @@ export const useStore = create<Store>((set, get) => ({
       };
     }),
   askFocus: null,
-  focusAsk: (key) =>
-    set((s) => ({ askFocus: { key, n: (s.askFocus?.n ?? 0) + 1 } })),
+  focusAsk: (key) => {
+    const n = (get().askFocus?.n ?? 0) + 1;
+    set({ askFocus: { key, n } });
+    // A request no box took (none showed for it) lapses: a box that shows much later does not take the cursor.
+    setTimeout(() => {
+      if (get().askFocus?.n === n) set({ askFocus: null });
+    }, ASK_FOCUS_LAPSE_MS);
+  },
   askOnScreen: {},
-  setAskOnScreen: (key, showing) =>
+  setAskOnScreen: (key, showing) => {
     set((s) => {
       const n = Math.max(0, (s.askOnScreen[key] ?? 0) + (showing ? 1 : -1));
       const { [key]: _was, ...others } = s.askOnScreen;
-      const { [key]: seen, ...unseen } = s.askUnseen;
-      return {
-        askOnScreen: n > 0 ? { ...others, [key]: n } : others,
-        // Shown: seen.
-        ...(showing && seen ? { askUnseen: unseen } : {}),
-      };
-    }),
+      return { askOnScreen: n > 0 ? { ...others, [key]: n } : others };
+    });
+    // Shown: seen.
+    if (showing) seenAsk(key);
+  },
+  windowFocused: () => {
+    // Back in front: a thread that was on screen all along is seen now.
+    for (const key of Object.keys(get().askUnseen))
+      if ((get().askOnScreen[key] ?? 0) > 0) seenAsk(key);
+  },
   askUnseen: {},
   askEnded: (key, sign) => {
     const looking =
       (get().askOnScreen[key] ?? 0) > 0 &&
       (typeof document === 'undefined' || document.hasFocus());
     if (looking) return;
-    set((s) => ({ askUnseen: { ...s.askUnseen, [key]: sign } }));
-    get().notify('info', sign.label, {
-      label: 'Show',
-      run: () => get().showAsk(key),
-    });
+    // One notice per thread: a newer end takes the place of the one before.
+    seenAsk(key);
+    const noticeId = `ask:${key}:${++noticeSeq}`;
+    set((s) => ({
+      askUnseen: { ...s.askUnseen, [key]: { ...sign, noticeId } },
+      notices: [
+        ...s.notices,
+        {
+          id: noticeId,
+          level: 'info',
+          message: sign.label,
+          action: { label: 'Show', run: () => get().showAsk(key) },
+        },
+      ],
+    }));
   },
   showAsk: (key) => {
     const sign = get().askUnseen[key];
     if (!sign) return;
-    set((s) => {
-      const { [key]: _seen, ...rest } = s.askUnseen;
-      return { askUnseen: rest };
-    });
+    seenAsk(key);
     sign.go();
   },
   dismiss: (id) => set({ notices: get().notices.filter((n) => n.id !== id) }),
