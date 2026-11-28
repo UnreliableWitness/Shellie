@@ -19,7 +19,8 @@ describe('needsYou', () => {
   it('says each kind of thing in words, with one way to deal with it', () => {
     const rows = needsYou({
       refused: [{ id: 'c1', name: 'acme', project: 'Shop' }],
-      captureOff: 'port 4319 is taken by another program',
+      captureOff:
+        'AI usage capture is off: port 4319 is taken by another program.',
       tasks: [
         {
           id: 't1',
@@ -58,7 +59,7 @@ describe('needsYou', () => {
       ],
       [
         'shellie',
-        'AI usage is not being measured: port 4319 is taken by another program',
+        'AI usage capture is off: port 4319 is taken by another program.',
         'Open settings',
         { kind: 'settings' },
       ],

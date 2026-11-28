@@ -121,7 +121,7 @@ export function PrBand({ snapshot }: { snapshot: HomeSnapshot | null }) {
               aria-expanded={teamOpen}
               onClick={() => setTeamOpen(!teamOpen)}
             >
-              Team requests ({team.length})
+              Team reviews ({team.length})
             </button>
             {teamOpen &&
               team.map((r) => (

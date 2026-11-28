@@ -46,7 +46,7 @@ export function NeedsList({
   const shown = all ? rows : rows.slice(0, SHOWN);
   const more = rows.length - shown.length;
   return (
-    <section aria-labelledby="needs-you" className="home-needs">
+    <section aria-label="Needs you" className="home-needs">
       <div className="home-needs-head">
         <h2 id="needs-you" className="home-needs-title">
           {rows.length ? `Needs you · ${rows.length}` : 'Needs you'}
@@ -58,12 +58,16 @@ export function NeedsList({
         <ul className="home-needs-list">
           {shown.map((r) => {
             const when = waited(r.since);
+            // A row that opens in place (a version's notes): its button says Show or Hide.
+            const unfolds = r.to.kind === 'news';
+            const opened = r.key in open;
             return (
               <li key={r.key} className={`home-need is-${r.kind}`}>
                 <div className="home-need-row">
                   <span className="home-need-kind small">{KIND[r.kind]}</span>
                   <span className="home-need-text">{r.text}</span>
-                  {when && <span className="muted small">{when}</span>}
+                  {/* Every row has all its cells, so the buttons line up from row to row. */}
+                  <span className="muted small home-need-when">{when}</span>
                   <button
                     type="button"
                     className={
@@ -71,11 +75,12 @@ export function NeedsList({
                         ? 'btn btn-primary btn-sm'
                         : 'btn btn-sm'
                     }
+                    aria-expanded={unfolds ? opened : undefined}
                     onClick={() => onAct(r)}
                   >
-                    {r.action}
+                    {unfolds && opened ? 'Hide' : r.action}
                   </button>
-                  {r.dismissable && (
+                  {r.dismissable ? (
                     <button
                       type="button"
                       className="ibtn home-need-x"
@@ -84,6 +89,8 @@ export function NeedsList({
                     >
                       <Dismiss12Regular aria-hidden="true" />
                     </button>
+                  ) : (
+                    <span className="home-need-x" aria-hidden="true" />
                   )}
                 </div>
                 {open[r.key]}

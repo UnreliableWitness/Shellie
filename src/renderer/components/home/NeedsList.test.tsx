@@ -44,6 +44,7 @@ describe('NeedsList', () => {
     await userEvent.click(within(item).getByRole('button', { name: 'Open' }));
     expect(onAct).toHaveBeenCalledWith(row(1, { since: expect.any(String) }));
     expect(screen.getByRole('heading', { name: 'Needs you · 1' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Needs you' })).toBeTruthy();
   });
 
   it('shows five, and the rest behind n more', async () => {

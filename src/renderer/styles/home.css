@@ -454,7 +454,7 @@
 }
 .home-need-row {
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) auto auto auto;
+  grid-template-columns: 64px minmax(0, 1fr) 64px 96px 24px;
   align-items: center;
   gap: 12px;
   padding: 8px 14px;
@@ -476,6 +476,17 @@
 .home-need-x {
   width: 24px;
   height: 24px;
+}
+.home-need-when {
+  text-align: right;
+}
+.home-need-row > .btn {
+  justify-self: end;
+}
+/* A version's notes, under its row. */
+.home-need-more h3 {
+  margin: 6px 0 2px;
+  font-size: 12px;
 }
 .home-need-more {
   padding: 0 14px 10px 90px;

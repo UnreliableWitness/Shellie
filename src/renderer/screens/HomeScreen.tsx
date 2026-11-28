@@ -54,10 +54,6 @@ export function HomeScreen() {
     for (const c of snapshot?.connections ?? []) loadTypes(c.connectionId);
   }, [snapshot, loadTypes]);
   const byId = new Map(snapshot?.connections.map((c) => [c.connectionId, c]));
-  // Get started shows while the first run is not done: then it is what needs the owner.
-  const firstRun = useStore(
-    (s) => s.repos.length === 0 && s.settings?.onboarding.dismissedAt === null,
-  );
   return (
     <div className="page home">
       <PageHeader
@@ -114,8 +110,7 @@ export function HomeScreen() {
       <div className="home-bands">
         <GetStartedBand />
         <HomeDreamOff />
-        {/* During first run Get started is what needs the owner. */}
-        {!firstRun && <NeedsYouCard snapshot={snapshot} />}
+        <NeedsYouCard snapshot={snapshot} />
         <PlacesBand />
         <TasksBand snapshot={snapshot} />
         {connections.length > 0 && (

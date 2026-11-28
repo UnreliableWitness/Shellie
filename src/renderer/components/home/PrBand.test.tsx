@@ -69,7 +69,7 @@ describe('PrBand', () => {
   it('team requests are collapsed until opened', async () => {
     installFakeApi();
     render(<PrBand snapshot={snap(conn({ teamReviews: [pr(4), pr(5)] }))} />);
-    const toggle = screen.getByRole('button', { name: 'Team requests (2)' });
+    const toggle = screen.getByRole('button', { name: 'Team reviews (2)' });
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByRole('button', { name: /^!4/ })).toBeNull();
     await userEvent.click(toggle);

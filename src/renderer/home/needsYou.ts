@@ -14,6 +14,7 @@ export type NeedKind =
 export type NeedTo =
   | { kind: 'settings'; connectionId?: string }
   | { kind: 'task'; taskId: string }
+  | { kind: 'finish'; taskId: string }
   | { kind: 'url'; url: string }
   | { kind: 'dream'; repoId: string; hideKey: string }
   | { kind: 'brain'; brainId: string }
@@ -35,10 +36,17 @@ export type NeedRow = {
 export type NeedsInput = {
   /** Connections whose token Azure DevOps refused. */
   refused: { id: string; name: string; project: string }[];
-  /** Why AI usage is not being measured; null while it is. */
+  /** The sentence that says AI usage is not being measured, and why; null while it is. */
   captureOff: string | null;
   /** Open tasks that wait for the owner (the nav's mark), with what they wait for. */
-  tasks: { id: string; label: string; story: string; since: string | null }[];
+  tasks: {
+    id: string;
+    label: string;
+    story: string;
+    since: string | null;
+    /** Merged: what is left is to finish it. */
+    merged?: boolean;
+  }[];
   /** Pull requests that wait for the owner's review. */
   reviews: {
     key: string;
@@ -86,7 +94,7 @@ export function needsYou(i: NeedsInput): NeedRow[] {
           {
             key: 'capture-off',
             kind: 'shellie' as const,
-            text: `AI usage is not being measured: ${i.captureOff}`,
+            text: i.captureOff,
             since: null,
             action: 'Open settings',
             to: { kind: 'settings' as const },
@@ -99,8 +107,10 @@ export function needsYou(i: NeedsInput): NeedRow[] {
       kind: 'task',
       text: `${t.label}: ${t.story}`,
       since: t.since,
-      action: 'Open',
-      to: { kind: 'task', taskId: t.id },
+      action: t.merged ? 'Finish' : 'Open',
+      to: t.merged
+        ? { kind: 'finish', taskId: t.id }
+        : { kind: 'task', taskId: t.id },
       dismissable: false,
     })),
     ...i.reviews.map((r): NeedRow => ({

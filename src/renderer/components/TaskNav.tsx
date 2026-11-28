@@ -60,8 +60,6 @@ import { railTag } from './railTag';
 import { useNarrowWindow } from '../hooks/useNarrowWindow';
 import { modKey, WorkItemTypeIcon } from './ui';
 
-/** Tasks in these states have no PR story yet: a stale pulse must not mark them. */
-
 const AVATAR = ['#0078d4', '#8764b8', '#038387', '#ca5010', '#498205'];
 const avatarColor = (name: string) =>
   AVATAR[[...name].reduce((n, ch) => n + ch.charCodeAt(0), 0) % AVATAR.length];
