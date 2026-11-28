@@ -3,7 +3,7 @@ import { type HomeConnection, stateCategory } from '../../../shared/home';
 import { projectTasks } from '../../../shared/projectGraph';
 import type { Connection } from '../../../shared/types';
 import { Band } from '../../components/home/Band';
-import { daysLeft } from '../../components/home/SprintsBand';
+import { daysLeft } from '../../homeView';
 import { StateDot, WorkItemTypeIcon } from '../../components/ui';
 import { statusText } from '../../connectionStatus';
 import { eur, sprintDates } from '../../format';

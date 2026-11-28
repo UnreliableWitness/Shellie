@@ -1,7 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { HomeConnection, HomeItem, HomeSnapshot } from '../shared/home';
 import type { Connection, Repo, TaskView } from '../shared/types';
-import { chipState, connectionNote, sprintTotals, upNext } from './homeView';
+import {
+  chipState,
+  connectionNote,
+  sprintTotals,
+  upNext,
+  daysLeft,
+} from './homeView';
 
 const connection = { id: 'c1', status: 'ok' } as Connection;
 const home = (status: HomeConnection['status']) =>
@@ -189,5 +195,55 @@ describe('connectionNote', () => {
     expect(connectionNote(c({ status: 'error', error: 'refused' }))).toBe(
       "Couldn't load uw/Shellie: refused",
     );
+  });
+});
+
+describe('daysLeft', () => {
+  const at = (now: string, finish: string | null) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(now));
+    try {
+      return daysLeft(finish);
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  it('says how long ago a past sprint ended', () => {
+    expect(at('2026-11-26T10:00:00Z', '2026-10-25T00:00:00Z')).toBe(
+      'Ended 32 days ago',
+    );
+    expect(at('2026-10-27T10:00:00Z', '2026-10-25T00:00:00Z')).toBe(
+      'Ended 2 days ago',
+    );
+    expect(at('2026-10-26T10:00:00Z', '2026-10-25T00:00:00Z')).toBe(
+      'Ended yesterday',
+    );
+  });
+
+  it('says Ends today on the finish day, never "Ended 0 days ago"', () => {
+    expect(at('2026-10-25T00:00:00Z', '2026-10-25T00:00:00Z')).toBe(
+      'Ends today',
+    );
+    expect(at('2026-10-25T10:00:00Z', '2026-10-25T00:00:00Z')).toBe(
+      'Ends today',
+    );
+    expect(at('2026-10-25T23:59:00Z', '2026-10-25T00:00:00Z')).toBe(
+      'Ends today',
+    );
+  });
+
+  it('counts the days before the finish date', () => {
+    expect(at('2026-10-24T10:00:00Z', '2026-10-25T00:00:00Z')).toBe(
+      '1 day left',
+    );
+    expect(at('2026-10-21T10:00:00Z', '2026-10-25T00:00:00Z')).toBe(
+      '4 days left',
+    );
+  });
+
+  it('is null without a finish date or with one that is no date', () => {
+    expect(at('2026-10-25T10:00:00Z', null)).toBeNull();
+    expect(at('2026-10-25T10:00:00Z', 'soon')).toBeNull();
   });
 });

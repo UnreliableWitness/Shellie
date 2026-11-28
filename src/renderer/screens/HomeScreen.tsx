@@ -5,12 +5,9 @@ import { useDreams } from '../components/dreams/useDreams';
 import { Band } from '../components/home/Band';
 import { NeedsYouCard } from '../components/home/NeedsYouCard';
 import { GetStartedBand } from '../components/home/GetStartedBand';
-import { MoreLinks, PlacesBand } from '../components/home/PlacesBand';
 import { PrBand } from '../components/home/PrBand';
-import { SprintsBand } from '../components/home/SprintsBand';
-import { BudgetBand } from '../components/home/BudgetBand';
-import { StatsBand } from '../components/home/StatsBand';
-import { TasksBand } from '../components/home/TasksBand';
+import { HomeSide } from '../components/home/HomeSide';
+import { TasksBand, UpNextBand } from '../components/home/TasksBand';
 import { PageHeader } from '../components/ui';
 import { ago } from '../format';
 import { useClock } from '../hooks/useClock';
@@ -111,35 +108,22 @@ export function HomeScreen() {
         <GetStartedBand />
         <HomeDreamOff />
         <NeedsYouCard snapshot={snapshot} />
-        <PlacesBand />
-        <TasksBand snapshot={snapshot} />
-        {connections.length > 0 && (
-          <>
-            {snapshot ? (
-              <PrBand snapshot={snapshot} />
-            ) : (
-              <div className="home-split">
-                <Band title="Reviews for me">
-                  <p className="muted">Loading</p>
-                </Band>
+        {/* What I work on, wide; what it costs and where to go, narrow. Under 1000 px the side goes under. */}
+        <div className="home-cols">
+          <div className="home-work">
+            <TasksBand />
+            {connections.length > 0 && <UpNextBand snapshot={snapshot} />}
+            {connections.length > 0 &&
+              (snapshot ? (
+                <PrBand snapshot={snapshot} />
+              ) : (
                 <Band title="My pull requests">
                   <p className="muted">Loading</p>
                 </Band>
-              </div>
-            )}
-            {snapshot ? (
-              <SprintsBand snapshot={snapshot} />
-            ) : (
-              <Band title="My sprints">
-                <p className="muted">Loading</p>
-              </Band>
-            )}
-          </>
-        )}
-        <StatsBand />
-        <BudgetBand vendor="claude" />
-        <BudgetBand vendor="copilot" />
-        <MoreLinks />
+              ))}
+          </div>
+          <HomeSide />
+        </div>
       </div>
     </div>
   );

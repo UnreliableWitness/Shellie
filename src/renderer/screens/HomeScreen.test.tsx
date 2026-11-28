@@ -89,14 +89,15 @@ describe('Home page', () => {
     );
   });
 
-  it('shows Loading in the PR (both columns) and sprint bands until a snapshot exists', async () => {
+  it('shows Loading for my pull requests until a snapshot exists', async () => {
     installFakeApi({
       'home:get': () => null,
       'home:refresh': () => new Promise(() => {}),
     });
     render(<Shell />);
-    expect(await screen.findAllByText('Loading')).toHaveLength(3);
-    expect(screen.queryByText('No reviews waiting.')).toBeNull();
+    const prs = await screen.findByRole('region', { name: 'My pull requests' });
+    expect(within(prs).getByText('Loading')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'My sprints' })).toBeNull();
   });
 
   it('the refresh button rebuilds', async () => {
@@ -222,7 +223,9 @@ describe('Home page', () => {
       screen.queryByRole('button', { name: 'Add an Azure DevOps connection' }),
     ).toBeNull();
     expect(screen.getByRole('region', { name: 'My tasks' })).toBeTruthy();
-    expect(screen.getByRole('region', { name: 'Stats' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'AI cost' })).toBeTruthy();
+    // The stats moved to the Cost page.
+    expect(screen.queryByRole('region', { name: 'Stats' })).toBeNull();
     expect(screen.queryByRole('region', { name: 'My sprints' })).toBeNull();
   });
 
@@ -302,7 +305,7 @@ describe('Home page', () => {
     expect(screen.queryByRole('region', { name: 'Get started' })).toBeNull();
   });
 
-  it('the nav goes Home, and Home has the places the nav no longer lists', async () => {
+  it('the nav goes Home, and Home lists the places the nav does not', async () => {
     installFakeApi({
       'brain:list': () => [listedBrain({ connectionId: 'c1' })],
     });
@@ -310,15 +313,23 @@ describe('Home page', () => {
     render(<Shell />);
     await userEvent.click(screen.getByRole('button', { name: 'Home' }));
     expect(useStore.getState().screen.kind).toBe('home');
-    const places = await screen.findByRole('region', { name: 'Places' });
+    const places = await screen.findByRole('navigation', { name: 'Places' });
     expect(
       await within(places).findByRole('button', { name: /Acme/ }),
     ).toBeInTheDocument();
     expect(
       within(places)
         .getAllByRole('button')
-        .map((b) => b.querySelector('b')?.textContent),
-    ).toEqual(['Sprint', 'Week', 'Dreams', 'Acme', 'Cost']);
+        .map((b) => b.querySelector('span')?.textContent),
+    ).toEqual([
+      'Sprint',
+      'Week',
+      'Acme',
+      'Dreams',
+      'Project',
+      'Secrets',
+      'Settings',
+    ]);
     await userEvent.click(within(places).getByRole('button', { name: /Week/ }));
     expect(useStore.getState().screen.kind).toBe('week');
   });
@@ -337,7 +348,7 @@ describe('Home page', () => {
       ],
     });
     render(<Shell />);
-    const places = await screen.findByRole('region', { name: 'Places' });
+    const places = await screen.findByRole('navigation', { name: 'Places' });
     await userEvent.click(
       await within(places).findByRole('button', { name: /Acme/ }),
     );
@@ -346,7 +357,7 @@ describe('Home page', () => {
       brainId: 'b1',
     });
     act(() => useStore.getState().go({ kind: 'home' }));
-    const again = await screen.findByRole('region', { name: 'Places' });
+    const again = await screen.findByRole('navigation', { name: 'Places' });
     await within(again).findByRole('button', { name: /Acme/ });
     expect(
       within(again).queryByRole('button', { name: /Elsewhere/ }),
@@ -354,34 +365,15 @@ describe('Home page', () => {
     expect(within(again).queryByRole('button', { name: /Old/ })).toBeNull();
   });
 
-  it('has no Dreams place and no Project link without a project', async () => {
+  it('has no Dreams place and no Project place without a project', async () => {
     installFakeApi();
     useStore.setState({ connections: [], connectionId: null });
     render(<Shell />);
-    const places = await screen.findByRole('region', { name: 'Places' });
+    const places = await screen.findByRole('navigation', { name: 'Places' });
     expect(within(places).queryByRole('button', { name: /Dreams/ })).toBeNull();
     expect(
-      within(
-        screen.getByRole('navigation', { name: 'More places' }),
-      ).queryByRole('button', { name: 'Project' }),
+      within(places).queryByRole('button', { name: /^Project/ }),
     ).toBeNull();
-  });
-
-  it('ends with quiet links to Project, Settings, Secrets and Get started', async () => {
-    installFakeApi({ 'home:get': () => snapshot() });
-    render(<Shell />);
-    const links = await screen.findByRole('navigation', {
-      name: 'More places',
-    });
-    expect(
-      within(links)
-        .getAllByRole('button')
-        .map((b) => b.textContent),
-    ).toEqual(['Project', 'Settings', 'Secrets', 'Get started']);
-    await userEvent.click(
-      within(links).getByRole('button', { name: 'Secrets' }),
-    );
-    expect(useStore.getState().screen.kind).toBe('secrets');
   });
 });
 

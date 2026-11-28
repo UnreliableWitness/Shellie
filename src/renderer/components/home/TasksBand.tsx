@@ -1,9 +1,10 @@
+import { useHomeStats } from '../../hooks/useHomeStats';
+import { railTag } from '../railTag';
 import type { AgentId } from '../../../shared/agents';
 import type { HomeItem, HomeSnapshot } from '../../../shared/home';
 import type { TaskView } from '../../../shared/types';
 import { taskConnectionId } from '../../../shared/workspaces';
 import { eur, formatDuration } from '../../format';
-import { useTaskTime } from '../../hooks/useTaskTime';
 import { useTaskCosts } from '../../hooks/useTaskCosts';
 import { upNext } from '../../homeView';
 import { reposForConnection, useStartTask } from '../../startTask';
@@ -17,12 +18,12 @@ import { Band } from './Band';
 
 const NO_REPO = 'Link a repo to this project in Settings to start a task';
 
-function TaskCard({ task }: { task: TaskView }) {
+/** A task as one row: its tag, its title, its state in a word, its time today and its cost so far. */
+function TaskRow({ task, today }: { task: TaskView; today: number }) {
   const openTask = useStore((s) => s.openTask);
   const repos = useStore((s) => s.repos);
   const connections = useStore((s) => s.connections);
   const cost = useTaskCosts([task.id])[task.id] ?? 0;
-  const { time } = useTaskTime(task.id);
   const attention = task.status === 'setup-failed' || task.worktreeMissing;
   const status = taskStatusOf(task);
   const connection = connections.find(
@@ -31,34 +32,27 @@ function TaskCard({ task }: { task: TaskView }) {
   const label = task.workItem
     ? `${task.workItem.type} ${task.workItem.id} ${task.workItem.title}`
     : task.name || task.branch;
+  const title = task.workItem?.title ?? (task.name || task.branch);
   return (
     <button
       type="button"
-      className={attention ? 'home-card is-attention' : 'home-card'}
-      aria-label={`${label}, ${attention ? 'needs attention' : status.label}${connection ? `, ${connection.name}/${connection.project}` : ''}${cost > 0 ? `, ${eur(cost)}` : ''}${time && time.activeSeconds > 0 ? `, ${formatDuration(time.activeSeconds)}` : ''}`}
+      className={attention ? 'home-row is-attention' : 'home-row'}
+      aria-label={`${label}, ${attention ? 'needs attention' : status.label}${connection ? `, ${connection.name}/${connection.project}` : ''}${today > 0 ? `, ${formatDuration(today)} today` : ''}${cost > 0 ? `, ${eur(cost)}` : ''}`}
       onClick={() => {
         track('home.clicked', { band: 'task' });
         openTask(task.id);
       }}
     >
-      <span className="home-card-title">
-        {task.workItem && (
-          <WorkItemTypeIcon
-            type={task.workItem.type}
-            connectionId={connection?.id}
-          />
-        )}
-        {label}
-      </span>
-      <span className="muted small">
+      <span className="mono muted home-row-tag">{railTag(task)}</span>
+      <span className="home-row-title">{title}</span>
+      <span className="small home-row-state">
         <span className="dot" style={{ background: status.color }} />{' '}
-        {status.label}
-        {connection && ` · ${connection.name}/${connection.project}`}
-        {cost > 0 && ` · ${eur(cost)}`}
-        {time &&
-          time.activeSeconds > 0 &&
-          ` · ${formatDuration(time.activeSeconds)}`}
+        {attention ? 'Needs attention' : status.label}
       </span>
+      <span className="mono muted small home-row-num">
+        {today > 0 ? formatDuration(today) : '–'}
+      </span>
+      <span className="mono small home-row-num">{eur(cost)}</span>
     </button>
   );
 }
@@ -120,38 +114,57 @@ function UpNextRow({
   );
 }
 
-export function TasksBand({ snapshot }: { snapshot: HomeSnapshot | null }) {
+export function TasksBand() {
   const tasks = useStore((s) => s.tasks);
-  const repos = useStore((s) => s.repos);
-  const types = useWorkItemTypes((s) => s.byConnection);
+  const today = useHomeStats('today');
   const open = tasks
     .filter((t) => t.status !== 'done')
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return (
+    <Band
+      title="My tasks"
+      aside={<span className="muted small">today · cost</span>}
+    >
+      <div className="home-rows">
+        {open.map((t) => (
+          <TaskRow key={t.id} task={t} today={today?.activeByTask[t.id] ?? 0} />
+        ))}
+        {open.length === 0 && <p className="muted">No open tasks.</p>}
+      </div>
+    </Band>
+  );
+}
+
+/** The sprint items with no task yet, to start one from: its own card on Home, under My tasks. */
+export function UpNextBand({ snapshot }: { snapshot: HomeSnapshot | null }) {
+  const tasks = useStore((s) => s.tasks);
+  const repos = useStore((s) => s.repos);
+  const go = useStore((s) => s.go);
+  const types = useWorkItemTypes((s) => s.byConnection);
   const next = upNext(snapshot, tasks, repos, (connectionId, type, state) => {
     const e = types[connectionId];
     return e?.status === 'ok'
       ? stateMeta(e.types.get(type.toLowerCase()), state)?.category
       : undefined;
   });
+  if (next.length === 0) return null;
   return (
-    <Band title="My tasks">
-      <div className="home-cards">
-        {open.map((t) => (
-          <TaskCard key={t.id} task={t} />
+    <Band
+      title="Up next"
+      aside={
+        <button
+          type="button"
+          className="link small"
+          onClick={() => go({ kind: 'sprint' })}
+        >
+          Open the sprint
+        </button>
+      }
+    >
+      <div role="group" aria-label="Up next" className="home-upnext">
+        {next.map((n) => (
+          <UpNextRow key={`${n.connectionId}:${n.item.id}`} {...n} />
         ))}
-        {open.length === 0 && <p className="muted">No open tasks.</p>}
-        {next.length > 0 && (
-          <div
-            className="home-card home-upnext"
-            role="group"
-            aria-label="Up next"
-          >
-            <span className="home-card-title">Up next</span>
-            {next.map((n) => (
-              <UpNextRow key={`${n.connectionId}:${n.item.id}`} {...n} />
-            ))}
-          </div>
-        )}
       </div>
     </Band>
   );
