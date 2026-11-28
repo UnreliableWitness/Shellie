@@ -74,6 +74,9 @@ h3 {
 .text-green {
   color: var(--green);
 }
+.text-link {
+  color: var(--link);
+}
 .text-warn {
   color: var(--warn);
 }

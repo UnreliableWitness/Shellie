@@ -8,6 +8,9 @@ import { useStore } from '../store';
 const FRESH_MS = 60_000;
 
 /** The current sprint of a connection: the cache at once, refetched when missing or older than a minute. */
+/** Requests under way per connection, so two readers of one sprint share a request. */
+const inflight = new Map<string, Promise<Sprint>>();
+
 export function useSprint(connectionId: string | null): {
   sprint: Sprint | null;
   loading: boolean;
@@ -25,8 +28,14 @@ export function useSprint(connectionId: string | null): {
     if (!connectionId) return;
     setLoading(true);
     setError(null);
-    api()
-      .invoke('workItems:sprint', connectionId)
+    let request = inflight.get(connectionId);
+    if (!request) {
+      request = api().invoke('workItems:sprint', connectionId);
+      inflight.set(connectionId, request);
+      const done = () => inflight.delete(connectionId);
+      request.then(done, done);
+    }
+    request
       .then((sprint) => setSprint(connectionId, sprint))
       .catch((e: unknown) => setError(errorMessage(e)))
       .finally(() => setLoading(false));

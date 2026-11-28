@@ -4,6 +4,8 @@ import { useHome } from '../hooks/useHome';
 import { chipState } from '../homeView';
 import { activeConnection, useStore } from '../store';
 import { BrainsBand } from './project/BrainsBand';
+import { ProjectFacts } from './project/ProjectFacts';
+import { RecentlyFinished } from './project/RecentlyFinished';
 import { ReposBand } from './project/ReposBand';
 import { SprintBand } from './project/SprintBand';
 
@@ -72,11 +74,18 @@ export function ProjectScreen() {
         }
       />
       <div className="home-bands">
-        <div className="home-split">
-          <SprintBand connection={connection} home={home} />
-          <BrainsBand connection={connection} />
+        <ProjectFacts connection={connection} />
+        {/* The work, wide; what the project knows and runs on, narrow. Under 1000 px one column. */}
+        <div className="project-cols">
+          <div className="project-col">
+            <SprintBand connection={connection} home={home} />
+            <RecentlyFinished connection={connection} />
+          </div>
+          <div className="project-col">
+            <BrainsBand connection={connection} />
+            <ReposBand connection={connection} />
+          </div>
         </div>
-        <ReposBand connection={connection} />
       </div>
     </div>
   );

@@ -234,3 +234,86 @@
   width: 18px;
   border-top: 2px solid var(--line-strong);
 }
+
+/* Project's facts: five, each a way into its page. */
+.project-facts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+.project-facts {
+  overflow: hidden;
+}
+/* Each fact draws its left and top lines; the strip clips them at its edges, so a wrapped row keeps them. */
+.project-facts li {
+  margin: -1px 0 0 -1px;
+  border-left: 1px solid var(--line);
+  border-top: 1px solid var(--line);
+}
+.project-fact {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 12px 16px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+button.project-fact {
+  cursor: pointer;
+}
+button.project-fact:hover {
+  background: var(--bg-hover);
+}
+/* The repositories' head in the narrow column: its words wrap under the title, not in stacks. */
+.project-col .band-aside {
+  flex-wrap: wrap;
+  white-space: nowrap;
+}
+.project-fact-label {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.project-fact-value {
+  font-size: 17px;
+  font-weight: 600;
+}
+/* The work, wide; the brains and repositories, narrow. */
+.project-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 380px);
+  gap: 20px;
+  align-items: start;
+}
+.project-col {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+@media (max-width: 1000px) {
+  .project-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.project-finished {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.project-finished > .project-row {
+  flex: 1;
+  min-width: 0;
+}
