@@ -48,28 +48,22 @@ const snap = (...connections: HomeConnection[]): HomeSnapshot => ({
 beforeEach(() => useStore.setState({ notices: [] }));
 
 describe('PrBand', () => {
-  it('lists named reviews oldest first over all connections', () => {
+  it('lists my pull requests, and leaves the reviews that wait for me to Needs you', () => {
     installFakeApi();
     render(
       <PrBand
         snapshot={snap(
-          conn({ reviews: [pr(3)] }),
-          conn({
-            connectionId: 'c2',
-            name: 'fab',
-            reviews: [pr(1, { isDraft: true, conflicts: true })],
-          }),
+          conn({ reviews: [pr(3)], myPrs: [pr(5, { isDraft: true })] }),
         )}
       />,
     );
-    const list = screen.getByRole('region', { name: 'Reviews for me' });
-    const rows = within(list).getAllByRole('button', { name: /^!/ });
+    expect(screen.queryByRole('region', { name: 'Reviews for me' })).toBeNull();
+    const mine = screen.getByRole('region', { name: 'My pull requests' });
+    const rows = within(mine).getAllByRole('button', { name: /^!/ });
     expect(rows.map((r) => r.getAttribute('aria-label'))).toEqual([
-      expect.stringMatching(/^!1 PR 1/),
-      expect.stringMatching(/^!3 PR 3/),
+      expect.stringMatching(/^!5 PR 5/),
     ]);
     expect(within(rows[0]).getByText('Draft')).toBeTruthy();
-    expect(within(rows[0]).getByText('Conflicts')).toBeTruthy();
   });
 
   it('team requests are collapsed until opened', async () => {
@@ -109,7 +103,7 @@ describe('PrBand', () => {
     render(
       <PrBand
         snapshot={snap(
-          conn({ status: 'stale', reviews: [pr(1)] }),
+          conn({ status: 'stale', myPrs: [pr(1)] }),
           conn({
             connectionId: 'c2',
             name: 'fab',
@@ -119,15 +113,12 @@ describe('PrBand', () => {
         )}
       />,
     );
-    expect(screen.getByRole('button', { name: /^!1/ }).className).toContain(
-      'is-stale-data',
-    );
     expect(
       screen.getAllByText("Couldn't load pull requests for fab/Api"),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
   });
 
-  it('names a stale connection in both columns and hides the empty lines', () => {
+  it('names a stale connection and hides the empty line', () => {
     installFakeApi();
     render(
       <PrBand
@@ -142,8 +133,7 @@ describe('PrBand', () => {
     );
     expect(
       screen.getAllByText(/^Stale since \d\d:\d\d for uw\/Shellie: down$/),
-    ).toHaveLength(2);
-    expect(screen.queryByText('No reviews waiting.')).toBeNull();
+    ).toHaveLength(1);
     expect(screen.queryByText('No open pull requests.')).toBeNull();
   });
 
@@ -158,14 +148,13 @@ describe('PrBand', () => {
     );
     expect(
       screen.getAllByText("Couldn't load uw/Shellie: refused"),
-    ).toHaveLength(2);
-    expect(screen.queryByText('No reviews waiting.')).toBeNull();
+    ).toHaveLength(1);
+    expect(screen.queryByText('No open pull requests.')).toBeNull();
   });
 
   it('empty states', () => {
     installFakeApi();
     render(<PrBand snapshot={snap(conn({}))} />);
-    expect(screen.getByText('No reviews waiting.')).toBeTruthy();
     expect(screen.getByText('No open pull requests.')).toBeTruthy();
   });
 });

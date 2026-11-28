@@ -144,20 +144,20 @@ describe('Home page', () => {
     });
   });
 
-  it('the refused-token notice has a Settings button', async () => {
+  it('says a refused token in Needs you, leading to the project’s settings', async () => {
     useStore.setState({
       connections: [{ ...connection, status: 'unauthorized' }],
     });
     installFakeApi({ 'home:get': () => snapshot() });
     render(<Shell />);
+    const row = (await screen.findByText(/refused the token/)).closest('li')!;
     await userEvent.click(
-      await within(
-        (await screen.findByText(/refused the token/)) as HTMLElement,
-      ).findByRole('button', {
-        name: 'Settings',
-      }),
+      within(row).getByRole('button', { name: 'Update the token' }),
     );
-    expect(useStore.getState().screen.kind).toBe('settings');
+    expect(useStore.getState().screen).toMatchObject({
+      kind: 'settings',
+      scope: 'project',
+    });
   });
 
   it('hides rows of a connection that was removed', async () => {

@@ -12,7 +12,6 @@ import {
 } from '../test-helpers/dreamFixtures';
 import { useStore } from '../store';
 import { installFakeApi } from '../test-helpers/fakeApi';
-import { AwayBand } from '../components/dreams/AwayBand';
 import { DreamsScreen } from './DreamsScreen';
 import { activateProject, PROJECT_ID } from '../test-helpers/project';
 
@@ -348,14 +347,8 @@ describe('DreamsScreen: on', () => {
     });
     v.repos[1].state.result!.id = v.repos[0].state.result!.id;
     open(v);
-    render(
-      <>
-        <AwayBand />
-        <DreamsScreen />
-      </>,
-    );
+    render(<DreamsScreen />);
     await screen.findByRole('region', { name: 'Journal' });
-    await screen.findByRole('region', { name: 'While you were away' });
     expect(
       error.mock.calls.some((c) => String(c[0]).includes('same key')),
     ).toBe(false);

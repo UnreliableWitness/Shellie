@@ -26,19 +26,15 @@ import {
   useState,
   useMemo,
 } from 'react';
-import {
-  type PulseSnapshot,
-  type TaskSignal,
-  taskSignal,
-} from '../../shared/pulse';
-import type { Repo, TaskStatus, TaskView } from '../../shared/types';
+import { type PulseSnapshot, type TaskSignal } from '../../shared/pulse';
+import type { Repo, TaskView } from '../../shared/types';
 import { activeHome, activeWorkspaces } from '../../shared/workspaces';
 import { api, tryInvoke } from '../api';
 import { statusText } from '../connectionStatus';
 import { eur, plural } from '../format';
 import { JoinCard } from './brain/JoinCard';
 import { useProjectBrains } from '../hooks/useProjectBrains';
-import { usePulse } from '../hooks/usePulse';
+import { useSignals } from '../hooks/useTaskSignals';
 import { useTaskCosts } from '../hooks/useTaskCosts';
 import {
   activeConnection,
@@ -65,7 +61,6 @@ import { useNarrowWindow } from '../hooks/useNarrowWindow';
 import { modKey, WorkItemTypeIcon } from './ui';
 
 /** Tasks in these states have no PR story yet: a stale pulse must not mark them. */
-const NO_SIGNAL: TaskStatus[] = ['setting-up', 'setup-failed', 'finishing'];
 
 const AVATAR = ['#0078d4', '#8764b8', '#038387', '#ca5010', '#498205'];
 const avatarColor = (name: string) =>
@@ -94,26 +89,6 @@ function TypeIcon({ task, size = 16 }: { task: TaskView; size?: number }) {
   ) : (
     <Document16Regular className="navrow-blank" aria-label="Blank task" />
   );
-}
-
-/** What each open task's PRs and agents ask of the developer, read now. Null for a task with no PR story yet. */
-function useSignals(): {
-  pulse: PulseSnapshot | null;
-  signal: (t: TaskView) => TaskSignal | null;
-} {
-  const pulse = usePulse();
-  const attention = useStore((s) => s.attention);
-  const signal = (t: TaskView): TaskSignal | null =>
-    NO_SIGNAL.includes(t.status)
-      ? null
-      : taskSignal({
-          pulses: pulse?.tasks[t.id] ?? [],
-          agentBlocked: t.terminals.some((d) =>
-            [attention[d.id] ?? []].flat().some((e) => e.reason === 'blocked'),
-          ),
-          now: Date.now(),
-        });
-  return { pulse, signal };
 }
 
 /** The task's one mark. A blocked agent says what it asks for; a PR's trouble keeps its own story. */
