@@ -142,6 +142,7 @@ export type BrainChannels =
   | 'brain:refresh'
   | 'brain:run'
   | 'brain:resumeQueue'
+  | 'brain:stopJob'
   | 'brain:syncNow'
   | 'brain:share'
   | 'brain:joinLink'
@@ -188,7 +189,14 @@ export type BrainChannels =
 
 export type BrainRunner = Pick<
   BrainJobRunner,
-  'enqueue' | 'jobs' | 'running' | 'resume' | 'dropQueued' | 'held' | 'release'
+  | 'enqueue'
+  | 'jobs'
+  | 'running'
+  | 'resume'
+  | 'dropQueued'
+  | 'held'
+  | 'release'
+  | 'stopJob'
 >;
 
 export type BrainHandlerDeps = {
@@ -322,6 +330,49 @@ export function commitJobOutput(
     ]);
     if (status.trim())
       await git.run(brainDir, ['commit', '-q', '-m', message, '--', ...paths]);
+  });
+}
+
+/**
+ * The runner's `discard`: what a stopped job wrote is set aside, its output paths back as the last commit left them.
+ * Set aside in the brain's own git (a stash), not thrown away: a page edited by hand while the job ran can be got
+ * back. Sources and anything else in the folder are left alone.
+ */
+export function discardJobOutput(
+  git: GitClient,
+  brainDir: string,
+): Promise<void> {
+  return withBrainGit(brainDir, async () => {
+    const paths = await stageable(git, brainDir);
+    if (!paths.length) return;
+    // Only what changed: a pathspec git does not know (a new folder no file of is tracked) would refuse it all.
+    const changed = (
+      await git.run(brainDir, [
+        'status',
+        '--porcelain',
+        '-z',
+        '--untracked-files=all',
+        '--',
+        ...paths,
+      ])
+    )
+      .split('\0')
+      .filter((e) => e.length > 3)
+      .map((e) => e.slice(3));
+    if (!changed.length) return;
+    // The files come back as they were committed: no line-ending change (Windows' autocrlf) on pages put back.
+    await git.run(brainDir, [
+      '-c',
+      'core.autocrlf=false',
+      'stash',
+      'push',
+      '--include-untracked',
+      '-q',
+      '-m',
+      'Shellie: what a stopped job wrote',
+      '--',
+      ...changed,
+    ]);
   });
 }
 
@@ -1011,6 +1062,10 @@ export function createBrainHandlers(
       );
       changed(id);
       return { path: r.path };
+    },
+    'brain:stopJob': async (id, jobId) => {
+      brainOf(id);
+      return typeof jobId === 'string' && d.runner.stopJob(id, jobId);
     },
     'brain:resumeQueue': async (id) => {
       live(id);

@@ -311,8 +311,10 @@ describe('write jobs', () => {
       job({ id: 'b0', target: 'topic:Done', status: 'failed' }),
       job({ id: 'c', target: 'chapter:Orders', status: 'queued' }),
       job({ id: 'd', target: 'topic:Returns', status: 'failed' }),
+      job({ id: 'e', target: 'topic:Stopped one', status: 'stopped' }),
     ];
-    expect(openTopics(jobs).map((j) => j.id)).toEqual(['a', 'd']);
+    // A stopped one stays, to be written again.
+    expect(openTopics(jobs).map((j) => j.id)).toEqual(['a', 'd', 'e']);
   });
 
   it('labels what a write job is for', () => {

@@ -39,6 +39,18 @@ describe('activityRows', () => {
     ]);
   });
 
+  it('a stopped capture of a waiting source stands for it, to try again', () => {
+    const job = brainJob({
+      id: 's',
+      source: 'sources/a.md',
+      status: 'stopped',
+    });
+    const rows = activityRows([job], [src('sources/a.md')], null);
+    expect(rows).toEqual([
+      expect.objectContaining({ group: 'needs', source: 'sources/a.md', job }),
+    ]);
+  });
+
   it('a file put in by hand needs you, with no job', () => {
     const rows = activityRows(
       [],

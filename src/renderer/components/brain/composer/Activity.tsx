@@ -255,6 +255,23 @@ function ActivityLine({
     if (def) onTerminal?.(def);
   };
   const failed = job?.status === 'failed';
+  const stopped = job?.status === 'stopped';
+  // A job waiting or under way can be stopped; the book's sync and background passes run to their end.
+  const stoppable =
+    !!job &&
+    !isBookJob(job) &&
+    !job.background &&
+    (job.status === 'queued' ||
+      job.status === 'running' ||
+      job.status === 'paused');
+  const stop = () => {
+    if (!job) return;
+    trackBrain('stop-job');
+    void tryInvoke(
+      () => api().invoke('brain:stopJob', brain.id, job.id),
+      notify,
+    );
+  };
   return (
     <li className="list-row brain-job">
       <span className={`brain-status brain-status-${status} small`}>
@@ -279,6 +296,7 @@ function ActivityLine({
         {failed && reason && (
           <span className="brain-error small">{reason.text}</span>
         )}
+        {stopped && <span className="muted small">Nothing was changed.</span>}
         {sourceRow?.contents && (
           <span className="muted small brain-contents">
             {sourceRow.contents}
@@ -302,8 +320,13 @@ function ActivityLine({
             : `${changed.length} pages changed`}
         </button>
       )}
-      {/* A paused job runs again on Resume (Health); only a failed one is retried, never the book's: a retry would be a full sync. */}
-      {failed && job && !isBookJob(job) && (
+      {/* A paused job runs again on Resume (Health); a failed or stopped one is retried, never the book's: a retry would be a full sync. */}
+      {stoppable && (
+        <button type="button" className="btn btn-sm" onClick={stop}>
+          Stop
+        </button>
+      )}
+      {(failed || stopped) && job && !isBookJob(job) && (
         <button type="button" className="btn btn-sm" onClick={retry}>
           Try again
         </button>

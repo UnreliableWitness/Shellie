@@ -44,7 +44,12 @@ export function createSettleHooks(d: {
 
     afterJob: async (job: BrainJob): Promise<void> => {
       if (job.kind !== 'settle' || !job.conflict) return;
-      if (job.status !== 'done' && job.status !== 'failed') return;
+      if (
+        job.status !== 'done' &&
+        job.status !== 'failed' &&
+        job.status !== 'stopped'
+      )
+        return;
       const dir = d.brainDir(job.brainId);
       if (!dir) return;
       const id = job.conflict;
@@ -55,7 +60,9 @@ export function createSettleHooks(d: {
         ? null
         : job.status === 'done'
           ? NO_DECISION
-          : (job.error ?? 'failed');
+          : job.status === 'stopped'
+            ? 'Stopped'
+            : (job.error ?? 'failed');
       const file = await update(
         dir,
         (f) => {

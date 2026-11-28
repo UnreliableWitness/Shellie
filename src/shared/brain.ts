@@ -380,7 +380,8 @@ export type BrainJob = {
   brainId: string;
   kind: BrainJobKind;
   source: string | null;
-  status: 'queued' | 'running' | 'done' | 'failed' | 'paused';
+  /** `stopped`: by the person (Stop), which is not a failure; nothing it did was kept. */
+  status: 'queued' | 'running' | 'done' | 'failed' | 'paused' | 'stopped';
   startedAt: string | null;
   endedAt: string | null;
   sessionId: string | null;

@@ -76,6 +76,7 @@ import { dreamingOf } from './shared/dreams';
 import { opencodeModelList } from './main/dreams/models';
 import {
   commitJobOutput,
+  discardJobOutput,
   OUTSIDE_EDIT_MESSAGE,
 } from './main/brain/brainHandlers';
 import { telemetryEnv } from './main/usage/telemetryEnv';
@@ -1240,6 +1241,7 @@ async function boot(): Promise<void> {
     });
     const brainRunner = new BrainJobRunner({
       ...brainRunDeps,
+      discard: (id) => discardJobOutput(git, brainOf(id).path),
       commit: async (id, message, job) => {
         const b = brainOf(id);
         // Before the commit, so what a long read was written from is part of it.
