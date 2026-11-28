@@ -103,14 +103,15 @@ export function PrBand({ snapshot }: { snapshot: HomeSnapshot | null }) {
   const allOk =
     notes.length === 0 &&
     !(snapshot?.connections ?? []).some((c) => c.prsError);
+  // The reviews that wait for the owner are in Needs you; here what they opened, and the team's.
   return (
     <div className="home-split">
-      <Band title="Reviews for me">
-        {reviews.map((r) => (
-          <PrRow key={key(r)} row={r} kind="review" />
+      <Band title="My pull requests">
+        {mine.map((r) => (
+          <PrRow key={key(r)} row={r} kind="my-pr" />
         ))}
-        {reviews.length === 0 && allOk && (
-          <p className="muted">No reviews waiting.</p>
+        {mine.length === 0 && reviews.length === 0 && allOk && (
+          <p className="muted">No open pull requests.</p>
         )}
         {team.length > 0 && (
           <>
@@ -120,23 +121,13 @@ export function PrBand({ snapshot }: { snapshot: HomeSnapshot | null }) {
               aria-expanded={teamOpen}
               onClick={() => setTeamOpen(!teamOpen)}
             >
-              Team requests ({team.length})
+              Team reviews ({team.length})
             </button>
             {teamOpen &&
               team.map((r) => (
                 <PrRow key={key(r)} row={r} kind="team-review" />
               ))}
           </>
-        )}
-        {notes}
-        {errors}
-      </Band>
-      <Band title="My pull requests">
-        {mine.map((r) => (
-          <PrRow key={key(r)} row={r} kind="my-pr" />
-        ))}
-        {mine.length === 0 && allOk && (
-          <p className="muted">No open pull requests.</p>
         )}
         {notes}
         {errors}

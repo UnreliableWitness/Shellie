@@ -1,16 +1,16 @@
 import { ArrowClockwise16Regular } from '@fluentui/react-icons';
 import { useEffect, useMemo } from 'react';
-import { AwayBand } from '../components/dreams/AwayBand';
+import { SwitchedOffNotice } from '../components/dreams/SwitchedOffNotice';
+import { useDreams } from '../components/dreams/useDreams';
 import { Band } from '../components/home/Band';
+import { NeedsYouCard } from '../components/home/NeedsYouCard';
 import { GetStartedBand } from '../components/home/GetStartedBand';
 import { MoreLinks, PlacesBand } from '../components/home/PlacesBand';
 import { PrBand } from '../components/home/PrBand';
-import { ReadingBand } from '../components/reading/ReadingBand';
 import { SprintsBand } from '../components/home/SprintsBand';
 import { BudgetBand } from '../components/home/BudgetBand';
 import { StatsBand } from '../components/home/StatsBand';
 import { TasksBand } from '../components/home/TasksBand';
-import { WhatsNewBand } from '../components/home/WhatsNewBand';
 import { PageHeader } from '../components/ui';
 import { ago } from '../format';
 import { useClock } from '../hooks/useClock';
@@ -25,6 +25,12 @@ const CHIP_TEXT = {
   stale: 'stale',
   error: 'not connected',
 } as const;
+
+/** A dream that was switched off says so on Home, on its own: it is not a thing to deal with in a line. */
+function HomeDreamOff() {
+  const view = useDreams();
+  return view ? <SwitchedOffNotice view={view} /> : null;
+}
 
 export function HomeScreen() {
   const { snapshot: raw, refreshing, refresh } = useHome();
@@ -48,7 +54,6 @@ export function HomeScreen() {
     for (const c of snapshot?.connections ?? []) loadTypes(c.connectionId);
   }, [snapshot, loadTypes]);
   const byId = new Map(snapshot?.connections.map((c) => [c.connectionId, c]));
-  const refused = connections.filter((c) => c.status === 'unauthorized');
   return (
     <div className="page home">
       <PageHeader
@@ -102,22 +107,12 @@ export function HomeScreen() {
           </>
         }
       />
-      {refused.map((c) => (
-        <p key={c.id} className="home-warning" role="status">
-          Azure DevOps refused the token for {c.name}/{c.project}. Update it in{' '}
-          <button type="button" onClick={() => go({ kind: 'settings' })}>
-            Settings
-          </button>
-          .
-        </p>
-      ))}
       <div className="home-bands">
-        <WhatsNewBand />
         <GetStartedBand />
-        <AwayBand />
+        <HomeDreamOff />
+        <NeedsYouCard snapshot={snapshot} />
         <PlacesBand />
         <TasksBand snapshot={snapshot} />
-        <ReadingBand />
         {connections.length > 0 && (
           <>
             {snapshot ? (

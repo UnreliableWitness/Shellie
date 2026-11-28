@@ -422,3 +422,79 @@
 .home-more button:hover {
   color: var(--text);
 }
+
+/* Needs you: what waits for the owner, at the top of Home. */
+.home-needs {
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+.home-needs-head {
+  padding: 10px 14px;
+}
+.home-needs-title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.home-needs-none {
+  margin: 0;
+  padding: 0 14px 12px;
+}
+.home-needs-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.home-need {
+  border-top: 1px solid var(--line);
+}
+.home-need-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 64px 96px 24px;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+}
+.home-need-kind {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.home-need.is-shellie .home-need-kind,
+.home-need.is-task .home-need-kind {
+  color: var(--warn);
+}
+.home-need-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.home-need-x {
+  width: 24px;
+  height: 24px;
+}
+.home-need-when {
+  text-align: right;
+}
+.home-need-row > .btn {
+  justify-self: end;
+}
+/* A version's notes, under its row. */
+.home-need-more h3 {
+  margin: 6px 0 2px;
+  font-size: 12px;
+}
+.home-need-more {
+  padding: 0 14px 10px 90px;
+}
+.home-need-more ul {
+  margin: 0 0 6px;
+  padding-left: 18px;
+}
+.home-needs-more {
+  margin: 4px 14px 10px;
+}
