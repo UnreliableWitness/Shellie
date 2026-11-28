@@ -1089,6 +1089,7 @@ const FOLLOWS_PROJECT: ReadonlySet<Screen['kind']> = new Set([
   'home',
   'sprint',
   'week',
+  'cost',
   'dreams',
   'project',
   'settings',

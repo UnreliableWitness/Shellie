@@ -105,7 +105,7 @@ export function PrBand({ snapshot }: { snapshot: HomeSnapshot | null }) {
     !(snapshot?.connections ?? []).some((c) => c.prsError);
   // The reviews that wait for the owner are in Needs you; here what they opened, and the team's.
   return (
-    <div className="home-split">
+    <>
       <Band title="My pull requests">
         {mine.map((r) => (
           <PrRow key={key(r)} row={r} kind="my-pr" />
@@ -132,6 +132,6 @@ export function PrBand({ snapshot }: { snapshot: HomeSnapshot | null }) {
         {notes}
         {errors}
       </Band>
-    </div>
+    </>
   );
 }

@@ -1,12 +1,14 @@
-import { useHomeStats } from '../../hooks/useHomeStats';
+import { useSignals } from '../../hooks/useTaskSignals';
+import { taskMark } from '../../taskMark';
+import type { TaskSignal } from '../../../shared/pulse';
 import { railTag } from '../railTag';
 import type { AgentId } from '../../../shared/agents';
-import type { HomeItem, HomeSnapshot } from '../../../shared/home';
+import type { HomeItem, HomeSnapshot, HomeStats } from '../../../shared/home';
 import type { TaskView } from '../../../shared/types';
 import { taskConnectionId } from '../../../shared/workspaces';
 import { eur, formatDuration } from '../../format';
 import { useTaskCosts } from '../../hooks/useTaskCosts';
-import { upNext } from '../../homeView';
+import { daysLeft, upNext } from '../../homeView';
 import { reposForConnection, useStartTask } from '../../startTask';
 import { useStore } from '../../store';
 import { taskStatusOf } from '../../taskStatus';
@@ -19,13 +21,30 @@ import { Band } from './Band';
 const NO_REPO = 'Link a repo to this project in Settings to start a task';
 
 /** A task as one row: its tag, its title, its state in a word, its time today and its cost so far. */
-function TaskRow({ task, today }: { task: TaskView; today: number }) {
+function TaskRow({
+  task,
+  today,
+  signal,
+}: {
+  task: TaskView;
+  today: number;
+  signal: TaskSignal | null;
+}) {
   const openTask = useStore((s) => s.openTask);
   const repos = useStore((s) => s.repos);
   const connections = useStore((s) => s.connections);
   const cost = useTaskCosts([task.id])[task.id] ?? 0;
   const attention = task.status === 'setup-failed' || task.worktreeMissing;
   const status = taskStatusOf(task);
+  // The nav's mark when the task has one (what it waits for); its status otherwise.
+  const mark = taskMark(task, signal);
+  const state = mark?.label ?? status.label;
+  const tone =
+    mark?.kind === 'waits' || mark?.kind === 'broken'
+      ? 'is-waits'
+      : mark?.kind === 'merged'
+        ? 'is-merged'
+        : '';
   const connection = connections.find(
     (c) => c.id === taskConnectionId(task, repos),
   );
@@ -37,7 +56,7 @@ function TaskRow({ task, today }: { task: TaskView; today: number }) {
     <button
       type="button"
       className={attention ? 'home-row is-attention' : 'home-row'}
-      aria-label={`${label}, ${attention ? 'needs attention' : status.label}${connection ? `, ${connection.name}/${connection.project}` : ''}${today > 0 ? `, ${formatDuration(today)} today` : ''}${cost > 0 ? `, ${eur(cost)}` : ''}`}
+      aria-label={`${label}, ${state}${connection ? `, ${connection.name}/${connection.project}` : ''}${today > 0 ? `, ${formatDuration(today)} today` : ''}${cost > 0 ? `, ${eur(cost)}` : ''}`}
       onClick={() => {
         track('home.clicked', { band: 'task' });
         openTask(task.id);
@@ -45,14 +64,16 @@ function TaskRow({ task, today }: { task: TaskView; today: number }) {
     >
       <span className="mono muted home-row-tag">{railTag(task)}</span>
       <span className="home-row-title">{title}</span>
-      <span className="small home-row-state">
-        <span className="dot" style={{ background: status.color }} />{' '}
-        {attention ? 'Needs attention' : status.label}
+      <span className={`small home-row-state ${tone}`}>
+        {!mark && <span className="dot" style={{ background: status.color }} />}{' '}
+        {state}
       </span>
       <span className="mono muted small home-row-num">
         {today > 0 ? formatDuration(today) : '–'}
       </span>
-      <span className="mono small home-row-num">{eur(cost)}</span>
+      <span className="mono small home-row-num">
+        {cost > 0 ? eur(cost) : '–'}
+      </span>
     </button>
   );
 }
@@ -114,9 +135,10 @@ function UpNextRow({
   );
 }
 
-export function TasksBand() {
+export function TasksBand({ today }: { today?: HomeStats | null }) {
   const tasks = useStore((s) => s.tasks);
-  const today = useHomeStats('today');
+  const go = useStore((s) => s.go);
+  const { signal } = useSignals();
   const open = tasks
     .filter((t) => t.status !== 'done')
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -127,9 +149,25 @@ export function TasksBand() {
     >
       <div className="home-rows">
         {open.map((t) => (
-          <TaskRow key={t.id} task={t} today={today?.activeByTask[t.id] ?? 0} />
+          <TaskRow
+            key={t.id}
+            task={t}
+            today={today?.activeByTask[t.id] ?? 0}
+            signal={signal(t)}
+          />
         ))}
-        {open.length === 0 && <p className="muted">No open tasks.</p>}
+        {open.length === 0 && (
+          <p className="muted home-rows-none">
+            No open tasks.{' '}
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => go({ kind: 'new-task' })}
+            >
+              New task
+            </button>
+          </p>
+        )}
       </div>
     </Band>
   );
@@ -141,16 +179,25 @@ export function UpNextBand({ snapshot }: { snapshot: HomeSnapshot | null }) {
   const repos = useStore((s) => s.repos);
   const go = useStore((s) => s.go);
   const types = useWorkItemTypes((s) => s.byConnection);
-  const next = upNext(snapshot, tasks, repos, (connectionId, type, state) => {
-    const e = types[connectionId];
-    return e?.status === 'ok'
-      ? stateMeta(e.types.get(type.toLowerCase()), state)?.category
-      : undefined;
-  });
+  const next = upNext(
+    snapshot,
+    tasks,
+    repos,
+    (connectionId, type, state) => {
+      const e = types[connectionId];
+      return e?.status === 'ok'
+        ? stateMeta(e.types.get(type.toLowerCase()), state)?.category
+        : undefined;
+    },
+    5,
+  );
   if (next.length === 0) return null;
+  // The soonest sprint's name and how long it has left.
+  const sprint = next[0].sprint;
+  const left = daysLeft(sprint.finishDate);
   return (
     <Band
-      title="Up next"
+      title={['Up next', sprint.name, left].filter(Boolean).join(' · ')}
       aside={
         <button
           type="button"

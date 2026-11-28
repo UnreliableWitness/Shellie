@@ -48,8 +48,17 @@ export function upNext(
   repos: Pick<Repo, 'id' | 'connectionId'>[],
   categoryOf: CategoryOf,
   limit = 3,
-): { connectionId: string; item: HomeItem }[] {
-  const out: { connectionId: string; item: HomeItem; end: string }[] = [];
+): {
+  connectionId: string;
+  item: HomeItem;
+  sprint: { name: string; finishDate: string | null };
+}[] {
+  const out: {
+    connectionId: string;
+    item: HomeItem;
+    end: string;
+    sprint: { name: string; finishDate: string | null };
+  }[] = [];
   for (const c of snapshot?.connections ?? [])
     for (const s of c.sprints)
       for (const item of s.items)
@@ -64,11 +73,12 @@ export function upNext(
             connectionId: c.connectionId,
             item,
             end: s.finishDate ?? '9',
+            sprint: { name: s.name, finishDate: s.finishDate },
           });
   return out
     .sort((a, b) => a.end.localeCompare(b.end))
     .slice(0, limit)
-    .map(({ connectionId, item }) => ({ connectionId, item }));
+    .map(({ connectionId, item, sprint }) => ({ connectionId, item, sprint }));
 }
 
 /** My items of a sprint by state category, and their spent and estimated time (the Sprint page's rules per item). */

@@ -7,6 +7,7 @@ import { NeedsYouCard } from '../components/home/NeedsYouCard';
 import { GetStartedBand } from '../components/home/GetStartedBand';
 import { PrBand } from '../components/home/PrBand';
 import { HomeSide } from '../components/home/HomeSide';
+import { useHomeStats } from '../hooks/useHomeStats';
 import { TasksBand, UpNextBand } from '../components/home/TasksBand';
 import { PageHeader } from '../components/ui';
 import { ago } from '../format';
@@ -31,6 +32,8 @@ function HomeDreamOff() {
 
 export function HomeScreen() {
   const { snapshot: raw, refreshing, refresh } = useHome();
+  // Asked once for the page: My tasks and the side both show today.
+  const today = useHomeStats('today');
   useClock(60_000);
   const connections = useStore((s) => s.connections);
   // A removed connection's rows stay in the cached snapshot until the next rebuild; show none of them.
@@ -111,7 +114,7 @@ export function HomeScreen() {
         {/* What I work on, wide; what it costs and where to go, narrow. Under 1000 px the side goes under. */}
         <div className="home-cols">
           <div className="home-work">
-            <TasksBand />
+            <TasksBand today={today} />
             {connections.length > 0 && <UpNextBand snapshot={snapshot} />}
             {connections.length > 0 &&
               (snapshot ? (
@@ -122,7 +125,7 @@ export function HomeScreen() {
                 </Band>
               ))}
           </div>
-          <HomeSide />
+          <HomeSide today={today} />
         </div>
       </div>
     </div>

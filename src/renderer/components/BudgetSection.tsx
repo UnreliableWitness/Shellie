@@ -17,9 +17,9 @@ const NAMES: Record<Vendor, string> = { claude: 'Claude', copilot: 'Copilot' };
 const KEYS = { claude: 'claudeBudget', copilot: 'copilotBudget' } as const;
 const HELP: Record<Vendor, string> = {
   claude:
-    'Your monthly Claude budget from your company. Home shows the spend of Claude Code and OpenCode (Anthropic) on this computer against it.',
+    'Your monthly Claude budget from your company. Home and the Cost page show the spend of Claude Code and OpenCode (Anthropic) on this computer against it.',
   copilot:
-    'Your monthly GitHub Copilot budget. Home shows the spend of Copilot CLI and OpenCode (GitHub Copilot) on this computer against it, including Claude models used through Copilot.',
+    'Your monthly GitHub Copilot budget. Home and the Cost page show the spend of Copilot CLI and OpenCode (GitHub Copilot) on this computer against it, including Claude models used through Copilot.',
 };
 
 const toDraft = (b: BudgetSettings): Draft => ({
@@ -248,7 +248,7 @@ export function BudgetSection({
                 id={`user-budget-${vendor}-alerts`}
                 category="Budgets"
                 title={`${name} warnings`}
-                description="Which warnings Home shows for this budget."
+                description="Which warnings the Cost page shows for this budget."
                 keywords={['alerts', '80%', 'forecast', 'used up']}
                 modified={alertsChanged}
                 onReset={() =>

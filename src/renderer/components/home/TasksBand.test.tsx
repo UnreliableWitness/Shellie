@@ -100,25 +100,27 @@ describe('TasksBand', () => {
   });
 
   it('shows each task as a row: its tag, title, state, time today and cost', async () => {
-    installFakeApi({
-      'home:stats': (period) => ({
-        period,
-        from: '',
-        to: '',
-        costEur: 0,
-        costByTool: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
-        costByConnection: [],
-        activeSeconds: 6000,
-        activeByTask: { t1: 6000 },
-        agentSeconds: 0,
-        accuracy: null,
-        accuracyTasks: 0,
-        tasksFinished: 0,
-        prsOpened: 0,
-      }),
-    });
+    installFakeApi();
     useStore.setState({ tasks: [task({})] });
-    render(<TasksBand />);
+    render(
+      <TasksBand
+        today={{
+          period: 'today',
+          from: '',
+          to: '',
+          costEur: 0,
+          costByTool: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
+          costByConnection: [],
+          activeSeconds: 6000,
+          activeByTask: { t1: 6000 },
+          agentSeconds: 0,
+          accuracy: null,
+          accuracyTasks: 0,
+          tasksFinished: 0,
+          prsOpened: 0,
+        }}
+      />,
+    );
     const row = await screen.findByRole('button', {
       name: /Issue 42 Login loop/,
     });
@@ -126,6 +128,8 @@ describe('TasksBand', () => {
     expect(row).toHaveTextContent('Login loop');
     expect(await screen.findByText('1h 40m')).toBeInTheDocument();
     expect(screen.queryByRole('group', { name: 'Up next' })).toBeNull();
+    // No cost yet: a dash, as for time.
+    expect(row.querySelectorAll('.home-row-num')[1]).toHaveTextContent('–');
   });
 
   it('marks a failed setup and lands on Setup', async () => {
@@ -133,7 +137,7 @@ describe('TasksBand', () => {
     useStore.setState({ tasks: [task({ status: 'setup-failed' })] });
     render(<TasksBand />);
     const card = await screen.findByRole('button', {
-      name: /needs attention/,
+      name: /Setup failed/,
     });
     await userEvent.click(card);
     expect(useStore.getState().screen).toEqual({
@@ -253,9 +257,20 @@ describe('TasksBand', () => {
     expect(start.getAttribute('aria-disabled')).toBe('true');
   });
 
-  it('empty state', async () => {
+  it('empty state, with the way to a new task', async () => {
     installFakeApi();
     render(<TasksBand />);
     expect(await screen.findByText('No open tasks.')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'New task' }));
+    expect(useStore.getState().screen).toEqual({ kind: 'new-task' });
+  });
+
+  it('says what a task waits for in the nav’s words', async () => {
+    installFakeApi();
+    useStore.setState({ tasks: [task({ worktreeMissing: true })] });
+    render(<TasksBand />);
+    expect(
+      await screen.findByText('Worktree folder missing'),
+    ).toBeInTheDocument();
   });
 });

@@ -113,6 +113,7 @@ export function globalCommands(s: Store): Command[] {
     place('goto.home'),
     place('goto.sprint'),
     place('goto.week'),
+    place('goto.cost'),
     ...(connection
       ? [
           {

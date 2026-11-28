@@ -630,3 +630,22 @@
 .home-side-places button:hover {
   color: var(--link);
 }
+
+.home-side-bar.is-over > div {
+  background: var(--red);
+}
+.home-side-note {
+  margin: 0;
+}
+
+.home-row-state.is-waits {
+  color: var(--warn);
+}
+.home-row-state.is-merged {
+  color: var(--green);
+}
+.home-rows-none {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}

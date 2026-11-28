@@ -46,7 +46,15 @@ describe('HomeSide', () => {
       'budget:get': (vendor) =>
         vendor === 'claude' ? budget(62, 100) : budget(5, null),
     });
-    render(<HomeSide />);
+    render(
+      <HomeSide
+        today={stats({
+          period: 'today',
+          activeSeconds: 7200,
+          agentSeconds: 18_600,
+        })}
+      />,
+    );
     const cost = await screen.findByRole('region', { name: 'AI cost' });
     expect(await within(cost).findByText('€212.40')).toBeInTheDocument();
     expect(within(cost).getByText('in Shellie’s tasks')).toBeInTheDocument();
@@ -60,13 +68,72 @@ describe('HomeSide', () => {
     expect(useStore.getState().screen).toEqual({ kind: 'cost' });
   });
 
+  it('shows a budget over its amount in red, the bar full, and says what the budget counts', async () => {
+    installFakeApi({
+      'home:stats': (period) => stats({ period }),
+      'budget:get': (vendor) =>
+        vendor === 'claude' ? budget(955, 100) : budget(0, null),
+    });
+    render(
+      <HomeSide
+        today={stats({
+          period: 'today',
+          activeSeconds: 7200,
+          agentSeconds: 18_600,
+        })}
+      />,
+    );
+    const cost = await screen.findByRole('region', { name: 'AI cost' });
+    const bar = await within(cost).findByRole('meter');
+    expect(bar).toHaveAttribute('aria-valuenow', '100');
+    expect(bar).toHaveAttribute('aria-valuetext', '955% of the budget');
+    expect(bar).toHaveClass('is-over');
+    expect(within(cost).getByText('955%')).toHaveClass('text-red');
+    expect(
+      within(cost).getByText(
+        'Budgets count all use this month, not only tasks',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('follows a budget change', async () => {
+    let spent = 10;
+    const a = installFakeApi({
+      'home:stats': (period) => stats({ period }),
+      'budget:get': (vendor) =>
+        vendor === 'claude' ? budget(spent, 100) : budget(0, null),
+    });
+    render(
+      <HomeSide
+        today={stats({
+          period: 'today',
+          activeSeconds: 7200,
+          agentSeconds: 18_600,
+        })}
+      />,
+    );
+    const cost = await screen.findByRole('region', { name: 'AI cost' });
+    expect(await within(cost).findByText('10%')).toBeInTheDocument();
+    spent = 40;
+    a.emit('budget:changed', {} as never);
+    expect(await within(cost).findByText('40%')).toBeInTheDocument();
+  });
+
   it('says today’s time, yours and the agents’, and leads to Week', async () => {
     installFakeApi({
       'home:stats': (period) =>
         stats({ period, activeSeconds: 7200, agentSeconds: 18_600 }),
       'budget:get': () => budget(0, null),
     });
-    render(<HomeSide />);
+    render(
+      <HomeSide
+        today={stats({
+          period: 'today',
+          activeSeconds: 7200,
+          agentSeconds: 18_600,
+        })}
+      />,
+    );
     const time = await screen.findByRole('region', { name: 'Time today' });
     expect(await within(time).findByText('2h')).toBeInTheDocument();
     expect(within(time).getByText(/5h 10m agents/)).toBeInTheDocument();
@@ -81,7 +148,15 @@ describe('HomeSide', () => {
       'home:stats': (period) => stats({ period }),
       'budget:get': () => budget(0, null),
     });
-    render(<HomeSide />);
+    render(
+      <HomeSide
+        today={stats({
+          period: 'today',
+          activeSeconds: 7200,
+          agentSeconds: 18_600,
+        })}
+      />,
+    );
     const places = await screen.findByRole('navigation', { name: 'Places' });
     for (const name of ['Sprint', 'Week', 'Secrets', 'Settings'])
       expect(
@@ -101,7 +176,15 @@ describe('HomeSide', () => {
     useStore.setState({
       settings: { onboarding: { dismissedAt: null } } as never,
     });
-    render(<HomeSide />);
+    render(
+      <HomeSide
+        today={stats({
+          period: 'today',
+          activeSeconds: 7200,
+          agentSeconds: 18_600,
+        })}
+      />,
+    );
     const places = await screen.findByRole('navigation', { name: 'Places' });
     await userEvent.click(
       within(places).getByRole('button', { name: /^Get started/ }),

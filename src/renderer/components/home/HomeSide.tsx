@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react';
-import type { BudgetView } from '../../../shared/budgetView';
 import { formatDuration } from '../../../shared/time';
-import { api } from '../../api';
+import { useBudget } from '../../hooks/useBudget';
 import { eur } from '../../format';
+import type { HomeStats } from '../../../shared/home';
 import { useHomeStats } from '../../hooks/useHomeStats';
 import { useProjectBrains } from '../../hooks/useProjectBrains';
 import { activeConnection, useStore } from '../../store';
@@ -15,24 +14,9 @@ const VENDORS = [
   { vendor: 'copilot', name: 'Copilot budget' },
 ] as const;
 
-/** This month's budget per vendor; a vendor with no budget set is left out. */
+/** This month's budget per vendor, kept up to date (`budget:changed`); a vendor with no budget set is left out. */
 function useBudgets(): { name: string; pct: number }[] {
-  const [views, setViews] = useState<(BudgetView | null)[]>([null, null]);
-  useEffect(() => {
-    let live = true;
-    void Promise.all(
-      VENDORS.map(({ vendor }) =>
-        api()
-          .invoke('budget:get', vendor, 0)
-          .catch(() => null),
-      ),
-    ).then((v) => {
-      if (live) setViews(v);
-    });
-    return () => {
-      live = false;
-    };
-  }, []);
+  const views = [useBudget('claude', 0), useBudget('copilot', 0)];
   return VENDORS.flatMap(({ name }, i) => {
     const v = views[i];
     return v && v.budgetEur
@@ -42,16 +26,15 @@ function useBudgets(): { name: string; pct: number }[] {
 }
 
 /** Home's side column: the month's AI cost and budgets, today's time, and the places, each one click from its page. */
-export function HomeSide() {
+export function HomeSide({ today }: { today: HomeStats | null }) {
   const go = useStore((s) => s.go);
   const month = useHomeStats('month');
-  const today = useHomeStats('today');
   const budgets = useBudgets();
   const connection = useStore(activeConnection);
   const sprint = useStore((s) =>
     connection ? s.sprints[connection.id]?.sprint.iteration?.name : undefined,
   );
-  const { brains } = useProjectBrains();
+  const { brains, toRead } = useProjectBrains();
   const firstSteps = useStore(
     (s) => s.settings?.onboarding.dismissedAt === null,
   );
@@ -78,7 +61,7 @@ export function HomeSide() {
       ...brains.map((b) => ({
         key: `brain-${b.id}`,
         name: b.name,
-        line: 'Brain',
+        line: toRead.has(b.id) ? 'Something to read' : 'Brain',
         go: () => go({ kind: 'brain', brainId: b.id }),
       })),
       ...(project !== null
@@ -88,7 +71,7 @@ export function HomeSide() {
               name: 'Dreams',
               line:
                 waiting > 0
-                  ? `${waiting} to review`
+                  ? `${waiting} ${waiting === 1 ? 'dream' : 'dreams'} to review`
                   : view
                     ? navLine(view).line
                     : undefined,
@@ -102,7 +85,10 @@ export function HomeSide() {
               key: 'project',
               name: 'Project',
               line: connection.project,
-              go: () => go({ kind: 'project' }),
+              go: () => {
+                go({ kind: 'project' });
+                track('project.open', { from: 'home' });
+              },
             },
           ]
         : []),
@@ -160,13 +146,21 @@ export function HomeSide() {
               aria-label={b.name}
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-valuenow={b.pct}
-              className="home-side-bar"
+              aria-valuenow={Math.min(100, b.pct)}
+              aria-valuetext={`${b.pct}% of the budget`}
+              className={
+                b.pct > 100 ? 'home-side-bar is-over' : 'home-side-bar'
+              }
             >
               <div style={{ width: `${Math.min(100, b.pct)}%` }} />
             </div>
           </div>
         ))}
+        {budgets.length > 0 && (
+          <p className="muted small home-side-note">
+            Budgets count all use this month, not only tasks
+          </p>
+        )}
       </section>
       <section aria-label="Time today" className="home-side-card">
         <div className="home-side-head">
