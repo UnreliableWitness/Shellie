@@ -84,11 +84,13 @@ export function activityRows(
       seen.add(path);
     }
     const waiting = path !== null && needs.has(path);
-    // A waiting source shows its newest failed capture (Retry keeps that capture's model).
+    // A waiting source shows its newest failed or stopped capture (Try again keeps that capture's model).
     const job = waiting
       ? (jobs.find(
           (x) =>
-            x.kind === 'capture' && x.source === path && x.status === 'failed',
+            x.kind === 'capture' &&
+            x.source === path &&
+            (x.status === 'failed' || x.status === 'stopped'),
         ) ?? null)
       : j;
     rows.push({

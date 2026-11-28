@@ -1112,4 +1112,76 @@ describe('stopJob', () => {
     // No lint after a stopped capture; the next one ran.
     expect(r.jobs('b').find((j) => j.id === next.id)?.status).toBe('done');
   });
+
+  it('stops a job that is about to start, before its lock is taken: it never runs', async () => {
+    dirs = { b: await mk('b') };
+    const r = runner();
+    const job = r.enqueue('b', 'capture', 'sources/a.md');
+    expect(r.stopJob('b', job.id)).toBe(true);
+    await idle(r, 'b');
+    expect(r.jobs('b').find((j) => j.id === job.id)?.status).toBe('stopped');
+    expect(calls).toEqual([]);
+  });
+
+  it('cannot stop a job whose result is being kept: it ends done', async () => {
+    dirs = { b: await mk('b') };
+    let stopAnswer: boolean | null = null;
+    let r: BrainJobRunner;
+    const id: { job: string } = { job: '' };
+    r = runner({
+      commit: async (brainId, message) => {
+        stopAnswer = r.stopJob(brainId, id.job);
+        commits.push([brainId, message]);
+      },
+    });
+    id.job = r.enqueue('b', 'lint').id;
+    await idle(r, 'b');
+    expect(stopAnswer).toBe(false);
+    expect(r.jobs('b').find((j) => j.id === id.job)?.status).toBe('done');
+  });
+
+  it('stops a job held back during beforeJob for good: it does not come back', async () => {
+    dirs = { b: await mk('b') };
+    let ready = true;
+    let r: BrainJobRunner;
+    const id: { job: string } = { job: '' };
+    r = runner({
+      ready: () => ready,
+      beforeJob: async (brainId) => {
+        r.stopJob(brainId, id.job);
+        ready = false;
+      },
+    });
+    id.job = r.enqueue('b', 'lint').id;
+    await idle(r, 'b');
+    expect(r.jobs('b').find((j) => j.id === id.job)?.status).toBe('stopped');
+    ready = true;
+    r.release('b');
+    await idle(r, 'b');
+    expect(calls).toEqual([]);
+  });
+
+  it('lets the queue go on when the last job paused at the cap is stopped', async () => {
+    dirs = { b: await mk('b') };
+    tokens = 600_000;
+    const r = runner();
+    const paused = r.enqueue('b', 'lint');
+    await vi.waitFor(() => expect(r.jobs('b')[0].status).toBe('paused'));
+    tokens = 0;
+    expect(r.stopJob('b', paused.id)).toBe(true);
+    const next = r.enqueue('b', 'lint');
+    await idle(r, 'b');
+    expect(r.jobs('b').find((j) => j.id === next.id)?.status).toBe('done');
+  });
+
+  it('lets stopped jobs go from the list like finished ones', async () => {
+    dirs = { b: await mk('b') };
+    tokens = 600_000;
+    const r = runner();
+    for (let i = 0; i < 60; i++) {
+      const j = r.enqueue('b', 'lint');
+      r.stopJob('b', j.id);
+    }
+    expect(r.jobs('b').length).toBeLessThanOrEqual(50);
+  });
 });

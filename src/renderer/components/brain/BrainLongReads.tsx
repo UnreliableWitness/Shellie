@@ -269,7 +269,9 @@ export function BrainLongReads({
                           ? writeStatus(w.job)
                           : w?.job.status === 'failed'
                             ? failedLine
-                            : 'No long read yet'}
+                            : w?.job.status === 'stopped'
+                              ? writeStatus(w.job)
+                              : 'No long read yet'}
                       </span>
                       {w?.pending && (
                         <button
@@ -323,16 +325,18 @@ export function BrainLongReads({
                     Stop
                   </button>
                 )}
-                {canWrite && j.status === 'failed' && j.target && (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    aria-label={`Write a long read on ${j.target.slice('topic:'.length)}`}
-                    onClick={() => void write(j.target ?? '', 'topic')}
-                  >
-                    Write
-                  </button>
-                )}
+                {canWrite &&
+                  (j.status === 'failed' || j.status === 'stopped') &&
+                  j.target && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      aria-label={`Write a long read on ${j.target.slice('topic:'.length)}`}
+                      onClick={() => void write(j.target ?? '', 'topic')}
+                    >
+                      Write
+                    </button>
+                  )}
               </div>
             </li>
           ))}

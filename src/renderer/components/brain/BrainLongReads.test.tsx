@@ -56,7 +56,7 @@ const reads: BrainReads = {
 };
 const write = (
   target: string,
-  status: 'queued' | 'running' | 'paused' | 'failed',
+  status: 'queued' | 'running' | 'paused' | 'failed' | 'stopped',
 ) => brainJob({ id: target, kind: 'write', source: null, target, status });
 
 function show(over: Partial<React.ComponentProps<typeof BrainLongReads>> = {}) {
@@ -285,6 +285,27 @@ describe('BrainLongReads', () => {
     expect(
       calls.filter((c) => c.channel === 'brain:stopJob').map((c) => c.args[0]),
     ).toEqual(['b1', 'b1']);
+  });
+
+  it('a stopped long read says so, and can be written again', () => {
+    show({
+      jobs: [
+        write('topic:Stock counts', 'stopped'),
+        write('chapter:Returns', 'stopped'),
+      ],
+    });
+    expect(
+      within(section('Later')).getByText('Stopped. Nothing was written.'),
+    ).toBeInTheDocument();
+    expect(
+      within(section('Foundations')).getByText('Stopped. Nothing was written.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Write a long read on Stock counts' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Write a long read on Returns' }),
+    ).toBeInTheDocument();
   });
 
   it('asks for a long read on a topic, and shows it while it is written', async () => {

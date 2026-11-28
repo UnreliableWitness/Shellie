@@ -334,8 +334,9 @@ export function commitJobOutput(
 }
 
 /**
- * The runner's `discard`: what a stopped job wrote goes, its output paths back as the last commit left them (new
- * files there removed). Sources and anything else in the folder are left alone.
+ * The runner's `discard`: what a stopped job wrote is set aside, its output paths back as the last commit left them.
+ * Set aside in the brain's own git (a stash), not thrown away: a page edited by hand while the job ran can be got
+ * back. Sources and anything else in the folder are left alone.
  */
 export function discardJobOutput(
   git: GitClient,
@@ -344,12 +345,31 @@ export function discardJobOutput(
   return withBrainGit(brainDir, async () => {
     const paths = await stageable(git, brainDir);
     if (!paths.length) return;
-    const tracked = (await git.run(brainDir, ['ls-files', '--', ...paths]))
-      .split('\n')
-      .filter(Boolean);
-    if (tracked.length)
-      await git.run(brainDir, ['checkout', 'HEAD', '--', ...paths]);
-    await git.run(brainDir, ['clean', '-f', '-d', '-q', '--', ...paths]);
+    // Only what changed: a pathspec git does not know (a new folder no file of is tracked) would refuse it all.
+    const changed = (
+      await git.run(brainDir, [
+        'status',
+        '--porcelain',
+        '-z',
+        '--untracked-files=all',
+        '--',
+        ...paths,
+      ])
+    )
+      .split('\0')
+      .filter((e) => e.length > 3)
+      .map((e) => e.slice(3));
+    if (!changed.length) return;
+    await git.run(brainDir, [
+      'stash',
+      'push',
+      '--include-untracked',
+      '-q',
+      '-m',
+      'Shellie: what a stopped job wrote',
+      '--',
+      ...changed,
+    ]);
   });
 }
 

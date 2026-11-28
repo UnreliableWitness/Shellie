@@ -87,7 +87,9 @@ export function openTopics(jobs: BrainJob[]): BrainJob[] {
     if (j.kind !== 'write' || !j.target?.startsWith('topic:')) return false;
     if (seen.has(j.target)) return false;
     seen.add(j.target);
-    return IN_FLIGHT.has(j.status) || j.status === 'failed';
+    return (
+      IN_FLIGHT.has(j.status) || j.status === 'failed' || j.status === 'stopped'
+    );
   });
 }
 
@@ -97,7 +99,9 @@ export const writeStatus = (job: BrainJob): string =>
     ? 'Writing…'
     : job.status === 'paused'
       ? 'Paused: daily token cap'
-      : 'Queued';
+      : job.status === 'stopped'
+        ? 'Stopped. Nothing was written.'
+        : 'Queued';
 
 /** What a write job is for, as Activity says it: the chapter, the topic, or the long read it brings up to date. */
 export function writeLabel(target: string): string {

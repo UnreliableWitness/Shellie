@@ -331,7 +331,12 @@ export class BrainJobRunner {
     job.status = 'stopped';
     job.endedAt = this.now().toISOString();
     if (!l.queue.some((j) => j.status === 'queued')) l.held = false;
+    // The last job paused at the cap is gone: the queue is not paused any more.
+    if (!l.queue.some((j) => j.status === 'paused')) l.paused = false;
+    this.trim(l);
     this.changed(brainId);
+    this.finished(job);
+    this.pump(brainId);
     return true;
   }
 
@@ -355,7 +360,10 @@ export class BrainJobRunner {
   private trim(l: Lane) {
     while (l.list.length > MAX_JOBS) {
       const i = l.list.findLastIndex(
-        (j) => j.status === 'done' || j.status === 'failed',
+        (j) =>
+          j.status === 'done' ||
+          j.status === 'failed' ||
+          j.status === 'stopped',
       );
       if (i < 0) break;
       l.list.splice(i, 1);
@@ -443,9 +451,12 @@ export class BrainJobRunner {
     job.agent = this.agentOf(brainId);
     l.busy = true;
     l.current = job;
-    void this.execute(brainId, l, job).finally(() => {
+    // From now on Stop reaches the job, also while it waits for the brain's lock.
+    l.stop = new AbortController();
+    void this.execute(brainId, l, job, l.stop).finally(() => {
       l.busy = false;
       l.current = null;
+      l.stop = null;
       this.pump(brainId);
     });
   }
@@ -454,6 +465,7 @@ export class BrainJobRunner {
     brainId: string,
     l: Lane,
     job: BrainJob,
+    stop: AbortController,
   ): Promise<void> {
     const d = this.deps;
     const done = () => {
@@ -483,6 +495,16 @@ export class BrainJobRunner {
     } catch {
       locked = false;
     }
+    // Stopped before it began: it ends here, nothing ran.
+    if (stop.signal.aborted) {
+      if (locked) await releaseLock(dir).catch(() => undefined);
+      job.status = 'stopped';
+      job.endedAt = this.now().toISOString();
+      done();
+      this.changed(brainId);
+      this.finished(job);
+      return;
+    }
     if (!locked) {
       l.retry = setTimeout(() => {
         l.retry = null;
@@ -493,14 +515,14 @@ export class BrainJobRunner {
     }
     // The brain stopped being ready during beforeJob (a pull brought skills newer than this Shellie): the job waits.
     let heldBack = false;
-    const stop = new AbortController();
-    l.stop = stop;
     try {
       job.status = 'running';
       job.startedAt = this.now().toISOString();
       this.changed(brainId);
       await d.beforeJob(brainId);
       if (!this.isReady(brainId)) {
+        // Stopped meanwhile: it ends stopped, it does not wait to come back.
+        if (stop.signal.aborted) throw new Error('stopped');
         heldBack = true;
       } else {
         const input = await d.promptFor?.(job);
@@ -514,6 +536,10 @@ export class BrainJobRunner {
             job,
             input ?? prompt(job),
             stop.signal,
+            // Its result is being kept from here: a Stop now would say nothing was changed while it was.
+            () => {
+              l.stop = null;
+            },
           );
         }
         if (stop.signal.aborted) throw new Error('stopped');
@@ -567,6 +593,7 @@ export class BrainJobRunner {
     job: BrainJob,
     input: string,
     signal: AbortSignal,
+    keeping: () => void,
   ): Promise<void> {
     const d = this.deps;
     const timeoutMs =
@@ -609,6 +636,7 @@ export class BrainJobRunner {
     }
     // Stopped as the run ended: nothing of it is kept.
     if (signal.aborted) throw new Error('stopped');
+    keeping();
     job.result = result;
     job.sessionId = sessionId;
     // A capture and a lessons run both fold a source into the wiki: the source is captured.

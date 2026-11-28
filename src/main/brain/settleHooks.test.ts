@@ -136,6 +136,17 @@ describe('settle hooks', () => {
     expect((await readState(dir)).state?.captured).toEqual({});
   });
 
+  it('ends a stopped settle, so it is not taken up again at the next launch', async () => {
+    await pendingRecord(decision());
+    await hooks().afterJob(settle({ status: 'stopped', error: null }));
+    expect((await readConflicts(dir)).conflicts.c1.settled).toMatchObject({
+      status: 'failed',
+      error: 'Stopped',
+    });
+    await hooks().resume();
+    expect(enqueued).toEqual([]);
+  });
+
   it('queues each pending settle that has no job at launch, once', async () => {
     await pendingRecord(decision());
     await pendingRecord(decision({ id: 'c2' }));
