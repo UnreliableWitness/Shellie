@@ -1,17 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { BrainCounts, BrainView } from '../../../shared/brain';
-import { tasksOfProject } from '../../../shared/projectGraph';
 import type { Connection } from '../../../shared/types';
 import { api } from '../../api';
 import { JoinCard } from '../../components/brain/JoinCard';
 import { Band } from '../../components/home/Band';
-import { ago, eur, plural, taskLabel } from '../../format';
+import { ago, plural } from '../../format';
 import { useBrains } from '../../hooks/useBrains';
-import { useTaskCosts } from '../../hooks/useTaskCosts';
 import { useStore } from '../../store';
 import { NEW_BRAIN_SECTION } from '../settings/BrainsSection';
-
-const RECENT = 3;
 
 /** Page and source counts per brain (`brain:list` has none), one light call each. */
 function useCounts(brains: BrainView[]): Record<string, BrainCounts> {
@@ -34,16 +30,10 @@ function useCounts(brains: BrainView[]): Record<string, BrainCounts> {
   return counts;
 }
 
-const shortDate = (iso: string) =>
-  new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-
-/** The project's brains with their entry points, and the last tasks it finished. */
+/** The project's brains with their entry points. */
 export function BrainsBand({ connection }: { connection: Connection }) {
   const id = connection.id;
   const go = useStore((s) => s.go);
-  const openTask = useStore((s) => s.openTask);
-  const tasks = useStore((s) => s.tasks);
-  const repos = useStore((s) => s.repos);
   const all = useBrains();
   const brains = useMemo(
     () => all.filter((b) => b.connectionId === id && !b.archived),
@@ -52,16 +42,6 @@ export function BrainsBand({ connection }: { connection: Connection }) {
   const counts = useCounts(brains);
   const manage = (section: 'project-brains' | typeof NEW_BRAIN_SECTION) =>
     go({ kind: 'settings', scope: 'project', connectionId: id, section });
-
-  const finished = useMemo(
-    () =>
-      tasksOfProject(tasks, repos, id)
-        .filter((t) => t.status === 'done' && t.finishedAt !== null)
-        .sort((a, b) => (b.finishedAt ?? '').localeCompare(a.finishedAt ?? ''))
-        .slice(0, RECENT),
-    [tasks, repos, id],
-  );
-  const costs = useTaskCosts(finished.map((t) => t.id));
 
   return (
     <Band
@@ -133,28 +113,6 @@ export function BrainsBand({ connection }: { connection: Connection }) {
           + New brain
         </button>
       </div>
-      {finished.length > 0 && (
-        <>
-          <h3 className="project-subtitle">Recently finished</h3>
-          <ul className="project-list">
-            {finished.map((t) => (
-              <li key={t.id}>
-                <button
-                  type="button"
-                  className="project-row project-row-button"
-                  onClick={() => openTask(t.id)}
-                >
-                  <span className="project-row-title">{taskLabel(t)}</span>
-                  <span className="muted small">
-                    {t.finishedAt && shortDate(t.finishedAt)}
-                  </span>
-                  <span className="small">{eur(costs[t.id] ?? 0)}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
     </Band>
   );
 }

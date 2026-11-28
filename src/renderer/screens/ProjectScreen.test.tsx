@@ -347,13 +347,14 @@ describe('Project page', () => {
     });
   });
 
-  it('brains band manages brains in settings and lists recently finished tasks', async () => {
+  it('brains band manages brains in settings; recently finished tasks have their own card', async () => {
     fake();
     render(<Shell />);
-    const b = await band('Brains');
+    const f = await band('Recently finished');
     expect(
-      await within(b).findByRole('button', { name: /Old checkout/ }),
+      await within(f).findByRole('button', { name: /Old checkout/ }),
     ).toHaveTextContent('€0.25');
+    const b = await band('Brains');
     await userEvent.click(within(b).getByRole('button', { name: 'Manage' }));
     expect(useStore.getState().screen).toEqual({
       kind: 'settings',
@@ -378,15 +379,21 @@ describe('Project page', () => {
     });
   });
 
-  it('recently finished lists the last 3 finished tasks, newest first, however long ago', async () => {
-    const done = (id: string, title: string, days: number) =>
+  it('recently finished lists the last five finished tasks, newest first, with their pull request', async () => {
+    const done = (
+      id: string,
+      title: string,
+      days: number,
+      pr: string | null = null,
+    ) =>
       task({
         id,
         workItem: { id, type: 'Issue', title, url: null, project: null },
         status: 'done',
         finishedAt: recent(days),
+        pullRequest: pr ? ({ id: 9, url: pr } as never) : null,
       });
-    fake();
+    const a = fake();
     render(<Shell />);
     act(() =>
       useStore.setState({
@@ -394,21 +401,75 @@ describe('Project page', () => {
           done('d1', 'Oldest', 400),
           done('d2', 'Last spring', 200),
           done('d3', 'Last year', 300),
-          done('d4', 'Last month', 30),
+          done('d4', 'Last month', 30, 'https://x/pr/9'),
+          done('d5', 'Last week', 7),
+          done('d6', 'Yesterday', 1),
         ],
       }),
     );
-    const b = await band('Brains');
-    const list = await within(b).findByRole('list');
+    const b = await band('Recently finished');
+    const rows = within(b).getAllByRole('listitem');
     expect(
-      within(list)
-        .getAllByRole('button')
-        .map((x) => x.querySelector('.project-row-title')?.textContent),
-    ).toEqual(['#d4 Last month', '#d2 Last spring', '#d3 Last year']);
+      rows.map((x) => x.querySelector('.project-row-title')?.textContent),
+    ).toEqual([
+      '#d6 Yesterday',
+      '#d5 Last week',
+      '#d4 Last month',
+      '#d2 Last spring',
+      '#d3 Last year',
+    ]);
+    await userEvent.click(within(rows[2]).getByRole('button', { name: '!9' }));
+    expect(a.calls).toContainEqual({
+      channel: 'shell:openExternal',
+      args: ['https://x/pr/9'],
+    });
+    // Not in the Brains band any more.
+    expect(
+      within(await band('Brains')).queryByText('Recently finished'),
+    ).toBeNull();
+  });
+
+  it('lists the repositories with their tasks and setup, and keeps the graph behind a switch', async () => {
+    fake();
+    render(<Shell />);
+    const r = await band('Repositories');
+    const list = within(r).getByRole('list', { name: 'Repositories' });
+    expect(within(list).getAllByRole('listitem').length).toBeGreaterThan(0);
+    expect(
+      within(r).queryByRole('button', { name: 'Repository design-system' }),
+    ).toBeNull();
+    await userEvent.click(
+      within(r).getByRole('button', { name: 'Show as a graph' }),
+    );
+    expect(
+      within(r).getByRole('button', { name: 'Repository design-system' }),
+    ).toBeInTheDocument();
+    expect(localStorage.getItem('shellie.project.reposView')).toBe('graph');
+  });
+
+  it('says how the project stands in five facts, each a way in', async () => {
+    fake();
+    render(<Shell />);
+    const facts = await screen.findByRole('list', {
+      name: 'How the project stands',
+    });
+    const names = within(facts)
+      .getAllByRole('button')
+      .map((b) => b.querySelector('.project-fact-label')?.textContent);
+    expect(names).toEqual([
+      'Sprint',
+      'Tasks',
+      'AI cost this month',
+      'Brains',
+      'Dreams',
+    ]);
+    await userEvent.click(within(facts).getAllByRole('button')[0]);
+    expect(useStore.getState().screen).toEqual({ kind: 'sprint' });
   });
 
   it('repositories band meta counts linked and elsewhere', async () => {
     fake();
+    localStorage.setItem('shellie.project.reposView', 'graph');
     render(<Shell />);
     const r = await band('Repositories');
     expect(
@@ -433,6 +494,7 @@ describe('Project page', () => {
   });
 
   it('clicking a repository opens its settings', async () => {
+    localStorage.setItem('shellie.project.reposView', 'graph');
     fake();
     render(<Shell />);
     const r = await band('Repositories');
@@ -511,7 +573,7 @@ describe('Project page', () => {
     expect(await band('Brains')).toBeInTheDocument();
     const r = await band('Repositories');
     expect(
-      within(r).getByRole('button', { name: 'Repository webshop' }),
+      within(r).getByRole('button', { name: /^webshop/ }),
     ).toBeInTheDocument();
     await userEvent.click(
       within(s).getByRole('button', { name: 'Update token' }),

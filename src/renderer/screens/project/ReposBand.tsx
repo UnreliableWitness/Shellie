@@ -7,7 +7,11 @@ import { taskLabel } from '../../format';
 import { useStore } from '../../store';
 import { taskStatusOf } from '../../taskStatus';
 import { track } from '../../telemetry';
+import { local } from '../../localStorage';
 import { RepoGraph } from './RepoGraph';
+
+/** Whether the repositories show as a list or as a graph. */
+const VIEW_KEY = 'shellie.project.reposView';
 
 /** The project's repositories and the tasks that tie them together. */
 export function ReposBand({ connection }: { connection: Connection }) {
@@ -28,6 +32,18 @@ export function ReposBand({ connection }: { connection: Connection }) {
       }),
     [tasks, repos, connections, id],
   );
+  // A list by default; the graph when asked for, remembered.
+  const [view, setView] = useState<'list' | 'graph'>(() =>
+    local()?.getItem(VIEW_KEY) === 'graph' ? 'graph' : 'list',
+  );
+  const choose = (v: 'list' | 'graph') => {
+    setView(v);
+    try {
+      local()?.setItem(VIEW_KEY, v);
+    } catch {
+      // Not kept: the list comes back next time.
+    }
+  };
   const [open, setOpen] = useState<{
     edge: GraphEdge;
     anchor: SVGElement;
@@ -45,6 +61,15 @@ export function ReposBand({ connection }: { connection: Connection }) {
             {graph.linked.length} linked · {graph.elsewhere.length} used from
             elsewhere
           </span>
+          {graph.linked.length > 0 && (
+            <button
+              type="button"
+              className="link small"
+              onClick={() => choose(view === 'list' ? 'graph' : 'list')}
+            >
+              {view === 'list' ? 'Show as a graph' : 'Show as a list'}
+            </button>
+          )}
           <button
             type="button"
             className="btn"
@@ -59,6 +84,63 @@ export function ReposBand({ connection }: { connection: Connection }) {
     >
       {graph.linked.length === 0 ? (
         <p className="muted">No repositories in this project yet</p>
+      ) : view === 'list' ? (
+        <>
+          <ul aria-label="Repositories" className="project-list">
+            {graph.linked.map((n) => (
+              <li key={n.repoId}>
+                <button
+                  type="button"
+                  className="project-row project-row-button project-repo"
+                  onClick={() =>
+                    go({ kind: 'settings', scope: 'repo', repoId: n.repoId })
+                  }
+                >
+                  <span className="project-row-title mono">{n.name}</span>
+                  <span className="muted small">
+                    {n.openTasks === 0
+                      ? 'no tasks'
+                      : n.openTasks === 1
+                        ? '1 open task'
+                        : `${n.openTasks} open tasks`}
+                  </span>
+                  <span
+                    className={
+                      n.setupMissing ? 'small text-warn' : 'small text-green'
+                    }
+                  >
+                    {n.setupMissing ? 'no .shellie.yml' : 'setup ready'}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {graph.elsewhere.length > 0 && (
+            <>
+              <h3 className="project-subtitle">Used from other projects</h3>
+              <ul className="project-list">
+                {graph.elsewhere.map((n) => (
+                  <li key={n.repoId}>
+                    <button
+                      type="button"
+                      className="project-row project-row-button project-repo"
+                      onClick={() =>
+                        go({
+                          kind: 'settings',
+                          scope: 'repo',
+                          repoId: n.repoId,
+                        })
+                      }
+                    >
+                      <span className="project-row-title mono">{n.name}</span>
+                      <span className="muted small">{n.projectName ?? ''}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </>
       ) : (
         <>
           <RepoGraph
