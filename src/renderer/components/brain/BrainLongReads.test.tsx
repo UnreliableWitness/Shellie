@@ -62,6 +62,7 @@ const write = (
 function show(over: Partial<React.ComponentProps<typeof BrainLongReads>> = {}) {
   const a = installFakeApi({
     'brain:write': () => brainJob({ kind: 'write' }),
+    'brain:stopJob': () => true,
   });
   const onOpen = vi.fn();
   render(
@@ -244,16 +245,46 @@ describe('BrainLongReads', () => {
     },
   );
 
-  it('a chapter whose last try failed says so, and can be tried again', () => {
+  it('a chapter whose last try failed says so, leads to it in Activity, and can be tried again', async () => {
     show({ jobs: [write('chapter:Returns', 'failed')] });
     expect(
-      within(section('Foundations')).getByText(
-        'The last try failed, see Activity in Add',
-      ),
+      within(section('Foundations')).getByText('The last try failed.'),
     ).toBeInTheDocument();
+    await userEvent.click(
+      within(section('Foundations')).getByRole('button', {
+        name: 'Show in Activity',
+      }),
+    );
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain',
+      brainId: 'b1',
+      focus: 'drop',
+    });
     expect(
       screen.getByRole('button', { name: 'Write a long read on Returns' }),
     ).toBeInTheDocument();
+  });
+
+  it('stops a long read while it is written', async () => {
+    const { calls } = show({
+      jobs: [
+        write('topic:Stock counts', 'running'),
+        write('chapter:Returns', 'queued'),
+      ],
+    });
+    await userEvent.click(
+      within(section('Later')).getByRole('button', {
+        name: 'Stop the long read on Stock counts',
+      }),
+    );
+    await userEvent.click(
+      within(section('Foundations')).getByRole('button', {
+        name: 'Stop the long read on Returns',
+      }),
+    );
+    expect(
+      calls.filter((c) => c.channel === 'brain:stopJob').map((c) => c.args[0]),
+    ).toEqual(['b1', 'b1']);
   });
 
   it('asks for a long read on a topic, and shows it while it is written', async () => {
@@ -302,7 +333,7 @@ describe('BrainLongReads', () => {
     const topics = section('Later');
     expect(within(topics).getByText('Stock counts')).toBeInTheDocument();
     expect(
-      within(topics).getByText('The last try failed, see Activity in Add'),
+      within(topics).getByText('The last try failed.'),
     ).toBeInTheDocument();
     await userEvent.click(
       within(topics).getByRole('button', {

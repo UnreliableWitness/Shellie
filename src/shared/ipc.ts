@@ -854,6 +854,8 @@ export type Channels = {
     result: BrainJob;
   };
   'brain:resumeQueue': { args: [brainId: string]; result: void };
+  /** Stops a waiting or running job of the brain (Stop); false when it is neither any more. */
+  'brain:stopJob': { args: [brainId: string, jobId: string]; result: boolean };
   /** A shared brain pulls the server's changes and sends its own now; a sync error shows in its status, never throws. */
   'brain:syncNow': { args: [brainId: string]; result: void };
   /**

@@ -1,7 +1,7 @@
 import type { BrainJob, BrainSourceRow } from '../../../shared/brain';
 
 export type WaitReason = {
-  kind: 'queued' | 'running' | 'failed' | 'paused' | 'none';
+  kind: 'queued' | 'running' | 'failed' | 'paused' | 'stopped' | 'none';
   text: string;
 };
 

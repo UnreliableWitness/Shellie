@@ -968,6 +968,7 @@ export function createHandlers(s: Services): Handlers {
       dropQueued: () => 0,
       held: () => false,
       release: () => undefined,
+      stopJob: () => false,
     },
     ledgerToday: () => ({ tokens: 0, costEur: 0 }),
     userData: s.usageDir,

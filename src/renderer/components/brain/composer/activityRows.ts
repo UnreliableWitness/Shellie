@@ -41,6 +41,8 @@ export function jobReason(
       return CAP;
     case 'failed':
       return { kind: 'failed', text: job.error ?? 'failed' };
+    case 'stopped':
+      return { kind: 'stopped', text: 'stopped' };
     default:
       return { kind: 'none', text: 'done' };
   }

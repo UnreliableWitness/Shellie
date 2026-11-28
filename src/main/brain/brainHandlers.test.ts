@@ -21,6 +21,7 @@ import {
 import { BrainStore } from './BrainStore';
 import {
   commitJobOutput,
+  discardJobOutput,
   createBrainHandlers,
   OUTSIDE_EDIT_MESSAGE,
   refreshIndex,
@@ -135,6 +136,7 @@ describe('brain handlers', () => {
         release: (id) => {
           released.push(id);
         },
+        stopJob: (_id, jobId) => jobId === 'j-running',
       },
       asks: {
         ask: async (...args) => {
@@ -1032,6 +1034,32 @@ describe('brain handlers', () => {
     const n = await count();
     await commitJobOutput(git, v.path, 'Brain: lint');
     expect(await count()).toBe(n);
+  });
+
+  it('stops a job of a brain that is there', async () => {
+    const v = await h['brain:create'](NEW);
+    expect(await h['brain:stopJob'](v.id, 'j-running')).toBe(true);
+    expect(await h['brain:stopJob'](v.id, 'j-done')).toBe(false);
+    await expect(h['brain:stopJob']('nope', 'j-running')).rejects.toThrow();
+  });
+
+  it('puts back what a stopped job wrote, and leaves the sources and the rest alone', async () => {
+    const v = await h['brain:create'](NEW);
+    await commitJobOutput(git, v.path, OUTSIDE_EDIT_MESSAGE);
+    const log = await fs.readFile(path.join(v.path, 'log.md'), 'utf8');
+    // What the job wrote before it was stopped: a new page, a changed log.
+    await fs.writeFile(path.join(v.path, 'wiki', 'half.md'), '# Half\n');
+    await fs.appendFile(path.join(v.path, 'log.md'), '- half a capture\n');
+    // Not the job's: a source added meanwhile.
+    await fs.writeFile(path.join(v.path, 'sources', 'new.md'), 'mine\n');
+    await discardJobOutput(git, v.path);
+    expect(await fs.readFile(path.join(v.path, 'log.md'), 'utf8')).toBe(log);
+    await expect(
+      fs.access(path.join(v.path, 'wiki', 'half.md')),
+    ).rejects.toThrow();
+    expect(
+      await fs.readFile(path.join(v.path, 'sources', 'new.md'), 'utf8'),
+    ).toBe('mine\n');
   });
 
   it('an outside edit committed before a job stays an outside edit after the job', async () => {

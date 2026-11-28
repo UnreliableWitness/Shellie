@@ -19,7 +19,7 @@ import {
 import { api, tryInvoke } from '../../api';
 import { trackPieceOpen, type OpenWhy } from '../../hooks/useReadingFeed';
 import { useStore } from '../../store';
-import { trackReadWrite } from './brainActions';
+import { trackBrain, trackReadWrite } from './brainActions';
 import {
   isRead,
   openTopics,
@@ -96,6 +96,25 @@ export function BrainLongReads({
   onOpen: (path: string) => void;
 }) {
   const notify = useStore((s) => s.notify);
+  const go = useStore((s) => s.go);
+  /** Stops a long read that is waiting or being written. */
+  const stopWrite = (job: BrainJob) => {
+    trackBrain('stop-job');
+    void tryInvoke(
+      () => api().invoke('brain:stopJob', brainId, job.id),
+      notify,
+    );
+  };
+  /** A failed long read's row in Activity, on the Add view. */
+  const showActivity = () => go({ kind: 'brain', brainId, focus: 'drop' });
+  const failedLine = (
+    <>
+      The last try failed.{' '}
+      <button type="button" className="link small" onClick={showActivity}>
+        Show in Activity
+      </button>
+    </>
+  );
   // Which long read bears on which work is main's to say; the long reads and marks here are the view's own, fresher.
   const feed = useStore((s) => s.reading.find((b) => b.brainId === brainId));
   const [topic, setTopic] = useState('');
@@ -249,9 +268,19 @@ export function BrainLongReads({
                         {w?.pending
                           ? writeStatus(w.job)
                           : w?.job.status === 'failed'
-                            ? 'The last try failed, see Activity in Add'
+                            ? failedLine
                             : 'No long read yet'}
                       </span>
+                      {w?.pending && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          aria-label={`Stop the long read on ${c.title}`}
+                          onClick={() => stopWrite(w.job)}
+                        >
+                          Stop
+                        </button>
+                      )}
                       {canWrite && !w?.pending && (
                         <button
                           type="button"
@@ -280,10 +309,20 @@ export function BrainLongReads({
                   {j.target?.slice('topic:'.length)}
                 </span>
                 <span className="brain-reads-meta muted small">
-                  {j.status === 'failed'
-                    ? 'The last try failed, see Activity in Add'
-                    : writeStatus(j)}
+                  {j.status === 'failed' ? failedLine : writeStatus(j)}
                 </span>
+                {(j.status === 'queued' ||
+                  j.status === 'running' ||
+                  j.status === 'paused') && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    aria-label={`Stop the long read on ${j.target?.slice('topic:'.length) ?? ''}`}
+                    onClick={() => stopWrite(j)}
+                  >
+                    Stop
+                  </button>
+                )}
                 {canWrite && j.status === 'failed' && j.target && (
                   <button
                     type="button"

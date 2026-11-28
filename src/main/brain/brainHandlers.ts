@@ -142,6 +142,7 @@ export type BrainChannels =
   | 'brain:refresh'
   | 'brain:run'
   | 'brain:resumeQueue'
+  | 'brain:stopJob'
   | 'brain:syncNow'
   | 'brain:share'
   | 'brain:joinLink'
@@ -188,7 +189,14 @@ export type BrainChannels =
 
 export type BrainRunner = Pick<
   BrainJobRunner,
-  'enqueue' | 'jobs' | 'running' | 'resume' | 'dropQueued' | 'held' | 'release'
+  | 'enqueue'
+  | 'jobs'
+  | 'running'
+  | 'resume'
+  | 'dropQueued'
+  | 'held'
+  | 'release'
+  | 'stopJob'
 >;
 
 export type BrainHandlerDeps = {
@@ -322,6 +330,26 @@ export function commitJobOutput(
     ]);
     if (status.trim())
       await git.run(brainDir, ['commit', '-q', '-m', message, '--', ...paths]);
+  });
+}
+
+/**
+ * The runner's `discard`: what a stopped job wrote goes, its output paths back as the last commit left them (new
+ * files there removed). Sources and anything else in the folder are left alone.
+ */
+export function discardJobOutput(
+  git: GitClient,
+  brainDir: string,
+): Promise<void> {
+  return withBrainGit(brainDir, async () => {
+    const paths = await stageable(git, brainDir);
+    if (!paths.length) return;
+    const tracked = (await git.run(brainDir, ['ls-files', '--', ...paths]))
+      .split('\n')
+      .filter(Boolean);
+    if (tracked.length)
+      await git.run(brainDir, ['checkout', 'HEAD', '--', ...paths]);
+    await git.run(brainDir, ['clean', '-f', '-d', '-q', '--', ...paths]);
   });
 }
 
@@ -1011,6 +1039,10 @@ export function createBrainHandlers(
       );
       changed(id);
       return { path: r.path };
+    },
+    'brain:stopJob': async (id, jobId) => {
+      brainOf(id);
+      return typeof jobId === 'string' && d.runner.stopJob(id, jobId);
     },
     'brain:resumeQueue': async (id) => {
       live(id);

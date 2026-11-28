@@ -13,6 +13,8 @@ export type BrainAction =
   | 'ask-earlier'
   /** An answer put into Add as a note (not sent). */
   | 'ask-note'
+  /** A job stopped from its row. */
+  | 'stop-job'
   | 'view-ask'
   | 'drop'
   /** The dropped files sent in, with their types and notes. */

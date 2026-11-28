@@ -111,6 +111,59 @@ describe('Activity', () => {
     );
   });
 
+  it('stops a job that is running or waiting', async () => {
+    const a = installFakeApi({ 'brain:stopJob': () => true });
+    show(
+      brainView({
+        jobs: [
+          brainJob({
+            id: 'j-run',
+            status: 'running',
+            source: 'sources/a.md',
+          }),
+          brainJob({ id: 'j-wait', status: 'queued', source: 'sources/b.md' }),
+        ],
+      }),
+    );
+    const stops = screen.getAllByRole('button', { name: 'Stop' });
+    expect(stops).toHaveLength(2);
+    await userEvent.click(stops[0]);
+    await userEvent.click(stops[1]);
+    expect(
+      a.calls.filter((c) => c.channel === 'brain:stopJob').map((c) => c.args),
+    ).toEqual(
+      expect.arrayContaining([
+        ['b1', 'j-run'],
+        ['b1', 'j-wait'],
+      ]),
+    );
+  });
+
+  it('shows a stopped job as stopped, not failed, with Try again', async () => {
+    const a = installFakeApi({
+      'brain:run': () => brainJob({ status: 'queued' }),
+    });
+    show(
+      brainView({
+        jobs: [
+          brainJob({
+            kind: 'lint',
+            source: null,
+            status: 'stopped',
+            error: null,
+          }),
+        ],
+      }),
+    );
+    const row = screen.getByRole('listitem');
+    expect(row).toHaveTextContent('stopped');
+    expect(row).toHaveTextContent('Nothing was changed.');
+    expect(row.querySelector('.brain-error')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(runs(a)).toEqual([['b1', 'lint']]);
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+  });
+
   it('Retry keeps the model a capture was added with, and the row names it', async () => {
     const a = installFakeApi({
       'brain:run': () => brainJob({ status: 'queued' }),

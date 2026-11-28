@@ -1048,3 +1048,68 @@ describe('a model of its own', () => {
     expect(r.fail('b1', 'gone', 'x')).toBe(false);
   });
 });
+
+describe('stopJob', () => {
+  it('takes a waiting job out of the queue as stopped; it never runs', async () => {
+    dirs = { b: await mk('b') };
+    let release: () => void = () => undefined;
+    let first = true;
+    run = () => {
+      if (!first) return Promise.resolve(ok('s2'));
+      first = false;
+      return new Promise((resolve) => {
+        release = () => resolve(ok('s'));
+      });
+    };
+    const r = runner();
+    r.enqueue('b', 'capture', 'sources/a.md');
+    await vi.waitFor(() => expect(r.jobs('b')[0].status).toBe('running'));
+    const waiting = r.enqueue('b', 'capture', 'sources/b.md');
+    expect(r.stopJob('b', waiting.id)).toBe(true);
+    expect(r.jobs('b').find((j) => j.id === waiting.id)).toMatchObject({
+      status: 'stopped',
+      endedAt: expect.any(String),
+    });
+    release();
+    await idle(r, 'b');
+    expect(
+      calls.map((c) => c.input).some((i) => i.includes('sources/b.md')),
+    ).toBe(false);
+    // Stopped already, or done: nothing more to stop.
+    expect(r.stopJob('b', waiting.id)).toBe(false);
+    expect(r.stopJob('b', 'no such job')).toBe(false);
+  });
+
+  it('stops a running job: its run ends, nothing is committed, its folder is put back, the next job runs', async () => {
+    dirs = { b: await mk('b') };
+    const discarded: string[] = [];
+    let n = 0;
+    run = (_cmd, o) => {
+      n++;
+      if (n > 1) return Promise.resolve(ok('s2'));
+      return new Promise((_resolve, reject) => {
+        (o as { signal?: AbortSignal }).signal?.addEventListener('abort', () =>
+          reject(new Error('stopped')),
+        );
+      });
+    };
+    const r = runner({
+      discard: async (id) => {
+        discarded.push(id);
+      },
+    });
+    const job = r.enqueue('b', 'capture', 'sources/a.md');
+    await vi.waitFor(() => expect(r.jobs('b')[0].status).toBe('running'));
+    const next = r.enqueue('b', 'capture', 'sources/b.md');
+    expect(r.stopJob('b', job.id)).toBe(true);
+    await idle(r, 'b');
+    const stopped = r.jobs('b').find((j) => j.id === job.id);
+    expect(stopped).toMatchObject({ status: 'stopped', error: null });
+    expect(discarded).toEqual(['b']);
+    expect(commits.map((c) => c[1]).some((m) => m.includes('a.md'))).toBe(
+      false,
+    );
+    // No lint after a stopped capture; the next one ran.
+    expect(r.jobs('b').find((j) => j.id === next.id)?.status).toBe('done');
+  });
+});
