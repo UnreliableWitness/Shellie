@@ -71,6 +71,49 @@ describe('AskComposer', () => {
     expect(box()).toHaveValue('next');
   });
 
+  it('takes the next ask while a run is under way, when the surface keeps one', async () => {
+    const onSend = vi.fn();
+    const onQueue = vi.fn();
+    render(
+      <Harness
+        start="and shorter"
+        onSend={onSend}
+        onQueue={onQueue}
+        waiting="Wait for this one, or stop it"
+      />,
+    );
+    expect(screen.getByText('Sent when this one is done')).toBeInTheDocument();
+    const next = screen.getByRole('button', { name: 'Ask next' });
+    expect(next).toBeEnabled();
+    await userEvent.type(box(), '{Enter}');
+    await userEvent.click(next);
+    expect(onQueue).toHaveBeenCalledTimes(2);
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('shows the ask that waits, with a way to take it back, and takes no second one', async () => {
+    const onQueue = vi.fn();
+    const onUnqueue = vi.fn();
+    render(
+      <Harness
+        start="a third"
+        onQueue={onQueue}
+        onUnqueue={onUnqueue}
+        queued="and shorter"
+        waiting="Wait for this one, or stop it"
+      />,
+    );
+    expect(screen.getByText('Next: and shorter')).toBeInTheDocument();
+    expect(screen.getByText('One ask waits already')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ask next' })).toBeDisabled();
+    await userEvent.type(box(), '{Enter}');
+    expect(onQueue).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Take the waiting ask back' }),
+    );
+    expect(onUnqueue).toHaveBeenCalledTimes(1);
+  });
+
   it('is disabled with its reason when off', () => {
     render(<Harness off="Take the proposal back to change it" />);
     expect(box()).toBeDisabled();

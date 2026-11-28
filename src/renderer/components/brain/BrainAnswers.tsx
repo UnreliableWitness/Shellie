@@ -1,4 +1,4 @@
-import { type Ref, useEffect, useRef, useState } from 'react';
+import { type RefObject, useEffect, useRef, useState } from 'react';
 import type {
   BrainPageRow,
   BrainSourceRow,
@@ -6,6 +6,7 @@ import type {
 } from '../../../shared/brain';
 import { brainAskKey } from '../../../shared/askProgress';
 import {
+  ASK_QUOTE_MAX,
   askOwner,
   citedPaths,
   linkCited,
@@ -25,6 +26,8 @@ import {
   AskStopped,
   AskWorking,
   tookWords,
+  useAskFocus,
+  useSelectedQuote,
 } from '../ask';
 import { MarkdownView } from '../docs/MarkdownView';
 import { openBrainTerminal, trackBrain } from './brainActions';
@@ -131,7 +134,7 @@ export function BrainAnswers({
   /** Whether the bar with New question and Earlier questions shows (the Brain page has its own list). */
   bar?: boolean;
   /** The follow-up box, for a page that puts the cursor in it. */
-  boxRef?: Ref<HTMLTextAreaElement>;
+  boxRef?: RefObject<HTMLTextAreaElement | null>;
   rows: BrainPageRow[];
   sources: BrainSourceRow[];
   /** The task has a Claude Code or OpenCode tab an answer can be handed to. */
@@ -152,7 +155,31 @@ export function BrainAnswers({
   const progress = useStore((s) => s.askProgress[brainAskKey(owner)]);
   const notify = useStore((s) => s.notify);
   const { asset, openFile, lightbox } = usePageMedia(brain.id);
-  const [followUp, setFollowUp] = useState('');
+  // The follow-up as it is being written, and the one that waits for the answer on its way: in the store, by
+  // the asker, so both are there on coming back.
+  const askKey = brainAskKey(owner);
+  // Mod+L asks for the follow-up box; a thread only read here has none.
+  const followBox = useRef<HTMLTextAreaElement>(null);
+  useAskFocus(readOnly ? `read:${askKey}` : askKey, followBox);
+  const setFollowBox = (el: HTMLTextAreaElement | null) => {
+    followBox.current = el;
+    if (boxRef) boxRef.current = el;
+  };
+  const followUp = useStore((s) => s.askDrafts[askKey]?.text ?? '');
+  const quote = useStore((s) => s.askDrafts[askKey]?.quote ?? null);
+  // Text selected in an answer is what the follow-up is about.
+  const answers = useRef<HTMLDivElement>(null);
+  // The box with its chips: text selected there is the ask's own, not an answer's.
+  const followArea = useRef<HTMLDivElement>(null);
+  const takeQuote = useSelectedQuote(answers, followArea, ASK_QUOTE_MAX, (q) =>
+    setAskDraft(askKey, (d) => ({ ...d, quote: q })),
+  );
+  const queued = useStore((s) => s.askQueue[askKey]);
+  const setAskDraft = useStore((s) => s.setAskDraft);
+  const queueAsk = useStore((s) => s.queueAsk);
+  const returnQueuedAsk = useStore((s) => s.returnQueuedAsk);
+  const setFollowUp = (text: string) =>
+    setAskDraft(askKey, (d) => ({ ...d, text }));
   /** Why the agent could not take an answer, per exchange. */
   const [sendNote, setSendNote] = useState<Record<string, string>>({});
   const running = thread.some((e) => e.status === 'running');
@@ -201,15 +228,28 @@ export function BrainAnswers({
   };
   const submit = () => {
     if (!followUp.trim() || running) return;
-    void askBrain(owner, brain.id, followUp, 'follow-up');
-    setFollowUp('');
+    void askBrain(owner, brain.id, followUp, 'follow-up', undefined, quote);
+    setAskDraft(askKey, () => ({ text: '', quote: null }));
+  };
+  /** The answer, as a note in the brain's Add (with the question as its title); it is sent from there, or not. */
+  const addAsNote = (e: AskExchange) => {
+    if (!e.answer) return;
+    trackBrain('ask-note');
+    const text = e.answer.answer;
+    useStore.getState().setBrainDraft(brain.id, (d) => ({
+      ...d,
+      title: d.title.trim() ? d.title : e.question,
+      text: d.text.trim() ? `${d.text}\n\n${text}` : text,
+      textType: d.text.trim() ? d.textType : 'note',
+    }));
+    go({ kind: 'brain', brainId: brain.id, focus: 'drop' });
   };
   /** Asks the question of a stopped or failed exchange once more, in its place. */
   const again = (e: AskExchange) =>
-    void askBrain(owner, brain.id, e.question, 'typed', e.id);
+    void askBrain(owner, brain.id, e.question, 'typed', e.id, e.quote);
 
   return (
-    <div className="brain-qas">
+    <div className="brain-qas" ref={answers}>
       {!readOnly && bar && (
         <div className="brain-qas-bar">
           {back && (
@@ -246,6 +286,9 @@ export function BrainAnswers({
           <section key={e.id} className="brain-qa">
             <p className="brain-qa-asked muted small">You asked</p>
             <h2 className="brain-qa-question">{e.question}</h2>
+            {e.quote && (
+              <p className="muted small ask-chip-text">{`About: “${e.quote}”`}</p>
+            )}
             {e.status === 'running' && readOnly && (
               <p className="muted small">Being answered in the task.</p>
             )}
@@ -343,6 +386,15 @@ export function BrainAnswers({
                     >
                       {copied === e.id ? 'Copied' : 'Copy'}
                     </button>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => addAsNote(e)}
+                      >
+                        Add to the brain as a note
+                      </button>
+                    )}
                     {e.answer.sessionId && (
                       <button
                         type="button"
@@ -412,14 +464,24 @@ export function BrainAnswers({
         );
       })}
       {thread.length > 0 && !readOnly && (
-        <div className="brain-qa-follow">
+        <div className="brain-qa-follow" ref={followArea}>
           <AskComposer
             label="Ask a follow-up"
-            boxRef={boxRef}
+            boxRef={setFollowBox}
             value={followUp}
             onChange={setFollowUp}
             onSend={submit}
             waiting={running ? 'Wait for this answer, or stop it' : null}
+            queued={queued?.text ?? null}
+            quote={quote}
+            onQuoteRemove={() => {
+              setAskDraft(askKey, (d) => ({ ...d, quote: null }));
+              followBox.current?.focus();
+            }}
+            maxLength={4000}
+            boxProps={{ onMouseDown: takeQuote, onFocus: takeQuote }}
+            onQueue={() => queueAsk(askKey)}
+            onUnqueue={() => returnQueuedAsk(askKey)}
           />
         </div>
       )}

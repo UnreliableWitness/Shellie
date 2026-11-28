@@ -33,6 +33,12 @@ export function useShortcuts(): void {
           (c) => c.shortcut && matches(e, c.shortcut, isMac),
         );
         if (!command) return;
+        // In a terminal the key is the shell's.
+        if (
+          command.notInTerminal &&
+          document.activeElement?.closest('.xterm') != null
+        )
+          return;
         command.run();
       }
       e.preventDefault();

@@ -1,4 +1,12 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { useShortcuts } from '../hooks/useShortcuts';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -203,6 +211,7 @@ const detail = () =>
   screen.getByRole('region', { name: /^(Title|Migrations|Skill)/ });
 
 beforeEach(() => {
+  useStore.setState({ askDrafts: {}, askQueue: {}, askUnseen: {} });
   useStore.setState({
     screen: { kind: 'dream', repoId: 'r1' },
     previous: null,
@@ -218,6 +227,11 @@ beforeEach(() => {
     ],
   });
 });
+
+function ShortcutHost() {
+  useShortcuts();
+  return null;
+}
 
 describe('DreamScreen', () => {
   it('has a way back to Dreams in its head, now that no breadcrumb leads there', async () => {
@@ -246,6 +260,42 @@ describe('DreamScreen', () => {
     expect(
       screen.queryByRole('button', { name: 'Change with an agent' }),
     ).toBeNull();
+  });
+
+  it('puts the cursor in the ask box on Mod+L, from anywhere on the page', async () => {
+    fakeMain(twoProposals());
+    render(
+      <>
+        <ShortcutHost />
+        <DreamScreen repoId="r1" />
+      </>,
+    );
+    await screen.findByRole('list', { name: 'Proposals' });
+    rowButton('Migrations').focus();
+    fireEvent.keyDown(window, { code: 'KeyL', key: 'l', ctrlKey: true });
+    expect(
+      screen.getByRole('textbox', {
+        name: 'Ask for a change to this proposal',
+      }),
+    ).toHaveFocus();
+  });
+
+  it('goes back to Dreams when the repo is not there any more', async () => {
+    fakeMain(twoProposals());
+    render(<DreamScreen repoId="gone" />);
+    await waitFor(() =>
+      expect(useStore.getState().screen).toEqual({ kind: 'dreams' }),
+    );
+  });
+
+  it('opens on the proposal the route names', async () => {
+    fakeMain(twoProposals());
+    render(<DreamScreen repoId="r1" proposalId="p2" />);
+    await screen.findByRole('list', { name: 'Proposals' });
+    expect(rowButton('Skill release-notes')).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
   });
 
   it('chooses the first proposal that is not dropped on open', async () => {
@@ -1029,14 +1079,23 @@ describe('DreamScreen: asking for a change', () => {
     await screen.findByRole('list', { name: 'Proposals' });
     expect(within(foot()).getByText('make it shorter')).toBeInTheDocument();
     expect(working()).toHaveTextContent(/^Working · /);
-    // The box stays: what is typed while the run is under way is kept, and nothing is sent.
-    await userEvent.type(box(), 'and add an example{Enter}');
-    expect(box()).toHaveValue('and add an example');
-    expect(callsOf(calls, 'dream:adjust')).toEqual([]);
-    expect(screen.getByRole('button', { name: 'Ask' })).toBeDisabled();
+    // The box stays, and takes the next ask: kept until the run is done, nothing sent now.
     expect(
-      within(foot()).getByText('Wait for this one, or stop it'),
+      within(foot()).getByText('Sent when this one is done'),
     ).toBeInTheDocument();
+    await userEvent.type(box(), 'and add an example{Enter}');
+    expect(box()).toHaveValue('');
+    expect(callsOf(calls, 'dream:adjust')).toEqual([]);
+    expect(
+      within(foot()).getByText('Next: and add an example'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ask next' })).toBeDisabled();
+    // Taken back: in the box again.
+    await userEvent.click(
+      within(foot()).getByRole('button', { name: 'Take the waiting ask back' }),
+    );
+    expect(box()).toHaveValue('and add an example');
+    await userEvent.clear(box());
     expect(
       within(rowButton('Migrations')).getByRole('img', {
         name: 'A change is being made',

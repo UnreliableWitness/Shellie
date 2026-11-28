@@ -1,3 +1,5 @@
+import { askFocusCommand } from '../components/ask';
+import { dreamThreadKey } from '../../shared/askProgress';
 import { ChevronLeft16Regular } from '@fluentui/react-icons';
 import {
   memo,
@@ -58,7 +60,14 @@ const WHO_CAPTION: Record<DreamEvidence['who'], string> = {
  * One repo's dream result, for review (spec section 8): the proposals, each with where it comes from and what it
  * changes; drop some, ask for a change to one, send the rest as a pull request or discard the dream. Every count comes from the view main holds.
  */
-export function DreamScreen({ repoId }: { repoId: string }) {
+export function DreamScreen({
+  repoId,
+  proposalId,
+}: {
+  repoId: string;
+  /** The proposal to open on; the first that is kept otherwise. */
+  proposalId?: string;
+}) {
   const { view, failed, retry } = useDreamsState();
   const go = useStore((s) => s.go);
   const repo = view?.repos.find((r) => r.id === repoId) ?? null;
@@ -78,7 +87,14 @@ export function DreamScreen({ repoId }: { repoId: string }) {
       />
     );
   if (!repo || !res) return null;
-  return <Review key={res.id} repoName={repo.name} result={res} />;
+  return (
+    <Review
+      key={res.id}
+      repoName={repo.name}
+      result={res}
+      proposalId={proposalId}
+    />
+  );
 }
 
 type DiffState = { files: DreamFileDiff[] } | { error: string };
@@ -86,16 +102,30 @@ type DiffState = { files: DreamFileDiff[] } | { error: string };
 function Review({
   repoName,
   result,
+  proposalId,
 }: {
   repoName: string;
   result: DreamResult;
+  proposalId?: string;
 }) {
   const go = useStore((s) => s.go);
   const ids = useId();
   const { proposals } = result;
   const [chosenId, setChosenId] = useState(
-    () => (proposals.find((p) => !p.dropped) ?? proposals[0])?.id ?? null,
+    () =>
+      (
+        proposals.find((p) => p.id === proposalId) ??
+        proposals.find((p) => !p.dropped) ??
+        proposals[0]
+      )?.id ?? null,
   );
+  // A sign that an ask ended leads to its proposal, also when the page is already up.
+  const opened = useRef(proposalId);
+  useEffect(() => {
+    if (!proposalId || opened.current === proposalId) return;
+    opened.current = proposalId;
+    if (proposals.some((p) => p.id === proposalId)) setChosenId(proposalId);
+  }, [proposalId, proposals]);
   const chosen =
     proposals.find((p) => p.id === chosenId) ?? proposals[0] ?? null;
   // The call under way: `open` or `discard`.
@@ -224,16 +254,16 @@ function Review({
   }, [chosenPid, askKey, shownAt, result.repoId, askAgain]);
 
   // What is being written in each proposal's box, kept while another proposal is read.
-  const [drafts, setDrafts] = useState<Record<string, AskDraft>>({});
+  // In the store, by the proposal's key: kept while another page shows, and where a waiting ask goes back to.
+  const draftKey =
+    chosenPid === null ? null : dreamThreadKey(result.repoId, chosenPid);
+  const draft =
+    useStore((s) => (draftKey ? s.askDrafts[draftKey] : undefined)) ?? NO_DRAFT;
   const setDraft = useCallback(
     (update: (d: AskDraft) => AskDraft) => {
-      if (chosenPid === null) return;
-      setDrafts((ds) => ({
-        ...ds,
-        [chosenPid]: update(ds[chosenPid] ?? NO_DRAFT),
-      }));
+      if (draftKey !== null) useStore.getState().setAskDraft(draftKey, update);
     },
-    [chosenPid],
+    [draftKey],
   );
   // The ask being worked on (one per result): what it changes must not change under it.
   const adjusting = adjustingSentence(result);
@@ -288,18 +318,22 @@ function Review({
   });
   const canOpen = kept > 0 && !closing && adjusting === null;
   const commands = useMemo<Command[]>(
-    () =>
-      canOpen
+    () => [
+      ...(canOpen
         ? [
             {
               id: 'dream.openAsTask',
               title: 'Open this dream as a task',
-              group: 'tasks',
+              group: 'tasks' as const,
               run: () => void openNow.current(),
             },
           ]
-        : [],
-    [canOpen],
+        : []),
+      ...(draftKey
+        ? [askFocusCommand(() => useStore.getState().focusAsk(draftKey))]
+        : []),
+    ],
+    [canOpen, draftKey],
   );
   useContributeCommands('dream', commands);
 
@@ -552,7 +586,7 @@ function Review({
             }}
             busy={dropping(chosen)}
             onDrop={(dropped) => void drop(chosen, dropped)}
-            draft={drafts[chosen.id] ?? NO_DRAFT}
+            draft={draft}
             onDraft={setDraft}
           />
         )}

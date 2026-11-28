@@ -11,6 +11,7 @@ import {
   Document16Regular,
   Home20Regular,
   Open16Regular,
+  ChatSparkle20Regular,
   WeatherMoon20Regular,
   PanelLeftContract20Regular,
   PanelLeftExpand20Regular,
@@ -453,6 +454,7 @@ function NavItem({
   rail,
   dot = false,
   note,
+  oneLine = false,
   onClick,
 }: {
   icon: ReactNode;
@@ -463,6 +465,8 @@ function NavItem({
   dot?: boolean;
   /** What a dot on this item means, when its label does not say (a brain with something to read). */
   note?: string;
+  /** The label is cut to one line: its whole text shows on hover. */
+  oneLine?: boolean;
   onClick: () => void;
 }) {
   const named = note ? `${label}, ${note}` : label;
@@ -472,11 +476,15 @@ function NavItem({
       className="navitem"
       aria-current={current ? 'page' : undefined}
       aria-label={rail || note ? named : undefined}
-      title={rail || note ? named : undefined}
+      title={rail || note || oneLine ? named : undefined}
       onClick={onClick}
     >
       {icon}
-      {!rail && <span>{label}</span>}
+      {!rail && (
+        <span className={oneLine ? 'navitem-one-line' : undefined}>
+          {label}
+        </span>
+      )}
       {(dot || note) && <span className="navitem-dot" aria-hidden="true" />}
     </button>
   );
@@ -687,6 +695,8 @@ export function TaskNav() {
   usePlaceCommands(brains, toRead);
   const dreams = useDreamsState().view;
   const dreamsWaiting = dreams ? waitingCount(dreams) : 0;
+  const askUnseen = useStore((s) => s.askUnseen);
+  const showAsk = useStore((s) => s.showAsk);
   // The palette can open the Done list, which lives here.
   const hasDone = done.length > 0;
   const commands = useMemo<Command[]>(
@@ -820,6 +830,19 @@ export function TaskNav() {
                 onClick={() => go({ kind: 'dreams' })}
               />
             )}
+            {/* A run that ended while its thread was not looked at: the way to it, until it has been seen. */}
+            {Object.entries(askUnseen).map(([key, sign]) => (
+              <NavItem
+                key={key}
+                icon={<ChatSparkle20Regular aria-hidden="true" />}
+                label={sign.label}
+                rail={rail}
+                current={false}
+                dot
+                oneLine
+                onClick={() => showAsk(key)}
+              />
+            ))}
             <DreamNavStatus rail={rail} />
             {!rail && connection && (
               <JoinCard

@@ -2,7 +2,12 @@ import { create } from 'zustand';
 import type { AttentionSnapshot } from '../shared/attention';
 import type { SourceType } from '../shared/brain';
 import { brainAskKey, type AskProgress } from '../shared/askProgress';
-import { askOwner, type AskExchange, type AskThread } from '../shared/brainAsk';
+import {
+  askOwner,
+  withQuote,
+  type AskExchange,
+  type AskThread,
+} from '../shared/brainAsk';
 import type { NewReviewComment, ReviewScope } from '../shared/review';
 import type { ReadingBrain } from '../shared/reading';
 import type { AppSettings } from '../shared/usage';
@@ -43,6 +48,31 @@ const VIEW_PREFIX = 'view:';
 const FIXED_TABS = new Set([USAGE_TAB, DOCS_TAB, CHANGES_TAB, BRAIN_TAB]);
 
 export type { AskExchange };
+
+/** An ask as it is being written: the text and the selected text it is about. */
+export type AskDraft = { text: string; quote: string | null };
+export const NO_ASK_DRAFT: AskDraft = { text: '', quote: null };
+
+/** What is said of a run that ended unseen, and the way to its thread. */
+export type AskSign = { label: string; go: () => void; noticeId?: string };
+
+/** How long a Mod+L request waits for its box to show. */
+const ASK_FOCUS_LAPSE_MS = 800;
+
+/** A thread is seen: its mark and its notice go. */
+function seenAsk(key: string): void {
+  useStore.setState((s) => {
+    const sign = s.askUnseen[key];
+    if (!sign) return {};
+    const { [key]: _seen, ...rest } = s.askUnseen;
+    return {
+      askUnseen: rest,
+      notices: sign.noticeId
+        ? s.notices.filter((n) => n.id !== sign.noticeId)
+        : s.notices,
+    };
+  });
+}
 
 /** Which thread an asker's current exchanges are: its id, its brain and when it began. */
 type ThreadMeta = { id: string; brainId: string; startedAt: number };
@@ -134,7 +164,12 @@ export type Screen =
   /** "Let Shellie dream": setting up and switching on. */
   | { kind: 'dream-setup' }
   /** One repo's dream result, for review. */
-  | { kind: 'dream'; repoId: string }
+  | {
+      kind: 'dream';
+      repoId: string;
+      /** The proposal to open on (a sign that its ask ended leads here). */
+      proposalId?: string;
+    }
   | { kind: 'sprint' }
   /** Every task's time in one week, across projects (for timesheets). */
   | { kind: 'week' }
@@ -267,6 +302,8 @@ export type Store = {
     via: AskVia,
     /** The exchange this one takes the place of (Ask again, Try again). */
     replaceId?: string,
+    /** Text of an earlier answer the question is about. */
+    quote?: string | null,
   ): Promise<void>;
   stopBrainAsk(taskId: string): void;
   /**
@@ -318,7 +355,40 @@ export type Store = {
   setConnectionId(id: string | null): void;
   /** Make another project the active one, staying on the page when it follows the project. */
   switchProject(id: string): void;
-  notify(level: Notice['level'], message: string): void;
+  notify(
+    level: Notice['level'],
+    message: string,
+    action?: Notice['action'],
+  ): void;
+  /** What is being written in each ask box, by its thread's key: kept while another page shows. */
+  askDrafts: Record<string, AskDraft>;
+  setAskDraft(key: string, update: (d: AskDraft) => AskDraft): void;
+  /** The one ask per thread that waits for the run under way: sent when that run is done, for this session. */
+  askQueue: Record<string, AskDraft>;
+  /** Makes what is in the box the waiting ask; nothing when one waits already or the box is empty. */
+  queueAsk(key: string): void;
+  /** The waiting ask, taken out to be sent; null when none waits. */
+  takeQueuedAsk(key: string): AskDraft | null;
+  /** The waiting ask goes back into the box (the run was stopped or could not finish, or it was taken back). */
+  returnQueuedAsk(key: string): void;
+  /** The ask box last asked for (Mod+L), by its thread's key; `n` counts up so asking again counts. */
+  askFocus: { key: string; n: number } | null;
+  focusAsk(key: string): void;
+  /** How many views show each ask's thread now, by its key: a run that ends in a thread on screen gets no sign. */
+  askOnScreen: Record<string, number>;
+  /** A view began or stopped showing a thread; showing it is having seen what it had to say. */
+  setAskOnScreen(key: string, showing: boolean): void;
+  /** The threads whose run ended while nobody looked: what to say of each and the way to it. */
+  askUnseen: Record<string, AskSign>;
+  /**
+   * A run ended: unless its thread is on screen in the window in front, it is marked unseen and a notice with
+   * Show says so. Going there (the notice, a For you line) or showing the thread takes the mark away.
+   */
+  askEnded(key: string, sign: AskSign): void;
+  /** Goes to an unseen thread and takes its mark away. */
+  showAsk(key: string): void;
+  /** The window came back to the front: what is on screen there counts as seen. */
+  windowFocused(): void;
   dismiss(id: string): void;
   load(): Promise<void>;
   setTab(taskId: string, tab: string): void;
@@ -533,12 +603,119 @@ export const useStore = create<Store>((set, get) => ({
         : {}),
     });
   },
-  notify: (level, message) => {
+  notify: (level, message, action) => {
     // Main scrubs the message (paths, repo and work item names) before it is sent.
     if (level !== 'info')
       track('notice', { level, message: message.slice(0, 200) });
     const id = `n${++noticeSeq}`;
-    set({ notices: [...get().notices, { id, level, message }] });
+    set({
+      notices: [
+        ...get().notices,
+        { id, level, message, ...(action ? { action } : {}) },
+      ],
+    });
+  },
+  askDrafts: {},
+  setAskDraft: (key, update) =>
+    set((s) => {
+      const next = update(s.askDrafts[key] ?? NO_ASK_DRAFT);
+      const { [key]: _was, ...rest } = s.askDrafts;
+      return {
+        askDrafts:
+          next.text === '' && next.quote === null
+            ? rest
+            : { ...rest, [key]: next },
+      };
+    }),
+  askQueue: {},
+  queueAsk: (key) =>
+    set((s) => {
+      const draft = s.askDrafts[key];
+      const text = draft?.text.trim() ?? '';
+      if (s.askQueue[key] || text === '') return {};
+      const { [key]: _sent, ...rest } = s.askDrafts;
+      return {
+        askDrafts: rest,
+        askQueue: { ...s.askQueue, [key]: { text, quote: draft.quote } },
+      };
+    }),
+  takeQueuedAsk: (key) => {
+    const waiting = get().askQueue[key] ?? null;
+    if (waiting)
+      set((s) => {
+        const { [key]: _taken, ...rest } = s.askQueue;
+        return { askQueue: rest };
+      });
+    return waiting;
+  },
+  returnQueuedAsk: (key) =>
+    set((s) => {
+      const waiting = s.askQueue[key];
+      if (!waiting) return {};
+      const { [key]: _back, ...rest } = s.askQueue;
+      const typed = s.askDrafts[key];
+      return {
+        askQueue: rest,
+        askDrafts: {
+          ...s.askDrafts,
+          [key]: {
+            text: typed?.text ? `${waiting.text}\n${typed.text}` : waiting.text,
+            quote: waiting.quote ?? typed?.quote ?? null,
+          },
+        },
+      };
+    }),
+  askFocus: null,
+  focusAsk: (key) => {
+    const n = (get().askFocus?.n ?? 0) + 1;
+    set({ askFocus: { key, n } });
+    // A request no box took (none showed for it) lapses: a box that shows much later does not take the cursor.
+    setTimeout(() => {
+      if (get().askFocus?.n === n) set({ askFocus: null });
+    }, ASK_FOCUS_LAPSE_MS);
+  },
+  askOnScreen: {},
+  setAskOnScreen: (key, showing) => {
+    set((s) => {
+      const n = Math.max(0, (s.askOnScreen[key] ?? 0) + (showing ? 1 : -1));
+      const { [key]: _was, ...others } = s.askOnScreen;
+      return { askOnScreen: n > 0 ? { ...others, [key]: n } : others };
+    });
+    // Shown: seen.
+    if (showing) seenAsk(key);
+  },
+  windowFocused: () => {
+    // Back in front: a thread that was on screen all along is seen now.
+    for (const key of Object.keys(get().askUnseen))
+      if ((get().askOnScreen[key] ?? 0) > 0) seenAsk(key);
+  },
+  askUnseen: {},
+  askEnded: (key, sign) => {
+    const looking =
+      (get().askOnScreen[key] ?? 0) > 0 &&
+      (typeof document === 'undefined' || document.hasFocus());
+    if (looking) return;
+    // One notice per thread: a newer end takes the place of the one before.
+    seenAsk(key);
+    const noticeId = `ask:${key}:${++noticeSeq}`;
+    set((s) => ({
+      askUnseen: { ...s.askUnseen, [key]: { ...sign, noticeId } },
+      notices: [
+        ...s.notices,
+        {
+          id: noticeId,
+          level: 'info',
+          message: sign.label,
+          action: { label: 'Show', run: () => get().showAsk(key) },
+        },
+      ],
+    }));
+  },
+  showAsk: (key) => {
+    const sign = get().askUnseen[key];
+    if (!sign) return;
+    seenAsk(key);
+    sign.go();
   },
   dismiss: (id) => set({ notices: get().notices.filter((n) => n.id !== id) }),
   setTab: (taskId, tab) => {
@@ -655,7 +832,7 @@ export const useStore = create<Store>((set, get) => ({
   askProgress: {},
   setAskProgress: (key, p) =>
     set((s) => ({ askProgress: { ...s.askProgress, [key]: p } })),
-  askBrain: async (taskId, brainId, question, via, replaceId) => {
+  askBrain: async (taskId, brainId, question, via, replaceId, quote) => {
     const q = question.trim();
     const all = get().brainAsksByTask[taskId] ?? [];
     if (!q || all.some((e) => e.status === 'running')) return;
@@ -695,6 +872,7 @@ export const useStore = create<Store>((set, get) => ({
           {
             id,
             question: q,
+            ...(quote ? { quote } : {}),
             status: 'running',
             startedAt: Date.now(),
             answer: null,
@@ -715,22 +893,55 @@ export const useStore = create<Store>((set, get) => ({
             },
           }),
     }));
+    /** Said when the run ended while nobody looked at its thread; the way back is to the asker's own view. */
+    const ended = (words: string) =>
+      get().askEnded(key, {
+        label: `${words} “${q.length > 60 ? `${q.slice(0, 59)}…` : q}”`,
+        go: () => {
+          const task = ownerTask(taskId);
+          if (task !== null && get().tasks.some((t) => t.id === task)) {
+            get().openTask(task);
+            get().setTab(task, BRAIN_TAB);
+            get().setBrainAskOpen(taskId, true);
+          } else get().go({ kind: 'brain', brainId, focus: 'ask' });
+        },
+      });
     try {
       const out = await api().invoke(
         'brain:ask',
         brainId,
         ownerTask(taskId),
-        q,
+        withQuote(q, quote),
         resume,
         taskId,
         resumed?.agent ?? null,
       );
-      if (out.ok) patch({ status: 'done', answer: out.answer });
-      else if (out.stopped) patch({ status: 'stopped', endedAt: Date.now() });
-      else
+      if (out.ok) {
+        patch({ status: 'done', answer: out.answer });
+        // The question that waited is asked now; the sign comes when nothing more is on its way.
+        const next = get().takeQueuedAsk(key);
+        if (next)
+          void get().askBrain(
+            taskId,
+            brainId,
+            next.text,
+            'follow-up',
+            undefined,
+            next.quote,
+          );
+        else ended('The brain answered');
+      } else if (out.stopped) {
+        patch({ status: 'stopped', endedAt: Date.now() });
+        get().returnQueuedAsk(key);
+      } else {
         patch({ status: 'failed', error: out.message, refused: out.refused });
+        get().returnQueuedAsk(key);
+        ended('The brain could not answer');
+      }
     } catch (e) {
       patch({ status: 'failed', error: (e as Error).message });
+      get().returnQueuedAsk(key);
+      ended('The brain could not answer');
     }
   },
   stopBrainAsk: (taskId) => {

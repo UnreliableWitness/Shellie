@@ -134,6 +134,8 @@ export type AskExchange = {
   id: string;
   /** As the person typed it, without the task's context sentence. */
   question: string;
+  /** Text of an earlier answer the question is about. */
+  quote?: string;
   /** `stopped`: by the person, which is not a failure. */
   status: 'running' | 'done' | 'failed' | 'stopped';
   startedAt: number;
@@ -167,3 +169,12 @@ export const ASK_LEFT_BY_QUIT =
 /** The key of an asker in the renderer's store and in `brain:ask`: the task's id, or the brain's own page. */
 export const askOwner = (taskId: string | null, brainId: string): string =>
   taskId ?? `brain:${brainId}`;
+
+/** The longest selected text a question carries as what it is about. */
+export const ASK_QUOTE_MAX = 600;
+
+/** The question as the agent gets it: the selected text it is about first, then the question. */
+export const withQuote = (question: string, quote?: string | null): string =>
+  quote
+    ? `About this part of an earlier answer: “${quote}” ${question}`
+    : question;

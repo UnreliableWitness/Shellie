@@ -1,3 +1,5 @@
+import { brainAskKey } from '../../shared/askProgress';
+import { askFocusCommand } from './ask';
 import {
   Brain16Regular,
   BranchCompare16Regular,
@@ -134,6 +136,7 @@ const VIEW_TABS: Record<
   [BRAIN_TAB]: {
     label: 'Brain',
     icon: <Brain16Regular aria-hidden="true" />,
+    newWord: 'an answer is ready',
     shortcut: { code: 'KeyB', shift: true },
   },
 };
@@ -298,6 +301,8 @@ export const TerminalTabs = memo(function TerminalTabs({
   const toggleFocus = useStore((s) => s.toggleFocus);
   const views = useStore((s) => s.viewsByTask[task.id]) ?? NO_VIEWS;
   const closeView = useStore((s) => s.closeView);
+  // An answer that landed while another tab showed.
+  const answerUnseen = useStore((s) => !!s.askUnseen[brainAskKey(task.id)]);
   const docsUnseen = useUnseen(
     task.id,
     DOCS_TAB,
@@ -426,6 +431,10 @@ export const TerminalTabs = memo(function TerminalTabs({
                 setTab(id, BRAIN_TAB);
               },
             },
+            askFocusCommand(() => {
+              setTab(id, BRAIN_TAB);
+              useStore.getState().focusAsk(brainAskKey(id));
+            }),
           ]
         : []),
       ...terminals.map((t, i) =>
@@ -660,7 +669,8 @@ export const TerminalTabs = memo(function TerminalTabs({
               const v = VIEW_TABS[tab];
               const isNew =
                 (tab === USAGE_TAB && unseen) ||
-                (tab === DOCS_TAB && docsUnseen);
+                (tab === DOCS_TAB && docsUnseen) ||
+                (tab === BRAIN_TAB && answerUnseen);
               const count = tab === CHANGES_TAB ? changeCount : 0;
               return (
                 <ClosableTab

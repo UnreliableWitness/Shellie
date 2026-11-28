@@ -35,5 +35,7 @@ export type Command = {
   last?: boolean;
   /** It destroys something (Discard task): the menu and the palette show it in the danger colour. */
   danger?: boolean;
+  /** Its key is left to a terminal that has the focus (Ctrl+L clears a shell). */
+  notInTerminal?: boolean;
   run(): void;
 };

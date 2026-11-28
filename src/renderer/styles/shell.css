@@ -975,3 +975,11 @@ button.navmark:hover {
   display: flex;
   flex-direction: column;
 }
+
+/* A For you line for an ask that ended unseen: one line, the whole text on hover. */
+.navitem-one-line {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

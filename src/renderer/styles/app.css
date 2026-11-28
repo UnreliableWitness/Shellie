@@ -695,3 +695,9 @@ fieldset.group legend {
   text-align: center;
   color: var(--muted);
 }
+
+/* A notice with something to do: the text, its button and the close in one row. */
+.notice:has(.notice-action) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+}

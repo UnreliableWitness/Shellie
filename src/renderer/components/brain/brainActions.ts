@@ -11,6 +11,8 @@ export type BrainAction =
   /** A new question started, an earlier thread got back, the Ask view chosen on the brain's page. */
   | 'ask-new'
   | 'ask-earlier'
+  /** An answer put into Add as a note (not sent). */
+  | 'ask-note'
   | 'view-ask'
   | 'drop'
   /** The dropped files sent in, with their types and notes. */

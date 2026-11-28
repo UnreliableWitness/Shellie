@@ -21,6 +21,9 @@ export function AskComposer({
   off = null,
   waiting = null,
   sending = false,
+  queued = null,
+  onQueue,
+  onUnqueue,
   maxLength,
   primary = false,
   boxRef,
@@ -43,6 +46,11 @@ export function AskComposer({
   waiting?: string | null;
   /** The send call is in flight. */
   sending?: boolean;
+  /** The ask that waits for the run under way to be done. */
+  queued?: string | null;
+  /** Keeps what is in the box as the next ask; given by a surface that takes one while a run is under way. */
+  onQueue?: () => void;
+  onUnqueue?: () => void;
   maxLength?: number;
   /** The button is the page's primary one. */
   primary?: boolean;
@@ -53,9 +61,18 @@ export function AskComposer({
   >;
 }) {
   const id = useId();
-  const under = off ?? waiting ?? (value === '' ? hint : null);
+  // While a run is under way a surface that keeps a next ask takes one: it is sent when the run is done.
+  const queueing = off === null && waiting !== null && onQueue !== undefined;
+  const under =
+    off ??
+    (queueing
+      ? queued
+        ? 'One ask waits already'
+        : 'Sent when this one is done'
+      : (waiting ?? (value === '' ? hint : null)));
   const blocked = off !== null || waiting !== null || sending;
   const canSend = !blocked && value.trim() !== '';
+  const canQueue = queueing && !queued && !sending && value.trim() !== '';
   const rows = Math.min(MAX_ROWS, Math.max(MIN_ROWS, value.split('\n').length));
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -68,10 +85,24 @@ export function AskComposer({
     if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
     e.preventDefault();
     if (canSend) onSend();
+    else if (canQueue) onQueue?.();
   };
 
   return (
     <div className="ask-box">
+      {queued && (
+        <p className="small ask-chip">
+          <span className="ask-chip-text">{`Next: ${queued}`}</span>
+          <button
+            type="button"
+            className="ibtn ask-chip-x"
+            aria-label="Take the waiting ask back"
+            onClick={onUnqueue}
+          >
+            <Dismiss12Regular aria-hidden="true" />
+          </button>
+        </p>
+      )}
       {quote && (
         <p className="small ask-chip">
           <span className="ask-chip-text">{`About: “${quote}”`}</span>
@@ -107,10 +138,10 @@ export function AskComposer({
         <button
           type="button"
           className={primary ? 'btn btn-primary' : 'btn'}
-          disabled={!canSend}
-          onClick={onSend}
+          disabled={queueing ? !canQueue : !canSend}
+          onClick={queueing ? onQueue : onSend}
         >
-          Ask
+          {queueing ? 'Ask next' : 'Ask'}
         </button>
       </div>
     </div>

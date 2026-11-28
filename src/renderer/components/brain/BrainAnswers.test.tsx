@@ -71,6 +71,8 @@ function show(
     brainAskOpenByTask: { t1: true },
     brainAskThread: { t1: { id: 'now', brainId: 'b1', startedAt: 1 } },
     brainAskEarlier: [],
+    askDrafts: {},
+    askQueue: {},
     ...earlierState,
   });
   render(
@@ -114,12 +116,12 @@ describe('BrainAnswers', () => {
     const a = show([exchange({ status: 'running', answer: null })]);
     const box = screen.getByRole('textbox', { name: 'Ask a follow-up' });
     await userEvent.type(box, 'And then?{Enter}');
-    expect(box).toHaveValue('And then?');
-    expect(screen.getByRole('button', { name: 'Ask' })).toBeDisabled();
-    expect(
-      screen.getByText('Wait for this answer, or stop it'),
-    ).toBeInTheDocument();
+    // It waits: sent when this answer is done, nothing asked now.
+    expect(box).toHaveValue('');
+    expect(screen.getByText('Next: And then?')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ask next' })).toBeDisabled();
     expect(a.calls.filter((c) => c.channel === 'brain:ask')).toEqual([]);
+    expect(useStore.getState().askQueue['brain:t1'].text).toBe('And then?');
   });
 
   it('shows what the agent reads and the answer as far as it is written', () => {
@@ -265,6 +267,81 @@ describe('BrainAnswers', () => {
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
     expect(screen.queryByText('Read mine.md')).toBeNull();
     expect(screen.queryByText('My own answer')).toBeNull();
+  });
+
+  it('asks a follow-up about text selected in an answer', async () => {
+    const a = show([
+      exchange({
+        answer: { ...exchange({}).answer!, answer: 'Exports use semicolons.' },
+      }),
+    ]);
+    const text = screen.getByText('Exports use semicolons.');
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    await new Promise((r) => setTimeout(r, 0));
+    const box = screen.getByRole('textbox', { name: 'Ask a follow-up' });
+    act(() => box.focus());
+    expect(
+      screen.getByText('About: “Exports use semicolons.”'),
+    ).toBeInTheDocument();
+    window.getSelection()!.removeAllRanges();
+    await userEvent.type(box, 'Why not commas?{Enter}');
+    await waitFor(() =>
+      expect(a.calls).toContainEqual({
+        channel: 'brain:ask',
+        args: [
+          'b1',
+          't1',
+          'About this part of an earlier answer: “Exports use semicolons.” Why not commas?',
+          's1',
+          't1',
+          null,
+        ],
+      }),
+    );
+    // The thread shows the question as asked, with what it is about.
+    const thread = useStore.getState().brainAsksByTask.t1;
+    expect(thread.at(-1)).toMatchObject({
+      question: 'Why not commas?',
+      quote: 'Exports use semicolons.',
+    });
+  });
+
+  it('does not take the text of the box’s own chips as what a follow-up is about', async () => {
+    show([exchange({ status: 'running', answer: null })]);
+    const box = screen.getByRole('textbox', { name: 'Ask a follow-up' });
+    await userEvent.type(box, 'And then?{Enter}');
+    const chip = screen.getByText('Next: And then?');
+    const range = document.createRange();
+    range.selectNodeContents(chip);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    await new Promise((r) => setTimeout(r, 0));
+    act(() => box.focus());
+    expect(screen.queryByText(/^About:/)).toBeNull();
+  });
+
+  it('puts an answer into the brain’s Add, as a note to send, without sending it', async () => {
+    const a = show([exchange({})]);
+    useStore.setState({ brainDrafts: {} });
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Add to the brain as a note' }),
+    );
+    expect(useStore.getState().brainDrafts.b1).toMatchObject({
+      title: 'What was decided?',
+      text: exchange({}).answer?.answer,
+      textType: 'note',
+    });
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain',
+      brainId: 'b1',
+      focus: 'drop',
+    });
+    expect(a.calls.filter((c) => c.channel.startsWith('brain:add'))).toEqual(
+      [],
+    );
   });
 
   it('shows a stopped question as stopped, and asks it again in its place', async () => {
