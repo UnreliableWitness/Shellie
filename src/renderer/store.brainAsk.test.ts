@@ -48,6 +48,8 @@ beforeEach(() => {
     brainAskOpenByTask: {},
     brainAskThread: {},
     brainAskEarlier: [],
+    askDrafts: {},
+    askQueue: {},
   });
 });
 
@@ -169,6 +171,45 @@ describe("a task's questions to its brain", () => {
     await c;
     expect(useStore.getState().askUnseen).toEqual({});
     focus.mockRestore();
+  });
+
+  it('asks the waiting question when the answer before it is there', async () => {
+    const first = useStore.getState().askBrain('t1', 'b1', 'Why?', 'typed');
+    useStore.getState().setAskDraft('brain:t1', () => ({
+      text: 'And then?',
+      quote: null,
+    }));
+    useStore.getState().queueAsk('brain:t1');
+    settle[0](answer('s1'));
+    await first;
+    expect(asked.map((x) => x[2])).toEqual(['Why?', 'And then?']);
+    expect(asked[1][3]).toBe('s1');
+    expect(useStore.getState().askQueue).toEqual({});
+  });
+
+  it('puts the waiting question back in the box when the one before it was stopped or could not be answered', async () => {
+    for (const end of ['stopped', 'failed'] as const) {
+      useStore.setState({ brainAsksByTask: {}, askDrafts: {}, askQueue: {} });
+      const n = asked.length;
+      const first = useStore.getState().askBrain('t1', 'b1', 'Why?', 'typed');
+      useStore.getState().setAskDraft('brain:t1', () => ({
+        text: 'And then?',
+        quote: null,
+      }));
+      useStore.getState().queueAsk('brain:t1');
+      if (end === 'stopped')
+        settle[n]({
+          ok: false,
+          refused: null,
+          message: 'Stopped',
+          stopped: true,
+        });
+      else fail[n](new Error('boom'));
+      await first;
+      expect(asked).toHaveLength(n + 1);
+      expect(useStore.getState().askQueue).toEqual({});
+      expect(useStore.getState().askDrafts['brain:t1'].text).toBe('And then?');
+    }
   });
 
   it('does nothing for a second question while one runs, or for an empty one', () => {

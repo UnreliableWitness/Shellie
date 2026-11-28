@@ -27,10 +27,10 @@ export const dreamAskKey = (repoId: string) => `dream:${repoId}`;
 export const dreamThreadKey = (repoId: string, proposalId: string) =>
   `dream:${repoId}:${proposalId}`;
 
-/** A dream's ask ended (`ask:ended`): which proposal, by its title, and what came of it. Not sent for a stop. */
+/** A dream's ask ended (`ask:ended`): which proposal, by its title, and what came of it. */
 export type DreamAskEnded = {
   repoId: string;
   proposalId: string;
   title: string;
-  outcome: 'changed' | 'answer' | 'failed';
+  outcome: 'changed' | 'answer' | 'failed' | 'stopped';
 };

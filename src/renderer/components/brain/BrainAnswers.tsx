@@ -152,7 +152,16 @@ export function BrainAnswers({
   const progress = useStore((s) => s.askProgress[brainAskKey(owner)]);
   const notify = useStore((s) => s.notify);
   const { asset, openFile, lightbox } = usePageMedia(brain.id);
-  const [followUp, setFollowUp] = useState('');
+  // The follow-up as it is being written, and the one that waits for the answer on its way: in the store, by
+  // the asker, so both are there on coming back.
+  const askKey = brainAskKey(owner);
+  const followUp = useStore((s) => s.askDrafts[askKey]?.text ?? '');
+  const queued = useStore((s) => s.askQueue[askKey]);
+  const setAskDraft = useStore((s) => s.setAskDraft);
+  const queueAsk = useStore((s) => s.queueAsk);
+  const returnQueuedAsk = useStore((s) => s.returnQueuedAsk);
+  const setFollowUp = (text: string) =>
+    setAskDraft(askKey, (d) => ({ ...d, text }));
   /** Why the agent could not take an answer, per exchange. */
   const [sendNote, setSendNote] = useState<Record<string, string>>({});
   const running = thread.some((e) => e.status === 'running');
@@ -420,6 +429,9 @@ export function BrainAnswers({
             onChange={setFollowUp}
             onSend={submit}
             waiting={running ? 'Wait for this answer, or stop it' : null}
+            queued={queued?.text ?? null}
+            onQueue={() => queueAsk(askKey)}
+            onUnqueue={() => returnQueuedAsk(askKey)}
           />
         </div>
       )}

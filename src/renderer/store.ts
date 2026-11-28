@@ -44,6 +44,10 @@ const FIXED_TABS = new Set([USAGE_TAB, DOCS_TAB, CHANGES_TAB, BRAIN_TAB]);
 
 export type { AskExchange };
 
+/** An ask as it is being written: the text and the selected text it is about. */
+export type AskDraft = { text: string; quote: string | null };
+export const NO_ASK_DRAFT: AskDraft = { text: '', quote: null };
+
 /** What is said of a run that ended unseen, and the way to its thread. */
 export type AskSign = { label: string; go: () => void };
 
@@ -331,6 +335,17 @@ export type Store = {
     message: string,
     action?: Notice['action'],
   ): void;
+  /** What is being written in each ask box, by its thread's key: kept while another page shows. */
+  askDrafts: Record<string, AskDraft>;
+  setAskDraft(key: string, update: (d: AskDraft) => AskDraft): void;
+  /** The one ask per thread that waits for the run under way: sent when that run is done, for this session. */
+  askQueue: Record<string, AskDraft>;
+  /** Makes what is in the box the waiting ask; nothing when one waits already or the box is empty. */
+  queueAsk(key: string): void;
+  /** The waiting ask, taken out to be sent; null when none waits. */
+  takeQueuedAsk(key: string): AskDraft | null;
+  /** The waiting ask goes back into the box (the run was stopped or could not finish, or it was taken back). */
+  returnQueuedAsk(key: string): void;
   /** How many views show each ask's thread now, by its key: a run that ends in a thread on screen gets no sign. */
   askOnScreen: Record<string, number>;
   /** A view began or stopped showing a thread; showing it is having seen what it had to say. */
@@ -570,6 +585,56 @@ export const useStore = create<Store>((set, get) => ({
       ],
     });
   },
+  askDrafts: {},
+  setAskDraft: (key, update) =>
+    set((s) => {
+      const next = update(s.askDrafts[key] ?? NO_ASK_DRAFT);
+      const { [key]: _was, ...rest } = s.askDrafts;
+      return {
+        askDrafts:
+          next.text === '' && next.quote === null
+            ? rest
+            : { ...rest, [key]: next },
+      };
+    }),
+  askQueue: {},
+  queueAsk: (key) =>
+    set((s) => {
+      const draft = s.askDrafts[key];
+      const text = draft?.text.trim() ?? '';
+      if (s.askQueue[key] || text === '') return {};
+      const { [key]: _sent, ...rest } = s.askDrafts;
+      return {
+        askDrafts: rest,
+        askQueue: { ...s.askQueue, [key]: { text, quote: draft.quote } },
+      };
+    }),
+  takeQueuedAsk: (key) => {
+    const waiting = get().askQueue[key] ?? null;
+    if (waiting)
+      set((s) => {
+        const { [key]: _taken, ...rest } = s.askQueue;
+        return { askQueue: rest };
+      });
+    return waiting;
+  },
+  returnQueuedAsk: (key) =>
+    set((s) => {
+      const waiting = s.askQueue[key];
+      if (!waiting) return {};
+      const { [key]: _back, ...rest } = s.askQueue;
+      const typed = s.askDrafts[key];
+      return {
+        askQueue: rest,
+        askDrafts: {
+          ...s.askDrafts,
+          [key]: {
+            text: typed?.text ? `${waiting.text}\n${typed.text}` : waiting.text,
+            quote: waiting.quote ?? typed?.quote ?? null,
+          },
+        },
+      };
+    }),
   askOnScreen: {},
   setAskOnScreen: (key, showing) =>
     set((s) => {
@@ -803,14 +868,21 @@ export const useStore = create<Store>((set, get) => ({
       );
       if (out.ok) {
         patch({ status: 'done', answer: out.answer });
-        ended('The brain answered');
-      } else if (out.stopped) patch({ status: 'stopped', endedAt: Date.now() });
-      else {
+        // The question that waited is asked now; the sign comes when nothing more is on its way.
+        const next = get().takeQueuedAsk(key);
+        if (next) void get().askBrain(taskId, brainId, next.text, 'follow-up');
+        else ended('The brain answered');
+      } else if (out.stopped) {
+        patch({ status: 'stopped', endedAt: Date.now() });
+        get().returnQueuedAsk(key);
+      } else {
         patch({ status: 'failed', error: out.message, refused: out.refused });
+        get().returnQueuedAsk(key);
         ended('The brain could not answer');
       }
     } catch (e) {
       patch({ status: 'failed', error: (e as Error).message });
+      get().returnQueuedAsk(key);
       ended('The brain could not answer');
     }
   },

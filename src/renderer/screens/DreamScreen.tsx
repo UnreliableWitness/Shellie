@@ -1,3 +1,4 @@
+import { dreamThreadKey } from '../../shared/askProgress';
 import { ChevronLeft16Regular } from '@fluentui/react-icons';
 import {
   memo,
@@ -252,16 +253,16 @@ function Review({
   }, [chosenPid, askKey, shownAt, result.repoId, askAgain]);
 
   // What is being written in each proposal's box, kept while another proposal is read.
-  const [drafts, setDrafts] = useState<Record<string, AskDraft>>({});
+  // In the store, by the proposal's key: kept while another page shows, and where a waiting ask goes back to.
+  const draftKey =
+    chosenPid === null ? null : dreamThreadKey(result.repoId, chosenPid);
+  const draft =
+    useStore((s) => (draftKey ? s.askDrafts[draftKey] : undefined)) ?? NO_DRAFT;
   const setDraft = useCallback(
     (update: (d: AskDraft) => AskDraft) => {
-      if (chosenPid === null) return;
-      setDrafts((ds) => ({
-        ...ds,
-        [chosenPid]: update(ds[chosenPid] ?? NO_DRAFT),
-      }));
+      if (draftKey !== null) useStore.getState().setAskDraft(draftKey, update);
     },
-    [chosenPid],
+    [draftKey],
   );
   // The ask being worked on (one per result): what it changes must not change under it.
   const adjusting = adjustingSentence(result);
@@ -580,7 +581,7 @@ function Review({
             }}
             busy={dropping(chosen)}
             onDrop={(dropped) => void drop(chosen, dropped)}
-            draft={drafts[chosen.id] ?? NO_DRAFT}
+            draft={draft}
             onDraft={setDraft}
           />
         )}

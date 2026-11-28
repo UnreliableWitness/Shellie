@@ -11,7 +11,7 @@ import {
 import { dreamAskKey, dreamThreadKey } from '../../../shared/askProgress';
 import { errorMessage } from '../../../shared/errors';
 import { api } from '../../api';
-import { useStore } from '../../store';
+import { NO_ASK_DRAFT, useStore, type AskDraft } from '../../store';
 import { MarkdownView } from '../docs/MarkdownView';
 import {
   ASK_HINT,
@@ -26,8 +26,8 @@ import {
 } from '../ask';
 
 /** An ask as it is being written: the text and the lines it is about. */
-export type AskDraft = { text: string; quote: string | null };
-export const NO_DRAFT: AskDraft = { text: '', quote: null };
+export type { AskDraft };
+export const NO_DRAFT: AskDraft = NO_ASK_DRAFT;
 
 /** A note has no pictures of its own, and its links lead nowhere in the app. */
 const NO_ASSET = () => Promise.reject(new Error('no pictures in a note'));
@@ -94,7 +94,12 @@ export function DreamAsk({
   const run = result.adjusting ?? null;
   const mine = run?.proposalId === p.id;
   const go = useStore((s) => s.go);
-  useAskOnScreen(dreamThreadKey(result.repoId, p.id));
+  const threadKey = dreamThreadKey(result.repoId, p.id);
+  useAskOnScreen(threadKey);
+  // The one ask that waits for the run under way; sent when it is done (dreamAskEnded).
+  const queued = useStore((s) => s.askQueue[threadKey]);
+  const queueAsk = useStore((s) => s.queueAsk);
+  const returnQueuedAsk = useStore((s) => s.returnQueuedAsk);
   const progress = useStore((s) => s.askProgress[dreamAskKey(result.repoId)]);
   // A failure an older Shellie stored on the result shows as the proposal's last row.
   const old =
@@ -455,6 +460,9 @@ export function DreamAsk({
         }}
         off={off}
         waiting={mine ? 'Wait for this one, or stop it' : null}
+        queued={queued?.text ?? null}
+        onQueue={() => queueAsk(threadKey)}
+        onUnqueue={() => returnQueuedAsk(threadKey)}
         sending={busy === 'send'}
         maxLength={DREAM_ASK_MAX}
         boxRef={box}

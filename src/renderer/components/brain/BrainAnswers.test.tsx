@@ -71,6 +71,8 @@ function show(
     brainAskOpenByTask: { t1: true },
     brainAskThread: { t1: { id: 'now', brainId: 'b1', startedAt: 1 } },
     brainAskEarlier: [],
+    askDrafts: {},
+    askQueue: {},
     ...earlierState,
   });
   render(
@@ -114,12 +116,12 @@ describe('BrainAnswers', () => {
     const a = show([exchange({ status: 'running', answer: null })]);
     const box = screen.getByRole('textbox', { name: 'Ask a follow-up' });
     await userEvent.type(box, 'And then?{Enter}');
-    expect(box).toHaveValue('And then?');
-    expect(screen.getByRole('button', { name: 'Ask' })).toBeDisabled();
-    expect(
-      screen.getByText('Wait for this answer, or stop it'),
-    ).toBeInTheDocument();
+    // It waits: sent when this answer is done, nothing asked now.
+    expect(box).toHaveValue('');
+    expect(screen.getByText('Next: And then?')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ask next' })).toBeDisabled();
     expect(a.calls.filter((c) => c.channel === 'brain:ask')).toEqual([]);
+    expect(useStore.getState().askQueue['brain:t1'].text).toBe('And then?');
   });
 
   it('shows what the agent reads and the answer as far as it is written', () => {

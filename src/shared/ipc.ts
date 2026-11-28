@@ -1142,7 +1142,7 @@ export type Events = {
    * is written. `key` is `brainAskKey(taskId)` or `dreamAskKey(repoId)`. At most four a second per run; never kept.
    */
   'ask:progress': { key: string } & AskProgress;
-  /** A dream's ask ended in a change, an answer or a failure: the renderer says so when nobody was looking. */
+  /** A dream's ask ended: the renderer says so when nobody was looking, and sends the ask that waited for it. */
   'ask:ended': DreamAskEnded;
 };
 

@@ -2444,7 +2444,7 @@ describe('asking for a change to a proposal', () => {
     });
   });
 
-  it('says when an ask ended, with what came of it; not for one that was stopped', async () => {
+  it('says when an ask ended, with what came of it', async () => {
     await dreamWithThree();
     const told: unknown[] = [];
     deps.askEnded = (e) => told.push(e);
@@ -2467,7 +2467,13 @@ describe('asking for a change to a proposal', () => {
     await a.handlers['dream:adjust']('r1', 'p2', 'stop me');
     await a.handlers['dream:adjustStop']('r1');
     await ended();
-    expect(told).toHaveLength(2);
+    // A stop is said too (the ask that waited goes back into its box), as a stop.
+    expect(told[2]).toEqual({
+      repoId: 'r1',
+      proposalId: 'p2',
+      title: 'Rule 2',
+      outcome: 'stopped',
+    });
   });
 
   it('Undo finds the latest change under a stopped ask', async () => {

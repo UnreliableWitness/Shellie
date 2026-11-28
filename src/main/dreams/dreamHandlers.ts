@@ -259,7 +259,7 @@ export type DreamHandlerDeps = {
   dreamsDir: string;
   /** Sends `dream:changed`. */
   broadcast: () => void;
-  /** Told that a repo's ask ended in a change, an answer or a failure (`ask:ended`); not when it was stopped. */
+  /** Told that a repo's ask ended, and how (`ask:ended`). */
   askEnded?: (e: DreamAskEnded) => void;
   /** Told what a repo's ask is doing while its run is under way (`ask:progress`). */
   progress?: (repoId: string, p: AskProgress) => void;
@@ -887,7 +887,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       if (outcome) event('dream.adjust', { outcome });
       d.broadcast();
       // After the result says so: the page that hears this reads the new result.
-      if (outcome && outcome !== 'stopped')
+      if (outcome)
         try {
           d.askEnded?.({
             repoId: repo.id,
