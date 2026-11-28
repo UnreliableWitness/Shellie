@@ -2,7 +2,12 @@ import { create } from 'zustand';
 import type { AttentionSnapshot } from '../shared/attention';
 import type { SourceType } from '../shared/brain';
 import { brainAskKey, type AskProgress } from '../shared/askProgress';
-import { askOwner, type AskExchange, type AskThread } from '../shared/brainAsk';
+import {
+  askOwner,
+  withQuote,
+  type AskExchange,
+  type AskThread,
+} from '../shared/brainAsk';
 import type { NewReviewComment, ReviewScope } from '../shared/review';
 import type { ReadingBrain } from '../shared/reading';
 import type { AppSettings } from '../shared/usage';
@@ -279,6 +284,8 @@ export type Store = {
     via: AskVia,
     /** The exchange this one takes the place of (Ask again, Try again). */
     replaceId?: string,
+    /** Text of an earlier answer the question is about. */
+    quote?: string | null,
   ): Promise<void>;
   stopBrainAsk(taskId: string): void;
   /**
@@ -789,7 +796,7 @@ export const useStore = create<Store>((set, get) => ({
   askProgress: {},
   setAskProgress: (key, p) =>
     set((s) => ({ askProgress: { ...s.askProgress, [key]: p } })),
-  askBrain: async (taskId, brainId, question, via, replaceId) => {
+  askBrain: async (taskId, brainId, question, via, replaceId, quote) => {
     const q = question.trim();
     const all = get().brainAsksByTask[taskId] ?? [];
     if (!q || all.some((e) => e.status === 'running')) return;
@@ -829,6 +836,7 @@ export const useStore = create<Store>((set, get) => ({
           {
             id,
             question: q,
+            ...(quote ? { quote } : {}),
             status: 'running',
             startedAt: Date.now(),
             answer: null,
@@ -867,7 +875,7 @@ export const useStore = create<Store>((set, get) => ({
         'brain:ask',
         brainId,
         ownerTask(taskId),
-        q,
+        withQuote(q, quote),
         resume,
         taskId,
         resumed?.agent ?? null,
@@ -876,7 +884,15 @@ export const useStore = create<Store>((set, get) => ({
         patch({ status: 'done', answer: out.answer });
         // The question that waited is asked now; the sign comes when nothing more is on its way.
         const next = get().takeQueuedAsk(key);
-        if (next) void get().askBrain(taskId, brainId, next.text, 'follow-up');
+        if (next)
+          void get().askBrain(
+            taskId,
+            brainId,
+            next.text,
+            'follow-up',
+            undefined,
+            next.quote,
+          );
         else ended('The brain answered');
       } else if (out.stopped) {
         patch({ status: 'stopped', endedAt: Date.now() });

@@ -6,6 +6,7 @@ import type {
 } from '../../../shared/brain';
 import { brainAskKey } from '../../../shared/askProgress';
 import {
+  ASK_QUOTE_MAX,
   askOwner,
   citedPaths,
   linkCited,
@@ -26,6 +27,7 @@ import {
   AskWorking,
   tookWords,
   useAskFocus,
+  useSelectedQuote,
 } from '../ask';
 import { MarkdownView } from '../docs/MarkdownView';
 import { openBrainTerminal, trackBrain } from './brainActions';
@@ -164,6 +166,12 @@ export function BrainAnswers({
     if (boxRef) boxRef.current = el;
   };
   const followUp = useStore((s) => s.askDrafts[askKey]?.text ?? '');
+  const quote = useStore((s) => s.askDrafts[askKey]?.quote ?? null);
+  // Text selected in an answer is what the follow-up is about.
+  const answers = useRef<HTMLDivElement>(null);
+  const takeQuote = useSelectedQuote(answers, followBox, ASK_QUOTE_MAX, (q) =>
+    setAskDraft(askKey, (d) => ({ ...d, quote: q })),
+  );
   const queued = useStore((s) => s.askQueue[askKey]);
   const setAskDraft = useStore((s) => s.setAskDraft);
   const queueAsk = useStore((s) => s.queueAsk);
@@ -218,15 +226,28 @@ export function BrainAnswers({
   };
   const submit = () => {
     if (!followUp.trim() || running) return;
-    void askBrain(owner, brain.id, followUp, 'follow-up');
-    setFollowUp('');
+    void askBrain(owner, brain.id, followUp, 'follow-up', undefined, quote);
+    setAskDraft(askKey, () => ({ text: '', quote: null }));
+  };
+  /** The answer, as a note in the brain's Add (with the question as its title); it is sent from there, or not. */
+  const addAsNote = (e: AskExchange) => {
+    if (!e.answer) return;
+    trackBrain('ask-note');
+    const text = e.answer.answer;
+    useStore.getState().setBrainDraft(brain.id, (d) => ({
+      ...d,
+      title: d.title.trim() ? d.title : e.question,
+      text: d.text.trim() ? `${d.text}\n\n${text}` : text,
+      textType: d.text.trim() ? d.textType : 'note',
+    }));
+    go({ kind: 'brain', brainId: brain.id, focus: 'drop' });
   };
   /** Asks the question of a stopped or failed exchange once more, in its place. */
   const again = (e: AskExchange) =>
-    void askBrain(owner, brain.id, e.question, 'typed', e.id);
+    void askBrain(owner, brain.id, e.question, 'typed', e.id, e.quote);
 
   return (
-    <div className="brain-qas">
+    <div className="brain-qas" ref={answers}>
       {!readOnly && bar && (
         <div className="brain-qas-bar">
           {back && (
@@ -263,6 +284,9 @@ export function BrainAnswers({
           <section key={e.id} className="brain-qa">
             <p className="brain-qa-asked muted small">You asked</p>
             <h2 className="brain-qa-question">{e.question}</h2>
+            {e.quote && (
+              <p className="muted small ask-chip-text">{`About: “${e.quote}”`}</p>
+            )}
             {e.status === 'running' && readOnly && (
               <p className="muted small">Being answered in the task.</p>
             )}
@@ -360,6 +384,15 @@ export function BrainAnswers({
                     >
                       {copied === e.id ? 'Copied' : 'Copy'}
                     </button>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => addAsNote(e)}
+                      >
+                        Add to the brain as a note
+                      </button>
+                    )}
                     {e.answer.sessionId && (
                       <button
                         type="button"
@@ -438,6 +471,13 @@ export function BrainAnswers({
             onSend={submit}
             waiting={running ? 'Wait for this answer, or stop it' : null}
             queued={queued?.text ?? null}
+            quote={quote}
+            onQuoteRemove={() => {
+              setAskDraft(askKey, (d) => ({ ...d, quote: null }));
+              followBox.current?.focus();
+            }}
+            maxLength={4000}
+            boxProps={{ onMouseDown: takeQuote, onFocus: takeQuote }}
             onQueue={() => queueAsk(askKey)}
             onUnqueue={() => returnQueuedAsk(askKey)}
           />

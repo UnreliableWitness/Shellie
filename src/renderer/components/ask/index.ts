@@ -5,3 +5,4 @@ export { ASK_HINT, tookWords } from './askWords';
 export { askFocusCommand, ASK_FOCUS_SHORTCUT } from './askKey';
 export { useAskFocus } from './useAskFocus';
 export { useAskOnScreen } from './useAskOnScreen';
+export { useSelectedQuote } from './useSelectedQuote';
