@@ -90,16 +90,6 @@
   flex-direction: column;
   gap: 2px;
 }
-.codeblock {
-  background: var(--bg-page);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 12px 16px;
-  font: 13px/1.6 var(--font-code);
-  color: var(--text);
-  white-space: pre;
-  overflow: auto;
-}
 .placeholder {
   color: var(--muted);
   margin: 0;

@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import type { AgentTool } from './agentTools';
+import { dayKey } from './time';
 
 export const BudgetSettingsSchema = z.object({
   /** The monthly budget in EUR (Claude or Copilot); null means no budget (spend shown, no alerts). */
@@ -18,7 +20,7 @@ export const defaultBudgetSettings = (): BudgetSettings => ({
   alerts: { at80: true, forecastOver: true, at100: true },
 });
 
-export type BudgetTool = 'claude-code' | 'opencode' | 'copilot-cli';
+export type BudgetTool = AgentTool;
 
 /** Which budget a request counts against. */
 export type Vendor = 'claude' | 'copilot';
@@ -76,17 +78,12 @@ export type BudgetRow = BudgetTokens & {
 };
 
 /** A budget month: start inclusive, end exclusive, days as local 'YYYY-MM-DD' keys. */
-export type BudgetMonth = { start: Date; end: Date; days: string[] };
+type BudgetMonth = { start: Date; end: Date; days: string[] };
 
 /** The alert thresholds the budget band can raise. */
 export type AlertKind = 'at80' | 'forecastOver' | 'at100';
 
-const pad = (n: number) => String(n).padStart(2, '0');
-
-/** Local calendar day as 'YYYY-MM-DD'. */
-export function dayKey(d: Date): string {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
+export { dayKey };
 
 /** The budget month containing `now` (or `offset` months from it), starting on `startDay`. */
 export function budgetMonth(

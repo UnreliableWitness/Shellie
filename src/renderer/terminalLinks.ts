@@ -12,14 +12,14 @@ import { docsTarget } from '../shared/workspaces';
 import { errorMessage } from '../shared/errors';
 import type { Channels } from '../shared/ipc';
 
-export type BufferLike = {
+type BufferLike = {
   getLine(
     y: number,
   ):
     | { isWrapped: boolean; translateToString(trimRight?: boolean): string }
     | undefined;
 };
-export type LinkTarget =
+type LinkTarget =
   | {
       type: 'md' | 'html' | 'file';
       path: string;

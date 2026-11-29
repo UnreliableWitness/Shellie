@@ -1,6 +1,6 @@
 import type { MenuItemConstructorOptions } from 'electron';
 
-export type MenuPlan =
+type MenuPlan =
   | { kind: 'template'; template: MenuItemConstructorOptions[] }
   | { kind: 'none' }
   | { kind: 'default' };

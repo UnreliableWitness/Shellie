@@ -40,7 +40,7 @@ export const jobTarget = (
       : null;
 
 /** What a job's commit subject names after its kind: a write's target, a settle's conflict id, another job's source. */
-export const jobArg = (
+const jobArg = (
   j: Pick<BrainJob, 'kind' | 'source' | 'target' | 'conflict'>,
 ): string | null =>
   j.kind === 'write' || j.kind === 'settle' ? jobTarget(j) : j.source;

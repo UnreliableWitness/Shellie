@@ -1,6 +1,12 @@
 import { useTaskCost } from '../hooks/useTaskCosts';
 import { Failed } from './ui/LoadState';
 import { useState } from 'react';
+import {
+  AGENT_TOOLS,
+  TOOL_COLOR,
+  TOOL_NAME,
+  TOOL_SHORT,
+} from '../../shared/agentTools';
 import type { ModelTotals, UsageTool } from '../../shared/usage';
 import {
   hourTicks,
@@ -21,24 +27,9 @@ import { CaptureOffLine } from './CaptureOffLine';
 import { TimePanel } from './TimePanel';
 import { Pivots, RingGauge } from './ui';
 import { UsageLineage } from './UsageLineage';
+import { plural } from '../../shared/text';
 
 const DOT = String.fromCharCode(0xb7);
-const USAGE_TOOLS: UsageTool[] = ['claude-code', 'copilot-cli', 'opencode'];
-const USAGE_TOOL_LABEL: Record<UsageTool, string> = {
-  'claude-code': 'Claude Code',
-  'copilot-cli': 'Copilot CLI',
-  opencode: 'OpenCode',
-};
-const BIN_NAME: Record<UsageTool, string> = {
-  'claude-code': 'Claude',
-  'copilot-cli': 'Copilot',
-  opencode: 'OpenCode',
-};
-const TOOL_FILL: Record<UsageTool, string> = {
-  'claude-code': 'var(--chart-claude)',
-  'copilot-cli': 'var(--chart-copilot)',
-  opencode: 'var(--chart-opencode)',
-};
 const ARROW = String.fromCharCode(0x2192);
 const when = (iso: string) =>
   new Date(iso).toLocaleString(undefined, {
@@ -64,10 +55,10 @@ function copyTitle(tool: UsageTool, id: string): string {
 function binTitle(b: Bin): string {
   const range = `${clock(b.start)}${DASH}${clock(b.end)}`;
   if (b.costEur === 0) return `${range} ${DOT} no usage`;
-  const parts = USAGE_TOOLS.filter((t) => b.byTool[t] > 0);
+  const parts = AGENT_TOOLS.filter((t) => b.byTool[t] > 0);
   const both =
     parts.length > 1
-      ? ` (${parts.map((t) => `${BIN_NAME[t]} ${eur(b.byTool[t])}`).join(', ')})`
+      ? ` (${parts.map((t) => `${TOOL_SHORT[t]} ${eur(b.byTool[t])}`).join(', ')})`
       : '';
   return `${range} ${DOT} ${eur(b.costEur)}${both}`;
 }
@@ -84,7 +75,7 @@ function Timeline({ bins, live }: { bins: Bin[]; live: boolean }) {
       >
         {bins.map((b, i) => {
           const fill = b.dominant
-            ? TOOL_FILL[b.dominant]
+            ? TOOL_COLOR[b.dominant]
             : 'var(--line-strong)';
           const cls = [
             'up-bin',
@@ -316,7 +307,7 @@ export function UsagePanel({
                 .filter((m) => m.unpricedRequests > 0)
                 .map((m) => m.model)
                 .join(', ');
-              return `${n} ${n === 1 ? 'request has' : 'requests have'} no price (${models}), so ${n === 1 ? 'it is' : 'they are'} not in the totals.`;
+              return `${plural(n, 'request has', 'requests have')} no price (${models}), so ${n === 1 ? 'it is' : 'they are'} not in the totals.`;
             })()}{' '}
             <button
               type="button"
@@ -352,7 +343,7 @@ export function UsagePanel({
             <UsageLineage
               nodes={usage.lineage ?? []}
               rootName={(n) =>
-                `${USAGE_TOOL_LABEL[n.tool]} ${DOT} ${when(n.startedAt)}`
+                `${TOOL_NAME[n.tool]} ${DOT} ${when(n.startedAt)}`
               }
             />
           ) : (
@@ -381,7 +372,7 @@ export function UsagePanel({
                           <span className="live mono">LIVE</span>
                         )}
                       </td>
-                      <td>{USAGE_TOOL_LABEL[s.tool]}</td>
+                      <td>{TOOL_NAME[s.tool]}</td>
                       <td>
                         {s.sessionId === UNKNOWN_SESSION ? (
                           DASH

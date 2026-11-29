@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { z } from 'zod';
+import { AgentToolSchema } from '../../shared/agentTools';
 import {
   AGENT_TOOLS,
   clip,
@@ -19,7 +20,7 @@ import { JsonFileStore } from '../usage/JsonFileStore';
 import { secondsPerDay, stretchesPerDay } from './weekTime';
 
 const IntervalSchema = z.tuple([z.number(), z.number()]);
-const ToolSchema = z.enum(['claude-code', 'copilot-cli', 'opencode']);
+const ToolSchema = AgentToolSchema;
 
 const TimeFileSchema = z.object({
   version: z.literal(1),

@@ -22,7 +22,7 @@ export function answerLine(rel: string, question: string): string {
   return `Read ${rel}: what the project's brain says about "${cut}"`;
 }
 
-export type SendAnswerDeps = {
+type SendAnswerDeps = {
   /** The agent tab that may be typed into now (pickSendTab), with its folder; else why none can. */
   pick(): Promise<
     | { tab: { id: string; cwd: string } }

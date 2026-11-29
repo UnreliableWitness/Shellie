@@ -14,6 +14,12 @@ const CLONE_DIR = [
   '}',
 ].join('\n');
 
+/** `kill` is enough on macOS: open folders do not block a worktree's removal. */
+export const darwinKillTree: Platform['killTree'] = (_pid, kill, done) => {
+  kill();
+  done();
+};
+
 export function darwinPlatform(env: NodeJS.ProcessEnv): Platform {
   const shell = env.SHELL && env.SHELL.length > 0 ? env.SHELL : '/bin/zsh';
   const login = (args: string[]): Command => ({
@@ -79,5 +85,6 @@ export function darwinPlatform(env: NodeJS.ProcessEnv): Platform {
       command: 'code',
       args: [wt, '-g', `${f}:${line ?? 1}:${col ?? 1}`],
     }),
+    killTree: darwinKillTree,
   };
 }

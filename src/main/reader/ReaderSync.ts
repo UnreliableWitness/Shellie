@@ -37,9 +37,9 @@ import {
 import type { ReaderStore } from './ReaderStore';
 
 /** After a brain's files change: long enough for a job's last writes and its commit. */
-export const CHANGE_DELAY_MS = 20_000;
+const CHANGE_DELAY_MS = 20_000;
 /** After the launch, so the push never weighs on it. */
-export const LAUNCH_DELAY_MS = 30_000;
+const LAUNCH_DELAY_MS = 30_000;
 export const TICK_MS = 15 * 60_000;
 /** After the server asked to slow down (it counts per minute). */
 const BUSY_DELAY_MS = 70_000;
@@ -59,7 +59,7 @@ const CONNECT_ERRORS: Record<ReaderErrorKind, string> = {
   rejected: 'This address did not answer like a reader server.',
 };
 
-export type ReaderSyncDeps = {
+type ReaderSyncDeps = {
   store: ReaderStore;
   brains: () => Brain[];
   /** The connection, the last push or `refused` changed. */

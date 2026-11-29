@@ -9,8 +9,8 @@ import {
   type DreamResult,
 } from '../../../shared/dreams';
 import { dreamAskKey, dreamThreadKey } from '../../../shared/askProgress';
-import { errorMessage } from '../../../shared/errors';
 import { api } from '../../api';
+import { useBusyCall } from '../../hooks/useBusyCall';
 import { NO_ASK_DRAFT, useStore, type AskDraft } from '../../store';
 import { MarkdownView } from '../docs/MarkdownView';
 import {
@@ -25,6 +25,7 @@ import {
   useAskFocus,
   useAskOnScreen,
 } from '../ask';
+import { clip } from '../../../shared/text';
 
 /** An ask as it is being written: the text and the lines it is about. */
 export type { AskDraft };
@@ -35,8 +36,7 @@ const NO_ASSET = () => Promise.reject(new Error('no pictures in a note'));
 const NOTHING = () => undefined;
 
 /** A note as it is said to a screen reader when the run ends: its start, not all 8 000 characters. */
-const spoken = (note: string) =>
-  note.length > 200 ? `${note.slice(0, 199)}…` : note;
+const spoken = (note: string) => clip(note, 200);
 
 /** How many asks show before "Earlier asks" opens the rest. */
 const SHOWN = 3;
@@ -86,8 +86,7 @@ export function DreamAsk({
   const box = useRef<HTMLTextAreaElement>(null);
   const working = useRef<HTMLParagraphElement>(null);
   // The call under way: `send`, `stop` or `undo`.
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, call } = useBusyCall();
   const [earlier, setEarlier] = useState(false);
   // What the last ask came to, for a screen reader.
   const [said, setSaid] = useState('');
@@ -203,18 +202,6 @@ export function DreamAsk({
     const quote = selected() ?? lastSelected.current;
     lastSelected.current = null;
     if (quote) onDraft((d) => ({ ...d, quote }));
-  };
-
-  const call = async (key: string, fn: () => Promise<void>) => {
-    setBusy(key);
-    setError(null);
-    try {
-      await fn();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy((b) => (b === key ? null : b));
-    }
   };
 
   const adjust = (ask: string, quote: string | null | undefined) =>

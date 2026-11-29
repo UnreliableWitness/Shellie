@@ -349,7 +349,6 @@ describe('RepoScope categories', () => {
     const { calls } = installFakeApi({
       'repos:config': () => configResult(),
       'repos:remove': () => undefined,
-      'repos:list': () => [],
     });
     render(<RepoScope repo={webshop} active />);
     await userEvent.click(

@@ -45,13 +45,29 @@ export function fixedScheme(theme: string | null): ColorScheme | null {
   return s === 'dark' || s === 'light' ? s : null;
 }
 
+/** Each file's theme as last read, by its size and mtime: `~/.claude.json` can be megabytes, read at every spawn. */
+const themes = new Map<string, { stamp: string; theme: unknown }>();
+
 const readTheme = (file: string): unknown => {
+  let stamp: string;
   try {
-    return (JSON.parse(readFileSync(file, 'utf8')) as { theme?: unknown })
-      .theme;
+    const st = statSync(file);
+    stamp = `${st.size}:${st.mtimeMs}`;
   } catch {
+    themes.delete(file);
     return undefined;
   }
+  const kept = themes.get(file);
+  if (kept?.stamp === stamp) return kept.theme;
+  let theme: unknown;
+  try {
+    theme = (JSON.parse(readFileSync(file, 'utf8')) as { theme?: unknown })
+      .theme;
+  } catch {
+    theme = undefined;
+  }
+  themes.set(file, { stamp, theme });
+  return theme;
 };
 
 /** The theme the user picked in Claude Code: its settings.json, else the older global config. Never throws. */

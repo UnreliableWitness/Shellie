@@ -3,3 +3,12 @@ import path from 'node:path';
 /** The native path of a brain page or source given as a posix-relative path (`notes/a.md`). */
 export const absPath = (brainDir: string, rel: string): string =>
   path.join(brainDir, ...rel.split('/').filter(Boolean));
+
+/**
+ * `rel` (either slash) as a normalized posix path when it lies under the brain folder `dir` (`sources`, `wiki`);
+ * null for anything else, a path that climbs out with `..` included. Guards what a window asks to open or change.
+ */
+export function relUnder(rel: string, dir: string): string | null {
+  const p = path.posix.normalize(rel.replace(/\\/g, '/'));
+  return p.startsWith(`${dir}/`) && !p.startsWith(`${dir}/../`) ? p : null;
+}

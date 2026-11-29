@@ -8,7 +8,7 @@ import { VIEW_SCHEME } from './htmlView';
  * Where a window's own pages come from, the same values main.ts loads it with:
  * the Vite dev server in `npm start`, the renderer folder in a packaged build.
  */
-export type AppSource = { devServerUrl: string | undefined; dir: string };
+type AppSource = { devServerUrl: string | undefined; dir: string };
 
 /** True for URLs that are the app's own pages; everything else is foreign content. */
 export function appUrlMatcher(src: AppSource): (url: string) => boolean {

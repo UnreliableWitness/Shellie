@@ -146,7 +146,7 @@ const KINDS: [RegExp, FileKind][] = [
 export const fileKind = (name: string): FileKind =>
   KINDS.find(([re]) => re.test(name))?.[1] ?? 'other';
 
-export const BIG_FILE_BYTES = 5 * 1024 * 1024;
+const BIG_FILE_BYTES = 5 * 1024 * 1024;
 
 /** What the Capture with hint names when a stronger model may help: a deck, else a large file; null for neither. */
 export function suggestStronger(

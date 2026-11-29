@@ -11,6 +11,7 @@ import {
   isProtectedPath,
   type DreamProposalKind,
 } from '../../shared/dreams';
+import { clip } from '../../shared/text';
 
 /** At most this many proposals are kept; the prompt asks for no more. */
 export const MAX_PROPOSALS = 3;
@@ -114,7 +115,7 @@ export function splitAllowed(
 }
 
 type Proposal = DreamReport['proposals'][number];
-export interface DreamGroup {
+interface DreamGroup {
   kind: DreamProposalKind;
   title: string;
   why: string;
@@ -122,14 +123,11 @@ export interface DreamGroup {
   files: string[];
 }
 
-const cap = (s: string, max: number): string =>
-  s.length <= max ? s : `${s.slice(0, max - 1)}…`;
-
 /** `first` was earlier in the report: its kind leads; title and why are capped like the schema's. */
 const join = (first: DreamGroup, next: DreamGroup): DreamGroup => ({
   kind: first.kind,
-  title: cap(`${first.title} + ${next.title}`, 200),
-  why: cap(`${first.why} ${next.why}`.trim(), 1000),
+  title: clip(`${first.title} + ${next.title}`, 200),
+  why: clip(`${first.why} ${next.why}`.trim(), 1000),
   evidence: [...first.evidence, ...next.evidence],
   files: [...new Set([...first.files, ...next.files])],
 });

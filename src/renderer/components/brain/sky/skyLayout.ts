@@ -7,7 +7,7 @@ import {
 import { TYPE_LABELS } from '../brainTree';
 
 /** At most this many pages are drawn; a bigger brain shows its most linked pages. */
-export const SKY_MAX_STARS = 2000;
+const SKY_MAX_STARS = 2000;
 
 /** A star's colour by page type on the dark page: light, drawn as light added to the background. */
 export const SKY_TYPE_COLOR: Record<BrainPageType, string> = {
@@ -59,7 +59,7 @@ export type Star = {
 };
 
 /** A chapter (or, without a book, a page type) as a place in space. */
-export type Cluster = {
+type Cluster = {
   title: string;
   /** The chapter's number from 1; 0 for a cluster that has none. */
   number: number;
@@ -82,7 +82,7 @@ const DAY = 864e5;
 /** A page without a date counts as this old. */
 const UNDATED_DAYS = 200;
 const GOLDEN_ANGLE = 2.399963;
-export const BACK_OF_BOOK = 'Back of the book';
+const BACK_OF_BOOK = 'Back of the book';
 
 /** A small seeded generator (mulberry32), so the same brain always gives the same sky. */
 function seeded(seed: number): () => number {

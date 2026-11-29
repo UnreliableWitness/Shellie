@@ -1,7 +1,7 @@
 import { StateSchema, type State } from '../../shared/types';
 import { JsonFileStore } from '../usage/JsonFileStore';
 
-export type LoadResult = { recovered: boolean; backup?: string };
+type LoadResult = { recovered: boolean; backup?: string };
 
 const emptyState = (): State => ({
   version: 1,

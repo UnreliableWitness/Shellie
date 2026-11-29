@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { AgentTool } from './agentTools';
 import { BudgetSettingsSchema, defaultBudgetSettings } from './budget';
 import { defaultEditorPrefs, EditorPrefsSchema } from './editors';
 import { defaultTerminals, DefaultTerminalsSchema } from './terminals';
@@ -7,7 +8,7 @@ import { THEMES } from './theme';
 import { defaultDreamingAll, DreamingAllSchema } from './dreams';
 import { WorkHoursSchema } from './time';
 
-export type UsageTool = 'claude-code' | 'copilot-cli' | 'opencode';
+export type UsageTool = AgentTool;
 
 /** One AI request as captured from telemetry, before pricing. */
 export type UsageEvent = {
@@ -61,7 +62,7 @@ const RateSchema = z.object({
 export type Rate = z.infer<typeof RateSchema>;
 
 /** A price the person set for a model without an official rate (USD per million tokens). */
-export const OwnPriceSchema = z.object({
+const OwnPriceSchema = z.object({
   model: z.string().min(1),
   inputPerM: z.number().min(0),
   outputPerM: z.number().min(0),
@@ -182,7 +183,7 @@ export type SessionSummary = {
   billable: boolean;
 };
 
-export type ToolTotals = { costUsd: number; sessions: number; tokens: number };
+type ToolTotals = { costUsd: number; sessions: number; tokens: number };
 
 /** One billable, priced request from the last 6 hours, for the usage timeline. */
 export type RecentPoint = { at: string; tool: UsageTool; costEur: number };

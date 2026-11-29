@@ -32,7 +32,7 @@ import {
   mergeState,
 } from './jsonMerge';
 
-export type MergeResult = { merged: boolean; rerun: JobRef[]; notes: string[] };
+type MergeResult = { merged: boolean; rerun: JobRef[]; notes: string[] };
 
 const RAW = ['-c', 'core.quotepath=off'];
 

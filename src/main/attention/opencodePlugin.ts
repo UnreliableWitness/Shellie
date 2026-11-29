@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { isRecord } from '../../shared/guards';
 import { opencodePermission } from '../secrets/deny';
 
 /**
@@ -61,12 +62,9 @@ export const ShellieAttention = async () => {
 };
 `;
 
-const isObject = (v: unknown): v is Record<string, unknown> =>
-  !!v && typeof v === 'object' && !Array.isArray(v);
-
 /** A permission entry as a pattern map: a plain action ("allow") becomes `{"*": "allow"}`. */
 const patterns = (v: unknown): Record<string, unknown> =>
-  isObject(v) ? v : typeof v === 'string' ? { '*': v } : {};
+  isRecord(v) ? v : typeof v === 'string' ? { '*': v } : {};
 
 /** `permission` with the deny entries for the secret files added to `read` and `bash`. */
 function withDeny(own: Record<string, unknown>, paths: string[]) {
@@ -147,7 +145,7 @@ export function opencodeConfigContent(
 ): string | undefined {
   // The developer's own `permission`; a plain action ("allow") applies to every tool.
   const permission = (given: unknown) => {
-    const own = isObject(given)
+    const own = isRecord(given)
       ? given
       : typeof given === 'string'
         ? { '*': given }

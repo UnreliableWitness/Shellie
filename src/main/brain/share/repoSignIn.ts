@@ -5,6 +5,7 @@
  * A token reaches git as an `http.<url>.extraHeader` through its environment, never its command line.
  */
 import { z } from 'zod';
+import { errorMessage } from '../../../shared/errors';
 import type { Brain, BrainRepoSignIn } from '../../../shared/brain';
 import { parseRepoUrl, type RepoAddress } from '../../../shared/brainShare';
 import { isGitAuthFailure } from '../../../shared/gitAuth';
@@ -24,13 +25,13 @@ const GH_TIMEOUT_MS = 15_000;
 const GH_TOKEN_TTL_MS = 10 * 60_000;
 
 /** The GitHub CLI's accounts on this machine, and the token of one. */
-export type GhCli = {
+type GhCli = {
   accounts(host: string): Promise<string[]>;
   token(host: string, user: string): Promise<string | null>;
 };
 
 /** Typed tokens, encrypted, per brain. */
-export type RepoTokens = {
+type RepoTokens = {
   get(brainId: string): Promise<string | null>;
   set(brainId: string, token: string): Promise<void>;
   delete(brainId: string): Promise<void>;
@@ -56,7 +57,7 @@ export function tokenEnv(
 }
 
 /** Git answered that it may not, or cannot, see the repo: a private repo is "not found" to the wrong account. */
-export const isAccessFailure = (e: unknown): boolean => {
+const isAccessFailure = (e: unknown): boolean => {
   const stderr = e instanceof GitError ? e.stderr : '';
   return (
     isGitAuthFailure(stderr) ||
@@ -72,7 +73,7 @@ export function cantReach(repo: RepoAddress, e: unknown): string {
   const where = `${repo.owner}/${repo.name} on ${repo.host}`;
   if (isAccessFailure(e))
     return `Git on this machine can't open ${where}. Check the address and that you have access, and sign git in to ${repo.host} (for GitHub: "gh auth login", or Git Credential Manager).`;
-  return `Can't reach ${where}: ${stderr || (e as Error).message}`;
+  return `Can't reach ${where}: ${stderr || errorMessage(e)}`;
 }
 
 export type FoundSignIn = {
@@ -84,7 +85,7 @@ export type FoundSignIn = {
 };
 
 /** Nothing here opens the repo; `tried` names what was tried, for the person to read. */
-export type NeedsToken = { needsToken: true; tried: string[] };
+type NeedsToken = { needsToken: true; tried: string[] };
 
 /**
  * Finds a sign-in that opens the repo: the typed `token` alone when one is given; else git as it is, then each
@@ -143,7 +144,7 @@ export async function findSignIn(
 }
 
 /** Git's environment for a brain's recorded sign-in; empty when its token cannot be had (git then answers itself). */
-export async function signInEnv(
+async function signInEnv(
   d: RepoSignInDeps,
   brainId: string,
   signIn: BrainRepoSignIn | null | undefined,

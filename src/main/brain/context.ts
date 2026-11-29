@@ -54,7 +54,7 @@ export function closeLine(
   return `- ${now.toISOString()} ${what}: ${title} (${link})`;
 }
 
-export type AppendLogOptions = {
+type AppendLogOptions = {
   /** How long to wait for a running job's brain lock before giving up (ms). */
   waitMs?: number;
   pollMs?: number;
@@ -133,7 +133,7 @@ async function appendLogLocked(
 }
 
 /** The brain of a task's connection and project; the first when there are several. */
-export function brainForTask(
+function brainForTask(
   brains: BrainStore,
   connectionId: string | null,
   project: string | null,

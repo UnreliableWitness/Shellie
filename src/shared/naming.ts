@@ -254,7 +254,7 @@ function otherReposInstruction(task: Pick<Task, 'branch' | 'slug'>): string {
  * Tells an agent which commands get the project's secrets (`shellie run`); `names` are the task's run names.
  * Only for a repo with stored secrets.
  */
-export function shellieRunInstruction(names: string[]): string {
+function shellieRunInstruction(names: string[]): string {
   return `Commands that need this project's secrets (the dev server) run through \`shellie run <name>\`; available: ${names.join(', ')}. Run tests directly in your shell, never through shellie run. Plain commands in your shell run without secrets.`;
 }
 

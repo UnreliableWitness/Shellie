@@ -9,6 +9,7 @@ import { sprintTime } from '../shared/sprintTime';
 import type { LocalItemTime } from '../shared/time';
 import type { Connection, Repo, TaskView } from '../shared/types';
 import { taskConnectionId } from '../shared/workspaces';
+import { hhmm } from './format';
 
 /** The health chip of a connection: red when its token was refused or it never loaded, amber when unreachable or Home shows old data. */
 export function chipState(
@@ -22,7 +23,7 @@ export function chipState(
   return 'ok';
 }
 
-export type CategoryOf = (
+type CategoryOf = (
   connectionId: string,
   type: string,
   state: string,
@@ -131,12 +132,6 @@ export function sprintTotals(
     estimateHours: anyEstimate ? estimate : null,
   };
 }
-
-const hhmm = (iso: string): string => {
-  const d = new Date(iso);
-  const two = (n: number) => String(n).padStart(2, '0');
-  return `${two(d.getHours())}:${two(d.getMinutes())}`;
-};
 
 /** The visible line for a connection that is not ok: its data is old, or it never loaded; null when all is well. */
 export function connectionNote(c: HomeConnection): string | null {

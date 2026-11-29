@@ -83,7 +83,7 @@ export function inspectorProfiler(): Profiler {
   };
 }
 
-export type StallWatchdogDeps = {
+type StallWatchdogDeps = {
   profiler: Profiler;
   /** Where the `.cpuprofile` files go. They stay on this machine: nothing here is sent anywhere. */
   dir: string;

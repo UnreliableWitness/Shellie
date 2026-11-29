@@ -6,13 +6,13 @@ import { PR_SHAPE } from '../services/prSummary';
  * request file, and a reply with the description between two marker lines.
  */
 
-export const PR_REQUEST_PREFIX =
+const PR_REQUEST_PREFIX =
   'Shellie: write the pull request description as asked in ';
 export const PR_MARK_OPEN = '<!-- shellie-pr -->';
 export const PR_MARK_CLOSE = '<!-- /shellie-pr -->';
 
 const isAgent = (t: Turn) => t.who !== 'Developer';
-export const isPrRequest = (t: Turn): boolean =>
+const isPrRequest = (t: Turn): boolean =>
   t.who === 'Developer' && t.text.startsWith(PR_REQUEST_PREFIX);
 
 /** The line Shellie types into the tab, for a request file at `requestPath` (relative to the tab's folder). */

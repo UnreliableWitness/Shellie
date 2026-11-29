@@ -2,7 +2,7 @@ import type { Task } from '../../shared/types';
 import { samePath } from '../paths';
 import type { Candidate } from './resolve';
 
-export type JoinVerdict =
+type JoinVerdict =
   | 'join'
   | 'home'
   | 'already'

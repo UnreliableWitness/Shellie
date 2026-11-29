@@ -337,14 +337,6 @@
 .usage-fields dd {
   margin: 0;
 }
-.usage-comment {
-  white-space: pre-wrap;
-  font: 12px var(--font-code);
-  background: var(--bg-page);
-  padding: 10px;
-  border-radius: var(--radius);
-  margin: 8px 0 0;
-}
 details summary {
   cursor: pointer;
   color: var(--link);

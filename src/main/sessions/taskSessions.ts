@@ -4,20 +4,10 @@
  */
 
 import type { Task } from '../../shared/types';
-import { taskWorkspaces } from '../../shared/workspaces';
 import type { Turn } from '../brain/sessionDigest';
-import { folderPaths } from '../paths';
 import { withoutPrRequests } from '../prDraft/protocol';
 import { readClaudeTurns, type TurnAt } from './claudeTranscript';
-
-/** The folders OpenCode records the task's sessions under: each worktree's path and its real path. */
-export function opencodeDirs(task: Task): string[] {
-  return [
-    ...new Set(
-      taskWorkspaces(task).flatMap((w) => folderPaths(w.worktreePath)),
-    ),
-  ];
-}
+import { claudeSessionIds, hasTab, opencodeDirs } from './taskTabs';
 
 /**
  * What was said in the task's OpenCode sessions (in any of its worktrees, since it was created); none without an
@@ -29,8 +19,7 @@ export function opencodeSessionTurns<T extends Turn>(
   texts: ((dirs: readonly string[], since: number) => T[][]) | undefined,
   tag = '[sessions] OpenCode sessions not read',
 ): T[][] {
-  const tabs = [...task.closedTerminals, ...task.terminals];
-  if (!texts || !tabs.some((t) => t.kind === 'opencode')) return [];
+  if (!texts || !hasTab(task, 'opencode')) return [];
   const dirs = opencodeDirs(task);
   try {
     return texts(dirs, Date.parse(task.createdAt) || 0).map((turns) =>
@@ -47,11 +36,8 @@ export async function claudeSessionTurns(
   task: Task,
   sessionFile: (sessionId: string) => string | null,
 ): Promise<TurnAt[][]> {
-  const ids = [...task.closedTerminals, ...task.terminals]
-    .filter((t) => t.kind === 'claude' && t.sessionId)
-    .map((t) => t.sessionId!);
   const out: TurnAt[][] = [];
-  for (const id of new Set(ids)) {
+  for (const id of claudeSessionIds(task)) {
     const file = sessionFile(id);
     if (!file) continue;
     const { turns } = await readClaudeTurns(file);

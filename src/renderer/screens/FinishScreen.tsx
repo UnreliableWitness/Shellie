@@ -38,7 +38,7 @@ import {
   writePrChoice,
   writePushChoice,
 } from '../uiPrefs';
-import { TOOL_LABEL } from '../../shared/time';
+import { AGENT_TOOLS, TOOL_NAME } from '../../shared/agentTools';
 
 const ELLIPSIS = String.fromCharCode(0x2026);
 const PR_FAILED = 'Pull request not created: ';
@@ -771,6 +771,14 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
     await finishRows(next, true);
   };
 
+  /** Finish the way this page finishes: per workspace for a multi-repo task, else the single-repo way. */
+  const finishAny = (withoutTime = false) =>
+    multi
+      ? finishRows(rowChoice, false, withoutTime)
+      : finish(false, withoutTime);
+  const finishAnyWithoutPr = () =>
+    multi ? finishRowsWithoutPr() : finishWithoutPr();
+
   const setRow = (id: string, on: boolean) => {
     setRowChoice((c) => ({ ...c, [id]: on }));
     // A stale error's Retry would otherwise run with the new choice and no fresh look.
@@ -1009,14 +1017,14 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
           {usage && usage.sessions.length > 0 ? (
             <div>
               <div className="amount-line">{`${eur(invoiced || usage.billable.costEur)} billable`}</div>
-              {(['claude-code', 'copilot-cli', 'opencode'] as const)
-                .filter((t) => usage.byTool[t].sessions > 0)
-                .map((t) => (
+              {AGENT_TOOLS.filter((t) => usage.byTool[t].sessions > 0).map(
+                (t) => (
                   <div
                     key={t}
                     className="small muted"
-                  >{`${t === 'opencode' ? 'OpenCode' : TOOL_LABEL[t]} ${eur(usage.byTool[t].costEur)} over ${plural(usage.byTool[t].sessions, 'session')}`}</div>
-                ))}
+                  >{`${TOOL_NAME[t]} ${eur(usage.byTool[t].costEur)} over ${plural(usage.byTool[t].sessions, 'session')}`}</div>
+                ),
+              )}
             </div>
           ) : (
             <div className="muted">No AI usage captured for this task.</div>
@@ -1057,11 +1065,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
                         (!multi && !prLoaded) ||
                         (!checks && !checksFailed)
                       }
-                      onClick={() =>
-                        multi
-                          ? void finishRows(rowChoice, false, true)
-                          : void finish(false, true)
-                      }
+                      onClick={() => void finishAny(true)}
                     >
                       Finish without booking time
                     </button>
@@ -1172,9 +1176,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
                   type="button"
                   className="btn btn-sm"
                   disabled={busy}
-                  onClick={() =>
-                    multi ? void finishRows(rowChoice) : void finish()
-                  }
+                  onClick={() => void finishAny()}
                 >
                   Retry
                 </button>
@@ -1182,9 +1184,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
                   type="button"
                   className="btn btn-subtle btn-sm"
                   disabled={busy}
-                  onClick={() =>
-                    multi ? void finishRowsWithoutPr() : void finishWithoutPr()
-                  }
+                  onClick={() => void finishAnyWithoutPr()}
                 >
                   Finish without PR
                 </button>
@@ -1242,7 +1242,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
               draftWriting ||
               (!checks && !checksFailed)
             }
-            onClick={() => (multi ? void finishRows(rowChoice) : void finish())}
+            onClick={() => void finishAny()}
           >
             {checksFailed
               ? 'Clean up without checks'

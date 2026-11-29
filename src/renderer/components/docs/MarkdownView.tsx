@@ -57,15 +57,10 @@ function textOf(node: ReactNode): string {
   return '';
 }
 
-function LocalImage({
-  asset,
-  path,
-  alt,
-}: {
-  asset: (path: string) => Promise<string>;
-  path: string;
-  alt: string;
-}) {
+type AssetLoader = (path: string) => Promise<string>;
+
+/** The picture's data URL once loaded; null while loading or when it fails. */
+function useAssetSrc(asset: AssetLoader, path: string): string | null {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -77,6 +72,19 @@ function LocalImage({
       live = false;
     };
   }, [asset, path]);
+  return src;
+}
+
+function LocalImage({
+  asset,
+  path,
+  alt,
+}: {
+  asset: AssetLoader;
+  path: string;
+  alt: string;
+}) {
+  const src = useAssetSrc(asset, path);
   return src ? (
     <img src={src} alt={alt} />
   ) : (
@@ -90,21 +98,11 @@ function Figure({
   path,
   alt,
 }: {
-  asset: (path: string) => Promise<string>;
+  asset: AssetLoader;
   path: string;
   alt: string;
 }) {
-  const [src, setSrc] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    asset(path).then(
-      (s) => live && setSrc(s),
-      () => live && setSrc(null),
-    );
-    return () => {
-      live = false;
-    };
-  }, [asset, path]);
+  const src = useAssetSrc(asset, path);
   return src ? (
     <span className="doc-figure">
       <img src={src} alt={alt} />

@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { Connection, Task, Workspace } from '../../shared/types';
-import { hasNoRepo, HOME_ID, taskWorkspaces } from '../../shared/workspaces';
+import { hasNoRepo, HOME_ID } from '../../shared/workspaces';
 import { OpenCodeReader, openCodeDbPath } from '../budget/openCode';
 import { isFile } from '../fsRetry';
-import { folderPaths, isInside, samePath } from '../paths';
+import { isInside, samePath } from '../paths';
 import { matchConnection } from '../services/azureRepos';
 import type { GitClient } from '../services/GitClient';
 import type { RepoRegistry } from '../services/RepoRegistry';
@@ -17,9 +17,10 @@ import {
   siblingRepos,
   type Candidate,
 } from './resolve';
+import { claudeSessionIds, hasTab, opencodeDirs } from '../sessions/taskTabs';
 import { SessionLogReader, writeHitsFromLines } from './sessionLog';
 
-export type WorkspaceDetectorDeps = {
+type WorkspaceDetectorDeps = {
   store: TaskStore;
   git: GitClient;
   repos: RepoRegistry;
@@ -166,13 +167,9 @@ export class WorkspaceDetector {
 
   /** Worktrees the task's Claude tabs (open and closed) wrote in, outside its home worktree. */
   private async fromLogs(task: Task): Promise<Candidate[]> {
-    const ids = new Set(
-      [...task.terminals, ...task.closedTerminals]
-        .filter((t) => t.kind === 'claude' && t.sessionId)
-        .map((t) => t.sessionId as string),
-    );
+    const ids = claudeSessionIds(task);
     const paths: string[] = [];
-    const folders = ids.size > 0 ? await this.projectFolders() : [];
+    const folders = ids.length > 0 ? await this.projectFolders() : [];
     for (const id of ids)
       for (const file of await sessionFiles(folders, id))
         for (const hit of writeHitsFromLines(await this.reader.readNew(file)))
@@ -186,17 +183,8 @@ export class WorkspaceDetector {
    * OpenCode tab or database.
    */
   private async fromOpenCode(task: Task): Promise<Candidate[]> {
-    if (
-      ![...task.terminals, ...task.closedTerminals].some(
-        (t) => t.kind === 'opencode',
-      )
-    )
-      return [];
-    const dirs = [
-      ...new Set(
-        taskWorkspaces(task).flatMap((w) => folderPaths(w.worktreePath)),
-      ),
-    ];
+    if (!hasTab(task, 'opencode')) return [];
+    const dirs = opencodeDirs(task);
     // A joined worktree brings its sessions in: their earlier parts are read once too.
     const key = dirs.join('\n');
     const last = this.openCodeRead.get(task.id);

@@ -23,8 +23,9 @@ import {
 } from './attribute';
 import type { LedgerStore } from './LedgerStore';
 import { priceRecord } from './price';
+import { dayKey } from '../../shared/time';
 
-export type LedgerServiceDeps = {
+type LedgerServiceDeps = {
   store: LedgerStore;
   claude: { read: ClaudeTranscriptReader['read'] };
   openCode: { read: OpenCodeRead };
@@ -436,7 +437,7 @@ export class LedgerService {
   private report() {
     if (!this.d.telemetry) return;
     const d = this.d.now?.() ?? new Date();
-    const day = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+    const day = dayKey(d);
     if (day === this.reportedDay) return;
     this.reportedDay = day;
     const n = {

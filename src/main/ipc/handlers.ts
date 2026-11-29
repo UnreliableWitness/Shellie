@@ -128,7 +128,6 @@ import {
 import { type CostServerStatus, validServerUrl } from '../../shared/costServer';
 import { HomeService } from '../home/HomeService';
 import { TaskPulseService } from '../pulse/TaskPulseService';
-import type { PulseSnapshot } from '../../shared/pulse';
 import {
   ReadingService,
   type ReadingWorkItem,
@@ -242,7 +241,7 @@ import type { ColorScheme, ThemeChoice } from '../../shared/theme';
 import { colorFgBg } from '../services/claudeTheme';
 import type { TerminalFailures } from '../services/TerminalFailures';
 import { removeWorkspace, WorktreeCleanup } from '../services/worktreeCleanup';
-import type { TimeBooking } from '../../shared/time';
+import { dayKey, type TimeBooking } from '../../shared/time';
 import { errorMessage } from '../../shared/errors';
 import type { createBrainTerminals } from '../brain/brainTerminal';
 import { BrainStore } from '../brain/BrainStore';
@@ -1910,6 +1909,12 @@ export function createHandlers(s: Services): Handlers {
 
   const titleOf = (t: Task) =>
     t.workItem ? `${t.workItem.id} ${t.workItem.title}` : t.name;
+  /** The ledger's records once it has loaded its stored ones; null where main has no ledger (tests). */
+  const ledger = async (): Promise<Iterable<CostRecord> | null> => {
+    if (!s.ledgerRecords) return null;
+    await s.ledgerReady?.();
+    return s.ledgerRecords();
+  };
   /** Billable AI cost per task and day of a week, from the ledger: one walk per week asked, kept a few seconds. */
   let weekCostMemo: {
     key: string;
@@ -1943,6 +1948,12 @@ export function createHandlers(s: Services): Handlers {
     ),
     brains: Object.fromEntries(brain.store.list().map((b) => [b.id, b.name])),
   });
+  /** Asks where to save a CSV and writes it; null when the dialog is cancelled. */
+  const saveCsv = async (name: string, text: string) => {
+    // The byte order mark: Excel on Windows reads the file as UTF-8 only with it (accents in titles and names).
+    const path = await s.saveFile?.(name, `\ufeff${text}`);
+    return path ? { path } : null;
+  };
 
   /**
    * Production's bound passed: the task goes back to Development, its tabs that hold secrets start again with
@@ -3951,11 +3962,6 @@ export function createHandlers(s: Services): Handlers {
             ),
           );
     },
-    'repos:refresh': async (id) => {
-      const repo = await s.repos.refresh(id);
-      reposChanged();
-      return repo;
-    },
     'repos:pickFolder': () => s.pickFolder(),
     'agents:detect': async (force) => {
       if (!force && agentsCache) return agentsCache;
@@ -4746,7 +4752,6 @@ export function createHandlers(s: Services): Handlers {
       secretsChanged();
     },
     'secrets:reveal': async (id, env) => s.secrets.reveal(id, env),
-    'secrets:discover': async (repoId) => (await discoverAndHold(repoId)).held,
     'secrets:importPlan': async (repoId) => {
       const { skipped } = await discoverAndHold(repoId);
       const held = discovery.entries(repoId);
@@ -4974,12 +4979,6 @@ export function createHandlers(s: Services): Handlers {
       );
       reposChanged();
       tel.event('settings.repoOverride', { key, reset: value === null });
-      return repo;
-    },
-    'repos:clearOverrides': async (repoId) => {
-      const repo = await s.repos.clearOverrides(repoId);
-      reposChanged();
-      tel.event('settings.repoOverride', { key: 'all', reset: true });
       return repo;
     },
     'repos:copyEntries': async (repoId) => {
@@ -5286,7 +5285,7 @@ export function createHandlers(s: Services): Handlers {
     'home:get': () => home.get(),
     'home:refresh': () => home.refresh(),
     'home:stats': async (period) => {
-      await s.ledgerReady?.();
+      const records = await ledger();
       return homeStats({
         period,
         now: new Date(),
@@ -5294,7 +5293,7 @@ export function createHandlers(s: Services): Handlers {
         repos: s.repos.list(),
         usage: s.usage,
         time: s.time,
-        ...(s.ledgerRecords ? { ledger: s.ledgerRecords() } : {}),
+        ...(records ? { ledger: records } : {}),
         connectionOf: (organization, project) =>
           s.connections
             .list()
@@ -5308,9 +5307,9 @@ export function createHandlers(s: Services): Handlers {
     'usage:task': async (taskId) => s.usage.summarize(taskId),
     // From the ledger, as the report and the cost server count it; the usage store where main has no ledger (tests).
     'usage:costs': async (taskIds, range) => {
-      if (!s.ledgerRecords) return billableEurByTask(s.usage, taskIds);
-      await s.ledgerReady?.();
-      return ledgerEurByTask(s.ledgerRecords(), taskIds, range);
+      const records = await ledger();
+      if (!records) return billableEurByTask(s.usage, taskIds);
+      return ledgerEurByTask(records, taskIds, range);
     },
     'usage:setBillable': async (taskId, sessionId, billable) => {
       await s.usage.setBillable(taskId, sessionId, billable);
@@ -5326,36 +5325,24 @@ export function createHandlers(s: Services): Handlers {
     },
     'usage:receiverStatus': async () => receiverStatus(),
     'cost:report': async (q) => {
-      await s.ledgerReady?.();
-      return costReport(s.ledgerRecords?.() ?? [], q, reportNames());
+      return costReport((await ledger()) ?? [], q, reportNames());
     },
     'cost:saveCsv': async (q, kind) => {
-      await s.ledgerReady?.();
+      const records = (await ledger()) ?? [];
       tel.event('cost.export', { kind });
-      const records = s.ledgerRecords?.() ?? [];
       const text =
         kind === 'summary'
           ? reportCsv(costReport(records, q, reportNames()))
           : requestsCsv(records, q, reportNames());
-      const d = new Date(q.from);
-      const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      // The byte order mark: Excel on Windows reads the file as UTF-8 only with it (accents in titles and names).
-      const path = await s.saveFile?.(
-        `shellie-cost-${day}-${kind}.csv`,
-        `\ufeff${text}`,
-      );
-      return path ? { path } : null;
+      const day = dayKey(new Date(q.from));
+      return saveCsv(`shellie-cost-${day}-${kind}.csv`, text);
     },
-    'file:saveCsv': async (name, text) => {
-      const path = await s.saveFile?.(name, `\ufeff${text}`);
-      return path ? { path } : null;
-    },
+    'file:saveCsv': (name, text) => saveCsv(name, text),
     'shell:showInFolder': async (path) => {
       s.showInFolder?.(path);
     },
     'prices:unpriced': async () => {
-      await s.ledgerReady?.();
-      return unpricedModels(s.ledgerRecords?.() ?? []).map((m) => ({
+      return unpricedModels((await ledger()) ?? []).map((m) => ({
         ...m,
         like: nearestOfficial(m.model),
       }));

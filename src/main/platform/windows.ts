@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { Command, Platform } from './Platform';
@@ -53,6 +54,27 @@ const psRunWrapper = (cmd: string): string =>
 
 /** The start of every PowerShell command line Shellie builds. */
 const BASE_ARGS = ['-NoLogo', '-ExecutionPolicy', 'Bypass'];
+
+/**
+ * Killing git.exe (or an agent) leaves its helpers (a credential prompt, ssh, a hook's shell) running, and they keep
+ * the worktree locked, so taskkill /T takes the whole tree first.
+ */
+export const windowsKillTree: Platform['killTree'] = (pid, kill, done) => {
+  if (pid === undefined) {
+    kill();
+    done();
+    return;
+  }
+  execFile(
+    'taskkill',
+    ['/pid', String(pid), '/T', '/F'],
+    { windowsHide: true },
+    () => {
+      kill();
+      done();
+    },
+  );
+};
 
 /** Windows: PowerShell 7 if installed, else Windows PowerShell 5.1. */
 export function windowsPlatform(
@@ -203,5 +225,6 @@ export function windowsPlatform(
     editorCommand: (p) => vscode([p]),
     editorGotoCommand: (wt, f, line, col) =>
       vscode([wt, '-g', `${f}:${line ?? 1}:${col ?? 1}`]),
+    killTree: windowsKillTree,
   };
 }

@@ -23,7 +23,7 @@ import type { SecretStore } from './SecretStore';
 export type KeyedFound = Found & { key: string };
 
 /** A stored secret's values, decrypted in main (null: unreadable), to compare with what discovery found. */
-export type StoredValues = {
+type StoredValues = {
   name: string;
   values: Partial<
     Record<Environment, { value: string | null; source: string | null }>
@@ -125,7 +125,7 @@ const RequestSchema = z.object({
 
 const STALE = 'The found values are out of date; look again';
 
-export type ImportDeps = {
+type ImportDeps = {
   hold: DiscoveryHold;
   store: SecretStore;
   git: GitClient;
@@ -141,7 +141,7 @@ export type ImportDeps = {
  * Two picked names differ only in case. The message reaches notices and telemetry, so it names no secret; the
  * names are in `names` (the Import page finds the clash itself and shows them before sending).
  */
-export class CaseClashError extends Error {
+class CaseClashError extends Error {
   constructor(readonly names: [string, string]) {
     super('Two picked names differ only in case; import one of them');
     this.name = 'CaseClashError';

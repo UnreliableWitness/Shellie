@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import {
@@ -11,7 +10,7 @@ import {
   type BrainFinding,
   type ConflictKind,
 } from '../../shared/brain';
-import { writeAtomic } from '../fsRetry';
+import { readJson, writeJsonAtomic } from '../fsRetry';
 import type { GitClient } from '../services/GitClient';
 import { withBrainGit } from './gitMutex';
 
@@ -45,19 +44,13 @@ export const EMPTY_CONFLICTS: ConflictsFile = { version: 1, conflicts: {} };
 /** Settles shown in the list for this long. */
 const SETTLED_DAYS = 30;
 
-export const CONFLICTS_FILE = 'brain/conflicts.json';
+const CONFLICTS_FILE = 'brain/conflicts.json';
 const fileOf = (dir: string) => path.join(dir, 'brain', 'conflicts.json');
 
 /** The brain's conflicts file; missing or unreadable reads as empty (nothing parked or settled). */
 export async function readConflicts(dir: string): Promise<ConflictsFile> {
-  try {
-    const r = ConflictsFileSchema.safeParse(
-      JSON.parse(await readFile(fileOf(dir), 'utf8')),
-    );
-    return r.success ? r.data : EMPTY_CONFLICTS;
-  } catch {
-    return EMPTY_CONFLICTS;
-  }
+  const r = ConflictsFileSchema.safeParse(await readJson(fileOf(dir)));
+  return r.success ? r.data : EMPTY_CONFLICTS;
 }
 
 // One write at a time per brain folder: a park and a settle at once must both land.
@@ -70,11 +63,7 @@ export function updateConflicts(
 ): Promise<ConflictsFile> {
   const run = (queues.get(dir) ?? Promise.resolve()).then(async () => {
     const next = ConflictsFileSchema.parse(change(await readConflicts(dir)));
-    await writeAtomic(
-      fileOf(dir),
-      `${JSON.stringify(next, null, 2)}\n`,
-      `.${process.pid}.tmp`,
-    );
+    await writeJsonAtomic(fileOf(dir), next);
     return next;
   });
   queues.set(

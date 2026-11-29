@@ -2,7 +2,7 @@ import { local } from '../localStorage';
 import { readFlag, writeFlag } from '../uiPrefs';
 
 export type DocView = 'rendered' | 'source';
-export type DocState = { path: string | null; view: DocView; scroll: number };
+type DocState = { path: string | null; view: DocView; scroll: number };
 const DEFAULT: DocState = { path: null, view: 'rendered', scroll: 0 };
 
 export function readDocState(taskId: string, storage = local()): DocState {

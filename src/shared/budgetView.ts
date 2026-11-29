@@ -8,13 +8,13 @@ import {
   tokensOf,
 } from './budget';
 
-export type ModelTotal = {
+type ModelTotal = {
   model: string;
   costEur: number;
   tokens: number;
   requests: number;
 };
-export type BudgetDay = {
+type BudgetDay = {
   day: string;
   future: boolean;
   today: boolean;

@@ -2,7 +2,7 @@ import type { AppSettings } from '../shared/usage';
 import type { OnboardingStep } from './components/ui/StepStrip';
 import type { Screen } from './store';
 
-export type StepState = 'done' | 'todo';
+type StepState = 'done' | 'todo';
 export type OnboardingSteps = Record<OnboardingStep, StepState> & {
   /** True when the brain step has no project to build on: no tracker connected, or none chosen. */
   brainNeedsProject: boolean;

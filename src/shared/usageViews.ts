@@ -1,3 +1,4 @@
+import { TOOL_SHORT } from './agentTools';
 import type {
   ModelTotals,
   RecentPoint,
@@ -88,11 +89,9 @@ export function shortModelName(label: string): string {
 
 /** The ring's legend name: the short model name, with "(Copilot)" for models used through Copilot CLI. */
 export const modelLegendName = (m: ModelTotals): string =>
-  m.tool === 'copilot-cli'
-    ? `${shortModelName(m.label)} (Copilot)`
-    : m.tool === 'opencode'
-      ? `${shortModelName(m.label)} (OpenCode)`
-      : shortModelName(m.label);
+  m.tool === 'claude-code'
+    ? shortModelName(m.label)
+    : `${shortModelName(m.label)} (${TOOL_SHORT[m.tool]})`;
 
 /** Each model's share of the priced total, 0..1. */
 export const modelShares = (models: ModelTotals[]): number[] => {

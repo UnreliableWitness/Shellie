@@ -17,7 +17,7 @@ import { configFlags, type GitClient } from '../services/GitClient';
 export const DREAM_TEST_PREFIX = '.test-';
 
 /** The author of Shellie's dream commits when the repo has none configured. */
-export const FALLBACK_AUTHOR = {
+const FALLBACK_AUTHOR = {
   name: 'Shellie Dreams',
   email: 'dreams@shellie.invalid',
 };
@@ -94,7 +94,7 @@ export const CHANGES_DIFF_CUT =
   '[Shellie: this diff was cut at 2 MB; the changes go on past this line.]';
 
 /** Every git call of `writeChangesDiff` ends after this: hashing a large repo's changes takes longer than a read. */
-export const CHANGES_DIFF_TIMEOUT_MS = 120_000;
+const CHANGES_DIFF_TIMEOUT_MS = 120_000;
 
 /**
  * Writes git's own diff of the worktree against `base` to `file` for `paths`, the changed paths as `changedPaths`

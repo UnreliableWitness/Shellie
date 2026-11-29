@@ -18,7 +18,7 @@ type TimeChannels =
   | 'time:week'
   | 'time:exportCsv';
 
-export type TimeDeps = {
+type TimeDeps = {
   time: TimeStore;
   tasks: () => Task[];
   task: (id: string) => Task;

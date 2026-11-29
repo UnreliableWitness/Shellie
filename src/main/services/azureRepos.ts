@@ -4,8 +4,8 @@ import { ENVIRONMENT_LABEL, type Environment } from '../../shared/secrets';
 import type { Connection } from '../../shared/types';
 import { splitRemoteRef } from './GitClient';
 
-export type AzureRepoRef = { org: string; project: string; repo: string };
-export type PrAvailability = {
+type AzureRepoRef = { org: string; project: string; repo: string };
+type PrAvailability = {
   available: boolean;
   reason: string | null;
   target: AzureRepoRef | null;
@@ -117,7 +117,7 @@ export function prWebUrl(
 
 export const PR_DESCRIPTION_MAX = 4000;
 
-export type PrDescriptionInput = {
+type PrDescriptionInput = {
   /** e.g. "Bug 42: Fix it", or the task name for a blank task. */
   heading: string;
   commits: { sha: string; subject: string }[];

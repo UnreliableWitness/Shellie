@@ -24,16 +24,18 @@ const NO_REPO = 'Link a repo to this project in Settings to start a task';
 function TaskRow({
   task,
   today,
+  cost,
   signal,
 }: {
   task: TaskView;
   today: number;
+  /** Its billable EUR from the ledger. */
+  cost: number;
   signal: TaskSignal | null;
 }) {
   const openTask = useStore((s) => s.openTask);
   const repos = useStore((s) => s.repos);
   const connections = useStore((s) => s.connections);
-  const cost = useTaskCosts([task.id])[task.id] ?? 0;
   const attention = task.status === 'setup-failed' || task.worktreeMissing;
   const status = taskStatusOf(task);
   // The nav's mark when the task has one (what it waits for); its status otherwise.
@@ -142,6 +144,8 @@ export function TasksBand({ today }: { today?: HomeStats | null }) {
   const open = tasks
     .filter((t) => t.status !== 'done')
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  // One ledger read for every row, not one per row.
+  const costs = useTaskCosts(open.map((t) => t.id));
   return (
     <Band
       title="My tasks"
@@ -153,6 +157,7 @@ export function TasksBand({ today }: { today?: HomeStats | null }) {
             key={t.id}
             task={t}
             today={today?.activeByTask[t.id] ?? 0}
+            cost={costs[t.id] ?? 0}
             signal={signal(t)}
           />
         ))}

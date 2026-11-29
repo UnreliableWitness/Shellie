@@ -1,20 +1,11 @@
 import { Failed } from './ui/LoadState';
-import {
-  AGENT_TOOLS,
-  formatDuration,
-  TOOL_LABEL,
-  type AgentTool,
-} from '../../shared/time';
+import { TOOL_COLOR } from '../../shared/agentTools';
+import { AGENT_TOOLS, formatDuration, TOOL_LABEL } from '../../shared/time';
 import { api, tryInvoke } from '../api';
 import { useEstimateHours } from '../hooks/useEstimateHours';
 import { useTaskTime } from '../hooks/useTaskTime';
 import { useStore, useTaskConnectionId } from '../store';
 
-const TOOL_COLOR: Record<AgentTool, string> = {
-  'claude-code': 'var(--chart-claude)',
-  'copilot-cli': 'var(--chart-copilot)',
-  opencode: 'var(--chart-opencode)',
-};
 const pct = (n: number, of: number) =>
   `${of > 0 ? Math.min(100, (100 * n) / of) : 0}%`;
 

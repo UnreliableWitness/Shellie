@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { BrainFinding, BrainSourceRow } from '../../shared/brain';
+import { dayKey } from '../../shared/time';
 import { pathExists } from '../fsRetry';
 import { linkTargets, type WikiPage } from './pages';
 import { absPath } from './paths';
@@ -31,7 +32,6 @@ export function localTarget(fromPage: string, target: string): string | null {
 }
 
 const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?!\d)/;
-const pad = (n: number) => String(n).padStart(2, '0');
 const CONFIDENCE = new Set(['high', 'medium', 'low']);
 /** The local day of a timestamp: `last_updated` is the writer's local day, `ingested_at` a UTC instant. */
 export function localDay(iso: string): string {
@@ -39,7 +39,7 @@ export function localDay(iso: string): string {
   if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return dayKey(d);
 }
 
 /** The sources a page cites: its `sources` frontmatter entries and its links into sources/, repo-relative. */
@@ -60,7 +60,7 @@ export function citedSources(page: WikiPage): string[] {
   return [...out];
 }
 
-export type CheckInput = {
+type CheckInput = {
   brainDir: string;
   pages: WikiPage[];
   sources: BrainSourceRow[];

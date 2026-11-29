@@ -4,6 +4,7 @@
  * older than the brain's skills, and handing over or taking over the keeper role.
  */
 import { readFileSync } from 'node:fs';
+import { errorMessage } from '../../../shared/errors';
 import path from 'node:path';
 import type { Brain } from '../../../shared/brain';
 import {
@@ -32,11 +33,10 @@ export const UNREACHABLE = "Can't reach the brain's server; try again.";
 const NOT_UP_TO_DATE =
   "This brain doesn't have the server's latest changes yet; try again.";
 
-export type FactsPatch = Partial<Omit<SharedFacts, 'format' | 'updatedAt'>>;
+type FactsPatch = Partial<Omit<SharedFacts, 'format' | 'updatedAt'>>;
 
 /** Which machine made a commit: the author email a shared brain's clone is set up with at share and join. */
-export const installEmail = (installId: string) =>
-  `${installId}@install.shellie`;
+const installEmail = (installId: string) => `${installId}@install.shellie`;
 
 /** Sets the clone's commit identity: the install's email (which machine made a commit) and the person's name. */
 export async function setCommitIdentity(
@@ -72,7 +72,7 @@ export const shellieOutdated = (
 ): boolean => !!b.sharing && b.templatesVersion > TEMPLATES_VERSION;
 
 /** On a shared brain: writes the facts to `brain/shared.json` and commits them (pushed like any brain commit). */
-export async function saveSharedFacts(
+async function saveSharedFacts(
   git: GitClient,
   b: Brain,
   patch: FactsPatch,
@@ -116,7 +116,7 @@ export async function patchFacts(
   const b = d.brains.get(id);
   if (!b) throw new Error(`Unknown brain ${id}`);
   await saveSharedFacts(d.git, b, patch, now).catch((e: unknown) =>
-    console.error('[brain] shared facts', (e as Error).message),
+    console.error('[brain] shared facts', errorMessage(e)),
   );
   return d.brains.patch(id, patch);
 }

@@ -1,6 +1,6 @@
 import type { Telemetry } from './AppInsightsClient';
 
-export type Outcome = 'ok' | 'failed' | 'timeout';
+type Outcome = 'ok' | 'failed' | 'timeout';
 
 type Stat = {
   metric: string;

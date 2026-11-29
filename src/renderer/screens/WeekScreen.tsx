@@ -17,7 +17,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { WeekRow, WeekTime } from '../../shared/time';
+import { dayKey, type WeekRow, type WeekTime } from '../../shared/time';
 import { api, tryInvoke } from '../api';
 import { eur } from '../format';
 import { PageHeader } from '../components/ui';
@@ -32,6 +32,7 @@ import {
   slotHeights,
   taskSlots,
 } from '../weekColumns';
+import { plural } from '../../shared/text';
 
 /** Time changes arrive every ~10 s while an agent runs; the page refetches at most this often. */
 const TIME_REFRESH_MS = 5_000;
@@ -51,9 +52,6 @@ const GAP_PX = 2;
 /** A card this tall has room for its hours above its title; a lower one shows both on one line. */
 const TWO_LINES_PX = 43;
 
-const iso = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-
 const dateOf = (weekStart: string, plusDays = 0) => {
   const [y, m, d] = weekStart.split('-').map(Number);
   return new Date(y, m - 1, d + plusDays);
@@ -61,7 +59,7 @@ const dateOf = (weekStart: string, plusDays = 0) => {
 
 /** The local Monday (YYYY-MM-DD) of the week `d` falls in; weeks start on Monday. */
 export const mondayOf = (d: Date): string =>
-  iso(
+  dayKey(
     new Date(
       d.getFullYear(),
       d.getMonth(),
@@ -71,7 +69,7 @@ export const mondayOf = (d: Date): string =>
 
 /** The Monday `weeks` weeks from `weekStart`. */
 export const shiftWeek = (weekStart: string, weeks: number): string =>
-  iso(dateOf(weekStart, weeks * 7));
+  dayKey(dateOf(weekStart, weeks * 7));
 
 /** Hours in quarter steps, like the time booked on a work item. */
 const quarters = (seconds: number) => Math.round(seconds / 900) / 4;
@@ -221,9 +219,7 @@ function WeekColumns({
                 key={day}
                 role="group"
                 aria-label={`${day} ${dateOf(weekStart, i).getDate()}, ${
-                  dayTotals[i]
-                    ? `${total} ${total === 1 ? 'hour' : 'hours'}`
-                    : 'no time'
+                  dayTotals[i] ? `${plural(total, 'hour')}` : 'no time'
                 }`}
                 className="week-col"
                 style={
@@ -260,8 +256,8 @@ function WeekColumns({
                       }
                       aria-label={`${name}, ${day}, ${
                         worked
-                          ? `${worked} ${worked === 1 ? 'hour' : 'hours'}`
-                          : `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`
+                          ? `${plural(worked, 'hour')}`
+                          : `${plural(minutes, 'minute')}`
                       }. Copy to the clipboard`}
                       title={`${name}\n${day}: ${hmm(b.seconds)}\nClick to copy`}
                       onClick={() => copy(name)}

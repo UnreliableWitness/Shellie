@@ -41,7 +41,7 @@ type DocsChannels =
 
 const Position = z.number().int().min(1).optional();
 
-export type DocsDeps = {
+type DocsDeps = {
   taskById: (id: string) => Task;
   git: GitClient;
   /** Opens a file of the workspace at a line in the developer's editor (EditorService). */

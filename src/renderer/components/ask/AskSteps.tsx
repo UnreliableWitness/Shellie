@@ -1,5 +1,6 @@
 import { Checkmark12Regular } from '@fluentui/react-icons';
 import type { AskStep } from '../../../shared/askProgress';
+import { plural } from '../../../shared/text';
 
 /** What the agent of an ask did, a short line per step, oldest first. */
 export function AskSteps({
@@ -14,7 +15,9 @@ export function AskSteps({
   return (
     <ul aria-label="What the agent did" className="ask-steps">
       {earlier > 0 && (
-        <li className="ask-step is-earlier">{`${earlier} earlier ${earlier === 1 ? 'step' : 'steps'}`}</li>
+        <li className="ask-step is-earlier">
+          {plural(earlier, 'earlier step')}
+        </li>
       )}
       {steps.map((s, i) => (
         <li key={i} className="ask-step">
@@ -31,9 +34,7 @@ export function AskStepsFold({ steps }: { steps: AskStep[] | undefined }) {
   if (!steps || steps.length === 0) return null;
   return (
     <details className="ask-steps-fold">
-      <summary className="muted small">
-        {steps.length === 1 ? '1 step' : `${steps.length} steps`}
-      </summary>
+      <summary className="muted small">{plural(steps.length, 'step')}</summary>
       <AskSteps steps={steps} />
     </details>
   );

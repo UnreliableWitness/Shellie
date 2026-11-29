@@ -8,9 +8,7 @@ import { writeAtomic } from '../fsRetry';
 // One-off migration helpers for the rename from MIAC; kept out of the Platform interface on purpose, they go when the migration goes.
 
 /** MIAC's safeStorage key: the Keychain password on macOS, the DPAPI-unprotected AES key on Windows. */
-export type OldKey =
-  | { kind: 'mac'; password: string }
-  | { kind: 'win'; key: Buffer };
+type OldKey = { kind: 'mac'; password: string } | { kind: 'win'; key: Buffer };
 
 export type TokenMigration = 'migrated' | 'partial' | 'refused' | 'none';
 

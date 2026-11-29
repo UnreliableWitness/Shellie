@@ -114,7 +114,7 @@ const cut = (s: string) => (s.length > MAX_LINE ? s.slice(0, MAX_LINE) : s);
  * One file's unified diff (git's `-p` output) as hunks, with the added and removed lines counted over the whole
  * patch; at most `MAX_LINES` lines are kept (`truncated` when more), each cut at `MAX_LINE` characters.
  */
-export function parsePatch(patch: string): {
+function parsePatch(patch: string): {
   hunks: DreamDiffHunk[];
   added: number;
   removed: number;

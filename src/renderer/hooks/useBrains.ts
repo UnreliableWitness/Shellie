@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type { BrainView } from '../../shared/brain';
 import { api } from '../api';
 
@@ -23,24 +30,82 @@ export function useBrainChanged(brainId: string | null, run: () => void): void {
   }, [brainId]);
 }
 
-/** Every brain, fetched on mount and again when one changes; `loaded` once the first answer came. */
-function useBrainList(): { brains: BrainView[]; loaded: boolean } {
-  const [list, setList] = useState({
-    brains: [] as BrainView[],
-    loaded: false,
-  });
-  const load = useCallback(() => {
-    api()
-      .invoke('brain:list')
+type BrainList = { brains: BrainView[]; loaded: boolean };
+const UNLOADED: BrainList = { brains: [], loaded: false };
+
+/**
+ * The brain list, one for every mounted consumer (navigation, Home, Settings, the brain screens): one `brain:list`
+ * per change however many components show it. Dropped when its last consumer unmounts.
+ */
+const list = {
+  state: UNLOADED,
+  subs: new Set<() => void>(),
+  timer: undefined as ReturnType<typeof setTimeout> | undefined,
+  /** Bumped when the last consumer leaves: an answer from before is dropped. */
+  gen: 0,
+  asked: 0,
+  shown: 0,
+  loading: 0,
+  /** The one `brain:changed` listener, while the list has a consumer. */
+  off: null as (() => void) | null,
+};
+
+const setList = (next: BrainList) => {
+  list.state = next;
+  for (const f of list.subs) f();
+};
+
+const loadList = () => {
+  const g = list.gen;
+  const n = ++list.asked;
+  list.loading++;
+  api()
+    .invoke('brain:list')
+    .then(
+      (brains) => {
+        // An answer older than one already shown is ignored.
+        if (g !== list.gen || n < list.shown) return;
+        list.shown = n;
+        setList({ brains, loaded: true });
+      },
       // A failed answer keeps what was shown but still counts as loaded.
-      .then(
-        (brains) => setList({ brains, loaded: true }),
-        () => setList((l) => ({ ...l, loaded: true })),
-      );
-  }, []);
-  useEffect(load, [load]);
-  useBrainChanged(null, load);
-  return list;
+      () => {
+        if (g === list.gen && !list.state.loaded)
+          setList({ ...list.state, loaded: true });
+      },
+    )
+    .finally(() => {
+      if (g === list.gen) list.loading--;
+    });
+};
+
+const subscribeList = (fn: () => void): (() => void) => {
+  list.subs.add(fn);
+  list.off ??= api().on('brain:changed', () => {
+    clearTimeout(list.timer);
+    // Always a new fetch: one under way may answer with a list from before the change.
+    list.timer = setTimeout(loadList, DEBOUNCE_MS);
+  });
+  // A screen that mounts shows a fresh list; screens that mount together share one call.
+  if (list.loading === 0) loadList();
+  return () => {
+    list.subs.delete(fn);
+    if (list.subs.size > 0) return;
+    clearTimeout(list.timer);
+    list.timer = undefined;
+    list.gen++;
+    list.loading = 0;
+    list.state = UNLOADED;
+    list.off?.();
+    list.off = null;
+  };
+};
+
+const listNow = (): BrainList => list.state;
+
+/** Every brain, fetched on mount and again when one changes; `loaded` once the first answer came. */
+function useBrainList(): BrainList {
+  return useSyncExternalStore(subscribeList, listNow);
 }
 
 /** Every brain, fetched on mount and again when one changes. */
@@ -66,14 +131,7 @@ export function useActiveBrains(): BrainView[] {
 /**
  * One brain, fetched on mount and again when it changes; null until loaded or when it is gone. The first answer is
  * the brain as the list has it (no `health`: that costs git calls and a read of every page and source), so the page
- * shows at once; the full one follows.
- */
-export function useBrain(brainId: string): BrainView | null {
-  return useBrainState(brainId).brain;
-}
-
-/**
- * `useBrain` with how its last read went: a failed read keeps the brain it had (`failed` says so, `reload` reads
+ * shows at once; the full one follows. A failed read keeps the brain it had (`failed` says so, `reload` reads
  * again), so a page that showed a brain never falls back to Loading.
  */
 export function useBrainState(brainId: string): {

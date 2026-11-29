@@ -24,7 +24,7 @@ export type EffectiveConfig = ShellieConfig & {
   fileError: string | null;
 };
 
-export type EffectiveConfigDeps = {
+type EffectiveConfigDeps = {
   repos: () => Repo[];
   tasks: () => Task[];
   load?: typeof loadShellieFile;

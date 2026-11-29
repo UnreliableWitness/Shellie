@@ -25,7 +25,7 @@ export function ownRate(p: OwnPrice): Rate {
  * What a `set` changed: whether the rates or the euro rate did, the (normalized) models whose own price was added,
  * changed or removed (their records are priced again), and the euro rate before.
  */
-export type PriceChange = {
+type PriceChange = {
   rates: boolean;
   usdToEur: boolean;
   models: string[];

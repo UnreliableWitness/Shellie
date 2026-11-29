@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { AGENT_TOOLS } from '../../shared/agentTools';
 import {
   type ModelTotals,
   type Rate,
@@ -9,7 +10,6 @@ import {
   type TaskUsage,
   type UsageEvent,
   type UsageRecord,
-  type UsageTool,
 } from '../../shared/usage';
 import { buildUsageTree } from '../../shared/usageViews';
 import { monthFiles } from '../fsRetry';
@@ -22,7 +22,6 @@ import {
 } from '../pricing/RateTable';
 import { JsonFileStore } from './JsonFileStore';
 
-const TOOLS: UsageTool[] = ['claude-code', 'copilot-cli', 'opencode'];
 const BillableSchema = z.record(z.string(), z.array(z.string()));
 type Billable = z.infer<typeof BillableSchema>;
 
@@ -222,7 +221,7 @@ export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
       s.inputTokens + s.outputTokens + s.cacheReadTokens + s.cacheWriteTokens;
     const billableList = list.filter((s) => s.billable);
     const byTool = Object.fromEntries(
-      TOOLS.map((tool) => {
+      AGENT_TOOLS.map((tool) => {
         const ss = billableList.filter((s) => s.tool === tool);
         const costUsd = round6(ss.reduce((n, s) => n + s.costUsd, 0));
         return [

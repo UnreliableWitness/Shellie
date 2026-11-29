@@ -16,7 +16,7 @@ const HELLO_EVERY_MS = 60 * 60_000;
 const BACKOFF_START_MS = 60_000;
 const BACKOFF_MAX_MS = 30 * 60_000;
 
-export type CostSenderDeps = {
+type CostSenderDeps = {
   ledger: {
     dirty: (limit: number) => CostRecord[];
     markSent: (recs: CostRecord[]) => Promise<void>;

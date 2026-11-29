@@ -5,7 +5,7 @@ import type { GitClient } from './GitClient';
 import { findEnvCandidates } from './repoInspect';
 import { insideDir } from './SetupRunner';
 
-export type CopyEntryDeps = {
+type CopyEntryDeps = {
   git: GitClient;
   /** Repo-relative (`/`) copied files that hold a stored secret; from the Secrets feature, not detected here. */
   secretFiles: (repoPath: string) => Promise<string[]>;

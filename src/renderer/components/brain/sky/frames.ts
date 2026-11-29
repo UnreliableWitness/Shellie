@@ -12,7 +12,7 @@ export type Motion = {
 };
 
 /** The ambient motion (drift, twinkle, pulse) is drawn at most this often, in ms: 30 frames a second. */
-export const AMBIENT_MS = 33;
+const AMBIENT_MS = 33;
 
 /**
  * Whether to draw a frame now. What the user drives (a flight, a drag, the pointer over the scene, a change) is

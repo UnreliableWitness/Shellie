@@ -36,7 +36,7 @@ import type { LeakMatcher } from '../secrets/LeakMatcher';
 import { pathsWithLeaks } from '../secrets/leakScan';
 import { graverEnvironment } from '../secrets/telemetry';
 
-export type ReviewServiceDeps = {
+type ReviewServiceDeps = {
   git: GitClient;
   store: ReviewStore;
   repoName: (repoId: string) => string;

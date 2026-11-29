@@ -16,7 +16,7 @@ import { samePath } from '../paths';
 import { loadShellieConfig } from './ShellieConfig';
 import type { TaskStore } from './TaskStore';
 
-export type AddRepoOptions = {
+type AddRepoOptions = {
   /** The `.shellie.yml` text to write into the repo before registering it. */
   writeConfig?: string;
   baseBranch?: string;

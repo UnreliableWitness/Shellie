@@ -472,9 +472,6 @@ describe('handlers: repos', () => {
     expect(named('settings.repoOverride')).toEqual([
       ['settings.repoOverride', { key: 'branch', reset: false }, undefined],
     ]);
-    broadcasts.length = 0;
-    expect((await h['repos:clearOverrides'](added.id)).overrides).toEqual({});
-    expect(broadcasts.some((b) => b.event === 'repos:changed')).toBe(true);
     await expect(
       h['repos:setOverride'](added.id, 'copy', 'nope'),
     ).rejects.toThrow();

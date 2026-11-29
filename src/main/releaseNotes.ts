@@ -111,7 +111,7 @@ export function seenAtBoot(
   return settings.onboarding.dismissedAt === null ? version : null;
 }
 
-export type WhatsNewService = { get(): Promise<WhatsNew | null> };
+type WhatsNewService = { get(): Promise<WhatsNew | null> };
 
 export function createWhatsNew(d: {
   version: string;

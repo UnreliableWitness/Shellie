@@ -51,7 +51,7 @@ export function brainOpencodeArgs(
   ];
 }
 
-export type BrainTerminalDeps = {
+type BrainTerminalDeps = {
   brains: BrainStore;
   terminals: TerminalManager;
   platform: Platform;

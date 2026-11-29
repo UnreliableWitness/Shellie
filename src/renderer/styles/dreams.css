@@ -294,42 +294,6 @@
 .home-bands > .dream-notice {
   margin: 0;
 }
-.dream-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 12px;
-}
-.dream-card {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card);
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  background: var(--bg-page);
-}
-.dream-card-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.dream-card-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.dream-card-list li {
-  display: flex;
-  gap: 8px;
-  min-width: 0;
-}
-.dream-card-list .dream-clamp {
-  min-width: 0;
-}
 .nav-dream-wrap {
   position: relative;
 }

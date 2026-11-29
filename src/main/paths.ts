@@ -26,13 +26,13 @@ export function folderPaths(folder: string): string[] {
 export const toRel = (root: string, abs: string): string =>
   path.relative(root, abs).split(path.sep).join('/');
 
+/** A path as a key for comparing: lower-cased where paths are case-insensitive (Windows, `sep` a backslash). */
+export const pathKey = (p: string, sep: string = path.sep): string =>
+  sep === '\\' ? p.toLowerCase() : p;
+
 /** Compares two paths in native form; case-insensitive on Windows. */
 export function samePath(a: string, b: string): boolean {
-  const x = nativePath(a);
-  const y = nativePath(b);
-  return process.platform === 'win32'
-    ? x.toLowerCase() === y.toLowerCase()
-    : x === y;
+  return pathKey(nativePath(a)) === pathKey(nativePath(b));
 }
 
 /**
@@ -54,7 +54,7 @@ export function isInside(
   target: string,
   p: typeof path = path,
 ): boolean {
-  const norm = (x: string) => (p.sep === '\\' ? x.toLowerCase() : x);
+  const norm = (x: string) => pathKey(x, p.sep);
   const r = norm(p.resolve(root));
   const t = norm(p.resolve(target));
   if (t === r) return true;

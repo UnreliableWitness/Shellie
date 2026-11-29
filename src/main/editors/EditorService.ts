@@ -16,7 +16,7 @@ import {
   visualStudioFolder,
 } from './editors';
 
-export type EditorServiceDeps = {
+type EditorServiceDeps = {
   platform: Pick<Platform, 'editorCommand' | 'editorGotoCommand'>;
   detect: () => Promise<Installed>;
   scan: (worktree: string) => Promise<{ solutions: string[]; dotnet: boolean }>;

@@ -62,6 +62,12 @@ export interface Platform {
    * is written). Null when the platform has no tool for `src`'s format.
    */
   rasterizeCommand?(src: string, dest: string): Command | null;
+  /**
+   * Kill a process and everything it started, then run `done` once. `kill` kills the process itself (e.g.
+   * `child.kill()`); where a tree's helpers outlive their parent and keep a worktree locked (Windows), the whole
+   * tree goes first.
+   */
+  killTree(pid: number | undefined, kill: () => void, done: () => void): void;
   /** Open a folder in the editor. */
   editorCommand(path: string): Command;
   /** Open a file in the editor at a line (and column), in the worktree's window. */

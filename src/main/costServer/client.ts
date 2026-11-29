@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { ServerBudgets } from '../../shared/costServer';
 import type { CostRecord } from '../../shared/ledger';
 
-export type CostServerErrorKind = 'network' | 'auth' | 'server' | 'rejected';
+type CostServerErrorKind = 'network' | 'auth' | 'server' | 'rejected';
 
 /** A failed call. The message never contains the key or the server's text. */
 export class CostServerError extends Error {

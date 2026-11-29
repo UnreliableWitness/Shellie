@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -640,6 +640,30 @@ describe('OpenCodeReader session reads for the PR draft', () => {
     });
   });
 
+  it('writtenPaths from the last watermark of unchanged files does not open the database', () => {
+    const { file, session, say, close } = makeDb();
+    session('ses_a', 100, 100);
+    say('ses_a', 'assistant', 100, [
+      {
+        type: 'tool',
+        tool: 'edit',
+        state: { status: 'completed', input: { filePath: '/r/a.md' } },
+      },
+    ]);
+    close();
+    pinFingerprint(file);
+    const r = new OpenCodeReader(file);
+    const first = r.writtenPaths(['/w'], 100);
+    expect(first.paths).toEqual([path.resolve('/r/a.md')]);
+    corruptKeepingFingerprint(file);
+    expect(r.writtenPaths(['/w'], 100, first.watermark)).toEqual({
+      paths: [],
+      watermark: first.watermark,
+    });
+    // Another watermark is always queried (and the broken file says so).
+    expect(() => r.writtenPaths(['/w'], 100, 0)).toThrow();
+  });
+
   it('sessionTexts leaves the PR run out like a brain job', () => {
     const { file, session, say, close } = makeDb();
     session('ses_a', 100, 100);
@@ -826,6 +850,23 @@ describe('OpenCodeReader dream reads', () => {
     });
   });
 
+  it('dreamTokens answers the same window of unchanged files from its memo, as a copy', () => {
+    const { file, session, message, close } = makeDb();
+    session('ses_d1', 'Shellie dream: propose');
+    message('ses_d1', 1000, { provider: 'zai', model: 'glm-5.3', output: 10 });
+    close();
+    pinFingerprint(file);
+    const r = new OpenCodeReader(file);
+    const first = r.dreamTokens(1000, 2000);
+    first.byModel['zai/glm-5.3'].outputTokens = 0;
+    corruptKeepingFingerprint(file);
+    const again = r.dreamTokens(1000, 2000);
+    expect(again.tokens).toBe(first.tokens);
+    expect(again.byModel['zai/glm-5.3'].outputTokens).toBe(10);
+    // Another window is queried.
+    expect(() => r.dreamTokens(1000, 3000)).toThrow();
+  });
+
   it('dreamTokens with a project\u2019s title prefix counts that project\u2019s dream sessions only', () => {
     const { file, session, message, close } = makeDb();
     session('ses_a', 'Shellie dream p1: propose');
@@ -865,3 +906,15 @@ describe('OpenCodeReader dream reads', () => {
     expect(r.latestSession(['/w'])?.id).toBe('ses_task');
   });
 });
+
+/** Pins the database's mtime, so `corruptKeepingFingerprint` can put it back exactly. */
+const PINNED = 1_000_000;
+function pinFingerprint(file: string): void {
+  utimesSync(file, PINNED, PINNED);
+}
+
+/** Overwrites the database with junk of the same size and pinned mtime: only a read that opens it notices. */
+function corruptKeepingFingerprint(file: string): void {
+  writeFileSync(file, Buffer.alloc(statSync(file).size, 1));
+  pinFingerprint(file);
+}

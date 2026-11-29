@@ -1,7 +1,7 @@
 import type { ReviewSide } from '../../shared/review';
 import { cleanPasteText } from '../docs/quote';
 
-export type PromptComment = {
+type PromptComment = {
   path: string;
   /** The base path of a renamed file, used for a before-side location. */
   oldPath?: string;
