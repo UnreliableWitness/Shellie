@@ -1,3 +1,4 @@
+import { useTaskCost } from '../hooks/useTaskCosts';
 import { Failed } from './ui/LoadState';
 import { useState } from 'react';
 import type { ModelTotals, UsageTool } from '../../shared/usage';
@@ -176,6 +177,8 @@ export function UsagePanel({
   const task = useStore((s) => s.tasks.find((t) => t.id === taskId));
   const notify = useStore((s) => s.notify);
   const usageQuery = useTaskUsageQuery(taskId);
+  // The ledger's total: what the report, the timesheet and the cost server count for this task.
+  const invoiced = useTaskCost(taskId);
   const usage = usageQuery.value;
   const [view, setView] = useState<'sessions' | 'lineage'>('sessions');
   // LIVE, the pulsing bin and the 6 h window must move on even when no new usage arrives.
@@ -256,6 +259,14 @@ export function UsagePanel({
             }))}
           />
           <ModelLegend models={models} />
+          {usage && invoiced !== null && Math.abs(invoiced - total) >= 0.01 && (
+            <p
+              className="muted small up-invoiced"
+              title="This tab counts what Claude Code reported while it ran; the report, the timesheet and the cost server count Claude Code's own session files."
+            >
+              {`${eur(invoiced)} as invoiced`}
+            </p>
+          )}
         </div>
         <div className="card up-box">
           <div className="up-head">

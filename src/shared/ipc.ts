@@ -622,7 +622,11 @@ export type Channels = {
   'reading:get': { args: []; result: ReadingBrain[] };
   'usage:task': { args: [taskId: string]; result: TaskUsage };
   /** Billable EUR per task id; tasks without usage are absent. */
-  'usage:costs': { args: [taskIds: string[]]; result: Record<string, number> };
+  /** Billable EUR per task (the ledger), in a range (ISO, `to` exclusive) when given. */
+  'usage:costs': {
+    args: [taskIds: string[], range?: { from: string; to: string }];
+    result: Record<string, number>;
+  };
   'usage:setBillable': {
     args: [taskId: string, sessionId: string, billable: boolean];
     result: TaskUsage;

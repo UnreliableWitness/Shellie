@@ -134,7 +134,11 @@ import {
   type ReadingWorkItem,
 } from '../reading/ReadingService';
 import { stateCategory } from '../../shared/home';
-import { billableEurByTask, homeStats } from '../home/homeStats';
+import {
+  billableEurByTask,
+  ledgerEurByTask,
+  homeStats,
+} from '../home/homeStats';
 import { DocsWatcher } from '../docs/DocsWatcher';
 import { GitDirWatcher } from '../review/GitDirWatcher';
 import {
@@ -5287,9 +5291,14 @@ export function createHandlers(s: Services): Handlers {
         repos: s.repos.list(),
         usage: s.usage,
         time: s.time,
+        ...(s.ledgerRecords ? { ledger: s.ledgerRecords() } : {}),
       }),
     'usage:task': async (taskId) => s.usage.summarize(taskId),
-    'usage:costs': async (taskIds) => billableEurByTask(s.usage, taskIds),
+    // From the ledger, as the report and the cost server count it; the usage store where main has no ledger (tests).
+    'usage:costs': async (taskIds, range) =>
+      s.ledgerRecords
+        ? ledgerEurByTask(s.ledgerRecords(), taskIds, range)
+        : billableEurByTask(s.usage, taskIds),
     'usage:setBillable': async (taskId, sessionId, billable) => {
       await s.usage.setBillable(taskId, sessionId, billable);
       return s.usage.summarize(taskId);
