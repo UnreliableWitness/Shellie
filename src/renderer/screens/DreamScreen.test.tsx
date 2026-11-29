@@ -1047,6 +1047,30 @@ describe('DreamScreen: asking for a change', () => {
     window.getSelection()!.removeAllRanges();
   });
 
+  it('keeps the selection while the focus is on another control of the ask', async () => {
+    const { calls } = fakeMain(
+      withP1({ adjustments: [adjustment('shorter', 'Cut it.')] }),
+    );
+    render(<DreamScreen repoId="r1" />);
+    const why = await screen.findByText(
+      'In three tasks the agent generated a migration.',
+    );
+    await selectText(why);
+    act(() => within(foot()).getByRole('button', { name: 'Undo' }).focus());
+    window.getSelection()!.removeAllRanges();
+    await new Promise((r) => setTimeout(r, 0));
+    act(() => box().focus());
+    await userEvent.type(box(), 'say why{Enter}');
+    expect(callsOf(calls, 'dream:adjust')).toEqual([
+      [
+        'r1',
+        'p1',
+        'say why',
+        'In three tasks the agent generated a migration.',
+      ],
+    ]);
+  });
+
   it('keeps the ask and says why when main refuses it', async () => {
     fakeMain(twoProposals(), {
       'dream:adjust': () => {
