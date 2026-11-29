@@ -582,13 +582,8 @@ describe('Sprint page', () => {
     render(<Shell />);
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('The sprint could not be read.');
-    expect(alert).not.toHaveTextContent('15 s');
-    await userEvent.click(
-      within(alert).getByRole('button', { name: 'Details' }),
-    );
-    expect(
-      screen.getByText('Azure DevOps did not answer within 15 s'),
-    ).toBeInTheDocument();
+    // Azure DevOps' own reason is meant for a person: shown, not behind Details.
+    expect(alert).toHaveTextContent('Azure DevOps did not answer within 15 s');
     fail = false;
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await grid()).toBeInTheDocument();

@@ -227,10 +227,12 @@ export function UsagePanel({
   return (
     <section className="usagepanel" aria-label="AI usage">
       {!usage && usageQuery.error && (
-        <Failed
-          what="This task’s AI usage could not be read."
-          onRetry={usageQuery.reload}
-        />
+        <div className="up-failed">
+          <Failed
+            what="This task’s AI usage could not be read."
+            onRetry={usageQuery.reload}
+          />
+        </div>
       )}
       <div className="up-col up-instrument">
         <div className="card up-box up-billable">

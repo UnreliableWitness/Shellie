@@ -18,7 +18,7 @@ export function WorkItemPicker({
 }) {
   const [reason, setReason] = useState<string | null>(null);
   const [searchTry, setSearchTry] = useState(0);
-  const notify = useStore((s) => s.notify);
+  const [iterationTry, setIterationTry] = useState(0);
   const [sprint, setSprint] = useState<string | null | undefined>(undefined);
   const [scope, setScope] = useState<'sprint' | 'mine'>('sprint');
   const [text, setText] = useState('');
@@ -45,7 +45,8 @@ export function WorkItemPicker({
       })
       .catch((e: Error) => {
         if (!live) return;
-        notify('error', e.message);
+        // Said in the list with the search's failure (Try again reads both), not as a notice.
+        setReason(e.message);
         setSprint(null);
         setScope('mine');
         setNoSprintHint(false);
@@ -53,7 +54,7 @@ export function WorkItemPicker({
     return () => {
       live = false;
     };
-  }, [connectionId, notify]);
+  }, [connectionId, iterationTry]);
 
   useEffect(() => {
     const t = setTimeout(() => setQuery(text.trim()), DEBOUNCE_MS);
@@ -134,7 +135,10 @@ export function WorkItemPicker({
             <Failed
               what="The work items could not be read."
               note={reason}
-              onRetry={() => setSearchTry((n) => n + 1)}
+              onRetry={() => {
+                setIterationTry((n) => n + 1);
+                setSearchTry((n) => n + 1);
+              }}
             />
           )}
           {sprint === undefined && <Loading text="Reading the work items…" />}

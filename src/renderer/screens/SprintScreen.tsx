@@ -656,7 +656,7 @@ function SprintPage({ connection }: { connection: Connection }) {
         {load.status === 'error' && (
           <Failed
             what="The sprint could not be read."
-            details={load.message}
+            note={load.message}
             onRetry={() => void refresh()}
             busy={busy}
           />

@@ -192,7 +192,7 @@ export function SprintBand({
         health !== 'error' && (
           <Failed
             what="The sprint could not be read."
-            details={error}
+            note={error}
             onRetry={refresh}
           />
         )

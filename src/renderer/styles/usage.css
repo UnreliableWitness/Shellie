@@ -450,3 +450,8 @@ details summary {
 .capture-off + .budget {
   margin-top: 8px;
 }
+
+/* A failed read spans both columns, above the panel. */
+.up-failed {
+  grid-column: 1 / -1;
+}
