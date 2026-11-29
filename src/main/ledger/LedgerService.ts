@@ -258,8 +258,13 @@ export class LedgerService {
     };
   }
 
+  /** The stored records are loaded (the first pass loads them; a reader that comes first waits for it). */
+  ready(): Promise<void> {
+    return (this.loaded ??= this.load());
+  }
+
   private async run() {
-    await (this.loaded ??= this.load());
+    await this.ready();
     const store = this.d.store;
     const claude = await this.d.claude.read(this.cursors.claude);
     let oc: { records: BudgetRecord[]; cursor: number };

@@ -1423,7 +1423,8 @@ async function boot(): Promise<void> {
       },
       terminalFailures,
       budget,
-      ledgerRecords: () => ledgerStore.all(),
+      ledgerRecords: () => ledgerStore.values(),
+      ledgerReady: () => ledger.ready(),
       costServer: {
         store: costServer,
         sender,
@@ -1707,6 +1708,8 @@ async function boot(): Promise<void> {
     };
     // A price the person set, or a new euro rate: the ledger and the budget price again at once (a fresh ledger
     // pass, not one already under way); each announces its own change, and the usage store its tasks'.
+    // After a launch the stored records load on the first pass: tell the window once they are there.
+    void ledger.ready().then(() => broadcast('ledger:changed', {}));
     priceBook.onChange(() => {
       void budget.pass();
       void ledger.freshPass();

@@ -134,7 +134,11 @@ import {
   type ReadingWorkItem,
 } from '../reading/ReadingService';
 import { stateCategory } from '../../shared/home';
-import { billableEurByTask, homeStats } from '../home/homeStats';
+import {
+  billableEurByTask,
+  ledgerEurByTask,
+  homeStats,
+} from '../home/homeStats';
 import { DocsWatcher } from '../docs/DocsWatcher';
 import { GitDirWatcher } from '../review/GitDirWatcher';
 import {
@@ -436,6 +440,8 @@ export type Services = {
   budget?: BudgetService;
   /** The ledger's records, for the prices it lacks; absent in tests that don't care. */
   ledgerRecords?: () => Iterable<CostRecord>;
+  /** Resolves once the ledger has loaded its stored records (readers wait for it after a launch). */
+  ledgerReady?: () => Promise<void>;
   /** Settings › Cost server: the saved connection and the background sender; absent in tests that don't care. */
   costServer?: {
     store: Pick<CostServerStore, 'get' | 'set' | 'clear' | 'setBudgets'>;
@@ -5279,17 +5285,33 @@ export function createHandlers(s: Services): Handlers {
     'pulse:refresh': () => pulse.refresh(),
     'home:get': () => home.get(),
     'home:refresh': () => home.refresh(),
-    'home:stats': async (period) =>
-      homeStats({
+    'home:stats': async (period) => {
+      await s.ledgerReady?.();
+      return homeStats({
         period,
         now: new Date(),
         tasks: s.store.state.tasks,
         repos: s.repos.list(),
         usage: s.usage,
         time: s.time,
-      }),
+        ...(s.ledgerRecords ? { ledger: s.ledgerRecords() } : {}),
+        connectionOf: (organization, project) =>
+          s.connections
+            .list()
+            .find(
+              (c) =>
+                c.organizationUrl.replace(/\/+$/, '') ===
+                  organization.replace(/\/+$/, '') && c.project === project,
+            )?.id ?? null,
+      });
+    },
     'usage:task': async (taskId) => s.usage.summarize(taskId),
-    'usage:costs': async (taskIds) => billableEurByTask(s.usage, taskIds),
+    // From the ledger, as the report and the cost server count it; the usage store where main has no ledger (tests).
+    'usage:costs': async (taskIds, range) => {
+      if (!s.ledgerRecords) return billableEurByTask(s.usage, taskIds);
+      await s.ledgerReady?.();
+      return ledgerEurByTask(s.ledgerRecords(), taskIds, range);
+    },
     'usage:setBillable': async (taskId, sessionId, billable) => {
       await s.usage.setBillable(taskId, sessionId, billable);
       return s.usage.summarize(taskId);
@@ -5303,9 +5325,12 @@ export function createHandlers(s: Services): Handlers {
       );
     },
     'usage:receiverStatus': async () => receiverStatus(),
-    'cost:report': async (q) =>
-      costReport(s.ledgerRecords?.() ?? [], q, reportNames()),
+    'cost:report': async (q) => {
+      await s.ledgerReady?.();
+      return costReport(s.ledgerRecords?.() ?? [], q, reportNames());
+    },
     'cost:saveCsv': async (q, kind) => {
+      await s.ledgerReady?.();
       tel.event('cost.export', { kind });
       const records = s.ledgerRecords?.() ?? [];
       const text =
@@ -5328,11 +5353,13 @@ export function createHandlers(s: Services): Handlers {
     'shell:showInFolder': async (path) => {
       s.showInFolder?.(path);
     },
-    'prices:unpriced': async () =>
-      unpricedModels(s.ledgerRecords?.() ?? []).map((m) => ({
+    'prices:unpriced': async () => {
+      await s.ledgerReady?.();
+      return unpricedModels(s.ledgerRecords?.() ?? []).map((m) => ({
         ...m,
         like: nearestOfficial(m.model),
-      })),
+      }));
+    },
     'rates:list': async () => ({
       rates: priceBook.rates(),
       officialAsOf: OFFICIAL_RATES_AS_OF,

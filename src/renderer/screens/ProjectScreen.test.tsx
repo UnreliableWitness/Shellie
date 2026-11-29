@@ -262,7 +262,7 @@ const band = (name: string) => screen.findByRole('region', { name });
 
 describe('Project page', () => {
   it('shows the sprint band with whole-sprint counts and my items', async () => {
-    fake();
+    const a = fake();
     render(<Shell />);
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Shellie' }),
@@ -278,6 +278,14 @@ describe('Project page', () => {
     expect(
       await within(s).findByText('AI this sprint €1.50'),
     ).toBeInTheDocument();
+    // Counted inside the sprint's days, not over the tasks' whole life.
+    const asked = a.calls.find(
+      (c) => c.channel === 'usage:costs' && c.args[1] !== undefined,
+    );
+    expect(asked?.args[1]).toEqual({
+      from: new Date('2026-10-15T00:00:00').toISOString(),
+      to: new Date('2026-10-29T00:00:00').toISOString(),
+    });
     expect(within(s).getByText(/Save a delivery address/)).toBeInTheDocument();
     expect(within(s).getByText(/Store the address/)).toBeInTheDocument();
     // Not mine: only in the whole-sprint counts.

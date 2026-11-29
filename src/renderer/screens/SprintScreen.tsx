@@ -1,3 +1,4 @@
+import { useTaskCost } from '../hooks/useTaskCosts';
 import { Failed, Loading } from '../components/ui/LoadState';
 import {
   ArrowClockwise16Regular,
@@ -30,7 +31,6 @@ import {
 } from '../../shared/sprintTime';
 import { formatDuration, type LocalItemTime } from '../../shared/time';
 import { eur, sprintDates } from '../format';
-import { useTaskUsage } from '../hooks/useTaskUsage';
 import { reposForConnection, useStartTask } from '../startTask';
 import { activeConnection, useStore } from '../store';
 import { taskStatusOf } from '../taskStatus';
@@ -163,7 +163,8 @@ function taskFor(
 
 function TaskCell({ task, label }: { task: TaskView; label: string }) {
   const openTask = useStore((s) => s.openTask);
-  const usage = useTaskUsage(task.id);
+  // The ledger's cost, as the report and the Sprint band count it.
+  const cost = useTaskCost(task.id);
   const s = taskStatusOf(task);
   return (
     <button
@@ -177,9 +178,7 @@ function TaskCell({ task, label }: { task: TaskView; label: string }) {
     >
       <span className="dot" style={{ background: s.color }} />
       {s.label}
-      {usage && usage.billable.costEur > 0 && (
-        <span className="muted">{eur(usage.billable.costEur)}</span>
-      )}
+      {cost !== null && cost > 0 && <span className="muted">{eur(cost)}</span>}
     </button>
   );
 }

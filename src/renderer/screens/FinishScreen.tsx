@@ -1,3 +1,4 @@
+import { useTaskCost } from '../hooks/useTaskCosts';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
   FinishChecks,
@@ -378,6 +379,8 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
       : null;
   const ready = task?.status === 'ready';
   const usage = useTaskUsage(ready ? taskId : null);
+  // The ledger's total: what the report and the cost server count for this task.
+  const invoiced = useTaskCost(taskId);
   const {
     time,
     error: timeError,
@@ -1005,7 +1008,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
           <h2>AI usage</h2>
           {usage && usage.sessions.length > 0 ? (
             <div>
-              <div className="amount-line">{`${eur(usage.billable.costEur)} billable`}</div>
+              <div className="amount-line">{`${eur(invoiced || usage.billable.costEur)} billable`}</div>
               {(['claude-code', 'copilot-cli', 'opencode'] as const)
                 .filter((t) => usage.byTool[t].sessions > 0)
                 .map((t) => (

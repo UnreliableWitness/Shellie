@@ -12,6 +12,7 @@ import {
   type AgentTool,
   type Interval,
 } from '../../shared/time';
+import type { CostRecord } from '../../shared/ledger';
 import type { Repo, Task } from '../../shared/types';
 import { type UsageRecord, type UsageTool } from '../../shared/usage';
 import { taskConnectionId } from '../../shared/workspaces';
@@ -61,7 +62,38 @@ export type HomeStatsInput = {
     agentIntervals(taskId: string): Record<AgentTool, Interval[]>;
     baseline(key: string): number | null;
   };
+  /**
+   * The cost ledger's records: when given, cost comes from it (as the report, the timesheet and the cost server
+   * count it, each record at the euros it was priced at); else from the usage store.
+   */
+  ledger?: Iterable<CostRecord>;
+  /** The connection of an organization and project: a task removed since still counts for its project. */
+  connectionOf?: (organization: string, project: string) => string | null;
 };
+
+/** A ledger record that counts as a task's billable cost. */
+const taskCost = (
+  r: CostRecord,
+): r is CostRecord & {
+  costEur: number;
+  attribution: Extract<CostRecord['attribution'], { level: 'task' }>;
+} => r.attribution.level === 'task' && r.billable && r.costEur !== null;
+
+/** Each task's billable cost from the ledger, in `range` (ISO, `to` exclusive) when given; tasks without any are absent. */
+export function ledgerEurByTask(
+  records: Iterable<CostRecord>,
+  taskIds: string[],
+  range?: { from: string; to: string },
+): Record<string, number> {
+  const ids = new Set(taskIds);
+  const out: Record<string, number> = {};
+  for (const r of records) {
+    if (!taskCost(r) || !ids.has(r.attribution.taskId)) continue;
+    if (range && (r.at < range.from || r.at >= range.to)) continue;
+    out[r.attribution.taskId] = (out[r.attribution.taskId] ?? 0) + r.costEur;
+  }
+  return out;
+}
 
 /** The developer's own totals for this week or month, from local data only. */
 export function homeStats(d: HomeStatsInput): HomeStats {
@@ -87,19 +119,43 @@ export function homeStats(d: HomeStatsInput): HomeStats {
   let tasksFinished = 0;
   let prsOpened = 0;
 
+  const add = (
+    taskId: string,
+    connectionId: string | null,
+    tool: UsageTool,
+    eur: number,
+  ) => {
+    costByTool[tool] += eur;
+    byConnection.set(connectionId, (byConnection.get(connectionId) ?? 0) + eur);
+    const counted = tasksByConnection.get(connectionId) ?? new Set();
+    counted.add(taskId);
+    tasksByConnection.set(connectionId, counted);
+  };
+  if (d.ledger) {
+    const byId = new Map(d.tasks.map((t) => [t.id, t]));
+    const lo = new Date(from).toISOString();
+    const hi = new Date(to).toISOString();
+    for (const r of d.ledger) {
+      if (!taskCost(r) || r.at < lo || r.at >= hi) continue;
+      const task = byId.get(r.attribution.taskId);
+      add(
+        r.attribution.taskId,
+        task
+          ? taskConnectionId(task, d.repos)
+          : (d.connectionOf?.(
+              r.attribution.organization,
+              r.attribution.project,
+            ) ?? null),
+        r.tool as UsageTool,
+        r.costEur,
+      );
+    }
+  }
   for (const task of d.tasks) {
     const connectionId = taskConnectionId(task, d.repos);
-    for (const r of d.usage.records(task.id)) {
+    for (const r of d.ledger ? [] : d.usage.records(task.id)) {
       if (!inPeriod(r.at) || !isBillableRecord(d.usage, task.id, r)) continue;
-      const eur = r.costUsd * priceBook.usdToEur();
-      costByTool[r.tool] += eur;
-      byConnection.set(
-        connectionId,
-        (byConnection.get(connectionId) ?? 0) + eur,
-      );
-      const counted = tasksByConnection.get(connectionId) ?? new Set();
-      counted.add(task.id);
-      tasksByConnection.set(connectionId, counted);
+      add(task.id, connectionId, r.tool, r.costUsd * priceBook.usdToEur());
     }
     const taskMs = totalMs(clip(d.time.activeIntervals(task.id), from, to));
     activeMs += taskMs;

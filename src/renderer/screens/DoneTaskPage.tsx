@@ -1,3 +1,4 @@
+import { useTaskCost } from '../hooks/useTaskCosts';
 import { ArrowUndo16Regular } from '@fluentui/react-icons';
 import { type ReactNode, useEffect, useState } from 'react';
 import type { AgentId } from '../../shared/agents';
@@ -238,6 +239,8 @@ function PendingCleanupStatus({ task }: { task: TaskView }) {
 
 /** A finished task: what it was, how long it took, what it changed and pushed, what the AI cost, and its usage. */
 export function DoneTaskPage({ task }: { task: TaskView }) {
+  // The ledger's total: what the report and the cost server count for this task.
+  const invoiced = useTaskCost(task.id);
   const notify = useStore((s) => s.notify);
   const go = useStore((s) => s.go);
   const select = useStore((s) => s.select);
@@ -367,7 +370,7 @@ export function DoneTaskPage({ task }: { task: TaskView }) {
           <Fact label="AI cost">
             {usage ? (
               <>
-                {eur(usage.billable.costEur)}{' '}
+                {eur(invoiced || usage.billable.costEur)}{' '}
                 <span className="muted">
                   (Claude {eur(usage.byTool['claude-code'].costEur)}, Copilot{' '}
                   {eur(usage.byTool['copilot-cli'].costEur)}

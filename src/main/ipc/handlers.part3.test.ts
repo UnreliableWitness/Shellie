@@ -1067,6 +1067,29 @@ describe('handlers: usage', () => {
     );
   });
 
+  it('task costs and Home’s figures come from the ledger when there is one', async () => {
+    const rec = {
+      id: 'l1',
+      tool: 'claude-code',
+      at: new Date().toISOString(),
+      costEur: 4.5,
+      billable: true,
+      attribution: {
+        level: 'task',
+        taskId: 'tx',
+        organization: 'https://dev.azure.com/x',
+        project: 'P',
+        workItemId: null,
+        workItemTitle: null,
+        workItemType: null,
+        repo: 'r',
+      },
+    } as never;
+    const hx = await harness(undefined, { ledgerRecords: () => [rec] });
+    expect(await hx.h['usage:costs'](['tx'])).toEqual({ tx: 4.5 });
+    expect((await hx.h['home:stats']('month')).costEur).toBe(4.5);
+  });
+
   it('saves the cost report as a CSV through a save dialog, with a byte order mark for Excel', async () => {
     const saved: { name: string; text: string }[] = [];
     const hx = await harness(undefined, {

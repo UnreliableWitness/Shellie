@@ -189,6 +189,26 @@ describe('UsagePanel', () => {
     expect(screen.getByTestId('tokens-total')).toHaveTextContent('–');
   });
 
+  it('says the total as invoiced when the ledger counts differently from this tab', async () => {
+    installFakeApi({
+      'usage:task': () => usage,
+      'usage:costs': () => ({ t1: 10 }),
+    });
+    render(<UsagePanel taskId="t1" />);
+    expect(await screen.findByText(`${EURO}10.00 as invoiced`)).toBeTruthy();
+  });
+
+  it('says nothing more when both agree', async () => {
+    installFakeApi({
+      'usage:task': () => usage,
+      'usage:costs': () => ({ t1: 9.2 }),
+    });
+    render(<UsagePanel taskId="t1" />);
+    await screen.findByRole('img', { name: /Billable/ });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText(/as invoiced/)).toBeNull();
+  });
+
   it('usage that cannot be read says so, with Try again', async () => {
     installFakeApi({ 'usage:task': () => Promise.reject(new Error('x')) });
     render(<UsagePanel taskId="t1" />);

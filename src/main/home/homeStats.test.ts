@@ -3,7 +3,13 @@ import type { Interval } from '../../shared/time';
 import type { Task } from '../../shared/types';
 import type { UsageRecord } from '../../shared/usage';
 import { priceBook } from '../pricing/priceBook';
-import { billableEurByTask, homeStats, type HomeStatsInput } from './homeStats';
+import type { CostRecord } from '../../shared/ledger';
+import {
+  billableEurByTask,
+  homeStats,
+  ledgerEurByTask,
+  type HomeStatsInput,
+} from './homeStats';
 
 afterEach(() => priceBook.set({ own: [], usdToEur: 0.92 }));
 
@@ -258,5 +264,63 @@ describe('homeStats', () => {
       tasksFinished: 0,
       prsOpened: 0,
     });
+  });
+});
+
+describe('cost from the ledger', () => {
+  const rec = (o: Partial<CostRecord>): CostRecord =>
+    ({
+      id: `l${Math.random()}`,
+      tool: 'claude-code',
+      at: new Date(2026, 9, 19, 9).toISOString(),
+      costEur: 2,
+      billable: true,
+      attribution: {
+        level: 'task',
+        taskId: 't1',
+        organization: 'https://dev.azure.com/x',
+        project: 'P',
+        workItemId: null,
+        workItemTitle: null,
+        workItemType: null,
+        repo: 'r',
+      },
+      ...o,
+    }) as CostRecord;
+  const ledger = [
+    rec({}),
+    rec({ tool: 'opencode', costEur: 3 }),
+    rec({ costEur: 50, at: new Date(2026, 9, 12, 9).toISOString() }), // last week
+    rec({ costEur: 7, billable: false }),
+    rec({ costEur: null }),
+    rec({ costEur: 9, attribution: { level: 'none' } }),
+  ];
+
+  it('counts the period’s billable task cost as the ledger priced it, so Home agrees with the report', () => {
+    const s = homeStats(input({ tasks: [task('t1')], ledger }));
+    expect(s.costEur).toBe(5);
+    expect(s.costByTool).toMatchObject({ 'claude-code': 2, opencode: 3 });
+    expect(s.costByConnection).toEqual([
+      { connectionId: 'c1', costEur: 5, tasks: 1 },
+    ]);
+  });
+
+  it('a task removed since still counts for its project', () => {
+    const s = homeStats(
+      input({ tasks: [], ledger: [rec({})], connectionOf: () => 'c1' }),
+    );
+    expect(s.costByConnection).toEqual([
+      { connectionId: 'c1', costEur: 2, tasks: 1 },
+    ]);
+  });
+
+  it('the task chips: each task’s billable cost, in a range when asked', () => {
+    expect(ledgerEurByTask(ledger, ['t1', 't2'])).toEqual({ t1: 55 });
+    expect(
+      ledgerEurByTask(ledger, ['t1'], {
+        from: new Date(2026, 9, 15).toISOString(),
+        to: new Date(2026, 9, 30).toISOString(),
+      }),
+    ).toEqual({ t1: 5 });
   });
 });
