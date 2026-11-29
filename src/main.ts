@@ -167,7 +167,7 @@ import { TerminalAgentTimer } from './main/time/TerminalAgentTimer';
 import { TimeStore } from './main/time/TimeStore';
 import { SettingsStore } from './main/usage/SettingsStore';
 import { UsageReceiver } from './main/usage/UsageReceiver';
-import { OFFICIAL_RATES } from './main/pricing/officialRates';
+import { priceBook } from './main/pricing/priceBook';
 import { UsageStore } from './main/usage/UsageStore';
 import { runSmoke } from './main/smoke';
 import { createSplashWindow, SplashReporter } from './main/splash';
@@ -856,7 +856,7 @@ async function boot(): Promise<void> {
         return undefined;
       }
     };
-    const usage = new UsageStore(usageDir, () => OFFICIAL_RATES);
+    const usage = new UsageStore(usageDir, () => priceBook.rates());
     const time = new TimeStore(path.join(usageDir, 'time.json'));
     // usageMs covers both stores and the folders and shims above, none of which needs another: loaded together.
     const [usageLoaded, timeLoaded] = await Promise.all([
@@ -987,7 +987,7 @@ async function boot(): Promise<void> {
     );
     const budgetStore = new BudgetStore(
       path.join(usageDir, 'budget.json'),
-      () => OFFICIAL_RATES,
+      () => priceBook.rates(),
     );
     // The cost server's address, key and last `hello` answer; a changed answer moves the budgets.
     const costServer = new CostServerStore(
@@ -1420,6 +1420,7 @@ async function boot(): Promise<void> {
       },
       terminalFailures,
       budget,
+      ledgerRecords: () => ledgerStore.all(),
       costServer: {
         store: costServer,
         sender,
@@ -1691,6 +1692,13 @@ async function boot(): Promise<void> {
       tracker.setFocused(false);
       for (const id of terminals.ids()) agentTimer.close(id);
     };
+    // A price the person set, or a new euro rate: the ledger and the budget price again at once.
+    priceBook.onChange(() => {
+      void budget.pass();
+      void ledger.pass();
+      broadcast('usage:changed', { taskId: '*' });
+      broadcast('budget:changed', {});
+    });
     onWindowFocus = (focused) => {
       tracker.setFocused(focused);
       attention.setFocused(focused);

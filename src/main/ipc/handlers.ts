@@ -175,7 +175,10 @@ import { baselineKey, createTimeHandlers } from '../time/timeHandlers';
 import { closestMeasure, planTimeWrite } from '../time/timeWriteBack';
 import type { TimeStore } from '../time/TimeStore';
 import type { Command, Platform } from '../platform/Platform';
-import { OFFICIAL_RATES, OFFICIAL_RATES_AS_OF } from '../pricing/officialRates';
+import { OFFICIAL_RATES_AS_OF } from '../pricing/officialRates';
+import { nearestOfficial, priceBook } from '../pricing/priceBook';
+import { unpricedModels } from '../ledger/unpriced';
+import type { CostRecord } from '../../shared/ledger';
 import { AdoClient, AdoError } from '../services/AdoClient';
 import { readApmYmlTargets } from '../services/apmYml';
 import type { TrackerRegistry } from '../trackers/TrackerRegistry';
@@ -422,6 +425,8 @@ export type Services = {
   /** Told once with how to ask when the pulse last refreshed (for the focus check in main). */
   pulseReady?: (lastRefreshAt: () => number | null) => void;
   budget?: BudgetService;
+  /** The ledger's records, for the prices it lacks; absent in tests that don't care. */
+  ledgerRecords?: () => Iterable<CostRecord>;
   /** Settings › Cost server: the saved connection and the background sender; absent in tests that don't care. */
   costServer?: {
     store: Pick<CostServerStore, 'get' | 'set' | 'clear' | 'setBudgets'>;
@@ -5254,8 +5259,13 @@ export function createHandlers(s: Services): Handlers {
       );
     },
     'usage:receiverStatus': async () => receiverStatus(),
+    'prices:unpriced': async () =>
+      unpricedModels(s.ledgerRecords?.() ?? []).map((m) => ({
+        ...m,
+        like: nearestOfficial(m.model),
+      })),
     'rates:list': async () => ({
-      rates: OFFICIAL_RATES,
+      rates: priceBook.rates(),
       officialAsOf: OFFICIAL_RATES_AS_OF,
     }),
     'update:status': async () => s.update?.pending() ?? null,

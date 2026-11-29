@@ -12,10 +12,12 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { OFFICIAL_USD_TO_EUR, type UsageEvent } from '../../shared/usage';
 import { OFFICIAL_RATES } from '../pricing/officialRates';
+import { priceBook } from '../pricing/priceBook';
 import { UsageStore } from './UsageStore';
 
 const dirs: string[] = [];
 afterEach(() => {
+  priceBook.set({ own: [], usdToEur: 0.92 });
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 const dir = () => {
@@ -39,6 +41,45 @@ const ev = (over: Partial<UsageEvent> = {}): UsageEvent => ({
 });
 
 describe('UsageStore', () => {
+  it('prices what it holds without a price once the person sets one, and announces it', async () => {
+    const d = dir();
+    const s = new UsageStore(d, () => priceBook.rates());
+    await s.load();
+    await s.add(ev({ model: 'claude-fable-5-2' }));
+    expect(s.summarize('t1').unpricedRequests).toBe(1);
+    const changed: string[] = [];
+    s.on('changed', (t) => changed.push(t));
+    priceBook.set({
+      own: [
+        {
+          model: 'claude-fable-5-2',
+          inputPerM: 2,
+          outputPerM: 10,
+          cachedInputPerM: 0.2,
+          cacheWritePerM: 2.5,
+        },
+      ],
+      usdToEur: 0.92,
+    });
+    expect(s.summarize('t1').unpricedRequests).toBe(0);
+    expect(s.records('t1')[0].rateId).toBe('own:claude-fable-5-2');
+    expect(changed).toContain('t1');
+    // Priced again on a fresh load too: the files keep what was written.
+    const again = new UsageStore(d, () => priceBook.rates());
+    await again.load();
+    expect(again.summarize('t1').unpricedRequests).toBe(0);
+  });
+
+  it('shows euros at the price book’s rate', async () => {
+    const s = new UsageStore(dir(), () => priceBook.rates());
+    await s.load();
+    await s.add(ev());
+    priceBook.set({ own: [], usdToEur: 1 });
+    const u = s.summarize('t1');
+    expect(u.usdToEur).toBe(1);
+    expect(u.billable.costEur).toBe(u.billable.costUsd);
+  });
+
   it('prices, appends to the monthly file and emits changed', async () => {
     const d = dir();
     const s = new UsageStore(d, () => OFFICIAL_RATES);

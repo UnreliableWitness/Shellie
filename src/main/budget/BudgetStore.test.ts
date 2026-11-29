@@ -1,7 +1,8 @@
+import { priceBook } from '../pricing/priceBook';
 import { mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { BudgetRecord } from '../../shared/budget';
 import type { Rate } from '../../shared/usage';
 import { OFFICIAL_USD_TO_EUR } from '../../shared/usage';
@@ -54,6 +55,8 @@ const store = async (rates: Rate[] = [opus]) => {
 };
 const day = (s: BudgetStore) => s.value.days['2026-10-07'];
 const recentDay = (s: BudgetStore) => s.value.days['2026-10-18'];
+
+afterEach(() => priceBook.set({ own: [], usdToEur: 0.92 }));
 
 describe('priceTokens', () => {
   it('prices 1h writes at their own rate, in EUR', () => {
@@ -375,6 +378,47 @@ describe('BudgetStore.apply', () => {
     expect(await s.apply({ ...base, records: [] })).toBe(false);
     expect(await s.apply({ ...base, now: nextDay, records: [] })).toBe(true);
     expect(day(s)[0].costEur).toBeCloseTo(4 * OFFICIAL_USD_TO_EUR, 6);
+  });
+
+  it('a price the person sets prices unpriced rows on the next pass, the same day', async () => {
+    const rates: Rate[] = [];
+    const s = await store(rates);
+    await s.apply({
+      ...base,
+      records: [rec({ id: 'cc:u', model: 'claude-opus-5-5' })],
+    });
+    expect(day(s)[0].costEur).toBeNull();
+    rates.push(opus);
+    priceBook.set({
+      own: [
+        {
+          model: 'x',
+          inputPerM: 1,
+          outputPerM: 1,
+          cachedInputPerM: 1,
+          cacheWritePerM: 1,
+        },
+      ],
+      usdToEur: 0.92,
+    });
+    expect(await s.apply({ ...base, records: [] })).toBe(true);
+    expect(day(s)[0].costEur).toBeCloseTo(4 * OFFICIAL_USD_TO_EUR, 6);
+  });
+
+  it('a new euro rate prices this budget month again, not the month before', async () => {
+    const s = await store();
+    await s.apply({
+      ...base,
+      records: [
+        rec({ id: 'cc:now', at: recent }),
+        rec({ id: 'cc:before', at: new Date(2026, 8, 20, 10).toISOString() }),
+      ],
+    });
+    const before = s.value.days['2026-09-20'][0].costEur;
+    priceBook.set({ own: [], usdToEur: 1 });
+    await s.apply({ ...base, records: [] });
+    expect(recentDay(s)[0].costEur).toBeCloseTo(4, 6);
+    expect(s.value.days['2026-09-20'][0].costEur).toBe(before);
   });
 
   it('splits rows by in/outside Shellie', async () => {

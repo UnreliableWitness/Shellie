@@ -25,6 +25,7 @@ const base: AppSettings = {
   claudeBudget: { monthlyEur: null, monthStartDay: 1, alerts: alertsOn },
   copilotBudget: { monthlyEur: null, monthStartDay: 1, alerts: alertsOn },
   sendTelemetry: true,
+  prices: { own: [], usdToEur: 0.92 },
   editor: { default: null, repos: {} },
   secrets: { productionMinutes: 60 },
   dreaming: defaultDreamingAll(),

@@ -5,6 +5,7 @@ import type {
   BudgetRow,
   BudgetTokens,
 } from '../../shared/budget';
+import { priceBook } from '../pricing/priceBook';
 import { budgetMonth, dayKey, tokensOf, vendorOf } from '../../shared/budget';
 import type { Rate } from '../../shared/usage';
 import { priceRecord } from '../ledger/price';
@@ -210,11 +211,18 @@ const WRITE_WITHIN_MS = 2 * 60_000;
 /** The month rollup behind the budget bands: one row per day × tool × model × provider × vendor × in Shellie × fast. Every request is kept; rows with a vendor count against that budget. */
 export class BudgetStore {
   private readonly store: JsonFileStore<BudgetFile>;
+  /** The person's prices or euro rate changed: the next pass prices again (unpriced rows; this month's euros). */
+  private reprice = { rates: false, eur: false };
+
   constructor(
     readonly file: string,
     private readonly rates: () => Rate[],
   ) {
     this.store = new JsonFileStore(file, FileSchema, empty, 0);
+    priceBook.onChange((c) => {
+      if (c.rates) this.reprice.rates = true;
+      if (c.usdToEur) this.reprice.eur = true;
+    });
   }
   async load() {
     await this.store.load();
@@ -261,6 +269,8 @@ export class BudgetStore {
       fresh.length === 0 &&
       cur.scanned &&
       cur.maintainedOn === today &&
+      !this.reprice.rates &&
+      !this.reprice.eur &&
       (!input.claudeCursors ||
         sameCursors(cur.claudeCursors, input.claudeCursors)) &&
       (input.openCodeCursor === undefined ||
@@ -360,14 +370,25 @@ export class BudgetStore {
           };
           changed = true;
         }
-        // Maintenance runs at most once per local day, or when records arrived.
-        const maintain = fresh.length > 0 || f.maintainedOn !== today;
+        // Maintenance runs at most once per local day, when records arrived, or when the prices changed.
+        const reprice = this.reprice;
+        this.reprice = { rates: false, eur: false };
+        const maintain =
+          fresh.length > 0 ||
+          f.maintainedOn !== today ||
+          reprice.rates ||
+          reprice.eur;
         if (maintain) f.maintainedOn = today;
+        // A new euro rate applies from this budget month; earlier months keep theirs.
+        const thisMonth = dayKey(
+          budgetMonth(input.now, input.monthStartDay, 0).start,
+        );
         // Rows that were unpriced: price them from their tokens once a rate exists.
         for (const [day, list] of maintain ? Object.entries(f.days) : []) {
           if (day < keepFrom) continue;
           for (const row of list) {
-            if (row.costEur !== null) continue;
+            if (row.costEur !== null && !(reprice.eur && day >= thisMonth))
+              continue;
             const avgInput =
               (row.inputTokens +
                 row.cacheReadTokens +
@@ -375,7 +396,7 @@ export class BudgetStore {
                 row.cacheWrite1hTokens) /
               Math.max(1, row.requests);
             const cost = priceTokens(rates, row.model, row.fast, row, avgInput);
-            if (cost !== null) {
+            if (cost !== null && cost !== row.costEur) {
               row.costEur = cost;
               changed = true;
             }

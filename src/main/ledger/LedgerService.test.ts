@@ -1,3 +1,4 @@
+import { priceBook } from '../pricing/priceBook';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -154,6 +155,8 @@ function setup(
     upsert,
   };
 }
+
+afterEach(() => priceBook.set({ own: [], usdToEur: 0.92 }));
 
 describe('LedgerService', () => {
   it('never sends a dream record: the setup test call and a dream under a symlinked user data folder', async () => {
@@ -453,6 +456,51 @@ describe('LedgerService', () => {
         .map((r) => r.id)
         .sort(),
     ).toEqual(['cp:trace:span', 'sh:req1']);
+  });
+
+  it('prices what was recorded without a price once the person sets one, on the next pass', async () => {
+    const s = setup({
+      claude: [[rec({ id: 'cc:f1', model: 'claude-fable-5-2' })]],
+    });
+    await s.svc.pass();
+    expect(s.store.get('cc:f1')!.costEur).toBeNull();
+    priceBook.set({
+      own: [
+        {
+          model: 'claude-fable-5-2',
+          inputPerM: 2,
+          outputPerM: 10,
+          cachedInputPerM: 0.2,
+          cacheWritePerM: 2.5,
+        },
+      ],
+      usdToEur: 0.92,
+    });
+    await s.svc.pass();
+    expect(s.store.get('cc:f1')).toMatchObject({
+      rateId: 'own:claude-fable-5-2',
+      costUsd: 0.022,
+      costEur: 0.02024,
+    });
+  });
+
+  it('a new euro rate prices this month again and leaves earlier months as they were', async () => {
+    const s = setup({
+      now: () => new Date('2026-11-20T10:00:00Z'),
+      claude: [
+        [
+          rec({ id: 'cc:now', at: '2026-11-12T10:00:00.000Z' }),
+          rec({ id: 'cc:old', at: '2026-10-12T10:00:00.000Z' }),
+        ],
+      ],
+    });
+    await s.svc.pass();
+    const old = s.store.get('cc:old')!.costEur;
+    priceBook.set({ own: [], usdToEur: 1 });
+    await s.svc.pass();
+    const now = s.store.get('cc:now')!;
+    expect(now.costEur).toBe(now.costUsd);
+    expect(s.store.get('cc:old')!.costEur).toBe(old);
   });
 
   it('prices a stored unpriced Copilot record once its model has a rate', async () => {

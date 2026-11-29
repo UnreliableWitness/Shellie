@@ -41,6 +41,7 @@ const settings = {
     alerts: { at80: true, forecastOver: true, at100: true },
   },
   sendTelemetry: true,
+  prices: { own: [], usdToEur: 0.92 },
   editor: { default: null, repos: {} },
   secrets: { productionMinutes: 60 },
   dreaming: defaultDreamingAll(),
@@ -97,7 +98,7 @@ describe('CostSection', () => {
     expect(screen.queryByText(/Work item fields/)).toBeNull();
   });
 
-  it('saves the port, and has no exchange rate or markup inputs', async () => {
+  it('saves the port, and has no markup input; the euro rate is under Prices', async () => {
     const { calls } = installFakeApi({
       'settings:get': () => settings,
       'settings:save': (s) => s,
@@ -107,7 +108,7 @@ describe('CostSection', () => {
     await screen.findByLabelText('Usage receiver port');
     expect(screen.queryByLabelText('USD to EUR')).toBeNull();
     expect(screen.queryByLabelText('Markup %')).toBeNull();
-    expect(screen.getByText('EUR at 0.92 per USD (built in)')).toBeTruthy();
+    expect(screen.getByText('EUR, at the rate under Prices')).toBeTruthy();
     await userEvent.click(
       screen.getByRole('button', { name: 'Save settings' }),
     );
@@ -132,6 +133,7 @@ describe('CostSection', () => {
         alerts: { at80: true, forecastOver: true, at100: true },
       },
       sendTelemetry: true,
+      prices: { own: [], usdToEur: 0.92 },
       editor: { default: null, repos: {} },
       secrets: { productionMinutes: 60 },
       dreaming: defaultDreamingAll(),

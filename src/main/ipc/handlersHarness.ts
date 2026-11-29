@@ -20,7 +20,7 @@ import { ConnectionStore, type TokenCrypto } from '../services/ConnectionStore';
 import { SecretStore } from '../secrets/SecretStore';
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
 import { startAdoServer, type AdoServer } from '../test-helpers/adoServer';
-import { OFFICIAL_RATES } from '../pricing/officialRates';
+import { priceBook } from '../pricing/priceBook';
 import { SettingsStore } from '../usage/SettingsStore';
 import { UsageStore } from '../usage/UsageStore';
 import { GitClient } from '../services/GitClient';
@@ -118,7 +118,7 @@ export async function harness(
   connDirs.push(usageDir);
   const settings = new SettingsStore(path.join(usageDir, 'settings.json'));
   await settings.load();
-  const usage = new UsageStore(usageDir, () => OFFICIAL_RATES);
+  const usage = new UsageStore(usageDir, () => priceBook.rates());
   await usage.load();
   const time = new TimeStore(path.join(usageDir, 'time.json'));
   await time.load();

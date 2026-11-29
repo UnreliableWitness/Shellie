@@ -10,7 +10,8 @@ import type { OpenCodeRead } from '../budget/openCodeRemote';
 import { budgetRecordsFromUsage } from '../budget/usageRecords';
 import { tick } from '../async';
 import { writeAtomic } from '../fsRetry';
-import { OFFICIAL_RATES } from '../pricing/officialRates';
+import { priceBook } from '../pricing/priceBook';
+import { round6 } from '../pricing/RateTable';
 import { modelLabeler } from '../pricing/RateTable';
 import {
   type AttributionContext,
@@ -57,7 +58,13 @@ type Input = {
   a?: string;
 };
 
-const label = modelLabeler(OFFICIAL_RATES);
+/** Model labels from the price book's rates, built again only when those rates change. */
+let labeled: { rates: unknown; fn: (model: string) => string } | null = null;
+const label = (model: string) => {
+  const rates = priceBook.rates();
+  if (labeled?.rates !== rates) labeled = { rates, fn: modelLabeler(rates) };
+  return labeled.fn(model);
+};
 /** OpenCode rows per synchronous database read, and records handled between yields to the event loop. */
 const OPENCODE_CHUNK = 1000;
 const WORK_CHUNK = 500;
@@ -97,9 +104,18 @@ export class LedgerService {
   private lastSweepKey: string | null = null;
   private readonly sentToUsage = new Set<string>();
   private firstPass = true;
+  /** The person's prices changed: unpriced records get a price on the next sweep. */
+  private repriceRates = false;
+  /** The euro rate changed: this month's records get their euros again on the next sweep. */
+  private repriceEur = false;
   private reportedDay: string | null = null;
 
-  constructor(private readonly d: LedgerServiceDeps) {}
+  constructor(private readonly d: LedgerServiceDeps) {
+    priceBook.onChange((c) => {
+      if (c.rates) this.repriceRates = true;
+      if (c.usdToEur) this.repriceEur = true;
+    });
+  }
 
   private get cursorsFile() {
     return path.join(this.d.store.dir, 'cursors.json');
@@ -214,7 +230,7 @@ export class LedgerService {
     ctx: AttributionContext,
     developer: string | null,
   ): CostRecord {
-    const p = priceRecord(OFFICIAL_RATES, r.model, r.fast, r);
+    const p = priceRecord(priceBook.rates(), r.model, r.fast, r);
     return {
       id: r.id,
       tool: r.tool,
@@ -292,8 +308,22 @@ export class LedgerService {
       billableVersion === undefined
         ? null
         : JSON.stringify([ctx.key, developer, billableVersion]);
+    const repriceRates = this.firstPass || this.repriceRates;
+    const repriceEur = this.repriceEur;
+    this.repriceRates = false;
+    this.repriceEur = false;
+    const now = this.d.now?.() ?? new Date();
+    // This calendar month, in local time: a new euro rate applies from here; earlier months keep theirs.
+    const monthStart = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      1,
+    ).toISOString();
     const sweep =
-      this.firstPass || sweepKey === null || sweepKey !== this.lastSweepKey;
+      repriceRates ||
+      repriceEur ||
+      sweepKey === null ||
+      sweepKey !== this.lastSweepKey;
     for (const prev of sweep ? store.all() : []) {
       if (++n % WORK_CHUNK === 0) await tick();
       if (out.has(prev.id)) continue;
@@ -314,10 +344,14 @@ export class LedgerService {
       // Every record carries the email saved in Settings › Cost server; a disconnect leaves it as it was.
       if (developer !== null && rec.developer !== developer)
         rec = { ...rec, developer };
-      // A Shellie update may bring a rate for a model that had none.
-      if (this.firstPass && rec.costEur === null) {
-        const p = priceRecord(OFFICIAL_RATES, rec.model, rec.fast, rec);
+      // A Shellie update, or a price the person set, may bring a rate for a model that had none.
+      if (repriceRates && rec.costEur === null) {
+        const p = priceRecord(priceBook.rates(), rec.model, rec.fast, rec);
         if (p) rec = { ...rec, ...p };
+      }
+      if (repriceEur && rec.costUsd !== null && rec.at >= monthStart) {
+        const costEur = round6(rec.costUsd * priceBook.usdToEur());
+        if (costEur !== rec.costEur) rec = { ...rec, costEur };
       }
       if (rec !== prev) out.set(prev.id, rec);
     }

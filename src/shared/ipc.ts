@@ -87,7 +87,13 @@ import type {
   WorkItemTypeMeta,
   Workspace,
 } from './types';
-import type { AppSettings, Rate, ReceiverStatus, TaskUsage } from './usage';
+import type {
+  AppSettings,
+  Rate,
+  UnpricedModel,
+  ReceiverStatus,
+  TaskUsage,
+} from './usage';
 import type { AgentId, AgentsDetected } from './agents';
 import type { RepoInspection } from './repoInspection';
 import type { EditorChoice, EditorId, EditorOptions } from './editors';
@@ -616,6 +622,8 @@ export type Channels = {
   'usage:exportCsv': { args: [taskId: string]; result: string };
   'usage:receiverStatus': { args: []; result: ReceiverStatus };
   'rates:list': { args: []; result: { rates: Rate[]; officialAsOf: string } };
+  /** The models the ledger holds requests of without a price, most first. */
+  'prices:unpriced': { args: []; result: UnpricedModel[] };
   /** A downloaded update waiting for a restart; null when there is none (always in dev and on macOS). */
   'update:status': { args: []; result: PendingUpdate | null };
   /** Quits Shellie and starts the downloaded update. */
