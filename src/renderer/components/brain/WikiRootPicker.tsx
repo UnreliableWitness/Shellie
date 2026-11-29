@@ -110,7 +110,7 @@ export function WikiRootPicker({
       {wikisError ? (
         <Failed
           what="The project’s wikis could not be read."
-          details={wikisError}
+          note={wikisError}
           onRetry={() => setWikisTry((n) => n + 1)}
         />
       ) : null}
