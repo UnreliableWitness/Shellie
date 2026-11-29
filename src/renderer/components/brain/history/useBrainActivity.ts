@@ -34,8 +34,12 @@ export function useBrainActivity(brainId: string): {
   entries: BrainActivityEntry[] | null;
   unseen: BrainActivityEntry[];
   markSeen: () => void;
+  /** The last read failed; `entries` keeps what it had (null when nothing was read). */
+  failed: boolean;
+  reload: () => void;
 } {
   const [entries, setEntries] = useState<BrainActivityEntry[] | null>(null);
+  const [failed, setFailed] = useState(false);
   const [seen, setSeen] = useState<Set<string> | null>(() => readSeen(brainId));
   const load = useCallback(() => {
     api()
@@ -43,6 +47,7 @@ export function useBrainActivity(brainId: string): {
       .then(
         (list) => {
           setEntries(list);
+          setFailed(false);
           // The first look at this brain: everything it holds counts as seen.
           setSeen((s) => {
             if (s) return s;
@@ -51,7 +56,7 @@ export function useBrainActivity(brainId: string): {
             return new Set(ids);
           });
         },
-        () => setEntries((e) => e ?? []),
+        () => setFailed(true),
       );
   }, [brainId]);
   useEffect(load, [load]);
@@ -68,5 +73,5 @@ export function useBrainActivity(brainId: string): {
       return new Set(ids);
     });
   }, [brainId, entries]);
-  return { entries, unseen, markSeen };
+  return { entries, unseen, markSeen, failed, reload: load };
 }

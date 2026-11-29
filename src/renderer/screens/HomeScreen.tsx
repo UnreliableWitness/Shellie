@@ -1,3 +1,4 @@
+import { Failed, Loading, Stale } from '../components/ui/LoadState';
 import { ArrowClockwise16Regular } from '@fluentui/react-icons';
 import { useEffect, useMemo } from 'react';
 import { SwitchedOffNotice } from '../components/dreams/SwitchedOffNotice';
@@ -31,7 +32,7 @@ function HomeDreamOff() {
 }
 
 export function HomeScreen() {
-  const { snapshot: raw, refreshing, refresh } = useHome();
+  const { snapshot: raw, refreshing, refresh, failed } = useHome();
   // Asked once for the page: My tasks and the side both show today.
   const today = useHomeStats('today');
   useClock(60_000);
@@ -112,16 +113,32 @@ export function HomeScreen() {
         <HomeDreamOff />
         <NeedsYouCard snapshot={snapshot} />
         {/* What I work on, wide; what it costs and where to go, narrow. Under 1000 px the side goes under. */}
+        {failed && snapshot && (
+          <Stale
+            what="Home"
+            at={new Date(snapshot.builtAt)}
+            onRetry={refresh}
+            busy={refreshing}
+          />
+        )}
         <div className="home-cols">
           <div className="home-work">
             <TasksBand today={today} />
             {connections.length > 0 && <UpNextBand snapshot={snapshot} />}
             {connections.length > 0 &&
               (snapshot ? (
-                <PrBand snapshot={snapshot} />
+                <PrBand snapshot={snapshot} onRetry={refresh} />
               ) : (
                 <Band title="My pull requests">
-                  <p className="muted">Loading</p>
+                  {failed ? (
+                    <Failed
+                      what="Your pull requests could not be read."
+                      onRetry={refresh}
+                      busy={refreshing}
+                    />
+                  ) : (
+                    <Loading text="Reading your pull requests…" />
+                  )}
                 </Band>
               ))}
           </div>

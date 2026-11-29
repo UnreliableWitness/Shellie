@@ -6,6 +6,12 @@ const LOADING_DELAY_MS = 400;
 const hhmm = (d: Date) =>
   `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
+/** "14:05" today; "28 Nov 14:05" on another day, so data read days ago does not read as today's. */
+const when = (d: Date) =>
+  d.toDateString() === new Date().toDateString()
+    ? hhmm(d)
+    : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${hhmm(d)}`;
+
 /** A load under way: nothing for a moment, then one quiet line. */
 export function Loading({
   text = 'Reading…',
@@ -118,17 +124,24 @@ export function Stale({
   what,
   at,
   onRetry,
+  busy = false,
 }: {
   what: string;
   at: Date;
   onRetry: () => void;
+  busy?: boolean;
 }) {
   return (
     <div className="load-stale" role="status">
       <span className="load-dot is-stale" aria-hidden="true" />
-      <span className="load-stale-text">{`Showing ${what} as of ${hhmm(at)}. It could not be read again.`}</span>
-      <button type="button" className="btn btn-sm" onClick={onRetry}>
-        Try again
+      <span className="load-stale-text">{`Showing ${what} as of ${when(at)}. It could not be read again.`}</span>
+      <button
+        type="button"
+        className="btn btn-sm"
+        disabled={busy}
+        onClick={onRetry}
+      >
+        {busy ? 'Trying again…' : 'Try again'}
       </button>
     </div>
   );

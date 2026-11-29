@@ -97,6 +97,64 @@ describe('BrainScreen', () => {
     expect(screen.getByText(/12 pages/)).toBeInTheDocument();
   });
 
+  it('a brain that cannot be read says so, with Try again, never Loading for good', async () => {
+    let fail = true;
+    const a = setup(brainView(), {
+      'brain:get': () =>
+        fail ? Promise.reject(new Error('EACCES')) : brainView(),
+      'brain:list': () => [],
+    });
+    render(<BrainScreen brainId="b1" />);
+    expect(
+      await screen.findByText('This brain could not be read.'),
+    ).toBeInTheDocument();
+    fail = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Acme')).toBeInTheDocument();
+    expect(names(a).filter((c) => c === 'brain:get').length).toBeGreaterThan(1);
+  });
+
+  it('keeps a brain it showed when reading it again fails, and says so', async () => {
+    let fail = false;
+    const a = setup(brainView(), {
+      'brain:get': () =>
+        fail ? Promise.reject(new Error('EACCES')) : brainView(),
+    });
+    render(<BrainScreen brainId="b1" />);
+    expect(await screen.findByText('Acme')).toBeInTheDocument();
+    fail = true;
+    act(() => a.emit('brain:changed', { brainId: 'b1' } as never));
+    expect(
+      await screen.findByText(
+        /^Showing the brain as of \d\d:\d\d\. It could not be read again\.$/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Acme')).toBeInTheDocument();
+  });
+
+  it('pages that cannot be read show as failed, not as an empty brain', async () => {
+    setup(brainView(), {
+      'brain:pages': () => Promise.reject(new Error('EACCES')),
+    });
+    render(<BrainScreen brainId="b1" />);
+    expect(
+      await screen.findByText('The pages could not be read.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^No pages yet/)).toBeNull();
+  });
+
+  it('history that cannot be read says so, not that nothing was added', async () => {
+    setup(brainView(), {
+      'brain:activity': () => Promise.reject(new Error('EACCES')),
+    });
+    render(<BrainScreen brainId="b1" />);
+    await userEvent.click(await screen.findByRole('tab', { name: /^History/ }));
+    expect(
+      await screen.findByText('The history could not be read.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing has been added/)).toBeNull();
+  });
+
   it('counts open conflicts in the Add badge and settles them from Add', async () => {
     const conflicts = {
       open: [

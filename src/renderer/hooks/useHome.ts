@@ -4,7 +4,7 @@ import {
   HOME_POLL_MS,
   type HomeSnapshot,
 } from '../../shared/home';
-import { api, tryInvoke } from '../api';
+import { api } from '../api';
 import { useStore } from '../store';
 
 const idsKey = (connections: { id: string }[]) =>
@@ -16,15 +16,20 @@ const idsKey = (connections: { id: string }[]) =>
 const old = (s: HomeSnapshot | null) =>
   !s || Date.now() - Date.parse(s.builtAt) > HOME_MAX_AGE_MS;
 
-/** Home's snapshot: the cached one at once, rebuilt when old, every 5 minutes while the window has focus, and on demand. */
+/**
+ * Home's snapshot: the cached one at once, rebuilt when old, every 5 minutes while the window has focus, and on
+ * demand. A failed rebuild sets `failed` (Home says so in place, once) and keeps the snapshot it had: no notice per
+ * poll. Offline, main's rebuild itself succeeds with each project's error in it (Home's notes and PrBand say those).
+ */
 export function useHome(): {
   snapshot: HomeSnapshot | null;
   refreshing: boolean;
   refresh: () => void;
+  failed: boolean;
 } {
-  const notify = useStore((s) => s.notify);
   const [snapshot, setSnapshot] = useState<HomeSnapshot | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [failed, setFailed] = useState(false);
   const current = useRef<HomeSnapshot | null>(null);
   const keep = (s: HomeSnapshot) => {
     current.current = s;
@@ -33,11 +38,17 @@ export function useHome(): {
 
   const refresh = useCallback(() => {
     setRefreshing(true);
-    void tryInvoke(() => api().invoke('home:refresh'), notify).then((s) => {
-      setRefreshing(false);
-      if (s) keep(s);
-    });
-  }, [notify]);
+    api()
+      .invoke('home:refresh')
+      .then(
+        (s) => {
+          setFailed(false);
+          keep(s);
+        },
+        () => setFailed(true),
+      )
+      .finally(() => setRefreshing(false));
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -49,7 +60,10 @@ export function useHome(): {
         if (old(s)) refresh();
       })
       .catch(() => live && refresh());
-    const off = api().on('home:updated', (s) => keep(s));
+    const off = api().on('home:updated', (s) => {
+      setFailed(false);
+      keep(s);
+    });
     // A connection added or removed changes what Home shows. Main also sends this
     // on every failed call (status only), so refreshing on those would loop.
     let ids = idsKey(useStore.getState().connections);
@@ -75,5 +89,5 @@ export function useHome(): {
     };
   }, [refresh]);
 
-  return { snapshot, refreshing, refresh };
+  return { snapshot, refreshing, refresh, failed };
 }

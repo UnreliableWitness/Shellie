@@ -1,3 +1,5 @@
+import { useLiveQuery, NO_SUBSCRIBE } from '../hooks/useLiveQuery';
+import { Failed, Loading } from './ui/LoadState';
 import { useEffect, useState } from 'react';
 import type { Rate, ReceiverStatus } from '../../shared/usage';
 import { defaultSettings, OFFICIAL_USD_TO_EUR } from '../../shared/usage';
@@ -154,22 +156,16 @@ function InvoicingPart() {
 }
 
 function RatesPart() {
-  const notify = useStore((s) => s.notify);
   const [rows, setRows] = useState<Rate[]>([]);
   const [officialAsOf, setOfficialAsOf] = useState('');
 
+  const read = useLiveQuery(() => api().invoke('rates:list'), NO_SUBSCRIBE, []);
   useEffect(() => {
-    let live = true;
-    void tryInvoke(() => api().invoke('rates:list'), notify).then((r) => {
-      if (live && r) {
-        setRows(r.rates);
-        setOfficialAsOf(r.officialAsOf);
-      }
-    });
-    return () => {
-      live = false;
-    };
-  }, [notify]);
+    const r = read.value;
+    if (!r) return;
+    setRows(r.rates);
+    setOfficialAsOf(r.officialAsOf);
+  }, [read.value]);
 
   return (
     <SettingRow
@@ -181,8 +177,13 @@ function RatesPart() {
     >
       {officialAsOf ? (
         <RatesTable rows={rows} officialAsOf={officialAsOf} />
+      ) : read.error ? (
+        <Failed
+          what="The rate table could not be read."
+          onRetry={read.reload}
+        />
       ) : (
-        <div className="muted small">Loading&hellip;</div>
+        <Loading text="Reading the rate table…" />
       )}
     </SettingRow>
   );

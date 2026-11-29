@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+/** For a read that main never reports changes to: read once, again on `reload`. */
+export const NO_SUBSCRIBE = (): (() => void) => () => undefined;
+
 /**
  * A value read from main and read again when main reports a change. `load` runs when `deps` change (the value
  * resets to null first; a null `load` only resets) and whenever `subscribe`'s listeners call `refetch`;

@@ -180,7 +180,9 @@ export async function readPages(brainDir: string): Promise<WikiPage[]> {
       entries = await fs.readdir(absPath(root, rel), {
         withFileTypes: true,
       });
-    } catch {
+    } catch (e) {
+      // No wiki folder yet is an empty brain; one that cannot be read is a failure the window shows as such.
+      if (rel === '' && (e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
       return;
     }
     for (const e of entries) {

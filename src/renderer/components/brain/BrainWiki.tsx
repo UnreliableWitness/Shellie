@@ -20,12 +20,22 @@ export function useBrainPages(brainId: string): BrainPages {
   const [reads, setReads] = useState<BrainReads>(NO_READS);
   /** Whether `brain:pages` and `brain:book` have answered once, so an empty list means an empty brain. */
   const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
   const load = useCallback(() => {
     // Set together: pages known before the book would flash today's tree and landing for a brain that has a book.
     void Promise.all([
       api()
         .invoke('brain:pages', brainId)
-        .catch(() => undefined),
+        .then(
+          (r) => {
+            setFailed(false);
+            return r;
+          },
+          () => {
+            setFailed(true);
+            return undefined;
+          },
+        ),
       api()
         .invoke('brain:book', brainId)
         .catch(() => null),
@@ -49,7 +59,7 @@ export function useBrainPages(brainId: string): BrainPages {
   }, [brainId]);
   useEffect(load, [load]);
   useBrainChanged(brainId, load);
-  return { rows, sources, log, book, reads, loaded };
+  return { rows, sources, log, book, reads, loaded, failed, reload: load };
 }
 
 /** A brain's pages, sources, log and book, as useBrainPages loads them. */
@@ -63,6 +73,9 @@ export type BrainPages = {
   reads: BrainReads;
   /** Whether `brain:pages` and `brain:book` have answered once, so an empty list means an empty brain. */
   loaded: boolean;
+  /** The last `brain:pages` failed: an empty list is then not an empty brain. */
+  failed?: boolean;
+  reload?: () => void;
 };
 
 /** The last log entries that name pages, each page a link; entries since `since` are tagged new. */

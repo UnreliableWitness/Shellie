@@ -17,8 +17,9 @@ import { SettleView } from '../components/brain/settle/SettleView';
 import { useBrainConflicts } from '../components/brain/settle/useBrainConflicts';
 import { badgeCount } from '../components/brain/waiting';
 import { PageHeader, PopupMenu } from '../components/ui';
+import { Failed, Loading, Stale } from '../components/ui/LoadState';
 import { TerminalView } from '../components/TerminalView';
-import { useBrain } from '../hooks/useBrains';
+import { useBrainState } from '../hooks/useBrains';
 import { local } from '../localStorage';
 import { askFocusCommand } from '../components/ask';
 import { useContributeCommands } from '../commands/registry';
@@ -82,7 +83,16 @@ export function BrainScreen({
   /** A page, long read or letter the route asks the Read view to open; another `n` opens it again. */
   open?: { path: string; n: number };
 }) {
-  const brain = useBrain(brainId);
+  const {
+    brain,
+    failed: brainFailed,
+    reload: reloadBrain,
+  } = useBrainState(brainId);
+  // When the brain shown was read: a failed read again says from when.
+  const [brainAt, setBrainAt] = useState(() => new Date());
+  useEffect(() => {
+    if (brain && !brainFailed) setBrainAt(new Date());
+  }, [brain, brainFailed]);
   const notify = useStore((s) => s.notify);
   const go = useStore((s) => s.go);
   const [view, setView] = useState<View>(() =>
@@ -146,7 +156,14 @@ export function BrainScreen({
       <div className="page">
         <PageHeader title="Brain" />
         <div className="page-body">
-          <p className="muted">Loading</p>
+          {brainFailed ? (
+            <Failed
+              what="This brain could not be read."
+              onRetry={reloadBrain}
+            />
+          ) : (
+            <Loading text="Reading the brain…" />
+          )}
         </div>
       </div>
     );
@@ -355,6 +372,9 @@ export function BrainScreen({
           </>
         }
       />
+      {brainFailed && (
+        <Stale what="the brain" at={brainAt} onRetry={reloadBrain} />
+      )}
       <div className="brain-body">
         {sharing && (
           <ShareDialog
@@ -455,6 +475,8 @@ export function BrainScreen({
           <div className="brain-view brain-view-history">
             <BrainHistory
               entries={activity.entries}
+              failed={activity.failed}
+              onRetry={activity.reload}
               fresh={fresh}
               titles={titles}
               shared={brain.sharing !== null}

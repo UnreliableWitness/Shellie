@@ -1,3 +1,5 @@
+import { useLiveQuery, NO_SUBSCRIBE } from '../hooks/useLiveQuery';
+import { Failed, Loading } from './ui/LoadState';
 import { useEffect, useState } from 'react';
 import { type BudgetSettings, type Vendor, VENDORS } from '../../shared/budget';
 import { api, saveSettings, tryInvoke } from '../api';
@@ -46,20 +48,21 @@ export function BudgetSection({
   const [saved, setSaved] = useState<AppSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Read once; a failure shows in place (with Try again), not as a notice.
+  const read = useLiveQuery(
+    () => api().invoke('settings:get'),
+    NO_SUBSCRIBE,
+    [],
+  );
   useEffect(() => {
-    let live = true;
-    void tryInvoke(() => api().invoke('settings:get'), notify).then((s) => {
-      if (!live || !s) return;
-      setSaved(s);
-      setDrafts({
-        claude: toDraft(s.claudeBudget),
-        copilot: toDraft(s.copilotBudget),
-      });
+    const s = read.value;
+    if (!s) return;
+    setSaved(s);
+    setDrafts({
+      claude: toDraft(s.claudeBudget),
+      copilot: toDraft(s.copilotBudget),
     });
-    return () => {
-      live = false;
-    };
-  }, [notify]);
+  }, [read.value]);
 
   const save = async () => {
     if (!drafts) return;
@@ -149,6 +152,15 @@ export function BudgetSection({
   const defaults = defaultSettings();
   return (
     <SettingsCategory id="budgets" title="Budgets">
+      {!drafts &&
+        (read.error ? (
+          <Failed
+            what="Your budgets could not be read."
+            onRetry={read.reload}
+          />
+        ) : (
+          <Loading text="Reading your budgets…" />
+        ))}
       {drafts &&
         saved &&
         VENDORS.map((vendor) => {
