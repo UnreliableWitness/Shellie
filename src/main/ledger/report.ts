@@ -1,0 +1,260 @@
+import type { CostRecord } from '../../shared/ledger';
+import type {
+  CostGroupBy,
+  CostReport,
+  CostReportQuery,
+  CostReportRow,
+} from '../../shared/costReport';
+
+/** Names the report shows for task and brain ids. */
+export type ReportNames = {
+  tasks: Record<string, string>;
+  brains: Record<string, string>;
+};
+
+const LEVELS: CostGroupBy[] = ['customer', 'project', 'workItem', 'task'];
+
+/** An organization URL's name ("https://dev.azure.com/acme" → "acme"). */
+export const customerName = (organization: string): string =>
+  organization.replace(/\/+$/, '').split('/').pop() || organization;
+
+/** A record's place at each level, or null for one not linked to a customer (none, repo, dream). */
+function pathOf(
+  r: CostRecord,
+  names: ReportNames,
+): Record<CostGroupBy, { key: string; label: string }> | null {
+  const a = r.attribution;
+  if (a.level === 'task') {
+    const item =
+      a.workItemId === null
+        ? { key: 'none', label: 'No work item' }
+        : {
+            key: String(a.workItemId),
+            label: [a.workItemId, a.workItemTitle]
+              .filter((x) => x !== null)
+              .join(' '),
+          };
+    return {
+      customer: { key: a.organization, label: customerName(a.organization) },
+      project: { key: `${a.organization}\u0000${a.project}`, label: a.project },
+      workItem: {
+        key: `${a.organization}\u0000${a.project}\u0000${item.key}`,
+        label: item.label,
+      },
+      task: { key: a.taskId, label: names.tasks[a.taskId] ?? a.taskId },
+    };
+  }
+  if (a.level === 'brain') {
+    const label = `Brain: ${names.brains[a.brainId] ?? a.brainId}`;
+    return {
+      customer: { key: a.organization, label: customerName(a.organization) },
+      project: { key: `${a.organization}\u0000${a.project}`, label: a.project },
+      workItem: { key: `brain:${a.brainId}`, label },
+      task: { key: `brain:${a.brainId}`, label },
+    };
+  }
+  return null;
+}
+
+type Acc = CostReportRow & { taskSet: Set<string>; byKey: Map<string, Acc> };
+
+const acc = (key: string, label: string): Acc => ({
+  key,
+  label,
+  tasks: 0,
+  requests: 0,
+  costEur: 0,
+  unpriced: 0,
+  children: [],
+  taskSet: new Set(),
+  byKey: new Map(),
+});
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+function finish(a: Acc): CostReportRow {
+  const children = [...a.byKey.values()]
+    .map(finish)
+    .sort((x, y) => y.costEur - x.costEur || x.label.localeCompare(y.label));
+  return {
+    key: a.key,
+    label: a.label,
+    tasks: a.taskSet.size,
+    requests: a.requests,
+    costEur: round2(a.costEur),
+    unpriced: a.unpriced,
+    children,
+    ...(a.path ? { path: a.path } : {}),
+  };
+}
+
+/** The records a query takes: in the period, and billable when it asks for billable only. */
+const taken = (records: Iterable<CostRecord>, q: CostReportQuery) =>
+  [...records].filter(
+    (r) => r.at >= q.from && r.at < q.to && (!q.billableOnly || r.billable),
+  );
+
+/**
+ * The invoicing report: the period's records grouped from `groupBy` down to the task (customer → project → work
+ * item → task), ranked by cost; totals with the billable and own work apart, what has no price, and the cost of
+ * records not linked to a customer.
+ */
+export function costReport(
+  records: Iterable<CostRecord>,
+  q: CostReportQuery,
+  names: ReportNames,
+): CostReport {
+  const all = [...records].filter((r) => r.at >= q.from && r.at < q.to);
+  const rows = taken(all, q);
+  const top = new Map<string, Acc>();
+  const levels = LEVELS.slice(LEVELS.indexOf(q.groupBy));
+  let costEur = 0;
+  let notLinkedEur = 0;
+  let unpriced = 0;
+  const models = new Set<string>();
+  for (const r of rows) {
+    const cost = r.costEur ?? 0;
+    costEur += cost;
+    if (r.costEur === null) {
+      unpriced++;
+      models.add(r.model);
+    }
+    const path = pathOf(r, names);
+    if (!path) {
+      notLinkedEur += cost;
+      continue;
+    }
+    let map = top;
+    for (const level of levels) {
+      const { key, label } = path[level];
+      let node = map.get(key);
+      if (!node) {
+        node = acc(key, label);
+        map.set(key, node);
+      }
+      node.requests++;
+      node.costEur += cost;
+      if (r.costEur === null) node.unpriced++;
+      if (r.attribution.level === 'task')
+        node.taskSet.add(r.attribution.taskId);
+      if (level === 'task')
+        node.path = {
+          customer: path.customer.label,
+          project: path.project.label,
+          workItem: path.workItem.label,
+          task: path.task.label,
+        };
+      map = node.byKey;
+    }
+  }
+  const ownWorkEur = all
+    .filter((r) => !r.billable)
+    .reduce((n, r) => n + (r.costEur ?? 0), 0);
+  const billableEur = all
+    .filter((r) => r.billable)
+    .reduce((n, r) => n + (r.costEur ?? 0), 0);
+  return {
+    query: q,
+    totals: {
+      costEur: round2(costEur),
+      billableEur: round2(billableEur),
+      ownWorkEur: round2(ownWorkEur),
+      requests: rows.length,
+      unpriced: { requests: unpriced, models: [...models].sort() },
+      notLinkedEur: round2(notLinkedEur),
+    },
+    rows: [...top.values()]
+      .map(finish)
+      .sort((x, y) => y.costEur - x.costEur || x.label.localeCompare(y.label)),
+  };
+}
+
+/** A CSV field: quoted when it holds a comma, a quote or a line break. */
+const field = (v: string | number | null): string => {
+  const s = v === null ? '' : String(v);
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+const line = (vs: (string | number | null)[]) => vs.map(field).join(',');
+
+/** The summary CSV: a line per task (the report's leaves) with its customer, project and work item. */
+export function reportCsv(rep: CostReport): string {
+  const out = [
+    line([
+      'customer',
+      'project',
+      'work item',
+      'task',
+      'requests',
+      'cost EUR',
+      'not priced',
+    ]),
+  ];
+  const walk = (row: CostReportRow) => {
+    if (row.path)
+      out.push(
+        line([
+          row.path.customer,
+          row.path.project,
+          row.path.workItem,
+          row.path.task,
+          row.requests,
+          row.costEur.toFixed(2),
+          row.unpriced,
+        ]),
+      );
+    for (const c of row.children) walk(c);
+  };
+  for (const row of rep.rows) walk(row);
+  return out.join('\n');
+}
+
+/** Every request the query takes, a line each, oldest first. */
+export function requestsCsv(
+  records: Iterable<CostRecord>,
+  q: CostReportQuery,
+  names: ReportNames,
+): string {
+  const out = [
+    line([
+      'date',
+      'customer',
+      'project',
+      'work item',
+      'title',
+      'task',
+      'tool',
+      'model',
+      'input tokens',
+      'output tokens',
+      'cache read tokens',
+      'cache write tokens',
+      'rate',
+      'cost EUR',
+      'billable',
+    ]),
+  ];
+  for (const r of taken(records, q).sort((a, b) => a.at.localeCompare(b.at))) {
+    const a = r.attribution;
+    const p = pathOf(r, names);
+    out.push(
+      line([
+        r.at,
+        p?.customer.label ?? '',
+        p?.project.label ?? '',
+        a.level === 'task' && a.workItemId !== null ? a.workItemId : '',
+        a.level === 'task' ? (a.workItemTitle ?? '') : '',
+        p?.task.label ?? '',
+        r.tool,
+        r.model,
+        r.inputTokens,
+        r.outputTokens,
+        r.cacheReadTokens,
+        r.cacheWrite5mTokens + r.cacheWrite1hTokens,
+        r.rateId ?? '',
+        r.costEur === null ? '' : r.costEur.toFixed(4),
+        r.billable ? 'yes' : 'no',
+      ]),
+    );
+  }
+  return out.join('\n');
+}
