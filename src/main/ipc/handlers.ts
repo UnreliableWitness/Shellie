@@ -1904,6 +1904,32 @@ export function createHandlers(s: Services): Handlers {
 
   const titleOf = (t: Task) =>
     t.workItem ? `${t.workItem.id} ${t.workItem.title}` : t.name;
+  /** Billable AI cost per task and day of a week, from the ledger: one walk per week asked, kept a few seconds. */
+  let weekCostMemo: {
+    key: string;
+    at: number;
+    byTask: Map<string, number[]>;
+  } | null = null;
+  const weekCost = (bounds: number[]): Map<string, number[]> => {
+    const key = bounds.join(',');
+    if (weekCostMemo?.key === key && Date.now() - weekCostMemo.at < 5_000)
+      return weekCostMemo.byTask;
+    const byTask = new Map<string, number[]>();
+    const lo = bounds[0];
+    const hi = bounds[bounds.length - 1];
+    for (const r of s.ledgerRecords?.() ?? []) {
+      const a = r.attribution;
+      if (a.level !== 'task' || !r.billable || r.costEur === null) continue;
+      const t = Date.parse(r.at);
+      if (t < lo || t >= hi) continue;
+      const day = bounds.findIndex((b, k) => t >= b && t < bounds[k + 1]);
+      const days = byTask.get(a.taskId) ?? bounds.slice(0, -1).map(() => 0);
+      days[day] += r.costEur;
+      byTask.set(a.taskId, days);
+    }
+    weekCostMemo = { key, at: Date.now(), byTask };
+    return byTask;
+  };
   /** The names the cost report shows for task and brain ids. */
   const reportNames = (): ReportNames => ({
     tasks: Object.fromEntries(
@@ -3849,6 +3875,8 @@ export function createHandlers(s: Services): Handlers {
     'attention:view': async (view) => s.attention?.setView(view),
     'attention:get': async () => s.attention?.snapshot() ?? {},
     ...createTimeHandlers({
+      aiPerDay: (taskId, bounds) =>
+        weekCost(bounds).get(taskId) ?? bounds.slice(0, -1).map(() => 0),
       time: s.time,
       tasks: () => s.store.state.tasks,
       task: taskById,
@@ -5291,6 +5319,10 @@ export function createHandlers(s: Services): Handlers {
         `shellie-cost-${day}-${kind}.csv`,
         `\ufeff${text}`,
       );
+      return path ? { path } : null;
+    },
+    'file:saveCsv': async (name, text) => {
+      const path = await s.saveFile?.(name, `\ufeff${text}`);
       return path ? { path } : null;
     },
     'shell:showInFolder': async (path) => {

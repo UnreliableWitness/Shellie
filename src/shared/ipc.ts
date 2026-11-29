@@ -312,6 +312,11 @@ export type Channels = {
     result: SprintItem | null;
   };
   'shell:openExternal': { args: [url: string]; result: void };
+  /** Saves text as a CSV (with a byte order mark) through a save dialog; the path, or null when cancelled. */
+  'file:saveCsv': {
+    args: [name: string, text: string];
+    result: { path: string } | null;
+  };
   /** Shows a file in Finder or Explorer. */
   'shell:showInFolder': { args: [path: string]; result: void };
   'docs:list': { args: [taskId: string]; result: { files: DocFile[] } };
