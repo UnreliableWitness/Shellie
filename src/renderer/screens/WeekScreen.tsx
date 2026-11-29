@@ -1,3 +1,4 @@
+import { Failed, Loading } from '../components/ui/LoadState';
 import {
   ChevronLeft16Regular,
   ChevronRight16Regular,
@@ -331,7 +332,11 @@ export function WeekScreen() {
     setAsWorked(worked);
     writeWeekAsWorked(worked);
   };
-  const { value: week, error } = useLiveQuery(
+  const {
+    value: week,
+    error,
+    reload,
+  } = useLiveQuery(
     () => api().invoke('time:week', weekStart),
     (refetch) => api().on('time:changed', refetch),
     [weekStart],
@@ -409,11 +414,9 @@ export function WeekScreen() {
       />
       <div className="week-body">
         {!week && error ? (
-          <div className="empty" role="alert">
-            <p>Could not load the week</p>
-          </div>
+          <Failed what="This week’s time could not be read." onRetry={reload} />
         ) : !week ? (
-          <div className="empty">Loading...</div>
+          <Loading text="Reading the week…" />
         ) : week.rows.length === 0 ? (
           <div className="empty">
             <p>No time measured in this week.</p>

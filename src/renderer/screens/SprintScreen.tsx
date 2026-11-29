@@ -1,3 +1,4 @@
+import { Failed, Loading } from '../components/ui/LoadState';
 import {
   ArrowClockwise16Regular,
   ArrowCollapseAll16Regular,
@@ -651,19 +652,14 @@ function SprintPage({ connection }: { connection: Connection }) {
         }
       />
       <div className="sprint-body" aria-busy={busy}>
-        {load.status === 'loading' && <div className="empty">Loading...</div>}
+        {load.status === 'loading' && <Loading text="Reading the sprint…" />}
         {load.status === 'error' && (
-          <div className="empty sprint-empty" role="alert">
-            <p>Could not load the sprint: {load.message}</p>
-            <button
-              type="button"
-              className="btn"
-              disabled={busy}
-              onClick={() => void refresh()}
-            >
-              Retry
-            </button>
-          </div>
+          <Failed
+            what="The sprint could not be read."
+            details={load.message}
+            onRetry={() => void refresh()}
+            busy={busy}
+          />
         )}
         {load.status === 'ok' && load.iteration && (
           <>
