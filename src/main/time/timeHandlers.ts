@@ -28,6 +28,8 @@ export type TimeDeps = {
   /** The name the Week page groups a task under: its Azure DevOps project, else its repo; null for neither. */
   projectOf: (task: Task) => string | null;
   tracker?: Pick<ActivityTracker, 'setTask'>;
+  /** A task's billable AI cost between two times (ms), from the ledger; absent: 0. */
+  aiEur?: (taskId: string, from: number, to: number) => number;
   now?: () => number;
 };
 
@@ -122,6 +124,16 @@ export function createTimeHandlers(d: TimeDeps): Pick<Handlers, TimeChannels> {
             ? { id: task.workItem.id, title: task.workItem.title }
             : null,
           perDay,
+          done: task.status === 'done',
+          bookedSeconds:
+            task.status !== 'done'
+              ? null
+              : task.time &&
+                  Date.parse(task.time.bookedAt) >= bounds[0] &&
+                  Date.parse(task.time.bookedAt) < bounds[bounds.length - 1]
+                ? task.time.bookedSeconds
+                : 0,
+          aiEur: d.aiEur?.(task.id, bounds[0], bounds[bounds.length - 1]) ?? 0,
           stretches: d.time.weekStretches(task, bounds, at),
           totalSeconds,
         });

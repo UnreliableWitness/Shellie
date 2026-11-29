@@ -87,6 +87,12 @@ export type WeekRow = {
   project: string | null;
   workItem: { id: string; title: string } | null;
   perDay: number[];
+  /** The task is finished. */
+  done: boolean;
+  /** What the task booked at Finish when it was finished in this week; 0 when booked in another week, null when not finished. */
+  bookedSeconds: number | null;
+  /** The task's billable AI cost in this week (the ledger). */
+  aiEur: number;
   /** Per day, the task's stretches of work in order (see `stretchesPerDay`). */
   stretches: WeekStretch[][];
   totalSeconds: number;

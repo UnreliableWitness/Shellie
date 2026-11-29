@@ -936,3 +936,41 @@ fieldset.group legend {
 .cost-row.is-quiet td {
   color: var(--muted);
 }
+
+/* Week as a timesheet. */
+.timesheet-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-bottom: 10px;
+}
+.timesheet-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.timesheet-table th {
+  font-weight: 500;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 6px 8px;
+  text-align: left;
+}
+.timesheet-table td {
+  padding: 8px;
+  border-top: 1px solid var(--line);
+  vertical-align: top;
+}
+.timesheet-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.timesheet-table td:first-child {
+  display: flex;
+  flex-direction: column;
+}
+.timesheet-total td {
+  font-weight: 600;
+}

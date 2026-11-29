@@ -27,6 +27,9 @@ const row = (
     project: null,
     workItem: null,
     perDay,
+    done: false,
+    bookedSeconds: null,
+    aiEur: 0,
     stretches: days,
     totalSeconds: perDay.reduce((n, s) => n + s, 0),
   };

@@ -17,6 +17,9 @@ const week = (weekStart: string): WeekTime => ({
             project: 'Shellie',
             workItem: { id: '12', title: 'Save a delivery address' },
             perDay: [7200, 2700, 0, 0, 0, 0, 0],
+            done: false,
+            bookedSeconds: null,
+            aiEur: 0,
             stretches: [
               [{ start: 100, seconds: 7200 }],
               [{ start: 300, seconds: 2700 }],
@@ -34,6 +37,9 @@ const week = (weekStart: string): WeekTime => ({
             project: 'Webshop',
             workItem: null,
             perDay: [0, 1800, 0, 0, 0, 0, 0],
+            done: false,
+            bookedSeconds: null,
+            aiEur: 0,
             stretches: [
               [],
               [{ start: 200, seconds: 1800 }],
@@ -71,6 +77,7 @@ describe('WeekScreen', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 10, 19, 10));
+    localStorage.removeItem('shellie.week.view');
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -81,6 +88,41 @@ describe('WeekScreen', () => {
     within(column(name))
       .getAllByRole('button')
       .map((b) => b.textContent);
+
+  it('shows the week as a timesheet, one row per work item, and remembers it', async () => {
+    installFakeApi({ 'time:week': week });
+    render(<WeekScreen />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Timesheet' }),
+    );
+    const sheet = screen.getByRole('table', { name: 'Timesheet' });
+    const rows = within(sheet).getAllByRole('row');
+    expect(rows[1]).toHaveTextContent('12 Save a delivery address');
+    expect(rows[1]).toHaveTextContent('2.75');
+    expect(rows.at(-1)).toHaveTextContent('Total');
+    expect(localStorage.getItem('shellie.week.view')).toBe('sheet');
+  });
+
+  it('copies the hours as text for a timesheet, and saves a CSV', async () => {
+    const write = vi.fn((_text: string) => Promise.resolve());
+    Object.assign(navigator, { clipboard: { writeText: write } });
+    const a = installFakeApi({
+      'time:week': week,
+      'file:saveCsv': () => ({ path: '/d/week.csv' }),
+    });
+    localStorage.setItem('shellie.week.view', 'sheet');
+    render(<WeekScreen />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Copy hours' }),
+    );
+    expect(write.mock.calls[0][0]).toMatch(/^Work item\tProject\tMon/);
+    await userEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+    await waitFor(() =>
+      expect(a.calls.find((c) => c.channel === 'file:saveCsv')?.args[0]).toBe(
+        'shellie-week-2026-11-16.csv',
+      ),
+    );
+  });
 
   it('a week that cannot be read says so, with Try again', async () => {
     let fail = true;
@@ -131,6 +173,9 @@ describe('WeekScreen', () => {
         {
           ...base.rows[0],
           perDay: [9000, 2700, 0, 0, 0, 0, 0],
+          done: false,
+          bookedSeconds: null,
+          aiEur: 0,
           stretches: [
             [
               { start: 100, seconds: 7200 },
@@ -143,6 +188,9 @@ describe('WeekScreen', () => {
         {
           ...base.rows[1],
           perDay: [3600, 1800, 0, 0, 0, 0, 0],
+          done: false,
+          bookedSeconds: null,
+          aiEur: 0,
           stretches: [
             [{ start: 200, seconds: 3600 }],
             ...base.rows[1].stretches.slice(1),

@@ -1904,6 +1904,28 @@ export function createHandlers(s: Services): Handlers {
 
   const titleOf = (t: Task) =>
     t.workItem ? `${t.workItem.id} ${t.workItem.title}` : t.name;
+  /** Billable AI cost per task between two times, from the ledger: one walk per week asked, kept a few seconds. */
+  let weekCostMemo: {
+    key: string;
+    at: number;
+    byTask: Map<string, number>;
+  } | null = null;
+  const weekCost = (from: number, to: number): Map<string, number> => {
+    const key = `${from}-${to}`;
+    if (weekCostMemo?.key === key && Date.now() - weekCostMemo.at < 5_000)
+      return weekCostMemo.byTask;
+    const lo = new Date(from).toISOString();
+    const hi = new Date(to).toISOString();
+    const byTask = new Map<string, number>();
+    for (const r of s.ledgerRecords?.() ?? []) {
+      const a = r.attribution;
+      if (a.level !== 'task' || !r.billable || r.costEur === null) continue;
+      if (r.at < lo || r.at >= hi) continue;
+      byTask.set(a.taskId, (byTask.get(a.taskId) ?? 0) + r.costEur);
+    }
+    weekCostMemo = { key, at: Date.now(), byTask };
+    return byTask;
+  };
   /** The names the cost report shows for task and brain ids. */
   const reportNames = (): ReportNames => ({
     tasks: Object.fromEntries(
@@ -3849,6 +3871,7 @@ export function createHandlers(s: Services): Handlers {
     'attention:view': async (view) => s.attention?.setView(view),
     'attention:get': async () => s.attention?.snapshot() ?? {},
     ...createTimeHandlers({
+      aiEur: (taskId, from, to) => weekCost(from, to).get(taskId) ?? 0,
       time: s.time,
       tasks: () => s.store.state.tasks,
       task: taskById,
@@ -5291,6 +5314,10 @@ export function createHandlers(s: Services): Handlers {
         `shellie-cost-${day}-${kind}.csv`,
         `\ufeff${text}`,
       );
+      return path ? { path } : null;
+    },
+    'file:saveCsv': async (name, text) => {
+      const path = await s.saveFile?.(name, `\ufeff${text}`);
       return path ? { path } : null;
     },
     'shell:showInFolder': async (path) => {
