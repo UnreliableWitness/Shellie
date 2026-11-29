@@ -69,11 +69,30 @@ export function useActiveBrains(): BrainView[] {
  * shows at once; the full one follows.
  */
 export function useBrain(brainId: string): BrainView | null {
+  return useBrainState(brainId).brain;
+}
+
+/**
+ * `useBrain` with how its last read went: a failed read keeps the brain it had (`failed` says so, `reload` reads
+ * again), so a page that showed a brain never falls back to Loading.
+ */
+export function useBrainState(brainId: string): {
+  brain: BrainView | null;
+  failed: boolean;
+  reload: () => void;
+} {
   const [brain, setBrain] = useState<BrainView | null>(null);
+  const [failed, setFailed] = useState(false);
   const load = useCallback(() => {
     api()
       .invoke('brain:get', brainId)
-      .then(setBrain, () => setBrain(null));
+      .then(
+        (b) => {
+          setBrain(b);
+          setFailed(false);
+        },
+        () => setFailed(true),
+      );
   }, [brainId]);
   useEffect(() => {
     let live = true;
@@ -93,7 +112,7 @@ export function useBrain(brainId: string): BrainView | null {
     };
   }, [brainId, load]);
   useBrainChanged(brainId, load);
-  return brain;
+  return { brain, failed, reload: load };
 }
 
 /** The brain of a task's project, null when it has none; fetched on mount and again when that brain changes. */

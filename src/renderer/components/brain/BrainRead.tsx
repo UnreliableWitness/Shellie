@@ -1,3 +1,4 @@
+import { Failed } from '../ui/LoadState';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   BrainConflictRow,
@@ -140,7 +141,7 @@ export function BrainRead({
   /** Opens the Add view: the empty brain's way forward. */
   onAdd?: () => void;
 }) {
-  const { rows, sources, log, book, reads, loaded } = pages;
+  const { rows, sources, log, book, reads, loaded, failed, reload } = pages;
   const nav = useBrainNav();
   const [special, setSpecial] = useState<TreeSpecial | null>(null);
   const [searching, setSearching] = useState(false);
@@ -393,7 +394,10 @@ export function BrainRead({
                 Forward ›
               </button>
             )}
-            {loaded && rows.length === 0 && (
+            {failed && rows.length === 0 && (
+              <Failed what="The pages could not be read." onRetry={reload} />
+            )}
+            {loaded && !failed && rows.length === 0 && (
               <div className="brain-read-empty">
                 <p className="muted">
                   No pages yet. Your agent writes them from the sources you add.
