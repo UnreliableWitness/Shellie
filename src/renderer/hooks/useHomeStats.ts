@@ -7,6 +7,11 @@ const REFETCH_MS = 5_000;
 
 /** The developer's stats for the period, refetched (throttled) when usage, time or tasks change. */
 export function useHomeStats(period: HomePeriod): HomeStats | null {
+  return useHomeStatsQuery(period).value;
+}
+
+/** `useHomeStats` with whether the read failed and a way to read again. */
+export function useHomeStatsQuery(period: HomePeriod) {
   return useLiveQuery(
     () => api().invoke('home:stats', period),
     (refetch) => {
@@ -19,5 +24,5 @@ export function useHomeStats(period: HomePeriod): HomeStats | null {
     },
     [period],
     { throttleMs: REFETCH_MS },
-  ).value;
+  );
 }

@@ -1,7 +1,8 @@
+import { Failed, Loading } from '../ui/LoadState';
 import { useState } from 'react';
 import type { HomePeriod } from '../../../shared/home';
 import { eur, formatDuration } from '../../format';
-import { useHomeStats } from '../../hooks/useHomeStats';
+import { useHomeStatsQuery } from '../../hooks/useHomeStats';
 import { useStore } from '../../store';
 import { track } from '../../telemetry';
 import { Band } from './Band';
@@ -25,7 +26,8 @@ function Tile({
 
 export function StatsBand() {
   const [period, setPeriod] = useState<HomePeriod>('week');
-  const stats = useHomeStats(period);
+  const query = useHomeStatsQuery(period);
+  const stats = query.value;
   const connections = useStore((s) => s.connections);
   const nameOf = (id: string | null) => {
     const c = connections.find((x) => x.id === id);
@@ -53,6 +55,15 @@ export function StatsBand() {
           This month
         </button>
       </div>
+      {!stats &&
+        (query.error ? (
+          <Failed
+            what="Your figures could not be read."
+            onRetry={query.reload}
+          />
+        ) : (
+          <Loading text="Reading your figures…" />
+        ))}
       {stats && (
         <div className="home-tiles">
           <Tile

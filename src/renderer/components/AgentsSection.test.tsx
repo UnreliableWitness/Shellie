@@ -220,7 +220,9 @@ describe('AgentsSection', () => {
     });
     render(<AgentsSection />);
     expect(
-      await screen.findByText('Which agents are installed could not be checked.'),
+      await screen.findByText(
+        'Which agents are installed could not be checked.',
+      ),
     ).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Check again' }));
     await waitFor(() =>

@@ -1,3 +1,4 @@
+import { Failed } from './ui/LoadState';
 import { useState } from 'react';
 import type { ModelTotals, UsageTool } from '../../shared/usage';
 import {
@@ -12,7 +13,7 @@ import {
 import { api, tryInvoke } from '../api';
 import { clock, compact, eur, shortEur } from '../format';
 import { useClock } from '../hooks/useClock';
-import { useTaskUsage } from '../hooks/useTaskUsage';
+import { useTaskUsageQuery } from '../hooks/useTaskUsage';
 import { usageModelColor } from '../modelColor';
 import { useStore } from '../store';
 import { CaptureOffLine } from './CaptureOffLine';
@@ -174,7 +175,8 @@ export function UsagePanel({
 }) {
   const task = useStore((s) => s.tasks.find((t) => t.id === taskId));
   const notify = useStore((s) => s.notify);
-  const usage = useTaskUsage(taskId);
+  const usageQuery = useTaskUsageQuery(taskId);
+  const usage = usageQuery.value;
   const [view, setView] = useState<'sessions' | 'lineage'>('sessions');
   // LIVE, the pulsing bin and the 6 h window must move on even when no new usage arrives.
   useClock(30_000);
@@ -224,6 +226,12 @@ export function UsagePanel({
 
   return (
     <section className="usagepanel" aria-label="AI usage">
+      {!usage && usageQuery.error && (
+        <Failed
+          what="This task’s AI usage could not be read."
+          onRetry={usageQuery.reload}
+        />
+      )}
       <div className="up-col up-instrument">
         <div className="card up-box up-billable">
           <h3>Billable</h3>
@@ -234,9 +242,9 @@ export function UsagePanel({
               priced.reduce((n, m) => n + m.costEur, 0),
               0.0001,
             )}
-            label={`Billable ${eur(total)}`}
+            label={usage ? `Billable ${eur(total)}` : 'Billable –'}
             center={{
-              value: shortEur(total),
+              value: usage ? shortEur(total) : '–',
               caption: 'total',
             }}
             segments={priced.map((m) => ({
@@ -251,7 +259,7 @@ export function UsagePanel({
           <div className="up-head">
             <h3>Tokens</h3>
             <span className="mono small muted" data-testid="tokens-total">
-              {compact(usage?.billable.tokens ?? 0)}
+              {usage ? compact(usage.billable.tokens) : '–'}
             </span>
           </div>
           {mixRows.map(([label, v]) => (

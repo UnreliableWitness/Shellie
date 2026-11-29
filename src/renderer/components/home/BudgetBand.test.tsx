@@ -39,6 +39,15 @@ const view = (o: Partial<BudgetView> = {}): BudgetView => ({
 });
 
 describe('BudgetBand', () => {
+  it('a budget that cannot be read says so, with Try again', async () => {
+    installFakeApi({ 'budget:get': () => Promise.reject(new Error('x')) });
+    render(<BudgetBand vendor="claude" />);
+    expect(
+      await screen.findByText('This budget could not be read.'),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+
   it('shows spend of budget and an on-track forecast', async () => {
     installFakeApi({ 'budget:get': () => view() });
     render(<BudgetBand vendor="claude" />);

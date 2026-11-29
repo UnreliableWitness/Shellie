@@ -1,3 +1,4 @@
+import { Failed } from './ui/LoadState';
 import {
   AGENT_TOOLS,
   formatDuration,
@@ -25,7 +26,7 @@ export function TimePanel({ taskId }: { taskId: string }) {
   const task = useStore((s) => s.tasks.find((t) => t.id === taskId));
   const connectionId = useTaskConnectionId(task ?? null);
   const notify = useStore((s) => s.notify);
-  const { time } = useTaskTime(taskId);
+  const { time, error: timeFailed, reload: readTime } = useTaskTime(taskId);
   const estimateHours = useEstimateHours(
     connectionId,
     task?.workItem?.id ?? null,
@@ -80,6 +81,9 @@ export function TimePanel({ taskId }: { taskId: string }) {
   return (
     <div className="card up-box up-time">
       <h3>Time</h3>
+      {!time && timeFailed && (
+        <Failed what="This task’s time could not be read." onRetry={readTime} />
+      )}
       {time && (
         <>
           <div className="time-summary">
