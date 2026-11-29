@@ -114,7 +114,7 @@ describe('PrBand', () => {
       />,
     );
     expect(
-      screen.getAllByText("Couldn't load pull requests for fab/Api"),
+      screen.getAllByText('The pull requests of fab/Api could not be read.'),
     ).toHaveLength(1);
   });
 
