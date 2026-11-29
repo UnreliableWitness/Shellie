@@ -2101,6 +2101,28 @@ describe('FinishScreen review reminder', () => {
     expect(useStore.getState().screen.kind).toBe('task');
   });
 
+  it('says when the review could not be read, so missing comments are not taken for none', async () => {
+    let fail = true;
+    installFakeApi({
+      'tasks:finishChecks': () => clean,
+      'review:summary': () =>
+        fail
+          ? Promise.reject(new Error('x'))
+          : { files: 5, notViewed: 0, unresolved: 2 },
+    });
+    render(<FinishScreen taskId="a" />);
+    expect(
+      await screen.findByText(
+        'Your review notes could not be read, so unresolved comments may be missing here.',
+      ),
+    ).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(
+      await screen.findByText('2 comments unresolved'),
+    ).toBeInTheDocument();
+  });
+
   it('stays hidden when everything is viewed and resolved', async () => {
     installFakeApi({
       'tasks:finishChecks': () => clean,

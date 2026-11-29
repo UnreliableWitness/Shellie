@@ -324,16 +324,20 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
   const connections = useStore((s) => s.connections);
   const [checks, setChecks] = useState<FinishChecks | null>(null);
   const [review, setReview] = useState<ReviewSummary | null>(null);
+  // A review that cannot be read is said, so missing comments are not taken for none.
+  const [reviewFailed, setReviewFailed] = useState(false);
+  const [reviewTry, setReviewTry] = useState(0);
   useEffect(() => {
     let live = true;
+    setReviewFailed(false);
     void api()
       .invoke('review:summary', taskId)
       .then((r) => live && setReview(r))
-      .catch(() => undefined);
+      .catch(() => live && setReviewFailed(true));
     return () => {
       live = false;
     };
-  }, [taskId]);
+  }, [taskId, reviewTry]);
   const [closeTerminals, setCloseTerminals] = useState(true);
   const [removeWorktree, setRemoveWorktree] = useState(true);
   const [deleteBranch, setDeleteBranch] = useState(true);
@@ -830,6 +834,24 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
 
         <div className="finish-section">
           <h2>Safety checks</h2>
+          {reviewFailed && (
+            <Check
+              tone="warn"
+              glyph={G.WARN}
+              actions={
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setReviewTry((n) => n + 1)}
+                >
+                  Try again
+                </button>
+              }
+            >
+              Your review notes could not be read, so unresolved comments may be
+              missing here.
+            </Check>
+          )}
           {review && (review.notViewed > 0 || review.unresolved > 0) && (
             <Check
               tone="info"
