@@ -18,8 +18,8 @@ const old = (s: HomeSnapshot | null) =>
 
 /**
  * Home's snapshot: the cached one at once, rebuilt when old, every 5 minutes while the window has focus, and on
- * demand. A failed rebuild sets `failed` (Home says so in place, once) and keeps the snapshot it had: no notice, so
- * an offline poll does not add one every five minutes.
+ * demand. A failed rebuild sets `failed` (Home says so in place, once) and keeps the snapshot it had: no notice per
+ * poll. Offline, main's rebuild itself succeeds with each project's error in it (Home's notes and PrBand say those).
  */
 export function useHome(): {
   snapshot: HomeSnapshot | null;
@@ -60,7 +60,10 @@ export function useHome(): {
         if (old(s)) refresh();
       })
       .catch(() => live && refresh());
-    const off = api().on('home:updated', (s) => keep(s));
+    const off = api().on('home:updated', (s) => {
+      setFailed(false);
+      keep(s);
+    });
     // A connection added or removed changes what Home shows. Main also sends this
     // on every failed call (status only), so refreshing on those would loop.
     let ids = idsKey(useStore.getState().connections);

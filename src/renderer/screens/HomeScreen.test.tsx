@@ -89,7 +89,7 @@ describe('Home page', () => {
     );
   });
 
-  it('with nothing read and Azure DevOps out of reach: says so once, in place, with Try again', async () => {
+  it('with nothing read and the rebuild failing: says so once, in place, with Try again', async () => {
     const { calls } = installFakeApi({
       'home:get': () => null,
       'home:refresh': () =>
@@ -108,6 +108,20 @@ describe('Home page', () => {
       expect(calls.filter((c) => c.channel === 'home:refresh').length).toBe(2),
     );
     expect(useStore.getState().notices).toEqual([]);
+  });
+
+  it('a later snapshot clears the failed line', async () => {
+    const { emit } = installFakeApi({
+      'home:get': () =>
+        snapshot({ builtAt: new Date(Date.now() - 120_000).toISOString() }),
+      'home:refresh': () => Promise.reject(new Error('x')),
+    });
+    render(<Shell />);
+    expect(await screen.findByText(/^Showing Home as of/)).toBeInTheDocument();
+    act(() => emit('home:updated', snapshot()));
+    await waitFor(() =>
+      expect(screen.queryByText(/^Showing Home as of/)).toBeNull(),
+    );
   });
 
   it('a failed rebuild keeps what Home showed, and says from when', async () => {

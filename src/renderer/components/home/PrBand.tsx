@@ -105,8 +105,16 @@ export function PrBand({
     const note = connectionNote(c);
     return note
       ? [
-          <p key={c.connectionId} className="muted small">
+          <p key={c.connectionId} className="muted small home-note">
             {note}
+            {onRetry && (
+              <>
+                {' '}
+                <button type="button" className="link small" onClick={onRetry}>
+                  Try again
+                </button>
+              </>
+            )}
           </p>,
         ]
       : [];

@@ -16,16 +16,14 @@ export function EditorSection() {
   // A failure shows in place (with Try again), not as a notice.
   const load = async (refresh: boolean) => {
     setFailed(false);
-    try {
-      const [c, s] = await Promise.all([
-        api().invoke('editor:installed', refresh),
-        api().invoke('settings:get'),
-      ]);
-      setChoices(c);
-      setPrefs(s.editor);
-    } catch {
-      setFailed(true);
-    }
+    // Each read on its own: a failed settings read keeps the editors that were found.
+    const [c, s] = await Promise.allSettled([
+      api().invoke('editor:installed', refresh),
+      api().invoke('settings:get'),
+    ]);
+    if (c.status === 'fulfilled') setChoices(c.value);
+    if (s.status === 'fulfilled') setPrefs(s.value.editor);
+    if (c.status === 'rejected' || s.status === 'rejected') setFailed(true);
   };
   // Detection runs again whenever Settings opens, so a just-installed editor shows up.
   useEffect(() => {
@@ -91,7 +89,14 @@ export function EditorSection() {
               </option>
             ))}
           </select>
-        ) : failed ? (
+        ) : null}
+        {choices && prefs && failed && (
+          <Failed
+            what="The editors could not be looked for again."
+            onRetry={() => void load(true)}
+          />
+        )}
+        {choices && prefs ? null : failed ? (
           <Failed
             what="The editors could not be found."
             onRetry={() => void load(true)}

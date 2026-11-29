@@ -117,6 +117,19 @@ describe('readPages', () => {
     ]);
     expect(await readPages(path.join(dir, 'none'))).toEqual([]);
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'a wiki folder that cannot be read fails, so the window does not show an empty brain',
+    async () => {
+      await fs.mkdir(path.join(dir, 'wiki'));
+      await fs.chmod(path.join(dir, 'wiki'), 0o000);
+      try {
+        await expect(readPages(dir)).rejects.toThrow();
+      } finally {
+        await fs.chmod(path.join(dir, 'wiki'), 0o755);
+      }
+    },
+  );
 });
 
 describe('fences and dates after review', () => {

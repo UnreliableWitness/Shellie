@@ -118,6 +118,7 @@ export function HomeScreen() {
             what="Home"
             at={new Date(snapshot.builtAt)}
             onRetry={refresh}
+            busy={refreshing}
           />
         )}
         <div className="home-cols">
