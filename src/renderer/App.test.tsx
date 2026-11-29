@@ -133,6 +133,33 @@ describe('App', () => {
     ).toBeInTheDocument();
   });
 
+  it('gives a notice from main the button to where it points', async () => {
+    const { emit } = installFakeApi();
+    render(<App />);
+    await screen.findAllByRole('status');
+    emit('notice', {
+      level: 'error',
+      message: 'Setup stopped at npm ci.',
+      go: { kind: 'setup', taskId: 't1' },
+    });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Open setup' }),
+    );
+    expect(useStore.getState().screen).toEqual({ kind: 'setup', taskId: 't1' });
+    emit('notice', {
+      level: 'warn',
+      message: 'AI usage capture is off.',
+      go: { kind: 'settings', section: 'cost' },
+    });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Open Settings' }),
+    );
+    expect(useStore.getState().screen).toEqual({
+      kind: 'settings',
+      section: 'cost',
+    });
+  });
+
   it('opens the join screen for a join link, live or from a cold start', async () => {
     const { emit } = installFakeApi({
       'brain:pendingJoin': () => 'shellie://join?cold',

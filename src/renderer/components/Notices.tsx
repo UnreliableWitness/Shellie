@@ -150,14 +150,26 @@ function NoticeItem({ notice }: { notice: Notice }) {
   const dismiss = useStore((s) => s.dismiss);
   const [paused, setPaused] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [details, setDetails] = useState(false);
+  const count = notice.count ?? 1;
   const long = notice.message.length > LONG_NOTICE;
 
   useEffect(() => {
     // One with something to do stays until it is done or dismissed.
-    if (paused || expanded || notice.action) return;
+    if (paused || expanded || notice.action || details) return;
     const t = setTimeout(() => dismiss(notice.id), NOTICE_MS[notice.level]);
     return () => clearTimeout(t);
-  }, [paused, expanded, notice.id, notice.level, notice.action, dismiss]);
+    // `at` restarts the timer when the same notice comes again.
+  }, [
+    paused,
+    expanded,
+    details,
+    notice.id,
+    notice.level,
+    notice.action,
+    notice.at,
+    dismiss,
+  ]);
 
   return (
     <div
@@ -176,6 +188,11 @@ function NoticeItem({ notice }: { notice: Notice }) {
         >
           {notice.message}
         </span>
+        {count > 1 && (
+          <span className="notice-count" aria-label={`${count} times`}>
+            {`×${count}`}
+          </span>
+        )}
         {long && (
           <button
             type="button"
@@ -185,6 +202,19 @@ function NoticeItem({ notice }: { notice: Notice }) {
           >
             {expanded ? 'Show less' : 'Show all'}
           </button>
+        )}
+        {notice.details && (
+          <button
+            type="button"
+            className="notice-toggle"
+            aria-expanded={details}
+            onClick={() => setDetails((v) => !v)}
+          >
+            Details
+          </button>
+        )}
+        {details && notice.details && (
+          <code className="notice-details mono small">{notice.details}</code>
         )}
       </div>
       {notice.action && (

@@ -361,6 +361,7 @@ export type Store = {
     level: Notice['level'],
     message: string,
     action?: Notice['action'],
+    details?: string,
   ): void;
   /** What is being written in each ask box, by its thread's key: kept while another page shows. */
   askDrafts: Record<string, AskDraft>;
@@ -605,7 +606,30 @@ export const useStore = create<Store>((set, get) => ({
         : {}),
     });
   },
-  notify: (level, message, action) => {
+  notify: (level, message, action, details) => {
+    // The same notice while it is up counts instead of stacking (Home's poll offline came every 5 minutes).
+    const same = get().notices.find(
+      (n) =>
+        n.level === level &&
+        n.message === message &&
+        n.action?.label === action?.label,
+    );
+    if (same) {
+      set({
+        notices: get().notices.map((n) =>
+          n === same
+            ? {
+                ...n,
+                count: (n.count ?? 1) + 1,
+                at: Date.now(),
+                ...(action ? { action } : {}),
+                ...(details ? { details } : {}),
+              }
+            : n,
+        ),
+      });
+      return;
+    }
     // Main scrubs the message (paths, repo and work item names) before it is sent.
     if (level !== 'info')
       track('notice', { level, message: message.slice(0, 200) });
@@ -613,7 +637,14 @@ export const useStore = create<Store>((set, get) => ({
     set({
       notices: [
         ...get().notices,
-        { id, level, message, ...(action ? { action } : {}) },
+        {
+          id,
+          level,
+          message,
+          at: Date.now(),
+          ...(action ? { action } : {}),
+          ...(details ? { details } : {}),
+        },
       ],
     });
   },

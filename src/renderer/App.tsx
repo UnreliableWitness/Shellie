@@ -1,3 +1,4 @@
+import type { Notice, NoticeGo } from '../shared/types';
 import { useEffect } from 'react';
 import { api } from './api';
 import { CommandPalette } from './components/CommandPalette';
@@ -148,6 +149,31 @@ export function Shell() {
   );
 }
 
+/** A notice from main's target as its button. */
+function noticeAction(go: NoticeGo | undefined): Notice['action'] {
+  if (!go) return undefined;
+  const st = () => useStore.getState();
+  switch (go.kind) {
+    case 'setup':
+      return {
+        label: 'Open setup',
+        run: () => st().go({ kind: 'setup', taskId: go.taskId }),
+      };
+    case 'task':
+      return { label: 'Open the task', run: () => st().openTask(go.taskId) };
+    case 'settings':
+      return {
+        label: 'Open Settings',
+        run: () =>
+          st().go(
+            go.section
+              ? { kind: 'settings', section: go.section }
+              : { kind: 'settings' },
+          ),
+      };
+  }
+}
+
 export function App() {
   const load = useStore((s) => s.load);
   const setTasks = useStore((s) => s.setTasks);
@@ -172,7 +198,7 @@ export function App() {
         useWorkItemTypes.getState().prune(connections.map((c) => c.id));
         setConnections(connections);
       }),
-      api().on('notice', (n) => notify(n.level, n.message)),
+      api().on('notice', (n) => notify(n.level, n.message, noticeAction(n.go))),
       api().on('ask:progress', ({ key, ...p }) =>
         useStore.getState().setAskProgress(key, p),
       ),

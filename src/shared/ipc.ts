@@ -1108,7 +1108,12 @@ export type Events = {
   'docs:watchStopped': { taskId: string };
   /** A worktree's git dir changed (commit, amend, reset, staging); `taskId` is a docs target. */
   'review:changed': { taskId: string };
-  notice: { level: 'info' | 'warn' | 'error'; message: string };
+  notice: {
+    level: 'info' | 'warn' | 'error';
+    message: string;
+    /** Where the notice leads: its button. */
+    go?: import('./types').NoticeGo;
+  };
   /** An update finished downloading; the renderer offers Restart and update. */
   'update:ready': PendingUpdate;
   /** A Home rebuild finished. */

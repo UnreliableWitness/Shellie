@@ -704,3 +704,76 @@ fieldset.group legend {
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
 }
+
+/* Loading, empty, failed (components/ui/LoadState.tsx). */
+.load-line {
+  margin: 8px 0;
+}
+.load-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px 0 6px;
+}
+.load-state-what {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.load-state-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.load-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+.load-dot.is-failed {
+  background: var(--red);
+}
+.load-dot.is-stale {
+  background: var(--warn);
+}
+.load-details {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--bg-page);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.load-stale {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
+  background: var(--warn-bg);
+  border-radius: 6px;
+}
+.load-stale-text {
+  flex: 1;
+}
+
+.notice-count {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: var(--bg-hover);
+  align-self: flex-start;
+}
+.notice-details {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}

@@ -30,15 +30,25 @@ export async function saveSettings(
   return saved;
 }
 
-/** Runs an IPC call and turns a rejection into a notice instead of an unhandled error. */
+/**
+ * Runs an IPC call and turns a rejection into a notice instead of an unhandled error. With `what` (plain words:
+ * "The page could not be saved."), the notice says that and keeps the raw text behind Details.
+ */
 export async function tryInvoke<T>(
   run: () => Promise<T>,
-  notify: (level: 'error', message: string) => void,
+  notify: (
+    level: 'error',
+    message: string,
+    action?: undefined,
+    details?: string,
+  ) => void,
+  what?: string,
 ): Promise<T | undefined> {
   try {
     return await run();
   } catch (e) {
-    notify('error', errorMessage(e));
+    if (what) notify('error', what, undefined, errorMessage(e));
+    else notify('error', errorMessage(e));
     return undefined;
   }
 }
