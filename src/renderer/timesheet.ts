@@ -5,6 +5,7 @@ const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 /** Hours to the quarter. */
 const quarters = (seconds: number) => Math.round(seconds / 900) / 4;
 const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
+const cents = (n: number) => Math.round(n * 100) / 100;
 
 export type TimesheetRow = {
   key: string;
@@ -17,9 +18,14 @@ export type TimesheetRow = {
   days: number[];
   /** The days' rounded hours added. */
   measured: number;
-  /** What its finished tasks booked, in quarters; null when none is finished. */
-  booked: number | null;
+  /** What its tasks booked at Finish in this week, in quarters (a task books its whole time on its finish day). */
+  booked: number;
+  /** Booked hours per day (on the day each task was finished). */
+  bookedDays: number[];
+  /** One of its tasks is not finished: its booking is still to come. */
+  open: boolean;
   aiEur: number;
+  aiDays: number[];
 };
 
 export type Timesheet = {
@@ -29,8 +35,8 @@ export type Timesheet = {
 };
 
 /**
- * Week as a timesheet: one row per work item (its tasks together; tasks without one in one row), hours per day in
- * quarters, measured and booked, AI cost. Totals add the rounded hours, so they match what is copied.
+ * Week as a timesheet: one row per work item (its tasks together, per organization; tasks without one in one row),
+ * hours per day in quarters, measured and booked, AI cost. Totals add the rounded hours, so they match what is copied.
  */
 export function timesheet(week: WeekTime): Timesheet {
   type Acc = {
@@ -40,13 +46,14 @@ export function timesheet(week: WeekTime): Timesheet {
     title: string;
     tasks: number;
     seconds: number[];
-    booked: number | null;
-    aiEur: number;
+    booked: number[];
+    open: boolean;
+    ai: number[];
   };
   const by = new Map<string, Acc>();
   for (const r of week.rows) {
     const key = r.workItem
-      ? `${r.project ?? ''}\u0000${r.workItem.id}`
+      ? `${r.connectionId ?? ''}\u0000${r.project ?? ''}\u0000${r.workItem.id}`
       : 'none';
     const a = by.get(key) ?? {
       key,
@@ -55,18 +62,22 @@ export function timesheet(week: WeekTime): Timesheet {
       title: r.workItem?.title ?? 'Without a work item',
       tasks: 0,
       seconds: [0, 0, 0, 0, 0, 0, 0],
-      booked: null,
-      aiEur: 0,
+      booked: [0, 0, 0, 0, 0, 0, 0],
+      open: false,
+      ai: [0, 0, 0, 0, 0, 0, 0],
     };
     a.tasks++;
     r.perDay.forEach((s, i) => (a.seconds[i] += s));
-    if (r.bookedSeconds !== null) a.booked = (a.booked ?? 0) + r.bookedSeconds;
-    a.aiEur += r.aiEur;
+    if (r.bookedDay !== null && r.bookedSeconds)
+      a.booked[r.bookedDay] += r.bookedSeconds;
+    if (!r.done) a.open = true;
+    r.aiPerDay.forEach((e, i) => (a.ai[i] += e));
     by.set(key, a);
   }
   const rows = [...by.values()]
     .map((a): TimesheetRow => {
       const days = a.seconds.map(quarters);
+      const bookedDays = a.booked.map(quarters);
       return {
         key: a.key,
         label: a.workItemId ? `${a.workItemId} ${a.title}` : a.title,
@@ -76,8 +87,11 @@ export function timesheet(week: WeekTime): Timesheet {
         tasks: a.tasks,
         days,
         measured: sum(days),
-        booked: a.booked === null ? null : quarters(a.booked),
-        aiEur: Math.round(a.aiEur * 100) / 100,
+        booked: sum(bookedDays),
+        bookedDays,
+        open: a.open,
+        aiEur: cents(sum(a.ai)),
+        aiDays: a.ai.map(cents),
       };
     })
     // Work items by hours, the row without one last.
@@ -92,38 +106,51 @@ export function timesheet(week: WeekTime): Timesheet {
     totals: {
       days: DAYS.map((_, i) => sum(rows.map((r) => r.days[i]))),
       measured: sum(rows.map((r) => r.measured)),
-      booked: sum(rows.map((r) => r.booked ?? 0)),
-      aiEur: Math.round(sum(rows.map((r) => r.aiEur)) * 100) / 100,
+      booked: sum(rows.map((r) => r.booked)),
+      aiEur: cents(sum(rows.map((r) => r.aiEur))),
     },
   };
 }
 
-/** The grid as tab-separated text, for pasting in a timesheet. */
+/** Text a spreadsheet would run as a formula stays text. */
+const safe = (s: string) => (/^[=+\-@]/.test(s) ? `'${s}` : s);
+
+/** What the Booked column says. */
+export const bookedText = (r: TimesheetRow): string =>
+  r.booked > 0
+    ? `${r.booked}${r.open ? ' + not yet' : ''}`
+    : r.open
+      ? 'not yet'
+      : '–';
+
+/** The grid as tab-separated text, for pasting in a timesheet; tabs and line breaks in names become spaces. */
 export function timesheetTsv(t: Timesheet): string {
+  const cell = (s: string) => safe(s.replace(/[\t\r\n]+/g, ' '));
   const out = [
     ['Work item', 'Project', ...DAYS, 'Measured', 'Booked'].join('\t'),
   ];
   for (const r of t.rows)
     out.push(
       [
-        r.label,
-        r.project ?? '',
+        cell(r.label),
+        cell(r.project ?? ''),
         ...r.days.map(String),
         String(r.measured),
-        r.booked === null ? '' : String(r.booked),
+        r.booked > 0 ? String(r.booked) : r.open ? 'not yet' : '',
       ].join('\t'),
     );
   return out.join('\n');
 }
 
 const field = (v: string | number): string => {
-  let s = String(v);
-  // Text a spreadsheet would run as a formula stays text.
-  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  const s = typeof v === 'string' ? safe(v) : String(v);
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
-/** One line per work item and day with hours, then each work item's week with its booked hours and AI cost. */
+/**
+ * One line per work item and day with anything on it: measured hours, hours booked that day (a task's whole time,
+ * on its finish day), AI cost. Each number appears once, so the columns add up.
+ */
 export function timesheetCsv(t: Timesheet): string {
   const start = new Date(`${t.weekStart}T00:00:00`);
   const date = (i: number) => {
@@ -135,27 +162,24 @@ export function timesheetCsv(t: Timesheet): string {
     'date,project,work item,title,measured hours,booked hours,AI cost EUR',
   ];
   for (const r of t.rows)
-    r.days.forEach((h, i) => {
-      if (h > 0)
-        out.push(
-          [date(i), r.project ?? '', r.workItemId ?? '', r.title, h, '', '']
-            .map(field)
-            .join(','),
-        );
-    });
-  for (const r of t.rows)
-    out.push(
-      [
-        `week of ${t.weekStart}`,
-        r.project ?? '',
-        r.workItemId ?? '',
-        r.title,
-        r.measured,
-        r.booked === null ? '' : r.booked,
-        r.aiEur.toFixed(2),
-      ]
-        .map(field)
-        .join(','),
-    );
+    for (let i = 0; i < 7; i++) {
+      const h = r.days[i];
+      const b = r.bookedDays[i];
+      const e = r.aiDays[i];
+      if (h === 0 && b === 0 && e === 0) continue;
+      out.push(
+        [
+          date(i),
+          r.project ?? '',
+          r.workItemId ?? '',
+          r.title,
+          h,
+          b > 0 ? b : '',
+          e > 0 ? e.toFixed(2) : '',
+        ]
+          .map(field)
+          .join(','),
+      );
+    }
   return out.join('\n');
 }

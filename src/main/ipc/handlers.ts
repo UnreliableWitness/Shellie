@@ -1904,24 +1904,28 @@ export function createHandlers(s: Services): Handlers {
 
   const titleOf = (t: Task) =>
     t.workItem ? `${t.workItem.id} ${t.workItem.title}` : t.name;
-  /** Billable AI cost per task between two times, from the ledger: one walk per week asked, kept a few seconds. */
+  /** Billable AI cost per task and day of a week, from the ledger: one walk per week asked, kept a few seconds. */
   let weekCostMemo: {
     key: string;
     at: number;
-    byTask: Map<string, number>;
+    byTask: Map<string, number[]>;
   } | null = null;
-  const weekCost = (from: number, to: number): Map<string, number> => {
-    const key = `${from}-${to}`;
+  const weekCost = (bounds: number[]): Map<string, number[]> => {
+    const key = bounds.join(',');
     if (weekCostMemo?.key === key && Date.now() - weekCostMemo.at < 5_000)
       return weekCostMemo.byTask;
-    const lo = new Date(from).toISOString();
-    const hi = new Date(to).toISOString();
-    const byTask = new Map<string, number>();
+    const byTask = new Map<string, number[]>();
+    const lo = bounds[0];
+    const hi = bounds[bounds.length - 1];
     for (const r of s.ledgerRecords?.() ?? []) {
       const a = r.attribution;
       if (a.level !== 'task' || !r.billable || r.costEur === null) continue;
-      if (r.at < lo || r.at >= hi) continue;
-      byTask.set(a.taskId, (byTask.get(a.taskId) ?? 0) + r.costEur);
+      const t = Date.parse(r.at);
+      if (t < lo || t >= hi) continue;
+      const day = bounds.findIndex((b, k) => t >= b && t < bounds[k + 1]);
+      const days = byTask.get(a.taskId) ?? bounds.slice(0, -1).map(() => 0);
+      days[day] += r.costEur;
+      byTask.set(a.taskId, days);
     }
     weekCostMemo = { key, at: Date.now(), byTask };
     return byTask;
@@ -3871,7 +3875,8 @@ export function createHandlers(s: Services): Handlers {
     'attention:view': async (view) => s.attention?.setView(view),
     'attention:get': async () => s.attention?.snapshot() ?? {},
     ...createTimeHandlers({
-      aiEur: (taskId, from, to) => weekCost(from, to).get(taskId) ?? 0,
+      aiPerDay: (taskId, bounds) =>
+        weekCost(bounds).get(taskId) ?? bounds.slice(0, -1).map(() => 0),
       time: s.time,
       tasks: () => s.store.state.tasks,
       task: taskById,

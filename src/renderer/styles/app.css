@@ -967,10 +967,25 @@ fieldset.group legend {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.timesheet-table td:first-child {
+.timesheet-scroll {
+  overflow-x: auto;
+}
+.timesheet-table tbody th {
+  font-weight: 400;
+  text-align: left;
+  padding: 8px;
+  border-top: 1px solid var(--line);
+  min-width: 180px;
+}
+.timesheet-item {
   display: flex;
   flex-direction: column;
 }
-.timesheet-total td {
+.timesheet-table td,
+.timesheet-table thead th {
+  padding: 8px 6px;
+}
+.timesheet-total td,
+.timesheet-total th {
   font-weight: 600;
 }

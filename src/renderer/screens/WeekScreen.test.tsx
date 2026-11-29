@@ -19,7 +19,9 @@ const week = (weekStart: string): WeekTime => ({
             perDay: [7200, 2700, 0, 0, 0, 0, 0],
             done: false,
             bookedSeconds: null,
-            aiEur: 0,
+            connectionId: null,
+            bookedDay: null,
+            aiPerDay: [0, 0, 0, 0, 0, 0, 0],
             stretches: [
               [{ start: 100, seconds: 7200 }],
               [{ start: 300, seconds: 2700 }],
@@ -39,7 +41,9 @@ const week = (weekStart: string): WeekTime => ({
             perDay: [0, 1800, 0, 0, 0, 0, 0],
             done: false,
             bookedSeconds: null,
-            aiEur: 0,
+            connectionId: null,
+            bookedDay: null,
+            aiPerDay: [0, 0, 0, 0, 0, 0, 0],
             stretches: [
               [],
               [{ start: 200, seconds: 1800 }],
@@ -175,7 +179,9 @@ describe('WeekScreen', () => {
           perDay: [9000, 2700, 0, 0, 0, 0, 0],
           done: false,
           bookedSeconds: null,
-          aiEur: 0,
+          connectionId: null,
+          bookedDay: null,
+          aiPerDay: [0, 0, 0, 0, 0, 0, 0],
           stretches: [
             [
               { start: 100, seconds: 7200 },
@@ -190,7 +196,9 @@ describe('WeekScreen', () => {
           perDay: [3600, 1800, 0, 0, 0, 0, 0],
           done: false,
           bookedSeconds: null,
-          aiEur: 0,
+          connectionId: null,
+          bookedDay: null,
+          aiPerDay: [0, 0, 0, 0, 0, 0, 0],
           stretches: [
             [{ start: 200, seconds: 3600 }],
             ...base.rows[1].stretches.slice(1),

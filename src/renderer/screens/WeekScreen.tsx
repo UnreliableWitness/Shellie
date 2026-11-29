@@ -1,5 +1,10 @@
 import { local } from '../localStorage';
-import { timesheet, timesheetCsv, timesheetTsv } from '../timesheet';
+import {
+  bookedText,
+  timesheet,
+  timesheetCsv,
+  timesheetTsv,
+} from '../timesheet';
 import { Failed, Loading } from '../components/ui/LoadState';
 import {
   ChevronLeft16Regular,
@@ -18,6 +23,7 @@ import { eur } from '../format';
 import { PageHeader } from '../components/ui';
 import { useLiveQuery } from '../hooks/useLiveQuery';
 import { useStore } from '../store';
+import { track } from '../telemetry';
 import { readWeekAsWorked, writeWeekAsWorked } from '../uiPrefs';
 import {
   dayBlocks,
@@ -333,12 +339,19 @@ const VIEW_KEY = 'shellie.week.view';
 function TimesheetView({ week }: { week: WeekTime }) {
   const notify = useStore((s) => s.notify);
   const t = timesheet(week);
-  const copy = () =>
+  const copy = () => {
+    track('week.copy');
+    if (!navigator.clipboard) {
+      notify('error', 'The hours could not be copied.');
+      return;
+    }
     void navigator.clipboard
-      ?.writeText(timesheetTsv(t))
+      .writeText(timesheetTsv(t))
       .then(() => notify('info', 'Hours copied: paste them in a timesheet.'))
       .catch(() => notify('error', 'The hours could not be copied.'));
+  };
   const save = async () => {
+    track('week.export');
     const saved = await tryInvoke(
       () =>
         api().invoke(
@@ -373,66 +386,71 @@ function TimesheetView({ week }: { week: WeekTime }) {
           Export CSV
         </button>
       </div>
-      <table className="timesheet-table" aria-label="Timesheet">
-        <thead>
-          <tr>
-            <th scope="col">Work item</th>
-            {days.map((d) => (
-              <th key={d} scope="col" className="num">
-                {d}
+      <div className="timesheet-scroll">
+        <table className="timesheet-table" aria-label="Timesheet">
+          <thead>
+            <tr>
+              <th scope="col">Work item</th>
+              {days.map((d) => (
+                <th key={d} scope="col" className="num">
+                  {d}
+                </th>
+              ))}
+              <th scope="col" className="num">
+                Measured
               </th>
+              <th scope="col" className="num">
+                Booked
+              </th>
+              <th scope="col" className="num">
+                AI cost
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {t.rows.map((r) => (
+              <tr key={r.key}>
+                <th scope="row">
+                  <div className="timesheet-item">
+                    <span>{r.label}</span>
+                    <span className="muted small">
+                      {[r.project, r.tasks > 1 ? `${r.tasks} tasks` : null]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  </div>
+                </th>
+                {r.days.map((n, i) => (
+                  <td key={i} className="num">
+                    {h(n)}
+                  </td>
+                ))}
+                <td className="num">{r.measured}</td>
+                <td className={r.open ? 'num text-warn' : 'num'}>
+                  {bookedText(r)}
+                </td>
+                <td className="num">{r.aiEur > 0 ? eur(r.aiEur) : '–'}</td>
+              </tr>
             ))}
-            <th scope="col" className="num">
-              Measured
-            </th>
-            <th scope="col" className="num">
-              Booked
-            </th>
-            <th scope="col" className="num">
-              AI cost
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {t.rows.map((r) => (
-            <tr key={r.key}>
-              <td>
-                <span className="timesheet-item">{r.label}</span>
-                <span className="muted small">
-                  {[r.project, r.tasks > 1 ? `${r.tasks} tasks` : null]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </span>
-              </td>
-              {r.days.map((n, i) => (
+            <tr className="timesheet-total">
+              <th scope="row">Total</th>
+              {t.totals.days.map((n, i) => (
                 <td key={i} className="num">
                   {h(n)}
                 </td>
               ))}
-              <td className="num">{r.measured}</td>
-              <td className={r.booked === null ? 'num text-warn' : 'num'}>
-                {r.booked === null ? 'not yet' : h(r.booked)}
-              </td>
-              <td className="num">{r.aiEur > 0 ? eur(r.aiEur) : '–'}</td>
+              <td className="num">{t.totals.measured}</td>
+              <td className="num">{h(t.totals.booked)}</td>
+              <td className="num">{eur(t.totals.aiEur)}</td>
             </tr>
-          ))}
-          <tr className="timesheet-total">
-            <td>Total</td>
-            {t.totals.days.map((n, i) => (
-              <td key={i} className="num">
-                {h(n)}
-              </td>
-            ))}
-            <td className="num">{t.totals.measured}</td>
-            <td className="num">{h(t.totals.booked)}</td>
-            <td className="num">{eur(t.totals.aiEur)}</td>
-          </tr>
-        </tbody>
-      </table>
+          </tbody>
+        </table>
+      </div>
       <p className="muted week-note">
-        Measured is what Shellie saw (you, and agents alone, overlap once);
-        booked is what was written to the work item at Finish. Hours in
-        quarters; the totals add the rounded hours.
+        Measured is what Shellie saw this week (you, and agents alone, overlap
+        once). Booked is what was written to the work item at Finish: a task's
+        whole time, counted in the week it was finished. Hours in quarters; the
+        totals add the rounded hours.
       </p>
     </div>
   );
