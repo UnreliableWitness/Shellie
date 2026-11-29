@@ -1,3 +1,4 @@
+import { Failed } from '../ui/LoadState';
 import { useEffect, useId, useState } from 'react';
 import type { AdoWiki, AdoWikiPage, BrainWiki } from '../../../shared/brain';
 import { errorMessage } from '../../../shared/errors';
@@ -28,6 +29,7 @@ export function WikiRootPicker({
   const project = rawProject.trim();
   const [wikis, setWikis] = useState<AdoWiki[] | null>(null);
   const [wikisError, setWikisError] = useState<string | null>(null);
+  const [wikisTry, setWikisTry] = useState(0);
   const [pages, setPages] = useState<AdoWikiPage[] | null>(null);
   const [pagesError, setPagesError] = useState<string | null>(null);
   const wikiId = value?.wikiId ?? null;
@@ -46,7 +48,7 @@ export function WikiRootPicker({
     return () => {
       live = false;
     };
-  }, [connectionId, project]);
+  }, [connectionId, project, wikisTry]);
 
   useEffect(() => {
     let live = true;
@@ -106,9 +108,11 @@ export function WikiRootPicker({
         <div className="small muted">Loading wikis…</div>
       ) : null}
       {wikisError ? (
-        <div className="small conn-status-bad" role="alert">
-          Could not load wikis: {wikisError}
-        </div>
+        <Failed
+          what="The project’s wikis could not be read."
+          details={wikisError}
+          onRetry={() => setWikisTry((n) => n + 1)}
+        />
       ) : null}
       {selected ? (
         <>

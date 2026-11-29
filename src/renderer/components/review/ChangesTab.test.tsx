@@ -957,11 +957,16 @@ describe('ChangesTab more', () => {
       },
     });
     expect(
-      await screen.findByText(
-        'The changes could not be loaded: The task is not ready (finishing)',
-      ),
+      await screen.findByText('The changes could not be read.'),
     ).toBeTruthy();
-    expect(screen.queryByText('Loading changes…')).toBeNull();
+    expect(screen.queryByText('Reading the changes…')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }));
+    expect(
+      screen.getByText('The task is not ready (finishing)'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Try again' }),
+    ).toBeInTheDocument();
   });
 });
 

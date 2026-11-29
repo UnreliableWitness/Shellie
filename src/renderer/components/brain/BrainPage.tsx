@@ -1,3 +1,4 @@
+import { Failed, Loading } from '../ui/LoadState';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   BrainJob,
@@ -208,8 +209,14 @@ export function BrainPage({
   );
   const main = (
     <>
-      {error && <p className="brain-error small">{error}</p>}
-      {text === null && !error && <p className="muted small">Loading</p>}
+      {error && (
+        <Failed
+          what="This page could not be read."
+          details={error}
+          onRetry={load}
+        />
+      )}
+      {text === null && !error && <Loading text="Reading the page…" />}
       {text !== null && !mirror && (
         <div
           className="brain-doc brain-page-body"
