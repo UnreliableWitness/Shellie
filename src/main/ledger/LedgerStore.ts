@@ -119,6 +119,11 @@ export class LedgerStore {
     return [...this.byId.values()];
   }
 
+  /** The records without a copy, for one walk (the report, a task's cost). */
+  values(): IterableIterator<CostRecord> {
+    return this.byId.values();
+  }
+
   /** Appends the records that differ from the stored version; returns the ids that changed. */
   upsert(recs: CostRecord[]): Promise<string[]> {
     return this.serial(async () => {

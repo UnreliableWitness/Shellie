@@ -67,6 +67,8 @@ export type HomeStatsInput = {
    * count it, each record at the euros it was priced at); else from the usage store.
    */
   ledger?: Iterable<CostRecord>;
+  /** The connection of an organization and project: a task removed since still counts for its project. */
+  connectionOf?: (organization: string, project: string) => string | null;
 };
 
 /** A ledger record that counts as a task's billable cost. */
@@ -138,7 +140,12 @@ export function homeStats(d: HomeStatsInput): HomeStats {
       const task = byId.get(r.attribution.taskId);
       add(
         r.attribution.taskId,
-        task ? taskConnectionId(task, d.repos) : null,
+        task
+          ? taskConnectionId(task, d.repos)
+          : (d.connectionOf?.(
+              r.attribution.organization,
+              r.attribution.project,
+            ) ?? null),
         r.tool as UsageTool,
         r.costEur,
       );

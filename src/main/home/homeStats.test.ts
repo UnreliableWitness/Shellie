@@ -305,6 +305,15 @@ describe('cost from the ledger', () => {
     ]);
   });
 
+  it('a task removed since still counts for its project', () => {
+    const s = homeStats(
+      input({ tasks: [], ledger: [rec({})], connectionOf: () => 'c1' }),
+    );
+    expect(s.costByConnection).toEqual([
+      { connectionId: 'c1', costEur: 2, tasks: 1 },
+    ]);
+  });
+
   it('the task chips: each task’s billable cost, in a range when asked', () => {
     expect(ledgerEurByTask(ledger, ['t1', 't2'])).toEqual({ t1: 55 });
     expect(

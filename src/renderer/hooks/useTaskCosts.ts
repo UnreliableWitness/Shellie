@@ -4,8 +4,8 @@ import { useLiveQuery } from './useLiveQuery';
 const NONE: Record<string, number> = {};
 
 /**
- * Billable EUR per task id for a list of tasks (a missing id means 0), refetched when main reports usage
- * for one of them (or '*' for all tasks). Keyed on the ids themselves, so a new array with the same ids
+ * Billable EUR per task id for a list of tasks (a missing id means 0), from the cost ledger, refetched when the
+ * ledger stores records. Keyed on the ids themselves, so a new array with the same ids
  * does not refetch.
  */
 export function useTaskCosts(
@@ -32,14 +32,8 @@ function useTaskCostsOrNull(
   return useLiveQuery(
     ids.length > 0 ? () => api().invoke('usage:costs', ids, range) : null,
     (refetch) => {
-      // The ledger is the source: it stores new records on its passes; usage events still say a task changed.
-      const offs = [
-        api().on('usage:changed', (p) => {
-          if (p.taskId === '*' || ids.includes(p.taskId)) refetch();
-        }),
-        api().on('ledger:changed', refetch),
-      ];
-      return () => offs.forEach((off) => off());
+      // The ledger is the source: its values change when it stores records (its passes, a price change).
+      return api().on('ledger:changed', refetch);
     },
     [key, rangeKey],
     { throttleMs: 2_000 },

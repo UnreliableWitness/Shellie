@@ -19,6 +19,8 @@ export function useHomeStatsQuery(period: HomePeriod) {
         api().on('usage:changed', refetch),
         api().on('time:changed', refetch),
         api().on('tasks:changed', refetch),
+        // Cost comes from the ledger.
+        api().on('ledger:changed', refetch),
       ];
       return () => offs.forEach((off) => off());
     },

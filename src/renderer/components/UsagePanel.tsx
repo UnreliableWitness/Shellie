@@ -179,7 +179,11 @@ export function UsagePanel({
   const usageQuery = useTaskUsageQuery(taskId);
   // The ledger's total: what the report, the timesheet and the cost server count for this task.
   const invoiced = useTaskCost(taskId);
+  // While an agent works the ledger lags this tab by its pass (30 s): compare once it has been quiet a minute.
   const usage = usageQuery.value;
+  const lastAt = usage?.recent.at(-1)?.at;
+  const recentlyWorked =
+    lastAt !== undefined && now() - Date.parse(lastAt) < 60_000;
   const [view, setView] = useState<'sessions' | 'lineage'>('sessions');
   // LIVE, the pulsing bin and the 6 h window must move on even when no new usage arrives.
   useClock(30_000);
@@ -259,14 +263,17 @@ export function UsagePanel({
             }))}
           />
           <ModelLegend models={models} />
-          {usage && invoiced !== null && Math.abs(invoiced - total) >= 0.01 && (
-            <p
-              className="muted small up-invoiced"
-              title="This tab counts what Claude Code reported while it ran; the report, the timesheet and the cost server count Claude Code's own session files."
-            >
-              {`${eur(invoiced)} as invoiced`}
-            </p>
-          )}
+          {usage &&
+            invoiced !== null &&
+            !recentlyWorked &&
+            Math.abs(invoiced - total) >= 0.01 && (
+              <p
+                className="muted small up-invoiced"
+                title="This tab counts what Claude Code reported while it ran; the report, the timesheet and the cost server count Claude Code's own session files."
+              >
+                {`${eur(invoiced)} as invoiced`}
+              </p>
+            )}
         </div>
         <div className="card up-box">
           <div className="up-head">
