@@ -405,6 +405,35 @@ describe('BudgetStore.apply', () => {
     expect(day(s)[0].costEur).toBeCloseTo(4 * OFFICIAL_USD_TO_EUR, 6);
   });
 
+  it('an own price prices a row, and a corrected one prices it again', async () => {
+    const s = await store([]);
+    await s.apply({
+      ...base,
+      records: [rec({ id: 'cc:f', model: 'claude-fable-5-2' })],
+    });
+    expect(day(s)[0].costEur).toBeNull();
+    const own = {
+      model: 'claude-fable-5-2',
+      inputPerM: 1,
+      outputPerM: 1,
+      cachedInputPerM: 1,
+      cacheWritePerM: 1,
+    };
+    priceBook.set({ own: [own], usdToEur: 0.92 });
+    // The store reads the book's rates in the app; here the same own rate.
+    const s2 = s as unknown as { rates: () => Rate[] };
+    s2.rates = () => priceBook.rates();
+    await s.apply({ ...base, records: [] });
+    const first = day(s)[0].costEur!;
+    expect(first).toBeGreaterThan(0);
+    priceBook.set({ own: [{ ...own, inputPerM: 3 }], usdToEur: 0.92 });
+    await s.apply({ ...base, records: [] });
+    expect(day(s)[0].costEur!).toBeGreaterThan(first);
+    priceBook.set({ own: [], usdToEur: 0.92 });
+    await s.apply({ ...base, records: [] });
+    expect(day(s)[0].costEur).toBeNull();
+  });
+
   it('a new euro rate prices this budget month again, not the month before', async () => {
     const s = await store();
     await s.apply({
@@ -415,9 +444,11 @@ describe('BudgetStore.apply', () => {
       ],
     });
     const before = s.value.days['2026-09-20'][0].costEur;
+    const was = recentDay(s)[0].costEur!;
     priceBook.set({ own: [], usdToEur: 1 });
     await s.apply({ ...base, records: [] });
-    expect(recentDay(s)[0].costEur).toBeCloseTo(4, 6);
+    // Only the conversion changes: the dollars stay as they were priced.
+    expect(recentDay(s)[0].costEur).toBeCloseTo(was / 0.92, 6);
     expect(s.value.days['2026-09-20'][0].costEur).toBe(before);
   });
 

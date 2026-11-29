@@ -1,3 +1,4 @@
+import { priceBook } from '../pricing/priceBook';
 import {
   periodRange,
   type HomePeriod,
@@ -12,11 +13,7 @@ import {
   type Interval,
 } from '../../shared/time';
 import type { Repo, Task } from '../../shared/types';
-import {
-  OFFICIAL_USD_TO_EUR,
-  type UsageRecord,
-  type UsageTool,
-} from '../../shared/usage';
+import { type UsageRecord, type UsageTool } from '../../shared/usage';
 import { taskConnectionId } from '../../shared/workspaces';
 import { baselineKey } from '../time/timeHandlers';
 
@@ -42,7 +39,7 @@ export function billableEurByTask(
     let any = false;
     for (const r of usage.records(id)) {
       if (!isBillableRecord(usage, id, r)) continue;
-      eur += r.costUsd * OFFICIAL_USD_TO_EUR;
+      eur += r.costUsd * priceBook.usdToEur();
       any = true;
     }
     if (any) out[id] = eur;
@@ -94,7 +91,7 @@ export function homeStats(d: HomeStatsInput): HomeStats {
     const connectionId = taskConnectionId(task, d.repos);
     for (const r of d.usage.records(task.id)) {
       if (!inPeriod(r.at) || !isBillableRecord(d.usage, task.id, r)) continue;
-      const eur = r.costUsd * OFFICIAL_USD_TO_EUR;
+      const eur = r.costUsd * priceBook.usdToEur();
       costByTool[r.tool] += eur;
       byConnection.set(
         connectionId,

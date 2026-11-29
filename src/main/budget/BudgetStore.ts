@@ -6,10 +6,10 @@ import type {
   BudgetTokens,
 } from '../../shared/budget';
 import { priceBook } from '../pricing/priceBook';
+import { normalizeModel, round6 } from '../pricing/RateTable';
 import { budgetMonth, dayKey, tokensOf, vendorOf } from '../../shared/budget';
 import type { Rate } from '../../shared/usage';
 import { priceRecord } from '../ledger/price';
-import { round6 } from '../pricing/RateTable';
 import { JsonFileStore } from '../usage/JsonFileStore';
 import type { FileCursor } from './claudeTranscripts';
 
@@ -212,7 +212,13 @@ const WRITE_WITHIN_MS = 2 * 60_000;
 export class BudgetStore {
   private readonly store: JsonFileStore<BudgetFile>;
   /** The person's prices or euro rate changed: the next pass prices again (unpriced rows; this month's euros). */
-  private reprice = { rates: false, eur: false };
+  private reprice = {
+    rates: false,
+    eur: false,
+    models: new Set<string>(),
+    /** The euro rate before the change; null when it did not change. */
+    fromEur: null as number | null,
+  };
 
   constructor(
     readonly file: string,
@@ -221,7 +227,11 @@ export class BudgetStore {
     this.store = new JsonFileStore(file, FileSchema, empty, 0);
     priceBook.onChange((c) => {
       if (c.rates) this.reprice.rates = true;
-      if (c.usdToEur) this.reprice.eur = true;
+      for (const m of c.models) this.reprice.models.add(m);
+      if (c.usdToEur) {
+        this.reprice.eur = true;
+        this.reprice.fromEur ??= c.fromEur;
+      }
     });
   }
   async load() {
@@ -372,7 +382,12 @@ export class BudgetStore {
         }
         // Maintenance runs at most once per local day, when records arrived, or when the prices changed.
         const reprice = this.reprice;
-        this.reprice = { rates: false, eur: false };
+        this.reprice = {
+          rates: false,
+          eur: false,
+          models: new Set(),
+          fromEur: null,
+        };
         const maintain =
           fresh.length > 0 ||
           f.maintainedOn !== today ||
@@ -387,7 +402,24 @@ export class BudgetStore {
         for (const [day, list] of maintain ? Object.entries(f.days) : []) {
           if (day < keepFrom) continue;
           for (const row of list) {
-            if (row.costEur !== null && !(reprice.eur && day >= thisMonth))
+            // A new euro rate converts this month's priced rows; the dollars stay as they were priced.
+            if (
+              reprice.eur &&
+              reprice.fromEur &&
+              row.costEur !== null &&
+              day >= thisMonth &&
+              !reprice.models.has(normalizeModel(row.model))
+            ) {
+              row.costEur = round6(
+                (row.costEur / reprice.fromEur) * priceBook.usdToEur(),
+              );
+              changed = true;
+              continue;
+            }
+            if (
+              row.costEur !== null &&
+              !reprice.models.has(normalizeModel(row.model))
+            )
               continue;
             const avgInput =
               (row.inputTokens +
@@ -396,7 +428,7 @@ export class BudgetStore {
                 row.cacheWrite1hTokens) /
               Math.max(1, row.requests);
             const cost = priceTokens(rates, row.model, row.fast, row, avgInput);
-            if (cost !== null && cost !== row.costEur) {
+            if (cost !== row.costEur) {
               row.costEur = cost;
               changed = true;
             }

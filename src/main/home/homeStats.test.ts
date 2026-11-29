@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { Interval } from '../../shared/time';
 import type { Task } from '../../shared/types';
 import type { UsageRecord } from '../../shared/usage';
-import { homeStats, type HomeStatsInput } from './homeStats';
+import { priceBook } from '../pricing/priceBook';
+import { billableEurByTask, homeStats, type HomeStatsInput } from './homeStats';
+
+afterEach(() => priceBook.set({ own: [], usdToEur: 0.92 }));
 
 const MON = new Date(2026, 9, 19, 12, 0); // Monday 19 Oct 2026, 12:00 local
 const at = (d: number, h: number) => new Date(2026, 9, d, h, 0).getTime();
@@ -92,6 +95,22 @@ describe('homeStats', () => {
       }),
     );
     expect(s.costEur).toBeCloseTo(16 * 0.92);
+    // At the euro rate the person set, as the task view and the CSV.
+    priceBook.set({ own: [], usdToEur: 1 });
+    const at1 = homeStats(
+      input({
+        tasks: [task('t1'), task('t2', { repoId: 'gone' })],
+        usage: { records: (id) => records[id] ?? [], isBillable: () => true },
+      }),
+    );
+    expect(at1.costEur).toBeCloseTo(16);
+    expect(
+      billableEurByTask(
+        { records: (id) => records[id] ?? [], isBillable: () => true },
+        ['t2'],
+      ).t2,
+    ).toBeCloseTo(1);
+    priceBook.set({ own: [], usdToEur: 0.92 });
     expect(s.costByTool['claude-code']).toBeCloseTo(11 * 0.92);
     expect(s.costByTool['copilot-cli']).toBeCloseTo(5 * 0.92);
     expect(s.costByConnection).toEqual([

@@ -286,7 +286,6 @@ import {
   type BrainJobKind,
   type RefreshResult,
 } from '../../shared/brain';
-import { OFFICIAL_USD_TO_EUR } from '../../shared/usage';
 import { withTimeout } from '../async';
 import { dreamPrDescription, dreamPrTitle } from '../../shared/dreams';
 import {
@@ -5255,7 +5254,7 @@ export function createHandlers(s: Services): Handlers {
       return usageCsv(
         s.usage.records(taskId),
         (sessionId) => s.usage.isBillable(taskId, sessionId),
-        OFFICIAL_USD_TO_EUR,
+        priceBook.usdToEur(),
       );
     },
     'usage:receiverStatus': async () => receiverStatus(),

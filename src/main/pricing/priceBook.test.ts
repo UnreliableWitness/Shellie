@@ -42,8 +42,27 @@ describe('priceBook', () => {
     priceBook.set({ own: [fable], usdToEur: 0.95 });
     off();
     expect(heard.mock.calls).toEqual([
-      [{ rates: true, usdToEur: false }],
-      [{ rates: false, usdToEur: true }],
+      [
+        {
+          rates: true,
+          usdToEur: false,
+          models: ['claude-fable-5-2'],
+          fromEur: 0.92,
+        },
+      ],
+      [{ rates: false, usdToEur: true, models: [], fromEur: 0.92 }],
+    ]);
+  });
+
+  it('names the models whose own price was added, changed or removed', () => {
+    const heard = vi.fn();
+    priceBook.set({ own: [fable, { ...fable, model: 'b' }], usdToEur: 0.92 });
+    const off = priceBook.onChange(heard);
+    priceBook.set({ own: [{ ...fable, inputPerM: 3 }], usdToEur: 0.92 });
+    off();
+    expect(heard.mock.calls[0][0].models.sort()).toEqual([
+      'b',
+      'claude-fable-5-2',
     ]);
   });
 });

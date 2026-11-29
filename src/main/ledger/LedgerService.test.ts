@@ -484,6 +484,50 @@ describe('LedgerService', () => {
     });
   });
 
+  it('a corrected price prices those records again, and a removed one leaves them without a price', async () => {
+    const s = setup({
+      claude: [[rec({ id: 'cc:f1', model: 'claude-fable-5-2' })]],
+    });
+    priceBook.set({
+      own: [
+        {
+          model: 'claude-fable-5-2',
+          inputPerM: 2,
+          outputPerM: 10,
+          cachedInputPerM: 0.2,
+          cacheWritePerM: 2.5,
+        },
+      ],
+      usdToEur: 0.92,
+    });
+    await s.svc.pass();
+    expect(s.store.get('cc:f1')!.costUsd).toBe(0.022);
+    priceBook.set({
+      own: [
+        {
+          ...{
+            model: 'claude-fable-5-2',
+            inputPerM: 2,
+            outputPerM: 10,
+            cachedInputPerM: 0.2,
+            cacheWritePerM: 2.5,
+          },
+          outputPerM: 20,
+        },
+      ],
+      usdToEur: 0.92,
+    });
+    await s.svc.pass();
+    expect(s.store.get('cc:f1')!.costUsd).toBe(0.042);
+    priceBook.set({ own: [], usdToEur: 0.92 });
+    await s.svc.pass();
+    expect(s.store.get('cc:f1')).toMatchObject({
+      costUsd: null,
+      costEur: null,
+      rateId: null,
+    });
+  });
+
   it('a new euro rate prices this month again and leaves earlier months as they were', async () => {
     const s = setup({
       now: () => new Date('2026-11-20T10:00:00Z'),

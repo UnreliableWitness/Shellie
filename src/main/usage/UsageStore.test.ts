@@ -70,6 +70,43 @@ describe('UsageStore', () => {
     expect(again.summarize('t1').unpricedRequests).toBe(0);
   });
 
+  it('a corrected or removed price reaches what it holds', async () => {
+    const s = new UsageStore(dir(), () => priceBook.rates());
+    await s.load();
+    priceBook.set({
+      own: [
+        {
+          model: 'claude-fable-5-2',
+          inputPerM: 2,
+          outputPerM: 10,
+          cachedInputPerM: 0.2,
+          cacheWritePerM: 2.5,
+        },
+      ],
+      usdToEur: 0.92,
+    });
+    await s.add(ev({ model: 'claude-fable-5-2' }));
+    const first = s.records('t1')[0].costUsd;
+    priceBook.set({
+      own: [
+        {
+          ...{
+            model: 'claude-fable-5-2',
+            inputPerM: 2,
+            outputPerM: 10,
+            cachedInputPerM: 0.2,
+            cacheWritePerM: 2.5,
+          },
+          outputPerM: 20,
+        },
+      ],
+      usdToEur: 0.92,
+    });
+    expect(s.records('t1')[0].costUsd).toBeGreaterThan(first!);
+    priceBook.set({ own: [], usdToEur: 0.92 });
+    expect(s.records('t1')[0]).toMatchObject({ costUsd: null, rateId: null });
+  });
+
   it('shows euros at the price book’s rate', async () => {
     const s = new UsageStore(dir(), () => priceBook.rates());
     await s.load();

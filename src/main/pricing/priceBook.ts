@@ -21,24 +21,45 @@ export function ownRate(p: OwnPrice): Rate {
   };
 }
 
-type Change = { rates: boolean; usdToEur: boolean };
+/**
+ * What a `set` changed: whether the rates or the euro rate did, the (normalized) models whose own price was added,
+ * changed or removed (their records are priced again), and the euro rate before.
+ */
+export type PriceChange = {
+  rates: boolean;
+  usdToEur: boolean;
+  models: string[];
+  fromEur: number;
+};
+type Change = PriceChange;
 
 /**
  * The prices every cost store reads: the official rates, then the person's own prices (an official rate wins for a
- * model it knows: `selectRate` takes the first match), and the dollar-to-euro rate. Main sets it from the settings.
+ * model it knows: `selectRate` takes the highest tier that fits, and among equal tiers the first), and the
+ * dollar-to-euro rate. Main sets it from the settings.
  */
 function makePriceBook() {
   let own: OwnPrice[] = [];
   let rates: Rate[] = OFFICIAL_RATES;
   let eur = OFFICIAL_USD_TO_EUR;
   const listeners = new Set<(c: Change) => void>();
+  const key = (p: OwnPrice) => JSON.stringify(p);
   return {
     rates: (): Rate[] => rates,
     usdToEur: (): number => eur,
     set(next: { own: OwnPrice[]; usdToEur: number }): Change {
-      const change = {
-        rates: JSON.stringify(next.own) !== JSON.stringify(own),
+      const before = new Map(own.map((p) => [normalizeModel(p.model), key(p)]));
+      const after = new Map(
+        next.own.map((p) => [normalizeModel(p.model), key(p)]),
+      );
+      const models = [...new Set([...before.keys(), ...after.keys()])].filter(
+        (m) => before.get(m) !== after.get(m),
+      );
+      const change: Change = {
+        rates: models.length > 0,
         usdToEur: next.usdToEur !== eur,
+        models,
+        fromEur: eur,
       };
       own = next.own;
       eur = next.usdToEur;
@@ -75,5 +96,10 @@ export function nearestOfficial(model: string): Rate | null {
       }),
   );
   const newest = (r: Rate) => r.match.map(normalizeModel).sort().at(-1) ?? '';
-  return family.sort((a, b) => newest(b).localeCompare(newest(a)))[0] ?? null;
+  // The newest version of the family: compared with numbers as numbers ("5-10" after "5-9").
+  return (
+    family.sort((a, b) =>
+      newest(b).localeCompare(newest(a), 'en', { numeric: true }),
+    )[0] ?? null
+  );
 }

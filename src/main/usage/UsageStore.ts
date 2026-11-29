@@ -14,7 +14,12 @@ import {
 import { buildUsageTree } from '../../shared/usageViews';
 import { monthFiles } from '../fsRetry';
 import { priceBook } from '../pricing/priceBook';
-import { modelLabeler, priceEvent, round6 } from '../pricing/RateTable';
+import {
+  modelLabeler,
+  normalizeModel,
+  priceEvent,
+  round6,
+} from '../pricing/RateTable';
 import { JsonFileStore } from './JsonFileStore';
 
 const TOOLS: UsageTool[] = ['claude-code', 'copilot-cli', 'opencode'];
@@ -43,7 +48,7 @@ export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
   ) {
     super();
     priceBook.onChange((c) => {
-      if (c.rates) this.reprice();
+      if (c.rates) this.reprice(new Set(c.models));
     });
     this.billable = new JsonFileStore(
       path.join(dir, 'billable.json'),
@@ -292,13 +297,15 @@ export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
   }
 
   /** Prices the records that had no price, now that a rate may exist (a Shellie update, a price the person set). */
-  reprice(): void {
+  reprice(models: ReadonlySet<string> = new Set()): void {
     const rates = this.rates();
     const tasks = new Set<string>();
     for (const rec of this.byId.values()) {
-      if (rec.costUsd !== null) continue;
+      // Unpriced ones, and those of a model whose own price was corrected or removed.
+      if (rec.costUsd !== null && !models.has(normalizeModel(rec.model)))
+        continue;
       const p = priceEvent(rates, rec);
-      if (p.costUsd === null) continue;
+      if (p.costUsd === rec.costUsd && p.rateId === rec.rateId) continue;
       // In place: the per-task lists hold the same objects.
       Object.assign(rec, p);
       tasks.add(rec.taskId);

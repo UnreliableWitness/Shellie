@@ -33,9 +33,10 @@ const free = (model: string): OwnPrice => ({
   cachedInputPerM: 0,
   cacheWritePerM: 0,
 });
+/** A number typed in a field ("0,95" too), or null when blank, not a number or negative. */
 const num = (v: string): number | null => {
   if (v.trim() === '') return null;
-  const n = Number(v);
+  const n = Number(v.trim().replace(',', '.'));
   return Number.isFinite(n) && n >= 0 ? n : null;
 };
 const usd = (n: number) => `$${Math.round(n * 1000) / 1000}`;
@@ -144,14 +145,20 @@ export function PricesPart() {
       setEur(String(p.usdToEur));
     });
   }, [notify]);
-  const save = async (next: Prices) => {
+  // From the prices as stored when the write runs: two rows saved quickly both stay.
+  const save = async (change: (p: Prices) => Prices) => {
     const saved = await tryInvoke(
-      () => saveSettings({ prices: next }),
+      () =>
+        saveSettings((fresh) => ({
+          prices: change(
+            fresh.prices ?? { own: [], usdToEur: OFFICIAL_USD_TO_EUR },
+          ),
+        })),
       notify,
       'The prices could not be saved.',
     );
     if (saved) {
-      setPrices(saved.prices ?? next);
+      setPrices(saved.prices);
       unpriced.reload();
     }
   };
@@ -192,10 +199,10 @@ export function PricesPart() {
                   key={`${m.tool}:${m.model}`}
                   m={m}
                   onSave={(p) =>
-                    save({
-                      own: [...own.filter((o) => o.model !== p.model), p],
-                      usdToEur: prices?.usdToEur ?? OFFICIAL_USD_TO_EUR,
-                    })
+                    save((cur) => ({
+                      ...cur,
+                      own: [...cur.own.filter((o) => o.model !== p.model), p],
+                    }))
                   }
                 />
               ))}
@@ -217,10 +224,10 @@ export function PricesPart() {
                     type="button"
                     className="btn btn-sm"
                     onClick={() =>
-                      void save({
-                        own: own.filter((x) => x.model !== o.model),
-                        usdToEur: prices?.usdToEur ?? OFFICIAL_USD_TO_EUR,
-                      })
+                      void save((cur) => ({
+                        ...cur,
+                        own: cur.own.filter((x) => x.model !== o.model),
+                      }))
                     }
                   >
                     Remove
@@ -252,13 +259,14 @@ export function PricesPart() {
               }
               onClick={() =>
                 eurValue !== null &&
-                void save({ own: prices.own, usdToEur: eurValue })
+                void save((cur) => ({ ...cur, usdToEur: eurValue }))
               }
             >
               Save rate
             </button>
             <span className="muted small">
-              A new rate prices this month again; earlier months keep theirs.
+              A new rate prices this month’s cost records and budget again;
+              earlier months keep theirs.
             </span>
           </div>
         )}

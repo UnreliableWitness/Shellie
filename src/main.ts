@@ -1692,12 +1692,12 @@ async function boot(): Promise<void> {
       tracker.setFocused(false);
       for (const id of terminals.ids()) agentTimer.close(id);
     };
-    // A price the person set, or a new euro rate: the ledger and the budget price again at once.
+    // A price the person set, or a new euro rate: the ledger and the budget price again at once (a fresh ledger
+    // pass, not one already under way); each announces its own change, and the usage store its tasks'.
     priceBook.onChange(() => {
       void budget.pass();
-      void ledger.pass();
+      void ledger.freshPass();
       broadcast('usage:changed', { taskId: '*' });
-      broadcast('budget:changed', {});
     });
     onWindowFocus = (focused) => {
       tracker.setFocused(focused);
