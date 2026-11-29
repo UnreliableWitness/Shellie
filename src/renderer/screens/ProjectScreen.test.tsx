@@ -621,6 +621,23 @@ describe('Project page', () => {
     expect(useStore.getState().screen.kind).toBe('settings');
   });
 
+  it('a sprint that cannot be read says so in the band, with Try again', async () => {
+    const a = fake({
+      'workItems:sprint': () => Promise.reject(new Error('fetch failed')),
+    });
+    render(<Shell />);
+    const s = await band('Sprint');
+    expect(
+      await within(s).findByText('The sprint could not be read.'),
+    ).toBeInTheDocument();
+    await userEvent.click(within(s).getByRole('button', { name: 'Try again' }));
+    await waitFor(() =>
+      expect(
+        a.calls.filter((c) => c.channel === 'workItems:sprint').length,
+      ).toBeGreaterThan(1),
+    );
+  });
+
   it('an unauthorized project still renders and the sprint band offers Update token', async () => {
     fake({
       'workItems:sprint': () => {

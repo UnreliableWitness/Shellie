@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { EVENT_PREFIX, type ShellieApi } from './shared/ipc';
 import { TELEMETRY_CHANNEL } from './shared/telemetry';
 import { titleBarKind } from './shared/titleBar';
-import { errorMessage } from './shared/errors';
+import { errorMessage, plainRemoteMessage } from './shared/errors';
 
 const api: ShellieApi = {
   invoke: async (channel, ...args) => {
@@ -11,12 +11,7 @@ const api: ShellieApi = {
     } catch (e) {
       // Electron wraps handler errors as "Error invoking remote method 'x': Error: <message>"; hand the renderer the plain message.
       const message = errorMessage(e);
-      throw new Error(
-        message.replace(
-          /^Error invoking remote method '[^']+': (?:Error: )?/,
-          '',
-        ),
-      );
+      throw new Error(plainRemoteMessage(message));
     }
   },
   on: (event, listener) => {

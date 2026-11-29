@@ -82,6 +82,23 @@ describe('WeekScreen', () => {
       .getAllByRole('button')
       .map((b) => b.textContent);
 
+  it('a week that cannot be read says so, with Try again', async () => {
+    let fail = true;
+    const a = installFakeApi({
+      'time:week': (weekStart) =>
+        fail ? Promise.reject(new Error('EACCES')) : week(weekStart),
+    });
+    render(<WeekScreen />);
+    expect(
+      await screen.findByText('This week’s time could not be read.'),
+    ).toBeInTheDocument();
+    fail = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() =>
+      expect(a.calls.filter((c) => c.channel === 'time:week').length).toBe(2),
+    );
+  });
+
   it('shows each day as a column of cards, in the order worked, with the day totals on top', async () => {
     installFakeApi({ 'time:week': week });
     render(<WeekScreen />);

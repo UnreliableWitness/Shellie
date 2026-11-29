@@ -1,3 +1,4 @@
+import { Empty, Failed, Loading } from '../components/ui/LoadState';
 import { useEffect, useRef, useState } from 'react';
 import type { SetupEvent, SetupState } from '../../shared/types';
 import { isReopening } from '../../shared/workspaces';
@@ -76,6 +77,10 @@ export function SetupScreen({ taskId }: { taskId: string }) {
   const select = useStore((s) => s.select);
   const notify = useStore((s) => s.notify);
   const [state, setState] = useState<SetupState | null>(null);
+  // The steps could not be read: said in place (not an empty list), with Try again.
+  const [stateFailed, setStateFailed] = useState(false);
+  const [stateTry, setStateTry] = useState(0);
+  const [retrying, setRetrying] = useState(false);
   const [follow, setFollow] = useState(true);
   const logRef = useRef<HTMLDivElement>(null);
 
@@ -94,24 +99,31 @@ export function SetupScreen({ taskId }: { taskId: string }) {
         go({ kind: 'task' });
       }
     });
-    void tryInvoke(() => api().invoke('tasks:setupState', taskId), notify).then(
-      (snapshot) => {
-        const buffered = pending ?? [];
-        pending = null;
-        if (!live) return;
-        const next = replayPending(snapshot ?? EMPTY_STATE, buffered);
-        setState(next);
-        if (next.finished && next.ok) {
-          select(taskId);
-          go({ kind: 'task' });
-        }
-      },
-    );
+    setStateFailed(false);
+    api()
+      .invoke('tasks:setupState', taskId)
+      .then(
+        (snapshot) => {
+          const buffered = pending ?? [];
+          pending = null;
+          if (!live) return;
+          const next = replayPending(snapshot ?? EMPTY_STATE, buffered);
+          setState(next);
+          if (next.finished && next.ok) {
+            select(taskId);
+            go({ kind: 'task' });
+          }
+        },
+        () => {
+          pending = null;
+          if (live) setStateFailed(true);
+        },
+      );
     return () => {
       live = false;
       off();
     };
-  }, [taskId, go, select, notify]);
+  }, [taskId, go, select, stateTry]);
 
   useEffect(() => {
     if (follow && logRef.current)
@@ -128,10 +140,12 @@ export function SetupScreen({ taskId }: { taskId: string }) {
       : undefined;
 
   const retry = async () => {
+    setRetrying(true);
     const ok = await tryInvoke(async () => {
       await api().invoke('tasks:retrySetup', taskId);
       return true;
     }, notify);
+    setRetrying(false);
     if (!ok) return;
     const fresh = await tryInvoke(
       () => api().invoke('tasks:setupState', taskId),
@@ -152,7 +166,26 @@ export function SetupScreen({ taskId }: { taskId: string }) {
     } else if (ok) go({ kind: 'home' });
   };
 
-  if (!task) return <div className="empty">Task not found.</div>;
+  if (!task)
+    return (
+      <div className="page">
+        <PageHeader title="Setup" />
+        <div className="page-body">
+          <Empty
+            title="This task no longer exists."
+            note="It may have been removed or finished in another window."
+          >
+            <button
+              type="button"
+              className="btn"
+              onClick={() => go({ kind: 'home' })}
+            >
+              Back to Home
+            </button>
+          </Empty>
+        </div>
+      </div>
+    );
   const back = () => go({ kind: 'home' });
   const reopening = isReopening(task);
 
@@ -194,18 +227,32 @@ export function SetupScreen({ taskId }: { taskId: string }) {
           </div>
           {state ? (
             <StepList steps={state.steps} />
+          ) : stateFailed ? (
+            <Failed
+              what="The setup steps could not be read."
+              onRetry={() => setStateTry((n) => n + 1)}
+            />
           ) : (
-            <div className="muted">Loading...</div>
+            <Loading text="Reading the setup steps…" />
           )}
           {authHint && <GitAuthNotice hint={authHint} />}
           {!reopening && <BeforeYouStart taskId={task.id} />}
           <div className="actions" style={{ justifyContent: 'flex-start' }}>
             <button type="button" className="btn" onClick={back}>
-              Back to Sprint
+              Back to Home
             </button>
             {task.status === 'setup-failed' && (
-              <button type="button" className="btn btn-primary" onClick={retry}>
-                {failedLabel ? `Retry from ${failedLabel}` : 'Retry'}
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={retry}
+                disabled={retrying}
+              >
+                {retrying
+                  ? 'Retrying…'
+                  : failedLabel
+                    ? `Retry from ${failedLabel}`
+                    : 'Retry'}
               </button>
             )}
             <button

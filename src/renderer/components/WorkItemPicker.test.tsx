@@ -159,6 +159,33 @@ describe('WorkItemPicker', () => {
     });
   });
 
+  it('a sprint that cannot be read is said once, in place, and Try again reads it again', async () => {
+    let fail = true;
+    const a = installFakeApi({
+      'workItems:currentIteration': () =>
+        fail
+          ? Promise.reject(new Error('fetch failed'))
+          : { path: 'p', name: 'S' },
+      'workItems:search': () =>
+        fail ? Promise.reject(new Error('fetch failed')) : [],
+    });
+    render(
+      <WorkItemPicker connectionId="c1" selectedId={null} onPick={() => {}} />,
+    );
+    expect(
+      await screen.findByText('The work items could not be read.'),
+    ).toBeInTheDocument();
+    expect(useStore.getState().notices).toEqual([]);
+    fail = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() =>
+      expect(
+        a.calls.filter((c) => c.channel === 'workItems:currentIteration')
+          .length,
+      ).toBe(2),
+    );
+  });
+
   it('shows the error and an empty list when search fails', async () => {
     installFakeApi({
       'workItems:currentIteration': () => ({ path: 'p', name: 'S' }),
@@ -169,11 +196,16 @@ describe('WorkItemPicker', () => {
     render(
       <WorkItemPicker connectionId="c1" selectedId={null} onPick={() => {}} />,
     );
-    await waitFor(() =>
-      expect(useStore.getState().notices[0]?.message).toMatch(
-        /rejected the token/,
-      ),
-    );
-    expect(screen.getByText(/Could not load work items/)).toBeInTheDocument();
+    expect(
+      await screen.findByText('The work items could not be read.'),
+    ).toBeInTheDocument();
+    // Said once, in place, with the reason: no notice as well.
+    expect(
+      screen.getByText('Azure DevOps rejected the token'),
+    ).toBeInTheDocument();
+    expect(useStore.getState().notices).toEqual([]);
+    expect(
+      screen.getByRole('button', { name: 'Try again' }),
+    ).toBeInTheDocument();
   });
 });

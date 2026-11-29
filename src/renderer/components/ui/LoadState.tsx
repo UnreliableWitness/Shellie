@@ -85,11 +85,14 @@ function Details({ text }: { text: string }) {
 /** A read that failed: what could not be read in plain words, Try again, and the raw text behind Details. */
 export function Failed({
   what,
+  note,
   details,
   onRetry,
   busy = false,
 }: {
   what: string;
+  /** A reason worth reading as it is (main's own words for a person, e.g. a missing token scope). */
+  note?: string | null;
   details?: string | null;
   onRetry?: () => void;
   busy?: boolean;
@@ -100,6 +103,7 @@ export function Failed({
         <span className="load-dot is-failed" aria-hidden="true" />
         {what}
       </span>
+      {note && <span className="muted small">{note}</span>}
       {(onRetry || details) && (
         <div className="load-state-actions">
           {onRetry && (

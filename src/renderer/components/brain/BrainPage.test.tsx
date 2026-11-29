@@ -75,6 +75,24 @@ const page = (
 );
 
 describe('BrainPage', () => {
+  it('a page that cannot be read says so with Try again, its raw text behind Details', async () => {
+    let fail = true;
+    installFakeApi({
+      'brain:read': (_id, rel) =>
+        fail
+          ? Promise.reject(new Error('ENOENT wiki/x.md'))
+          : { text: pageText(rel) },
+    });
+    render(page('wiki/plain.md'));
+    expect(
+      await screen.findByText('This page could not be read.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('ENOENT wiki/x.md')).toBeNull();
+    fail = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Just a paragraph.')).toBeInTheDocument();
+  });
+
   it('with the rail: outline, backlinks, sources and Mark verified beside the body, no chips in the header', async () => {
     fake();
     const onOpen = vi.fn();

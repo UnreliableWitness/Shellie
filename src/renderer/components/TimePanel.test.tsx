@@ -29,6 +29,15 @@ const time = {
 };
 
 describe('TimePanel', () => {
+  it('time that cannot be read says so, with Try again', async () => {
+    installFakeApi({ 'time:task': () => Promise.reject(new Error('x')) });
+    render(<TimePanel taskId="t1" />);
+    expect(
+      await screen.findByText('This task’s time could not be read.'),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+
   it('shows measured time and Claude time', async () => {
     installFakeApi({ 'time:task': () => time });
     render(<TimePanel taskId="t1" />);

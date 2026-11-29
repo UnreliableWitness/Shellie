@@ -182,6 +182,22 @@ beforeEach(() => {
 });
 
 describe('UsagePanel', () => {
+  it('while usage is read, the figures are dashes, not €0', () => {
+    installFakeApi({ 'usage:task': () => new Promise(() => undefined) });
+    render(<UsagePanel taskId="t1" />);
+    expect(screen.getByRole('img', { name: 'Billable –' })).toBeTruthy();
+    expect(screen.getByTestId('tokens-total')).toHaveTextContent('–');
+  });
+
+  it('usage that cannot be read says so, with Try again', async () => {
+    installFakeApi({ 'usage:task': () => Promise.reject(new Error('x')) });
+    render(<UsagePanel taskId="t1" />);
+    expect(
+      await screen.findByText('This task’s AI usage could not be read.'),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+
   it('shows tiles, sessions and unpriced usage', async () => {
     installFakeApi({
       'usage:task': () => usage,

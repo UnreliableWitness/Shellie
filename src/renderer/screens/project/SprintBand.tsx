@@ -1,3 +1,4 @@
+import { Failed, Loading } from '../../components/ui/LoadState';
 import { useEffect, useMemo } from 'react';
 import { type HomeConnection, stateCategory } from '../../../shared/home';
 import { projectTasks } from '../../../shared/projectGraph';
@@ -29,7 +30,7 @@ export function SprintBand({
   const openTask = useStore((s) => s.openTask);
   const tasks = useStore((s) => s.tasks);
   const repos = useStore((s) => s.repos);
-  const { sprint, loading, error } = useSprint(id);
+  const { sprint, loading, error, refresh } = useSprint(id);
   const types = useWorkItemTypes((s) => s.byConnection[id]);
   const loadTypes = useWorkItemTypes((s) => s.load);
   useEffect(() => loadTypes(id), [id, loadTypes]);
@@ -186,10 +187,14 @@ export function SprintBand({
           )}
         </>
       ) : loading ? (
-        <p className="muted">Loading</p>
+        <Loading text="Reading the sprint…" />
       ) : error ? (
         health !== 'error' && (
-          <p className="muted small">Couldn't load the sprint: {error}</p>
+          <Failed
+            what="The sprint could not be read."
+            note={error}
+            onRetry={refresh}
+          />
         )
       ) : (
         sprint && <p className="muted">No current sprint.</p>

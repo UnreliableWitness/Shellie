@@ -1,4 +1,5 @@
 // src/renderer/components/review/DiffView.tsx
+import { Failed } from '../ui/LoadState';
 import type * as Monaco from 'monaco-editor';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -410,7 +411,9 @@ export function DiffView(p: Props) {
   const nodes = new Map((p.zones ?? []).map((z) => [z.id, z.node]));
   if (failed)
     return (
-      <div className="review-empty">{`The diff viewer could not load: ${failed}`}</div>
+      <div className="review-empty">
+        <Failed what="The diff viewer could not start." details={failed} />
+      </div>
     );
   return (
     <>
