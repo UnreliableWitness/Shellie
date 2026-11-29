@@ -178,6 +178,12 @@ import type { Command, Platform } from '../platform/Platform';
 import { OFFICIAL_RATES_AS_OF } from '../pricing/officialRates';
 import { nearestOfficial, priceBook } from '../pricing/priceBook';
 import { unpricedModels } from '../ledger/unpriced';
+import {
+  costReport,
+  reportCsv,
+  requestsCsv,
+  type ReportNames,
+} from '../ledger/report';
 import type { CostRecord } from '../../shared/ledger';
 import { AdoClient, AdoError } from '../services/AdoClient';
 import { readApmYmlTargets } from '../services/apmYml';
@@ -380,6 +386,10 @@ export type Services = {
   pickFolder: () => Promise<string | null>;
   /** A file dialog opened at `defaultPath`; null when cancelled. */
   pickFile: (defaultPath: string) => Promise<string | null>;
+  /** A save dialog for `name` (in Downloads), writing `text`; the path, or null when cancelled. Absent in tests. */
+  saveFile?: (name: string, text: string) => Promise<string | null>;
+  /** Shows a saved file in Finder or Explorer. */
+  showInFolder?: (path: string) => void;
   launch: (cmd: Command) => Promise<void>;
   /** Runs an agent probe with a timeout; defaults to `execFile` (tests inject a fake). */
   runProbe?: ProbeRunner;
@@ -1894,6 +1904,13 @@ export function createHandlers(s: Services): Handlers {
 
   const titleOf = (t: Task) =>
     t.workItem ? `${t.workItem.id} ${t.workItem.title}` : t.name;
+  /** The names the cost report shows for task and brain ids. */
+  const reportNames = (): ReportNames => ({
+    tasks: Object.fromEntries(
+      s.store.state.tasks.map((t) => [t.id, t.name || t.branch]),
+    ),
+    brains: Object.fromEntries(brain.store.list().map((b) => [b.id, b.name])),
+  });
 
   /**
    * Production's bound passed: the task goes back to Development, its tabs that hold secrets start again with
@@ -5258,6 +5275,27 @@ export function createHandlers(s: Services): Handlers {
       );
     },
     'usage:receiverStatus': async () => receiverStatus(),
+    'cost:report': async (q) =>
+      costReport(s.ledgerRecords?.() ?? [], q, reportNames()),
+    'cost:saveCsv': async (q, kind) => {
+      tel.event('cost.export', { kind });
+      const records = s.ledgerRecords?.() ?? [];
+      const text =
+        kind === 'summary'
+          ? reportCsv(costReport(records, q, reportNames()))
+          : requestsCsv(records, q, reportNames());
+      const d = new Date(q.from);
+      const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      // The byte order mark: Excel on Windows reads the file as UTF-8 only with it (accents in titles and names).
+      const path = await s.saveFile?.(
+        `shellie-cost-${day}-${kind}.csv`,
+        `\ufeff${text}`,
+      );
+      return path ? { path } : null;
+    },
+    'shell:showInFolder': async (path) => {
+      s.showInFolder?.(path);
+    },
     'prices:unpriced': async () =>
       unpricedModels(s.ledgerRecords?.() ?? []).map((m) => ({
         ...m,

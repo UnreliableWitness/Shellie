@@ -843,3 +843,96 @@ fieldset.group legend {
 .prices-eur .field {
   width: 72px;
 }
+
+/* The Cost page's report (components/cost/CostReport.tsx). */
+.cost-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-bottom: 12px;
+}
+.cost-billable {
+  margin-left: auto;
+}
+.cost-dates,
+.cost-exports {
+  display: inline-flex;
+  gap: 6px;
+}
+.cost-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  margin-bottom: 12px;
+}
+.cost-totals > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 14px;
+  border-left: 1px solid var(--line);
+  margin-left: -1px;
+}
+.cost-totals b {
+  font-size: 18px;
+}
+.cost-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.cost-table th {
+  text-align: left;
+  font-weight: 500;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 6px 8px;
+}
+.cost-table td {
+  padding: 7px 8px;
+  border-top: 1px solid var(--line);
+}
+.cost-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cost-row.is-sub td {
+  background: var(--bg-hover);
+}
+.cost-open {
+  display: inline-block;
+  width: 20px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.cost-share {
+  display: block;
+  width: 120px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+.cost-share > i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.cost-caps {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.cost-row.is-quiet td {
+  color: var(--muted);
+}

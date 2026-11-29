@@ -1,3 +1,4 @@
+import type { CostReport, CostReportQuery } from './costReport';
 import type { AskProgress, DreamAskEnded } from './askProgress';
 import type {
   AddSourceResult,
@@ -311,6 +312,8 @@ export type Channels = {
     result: SprintItem | null;
   };
   'shell:openExternal': { args: [url: string]; result: void };
+  /** Shows a file in Finder or Explorer. */
+  'shell:showInFolder': { args: [path: string]; result: void };
   'docs:list': { args: [taskId: string]; result: { files: DocFile[] } };
   /** The task's session docs (every workspace, plus files outside them); the target names the task. */
   'docs:session': { args: [taskId: string]; result: { files: SessionDoc[] } };
@@ -622,6 +625,13 @@ export type Channels = {
   'usage:exportCsv': { args: [taskId: string]; result: string };
   'usage:receiverStatus': { args: []; result: ReceiverStatus };
   'rates:list': { args: []; result: { rates: Rate[]; officialAsOf: string } };
+  /** The Cost page's report from the ledger. */
+  'cost:report': { args: [query: CostReportQuery]; result: CostReport };
+  /** Saves the report as CSV through a save dialog; the path, or null when cancelled. */
+  'cost:saveCsv': {
+    args: [query: CostReportQuery, kind: 'summary' | 'requests'];
+    result: { path: string } | null;
+  };
   /** The models the ledger holds requests of without a price, most first. */
   'prices:unpriced': { args: []; result: UnpricedModel[] };
   /** A downloaded update waiting for a restart; null when there is none (always in dev and on macOS). */

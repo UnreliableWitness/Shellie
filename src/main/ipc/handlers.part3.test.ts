@@ -1067,6 +1067,26 @@ describe('handlers: usage', () => {
     );
   });
 
+  it('saves the cost report as a CSV through a save dialog, with a byte order mark for Excel', async () => {
+    const saved: { name: string; text: string }[] = [];
+    const hx = await harness(undefined, {
+      saveFile: async (name: string, text: string) => {
+        saved.push({ name, text });
+        return `/Users/me/Downloads/${name}`;
+      },
+    });
+    const q = {
+      from: '2026-11-01T00:00:00.000Z',
+      to: '2026-12-01T00:00:00.000Z',
+      groupBy: 'customer' as const,
+      billableOnly: true,
+    };
+    expect(await hx.h['cost:saveCsv'](q, 'summary')).toEqual({
+      path: '/Users/me/Downloads/shellie-cost-2026-11-01-summary.csv',
+    });
+    expect(saved[0].text.startsWith('\ufeffcustomer,project,')).toBe(true);
+  });
+
   it('gets the budget view for the asked vendor and month', async () => {
     const view = vi.fn((vendor: string, offset: number) => ({
       vendor,
