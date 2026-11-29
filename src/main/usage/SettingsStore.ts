@@ -8,6 +8,7 @@ import {
   defaultSettings,
   type AppSettings,
 } from '../../shared/usage';
+import { priceBook } from '../pricing/priceBook';
 import { JsonFileStore } from './JsonFileStore';
 
 /**
@@ -21,8 +22,10 @@ export class SettingsStore {
   constructor(file: string) {
     this.store = new JsonFileStore(file, AppSettingsSchema, defaultSettings);
   }
-  load() {
-    return this.store.load();
+  async load() {
+    const r = await this.store.load();
+    priceBook.set(this.store.value.prices);
+    return r;
   }
   get(): AppSettings {
     return this.store.value;
@@ -32,12 +35,17 @@ export class SettingsStore {
     return this.update(() => next);
   }
   /** Like `save`, from the settings as they are when the write runs (after every queued write). */
-  update(fn: (current: AppSettings) => AppSettings): Promise<AppSettings> {
-    return this.store.update((cur) => {
+  async update(
+    fn: (current: AppSettings) => AppSettings,
+  ): Promise<AppSettings> {
+    const saved = await this.store.update((cur) => {
       // Taken before `fn` runs: a caller that changes the draft in place cannot get past this.
       const dreaming = structuredClone(cur.dreaming);
       return { ...fn(cur), dreaming };
     });
+    // Every cost store reads its prices from the book.
+    priceBook.set(saved.prices);
+    return saved;
   }
   /** The one way to change `dreaming`, from the blocks as they are when the write runs; every other setting stays. */
   updateDreaming(

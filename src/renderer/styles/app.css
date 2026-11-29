@@ -785,3 +785,61 @@ fieldset.group legend {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* Settings › AI cost › Prices. */
+.prices {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.prices-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.prices-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+}
+.prices-row > .prices-actions {
+  grid-column: 1 / -1;
+}
+@media (min-width: 1200px) {
+  .prices-row {
+    grid-template-columns: minmax(180px, 1fr) auto auto;
+  }
+  .prices-row > .prices-actions {
+    grid-column: auto;
+  }
+}
+.prices-model {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.prices-fields {
+  display: flex;
+  gap: 6px;
+}
+.prices-fields .field {
+  width: 84px;
+}
+.prices-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.prices-eur {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.prices-eur .field {
+  width: 72px;
+}

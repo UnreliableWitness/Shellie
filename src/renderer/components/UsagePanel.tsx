@@ -291,7 +291,25 @@ export function UsagePanel({
           <Timeline bins={bins} live={anyLive} />
         </div>
         {usage && usage.unpricedRequests > 0 && (
-          <div className="check check-warn">{`${usage.unpricedRequests} ${usage.unpricedRequests === 1 ? 'request uses a model' : 'requests use models'} that ${usage.unpricedRequests === 1 ? 'is' : 'are'} not in Shellie's official price list yet, so ${usage.unpricedRequests === 1 ? 'it is' : 'they are'} not in the totals. A Shellie update will add ${usage.unpricedRequests === 1 ? 'it' : 'them'}.`}</div>
+          <div className="check check-warn">
+            {(() => {
+              const n = usage.unpricedRequests;
+              const models = usage.byModel
+                .filter((m) => m.unpricedRequests > 0)
+                .map((m) => m.model)
+                .join(', ');
+              return `${n} ${n === 1 ? 'request has' : 'requests have'} no price (${models}), so ${n === 1 ? 'it is' : 'they are'} not in the totals.`;
+            })()}{' '}
+            <button
+              type="button"
+              className="link small"
+              onClick={() =>
+                useStore.getState().go({ kind: 'settings', section: 'cost' })
+              }
+            >
+              Set prices
+            </button>
+          </div>
         )}
         <div className="card up-box up-sessions">
           <div className="up-head">
@@ -402,7 +420,9 @@ export function UsagePanel({
         <div className="card up-box up-workitem">
           <h3>Export</h3>
           <p className="muted small">
-            The cost stays in Shellie: this tab and the CSV export.
+            Nothing about cost is written to Azure DevOps. It stays in Shellie
+            and goes to your company's cost server only when you connect one in
+            Settings.
           </p>
           <div className="actions">
             <button type="button" className="btn" onClick={exportCsv}>

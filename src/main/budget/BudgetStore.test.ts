@@ -1,7 +1,8 @@
+import { priceBook } from '../pricing/priceBook';
 import { mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { BudgetRecord } from '../../shared/budget';
 import type { Rate } from '../../shared/usage';
 import { OFFICIAL_USD_TO_EUR } from '../../shared/usage';
@@ -54,6 +55,8 @@ const store = async (rates: Rate[] = [opus]) => {
 };
 const day = (s: BudgetStore) => s.value.days['2026-10-07'];
 const recentDay = (s: BudgetStore) => s.value.days['2026-10-18'];
+
+afterEach(() => priceBook.set({ own: [], usdToEur: 0.92 }));
 
 describe('priceTokens', () => {
   it('prices 1h writes at their own rate, in EUR', () => {
@@ -375,6 +378,78 @@ describe('BudgetStore.apply', () => {
     expect(await s.apply({ ...base, records: [] })).toBe(false);
     expect(await s.apply({ ...base, now: nextDay, records: [] })).toBe(true);
     expect(day(s)[0].costEur).toBeCloseTo(4 * OFFICIAL_USD_TO_EUR, 6);
+  });
+
+  it('a price the person sets prices unpriced rows on the next pass, the same day', async () => {
+    const rates: Rate[] = [];
+    const s = await store(rates);
+    await s.apply({
+      ...base,
+      records: [rec({ id: 'cc:u', model: 'claude-opus-5-5' })],
+    });
+    expect(day(s)[0].costEur).toBeNull();
+    rates.push(opus);
+    priceBook.set({
+      own: [
+        {
+          model: 'x',
+          inputPerM: 1,
+          outputPerM: 1,
+          cachedInputPerM: 1,
+          cacheWritePerM: 1,
+        },
+      ],
+      usdToEur: 0.92,
+    });
+    expect(await s.apply({ ...base, records: [] })).toBe(true);
+    expect(day(s)[0].costEur).toBeCloseTo(4 * OFFICIAL_USD_TO_EUR, 6);
+  });
+
+  it('an own price prices a row, and a corrected one prices it again', async () => {
+    const s = await store([]);
+    await s.apply({
+      ...base,
+      records: [rec({ id: 'cc:f', model: 'claude-fable-5-2' })],
+    });
+    expect(day(s)[0].costEur).toBeNull();
+    const own = {
+      model: 'claude-fable-5-2',
+      inputPerM: 1,
+      outputPerM: 1,
+      cachedInputPerM: 1,
+      cacheWritePerM: 1,
+    };
+    priceBook.set({ own: [own], usdToEur: 0.92 });
+    // The store reads the book's rates in the app; here the same own rate.
+    const s2 = s as unknown as { rates: () => Rate[] };
+    s2.rates = () => priceBook.rates();
+    await s.apply({ ...base, records: [] });
+    const first = day(s)[0].costEur!;
+    expect(first).toBeGreaterThan(0);
+    priceBook.set({ own: [{ ...own, inputPerM: 3 }], usdToEur: 0.92 });
+    await s.apply({ ...base, records: [] });
+    expect(day(s)[0].costEur!).toBeGreaterThan(first);
+    priceBook.set({ own: [], usdToEur: 0.92 });
+    await s.apply({ ...base, records: [] });
+    expect(day(s)[0].costEur).toBeNull();
+  });
+
+  it('a new euro rate prices this budget month again, not the month before', async () => {
+    const s = await store();
+    await s.apply({
+      ...base,
+      records: [
+        rec({ id: 'cc:now', at: recent }),
+        rec({ id: 'cc:before', at: new Date(2026, 8, 20, 10).toISOString() }),
+      ],
+    });
+    const before = s.value.days['2026-09-20'][0].costEur;
+    const was = recentDay(s)[0].costEur!;
+    priceBook.set({ own: [], usdToEur: 1 });
+    await s.apply({ ...base, records: [] });
+    // Only the conversion changes: the dollars stay as they were priced.
+    expect(recentDay(s)[0].costEur).toBeCloseTo(was / 0.92, 6);
+    expect(s.value.days['2026-09-20'][0].costEur).toBe(before);
   });
 
   it('splits rows by in/outside Shellie', async () => {

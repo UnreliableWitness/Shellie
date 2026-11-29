@@ -215,11 +215,14 @@ describe('UsagePanel', () => {
     expect(within(rows[1]).getByText('3.9M')).toBeTruthy();
     expect(screen.getByTestId('tokens-total')).toHaveTextContent('3.6M');
     expect(within(rows[2]).getByText('unpriced')).toBeTruthy();
-    expect(
-      screen.getByText(
-        /1 request uses a model that is not in Shellie's official price list yet/,
-      ),
-    ).toBeTruthy();
+    const line = screen.getByText(/^1 request has no price \(mystery-1\)/);
+    expect(line).toHaveTextContent('so it is not in the totals.');
+    expect(line).not.toHaveTextContent('A Shellie update');
+    await userEvent.click(screen.getByRole('button', { name: 'Set prices' }));
+    expect(useStore.getState().screen).toEqual({
+      kind: 'settings',
+      section: 'cost',
+    });
     expect(screen.queryByText(/work item/i)).toBeNull();
   });
   it('toggles billable and exports', async () => {
