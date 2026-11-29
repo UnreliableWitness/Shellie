@@ -136,6 +136,33 @@ describe('costReport', () => {
     expect(rep.rows.find((x) => x.label === 'Cost chip')!.costEur).toBe(7);
   });
 
+  it('the summary ends with the cost not linked to a task and the total, so it adds up to the page', () => {
+    const q = { ...nov, groupBy: 'customer' as const, billableOnly: true };
+    const sum = reportCsv(costReport(records, q, names)).split('\n');
+    expect(sum.at(-2)).toBe('Not linked to a task,,,,1,2.00,0');
+    expect(sum.at(-1)).toBe('Total,,,,7,28.00,1');
+  });
+
+  it('a title that a spreadsheet would run as a formula is written as text', () => {
+    const q = { ...nov, groupBy: 'customer' as const, billableOnly: true };
+    const evil = [r(task('t9', 'acme', 'Shop', 5, '=HYPERLINK("x")'), 1)];
+    const lines = requestsCsv(evil, q, {
+      tasks: { t9: '+cmd' },
+      brains: {},
+    }).split('\n');
+    expect(lines[1]).toContain(`"'=HYPERLINK(""x"")"`);
+    expect(lines[1]).toContain(",'+cmd,");
+  });
+
+  it('a task no longer in Shellie keeps its work item’s title, not its id', () => {
+    const rep = costReport(
+      [r(task('gone', 'acme', 'Shop', 9, 'Old work'), 1)],
+      { ...nov, groupBy: 'task', billableOnly: true },
+      { tasks: {}, brains: {} },
+    );
+    expect(rep.rows[0].label).toBe('Old work (removed task)');
+  });
+
   it('the summary CSV has a line per row with its parents; every request a line per request', () => {
     const q = { ...nov, groupBy: 'customer' as const, billableOnly: true };
     const sum = reportCsv(costReport(records, q, names)).split('\n');

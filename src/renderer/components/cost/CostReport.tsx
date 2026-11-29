@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type {
   CostGroupBy,
   CostReport as Report,
@@ -30,8 +30,6 @@ const LEVEL_NAME: Record<CostGroupBy, string> = {
 
 const startOfDay = (d: Date) =>
   new Date(d.getFullYear(), d.getMonth(), d.getDate());
-const ymd = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const monthName = (d: Date) => d.toLocaleDateString('en-GB', { month: 'long' });
 
 /** A period's start (inclusive) and end (exclusive), local time. */
@@ -62,9 +60,11 @@ function rangeOf(
       };
     case 'sprint': {
       if (!sprint?.start || !sprint.end) return null;
-      const to = startOfDay(new Date(sprint.end));
+      // Azure DevOps gives the sprint's days as midnight UTC: the calendar days, read as local days.
+      const day = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00`);
+      const to = day(sprint.end);
       to.setDate(to.getDate() + 1);
-      return { from: startOfDay(new Date(sprint.start)), to };
+      return { from: day(sprint.start), to };
     }
     case 'dates': {
       if (!dates.from || !dates.to) return null;
@@ -80,12 +80,10 @@ function Row({
   row,
   depth,
   total,
-  level,
 }: {
   row: CostReportRow;
   depth: number;
   total: number;
-  level: string;
 }) {
   const [open, setOpen] = useState(false);
   const share = total > 0 ? Math.round((row.costEur / total) * 100) : 0;
@@ -106,16 +104,20 @@ function Row({
           ) : (
             <span className="cost-open" aria-hidden="true" />
           )}
-          <span className="cost-label" title={level}>
-            {row.label}
-          </span>
+          <span className="cost-label">{row.label}</span>
         </td>
         <td className="num">{row.tasks || '–'}</td>
         <td className="num">{row.requests.toLocaleString('en-GB')}</td>
         <td>
-          <span className="cost-share" aria-label={`${share}% of the total`}>
-            <i style={{ width: `${Math.min(100, share)}%` }} />
+          <span className="cost-share" aria-hidden="true">
+            <i
+              style={{
+                // Under 1% still shows a sliver.
+                width: `${row.costEur > 0 ? Math.max(2, Math.min(100, share)) : 0}%`,
+              }}
+            />
           </span>
+          <span className="visually-hidden">{`${share}% of the total`}</span>
         </td>
         <td className="num">
           {eur(row.costEur)}
@@ -126,26 +128,10 @@ function Row({
       </tr>
       {open &&
         row.children.map((c) => (
-          <Row
-            key={c.key}
-            row={c}
-            depth={depth + 1}
-            total={total}
-            level={level}
-          />
+          <Row key={c.key} row={c} depth={depth + 1} total={total} />
         ))}
     </>
   );
-}
-
-/** Downloads text as a file, as the task's CSV export does. */
-function download(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  a.click();
-  URL.revokeObjectURL(url);
 }
 
 /**
@@ -185,6 +171,11 @@ export function CostReport() {
     { throttleMs: 5_000 },
   );
   const rep = read.value;
+  // Once per report asked for, not per refresh while agents work.
+  useEffect(() => {
+    if (key) track('cost.report', { groupBy });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds the query
+  }, [key]);
   const periods: [Period, string][] = [
     ['week', 'This week'],
     ['month', monthName(now)],
@@ -196,16 +187,18 @@ export function CostReport() {
   ];
   const exportCsv = async (kind: 'summary' | 'requests') => {
     if (!query) return;
-    const text = await tryInvoke(
-      () => api().invoke('cost:csv', query, kind),
+    const saved = await tryInvoke(
+      () => api().invoke('cost:saveCsv', query, kind),
       notify,
-      'The CSV could not be made.',
+      'The CSV could not be saved.',
     );
-    if (text === undefined) return;
-    download(
-      `shellie-cost-${ymd(range!.from)}-${kind === 'summary' ? 'summary' : 'requests'}.csv`,
-      text,
-    );
+    if (!saved) return;
+    const name = saved.path.split(/[\\/]/).pop() ?? saved.path;
+    notify('info', `Saved ${name}`, {
+      label: 'Show in folder',
+      key: `csv:${saved.path}`,
+      run: () => void api().invoke('shell:showInFolder', saved.path),
+    });
   };
 
   return (
@@ -289,7 +282,9 @@ export function CostReport() {
         </label>
       </div>
 
-      {!query ? (
+      {period === 'dates' && dates.from && dates.to && dates.to < dates.from ? (
+        <p className="muted small">The last day comes before the first.</p>
+      ) : !query ? (
         <p className="muted small">Pick the first and the last day.</p>
       ) : !rep ? (
         read.error ? (
@@ -303,7 +298,11 @@ export function CostReport() {
             <div>
               <span className="cost-caps">Total</span>
               <b>{eur(rep.totals.costEur)}</b>
-              <span className="muted small">{`billable ${eur(rep.totals.billableEur)} · own work ${eur(rep.totals.ownWorkEur)}`}</span>
+              <span className="muted small">
+                {billableOnly
+                  ? `own work ${eur(rep.totals.ownWorkEur)} not included`
+                  : `billable ${eur(rep.totals.billableEur)} · own work ${eur(rep.totals.ownWorkEur)}`}
+              </span>
             </div>
             <div>
               <span className="cost-caps">Requests</span>
@@ -334,7 +333,7 @@ export function CostReport() {
               </span>
             </div>
           </div>
-          {rep.rows.length === 0 ? (
+          {rep.rows.length === 0 && rep.totals.requests === 0 ? (
             <Empty
               title="Nothing linked to a customer in this period."
               note="Cost counts here once it comes from a Shellie task or a project's brain."
@@ -363,9 +362,39 @@ export function CostReport() {
                     row={row}
                     depth={0}
                     total={rep.totals.costEur}
-                    level={LEVEL_NAME[groupBy]}
                   />
                 ))}
+                {rep.totals.notLinkedRequests > 0 && (
+                  <tr className="cost-row is-quiet">
+                    <td>
+                      <span className="cost-open" aria-hidden="true" />
+                      Not linked to a task
+                    </td>
+                    <td className="num">–</td>
+                    <td className="num">
+                      {rep.totals.notLinkedRequests.toLocaleString('en-GB')}
+                    </td>
+                    <td />
+                    <td className="num">{eur(rep.totals.notLinkedEur)}</td>
+                  </tr>
+                )}
+                {rep.totals.unpriced.requests > 0 && (
+                  <tr className="cost-row is-quiet">
+                    <td>
+                      <span className="cost-open" aria-hidden="true" />
+                      <span className="text-warn">Not priced</span>{' '}
+                      <span className="muted small">
+                        {rep.totals.unpriced.models.join(', ')}
+                      </span>
+                    </td>
+                    <td className="num">–</td>
+                    <td className="num">
+                      {rep.totals.unpriced.requests.toLocaleString('en-GB')}
+                    </td>
+                    <td />
+                    <td className="num text-warn">no price</td>
+                  </tr>
+                )}
               </tbody>
             </table>
           )}

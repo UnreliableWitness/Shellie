@@ -386,6 +386,10 @@ export type Services = {
   pickFolder: () => Promise<string | null>;
   /** A file dialog opened at `defaultPath`; null when cancelled. */
   pickFile: (defaultPath: string) => Promise<string | null>;
+  /** A save dialog for `name` (in Downloads), writing `text`; the path, or null when cancelled. Absent in tests. */
+  saveFile?: (name: string, text: string) => Promise<string | null>;
+  /** Shows a saved file in Finder or Explorer. */
+  showInFolder?: (path: string) => void;
   launch: (cmd: Command) => Promise<void>;
   /** Runs an agent probe with a timeout; defaults to `execFile` (tests inject a fake). */
   runProbe?: ProbeRunner;
@@ -5271,16 +5275,26 @@ export function createHandlers(s: Services): Handlers {
       );
     },
     'usage:receiverStatus': async () => receiverStatus(),
-    'cost:report': async (q) => {
-      tel.event('cost.report', { groupBy: q.groupBy });
-      return costReport(s.ledgerRecords?.() ?? [], q, reportNames());
-    },
-    'cost:csv': async (q, kind) => {
+    'cost:report': async (q) =>
+      costReport(s.ledgerRecords?.() ?? [], q, reportNames()),
+    'cost:saveCsv': async (q, kind) => {
       tel.event('cost.export', { kind });
       const records = s.ledgerRecords?.() ?? [];
-      return kind === 'summary'
-        ? reportCsv(costReport(records, q, reportNames()))
-        : requestsCsv(records, q, reportNames());
+      const text =
+        kind === 'summary'
+          ? reportCsv(costReport(records, q, reportNames()))
+          : requestsCsv(records, q, reportNames());
+      const d = new Date(q.from);
+      const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      // The byte order mark: Excel on Windows reads the file as UTF-8 only with it (accents in titles and names).
+      const path = await s.saveFile?.(
+        `shellie-cost-${day}-${kind}.csv`,
+        `\ufeff${text}`,
+      );
+      return path ? { path } : null;
+    },
+    'shell:showInFolder': async (path) => {
+      s.showInFolder?.(path);
     },
     'prices:unpriced': async () =>
       unpricedModels(s.ledgerRecords?.() ?? []).map((m) => ({

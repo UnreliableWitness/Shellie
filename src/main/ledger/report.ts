@@ -41,7 +41,13 @@ function pathOf(
         key: `${a.organization}\u0000${a.project}\u0000${item.key}`,
         label: item.label,
       },
-      task: { key: a.taskId, label: names.tasks[a.taskId] ?? a.taskId },
+      task: {
+        key: a.taskId,
+        // A task discarded or cancelled since: its work item's title says what it was.
+        label:
+          names.tasks[a.taskId] ??
+          `${a.workItemTitle ?? 'A task'} (removed task)`,
+      },
     };
   }
   if (a.level === 'brain') {
@@ -110,6 +116,8 @@ export function costReport(
   const levels = LEVELS.slice(LEVELS.indexOf(q.groupBy));
   let costEur = 0;
   let notLinkedEur = 0;
+  let notLinkedRequests = 0;
+  let notLinkedUnpriced = 0;
   let unpriced = 0;
   const models = new Set<string>();
   for (const r of rows) {
@@ -122,6 +130,8 @@ export function costReport(
     const path = pathOf(r, names);
     if (!path) {
       notLinkedEur += cost;
+      notLinkedRequests++;
+      if (r.costEur === null) notLinkedUnpriced++;
       continue;
     }
     let map = top;
@@ -162,6 +172,8 @@ export function costReport(
       requests: rows.length,
       unpriced: { requests: unpriced, models: [...models].sort() },
       notLinkedEur: round2(notLinkedEur),
+      notLinkedRequests,
+      notLinkedUnpriced,
     },
     rows: [...top.values()]
       .map(finish)
@@ -171,7 +183,9 @@ export function costReport(
 
 /** A CSV field: quoted when it holds a comma, a quote or a line break. */
 const field = (v: string | number | null): string => {
-  const s = v === null ? '' : String(v);
+  let s = v === null ? '' : String(v);
+  // Text a spreadsheet would run as a formula (a work item title is anyone's to write) stays text.
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 const line = (vs: (string | number | null)[]) => vs.map(field).join(',');
@@ -205,6 +219,30 @@ export function reportCsv(rep: CostReport): string {
     for (const c of row.children) walk(c);
   };
   for (const row of rep.rows) walk(row);
+  // So the file adds up to the page: what no task holds, and the total.
+  const t = rep.totals;
+  out.push(
+    line([
+      'Not linked to a task',
+      '',
+      '',
+      '',
+      t.notLinkedRequests,
+      t.notLinkedEur.toFixed(2),
+      t.notLinkedUnpriced,
+    ]),
+  );
+  out.push(
+    line([
+      'Total',
+      '',
+      '',
+      '',
+      t.requests,
+      t.costEur.toFixed(2),
+      t.unpriced.requests,
+    ]),
+  );
   return out.join('\n');
 }
 

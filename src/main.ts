@@ -1552,6 +1552,16 @@ async function boot(): Promise<void> {
         });
         return r.canceled || r.filePaths.length === 0 ? null : r.filePaths[0];
       },
+      saveFile: async (name, text) => {
+        const r = await dialog.showSaveDialog({
+          defaultPath: path.join(app.getPath('downloads'), name),
+          filters: [{ name: 'CSV', extensions: ['csv'] }],
+        });
+        if (r.canceled || !r.filePath) return null;
+        await fs.writeFile(r.filePath, text, 'utf8');
+        return r.filePath;
+      },
+      showInFolder: (p) => shell.showItemInFolder(p),
       pickFile: async (defaultPath) => {
         const r = await dialog.showOpenDialog({
           defaultPath,

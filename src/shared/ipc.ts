@@ -312,6 +312,8 @@ export type Channels = {
     result: SprintItem | null;
   };
   'shell:openExternal': { args: [url: string]; result: void };
+  /** Shows a file in Finder or Explorer. */
+  'shell:showInFolder': { args: [path: string]; result: void };
   'docs:list': { args: [taskId: string]; result: { files: DocFile[] } };
   /** The task's session docs (every workspace, plus files outside them); the target names the task. */
   'docs:session': { args: [taskId: string]; result: { files: SessionDoc[] } };
@@ -625,10 +627,10 @@ export type Channels = {
   'rates:list': { args: []; result: { rates: Rate[]; officialAsOf: string } };
   /** The Cost page's report from the ledger. */
   'cost:report': { args: [query: CostReportQuery]; result: CostReport };
-  /** The report as CSV: `summary` a line per task, `requests` a line per request. */
-  'cost:csv': {
+  /** Saves the report as CSV through a save dialog; the path, or null when cancelled. */
+  'cost:saveCsv': {
     args: [query: CostReportQuery, kind: 'summary' | 'requests'];
-    result: string;
+    result: { path: string } | null;
   };
   /** The models the ledger holds requests of without a price, most first. */
   'prices:unpriced': { args: []; result: UnpricedModel[] };

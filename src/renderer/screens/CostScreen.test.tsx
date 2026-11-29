@@ -6,13 +6,14 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CostReport, CostReportQuery } from '../../shared/costReport';
 import { useStore } from '../store';
 import { installFakeApi } from '../test-helpers/fakeApi';
 import { CostScreen } from './CostScreen';
 
 afterEach(cleanup);
+beforeEach(() => useStore.setState({ notices: [] }));
 
 const report = (q: CostReportQuery): CostReport => ({
   query: q,
@@ -23,6 +24,8 @@ const report = (q: CostReportQuery): CostReport => ({
     requests: 20326,
     unpriced: { requests: 4628, models: ['claude-fable-5-2'] },
     notLinkedEur: 41.4,
+    notLinkedRequests: 1768,
+    notLinkedUnpriced: 0,
   },
   rows: [
     {
@@ -63,7 +66,8 @@ const setup = () => {
       queries.push(q);
       return report(q);
     },
-    'cost:csv': (_q, kind) => `csv:${kind}`,
+    'cost:saveCsv': () => ({ path: '/d/shellie-cost.csv' }),
+    'shell:showInFolder': () => undefined,
   });
   return { a, queries };
 };
@@ -74,14 +78,20 @@ describe('CostScreen', () => {
     render(<CostScreen />);
     const report = await screen.findByRole('region', { name: 'Report' });
     expect(await within(report).findByText('€412.80')).toBeInTheDocument();
+    // Billable only: own work is said, and that it is left out.
     expect(
-      within(report).getByText('billable €371.40 · own work €41.40'),
+      within(report).getByText('own work €41.40 not included'),
     ).toBeInTheDocument();
     expect(within(report).getByText('4,628 requests')).toBeInTheDocument();
     const rows = within(report).getAllByRole('row').slice(1);
     expect(rows[0]).toHaveTextContent('acme');
     expect(rows[0]).toHaveTextContent('€268.20');
     expect(rows[1]).toHaveTextContent('12 not priced');
+    // The rows end with what no task holds and what has no price, as on the mockup.
+    expect(rows.at(-2)).toHaveTextContent('Not linked to a task');
+    expect(rows.at(-2)).toHaveTextContent('€41.40');
+    expect(rows.at(-1)).toHaveTextContent('Not priced');
+    expect(rows.at(-1)).toHaveTextContent('4,628');
     expect(queries[0]).toMatchObject({
       groupBy: 'customer',
       billableOnly: true,
@@ -116,23 +126,32 @@ describe('CostScreen', () => {
     expect((to.getMonth() - from.getMonth() + 12) % 12).toBe(1);
   });
 
-  it('exports the summary and every request as CSV', async () => {
+  it('saves the summary and every request as CSV, and says where', async () => {
     const { a } = setup();
-    const url = vi.fn(() => 'blob:x');
-    Object.assign(URL, { createObjectURL: url, revokeObjectURL: vi.fn() });
     render(<CostScreen />);
     await screen.findByRole('region', { name: 'Report' });
     await userEvent.click(
-      screen.getByRole('button', { name: 'Export summary' }),
+      await screen.findByRole('button', { name: 'Export summary' }),
     );
     await userEvent.click(
       screen.getByRole('button', { name: 'Export every request' }),
     );
     await waitFor(() =>
       expect(
-        a.calls.filter((c) => c.channel === 'cost:csv').map((c) => c.args[1]),
+        a.calls
+          .filter((c) => c.channel === 'cost:saveCsv')
+          .map((c) => c.args[1]),
       ).toEqual(['summary', 'requests']),
     );
+    const notice = useStore
+      .getState()
+      .notices.find((n) => n.message.startsWith('Saved'));
+    expect(notice?.message).toBe('Saved shellie-cost.csv');
+    notice?.action?.run();
+    expect(a.calls).toContainEqual({
+      channel: 'shell:showInFolder',
+      args: ['/d/shellie-cost.csv'],
+    });
   });
 
   it('what has no price leads to Prices', async () => {

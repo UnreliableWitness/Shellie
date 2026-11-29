@@ -36,6 +36,8 @@ export type CostReport = {
     unpriced: { requests: number; models: string[] };
     /** Records not linked to a customer: outside tasks, a repo only, dreams. */
     notLinkedEur: number;
+    notLinkedRequests: number;
+    notLinkedUnpriced: number;
   };
   rows: CostReportRow[];
 };

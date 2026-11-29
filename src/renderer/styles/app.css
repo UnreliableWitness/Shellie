@@ -932,3 +932,7 @@ fieldset.group legend {
   text-transform: uppercase;
   color: var(--muted);
 }
+
+.cost-row.is-quiet td {
+  color: var(--muted);
+}
