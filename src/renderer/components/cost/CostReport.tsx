@@ -1,0 +1,376 @@
+import { useMemo, useState } from 'react';
+import type {
+  CostGroupBy,
+  CostReport as Report,
+  CostReportQuery,
+  CostReportRow,
+} from '../../../shared/costReport';
+import { api, tryInvoke } from '../../api';
+import { eur } from '../../format';
+import { useLiveQuery } from '../../hooks/useLiveQuery';
+import { useSprint } from '../../hooks/useSprint';
+import { activeConnection, useStore } from '../../store';
+import { track } from '../../telemetry';
+import { Band } from '../home/Band';
+import { Empty, Failed, Loading } from '../ui/LoadState';
+
+type Period = 'week' | 'month' | 'lastMonth' | 'sprint' | 'dates';
+const GROUPS: [CostGroupBy, string][] = [
+  ['customer', 'Customer'],
+  ['project', 'Project'],
+  ['workItem', 'Work item'],
+  ['task', 'Task'],
+];
+const LEVEL_NAME: Record<CostGroupBy, string> = {
+  customer: 'Customer',
+  project: 'Project',
+  workItem: 'Work item',
+  task: 'Task',
+};
+
+const startOfDay = (d: Date) =>
+  new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const ymd = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const monthName = (d: Date) => d.toLocaleDateString('en-GB', { month: 'long' });
+
+/** A period's start (inclusive) and end (exclusive), local time. */
+function rangeOf(
+  p: Period,
+  now: Date,
+  sprint: { start: string | null; end: string | null } | null,
+  dates: { from: string; to: string },
+): { from: Date; to: Date } | null {
+  const today = startOfDay(now);
+  switch (p) {
+    case 'week': {
+      const from = new Date(today);
+      from.setDate(from.getDate() - ((from.getDay() + 6) % 7));
+      const to = new Date(from);
+      to.setDate(to.getDate() + 7);
+      return { from, to };
+    }
+    case 'month':
+      return {
+        from: new Date(now.getFullYear(), now.getMonth(), 1),
+        to: new Date(now.getFullYear(), now.getMonth() + 1, 1),
+      };
+    case 'lastMonth':
+      return {
+        from: new Date(now.getFullYear(), now.getMonth() - 1, 1),
+        to: new Date(now.getFullYear(), now.getMonth(), 1),
+      };
+    case 'sprint': {
+      if (!sprint?.start || !sprint.end) return null;
+      const to = startOfDay(new Date(sprint.end));
+      to.setDate(to.getDate() + 1);
+      return { from: startOfDay(new Date(sprint.start)), to };
+    }
+    case 'dates': {
+      if (!dates.from || !dates.to) return null;
+      const to = new Date(`${dates.to}T00:00:00`);
+      to.setDate(to.getDate() + 1);
+      return { from: new Date(`${dates.from}T00:00:00`), to };
+    }
+  }
+}
+
+/** One row of the report and, opened, the rows under it. */
+function Row({
+  row,
+  depth,
+  total,
+  level,
+}: {
+  row: CostReportRow;
+  depth: number;
+  total: number;
+  level: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const share = total > 0 ? Math.round((row.costEur / total) * 100) : 0;
+  return (
+    <>
+      <tr className={depth > 0 ? 'cost-row is-sub' : 'cost-row'}>
+        <td style={{ paddingLeft: 8 + depth * 22 }}>
+          {row.children.length > 0 ? (
+            <button
+              type="button"
+              className="cost-open"
+              aria-expanded={open}
+              aria-label={`${open ? 'Close' : 'Open'} ${row.label}`}
+              onClick={() => setOpen((v) => !v)}
+            >
+              {open ? '▾' : '▸'}
+            </button>
+          ) : (
+            <span className="cost-open" aria-hidden="true" />
+          )}
+          <span className="cost-label" title={level}>
+            {row.label}
+          </span>
+        </td>
+        <td className="num">{row.tasks || '–'}</td>
+        <td className="num">{row.requests.toLocaleString('en-GB')}</td>
+        <td>
+          <span className="cost-share" aria-label={`${share}% of the total`}>
+            <i style={{ width: `${Math.min(100, share)}%` }} />
+          </span>
+        </td>
+        <td className="num">
+          {eur(row.costEur)}
+          {row.unpriced > 0 && (
+            <span className="small text-warn">{` · ${row.unpriced.toLocaleString('en-GB')} not priced`}</span>
+          )}
+        </td>
+      </tr>
+      {open &&
+        row.children.map((c) => (
+          <Row
+            key={c.key}
+            row={c}
+            depth={depth + 1}
+            total={total}
+            level={level}
+          />
+        ))}
+    </>
+  );
+}
+
+/** Downloads text as a file, as the task's CSV export does. */
+function download(name: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * The Cost page's invoicing report: a period, grouped by customer, project, work item or task (each row opens to
+ * the next level), with the totals, what is not linked to a task and what has no price; CSV exports.
+ */
+export function CostReport() {
+  const go = useStore((s) => s.go);
+  const notify = useStore((s) => s.notify);
+  const connection = useStore(activeConnection);
+  const { sprint } = useSprint(connection?.id ?? null);
+  const [period, setPeriod] = useState<Period>('month');
+  const [groupBy, setGroupBy] = useState<CostGroupBy>('customer');
+  const [billableOnly, setBillableOnly] = useState(true);
+  const [dates, setDates] = useState({ from: '', to: '' });
+  const now = useMemo(() => new Date(), []);
+  const it = sprint?.iteration ?? null;
+  const range = rangeOf(
+    period,
+    now,
+    it ? { start: it.startDate, end: it.finishDate } : null,
+    dates,
+  );
+  const query: CostReportQuery | null = range
+    ? {
+        from: range.from.toISOString(),
+        to: range.to.toISOString(),
+        groupBy,
+        billableOnly,
+      }
+    : null;
+  const key = query ? JSON.stringify(query) : null;
+  const read = useLiveQuery<Report>(
+    query ? () => api().invoke('cost:report', query) : null,
+    (refetch) => api().on('ledger:changed', refetch),
+    [key],
+    { throttleMs: 5_000 },
+  );
+  const rep = read.value;
+  const periods: [Period, string][] = [
+    ['week', 'This week'],
+    ['month', monthName(now)],
+    ['lastMonth', 'Last month'],
+    ...(it?.startDate && it.finishDate
+      ? ([['sprint', it.name]] as [Period, string][])
+      : []),
+    ['dates', 'Dates'],
+  ];
+  const exportCsv = async (kind: 'summary' | 'requests') => {
+    if (!query) return;
+    const text = await tryInvoke(
+      () => api().invoke('cost:csv', query, kind),
+      notify,
+      'The CSV could not be made.',
+    );
+    if (text === undefined) return;
+    download(
+      `shellie-cost-${ymd(range!.from)}-${kind === 'summary' ? 'summary' : 'requests'}.csv`,
+      text,
+    );
+  };
+
+  return (
+    <Band
+      title="Report"
+      aside={
+        <span className="cost-exports">
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!rep}
+            onClick={() => void exportCsv('summary')}
+          >
+            Export summary
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!rep}
+            onClick={() => void exportCsv('requests')}
+          >
+            Export every request
+          </button>
+        </span>
+      }
+    >
+      <div className="cost-controls">
+        <div className="home-period" role="group" aria-label="Period">
+          {periods.map(([p, label]) => (
+            <button
+              key={p}
+              type="button"
+              aria-pressed={period === p}
+              onClick={() => {
+                setPeriod(p);
+                track('cost.period', { period: p });
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {period === 'dates' && (
+          <span className="cost-dates">
+            <input
+              type="date"
+              className="field"
+              aria-label="From"
+              value={dates.from}
+              onChange={(e) => setDates({ ...dates, from: e.target.value })}
+            />
+            <input
+              type="date"
+              className="field"
+              aria-label="To"
+              value={dates.to}
+              onChange={(e) => setDates({ ...dates, to: e.target.value })}
+            />
+          </span>
+        )}
+        <span className="muted small">Group by</span>
+        <div className="home-period" role="group" aria-label="Group by">
+          {GROUPS.map(([g, label]) => (
+            <button
+              key={g}
+              type="button"
+              aria-pressed={groupBy === g}
+              onClick={() => setGroupBy(g)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <label className="checkbox small cost-billable">
+          <input
+            type="checkbox"
+            checked={billableOnly}
+            onChange={(e) => setBillableOnly(e.target.checked)}
+          />
+          Billable only
+        </label>
+      </div>
+
+      {!query ? (
+        <p className="muted small">Pick the first and the last day.</p>
+      ) : !rep ? (
+        read.error ? (
+          <Failed what="The report could not be read." onRetry={read.reload} />
+        ) : (
+          <Loading text="Reading the ledger…" />
+        )
+      ) : (
+        <>
+          <div className="cost-totals">
+            <div>
+              <span className="cost-caps">Total</span>
+              <b>{eur(rep.totals.costEur)}</b>
+              <span className="muted small">{`billable ${eur(rep.totals.billableEur)} · own work ${eur(rep.totals.ownWorkEur)}`}</span>
+            </div>
+            <div>
+              <span className="cost-caps">Requests</span>
+              <b>{rep.totals.requests.toLocaleString('en-GB')}</b>
+            </div>
+            <div>
+              <span className="cost-caps">Not priced</span>
+              <b
+                className={rep.totals.unpriced.requests > 0 ? 'text-warn' : ''}
+              >
+                {`${rep.totals.unpriced.requests.toLocaleString('en-GB')} requests`}
+              </b>
+              {rep.totals.unpriced.requests > 0 && (
+                <button
+                  type="button"
+                  className="link small"
+                  onClick={() => go({ kind: 'settings', section: 'cost' })}
+                >
+                  Set prices
+                </button>
+              )}
+            </div>
+            <div>
+              <span className="cost-caps">Not linked to a task</span>
+              <b>{eur(rep.totals.notLinkedEur)}</b>
+              <span className="muted small">
+                outside Shellie tasks, repos only, dreams
+              </span>
+            </div>
+          </div>
+          {rep.rows.length === 0 ? (
+            <Empty
+              title="Nothing linked to a customer in this period."
+              note="Cost counts here once it comes from a Shellie task or a project's brain."
+            />
+          ) : (
+            <table className="cost-table">
+              <thead>
+                <tr>
+                  <th scope="col">{LEVEL_NAME[groupBy]}</th>
+                  <th scope="col" className="num">
+                    Tasks
+                  </th>
+                  <th scope="col" className="num">
+                    Requests
+                  </th>
+                  <th scope="col">Share</th>
+                  <th scope="col" className="num">
+                    Cost
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {rep.rows.map((row) => (
+                  <Row
+                    key={row.key}
+                    row={row}
+                    depth={0}
+                    total={rep.totals.costEur}
+                    level={LEVEL_NAME[groupBy]}
+                  />
+                ))}
+              </tbody>
+            </table>
+          )}
+        </>
+      )}
+    </Band>
+  );
+}

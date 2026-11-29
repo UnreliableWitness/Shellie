@@ -178,6 +178,12 @@ import type { Command, Platform } from '../platform/Platform';
 import { OFFICIAL_RATES_AS_OF } from '../pricing/officialRates';
 import { nearestOfficial, priceBook } from '../pricing/priceBook';
 import { unpricedModels } from '../ledger/unpriced';
+import {
+  costReport,
+  reportCsv,
+  requestsCsv,
+  type ReportNames,
+} from '../ledger/report';
 import type { CostRecord } from '../../shared/ledger';
 import { AdoClient, AdoError } from '../services/AdoClient';
 import { readApmYmlTargets } from '../services/apmYml';
@@ -1894,6 +1900,13 @@ export function createHandlers(s: Services): Handlers {
 
   const titleOf = (t: Task) =>
     t.workItem ? `${t.workItem.id} ${t.workItem.title}` : t.name;
+  /** The names the cost report shows for task and brain ids. */
+  const reportNames = (): ReportNames => ({
+    tasks: Object.fromEntries(
+      s.store.state.tasks.map((t) => [t.id, t.name || t.branch]),
+    ),
+    brains: Object.fromEntries(brain.store.list().map((b) => [b.id, b.name])),
+  });
 
   /**
    * Production's bound passed: the task goes back to Development, its tabs that hold secrets start again with
@@ -5258,6 +5271,17 @@ export function createHandlers(s: Services): Handlers {
       );
     },
     'usage:receiverStatus': async () => receiverStatus(),
+    'cost:report': async (q) => {
+      tel.event('cost.report', { groupBy: q.groupBy });
+      return costReport(s.ledgerRecords?.() ?? [], q, reportNames());
+    },
+    'cost:csv': async (q, kind) => {
+      tel.event('cost.export', { kind });
+      const records = s.ledgerRecords?.() ?? [];
+      return kind === 'summary'
+        ? reportCsv(costReport(records, q, reportNames()))
+        : requestsCsv(records, q, reportNames());
+    },
     'prices:unpriced': async () =>
       unpricedModels(s.ledgerRecords?.() ?? []).map((m) => ({
         ...m,

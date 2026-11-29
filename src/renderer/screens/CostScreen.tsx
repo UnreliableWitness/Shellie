@@ -1,13 +1,15 @@
+import { CostReport } from '../components/cost/CostReport';
 import { BudgetBand } from '../components/home/BudgetBand';
 import { StatsBand } from '../components/home/StatsBand';
 import { PageHeader } from '../components/ui';
 
-/** What AI cost, and the time against it: the stats and the budgets, out of Home's way. */
+/** What AI cost: the invoicing report from the ledger, then the stats and the budgets. */
 export function CostScreen() {
   return (
     <div className="page cost">
       <PageHeader title="Cost" inline />
       <div className="home-bands">
+        <CostReport />
         <StatsBand />
         <BudgetBand vendor="claude" />
         <BudgetBand vendor="copilot" />
