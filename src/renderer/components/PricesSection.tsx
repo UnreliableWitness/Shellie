@@ -9,10 +9,10 @@ import { Failed, Loading } from './ui/LoadState';
 
 type Prices = { own: OwnPrice[]; usdToEur: number };
 const FIELDS = [
-  ['inputPerM', 'Input'],
-  ['outputPerM', 'Output'],
-  ['cachedInputPerM', 'Cache read'],
-  ['cacheWritePerM', 'Cache write'],
+  ['inputPerM', 'Input', 'In'],
+  ['outputPerM', 'Output', 'Out'],
+  ['cachedInputPerM', 'Cache read', 'Read'],
+  ['cacheWritePerM', 'Cache write', 'Write'],
 ] as const;
 type Field = (typeof FIELDS)[number][0];
 
@@ -72,12 +72,13 @@ function UnpricedRow({
         </span>
       </span>
       <span className="prices-fields">
-        {FIELDS.map(([k, label]) => (
+        {FIELDS.map(([k, label, short]) => (
           <input
             key={k}
             className="field mono"
             inputMode="decimal"
-            placeholder={label}
+            placeholder={`${short} $`}
+            title={`${label}, $ per million tokens`}
             aria-label={`${label}, $ per million tokens`}
             value={draft[k]}
             onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
@@ -133,7 +134,8 @@ export function PricesPart() {
   const notify = useStore((s) => s.notify);
   const unpriced = useLiveQuery(
     () => api().invoke('prices:unpriced'),
-    (refetch) => api().on('usage:changed', refetch),
+    // After the ledger's pass: a price change reprices there first.
+    (refetch) => api().on('ledger:changed', refetch),
     [],
   );
   const [prices, setPrices] = useState<Prices | null>(null);

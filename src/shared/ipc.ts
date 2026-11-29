@@ -1130,6 +1130,8 @@ export type Events = {
   'pulse:changed': PulseSnapshot;
   /** The budget numbers changed (Claude or Copilot). */
   'budget:changed': Record<string, never>;
+  /** The cost ledger stored new or changed records (a pass, a price change). */
+  'ledger:changed': Record<string, never>;
   /** The cost server connection or its sending status changed. */
   'costServer:changed': CostServerStatus;
   /** The phone reading site's connection or its sending status changed. */

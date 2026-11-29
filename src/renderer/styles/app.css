@@ -801,16 +801,26 @@ fieldset.group legend {
   gap: 8px;
 }
 .prices-row {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) auto;
   align-items: center;
   gap: 8px 12px;
+}
+.prices-row > .prices-actions {
+  grid-column: 1 / -1;
+}
+@media (min-width: 1200px) {
+  .prices-row {
+    grid-template-columns: minmax(180px, 1fr) auto auto;
+  }
+  .prices-row > .prices-actions {
+    grid-column: auto;
+  }
 }
 .prices-model {
   display: flex;
   flex-direction: column;
-  min-width: 200px;
-  flex: 1;
+  min-width: 0;
 }
 .prices-fields {
   display: flex;

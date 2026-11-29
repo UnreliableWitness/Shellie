@@ -1109,7 +1109,10 @@ async function boot(): Promise<void> {
       developer: () => costServer.get()?.email ?? null,
       version: app.getVersion(),
       toUsage: ingest,
-      changed: () => sender.kick(),
+      changed: () => {
+        sender.kick();
+        broadcast('ledger:changed', {});
+      },
       telemetry: (event, props) => telemetry.event(event, props),
     });
     stopLedger = () => {

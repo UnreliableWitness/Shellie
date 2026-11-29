@@ -116,6 +116,28 @@ describe('PricesPart', () => {
     });
   });
 
+  it('reads the list again when the ledger has priced again', async () => {
+    let list = [
+      {
+        model: 'opencode/big-pickle',
+        tool: 'opencode',
+        requests: 343,
+        like: null,
+      },
+    ];
+    const a = installFakeApi({
+      'prices:unpriced': () => list,
+      'settings:get': () => ({ prices: { own: [], usdToEur: 0.92 } }) as never,
+    });
+    render(<PricesPart />);
+    expect(await screen.findByText('opencode/big-pickle')).toBeInTheDocument();
+    list = [];
+    a.emit('ledger:changed', {});
+    expect(
+      await screen.findByText('Every model has a price.'),
+    ).toBeInTheDocument();
+  });
+
   it('the euro rate can be changed', async () => {
     const s = setup();
     render(<PricesPart />);
