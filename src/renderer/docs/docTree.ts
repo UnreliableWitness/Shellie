@@ -1,6 +1,6 @@
 import type { SessionDoc } from '../../shared/types';
 
-export type TreeFile = {
+type TreeFile = {
   kind: 'file';
   key: string;
   name: string;

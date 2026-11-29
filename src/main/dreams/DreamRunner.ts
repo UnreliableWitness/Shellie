@@ -51,7 +51,7 @@ import {
   type DreamReport,
 } from './report';
 
-export const DREAM_RUN_TIMEOUT_MS = 30 * 60_000;
+const DREAM_RUN_TIMEOUT_MS = 30 * 60_000;
 /** How often the day's limit is checked during a run. */
 const LIMIT_CHECK_MS = 30_000;
 export { COMMIT_BODY, RUN_GRACE_MS };

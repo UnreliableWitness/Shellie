@@ -8,6 +8,7 @@ import { activeConnection, useStore } from '../../store';
 import { track } from '../../telemetry';
 import { useDreamsState } from '../dreams/useDreams';
 import { navLine, waitingCount } from '../dreams/dreamWords';
+import { plural } from '../../../shared/text';
 
 const VENDORS = [
   { vendor: 'claude', name: 'Claude budget' },
@@ -71,7 +72,7 @@ export function HomeSide({ today }: { today: HomeStats | null }) {
               name: 'Dreams',
               line:
                 waiting > 0
-                  ? `${waiting} ${waiting === 1 ? 'dream' : 'dreams'} to review`
+                  ? `${plural(waiting, 'dream')} to review`
                   : view
                     ? navLine(view).line
                     : undefined,

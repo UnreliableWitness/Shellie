@@ -5,6 +5,7 @@ import type {
   CostReportQuery,
   CostReportRow,
 } from '../../shared/costReport';
+import { csvField } from '../../shared/csv';
 
 /** Names the report shows for task and brain ids. */
 export type ReportNames = {
@@ -15,7 +16,7 @@ export type ReportNames = {
 const LEVELS: CostGroupBy[] = ['customer', 'project', 'workItem', 'task'];
 
 /** An organization URL's name ("https://dev.azure.com/acme" → "acme"). */
-export const customerName = (organization: string): string =>
+const customerName = (organization: string): string =>
   organization.replace(/\/+$/, '').split('/').pop() || organization;
 
 /** A record's place at each level, or null for one not linked to a customer (none, repo, dream). */
@@ -110,8 +111,6 @@ export function costReport(
   q: CostReportQuery,
   names: ReportNames,
 ): CostReport {
-  const all = [...records].filter((r) => r.at >= q.from && r.at < q.to);
-  const rows = taken(all, q);
   const top = new Map<string, Acc>();
   const levels = LEVELS.slice(LEVELS.indexOf(q.groupBy));
   let costEur = 0;
@@ -119,8 +118,17 @@ export function costReport(
   let notLinkedRequests = 0;
   let notLinkedUnpriced = 0;
   let unpriced = 0;
+  let requests = 0;
+  // The period's records, billable or not, in one walk: the billable and own-work totals count both.
+  let ownWorkEur = 0;
+  let billableEur = 0;
   const models = new Set<string>();
-  for (const r of rows) {
+  for (const r of records) {
+    if (r.at < q.from || r.at >= q.to) continue;
+    if (r.billable) billableEur += r.costEur ?? 0;
+    else ownWorkEur += r.costEur ?? 0;
+    if (q.billableOnly && !r.billable) continue;
+    requests++;
     const cost = r.costEur ?? 0;
     costEur += cost;
     if (r.costEur === null) {
@@ -157,19 +165,13 @@ export function costReport(
       map = node.byKey;
     }
   }
-  const ownWorkEur = all
-    .filter((r) => !r.billable)
-    .reduce((n, r) => n + (r.costEur ?? 0), 0);
-  const billableEur = all
-    .filter((r) => r.billable)
-    .reduce((n, r) => n + (r.costEur ?? 0), 0);
   return {
     query: q,
     totals: {
       costEur: round2(costEur),
       billableEur: round2(billableEur),
       ownWorkEur: round2(ownWorkEur),
-      requests: rows.length,
+      requests,
       unpriced: { requests: unpriced, models: [...models].sort() },
       notLinkedEur: round2(notLinkedEur),
       notLinkedRequests,
@@ -181,14 +183,7 @@ export function costReport(
   };
 }
 
-/** A CSV field: quoted when it holds a comma, a quote or a line break. */
-const field = (v: string | number | null): string => {
-  let s = v === null ? '' : String(v);
-  // Text a spreadsheet would run as a formula (a work item title is anyone's to write) stays text.
-  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
-const line = (vs: (string | number | null)[]) => vs.map(field).join(',');
+const line = (vs: (string | number | null)[]) => vs.map(csvField).join(',');
 
 /** The summary CSV: a line per task (the report's leaves) with its customer, project and work item. */
 export function reportCsv(rep: CostReport): string {

@@ -1,7 +1,7 @@
 import type { WeekRow } from '../shared/time';
 
 /** A block in a day's column: one task, and the seconds worked on it before the next task took over. */
-export type DayBlock = { taskId: string; seconds: number };
+type DayBlock = { taskId: string; seconds: number };
 
 /** How many tasks get a colour of their own in a week (`--series-1` to `--series-8`); the rest share a neutral one. */
 export const SERIES = 8;

@@ -15,7 +15,7 @@ export type BrainModel = z.infer<typeof BrainModelSchema>;
 export const isBrainModel = (model: string): model is BrainModel =>
   BrainModelSchema.safeParse(model).success;
 
-export const BrainAgentSchema = z.enum(['claude', 'opencode']);
+const BrainAgentSchema = z.enum(['claude', 'opencode']);
 export type BrainAgent = z.infer<typeof BrainAgentSchema>;
 export const BRAIN_AGENT_LABELS: Record<BrainAgent, string> = {
   claude: 'Claude Code',
@@ -70,7 +70,7 @@ export type BrainWiki = z.infer<typeof BrainWikiSchema>;
  * How git signs in to a `repo` home when not as the machine's git does by itself: as an account of the GitHub CLI
  * (its token is asked from `gh` each time), or with a token typed for this brain (kept encrypted in main).
  */
-export const BrainRepoSignInSchema = z.union([
+const BrainRepoSignInSchema = z.union([
   z.object({ kind: z.literal('gh'), user: z.string() }),
   z.object({ kind: z.literal('token') }),
 ]);
@@ -153,7 +153,7 @@ export const BrainSchema = z.object({
 export type Brain = z.infer<typeof BrainSchema>;
 
 /** The skills version that cites and marks pictures: pictures jobs, Re-evaluate and the one-time pass need it. */
-export const PICTURES_TEMPLATES = 6;
+const PICTURES_TEMPLATES = 6;
 /** Whether the brain's skills can re-evaluate pictures (templates v6 or later). */
 export const picturesReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= PICTURES_TEMPLATES;
@@ -163,6 +163,15 @@ export const OPENCODE_TEMPLATES = 7;
 /** Whether the brain's skills include the OpenCode commands (templates v7 or later). */
 export const opencodeReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= OPENCODE_TEMPLATES;
+/** Whether the brain's skills can run its jobs on its agent: Claude Code always, OpenCode from templates v7. */
+export const agentReady = (
+  brain: Pick<Brain, 'options' | 'templatesVersion'>,
+) => brain.options.agent !== 'opencode' || opencodeReady(brain);
+/** The brain's own model for its agent: OpenCode's `provider/model` (null: OpenCode's default), else the Claude model. */
+export const brainModel = (brain: Pick<Brain, 'options'>): string | null =>
+  brain.options.agent === 'opencode'
+    ? brain.options.opencodeModel
+    : brain.options.model;
 
 /** The skills version that has the book skill: the book needs it. */
 export const BOOK_TEMPLATES = 8;
@@ -249,7 +258,7 @@ const ConflictClaimSchema = z.object({
 export type ConflictClaim = z.infer<typeof ConflictClaimSchema>;
 
 /** Two claims that disagree, as one question: for a scope change, `a` is the agreed scope and `b` the new source. */
-export const ConflictSchema = z.object({
+const ConflictSchema = z.object({
   id: z.string().min(1),
   question: z.string().min(1),
   claims: z.object({ a: ConflictClaimSchema, b: ConflictClaimSchema }),
@@ -276,7 +285,7 @@ export const conflictIdOf = (f: BrainFinding): string =>
   conflictOf(f)?.id ?? `${f.kind}:${f.page}:${f.detail}`;
 
 /** What the person chose: a/b/both/neither for a contradiction, accept/keep for a scope change, write for an older finding. */
-export const SettleChoiceSchema = z.enum([
+const SettleChoiceSchema = z.enum([
   'a',
   'b',
   'both',
@@ -321,7 +330,7 @@ export type ParkedConflictRow = BrainConflictRow & {
   question: string;
   parkedAt: string;
 };
-export type SettledConflictRow = {
+type SettledConflictRow = {
   id: string;
   question: string;
   choice: SettleChoice;

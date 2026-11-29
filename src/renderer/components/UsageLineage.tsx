@@ -7,6 +7,7 @@ import type { UsageNode } from '../../shared/usage';
 import { shortModelName } from '../../shared/usageViews';
 import { compact, eur } from '../format';
 import { modelColor } from '../modelColor';
+import { plural } from '../../shared/text';
 
 const DOT = String.fromCharCode(0xb7);
 
@@ -51,7 +52,7 @@ export function UsageLineage({
         <div
           className="ul-row"
           style={{ paddingLeft: (level - 1) * 20 }}
-          title={`${name} ${DOT} ${n.modelLabel} ${DOT} ${compact(n.tokens)} tokens ${DOT} ${n.requests} ${n.requests === 1 ? 'request' : 'requests'} ${DOT} ${cost(n)}`}
+          title={`${name} ${DOT} ${n.modelLabel} ${DOT} ${compact(n.tokens)} tokens ${DOT} ${plural(n.requests, 'request')} ${DOT} ${cost(n)}`}
         >
           {n.children.length > 0 ? (
             <button

@@ -116,7 +116,7 @@ export function periodRange(
   return { from: start.getTime(), to: now.getTime() };
 }
 
-export type StateCategory = 'Proposed' | 'InProgress' | 'Completed' | 'Removed';
+type StateCategory = 'Proposed' | 'InProgress' | 'Completed' | 'Removed';
 const CATEGORIES: StateCategory[] = [
   'Proposed',
   'InProgress',

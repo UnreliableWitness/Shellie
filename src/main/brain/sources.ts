@@ -19,9 +19,10 @@ import {
 } from './convert';
 import { fileCache, mapAtOnce } from './fileCache';
 import { withBrainGit } from './gitMutex';
-import { absPath } from './paths';
+import { absPath, relUnder } from './paths';
 import { DROPPED_FILE, readDropped, writeDropped } from './pictures';
 import { findSecrets, secretMessage } from './secrets';
+import { tracked } from './scrub';
 import { readState, writeState } from './state';
 import {
   parseSourceFrontmatter,
@@ -32,7 +33,7 @@ import {
 } from './sourceFile';
 
 /** `note` is what the person adding the source says about it (context, weight, what is outdated); blank is dropped. */
-export type AddSourceInput =
+type AddSourceInput =
   | { file: string; note?: string }
   | { text: string; title: string; url?: string; note?: string };
 export type { AddSourceResult };
@@ -325,6 +326,11 @@ async function writeSource(
   }
 }
 
+/** How many sources the brain has: the rows `listSources` would list, without their state or originals. */
+export async function countSources(brainDir: string): Promise<number> {
+  return (await readSources(brainDir)).length;
+}
+
 export async function listSources(
   brainDir: string,
   state: BrainState | null,
@@ -372,11 +378,11 @@ export async function removeSource(
   brainDir: string,
   source: string,
 ): Promise<void> {
-  const rel = path.posix.normalize(source.replace(/\\/g, '/'));
+  const rel = relUnder(source, 'sources');
   if (
+    rel === null ||
     !/^sources\/.+\.md$/.test(rel) ||
-    rel.startsWith('sources/wiki/') ||
-    rel.startsWith('sources/../')
+    rel.startsWith('sources/wiki/')
   )
     throw new Error('Only a source outside the wiki mirror can be removed');
   if (!(await isFile(absPath(brainDir, rel))))
@@ -399,17 +405,7 @@ export async function removeSource(
     const { error } = await readState(brainDir);
     if (error && !error.includes('ENOENT')) throw new Error(error);
     // Only paths git tracks can be staged as deletions; a file never committed just goes.
-    const trackedFiles = (
-      await git.run(brainDir, [
-        '--literal-pathspecs',
-        'ls-files',
-        '-z',
-        '--',
-        ...paths,
-      ])
-    )
-      .split('\0')
-      .filter(Boolean);
+    const trackedFiles = await tracked(git, brainDir, paths);
     for (const p of paths)
       await fs.rm(absPath(brainDir, p), {
         recursive: true,

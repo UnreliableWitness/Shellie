@@ -1,6 +1,7 @@
 /** Small git and JSON helpers the shared-brains code uses throughout. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { isRecord } from '../../../shared/guards';
 import type { GitClient } from '../../services/GitClient';
 import { EMPTY_TREE } from '../../review/reviewGit';
 
@@ -76,8 +77,7 @@ export async function withPrivateIndex(
   }
 }
 
-export const isRecord = (v: unknown): v is Record<string, unknown> =>
-  !!v && typeof v === 'object' && !Array.isArray(v);
+export { isRecord };
 
 /** The JSON value of `text`; null when it is not JSON. */
 export function parseJsonOrNull(text: string): unknown {

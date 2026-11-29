@@ -77,7 +77,7 @@ async function imageOf(page: Page, arg: unknown): Promise<PdfImage | null> {
 type OperatorList = Awaited<ReturnType<Page['getOperatorList']>>;
 
 /** The operator codes hasDrawing reads (pdf.js OPS). */
-export type DrawingOps = {
+type DrawingOps = {
   constructPath: number;
   endPath: number;
   save: number;

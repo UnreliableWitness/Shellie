@@ -1,4 +1,5 @@
-import type { WeekTime } from '../shared/time';
+import { dayKey, type WeekTime } from '../shared/time';
+import { csvField, formulaSafe } from '../shared/csv';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -7,7 +8,7 @@ const quarters = (seconds: number) => Math.round(seconds / 900) / 4;
 const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
 const cents = (n: number) => Math.round(n * 100) / 100;
 
-export type TimesheetRow = {
+type TimesheetRow = {
   key: string;
   label: string;
   project: string | null;
@@ -112,9 +113,6 @@ export function timesheet(week: WeekTime): Timesheet {
   };
 }
 
-/** Text a spreadsheet would run as a formula stays text. */
-const safe = (s: string) => (/^[=+\-@]/.test(s) ? `'${s}` : s);
-
 /** What the Booked column says. */
 export const bookedText = (r: TimesheetRow): string =>
   r.booked > 0
@@ -125,7 +123,7 @@ export const bookedText = (r: TimesheetRow): string =>
 
 /** The grid as tab-separated text, for pasting in a timesheet; tabs and line breaks in names become spaces. */
 export function timesheetTsv(t: Timesheet): string {
-  const cell = (s: string) => safe(s.replace(/[\t\r\n]+/g, ' '));
+  const cell = (s: string) => formulaSafe(s.replace(/[\t\r\n]+/g, ' '));
   const out = [
     ['Work item', 'Project', ...DAYS, 'Measured', 'Booked'].join('\t'),
   ];
@@ -142,11 +140,6 @@ export function timesheetTsv(t: Timesheet): string {
   return out.join('\n');
 }
 
-const field = (v: string | number): string => {
-  const s = typeof v === 'string' ? safe(v) : String(v);
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
-
 /**
  * One line per work item and day with anything on it: measured hours, hours booked that day (a task's whole time,
  * on its finish day), AI cost. Each number appears once, so the columns add up.
@@ -156,7 +149,7 @@ export function timesheetCsv(t: Timesheet): string {
   const date = (i: number) => {
     const d = new Date(start);
     d.setDate(d.getDate() + i);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return dayKey(d);
   };
   const out = [
     'date,project,work item,title,measured hours,booked hours,AI cost EUR',
@@ -177,7 +170,7 @@ export function timesheetCsv(t: Timesheet): string {
           b > 0 ? b : '',
           e > 0 ? e.toFixed(2) : '',
         ]
-          .map(field)
+          .map(csvField)
           .join(','),
       );
     }

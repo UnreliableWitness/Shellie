@@ -6,7 +6,11 @@
 import { withTimeout } from '../async';
 import { opencodeResultWithSession } from '../brain/opencodeResult';
 import type { Platform } from '../platform/Platform';
-import { programMissing, type runWithInput } from '../services/prSummary';
+import {
+  programMissing,
+  timedOut,
+  type runWithInput,
+} from '../services/prSummary';
 import type { TaskSessions } from './material';
 import { dreamArgs, dreamEnv, otherModels } from './opencodeDream';
 
@@ -54,8 +58,7 @@ export function settledWithin(p: Promise<unknown>, ms: number): Promise<void> {
 /** Why a run failed, as a fixed phrase: never the program's own output. */
 export function runReason(e: unknown, timeoutMs: number): string {
   if (programMissing(e)) return 'OpenCode (opencode) was not found';
-  if (/timed out/i.test((e as Error | null)?.message ?? ''))
-    return `timed out after ${timeoutMs / 60_000} min`;
+  if (timedOut(e)) return `timed out after ${timeoutMs / 60_000} min`;
   return 'OpenCode stopped';
 }
 

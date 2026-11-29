@@ -46,7 +46,7 @@ export function secondsPerDay(
 }
 
 /** Work on a task that resumes within this long is the same stretch: a coffee, a question, a look at another task. */
-export const STRETCH_GAP_MS = 30 * 60_000;
+const STRETCH_GAP_MS = 30 * 60_000;
 
 /**
  * Per day between `bounds`, the task's stretches of work in order: when each began and the seconds worked in it

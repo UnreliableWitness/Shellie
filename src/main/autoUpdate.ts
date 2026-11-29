@@ -43,7 +43,7 @@ export const STUCK_CHECK_MS = 30 * 60 * 1000;
 const SQUIRREL_FIRSTRUN = '--squirrel-firstrun';
 
 /** The subset of Electron's autoUpdater this module uses. */
-export type UpdaterLike = {
+type UpdaterLike = {
   setFeedURL(options: { url: string }): void;
   checkForUpdates(): unknown;
   quitAndInstall(): void;
@@ -63,7 +63,7 @@ export type UpdaterLike = {
 };
 
 /** What the feed offers this version; `version` is null when it is current or the release's name cannot be read. */
-export type FeedState = { upToDate: boolean; version: string | null };
+type FeedState = { upToDate: boolean; version: string | null };
 
 export type Timers = {
   setTimeout(fn: () => void, ms: number): unknown;

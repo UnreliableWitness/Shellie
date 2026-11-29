@@ -47,7 +47,7 @@ export type HomeDeps = {
   ) => void;
 };
 
-export type HomeFailureKind =
+type HomeFailureKind =
   | 'unauthorized'
   | 'unreachable'
   /** The stored token could not be read (decrypted); it has to be entered again. */

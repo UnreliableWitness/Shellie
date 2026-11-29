@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-export type WriteHit = { path: string; via: 'edit' | 'worktree-add' | 'git' };
+type WriteHit = { path: string; via: 'edit' | 'worktree-add' | 'git' };
 
 const EDIT_TOOLS: Record<string, string> = {
   Edit: 'file_path',
@@ -240,7 +240,7 @@ export function writeHitsFromOpenCodeTool(
 }
 
 /** `skipped`: bytes consumed without text (part of a line longer than the read cap). */
-export type ReadChunk = (
+type ReadChunk = (
   file: string,
   from: number,
 ) => Promise<{ text: string; size: number; skipped?: number } | null>;

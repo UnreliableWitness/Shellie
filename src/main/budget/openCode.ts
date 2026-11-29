@@ -108,6 +108,9 @@ const json = (raw: string): Record<string, unknown> => {
   }
 };
 
+/** How many answers a reader's memo keeps before it starts again. */
+const MEMO_MAX = 200;
+
 /** Reads OpenCode's SQLite database read-only; OpenCode may be writing (WAL), so a busy database waits briefly. */
 export class OpenCodeReader {
   /**
@@ -118,6 +121,22 @@ export class OpenCodeReader {
   private unchanged: { fingerprint: string; cursor: number } | null = null;
   /** A paged read in progress: the fingerprint taken at its first page and the newest cursor of its pages so far. */
   private paging: { fingerprint: string; cursor: number } | null = null;
+  /**
+   * Per `writtenPaths` folders and `since`: the files' fingerprint before its last read and the watermark it returned.
+   * A read from that watermark of unchanged files finds nothing new, so it is answered without opening the database.
+   */
+  private written = new Map<
+    string,
+    { fingerprint: string; watermark: number }
+  >();
+  /** `dreamTokens` answers per (since, until, prefix), with the files' fingerprint they were read at. */
+  private dreams = new Map<
+    string,
+    {
+      fingerprint: string;
+      value: { tokens: number; byModel: Record<string, BudgetTokens> };
+    }
+  >();
 
   constructor(
     private readonly file: string,
@@ -326,10 +345,22 @@ export class OpenCodeReader {
   ): { paths: string[]; watermark: number } {
     const none = { paths: [], watermark: sincePart };
     if (!existsSync(this.file) || dirs.length === 0) return none;
+    const key = `${dirs.join('\0')}\n${since}`;
+    // Taken before the query, so a write during it shows as a change next time.
+    const fp = fingerprint(this.file);
+    const last = this.written.get(key);
+    if (last?.fingerprint === fp && last.watermark === sincePart) return none;
+    const remember = (watermark: number) => {
+      if (this.written.size >= MEMO_MAX) this.written.clear();
+      this.written.set(key, { fingerprint: fp, watermark });
+    };
     const db = new DatabaseSync(this.file, { readOnly: true, timeout: 2000 });
     try {
       const ids = topSessions(db, dirs, since);
-      if (ids.length === 0) return none;
+      if (ids.length === 0) {
+        remember(sincePart);
+        return none;
+      }
       const tool = `(CASE WHEN json_valid(part.data) THEN json_extract(part.data, '$.tool') END)`;
       const rows = db
         .prepare(
@@ -352,6 +383,7 @@ export class OpenCodeReader {
         ))
           if (!paths.includes(hit.path)) paths.push(hit.path);
       }
+      remember(watermark);
       return { paths, watermark };
     } finally {
       db.close();
@@ -403,6 +435,21 @@ export class OpenCodeReader {
     const byModel: Record<string, BudgetTokens> = {};
     let tokens = 0;
     if (!existsSync(this.file)) return { tokens, byModel };
+    const key = `${since}\n${until}\n${titlePrefix}`;
+    // Taken before the query, so a write during it shows as a change next time.
+    const fp = fingerprint(this.file);
+    const kept = this.dreams.get(key);
+    // A copy: callers may change what they are given.
+    const copy = (v: {
+      tokens: number;
+      byModel: Record<string, BudgetTokens>;
+    }) => ({
+      tokens: v.tokens,
+      byModel: Object.fromEntries(
+        Object.entries(v.byModel).map(([m, t]) => [m, { ...t }]),
+      ),
+    });
+    if (kept?.fingerprint === fp) return copy(kept.value);
     const db = new DatabaseSync(this.file, { readOnly: true, timeout: 2000 });
     try {
       const rows = db
@@ -432,6 +479,11 @@ export class OpenCodeReader {
         t.cacheWrite1hTokens += rec.cacheWrite1hTokens;
         tokens += tokensOf(rec);
       }
+      if (this.dreams.size >= MEMO_MAX) this.dreams.clear();
+      this.dreams.set(key, {
+        fingerprint: fp,
+        value: copy({ tokens, byModel }),
+      });
       return { tokens, byModel };
     } finally {
       db.close();

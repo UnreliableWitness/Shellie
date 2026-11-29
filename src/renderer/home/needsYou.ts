@@ -1,3 +1,5 @@
+import { plural } from '../../shared/text';
+
 /**
  * What waits for the owner, as Home's Needs you list says it: one row per thing, most urgent first (the kind's
  * order), the oldest first within a kind. Data only: each row says where its button leads, the card acts on it.
@@ -11,7 +13,7 @@ export type NeedKind =
   | 'brain'
   | 'news';
 
-export type NeedTo =
+type NeedTo =
   | { kind: 'settings'; connectionId?: string }
   | { kind: 'task'; taskId: string }
   | { kind: 'finish'; taskId: string }
@@ -125,7 +127,7 @@ export function needsYou(i: NeedsInput): NeedRow[] {
     ...i.dreams.map((d): NeedRow => ({
       key: `dream:${d.repoId}`,
       kind: 'dream',
-      text: `${d.repoName}’s sessions taught ${d.proposals} ${d.proposals === 1 ? 'thing' : 'things'}`,
+      text: `${d.repoName}’s sessions taught ${plural(d.proposals, 'thing')}`,
       since: d.at,
       action: 'Review',
       to: { kind: 'dream', repoId: d.repoId, hideKey: d.hideKey },

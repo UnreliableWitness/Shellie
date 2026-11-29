@@ -641,22 +641,10 @@
   gap: 8px;
   padding: 12px;
 }
-.brain-tab-head {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-}
 .brain-tab.is-over {
   outline: 1px dashed var(--accent);
   outline-offset: -4px;
   background: var(--bg-hover);
-}
-.brain-tab-index {
-  flex: none;
-  max-height: 30%;
-  background: var(--bg-card);
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-1);
 }
 /* A task's Brain tab as a guide: one centred column, a head, then the three steps. An open page takes the full width. */
 .brain-tab {
@@ -971,7 +959,6 @@
 }
 
 /* Browsing: cards, sections, the page view. */
-.brain-wiki,
 .brain-page {
   display: flex;
   flex-direction: column;

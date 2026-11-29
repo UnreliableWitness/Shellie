@@ -1,6 +1,6 @@
 import type { Terminal } from '@xterm/xterm';
 
-export type ClipboardAction = 'copy' | 'cut' | 'paste' | 'passthrough';
+type ClipboardAction = 'copy' | 'cut' | 'paste' | 'passthrough';
 
 export type KeyLike = Pick<
   KeyboardEvent,

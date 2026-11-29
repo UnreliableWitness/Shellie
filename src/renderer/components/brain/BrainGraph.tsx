@@ -8,6 +8,7 @@ import {
   seedLayout,
   settleLayout,
 } from './pageGraph';
+import { plural } from '../../../shared/text';
 
 const HEIGHT = 300;
 /** Pages named without hovering: the most linked ones. */
@@ -173,7 +174,7 @@ export function BrainGraph({
           {graph.nodes.length < graph.total
             ? `${graph.nodes.length} of ${graph.total} pages`
             : `${graph.total} pages`}{' '}
-          · {graph.links.length} {graph.links.length === 1 ? 'link' : 'links'}
+          · {plural(graph.links.length, 'link')}
         </strong>
         {types.map((t) => (
           <span key={t} className="muted">

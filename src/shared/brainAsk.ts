@@ -2,6 +2,7 @@
 
 import type { AskStep } from './askProgress';
 import type { BrainAgent } from './brain';
+import { oneLine } from './text';
 
 /** The questions the task's Brain tab offers; "this" is the task's work item (askWithContext). */
 export const ASK_SUGGESTIONS = [
@@ -13,9 +14,7 @@ export const ASK_SUGGESTIONS = [
 /** A question reads a handful of pages: far less than a job's ten minutes. */
 export const ASK_TIMEOUT_MS = 180_000;
 
-export type AskContext = { workItemId: string | null; title: string };
-
-const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
+type AskContext = { workItemId: string | null; title: string };
 
 /** The question on one line, then what "this" means: the task's work item, else the task. */
 export function askWithContext(question: string, c: AskContext): string {
@@ -88,7 +87,7 @@ export function linkCited(
     .join('\n');
 }
 
-export type BrainAnswer = {
+type BrainAnswer = {
   /** The agent's session, to follow up on or to continue in the brain terminal; null when the run named none. */
   sessionId: string | null;
   /** Markdown. */
@@ -112,7 +111,7 @@ export type BrainAnswer = {
 };
 
 /** Why a question was not run: the brain's daily token cap, or its jobs being held. */
-export type AskRefusal = 'cap' | 'held';
+type AskRefusal = 'cap' | 'held';
 
 export type AskOutcome =
   | { ok: true; answer: BrainAnswer }

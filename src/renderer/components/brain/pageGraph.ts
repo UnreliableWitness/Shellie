@@ -17,7 +17,7 @@ export type GraphNode = {
 };
 
 /** The pages and the links between them, links as node indexes, each pair once. */
-export type PageGraph = {
+type PageGraph = {
   nodes: GraphNode[];
   links: [number, number][];
   /** All pages, drawn or not. */

@@ -8,7 +8,7 @@ const REPORTS = /\x1b\[[IO]|\x1b\[<[0-9;]*[Mm]|\x1b\[M[\s\S]{3}/g;
  * rule: any key since the last Enter or Ctrl+C counts, arrows too (Up recalls an earlier prompt, Esc opens a picker),
  * so Shellie never types into a box that holds anything. Only focus and mouse reports are not keys.
  */
-export function pendingAfter(pending: boolean, data: string): boolean {
+function pendingAfter(pending: boolean, data: string): boolean {
   const keys = data.replace(REPORTS, '');
   if (!keys) return pending;
   const end = Math.max(keys.lastIndexOf('\r'), keys.lastIndexOf('\x03'));

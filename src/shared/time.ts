@@ -1,19 +1,22 @@
 import { z } from 'zod';
+import { TOOL_NAME, type AgentTool } from './agentTools';
 import type { Task } from './types';
+
+export { AGENT_TOOLS, type AgentTool } from './agentTools';
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** Local calendar day as 'YYYY-MM-DD'. */
+export function dayKey(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
 
 /** [startMs, endMs] as epoch milliseconds. */
 export type Interval = [startMs: number, endMs: number];
 
-export type AgentTool = 'claude-code' | 'copilot-cli' | 'opencode';
-export const AGENT_TOOLS: AgentTool[] = [
-  'claude-code',
-  'copilot-cli',
-  'opencode',
-];
-
+/** The time pages' tool names: OpenCode's time is estimated from its session activity. */
 export const TOOL_LABEL: Record<AgentTool, string> = {
-  'claude-code': 'Claude Code',
-  'copilot-cli': 'Copilot CLI',
+  ...TOOL_NAME,
   opencode: 'OpenCode est.',
 };
 

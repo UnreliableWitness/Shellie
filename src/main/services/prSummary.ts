@@ -4,7 +4,8 @@ import { PR_JOB_TITLE, type PrSummaryModel } from '../../shared/prDraft';
 import { clip } from '../../shared/text';
 import type { Turn } from '../brain/sessionDigest';
 import type { Command } from '../platform/Platform';
-import { killTree } from './GitClient';
+import { opencodePermission } from '../secrets/deny';
+import { killTree } from '../platform';
 
 /**
  * The "what changed and why" of a draft pull request (#111), written at Finish. This module is the headless writer
@@ -133,7 +134,7 @@ export function prOpencodeEnv(
           ? {
               read: {
                 '*': 'allow',
-                ...Object.fromEntries(denyRead.map((p) => [p, 'deny'])),
+                ...opencodePermission([...denyRead]).read,
               },
             }
           : {}),
@@ -246,6 +247,10 @@ export function programMissing(e: unknown): boolean {
     )
   );
 }
+
+/** Whether a failed run ran out of time: its error says it timed out. */
+export const timedOut = (e: unknown): boolean =>
+  /timed out/i.test((e as Error | null)?.message ?? '');
 
 /** A run that exited non-zero: the message as before, plus the exit code and what the program printed on stdout. */
 export class ExitError extends Error {

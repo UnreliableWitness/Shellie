@@ -25,10 +25,7 @@ const newestFirst = (a: BrainJob, b: BrainJob) =>
   when(b).localeCompare(when(a));
 
 /** What a job's status says on its row. */
-export function jobReason(
-  job: BrainJob,
-  queuePaused: 'cap' | null,
-): WaitReason {
+function jobReason(job: BrainJob, queuePaused: 'cap' | null): WaitReason {
   switch (job.status) {
     case 'queued':
       return queuePaused === 'cap' ? CAP : { kind: 'queued', text: 'queued' };

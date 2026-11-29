@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import { trackBrain } from './brainActions';
 
-export type NavEntry = { path: string; anchor?: string };
+type NavEntry = { path: string; anchor?: string };
 
 /**
  * Where the reader is inside a brain view: null on the lists, else a page or source, with back and forward over

@@ -5,6 +5,7 @@ import {
   type ConvertOptions,
   type Converted,
 } from './types';
+import { attr, decode, parseRels, resolve, type Rel } from './ooxml';
 
 /** Rows kept per sheet, and columns per row; the rest is counted in a note. */
 export const MAX_ROWS = 500;
@@ -12,25 +13,6 @@ export const MAX_COLS = 50;
 
 /** Limits tests may lower: the decompressed size of one XML part the converter is willing to read. */
 export const limits = { partBytes: 64 * 1024 * 1024 };
-
-function decode(s: string): string {
-  return s
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, h) =>
-      String.fromCodePoint(parseInt(h, 16)),
-    )
-    .replace(/&amp;/g, '&');
-}
-
-/** An attribute's value, in double or single quotes. */
-function attr(tag: string, name: string): string | null {
-  const m = new RegExp(`\\s${name}=(?:"([^"]*)"|'([^']*)')`).exec(tag);
-  return m ? decode(m[1] ?? m[2]) : null;
-}
 
 /** An element name with an optional namespace prefix (`c`, `x:c`), for building patterns. */
 const el = (name: string) => `(?:[A-Za-z0-9_]+:)?${name}`;
@@ -65,28 +47,6 @@ const DATE1904 = new RegExp(
   `<${el('workbookPr')}\\s[^<>]*\\bdate1904=["'](1|true)["']`,
 );
 const BLIP = /<a:blip\s[^<>]*\br:embed=(?:"([^"]*)"|'([^']*)')/g;
-
-type Rel = { id: string; type: string; target: string; mode: string | null };
-
-function parseRels(xml: string): Rel[] {
-  return [...xml.matchAll(/<Relationship\s[^<>]*>/g)].flatMap((m) => {
-    const id = attr(m[0], 'Id');
-    const type = attr(m[0], 'Type');
-    const target = attr(m[0], 'Target');
-    const mode = attr(m[0], 'TargetMode');
-    return id && type && target ? [{ id, type, target, mode }] : [];
-  });
-}
-
-function resolve(fromDir: string, target: string): string {
-  if (target.startsWith('/')) return target.slice(1);
-  const parts = fromDir.split('/').filter(Boolean);
-  for (const seg of target.split('/')) {
-    if (seg === '..') parts.pop();
-    else if (seg !== '.') parts.push(seg);
-  }
-  return parts.join('/');
-}
 
 const dirOf = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf('/')));
 const fileOf = (p: string) => p.slice(p.lastIndexOf('/') + 1);

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { BrainView } from '../../../../shared/brain';
+import { brainModel, type BrainView } from '../../../../shared/brain';
 import { api } from '../../../api';
 
 const CLAUDE: { id: string; label: string }[] = [
@@ -45,7 +45,7 @@ export function ModelPicker({
     };
   }, [opencode]);
 
-  const own = opencode ? brain.options.opencodeModel : brain.options.model;
+  const own = brainModel(brain);
   const options = opencode
     ? [
         {

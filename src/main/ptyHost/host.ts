@@ -1,4 +1,5 @@
 import type { IPty, IPtyForkOptions, IWindowsPtyForkOptions } from 'node-pty';
+import { errorMessage } from '../../shared/errors';
 import { ExitError, runWithInput } from '../services/prSummary';
 import type { FromHost, ToHost } from './protocol';
 
@@ -13,9 +14,6 @@ export type PtyModule = {
 
 /** How often a run's lines are sent to main. */
 const LINES_EVERY_MS = 250;
-
-const message = (e: unknown): string =>
-  e instanceof Error ? e.message : String(e);
 
 /**
  * The pty host's message handling (src/ptyHost.ts runs it in a utility process): starts ptys and headless runs and
@@ -46,7 +44,7 @@ export function createPtyHost(
         ...(process.platform === 'win32' ? { useConptyDll: true } : {}),
       });
     } catch (e) {
-      post({ t: 'spawnError', n: m.n, message: message(e) });
+      post({ t: 'spawnError', n: m.n, message: errorMessage(e) });
       return;
     }
     procs.set(m.n, proc);
@@ -123,7 +121,7 @@ export function createPtyHost(
               post({
                 t: 'runError',
                 n: m.n,
-                message: message(e),
+                message: errorMessage(e),
                 ...(typeof code === 'string' ? { code } : {}),
                 ...(e instanceof ExitError
                   ? { exit: { exitCode: e.exitCode, stdout: e.stdout } }

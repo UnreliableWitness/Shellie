@@ -3,13 +3,13 @@ import type { Telemetry } from './AppInsightsClient';
 import { perf, type PerfStats } from './perf';
 
 /** What Electron's `app.getAppMetrics()` gives per process; only the fields used here. */
-export type ProcessMetric = {
+type ProcessMetric = {
   type: string;
   cpu: { percentCPUUsage: number };
   memory: { workingSetSize: number };
 };
 
-export type HealthDeps = {
+type HealthDeps = {
   /** Read at each report: telemetry is replaced once its client is set up. */
   telemetry: () => Telemetry;
   appMetrics: () => ProcessMetric[];

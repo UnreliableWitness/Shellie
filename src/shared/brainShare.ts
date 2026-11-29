@@ -34,7 +34,7 @@ export const SHARED_FIELDS = [
   'lastDigestAt',
   'templatesVersion',
 ] as const;
-export type SharedField = (typeof SHARED_FIELDS)[number];
+type SharedField = (typeof SHARED_FIELDS)[number];
 
 /** brain/shared.json: brain facts every machine shares, with a timestamp per field for the merge. */
 export const SharedFactsSchema = z.object({
@@ -253,7 +253,7 @@ export type BrainActivityEntry = {
   pages: { path: string; added: boolean }[];
   morePages: number;
 };
-export const BRAIN_ACTIVITY_KINDS = [
+const BRAIN_ACTIVITY_KINDS = [
   'created',
   'shared',
   'joined',

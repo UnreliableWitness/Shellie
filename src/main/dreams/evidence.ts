@@ -5,6 +5,7 @@
 
 import type { DreamEvidenceWho } from '../../shared/dreams';
 import type { TurnAt } from '../sessions/claudeTranscript';
+import { oneLine } from '../../shared/text';
 
 /** A digest's speaker label (`**Developer:**`, `**Claude:**`, `**Agent:**`), as `sessionDigest` writes it. */
 const LABEL = /\*\*(?:Developer|Claude|Agent):\*\*/;
@@ -23,8 +24,6 @@ const PAIRS: readonly (readonly [string, string])[] = [
 const MIN_LENGTH = 12;
 const MIN_WORDS = 3;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
-
-const collapse = (s: string): string => s.replace(/\s+/g, ' ').trim();
 
 /** Strips quotation marks around the whole quote, only as a matching pair (never a lone apostrophe). */
 function unwrap(q: string): string {
@@ -45,7 +44,7 @@ export function cleanQuote(quote: string): string {
   q = q.replace(new RegExp(`^${LABEL.source}`), '');
   const inner = LABEL.exec(q);
   if (inner) q = q.slice(0, inner.index);
-  return collapse(unwrap(q));
+  return oneLine(unwrap(q));
 }
 
 const words = (q: string): number =>
@@ -80,7 +79,7 @@ export function quoteWho(
   if (q.length < MIN_LENGTH || words(q) < MIN_WORDS) return 'unknown';
   const turns = sessions.flat();
   const inside = (pick: (t: TurnAt) => boolean) =>
-    turns.some((t) => pick(t) && containsWords(collapse(t.text), q));
+    turns.some((t) => pick(t) && containsWords(oneLine(t.text), q));
   if (inside((t) => t.who === 'Developer')) return 'you';
   if (inside((t) => t.who !== 'Developer')) return 'agent';
   return 'unknown';

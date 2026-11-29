@@ -70,7 +70,7 @@ export function createBookHooks(d: {
         return;
       // Pages are judged from the pages themselves: readBook has none to tell it a book from nothing.
       const pages = await readPages(b.path).catch(() => []);
-      if (!pages.length || (await readBook(b.path))) return;
+      if (!pages.length || (await readBook(b.path, pages))) return;
       // Judged after the reads and queued in the same turn, so nothing queues in between.
       if (pending(id) || settling.has(id)) return;
       d.runner().enqueue(id, 'sync', null, { background: true });

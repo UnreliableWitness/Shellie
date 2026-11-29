@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react';
 import type { OwnPrice, Rate, UnpricedModel } from '../../shared/usage';
 import { OFFICIAL_USD_TO_EUR } from '../../shared/usage';
 import { api, saveSettings, tryInvoke } from '../api';
-import { useLiveQuery, NO_SUBSCRIBE } from '../hooks/useLiveQuery';
+import { useLiveQuery } from '../hooks/useLiveQuery';
 import { useStore } from '../store';
 import { SettingRow } from './settings/SettingRow';
 import { Failed, Loading } from './ui/LoadState';
+import { plural } from '../../shared/text';
 
 type Prices = { own: OwnPrice[]; usdToEur: number };
 const FIELDS = [
@@ -193,7 +194,7 @@ export function PricesPart() {
         ) : (
           <>
             <p className="small text-warn">
-              {`Without a price · ${waiting.length} ${waiting.length === 1 ? 'model' : 'models'}`}
+              {`Without a price · ${plural(waiting.length, 'model')}`}
             </p>
             <ul className="prices-list">
               {waiting.map((m) => (

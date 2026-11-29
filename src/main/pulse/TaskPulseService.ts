@@ -8,7 +8,7 @@ import { AdoError, type AdoClient } from '../services/AdoClient';
 import { JsonFileStore } from '../usage/JsonFileStore';
 import { pickPr, toPrPulse } from './prPulse';
 
-export type PulseTarget = {
+type PulseTarget = {
   connectionId: string;
   project: string;
   repo: string;

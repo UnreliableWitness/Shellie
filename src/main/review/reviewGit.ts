@@ -26,7 +26,7 @@ export class NoBaseError extends Error {
 }
 
 /** `to: null` is the working tree (staged and unstaged together). */
-export type DiffRange = { from: string; to: string | null };
+type DiffRange = { from: string; to: string | null };
 
 /** Root-relative, inside the worktree: no absolute paths, no `..`, no NUL. */
 export function assertRelPath(p: string): void {
@@ -222,34 +222,41 @@ async function hashes(
   return m;
 }
 
+/** The working tree's untracked files (none for a committed range); a nested repo shows as a folder with a trailing slash and has no diff. */
+async function untrackedPaths(
+  git: GitClient,
+  worktree: string,
+  range: DiffRange,
+): Promise<string[]> {
+  if (range.to !== null) return [];
+  const out = await git.run(worktree, [
+    '--no-optional-locks',
+    '-c',
+    'core.quotepath=off',
+    'ls-files',
+    '-z',
+    '--others',
+    '--exclude-standard',
+  ]);
+  return out.split('\0').filter((p) => p && !p.endsWith('/'));
+}
+
 export async function listFiles(
   git: GitClient,
   worktree: string,
   range: DiffRange,
 ): Promise<ReviewFile[]> {
   const refs = range.to === null ? [range.from] : [range.from, range.to];
-  const [ns, num, others] = await Promise.all([
+  const [ns, num, untracked] = await Promise.all([
     git.run(worktree, [...DIFF, '--name-status', ...refs, '--']),
     git.run(worktree, [...DIFF, '--numstat', ...refs, '--']),
-    range.to === null
-      ? git.run(worktree, [
-          '--no-optional-locks',
-          '-c',
-          'core.quotepath=off',
-          'ls-files',
-          '-z',
-          '--others',
-          '--exclude-standard',
-        ])
-      : Promise.resolve(''),
+    untrackedPaths(git, worktree, range),
   ]);
   const stats = parseNumstat(num);
   const files: Omit<ReviewFile, 'hash'>[] = parseNameStatus(ns).map((r) => ({
     ...r,
     ...(stats.get(r.path) ?? { added: 0, removed: 0, binary: false }),
   }));
-  // A nested repo shows as a folder with a trailing slash; it has no diff.
-  const untracked = others.split('\0').filter((p) => p && !p.endsWith('/'));
   const untrackedStatsList = await Promise.all(
     untracked.map((p) => untrackedStats(worktree, p).catch(() => null)),
   );
@@ -303,24 +310,11 @@ export async function countFiles(
   range: DiffRange,
 ): Promise<number> {
   const refs = range.to === null ? [range.from] : [range.from, range.to];
-  const [ns, others] = await Promise.all([
+  const [ns, untracked] = await Promise.all([
     git.run(worktree, [...DIFF, '--name-status', ...refs, '--']),
-    range.to === null
-      ? git.run(worktree, [
-          '--no-optional-locks',
-          '-c',
-          'core.quotepath=off',
-          'ls-files',
-          '-z',
-          '--others',
-          '--exclude-standard',
-        ])
-      : Promise.resolve(''),
+    untrackedPaths(git, worktree, range),
   ]);
-  const untracked = others
-    .split('\0')
-    .filter((p) => p && !p.endsWith('/')).length;
-  return parseNameStatus(ns).length + untracked;
+  return parseNameStatus(ns).length + untracked.length;
 }
 
 export async function listCommits(

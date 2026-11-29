@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { parse, stringify } from 'yaml';
 import { SourceTypeSchema, type SourceType } from '../../shared/brain';
 
-export type SourceFrontmatter = {
+type SourceFrontmatter = {
   source_url: string;
   ingested_at: string;
   content_type: SourceType;

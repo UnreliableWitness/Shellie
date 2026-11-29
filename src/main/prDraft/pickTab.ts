@@ -18,7 +18,7 @@ export type TabCandidate = {
   activity: TabView | null;
 };
 
-export type Verdict = 'ok' | 'none' | 'stale' | 'busy' | 'typing';
+type Verdict = 'ok' | 'none' | 'stale' | 'busy' | 'typing';
 
 /** Whether Shellie may type into the tab now, else what stops it; the one rule for picking a tab and for typing. */
 export function tabVerdict(c: TabCandidate, now: number): Verdict {
@@ -59,7 +59,7 @@ export function pickTab(
   return { reason: 'no-tab' };
 }
 
-export type SendVerdict = 'ok' | 'none' | 'busy' | 'typing';
+type SendVerdict = 'ok' | 'none' | 'busy' | 'typing';
 
 /**
  * Whether a line may be typed into the tab's prompt for the person to send (an answer from the brain): tabVerdict

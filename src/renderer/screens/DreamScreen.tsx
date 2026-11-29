@@ -33,6 +33,7 @@ import {
 } from '../components/dreams/dreamWords';
 import { spacedNumber } from '../components/dreams/folders';
 import { useDreamsState } from '../components/dreams/useDreams';
+import { useBusyCall } from '../hooks/useBusyCall';
 import {
   DreamAsk,
   adjustingSentence,
@@ -128,14 +129,13 @@ function Review({
   }, [proposalId, proposals]);
   const chosen =
     proposals.find((p) => p.id === chosenId) ?? proposals[0] ?? null;
-  // The call under way: `open` or `discard`.
-  const [busy, setBusy] = useState<string | null>(null);
+  // The call under way (`open` or `discard`), and what the last one failed with.
+  const { busy, setBusy, error, setError, call } = useBusyCall();
   // A Drop or Undo asked for: its buttons stay off until the view main sends shows it (or the call fails).
   const [pendingDrop, setPendingDrop] = useState<{
     id: string;
     dropped: boolean;
   } | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   // What main refused the push for (a stored secret in the branch, or a branch it could not check), until answered.
   const [leak, setLeak] = useState<string | null>(null);
@@ -267,18 +267,6 @@ function Review({
   );
   // The ask being worked on (one per result): what it changes must not change under it.
   const adjusting = adjustingSentence(result);
-
-  const call = async (key: string, fn: () => Promise<void>) => {
-    setBusy(key);
-    setError(null);
-    try {
-      await fn();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy((b) => (b === key ? null : b));
-    }
-  };
 
   const drop = async (p: DreamProposal, dropped: boolean) => {
     setPendingDrop({ id: p.id, dropped });

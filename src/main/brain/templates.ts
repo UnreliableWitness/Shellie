@@ -2,7 +2,7 @@
 export const TEMPLATES_VERSION = 10;
 
 /** `path` is relative to the brain folder, with forward slashes. */
-export type TemplateFile = {
+type TemplateFile = {
   path: string;
   content: string;
   /** Managed files are kept in step with the app (diffed and updated); seeded ones are written once at scaffold time and are the brain's own afterwards. */

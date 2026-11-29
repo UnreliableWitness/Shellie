@@ -28,11 +28,7 @@ export type VerifyHome = (
   project: string,
 ) => Promise<{ user: string; project: string }>;
 
-export const verifyWithAdo: VerifyHome = async (
-  organizationUrl,
-  pat,
-  project,
-) => {
+const verifyWithAdo: VerifyHome = async (organizationUrl, pat, project) => {
   const client = new AdoClient(organizationUrl, async () => pat);
   const who = await client.verify(project);
   const found = (await client.projects()).find(

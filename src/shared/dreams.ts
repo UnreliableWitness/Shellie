@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import { isOpencodeModel } from './brain';
-import { plural } from './text';
+import { oneLine, plural } from './text';
 
 /** The title every dream session carries, so the job and its sessions can be told apart from normal work. */
 export const DREAM_JOB_TITLE = 'Shellie dream';
 
-export const DreamLimitSchema = z.discriminatedUnion('kind', [
+const DreamLimitSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('tokens'), perDay: z.number().int().min(1) }),
   z.object({ kind: z.literal('eur'), perDay: z.number().positive() }),
   z.object({ kind: z.literal('none') }),
@@ -57,7 +57,6 @@ export const DreamRepoSchema = z.object({
   on: z.boolean(),
   folders: z.array(DreamFolderSchema),
 });
-export type DreamRepo = z.infer<typeof DreamRepoSchema>;
 
 const ModelSchema = z.string().refine(isOpencodeModel, 'a provider/model');
 
@@ -272,7 +271,7 @@ export const DREAM_PROPOSAL_KINDS = [
 export type DreamProposalKind = (typeof DREAM_PROPOSAL_KINDS)[number];
 
 /** Who said a quote, as Shellie found it in the task's turns (`src/main/dreams/evidence.ts`). */
-export const DreamEvidenceWhoSchema = z.enum(['you', 'agent', 'unknown']);
+const DreamEvidenceWhoSchema = z.enum(['you', 'agent', 'unknown']);
 export type DreamEvidenceWho = z.infer<typeof DreamEvidenceWhoSchema>;
 
 export const DreamEvidenceSchema = z.object({
@@ -293,7 +292,7 @@ export const DREAM_QUOTE_MAX = 600;
  * One ask the developer made about a proposal on the dream's page (`dream:adjust`) and what came of it: a change
  * to the proposal's files, or only an answer.
  */
-export const DreamAdjustmentSchema = z.object({
+const DreamAdjustmentSchema = z.object({
   ask: z.string(),
   /** The text the developer had selected when asking. */
   quote: z.string().optional(),
@@ -357,7 +356,7 @@ export const DreamAdjustmentSchema = z.object({
 export type DreamAdjustment = z.infer<typeof DreamAdjustmentSchema>;
 
 /** An ask that is being worked on, as the result names it. */
-export type DreamAsking = {
+type DreamAsking = {
   proposalId: string;
   ask: string;
   quote?: string;
@@ -410,7 +409,7 @@ export function endAsk(
 export const askEndedBadly = (a: DreamAdjustment): boolean =>
   a.outcome === 'stopped' || a.outcome === 'failed';
 
-export const DreamProposalSchema = z.object({
+const DreamProposalSchema = z.object({
   id: z.string(),
   kind: z.enum(DREAM_PROPOSAL_KINDS),
   title: z.string(),
@@ -424,7 +423,7 @@ export const DreamProposalSchema = z.object({
 });
 export type DreamProposal = z.infer<typeof DreamProposalSchema>;
 
-export const DreamResultSchema = z.object({
+const DreamResultSchema = z.object({
   id: z.string(),
   repoId: z.string(),
   branch: z.string(),
@@ -529,7 +528,7 @@ export const DreamJournalEntrySchema = z.object({
 });
 export type DreamJournalEntry = z.infer<typeof DreamJournalEntrySchema>;
 
-export const DreamSightingSchema = z.object({
+const DreamSightingSchema = z.object({
   at: z.string(),
   note: z.string(),
   taskId: z.string(),
@@ -537,7 +536,7 @@ export const DreamSightingSchema = z.object({
 });
 export type DreamSighting = z.infer<typeof DreamSightingSchema>;
 
-export const DreamRejectionSchema = z.object({
+const DreamRejectionSchema = z.object({
   at: z.string(),
   title: z.string(),
   why: z.string(),
@@ -548,7 +547,7 @@ export type DreamRejection = z.infer<typeof DreamRejectionSchema>;
  * A result opened as a task whose task is not made yet (`dream:openAsTask`): its branch, the kept proposals' count and
  * titles. `tasks:create` with `fromDream` makes the task on that branch and clears it; Leave the branch clears it too.
  */
-export const DreamOpenedSchema = z.object({
+const DreamOpenedSchema = z.object({
   dreamId: z.string(),
   branch: z.string(),
   at: z.string(),
@@ -658,9 +657,6 @@ export type DreamView = {
   /** Newest first. */
   journal: DreamJournalEntry[];
 };
-
-/** A quote on one line, without what would end the line or read as markup of its own. */
-const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
 /** A path as a code span: on one line, and without a backtick that would end the span (a model wrote the path). */
 const codeSpan = (file: string): string =>

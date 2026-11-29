@@ -1,4 +1,3 @@
-import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { z } from 'zod';
 import {
@@ -10,7 +9,7 @@ import {
   type Origin,
   type SharedFacts,
 } from '../../../shared/brainShare';
-import { readTextIfExists, writeAtomic } from '../../fsRetry';
+import { readTextIfExists, writeJsonAtomic } from '../../fsRetry';
 import { parseJsonOrNull } from './gitUtil';
 
 const fileOf = (dir: string, name: string) => path.join(dir, 'brain', name);
@@ -25,14 +24,8 @@ async function read<T>(
   return text === null ? null : schema.parse(JSON.parse(text));
 }
 
-async function write(dir: string, name: string, value: unknown): Promise<void> {
-  await mkdir(path.join(dir, 'brain'), { recursive: true });
-  await writeAtomic(
-    fileOf(dir, name),
-    `${JSON.stringify(value, null, 2)}\n`,
-    `.${process.pid}.tmp`,
-  );
-}
+const write = (dir: string, name: string, value: unknown): Promise<void> =>
+  writeJsonAtomic(fileOf(dir, name), value);
 
 export const readOrigin = (dir: string): Promise<Origin | null> =>
   read(dir, 'origin.json', OriginSchema);

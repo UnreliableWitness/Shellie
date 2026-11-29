@@ -27,7 +27,7 @@ type ReviewChannels =
   | 'review:discard'
   | 'review:watch';
 
-export type ReviewHandlerDeps = {
+type ReviewHandlerDeps = {
   taskById: (id: string) => Task;
   review: ReviewService;
   docsWatcher: DocsWatcher;

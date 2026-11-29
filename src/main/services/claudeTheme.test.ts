@@ -63,6 +63,20 @@ describe('readClaudeTheme', () => {
     writeFileSync(path.join(d, 'settings.json'), 'not json');
     expect(readClaudeTheme({ CLAUDE_CONFIG_DIR: d })).toBe('light');
   });
+
+  it('reads a file again only when its size or mtime changed', () => {
+    const d = dir();
+    const file = path.join(d, 'settings.json');
+    writeFileSync(file, '{"theme":"dark-ansi"}');
+    utimesSync(file, 1_000_000, 1_000_000);
+    expect(readClaudeTheme({ CLAUDE_CONFIG_DIR: d })).toBe('dark-ansi');
+    // Same size and mtime: the kept theme, not the file.
+    writeFileSync(file, '{"theme":"lite-ansi"}');
+    utimesSync(file, 1_000_000, 1_000_000);
+    expect(readClaudeTheme({ CLAUDE_CONFIG_DIR: d })).toBe('dark-ansi');
+    utimesSync(file, 1_000_001, 1_000_001);
+    expect(readClaudeTheme({ CLAUDE_CONFIG_DIR: d })).toBe('lite-ansi');
+  });
 });
 
 describe('claudeThemeSettingsFile', () => {

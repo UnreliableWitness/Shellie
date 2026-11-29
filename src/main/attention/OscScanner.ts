@@ -5,7 +5,7 @@ import {
   clampMessage,
 } from '../../shared/attention';
 
-export type ScanEvent =
+type ScanEvent =
   | { type: 'probe' }
   | { type: 'status'; fields: Record<string, string> }
   | { type: 'bell' };

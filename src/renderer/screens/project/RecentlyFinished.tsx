@@ -3,12 +3,9 @@ import { tasksOfProject } from '../../../shared/projectGraph';
 import type { Connection } from '../../../shared/types';
 import { api, tryInvoke } from '../../api';
 import { Band } from '../../components/home/Band';
-import { eur, taskLabel } from '../../format';
+import { eur, shortDate, taskLabel } from '../../format';
 import { useTaskCosts } from '../../hooks/useTaskCosts';
 import { useStore } from '../../store';
-
-const shortDate = (iso: string) =>
-  new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 
 /** How many finished tasks the card lists. */
 const RECENT = 5;

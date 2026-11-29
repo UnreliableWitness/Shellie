@@ -87,7 +87,7 @@ export function useReading(): BrainReading[] {
   return useMemo(() => reading.map(readingOf), [reading]);
 }
 
-export type OpenFrom = 'home' | 'notice' | 'task' | 'list';
+type OpenFrom = 'home' | 'notice' | 'task' | 'list';
 export type OpenWhy = ReadingUpNext['why'] | 'foundations' | 'later';
 
 /** A piece opened from the reading list or one of its nudges: where from, why it was listed, and what it is. */

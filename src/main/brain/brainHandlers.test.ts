@@ -1537,7 +1537,7 @@ describe('brain handlers', () => {
       return v;
     };
 
-    it('lists open conflicts, then parks one and brings it back', async () => {
+    it('lists open conflicts, then parks one', async () => {
       const v = await withFinding();
       expect((await h['brain:conflicts'](v.id)).open.map((c) => c.id)).toEqual([
         conflict.id,
@@ -1549,8 +1549,6 @@ describe('brain handlers', () => {
         id: conflict.id,
         question: 'Which date?',
       });
-      await h['brain:unpark'](v.id, conflict.id);
-      expect((await h['brain:conflicts'](v.id)).open).toHaveLength(1);
     });
 
     it('settle records the decision as pending and queues one settle job for it', async () => {

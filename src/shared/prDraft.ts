@@ -10,7 +10,7 @@ export const PR_JOB_TITLE = 'Shellie PR description';
 export const PR_SUMMARY_MODELS = ['sonnet', 'haiku'] as const;
 export type PrSummaryModel = (typeof PR_SUMMARY_MODELS)[number];
 
-export type PrDraftStatus =
+type PrDraftStatus =
   | 'asking-tab'
   | 'tab-blocked'
   | 'writing'

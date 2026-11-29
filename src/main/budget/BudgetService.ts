@@ -12,6 +12,7 @@ import { taskWorkspaces } from '../../shared/workspaces';
 import { isInside } from '../paths';
 import { OFFICIAL_RATES } from '../pricing/officialRates';
 import { modelLabeler } from '../pricing/RateTable';
+import { tabSessionIds } from '../sessions/taskTabs';
 import type { BudgetStore } from './BudgetStore';
 import type { ClaudeTranscriptReader } from './claudeTranscripts';
 import type { OpenCodeRead } from './openCodeRemote';
@@ -26,7 +27,7 @@ const ALERT_TEXT: Record<AlertKind, string> = {
   at100: 'used up',
 };
 
-export type BudgetServiceDeps = {
+type BudgetServiceDeps = {
   store: BudgetStore;
   claude: { read: ClaudeTranscriptReader['read'] };
   openCode: { read: OpenCodeRead };
@@ -146,13 +147,7 @@ export function inShellieFor(
 ): () => (r: BudgetRecord) => boolean {
   return () => {
     const all = tasks();
-    const tabs = new Set(
-      all.flatMap((t) =>
-        [...t.terminals, ...t.closedTerminals].flatMap((x) =>
-          x.sessionId ? [x.sessionId] : [],
-        ),
-      ),
-    );
+    const tabs = new Set(all.flatMap(tabSessionIds));
     let extra: Set<string> | null = null;
     const worktrees = all.flatMap((t) =>
       taskWorkspaces(t).flatMap((w) =>

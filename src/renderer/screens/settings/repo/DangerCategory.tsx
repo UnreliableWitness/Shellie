@@ -10,20 +10,15 @@ import { useStore } from '../../../store';
 
 export function DangerCategory({ repo, title }: { repo: Repo; title: string }) {
   const notify = useStore((s) => s.notify);
-  const setRepos = useStore((s) => s.setRepos);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const remove = async () => {
     setBusy(true);
-    // A repo with open tasks is refused; the error shows as a notice.
-    const ok = await tryInvoke(async () => {
-      await api().invoke('repos:remove', repo.id);
-      return true;
-    }, notify);
+    // A repo with open tasks is refused; the error shows as a notice. The store follows the repos:changed broadcast.
+    await tryInvoke(() => api().invoke('repos:remove', repo.id), notify);
     setBusy(false);
     setConfirming(false);
-    if (ok) setRepos(await api().invoke('repos:list'));
   };
 
   return (

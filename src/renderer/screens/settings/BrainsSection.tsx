@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { AgentsDetected } from '../../../shared/agents';
 import {
+  agentReady,
   BRAIN_AGENT_LABELS,
   isOpencodeModel,
-  opencodeReady,
   writeReady,
   type Brain,
   type BrainAgent,
@@ -456,7 +456,7 @@ function BrainCard({ brain }: { brain: BrainView }) {
             </option>
           ))}
         </select>
-        {brain.options.agent === 'opencode' && !opencodeReady(brain) ? (
+        {!agentReady(brain) ? (
           <span className="small muted">Update skills first</span>
         ) : null}
         <label htmlFor={`${id}-model`}>Model</label>

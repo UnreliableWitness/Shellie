@@ -103,7 +103,7 @@ export const bearer = (keys: Pick<ReaderKeys, 'reader' | 'token'>) =>
   `${keys.reader}.${keys.token}`;
 
 /** m: a brain's shelf, r: a long read or letter, p: a cited page or source, k: a brain's marks. */
-export type ItemKind = 'm' | 'r' | 'p' | 'k';
+type ItemKind = 'm' | 'r' | 'p' | 'k';
 export const ITEM_ID = /^[mrpk]-[0-9a-f]{32}$/;
 export const kindOf = (id: string) => id[0] as ItemKind;
 
@@ -191,7 +191,7 @@ export function secretFromLink(text: string): Bytes | null {
 }
 
 const day = z.string().nullable();
-export const ReaderReadSchema = z.object({
+const ReaderReadSchema = z.object({
   id: z.string(),
   path: z.string(),
   title: z.string(),
@@ -208,7 +208,7 @@ export const ReaderReadSchema = z.object({
 });
 export type ReaderRead = z.infer<typeof ReaderReadSchema>;
 
-export const ReaderLetterSchema = z.object({
+const ReaderLetterSchema = z.object({
   id: z.string(),
   path: z.string(),
   title: z.string(),
@@ -251,13 +251,12 @@ export const ReaderMarkSchema = z.object({
   /** False is "Mark unread": kept, so that it wins over an older mark from the other device. */
   read: z.boolean(),
 });
-export type ReaderMark = z.infer<typeof ReaderMarkSchema>;
+type ReaderMark = z.infer<typeof ReaderMarkSchema>;
 export type ReaderMarkSet = Record<string, ReaderMark>;
 export const ReaderMarksSchema = z.object({
   v: z.literal(1),
   marks: z.record(z.string(), ReaderMarkSchema),
 });
-export type ReaderMarks = z.infer<typeof ReaderMarksSchema>;
 
 /** Two sets of marks as one: per path the newer wins. Returns `a` itself when `b` adds nothing. */
 export function mergeMarks(a: ReaderMarkSet, b: ReaderMarkSet): ReaderMarkSet {
@@ -279,11 +278,11 @@ export const isMarkedRead = (marks: ReaderMarkSet, piece: Marked) =>
   marks[piece.path]?.read === true && marks[piece.path].hash === piece.hash;
 
 /** What the list needs of a long read and of a letter: the phone's shelf and Shellie's own rows both have it. */
-export type ListRead = Pick<
+type ListRead = Pick<
   ReaderRead,
   'path' | 'title' | 'chapter' | 'written' | 'minutes' | 'hash' | 'work'
 >;
-export type ListLetter = Pick<
+type ListLetter = Pick<
   ReaderLetter,
   'path' | 'title' | 'read' | 'written' | 'minutes' | 'hash'
 >;
@@ -393,7 +392,7 @@ export function readingList<R extends ListRead, L extends ListLetter>(
 }
 
 /** Why a piece is up next: it bears on the sprint's work, it changed since it was read, or it is next in the book. */
-export type UpNextWhy = 'work' | 'changed' | 'next';
+type UpNextWhy = 'work' | 'changed' | 'next';
 export type UpNext<
   R extends ListRead = ReaderRead,
   L extends ListLetter = ReaderLetter,

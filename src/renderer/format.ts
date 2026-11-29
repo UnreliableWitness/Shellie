@@ -40,6 +40,25 @@ export const dateTime = (iso: string): string => {
       });
 };
 
+/** A local date as "4 Nov": a `YYYY-MM-DD` day (local), an ISO moment, epoch ms or a Date; a string that is no date as it is. */
+export const shortDate = (when: string | number | Date): string => {
+  const day =
+    typeof when === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(when) : null;
+  const d = day
+    ? new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]))
+    : new Date(when);
+  return Number.isNaN(d.getTime())
+    ? String(when)
+    : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+};
+
+/** A local time of day as "14:05", 24-hour whatever the locale. */
+export const hhmm = (when: string | number | Date): string => {
+  const d = new Date(when);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${two(d.getHours())}:${two(d.getMinutes())}`;
+};
+
 /** A local time of day such as "14:05"; the input as-is when it is not a date. */
 export const clock = (isoOrMs: string | number): string => {
   const d = new Date(isoOrMs);

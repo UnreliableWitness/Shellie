@@ -39,7 +39,6 @@ import type {
   DreamWait,
 } from './dreams';
 import type {
-  DiscoverResult,
   Environment,
   EnvironmentInfo,
   ImportPlan,
@@ -139,7 +138,6 @@ export type Channels = {
     result: Repo;
   };
   'repos:remove': { args: [id: string]; result: void };
-  'repos:refresh': { args: [id: string]; result: Repo };
   'repos:pickFolder': { args: []; result: string | null };
   /** The agent CLIs on this machine; cached per launch unless `force`. */
   'agents:detect': { args: [force?: boolean]; result: AgentsDetected };
@@ -164,7 +162,6 @@ export type Channels = {
   /** The plain value of one environment, for a held reveal; main logs the reveal (never the value). */
   'secrets:reveal': { args: [id: string, env: Environment]; result: string };
   /** Looks in the repo's known places and .NET user secrets. Masks only; main keeps the values by key for the import. */
-  'secrets:discover': { args: [repoId: string]; result: DiscoverResult };
   /** Discovers again and compares with what the repo has stored: masks and keys only, the values stay in main. */
   'secrets:importPlan': { args: [repoId: string]; result: ImportPlan };
   /** Saves the picked keys' values (resolved in main), then the chosen file rewrites; forgets the held values. */
@@ -246,7 +243,6 @@ export type Channels = {
     args: [repoId: string, key: OverrideKey, value: unknown];
     result: Repo;
   };
-  'repos:clearOverrides': { args: [repoId: string]; result: Repo };
   /** The state of each `copy:` entry, and ignored env files not listed (Settings). */
   'repos:copyEntries': {
     args: [repoId: string];
@@ -855,7 +851,6 @@ export type Channels = {
     args: [brainId: string, id: string, question: string];
     result: void;
   };
-  'brain:unpark': { args: [brainId: string, id: string]; result: void };
   /** Someone's reply: added as a source (no capture), kept with the conflict, which is open again. */
   'brain:answer': {
     args: [brainId: string, id: string, text: string];

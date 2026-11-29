@@ -1,16 +1,14 @@
 import { type ReactNode, useEffect, useState } from 'react';
+import { hhmm, shortDate } from '../../format';
 
 /** Before this, a load says nothing: most answer quicker, and a flash of "Reading…" is noise. */
 const LOADING_DELAY_MS = 400;
-
-const hhmm = (d: Date) =>
-  `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
 /** "14:05" today; "28 Nov 14:05" on another day, so data read days ago does not read as today's. */
 const when = (d: Date) =>
   d.toDateString() === new Date().toDateString()
     ? hhmm(d)
-    : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${hhmm(d)}`;
+    : `${shortDate(d)} ${hhmm(d)}`;
 
 /** A load under way: nothing for a moment, then one quiet line. */
 export function Loading({

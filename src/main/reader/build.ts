@@ -26,9 +26,9 @@ import { absPath } from '../brain/paths';
 import { brainReadsAndPages } from '../brain/reads';
 
 /** A shelf before it is sent: `sentAt` is set then, so it is not part of what makes a shelf differ. */
-export type ShelfDraft = Omit<ReaderShelf, 'sentAt'>;
-export type BuiltItem = { id: string; value: ReaderPiece; hash: string };
-export type BuiltBrain = {
+type ShelfDraft = Omit<ReaderShelf, 'sentAt'>;
+type BuiltItem = { id: string; value: ReaderPiece; hash: string };
+type BuiltBrain = {
   shelfId: string;
   shelf: ShelfDraft;
   shelfHash: string;

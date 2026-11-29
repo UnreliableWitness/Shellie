@@ -1,45 +1,18 @@
 import { Failed, Loading } from './ui/LoadState';
-import { useEffect, useState } from 'react';
-import type { CostServerStatus } from '../../shared/costServer';
+import { useState } from 'react';
 import { api, tryInvoke } from '../api';
 import { dateTime } from '../format';
+import { usePushedValue } from '../hooks/usePushedValue';
 import { useStore } from '../store';
 import { SettingRow, SettingsCategory } from './settings/SettingRow';
+import { plural } from '../../shared/text';
 
 /** The cost server status from main, kept up to date by `costServer:changed`; null until it loads. */
-export function useCostServerStatus(): [
-  CostServerStatus | null,
-  (s: CostServerStatus) => void,
-  /** The first read failed (status stays null); `retry` reads again. */
-  { failed: boolean; retry: () => void },
-] {
-  const [failed, setFailed] = useState(false);
-  const [nonce, setNonce] = useState(0);
-  const [status, setStatus] = useState<CostServerStatus | null>(null);
-  useEffect(() => {
-    let live = true;
-    setFailed(false);
-    api()
-      .invoke('costServer:status')
-      .then((s) => {
-        if (live) setStatus(s);
-      })
-      .catch(() => {
-        if (live) setFailed(true);
-      });
-    const off = api().on('costServer:changed', (s) => setStatus(s));
-    return () => {
-      live = false;
-      off();
-    };
-  }, [nonce]);
-  return [status, setStatus, { failed, retry: () => setNonce((n) => n + 1) }];
-}
+export const useCostServerStatus = () =>
+  usePushedValue('costServer:status', 'costServer:changed');
 
 const waitingText = (n: number) =>
-  n === 0
-    ? 'Nothing waiting'
-    : `${n} ${n === 1 ? 'record' : 'records'} waiting`;
+  n === 0 ? 'Nothing waiting' : `${plural(n, 'record')} waiting`;
 
 /** Settings: the company's cost server (address, the developer's email, the company key), its status and Disconnect. */
 export function CostServerSection() {

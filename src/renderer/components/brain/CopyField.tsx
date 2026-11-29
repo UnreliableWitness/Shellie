@@ -1,22 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
-import { errorMessage } from '../../../shared/errors';
-import { useStore } from '../../store';
+import { useCopied } from '../../hooks/useCopied';
 
 /** A value to hand to someone: shown whole in a box that selects itself on click, with Copy beside it. */
 export function CopyField({ label, value }: { label: string; value: string }) {
-  const notify = useStore((s) => s.notify);
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  const copy = () =>
-    navigator.clipboard.writeText(value).then(
-      () => {
-        setCopied(true);
-        clearTimeout(timer.current);
-        timer.current = setTimeout(() => setCopied(false), 2000);
-      },
-      (e: unknown) => notify('error', errorMessage(e)),
-    );
+  const { copied, copy } = useCopied();
   return (
     <div className="copy-field">
       <input
@@ -31,9 +17,9 @@ export function CopyField({ label, value }: { label: string; value: string }) {
         type="button"
         className="btn btn-sm"
         aria-live="polite"
-        onClick={() => void copy()}
+        onClick={() => void copy(value)}
       >
-        {copied ? 'Copied' : 'Copy'}
+        {copied !== null ? 'Copied' : 'Copy'}
       </button>
     </div>
   );

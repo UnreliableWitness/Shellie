@@ -1,5 +1,5 @@
 /** The subset of Electron's crashReporter used here. */
-export type CrashReporterLike = {
+type CrashReporterLike = {
   start(options: { uploadToServer: boolean }): void;
 };
 

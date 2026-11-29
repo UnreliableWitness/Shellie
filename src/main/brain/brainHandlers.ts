@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { errorMessage } from '../../shared/errors';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -31,6 +32,7 @@ import {
 } from '../../shared/brainAsk';
 import type { Events, Handlers } from '../../shared/ipc';
 import type { TelemetryProps } from '../../shared/telemetry';
+import { dayKey } from '../../shared/time';
 import type { Connection, Repo, Task } from '../../shared/types';
 import { taskConnectionId } from '../../shared/workspaces';
 import { listDocs, readAsset, readDoc } from '../docs/worktreeFiles';
@@ -91,9 +93,9 @@ import {
 import { withBrainGit } from './gitMutex';
 import { brainHealth } from './health';
 import { rebuildIndex } from './indexPage';
-import { readPages } from './pages';
+import { listPageFiles, readPages } from './pages';
 import { brainReads, checkWriteTarget } from './reads';
-import { absPath } from './paths';
+import { absPath, relUnder } from './paths';
 import { refreshMirror, type MirrorAuth } from './mirror';
 import {
   DROPPED_FILE,
@@ -110,20 +112,21 @@ import {
 } from './scaffold';
 import type { Rasterize } from './convert';
 import { scrubBrain } from './scrub';
-import { addSource, listSources, removeSource } from './sources';
+import { addSource, countSources, listSources, removeSource } from './sources';
 import { acquireLock, readState, releaseLock } from './state';
 import { TEMPLATES_VERSION } from './templates';
 import { rootGitItemPath, wikiPageUrl } from './wikiAccess';
+import { oneLine } from '../../shared/text';
 
 const SETTLE_SKILLS = 'Update skills to settle conflicts here';
 
 /** A model from Capture with: a Claude Code one or an OpenCode `provider/model`; anything else never reaches a command line. */
-export function checkModel(model: string): string {
+function checkModel(model: string): string {
   if (isBrainModel(model) || isOpencodeModel(model)) return model;
   throw new Error(`Unknown model ${model}`);
 }
 
-export type BrainChannels =
+type BrainChannels =
   | 'brainHome:get'
   | 'brainHome:save'
   | 'brainHome:remove'
@@ -165,7 +168,6 @@ export type BrainChannels =
   | 'brain:settle'
   | 'brain:settleRetry'
   | 'brain:park'
-  | 'brain:unpark'
   | 'brain:answer'
   | 'brain:scrub'
   | 'brain:asset'
@@ -439,9 +441,6 @@ export async function acceptDrop(
   });
 }
 
-const localDate = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-
 /**
  * Writes today's local date as the page's `verified` (replacing an earlier one) and commits the page alone as
  * `Brain: verified <page>`. Only a wiki page with frontmatter; the value comes from the clock, never from a skill.
@@ -453,11 +452,11 @@ export async function verifyPage(
   page: string,
   now: Date,
 ): Promise<string> {
-  const rel = path.posix.normalize(page.replace(/\\/g, '/'));
-  if (!/^wiki\/.+\.md$/.test(rel) || rel.startsWith('wiki/../'))
+  const rel = relUnder(page, 'wiki');
+  if (rel === null || !/^wiki\/.+\.md$/.test(rel))
     throw new Error('Only a page under wiki/ can be verified');
   const file = absPath(brainDir, rel);
-  const day = localDate(now);
+  const day = dayKey(now);
   return withBrainGit(brainDir, async () => {
     const text = await fs.readFile(file, 'utf8');
     const m = /^---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)/.exec(text);
@@ -712,7 +711,7 @@ export function createBrainHandlers(
         now,
       );
     } catch (e) {
-      return { ok: false, message: (e as Error).message };
+      return { ok: false, message: errorMessage(e) };
     }
   };
   /** Hands over or takes over the keeper role of a live shared brain, after a pull. */
@@ -736,7 +735,7 @@ export function createBrainHandlers(
     try {
       locked = await acquireLock(b.path);
     } catch (e) {
-      return { ok: false, message: (e as Error).message };
+      return { ok: false, message: errorMessage(e) };
     }
     if (!locked) return { ok: false, message: BUSY };
     const started = Date.now();
@@ -917,11 +916,11 @@ export function createBrainHandlers(
       if (kind === 'pictures' && !picturesReady(b))
         throw new Error('Update skills to re-evaluate pictures');
       // A Sync from Run now also arranges a missing book, as its own job: plain /sync leaves the book alone.
-      let arrange =
-        kind === 'sync' &&
-        bookReady(b) &&
-        (await readPages(b.path).catch(() => [])).length > 0 &&
-        !(await readBook(b.path));
+      let arrange = false;
+      if (kind === 'sync' && bookReady(b)) {
+        const pages = await readPages(b.path).catch(() => []);
+        arrange = pages.length > 0 && !(await readBook(b.path, pages));
+      }
       // Judged last, in the turn that queues: a book job queued while the reads were in flight is seen.
       if (
         arrange &&
@@ -934,12 +933,11 @@ export function createBrainHandlers(
     },
     'brain:conflicts': async (id) => {
       const b = brainOf(id);
-      const { state } = await readState(b.path);
-      return listConflicts(
-        state?.findings ?? [],
-        await readConflicts(b.path),
-        now(),
-      );
+      const [{ state }, saved] = await Promise.all([
+        readState(b.path),
+        readConflicts(b.path),
+      ]);
+      return listConflicts(state?.findings ?? [], saved, now());
     },
     'brain:settle': async (id, input) => {
       const b = live(id);
@@ -1013,19 +1011,6 @@ export function createBrainHandlers(
           },
         }),
         'Brain: park conflict',
-      );
-      changed(id);
-    },
-    'brain:unpark': async (id, conflictId) => {
-      const b = live(id);
-      await saveConflicts(
-        d.git,
-        b.path,
-        (f) => {
-          const { parked: _p, ...rest } = f.conflicts[conflictId] ?? {};
-          return { ...f, conflicts: { ...f.conflicts, [conflictId]: rest } };
-        },
-        'Brain: unpark conflict',
       );
       changed(id);
     },
@@ -1152,12 +1137,15 @@ export function createBrainHandlers(
       }),
     'brain:counts': async (id) => {
       const b = brainOf(id);
-      const { state } = await readState(b.path);
+      // Counted, not read: no state, no page parsing.
       const [sources, pages] = await Promise.all([
-        listSources(b.path, state).catch(() => []),
-        readPages(b.path).catch(() => []),
+        countSources(b.path).catch(() => 0),
+        listPageFiles(b.path).then(
+          (f) => f.length,
+          () => 0,
+        ),
       ]);
-      return { pages: pages.length, sources: sources.length };
+      return { pages, sources };
     },
     'brain:sources': async (id) => {
       const b = brainOf(id);
@@ -1205,7 +1193,7 @@ export function createBrainHandlers(
         await d.sync
           .squashUnsent(id)
           .catch((e: unknown) =>
-            console.error('[brain] fold unsent commits', (e as Error).message),
+            console.error('[brain] fold unsent commits', errorMessage(e)),
           );
         void d.sync.push(id);
       }
@@ -1290,7 +1278,7 @@ export function createBrainHandlers(
               workItemId: task.workItem?.id ?? null,
               title: task.workItem?.title || task.name,
             })
-          : question.replace(/\s+/g, ' ').trim(),
+          : oneLine(question),
         resume,
         resumeAgent,
       );
@@ -1323,8 +1311,8 @@ export function createBrainHandlers(
     },
     'brain:openSource': async (id, rel) => {
       const b = brainOf(id);
-      const p = path.posix.normalize(rel.replace(/\\/g, '/'));
-      if (!p.startsWith('sources/') || p.startsWith('sources/../'))
+      const p = relUnder(rel, 'sources');
+      if (p === null)
         throw new Error('Only a file under sources/ can be opened');
       // Documents and pictures only: shell.openPath would run a script or a program.
       if (!OPENABLE.has(path.posix.extname(p).toLowerCase()))
@@ -1334,8 +1322,8 @@ export function createBrainHandlers(
     },
     'brain:pictures': async (id, source) => {
       const b = brainOf(id);
-      const rel = path.posix.normalize(source.replace(/\\/g, '/'));
-      if (!rel.startsWith('sources/') || rel.startsWith('sources/../'))
+      const rel = relUnder(source, 'sources');
+      if (rel === null)
         throw new Error('Only a source under sources/ has pictures');
       // What Health computes for this one source; no picture is read.
       return sourceCoverage(

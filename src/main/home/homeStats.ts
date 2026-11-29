@@ -131,28 +131,39 @@ export function homeStats(d: HomeStatsInput): HomeStats {
     counted.add(taskId);
     tasksByConnection.set(connectionId, counted);
   };
+  // Each task's connection, worked out once for this call.
+  const taskConnections = new Map(
+    d.tasks.map((t) => [t.id, taskConnectionId(t, d.repos)]),
+  );
   if (d.ledger) {
-    const byId = new Map(d.tasks.map((t) => [t.id, t]));
     const lo = new Date(from).toISOString();
     const hi = new Date(to).toISOString();
+    // A finished-and-gone task's connection, once per organization and project.
+    const orgConnections = new Map<string, string | null>();
+    const connectionOf = (organization: string, project: string) => {
+      const key = `${organization}\n${project}`;
+      let id = orgConnections.get(key);
+      if (id === undefined) {
+        id = d.connectionOf?.(organization, project) ?? null;
+        orgConnections.set(key, id);
+      }
+      return id;
+    };
     for (const r of d.ledger) {
       if (!taskCost(r) || r.at < lo || r.at >= hi) continue;
-      const task = byId.get(r.attribution.taskId);
+      const taskId = r.attribution.taskId;
       add(
-        r.attribution.taskId,
-        task
-          ? taskConnectionId(task, d.repos)
-          : (d.connectionOf?.(
-              r.attribution.organization,
-              r.attribution.project,
-            ) ?? null),
+        taskId,
+        taskConnections.has(taskId)
+          ? taskConnections.get(taskId)!
+          : connectionOf(r.attribution.organization, r.attribution.project),
         r.tool as UsageTool,
         r.costEur,
       );
     }
   }
   for (const task of d.tasks) {
-    const connectionId = taskConnectionId(task, d.repos);
+    const connectionId = taskConnections.get(task.id) ?? null;
     for (const r of d.ledger ? [] : d.usage.records(task.id)) {
       if (!inPeriod(r.at) || !isBillableRecord(d.usage, task.id, r)) continue;
       add(task.id, connectionId, r.tool, r.costUsd * priceBook.usdToEur());

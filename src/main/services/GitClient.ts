@@ -11,6 +11,7 @@ import {
   type Wait,
 } from '../fsRetry';
 import { isInside, nativePath, samePath, worktreeRoot } from '../paths';
+import { killTree } from '../platform';
 import {
   isGitAuthFailure,
   remoteHost,
@@ -1051,30 +1052,4 @@ function execWithTimeout(
       killTree(child.pid, () => child.kill(), fail);
     }, timeoutMs);
   });
-}
-
-/**
- * Kills a process and everything it started. On Windows, killing git.exe leaves its helpers (a credential
- * prompt, ssh, a hook's shell) running, and they keep the worktree locked, so taskkill /T takes the whole
- * tree; `done` runs once it has finished. Elsewhere `kill` is enough: open folders do not block removal.
- */
-export function killTree(
-  pid: number | undefined,
-  kill: () => void,
-  done: () => void,
-): void {
-  if (process.platform !== 'win32' || pid === undefined) {
-    kill();
-    done();
-    return;
-  }
-  execFile(
-    'taskkill',
-    ['/pid', String(pid), '/T', '/F'],
-    { windowsHide: true },
-    () => {
-      kill();
-      done();
-    },
-  );
 }

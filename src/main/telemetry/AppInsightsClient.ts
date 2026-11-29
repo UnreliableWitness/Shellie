@@ -2,9 +2,9 @@ import { scrub } from './scrub';
 import type { TelemetryProps } from '../../shared/telemetry';
 
 export type { TelemetryProps };
-export type Measurements = Record<string, number>;
+type Measurements = Record<string, number>;
 /** A summary of several samples of one metric, sent as one aggregated item. */
-export type MetricStats = { count: number; min: number; max: number };
+type MetricStats = { count: number; min: number; max: number };
 /** `warning` is a handled failure the app recovered from (a logged error); `critical` stopped the app. */
 export type Severity = 'warning' | 'error' | 'critical';
 const SEVERITY_LEVEL: Record<Severity, number> = {
@@ -14,7 +14,7 @@ const SEVERITY_LEVEL: Record<Severity, number> = {
 };
 
 /** Context sent with every item. Nothing in here identifies a person: the install id is random. */
-export type TelemetryContext = {
+type TelemetryContext = {
   appVersion: string;
   os: string;
   osVersion: string;

@@ -122,7 +122,7 @@ async function textFiles(brainDir: string): Promise<string[]> {
 }
 
 /** The paths git knows (tracked), among the given ones; a folder stands for its tracked files. */
-async function tracked(
+export async function tracked(
   git: GitClient,
   brainDir: string,
   paths: string[],

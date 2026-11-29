@@ -5,6 +5,7 @@
  * `squashUnsent`, which folds commits that never left the machine into one after a scrub.
  */
 import fs from 'node:fs/promises';
+import { errorMessage } from '../../../shared/errors';
 import type { Brain, BrainJob, BrainSharing } from '../../../shared/brain';
 import type { TelemetryProps } from '../../../shared/telemetry';
 import { samePath } from '../../paths';
@@ -54,7 +55,7 @@ export type SyncRunner = Pick<
   'enqueue' | 'jobs' | 'running' | 'fail' | 'release'
 >;
 
-export type BrainSyncDeps = {
+type BrainSyncDeps = {
   brains: BrainStore;
   git: GitClient;
   runner: () => SyncRunner;
@@ -77,12 +78,12 @@ const sameJob = (j: BrainJob, r: JobRef) =>
   j.kind === r.kind && j.source === r.source && jobTarget(j) === r.target;
 
 const rejected = (e: unknown) =>
-  /\[rejected\]|non-fast-forward|fetch first/i.test((e as Error).message);
+  /\[rejected\]|non-fast-forward|fetch first/i.test(errorMessage(e));
 
 /** A fetch or push that failed: the server, the network or the sign-in, not the brain folder. */
 class ServerError extends Error {
   constructor(readonly error: unknown) {
-    super((error as Error).message);
+    super(errorMessage(error));
   }
 }
 
@@ -146,7 +147,7 @@ export class BrainSync {
   }
 
   private async fail(id: string, e: unknown) {
-    console.error('[brain] sync failed', (e as Error).message);
+    console.error('[brain] sync failed', errorMessage(e));
     // A merge that could not run leaves the status: it says how the server is, and the next pull tries again.
     const status = failureStatus(e);
     if (status === 'unreachable' || status === 'unauthorized')
@@ -286,7 +287,7 @@ export class BrainSync {
    */
   private async copySharedFacts(id: string, dir: string) {
     const shared = await readShared(dir).catch((e: unknown) => {
-      console.error('[brain] shared facts unreadable', (e as Error).message);
+      console.error('[brain] shared facts unreadable', errorMessage(e));
       return null;
     });
     const b = this.d.brains.get(id);
@@ -539,7 +540,7 @@ export class BrainSync {
     try {
       file = await (this.d.scanUnsent ?? unsentSecretFile)(dir, range, clean);
     } catch (e) {
-      console.error('[brain] secrets scan failed', (e as Error).message);
+      console.error('[brain] secrets scan failed', errorMessage(e));
       await this.patch(id, {
         status: 'held',
         heldFile: null,

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { killTree } from './GitClient';
+import { killTree } from '../platform';
 import {
   claudeResult,
   PR_PROMPT_MAX,
@@ -19,8 +19,8 @@ import {
 } from './prSummary';
 
 // The real killTree, watched: a timeout must take the whole tree, as Stop does.
-vi.mock('./GitClient', async (importOriginal) => {
-  const real = await importOriginal<typeof import('./GitClient')>();
+vi.mock('../platform', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../platform')>();
   return { ...real, killTree: vi.fn(real.killTree) };
 });
 

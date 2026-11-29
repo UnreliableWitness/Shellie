@@ -17,7 +17,7 @@ import {
 import { isEditorText, titleFor } from './text';
 
 /** What the last add brought in: the text's title (null without text), how many files, and per source its lines. */
-export type ComposerAdded = {
+type ComposerAdded = {
   title: string | null;
   files: number;
   sources: AddedSource[];

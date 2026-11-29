@@ -291,10 +291,16 @@ function DocsPane({
   }, [tid, mode, loadFiles, loadSession, read]);
   useEffect(() => {
     if (mode !== 'session') return;
+    // Like the other polls, only while the window has focus; a return to it refreshes at once.
+    const refresh = () => void loadSession();
     const id = window.setInterval(() => {
-      if (document.visibilityState !== 'hidden') void loadSession();
+      if (document.hasFocus()) refresh();
     }, SESSION_POLL_MS);
-    return () => window.clearInterval(id);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('focus', refresh);
+    };
   }, [mode, loadSession]);
 
   const q = filter.trim().toLowerCase();

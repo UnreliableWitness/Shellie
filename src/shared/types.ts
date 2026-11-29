@@ -398,7 +398,7 @@ export type FinishOptions = {
   captureLessons?: boolean;
 };
 
-export type GitFile = { status: string; path: string };
+type GitFile = { status: string; path: string };
 export type GitSummary = {
   branch: string;
   ahead: number;
@@ -482,7 +482,7 @@ export type DiscardChecks = {
   blank: boolean;
 };
 
-export type SetupStepKind =
+type SetupStepKind =
   | 'fetch'
   | 'worktree'
   | 'copy'
@@ -503,7 +503,7 @@ export type SetupStepDef = {
   /** The extra workspace a reopen step restores; absent for the home's steps. */
   workspaceId?: string;
 };
-export type SetupStepStatus = 'todo' | 'running' | 'done' | 'warn' | 'failed';
+type SetupStepStatus = 'todo' | 'running' | 'done' | 'warn' | 'failed';
 export type SetupEvent =
   | {
       taskId: string;

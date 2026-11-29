@@ -10,7 +10,7 @@ import type { TreeGroup, TreeItem } from './brainTree';
 export type TreeSpecial = 'recent' | 'log' | 'reads';
 
 /** The book in the tree: its numbered chapters, the open one listing its pages. */
-export type TreeBook = {
+type TreeBook = {
   chapters: BrainChapter[];
   /** The chapter shown, or -1. */
   openChapter: number;

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AgentToolSchema } from '../../shared/agentTools';
 import type {
   AlertKind,
   BudgetRecord,
@@ -13,13 +14,13 @@ import { priceRecord } from '../ledger/price';
 import { JsonFileStore } from '../usage/JsonFileStore';
 import type { FileCursor } from './claudeTranscripts';
 
-export type SeenContribution = BudgetTokens & {
+type SeenContribution = BudgetTokens & {
   day: string;
   key: string;
   requests: 1;
   costEur: number | null;
 };
-export type BudgetFile = {
+type BudgetFile = {
   version: 2;
   days: Record<string, BudgetRow[]>;
   /** Dedupe: a recent id keeps what it contributed (so a larger copy replaces it); an older id is just its day key (final). */
@@ -44,7 +45,7 @@ const tokens = {
 };
 const Row = z.object({
   ...tokens,
-  tool: z.enum(['claude-code', 'opencode', 'copilot-cli']),
+  tool: AgentToolSchema,
   model: z.string(),
   provider: z.string(),
   vendor: z.enum(['claude', 'copilot']).nullable(),

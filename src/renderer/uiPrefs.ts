@@ -1,6 +1,6 @@
 import { local } from './localStorage';
 
-export type UiPrefs = { navCollapsed: boolean; focus: boolean };
+type UiPrefs = { navCollapsed: boolean; focus: boolean };
 const KEY: Record<keyof UiPrefs, string> = {
   navCollapsed: 'shellie.ui.navCollapsed',
   focus: 'shellie.ui.focus',

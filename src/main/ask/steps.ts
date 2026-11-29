@@ -5,6 +5,7 @@ import {
   type AskStep,
 } from '../../shared/askProgress';
 import { claudeResultWithSession } from '../services/prSummary';
+import { clip, oneLine } from '../../shared/text';
 
 /** The longest search pattern a step shows. */
 const PATTERN_MAX = 60;
@@ -36,10 +37,7 @@ const leaves = (pattern: string) =>
   /^[a-zA-Z]:|^[\\/]/.test(pattern) ||
   pattern.split(/[\\/]/).includes('..');
 
-const cut = (s: string) => {
-  const one = s.replace(/\s+/g, ' ').trim();
-  return one.length > PATTERN_MAX ? `${one.slice(0, PATTERN_MAX - 1)}…` : one;
-};
+const cut = (s: string) => clip(oneLine(s), PATTERN_MAX);
 
 /** A step for a tool call: the tool's name as either agent spells it, and its input. */
 function stepOf(

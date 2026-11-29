@@ -3,7 +3,7 @@ import type { Handlers } from '../../shared/ipc';
 import { ReaderMarkSchema, type ReaderStatus } from '../../shared/reader';
 import type { ReaderSync } from './ReaderSync';
 
-export type ReaderChannels =
+type ReaderChannels =
   | 'reader:status'
   | 'reader:connect'
   | 'reader:disconnect'

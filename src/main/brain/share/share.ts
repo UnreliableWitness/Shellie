@@ -3,6 +3,7 @@
  * as one fresh commit of its tree, so sources removed or scrubbed earlier, and old blobs, never reach the server.
  */
 import fs from 'node:fs/promises';
+import { errorMessage } from '../../../shared/errors';
 import type { BrainSharing } from '../../../shared/brain';
 import {
   isKeeper,
@@ -92,7 +93,7 @@ export const pushPercent = (text: string): number | null => {
   return all.length ? Number(all[all.length - 1][1]) : null;
 };
 
-export type ShareInput = {
+type ShareInput = {
   brainId: string;
   /** `repo`: a repo the person made themselves (GitHub or any git host), named by `repoUrl`. */
   home: 'customer' | 'company' | 'repo';
@@ -395,7 +396,7 @@ export async function shareBrain(
         }
       }).catch((e: unknown) => {
         throw new Error(
-          `${(e as Error).message.replace(/\.?\s*$/, '')}. ${nothingShared}`,
+          `${errorMessage(e).replace(/\.?\s*$/, '')}. ${nothingShared}`,
         );
       }),
     {

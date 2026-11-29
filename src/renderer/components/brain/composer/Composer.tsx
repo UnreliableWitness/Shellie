@@ -40,7 +40,7 @@ const readView = (): EditorView => {
 };
 
 /** Add, Add text, Add 2 files, Add text and 1 file. */
-export function addLabel(text: boolean, files: number): string {
+function addLabel(text: boolean, files: number): string {
   const f = files === 1 ? '1 file' : `${files} files`;
   if (text && files) return `Add text and ${f}`;
   if (text) return 'Add text';

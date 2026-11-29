@@ -18,7 +18,7 @@ type Result =
   | { status: 'shared'; joinLink: string };
 
 /** What the share is doing now, as the card says it while it waits. */
-export function stepText(step: ShareStep | null, percent: number | null) {
+function stepText(step: ShareStep | null, percent: number | null) {
   switch (step) {
     case 'opening':
       return 'Opening the repo';

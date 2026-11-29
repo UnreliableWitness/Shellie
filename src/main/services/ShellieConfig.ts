@@ -53,7 +53,7 @@ export async function loadShellieConfig(
 }
 
 /** What `.shellie.yml` gives: the config, the keys the file itself sets, and their values (Settings' "file value"). */
-export type ShellieFile = {
+type ShellieFile = {
   config: ShellieConfig;
   fileKeys: Set<OverrideKey>;
   file: Partial<RepoOverrides>;

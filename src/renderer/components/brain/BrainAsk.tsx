@@ -9,12 +9,11 @@ import { askOwner, type AskThread } from '../../../shared/brainAsk';
 import type { TerminalDef } from '../../../shared/types';
 import { askThreadsToSave, useStore } from '../../store';
 import { ASK_HINT, AskComposer, useAskFocus, useAskOnScreen } from '../ask';
+import { shortDate } from '../../format';
 import { trackBrain } from './brainActions';
 import { BrainAnswers } from './BrainAnswers';
 
 const firstQuestion = (t: AskThread) => t.exchanges[0]?.question ?? '';
-const day = (ms: number): string =>
-  new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 
 /**
  * The Brain page's Ask view: what was asked of this brain on the left (from its own page, and in tasks), the
@@ -125,7 +124,7 @@ export function BrainAsk({
                 onClick={() => pick(t)}
               >
                 <span>{firstQuestion(t)}</span>
-                <span className="muted small">{day(t.startedAt)}</span>
+                <span className="muted small">{shortDate(t.startedAt)}</span>
               </button>
             </li>
           ))}

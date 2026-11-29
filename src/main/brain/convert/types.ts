@@ -1,9 +1,10 @@
 import { pictureLabel } from '../pictureLabel';
+import { plural } from '../../../shared/text';
 
 export type ConvertedImage = { name: string; data: Buffer };
 
 /** A picture the converter could not take: where it was, why, and what the owner can do about it. */
-export type DroppedPicture = { where: string; reason: string; fix: string };
+type DroppedPicture = { where: string; reason: string; fix: string };
 
 export type Converted = {
   /** Images are referenced as `{{assets}}/<name>`; addSource replaces the placeholder with the assets folder. */
@@ -155,12 +156,12 @@ export class ImageCollector {
     if (n > 0) {
       const formats = [...this.unviewable.keys()].sort().join(', ');
       out.push(
-        `${n} picture${n === 1 ? '' : 's'} in formats the agent cannot view (${formats})`,
+        `${plural(n, 'picture')} in formats the agent cannot view (${formats})`,
       );
     }
     if (this.overCap > 0) {
       out.push(
-        `${this.overCap} more picture${this.overCap === 1 ? '' : 's'} not extracted (limit ${MAX_IMAGES})`,
+        `${plural(this.overCap, 'more picture')} not extracted (limit ${MAX_IMAGES})`,
       );
     }
     return out;

@@ -5,45 +5,20 @@ import type { ReaderStatus } from '../../shared/reader';
 import { api, tryInvoke } from '../api';
 import { plural } from '../../shared/text';
 import { dateTime } from '../format';
+import { usePushedValue } from '../hooks/usePushedValue';
 import { useStore } from '../store';
 import { SettingRow, SettingsCategory } from './settings/SettingRow';
 import { ConfirmBar } from './ui/ConfirmBar';
 
 /** The phone reader's status from main, kept up to date by `reader:changed`; null until it loads. */
-export function useReaderStatus(): [
-  ReaderStatus | null,
-  (s: ReaderStatus) => void,
-  /** The first read failed (status stays null); `retry` reads again. */
-  { failed: boolean; retry: () => void },
-] {
-  const [failed, setFailed] = useState(false);
-  const [nonce, setNonce] = useState(0);
-  const [status, setStatus] = useState<ReaderStatus | null>(null);
-  useEffect(() => {
-    let live = true;
-    setFailed(false);
-    api()
-      .invoke('reader:status')
-      .then((s) => {
-        if (live) setStatus(s);
-      })
-      .catch(() => {
-        if (live) setFailed(true);
-      });
-    const off = api().on('reader:changed', (s) => setStatus(s));
-    return () => {
-      live = false;
-      off();
-    };
-  }, [nonce]);
-  return [status, setStatus, { failed, retry: () => setNonce((n) => n + 1) }];
-}
+export const useReaderStatus = () =>
+  usePushedValue('reader:status', 'reader:changed');
 
 /** Modules of quiet zone around the code; scanners want four. */
 const QUIET = 4;
 
 /** The link as a QR code: always dark on white, whatever the theme, so a phone camera reads it. */
-export function QrCode({ text, label }: { text: string; label: string }) {
+function QrCode({ text, label }: { text: string; label: string }) {
   const { size, path } = useMemo(() => {
     const qr = qrcode(0, 'M');
     qr.addData(text);

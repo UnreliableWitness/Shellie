@@ -15,6 +15,7 @@ import {
 } from './pictures';
 import { findSecrets } from './secrets';
 import { parseSourceFrontmatter, renderSource, sha256 } from './sourceFile';
+import { plural } from '../../shared/text';
 
 /** Env for git (the auth header), built by the caller from the connection's PAT. */
 export type MirrorAuth = () => Promise<Record<string, string>>;
@@ -329,7 +330,7 @@ async function syncAttachments(
   }
   if (missing.length) {
     warnings.push(
-      `${missing.length} linked attachment${missing.length === 1 ? '' : 's'} not found in the wiki`,
+      `${plural(missing.length, 'linked attachment')} not found in the wiki`,
     );
   }
   return changes;

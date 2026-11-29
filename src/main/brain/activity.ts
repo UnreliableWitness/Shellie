@@ -24,7 +24,7 @@ const RECORD = '\x1e';
 const FIELD = '\x1f';
 /** Commits read for one list: most are housekeeping, so many more than the entries kept. */
 const READ = 600;
-export const ACTIVITY_LIMIT = 150;
+const ACTIVITY_LIMIT = 150;
 
 const PEOPLE: ReadonlySet<BrainActivityKind> = new Set([
   'created',
