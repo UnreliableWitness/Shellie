@@ -1,3 +1,4 @@
+import { Failed, Loading } from './ui/LoadState';
 import { useEffect, useRef, useState } from 'react';
 import type { WorkItemRef, WorkItemSummary } from '../../shared/types';
 import { api } from '../api';
@@ -15,6 +16,8 @@ export function WorkItemPicker({
   selectedId: string | null;
   onPick: (item: WorkItemRef) => void;
 }) {
+  const [reason, setReason] = useState<string | null>(null);
+  const [searchTry, setSearchTry] = useState(0);
   const notify = useStore((s) => s.notify);
   const [sprint, setSprint] = useState<string | null | undefined>(undefined);
   const [scope, setScope] = useState<'sprint' | 'mine'>('sprint');
@@ -70,14 +73,15 @@ export function WorkItemPicker({
       })
       .catch((e: Error) => {
         if (mine !== seq.current) return;
-        notify('error', e.message);
+        // Said once, in the list (with Try again), not as a notice too.
+        setReason(e.message);
         setItems([]);
         setFailed(true);
       })
       .finally(() => {
         if (mine === seq.current) setLoading(false);
       });
-  }, [connectionId, scope, query, sprint, notify]);
+  }, [connectionId, scope, query, sprint, searchTry]);
 
   return (
     <div className="picker">
@@ -127,11 +131,13 @@ export function WorkItemPicker({
         </div>
         <div className="grid-body">
           {failed && (
-            <div className="empty">
-              Could not load work items. Check the connection in Settings.
-            </div>
+            <Failed
+              what="The work items could not be read."
+              note={reason}
+              onRetry={() => setSearchTry((n) => n + 1)}
+            />
           )}
-          {sprint === undefined && <div className="empty">Loading...</div>}
+          {sprint === undefined && <Loading text="Reading the work items…" />}
           {sprint !== undefined &&
             !failed &&
             !loading &&

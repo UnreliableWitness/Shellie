@@ -169,11 +169,16 @@ describe('WorkItemPicker', () => {
     render(
       <WorkItemPicker connectionId="c1" selectedId={null} onPick={() => {}} />,
     );
-    await waitFor(() =>
-      expect(useStore.getState().notices[0]?.message).toMatch(
-        /rejected the token/,
-      ),
-    );
-    expect(screen.getByText(/Could not load work items/)).toBeInTheDocument();
+    expect(
+      await screen.findByText('The work items could not be read.'),
+    ).toBeInTheDocument();
+    // Said once, in place, with the reason: no notice as well.
+    expect(
+      screen.getByText('Azure DevOps rejected the token'),
+    ).toBeInTheDocument();
+    expect(useStore.getState().notices).toEqual([]);
+    expect(
+      screen.getByRole('button', { name: 'Try again' }),
+    ).toBeInTheDocument();
   });
 });
