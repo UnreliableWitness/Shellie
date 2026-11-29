@@ -612,7 +612,8 @@ export const useStore = create<Store>((set, get) => ({
       (n) =>
         n.level === level &&
         n.message === message &&
-        n.action?.label === action?.label,
+        n.action?.label === action?.label &&
+        n.action?.key === action?.key,
     );
     if (same) {
       set({

@@ -144,13 +144,31 @@ describe('notices', () => {
     expect(screen.getAllByText('Azure DevOps cannot be reached')).toHaveLength(
       1,
     );
-    expect(screen.getByLabelText('3 times')).toHaveTextContent('×3');
+    expect(screen.getByText('3 times')).toBeInTheDocument();
+    expect(screen.getByText('×3')).toBeInTheDocument();
     act(() => void vi.advanceTimersByTime(10000));
     expect(
       screen.getByText('Azure DevOps cannot be reached'),
     ).toBeInTheDocument();
     act(() => void vi.advanceTimersByTime(2000));
     expect(screen.queryByText('Azure DevOps cannot be reached')).toBeNull();
+  });
+
+  it('the same words for two different tasks stay two notices, each with its own button', () => {
+    setup();
+    const opened: string[] = [];
+    act(() => {
+      for (const id of ['t1', 't2'])
+        useStore.getState().notify('error', 'Setup failed: npm ci', {
+          label: 'Open setup',
+          key: `setup:${id}`,
+          run: () => opened.push(id),
+        });
+    });
+    const buttons = screen.getAllByRole('button', { name: 'Open setup' });
+    expect(buttons).toHaveLength(2);
+    act(() => buttons[0].click());
+    expect(opened).toEqual(['t1']);
   });
 
   it('keeps the raw text behind Details', async () => {

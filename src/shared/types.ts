@@ -538,7 +538,12 @@ export type Notice = {
   level: 'info' | 'warn' | 'error';
   message: string;
   /** One thing to do about it (the renderer's own notices only). A notice with one stays until it is dismissed or acted on. */
-  action?: { label: string; run: () => void };
+  action?: {
+    label: string;
+    run: () => void;
+    /** What the button leads to (e.g. `setup:<task>`): notices with the same words for other targets stay apart. */
+    key?: string;
+  };
   /** The raw text behind a plain-words message, shown behind Details. */
   details?: string;
   /** How many times this same notice came while it was up (1 when absent). */

@@ -157,10 +157,15 @@ function noticeAction(go: NoticeGo | undefined): Notice['action'] {
     case 'setup':
       return {
         label: 'Open setup',
+        key: `setup:${go.taskId}`,
         run: () => st().go({ kind: 'setup', taskId: go.taskId }),
       };
     case 'task':
-      return { label: 'Open the task', run: () => st().openTask(go.taskId) };
+      return {
+        label: 'Open the task',
+        key: `task:${go.taskId}`,
+        run: () => st().openTask(go.taskId),
+      };
     case 'settings':
       return {
         label: 'Open Settings',

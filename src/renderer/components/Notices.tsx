@@ -189,8 +189,9 @@ function NoticeItem({ notice }: { notice: Notice }) {
           {notice.message}
         </span>
         {count > 1 && (
-          <span className="notice-count" aria-label={`${count} times`}>
-            {`×${count}`}
+          <span className="notice-count">
+            <span aria-hidden="true">{count > 99 ? '×99+' : `×${count}`}</span>
+            <span className="visually-hidden">{`${count} times`}</span>
           </span>
         )}
         {long && (
