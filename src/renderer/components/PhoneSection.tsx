@@ -1,3 +1,4 @@
+import { Failed, Loading } from './ui/LoadState';
 import qrcode from 'qrcode-generator';
 import { useEffect, useMemo, useState } from 'react';
 import type { ReaderStatus } from '../../shared/reader';
@@ -12,23 +13,30 @@ import { ConfirmBar } from './ui/ConfirmBar';
 export function useReaderStatus(): [
   ReaderStatus | null,
   (s: ReaderStatus) => void,
+  /** The first read failed (status stays null); `retry` reads again. */
+  { failed: boolean; retry: () => void },
 ] {
+  const [failed, setFailed] = useState(false);
+  const [nonce, setNonce] = useState(0);
   const [status, setStatus] = useState<ReaderStatus | null>(null);
   useEffect(() => {
     let live = true;
+    setFailed(false);
     api()
       .invoke('reader:status')
       .then((s) => {
         if (live) setStatus(s);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (live) setFailed(true);
+      });
     const off = api().on('reader:changed', (s) => setStatus(s));
     return () => {
       live = false;
       off();
     };
-  }, []);
-  return [status, setStatus];
+  }, [nonce]);
+  return [status, setStatus, { failed, retry: () => setNonce((n) => n + 1) }];
 }
 
 /** Modules of quiet zone around the code; scanners want four. */
@@ -72,7 +80,7 @@ const lastPushText = (p: NonNullable<ReaderStatus['lastPush']>) =>
  */
 export function PhoneSection() {
   const notify = useStore((s) => s.notify);
-  const [status, setStatus] = useReaderStatus();
+  const [status, setStatus, read] = useReaderStatus();
   const [address, setAddress] = useState('');
   const [invite, setInvite] = useState('');
   const [busy, setBusy] = useState(false);
@@ -151,7 +159,14 @@ export function PhoneSection() {
         ]}
       >
         {!status ? (
-          <div className="muted small">Loading&hellip;</div>
+          read.failed ? (
+            <Failed
+              what="The phone reader’s status could not be read."
+              onRetry={read.retry}
+            />
+          ) : (
+            <Loading text="Reading the phone reader’s status…" />
+          )
         ) : !connected ? (
           <div className="conn-form">
             <label htmlFor="phone-address">Server address</label>

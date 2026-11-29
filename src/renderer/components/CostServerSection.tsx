@@ -1,3 +1,4 @@
+import { Failed, Loading } from './ui/LoadState';
 import { useEffect, useState } from 'react';
 import type { CostServerStatus } from '../../shared/costServer';
 import { api, tryInvoke } from '../api';
@@ -9,23 +10,30 @@ import { SettingRow, SettingsCategory } from './settings/SettingRow';
 export function useCostServerStatus(): [
   CostServerStatus | null,
   (s: CostServerStatus) => void,
+  /** The first read failed (status stays null); `retry` reads again. */
+  { failed: boolean; retry: () => void },
 ] {
+  const [failed, setFailed] = useState(false);
+  const [nonce, setNonce] = useState(0);
   const [status, setStatus] = useState<CostServerStatus | null>(null);
   useEffect(() => {
     let live = true;
+    setFailed(false);
     api()
       .invoke('costServer:status')
       .then((s) => {
         if (live) setStatus(s);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (live) setFailed(true);
+      });
     const off = api().on('costServer:changed', (s) => setStatus(s));
     return () => {
       live = false;
       off();
     };
-  }, []);
-  return [status, setStatus];
+  }, [nonce]);
+  return [status, setStatus, { failed, retry: () => setNonce((n) => n + 1) }];
 }
 
 const waitingText = (n: number) =>
@@ -37,7 +45,7 @@ const waitingText = (n: number) =>
 export function CostServerSection() {
   const notify = useStore((s) => s.notify);
   const firstEmail = useStore((s) => s.connections[0]?.userUniqueName ?? '');
-  const [status, setStatus] = useCostServerStatus();
+  const [status, setStatus, read] = useCostServerStatus();
   const [url, setUrl] = useState<string | null>(null);
   const [email, setEmail] = useState<string | null>(null);
   const [key, setKey] = useState('');
@@ -185,8 +193,13 @@ export function CostServerSection() {
               </div>
             )}
           </div>
+        ) : read.failed ? (
+          <Failed
+            what="The cost server’s status could not be read."
+            onRetry={read.retry}
+          />
         ) : (
-          <div className="muted small">Loading&hellip;</div>
+          <Loading text="Reading the cost server’s status…" />
         )}
       </SettingRow>
     </SettingsCategory>
