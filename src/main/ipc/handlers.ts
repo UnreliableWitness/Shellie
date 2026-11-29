@@ -1377,6 +1377,7 @@ export function createHandlers(s: Services): Handlers {
         s.broadcast('notice', {
           level: 'warn',
           message: `Task finished, but the time could not be written to the work item: ${error}. Use Retry on the Done page.`,
+          go: { kind: 'task', taskId },
         });
     } catch (e) {
       console.error('[time] booking on finish failed', e);
@@ -2526,6 +2527,7 @@ export function createHandlers(s: Services): Handlers {
       s.broadcast('notice', {
         level: 'error',
         message: `Setup failed: ${message}`,
+        go: { kind: 'setup', taskId },
       });
       if (state) {
         state.finished = true;
@@ -5292,6 +5294,7 @@ export function createHandlers(s: Services): Handlers {
           s.broadcast('notice', {
             level: 'warn',
             message: `AI usage capture is off: ${st.error}. Pick another port in Settings.`,
+            go: { kind: 'settings', section: 'cost' },
           });
         else if (saved.receiverPort !== before.receiverPort)
           s.broadcast('notice', {

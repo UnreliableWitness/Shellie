@@ -130,6 +130,64 @@ describe('notices', () => {
     expect(screen.queryByText('broke')).toBeNull();
   });
 
+  it('the same notice again counts and restarts its timer instead of stacking', () => {
+    vi.useFakeTimers();
+    setup();
+    act(() =>
+      useStore.getState().notify('error', 'Azure DevOps cannot be reached'),
+    );
+    act(() => void vi.advanceTimersByTime(10000));
+    act(() => {
+      useStore.getState().notify('error', 'Azure DevOps cannot be reached');
+      useStore.getState().notify('error', 'Azure DevOps cannot be reached');
+    });
+    expect(screen.getAllByText('Azure DevOps cannot be reached')).toHaveLength(
+      1,
+    );
+    expect(screen.getByText('3 times')).toBeInTheDocument();
+    expect(screen.getByText('×3')).toBeInTheDocument();
+    act(() => void vi.advanceTimersByTime(10000));
+    expect(
+      screen.getByText('Azure DevOps cannot be reached'),
+    ).toBeInTheDocument();
+    act(() => void vi.advanceTimersByTime(2000));
+    expect(screen.queryByText('Azure DevOps cannot be reached')).toBeNull();
+  });
+
+  it('the same words for two different tasks stay two notices, each with its own button', () => {
+    setup();
+    const opened: string[] = [];
+    act(() => {
+      for (const id of ['t1', 't2'])
+        useStore.getState().notify('error', 'Setup failed: npm ci', {
+          label: 'Open setup',
+          key: `setup:${id}`,
+          run: () => opened.push(id),
+        });
+    });
+    const buttons = screen.getAllByRole('button', { name: 'Open setup' });
+    expect(buttons).toHaveLength(2);
+    act(() => buttons[0].click());
+    expect(opened).toEqual(['t1']);
+  });
+
+  it('keeps the raw text behind Details', async () => {
+    setup();
+    act(() =>
+      useStore
+        .getState()
+        .notify(
+          'error',
+          'The page could not be saved.',
+          undefined,
+          'EACCES brain/x.md',
+        ),
+    );
+    expect(screen.queryByText('EACCES brain/x.md')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }));
+    expect(screen.getByText('EACCES brain/x.md')).toBeInTheDocument();
+  });
+
   it('Escape dismisses a focused notice', async () => {
     setup();
     act(() => useStore.getState().notify('error', 'broke'));
