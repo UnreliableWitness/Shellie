@@ -1090,6 +1090,37 @@ describe('handlers: usage', () => {
     expect((await hx.h['home:stats']('month')).costEur).toBe(4.5);
   });
 
+  it('Week’s AI cost waits for the ledger to load', async () => {
+    let records: unknown[] = [];
+    let loaded!: () => void;
+    const ready = new Promise<void>((resolve) => (loaded = resolve));
+    const hx = await harness(undefined, {
+      ledgerRecords: () => records as never,
+      ledgerReady: () => ready,
+    });
+    const done = hx.setupDone();
+    const t = await hx.h['tasks:create'](hx.input());
+    await done;
+    const monday = new Date();
+    monday.setHours(0, 0, 0, 0);
+    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+    const weekStart = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
+    const week = hx.h['time:week'](weekStart);
+    records = [
+      {
+        id: 'l1',
+        tool: 'claude-code',
+        at: new Date(monday.getTime() + 3_600_000).toISOString(),
+        costEur: 2.5,
+        billable: true,
+        attribution: { level: 'task', taskId: t.id },
+      },
+    ];
+    loaded();
+    const row = (await week).rows.find((r) => r.taskId === t.id);
+    expect(row?.aiPerDay).toEqual([2.5, 0, 0, 0, 0, 0, 0]);
+  });
+
   it('saves the cost report as a CSV through a save dialog, with a byte order mark for Excel', async () => {
     const saved: { name: string; text: string }[] = [];
     const hx = await harness(undefined, {

@@ -22,7 +22,7 @@ A second `/simplify` review of all of `src/`, weighted to the roughly 60k lines 
 
 - Deleted the IPC channels nothing called (`secrets:discover`, `repos:refresh`, `repos:clearOverrides`, `brain:unpark`; the telemetry doc loses the "Reset all" override key), `isDreamRecord`, `useBrain`, `DreamRepo`, `ReaderMarks`, the CSS left from the old Home (reading, what's new, places), the dream cards, and single dead classes. 221 exports used only in their own file lost `export`.
 - `dream:adjustUndo`/`adjustRedo` share `stepAdjustment`; pptx and xlsx share `convert/ooxml.ts` (pptx `attr` now also reads single-quoted values); review git's two untracked listings share `untrackedPaths`; `sources.ts` uses scrub's `tracked`; the two CSV save handlers share `saveCsv`; `BrainRunDeps` is declared once; FinishScreen has one `finishAny`/`finishAnyWithoutPr`; DangerCategory and AddRepoScreen no longer re-read `repos:list` after the broadcast.
-- `handlers.ts` has one `ledger()` accessor that waits for the ledger's load, so no reader can forget `ledgerReady` (the synchronous `weekCost` reader still cannot await).
+- `handlers.ts` has one `ledger()` accessor that waits for the ledger's load, so no reader can forget `ledgerReady` (the synchronous `weekCost` reader still could not await; it does since `2026-11-30-426-week-ai-cost-awaits-ledger.md`).
 - `prOpencodeEnv` uses `opencodePermission(...).read` for its read denials (identical config).
 
 **Efficiency**

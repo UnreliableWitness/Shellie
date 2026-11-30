@@ -1915,20 +1915,12 @@ export function createHandlers(s: Services): Handlers {
     await s.ledgerReady?.();
     return s.ledgerRecords();
   };
-  /** Billable AI cost per task and day of a week, from the ledger: one walk per week asked, kept a few seconds. */
-  let weekCostMemo: {
-    key: string;
-    at: number;
-    byTask: Map<string, number[]>;
-  } | null = null;
-  const weekCost = (bounds: number[]): Map<string, number[]> => {
-    const key = bounds.join(',');
-    if (weekCostMemo?.key === key && Date.now() - weekCostMemo.at < 5_000)
-      return weekCostMemo.byTask;
+  /** Billable AI cost per task and day of a week, from the ledger: one walk per week asked. */
+  const aiByTask = async (bounds: number[]): Promise<Map<string, number[]>> => {
     const byTask = new Map<string, number[]>();
     const lo = bounds[0];
     const hi = bounds[bounds.length - 1];
-    for (const r of s.ledgerRecords?.() ?? []) {
+    for (const r of (await ledger()) ?? []) {
       const a = r.attribution;
       if (a.level !== 'task' || !r.billable || r.costEur === null) continue;
       const t = Date.parse(r.at);
@@ -1938,7 +1930,6 @@ export function createHandlers(s: Services): Handlers {
       days[day] += r.costEur;
       byTask.set(a.taskId, days);
     }
-    weekCostMemo = { key, at: Date.now(), byTask };
     return byTask;
   };
   /** The names the cost report shows for task and brain ids. */
@@ -3892,8 +3883,7 @@ export function createHandlers(s: Services): Handlers {
     'attention:view': async (view) => s.attention?.setView(view),
     'attention:get': async () => s.attention?.snapshot() ?? {},
     ...createTimeHandlers({
-      aiPerDay: (taskId, bounds) =>
-        weekCost(bounds).get(taskId) ?? bounds.slice(0, -1).map(() => 0),
+      aiByTask,
       time: s.time,
       tasks: () => s.store.state.tasks,
       task: taskById,
