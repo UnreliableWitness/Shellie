@@ -4,7 +4,9 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseRepoUrl } from '../../../shared/brainShare';
 import { GitError, type GitClient } from '../../services/GitClient';
+import { GIT_MISSING } from '../../services/gitBinary';
 import {
+  cantReach,
   findSignIn,
   ghCli,
   repoBrainEnv,
@@ -277,5 +279,13 @@ describe('RepoTokenStore and repoBrainEnv', () => {
     expect(await repoBrainEnv(d, brains, '/brains/m')).toBeNull();
     expect(await repoBrainEnv(d, brains, '/brains/a')).toBeNull();
     expect(await repoBrainEnv(d, brains, '/elsewhere')).toBeNull();
+  });
+});
+
+describe('cantReach', () => {
+  it('says git is missing, plainly, instead of "spawn git ENOENT"', () => {
+    expect(
+      cantReach(repo, new GitError(['ls-remote'], GIT_MISSING, null)),
+    ).toBe(GIT_MISSING);
   });
 });

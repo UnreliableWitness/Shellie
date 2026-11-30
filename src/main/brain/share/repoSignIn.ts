@@ -17,6 +17,7 @@ import {
 } from '../../services/ConnectionStore';
 import { GitError, type GitClient } from '../../services/GitClient';
 import { extraHeaderEnv } from '../../services/gitAuth';
+import { GIT_MISSING } from '../../services/gitBinary';
 import { samePath } from '../../paths';
 import { JsonFileStore } from '../../usage/JsonFileStore';
 
@@ -71,6 +72,7 @@ const isAccessFailure = (e: unknown): boolean => {
 export function cantReach(repo: RepoAddress, e: unknown): string {
   const stderr = e instanceof GitError ? e.stderr.trim() : '';
   const where = `${repo.owner}/${repo.name} on ${repo.host}`;
+  if (stderr === GIT_MISSING) return GIT_MISSING;
   if (isAccessFailure(e))
     return `Git on this machine can't open ${where}. Check the address and that you have access, and sign git in to ${repo.host} (for GitHub: "gh auth login", or Git Credential Manager).`;
   return `Can't reach ${where}: ${stderr || errorMessage(e)}`;

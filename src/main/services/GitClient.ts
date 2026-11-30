@@ -1,5 +1,5 @@
 import { execFile, type ExecFileOptions } from 'node:child_process';
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { GitSummary, TaskSummary } from '../../shared/types';
@@ -19,6 +19,7 @@ import {
 } from '../../shared/gitAuth';
 import { errorMessage } from '../../shared/errors';
 import type { GitAuth, GitAuthEnv } from './gitAuth';
+import { GIT_MISSING, gitCommand } from './gitBinary';
 import { gitOperation, perf } from '../telemetry/perf';
 
 const execFileAsync = promisify(execFile);
@@ -200,7 +201,7 @@ export class GitClient {
         windowsHide: true,
       };
       if (opts.timeoutMs === undefined)
-        return (await execFileAsync('git', args, options)).stdout;
+        return (await execFileAsync(gitCommand(), args, options)).stdout;
       return await execWithTimeout(
         args,
         options,
@@ -214,6 +215,14 @@ export class GitClient {
         code?: number | string;
         message: string;
       };
+      // Node says ENOENT both when git is missing and when the folder it runs in is.
+      if (err.code === 'ENOENT')
+        throw new GitError(
+          args,
+          existsSync(cwd) ? GIT_MISSING : `The folder ${cwd} does not exist.`,
+          null,
+          e,
+        );
       const code = typeof err.code === 'number' ? err.code : null;
       const stderr = (err.stderr ?? '').trim() || err.message;
       throw new GitError(args, stderr, code, e);
@@ -1032,7 +1041,7 @@ function execWithTimeout(
   return new Promise((resolve, reject) => {
     let timedOut = false;
     const child = execFile(
-      'git',
+      gitCommand(),
       args,
       { ...options, windowsHide: true },
       (err, stdout, stderr) => {
