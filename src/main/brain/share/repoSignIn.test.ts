@@ -79,6 +79,25 @@ describe('tokenEnv', () => {
 });
 
 describe('findSignIn', () => {
+  it('never lets git ask (no Git Credential Manager window), for git as it is and each account tried', async () => {
+    const envs: Record<string, string>[] = [];
+    const git = {
+      fetchTimeoutMs: 1000,
+      run: async (
+        _cwd: string,
+        args: string[],
+        opts: { env?: Record<string, string> } = {},
+      ) => {
+        envs.push(opts.env ?? {});
+        throw new GitError(args, NOT_FOUND, 128);
+      },
+    } as unknown as GitClient;
+    await findSignIn(deps(), git, '/', repo);
+    expect(envs).toHaveLength(3);
+    for (const env of envs) expect(env.GCM_INTERACTIVE).toBe('never');
+    expect(tokenEnv(repo, 'T').GCM_INTERACTIVE).toBe('never');
+  });
+
   it('uses git as it is on the machine when that opens the repo', async () => {
     const { git, seen } = gitFor([null]);
     expect(await findSignIn(deps(), git, '/', repo)).toEqual({
