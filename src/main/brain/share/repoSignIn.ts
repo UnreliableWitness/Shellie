@@ -21,7 +21,15 @@ import { GIT_MISSING } from '../../services/gitBinary';
 import { samePath } from '../../paths';
 import { JsonFileStore } from '../../usage/JsonFileStore';
 
-const BATCH_SSH = { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' };
+/**
+ * For git run while finding or using a sign-in: nothing may ask the person. Without GCM_INTERACTIVE, Git Credential
+ * Manager (Git for Windows) opens its GitHub sign-in window on every call an account cannot open, again and again,
+ * before the GitHub CLI's accounts or a typed token are tried.
+ */
+export const NO_PROMPT = {
+  GIT_SSH_COMMAND: 'ssh -o BatchMode=yes',
+  GCM_INTERACTIVE: 'never',
+};
 const GH_TIMEOUT_MS = 15_000;
 const GH_TOKEN_TTL_MS = 10 * 60_000;
 
@@ -53,7 +61,10 @@ export function tokenEnv(
 ): Record<string, string> {
   const scope = scopeOf(repo);
   return scope
-    ? extraHeaderEnv(scope, token, process.env, 'x-access-token')
+    ? {
+        ...extraHeaderEnv(scope, token, process.env, 'x-access-token'),
+        GCM_INTERACTIVE: 'never',
+      }
     : {};
 }
 
@@ -104,7 +115,7 @@ export async function findSignIn(
   const heads = (env: Record<string, string>) =>
     git.run(cwd, ['ls-remote', '--heads', '--', repo.remoteUrl], {
       timeoutMs: git.fetchTimeoutMs,
-      env: { ...BATCH_SSH, ...env },
+      env: { ...NO_PROMPT, ...env },
     });
   const typed = token?.trim();
   const https = scopeOf(repo) !== null;

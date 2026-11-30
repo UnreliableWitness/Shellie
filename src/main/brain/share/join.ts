@@ -39,6 +39,7 @@ import { parseOrigin, readShared, upsertMember } from './files';
 import {
   cantReach,
   findSignIn,
+  NO_PROMPT,
   type FoundSignIn,
   type RepoSignInDeps,
 } from './repoSignIn';
@@ -180,7 +181,7 @@ async function originTextOf(
   signIn: Record<string, string>,
 ): Promise<string | null> {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-join-'));
-  const env = { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes', ...signIn };
+  const env = { ...NO_PROMPT, ...signIn };
   try {
     const at = path.join(tmp, 'peek');
     try {
@@ -469,7 +470,7 @@ async function clone(
     // The same line endings on every machine: git for Windows would check a brain out with CRLF otherwise.
     const args = ['clone', '--quiet', '-c', 'core.autocrlf=false'];
     await git.run(cwd, [...args, '--', remoteUrl, dir], {
-      env: scope ? env : { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes', ...own },
+      env: scope ? env : { ...NO_PROMPT, ...own },
       timeoutMs: CLONE_TIMEOUT_MS,
     });
   } catch (e) {
