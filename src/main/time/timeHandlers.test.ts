@@ -90,6 +90,8 @@ async function setup(tasks: Task[]) {
     connectionOf: (t) => repoConnection[t.repoId!] ?? null,
     projectOf: (t) => ({ r1: 'Alpha', r2: 'Beta' })[t.repoId!] ?? null,
     tracker: { setTask: (id) => focused.push(id) },
+    aiPerDay: (taskId) =>
+      taskId === 'a' ? [12.5, 0, 0, 0, 0, 0, 0] : [0, 0, 0, 0, 0, 0, 0],
     now: () => NOW,
   });
   return { h, time, focused };
@@ -229,6 +231,11 @@ describe('time handlers', () => {
         project: 'Alpha',
         workItem: { id: '12', title: 'Twelve' },
         perDay: [7200, 3600, 0, 0, 0, 0, 0],
+        connectionId: 'c1',
+        done: false,
+        bookedSeconds: null,
+        bookedDay: null,
+        aiPerDay: [12.5, 0, 0, 0, 0, 0, 0],
         stretches: [
           [{ start: day(12, 9), seconds: 7200 }],
           [{ start: day(13, 9), seconds: 3600 }],
@@ -246,6 +253,11 @@ describe('time handlers', () => {
         project: 'Beta',
         workItem: null,
         perDay: [0, 1800, 0, 0, 0, 0, 0],
+        connectionId: 'c2',
+        done: false,
+        bookedSeconds: null,
+        bookedDay: null,
+        aiPerDay: [0, 0, 0, 0, 0, 0, 0],
         stretches: [
           [],
           [{ start: day(13, 14), seconds: 1800 }],
@@ -260,6 +272,75 @@ describe('time handlers', () => {
     ]);
     expect(r.dayTotals).toEqual([7200, 5400, 0, 0, 0, 0, 0]);
     expect(r.totalSeconds).toBe(12_600);
+  });
+
+  it('time:week says what a task booked when it was finished that week', async () => {
+    const day = (d: number, h: number) => new Date(2026, 9, d, h).getTime();
+    const created = new Date(day(1, 0)).toISOString();
+    const booking = (at: number) => ({
+      bookedSeconds: 5400,
+      measuredSeconds: 3600,
+      realisticSeconds: 3600,
+      wallClockSeconds: 7200,
+      agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
+      bookedAt: new Date(at).toISOString(),
+      writtenHours: 0,
+      syncError: null,
+    });
+    const now = task({
+      id: 'a',
+      createdAt: created,
+      status: 'done',
+      time: booking(day(14, 17)),
+    });
+    const before = task({
+      id: 'b',
+      createdAt: created,
+      status: 'done',
+      time: booking(day(9, 17)),
+    });
+    const { h, time } = await setup([now, before]);
+    await time.addActive('a', [day(13, 9), day(13, 10)]);
+    await time.addActive('b', [day(12, 9), day(12, 10)]);
+    const r = await h['time:week']('2026-10-12');
+    expect(r.rows.find((x) => x.taskId === 'a')).toMatchObject({
+      done: true,
+      bookedSeconds: 5400,
+      // Booked on Wednesday the 14th.
+      bookedDay: 2,
+    });
+    // Booked in an earlier week: nothing booked in this one.
+    expect(r.rows.find((x) => x.taskId === 'b')).toMatchObject({
+      done: true,
+      bookedSeconds: 0,
+    });
+  });
+
+  it('time:week lists a task finished this week though it has no time in it', async () => {
+    const day = (d: number, h: number) => new Date(2026, 9, d, h).getTime();
+    const t = task({
+      id: 'f',
+      createdAt: new Date(day(1, 0)).toISOString(),
+      status: 'done',
+      time: {
+        bookedSeconds: 7200,
+        measuredSeconds: 7200,
+        realisticSeconds: 7200,
+        wallClockSeconds: 7200,
+        agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
+        bookedAt: new Date(day(15, 17)).toISOString(),
+        writtenHours: 0,
+        syncError: null,
+      },
+    });
+    const { h } = await setup([t]);
+    const r = await h['time:week']('2026-10-12');
+    expect(r.rows).toHaveLength(1);
+    expect(r.rows[0]).toMatchObject({
+      totalSeconds: 0,
+      bookedSeconds: 7200,
+      bookedDay: 3,
+    });
   });
 
   it('time:week rejects a week start that is not a date', async () => {

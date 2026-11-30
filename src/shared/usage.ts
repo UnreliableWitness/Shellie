@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { AgentTool } from './agentTools';
 import { BudgetSettingsSchema, defaultBudgetSettings } from './budget';
 import { defaultEditorPrefs, EditorPrefsSchema } from './editors';
 import { defaultTerminals, DefaultTerminalsSchema } from './terminals';
@@ -7,7 +8,7 @@ import { THEMES } from './theme';
 import { defaultDreamingAll, DreamingAllSchema } from './dreams';
 import { WorkHoursSchema } from './time';
 
-export type UsageTool = 'claude-code' | 'copilot-cli' | 'opencode';
+export type UsageTool = AgentTool;
 
 /** One AI request as captured from telemetry, before pricing. */
 export type UsageEvent = {
@@ -60,6 +61,26 @@ const RateSchema = z.object({
 });
 export type Rate = z.infer<typeof RateSchema>;
 
+/** A price the person set for a model without an official rate (USD per million tokens). */
+const OwnPriceSchema = z.object({
+  model: z.string().min(1),
+  inputPerM: z.number().min(0),
+  outputPerM: z.number().min(0),
+  cachedInputPerM: z.number().min(0),
+  cacheWritePerM: z.number().min(0),
+  cacheWrite1hPerM: z.number().min(0).optional(),
+});
+export type OwnPrice = z.infer<typeof OwnPriceSchema>;
+
+/** A model the ledger holds requests of without a price (Settings › AI cost › Prices). */
+export type UnpricedModel = {
+  model: string;
+  tool: string;
+  requests: number;
+  /** The official rate of the same family, for "Same as …"; null without one. */
+  like?: Rate | null;
+};
+
 /** Built-in exchange rate used for every EUR amount, so all teammates on the same Shellie version write identical numbers. Changes only with an app update. */
 export const OFFICIAL_USD_TO_EUR = 0.92;
 
@@ -101,6 +122,13 @@ export const AppSettingsSchema = z.object({
   claudeBudget: BudgetSettingsSchema.default(defaultBudgetSettings()),
   /** The developer's monthly Copilot budget (Copilot CLI and OpenCode through GitHub Copilot). */
   copilotBudget: BudgetSettingsSchema.default(defaultBudgetSettings()),
+  /** Prices for models without an official rate, and the dollar-to-euro rate (Settings › AI cost › Prices). */
+  prices: z
+    .object({
+      own: z.array(OwnPriceSchema).default([]),
+      usdToEur: z.number().positive().default(OFFICIAL_USD_TO_EUR),
+    })
+    .default({ own: [], usdToEur: OFFICIAL_USD_TO_EUR }),
   /** Send anonymous usage and error data (see docs/telemetry.md). */
   sendTelemetry: z.boolean().default(true),
   /** Which editor Open in editor uses, globally and per repo. */
@@ -155,7 +183,7 @@ export type SessionSummary = {
   billable: boolean;
 };
 
-export type ToolTotals = { costUsd: number; sessions: number; tokens: number };
+type ToolTotals = { costUsd: number; sessions: number; tokens: number };
 
 /** One billable, priced request from the last 6 hours, for the usage timeline. */
 export type RecentPoint = { at: string; tool: UsageTool; costEur: number };

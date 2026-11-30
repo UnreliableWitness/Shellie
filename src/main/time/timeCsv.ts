@@ -1,6 +1,6 @@
-import { cell } from '../usage/csv';
+import { csvField } from '../../shared/csv';
 
-export type TimeCsvRow = {
+type TimeCsvRow = {
   task: string;
   workItem: string;
   booked: number | null;
@@ -38,5 +38,5 @@ export function timeCsv(rows: TimeCsvRow[]): string {
     sec(r.copilot),
     sec(r.opencode),
   ]);
-  return `${[HEAD, ...lines].map((row) => row.map(cell).join(',')).join('\r\n')}\r\n`;
+  return `${[HEAD, ...lines].map((row) => row.map(csvField).join(',')).join('\r\n')}\r\n`;
 }

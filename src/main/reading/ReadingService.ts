@@ -22,7 +22,7 @@ export type ReadingWorkItem = {
   name?: string;
 };
 
-export type ReadingDeps = {
+type ReadingDeps = {
   brains: () => Brain[];
   /** My items in current sprints that are not finished, and the work items of my open tasks. */
   workItems: () => Promise<ReadingWorkItem[]>;
@@ -32,7 +32,7 @@ export type ReadingDeps = {
   timing?: (t: ReadingTiming) => void;
 };
 
-export type ReadingTiming = {
+type ReadingTiming = {
   ms: number;
   workItemsMs: number;
   coldBrains: number;

@@ -1,41 +1,24 @@
+import { Failed, Loading } from './ui/LoadState';
 import qrcode from 'qrcode-generator';
 import { useEffect, useMemo, useState } from 'react';
 import type { ReaderStatus } from '../../shared/reader';
 import { api, tryInvoke } from '../api';
 import { plural } from '../../shared/text';
 import { dateTime } from '../format';
+import { usePushedValue } from '../hooks/usePushedValue';
 import { useStore } from '../store';
 import { SettingRow, SettingsCategory } from './settings/SettingRow';
 import { ConfirmBar } from './ui/ConfirmBar';
 
 /** The phone reader's status from main, kept up to date by `reader:changed`; null until it loads. */
-export function useReaderStatus(): [
-  ReaderStatus | null,
-  (s: ReaderStatus) => void,
-] {
-  const [status, setStatus] = useState<ReaderStatus | null>(null);
-  useEffect(() => {
-    let live = true;
-    api()
-      .invoke('reader:status')
-      .then((s) => {
-        if (live) setStatus(s);
-      })
-      .catch(() => undefined);
-    const off = api().on('reader:changed', (s) => setStatus(s));
-    return () => {
-      live = false;
-      off();
-    };
-  }, []);
-  return [status, setStatus];
-}
+export const useReaderStatus = () =>
+  usePushedValue('reader:status', 'reader:changed');
 
 /** Modules of quiet zone around the code; scanners want four. */
 const QUIET = 4;
 
 /** The link as a QR code: always dark on white, whatever the theme, so a phone camera reads it. */
-export function QrCode({ text, label }: { text: string; label: string }) {
+function QrCode({ text, label }: { text: string; label: string }) {
   const { size, path } = useMemo(() => {
     const qr = qrcode(0, 'M');
     qr.addData(text);
@@ -72,7 +55,7 @@ const lastPushText = (p: NonNullable<ReaderStatus['lastPush']>) =>
  */
 export function PhoneSection() {
   const notify = useStore((s) => s.notify);
-  const [status, setStatus] = useReaderStatus();
+  const [status, setStatus, read] = useReaderStatus();
   const [address, setAddress] = useState('');
   const [invite, setInvite] = useState('');
   const [busy, setBusy] = useState(false);
@@ -151,7 +134,14 @@ export function PhoneSection() {
         ]}
       >
         {!status ? (
-          <div className="muted small">Loading&hellip;</div>
+          read.failed ? (
+            <Failed
+              what="The phone reader’s status could not be read."
+              onRetry={read.retry}
+            />
+          ) : (
+            <Loading text="Reading the phone reader’s status…" />
+          )
         ) : !connected ? (
           <div className="conn-form">
             <label htmlFor="phone-address">Server address</label>

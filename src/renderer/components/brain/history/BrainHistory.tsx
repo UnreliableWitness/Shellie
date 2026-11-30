@@ -1,3 +1,4 @@
+import { Failed, Loading } from '../../ui/LoadState';
 import { useMemo } from 'react';
 import {
   activityText,
@@ -19,8 +20,13 @@ export function BrainHistory({
   titles,
   shared,
   onOpenPage,
+  failed = false,
+  onRetry,
 }: {
   entries: BrainActivityEntry[] | null;
+  /** The history could not be read (with nothing read before). */
+  failed?: boolean;
+  onRetry?: () => void;
   fresh: ReadonlySet<string>;
   /** Page titles by path, for the page links. */
   titles: ReadonlyMap<string, string>;
@@ -32,7 +38,12 @@ export function BrainHistory({
     () => perPerson(entries ?? [], Date.now() - WEEK_MS),
     [entries],
   );
-  if (entries === null) return <p className="muted">Loading</p>;
+  if (entries === null)
+    return failed ? (
+      <Failed what="The history could not be read." onRetry={onRetry} />
+    ) : (
+      <Loading text="Reading the history…" />
+    );
   if (entries.length === 0)
     return <p className="muted">Nothing has been added to this brain yet.</p>;
   return (

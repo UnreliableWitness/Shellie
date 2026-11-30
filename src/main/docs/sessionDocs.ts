@@ -2,10 +2,12 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { SessionDoc, Task } from '../../shared/types';
 import { activeWorkspaces } from '../../shared/workspaces';
+import { mapAtOnce } from '../brain/fileCache';
 import { isFile } from '../fsRetry';
-import { isInside, samePath } from '../paths';
+import { isInside, pathKey, samePath } from '../paths';
 import type { GitClient } from '../services/GitClient';
 import { claudeProjectFolder } from '../services/claudeSessions';
+import { claudeSessionIds } from '../sessions/taskTabs';
 import { SessionLogReader } from '../workspaces/sessionLog';
 import { toRel } from '../paths';
 import { changedDocs, MD, TASK_FILE } from './worktreeFiles';
@@ -28,7 +30,7 @@ const LIST_TTL_MS = 1500;
 /** How often all of Claude's project folders are searched for a session id not found in the expected one. */
 const SCAN_ALL_MS = 30_000;
 
-export type SessionEdit = { path: string; at: number };
+type SessionEdit = { path: string; at: number };
 
 /** A tool's file path made absolute; Windows-style paths follow win32 rules on any platform. Null when it cannot be placed. */
 export function absoluteIn(p: string, cwd: string | null): string | null {
@@ -76,9 +78,9 @@ export const toSlash = (p: string): string => p.split('\\').join('/');
 const isAbsoluteAny = (p: string) => WIN_ABS.test(p) || path.isAbsolute(p);
 
 /** Main's view of a session doc: its real path on disk next to what the renderer gets. */
-export type SessionEntry = SessionDoc & { real: string };
+type SessionEntry = SessionDoc & { real: string };
 
-export type SessionDocsDeps = {
+type SessionDocsDeps = {
   git: GitClient;
   /** Claude Code's projects folder (`claudeProjectsDir()`). */
   projectsDir: () => string;
@@ -183,21 +185,37 @@ export class SessionDocs {
       })),
     );
     const byKey = new Map<string, SessionEntry>();
-    const add = async (
-      abs: string,
-      at: { claude?: boolean; changed?: 'new' | 'modified' | null },
-    ) => {
-      let real: string;
-      let mtimeMs: number;
+    const [edits, changed] = await Promise.all([
+      this.claudeEdits(task),
+      this.gitChanges(task),
+    ]);
+    const hits: {
+      abs: string;
+      claude?: boolean;
+      changed?: 'new' | 'modified' | null;
+    }[] = [
+      ...edits
+        .slice(0, MAX_SESSION_DOCS)
+        .map((e) => ({ abs: e.path, claude: true })),
+      ...changed
+        .slice(0, MAX_SESSION_DOCS)
+        .map((c) => ({ abs: c.abs, changed: c.changed })),
+    ];
+    // The files are looked up a few at a time; they are merged in the hits' order, edits first.
+    const found = await mapAtOnce(hits, async (h) => {
       try {
-        real = await fs.realpath(abs);
+        const real = await fs.realpath(h.abs);
         const st = await fs.stat(real);
-        if (!st.isFile()) return;
-        mtimeMs = st.mtimeMs;
+        return st.isFile() ? { real, mtimeMs: st.mtimeMs } : null;
       } catch {
-        return; // gone since
+        return null; // gone since
       }
-      const key = process.platform === 'win32' ? real.toLowerCase() : real;
+    });
+    hits.forEach((at, i) => {
+      const f = found[i];
+      if (!f) return;
+      const { real, mtimeMs } = f;
+      const key = pathKey(real);
       const had = byKey.get(key);
       if (had) {
         had.claude ||= !!at.claude;
@@ -207,20 +225,14 @@ export class SessionDocs {
       const root = roots.find((r) => r.real && isInside(r.real, real));
       const rel = root?.real ? toRel(root.real, real) : null;
       byKey.set(key, {
-        path: rel ?? toSlash(abs),
+        path: rel ?? toSlash(at.abs),
         workspaceId: root ? root.w.id : null,
         changed: at.changed ?? null,
         claude: !!at.claude,
         mtimeMs,
         real,
       });
-    };
-    const edits = await this.claudeEdits(task);
-    const changed = await this.gitChanges(task);
-    for (const e of edits.slice(0, MAX_SESSION_DOCS))
-      await add(e.path, { claude: true });
-    for (const c of changed.slice(0, MAX_SESSION_DOCS))
-      await add(c.abs, { changed: c.changed });
+    });
     return [...byKey.values()]
       .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
       .slice(0, MAX_SESSION_DOCS);
@@ -275,11 +287,7 @@ export class SessionDocs {
         if (st?.isFile() && st.mtimeMs >= since) out.add(file);
       }
     }
-    const ids = new Set(
-      [...task.terminals, ...task.closedTerminals]
-        .filter((t) => t.kind === 'claude' && t.sessionId)
-        .map((t) => t.sessionId as string),
-    );
+    const ids = claudeSessionIds(task);
     const missing: string[] = [];
     for (const id of ids) {
       const known = this.sessionFiles.get(id);

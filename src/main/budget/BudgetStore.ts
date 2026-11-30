@@ -1,24 +1,26 @@
 import { z } from 'zod';
+import { AgentToolSchema } from '../../shared/agentTools';
 import type {
   AlertKind,
   BudgetRecord,
   BudgetRow,
   BudgetTokens,
 } from '../../shared/budget';
+import { priceBook } from '../pricing/priceBook';
+import { normalizeModel, round6 } from '../pricing/RateTable';
 import { budgetMonth, dayKey, tokensOf, vendorOf } from '../../shared/budget';
 import type { Rate } from '../../shared/usage';
 import { priceRecord } from '../ledger/price';
-import { round6 } from '../pricing/RateTable';
 import { JsonFileStore } from '../usage/JsonFileStore';
 import type { FileCursor } from './claudeTranscripts';
 
-export type SeenContribution = BudgetTokens & {
+type SeenContribution = BudgetTokens & {
   day: string;
   key: string;
   requests: 1;
   costEur: number | null;
 };
-export type BudgetFile = {
+type BudgetFile = {
   version: 2;
   days: Record<string, BudgetRow[]>;
   /** Dedupe: a recent id keeps what it contributed (so a larger copy replaces it); an older id is just its day key (final). */
@@ -43,7 +45,7 @@ const tokens = {
 };
 const Row = z.object({
   ...tokens,
-  tool: z.enum(['claude-code', 'opencode', 'copilot-cli']),
+  tool: AgentToolSchema,
   model: z.string(),
   provider: z.string(),
   vendor: z.enum(['claude', 'copilot']).nullable(),
@@ -210,11 +212,28 @@ const WRITE_WITHIN_MS = 2 * 60_000;
 /** The month rollup behind the budget bands: one row per day × tool × model × provider × vendor × in Shellie × fast. Every request is kept; rows with a vendor count against that budget. */
 export class BudgetStore {
   private readonly store: JsonFileStore<BudgetFile>;
+  /** The person's prices or euro rate changed: the next pass prices again (unpriced rows; this month's euros). */
+  private reprice = {
+    rates: false,
+    eur: false,
+    models: new Set<string>(),
+    /** The euro rate before the change; null when it did not change. */
+    fromEur: null as number | null,
+  };
+
   constructor(
     readonly file: string,
     private readonly rates: () => Rate[],
   ) {
     this.store = new JsonFileStore(file, FileSchema, empty, 0);
+    priceBook.onChange((c) => {
+      if (c.rates) this.reprice.rates = true;
+      for (const m of c.models) this.reprice.models.add(m);
+      if (c.usdToEur) {
+        this.reprice.eur = true;
+        this.reprice.fromEur ??= c.fromEur;
+      }
+    });
   }
   async load() {
     await this.store.load();
@@ -261,6 +280,8 @@ export class BudgetStore {
       fresh.length === 0 &&
       cur.scanned &&
       cur.maintainedOn === today &&
+      !this.reprice.rates &&
+      !this.reprice.eur &&
       (!input.claudeCursors ||
         sameCursors(cur.claudeCursors, input.claudeCursors)) &&
       (input.openCodeCursor === undefined ||
@@ -360,14 +381,47 @@ export class BudgetStore {
           };
           changed = true;
         }
-        // Maintenance runs at most once per local day, or when records arrived.
-        const maintain = fresh.length > 0 || f.maintainedOn !== today;
+        // Maintenance runs at most once per local day, when records arrived, or when the prices changed.
+        const reprice = this.reprice;
+        this.reprice = {
+          rates: false,
+          eur: false,
+          models: new Set(),
+          fromEur: null,
+        };
+        const maintain =
+          fresh.length > 0 ||
+          f.maintainedOn !== today ||
+          reprice.rates ||
+          reprice.eur;
         if (maintain) f.maintainedOn = today;
+        // A new euro rate applies from this budget month; earlier months keep theirs.
+        const thisMonth = dayKey(
+          budgetMonth(input.now, input.monthStartDay, 0).start,
+        );
         // Rows that were unpriced: price them from their tokens once a rate exists.
         for (const [day, list] of maintain ? Object.entries(f.days) : []) {
           if (day < keepFrom) continue;
           for (const row of list) {
-            if (row.costEur !== null) continue;
+            // A new euro rate converts this month's priced rows; the dollars stay as they were priced.
+            if (
+              reprice.eur &&
+              reprice.fromEur &&
+              row.costEur !== null &&
+              day >= thisMonth &&
+              !reprice.models.has(normalizeModel(row.model))
+            ) {
+              row.costEur = round6(
+                (row.costEur / reprice.fromEur) * priceBook.usdToEur(),
+              );
+              changed = true;
+              continue;
+            }
+            if (
+              row.costEur !== null &&
+              !reprice.models.has(normalizeModel(row.model))
+            )
+              continue;
             const avgInput =
               (row.inputTokens +
                 row.cacheReadTokens +
@@ -375,7 +429,7 @@ export class BudgetStore {
                 row.cacheWrite1hTokens) /
               Math.max(1, row.requests);
             const cost = priceTokens(rates, row.model, row.fast, row, avgInput);
-            if (cost !== null) {
+            if (cost !== row.costEur) {
               row.costEur = cost;
               changed = true;
             }

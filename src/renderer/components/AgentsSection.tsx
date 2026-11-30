@@ -1,3 +1,4 @@
+import { Failed } from './ui/LoadState';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AGENT_IDS,
@@ -107,9 +108,11 @@ export function AgentsSection({ embedded }: { embedded?: boolean }) {
         task&rsquo;s + menu.
       </div>
       {!detected && (
-        <div className="small muted" style={{ marginBottom: 6 }}>
-          Could not check which agents are installed.
-        </div>
+        <Failed
+          what="Which agents are installed could not be checked."
+          onRetry={() => void checkAgain()}
+          busy={checking}
+        />
       )}
       <table className="agents-table" style={{ width: '100%' }}>
         <thead>

@@ -56,7 +56,7 @@ export function arrivedText(entries: BrainActivityEntry[]): string {
   return `${who} changed the brain`;
 }
 
-export type PersonWeek = {
+type PersonWeek = {
   who: string;
   me: boolean;
   sources: number;

@@ -4,6 +4,7 @@
  */
 
 import { MAX_PROPOSALS } from './report';
+import { clip, oneLine } from '../../shared/text';
 
 export const DREAM_PROMPT_VERSION = 4;
 
@@ -95,10 +96,8 @@ export function adjustPrompt(o: {
   earlier?: { ask: string; note: string; changed: boolean }[];
 }): string {
   // On one line and without angle brackets: a note is a model's text and must not close the block or pose as an ask.
-  const clip = (s: string) => {
-    const one = s.replace(/[<>]/g, '').replace(/\s+/g, ' ').trim();
-    return one.length > EARLIER_MAX ? `${one.slice(0, EARLIER_MAX - 1)}…` : one;
-  };
+  const earlierLine = (s: string) =>
+    clip(oneLine(s.replace(/[<>]/g, '')), EARLIER_MAX);
   const before = (o.earlier ?? []).slice(-EARLIER_ASKS);
   const earlier =
     before.length === 0
@@ -109,7 +108,7 @@ What the developer asked before about this proposal, and what was done (for cont
 ${before
   .map(
     (e, i) =>
-      `${i + 1}. Asked: ${clip(e.ask)}\n   ${e.changed ? 'Changed' : 'Answered'}: ${clip(e.note)}`,
+      `${i + 1}. Asked: ${earlierLine(e.ask)}\n   ${e.changed ? 'Changed' : 'Answered'}: ${earlierLine(e.note)}`,
   )
   .join('\n')}
 </earlier>

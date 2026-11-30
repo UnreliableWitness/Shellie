@@ -6,7 +6,7 @@ import type {
   DreamWait,
 } from '../../../shared/dreams';
 import { taskSlug } from '../../../shared/naming';
-import { plural } from '../../format';
+import { hhmm, plural, shortDate } from '../../format';
 import { spacedNumber } from './folders';
 
 type ViewRepo = DreamView['repos'][number];
@@ -32,7 +32,7 @@ const startOfDay = (d: Date): number =>
   new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
 /** The day in words: today, yesterday, a weekday within the last 6 days, else "12 Nov". */
-export function dayWords(iso: string, now: number): string {
+function dayWords(iso: string, now: number): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   const days = Math.round((startOfDay(new Date(now)) - startOfDay(d)) / DAY_MS);
@@ -48,20 +48,10 @@ export function whenWords(iso: string, now: number): string {
   if (/^\d/.test(day)) return day;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${day} ${hh}:${mm}`;
+  return `${day} ${hhmm(d)}`;
 }
 
-/** A date as "14 Nov": a `YYYY-MM-DD` day or an ISO moment (local); anything else as it is. */
-export function shortDate(s: string): string {
-  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-  const d = day
-    ? new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]))
-    : new Date(s);
-  if (Number.isNaN(d.getTime())) return s;
-  return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
-}
+export { shortDate };
 
 export const minutesSince = (startedAt: number, now: number): number =>
   Math.max(0, Math.floor((now - startedAt) / 60_000));

@@ -1,3 +1,11 @@
+import { local } from '../localStorage';
+import {
+  bookedText,
+  timesheet,
+  timesheetCsv,
+  timesheetTsv,
+} from '../timesheet';
+import { Failed, Loading } from '../components/ui/LoadState';
 import {
   ChevronLeft16Regular,
   ChevronRight16Regular,
@@ -9,11 +17,13 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { WeekRow } from '../../shared/time';
-import { api } from '../api';
+import { dayKey, type WeekRow, type WeekTime } from '../../shared/time';
+import { api, tryInvoke } from '../api';
+import { eur } from '../format';
 import { PageHeader } from '../components/ui';
 import { useLiveQuery } from '../hooks/useLiveQuery';
 import { useStore } from '../store';
+import { track } from '../telemetry';
 import { readWeekAsWorked, writeWeekAsWorked } from '../uiPrefs';
 import {
   dayBlocks,
@@ -22,6 +32,7 @@ import {
   slotHeights,
   taskSlots,
 } from '../weekColumns';
+import { plural } from '../../shared/text';
 
 /** Time changes arrive every ~10 s while an agent runs; the page refetches at most this often. */
 const TIME_REFRESH_MS = 5_000;
@@ -41,9 +52,6 @@ const GAP_PX = 2;
 /** A card this tall has room for its hours above its title; a lower one shows both on one line. */
 const TWO_LINES_PX = 43;
 
-const iso = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-
 const dateOf = (weekStart: string, plusDays = 0) => {
   const [y, m, d] = weekStart.split('-').map(Number);
   return new Date(y, m - 1, d + plusDays);
@@ -51,7 +59,7 @@ const dateOf = (weekStart: string, plusDays = 0) => {
 
 /** The local Monday (YYYY-MM-DD) of the week `d` falls in; weeks start on Monday. */
 export const mondayOf = (d: Date): string =>
-  iso(
+  dayKey(
     new Date(
       d.getFullYear(),
       d.getMonth(),
@@ -61,7 +69,7 @@ export const mondayOf = (d: Date): string =>
 
 /** The Monday `weeks` weeks from `weekStart`. */
 export const shiftWeek = (weekStart: string, weeks: number): string =>
-  iso(dateOf(weekStart, weeks * 7));
+  dayKey(dateOf(weekStart, weeks * 7));
 
 /** Hours in quarter steps, like the time booked on a work item. */
 const quarters = (seconds: number) => Math.round(seconds / 900) / 4;
@@ -211,9 +219,7 @@ function WeekColumns({
                 key={day}
                 role="group"
                 aria-label={`${day} ${dateOf(weekStart, i).getDate()}, ${
-                  dayTotals[i]
-                    ? `${total} ${total === 1 ? 'hour' : 'hours'}`
-                    : 'no time'
+                  dayTotals[i] ? `${plural(total, 'hour')}` : 'no time'
                 }`}
                 className="week-col"
                 style={
@@ -250,8 +256,8 @@ function WeekColumns({
                       }
                       aria-label={`${name}, ${day}, ${
                         worked
-                          ? `${worked} ${worked === 1 ? 'hour' : 'hours'}`
-                          : `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`
+                          ? `${plural(worked, 'hour')}`
+                          : `${plural(minutes, 'minute')}`
                       }. Copy to the clipboard`}
                       title={`${name}\n${day}: ${hmm(b.seconds)}\nClick to copy`}
                       onClick={() => copy(name)}
@@ -322,16 +328,156 @@ function WeekColumns({
   );
 }
 
+/** Whether Week shows the day cards or the timesheet. */
+const VIEW_KEY = 'shellie.week.view';
+
+/** The week as a timesheet: a row per work item, hours per day in quarters, measured and booked, AI cost. */
+function TimesheetView({ week }: { week: WeekTime }) {
+  const notify = useStore((s) => s.notify);
+  const t = timesheet(week);
+  const copy = () => {
+    track('week.copy');
+    if (!navigator.clipboard) {
+      notify('error', 'The hours could not be copied.');
+      return;
+    }
+    void navigator.clipboard
+      .writeText(timesheetTsv(t))
+      .then(() => notify('info', 'Hours copied: paste them in a timesheet.'))
+      .catch(() => notify('error', 'The hours could not be copied.'));
+  };
+  const save = async () => {
+    track('week.export');
+    const saved = await tryInvoke(
+      () =>
+        api().invoke(
+          'file:saveCsv',
+          `shellie-week-${week.weekStart}.csv`,
+          timesheetCsv(t),
+        ),
+      notify,
+      'The CSV could not be saved.',
+    );
+    if (!saved) return;
+    notify('info', `Saved ${saved.path.split(/[\\/]/).pop()}`, {
+      label: 'Show in folder',
+      key: `csv:${saved.path}`,
+      run: () => void api().invoke('shell:showInFolder', saved.path),
+    });
+  };
+  const days = Array.from({ length: 7 }, (_, i) =>
+    dateOf(week.weekStart, i).toLocaleDateString('en-GB', {
+      weekday: 'short',
+      day: 'numeric',
+    }),
+  );
+  const h = (n: number) => (n === 0 ? '–' : String(n));
+  return (
+    <div className="timesheet">
+      <div className="timesheet-actions">
+        <button type="button" className="btn" onClick={copy}>
+          Copy hours
+        </button>
+        <button type="button" className="btn" onClick={() => void save()}>
+          Export CSV
+        </button>
+      </div>
+      <div className="timesheet-scroll">
+        <table className="timesheet-table" aria-label="Timesheet">
+          <thead>
+            <tr>
+              <th scope="col">Work item</th>
+              {days.map((d) => (
+                <th key={d} scope="col" className="num">
+                  {d}
+                </th>
+              ))}
+              <th scope="col" className="num">
+                Measured
+              </th>
+              <th scope="col" className="num">
+                Booked
+              </th>
+              <th scope="col" className="num">
+                AI cost
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {t.rows.map((r) => (
+              <tr key={r.key}>
+                <th scope="row">
+                  <div className="timesheet-item">
+                    <span>{r.label}</span>
+                    <span className="muted small">
+                      {[r.project, r.tasks > 1 ? `${r.tasks} tasks` : null]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  </div>
+                </th>
+                {r.days.map((n, i) => (
+                  <td key={i} className="num">
+                    {h(n)}
+                  </td>
+                ))}
+                <td className="num">{r.measured}</td>
+                <td className={r.open ? 'num text-warn' : 'num'}>
+                  {bookedText(r)}
+                </td>
+                <td className="num">{r.aiEur > 0 ? eur(r.aiEur) : '–'}</td>
+              </tr>
+            ))}
+            <tr className="timesheet-total">
+              <th scope="row">Total</th>
+              {t.totals.days.map((n, i) => (
+                <td key={i} className="num">
+                  {h(n)}
+                </td>
+              ))}
+              <td className="num">{t.totals.measured}</td>
+              <td className="num">{h(t.totals.booked)}</td>
+              <td className="num">{eur(t.totals.aiEur)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="muted week-note">
+        Measured is what Shellie saw this week (you, and agents alone, overlap
+        once). Booked is what was written to the work item at Finish: a task's
+        whole time, counted in the week it was finished. Hours in quarters; the
+        totals add the rounded hours.
+      </p>
+    </div>
+  );
+}
+
 /** Every task worked on in a week, across all projects, with its time per day: for filling in timesheets. */
 export function WeekScreen() {
   const [weekStart, setWeekStart] = useState(() => mondayOf(new Date()));
   const thisWeek = mondayOf(new Date());
   const [asWorked, setAsWorked] = useState(readWeekAsWorked);
+  // Days (the cards) or Timesheet (a row per work item), remembered.
+  const [view, setView] = useState<'days' | 'sheet'>(() =>
+    local()?.getItem(VIEW_KEY) === 'sheet' ? 'sheet' : 'days',
+  );
+  const choose = (v: 'days' | 'sheet') => {
+    setView(v);
+    try {
+      local()?.setItem(VIEW_KEY, v);
+    } catch {
+      // Not kept: Days comes back next time.
+    }
+  };
   const show = (worked: boolean) => {
     setAsWorked(worked);
     writeWeekAsWorked(worked);
   };
-  const { value: week, error } = useLiveQuery(
+  const {
+    value: week,
+    error,
+    reload,
+  } = useLiveQuery(
     () => api().invoke('time:week', weekStart),
     (refetch) => api().on('time:changed', refetch),
     [weekStart],
@@ -359,24 +505,42 @@ export function WeekScreen() {
         inline
         commands={
           <>
-            <div className="week-mode" role="group" aria-label="Cards">
+            <div className="week-mode" role="group" aria-label="View">
               <button
                 type="button"
-                aria-pressed={!asWorked}
-                title="One card per task a day, with the day's total"
-                onClick={() => show(false)}
+                aria-pressed={view === 'days'}
+                onClick={() => choose('days')}
               >
-                Per task
+                Days
               </button>
               <button
                 type="button"
-                aria-pressed={asWorked}
-                title="A card for each stretch of work, in the order worked"
-                onClick={() => show(true)}
+                aria-pressed={view === 'sheet'}
+                onClick={() => choose('sheet')}
               >
-                As worked
+                Timesheet
               </button>
             </div>
+            {view === 'days' && (
+              <div className="week-mode" role="group" aria-label="Cards">
+                <button
+                  type="button"
+                  aria-pressed={!asWorked}
+                  title="One card per task a day, with the day's total"
+                  onClick={() => show(false)}
+                >
+                  Per task
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={asWorked}
+                  title="A card for each stretch of work, in the order worked"
+                  onClick={() => show(true)}
+                >
+                  As worked
+                </button>
+              </div>
+            )}
             <button
               type="button"
               className="btn"
@@ -409,11 +573,9 @@ export function WeekScreen() {
       />
       <div className="week-body">
         {!week && error ? (
-          <div className="empty" role="alert">
-            <p>Could not load the week</p>
-          </div>
+          <Failed what="This week’s time could not be read." onRetry={reload} />
         ) : !week ? (
-          <div className="empty">Loading...</div>
+          <Loading text="Reading the week…" />
         ) : week.rows.length === 0 ? (
           <div className="empty">
             <p>No time measured in this week.</p>
@@ -423,6 +585,8 @@ export function WeekScreen() {
               working.
             </p>
           </div>
+        ) : view === 'sheet' ? (
+          <TimesheetView week={week} />
         ) : (
           <>
             <WeekColumns

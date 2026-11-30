@@ -1,10 +1,6 @@
 import type { UsageRecord } from '../../shared/usage';
 import { round6 } from '../pricing/RateTable';
-
-export const cell = (v: string | number | boolean | null): string => {
-  const s = v === null ? '' : String(v);
-  return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
-};
+import { csvField } from '../../shared/csv';
 
 export function usageCsv(
   records: UsageRecord[],
@@ -41,5 +37,5 @@ export function usageCsv(
     isBillable(r.sessionId),
     r.rateId,
   ]);
-  return `${[head, ...rows].map((row) => row.map(cell).join(',')).join('\r\n')}\r\n`;
+  return `${[head, ...rows].map((row) => row.map(csvField).join(',')).join('\r\n')}\r\n`;
 }

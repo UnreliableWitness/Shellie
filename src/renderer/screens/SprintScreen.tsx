@@ -1,3 +1,5 @@
+import { useTaskCosts } from '../hooks/useTaskCosts';
+import { Failed, Loading } from '../components/ui/LoadState';
 import {
   ArrowClockwise16Regular,
   ArrowCollapseAll16Regular,
@@ -29,7 +31,6 @@ import {
 } from '../../shared/sprintTime';
 import { formatDuration, type LocalItemTime } from '../../shared/time';
 import { eur, sprintDates } from '../format';
-import { useTaskUsage } from '../hooks/useTaskUsage';
 import { reposForConnection, useStartTask } from '../startTask';
 import { activeConnection, useStore } from '../store';
 import { taskStatusOf } from '../taskStatus';
@@ -160,9 +161,17 @@ function taskFor(
   );
 }
 
-function TaskCell({ task, label }: { task: TaskView; label: string }) {
+function TaskCell({
+  task,
+  label,
+  cost,
+}: {
+  task: TaskView;
+  label: string;
+  /** The ledger's cost, as the report and the Sprint band count it. */
+  cost: number;
+}) {
   const openTask = useStore((s) => s.openTask);
-  const usage = useTaskUsage(task.id);
   const s = taskStatusOf(task);
   return (
     <button
@@ -176,9 +185,7 @@ function TaskCell({ task, label }: { task: TaskView; label: string }) {
     >
       <span className="dot" style={{ background: s.color }} />
       {s.label}
-      {usage && usage.billable.costEur > 0 && (
-        <span className="muted">{eur(usage.billable.costEur)}</span>
-      )}
+      {cost > 0 && <span className="muted">{eur(cost)}</span>}
     </button>
   );
 }
@@ -187,6 +194,7 @@ function Row({
   row,
   connectionId,
   task,
+  cost,
   repoId,
   chooseRepo,
   collapsed,
@@ -195,6 +203,7 @@ function Row({
   localTime,
 }: {
   row: SprintRow;
+  cost: number;
   timeCell: SprintTimeCell | undefined;
   localTime: LocalItemTime | undefined;
   connectionId: string;
@@ -291,7 +300,7 @@ function Row({
       </span>
       <span role="cell" className="sprint-shellie">
         {task ? (
-          <TaskCell task={task} label={label} />
+          <TaskCell task={task} label={label} cost={cost} />
         ) : repoId && !chooseRepo ? (
           <StartAgentMenu
             label={label}
@@ -333,6 +342,14 @@ function SprintGrid({
   const repoId = linked[0]?.id ?? null;
   // Totals cover the whole sprint, so a filter never changes a parent's roll-up.
   const times = useMemo(() => sprintTime(allRows, local), [allRows, local]);
+  const shown = visibleRows(rows, collapsed).map((r) => ({
+    row: r,
+    task: taskFor(r.item.id, connectionId, tasks, repos),
+  }));
+  // One ledger read for every shown task, not one per row.
+  const costs = useTaskCosts(
+    shown.flatMap(({ task }) => (task ? [task.id] : [])),
+  );
   return (
     <div role="table" aria-label={label} className="grid sprint-grid">
       <div role="row" className="grid-head">
@@ -352,12 +369,13 @@ function SprintGrid({
         </span>
       </div>
       <div role="rowgroup" className="grid-body">
-        {visibleRows(rows, collapsed).map((r) => (
+        {shown.map(({ row: r, task }) => (
           <Row
             key={r.item.id}
             row={r}
             connectionId={connectionId}
-            task={taskFor(r.item.id, connectionId, tasks, repos)}
+            task={task}
+            cost={task ? (costs[task.id] ?? 0) : 0}
             repoId={repoId}
             chooseRepo={linked.length > 1}
             collapsed={collapsed.has(r.item.id)}
@@ -651,19 +669,14 @@ function SprintPage({ connection }: { connection: Connection }) {
         }
       />
       <div className="sprint-body" aria-busy={busy}>
-        {load.status === 'loading' && <div className="empty">Loading...</div>}
+        {load.status === 'loading' && <Loading text="Reading the sprint…" />}
         {load.status === 'error' && (
-          <div className="empty sprint-empty" role="alert">
-            <p>Could not load the sprint: {load.message}</p>
-            <button
-              type="button"
-              className="btn"
-              disabled={busy}
-              onClick={() => void refresh()}
-            >
-              Retry
-            </button>
-          </div>
+          <Failed
+            what="The sprint could not be read."
+            note={load.message}
+            onRetry={() => void refresh()}
+            busy={busy}
+          />
         )}
         {load.status === 'ok' && load.iteration && (
           <>

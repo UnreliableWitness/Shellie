@@ -9,6 +9,10 @@ export type ReadPart =
   | { kind: 'question'; question: string; answer: string };
 
 const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/;
+
+/** `text` without its YAML frontmatter block, when it has one. */
+export const stripFrontmatter = (text: string): string =>
+  text.replace(FRONTMATTER, '');
 const MISSING = /^##\s+What the writer was missing\s*$/i;
 const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
 /**

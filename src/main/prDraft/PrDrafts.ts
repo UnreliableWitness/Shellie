@@ -5,9 +5,10 @@ import {
   type PrDraft,
   type PrFallbackReason,
 } from '../../shared/prDraft';
+import { errorMessage } from '../../shared/errors';
 import type { AskTabResult } from './askTab';
 
-export type PrWriter = 'claude' | 'opencode';
+type PrWriter = 'claude' | 'opencode';
 
 /** What `pick` found: a tab to ask (and how), or why there is none. */
 export type PickResult =
@@ -213,7 +214,7 @@ export class PrDrafts {
     const h = await this.d
       .headless(taskId, ws, signal)
       .catch((e: unknown): HeadlessResult => ({
-        error: e instanceof Error ? e.message : String(e),
+        error: errorMessage(e),
         reason: 'failed',
         agent: null,
       }));

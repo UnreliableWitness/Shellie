@@ -262,7 +262,7 @@ const band = (name: string) => screen.findByRole('region', { name });
 
 describe('Project page', () => {
   it('shows the sprint band with whole-sprint counts and my items', async () => {
-    fake();
+    const a = fake();
     render(<Shell />);
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Shellie' }),
@@ -278,6 +278,14 @@ describe('Project page', () => {
     expect(
       await within(s).findByText('AI this sprint €1.50'),
     ).toBeInTheDocument();
+    // Counted inside the sprint's days, not over the tasks' whole life.
+    const asked = a.calls.find(
+      (c) => c.channel === 'usage:costs' && c.args[1] !== undefined,
+    );
+    expect(asked?.args[1]).toEqual({
+      from: new Date('2026-10-15T00:00:00').toISOString(),
+      to: new Date('2026-10-29T00:00:00').toISOString(),
+    });
     expect(within(s).getByText(/Save a delivery address/)).toBeInTheDocument();
     expect(within(s).getByText(/Store the address/)).toBeInTheDocument();
     // Not mine: only in the whole-sprint counts.
@@ -619,6 +627,23 @@ describe('Project page', () => {
       within(empty).getByRole('button', { name: 'Settings' }),
     );
     expect(useStore.getState().screen.kind).toBe('settings');
+  });
+
+  it('a sprint that cannot be read says so in the band, with Try again', async () => {
+    const a = fake({
+      'workItems:sprint': () => Promise.reject(new Error('fetch failed')),
+    });
+    render(<Shell />);
+    const s = await band('Sprint');
+    expect(
+      await within(s).findByText('The sprint could not be read.'),
+    ).toBeInTheDocument();
+    await userEvent.click(within(s).getByRole('button', { name: 'Try again' }));
+    await waitFor(() =>
+      expect(
+        a.calls.filter((c) => c.channel === 'workItems:sprint').length,
+      ).toBeGreaterThan(1),
+    );
   });
 
   it('an unauthorized project still renders and the sprint band offers Update token', async () => {

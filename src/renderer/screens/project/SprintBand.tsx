@@ -1,3 +1,4 @@
+import { Failed, Loading } from '../../components/ui/LoadState';
 import { useEffect, useMemo } from 'react';
 import { type HomeConnection, stateCategory } from '../../../shared/home';
 import { projectTasks } from '../../../shared/projectGraph';
@@ -29,7 +30,7 @@ export function SprintBand({
   const openTask = useStore((s) => s.openTask);
   const tasks = useStore((s) => s.tasks);
   const repos = useStore((s) => s.repos);
-  const { sprint, loading, error } = useSprint(id);
+  const { sprint, loading, error, refresh } = useSprint(id);
   const types = useWorkItemTypes((s) => s.byConnection[id]);
   const loadTypes = useWorkItemTypes((s) => s.load);
   useEffect(() => loadTypes(id), [id, loadTypes]);
@@ -61,7 +62,16 @@ export function SprintBand({
       .filter((t) => t.workItem && inSprint.has(t.workItem.id))
       .map((t) => t.id);
   }, [sprint, tasks, repos, id]);
-  const costs = useTaskCosts(sprintTaskIds);
+  // Cost inside the sprint's days (Azure DevOps gives them as midnight UTC: read as local calendar days).
+  const it = sprint?.iteration ?? null;
+  const sprintRange = useMemo(() => {
+    if (!it?.startDate || !it.finishDate) return null;
+    const day = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00`);
+    const to = day(it.finishDate);
+    to.setDate(to.getDate() + 1);
+    return { from: day(it.startDate).toISOString(), to: to.toISOString() };
+  }, [it?.startDate, it?.finishDate]);
+  const costs = useTaskCosts(sprintTaskIds, sprintRange);
   const aiEur = sprintTaskIds.reduce((sum, t) => sum + (costs[t] ?? 0), 0);
 
   const health = chipState(home, connection);
@@ -186,10 +196,14 @@ export function SprintBand({
           )}
         </>
       ) : loading ? (
-        <p className="muted">Loading</p>
+        <Loading text="Reading the sprint…" />
       ) : error ? (
         health !== 'error' && (
-          <p className="muted small">Couldn't load the sprint: {error}</p>
+          <Failed
+            what="The sprint could not be read."
+            note={error}
+            onRetry={refresh}
+          />
         )
       ) : (
         sprint && <p className="muted">No current sprint.</p>

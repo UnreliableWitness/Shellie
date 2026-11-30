@@ -1,8 +1,9 @@
+import { Failed, Loading } from '../ui/LoadState';
 import { useEffect, useState } from 'react';
 import type { Vendor } from '../../../shared/budget';
 import type { BudgetView } from '../../../shared/budgetView';
 import { compact, eur } from '../../format';
-import { useBudget } from '../../hooks/useBudget';
+import { useBudgetQuery } from '../../hooks/useBudget';
 import { modelColor } from '../../modelColor';
 import { useStore } from '../../store';
 import { track } from '../../telemetry';
@@ -263,7 +264,8 @@ function DailyBars({ v }: { v: BudgetView }) {
 
 export function BudgetBand({ vendor }: { vendor: Vendor }) {
   const [offset, setOffset] = useState(0);
-  const v = useBudget(vendor, offset);
+  const query = useBudgetQuery(vendor, offset);
+  const v = query.value;
   const go = useStore((s) => s.go);
   const step = (d: number) => {
     track('home.clicked', { band: 'budget-month' });
@@ -283,6 +285,15 @@ export function BudgetBand({ vendor }: { vendor: Vendor }) {
   return (
     <Band title={TITLE[vendor]}>
       {vendor === 'claude' && <CaptureOffLine />}
+      {!v &&
+        (query.error ? (
+          <Failed
+            what="This budget could not be read."
+            onRetry={query.reload}
+          />
+        ) : (
+          <Loading text="Reading the budget…" />
+        ))}
       {v && (
         <div className="budget">
           <div className="budget-head">

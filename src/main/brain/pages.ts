@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parse } from 'yaml';
+import { dayKey } from '../../shared/time';
 import { fileCache, mapAtOnce } from './fileCache';
 import { absPath } from './paths';
 
@@ -53,8 +54,6 @@ export function splitFrontmatter(text: string): {
 export const str = (v: unknown): string | null =>
   typeof v === 'string' && v.trim() ? v.trim() : null;
 
-const pad = (n: number) => String(n).padStart(2, '0');
-
 /**
  * A date or timestamp field as `yyyy-mm-dd…`. The yaml package parses a bare date to a Date at UTC midnight (its
  * UTC day is the day written) and a timestamp to an instant (its local day is the writer's day).
@@ -67,17 +66,14 @@ const dateStr = (v: unknown): string | null => {
       v.getUTCMinutes() === 0 &&
       v.getUTCSeconds() === 0 &&
       v.getUTCMilliseconds() === 0;
-    return bare
-      ? v.toISOString().slice(0, 10)
-      : `${v.getFullYear()}-${pad(v.getMonth() + 1)}-${pad(v.getDate())}`;
+    return bare ? v.toISOString().slice(0, 10) : dayKey(v);
   }
   if (typeof v === 'number') return String(v);
   const s = str(v);
   // A timestamp written as a string (the default yaml schema keeps dates as strings): the writer's local day.
   if (s && /^\d{4}-\d{2}-\d{2}[T ]\d/.test(s)) {
     const d = new Date(s);
-    if (!Number.isNaN(d.getTime()))
-      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    if (!Number.isNaN(d.getTime())) return dayKey(d);
   }
   return s;
 };
@@ -170,8 +166,8 @@ export function parsePage(relPath: string, text: string): WikiPage {
 /** Each page as last parsed, by its file. */
 const parsedPages = fileCache<WikiPage>();
 
-/** Every `wiki/**\/*.md` page, sorted by path. A missing wiki/ is an empty list. A page that did not change since the last read is not read again. */
-export async function readPages(brainDir: string): Promise<WikiPage[]> {
+/** Every `wiki/**\/*.md` file, relative to wiki/, in walk order; nothing is read. A missing wiki/ is an empty list. */
+export async function listPageFiles(brainDir: string): Promise<string[]> {
   const root = path.join(brainDir, 'wiki');
   const found: string[] = [];
   const walk = async (rel: string): Promise<void> => {
@@ -180,7 +176,9 @@ export async function readPages(brainDir: string): Promise<WikiPage[]> {
       entries = await fs.readdir(absPath(root, rel), {
         withFileTypes: true,
       });
-    } catch {
+    } catch (e) {
+      // No wiki folder yet is an empty brain; one that cannot be read is a failure the window shows as such.
+      if (rel === '' && (e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
       return;
     }
     for (const e of entries) {
@@ -192,6 +190,13 @@ export async function readPages(brainDir: string): Promise<WikiPage[]> {
     }
   };
   await walk('');
+  return found;
+}
+
+/** Every `wiki/**\/*.md` page, sorted by path. A missing wiki/ is an empty list. A page that did not change since the last read is not read again. */
+export async function readPages(brainDir: string): Promise<WikiPage[]> {
+  const root = path.join(brainDir, 'wiki');
+  const found = await listPageFiles(brainDir);
   const out = await mapAtOnce(found, async (next) => {
     const page = await parsedPages.read(absPath(root, next), (text) =>
       parsePage(`wiki/${next}`, text),

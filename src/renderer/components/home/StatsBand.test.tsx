@@ -30,6 +30,15 @@ beforeEach(() =>
 );
 
 describe('StatsBand', () => {
+  it('figures that cannot be read say so, with Try again', async () => {
+    installFakeApi({ 'home:stats': () => Promise.reject(new Error('x')) });
+    render(<StatsBand />);
+    expect(
+      await screen.findByText('Your figures could not be read.'),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+
   it('shows the week tiles', async () => {
     installFakeApi({ 'home:stats': (period) => stats({ period }) });
     render(<StatsBand />);

@@ -1,19 +1,11 @@
-import {
-  AGENT_TOOLS,
-  formatDuration,
-  TOOL_LABEL,
-  type AgentTool,
-} from '../../shared/time';
+import { Failed } from './ui/LoadState';
+import { TOOL_COLOR } from '../../shared/agentTools';
+import { AGENT_TOOLS, formatDuration, TOOL_LABEL } from '../../shared/time';
 import { api, tryInvoke } from '../api';
 import { useEstimateHours } from '../hooks/useEstimateHours';
 import { useTaskTime } from '../hooks/useTaskTime';
 import { useStore, useTaskConnectionId } from '../store';
 
-const TOOL_COLOR: Record<AgentTool, string> = {
-  'claude-code': 'var(--chart-claude)',
-  'copilot-cli': 'var(--chart-copilot)',
-  opencode: 'var(--chart-opencode)',
-};
 const pct = (n: number, of: number) =>
   `${of > 0 ? Math.min(100, (100 * n) / of) : 0}%`;
 
@@ -25,7 +17,7 @@ export function TimePanel({ taskId }: { taskId: string }) {
   const task = useStore((s) => s.tasks.find((t) => t.id === taskId));
   const connectionId = useTaskConnectionId(task ?? null);
   const notify = useStore((s) => s.notify);
-  const { time } = useTaskTime(taskId);
+  const { time, error: timeFailed, reload: readTime } = useTaskTime(taskId);
   const estimateHours = useEstimateHours(
     connectionId,
     task?.workItem?.id ?? null,
@@ -80,6 +72,9 @@ export function TimePanel({ taskId }: { taskId: string }) {
   return (
     <div className="card up-box up-time">
       <h3>Time</h3>
+      {!time && timeFailed && (
+        <Failed what="This task’s time could not be read." onRetry={readTime} />
+      )}
       {time && (
         <>
           <div className="time-summary">

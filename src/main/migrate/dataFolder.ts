@@ -53,7 +53,7 @@ const DATA = ['state.json', 'connections.json'];
 /** Chromium's localStorage; copied best effort, since a running MIAC holds its files locked. */
 const LOCAL_STORAGE = 'Local Storage';
 
-export type DataMigration = {
+type DataMigration = {
   copied: string[];
   connections: boolean;
   /** Set when the copy gave up after MAX_ATTEMPTS failed runs. */

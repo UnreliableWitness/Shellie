@@ -1,43 +1,24 @@
-import { useEffect, useState } from 'react';
-import type { CostServerStatus } from '../../shared/costServer';
+import { Failed, Loading } from './ui/LoadState';
+import { useState } from 'react';
 import { api, tryInvoke } from '../api';
 import { dateTime } from '../format';
+import { usePushedValue } from '../hooks/usePushedValue';
 import { useStore } from '../store';
 import { SettingRow, SettingsCategory } from './settings/SettingRow';
+import { plural } from '../../shared/text';
 
 /** The cost server status from main, kept up to date by `costServer:changed`; null until it loads. */
-export function useCostServerStatus(): [
-  CostServerStatus | null,
-  (s: CostServerStatus) => void,
-] {
-  const [status, setStatus] = useState<CostServerStatus | null>(null);
-  useEffect(() => {
-    let live = true;
-    api()
-      .invoke('costServer:status')
-      .then((s) => {
-        if (live) setStatus(s);
-      })
-      .catch(() => undefined);
-    const off = api().on('costServer:changed', (s) => setStatus(s));
-    return () => {
-      live = false;
-      off();
-    };
-  }, []);
-  return [status, setStatus];
-}
+export const useCostServerStatus = () =>
+  usePushedValue('costServer:status', 'costServer:changed');
 
 const waitingText = (n: number) =>
-  n === 0
-    ? 'Nothing waiting'
-    : `${n} ${n === 1 ? 'record' : 'records'} waiting`;
+  n === 0 ? 'Nothing waiting' : `${plural(n, 'record')} waiting`;
 
 /** Settings: the company's cost server (address, the developer's email, the company key), its status and Disconnect. */
 export function CostServerSection() {
   const notify = useStore((s) => s.notify);
   const firstEmail = useStore((s) => s.connections[0]?.userUniqueName ?? '');
-  const [status, setStatus] = useCostServerStatus();
+  const [status, setStatus, read] = useCostServerStatus();
   const [url, setUrl] = useState<string | null>(null);
   const [email, setEmail] = useState<string | null>(null);
   const [key, setKey] = useState('');
@@ -185,8 +166,13 @@ export function CostServerSection() {
               </div>
             )}
           </div>
+        ) : read.failed ? (
+          <Failed
+            what="The cost server’s status could not be read."
+            onRetry={read.retry}
+          />
         ) : (
-          <div className="muted small">Loading&hellip;</div>
+          <Loading text="Reading the cost server’s status…" />
         )}
       </SettingRow>
     </SettingsCategory>

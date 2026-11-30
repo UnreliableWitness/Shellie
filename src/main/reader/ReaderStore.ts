@@ -33,7 +33,7 @@ const FileSchema = z.object({
 });
 type ReaderFile = z.infer<typeof FileSchema>;
 
-export type ReaderConnection = { url: string; secret: Uint8Array };
+type ReaderConnection = { url: string; secret: Uint8Array };
 
 const empty = (): ReaderFile => ({
   version: 1,

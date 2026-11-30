@@ -1,3 +1,4 @@
+import { Failed } from '../ui/LoadState';
 import { useState } from 'react';
 import type {
   HomeConnection,
@@ -78,7 +79,14 @@ const rowsOf = (
 const oldest = (a: Row, b: Row) => a.pr.createdAt.localeCompare(b.pr.createdAt);
 const key = (r: Row) => `${r.connection.connectionId}:${r.pr.id}`;
 
-export function PrBand({ snapshot }: { snapshot: HomeSnapshot | null }) {
+export function PrBand({
+  snapshot,
+  onRetry,
+}: {
+  snapshot: HomeSnapshot | null;
+  /** Reads Home again: a project whose pull requests could not be read offers it. */
+  onRetry?: () => void;
+}) {
   const [teamOpen, setTeamOpen] = useState(false);
   const reviews = rowsOf(snapshot, (c) => c.reviews).sort(oldest);
   const team = rowsOf(snapshot, (c) => c.teamReviews).sort(oldest);
@@ -86,16 +94,27 @@ export function PrBand({ snapshot }: { snapshot: HomeSnapshot | null }) {
   const errors = (snapshot?.connections ?? [])
     .filter((c) => c.prsError)
     .map((c) => (
-      <p key={c.connectionId} className="muted small">
-        Couldn't load pull requests for {c.name}/{c.project}
-      </p>
+      <Failed
+        key={c.connectionId}
+        what={`The pull requests of ${c.name}/${c.project} could not be read.`}
+        details={c.prsError}
+        onRetry={onRetry}
+      />
     ));
   const notes = (snapshot?.connections ?? []).flatMap((c) => {
     const note = connectionNote(c);
     return note
       ? [
-          <p key={c.connectionId} className="muted small">
+          <p key={c.connectionId} className="muted small home-note">
             {note}
+            {onRetry && (
+              <>
+                {' '}
+                <button type="button" className="link small" onClick={onRetry}>
+                  Try again
+                </button>
+              </>
+            )}
           </p>,
         ]
       : [];

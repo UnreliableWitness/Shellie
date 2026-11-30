@@ -18,7 +18,7 @@ type TimeChannels =
   | 'time:week'
   | 'time:exportCsv';
 
-export type TimeDeps = {
+type TimeDeps = {
   time: TimeStore;
   tasks: () => Task[];
   task: (id: string) => Task;
@@ -28,6 +28,8 @@ export type TimeDeps = {
   /** The name the Week page groups a task under: its Azure DevOps project, else its repo; null for neither. */
   projectOf: (task: Task) => string | null;
   tracker?: Pick<ActivityTracker, 'setTask'>;
+  /** A task's billable AI cost per day of a week (`bounds`: the days' starts and the end, ms), from the ledger. */
+  aiPerDay?: (taskId: string, bounds: number[]) => number[];
   now?: () => number;
 };
 
@@ -110,18 +112,44 @@ export function createTimeHandlers(d: TimeDeps): Pick<Handlers, TimeChannels> {
       const at = now();
       const rows: WeekRow[] = [];
       // Open and finished tasks alike: a timesheet wants every task worked on that week.
+      const empty = () => bounds.slice(0, -1).map(() => 0);
       for (const task of d.tasks()) {
         const perDay = d.time.weekSeconds(task, bounds, at);
         const totalSeconds = perDay.reduce((n, s) => n + s, 0);
-        if (totalSeconds === 0) continue;
+        const booked = task.time ? Date.parse(task.time.bookedAt) : NaN;
+        // The day of the week it was booked at Finish, when that was in this week.
+        const bookedDay =
+          task.status === 'done' &&
+          booked >= bounds[0] &&
+          booked < bounds[bounds.length - 1]
+            ? bounds.findIndex((b, k) => booked >= b && booked < bounds[k + 1])
+            : null;
+        const aiPerDay = d.aiPerDay?.(task.id, bounds) ?? empty();
+        // A timesheet wants every task worked on, booked or paid for in the week.
+        if (
+          totalSeconds === 0 &&
+          bookedDay === null &&
+          !aiPerDay.some((e) => e > 0)
+        )
+          continue;
         rows.push({
           taskId: task.id,
           title: task.workItem?.title ?? (task.name || task.branch),
           project: d.projectOf(task),
+          connectionId: d.connectionOf(task),
           workItem: task.workItem
             ? { id: task.workItem.id, title: task.workItem.title }
             : null,
           perDay,
+          done: task.status === 'done',
+          bookedSeconds:
+            task.status !== 'done'
+              ? null
+              : bookedDay !== null && task.time
+                ? task.time.bookedSeconds
+                : 0,
+          bookedDay,
+          aiPerDay,
           stretches: d.time.weekStretches(task, bounds, at),
           totalSeconds,
         });

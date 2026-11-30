@@ -16,7 +16,7 @@ import { FOLDER_IN_USE, GitError, type GitClient } from './GitClient';
  * on the task (`pendingCleanup`), the task is done, and WorktreeCleanup retries it in the background.
  */
 
-export type CleanupGit = Pick<
+type CleanupGit = Pick<
   GitClient,
   | 'worktreeRemove'
   | 'worktreePrune'
@@ -134,7 +134,7 @@ export async function removeWorkspace(
   }
 }
 
-export type WorktreeCleanupDeps = {
+type WorktreeCleanupDeps = {
   git: CleanupGit;
   tasks: () => Task[];
   /** Takes the task for the retry; false when it is busy (Finish, Reopen) so it is skipped this time. */

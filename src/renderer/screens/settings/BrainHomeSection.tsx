@@ -1,3 +1,4 @@
+import { Failed, Loading } from '../../components/ui/LoadState';
 import { useEffect, useState } from 'react';
 import type { BrainHome } from '../../../shared/brainShare';
 import { api, tryInvoke } from '../../api';
@@ -17,18 +18,22 @@ export function BrainHomeSection() {
   const [pat, setPat] = useState('');
   const [busy, setBusy] = useState(false);
 
+  // A failed read is not "no brain home": it says so, with Try again.
+  const [failed, setFailed] = useState(false);
+  const [nonce, setNonce] = useState(0);
   useEffect(() => {
     let live = true;
+    setFailed(false);
     api()
       .invoke('brainHome:get')
       .then(
         (h) => live && setHome(h),
-        () => live && setHome(null),
+        () => live && setFailed(true),
       );
     return () => {
       live = false;
     };
-  }, []);
+  }, [nonce]);
 
   const save = async () => {
     setBusy(true);
@@ -70,7 +75,14 @@ export function BrainHomeSection() {
         keywords={['shared brains', 'share', 'colleagues', 'token']}
       >
         {home === undefined ? (
-          <div className="muted small">Loading&hellip;</div>
+          failed ? (
+            <Failed
+              what="The brain home could not be read."
+              onRetry={() => setNonce((n) => n + 1)}
+            />
+          ) : (
+            <Loading text="Reading the brain home…" />
+          )
         ) : home ? (
           <div className="conn-form">
             <span className="conn-status-ok">

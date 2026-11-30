@@ -22,7 +22,7 @@ import {
   type CardChoice,
 } from './words';
 
-export const SKILLS_NOTE = 'Update skills to settle conflicts here';
+const SKILLS_NOTE = 'Update skills to settle conflicts here';
 
 function Claim({
   label,

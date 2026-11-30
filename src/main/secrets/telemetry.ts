@@ -5,7 +5,7 @@ import type { Environment, Found } from '../../shared/secrets';
  * What telemetry may say about secrets: kinds and counts. Never a name, a value, a path or a source as shown in
  * the app (`docs/telemetry.md`).
  */
-export type SourceKind =
+type SourceKind =
   | 'dotenv'
   | 'appsettings'
   | 'launchSettings'

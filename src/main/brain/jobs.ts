@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { errorMessage } from '../../shared/errors';
 import {
   BRAIN_JOB_TITLE,
   brainTaskId,
@@ -100,11 +101,11 @@ export function opencodeFailure(e: unknown): Error {
         return parsed as Error;
     }
   }
-  return new Error(`OpenCode stopped (${(e as Error).message})`);
+  return new Error(`OpenCode stopped (${errorMessage(e)})`);
 }
 
 /** What OpenCode gets on stdin: the command's argument, the prompt without its leading `/<kind>`. */
-export function opencodeInput(kind: string, input: string): string {
+function opencodeInput(kind: string, input: string): string {
   if (input === `/${kind}`) return '';
   return input.startsWith(`/${kind} `) ? input.slice(kind.length + 2) : input;
 }
@@ -482,7 +483,7 @@ export class BrainJobRunner {
       }
     } catch (e) {
       job.status = 'failed';
-      job.error = (e as Error).message;
+      job.error = errorMessage(e);
       job.endedAt = this.now().toISOString();
       done();
       this.changed(brainId);
@@ -560,7 +561,7 @@ export class BrainJobRunner {
           );
       } else {
         job.status = 'failed';
-        job.error = (e as Error).message;
+        job.error = errorMessage(e);
       }
     } finally {
       l.stop = null;

@@ -677,12 +677,6 @@ fieldset.group legend {
   border: none;
   color: var(--muted);
 }
-.cost-write {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-}
 .notice-update-body {
   display: flex;
   flex-direction: column;
@@ -703,4 +697,289 @@ fieldset.group legend {
 .notice:has(.notice-action) {
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
+}
+
+/* Loading, empty, failed (components/ui/LoadState.tsx). */
+.load-line {
+  margin: 8px 0;
+}
+.load-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px 0 6px;
+}
+.load-state-what {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.load-state-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.load-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+.load-dot.is-failed {
+  background: var(--red);
+}
+.load-dot.is-stale {
+  background: var(--warn);
+}
+.load-details {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--bg-page);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.load-stale {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
+  background: var(--warn-bg);
+  border-radius: 6px;
+}
+.load-stale-text {
+  flex: 1;
+}
+
+.notice-count {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: var(--bg-hover);
+  align-self: flex-start;
+}
+.notice-details {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Settings › AI cost › Prices. */
+.prices {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.prices-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.prices-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+}
+.prices-row > .prices-actions {
+  grid-column: 1 / -1;
+}
+@media (min-width: 1200px) {
+  .prices-row {
+    grid-template-columns: minmax(180px, 1fr) auto auto;
+  }
+  .prices-row > .prices-actions {
+    grid-column: auto;
+  }
+}
+.prices-model {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.prices-fields {
+  display: flex;
+  gap: 6px;
+}
+.prices-fields .field {
+  width: 84px;
+}
+.prices-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.prices-eur {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.prices-eur .field {
+  width: 72px;
+}
+
+/* The Cost page's report (components/cost/CostReport.tsx). */
+.cost-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-bottom: 12px;
+}
+.cost-billable {
+  margin-left: auto;
+}
+.cost-dates,
+.cost-exports {
+  display: inline-flex;
+  gap: 6px;
+}
+.cost-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  margin-bottom: 12px;
+}
+.cost-totals > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 14px;
+  border-left: 1px solid var(--line);
+  margin-left: -1px;
+}
+.cost-totals b {
+  font-size: 18px;
+}
+.cost-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.cost-table th {
+  text-align: left;
+  font-weight: 500;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 6px 8px;
+}
+.cost-table td {
+  padding: 7px 8px;
+  border-top: 1px solid var(--line);
+}
+.cost-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cost-row.is-sub td {
+  background: var(--bg-hover);
+}
+.cost-open {
+  display: inline-block;
+  width: 20px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.cost-share {
+  display: block;
+  width: 120px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+.cost-share > i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.cost-caps {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.cost-row.is-quiet td {
+  color: var(--muted);
+}
+
+/* Week as a timesheet. */
+.timesheet-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-bottom: 10px;
+}
+.timesheet-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.timesheet-table th {
+  font-weight: 500;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 6px 8px;
+  text-align: left;
+}
+.timesheet-table td {
+  padding: 8px;
+  border-top: 1px solid var(--line);
+  vertical-align: top;
+}
+.timesheet-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.timesheet-scroll {
+  overflow-x: auto;
+}
+.timesheet-table tbody th {
+  font-weight: 400;
+  text-align: left;
+  padding: 8px;
+  border-top: 1px solid var(--line);
+  min-width: 180px;
+}
+.timesheet-item {
+  display: flex;
+  flex-direction: column;
+}
+.timesheet-table td,
+.timesheet-table thead th {
+  padding: 8px 6px;
+}
+.timesheet-total td,
+.timesheet-total th {
+  font-weight: 600;
 }

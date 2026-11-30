@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { errorMessage } from '../shared/errors';
 import type { AttentionSnapshot } from '../shared/attention';
 import type { SourceType } from '../shared/brain';
 import { brainAskKey, type AskProgress } from '../shared/askProgress';
@@ -37,6 +38,7 @@ import {
   writeNavWidth,
   writePref,
 } from './uiPrefs';
+import { clip } from '../shared/text';
 
 export const USAGE_TAB = 'usage';
 export const DOCS_TAB = 'docs';
@@ -54,7 +56,7 @@ export type AskDraft = { text: string; quote: string | null };
 export const NO_ASK_DRAFT: AskDraft = { text: '', quote: null };
 
 /** What is said of a run that ended unseen, and the way to its thread. */
-export type AskSign = { label: string; go: () => void; noticeId?: string };
+type AskSign = { label: string; go: () => void; noticeId?: string };
 
 /** How long a Mod+L request waits for its box to show. */
 const ASK_FOCUS_LAPSE_MS = 800;
@@ -361,6 +363,7 @@ export type Store = {
     level: Notice['level'],
     message: string,
     action?: Notice['action'],
+    details?: string,
   ): void;
   /** What is being written in each ask box, by its thread's key: kept while another page shows. */
   askDrafts: Record<string, AskDraft>;
@@ -605,7 +608,31 @@ export const useStore = create<Store>((set, get) => ({
         : {}),
     });
   },
-  notify: (level, message, action) => {
+  notify: (level, message, action, details) => {
+    // The same notice while it is up counts instead of stacking (Home's poll offline came every 5 minutes).
+    const same = get().notices.find(
+      (n) =>
+        n.level === level &&
+        n.message === message &&
+        n.action?.label === action?.label &&
+        n.action?.key === action?.key,
+    );
+    if (same) {
+      set({
+        notices: get().notices.map((n) =>
+          n === same
+            ? {
+                ...n,
+                count: (n.count ?? 1) + 1,
+                at: Date.now(),
+                ...(action ? { action } : {}),
+                ...(details ? { details } : {}),
+              }
+            : n,
+        ),
+      });
+      return;
+    }
     // Main scrubs the message (paths, repo and work item names) before it is sent.
     if (level !== 'info')
       track('notice', { level, message: message.slice(0, 200) });
@@ -613,7 +640,14 @@ export const useStore = create<Store>((set, get) => ({
     set({
       notices: [
         ...get().notices,
-        { id, level, message, ...(action ? { action } : {}) },
+        {
+          id,
+          level,
+          message,
+          at: Date.now(),
+          ...(action ? { action } : {}),
+          ...(details ? { details } : {}),
+        },
       ],
     });
   },
@@ -898,7 +932,7 @@ export const useStore = create<Store>((set, get) => ({
     /** Said when the run ended while nobody looked at its thread; the way back is to the asker's own view. */
     const ended = (words: string) =>
       get().askEnded(key, {
-        label: `${words} “${q.length > 60 ? `${q.slice(0, 59)}…` : q}”`,
+        label: `${words} “${clip(q, 60)}”`,
         go: () => {
           const task = ownerTask(taskId);
           if (task !== null && get().tasks.some((t) => t.id === task)) {
@@ -941,7 +975,7 @@ export const useStore = create<Store>((set, get) => ({
         ended('The brain could not answer');
       }
     } catch (e) {
-      patch({ status: 'failed', error: (e as Error).message });
+      patch({ status: 'failed', error: errorMessage(e) });
       get().returnQueuedAsk(key);
       ended('The brain could not answer');
     }

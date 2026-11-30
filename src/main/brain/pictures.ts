@@ -10,7 +10,8 @@ import {
   type PictureRow,
   type SourcePictures,
 } from '../../shared/brain';
-import { readJson, writeAtomic } from '../fsRetry';
+import { isRecord } from '../../shared/guards';
+import { readJson, readTextIfExists, writeJsonAtomic } from '../fsRetry';
 import { PENDING } from './bookPass';
 import type { GitClient } from '../services/GitClient';
 import { localTarget } from './check';
@@ -26,7 +27,7 @@ import { readState } from './state';
 export { pictureLabel };
 
 /** Pictures Claude marked as carrying nothing to record. Skills write it, Shellie only reads it. */
-export const SKIPPED_FILE = 'brain/pictures-skipped.json';
+const SKIPPED_FILE = 'brain/pictures-skipped.json';
 /** Pictures the converter could not deliver, per source. Shellie writes it, skills never do. */
 export const DROPPED_FILE = 'brain/pictures-dropped.json';
 /** The wiki mirror counts as one source; its pictures are the attachments of all its pages. */
@@ -47,8 +48,6 @@ export type DroppedFile = Record<
 >;
 export type SkippedFile = Record<string, { reason: string; at: string }>;
 
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  !!v && typeof v === 'object' && !Array.isArray(v);
 const text = (v: unknown): v is string =>
   typeof v === 'string' && v.trim() !== '';
 
@@ -119,10 +118,7 @@ export async function writeDropped(
   update: (f: DroppedFile) => DroppedFile,
 ): Promise<void> {
   const file = absPath(brainDir, DROPPED_FILE);
-  const raw = await fs.readFile(file, 'utf8').catch((e: unknown) => {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw e;
-  });
+  const raw = await readTextIfExists(file);
   if (raw !== null)
     try {
       JSON.parse(raw);
@@ -130,12 +126,7 @@ export async function writeDropped(
       throw new Error(`${DROPPED_FILE} is not valid JSON; fix or remove it`);
     }
   const next = update(await readDropped(brainDir));
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  await writeAtomic(
-    file,
-    `${JSON.stringify(next, null, 2)}\n`,
-    `.${process.pid}.tmp`,
-  );
+  await writeJsonAtomic(file, next);
 }
 
 /** The picture files of a source (`sources/<stem>-assets/`, or the mirror's attachments), repo-relative and sorted. */
@@ -249,7 +240,7 @@ export function coverage(input: {
 }
 
 /** `alt: false` leaves out the alt texts, so the source text is not read (Health and the gap checks only count). */
-export type CoverageOptions = { alt?: boolean };
+type CoverageOptions = { alt?: boolean };
 
 /** One source's pictures from what is on disk; the mirror's pages link their attachments relative to themselves, so it has no alt text. */
 async function coverageOn(

@@ -1,5 +1,5 @@
 /** Where a command shows in the palette. */
-export type CommandGroup = 'task' | 'goto' | 'tasks' | 'app';
+type CommandGroup = 'task' | 'goto' | 'tasks' | 'app';
 
 export const GROUP_TITLE: Record<CommandGroup, string> = {
   task: 'This task',

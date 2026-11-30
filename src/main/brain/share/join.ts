@@ -53,10 +53,7 @@ type JoinConnection = Pick<
   'id' | 'organizationUrl' | 'project' | 'user'
 >;
 
-export type JoinAdo = Pick<
-  AdoClient,
-  'itemText' | 'repositoryById' | 'repositories'
->;
+type JoinAdo = Pick<AdoClient, 'itemText' | 'repositoryById' | 'repositories'>;
 
 export type JoinDeps = {
   brains: BrainStore;

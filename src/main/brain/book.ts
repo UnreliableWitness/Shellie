@@ -10,10 +10,10 @@ import {
   type BrainPageType,
 } from '../../shared/brain';
 import { pageType } from './browse';
-import { readPages } from './pages';
+import { readPages, type WikiPage } from './pages';
 import { absPath } from './paths';
 
-export const BOOK_PATH = 'brain/book.json';
+const BOOK_PATH = 'brain/book.json';
 
 const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 
@@ -63,8 +63,11 @@ export function parseBook(
 export const chaptersOf = (book: BrainBook | null): string[] =>
   (book?.chapters ?? []).filter((c) => c.pages.length).map((c) => c.title);
 
-/** The brain's book, or null when there is no file or it is not a usable book. */
-export async function readBook(brainDir: string): Promise<BrainBook | null> {
+/** The brain's book, or null when there is no file or it is not a usable book. `pages`: the wiki pages when the caller has just read them. */
+export async function readBook(
+  brainDir: string,
+  pages?: readonly WikiPage[],
+): Promise<BrainBook | null> {
   let raw: string;
   try {
     raw = await fs.readFile(absPath(brainDir, BOOK_PATH), 'utf8');
@@ -72,11 +75,12 @@ export async function readBook(brainDir: string): Promise<BrainBook | null> {
     return null;
   }
   // Pages that cannot be read are not an empty wiki: the book would come back with every chapter empty.
-  let pages;
-  try {
-    pages = await readPages(brainDir);
-  } catch {
-    return null;
+  if (!pages) {
+    try {
+      pages = await readPages(brainDir);
+    } catch {
+      return null;
+    }
   }
   return parseBook(raw, new Map(pages.map((p) => [p.path, pageType(p.path)])));
 }

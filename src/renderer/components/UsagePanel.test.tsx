@@ -182,6 +182,42 @@ beforeEach(() => {
 });
 
 describe('UsagePanel', () => {
+  it('while usage is read, the figures are dashes, not €0', () => {
+    installFakeApi({ 'usage:task': () => new Promise(() => undefined) });
+    render(<UsagePanel taskId="t1" />);
+    expect(screen.getByRole('img', { name: 'Billable –' })).toBeTruthy();
+    expect(screen.getByTestId('tokens-total')).toHaveTextContent('–');
+  });
+
+  it('says the total as invoiced when the ledger counts differently from this tab', async () => {
+    installFakeApi({
+      'usage:task': () => usage,
+      'usage:costs': () => ({ t1: 10 }),
+    });
+    render(<UsagePanel taskId="t1" />);
+    expect(await screen.findByText(`${EURO}10.00 as invoiced`)).toBeTruthy();
+  });
+
+  it('says nothing more when both agree', async () => {
+    installFakeApi({
+      'usage:task': () => usage,
+      'usage:costs': () => ({ t1: 9.2 }),
+    });
+    render(<UsagePanel taskId="t1" />);
+    await screen.findByRole('img', { name: /Billable/ });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText(/as invoiced/)).toBeNull();
+  });
+
+  it('usage that cannot be read says so, with Try again', async () => {
+    installFakeApi({ 'usage:task': () => Promise.reject(new Error('x')) });
+    render(<UsagePanel taskId="t1" />);
+    expect(
+      await screen.findByText('This task’s AI usage could not be read.'),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+
   it('shows tiles, sessions and unpriced usage', async () => {
     installFakeApi({
       'usage:task': () => usage,
@@ -199,11 +235,14 @@ describe('UsagePanel', () => {
     expect(within(rows[1]).getByText('3.9M')).toBeTruthy();
     expect(screen.getByTestId('tokens-total')).toHaveTextContent('3.6M');
     expect(within(rows[2]).getByText('unpriced')).toBeTruthy();
-    expect(
-      screen.getByText(
-        /1 request uses a model that is not in Shellie's official price list yet/,
-      ),
-    ).toBeTruthy();
+    const line = screen.getByText(/^1 request has no price \(mystery-1\)/);
+    expect(line).toHaveTextContent('so it is not in the totals.');
+    expect(line).not.toHaveTextContent('A Shellie update');
+    await userEvent.click(screen.getByRole('button', { name: 'Set prices' }));
+    expect(useStore.getState().screen).toEqual({
+      kind: 'settings',
+      section: 'cost',
+    });
     expect(screen.queryByText(/work item/i)).toBeNull();
   });
   it('toggles billable and exports', async () => {
@@ -469,7 +508,11 @@ describe('UsagePanel', () => {
       expect(tk.textContent).toBe(hhmm(at));
       const edge = starts.indexOf(at);
       const left = (tk as HTMLElement).style.left;
-      expect(left).toBe(`${(100 * (edge === -1 ? 24 : edge)) / 24}%`);
+      expect(left.endsWith('%')).toBe(true);
+      expect(parseFloat(left)).toBeCloseTo(
+        (100 * (edge === -1 ? 24 : edge)) / 24,
+        3,
+      );
     }
     const used = bins.find((b) => b.getAttribute('title')?.includes(EURO));
     expect(used?.getAttribute('title')).toBe(

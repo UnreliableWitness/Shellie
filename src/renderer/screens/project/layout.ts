@@ -15,7 +15,7 @@ export type Placed = {
   /** 1..6, the `--repo-N` token of the node's colour bar. */
   colour: number;
 };
-export type PlacedEdge = {
+type PlacedEdge = {
   edge: GraphEdge;
   /** SVG path data. */
   path: string;

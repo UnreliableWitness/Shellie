@@ -5,12 +5,13 @@ import type { SetupEvent, SetupStepDef } from '../../shared/types';
 import { pathExists } from '../fsRetry';
 import { isInside } from '../paths';
 import type { Command, Platform } from '../platform/Platform';
-import { GitAuthError, killTree, type GitClient } from './GitClient';
+import { GitAuthError, type GitClient } from './GitClient';
 import { nodeModulesMatch } from './nodeModules';
 import { normalizeOpenCodeAgents } from './opencodeAgents';
 import { errorMessage } from '../../shared/errors';
 import { strippableKind, stripKeys } from '../secrets/inject';
 import { replaceFile } from '../secrets/replaceFile';
+import { plural } from '../../shared/text';
 
 /** Untracked agent config copied into new worktrees by default (`copyAgentConfig: false` turns it off). */
 const AGENT_CONFIG_PATHS = [
@@ -72,7 +73,7 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
   ? Omit<T, K>
   : never;
 
-export type SetupHooks = {
+type SetupHooks = {
   onEvent(e: SetupEvent): void;
   /** Opens the task's tabs, plus a Setup tab running `commands` when there are any. */
   startTerminals(commands: string[]): Promise<void>;
@@ -556,7 +557,7 @@ export class SetupRunner {
       copied.files += size.files;
       copied.bytes += size.bytes;
       log(
-        `copied ${rel} (${size.files} ${size.files === 1 ? 'file' : 'files'}, ${formatBytes(size.bytes)}, ${ms} ms)`,
+        `copied ${rel} (${plural(size.files, 'file')}, ${formatBytes(size.bytes)}, ${ms} ms)`,
       );
     }
     if (agentConfig) await this.copyAgentConfigFiles(w, log);
@@ -813,7 +814,7 @@ export class SetupRunner {
         timer = setTimeout(() => {
           timedOut = true;
           stopReading();
-          killTree(
+          this.platform.killTree(
             child.pid,
             () => child.kill(),
             () =>

@@ -17,9 +17,9 @@ import type { TurnAt } from '../sessions/claudeTranscript';
 import { targetBranch } from '../services/azureRepos';
 import {
   claudeSessionTurns,
-  opencodeDirs,
   opencodeSessionTurns,
 } from '../sessions/taskSessions';
+import { claudeSessionIds, hasTab, opencodeDirs } from '../sessions/taskTabs';
 import { DreamRunner, type DreamRunnerDeps } from './DreamRunner';
 import type { DreamStore } from './DreamStore';
 import type { limitChecks } from './limit';
@@ -64,15 +64,13 @@ async function changedAfter(
   mark: number,
   read: SessionReads,
 ): Promise<boolean> {
-  const tabs = [...t.closedTerminals, ...t.terminals];
-  for (const x of tabs) {
-    if (x.kind !== 'claude' || !x.sessionId) continue;
-    const file = read.sessionFile(x.sessionId);
+  for (const id of claudeSessionIds(t)) {
+    const file = read.sessionFile(id);
     if (!file) continue;
     const st = await fs.stat(file).catch(() => null);
     if (!st || st.mtimeMs > mark) return true;
   }
-  if (!tabs.some((x) => x.kind === 'opencode')) return false;
+  if (!hasTab(t, 'opencode')) return false;
   if (!read.opencodeUpdatedAt) return true;
   try {
     const at = read.opencodeUpdatedAt(
@@ -100,14 +98,13 @@ export async function dreamSessionsOf(
     if (t.repoId !== repoId) continue;
     const mark = covered?.[t.id];
     if (mark !== undefined && !(await changedAfter(t, mark, read))) continue;
-    const tabs = [...t.closedTerminals, ...t.terminals];
     const id = Number(t.workItem?.id);
     out.push({
       taskId: t.id,
       label: t.workItem?.title ?? t.name,
       workItemId: Number.isInteger(id) ? id : null,
       createdAt: t.createdAt,
-      agents: AGENTS.filter((a) => tabs.some((x) => x.kind === a)),
+      agents: AGENTS.filter((a) => hasTab(t, a)),
       sessions: [
         ...(await claudeSessionTurns(t, read.sessionFile)),
         ...opencodeSessionTurns(

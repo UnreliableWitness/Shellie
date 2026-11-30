@@ -34,16 +34,12 @@ import type { UsageEvent } from './shared/usage';
 import type { Task } from './shared/types';
 import { brainAskKey, dreamAskKey } from './shared/askProgress';
 import { AskThreadStore } from './main/brain/askThreads';
-import { brainTaskId, opencodeReady, type Brain } from './shared/brain';
+import { agentReady, brainTaskId, type Brain } from './shared/brain';
 import { createBrainTerminals } from './main/brain/brainTerminal';
 import { capturedSessionIds } from './main/brain/state';
 import { BrainStore } from './main/brain/BrainStore';
-import {
-  BrainJobRunner,
-  brainJobEnv,
-  type BrainJobDeps,
-} from './main/brain/jobs';
-import { BrainAsks } from './main/brain/ask';
+import { BrainJobRunner, brainJobEnv } from './main/brain/jobs';
+import { BrainAsks, type BrainRunDeps } from './main/brain/ask';
 import { brainCostSince, ledgerToday } from './main/brain/health';
 import { jobTelemetry } from './main/brain/brainTelemetry';
 import { broadcastEvent, jobEvents } from './main/brain/brainEvents';
@@ -167,7 +163,7 @@ import { TerminalAgentTimer } from './main/time/TerminalAgentTimer';
 import { TimeStore } from './main/time/TimeStore';
 import { SettingsStore } from './main/usage/SettingsStore';
 import { UsageReceiver } from './main/usage/UsageReceiver';
-import { OFFICIAL_RATES } from './main/pricing/officialRates';
+import { priceBook } from './main/pricing/priceBook';
 import { UsageStore } from './main/usage/UsageStore';
 import { runSmoke } from './main/smoke';
 import { createSplashWindow, SplashReporter } from './main/splash';
@@ -856,7 +852,7 @@ async function boot(): Promise<void> {
         return undefined;
       }
     };
-    const usage = new UsageStore(usageDir, () => OFFICIAL_RATES);
+    const usage = new UsageStore(usageDir, () => priceBook.rates());
     const time = new TimeStore(path.join(usageDir, 'time.json'));
     // usageMs covers both stores and the folders and shims above, none of which needs another: loaded together.
     const [usageLoaded, timeLoaded] = await Promise.all([
@@ -987,7 +983,7 @@ async function boot(): Promise<void> {
     );
     const budgetStore = new BudgetStore(
       path.join(usageDir, 'budget.json'),
-      () => OFFICIAL_RATES,
+      () => priceBook.rates(),
     );
     // The cost server's address, key and last `hello` answer; a changed answer moves the budgets.
     const costServer = new CostServerStore(
@@ -1109,7 +1105,10 @@ async function boot(): Promise<void> {
       developer: () => costServer.get()?.email ?? null,
       version: app.getVersion(),
       toUsage: ingest,
-      changed: () => sender.kick(),
+      changed: () => {
+        sender.kick();
+        broadcast('ledger:changed', {});
+      },
       telemetry: (event, props) => telemetry.event(event, props),
     });
     stopLedger = () => {
@@ -1130,7 +1129,7 @@ async function boot(): Promise<void> {
         usageDir,
         'brain',
       );
-    const brainToday = (id: string) => ledgerToday(ledgerStore.all(), id);
+    const brainToday = (id: string) => ledgerToday(ledgerStore.values(), id);
     const brainOf = (id: string): Brain => {
       const b = brains.get(id);
       if (!b) throw new Error(`Unknown brain ${id}`);
@@ -1194,25 +1193,18 @@ async function boot(): Promise<void> {
       // A brain that is gone is ready: its job fails on the folder, as before. A colleague's newer skills stop the jobs.
       ready: (id) => {
         const b = brains.get(id);
-        return (
-          !b ||
-          (!shellieOutdated(b) &&
-            (b.options.agent !== 'opencode' || opencodeReady(b)))
-        );
+        return !b || (!shellieOutdated(b) && agentReady(b));
       },
-    } satisfies Pick<
-      BrainJobDeps,
-      | 'platform'
-      | 'run'
-      | 'env'
-      | 'tokensToday'
-      | 'cap'
-      | 'brainDir'
-      | 'model'
-      | 'agent'
-      | 'opencodeModel'
-      | 'ready'
-    >;
+    } satisfies BrainRunDeps;
+    // The phone reading site: this install's account on a reader server, and the push that keeps it up to date.
+    // Its file is read while the kept questions are (awaited below, where it was needed).
+    const readerStore = new ReaderStore(
+      path.join(userData, 'reader.json'),
+      secretCrypto,
+    );
+    const readerLoaded = readerStore.load();
+    // Handled where it is awaited; this only stops a failure meanwhile counting as unhandled.
+    readerLoaded.catch(() => undefined);
     // What was asked of the brains, kept over a restart; a file that cannot be read starts empty (kept aside).
     const askThreads = new AskThreadStore(
       path.join(userData, 'brain-asks.json'),
@@ -1235,7 +1227,7 @@ async function boot(): Promise<void> {
           : "The brain's skills are out of date. Update them on the brain's page first.";
       },
       costOf: (id, _sessionId, since) =>
-        brainCostSince(ledgerStore.all(), id, since),
+        brainCostSince(ledgerStore.values(), id, since),
       snapshot: async (dir) =>
         `${await git.run(dir, ['rev-parse', 'HEAD'])}\n${await git.run(dir, ['status', '--porcelain'])}`,
     });
@@ -1274,14 +1266,9 @@ async function boot(): Promise<void> {
         runnerEvents.changed(brainId);
       },
     });
-    // The phone reading site: this install's account on a reader server, and the push that keeps it up to date.
-    // Its requests are not recorded as dependencies (a first push is hundreds of them, and a missing item is an
-    // ordinary answer); `reader.push` and `reader.connect` say how it went.
-    const readerStore = new ReaderStore(
-      path.join(userData, 'reader.json'),
-      secretCrypto,
-    );
-    await readerStore.load();
+    // The reader's requests are not recorded as dependencies (a first push is hundreds of them, and a missing item
+    // is an ordinary answer); `reader.push` and `reader.connect` say how it went.
+    await readerLoaded;
     const readerSync = new ReaderSync({
       store: readerStore,
       brains: () => brains.list(),
@@ -1420,6 +1407,8 @@ async function boot(): Promise<void> {
       },
       terminalFailures,
       budget,
+      ledgerRecords: () => ledgerStore.values(),
+      ledgerReady: () => ledger.ready(),
       costServer: {
         store: costServer,
         sender,
@@ -1548,6 +1537,16 @@ async function boot(): Promise<void> {
         });
         return r.canceled || r.filePaths.length === 0 ? null : r.filePaths[0];
       },
+      saveFile: async (name, text) => {
+        const r = await dialog.showSaveDialog({
+          defaultPath: path.join(app.getPath('downloads'), name),
+          filters: [{ name: 'CSV', extensions: ['csv'] }],
+        });
+        if (r.canceled || !r.filePath) return null;
+        await fs.writeFile(r.filePath, text, 'utf8');
+        return r.filePath;
+      },
+      showInFolder: (p) => shell.showItemInFolder(p),
       pickFile: async (defaultPath) => {
         const r = await dialog.showOpenDialog({
           defaultPath,
@@ -1691,6 +1690,15 @@ async function boot(): Promise<void> {
       tracker.setFocused(false);
       for (const id of terminals.ids()) agentTimer.close(id);
     };
+    // A price the person set, or a new euro rate: the ledger and the budget price again at once (a fresh ledger
+    // pass, not one already under way); each announces its own change, and the usage store its tasks'.
+    // After a launch the stored records load on the first pass: tell the window once they are there.
+    void ledger.ready().then(() => broadcast('ledger:changed', {}));
+    priceBook.onChange(() => {
+      void budget.pass();
+      void ledger.freshPass();
+      broadcast('usage:changed', { taskId: '*' });
+    });
     onWindowFocus = (focused) => {
       tracker.setFocused(focused);
       attention.setFocused(focused);

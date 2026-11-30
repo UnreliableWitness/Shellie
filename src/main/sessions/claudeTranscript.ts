@@ -20,7 +20,7 @@ export const TAIL_BYTES = 256 * 1024;
 const TOOL_RESULT = '"type":"tool_result"';
 
 /** Whether a line could hold a turn: short enough and not a tool result. */
-export const mayHoldTurn = (line: string): boolean =>
+const mayHoldTurn = (line: string): boolean =>
   line.length <= LINE_MAX && !line.includes(TOOL_RESULT);
 
 /** Adds one line's turn to `out`: consecutive Claude texts (between tool calls) read as one. */

@@ -1,8 +1,11 @@
+import { useLiveQuery, NO_SUBSCRIBE } from '../hooks/useLiveQuery';
+import { Failed, Loading } from './ui/LoadState';
 import { useEffect, useState } from 'react';
 import type { Rate, ReceiverStatus } from '../../shared/usage';
-import { defaultSettings, OFFICIAL_USD_TO_EUR } from '../../shared/usage';
+import { defaultSettings } from '../../shared/usage';
 import { api, saveSettings, tryInvoke } from '../api';
 import { useStore } from '../store';
+import { PricesPart } from './PricesSection';
 import { SettingRow, SettingsCategory } from './settings/SettingRow';
 
 type SettingsDraft = {
@@ -106,7 +109,7 @@ function InvoicingPart() {
       {draft && (
         <div className="conn-form">
           <span>Invoice currency</span>
-          <span>{`EUR at ${OFFICIAL_USD_TO_EUR} per USD (built in)`}</span>
+          <span>EUR, at the rate under Prices</span>
           <label htmlFor="cost-port">Usage receiver port</label>
           <input
             id="cost-port"
@@ -154,35 +157,34 @@ function InvoicingPart() {
 }
 
 function RatesPart() {
-  const notify = useStore((s) => s.notify);
   const [rows, setRows] = useState<Rate[]>([]);
   const [officialAsOf, setOfficialAsOf] = useState('');
 
+  const read = useLiveQuery(() => api().invoke('rates:list'), NO_SUBSCRIBE, []);
   useEffect(() => {
-    let live = true;
-    void tryInvoke(() => api().invoke('rates:list'), notify).then((r) => {
-      if (live && r) {
-        setRows(r.rates);
-        setOfficialAsOf(r.officialAsOf);
-      }
-    });
-    return () => {
-      live = false;
-    };
-  }, [notify]);
+    const r = read.value;
+    if (!r) return;
+    setRows(r.rates);
+    setOfficialAsOf(r.officialAsOf);
+  }, [read.value]);
 
   return (
     <SettingRow
       id="user-cost-rates"
       category="AI cost"
       title="Rates"
-      description="The built-in official list prices every amount is priced with, read-only."
+      description="The official list prices that come with Shellie, and the prices you set (marked yours)."
       keywords={['prices', 'models', 'tokens', 'USD', 'rate table']}
     >
       {officialAsOf ? (
         <RatesTable rows={rows} officialAsOf={officialAsOf} />
+      ) : read.error ? (
+        <Failed
+          what="The rate table could not be read."
+          onRetry={read.reload}
+        />
       ) : (
-        <div className="muted small">Loading&hellip;</div>
+        <Loading text="Reading the rate table…" />
       )}
     </SettingRow>
   );
@@ -236,6 +238,7 @@ export function CostSection() {
   return (
     <SettingsCategory id="cost" title="AI cost and invoicing">
       <InvoicingPart />
+      <PricesPart />
       <RatesPart />
     </SettingsCategory>
   );

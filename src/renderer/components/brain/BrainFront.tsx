@@ -102,8 +102,7 @@ export function BrainFront({
                     </span>
                   </span>
                   <span className="brain-front-count muted">
-                    {first &&
-                      `${c.pages.length} ${c.pages.length === 1 ? 'section' : 'sections'}`}
+                    {first && `${plural(c.pages.length, 'section')}`}
                   </span>
                 </>
               );

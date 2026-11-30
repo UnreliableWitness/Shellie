@@ -8,6 +8,7 @@ import { brainIdOf } from '../../shared/brain';
 import type { Connection, Repo, Task } from '../../shared/types';
 import { taskWorkspaces } from '../../shared/workspaces';
 import { isInside } from '../paths';
+import { tabSessionIds } from '../sessions/taskTabs';
 
 type TaskCtx = {
   id: string;
@@ -27,7 +28,7 @@ type RepoCtx = {
   paths: string[];
 };
 
-export type BrainCtx = {
+type BrainCtx = {
   id: string;
   organization: string;
   project: string;
@@ -98,14 +99,7 @@ export function attributionContext(
           }
         : null,
       homeRepo,
-      sessions: [
-        ...new Set([
-          ...[...t.terminals, ...t.closedTerminals].flatMap((x) =>
-            x.sessionId ? [x.sessionId] : [],
-          ),
-          ...usageSessions(t.id),
-        ]),
-      ],
+      sessions: [...new Set([...tabSessionIds(t), ...usageSessions(t.id)])],
       worktrees: taskWorkspaces(t).map((w) => ({
         path: w.worktreePath,
         repo: repoById.get(w.repoId)?.name ?? '',
@@ -252,17 +246,6 @@ function dreamRoot(r: BudgetRecord, ctx: AttributionContext): string | null {
   const cwd = r.cwd;
   if (!cwd) return null;
   return ctx.dreamsDirs.find((d) => isInside(d, cwd)) ?? null;
-}
-
-/**
- * Whether the record ran inside the dreams folder: a dream worktree, or the setup's test call (`.test-*`). By path
- * only: the OpenCode reader that feeds the ledger reads messages, not their session's title.
- */
-export function isDreamRecord(
-  r: BudgetRecord,
-  ctx: AttributionContext,
-): boolean {
-  return dreamRoot(r, ctx) !== null;
 }
 
 /** The repo name from the repo id, the first folder below the dreams folder; '' when unknown. */

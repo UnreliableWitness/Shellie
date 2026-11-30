@@ -1,4 +1,12 @@
+import { useTaskCost } from '../hooks/useTaskCosts';
+import { Failed } from './ui/LoadState';
 import { useState } from 'react';
+import {
+  AGENT_TOOLS,
+  TOOL_COLOR,
+  TOOL_NAME,
+  TOOL_SHORT,
+} from '../../shared/agentTools';
 import type { ModelTotals, UsageTool } from '../../shared/usage';
 import {
   hourTicks,
@@ -12,31 +20,16 @@ import {
 import { api, tryInvoke } from '../api';
 import { clock, compact, eur, shortEur } from '../format';
 import { useClock } from '../hooks/useClock';
-import { useTaskUsage } from '../hooks/useTaskUsage';
+import { useTaskUsageQuery } from '../hooks/useTaskUsage';
 import { usageModelColor } from '../modelColor';
 import { useStore } from '../store';
 import { CaptureOffLine } from './CaptureOffLine';
 import { TimePanel } from './TimePanel';
 import { Pivots, RingGauge } from './ui';
 import { UsageLineage } from './UsageLineage';
+import { plural } from '../../shared/text';
 
 const DOT = String.fromCharCode(0xb7);
-const USAGE_TOOLS: UsageTool[] = ['claude-code', 'copilot-cli', 'opencode'];
-const USAGE_TOOL_LABEL: Record<UsageTool, string> = {
-  'claude-code': 'Claude Code',
-  'copilot-cli': 'Copilot CLI',
-  opencode: 'OpenCode',
-};
-const BIN_NAME: Record<UsageTool, string> = {
-  'claude-code': 'Claude',
-  'copilot-cli': 'Copilot',
-  opencode: 'OpenCode',
-};
-const TOOL_FILL: Record<UsageTool, string> = {
-  'claude-code': 'var(--chart-claude)',
-  'copilot-cli': 'var(--chart-copilot)',
-  opencode: 'var(--chart-opencode)',
-};
 const ARROW = String.fromCharCode(0x2192);
 const when = (iso: string) =>
   new Date(iso).toLocaleString(undefined, {
@@ -62,10 +55,10 @@ function copyTitle(tool: UsageTool, id: string): string {
 function binTitle(b: Bin): string {
   const range = `${clock(b.start)}${DASH}${clock(b.end)}`;
   if (b.costEur === 0) return `${range} ${DOT} no usage`;
-  const parts = USAGE_TOOLS.filter((t) => b.byTool[t] > 0);
+  const parts = AGENT_TOOLS.filter((t) => b.byTool[t] > 0);
   const both =
     parts.length > 1
-      ? ` (${parts.map((t) => `${BIN_NAME[t]} ${eur(b.byTool[t])}`).join(', ')})`
+      ? ` (${parts.map((t) => `${TOOL_SHORT[t]} ${eur(b.byTool[t])}`).join(', ')})`
       : '';
   return `${range} ${DOT} ${eur(b.costEur)}${both}`;
 }
@@ -82,7 +75,7 @@ function Timeline({ bins, live }: { bins: Bin[]; live: boolean }) {
       >
         {bins.map((b, i) => {
           const fill = b.dominant
-            ? TOOL_FILL[b.dominant]
+            ? TOOL_COLOR[b.dominant]
             : 'var(--line-strong)';
           const cls = [
             'up-bin',
@@ -174,7 +167,14 @@ export function UsagePanel({
 }) {
   const task = useStore((s) => s.tasks.find((t) => t.id === taskId));
   const notify = useStore((s) => s.notify);
-  const usage = useTaskUsage(taskId);
+  const usageQuery = useTaskUsageQuery(taskId);
+  // The ledger's total: what the report, the timesheet and the cost server count for this task.
+  const invoiced = useTaskCost(taskId);
+  // While an agent works the ledger lags this tab by its pass (30 s): compare once it has been quiet a minute.
+  const usage = usageQuery.value;
+  const lastAt = usage?.recent.at(-1)?.at;
+  const recentlyWorked =
+    lastAt !== undefined && now() - Date.parse(lastAt) < 60_000;
   const [view, setView] = useState<'sessions' | 'lineage'>('sessions');
   // LIVE, the pulsing bin and the 6 h window must move on even when no new usage arrives.
   useClock(30_000);
@@ -224,6 +224,14 @@ export function UsagePanel({
 
   return (
     <section className="usagepanel" aria-label="AI usage">
+      {!usage && usageQuery.error && (
+        <div className="up-failed">
+          <Failed
+            what="This task’s AI usage could not be read."
+            onRetry={usageQuery.reload}
+          />
+        </div>
+      )}
       <div className="up-col up-instrument">
         <div className="card up-box up-billable">
           <h3>Billable</h3>
@@ -234,9 +242,9 @@ export function UsagePanel({
               priced.reduce((n, m) => n + m.costEur, 0),
               0.0001,
             )}
-            label={`Billable ${eur(total)}`}
+            label={usage ? `Billable ${eur(total)}` : 'Billable –'}
             center={{
-              value: shortEur(total),
+              value: usage ? shortEur(total) : '–',
               caption: 'total',
             }}
             segments={priced.map((m) => ({
@@ -246,12 +254,23 @@ export function UsagePanel({
             }))}
           />
           <ModelLegend models={models} />
+          {usage &&
+            invoiced !== null &&
+            !recentlyWorked &&
+            Math.abs(invoiced - total) >= 0.01 && (
+              <p
+                className="muted small up-invoiced"
+                title="This tab counts what Claude Code reported while it ran; the report, the timesheet and the cost server count Claude Code's own session files."
+              >
+                {`${eur(invoiced)} as invoiced`}
+              </p>
+            )}
         </div>
         <div className="card up-box">
           <div className="up-head">
             <h3>Tokens</h3>
             <span className="mono small muted" data-testid="tokens-total">
-              {compact(usage?.billable.tokens ?? 0)}
+              {usage ? compact(usage.billable.tokens) : '–'}
             </span>
           </div>
           {mixRows.map(([label, v]) => (
@@ -281,7 +300,25 @@ export function UsagePanel({
           <Timeline bins={bins} live={anyLive} />
         </div>
         {usage && usage.unpricedRequests > 0 && (
-          <div className="check check-warn">{`${usage.unpricedRequests} ${usage.unpricedRequests === 1 ? 'request uses a model' : 'requests use models'} that ${usage.unpricedRequests === 1 ? 'is' : 'are'} not in Shellie's official price list yet, so ${usage.unpricedRequests === 1 ? 'it is' : 'they are'} not in the totals. A Shellie update will add ${usage.unpricedRequests === 1 ? 'it' : 'them'}.`}</div>
+          <div className="check check-warn">
+            {(() => {
+              const n = usage.unpricedRequests;
+              const models = usage.byModel
+                .filter((m) => m.unpricedRequests > 0)
+                .map((m) => m.model)
+                .join(', ');
+              return `${plural(n, 'request has', 'requests have')} no price (${models}), so ${n === 1 ? 'it is' : 'they are'} not in the totals.`;
+            })()}{' '}
+            <button
+              type="button"
+              className="link small"
+              onClick={() =>
+                useStore.getState().go({ kind: 'settings', section: 'cost' })
+              }
+            >
+              Set prices
+            </button>
+          </div>
         )}
         <div className="card up-box up-sessions">
           <div className="up-head">
@@ -306,7 +343,7 @@ export function UsagePanel({
             <UsageLineage
               nodes={usage.lineage ?? []}
               rootName={(n) =>
-                `${USAGE_TOOL_LABEL[n.tool]} ${DOT} ${when(n.startedAt)}`
+                `${TOOL_NAME[n.tool]} ${DOT} ${when(n.startedAt)}`
               }
             />
           ) : (
@@ -335,7 +372,7 @@ export function UsagePanel({
                           <span className="live mono">LIVE</span>
                         )}
                       </td>
-                      <td>{USAGE_TOOL_LABEL[s.tool]}</td>
+                      <td>{TOOL_NAME[s.tool]}</td>
                       <td>
                         {s.sessionId === UNKNOWN_SESSION ? (
                           DASH
@@ -392,7 +429,9 @@ export function UsagePanel({
         <div className="card up-box up-workitem">
           <h3>Export</h3>
           <p className="muted small">
-            The cost stays in Shellie: this tab and the CSV export.
+            Nothing about cost is written to Azure DevOps. It stays in Shellie
+            and goes to your company's cost server only when you connect one in
+            Settings.
           </p>
           <div className="actions">
             <button type="button" className="btn" onClick={exportCsv}>

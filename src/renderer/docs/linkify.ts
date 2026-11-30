@@ -1,6 +1,6 @@
 import { api } from '../api';
 
-export type FoundLink = { start: number; end: number; text: string } & (
+type FoundLink = { start: number; end: number; text: string } & (
   | { kind: 'url'; url: string }
   | { kind: 'path'; path: string; line?: number; col?: number }
 );

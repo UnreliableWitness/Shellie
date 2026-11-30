@@ -17,7 +17,7 @@ export const SOURCE_TYPES: SourceType[] = [
   'sow',
 ];
 
-export type PendingFile = BrainPendingFile;
+type PendingFile = BrainPendingFile;
 
 const failures = (results: AddSourceResult[]) =>
   results.flatMap((r) => (r.ok ? [] : [r.message]));

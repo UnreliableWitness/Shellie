@@ -1,6 +1,6 @@
 import type { BrainBook, BrainPageRow } from '../../../shared/brain';
+import { stripFrontmatter } from '../../../shared/readParts';
 
-const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/;
 const TITLE = /^\s*# [^\n]*(?:\n|$)/;
 
 /** The chapter holding the page, or -1 (a page of the back of the book, or no book). */
@@ -25,7 +25,7 @@ export function shownBefore(
 
 /** A page's text as a section body: the frontmatter and a leading `# ` heading off (the section's header has the title). */
 export const stripTitle = (text: string): string =>
-  text.replace(FRONTMATTER, '').replace(TITLE, '');
+  stripFrontmatter(text).replace(TITLE, '');
 
 /**
  * The section being read: the last whose top is above the scroller's top plus a third of its height, the first when

@@ -106,7 +106,7 @@ const noProject = (): (() => void) => () => undefined;
 const empty = (): State => EMPTY;
 
 /** The project the shell shows: the one whose dreams every screen but Settings shows. */
-export const useDreamProject = (): string | null =>
+const useDreamProject = (): string | null =>
   useStore((s) => activeConnection(s)?.id ?? null);
 
 /**

@@ -3,12 +3,12 @@
 import type { StartSettings } from '../../shared/types';
 
 export type { StartSettings };
-export type StartCurrent = {
+type StartCurrent = {
   type: string;
   state: string;
   assignedTo: string | null;
 };
-export type StartPlan = {
+type StartPlan = {
   state: string | null;
   assignTo: string | null;
   detail: string;

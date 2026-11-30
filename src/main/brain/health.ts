@@ -16,6 +16,7 @@ import { readPages } from './pages';
 import { brainCoverage, pictureFindings } from './pictures';
 import { listSources } from './sources';
 import { readState } from './state';
+import { tokensOf } from '../../shared/budget';
 
 /** Commits Shellie makes in a brain: 'Brain: …', and the scaffold's first one. */
 const isBrainCommit = (subject: string) =>
@@ -137,13 +138,12 @@ export async function brainHealth(
   /** The runner holds the queue until Update skills (an OpenCode brain on old skills). */
   queueHeld = false,
 ): Promise<BrainHealth> {
-  const { state, error } = await readState(brainDir);
+  const [{ state, error }, saved] = await Promise.all([
+    readState(brainDir),
+    readConflicts(brainDir),
+  ]);
   // Parked and settled conflicts are not findings to act on; a pending settle's answer is in flight, not uncaptured.
-  const conflicts = listConflicts(
-    state?.findings ?? [],
-    await readConflicts(brainDir),
-    now,
-  );
+  const conflicts = listConflicts(state?.findings ?? [], saved, now);
   const open = new Set(conflicts.open.map((c) => c.id));
   const answers = new Set(conflicts.answers);
   const busy = [...inFlight, ...conflicts.answers];
@@ -190,28 +190,31 @@ export async function brainHealth(
   };
 }
 
-const localDay = (d: Date) =>
-  `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-
 /** The brain's ledger records of today's local date: all tokens (cache included) and the euros that are priced. */
 export function ledgerToday(
-  records: CostRecord[],
+  records: Iterable<CostRecord>,
   brainId: string,
   now: Date = new Date(),
 ): { tokens: number; costEur: number } {
-  const today = localDay(now);
+  // The local day's bounds, once: each record is then one parse and two comparisons.
+  const start = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  ).getTime();
+  const end = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + 1,
+  ).getTime();
   let tokens = 0;
   let costEur = 0;
   for (const r of records) {
     if (r.attribution.level !== 'brain' || r.attribution.brainId !== brainId)
       continue;
-    if (localDay(new Date(r.at)) !== today) continue;
-    tokens +=
-      r.inputTokens +
-      r.outputTokens +
-      r.cacheReadTokens +
-      r.cacheWrite5mTokens +
-      r.cacheWrite1hTokens;
+    const t = Date.parse(r.at);
+    if (!(t >= start && t < end)) continue;
+    tokens += tokensOf(r);
     costEur += r.costEur ?? 0;
   }
   return { tokens, costEur };
@@ -219,7 +222,7 @@ export function ledgerToday(
 
 /** What the brain's requests cost from `since` (epoch ms) on; null while the ledger has no priced record of them. */
 export function brainCostSince(
-  records: CostRecord[],
+  records: Iterable<CostRecord>,
   brainId: string,
   since: number,
 ): number | null {
@@ -227,7 +230,7 @@ export function brainCostSince(
   for (const r of records) {
     if (r.attribution.level !== 'brain' || r.attribution.brainId !== brainId)
       continue;
-    if (r.costEur === null || new Date(r.at).getTime() < since) continue;
+    if (r.costEur === null || Date.parse(r.at) < since) continue;
     costEur = (costEur ?? 0) + r.costEur;
   }
   return costEur;

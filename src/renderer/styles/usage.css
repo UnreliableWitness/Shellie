@@ -337,14 +337,6 @@
 .usage-fields dd {
   margin: 0;
 }
-.usage-comment {
-  white-space: pre-wrap;
-  font: 12px var(--font-code);
-  background: var(--bg-page);
-  padding: 10px;
-  border-radius: var(--radius);
-  margin: 8px 0 0;
-}
 details summary {
   cursor: pointer;
   color: var(--link);
@@ -449,4 +441,9 @@ details summary {
 .budget + .capture-off,
 .capture-off + .budget {
   margin-top: 8px;
+}
+
+/* A failed read spans both columns, above the panel. */
+.up-failed {
+  grid-column: 1 / -1;
 }

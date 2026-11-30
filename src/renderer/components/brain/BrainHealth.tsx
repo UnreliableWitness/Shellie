@@ -14,6 +14,7 @@ import { useStore } from '../../store';
 import { openBrainTerminal, trackBrain } from './brainActions';
 import { SHARED_WARNING } from './sharing';
 import { interpreted, picturesJobComing } from './SourcePictures';
+import { plural } from '../../../shared/text';
 
 /** Findings listed on the card; the rest is a count (a brain with thousands of broken links must still render). */
 const MAX_SHOWN = 50;
@@ -21,7 +22,7 @@ const MAX_SHOWN = 50;
 const when = (iso: string | null) => (iso ? dateTime(iso) : 'never');
 
 /** `211 of 214 interpreted · 1 not interpreted · 2 never reached the agent`; null when there is nothing to say. */
-export function picturesFact(c: PictureCounts): string | null {
+function picturesFact(c: PictureCounts): string | null {
   if (c.total === 0 && c.dropped === 0) return null;
   const { done } = interpreted(c);
   return [
@@ -251,9 +252,9 @@ function ScrubForm({ brainId, shared }: { brainId: string; shared: boolean }) {
         'info',
         (r.files === 0
           ? 'No file held that value'
-          : `Redacted in ${r.files} ${r.files === 1 ? 'file' : 'files'}; git history still holds the old text`) +
+          : `Redacted in ${plural(r.files, 'file')}; git history still holds the old text`) +
           (r.skipped > 0
-            ? ` (${r.skipped} ${r.skipped === 1 ? 'file' : 'files'} over 20 MB not scanned)`
+            ? ` (${plural(r.skipped, 'file')} over 20 MB not scanned)`
             : ''),
       );
       setValue('');

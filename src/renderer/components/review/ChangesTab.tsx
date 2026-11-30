@@ -1,3 +1,4 @@
+import { Failed, Loading } from '../ui/LoadState';
 import {
   ArrowDown16Regular,
   ArrowUp16Regular,
@@ -630,9 +631,15 @@ export function ChangesTab({ task }: { task: TaskView }) {
     if (!files)
       return (
         <div className="review-empty">
-          {error
-            ? `The changes could not be loaded: ${error}`
-            : 'Loading changes…'}
+          {error ? (
+            <Failed
+              what="The changes could not be read."
+              details={error}
+              onRetry={refresh}
+            />
+          ) : (
+            <Loading text="Reading the changes…" />
+          )}
         </div>
       );
     if (total === 0 && files.repos.every((r) => !r.error))

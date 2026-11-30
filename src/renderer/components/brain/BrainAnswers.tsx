@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useRef, useState } from 'react';
+import { type RefObject, useRef, useState } from 'react';
 import type {
   BrainPageRow,
   BrainSourceRow,
@@ -14,9 +14,11 @@ import {
 } from '../../../shared/brainAsk';
 import { errorMessage } from '../../../shared/errors';
 import type { SendAnswerResult } from '../../../shared/ipc';
-import { eur } from '../../../shared/text';
+import { eur, plural } from '../../../shared/text';
 import type { TerminalDef } from '../../../shared/types';
 import { api } from '../../api';
+import { shortDate } from '../../format';
+import { useCopied } from '../../hooks/useCopied';
 import { type AskExchange, useStore } from '../../store';
 import {
   AskComposer,
@@ -45,19 +47,12 @@ const SEND_REFUSED: Record<
   none: 'No agent tab can take it right now.',
 };
 
-/** How long Copy says "Copied". */
-const COPIED_MS = 2000;
-
 /**
  * What a task asked its brain, in the Brain tab: each question with its answer (the pages it names as links and as
  * cards), oldest first, then a follow-up. The thread lives in the store, so an answer lands while another tab shows.
  */
-/** The day a thread began, as "20 Nov". */
-const shortDate = (ms: number): string =>
-  new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-
 /** The earlier threads of an asker, newest first. */
-export const earlierOf = (earlier: AskThread[], owner: string): AskThread[] =>
+const earlierOf = (earlier: AskThread[], owner: string): AskThread[] =>
   earlier
     .filter((t) => askOwner(t.taskId, t.brainId) === owner)
     .sort((a, b) => b.startedAt - a.startedAt);
@@ -184,9 +179,7 @@ export function BrainAnswers({
   const [sendNote, setSendNote] = useState<Record<string, string>>({});
   const running = thread.some((e) => e.status === 'running');
   /** The exchange whose answer was just copied. */
-  const [copied, setCopied] = useState<string | null>(null);
-  const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(copiedTimer.current), []);
+  const { copied, copy: copyText } = useCopied();
 
   const pageOf = (p: string) => rows.find((r) => r.path === p);
   const sourceOf = (p: string) => sources.find((s) => s.path === p);
@@ -217,14 +210,7 @@ export function BrainAnswers({
   };
   const copy = (e: AskExchange) => {
     trackBrain('ask-copy');
-    void navigator.clipboard.writeText(e.answer?.answer ?? '').then(
-      () => {
-        setCopied(e.id);
-        clearTimeout(copiedTimer.current);
-        copiedTimer.current = setTimeout(() => setCopied(null), COPIED_MS);
-      },
-      (err: unknown) => notify('error', errorMessage(err)),
-    );
+    void copyText(e.answer?.answer ?? '', e.id);
   };
   const submit = () => {
     if (!followUp.trim() || running) return;
@@ -414,7 +400,7 @@ export function BrainAnswers({
                     parts={[
                       `Took ${tookWords(e.answer.durationMs)}`,
                       e.answer.pagesRead !== undefined &&
-                        `read ${e.answer.pagesRead} ${e.answer.pagesRead === 1 ? 'page' : 'pages'}`,
+                        `read ${plural(e.answer.pagesRead, 'page')}`,
                       e.answer.costEur !== null &&
                         `${eur(e.answer.costEur)} on the brain`,
                       !!e.answer.restarted &&

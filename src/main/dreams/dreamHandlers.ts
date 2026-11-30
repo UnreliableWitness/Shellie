@@ -45,7 +45,11 @@ import { pathExists, removeTree } from '../fsRetry';
 import type { Platform } from '../platform/Platform';
 import { samePath } from '../paths';
 import { configFlags, type GitClient } from '../services/GitClient';
-import { programMissing, type runWithInput } from '../services/prSummary';
+import {
+  programMissing,
+  timedOut,
+  type runWithInput,
+} from '../services/prSummary';
 import type { DreamStore } from './DreamStore';
 import { DREAM_READ_TIMEOUT_MS, proposalDiff, proposalFile } from './dreamDiff';
 import {
@@ -75,6 +79,7 @@ import { dreamArgs, dreamEnv, otherModels } from './opencodeDream';
 import { adjustPrompt } from './prompts';
 import { splitAllowed } from './report';
 import type { DreamScheduler } from './scheduler';
+import { clip } from '../../shared/text';
 
 export const DREAM_TEST_TIMEOUT_MS = 2 * 60_000;
 /** The test call's prompt: tiny and fixed. */
@@ -89,7 +94,7 @@ const SETTINGS_FAILED = 'The dream settings could not be saved';
 const DIFF_FAILED = 'The changes could not be read';
 
 /** An ask's run (`dream:adjust`) ends after this: a change to one proposal, not a dream. */
-export const DREAM_ADJUST_TIMEOUT_MS = 10 * 60_000;
+const DREAM_ADJUST_TIMEOUT_MS = 10 * 60_000;
 /** The fixed phrases of an ask: refusals of the call, and the reasons in `result.adjustFailed`. */
 export const ASK = {
   running: 'A change is already being made',
@@ -152,14 +157,14 @@ async function phrased<T>(message: string, fn: () => Promise<T>): Promise<T> {
  * The dream calls answered here. `dream:pr` and `dream:prTarget` are answered beside the tasks' own push and pull
  * request code (`src/main/ipc/handlers.ts`), through `DreamApi.publish`.
  */
-export type DreamChannel = Exclude<
+type DreamChannel = Exclude<
   Extract<keyof Handlers, `dream:${string}`>,
   'dream:pr' | 'dream:prTarget'
 >;
-export type DreamHandlers = Pick<Handlers, DreamChannel>;
+type DreamHandlers = Pick<Handlers, DreamChannel>;
 
 /** What `tasks:create` asks about a `fromDream` task. */
-export type DreamTaskLink = {
+type DreamTaskLink = {
   /** True when the repo's stored `opened` record (`dream:openAsTask`) is this dream's, on `branch`. No time limit. */
   opened(dreamId: string, repoId: string, branch: string): boolean;
   /** The task was made: the record is cleared and the journal names the task. */
@@ -684,10 +689,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       return {
         title: title !== null && title.length <= TITLE_MAX ? title : null,
         why: why !== null && why.length <= WHY_MAX ? why : null,
-        note:
-          note !== null && note.length > NOTE_MAX
-            ? `${note.slice(0, NOTE_MAX - 1)}…`
-            : note,
+        note: note === null ? null : clip(note, NOTE_MAX),
       };
     } catch {
       return none;
@@ -1033,8 +1035,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         );
       } catch (e) {
         if (programMissing(e)) return { message: 'OpenCode was not found' };
-        if (/timed out/i.test((e as Error | null)?.message ?? ''))
-          return { message: 'The test timed out' };
+        if (timedOut(e)) return { message: 'The test timed out' };
         return { message: `${model} did not answer` };
       }
       let answered: string[];
@@ -1123,6 +1124,57 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       console.error('[dreams] the scheduler status could not be read', e);
       return null;
     }
+  };
+
+  /**
+   * Undo puts a proposal back to its newest kept adjustment's `before` and marks that row undone (Redo can put
+   * the change back); redo puts the newest undone row's `after` back and refuses a dropped proposal.
+   */
+  const stepAdjustment = (
+    repoId: string,
+    proposalId: string,
+    dir: 'undo' | 'redo',
+  ) => {
+    const undo = dir === 'undo';
+    const label = undo ? ASK.undo : ASK.redo;
+    return serial(() =>
+      phrased(label, async () => {
+        started();
+        const r = openResult(repoId);
+        const p = r.proposals.find((x) => x.id === proposalId);
+        if (!p) throw refuse('This dream has no such proposal');
+        if (!undo && p.dropped) throw refuse(ASK.dropped);
+        if (asks.has(repoId)) throw refuse(ASK.busy);
+        const list = p.adjustments ?? [];
+        const at = undo ? undoAt(list) : redoAt(list);
+        const to = undo ? list[at]?.before : list[at]?.after;
+        if (!to) throw refuse(undo ? ASK.noUndo : ASK.noRedo);
+        const { worktree } = await checked(repoId, r);
+        if (worktree !== 'live') throw refuse(ASK.gone);
+        if (!FULL_SHA.test(to.commit)) throw refuse(MISMATCH);
+        // The branch first: a state the branch cannot be built with is not stored.
+        await cleaned(
+          r,
+          keptOf(r).map((x) =>
+            x.id === p.id ? { ...x, commit: to.commit } : x,
+          ),
+          label,
+        );
+        await d.store.updateResult(repoId, r.id, (x) => {
+          const target = x.proposals.find((y) => y.id === p.id);
+          if (!target) return;
+          target.commit = to.commit;
+          target.files = to.files;
+          target.title = to.title;
+          target.why = to.why;
+          target.adjustments = list.map((y, i) =>
+            i === at ? { ...y, undone: undo } : y,
+          );
+          if (undo) x.adjustFailed = null;
+        });
+        d.broadcast();
+      }),
+    );
   };
 
   const handlers: DreamHandlers = {
@@ -1429,83 +1481,10 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     },
 
     'dream:adjustUndo': (repoId, proposalId) =>
-      serial(() =>
-        phrased(ASK.undo, async () => {
-          started();
-          const r = openResult(repoId);
-          const p = r.proposals.find((x) => x.id === proposalId);
-          if (!p) throw refuse('This dream has no such proposal');
-          if (asks.has(repoId)) throw refuse(ASK.busy);
-          const list = p.adjustments ?? [];
-          const at = undoAt(list);
-          const before = list[at]?.before;
-          if (!before) throw refuse(ASK.noUndo);
-          const { worktree } = await checked(repoId, r);
-          if (worktree !== 'live') throw refuse(ASK.gone);
-          if (!FULL_SHA.test(before.commit)) throw refuse(MISMATCH);
-          // The branch first: an undo the branch cannot be built with is not stored.
-          await cleaned(
-            r,
-            keptOf(r).map((x) =>
-              x.id === p.id ? { ...x, commit: before.commit } : x,
-            ),
-            ASK.undo,
-          );
-          await d.store.updateResult(repoId, r.id, (x) => {
-            const target = x.proposals.find((y) => y.id === p.id);
-            if (!target) return;
-            target.commit = before.commit;
-            target.files = before.files;
-            target.title = before.title;
-            target.why = before.why;
-            // The row stays, marked: Redo can put the change back.
-            target.adjustments = list.map((y, i) =>
-              i === at ? { ...y, undone: true } : y,
-            );
-            x.adjustFailed = null;
-          });
-          d.broadcast();
-        }),
-      ),
+      stepAdjustment(repoId, proposalId, 'undo'),
 
     'dream:adjustRedo': (repoId, proposalId) =>
-      serial(() =>
-        phrased(ASK.redo, async () => {
-          started();
-          const r = openResult(repoId);
-          const p = r.proposals.find((x) => x.id === proposalId);
-          if (!p) throw refuse('This dream has no such proposal');
-          if (p.dropped) throw refuse(ASK.dropped);
-          if (asks.has(repoId)) throw refuse(ASK.busy);
-          const list = p.adjustments ?? [];
-          const at = redoAt(list);
-          const after = list[at]?.after;
-          if (!after) throw refuse(ASK.noRedo);
-          const { worktree } = await checked(repoId, r);
-          if (worktree !== 'live') throw refuse(ASK.gone);
-          if (!FULL_SHA.test(after.commit)) throw refuse(MISMATCH);
-          // The branch first: a change the branch cannot be built with is not put back.
-          await cleaned(
-            r,
-            keptOf(r).map((x) =>
-              x.id === p.id ? { ...x, commit: after.commit } : x,
-            ),
-            ASK.redo,
-          );
-          await d.store.updateResult(repoId, r.id, (x) => {
-            const target = x.proposals.find((y) => y.id === p.id);
-            if (!target) return;
-            target.commit = after.commit;
-            target.files = after.files;
-            target.title = after.title;
-            target.why = after.why;
-            target.adjustments = list.map((y, i) =>
-              i === at ? { ...y, undone: false } : y,
-            );
-          });
-          d.broadcast();
-        }),
-      ),
+      stepAdjustment(repoId, proposalId, 'redo'),
 
     'dream:discard': async (repoId) => {
       // An ask being worked on stops first; its end runs in the chain, so it is waited for outside it.

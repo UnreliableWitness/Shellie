@@ -12,7 +12,7 @@ import { replaceFile } from './replaceFile';
 import { type StripKind, strippableKind, stripKeys } from './inject';
 import type { SecretStore } from './SecretStore';
 
-export type StatusDeps = {
+type StatusDeps = {
   repoId: string;
   repoPath: string;
   /** The repo's `copy:` entries (files or folders). */

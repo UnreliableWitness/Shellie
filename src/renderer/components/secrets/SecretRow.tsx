@@ -9,6 +9,7 @@ import {
   UNREADABLE_MASK,
 } from '../../../shared/secrets';
 import { api, tryInvoke } from '../../api';
+import { shortDate } from '../../format';
 import { useStore } from '../../store';
 import { PopupMenu } from '../ui';
 
@@ -32,10 +33,7 @@ function changedLabel(iso: string, now = Date.now()): string {
   const days = Math.floor((now - t) / 86_400_000);
   if (days < 1) return 'today';
   if (days < 7) return days === 1 ? 'yesterday' : `${days} days ago`;
-  return new Date(t).toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-  });
+  return shortDate(t);
 }
 
 /**

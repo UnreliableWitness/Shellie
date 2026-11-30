@@ -13,7 +13,7 @@ import { errorMessage } from '../../shared/errors';
 import { sleep } from '../async';
 import { prWebUrl } from './azureRepos';
 
-export type AdoErrorKind =
+type AdoErrorKind =
   | 'unauthorized'
   | 'not-found'
   | 'unreachable'
@@ -108,7 +108,7 @@ type RawWikiPage = {
   subPages?: RawWikiPage[];
 };
 
-export type RawPr = {
+type RawPr = {
   pullRequestId: number;
   status: 'active' | 'completed' | 'abandoned';
   isDraft: boolean;

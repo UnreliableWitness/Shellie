@@ -5,7 +5,7 @@ import { clip } from './text';
 export type TerminalKind = TerminalDef['kind'];
 
 /** Why an agent tab stopped: its program is missing, its config is invalid, it stopped right after starting, or it never started. */
-export type TerminalFailureReason =
+type TerminalFailureReason =
   | 'missing-cli'
   | 'invalid-config'
   | 'crashed'

@@ -1,4 +1,5 @@
 // src/renderer/components/EditorSection.tsx
+import { Failed, Loading } from './ui/LoadState';
 import { useEffect, useState } from 'react';
 import type { EditorChoice, EditorId, EditorPrefs } from '../../shared/editors';
 import { api, saveSettings, tryInvoke } from '../api';
@@ -11,13 +12,18 @@ export function EditorSection() {
   const [choices, setChoices] = useState<EditorChoice[] | null>(null);
   const [prefs, setPrefs] = useState<EditorPrefs | null>(null);
 
+  const [failed, setFailed] = useState(false);
+  // A failure shows in place (with Try again), not as a notice.
   const load = async (refresh: boolean) => {
-    const [c, s] = await Promise.all([
-      tryInvoke(() => api().invoke('editor:installed', refresh), notify),
-      tryInvoke(() => api().invoke('settings:get'), notify),
+    setFailed(false);
+    // Each read on its own: a failed settings read keeps the editors that were found.
+    const [c, s] = await Promise.allSettled([
+      api().invoke('editor:installed', refresh),
+      api().invoke('settings:get'),
     ]);
-    if (c) setChoices(c);
-    if (s) setPrefs(s.editor);
+    if (c.status === 'fulfilled') setChoices(c.value);
+    if (s.status === 'fulfilled') setPrefs(s.value.editor);
+    if (c.status === 'rejected' || s.status === 'rejected') setFailed(true);
   };
   // Detection runs again whenever Settings opens, so a just-installed editor shows up.
   useEffect(() => {
@@ -83,8 +89,20 @@ export function EditorSection() {
               </option>
             ))}
           </select>
+        ) : null}
+        {choices && prefs && failed && (
+          <Failed
+            what="The editors could not be looked for again."
+            onRetry={() => void load(true)}
+          />
+        )}
+        {choices && prefs ? null : failed ? (
+          <Failed
+            what="The editors could not be found."
+            onRetry={() => void load(true)}
+          />
         ) : (
-          <div className="muted small">Loading&hellip;</div>
+          <Loading text="Looking for editors…" />
         )}
       </SettingRow>
     </SettingsCategory>

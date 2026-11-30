@@ -152,7 +152,7 @@ export async function rasterizeInProcess(
   }
 }
 
-export type RunCommand = (
+type RunCommand = (
   cmd: Command,
   o: { cwd: string; input: string; timeoutMs: number },
 ) => Promise<string>;

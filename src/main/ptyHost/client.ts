@@ -3,13 +3,13 @@ import { ExitError, type runWithInput } from '../services/prSummary';
 import type { FromHost, ToHost } from './protocol';
 
 /** A started host: takes messages; its own messages and its exit go to the callbacks given to the starter. */
-export type HostChannel = { post(m: ToHost): void };
+type HostChannel = { post(m: ToHost): void };
 export type HostStarter = (on: {
   message(m: FromHost): void;
   exit(): void;
 }) => HostChannel;
 
-export type PtyOptions = {
+type PtyOptions = {
   file: string;
   args: string[];
   cols: number;

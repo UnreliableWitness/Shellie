@@ -3,7 +3,7 @@
  * folder, and a secret committed there stays in its history.
  */
 
-export type SecretHit = { kind: string; line: number };
+type SecretHit = { kind: string; line: number };
 
 /**
  * A value that is a placeholder, a reference, a path or a word, not a secret: `<your-password>`, `${X}`,

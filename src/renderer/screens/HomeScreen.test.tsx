@@ -89,6 +89,75 @@ describe('Home page', () => {
     );
   });
 
+  it('with nothing read and the rebuild failing: says so once, in place, with Try again', async () => {
+    const { calls } = installFakeApi({
+      'home:get': () => null,
+      'home:refresh': () =>
+        Promise.reject(new Error('ENOTFOUND dev.azure.com')),
+    });
+    render(<Shell />);
+    const prs = await screen.findByRole('region', { name: 'My pull requests' });
+    expect(
+      await within(prs).findByText('Your pull requests could not be read.'),
+    ).toBeInTheDocument();
+    expect(useStore.getState().notices).toEqual([]);
+    await userEvent.click(
+      within(prs).getByRole('button', { name: 'Try again' }),
+    );
+    await waitFor(() =>
+      expect(calls.filter((c) => c.channel === 'home:refresh').length).toBe(2),
+    );
+    expect(useStore.getState().notices).toEqual([]);
+  });
+
+  it('a later snapshot clears the failed line', async () => {
+    const { emit } = installFakeApi({
+      'home:get': () =>
+        snapshot({ builtAt: new Date(Date.now() - 120_000).toISOString() }),
+      'home:refresh': () => Promise.reject(new Error('x')),
+    });
+    render(<Shell />);
+    expect(await screen.findByText(/^Showing Home as of/)).toBeInTheDocument();
+    act(() => emit('home:updated', snapshot()));
+    await waitFor(() =>
+      expect(screen.queryByText(/^Showing Home as of/)).toBeNull(),
+    );
+  });
+
+  it('a failed rebuild keeps what Home showed, and says from when', async () => {
+    installFakeApi({
+      'home:get': () =>
+        snapshot({ builtAt: new Date(Date.now() - 120_000).toISOString() }),
+      'home:refresh': () => Promise.reject(new Error('ENOTFOUND')),
+    });
+    render(<Shell />);
+    expect(
+      await screen.findByText(
+        /^Showing Home as of \d\d:\d\d\. It could not be read again\.$/,
+      ),
+    ).toBeInTheDocument();
+    expect(useStore.getState().notices).toEqual([]);
+  });
+
+  it('pull requests one project could not read say so, with Try again', async () => {
+    const snap = snapshot();
+    snap.connections[0].prsError = 'TF400813';
+    const { calls } = installFakeApi({ 'home:get': () => snap });
+    render(<Shell />);
+    const line = await screen.findByText(
+      'The pull requests of uw/Shellie could not be read.',
+    );
+    await userEvent.click(
+      within(line.closest('[role="alert"]') as HTMLElement).getByRole(
+        'button',
+        {
+          name: 'Try again',
+        },
+      ),
+    );
+    expect(calls.some((c) => c.channel === 'home:refresh')).toBe(true);
+  });
+
   it('shows Loading for my pull requests until a snapshot exists', async () => {
     installFakeApi({
       'home:get': () => null,
@@ -96,7 +165,9 @@ describe('Home page', () => {
     });
     render(<Shell />);
     const prs = await screen.findByRole('region', { name: 'My pull requests' });
-    expect(within(prs).getByText('Loading')).toBeInTheDocument();
+    expect(
+      await within(prs).findByText('Reading your pull requests…'),
+    ).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'My sprints' })).toBeNull();
   });
 

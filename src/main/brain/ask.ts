@@ -1,4 +1,5 @@
 import { promises as fs } from 'node:fs';
+import { errorMessage } from '../../shared/errors';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -22,6 +23,7 @@ import {
   opencodeStep,
   progressLog,
 } from '../ask/steps';
+import { parseJsonc } from '../jsonc';
 import { programMissing } from '../services/prSummary';
 import { opencodeFailure, type BrainJobDeps } from './jobs';
 import { opencodeResultWithSession } from './opencodeResult';
@@ -76,7 +78,7 @@ export function askOpencodeArgs(
   ];
 }
 
-export type RulePatterns = { edit: string[]; bash: string[] };
+type RulePatterns = { edit: string[]; bash: string[] };
 
 /**
  * A question's rules on OpenCode: nothing is edited, no command runs, and the tools that reach outside the brain
@@ -129,27 +131,6 @@ export function opencodeConfigFiles(
   ];
 }
 
-/** JSON as OpenCode accepts it: comments and trailing commas are taken out, text inside strings is kept. */
-function parseJsonc(text: string): unknown {
-  let out = '';
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === '"') {
-      const start = i;
-      for (i++; i < text.length && text[i] !== '"'; i++)
-        if (text[i] === '\\') i++;
-      out += text.slice(start, i + 1);
-    } else if (c === '/' && text[i + 1] === '/') {
-      while (i < text.length && text[i] !== '\n') i++;
-      out += '\n';
-    } else if (c === '/' && text[i + 1] === '*') {
-      const end = text.indexOf('*/', i + 2);
-      i = end === -1 ? text.length : end + 1;
-    } else out += c;
-  }
-  return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
-}
-
 /**
  * The edit and bash patterns that the given OpenCode configs have rules for, their agents' rules included; a
  * missing file has none. A file that is there but cannot be read throws: a question must not run on rules Shellie
@@ -197,7 +178,8 @@ const unreadable = (file: string) =>
     `Shellie could not read ${file}, so it cannot make sure a question only reads. Fix the file, or ask in the brain's terminal.`,
   );
 
-export type BrainAsksDeps = Pick<
+/** What a brain run needs from the job queue's deps: main builds it once for the queue and for questions. */
+export type BrainRunDeps = Pick<
   BrainJobDeps,
   | 'platform'
   | 'run'
@@ -209,7 +191,9 @@ export type BrainAsksDeps = Pick<
   | 'agent'
   | 'opencodeModel'
   | 'ready'
-> & {
+>;
+
+export type BrainAsksDeps = BrainRunDeps & {
   now: () => number;
   /** Why the brain's jobs are held, in words for the person. */
   heldReason: (brainId: string) => string;
@@ -375,7 +359,7 @@ export class BrainAsks {
           refused: null,
           message: 'Claude Code was not found',
         };
-      return { ok: false, refused: null, message: (e as Error).message };
+      return { ok: false, refused: null, message: errorMessage(e) };
     } finally {
       // Whatever the run still had to say is not said after its end.
       quiet();

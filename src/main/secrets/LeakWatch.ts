@@ -1,7 +1,7 @@
 import type { Environment, LeakState } from '../../shared/secrets';
 import { LeakMatcher } from './LeakMatcher';
 
-export type LeakWatchDeps = {
+type LeakWatchDeps = {
   /** Every environment's stored values for these repos (the union). */
   values: (
     repoIds: string[],

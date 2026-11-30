@@ -21,21 +21,21 @@ import { readBook } from './book';
 import { splitFrontmatter, str } from './pages';
 import { absPath } from './paths';
 
-export const READS_DIR = 'reads';
-export const LETTERS_DIR = 'reads/letters';
+const READS_DIR = 'reads';
+const LETTERS_DIR = 'reads/letters';
 export const READS_RECORD = 'brain/reads.json';
 const WORDS_A_MINUTE = 230;
 /** The section the writer lists its gaps in: shown apart, and not part of the reading time. */
 const MISSING = /^##\s+What the writer was missing\s*$/im;
 
-export type ReadRecord = {
+type ReadRecord = {
   at: string;
   /** The brain's HEAD when the long read was written or last brought up to date. */
   commit: string | null;
   /** Wiki page to the hash of its body at that moment. */
   pages: Record<string, string>;
 };
-export type ReadsFile = { reads: Record<string, ReadRecord> };
+type ReadsFile = { reads: Record<string, ReadRecord> };
 
 /** A long read as its file says, before the book and the record are held against it. */
 export type LongRead = {
@@ -345,8 +345,9 @@ export async function brainReadsAndPages(
     const chapter = n === undefined ? null : l.book!.chapters[n];
     const rec = l.record.reads[r.path];
     const pages = [...Object.keys(rec?.pages ?? {}), ...(chapter?.pages ?? [])];
-    const hashes = new Map<string, string | null>();
-    for (const p of pages) hashes.set(p, await hash(p));
+    const hashes = new Map<string, string | null>(
+      await Promise.all(pages.map(async (p) => [p, await hash(p)] as const)),
+    );
     under[r.path] = [...new Set([...r.pages, ...pages])];
     rows.push({
       path: r.path,
@@ -582,10 +583,8 @@ export async function nextToWrite(
   brainDir: string,
   skip: ReadonlySet<string>,
 ): Promise<string | null> {
-  const [{ reads }, book] = await Promise.all([
-    brainReads(brainDir),
-    readBook(brainDir),
-  ]);
+  // The book as the reads were matched against it: read once, not twice.
+  const { reads, book } = await brainReadsAndPages(brainDir);
   const stale = reads
     .filter((r) => r.stale.length && !skip.has(r.path))
     .sort((a, b) => (a.written ?? '').localeCompare(b.written ?? ''));

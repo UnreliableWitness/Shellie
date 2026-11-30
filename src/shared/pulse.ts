@@ -1,9 +1,10 @@
 import { z } from 'zod';
+import { plural } from './text';
 
 export type CiState = 'failing' | 'running' | 'passing' | 'none';
 export type ReviewState = 'changes-asked' | 'approved' | 'waiting' | 'none';
 
-export const PrPulseSchema = z.object({
+const PrPulseSchema = z.object({
   workspaceId: z.string(),
   pr: z
     .object({
@@ -160,9 +161,7 @@ function storyOf(
       parts.push(`${p.approvals.have} of ${p.approvals.need} approvals`);
     else if (p.approvals.have > 0) parts.push(`${p.approvals.have} approvals`);
     if (p.unanswered > 0)
-      parts.push(
-        `${p.unanswered} unanswered ${p.unanswered === 1 ? 'comment' : 'comments'}`,
-      );
+      parts.push(plural(p.unanswered, 'unanswered comment'));
     if (!p.pr.isDraft && createdMs(p) > 0)
       parts.push(`waiting ${ageText(now - createdMs(p))}`);
   }

@@ -1,7 +1,7 @@
 import type { BrainJob } from '../../shared/brain';
 import type { Events } from '../../shared/ipc';
 
-export interface BrainEventDeps {
+interface BrainEventDeps {
   /** Forwards an event to the window, nothing more. */
   send: <K extends keyof Events>(event: K, payload: Events[K]) => void;
   /** A brain's files, options or existence may have changed: the reading list and the phone push read it again. */

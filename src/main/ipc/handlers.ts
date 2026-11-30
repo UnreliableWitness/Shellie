@@ -128,13 +128,16 @@ import {
 import { type CostServerStatus, validServerUrl } from '../../shared/costServer';
 import { HomeService } from '../home/HomeService';
 import { TaskPulseService } from '../pulse/TaskPulseService';
-import type { PulseSnapshot } from '../../shared/pulse';
 import {
   ReadingService,
   type ReadingWorkItem,
 } from '../reading/ReadingService';
 import { stateCategory } from '../../shared/home';
-import { billableEurByTask, homeStats } from '../home/homeStats';
+import {
+  billableEurByTask,
+  ledgerEurByTask,
+  homeStats,
+} from '../home/homeStats';
 import { DocsWatcher } from '../docs/DocsWatcher';
 import { GitDirWatcher } from '../review/GitDirWatcher';
 import {
@@ -175,7 +178,16 @@ import { baselineKey, createTimeHandlers } from '../time/timeHandlers';
 import { closestMeasure, planTimeWrite } from '../time/timeWriteBack';
 import type { TimeStore } from '../time/TimeStore';
 import type { Command, Platform } from '../platform/Platform';
-import { OFFICIAL_RATES, OFFICIAL_RATES_AS_OF } from '../pricing/officialRates';
+import { OFFICIAL_RATES_AS_OF } from '../pricing/officialRates';
+import { nearestOfficial, priceBook } from '../pricing/priceBook';
+import { unpricedModels } from '../ledger/unpriced';
+import {
+  costReport,
+  reportCsv,
+  requestsCsv,
+  type ReportNames,
+} from '../ledger/report';
+import type { CostRecord } from '../../shared/ledger';
 import { AdoClient, AdoError } from '../services/AdoClient';
 import { readApmYmlTargets } from '../services/apmYml';
 import type { TrackerRegistry } from '../trackers/TrackerRegistry';
@@ -229,7 +241,7 @@ import type { ColorScheme, ThemeChoice } from '../../shared/theme';
 import { colorFgBg } from '../services/claudeTheme';
 import type { TerminalFailures } from '../services/TerminalFailures';
 import { removeWorkspace, WorktreeCleanup } from '../services/worktreeCleanup';
-import type { TimeBooking } from '../../shared/time';
+import { dayKey, type TimeBooking } from '../../shared/time';
 import { errorMessage } from '../../shared/errors';
 import type { createBrainTerminals } from '../brain/brainTerminal';
 import { BrainStore } from '../brain/BrainStore';
@@ -283,7 +295,6 @@ import {
   type BrainJobKind,
   type RefreshResult,
 } from '../../shared/brain';
-import { OFFICIAL_USD_TO_EUR } from '../../shared/usage';
 import { withTimeout } from '../async';
 import { dreamPrDescription, dreamPrTitle } from '../../shared/dreams';
 import {
@@ -378,6 +389,10 @@ export type Services = {
   pickFolder: () => Promise<string | null>;
   /** A file dialog opened at `defaultPath`; null when cancelled. */
   pickFile: (defaultPath: string) => Promise<string | null>;
+  /** A save dialog for `name` (in Downloads), writing `text`; the path, or null when cancelled. Absent in tests. */
+  saveFile?: (name: string, text: string) => Promise<string | null>;
+  /** Shows a saved file in Finder or Explorer. */
+  showInFolder?: (path: string) => void;
   launch: (cmd: Command) => Promise<void>;
   /** Runs an agent probe with a timeout; defaults to `execFile` (tests inject a fake). */
   runProbe?: ProbeRunner;
@@ -422,6 +437,10 @@ export type Services = {
   /** Told once with how to ask when the pulse last refreshed (for the focus check in main). */
   pulseReady?: (lastRefreshAt: () => number | null) => void;
   budget?: BudgetService;
+  /** The ledger's records, for the prices it lacks; absent in tests that don't care. */
+  ledgerRecords?: () => Iterable<CostRecord>;
+  /** Resolves once the ledger has loaded its stored records (readers wait for it after a launch). */
+  ledgerReady?: () => Promise<void>;
   /** Settings › Cost server: the saved connection and the background sender; absent in tests that don't care. */
   costServer?: {
     store: Pick<CostServerStore, 'get' | 'set' | 'clear' | 'setBudgets'>;
@@ -1377,6 +1396,7 @@ export function createHandlers(s: Services): Handlers {
         s.broadcast('notice', {
           level: 'warn',
           message: `Task finished, but the time could not be written to the work item: ${error}. Use Retry on the Done page.`,
+          go: { kind: 'task', taskId },
         });
     } catch (e) {
       console.error('[time] booking on finish failed', e);
@@ -1889,6 +1909,51 @@ export function createHandlers(s: Services): Handlers {
 
   const titleOf = (t: Task) =>
     t.workItem ? `${t.workItem.id} ${t.workItem.title}` : t.name;
+  /** The ledger's records once it has loaded its stored ones; null where main has no ledger (tests). */
+  const ledger = async (): Promise<Iterable<CostRecord> | null> => {
+    if (!s.ledgerRecords) return null;
+    await s.ledgerReady?.();
+    return s.ledgerRecords();
+  };
+  /** Billable AI cost per task and day of a week, from the ledger: one walk per week asked, kept a few seconds. */
+  let weekCostMemo: {
+    key: string;
+    at: number;
+    byTask: Map<string, number[]>;
+  } | null = null;
+  const weekCost = (bounds: number[]): Map<string, number[]> => {
+    const key = bounds.join(',');
+    if (weekCostMemo?.key === key && Date.now() - weekCostMemo.at < 5_000)
+      return weekCostMemo.byTask;
+    const byTask = new Map<string, number[]>();
+    const lo = bounds[0];
+    const hi = bounds[bounds.length - 1];
+    for (const r of s.ledgerRecords?.() ?? []) {
+      const a = r.attribution;
+      if (a.level !== 'task' || !r.billable || r.costEur === null) continue;
+      const t = Date.parse(r.at);
+      if (t < lo || t >= hi) continue;
+      const day = bounds.findIndex((b, k) => t >= b && t < bounds[k + 1]);
+      const days = byTask.get(a.taskId) ?? bounds.slice(0, -1).map(() => 0);
+      days[day] += r.costEur;
+      byTask.set(a.taskId, days);
+    }
+    weekCostMemo = { key, at: Date.now(), byTask };
+    return byTask;
+  };
+  /** The names the cost report shows for task and brain ids. */
+  const reportNames = (): ReportNames => ({
+    tasks: Object.fromEntries(
+      s.store.state.tasks.map((t) => [t.id, t.name || t.branch]),
+    ),
+    brains: Object.fromEntries(brain.store.list().map((b) => [b.id, b.name])),
+  });
+  /** Asks where to save a CSV and writes it; null when the dialog is cancelled. */
+  const saveCsv = async (name: string, text: string) => {
+    // The byte order mark: Excel on Windows reads the file as UTF-8 only with it (accents in titles and names).
+    const path = await s.saveFile?.(name, `\ufeff${text}`);
+    return path ? { path } : null;
+  };
 
   /**
    * Production's bound passed: the task goes back to Development, its tabs that hold secrets start again with
@@ -2526,6 +2591,7 @@ export function createHandlers(s: Services): Handlers {
       s.broadcast('notice', {
         level: 'error',
         message: `Setup failed: ${message}`,
+        go: { kind: 'setup', taskId },
       });
       if (state) {
         state.finished = true;
@@ -3826,6 +3892,8 @@ export function createHandlers(s: Services): Handlers {
     'attention:view': async (view) => s.attention?.setView(view),
     'attention:get': async () => s.attention?.snapshot() ?? {},
     ...createTimeHandlers({
+      aiPerDay: (taskId, bounds) =>
+        weekCost(bounds).get(taskId) ?? bounds.slice(0, -1).map(() => 0),
       time: s.time,
       tasks: () => s.store.state.tasks,
       task: taskById,
@@ -3893,11 +3961,6 @@ export function createHandlers(s: Services): Handlers {
               e,
             ),
           );
-    },
-    'repos:refresh': async (id) => {
-      const repo = await s.repos.refresh(id);
-      reposChanged();
-      return repo;
     },
     'repos:pickFolder': () => s.pickFolder(),
     'agents:detect': async (force) => {
@@ -4689,7 +4752,6 @@ export function createHandlers(s: Services): Handlers {
       secretsChanged();
     },
     'secrets:reveal': async (id, env) => s.secrets.reveal(id, env),
-    'secrets:discover': async (repoId) => (await discoverAndHold(repoId)).held,
     'secrets:importPlan': async (repoId) => {
       const { skipped } = await discoverAndHold(repoId);
       const held = discovery.entries(repoId);
@@ -4917,12 +4979,6 @@ export function createHandlers(s: Services): Handlers {
       );
       reposChanged();
       tel.event('settings.repoOverride', { key, reset: value === null });
-      return repo;
-    },
-    'repos:clearOverrides': async (repoId) => {
-      const repo = await s.repos.clearOverrides(repoId);
-      reposChanged();
-      tel.event('settings.repoOverride', { key: 'all', reset: true });
       return repo;
     },
     'repos:copyEntries': async (repoId) => {
@@ -5228,17 +5284,33 @@ export function createHandlers(s: Services): Handlers {
     'pulse:refresh': () => pulse.refresh(),
     'home:get': () => home.get(),
     'home:refresh': () => home.refresh(),
-    'home:stats': async (period) =>
-      homeStats({
+    'home:stats': async (period) => {
+      const records = await ledger();
+      return homeStats({
         period,
         now: new Date(),
         tasks: s.store.state.tasks,
         repos: s.repos.list(),
         usage: s.usage,
         time: s.time,
-      }),
+        ...(records ? { ledger: records } : {}),
+        connectionOf: (organization, project) =>
+          s.connections
+            .list()
+            .find(
+              (c) =>
+                c.organizationUrl.replace(/\/+$/, '') ===
+                  organization.replace(/\/+$/, '') && c.project === project,
+            )?.id ?? null,
+      });
+    },
     'usage:task': async (taskId) => s.usage.summarize(taskId),
-    'usage:costs': async (taskIds) => billableEurByTask(s.usage, taskIds),
+    // From the ledger, as the report and the cost server count it; the usage store where main has no ledger (tests).
+    'usage:costs': async (taskIds, range) => {
+      const records = await ledger();
+      if (!records) return billableEurByTask(s.usage, taskIds);
+      return ledgerEurByTask(records, taskIds, range);
+    },
     'usage:setBillable': async (taskId, sessionId, billable) => {
       await s.usage.setBillable(taskId, sessionId, billable);
       return s.usage.summarize(taskId);
@@ -5248,12 +5320,35 @@ export function createHandlers(s: Services): Handlers {
       return usageCsv(
         s.usage.records(taskId),
         (sessionId) => s.usage.isBillable(taskId, sessionId),
-        OFFICIAL_USD_TO_EUR,
+        priceBook.usdToEur(),
       );
     },
     'usage:receiverStatus': async () => receiverStatus(),
+    'cost:report': async (q) => {
+      return costReport((await ledger()) ?? [], q, reportNames());
+    },
+    'cost:saveCsv': async (q, kind) => {
+      const records = (await ledger()) ?? [];
+      tel.event('cost.export', { kind });
+      const text =
+        kind === 'summary'
+          ? reportCsv(costReport(records, q, reportNames()))
+          : requestsCsv(records, q, reportNames());
+      const day = dayKey(new Date(q.from));
+      return saveCsv(`shellie-cost-${day}-${kind}.csv`, text);
+    },
+    'file:saveCsv': (name, text) => saveCsv(name, text),
+    'shell:showInFolder': async (path) => {
+      s.showInFolder?.(path);
+    },
+    'prices:unpriced': async () => {
+      return unpricedModels((await ledger()) ?? []).map((m) => ({
+        ...m,
+        like: nearestOfficial(m.model),
+      }));
+    },
     'rates:list': async () => ({
-      rates: OFFICIAL_RATES,
+      rates: priceBook.rates(),
       officialAsOf: OFFICIAL_RATES_AS_OF,
     }),
     'update:status': async () => s.update?.pending() ?? null,
@@ -5292,6 +5387,7 @@ export function createHandlers(s: Services): Handlers {
           s.broadcast('notice', {
             level: 'warn',
             message: `AI usage capture is off: ${st.error}. Pick another port in Settings.`,
+            go: { kind: 'settings', section: 'cost' },
           });
         else if (saved.receiverPort !== before.receiverPort)
           s.broadcast('notice', {

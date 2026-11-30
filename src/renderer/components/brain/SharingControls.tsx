@@ -8,7 +8,7 @@ type Step = null | 'ask' | 'stop' | 'take' | 'leave';
 
 /** The keeper of a shared brain with colleagues who joined: archiving, deleting or stopping first asks to hand over. */
 /** How a brain in a repo of the person's own signs in, for the sharing line; nothing for an Azure DevOps home. */
-export const signedInAs = (sharing: BrainSharing): string =>
+const signedInAs = (sharing: BrainSharing): string =>
   sharing.home !== 'repo'
     ? ''
     : sharing.signIn?.kind === 'gh'

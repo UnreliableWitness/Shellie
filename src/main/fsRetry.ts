@@ -99,6 +99,22 @@ export async function writeAtomic(
 }
 
 /**
+ * `value` as indented JSON with a closing newline, written atomically into its folder (made when missing). The temp
+ * file carries the process id, so two Shellies writing one file never share a temp file.
+ */
+export async function writeJsonAtomic(
+  file: string,
+  value: unknown,
+): Promise<void> {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await writeAtomic(
+    file,
+    `${JSON.stringify(value, null, 2)}\n`,
+    `.${process.pid}.tmp`,
+  );
+}
+
+/**
  * Deletes a folder and everything in it without following links. On Windows every path goes through the
  * `\\?\` namespace, so names the Win32 layer rejects (`nul`, `con`, a trailing dot or space) and long
  * paths can be deleted too; read-only files are made writable first. Locks are retried like a rename.
@@ -167,7 +183,7 @@ export async function removeTree(
 }
 
 /** The fs calls removeTree makes (tests pass fakes). */
-export type TreeOps = {
+type TreeOps = {
   lstat(
     p: string,
   ): Promise<{ isDirectory(): boolean; isSymbolicLink(): boolean }>;

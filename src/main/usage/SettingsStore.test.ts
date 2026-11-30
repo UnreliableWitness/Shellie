@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { defaultBudgetSettings } from '../../shared/budget';
 import { defaultDreaming, defaultDreamingAll } from '../../shared/dreams';
 import { AppSettingsSchema, defaultSettings } from '../../shared/usage';
+import { priceBook } from '../pricing/priceBook';
 import { SettingsStore } from './SettingsStore';
 
 const dirs: string[] = [];
@@ -18,6 +19,31 @@ const file = () => {
 };
 
 describe('SettingsStore', () => {
+  it('the prices a person set reach the price book on load and on save', async () => {
+    const f = file();
+    writeFileSync(f, JSON.stringify({ version: 1, receiverPort: 4319 }));
+    const s = new SettingsStore(f);
+    await s.load();
+    expect(s.get().prices).toEqual({ own: [], usdToEur: 0.92 });
+    const own = {
+      model: 'claude-fable-5-2',
+      inputPerM: 2,
+      outputPerM: 10,
+      cachedInputPerM: 0.2,
+      cacheWritePerM: 2.5,
+    };
+    await s.save({ ...s.get(), prices: { own: [own], usdToEur: 0.95 } });
+    expect(priceBook.usdToEur()).toBe(0.95);
+    expect(priceBook.rates().some((r) => r.id === 'own:claude-fable-5-2')).toBe(
+      true,
+    );
+    const again = new SettingsStore(f);
+    priceBook.set({ own: [], usdToEur: 0.92 });
+    await again.load();
+    expect(priceBook.usdToEur()).toBe(0.95);
+    priceBook.set({ own: [], usdToEur: 0.92 });
+  });
+
   it('ignores writeCostToAdo and hourlySync from an old settings.json', async () => {
     const f = file();
     writeFileSync(
@@ -110,6 +136,7 @@ describe('SettingsStore', () => {
         alerts: { at80: true, forecastOver: true, at100: true },
       },
       sendTelemetry: true,
+      prices: { own: [], usdToEur: 0.92 },
       editor: { default: null, repos: {} },
       secrets: { productionMinutes: 60 },
       dreaming: defaultDreamingAll(),
@@ -148,6 +175,7 @@ describe('SettingsStore', () => {
         alerts: { at80: true, forecastOver: true, at100: true },
       },
       sendTelemetry: true,
+      prices: { own: [], usdToEur: 0.92 },
       editor: { default: null, repos: {} },
       secrets: { productionMinutes: 60 },
       dreaming: defaultDreamingAll(),

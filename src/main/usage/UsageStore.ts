@@ -2,22 +2,26 @@ import { EventEmitter } from 'node:events';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { AGENT_TOOLS } from '../../shared/agentTools';
 import {
-  OFFICIAL_USD_TO_EUR,
   type ModelTotals,
   type Rate,
   type SessionSummary,
   type TaskUsage,
   type UsageEvent,
   type UsageRecord,
-  type UsageTool,
 } from '../../shared/usage';
 import { buildUsageTree } from '../../shared/usageViews';
 import { monthFiles } from '../fsRetry';
-import { modelLabeler, priceEvent, round6 } from '../pricing/RateTable';
+import { priceBook } from '../pricing/priceBook';
+import {
+  modelLabeler,
+  normalizeModel,
+  priceEvent,
+  round6,
+} from '../pricing/RateTable';
 import { JsonFileStore } from './JsonFileStore';
 
-const TOOLS: UsageTool[] = ['claude-code', 'copilot-cli', 'opencode'];
 const BillableSchema = z.record(z.string(), z.array(z.string()));
 type Billable = z.infer<typeof BillableSchema>;
 
@@ -42,6 +46,9 @@ export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
     private readonly rates: () => Rate[],
   ) {
     super();
+    priceBook.onChange((c) => {
+      if (c.rates) this.reprice(new Set(c.models));
+    });
     this.billable = new JsonFileStore(
       path.join(dir, 'billable.json'),
       BillableSchema,
@@ -75,6 +82,8 @@ export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
       Object.entries(this.billable.value).map(([t, ids]) => [t, new Set(ids)]),
     );
     const billableBackup = billable.backup ?? null;
+    // Records written before their model had a price get one now (the files keep what was written).
+    this.reprice();
     return { damagedLines: damaged, billableBackup };
   }
 
@@ -207,12 +216,12 @@ export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
     const list = [...sessions.values()].sort((a, b) =>
       a.startedAt.localeCompare(b.startedAt),
     );
-    const factor = OFFICIAL_USD_TO_EUR;
+    const factor = priceBook.usdToEur();
     const tokensOf = (s: SessionSummary) =>
       s.inputTokens + s.outputTokens + s.cacheReadTokens + s.cacheWriteTokens;
     const billableList = list.filter((s) => s.billable);
     const byTool = Object.fromEntries(
-      TOOLS.map((tool) => {
+      AGENT_TOOLS.map((tool) => {
         const ss = billableList.filter((s) => s.tool === tool);
         const costUsd = round6(ss.reduce((n, s) => n + s.costUsd, 0));
         return [
@@ -275,7 +284,7 @@ export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
       },
       byTool,
       unpricedRequests: list.reduce((n, s) => n + s.unpricedRequests, 0),
-      usdToEur: OFFICIAL_USD_TO_EUR,
+      usdToEur: factor,
       recent,
       byModel,
       lineage: buildUsageTree(records, {
@@ -284,6 +293,26 @@ export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
         usdToEur: factor,
       }),
     };
+  }
+
+  /** Prices the records that had no price, now that a rate may exist (a Shellie update, a price the person set). */
+  reprice(models: ReadonlySet<string> = new Set()): void {
+    const rates = this.rates();
+    const tasks = new Set<string>();
+    for (const rec of this.byId.values()) {
+      // Unpriced ones, and those of a model whose own price was corrected or removed.
+      if (rec.costUsd !== null && !models.has(normalizeModel(rec.model)))
+        continue;
+      const p = priceEvent(rates, rec);
+      if (p.costUsd === rec.costUsd && p.rateId === rec.rateId) continue;
+      // In place: the per-task lists hold the same objects.
+      Object.assign(rec, p);
+      tasks.add(rec.taskId);
+    }
+    for (const taskId of tasks) {
+      this.lastChange.set(taskId, new Date().toISOString());
+      this.emit('changed', taskId);
+    }
   }
 
   private index(rec: UsageRecord): void {

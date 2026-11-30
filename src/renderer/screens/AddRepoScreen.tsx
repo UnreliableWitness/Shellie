@@ -184,11 +184,8 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
       notify,
     );
     setBusy(false);
+    // The store follows the repos:changed broadcast.
     if (!added) return;
-    api()
-      .invoke('repos:list')
-      .then((r) => useStore.getState().setRepos(r))
-      .catch(() => undefined);
     if (onboarding)
       track('onboarding.step', { step: 'repository', outcome: 'continued' });
     if (importSecrets) go({ kind: 'secrets-import', repoId: added.id });

@@ -1,3 +1,4 @@
+import type { CostReport, CostReportQuery } from './costReport';
 import type { AskProgress, DreamAskEnded } from './askProgress';
 import type {
   AddSourceResult,
@@ -38,7 +39,6 @@ import type {
   DreamWait,
 } from './dreams';
 import type {
-  DiscoverResult,
   Environment,
   EnvironmentInfo,
   ImportPlan,
@@ -87,7 +87,13 @@ import type {
   WorkItemTypeMeta,
   Workspace,
 } from './types';
-import type { AppSettings, Rate, ReceiverStatus, TaskUsage } from './usage';
+import type {
+  AppSettings,
+  Rate,
+  UnpricedModel,
+  ReceiverStatus,
+  TaskUsage,
+} from './usage';
 import type { AgentId, AgentsDetected } from './agents';
 import type { RepoInspection } from './repoInspection';
 import type { EditorChoice, EditorId, EditorOptions } from './editors';
@@ -132,7 +138,6 @@ export type Channels = {
     result: Repo;
   };
   'repos:remove': { args: [id: string]; result: void };
-  'repos:refresh': { args: [id: string]; result: Repo };
   'repos:pickFolder': { args: []; result: string | null };
   /** The agent CLIs on this machine; cached per launch unless `force`. */
   'agents:detect': { args: [force?: boolean]; result: AgentsDetected };
@@ -157,7 +162,6 @@ export type Channels = {
   /** The plain value of one environment, for a held reveal; main logs the reveal (never the value). */
   'secrets:reveal': { args: [id: string, env: Environment]; result: string };
   /** Looks in the repo's known places and .NET user secrets. Masks only; main keeps the values by key for the import. */
-  'secrets:discover': { args: [repoId: string]; result: DiscoverResult };
   /** Discovers again and compares with what the repo has stored: masks and keys only, the values stay in main. */
   'secrets:importPlan': { args: [repoId: string]; result: ImportPlan };
   /** Saves the picked keys' values (resolved in main), then the chosen file rewrites; forgets the held values. */
@@ -239,7 +243,6 @@ export type Channels = {
     args: [repoId: string, key: OverrideKey, value: unknown];
     result: Repo;
   };
-  'repos:clearOverrides': { args: [repoId: string]; result: Repo };
   /** The state of each `copy:` entry, and ignored env files not listed (Settings). */
   'repos:copyEntries': {
     args: [repoId: string];
@@ -305,6 +308,13 @@ export type Channels = {
     result: SprintItem | null;
   };
   'shell:openExternal': { args: [url: string]; result: void };
+  /** Saves text as a CSV (with a byte order mark) through a save dialog; the path, or null when cancelled. */
+  'file:saveCsv': {
+    args: [name: string, text: string];
+    result: { path: string } | null;
+  };
+  /** Shows a file in Finder or Explorer. */
+  'shell:showInFolder': { args: [path: string]; result: void };
   'docs:list': { args: [taskId: string]; result: { files: DocFile[] } };
   /** The task's session docs (every workspace, plus files outside them); the target names the task. */
   'docs:session': { args: [taskId: string]; result: { files: SessionDoc[] } };
@@ -608,7 +618,11 @@ export type Channels = {
   'reading:get': { args: []; result: ReadingBrain[] };
   'usage:task': { args: [taskId: string]; result: TaskUsage };
   /** Billable EUR per task id; tasks without usage are absent. */
-  'usage:costs': { args: [taskIds: string[]]; result: Record<string, number> };
+  /** Billable EUR per task (the ledger), in a range (ISO, `to` exclusive) when given. */
+  'usage:costs': {
+    args: [taskIds: string[], range?: { from: string; to: string }];
+    result: Record<string, number>;
+  };
   'usage:setBillable': {
     args: [taskId: string, sessionId: string, billable: boolean];
     result: TaskUsage;
@@ -616,6 +630,15 @@ export type Channels = {
   'usage:exportCsv': { args: [taskId: string]; result: string };
   'usage:receiverStatus': { args: []; result: ReceiverStatus };
   'rates:list': { args: []; result: { rates: Rate[]; officialAsOf: string } };
+  /** The Cost page's report from the ledger. */
+  'cost:report': { args: [query: CostReportQuery]; result: CostReport };
+  /** Saves the report as CSV through a save dialog; the path, or null when cancelled. */
+  'cost:saveCsv': {
+    args: [query: CostReportQuery, kind: 'summary' | 'requests'];
+    result: { path: string } | null;
+  };
+  /** The models the ledger holds requests of without a price, most first. */
+  'prices:unpriced': { args: []; result: UnpricedModel[] };
   /** A downloaded update waiting for a restart; null when there is none (always in dev and on macOS). */
   'update:status': { args: []; result: PendingUpdate | null };
   /** Quits Shellie and starts the downloaded update. */
@@ -828,7 +851,6 @@ export type Channels = {
     args: [brainId: string, id: string, question: string];
     result: void;
   };
-  'brain:unpark': { args: [brainId: string, id: string]; result: void };
   /** Someone's reply: added as a source (no capture), kept with the conflict, which is open again. */
   'brain:answer': {
     args: [brainId: string, id: string, text: string];
@@ -1108,7 +1130,12 @@ export type Events = {
   'docs:watchStopped': { taskId: string };
   /** A worktree's git dir changed (commit, amend, reset, staging); `taskId` is a docs target. */
   'review:changed': { taskId: string };
-  notice: { level: 'info' | 'warn' | 'error'; message: string };
+  notice: {
+    level: 'info' | 'warn' | 'error';
+    message: string;
+    /** Where the notice leads: its button. */
+    go?: import('./types').NoticeGo;
+  };
   /** An update finished downloading; the renderer offers Restart and update. */
   'update:ready': PendingUpdate;
   /** A Home rebuild finished. */
@@ -1117,6 +1144,8 @@ export type Events = {
   'pulse:changed': PulseSnapshot;
   /** The budget numbers changed (Claude or Copilot). */
   'budget:changed': Record<string, never>;
+  /** The cost ledger stored new or changed records (a pass, a price change). */
+  'ledger:changed': Record<string, never>;
   /** The cost server connection or its sending status changed. */
   'costServer:changed': CostServerStatus;
   /** The phone reading site's connection or its sending status changed. */

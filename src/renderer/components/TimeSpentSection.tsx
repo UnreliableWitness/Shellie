@@ -1,6 +1,11 @@
 import { useState } from 'react';
-import { formatDuration, parseDuration, TOOL_LABEL } from '../../shared/time';
-import type { AgentTool, TaskTime } from '../../shared/time';
+import {
+  AGENT_TOOLS,
+  formatDuration,
+  parseDuration,
+  TOOL_LABEL,
+} from '../../shared/time';
+import type { TaskTime } from '../../shared/time';
 import type { TaskView } from '../../shared/types';
 import { dateTime } from '../format';
 
@@ -15,7 +20,6 @@ function snap(v: number, min: number, max: number): number {
   if (v >= max) return max;
   return Math.min(max, Math.max(min, Math.round(v / STEP) * STEP));
 }
-const AGENT_ORDER: AgentTool[] = ['claude-code', 'copilot-cli', 'opencode'];
 
 /** The Finish step "Time spent": one slider from measured to wall clock time, plus a field to type the booking. */
 export function TimeSpentSection({
@@ -73,7 +77,7 @@ export function TimeSpentSection({
     }
   }
   const shown = parsed ?? min;
-  const agents = AGENT_ORDER.filter((t) => time.agentSeconds[t] > 0);
+  const agents = AGENT_TOOLS.filter((t) => time.agentSeconds[t] > 0);
   const estimateSeconds = hasEstimate ? estimateHours * 3600 : 0;
   const pct =
     estimateSeconds > 0 && parsed !== null

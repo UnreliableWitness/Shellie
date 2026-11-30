@@ -150,7 +150,7 @@ const GIT_LOG_TIMEOUT_MS = 60_000;
  */
 const COMMIT_MARK = '\x01';
 
-export type DiffScan = {
+type DiffScan = {
   /** Whether a file's added text (a big file's in pieces of SCAN_AT, each after the last KEEP of the one before) hits. */
   match: (text: string) => boolean;
   /** Every file with a hit, in diff order; otherwise git is stopped at the first. */

@@ -10,7 +10,7 @@ type Kept<T> = { mtimeMs: number; size: number; value: T };
 /** How many files are looked at at once. */
 const AT_ONCE = 24;
 
-export type FileCache<T> = {
+type FileCache<T> = {
   /** What `parse` made of the file's text, read again only when the file changed. Rejects as `fs.stat` or `fs.readFile` do. */
   read(file: string, parse: (text: string) => T): Promise<T>;
 };

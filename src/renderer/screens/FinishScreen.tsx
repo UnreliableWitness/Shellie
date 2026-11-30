@@ -1,3 +1,4 @@
+import { useTaskCost } from '../hooks/useTaskCosts';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
   FinishChecks,
@@ -37,7 +38,7 @@ import {
   writePrChoice,
   writePushChoice,
 } from '../uiPrefs';
-import { TOOL_LABEL } from '../../shared/time';
+import { AGENT_TOOLS, TOOL_NAME } from '../../shared/agentTools';
 
 const ELLIPSIS = String.fromCharCode(0x2026);
 const PR_FAILED = 'Pull request not created: ';
@@ -324,16 +325,20 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
   const connections = useStore((s) => s.connections);
   const [checks, setChecks] = useState<FinishChecks | null>(null);
   const [review, setReview] = useState<ReviewSummary | null>(null);
+  // A review that cannot be read is said, so missing comments are not taken for none.
+  const [reviewFailed, setReviewFailed] = useState(false);
+  const [reviewTry, setReviewTry] = useState(0);
   useEffect(() => {
     let live = true;
+    setReviewFailed(false);
     void api()
       .invoke('review:summary', taskId)
       .then((r) => live && setReview(r))
-      .catch(() => undefined);
+      .catch(() => live && setReviewFailed(true));
     return () => {
       live = false;
     };
-  }, [taskId]);
+  }, [taskId, reviewTry]);
   const [closeTerminals, setCloseTerminals] = useState(true);
   const [removeWorktree, setRemoveWorktree] = useState(true);
   const [deleteBranch, setDeleteBranch] = useState(true);
@@ -374,6 +379,8 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
       : null;
   const ready = task?.status === 'ready';
   const usage = useTaskUsage(ready ? taskId : null);
+  // The ledger's total: what the report and the cost server count for this task.
+  const invoiced = useTaskCost(taskId);
   const {
     time,
     error: timeError,
@@ -764,6 +771,14 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
     await finishRows(next, true);
   };
 
+  /** Finish the way this page finishes: per workspace for a multi-repo task, else the single-repo way. */
+  const finishAny = (withoutTime = false) =>
+    multi
+      ? finishRows(rowChoice, false, withoutTime)
+      : finish(false, withoutTime);
+  const finishAnyWithoutPr = () =>
+    multi ? finishRowsWithoutPr() : finishWithoutPr();
+
   const setRow = (id: string, on: boolean) => {
     setRowChoice((c) => ({ ...c, [id]: on }));
     // A stale error's Retry would otherwise run with the new choice and no fresh look.
@@ -830,6 +845,24 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
 
         <div className="finish-section">
           <h2>Safety checks</h2>
+          {reviewFailed && (
+            <Check
+              tone="warn"
+              glyph={G.WARN}
+              actions={
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setReviewTry((n) => n + 1)}
+                >
+                  Try again
+                </button>
+              }
+            >
+              Your review notes could not be read, so unresolved comments may be
+              missing here.
+            </Check>
+          )}
           {review && (review.notViewed > 0 || review.unresolved > 0) && (
             <Check
               tone="info"
@@ -983,15 +1016,15 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
           <h2>AI usage</h2>
           {usage && usage.sessions.length > 0 ? (
             <div>
-              <div className="amount-line">{`${eur(usage.billable.costEur)} billable`}</div>
-              {(['claude-code', 'copilot-cli', 'opencode'] as const)
-                .filter((t) => usage.byTool[t].sessions > 0)
-                .map((t) => (
+              <div className="amount-line">{`${eur(invoiced || usage.billable.costEur)} billable`}</div>
+              {AGENT_TOOLS.filter((t) => usage.byTool[t].sessions > 0).map(
+                (t) => (
                   <div
                     key={t}
                     className="small muted"
-                  >{`${t === 'opencode' ? 'OpenCode' : TOOL_LABEL[t]} ${eur(usage.byTool[t].costEur)} over ${plural(usage.byTool[t].sessions, 'session')}`}</div>
-                ))}
+                  >{`${TOOL_NAME[t]} ${eur(usage.byTool[t].costEur)} over ${plural(usage.byTool[t].sessions, 'session')}`}</div>
+                ),
+              )}
             </div>
           ) : (
             <div className="muted">No AI usage captured for this task.</div>
@@ -1032,11 +1065,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
                         (!multi && !prLoaded) ||
                         (!checks && !checksFailed)
                       }
-                      onClick={() =>
-                        multi
-                          ? void finishRows(rowChoice, false, true)
-                          : void finish(false, true)
-                      }
+                      onClick={() => void finishAny(true)}
                     >
                       Finish without booking time
                     </button>
@@ -1147,9 +1176,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
                   type="button"
                   className="btn btn-sm"
                   disabled={busy}
-                  onClick={() =>
-                    multi ? void finishRows(rowChoice) : void finish()
-                  }
+                  onClick={() => void finishAny()}
                 >
                   Retry
                 </button>
@@ -1157,9 +1184,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
                   type="button"
                   className="btn btn-subtle btn-sm"
                   disabled={busy}
-                  onClick={() =>
-                    multi ? void finishRowsWithoutPr() : void finishWithoutPr()
-                  }
+                  onClick={() => void finishAnyWithoutPr()}
                 >
                   Finish without PR
                 </button>
@@ -1217,7 +1242,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
               draftWriting ||
               (!checks && !checksFailed)
             }
-            onClick={() => (multi ? void finishRows(rowChoice) : void finish())}
+            onClick={() => void finishAny()}
           >
             {checksFailed
               ? 'Clean up without checks'

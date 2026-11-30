@@ -1,11 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   isLetter,
   type BrainJob,
@@ -13,10 +6,8 @@ import {
   type BrainReads,
 } from '../../../shared/brain';
 import { dayKey } from '../../../shared/budget';
-import { errorMessage } from '../../../shared/errors';
 import { plural } from '../../../shared/text';
 import { api, tryInvoke } from '../../api';
-import { useBrainChanged } from '../../hooks/useBrains';
 import { useStore } from '../../store';
 import { MarkdownView } from '../docs/MarkdownView';
 import { trackBrain, trackReadOpen } from './brainActions';
@@ -30,6 +21,7 @@ import {
   type ReadMarks,
 } from './longReads';
 import { shortDay } from './recent';
+import { useBrainFile } from './useBrainFile';
 import { usePageMedia } from './usePageMedia';
 
 const NOTHING_SHOWN: ReadonlySet<string> = new Set();
@@ -126,38 +118,13 @@ export function BrainLongRead({
   onList: () => void;
 }) {
   const notify = useStore((s) => s.notify);
-  const [text, setText] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const { asset, openFile, onBodyClick, lightbox } = usePageMedia(brainId);
   const letter = isLetter(path);
   const read = letter ? null : reads.reads.find((r) => r.path === path);
   const letterRow = letter ? reads.letters.find((l) => l.path === path) : null;
   const row = read ?? letterRow ?? null;
 
-  // Only the answer for the path shown lands, as in BrainPage.
-  const shown = useRef(path);
-  shown.current = path;
-  const load = useCallback(() => {
-    const p = path;
-    setError(null);
-    api()
-      .invoke('brain:read', brainId, p)
-      .then(
-        (r) => {
-          if (shown.current === p) setText(r.text);
-        },
-        (e: unknown) => {
-          if (shown.current !== p) return;
-          setText(null);
-          setError(errorMessage(e));
-        },
-      );
-  }, [brainId, path]);
-  useEffect(() => {
-    setText(null);
-    load();
-  }, [load]);
-  useBrainChanged(brainId, load);
+  const { text, error } = useBrainFile(brainId, path);
   useEffect(() => {
     trackReadOpen(letter ? 'letter' : 'read');
   }, [path, letter]);

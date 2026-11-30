@@ -11,7 +11,7 @@ import {
 
 type Entry = { scope: string; texts: string[]; category: string };
 
-export type SettingsSearch = {
+type SettingsSearch = {
   query: string;
   /** True when every search term is a case-insensitive substring of the texts. */
   matches(text: string[]): boolean;

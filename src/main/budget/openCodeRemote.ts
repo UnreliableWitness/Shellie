@@ -3,7 +3,7 @@ import { OpenCodeReader } from './openCode';
 
 type ReaderOptions = { since?: number };
 type ReadArgs = Parameters<OpenCodeReader['read']>;
-export type OpenCodeReadResult = ReturnType<OpenCodeReader['read']>;
+type OpenCodeReadResult = ReturnType<OpenCodeReader['read']>;
 /** What the budget and the ledger need of a reader: the worker's answers later, a test's at once. */
 export type OpenCodeRead = (
   ...args: ReadArgs

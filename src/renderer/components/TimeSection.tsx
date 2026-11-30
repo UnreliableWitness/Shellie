@@ -1,3 +1,5 @@
+import { useLiveQuery, NO_SUBSCRIBE } from '../hooks/useLiveQuery';
+import { Failed, Loading } from './ui/LoadState';
 import { useEffect, useState } from 'react';
 import { api, saveSettings, tryInvoke } from '../api';
 import { useStore } from '../store';
@@ -31,18 +33,18 @@ export function TimeSection() {
   const [saved, setSaved] = useState<AppSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Read once; a failure shows in place (with Try again), not as a notice.
+  const read = useLiveQuery(
+    () => api().invoke('settings:get'),
+    NO_SUBSCRIBE,
+    [],
+  );
   useEffect(() => {
-    let live = true;
-    void tryInvoke(() => api().invoke('settings:get'), notify).then((s) => {
-      if (live && s) {
-        setDraft(toDraft(s));
-        setSaved(s);
-      }
-    });
-    return () => {
-      live = false;
-    };
-  }, [notify]);
+    const s = read.value;
+    if (!s) return;
+    setDraft(toDraft(s));
+    setSaved(s);
+  }, [read.value]);
 
   const save = async () => {
     if (!draft) return;
@@ -96,6 +98,15 @@ export function TimeSection() {
   const defaults = defaultSettings();
   return (
     <SettingsCategory id="time" title="Time tracking">
+      {!draft &&
+        (read.error ? (
+          <Failed
+            what="Your time settings could not be read."
+            onRetry={read.reload}
+          />
+        ) : (
+          <Loading text="Reading your time settings…" />
+        ))}
       {draft && saved && (
         <>
           <SettingRow

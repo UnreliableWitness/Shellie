@@ -98,6 +98,26 @@ describe('PrBand', () => {
     );
   });
 
+  it('a project Home could not reach offers Try again by its note', async () => {
+    installFakeApi();
+    let retried = 0;
+    render(
+      <PrBand
+        snapshot={snap(
+          conn({ status: 'stale', error: 'fetch failed', myPrs: [pr(1)] }),
+        )}
+        onRetry={() => retried++}
+      />,
+    );
+    const note = screen
+      .getByText(/^Stale since/)
+      .closest('.home-note') as HTMLElement;
+    await userEvent.click(
+      within(note).getByRole('button', { name: 'Try again' }),
+    );
+    expect(retried).toBe(1);
+  });
+
   it('greys rows of a stale connection and names a failed PR load', () => {
     installFakeApi();
     render(
@@ -114,7 +134,7 @@ describe('PrBand', () => {
       />,
     );
     expect(
-      screen.getAllByText("Couldn't load pull requests for fab/Api"),
+      screen.getAllByText('The pull requests of fab/Api could not be read.'),
     ).toHaveLength(1);
   });
 

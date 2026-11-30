@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Failed, Loading } from '../ui/LoadState';
+import React, { useEffect, useRef, useState } from 'react';
 import type {
   BrainJob,
   BrainPageRow,
@@ -7,7 +8,6 @@ import type {
 import { errorMessage } from '../../../shared/errors';
 import { plural } from '../../../shared/text';
 import { api } from '../../api';
-import { useBrainChanged } from '../../hooks/useBrains';
 import { useStore } from '../../store';
 import { MarkdownView } from '../docs/MarkdownView';
 import { trackBrain } from './brainActions';
@@ -21,10 +21,11 @@ import {
   SourcePictures,
   useSourcePictures,
 } from './SourcePictures';
+import { useBrainFile } from './useBrainFile';
 import { usePageMedia } from './usePageMedia';
 import { VerifiedBar } from './VerifiedBar';
+import { stripFrontmatter } from '../../../shared/readParts';
 
-const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/;
 const NOTHING_SHOWN: ReadonlySet<string> = new Set();
 
 /**
@@ -72,8 +73,6 @@ export function BrainPage({
   shared?: boolean;
 }) {
   const notify = useStore((s) => s.notify);
-  const [text, setText] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const { asset, openFile, view, onBodyClick, lightbox } =
     usePageMedia(brainId);
   const body = useRef<HTMLDivElement>(null);
@@ -94,34 +93,7 @@ export function BrainPage({
     </span>
   );
 
-  // Only the answer for the path shown lands: a slow read of the previous page must not show under this header.
-  const shown = useRef(path);
-  shown.current = path;
-  const load = useCallback(() => {
-    const p = path;
-    setError(null);
-    if (p === MIRROR_PICTURES) {
-      setText('');
-      return;
-    }
-    api()
-      .invoke('brain:read', brainId, p)
-      .then(
-        (r) => {
-          if (shown.current === p) setText(r.text);
-        },
-        (e: unknown) => {
-          if (shown.current !== p) return;
-          setText(null);
-          setError(errorMessage(e));
-        },
-      );
-  }, [brainId, path]);
-  useEffect(() => {
-    setText(null);
-    load();
-  }, [load]);
-  useBrainChanged(brainId, load);
+  const { text, error, load } = useBrainFile(brainId, path, mirror);
   const bar = useRef<HTMLDivElement>(null);
 
   // After the text renders, the anchor's element (a heading id) scrolls into view.
@@ -208,8 +180,14 @@ export function BrainPage({
   );
   const main = (
     <>
-      {error && <p className="brain-error small">{error}</p>}
-      {text === null && !error && <p className="muted small">Loading</p>}
+      {error && (
+        <Failed
+          what="This page could not be read."
+          details={error}
+          onRetry={load}
+        />
+      )}
+      {text === null && !error && <Loading text="Reading the page…" />}
       {text !== null && !mirror && (
         <div
           className="brain-doc brain-page-body"
@@ -219,7 +197,7 @@ export function BrainPage({
           <MarkdownView
             asset={asset}
             path={path}
-            text={text.replace(FRONTMATTER, '')}
+            text={stripFrontmatter(text)}
             onOpenDoc={onOpen}
             onOpenFile={openFile}
             // The Read view of a wiki page shows the pictures its text cites; sources and the chips layout do not.

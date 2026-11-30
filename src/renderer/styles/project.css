@@ -275,11 +275,6 @@ button.project-fact {
 button.project-fact:hover {
   background: var(--bg-hover);
 }
-/* The repositories' head in the narrow column: its words wrap under the title, not in stacks. */
-.project-col .band-aside {
-  flex-wrap: wrap;
-  white-space: nowrap;
-}
 .project-fact-label {
   font-size: 11px;
   letter-spacing: 0.06em;

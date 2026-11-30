@@ -1,5 +1,6 @@
 import type { BudgetTokens } from '../../shared/budget';
-import { OFFICIAL_USD_TO_EUR, type Rate } from '../../shared/usage';
+import type { Rate } from '../../shared/usage';
+import { priceBook } from '../pricing/priceBook';
 import { round6, selectRate } from '../pricing/RateTable';
 
 /** List price of one request (or a row of them): USD, EUR at the official rate, and the rate used; null without a rate. Fast mode falls back to the standard rate. The budget prices through this too, so the band and the ledger agree. */
@@ -10,6 +11,8 @@ export function priceRecord(
   t: BudgetTokens,
   /** Input size that picks the price tier; defaults to the tokens' own input total. */
   tierInput?: number,
+  /** Euros per dollar: the price book's (the person may set their own in Settings). */
+  usdToEur: number = priceBook.usdToEur(),
 ): { costUsd: number; costEur: number; rateId: string } | null {
   const totalIn =
     tierInput ??
@@ -30,7 +33,7 @@ export function priceRecord(
     1e6;
   return {
     costUsd: round6(usd),
-    costEur: round6(usd * OFFICIAL_USD_TO_EUR),
+    costEur: round6(usd * usdToEur),
     rateId: rate.id,
   };
 }

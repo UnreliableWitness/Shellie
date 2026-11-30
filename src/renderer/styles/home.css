@@ -21,11 +21,6 @@
   letter-spacing: 0.04em;
   margin: 0 0 8px;
 }
-.home-split {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-}
 .home-chips {
   display: flex;
   gap: 6px;
@@ -61,19 +56,6 @@
 }
 .home-chip.is-error .dot {
   background: var(--red);
-}
-.home-warning {
-  margin: 0 24px 8px;
-  color: var(--red);
-}
-.home-warning button {
-  background: none;
-  border: 0;
-  padding: 0;
-  color: inherit;
-  font: inherit;
-  text-decoration: underline;
-  cursor: pointer;
 }
 .is-stale-data {
   opacity: 0.55;
@@ -296,131 +278,6 @@
   width: 8px;
   height: 8px;
   margin-right: 4px;
-}
-
-/* What's new after an update (issue 126) */
-.whats-new-band .section-head {
-  justify-content: space-between;
-}
-.whats-new-release + .whats-new-release {
-  margin-top: 6px;
-}
-.whats-new-list {
-  margin: 4px 0 0;
-  padding-left: 18px;
-}
-.whats-new-list li {
-  line-height: 20px;
-}
-.whats-new-foot {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 8px;
-}
-/* Home › Reading: per brain, how far the reader is and the handful to read next. */
-.home-reading {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 8px;
-}
-.home-reading-brain {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 8px 10px;
-}
-.home-reading-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-.home-reading-name {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-.home-reading-name:hover {
-  text-decoration: underline;
-}
-.home-reading-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.home-reading-row {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
-  width: calc(100% + 12px);
-  margin: 0 -6px;
-  padding: 4px 6px;
-  border: 0;
-  border-radius: 4px;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.home-reading-row:hover {
-  background: var(--bg-hover);
-}
-.home-reading-title {
-  font-weight: 500;
-}
-
-/* Places: one button per destination, with a line of state under its name. */
-.home-places {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 8px;
-}
-.home-place {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-height: 56px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card);
-  background: var(--bg-card);
-  color: var(--text);
-  text-align: left;
-}
-.home-place:hover {
-  background: var(--bg-hover);
-  border-color: var(--line-strong);
-}
-.home-place b {
-  font-size: 14px;
-}
-.home-place-waits {
-  color: var(--amber);
-}
-/* The quiet links under the bands. */
-.home-more {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 20px;
-  padding: 4px 2px 0;
-}
-.home-more button {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--muted);
-}
-.home-more button:hover {
-  color: var(--text);
 }
 
 /* Needs you: what waits for the owner, at the top of Home. */

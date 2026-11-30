@@ -15,7 +15,7 @@ export function track(name: string, props?: TelemetryProps): void {
 }
 
 /** Like `track`, with numbers App Insights can chart (counts, durations). */
-export function trackMeasured(
+function trackMeasured(
   name: string,
   measurements: Record<string, number>,
   props?: TelemetryProps,

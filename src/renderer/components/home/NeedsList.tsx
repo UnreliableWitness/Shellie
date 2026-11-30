@@ -1,6 +1,7 @@
 import { Dismiss12Regular } from '@fluentui/react-icons';
 import { type ReactNode, useState } from 'react';
 import type { NeedKind, NeedRow } from '../../home/needsYou';
+import { plural } from '../../../shared/text';
 
 /** How many rows show before "n more". */
 const SHOWN = 5;
@@ -23,7 +24,7 @@ function waited(since: string | null, now = Date.now()): string | null {
   if (h < 1) return 'just now';
   if (h < 24) return `${h} h`;
   const d = Math.floor(h / 24);
-  return d === 1 ? '1 day' : `${d} days`;
+  return plural(d, 'day');
 }
 
 /**

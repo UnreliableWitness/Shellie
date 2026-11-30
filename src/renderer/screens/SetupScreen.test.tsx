@@ -113,6 +113,41 @@ beforeEach(() =>
 );
 
 describe('SetupScreen', () => {
+  it('a task that is gone says so on a page, with the way Home', async () => {
+    installFakeApi({ 'tasks:setupState': () => state });
+    render(<SetupScreen taskId="gone" />);
+    expect(screen.getByText('This task no longer exists.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Back to Home' }));
+    expect(useStore.getState().screen).toEqual({ kind: 'home' });
+  });
+
+  it('steps that cannot be read say so, not an empty list, with Try again', async () => {
+    let fail = true;
+    const a = installFakeApi({
+      'tasks:setupState': () => (fail ? Promise.reject(new Error('x')) : state),
+    });
+    render(<SetupScreen taskId="t1" />);
+    expect(
+      await screen.findByText('The setup steps could not be read.'),
+    ).toBeInTheDocument();
+    expect(useStore.getState().notices).toEqual([]);
+    fail = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() =>
+      expect(
+        a.calls.filter((c) => c.channel === 'tasks:setupState').length,
+      ).toBe(2),
+    );
+  });
+
+  it('the way back says where it goes', async () => {
+    installFakeApi({ 'tasks:setupState': () => state });
+    render(<SetupScreen taskId="t1" />);
+    expect(
+      await screen.findByRole('button', { name: 'Back to Home' }),
+    ).toBeInTheDocument();
+  });
+
   it('says what to read before starting, when a long read bears on the work item', async () => {
     installFakeApi({
       'tasks:setupState': () => state,
@@ -422,17 +457,6 @@ describe('SetupScreen', () => {
     expect(
       screen.queryByText('npm ci exited with code 1'),
     ).not.toBeInTheDocument();
-  });
-
-  it('shows a notice and stops loading when the snapshot request fails', async () => {
-    installFakeApi({
-      'tasks:setupState': () => Promise.reject(new Error('boom')),
-    });
-    render(<SetupScreen taskId="t1" />);
-    await waitFor(() =>
-      expect(useStore.getState().notices.length).toBeGreaterThan(0),
-    );
-    expect(screen.queryByText('Loading...')).not.toBeInTheDocument();
   });
 
   it('offers a plain Retry for a setup-failed task with no setup state (after a relaunch)', async () => {

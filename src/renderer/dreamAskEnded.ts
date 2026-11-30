@@ -2,6 +2,7 @@ import { dreamThreadKey, type DreamAskEnded } from '../shared/askProgress';
 import { errorMessage } from '../shared/errors';
 import { api } from './api';
 import { useStore } from './store';
+import { clip } from '../shared/text';
 
 const WORDS: Record<
   Exclude<DreamAskEnded['outcome'], 'stopped'>,
@@ -46,7 +47,7 @@ export function dreamAskEnded(e: DreamAskEnded): void {
     }
   }
   if (e.outcome === 'stopped') return;
-  const title = e.title.length > 60 ? `${e.title.slice(0, 59)}…` : e.title;
+  const title = clip(e.title, 60);
   s.askEnded(key, {
     label: WORDS[e.outcome](title),
     go: () =>

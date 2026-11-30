@@ -182,6 +182,7 @@ describe('handlers: time booking and write-back', () => {
         level: 'warn',
         message:
           'Task finished, but the time could not be written to the work item: The token cannot write work items (needs Work Items: Read & write). Use Retry on the Done page.',
+        go: { kind: 'task', taskId: t.id },
       },
     });
     hx.server.route('PATCH', WI, { body: { id: 48231 } });

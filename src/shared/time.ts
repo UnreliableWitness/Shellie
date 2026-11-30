@@ -1,19 +1,22 @@
 import { z } from 'zod';
+import { TOOL_NAME, type AgentTool } from './agentTools';
 import type { Task } from './types';
+
+export { AGENT_TOOLS, type AgentTool } from './agentTools';
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** Local calendar day as 'YYYY-MM-DD'. */
+export function dayKey(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
 
 /** [startMs, endMs] as epoch milliseconds. */
 export type Interval = [startMs: number, endMs: number];
 
-export type AgentTool = 'claude-code' | 'copilot-cli' | 'opencode';
-export const AGENT_TOOLS: AgentTool[] = [
-  'claude-code',
-  'copilot-cli',
-  'opencode',
-];
-
+/** The time pages' tool names: OpenCode's time is estimated from its session activity. */
 export const TOOL_LABEL: Record<AgentTool, string> = {
-  'claude-code': 'Claude Code',
-  'copilot-cli': 'Copilot CLI',
+  ...TOOL_NAME,
   opencode: 'OpenCode est.',
 };
 
@@ -87,6 +90,19 @@ export type WeekRow = {
   project: string | null;
   workItem: { id: string; title: string } | null;
   perDay: number[];
+  /** The connection of the task's repo: work items of two organizations stay apart. */
+  connectionId: string | null;
+  /** The task is finished. */
+  done: boolean;
+  /**
+   * What the task booked at Finish (its whole time, however many weeks it took) when it was finished in this week; 0
+   * when booked in another week or not at all, null when not finished.
+   */
+  bookedSeconds: number | null;
+  /** The day of the week it was booked (0 = Monday), when in this week. */
+  bookedDay: number | null;
+  /** The task's billable AI cost per day of the week (the ledger). */
+  aiPerDay: number[];
   /** Per day, the task's stretches of work in order (see `stretchesPerDay`). */
   stretches: WeekStretch[][];
   totalSeconds: number;
