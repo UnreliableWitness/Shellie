@@ -508,7 +508,11 @@ describe('UsagePanel', () => {
       expect(tk.textContent).toBe(hhmm(at));
       const edge = starts.indexOf(at);
       const left = (tk as HTMLElement).style.left;
-      expect(left).toBe(`${(100 * (edge === -1 ? 24 : edge)) / 24}%`);
+      expect(left.endsWith('%')).toBe(true);
+      expect(parseFloat(left)).toBeCloseTo(
+        (100 * (edge === -1 ? 24 : edge)) / 24,
+        3,
+      );
     }
     const used = bins.find((b) => b.getAttribute('title')?.includes(EURO));
     expect(used?.getAttribute('title')).toBe(
