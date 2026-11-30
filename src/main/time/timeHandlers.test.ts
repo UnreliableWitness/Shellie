@@ -68,7 +68,12 @@ const booking = (bookedSeconds: number): TimeBooking => ({
   syncError: null,
 });
 
-async function setup(tasks: Task[]) {
+const aiA = async () => new Map([['a', [12.5, 0, 0, 0, 0, 0, 0]]]);
+
+async function setup(
+  tasks: Task[],
+  aiByTask: (bounds: number[]) => Promise<Map<string, number[]>> = aiA,
+) {
   const time = new TimeStore(
     path.join(mkdtempSync(path.join(tmpdir(), 'time-h-')), 'time.json'),
   );
@@ -90,8 +95,7 @@ async function setup(tasks: Task[]) {
     connectionOf: (t) => repoConnection[t.repoId!] ?? null,
     projectOf: (t) => ({ r1: 'Alpha', r2: 'Beta' })[t.repoId!] ?? null,
     tracker: { setTask: (id) => focused.push(id) },
-    aiPerDay: (taskId) =>
-      taskId === 'a' ? [12.5, 0, 0, 0, 0, 0, 0] : [0, 0, 0, 0, 0, 0, 0],
+    aiByTask,
     now: () => NOW,
   });
   return { h, time, focused };
@@ -340,6 +344,53 @@ describe('time handlers', () => {
       totalSeconds: 0,
       bookedSeconds: 7200,
       bookedDay: 3,
+    });
+  });
+
+  it('time:week asks the AI cost once for the week and puts each task’s days on its row', async () => {
+    const day = (d: number, h: number) => new Date(2026, 9, d, h).getTime();
+    const created = new Date(day(1, 0)).toISOString();
+    const asked: number[][] = [];
+    const { h, time } = await setup(
+      ['a', 'b', 'c'].map((id) => task({ id, createdAt: created })),
+      async (bounds) => {
+        asked.push(bounds);
+        return new Map([
+          ['a', [1, 0, 0, 0, 0, 0, 0]],
+          ['b', [0, 2, 0, 0, 0, 0, 0]],
+        ]);
+      },
+    );
+    for (const id of ['a', 'b', 'c'])
+      await time.addActive(id, [day(12, 9), day(12, 10)]);
+    const r = await h['time:week']('2026-10-12');
+    expect(asked).toHaveLength(1);
+    expect(asked[0][0]).toBe(day(12, 0));
+    expect(r.rows.map((x) => [x.taskId, x.aiPerDay])).toEqual([
+      ['a', [1, 0, 0, 0, 0, 0, 0]],
+      ['b', [0, 2, 0, 0, 0, 0, 0]],
+      ['c', [0, 0, 0, 0, 0, 0, 0]],
+    ]);
+  });
+
+  it('time:week waits for the AI cost, and lists a task that only had AI cost', async () => {
+    const created = new Date(2026, 9, 1).toISOString();
+    const { h } = await setup(
+      [task({ id: 'paid', createdAt: created })],
+      () =>
+        new Promise((resolve) =>
+          setTimeout(
+            () => resolve(new Map([['paid', [0, 0, 3.2, 0, 0, 0, 0]]])),
+            5,
+          ),
+        ),
+    );
+    const r = await h['time:week']('2026-10-12');
+    expect(r.rows).toHaveLength(1);
+    expect(r.rows[0]).toMatchObject({
+      taskId: 'paid',
+      totalSeconds: 0,
+      aiPerDay: [0, 0, 3.2, 0, 0, 0, 0],
     });
   });
 

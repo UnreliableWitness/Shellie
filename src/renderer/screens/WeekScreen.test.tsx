@@ -429,6 +429,20 @@ describe('WeekScreen', () => {
     ).toEqual(['2026-11-16', '2026-11-09', '2026-11-16']);
   });
 
+  it('reads the week again when the ledger changes, for its AI cost', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.setSystemTime(new Date(2026, 10, 19, 10));
+    const a = installFakeApi({ 'time:week': week });
+    render(<WeekScreen />);
+    const reads = () => a.calls.filter((c) => c.channel === 'time:week');
+    expect(reads()).toHaveLength(1);
+    act(() => a.emit('ledger:changed', {}));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(reads()).toHaveLength(2);
+  });
+
   it('ignores a late answer for the week it has already left', async () => {
     let answerThisWeek: (w: WeekTime) => void = () => {};
     installFakeApi({

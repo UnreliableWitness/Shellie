@@ -479,7 +479,14 @@ export function WeekScreen() {
     reload,
   } = useLiveQuery(
     () => api().invoke('time:week', weekStart),
-    (refetch) => api().on('time:changed', refetch),
+    (refetch) => {
+      const offs = [
+        api().on('time:changed', refetch),
+        // AI cost comes from the ledger: its load, new records, price changes.
+        api().on('ledger:changed', refetch),
+      ];
+      return () => offs.forEach((off) => off());
+    },
     [weekStart],
     { throttleMs: TIME_REFRESH_MS },
   );
