@@ -279,14 +279,13 @@ describe('GitClient', () => {
     expect(s.files).toEqual([]);
   });
 
-  it('gives a non-empty reason when git cannot be spawned', async () => {
+  it('says the folder is missing, not git, when git cannot start in it', async () => {
     const err = await client
       .run('/nonexistent-dir-shellie', ['status'])
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(GitError);
-    expect((err as GitError).message).toMatch(/ENOENT|spawn|no such file/i);
-    expect((err as GitError).message.length).toBeGreaterThan(
-      'git status failed'.length + 5,
+    expect((err as GitError).stderr).toBe(
+      'The folder /nonexistent-dir-shellie does not exist.',
     );
   });
 
