@@ -70,12 +70,10 @@ describe('Failed', () => {
 
 describe('Stale', () => {
   it('keeps what was shown and says when it was read', () => {
+    const todayAt1405 = new Date();
+    todayAt1405.setHours(14, 5, 0, 0);
     render(
-      <Stale
-        what="the brain"
-        at={new Date(2026, 10, 29, 14, 5)}
-        onRetry={() => undefined}
-      />,
+      <Stale what="the brain" at={todayAt1405} onRetry={() => undefined} />,
     );
     expect(
       screen.getByText(
