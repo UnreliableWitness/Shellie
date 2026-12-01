@@ -111,6 +111,7 @@ describe('App', () => {
     ).toBeInTheDocument();
     await waitFor(() =>
       expect(calls.map((c) => c.channel).sort()).toEqual([
+        'activity:working',
         'attention:get',
         'attention:view',
         'brain:list',

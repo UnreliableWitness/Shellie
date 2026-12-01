@@ -48,10 +48,15 @@ import { shortcutLabel } from '../commands/shortcut';
 import type { Command } from '../commands/types';
 import { PALETTE_SHORTCUT } from '../hooks/useShortcuts';
 import { listTasks } from '../taskList';
-import { type TaskMark, rowTitle, taskMark } from '../taskMark';
+import {
+  type RowEdge,
+  type TaskMark,
+  rowEdge,
+  rowTitle,
+  taskMark,
+} from '../taskMark';
 import { track } from '../telemetry';
 import { clampNavWidth, NAV_WIDTH } from '../uiPrefs';
-import { attentionLabel } from './AttentionDot';
 import { DreamNavStatus } from './dreams/DreamNavStatus';
 import { waitingCount } from './dreams/dreamWords';
 import { useDreamsState } from './dreams/useDreams';
@@ -68,14 +73,6 @@ const avatarColor = (name: string) =>
 const useIsCurrent = (taskId: string) =>
   useStore((s) => taskOnScreen(s) === taskId);
 
-/** The task's terminal whose agent is blocked on the developer, if any. */
-const useBlocked = (task: TaskView) =>
-  useStore((s) =>
-    task.terminals
-      .flatMap((d) => s.attention[d.id] ?? [])
-      .find((e) => e.reason === 'blocked'),
-  );
-
 function TypeIcon({ task, size = 16 }: { task: TaskView; size?: number }) {
   const connectionId = useTaskConnectionId(task);
   return task.workItem ? (
@@ -89,14 +86,28 @@ function TypeIcon({ task, size = 16 }: { task: TaskView; size?: number }) {
   );
 }
 
-/** The task's one mark. A blocked agent says what it asks for; a PR's trouble keeps its own story. */
-function useMark(task: TaskView, signal: TaskSignal | null): TaskMark | null {
-  const blocked = useBlocked(task);
-  const mark = taskMark(task, signal);
-  return mark?.kind === 'waits' && !signal?.prWorkspaceId && blocked
-    ? { ...mark, label: attentionLabel(blocked) }
-    : mark;
+/** The line on the row's left edge: busy, waiting, done or broken (rowEdge). */
+function useEdge(task: TaskView, signal: TaskSignal | null): RowEdge | null {
+  const attention = useStore((s) => s.attention);
+  const working = useStore((s) => s.working);
+  return rowEdge(task, signal, { attention, working });
 }
+
+/** The line itself; keyed by its kind so a new state starts its animation afresh (done draws in once). */
+function Edge({ edge }: { edge: RowEdge | null }) {
+  if (!edge) return null;
+  return (
+    <span
+      key={edge.kind}
+      className={`navedge navedge-${edge.kind}`}
+      aria-hidden="true"
+    />
+  );
+}
+
+/** The right-hand mark stays only where it does something: the merged check (Finish) and a PR's trouble (the PR). */
+const clickable = (mark: TaskMark | null, prUrl: string | undefined) =>
+  mark?.kind === 'merged' || (mark?.kind === 'waits' && Boolean(prUrl));
 
 /** The home repo's name and how many more the task spans, for the tooltip. */
 function repoLine(task: TaskView, repos: Repo[]): string {
@@ -105,7 +116,7 @@ function repoLine(task: TaskView, repos: Repo[]): string {
   return extras > 0 ? `${name} +${plural(extras, 'repo')}`.trim() : name;
 }
 
-/** The row's one mark. Merged opens the Finish page and a PR's trouble opens the PR; the others only tell. */
+/** The row's right-hand mark. Merged opens the Finish page and a PR's trouble opens the PR. */
 function Mark({
   task,
   mark,
@@ -134,26 +145,20 @@ function Mark({
         <CheckmarkCircle16Regular aria-hidden="true" />
       </button>
     );
-  const dot = <span className="navmark-dot" aria-hidden="true" />;
-  if (mark.kind === 'waits' && prUrl)
-    return (
-      <button
-        type="button"
-        {...shared}
-        onClick={() => {
-          track('nav.chipClicked', { kind: 'waits' });
+  return (
+    <button
+      type="button"
+      {...shared}
+      onClick={() => {
+        track('nav.chipClicked', { kind: 'waits' });
+        if (prUrl)
           void api()
             .invoke('links:open', prUrl)
             .catch(() => undefined);
-        }}
-      >
-        {dot}
-      </button>
-    );
-  return (
-    <span role="img" {...shared}>
-      {dot}
-    </span>
+      }}
+    >
+      <span className="navmark-dot" aria-hidden="true" />
+    </button>
   );
 }
 
@@ -177,7 +182,8 @@ function Row({
   const askDiscard = useStore((s) => s.askDiscard);
   // Finish and Discard sit inside the current task's row, so no row ever grows or moves. They take the mark's place there; the tooltip still tells what the mark would.
   const hasFinish = useShowsFinish(task);
-  const mark = useMark(task, signal);
+  const mark = taskMark(task, signal);
+  const edge = useEdge(task, signal);
   const done = task.status === 'done';
   const prUrl = signal?.prWorkspaceId
     ? (pulse?.tasks[task.id] ?? []).find(
@@ -186,9 +192,10 @@ function Row({
     : undefined;
   const title = done
     ? ''
-    : rowTitle({ mark, story: signal?.story ?? '', repos, cost });
+    : rowTitle({ mark: edge ?? mark, story: signal?.story ?? '', repos, cost });
   return (
     <div className="navrow" data-current={current ? 'true' : undefined}>
+      <Edge edge={edge} />
       <button
         type="button"
         className="navrow-main"
@@ -202,7 +209,9 @@ function Row({
           {task.workItem?.title ?? task.name}
         </span>
       </button>
-      {mark && !hasFinish && <Mark task={task} mark={mark} prUrl={prUrl} />}
+      {mark && !hasFinish && clickable(mark, prUrl) && (
+        <Mark task={task} mark={mark} prUrl={prUrl} />
+      )}
       {hasFinish && (
         <span className="navrow-actions">
           <OpenWorkItem task={task} />
@@ -234,8 +243,6 @@ function Row({
 const railName = (task: TaskView) =>
   `${task.workItem?.id ?? ''} ${task.workItem?.title ?? task.name}`.trim();
 
-const RAIL_DOT = { broken: 'red', busy: 'accent', waits: 'amber' } as const;
-
 /**
  * A task in the rail: its tag (the work item's id, or the initials of a blank task), and while the pointer or the keyboard is on it, the row folded open to the
  * right over the page: the task's name, what its mark tells, and Finish and Discard for a task that is ready.
@@ -254,7 +261,9 @@ function RailRow({
   const go = useStore((s) => s.go);
   const askDiscard = useStore((s) => s.askDiscard);
   const onItsFinish = useStore((s) => s.screen.kind === 'finish') && current;
-  const mark = useMark(task, signal);
+  const mark = taskMark(task, signal);
+  const edge = useEdge(task, signal);
+  const told = edge ?? mark;
   const name = railName(task);
   // Where the fly-out goes (the row's place in the window: the list scrolls and clips), or null while folded.
   const [at, setAt] = useState<{ top: number; left: number } | null>(null);
@@ -282,27 +291,22 @@ function RailRow({
         if (e.key === 'Escape') close();
       }}
     >
+      <Edge edge={edge} />
       <button
         type="button"
         className="railrow"
-        aria-label={mark ? `${name}, ${mark.label}` : name}
+        aria-label={told ? `${name}, ${told.label}` : name}
         aria-current={current ? 'true' : undefined}
         onClick={act(() => openTask(task.id))}
       >
         <span className="rail-tag" aria-hidden="true">
           {railTag(task)}
         </span>
-        {mark &&
-          (mark.kind === 'merged' ? (
-            <span className="rail-check" aria-hidden="true">
-              <CheckmarkCircle12Filled />
-            </span>
-          ) : (
-            <span
-              className={`rail-dot rail-dot-${RAIL_DOT[mark.kind]}`}
-              aria-hidden="true"
-            />
-          ))}
+        {mark?.kind === 'merged' && (
+          <span className="rail-check" aria-hidden="true">
+            <CheckmarkCircle12Filled />
+          </span>
+        )}
       </button>
       {at && (
         <div className="rail-fly" style={at}>
@@ -316,7 +320,7 @@ function RailRow({
               {task.workItem?.title ?? task.name}
             </span>
           </span>
-          {mark && <span className="rail-fly-mark">{mark.label}</span>}
+          {told && <span className="rail-fly-mark">{told.label}</span>}
           {task.status === 'ready' && !onItsFinish && (
             <span className="navrow-actions">
               <OpenWorkItem task={task} onOpen={close} />

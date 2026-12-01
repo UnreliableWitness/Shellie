@@ -1,10 +1,10 @@
-import { useEffect } from "react";
-import type { AttentionView } from "../../shared/attention";
-import { api } from "../api";
-import { useStore } from "../store";
+import { useEffect } from 'react';
+import type { AttentionView } from '../../shared/attention';
+import { api } from '../api';
+import { useStore } from '../store';
 
 const viewOf = (s: ReturnType<typeof useStore.getState>): AttentionView =>
-  s.screen.kind === "task" && s.selectedTaskId
+  s.screen.kind === 'task' && s.selectedTaskId
     ? { taskId: s.selectedTaskId, tabId: s.activeTab(s.selectedTaskId) }
     : null;
 
@@ -16,7 +16,7 @@ export function useAttention(): void {
   useEffect(() => {
     const send = (view: AttentionView) =>
       api()
-        .invoke("attention:view", view)
+        .invoke('attention:view', view)
         .catch(() => undefined);
     let last = JSON.stringify(viewOf(useStore.getState()));
     send(JSON.parse(last) as AttentionView);
@@ -27,22 +27,22 @@ export function useAttention(): void {
       send(JSON.parse(now) as AttentionView);
     });
     void api()
-      .invoke("attention:get")
+      .invoke('attention:get')
       .then((s) => useStore.getState().setAttention(s))
       .catch(() => undefined);
     void api()
-      .invoke("activity:working")
+      .invoke('activity:working')
       .then((ids) => useStore.getState().setWorking(ids))
       .catch(() => undefined);
     const offs = [
-      api().on("attention:changed", (s) => useStore.getState().setAttention(s)),
-      api().on("activity:working", (ids) =>
+      api().on('attention:changed', (s) => useStore.getState().setAttention(s)),
+      api().on('activity:working', (ids) =>
         useStore.getState().setWorking(ids),
       ),
-      api().on("attention:open", ({ taskId, terminalId }) => {
+      api().on('attention:open', ({ taskId, terminalId }) => {
         useStore.getState().openTab(taskId, terminalId);
       }),
-      api().on("budget:open", () => useStore.getState().go({ kind: "home" })),
+      api().on('budget:open', () => useStore.getState().go({ kind: 'home' })),
     ];
     return () => {
       offStore();

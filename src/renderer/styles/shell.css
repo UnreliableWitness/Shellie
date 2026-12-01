@@ -374,6 +374,70 @@ button.navmark:hover {
 .navmark-merged {
   color: var(--green);
 }
+/* The line by a task row's left edge (rows and rail): busy glides, waiting breathes for 5 minutes, done draws in once,
+   broken stays. It sits in the gutter, clear of the current row's bar at the very edge, so the two never read alike.
+   Nothing moves the row or changes its size; tokens.css stills it all under reduced motion. */
+.navedge {
+  position: absolute;
+  left: 6px;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  border-radius: 2px;
+  pointer-events: none;
+}
+.navedge-broken {
+  background: var(--red);
+}
+.navedge-waits {
+  background: var(--warn);
+  animation: navedge-breathe 3s ease-in-out 100;
+}
+.navedge-done {
+  background: var(--link);
+  animation: navedge-draw 1.2s ease-out 1;
+}
+.navedge-busy {
+  background:
+    linear-gradient(
+        180deg,
+        transparent 0%,
+        color-mix(in srgb, var(--text) 55%, transparent) 50%,
+        transparent 100%
+      )
+      0 0 / 100% 200%,
+    var(--line-strong);
+  animation: navedge-glide 2.6s ease-in-out infinite alternate;
+}
+@keyframes navedge-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes navedge-draw {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+@keyframes navedge-glide {
+  from {
+    background-position:
+      0 100%,
+      0 0;
+  }
+  to {
+    background-position:
+      0 0,
+      0 0;
+  }
+}
 .ibtn.nav-discard:hover:not(:disabled) {
   color: var(--red);
 }
@@ -487,6 +551,9 @@ button.navmark:hover {
 .ws-warning svg {
   flex: none;
   color: var(--warn);
+}
+.railitem {
+  position: relative;
 }
 .railrow {
   position: relative;

@@ -1,102 +1,102 @@
-import { describe, expect, it } from "vitest";
-import type { TaskSignal } from "../shared/pulse";
-import type { TaskView } from "../shared/types";
-import type { AttentionSnapshot } from "../shared/attention";
-import { rowEdge, rowTitle, taskMark } from "./taskMark";
+import { describe, expect, it } from 'vitest';
+import type { TaskSignal } from '../shared/pulse';
+import type { TaskView } from '../shared/types';
+import type { AttentionSnapshot } from '../shared/attention';
+import { rowEdge, rowTitle, taskMark } from './taskMark';
 
 const task = (over: Partial<TaskView> = {}): TaskView =>
-  ({ id: "t", status: "ready", worktreeMissing: false, ...over }) as TaskView;
+  ({ id: 't', status: 'ready', worktreeMissing: false, ...over }) as TaskView;
 const signal = (over: Partial<TaskSignal> = {}): TaskSignal => ({
-  state: "none",
-  story: "",
+  state: 'none',
+  story: '',
   prWorkspaceId: null,
   ...over,
 });
-const waits = signal({ state: "waits", story: "CI failing: build" });
-const merged = signal({ state: "merged", story: "PR merged" });
+const waits = signal({ state: 'waits', story: 'CI failing: build' });
+const merged = signal({ state: 'merged', story: 'PR merged' });
 
-describe("taskMark", () => {
-  it("is broken for a missing worktree, before anything a PR says", () => {
+describe('taskMark', () => {
+  it('is broken for a missing worktree, before anything a PR says', () => {
     expect(taskMark(task({ worktreeMissing: true }), waits)).toEqual({
-      kind: "broken",
-      label: "Worktree folder missing",
+      kind: 'broken',
+      label: 'Worktree folder missing',
     });
   });
-  it("is broken for a failed setup", () => {
-    expect(taskMark(task({ status: "setup-failed" }), merged)).toEqual({
-      kind: "broken",
-      label: "Setup failed",
+  it('is broken for a failed setup', () => {
+    expect(taskMark(task({ status: 'setup-failed' }), merged)).toEqual({
+      kind: 'broken',
+      label: 'Setup failed',
     });
   });
-  it("is busy while setting up or finishing, whatever the signal says", () => {
-    expect(taskMark(task({ status: "setting-up" }), waits)).toEqual({
-      kind: "busy",
-      label: "Setting up",
+  it('is busy while setting up or finishing, whatever the signal says', () => {
+    expect(taskMark(task({ status: 'setting-up' }), waits)).toEqual({
+      kind: 'busy',
+      label: 'Setting up',
     });
-    expect(taskMark(task({ status: "finishing" }), merged)).toEqual({
-      kind: "busy",
-      label: "Finishing",
+    expect(taskMark(task({ status: 'finishing' }), merged)).toEqual({
+      kind: 'busy',
+      label: 'Finishing',
     });
   });
-  it("waits with the story as its label", () => {
+  it('waits with the story as its label', () => {
     expect(taskMark(task(), waits)).toEqual({
-      kind: "waits",
-      label: "CI failing: build",
+      kind: 'waits',
+      label: 'CI failing: build',
     });
   });
-  it("waits with a plain label when there is no story", () => {
-    expect(taskMark(task(), signal({ state: "waits" }))?.label).toBe(
-      "Waiting for you",
+  it('waits with a plain label when there is no story', () => {
+    expect(taskMark(task(), signal({ state: 'waits' }))?.label).toBe(
+      'Waiting for you',
     );
   });
-  it("is merged for a ready task whose PRs are merged", () => {
+  it('is merged for a ready task whose PRs are merged', () => {
     expect(taskMark(task(), merged)).toEqual({
-      kind: "merged",
-      label: "Merged: finish this task",
+      kind: 'merged',
+      label: 'Merged: finish this task',
     });
   });
-  it("is nothing for a quiet task, a missing signal or a done task", () => {
-    expect(taskMark(task(), signal({ story: "waiting 2d" }))).toBeNull();
+  it('is nothing for a quiet task, a missing signal or a done task', () => {
+    expect(taskMark(task(), signal({ story: 'waiting 2d' }))).toBeNull();
     expect(taskMark(task(), null)).toBeNull();
-    expect(taskMark(task({ status: "done" }), waits)).toBeNull();
+    expect(taskMark(task({ status: 'done' }), waits)).toBeNull();
   });
 });
 
-describe("rowTitle", () => {
-  it("leads with the mark, then the repos, then the cost", () => {
+describe('rowTitle', () => {
+  it('leads with the mark, then the repos, then the cost', () => {
     expect(
       rowTitle({
-        mark: { kind: "waits", label: "CI failing: build" },
-        story: "CI failing: build",
-        repos: "webshop +1 repo",
+        mark: { kind: 'waits', label: 'CI failing: build' },
+        story: 'CI failing: build',
+        repos: 'webshop +1 repo',
         cost: 1.5,
       }),
-    ).toBe("CI failing: build\nwebshop +1 repo\n€1.50");
+    ).toBe('CI failing: build\nwebshop +1 repo\n€1.50');
   });
-  it("leaves the PR story out for a busy or broken task", () => {
+  it('leaves the PR story out for a busy or broken task', () => {
     expect(
       rowTitle({
-        mark: { kind: "busy", label: "Setting up" },
-        story: "CI failing",
-        repos: "webshop",
+        mark: { kind: 'busy', label: 'Setting up' },
+        story: 'CI failing',
+        repos: 'webshop',
         cost: 0,
       }),
-    ).toBe("Setting up\nwebshop");
+    ).toBe('Setting up\nwebshop');
   });
-  it("tells the story of a task without a mark", () => {
+  it('tells the story of a task without a mark', () => {
     expect(
-      rowTitle({ mark: null, story: "waiting 2d", repos: "", cost: 0 }),
-    ).toBe("waiting 2d");
+      rowTitle({ mark: null, story: 'waiting 2d', repos: '', cost: 0 }),
+    ).toBe('waiting 2d');
   });
-  it("is empty when there is nothing to say", () => {
-    expect(rowTitle({ mark: null, story: "", repos: "", cost: 0 })).toBe("");
+  it('is empty when there is nothing to say', () => {
+    expect(rowTitle({ mark: null, story: '', repos: '', cost: 0 })).toBe('');
   });
 });
 
-describe("rowEdge", () => {
+describe('rowEdge', () => {
   const terminals = [
-    { id: "c1", kind: "claude", label: "Claude Code" },
-    { id: "c2", kind: "opencode", label: "OpenCode" },
+    { id: 'c1', kind: 'claude', label: 'Claude Code' },
+    { id: 'c2', kind: 'opencode', label: 'OpenCode' },
   ];
   const agentTask = (over: Partial<TaskView> = {}) =>
     task({ terminals, ...over } as Partial<TaskView>);
@@ -105,58 +105,58 @@ describe("rowEdge", () => {
     working: string[] = [],
   ) => ({ attention, working });
   const blocked = {
-    reason: "blocked",
-    kind: "permission",
-    message: "approve Bash: ls",
+    reason: 'blocked',
+    kind: 'permission',
+    message: 'approve Bash: ls',
     since: 1,
   } as const;
-  const done = { reason: "done", since: 1 } as const;
+  const done = { reason: 'done', since: 1 } as const;
 
-  it("is broken for a missing worktree, even with an agent at work", () => {
+  it('is broken for a missing worktree, even with an agent at work', () => {
     expect(
-      rowEdge(agentTask({ worktreeMissing: true }), null, agents({}, ["c1"])),
-    ).toEqual({ kind: "broken", label: "Worktree folder missing" });
+      rowEdge(agentTask({ worktreeMissing: true }), null, agents({}, ['c1'])),
+    ).toEqual({ kind: 'broken', label: 'Worktree folder missing' });
   });
-  it("is busy while setting up", () => {
+  it('is busy while setting up', () => {
     expect(
-      rowEdge(agentTask({ status: "setting-up" }), null, agents()),
-    ).toEqual({ kind: "busy", label: "Setting up" });
+      rowEdge(agentTask({ status: 'setting-up' }), null, agents()),
+    ).toEqual({ kind: 'busy', label: 'Setting up' });
   });
-  it("waits with what a blocked agent asks, before another agent at work", () => {
-    expect(rowEdge(agentTask(), null, agents({ c1: blocked }, ["c2"]))).toEqual(
-      { kind: "waits", label: "Needs permission: approve Bash: ls" },
+  it('waits with what a blocked agent asks, before another agent at work', () => {
+    expect(rowEdge(agentTask(), null, agents({ c1: blocked }, ['c2']))).toEqual(
+      { kind: 'waits', label: 'Needs permission: approve Bash: ls' },
     );
   });
-  it("waits with the PR story when no agent asks", () => {
+  it('waits with the PR story when no agent asks', () => {
     expect(rowEdge(agentTask(), waits, agents())).toEqual({
-      kind: "waits",
-      label: "CI failing: build",
+      kind: 'waits',
+      label: 'CI failing: build',
     });
   });
-  it("is done when an agent finished, before another agent at work", () => {
-    expect(rowEdge(agentTask(), null, agents({ c1: done }, ["c2"]))).toEqual({
-      kind: "done",
-      label: "Claude Code finished",
+  it('is done when an agent finished, before another agent at work', () => {
+    expect(rowEdge(agentTask(), null, agents({ c1: done }, ['c2']))).toEqual({
+      kind: 'done',
+      label: 'Claude Code finished',
     });
   });
-  it("is busy while an agent works", () => {
-    expect(rowEdge(agentTask(), null, agents({}, ["c1"]))).toEqual({
-      kind: "busy",
-      label: "Claude Code is working",
+  it('is busy while an agent works', () => {
+    expect(rowEdge(agentTask(), null, agents({}, ['c1']))).toEqual({
+      kind: 'busy',
+      label: 'Claude Code is working',
     });
   });
   it("ignores terminals that are not the task's own", () => {
     expect(
-      rowEdge(agentTask(), null, agents({ x8: done, x7: blocked }, ["x9"])),
+      rowEdge(agentTask(), null, agents({ x8: done, x7: blocked }, ['x9'])),
     ).toBeNull();
   });
-  it("gives a merged task no line of its own, but shows an agent at work", () => {
+  it('gives a merged task no line of its own, but shows an agent at work', () => {
     expect(rowEdge(agentTask(), merged, agents())).toBeNull();
-    expect(rowEdge(agentTask(), merged, agents({}, ["c1"]))?.kind).toBe("busy");
+    expect(rowEdge(agentTask(), merged, agents({}, ['c1']))?.kind).toBe('busy');
   });
-  it("gives a finished task no line", () => {
+  it('gives a finished task no line', () => {
     expect(
-      rowEdge(agentTask({ status: "done" }), null, agents({}, ["c1"])),
+      rowEdge(agentTask({ status: 'done' }), null, agents({}, ['c1'])),
     ).toBeNull();
   });
 });

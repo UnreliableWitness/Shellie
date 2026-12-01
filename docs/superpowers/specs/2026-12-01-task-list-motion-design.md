@@ -8,7 +8,7 @@ The owner wants to see at a glance, in the left task list, which tasks are busy,
 
 ## Goals, non-goals, anti-goals
 
-- Goal: one thin line on a task row's left edge says busy, waiting, done or broken, with slow, soft motion.
+- Goal: one thin line by a task row's left edge (in the gutter, 6 px in, so it never reads as the current row's accent bar at the edge) says busy, waiting, done or broken, with slow, soft motion.
 - Non-goal: the terminal tabs inside a task, Home, Project pages (they keep `taskMark` as it is).
 - Anti-goal: anything that moves a row, changes its size, flashes, or nags forever. This relaxes the calm-sidebar rule "nothing moves on a timer" only for this one line, at the owner's request.
 
