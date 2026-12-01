@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { Environment } from '../../shared/secrets';
 import type { GitClient } from '../services/GitClient';
+import { GIT_MISSING, gitCommand } from '../services/gitBinary';
 import type { LeakHit, LeakMatcher } from './LeakMatcher';
 import { graverEnvironment } from './telemetry';
 
@@ -175,7 +176,7 @@ export function diffStreamHits(
   const name = `git ${args[0]}`;
   return new Promise((resolve, reject) => {
     const child = spawn(
-      scan.git ?? 'git',
+      scan.git ?? gitCommand(),
       ['--no-optional-locks', '-c', 'core.quotepath=off', ...args],
       {
         cwd: worktree,
@@ -246,10 +247,13 @@ export function diffStreamHits(
         if (stopped) return;
       }
     });
-    child.on('error', () => {
+    child.on('error', (e: NodeJS.ErrnoException) => {
       clearTimeout(timer);
       if (settled) return;
       settled = true;
+      // Node says ENOENT both when git is missing and when the folder it runs in is.
+      if (e.code === 'ENOENT' && existsSync(worktree))
+        return reject(new Error(GIT_MISSING));
       reject(new Error(`${name} could not start`));
     });
     child.on('close', (code) => {
