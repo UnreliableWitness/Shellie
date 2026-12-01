@@ -385,6 +385,8 @@ button.navmark:hover {
   width: 2px;
   border-radius: 2px;
   pointer-events: none;
+  /* Above the rail button that follows it, whose hover and current backgrounds would cover it. */
+  z-index: 1;
 }
 .navedge-broken {
   background: var(--red);

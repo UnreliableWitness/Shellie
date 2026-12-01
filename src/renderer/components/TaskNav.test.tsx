@@ -1832,6 +1832,15 @@ describe('TaskNav edge light', () => {
     ).toBeInTheDocument();
   });
 
+  it('paints the line above a hovered or current rail button, whose background would cover it', () => {
+    const css = readFileSync(
+      path.join(__dirname, '..', 'styles', 'shell.css'),
+      'utf8',
+    );
+    const rule = /\n\.navedge \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).toContain('z-index: 1;');
+  });
+
   it('draws the line in the collapsed rail, without the old dots', async () => {
     installFakeApi();
     useStore.setState({

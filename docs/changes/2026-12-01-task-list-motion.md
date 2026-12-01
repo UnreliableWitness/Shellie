@@ -9,7 +9,8 @@ from three mockups.
 
 - Main: `TabActivity` (every agent state report, Claude's OSC 7501 and OpenCode's plugin) now keeps the list of agent
   tabs whose last state is `working`, tells it on change (`onWorking`), and forgets closed tabs through `retain`
-  beside `attention.retain` on `tasks:changed` (killing a tab sends no exit). `main.ts` broadcasts it as
+  beside `attention.retain` on `tasks:changed` (killing a tab sends no exit); a tab that starts again (restart,
+  retheme) leaves the list too. `main.ts` broadcasts it as
   `activity:working`; the renderer loads it once with the invoke of the same name (`useAttention`) and keeps it in
   the store as `working`.
 - Renderer: `rowEdge()` in `src/renderer/taskMark.ts` picks one line per task, first that applies: broken (red,
@@ -39,4 +40,8 @@ from three mockups.
   tracker keeps finished turns only then, as for the tab dot.
 - An animation restarts when the list remounts (collapsing the sidebar, a reload), so waiting breathes another
   5 minutes after that.
+- The rail line on a hovered or current row (painted above the button by `z-index`) was not looked at in the app.
+- The busy glide animates `background-position`, which repaints the 2x16 px line every frame while an agent works.
+- When an agent is blocked and the PR has trouble too, the row tooltip leads with the agent's ask; the PR's story is
+  on the amber dot's own tooltip.
 - Windows not run.

@@ -53,6 +53,7 @@ export class TabActivity {
 
   spawned(id: string): void {
     this.tabs.set(id, this.fresh());
+    this.workingChanged();
   }
 
   private tab(id: string): Tab {

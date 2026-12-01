@@ -106,6 +106,16 @@ describe('TabActivity working', () => {
     expect(calls).toHaveLength(2);
   });
 
+  it('drops a tab that starts again (a restart kills without an exit)', () => {
+    const { a } = make();
+    const calls: string[][] = [];
+    a.onWorking((ids) => calls.push(ids));
+    a.status('a', 'working');
+    a.spawned('a');
+    expect(a.working()).toEqual([]);
+    expect(calls.at(-1)).toEqual([]);
+  });
+
   it('forgets tabs that are gone without an exit (closed tabs, finished tasks)', () => {
     const { a } = make();
     const calls: string[][] = [];
