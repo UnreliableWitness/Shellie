@@ -137,6 +137,7 @@ const defaults: FakeHandlers = {
   'time:focus': () => undefined,
   'attention:view': () => undefined,
   'attention:get': () => ({}),
+  'activity:working': () => [],
   'brain:list': () => [],
   'brain:forTask': () => null,
   'brain:forNewTask': () => null,

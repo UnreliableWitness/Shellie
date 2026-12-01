@@ -41,6 +41,9 @@ export class TabActivity {
   private readonly listeners = new Set<
     (id: string, state: AttentionState) => void
   >();
+  private readonly workingListeners = new Set<(ids: string[]) => void>();
+  /** The working list last told to `onWorking` listeners, joined. */
+  private lastWorking = '';
 
   constructor(private readonly now: () => number) {}
 
@@ -68,6 +71,7 @@ export class TabActivity {
     const t = this.tab(id);
     t.state = state;
     for (const l of this.listeners) l(id, state);
+    this.workingChanged();
   }
 
   input(id: string, data: string): void {
@@ -77,6 +81,36 @@ export class TabActivity {
 
   exit(id: string): void {
     this.tabs.delete(id);
+    this.workingChanged();
+  }
+
+  /** Forgets every tab not in `ids` (closed tabs, finished tasks: kill emits no exit). */
+  retain(ids: ReadonlySet<string>): void {
+    for (const id of [...this.tabs.keys()])
+      if (!ids.has(id)) this.tabs.delete(id);
+    this.workingChanged();
+  }
+
+  /** The tabs whose agent last said it is working, sorted. */
+  working(): string[] {
+    return [...this.tabs]
+      .filter(([, t]) => t.state === 'working')
+      .map(([id]) => id)
+      .sort();
+  }
+
+  /** Calls `listener` with the working list whenever it changes; returns the unsubscribe. */
+  onWorking(listener: (ids: string[]) => void): () => void {
+    this.workingListeners.add(listener);
+    return () => this.workingListeners.delete(listener);
+  }
+
+  private workingChanged(): void {
+    const ids = this.working();
+    const key = ids.join('\n');
+    if (key === this.lastWorking) return;
+    this.lastWorking = key;
+    for (const l of this.workingListeners) l(ids);
   }
 
   view(id: string): TabView | null {

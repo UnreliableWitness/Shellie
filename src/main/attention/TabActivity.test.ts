@@ -80,3 +80,40 @@ describe('TabActivity', () => {
     expect(a.view('shell')).toBeNull();
   });
 });
+
+describe('TabActivity working', () => {
+  it('lists the tabs whose last state is working', () => {
+    const { a } = make();
+    a.status('b', 'working');
+    a.status('a', 'working');
+    expect(a.working()).toEqual(['a', 'b']);
+    a.status('a', 'done');
+    expect(a.working()).toEqual(['b']);
+    a.exit('b');
+    expect(a.working()).toEqual([]);
+  });
+
+  it('tells listeners only when the list changes, exit included', () => {
+    const { a } = make();
+    const calls: string[][] = [];
+    const off = a.onWorking((ids) => calls.push(ids));
+    a.status('a', 'working');
+    a.status('a', 'working');
+    a.exit('a');
+    expect(calls).toEqual([['a'], []]);
+    off();
+    a.status('a', 'working');
+    expect(calls).toHaveLength(2);
+  });
+
+  it('forgets tabs that are gone without an exit (closed tabs, finished tasks)', () => {
+    const { a } = make();
+    const calls: string[][] = [];
+    a.onWorking((ids) => calls.push(ids));
+    a.status('a', 'working');
+    a.status('b', 'working');
+    a.retain(new Set(['b']));
+    expect(a.working()).toEqual(['b']);
+    expect(calls.at(-1)).toEqual(['b']);
+  });
+});
