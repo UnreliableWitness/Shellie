@@ -1,4 +1,4 @@
-import type { AttentionState } from '../../shared/attention';
+import type { AttentionState } from "../../shared/attention";
 
 // eslint-disable-next-line no-control-regex -- matching escape sequences is the point
 const REPORTS = /\x1b\[[IO]|\x1b\[<[0-9;]*[Mm]|\x1b\[M[\s\S]{3}/g;
@@ -9,9 +9,9 @@ const REPORTS = /\x1b\[[IO]|\x1b\[<[0-9;]*[Mm]|\x1b\[M[\s\S]{3}/g;
  * so Shellie never types into a box that holds anything. Only focus and mouse reports are not keys.
  */
 function pendingAfter(pending: boolean, data: string): boolean {
-  const keys = data.replace(REPORTS, '');
+  const keys = data.replace(REPORTS, "");
   if (!keys) return pending;
-  const end = Math.max(keys.lastIndexOf('\r'), keys.lastIndexOf('\x03'));
+  const end = Math.max(keys.lastIndexOf("\r"), keys.lastIndexOf("\x03"));
   if (end < 0) return true;
   return keys.length > end + 1;
 }
@@ -43,7 +43,7 @@ export class TabActivity {
   >();
   private readonly workingListeners = new Set<(ids: string[]) => void>();
   /** The working list last told to `onWorking` listeners, joined. */
-  private lastWorking = '';
+  private lastWorking = "";
 
   constructor(private readonly now: () => number) {}
 
@@ -94,7 +94,7 @@ export class TabActivity {
   /** The tabs whose agent last said it is working, sorted. */
   working(): string[] {
     return [...this.tabs]
-      .filter(([, t]) => t.state === 'working')
+      .filter(([, t]) => t.state === "working")
       .map(([id]) => id)
       .sort();
   }
@@ -107,7 +107,7 @@ export class TabActivity {
 
   private workingChanged(): void {
     const ids = this.working();
-    const key = ids.join('\n');
+    const key = ids.join("\n");
     if (key === this.lastWorking) return;
     this.lastWorking = key;
     for (const l of this.workingListeners) l(ids);
