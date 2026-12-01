@@ -1571,6 +1571,7 @@ async function boot(): Promise<void> {
           });
         }),
       attention,
+      working: () => tabActivity.working(),
       runs,
       stopRuns: (taskId, reason) => runs.stopForTask(taskId, reason),
       terminalEnv: (def, ctx) => {
@@ -1612,7 +1613,9 @@ async function boot(): Promise<void> {
       },
       broadcast: (event, payload) => {
         if (event === 'tasks:changed') {
-          attention.retain(new Set(terminals.ids()));
+          const alive = new Set(terminals.ids());
+          attention.retain(alive);
+          tabActivity.retain(alive);
           // Only the repos of the tasks that changed lose their known material.
           for (const id of changedTaskRepos(tasksSeen, store.state.tasks))
             dreams?.materialChanged(id);
@@ -1657,6 +1660,7 @@ async function boot(): Promise<void> {
     terminals.on('exit', (id) => retheme.exit(id));
     terminals.on('data', (id) => tabActivity.output(id));
     terminals.on('exit', (id) => tabActivity.exit(id));
+    tabActivity.onWorking((ids) => broadcast('activity:working', ids));
     // An agent tab's turn began or ended: its task's repo may have new material for a dream.
     tabActivity.onState((id) => {
       const t = store.state.tasks.find((x) =>

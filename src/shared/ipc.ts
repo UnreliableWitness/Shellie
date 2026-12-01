@@ -673,6 +673,8 @@ export type Channels = {
   /** The terminal tab on screen (null: no task page), so main does not flag what the developer is looking at. */
   'attention:view': { args: [view: AttentionView]; result: void };
   'attention:get': { args: []; result: AttentionSnapshot };
+  /** Terminal ids whose agent last said it is working. */
+  'activity:working': { args: []; result: string[] };
   /** Brains: one local git folder per Azure DevOps project (see docs/changes, the brain notes). */
   /** The company's organization and project shared brains live in (no token); null until set. */
   'brainHome:get': { args: []; result: BrainHome | null };
@@ -1124,6 +1126,8 @@ export type Events = {
   'attention:changed': AttentionSnapshot;
   /** A notification was clicked: show this task's terminal tab. */
   'attention:open': { taskId: string; terminalId: string };
+  /** The agent tabs at work changed: terminal ids whose agent last said it is working. */
+  'activity:working': string[];
   'usage:receiverStatus': ReceiverStatus;
   'docs:changed': { taskId: string; paths: string[] };
   /** Main stopped a task's watcher (an error, or Finish/Cancel before removing the worktree); Docs tabs poll instead. */

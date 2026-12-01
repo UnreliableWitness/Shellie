@@ -334,6 +334,8 @@ export type Services = {
   /** What needs the developer's attention (main); absent in tests. */
   attention?: Pick<AttentionHub, 'setView' | 'snapshot'> &
     Partial<Pick<AttentionHub, 'muteNextDone' | 'unmute'>>;
+  /** Terminal ids whose agent last said it is working (main); absent in tests. */
+  working?: () => string[];
   /**
    * Extra env per terminal (main: the attention URL and token, OpenCode's plugin, and for agent tabs the task's
    * `shellie run` link). `runNames`: the names agents are told about, only when the repo has a stored secret. `denyPaths`: the untracked
@@ -3882,6 +3884,7 @@ export function createHandlers(s: Services): Handlers {
     ...createReviewHandlers({ taskById, review, docsWatcher, gitDirWatcher }),
     'attention:view': async (view) => s.attention?.setView(view),
     'attention:get': async () => s.attention?.snapshot() ?? {},
+    'activity:working': async () => s.working?.() ?? [],
     ...createTimeHandlers({
       aiByTask,
       time: s.time,

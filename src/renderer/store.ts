@@ -250,6 +250,9 @@ export type Store = {
   /** Terminals that wait on the developer, from main. */
   attention: AttentionSnapshot;
   setAttention(attention: AttentionSnapshot): void;
+  /** Terminal ids whose agent last said it is working. */
+  working: string[];
+  setWorking(ids: string[]): void;
   /** The current sprint per connection, as last fetched; `at` is when (ms). */
   sprints: Record<string, { at: number; sprint: Sprint }>;
   setSprint(connectionId: string, sprint: Sprint): void;
@@ -490,6 +493,10 @@ export const useStore = create<Store>((set, get) => ({
         ]),
       ),
     });
+  },
+  working: [],
+  setWorking: (ids) => {
+    if (!sameJson(get().working, ids)) set({ working: ids });
   },
   sprints: {},
   notices: [],

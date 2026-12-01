@@ -189,6 +189,7 @@ beforeEach(() => {
   localStorage.clear();
   useStore.setState({
     attention: {},
+    working: [],
     reading: [],
     settings: null,
     navCollapsed: false,
@@ -226,16 +227,18 @@ describe('attention', () => {
     render(<TaskNav />);
   };
 
-  it('marks a task whose agent is blocked with what it asks, and the mark is not a button', () => {
+  it('draws an amber line for a blocked agent, its ask in the tooltip, and no right-hand mark', () => {
     withAgent('blocked');
-    const mark = screen.getByRole('img', {
-      name: 'Needs permission: approve Bash: ls',
-    });
-    expect(mark).toHaveClass('navmark', 'navmark-waits');
+    expect(document.querySelector('.navedge-waits')).not.toBeNull();
+    expect(document.querySelector('.navmark')).toBeNull();
+    expect(
+      screen.getByTitle(/^Needs permission: approve Bash: ls/),
+    ).toBeInTheDocument();
   });
 
-  it('does not mark a task whose agent only finished its turn', () => {
+  it('draws a blue line, not a dot, for an agent that finished its turn', () => {
     withAgent('done');
+    expect(document.querySelector('.navedge-done')).not.toBeNull();
     expect(document.querySelector('.navmark')).toBeNull();
     expect(document.querySelector('.attention-dot')).toBeNull();
   });
@@ -891,9 +894,13 @@ describe('TaskNav calm list', () => {
     withPulse(pulseView({ tasks: { t1: [mergedPulse('t1')] } }));
     render(<TaskNav />);
     await settle();
-    expect(
-      within(rowOf(/One/)).getByRole('img', { name: 'Has a question' }),
-    ).toHaveClass('navmark-waits');
+    const row = rowOf(/One/);
+    expect(row.querySelector('.navedge-waits')).not.toBeNull();
+    expect(row.querySelector('.navmark')).toBeNull();
+    expect(within(row).getByRole('button', { name: /One/ })).toHaveAttribute(
+      'title',
+      expect.stringMatching(/^Has a question/),
+    );
   });
 
   it('leaves a quiet task without any mark, in review or not', async () => {
@@ -931,9 +938,8 @@ describe('TaskNav calm list', () => {
     withPulse(pulseView({ tasks: { a: [pulseOf('a', { ci: 'failing' })] } }));
     render(<TaskNav />);
     await settle();
-    expect(screen.getByRole('img', { name: 'Setting up' })).toHaveClass(
-      'navmark-busy',
-    );
+    expect(document.querySelector('.navedge-busy')).not.toBeNull();
+    expect(document.querySelector('.navedge-waits')).toBeNull();
     expect(document.querySelector('.navmark-waits')).toBeNull();
     expect(
       screen.getByRole('button', { name: /Checkout/ }).getAttribute('title'),
@@ -950,15 +956,12 @@ describe('TaskNav calm list', () => {
       selectedTaskId: null,
     });
     render(<TaskNav />);
-    expect(screen.getByRole('img', { name: 'Setup failed' })).toHaveClass(
-      'navmark-broken',
-    );
-    expect(
-      screen.getByRole('img', { name: 'Worktree folder missing' }),
-    ).toHaveClass('navmark-broken');
+    expect(document.querySelectorAll('.navedge-broken')).toHaveLength(2);
+    expect(screen.getByTitle(/^Setup failed/)).toBeInTheDocument();
+    expect(screen.getByTitle(/^Worktree folder missing/)).toBeInTheDocument();
   });
 
-  it('shows Finishing as a dot on the current task, with no Finish button', () => {
+  it('shows Finishing as a busy line on the current task, with no Finish button', () => {
     installFakeApi();
     useStore.setState({
       tasks: [{ ...tasks[0], status: 'finishing' }],
@@ -966,9 +969,8 @@ describe('TaskNav calm list', () => {
       screen: { kind: 'finish', taskId: 'a' },
     });
     render(<TaskNav />);
-    expect(screen.getByRole('img', { name: 'Finishing' })).toHaveClass(
-      'navmark-busy',
-    );
+    expect(document.querySelector('.navedge-busy')).not.toBeNull();
+    expect(screen.getByTitle(/^Finishing/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Finish/ })).toBeNull();
   });
 
@@ -1052,10 +1054,12 @@ describe('TaskNav collapsed rail', () => {
     );
     render(<TaskNav />);
     await waitFor(() =>
-      expect(document.querySelector('.rail-dot-amber')).not.toBeNull(),
+      expect(document.querySelector('.navedge-waits')).not.toBeNull(),
     );
   };
   const icon = (name: RegExp) => screen.getByRole('button', { name });
+  const edgeOf = (name: RegExp) =>
+    icon(name).closest('.railitem')!.querySelector('.navedge');
   afterEach(() => useStore.setState({ navCollapsed: false }));
 
   it('has no count pill, separators, dimming or hollow Finish square', async () => {
@@ -1070,17 +1074,17 @@ describe('TaskNav collapsed rail', () => {
     expect(screen.queryByRole('button', { name: /^Finish/ })).toBeNull();
   });
 
-  it('draws an amber corner dot for anything that waits, a green check for merged, nothing on a quiet task', async () => {
+  it('draws an amber line for anything that waits, a green check for merged, nothing on a quiet task', async () => {
     await setup();
     for (const name of [/Title1/, /Title2/, /Title3/])
-      expect(icon(name).querySelector('.rail-dot')).toHaveClass(
-        'rail-dot-amber',
-      );
+      expect(edgeOf(name)).toHaveClass('navedge-waits');
     expect(icon(/Title5/).querySelector('.rail-check')).not.toBeNull();
+    expect(edgeOf(/Title5/)).toBeNull();
     for (const name of [/Title4/, /Title6/]) {
-      expect(icon(name).querySelector('.rail-dot')).toBeNull();
+      expect(edgeOf(name)).toBeNull();
       expect(icon(name).querySelector('.rail-check')).toBeNull();
     }
+    expect(document.querySelector('.rail-dot')).toBeNull();
   });
 
   it('keeps the icons in the list order', async () => {
@@ -1108,7 +1112,7 @@ describe('TaskNav collapsed rail', () => {
     );
   });
 
-  it('shows a setting-up task its own dot, not a stale pulse, and a failed setup in red', async () => {
+  it('shows a setting-up task its own line, not a stale pulse, and a failed setup in red', async () => {
     useStore.setState({
       tasks: [
         { ...mk('t1', 'Busy'), status: 'setting-up' },
@@ -1120,13 +1124,9 @@ describe('TaskNav collapsed rail', () => {
     withPulse(pulseView({ tasks: { t1: [pulseOf('t1', { ci: 'failing' })] } }));
     render(<TaskNav />);
     await settle();
-    expect(icon(/Busy/).querySelector('.rail-dot')).toHaveClass(
-      'rail-dot-accent',
-    );
-    expect(icon(/Broken/).querySelector('.rail-dot')).toHaveClass(
-      'rail-dot-red',
-    );
-    expect(document.querySelector('.rail-dot-amber')).toBeNull();
+    expect(edgeOf(/Busy/)).toHaveClass('navedge-busy');
+    expect(edgeOf(/Broken/)).toHaveClass('navedge-broken');
+    expect(document.querySelector('.navedge-waits')).toBeNull();
   });
 
   it('shows one Finish and one Discard in the fly-out of a current task that is merged', async () => {
@@ -1190,13 +1190,13 @@ describe('TaskNav', () => {
     expect(screen.getByText('Azure DevOps: not connected')).toBeInTheDocument();
   });
 
-  it('renders rows with id or name, state dots and selects on click', async () => {
+  it('renders rows with id or name, state lines and selects on click', async () => {
     installFakeApi();
     render(<TaskNav />);
     expect(screen.getByText('48213')).toBeInTheDocument();
     expect(screen.getByText('spike-new-search')).toBeInTheDocument();
-    expect(screen.getByLabelText('Setting up')).toBeInTheDocument();
-    expect(screen.getByLabelText('Setup failed')).toBeInTheDocument();
+    expect(document.querySelector('.navedge-busy')).not.toBeNull();
+    expect(document.querySelector('.navedge-broken')).not.toBeNull();
     // A ready task gets no status dot.
     expect(
       screen
@@ -1735,5 +1735,124 @@ describe('TaskNav width (#160)', () => {
     render(<TaskNav />);
     expect(screen.queryByRole('separator')).toBeNull();
     expect(nav().style.width).toBe('');
+  });
+});
+
+describe('TaskNav edge light', () => {
+  const agentTask = (id: string, title: string): TaskView =>
+    ({
+      ...tasks[0],
+      id,
+      workItem: { ...tasks[0].workItem!, id: Number(`7${id.length}`), title },
+      terminals: [{ id: `${id}-c`, kind: 'claude', label: 'Claude Code' }],
+    }) as unknown as TaskView;
+  const edgeOf = (row: Element) => row.querySelector('.navedge');
+
+  it('draws an amber line for a blocked agent, with no dot on the right', async () => {
+    installFakeApi();
+    useStore.setState({
+      tasks: [agentTask('t1', 'One')],
+      selectedTaskId: null,
+      attention: {
+        't1-c': {
+          reason: 'blocked',
+          kind: 'permission',
+          message: 'approve Bash: ls',
+          since: 1,
+        },
+      },
+    });
+    render(<TaskNav />);
+    await settle();
+    const row = rowOf(/One/);
+    expect(edgeOf(row)).toHaveClass('navedge-waits');
+    expect(row.querySelector('.navmark')).toBeNull();
+    expect(within(row).getByRole('button', { name: /One/ })).toHaveAttribute(
+      'title',
+      expect.stringMatching(/^Needs permission: approve Bash: ls/),
+    );
+  });
+
+  it('draws a blue line for an agent that finished its turn', async () => {
+    installFakeApi();
+    useStore.setState({
+      tasks: [agentTask('t1', 'One')],
+      selectedTaskId: null,
+      attention: { 't1-c': { reason: 'done', since: 1 } },
+    });
+    render(<TaskNav />);
+    await settle();
+    expect(edgeOf(rowOf(/One/))).toHaveClass('navedge-done');
+    expect(document.querySelector('.navmark')).toBeNull();
+  });
+
+  it('draws a busy line while an agent works', async () => {
+    installFakeApi();
+    useStore.setState({
+      tasks: [agentTask('t1', 'One')],
+      selectedTaskId: null,
+      working: ['t1-c'],
+    });
+    render(<TaskNav />);
+    await settle();
+    const row = rowOf(/One/);
+    expect(edgeOf(row)).toHaveClass('navedge-busy');
+    expect(within(row).getByRole('button', { name: /One/ })).toHaveAttribute(
+      'title',
+      expect.stringMatching(/^Claude Code is working/),
+    );
+  });
+
+  it("keeps the PR's clickable amber dot beside the amber line", async () => {
+    useStore.setState({
+      tasks: [agentTask('t1', 'One')],
+      selectedTaskId: null,
+    });
+    withPulse(pulseView({ tasks: { t1: [pulseOf('t1', { ci: 'failing' })] } }));
+    render(<TaskNav />);
+    const mark = await screen.findByRole('button', { name: /CI failing/ });
+    expect(mark).toHaveClass('navmark-waits');
+    expect(edgeOf(rowOf(/One/))).toHaveClass('navedge-waits');
+  });
+
+  it('shows the line on the current row beside Finish and Discard', async () => {
+    installFakeApi();
+    useStore.setState({
+      tasks: [agentTask('t1', 'One')],
+      selectedTaskId: 't1',
+      screen: { kind: 'task', taskId: 't1' } as never,
+      working: ['t1-c'],
+    });
+    render(<TaskNav />);
+    await settle();
+    const row = rowOf(/One/);
+    expect(edgeOf(row)).toHaveClass('navedge-busy');
+    expect(
+      within(row).getByRole('button', { name: 'Finish task' }),
+    ).toBeInTheDocument();
+  });
+
+  it('paints the line above a hovered or current rail button, whose background would cover it', () => {
+    const css = readFileSync(
+      path.join(__dirname, '..', 'styles', 'shell.css'),
+      'utf8',
+    );
+    const rule = /\n\.navedge \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).toContain('z-index: 1;');
+  });
+
+  it('draws the line in the collapsed rail, without the old dots', async () => {
+    installFakeApi();
+    useStore.setState({
+      tasks: [agentTask('t1', 'One')],
+      selectedTaskId: null,
+      navCollapsed: true,
+      working: ['t1-c'],
+    });
+    render(<TaskNav />);
+    await settle();
+    expect(document.querySelector('.railitem .navedge-busy')).not.toBeNull();
+    expect(document.querySelector('.rail-dot')).toBeNull();
+    useStore.setState({ navCollapsed: false });
   });
 });
