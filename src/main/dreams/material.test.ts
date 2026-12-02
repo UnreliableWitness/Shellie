@@ -132,6 +132,18 @@ describe('pickMaterial with code', () => {
     expect(turns.mergedMarks).toEqual({});
   });
 
+  it('a brain-only dream does not advance the mark past turns the rules side has not read', () => {
+    const m = pickMaterial(
+      [{ ...task('a', [[dev(900)]]), code: codeOf('m1') }, merged('b', 100)],
+      { a: 500, b: 500 },
+      { ...BRAIN, catchUp: true },
+    );
+    expect(m.mode).toBe('brain-only');
+    expect(m.marks.a).toBeUndefined();
+    expect(m.marks.b).toBe(100);
+    expect(m.mergedMarks).toEqual({ a: 'm1', b: 'm1' });
+  });
+
   it('catch-up reads covered tasks once and is brain-only', () => {
     const all = Array.from({ length: 25 }, (_, i) => merged(`t${i}`, 1000 + i));
     const covered = Object.fromEntries(all.map((t, i) => [t.taskId, 5000 + i]));

@@ -90,18 +90,20 @@ export function pickMaterial(
   }
   picked.sort((a, b) => b.last - a.last);
   const top = picked.slice(0, MAX_DREAM_TASKS);
-  const marks: Record<string, number> = {};
-  const mergedMarks: Record<string, string> = {};
-  for (const p of top) {
-    marks[p.t.taskId] = p.last;
-    if (p.why.includes('merged') && p.t.code)
-      mergedMarks[p.t.taskId] = p.t.code.mergeSha;
-  }
   const mode: DreamMode = !o.brain
     ? 'repo-only'
     : o.catchUp || !top.some((p) => p.why.includes('turns'))
       ? 'brain-only'
       : 'both';
+  const marks: Record<string, number> = {};
+  const mergedMarks: Record<string, string> = {};
+  for (const p of top) {
+    // A brain-only dream has not read the rules side: new turns stay material for a later repo dream.
+    if (mode !== 'brain-only' || !p.why.includes('turns'))
+      marks[p.t.taskId] = p.last;
+    if (p.why.includes('merged') && p.t.code)
+      mergedMarks[p.t.taskId] = p.t.code.mergeSha;
+  }
   return {
     tasks: top.map((p) => ({
       ...p.t,

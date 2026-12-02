@@ -15,6 +15,8 @@ import type {
   DreamingSettings,
 } from '../../shared/dreams';
 import { AppSettingsSchema, type AppSettings } from '../../shared/usage';
+import { TaskSchema } from '../../shared/types';
+import { dreamSessionsOf } from './startDreams';
 import { GitClient } from '../services/GitClient';
 import { cleanupTempRepos, git, makeRepo } from '../test-helpers/gitRepo';
 import type { DreamOutcome } from './DreamRunner';
@@ -261,6 +263,71 @@ describe('the dream scheduler', () => {
       REPO.id,
       expect.objectContaining({ taskId: 't1' }),
     );
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  it('a merged task whose sessions did not change is still read, through the real filter', async () => {
+    setBlock(
+      dreaming({
+        repos: { [REPO.id]: { on: true, folders: ['.apm'], brain: true } },
+      }),
+    );
+    await store.markCovered(REPO.id, { t1: NOW });
+    await store.setBrainSince(REPO.id, '2026-11-30T10:00:00.000Z');
+    const stored = TaskSchema.parse({
+      id: 't1',
+      repoId: REPO.id,
+      name: 'T',
+      workItem: null,
+      slug: 't',
+      branch: 'feature/t',
+      worktreePath: '/w/t',
+      baseRef: 'origin/main',
+      status: 'done',
+      setup: {
+        copy: false,
+        commands: [],
+        startClaude: false,
+        openShell: false,
+      },
+      terminals: [],
+      createdAt: '2026-11-19T10:00:00.000Z',
+      finishedAt: null,
+    });
+    // Nothing changed after the mark, so only `keep` can bring the task in.
+    const real = (
+      repoId: string,
+      covered?: Record<string, number>,
+      keep?: (id: string) => Promise<boolean>,
+    ) =>
+      dreamSessionsOf(
+        [stored],
+        repoId,
+        {
+          sessionFile: () => null,
+          opencodeSessionTurns: () => [
+            [{ who: 'Developer', text: 'x', at: 1 }],
+          ],
+        },
+        covered,
+        keep,
+      );
+    const unchanged = await real(REPO.id, { t1: NOW });
+    expect(unchanged).toEqual([]);
+    const code = { mergeSha: 'm1', commits: [], stat: '', diff: '' };
+    start({
+      sessionsOf: async (repoId, covered, keep) => {
+        const out = await real(repoId, covered, keep);
+        return out.map((t) => ({
+          ...t,
+          sessions: [[{ who: 'Developer' as const, text: 'x', at: 1 }]],
+        }));
+      },
+      codeOf: async () => code,
+      hasBrain: () => true,
+      mayBeMerged: async () => true,
+    });
+    await tick();
     expect(fake.calls).toHaveLength(1);
   });
 

@@ -67,12 +67,15 @@ export type DreamSchedulerDeps = {
   sessionsOf: (
     repoId: string,
     covered?: Record<string, number>,
+    keep?: (taskId: string) => Promise<boolean>,
   ) => Promise<TaskSessions[]>;
   /**
    * What the task merged into the repo's PR target, or null. Asked only for repos whose brain tick is on and that
    * have a brain; the dep itself looks at the task's pull request and branch before running git.
    */
   codeOf?: (repoId: string, task: TaskSessions) => Promise<TaskCode | null>;
+  /** Whether the task may have merged code (its pull request completed or its branch is gone). */
+  mayBeMerged?: (repoId: string, taskId: string) => Promise<boolean>;
   /** Whether the repo's project has a brain. */
   hasBrain?: (repoId: string) => boolean;
   /** Whether the project (its connection id) has room under its own daily limit. */
@@ -158,7 +161,15 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
         (d.hasBrain?.(repoId) ?? false);
       // A catch-up (the first dream of a brain) reads every task, covered or not.
       const catchUp = brain && state.brainSince === null;
-      const tasks = await d.sessionsOf(repoId, catchUp ? undefined : covered);
+      const keep =
+        brain && !catchUp && d.mayBeMerged
+          ? // A merge not dreamt yet is material although the task's sessions did not change.
+            async (taskId: string) =>
+              !(taskId in state.merged) && d.mayBeMerged!(repoId, taskId)
+          : undefined;
+      const tasks = keep
+        ? await d.sessionsOf(repoId, covered, keep)
+        : await d.sessionsOf(repoId, catchUp ? undefined : covered);
       if (brain)
         for (const t of tasks)
           t.code = await d.codeOf!(repoId, t).catch(() => null);

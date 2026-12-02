@@ -101,12 +101,19 @@ export async function dreamSessionsOf(
   repoId: string,
   read: SessionReads,
   covered?: Record<string, number>,
+  /** Tasks it says yes to are read although their sessions did not change (a merge may be new material). */
+  keep?: (taskId: string) => Promise<boolean>,
 ): Promise<TaskSessions[]> {
   const out: TaskSessions[] = [];
   for (const t of tasks) {
     if (t.repoId !== repoId) continue;
     const mark = covered?.[t.id];
-    if (mark !== undefined && !(await changedAfter(t, mark, read))) continue;
+    if (
+      mark !== undefined &&
+      !(await changedAfter(t, mark, read)) &&
+      !(await keep?.(t.id))
+    )
+      continue;
     const id = Number(t.workItem?.id);
     out.push({
       taskId: t.id,
@@ -126,6 +133,40 @@ export async function dreamSessionsOf(
     });
   }
   return out;
+}
+
+/** The task's completed pull request (the pulse's snapshot, else the stored one); null when there is none. */
+async function completedPr(
+  pulse: () => Promise<PulseSnapshot>,
+  task: Task,
+): Promise<{ id: number } | null> {
+  const home = (await pulse().catch(() => null))?.tasks[task.id]?.find(
+    (p) => p.workspaceId === HOME_ID,
+  )?.pr;
+  if (home?.status === 'completed') return home;
+  return task.pullRequest?.status === 'completed' ? task.pullRequest : null;
+}
+
+/**
+ * Whether the task may have merged code a dream has not read: its pull request completed or its branch is gone. Only
+ * a prefilter (`dreamCodeOf` decides).
+ */
+export async function mayBeMerged(
+  d: Pick<Parameters<typeof dreamCodeOf>[0], 'tasks' | 'repos' | 'pulse'> & {
+    git: Pick<GitClient, 'branchExists'>;
+  },
+  repoId: string,
+  taskId: string,
+): Promise<boolean> {
+  const task = d.tasks().find((t) => t.id === taskId && t.repoId === repoId);
+  const repo = d.repos().find((r) => r.id === repoId);
+  if (!task || !repo || !task.branch) return false;
+  try {
+    if (await completedPr(d.pulse, task)) return true;
+    return !(await d.git.branchExists(repo.path, task.branch));
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -150,15 +191,7 @@ export async function dreamCodeOf(
   if (!task || !repo || !task.branch) return null;
   let hooks: string | null = null;
   try {
-    const home = (await d.pulse().catch(() => null))?.tasks[task.id]?.find(
-      (p) => p.workspaceId === HOME_ID,
-    )?.pr;
-    const pr =
-      home?.status === 'completed'
-        ? home
-        : task.pullRequest?.status === 'completed'
-          ? task.pullRequest
-          : null;
+    const pr = await completedPr(d.pulse, task);
     if (!pr && (await d.git.branchExists(repo.path, task.branch))) return null;
     await fs.mkdir(d.dreamsDir, { recursive: true });
     hooks = await fs.mkdtemp(path.join(d.dreamsDir, CODE_HOOKS_PREFIX));
@@ -299,7 +332,11 @@ export async function startDreams(
   );
   const now = Date.now;
   const checks = d.limit;
-  const sessionsOf = (repoId: string, covered?: Record<string, number>) =>
+  const sessionsOf = (
+    repoId: string,
+    covered?: Record<string, number>,
+    keep?: (taskId: string) => Promise<boolean>,
+  ) =>
     dreamSessionsOf(
       d.tasks(),
       repoId,
@@ -311,6 +348,7 @@ export async function startDreams(
           d.reader.latestSession(dirs, since)?.updatedAt ?? null,
       },
       covered,
+      keep,
     );
   // The PR target, as a task's pull request resolves it from its base.
   const baseBranch = async (repo: { path: string }) =>
@@ -354,6 +392,7 @@ export async function startDreams(
       })),
     sessionsOf,
     codeOf: (repoId, t) => dreamCodeOf({ ...d, baseBranch }, repoId, t.taskId),
+    mayBeMerged: (repoId, taskId) => mayBeMerged(d, repoId, taskId),
     hasBrain: d.hasBrain,
     limit: checks,
     now,
