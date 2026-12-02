@@ -210,7 +210,7 @@ export function widenings(
   prev: DreamingSettings,
   next: DreamingSettings,
   nameOf: (repoId: string) => string = (id) => id,
-  /** The name of the project's brain a repo's dream may update; null when the project has none. */
+  /** The name of the project's brain a repo's dream may update; null when not known (the line is then generic). */
   brainNameOf: (repoId: string) => string | null = () => null,
 ): string[] {
   const lines: string[] = [];
@@ -228,11 +228,13 @@ export function widenings(
         if (!before.folders.includes(f))
           lines.push(`${nameOf(id)} may now also change ${f}`);
     if (repo.brain && !(before?.on && before.brain)) {
+      // Without a name the line is generic: the tick turning on is a widening whatever the lookup knows.
       const brain = brainNameOf(id);
-      if (brain !== null)
-        lines.push(
-          `${nameOf(id)} may now also propose updates to the ${brain} brain`,
-        );
+      lines.push(
+        brain === null
+          ? `${nameOf(id)} may now also propose updates to its project's brain`
+          : `${nameOf(id)} may now also propose updates to the ${brain} brain`,
+      );
     }
   }
   const p = prev.limit;
@@ -299,8 +301,11 @@ export const BRAIN_PROPOSAL_KINDS = [
   'fix-page',
   'conflict',
 ] as const;
+const BRAIN_KINDS: ReadonlySet<DreamProposalKind> = new Set(
+  BRAIN_PROPOSAL_KINDS,
+);
 export const isBrainKind = (kind: DreamProposalKind): boolean =>
-  (BRAIN_PROPOSAL_KINDS as readonly string[]).includes(kind);
+  BRAIN_KINDS.has(kind);
 
 /** Who said a quote, as Shellie found it in the task's turns (`src/main/dreams/evidence.ts`). */
 const DreamEvidenceWhoSchema = z.enum(['you', 'agent', 'unknown', 'commit']);

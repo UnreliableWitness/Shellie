@@ -436,6 +436,13 @@ describe('brain proposals', () => {
       ),
     ).toEqual([]);
   });
+  it('widens on the brain tick with no name lookup, not when narrowed', () => {
+    expect(widens(brainOn(false), brainOn(true))).toBe(true);
+    expect(widenings(brainOn(false), brainOn(true))).toEqual([
+      "r1 may now also propose updates to its project's brain",
+    ]);
+    expect(widens(brainOn(true), brainOn(false))).toBe(false);
+  });
   it('names the brain in the sentence', () => {
     expect(confirmSentence(ready(), ['Portal'], ['Portal'])).toMatch(
       /is sent to that model\. And the pages of the Portal brain\.$/,
@@ -456,6 +463,11 @@ describe('brain proposals', () => {
     expect(
       DreamEvidenceSchema.parse(evidence('a'.repeat(40))).commit?.sha,
     ).toBe('a'.repeat(40));
+  });
+  it('refuses 40 characters that are not hex', () => {
+    expect(
+      DreamEvidenceSchema.safeParse(evidence('g'.repeat(40))).success,
+    ).toBe(false);
   });
   it('refuses a commit that is not 40 hex', () => {
     expect(DreamEvidenceSchema.safeParse(evidence('abc123')).success).toBe(
