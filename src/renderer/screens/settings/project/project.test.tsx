@@ -166,6 +166,65 @@ describe('ProjectScope categories', () => {
     );
   });
 
+  it("default repository lists the project's repos, saves the choice and Reset clears it", async () => {
+    const { calls } = installFakeApi();
+    useStore.setState({
+      repos: [repo('loose', null), repo('api', 'c1'), repo('web', 'c1')],
+    });
+    const { rerender } = render(<ProjectScope connection={conn} active />);
+    const def = row('project-repos-default');
+    expect(def).not.toHaveAttribute('data-modified');
+    const select = within(def).getByRole('combobox', {
+      name: 'Default repository',
+    });
+    expect(select).toHaveValue('');
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['First added (api)', 'api', 'web']);
+    await userEvent.selectOptions(select, 'web');
+    await waitFor(() =>
+      expect(
+        calls.find((c) => c.channel === 'connections:update')?.args,
+      ).toEqual(['c1', { defaultRepoId: 'web' }]),
+    );
+
+    rerender(
+      <ProjectScope connection={{ ...conn, defaultRepoId: 'web' }} active />,
+    );
+    expect(row('project-repos-default')).toHaveAttribute(
+      'data-modified',
+      'true',
+    );
+    expect(
+      screen.getByRole('combobox', { name: 'Default repository' }),
+    ).toHaveValue('web');
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'More actions for Default repository',
+      }),
+    );
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Reset' }));
+    await waitFor(() =>
+      expect(
+        calls.filter((c) => c.channel === 'connections:update').at(-1)?.args,
+      ).toEqual(['c1', { defaultRepoId: null }]),
+    );
+  });
+
+  it('default repository falls back to First added when the default left the project', () => {
+    installFakeApi();
+    useStore.setState({ repos: [repo('api', 'c1'), repo('web', 'c2')] });
+    render(
+      <ProjectScope connection={{ ...conn, defaultRepoId: 'web' }} active />,
+    );
+    expect(row('project-repos-default')).not.toHaveAttribute('data-modified');
+    expect(
+      screen.getByRole('combobox', { name: 'Default repository' }),
+    ).toHaveValue('');
+  });
+
   it('time write-back Reset saves false', async () => {
     const { calls } = installFakeApi();
     const on = { ...conn, writeTimeToAdo: true };

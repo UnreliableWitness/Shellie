@@ -2,6 +2,7 @@ import type { Connection } from '../../../shared/types';
 import { BrainsCategory } from './project/BrainsCategory';
 import { ConnectionCategory } from './project/ConnectionCategory';
 import { DangerCategory } from './project/DangerCategory';
+import { ReposCategory } from './project/ReposCategory';
 import { TimeCategory } from './project/TimeCategory';
 import { WorkItemsCategory } from './project/WorkItemsCategory';
 import { DreamingSection } from './DreamingSection';
@@ -10,6 +11,7 @@ import type { SettingsCategoryInfo } from './UserScope';
 /** The Project scope's categories, in tree order. */
 export const PROJECT_CATEGORIES: SettingsCategoryInfo[] = [
   { id: 'project-connection', title: 'Connection' },
+  { id: 'project-repos', title: 'Repositories' },
   { id: 'project-workitems', title: 'Work items on start' },
   { id: 'project-time', title: 'Time' },
   { id: 'project-brains', title: 'Brains' },
@@ -34,6 +36,7 @@ export function ProjectScope({
         connection={connection}
         title={title('project-connection')}
       />
+      <ReposCategory connection={connection} title={title('project-repos')} />
       <WorkItemsCategory
         connection={connection}
         active={active}

@@ -28,6 +28,7 @@ import { PageHeader, Pivots, WorkItemTypeIcon } from '../components/ui';
 import { WorkItemPicker } from '../components/WorkItemPicker';
 import { useEscape } from '../hooks/useEscape';
 import { startOf } from '../../shared/startSettings';
+import { startRepoFor } from '../startTask';
 import { activeConnection, type NewTaskDream, useStore } from '../store';
 import { useTypeMeta } from '../workItemTypes';
 
@@ -67,9 +68,11 @@ export function NewTaskScreen({
       r.connectionId === null,
   );
 
-  // '' is No repo: a task in a scratch folder, for working with the project's brain.
+  // '' is No repo: a task in a scratch folder, for working with the project's brain. It starts on the repo it was
+  // opened with, else the project's default or first repo, and only then on a repo linked to no project.
   const [repoId, setRepoId] = useState(
     candidates.find((r) => r.id === initial.repoId)?.id ??
+      (projectId ? startRepoFor(repos, connections, projectId)?.id : null) ??
       candidates[0]?.id ??
       '',
   );

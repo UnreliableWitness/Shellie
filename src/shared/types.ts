@@ -583,12 +583,14 @@ export const ConnectionSchema = z.object({
     stateOverrides: {},
   }),
   writeTimeToAdo: z.boolean().default(false),
+  /** The repo New task and Start begin on; absent, or no longer one of the project's repos, means the first added (see `startRepoFor`). */
+  defaultRepoId: z.string().min(1).optional(),
 });
 export type Connection = z.infer<typeof ConnectionSchema>;
-/** The settings of a connection the user changes in Settings > Project, saved without its token. */
+/** The settings of a connection the user changes in Settings > Project, saved without its token. A null `defaultRepoId` clears it. */
 export type ConnectionPatch = Partial<
   Pick<Connection, 'workItemOnStart' | 'writeTimeToAdo'>
->;
+> & { defaultRepoId?: string | null };
 
 export const ConnectionsFileSchema = z.object({
   version: z.literal(1),
