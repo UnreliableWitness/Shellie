@@ -1011,6 +1011,8 @@ export type Channels = {
     result: DreamingSettings;
   };
   'dream:switchOff': { args: [connectionId: string]; result: DreamingSettings };
+  /** The dream setup was opened: the "Dreams can now update the brain" line is not shown again. */
+  'dream:brainNoticeSeen': { args: []; result: void };
   /** Dream now, for the repo's project: starts at once unless a rule says to wait. */
   'dream:now': {
     args: [repoId: string];

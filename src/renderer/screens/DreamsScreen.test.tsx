@@ -107,6 +107,27 @@ describe('DreamsScreen: a re-test that another model answered', () => {
   });
 });
 
+describe('DreamsScreen: the brain notice', () => {
+  it('shows the line with a link to the setup only while brainNotice', async () => {
+    open(viewOf({ brainNotice: true }));
+    render(<DreamsScreen />);
+    expect(
+      await screen.findByText(/Dreams can now update the brain\./),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Open the setup' }),
+    );
+    expect(useStore.getState().screen).toEqual({ kind: 'dream-setup' });
+  });
+
+  it('shows nothing once the setup was opened', async () => {
+    open(viewOf({ brainNotice: false }));
+    render(<DreamsScreen />);
+    await screen.findByRole('region', { name: 'Status' });
+    expect(screen.queryByText(/Dreams can now update the brain/)).toBeNull();
+  });
+});
+
 describe('DreamsScreen: on', () => {
   it('shows four status cells with the usage as a progress bar', async () => {
     open(viewOf());

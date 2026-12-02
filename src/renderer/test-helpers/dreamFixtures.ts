@@ -133,6 +133,8 @@ export const viewOf = (patch: Partial<DreamView> = {}): DreamView => ({
       state: emptyState(),
     },
   ],
+  brains: {},
+  brainNotice: false,
   journal: [],
   ...patch,
 });

@@ -76,6 +76,14 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
   savedRef.current = saved;
   // A widening change made while dreaming is on, waiting for the sentence and the tick.
   const [held, setHeld] = useState<DreamingSettings | null>(null);
+  // Opening the setup is what the "Dreams can now update the brain" line waits for.
+  const [noticed] = useState(view.brainNotice);
+  useEffect(() => {
+    if (view.brainNotice)
+      void api()
+        .invoke('dream:brainNoticeSeen')
+        .catch(() => undefined);
+  }, [view.brainNotice]);
   const [droppedNote, setDroppedNote] = useState<string | null>(null);
 
   // Settings that changed under us (not our own save, which `saved` already has) replace the saved ones and
@@ -124,7 +132,20 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
     view.repos.find((r) => r.id === id)?.name ?? id;
   const names = repoNames(view, shown);
   const missing = canSwitchOn(shown);
-  const sentence = missing === null ? confirmSentence(shown, names, []) : null;
+  const brainNames = [
+    ...new Set(
+      view.repos
+        .filter(
+          (r) =>
+            shown.repos[r.id]?.on &&
+            shown.repos[r.id].folders.length > 0 &&
+            shown.repos[r.id].brain,
+        )
+        .flatMap((r) => view.brains[r.id]?.name ?? []),
+    ),
+  ];
+  const sentence =
+    missing === null ? confirmSentence(shown, names, brainNames) : null;
   const isHeld = held !== null;
   // The tick is for one sentence in one state and one draft: any other is read again.
   const heldJson = JSON.stringify(held);
@@ -245,6 +266,11 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
           agent sessions and proposes better skills and rules for it, on a
           branch you review. Nothing dreams until you switch it on here.
         </p>
+        {noticed && (
+          <p className="muted small" role="status">
+            Dreams can now update the brain. Turn it on per repo.
+          </p>
+        )}
         <div className="dream-setup-grid">
           <div className="dream-steps">
             <Step
@@ -377,6 +403,7 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
                   key={r.id}
                   repo={r}
                   settings={shown}
+                  brainOf={view.brains[r.id] ?? null}
                   onChange={(rec) =>
                     void change({
                       ...shown,
@@ -421,7 +448,12 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
                 )}
                 {held && (
                   <ul className="dream-adds" aria-label="What this change adds">
-                    {widenings(saved, held, repoName).map((line) => (
+                    {widenings(
+                      saved,
+                      held,
+                      repoName,
+                      (id) => view.brains[id]?.name ?? null,
+                    ).map((line) => (
                       <li key={line}>{line}</li>
                     ))}
                   </ul>

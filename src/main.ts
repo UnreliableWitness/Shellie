@@ -1367,8 +1367,21 @@ async function boot(): Promise<void> {
       ask: () => opencodeModels(platform, runProbe),
       now: Date.now,
     });
+    // The brain a repo's dream may update, for the runner and the setup screen alike.
+    const dreamBrainOf = (repoId: string) => {
+      const connectionId =
+        repos.list().find((r) => r.id === repoId)?.connectionId ?? null;
+      const b = taskBrainOf(brains, connectionId, null, (id) =>
+        connectionProject(connections, id),
+      );
+      // An archived brain is no project's; a newer shared brain waits for an update of Shellie.
+      return b && !shellieOutdated(b)
+        ? { id: b.id, dir: b.path, name: b.name }
+        : null;
+    };
     // Dreams' IPC: reads answer at once; changes to the dream store wait for the scheduler (the store loads with it).
     const dreamApi = createDreamHandlers({
+      brainOf: dreamBrainOf,
       settings,
       store: dreamStore,
       scheduler: () => dreams,
@@ -1807,17 +1820,7 @@ async function boot(): Promise<void> {
           ).base,
         pulse: () => pulseSnapshot(),
         brainDirs: () => brains.list().map((b) => b.path),
-        brainOf: (repoId) => {
-          const connectionId =
-            repos.list().find((r) => r.id === repoId)?.connectionId ?? null;
-          const b = taskBrainOf(brains, connectionId, null, (id) =>
-            connectionProject(connections, id),
-          );
-          // An archived brain is no project's; a newer shared brain waits for an update of Shellie.
-          return b && !shellieOutdated(b)
-            ? { id: b.id, dir: b.path, name: b.name }
-            : null;
-        },
+        brainOf: dreamBrainOf,
         // Shared with `dream:get`; asked only once the cheap checks pass.
         models: dreamModels,
         idleSeconds: () => powerMonitor.getSystemIdleTime(),

@@ -764,6 +764,13 @@ export type DreamView = {
     newSessions: number;
     state: DreamRepoState;
   }[];
+  /**
+   * The brain a repo's dream may update (its project's, when not archived and not newer than this Shellie); null for a
+   * repo without one. Keyed by repo id.
+   */
+  brains: Record<string, { name: string } | null>;
+  /** Dreaming is on, a repo has a brain with the tick off, and the owner has not yet opened the setup since. */
+  brainNotice: boolean;
   /** Newest first. */
   journal: DreamJournalEntry[];
 };

@@ -33,6 +33,8 @@ describe('DreamingSection', () => {
         running: null,
         switchedOff: null,
         repos: [],
+        brains: {},
+        brainNotice: false,
         journal: [],
       }),
     });

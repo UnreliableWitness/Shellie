@@ -245,7 +245,11 @@ export type DreamHandlerDeps = {
     updateDreaming(
       fn: (current: DreamingAll) => DreamingAll,
     ): Promise<AppSettings>;
+    /** Every other setting (`SettingsStore.update`). */
+    update(fn: (current: AppSettings) => AppSettings): Promise<AppSettings>;
   };
+  /** The brain a repo's dream may update (main: the runner's lookup); null when none, archived or too new. */
+  brainOf: (repoId: string) => { name: string } | null;
   /** The connection ids that exist: a dream call names one of them. */
   projects: () => string[];
   store: DreamStore;
@@ -303,6 +307,7 @@ export function noDreams(): DreamApi {
       'dream:save': no,
       'dream:switchOn': no,
       'dream:switchOff': no,
+      'dream:brainNoticeSeen': no,
       'dream:now': no,
       'dream:stop': no,
       'dream:drop': no,
@@ -1480,6 +1485,12 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           })),
         );
         const ids = new Set(repos.map((r) => r.id));
+        const brains = Object.fromEntries(
+          repos.map((r) => {
+            const b = r.orphan ? null : d.brainOf(r.id);
+            return [r.id, b ? { name: b.name } : null];
+          }),
+        );
         return {
           settings,
           // Never asked here: only what the scheduler or another screen already read.
@@ -1491,6 +1502,16 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           running: st?.running ?? null,
           switchedOff: d.store.switchedOff(project),
           repos,
+          brains,
+          brainNotice:
+            settings.enabled &&
+            !d.settings.get().dreamBrainNoticeSeen &&
+            repos.some(
+              (r) =>
+                brains[r.id] &&
+                settings.repos[r.id]?.on &&
+                !settings.repos[r.id].brain,
+            ),
           journal: d.store.journal().filter((e) => ids.has(e.repoId)),
         };
       }),
@@ -1619,6 +1640,14 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         d.broadcast();
         return saved;
       }),
+
+    'dream:brainNoticeSeen': async () => {
+      if (d.settings.get().dreamBrainNoticeSeen) return;
+      await phrased(SETTINGS_FAILED, () =>
+        d.settings.update((cur) => ({ ...cur, dreamBrainNoticeSeen: true })),
+      );
+      d.broadcast();
+    },
 
     // The scheduler decides, as for its own checks, and sends `dream:changed` when a dream starts or ends.
     'dream:now': (repoId) =>

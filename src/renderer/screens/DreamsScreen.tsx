@@ -108,6 +108,18 @@ function Dreams({ view, project }: { view: DreamView; project: string }) {
       )}
       <div className="page-body dreams">
         <SwitchedOffNotice view={view} />
+        {view.brainNotice && (
+          <p className="muted small">
+            Dreams can now update the brain. Turn it on per repo.{' '}
+            <button
+              type="button"
+              className="link"
+              onClick={() => go({ kind: 'dream-setup' })}
+            >
+              Open the setup
+            </button>
+          </p>
+        )}
         {error && (
           <p role="alert" className="text-red">
             {error}

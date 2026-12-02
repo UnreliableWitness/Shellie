@@ -157,6 +157,7 @@ beforeEach(async () => {
     broadcast: vi.fn(),
     brains: { get: (id) => (id === brainRec?.id ? brainRec : undefined) },
     afterBrainCommit: vi.fn(),
+    brainOf: () => null,
   };
   brainRec = undefined;
 });
@@ -280,6 +281,53 @@ describe('dream:get', () => {
       newSessions: 0,
       suggestedFolders: [],
     });
+  });
+});
+
+describe('the brain tick and its notice in dream:get', () => {
+  const on = (brain: boolean) =>
+    setDreaming({
+      ...block(),
+      enabled: true,
+      model: MODEL,
+      testedModel: MODEL,
+      limit: { kind: 'tokens', perDay: 1000 },
+      repos: { r1: { on: true, folders: ['.apm'], brain } },
+    });
+
+  it('names the brain a repo may update, and null for a repo without one', async () => {
+    deps.brainOf = (id) => (id === 'r1' ? { name: 'Acme' } : null);
+    expect((await api().handlers['dream:get'](P)).brains).toEqual({
+      r1: { name: 'Acme' },
+    });
+    deps.brainOf = () => null;
+    expect((await api().handlers['dream:get'](P)).brains).toEqual({ r1: null });
+  });
+
+  it('the notice shows until the setup was opened', async () => {
+    deps.brainOf = () => ({ name: 'Acme' });
+    await on(false);
+    const h = api().handlers;
+    expect((await h['dream:get'](P)).brainNotice).toBe(true);
+    await h['dream:brainNoticeSeen']();
+    expect(deps.broadcast).toHaveBeenCalled();
+    expect((await h['dream:get'](P)).brainNotice).toBe(false);
+  });
+
+  it.each([
+    ['the brain tick is already on', true, 'Acme'],
+    ['the repo has no brain', false, null],
+  ])('there is no notice when %s', async (_n, brain, name) => {
+    deps.brainOf = () => (name ? { name } : null);
+    await on(brain);
+    expect((await api().handlers['dream:get'](P)).brainNotice).toBe(false);
+  });
+
+  it('there is no notice while dreaming is off', async () => {
+    deps.brainOf = () => ({ name: 'Acme' });
+    await on(false);
+    await setDreaming({ ...block(), enabled: false });
+    expect((await api().handlers['dream:get'](P)).brainNotice).toBe(false);
   });
 });
 

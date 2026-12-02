@@ -67,6 +67,8 @@ const viewOf = (
     },
     { id: 'r3', name: 'intranet', suggestedFolders: [], newSessions: 0, state },
   ],
+  brains: {},
+  brainNotice: false,
   journal: [],
   ...patch,
 });
@@ -312,6 +314,106 @@ describe('DreamSetupScreen: changes while off and on', () => {
       expect(callsOf(a.calls, 'dream:save')).toEqual([
         [ready({ limit: { kind: 'none' } }), false],
       ]),
+    );
+  });
+});
+
+const ACME = { r1: { name: 'Acme' }, r2: { name: 'Acme' } };
+const repoRow = (repo: string) =>
+  screen
+    .getByRole('checkbox', { name: repo })
+    .closest('.dream-repo') as HTMLElement;
+
+describe('DreamSetupScreen: the brain tick', () => {
+  it('shows the brain tick only for a repo whose project has a brain', async () => {
+    open(viewOf(ready(), { brains: { r1: { name: 'Acme' }, r2: null } }));
+    render(<DreamSetupScreen />);
+    await screen.findByRole('checkbox', { name: 'portal' });
+    expect(
+      within(repoRow('portal')).getByRole('checkbox', {
+        name: /Also propose brain updates/,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(repoRow('portal')).getByText(
+        'Acme brain: fixes, new pages and decisions, for you to review',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(repoRow('billing')).queryByRole('checkbox', {
+        name: /Also propose brain updates/,
+      }),
+    ).toBeNull();
+  });
+
+  it('ticking a repo ticks its brain box', async () => {
+    const a = open(viewOf(ready(), { brains: ACME }));
+    render(<DreamSetupScreen />);
+    await userEvent.click(
+      await screen.findByRole('checkbox', { name: 'billing' }),
+    );
+    await waitFor(() => expect(callsOf(a.calls, 'dream:save')).toHaveLength(1));
+    expect(
+      (callsOf(a.calls, 'dream:save')[0][0] as DreamingSettings).repos.r2,
+    ).toEqual({
+      on: true,
+      folders: ['.apm'],
+      brain: true,
+    });
+  });
+
+  it('turning the brain on while dreaming holds it as a widening', async () => {
+    const a = open(viewOf(ready({ enabled: true }), { brains: ACME }));
+    render(<DreamSetupScreen />);
+    await screen.findByRole('checkbox', { name: 'portal' });
+    await userEvent.click(
+      within(repoRow('portal')).getByRole('checkbox', {
+        name: /Also propose brain updates/,
+      }),
+    );
+    expect(
+      await screen.findByText(/may now also propose updates to the Acme brain/),
+    ).toBeInTheDocument();
+    expect(callsOf(a.calls, 'dream:save')).toHaveLength(0);
+    await userEvent.click(tick());
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Confirm the change' }),
+    );
+    await waitFor(() =>
+      expect(callsOf(a.calls, 'dream:save')[0][1]).toBe(true),
+    );
+    expect(
+      (callsOf(a.calls, 'dream:save')[0][0] as DreamingSettings).repos.r1.brain,
+    ).toBe(true);
+  });
+
+  it('the sentence names the brain', async () => {
+    open(
+      viewOf(
+        ready({
+          repos: { r1: { on: true, folders: ['.apm'], brain: true } },
+        }),
+        { brains: ACME },
+      ),
+    );
+    render(<DreamSetupScreen />);
+    expect(
+      await screen.findByText(/And the pages of the Acme brain\./),
+    ).toBeInTheDocument();
+  });
+
+  it('the notice shows until the setup was opened', async () => {
+    const a = open(
+      viewOf(ready({ enabled: true }), { brains: ACME, brainNotice: true }),
+    );
+    render(<DreamSetupScreen />);
+    expect(
+      await screen.findByText(
+        'Dreams can now update the brain. Turn it on per repo.',
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(callsOf(a.calls, 'dream:brainNoticeSeen')).toHaveLength(1),
     );
   });
 });
