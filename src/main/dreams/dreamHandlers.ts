@@ -45,7 +45,6 @@ import {
 import type { BrainStore } from '../brain/BrainStore';
 import type { Handlers } from '../../shared/ipc';
 import type { AppSettings } from '../../shared/usage';
-import { parsePage } from '../brain/pages';
 import { findSecrets } from '../brain/secrets';
 import { pathExists, removeTree } from '../fsRetry';
 import type { Platform } from '../platform/Platform';
@@ -92,7 +91,7 @@ import { hasPrice } from './limit';
 import type { OpencodeModelList } from './models';
 import { dreamArgs, dreamEnv, otherModels } from './opencodeDream';
 import { adjustPrompt } from './prompts';
-import { splitAllowed } from './report';
+import { citesNote, splitAllowed } from './report';
 import { addToBrain, TO_BRAIN, ToBrainRefused } from './toBrain';
 import type { DreamScheduler } from './scheduler';
 import { clip } from '../../shared/text';
@@ -805,12 +804,6 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     ];
     return r?.on && r.brain ? ['wiki'] : [];
   };
-
-  /** Whether the text of `page` (a `wiki/` file) cites the dream note `note` in its `sources`. */
-  const citesNote = (page: string, text: string, note: string) =>
-    (parsePage(page, text).sources ?? []).some(
-      (x) => x.trim().replace(/^(?:\.\.?\/)+/, '') === note,
-    );
 
   /**
    * Shellie's own checks of a brain proposal's pages after an ask, as after a dream: no added line looks like a

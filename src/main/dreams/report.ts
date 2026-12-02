@@ -13,6 +13,7 @@ import {
   type DreamProposalKind,
 } from '../../shared/dreams';
 import { clip } from '../../shared/text';
+import { parsePage } from '../brain/pages';
 
 /** At most this many proposals are kept for the repo, and for the brain; the prompt asks for no more. */
 export const MAX_PROPOSALS = 3;
@@ -101,6 +102,12 @@ const ConflictSchema = z.object({
     .nullable()
     .default(null),
 });
+
+/** Whether the text of `page` (a `wiki/` file) cites the dream note `note` in its `sources`. */
+export const citesNote = (page: string, text: string, note: string): boolean =>
+  (parsePage(page, text).sources ?? []).some(
+    (x) => x.trim().replace(/^(?:\.\.?\/)+/, '') === note,
+  );
 
 interface ConflictClaimText {
   page: string;

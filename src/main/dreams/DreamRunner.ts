@@ -54,6 +54,7 @@ import {
 import { cleanQuote, commitWho, quoteWho } from './evidence';
 import { checkPrompt, proposePrompt } from './prompts';
 import {
+  citesNote,
   conflictText,
   groupProposals,
   readReport,
@@ -493,6 +494,16 @@ export class DreamRunner {
         ).length > 0
       )
         secret.add(f);
+    // So does a page that does not cite the dream note: every page a dream writes or changes names it in its sources.
+    const uncited = new Set<string>();
+    for (const f of brainSplit.allowed) {
+      if (!listed.has(f) || !f.endsWith('.md')) continue;
+      const text = await fs
+        .readFile(path.join(m.brainWorktree, f), 'utf8')
+        .catch(() => null);
+      // A page the dream removed cites nothing.
+      if (text !== null && !citesNote(f, text, note)) uncited.add(f);
+    }
     // A rule proposal rests on a developer quote; a brain proposal on one or on a merged commit, never on an agent's.
     const heard: DreamReport = {
       ...checked,
@@ -503,7 +514,7 @@ export class DreamRunner {
           return who === 'you' || (brain && who === 'commit');
         });
         const leaks =
-          (brain && p.files.some((f) => secret.has(f))) ||
+          (brain && p.files.some((f) => secret.has(f) || uncited.has(f))) ||
           (p.conflict !== undefined &&
             findSecrets(conflictText(p.conflict)).length > 0);
         return rests && !leaks ? p : { ...p, verdict: 'fail' };

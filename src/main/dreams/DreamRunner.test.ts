@@ -1019,8 +1019,7 @@ describe('DreamRunner with a brain', () => {
     files: [file],
   });
 
-  const PAGE =
-    '---\ntitle: Billing\nsources: [x]\n---\n\nInvoices are rounded per line.\n';
+  const PAGE = `---\ntitle: Billing\nsources: [x, ${NOTE}]\n---\n\nInvoices are rounded per line.\n`;
 
   it('proposes a brain page and commits it on the brain dream branch', async () => {
     let diff: string | null = null;
@@ -1232,6 +1231,31 @@ describe('DreamRunner with a brain', () => {
       { outcome: 'nothing', removedByCheck: 1 },
     ]);
     expect(brainLeft()).toEqual({ branches: [], worktrees: 1 });
+  });
+
+  it('drops a brain proposal whose page does not cite the dream note', async () => {
+    const out = await withBrain([
+      {
+        sessionId: 'ses_p',
+        edits: {
+          '../brain/wiki/billing.md': PAGE,
+          '../brain/wiki/uncited.md':
+            '---\ntitle: Uncited\nsources: [sources/other.md]\n---\n\nX\n',
+          '../brain/wiki/bare.md': '# Bare\n\nNo frontmatter.\n',
+        },
+        report: report(
+          page('Billing page', 'wiki/billing.md'),
+          page('Uncited page', 'wiki/uncited.md'),
+          page('Bare page', 'wiki/bare.md'),
+        ),
+      },
+      { sessionId: 'ses_c', verdicts: ['pass', 'pass', 'pass'] },
+    ]).dream(repoArg(), opts());
+    if (out.outcome !== 'proposed') throw new Error(out.outcome);
+    expect(out.result.proposals.map((p) => p.title)).toEqual(['Billing page']);
+    expect(out.result.removedByCheck).toBe(2);
+    const wt = out.result.brain!.worktreePath;
+    expect(existsSync(path.join(wt, 'wiki', 'uncited.md'))).toBe(false);
   });
 
   it('drops a brain proposal whose page holds a secret', async () => {
