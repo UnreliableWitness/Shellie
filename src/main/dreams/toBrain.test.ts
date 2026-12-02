@@ -529,7 +529,7 @@ describe('addToBrain', () => {
     expect(note).toMatch(/sha256: [0-9a-f]{64}/);
     expect(note).toContain('## Invoices are rounded per line');
     expect(note).toContain(
-      '> round each line\n> not the total\n> — you, in Billing rounding',
+      '> round each line\n> not the total\n>\n> — you, in Billing rounding',
     );
     expect(note).toContain('- abcdef1 Round invoice lines (Invoice export)');
     expect(note).toContain('- 1234567 Both said (Billing rounding)');

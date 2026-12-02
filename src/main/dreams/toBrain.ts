@@ -77,6 +77,8 @@ function noteBody(proposals: DreamProposal[]): string {
             .trim()
             .split(/\r?\n/)
             .map((l) => `> ${l}`.trimEnd()),
+          // A paragraph of its own: on the next line only, Markdown joins it to the quote.
+          '>',
           `> — you, in ${oneLine(e.label)}`,
           '',
         );
