@@ -1382,6 +1382,17 @@ async function boot(): Promise<void> {
       usage: dreamLimit.usage,
       dreamsDir,
       broadcast: () => broadcast('dream:changed', {}),
+      brains,
+      // As after a job: a shared brain sends by itself once its git writes are quiet (`onBrainGitIdle` above); new
+      // pages get the book's first arrangement when it is due.
+      afterBrainCommit: (brainId) => {
+        void bookHooks
+          .bookPass(brainId)
+          .catch((e: unknown) =>
+            console.error('[brain] book pass after a dream failed', e),
+          );
+        broadcast('brain:changed', { brainId });
+      },
       progress: (repoId, p) =>
         broadcast('ask:progress', { key: dreamAskKey(repoId), ...p }),
       askEnded: (e) => broadcast('ask:ended', e),

@@ -163,6 +163,25 @@ export function listConflicts(
   };
 }
 
+/**
+ * The change that records the conflicts a dream raised: only findings of kind `contradiction` or `scope-change` with a
+ * whole `conflict`; the others are left out.
+ */
+export const raised =
+  (findings: BrainFinding[], at: string) =>
+  (f: ConflictsFile): ConflictsFile => {
+    const conflicts = { ...f.conflicts };
+    for (const finding of findings) {
+      if (!CONFLICT_KINDS.has(finding.kind) || !conflictOf(finding)) continue;
+      const id = conflictIdOf(finding);
+      conflicts[id] = {
+        ...conflicts[id],
+        raised: { finding, by: 'dream', at },
+      };
+    }
+    return { ...f, conflicts };
+  };
+
 /** Records the conflicts a dream raised (kind `contradiction` or `scope-change`, each with its `conflict`), one commit. */
 export async function raiseConflicts(
   git: GitClient,
@@ -170,22 +189,10 @@ export async function raiseConflicts(
   findings: BrainFinding[],
   message: string,
 ): Promise<void> {
-  const at = new Date().toISOString();
   await saveConflicts(
     git,
     dir,
-    (f) => {
-      const conflicts = { ...f.conflicts };
-      for (const finding of findings) {
-        if (!CONFLICT_KINDS.has(finding.kind) || !conflictOf(finding)) continue;
-        const id = conflictIdOf(finding);
-        conflicts[id] = {
-          ...conflicts[id],
-          raised: { finding, by: 'dream', at },
-        };
-      }
-      return { ...f, conflicts };
-    },
+    raised(findings, new Date().toISOString()),
     message,
   );
 }

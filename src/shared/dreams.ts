@@ -477,6 +477,11 @@ const DreamProposalSchema = z.object({
   target: z.enum(['repo', 'brain']).default('repo'),
   /** Only a `conflict` proposal, which has no files and no commit. */
   conflict: DreamConflictSchema.optional(),
+  /**
+   * A brain proposal after Add to the brain: true when it did not apply (the page changed since) and waits for an
+   * ask or a drop, false once it was added; missing before any add.
+   */
+  skipped: z.boolean().optional(),
   /** The asks made about this proposal, oldest first; missing in a result of before asks existed. */
   adjustments: z.array(DreamAdjustmentSchema).optional(),
 });
@@ -547,6 +552,18 @@ const DreamResultSchema = z.object({
     .optional(),
 });
 export type DreamResult = z.infer<typeof DreamResultSchema>;
+
+/** The proposals of one side of a result that were not dropped. */
+export const keptOn = (
+  r: Pick<DreamResult, 'proposals'>,
+  target: DreamProposal['target'],
+): DreamProposal[] =>
+  r.proposals.filter((p) => !p.dropped && p.target === target);
+
+/** The kept brain proposals not added yet: all of them before Add to the brain, the skipped ones after. */
+export const brainWaiting = (
+  r: Pick<DreamResult, 'proposals'>,
+): DreamProposal[] => keptOn(r, 'brain').filter((p) => p.skipped !== false);
 
 /** One line of a hunk as git wrote it; `note` is git's "\ No newline at end of file". */
 export type DreamDiffLine = {

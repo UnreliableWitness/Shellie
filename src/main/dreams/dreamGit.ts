@@ -213,7 +213,7 @@ export const sameSnapshot = (
 
 /** The author settings for a commit: none when the repo has an author, else Shellie's own. */
 export async function authorConfig(
-  git: Git,
+  git: Pick<GitClient, 'run'>,
   worktree: string,
   config: string[],
 ): Promise<string[]> {

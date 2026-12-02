@@ -28,6 +28,7 @@ import {
   type DreamResult,
 } from '../../shared/dreams';
 import type { AskProgress } from '../../shared/askProgress';
+import type { Brain } from '../../shared/brain';
 import { GitClient } from '../services/GitClient';
 import { ExitError } from '../services/prSummary';
 import { SettingsStore } from '../usage/SettingsStore';
@@ -37,6 +38,7 @@ import {
   git,
   makeRepo,
 } from '../test-helpers/gitRepo';
+import { brainDream, makeBrain } from '../test-helpers/brainDream';
 import { testPlatform } from '../test-helpers/shell';
 import { commitFiles } from './dreamGit';
 import {
@@ -69,6 +71,8 @@ let started: boolean;
 let deps: DreamHandlerDeps;
 let run: Mock;
 let answered: string[];
+/** The brain `deps.brains` knows, when a test made one. */
+let brainRec: Brain | undefined;
 /** `opencode models`, as the shared list asks it. */
 let askModels: Mock<() => Promise<string[] | null>>;
 
@@ -151,7 +155,10 @@ beforeEach(async () => {
     usage: () => ({ day: '2026-11-20', tokens: 42, eur: 0.5 }),
     dreamsDir: path.join(dir, 'dreams'),
     broadcast: vi.fn(),
+    brains: { get: (id) => (id === brainRec?.id ? brainRec : undefined) },
+    afterBrainCommit: vi.fn(),
   };
+  brainRec = undefined;
 });
 
 afterEach(() => cleanupTempRepos());
@@ -2859,5 +2866,214 @@ describe('asking for a change to a proposal', () => {
     // Nothing left: nothing written.
     await next.clearLeftAsks(ASK_LEFT_BY_QUIT);
     expect(written).toHaveBeenCalledOnce();
+  });
+});
+
+describe('the brain side of a dream', () => {
+  const pr = { id: 9, url: 'https://example.invalid/pullrequest/9' };
+  const NOTE = `sources/2026-11-20-dream-portal-${DREAM_ID}.md`;
+  let brainDir: string;
+
+  /** The open result with a brain part: one page proposal (p4, or p1 with `repo: false`) on the brain's dream branch. */
+  async function withBrain(o: { repo?: boolean } = {}): Promise<DreamResult> {
+    const r =
+      o.repo === false
+        ? await dreamWithThree().then((x) => ({ ...x, proposals: [] }))
+        : await dreamWithThree();
+    brainDir = path.join(dir, 'brains', 'acme');
+    await makeBrain(brainDir);
+    brainRec = {
+      id: 'b1',
+      name: 'Acme',
+      connectionId: P,
+      project: 'Acme',
+      path: brainDir,
+      archived: false,
+    } as Brain;
+    const { part, proposals } = await brainDream({
+      brainDir,
+      dreamDir: path.dirname(r.worktreePath),
+      branch: BRANCH,
+      note: NOTE,
+      pages: [
+        {
+          id: `p${r.proposals.length + 1}`,
+          title: 'Billing',
+          file: 'wiki/billing.md',
+          text: 'Per line\n',
+        },
+      ],
+    });
+    const result = {
+      ...r,
+      proposals: [...r.proposals, ...proposals],
+      brain: part,
+    };
+    await store.setResult('r1', result);
+    return result;
+  }
+  const brainBranch = () => git(brainDir, 'branch', '--list', BRANCH).trim();
+
+  it('a pull request leaves the dream open while brain proposals wait', async () => {
+    const r = await withBrain();
+    const a = api();
+    const out = await a.publish('r1', async (ready) => {
+      // Only the repo's proposals go in the pull request.
+      expect(ready.kept.map((k) => k.title)).toEqual([
+        'Rule 1',
+        'Rule 2',
+        'Rule 3',
+      ]);
+      return { as: 'pr', pr };
+    });
+    expect(out).toEqual({ as: 'pr', pr, branch: BRANCH });
+    const open = store.repo('r1').result;
+    expect(open?.id).toBe(DREAM_ID);
+    expect(open?.repoDone).toEqual({ as: 'pr', pr, branch: BRANCH });
+    expect(store.journal()[0].closed).toBeNull();
+    expect(existsSync(r.brain!.worktreePath)).toBe(true);
+    // Pressed again, the pull request is not made twice.
+    await expect(
+      a.publish('r1', async () => ({ as: 'pushed' })),
+    ).rejects.toThrow();
+  });
+
+  it('Add to the brain then closes it, journal names both', async () => {
+    const r = await withBrain();
+    const a = api();
+    await a.handlers['dream:drop']('r1', 'p2', true);
+    await a.publish('r1', async () => ({ as: 'pr', pr }));
+    expect(await a.handlers['dream:toBrain']('r1')).toEqual({
+      added: 1,
+      skipped: 0,
+    });
+    expect(git(brainDir, 'log', '-1', '--format=%s').trim()).toBe(
+      `Brain: dream: Portal ${DREAM_ID}`,
+    );
+    expect(deps.afterBrainCommit).toHaveBeenCalledWith('b1');
+    expect(store.repo('r1').result).toBeNull();
+    expect(store.repo('r1').rejections.map((x) => x.title)).toEqual(['Rule 2']);
+    expect(store.journal()[0].closed).toEqual({
+      as: 'pr',
+      kept: 2,
+      dropped: 1,
+      taskName: null,
+      branch: BRANCH,
+      pr,
+      brain: { added: 1, skipped: 0 },
+    });
+    expect(existsSync(path.dirname(r.worktreePath))).toBe(false);
+    expect(git(repoPath, 'branch', '--list', BRANCH).trim()).toBe('');
+    expect(brainBranch()).toBe('');
+  });
+
+  it('keeps the dream open while a skipped page waits, and closes once it is dropped', async () => {
+    const r = await withBrain();
+    // The page changed in the brain since the dream.
+    writeFileSync(path.join(brainDir, 'wiki', 'billing.md'), 'Per order\n');
+    git(brainDir, 'add', '--', 'wiki/billing.md');
+    git(brainDir, 'commit', '-q', '-m', 'Brain: capture x');
+    const a = api();
+    await a.publish('r1', async () => ({ as: 'pushed' }));
+    expect(await a.handlers['dream:toBrain']('r1')).toEqual({
+      added: 0,
+      skipped: 1,
+    });
+    const open = store.repo('r1').result;
+    expect(open?.proposals.find((p) => p.id === 'p4')?.skipped).toBe(true);
+    expect(open?.brain?.done).toBeNull();
+    await a.handlers['dream:drop']('r1', 'p4', true);
+    // Nothing waits any more: the dream closes on the next press.
+    expect(await a.handlers['dream:toBrain']('r1')).toEqual({
+      added: 0,
+      skipped: 0,
+    });
+    expect(store.repo('r1').result).toBeNull();
+    expect(store.journal()[0].closed).toMatchObject({
+      as: 'pushed',
+      brain: { added: 0, skipped: 1 },
+    });
+    expect(existsSync(r.brain!.worktreePath)).toBe(false);
+  });
+
+  it('discard removes the brain worktree and branch', async () => {
+    const r = await withBrain();
+    await api().handlers['dream:discard']('r1');
+    expect(store.repo('r1').result).toBeNull();
+    expect(existsSync(r.brain!.worktreePath)).toBe(false);
+    expect(brainBranch()).toBe('');
+    expect(git(brainDir, 'worktree', 'list')).not.toContain(
+      path.dirname(r.worktreePath),
+    );
+    expect(store.repo('r1').rejections).toHaveLength(4);
+  });
+
+  it('Add to the brain on a brain that is gone refuses', async () => {
+    const r = await withBrain();
+    const head = git(brainDir, 'rev-parse', 'HEAD').trim();
+    brainRec = { ...brainRec!, archived: true };
+    await expect(api().handlers['dream:toBrain']('r1')).rejects.toThrow(
+      /^The brain is not there any more$/,
+    );
+    brainRec = undefined;
+    await expect(api().handlers['dream:toBrain']('r1')).rejects.toThrow(
+      /^The brain is not there any more$/,
+    );
+    expect(store.repo('r1').result?.id).toBe(r.id);
+    expect(git(brainDir, 'rev-parse', 'HEAD').trim()).toBe(head);
+    // The repo's side is still reviewable; Discard then ends what is left, the pushed branch named.
+    await api().publish('r1', async () => ({ as: 'pushed' }));
+    expect(store.repo('r1').result?.repoDone).toMatchObject({ as: 'pushed' });
+    await api().handlers['dream:discard']('r1');
+    expect(store.repo('r1').result).toBeNull();
+    expect(store.journal()[0].closed).toMatchObject({
+      as: 'pushed',
+      kept: 3,
+      dropped: 1,
+    });
+    expect(store.repo('r1').rejections.map((x) => x.title)).toEqual([
+      'Billing',
+    ]);
+  });
+
+  it('a dream with only brain proposals closes on Add to the brain', async () => {
+    const r = await withBrain({ repo: false });
+    expect(await api().handlers['dream:toBrain']('r1')).toEqual({
+      added: 1,
+      skipped: 0,
+    });
+    expect(store.repo('r1').result).toBeNull();
+    expect(store.journal()[0].closed).toEqual({
+      as: 'brain',
+      kept: 0,
+      dropped: 0,
+      taskName: null,
+      brain: { added: 1, skipped: 0 },
+    });
+    expect(existsSync(path.dirname(r.worktreePath))).toBe(false);
+    expect(git(repoPath, 'branch', '--list', BRANCH).trim()).toBe('');
+    expect(brainBranch()).toBe('');
+  });
+
+  it('opening as a task while brain proposals wait frees the branch for the task and keeps the dream', async () => {
+    const r = await withBrain();
+    const a = api();
+    expect(await a.handlers['dream:openAsTask']('r1')).toEqual({
+      branch: BRANCH,
+    });
+    expect(existsSync(r.worktreePath)).toBe(false);
+    expect(store.repo('r1').opened?.branch).toBe(BRANCH);
+    expect(store.repo('r1').result?.repoDone).toMatchObject({ as: 'task' });
+    await a.taskLink.taskCreated(DREAM_ID, 'r1', 'dream-task');
+    await a.handlers['dream:toBrain']('r1');
+    expect(store.repo('r1').result).toBeNull();
+    // The branch is the task's now.
+    expect(git(repoPath, 'branch', '--list', BRANCH).trim()).not.toBe('');
+    expect(store.journal()[0].closed).toMatchObject({
+      as: 'task',
+      kept: 3,
+      taskName: 'dream-task',
+      brain: { added: 1, skipped: 0 },
+    });
   });
 });

@@ -296,7 +296,10 @@ const JOB_OUTPUT = [
 export const OUTSIDE_EDIT_MESSAGE = 'Edited outside a capture';
 
 /** The job output paths git can stage: on disk, or tracked (deleted since). An adopted brain may lack some. */
-async function stageable(git: GitClient, brainDir: string): Promise<string[]> {
+async function stageable(
+  git: Pick<GitClient, 'run'>,
+  brainDir: string,
+): Promise<string[]> {
   const tracked = (await git.run(brainDir, ['ls-files', '--', ...JOB_OUTPUT]))
     .split('\n')
     .filter(Boolean);
@@ -314,7 +317,7 @@ async function stageable(git: GitClient, brainDir: string): Promise<string[]> {
  * stages the job's output paths and commits them when anything changed, nothing else.
  */
 export function commitJobOutput(
-  git: GitClient,
+  git: Pick<GitClient, 'run'>,
   brainDir: string,
   message: string,
   brainName = 'Brain',

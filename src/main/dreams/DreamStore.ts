@@ -218,14 +218,17 @@ export class DreamStore {
   }
 
   /**
-   * The task of an opened result was made: the journal entry names it and the record is cleared, in one write.
-   * Nothing for another dream's id.
+   * The task of an opened result was made: the journal entry (or, while the result waits for its brain side, the
+   * result) names it and the record is cleared, in one write. Nothing for another dream's id.
    */
   taskMade(repoId: string, dreamId: string, taskName: string): Promise<void> {
     return this.write((f) => {
       const r = f.repos[repoId];
       if (!r?.opened || r.opened.dreamId !== dreamId) return;
       r.opened = null;
+      // Still open for its brain proposals: the journal names the task when it closes.
+      if (r.result?.id === dreamId && r.result.repoDone?.as === 'task')
+        r.result.repoDone.taskName = taskName;
       const e = f.journal.find(
         (x) => x.repoId === repoId && x.dreamId === dreamId,
       );
