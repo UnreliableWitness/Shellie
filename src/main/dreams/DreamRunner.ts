@@ -331,6 +331,8 @@ export class DreamRunner {
       proposePrompt({
         dataDir: m.dataDir,
         folders: m.folders,
+        mode: 'repo-only',
+        brain: null,
       }),
     );
     const proposed = await this.report(m);
@@ -353,7 +355,12 @@ export class DreamRunner {
     await this.opencode(
       m,
       'check',
-      checkPrompt({ dataDir: m.dataDir, folders: m.folders }),
+      checkPrompt({
+        dataDir: m.dataDir,
+        folders: m.folders,
+        mode: 'repo-only',
+        brain: null,
+      }),
     );
     const checked = await this.report(m);
     this.checkStop(m);
@@ -396,7 +403,9 @@ export class DreamRunner {
           : { ...p, verdict: 'fail' },
       ),
     };
-    const grouped = groupProposals(heard, allowed, true);
+    const grouped = groupProposals(heard, allowed, true, {
+      target: 'repo',
+    });
     const groups = grouped.groups.map((g) => ({
       ...g,
       evidence: g.evidence.map(evidence),

@@ -8,13 +8,15 @@ import path from 'node:path';
 import { z } from 'zod';
 import {
   DREAM_PROPOSAL_KINDS,
+  isBrainKind,
   isProtectedPath,
   type DreamProposalKind,
 } from '../../shared/dreams';
 import { clip } from '../../shared/text';
 
-/** At most this many proposals are kept; the prompt asks for no more. */
+/** At most this many proposals are kept for the repo, and for the brain; the prompt asks for no more. */
 export const MAX_PROPOSALS = 3;
+export const MAX_BRAIN_PROPOSALS = 5;
 
 const oneLine = (s: string): string => s.replace(/\s*[\r\n]+\s*/g, ' ').trim();
 /** Forward slashes, no leading `./`. */
@@ -40,7 +42,34 @@ const FileSchema = z
 const EvidenceSchema = z.object({
   task: line(200),
   date: line(100),
-  quote: z.string().max(500),
+  /** Empty for a commit. */
+  quote: z.string().max(500).default(''),
+  /** A merged commit from the task's code file, in full; Shellie checks it against that file. */
+  commit: z
+    .string()
+    .regex(/^[0-9a-f]{7,40}$/)
+    .optional(),
+});
+
+const ClaimSchema = z.object({
+  page: line(500),
+  quote: z.string().max(1000),
+  source: line(500).nullable().default(null),
+  date: line(100).nullable().default(null),
+});
+
+/** Only a `conflict` proposal: the same shape as the brain's own conflicts, with bounded text. */
+const ConflictSchema = z.object({
+  page: line(500),
+  question: z.string().max(1000),
+  claims: z.object({ a: ClaimSchema, b: ClaimSchema }),
+  suggestion: z
+    .object({
+      pick: z.enum(['a', 'b', 'both', 'neither']).nullable().default(null),
+      reason: z.string().max(1000).default(''),
+    })
+    .nullable()
+    .default(null),
 });
 
 const ProposalSchema = z.object({
@@ -49,6 +78,7 @@ const ProposalSchema = z.object({
   why: z.string().max(1000),
   evidence: z.array(EvidenceSchema).max(10),
   files: z.array(FileSchema).max(50),
+  conflict: ConflictSchema.optional(),
   verdict: z.enum(['pass', 'fail']).optional(),
   verdictWhy: z.string().max(1000).optional(),
 });
@@ -121,6 +151,7 @@ interface DreamGroup {
   why: string;
   evidence: Proposal['evidence'];
   files: string[];
+  conflict?: Proposal['conflict'];
 }
 
 /** `first` was earlier in the report: its kind leads; title and why are capped like the schema's. */
@@ -133,24 +164,32 @@ const join = (first: DreamGroup, next: DreamGroup): DreamGroup => ({
 });
 
 /**
- * What to commit: one group per passing proposal, in report order, at most 3. Proposals sharing a file become one
- * (titles joined with " + ", the first one's kind). Files a proposal lists that did not change are dropped from it; a
- * proposal left with no file is removed. Allowed changed files no group lists are `unlisted` (to be reverted).
- * `removedByCheck` counts the proposals that did not make it. A proposal without a verdict counts as failed once a
- * check run happened (`checked`, stated by the runner).
+ * What to commit for one target: one group per passing proposal of that target's kinds, in report order, at most 3
+ * (repo) or `MAX_BRAIN_PROPOSALS` (brain). Proposals sharing a file become one (titles joined with " + ", the first
+ * one's kind). Files a proposal lists that did not change are dropped from it; a proposal left with no file is
+ * removed, except a `conflict`, which writes no file and never merges with another. Allowed changed files no group
+ * lists are `unlisted` (to be reverted). `removedByCheck` counts the proposals of the target that did not make it. A
+ * proposal without a verdict counts as failed once a check run happened (`checked`, stated by the runner).
  */
 export function groupProposals(
   report: DreamReport,
   allowedChanged: string[],
   checked: boolean,
+  o: { target: 'repo' | 'brain' },
 ): { groups: DreamGroup[]; unlisted: string[]; removedByCheck: number } {
   const changed = new Set(allowedChanged.map(normalise));
+  const cap = o.target === 'brain' ? MAX_BRAIN_PROPOSALS : MAX_PROPOSALS;
   let removed = 0;
   const kept: DreamGroup[] = [];
   for (const p of report.proposals) {
+    if (isBrainKind(p.kind) !== (o.target === 'brain')) continue;
     const passes = checked ? p.verdict === 'pass' : p.verdict !== 'fail';
-    const files = [...new Set(p.files)].filter((f) => changed.has(f));
-    if (!passes || files.length === 0 || kept.length >= MAX_PROPOSALS) {
+    const isConflict = p.kind === 'conflict';
+    const files = isConflict
+      ? []
+      : [...new Set(p.files)].filter((f) => changed.has(f));
+    const empty = isConflict ? !p.conflict : files.length === 0;
+    if (!passes || empty || kept.length >= cap) {
       removed += 1;
       continue;
     }
@@ -160,10 +199,11 @@ export function groupProposals(
       why: p.why,
       evidence: p.evidence,
       files,
+      ...(isConflict ? { conflict: p.conflict } : {}),
     });
   }
 
-  // Merge transitively until no two groups share a file; order is by earliest member.
+  // Merge transitively until no two groups share a file; order is by earliest member. A conflict has no file.
   const groups: DreamGroup[] = [];
   for (const g of kept) {
     let merged = g;

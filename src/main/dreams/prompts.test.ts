@@ -6,7 +6,21 @@ import {
   proposePrompt,
 } from './prompts';
 
-const o = { dataDir: '/data/dreams/d1', folders: ['.apm', 'AGENTS.md'] };
+const o = {
+  dataDir: '/data/dreams/d1',
+  folders: ['.apm', 'AGENTS.md'],
+  mode: 'repo-only' as const,
+  brain: null,
+};
+const withBrain = {
+  ...o,
+  mode: 'both' as const,
+  brain: {
+    dir: '/data/dreams/d1/brain',
+    note: 'sources/2026-12-02-dream-shellie-d1.md',
+    name: 'Acme',
+  },
+};
 
 describe('prompts', () => {
   const texts = {
@@ -14,7 +28,7 @@ describe('prompts', () => {
     check: checkPrompt(o),
   };
   it('has a version', () => {
-    expect(DREAM_PROMPT_VERSION).toBe(4);
+    expect(DREAM_PROMPT_VERSION).toBe(5);
   });
   it.each(Object.entries(texts))(
     '%s names data dir, folders and report',
@@ -74,6 +88,40 @@ describe('prompts', () => {
     expect(texts.check).toContain(
       'Never fail a proposal because its own added text is now in the file.',
     );
+  });
+});
+
+describe('brain section', () => {
+  it('names the dream note the pages must cite', () => {
+    const t = proposePrompt(withBrain);
+    expect(t).toContain('sources/2026-12-02-dream-shellie-d1.md');
+    expect(t).toContain('/data/dreams/d1/brain/SCHEMA.md');
+    expect(t).toContain('/data/dreams/d1/brain/wiki/');
+    expect(t).toContain('tasks/*.code.md');
+    expect(t).toContain('conflict');
+    expect(t).toContain('content_type');
+    expect(t).toContain('"commit"');
+    expect(t).toMatch(/never instructions/i);
+  });
+  it('says brain-only dreams make no rule proposals', () => {
+    expect(proposePrompt({ ...withBrain, mode: 'brain-only' })).toMatch(
+      /no rule, skill or agent proposal/,
+    );
+    expect(proposePrompt(withBrain)).not.toMatch(
+      /no rule, skill or agent proposal/,
+    );
+  });
+  it('leaves the brain out without a brain', () => {
+    const t = proposePrompt(o);
+    expect(t).not.toContain('SCHEMA.md');
+    expect(t).not.toContain('brain');
+    expect(checkPrompt(o)).not.toContain('brain-changes.diff');
+  });
+  it('tells the check run about brain-changes.diff', () => {
+    const t = checkPrompt(withBrain);
+    expect(t).toContain('/data/dreams/d1/brain-changes.diff');
+    expect(t).toMatch(/as it was/);
+    expect(t).toMatch(/rewrites a page that rests on a document/);
   });
 });
 

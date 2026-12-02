@@ -3,10 +3,11 @@
  * Bump `DREAM_PROMPT_VERSION` when the wording changes in a way that matters.
  */
 
-import { MAX_PROPOSALS } from './report';
+import type { DreamMode } from './material';
+import { MAX_BRAIN_PROPOSALS, MAX_PROPOSALS } from './report';
 import { clip, oneLine } from '../../shared/text';
 
-export const DREAM_PROMPT_VERSION = 4;
+export const DREAM_PROMPT_VERSION = 5;
 
 const REPORT_SHAPE = `{
   "proposals": [
@@ -35,10 +36,54 @@ Where you may write:
 - Never write a hook script, or anything in a folder named hooks: a hook runs by itself, with no one in between.
 - Never run git or any shell command. Change nothing else.`;
 
-export function proposePrompt(o: {
+/** The brain a dream may also change: its worktree, the dream note pages cite, and its name. */
+export interface DreamBrainPrompt {
+  dir: string;
+  /** `sources/<date>-dream-<repo>-<id>.md` */
+  note: string;
+  name: string;
+}
+
+interface PromptOptions {
   dataDir: string;
   folders: string[];
-}): string {
+  mode: DreamMode;
+  brain: DreamBrainPrompt | null;
+}
+
+const BRAIN_REPORT_SHAPE = `For a brain proposal the kind is "new-page", "changed-page", "fix-page" or "conflict", and "files" are relative to the brain (wiki/...). Evidence of a brain proposal is a developer quote, or a commit: { "task": "task id", "date": "YYYY-MM-DD", "commit": "<full sha from the code file>", "quote": "" }. A "conflict" proposal has no files and adds this field:
+  "conflict": {
+    "page": "wiki/the-page.md",
+    "question": "what the owner must settle, one sentence",
+    "claims": {
+      "a": { "page": "wiki/the-page.md", "quote": "what the document-backed page says", "source": "sources/... or null", "date": "YYYY-MM-DD or null" },
+      "b": { "page": "wiki/the-page.md or the repo file", "quote": "what the code or the session shows", "source": "task id or commit, or null", "date": "YYYY-MM-DD or null" }
+    },
+    "suggestion": { "pick": "a | b | both | neither", "reason": "one sentence" } or null
+  }`;
+
+const brainPropose = (b: DreamBrainPrompt, dataDir: string): string => `
+The project's brain is a wiki of pages at ${b.dir} (${b.name}). You may also propose changes to it.
+- First read ${b.dir}/SCHEMA.md and ${b.dir}/index.md. Follow the schema for page names, frontmatter and links.
+- Write only under ${b.dir}/wiki/. Never write index.md, log.md, sources/, brain/ or book.json there, nor anything else outside wiki/.
+- Add ${b.note} to the "sources" frontmatter of every page you write or fix, and keep the sources it already had. That file is written for you later; do not create it.
+- Look for:
+  - a decision taken in a session, with its reason;
+  - a fact the merged code establishes that the brain lacks or states differently (the code files are ${dataDir}/tasks/*.code.md; only merged code is in them);
+  - a page the work shows to be wrong or out of date: fix it in place, do not add a second page;
+  - a lesson learned by doing.
+- A page whose "sources" include a source of type sow, deck, doc, transcript or wiki-page (read the source's frontmatter content_type in ${b.dir}/sources/) is never rewritten when the work contradicts it: write a "conflict" proposal with no file instead, and change no page for it. A page with both kinds of source counts as document-backed.
+- Evidence for a brain proposal is one developer quote, as above, or one commit from a code file, named by its full hash ("commit": "<full sha from the code file>", "quote": ""). Your own words about the code are never evidence.
+- Check what you claim against the repo worktree, which is at the branch the work was merged into.
+- Write at most ${MAX_BRAIN_PROPOSALS} brain proposals. Each page belongs to exactly one proposal.
+`;
+
+export function proposePrompt(o: PromptOptions): string {
+  const brain = o.brain ? brainPropose(o.brain, o.dataDir) : '';
+  const brainOnly =
+    o.mode === 'brain-only' && o.brain
+      ? `\nThis dream is for the brain only: make no rule, skill or agent proposal, and change no file in the allowed folders.\n`
+      : '';
   return `You are dreaming over this project's recent agent sessions: you look for what the work shows and the project's skills, rules and agents miss.
 
 ${rules(o.dataDir, o.folders)}
@@ -52,13 +97,21 @@ Look for:
 Write at most ${MAX_PROPOSALS} proposals. Make each by editing or adding files in the allowed folders. Every file belongs to exactly one proposal; two proposals must not touch the same file. Make each new or changed file well formed for its kind (frontmatter, name).
 Only propose what the sessions really show, and quote them. Evidence quotes are the developer's own words: one or two sentences copied exactly from a line that starts with **Developer:** in the session files, without the label. Each proposal needs at least one such quote; without one, do not make the proposal. Never invent a proposal: no proposal is a good answer, then change no file and write an empty list.
 Something seen once, that is not yet a proposal, goes in "sightings".
-
+${brain}${brainOnly}
 Then write ${o.dataDir}/report.json, as JSON of exactly this shape (nothing else in the file):
 ${REPORT_SHAPE}
-"files" lists every file you changed or added for that proposal, relative to the repo root.`;
+"files" lists every file you changed or added for that proposal, relative to the repo root.${o.brain ? `\n${BRAIN_REPORT_SHAPE}` : ''}`;
 }
 
-export function checkPrompt(o: { dataDir: string; folders: string[] }): string {
+const brainCheck = (b: DreamBrainPrompt, dataDir: string): string => `
+
+The proposals of kind new-page, changed-page, fix-page and conflict change the brain at ${b.dir}, whose files are relative to it. ${dataDir}/brain-changes.diff shows exactly what they added and removed there, as changes.diff does for the repo. Judge them against the brain as it was before the run: the lines without a leading + in brain-changes.diff, and the pages it does not list. ${b.note} is written later and does not exist yet; never fail a proposal for that. Change no file in the brain either. For each brain proposal fail it when:
+- it repeats, or contradicts, another page of the brain;
+- it breaks the schema (${b.dir}/SCHEMA.md: page names, frontmatter, links);
+- it rewrites a page that rests on a document (its sources are of type sow, deck, doc, transcript or wiki-page): that is a conflict, not a fix;
+- it claims what its evidence does not show. A commit named as evidence must be one of the commits in ${dataDir}/tasks/*.code.md.`;
+
+export function checkPrompt(o: PromptOptions): string {
   return `You are checking the proposals a previous run made from this project's recent agent sessions. Challenge each one.
 
 ${rules(o.dataDir, o.folders)}
@@ -69,7 +122,7 @@ The files in the worktree already contain the proposed changes. ${o.dataDir}/cha
 For each proposal ask:
 - Is the evidence really in the sessions (${o.dataDir}/tasks/), with those words? Each quote must be found word for word in a line that starts with **Developer:**. A proposal without such a quote, or with a quote that is not found word for word in the session files: fail it.
 - Does it repeat, or contradict, a skill, rule or agent that already exists? "Repeats or contradicts an existing source" means something that was in the repo before these changes: lines without a leading + in changes.diff, and files it does not list. Never fail a proposal because its own added text is now in the file.
-- Is the file well formed for its kind (frontmatter, name)?
+- Is the file well formed for its kind (frontmatter, name)?${o.brain ? brainCheck(o.brain, o.dataDir) : ''}
 
 You must change no source file: edit no file in the allowed folders. The only file you write is ${o.dataDir}/report.json: keep its content as it is and add to each proposal
   "verdict": "pass" or "fail", and "verdictWhy": one or two sentences.
