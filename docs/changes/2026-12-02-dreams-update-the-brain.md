@@ -101,7 +101,7 @@ code change, a brain page the work proved wrong) stayed in old sessions.
   brain worktree beside the dream's, a write to `../brain/wiki/x.md` succeeded, writes to `../brain/index.md` and
   `../brain/sources/y.md` were refused by the rule, `../brain/SCHEMA.md` could be read, and in the check run
   (read-only) a write to the brain wiki was refused while the data folder stayed writable.
-- Full `npm test`, `npm run typecheck` and `npm run lint` clean at each task.
+- Focused tests per task; full `npm test`, `npm run typecheck` and `npm run lint` clean at the end of the build.
 
 ## Seen in the app
 
