@@ -11,6 +11,7 @@ import {
   dreamingOf,
   projectsOnModel,
   type DreamingAll,
+  type DreamRepoState,
   type DreamSwitchedOff,
 } from '../../shared/dreams';
 import type { AppSettings } from '../../shared/usage';
@@ -116,6 +117,33 @@ type Known = {
   sessions: number;
 };
 
+/**
+ * The repo's tasks for a dream that also reads its brain, each with its merged code. A catch-up (the first dream of a
+ * brain) reads every task, covered or not; otherwise a task whose sessions did not change after its mark is read only
+ * when it may have merged code no dream read yet. The scheduler and the runner pick from the same list.
+ */
+export async function brainSessions(
+  d: Pick<DreamSchedulerDeps, 'sessionsOf' | 'mayBeMerged'> & {
+    codeOf: NonNullable<DreamSchedulerDeps['codeOf']>;
+  },
+  repoId: string,
+  state: Pick<DreamRepoState, 'covered' | 'merged'>,
+  catchUp: boolean,
+): Promise<TaskSessions[]> {
+  const { mayBeMerged } = d;
+  const keep =
+    !catchUp && mayBeMerged
+      ? // A merge not dreamt yet is material although the task's sessions did not change.
+        async (taskId: string) =>
+          !(taskId in state.merged) && mayBeMerged(repoId, taskId)
+      : undefined;
+  const tasks = keep
+    ? await d.sessionsOf(repoId, state.covered, keep)
+    : await d.sessionsOf(repoId, catchUp ? undefined : state.covered);
+  for (const t of tasks) t.code = await d.codeOf(repoId, t).catch(() => null);
+  return tasks;
+}
+
 export function startDreamScheduler(d: DreamSchedulerDeps) {
   let stopped = false;
   /** Why no dream starts, per project (connection id), as of the last check. */
@@ -161,20 +189,15 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
         project !== null &&
         (dreamingOf(all(), project).repos[repoId]?.brain ?? false) &&
         (d.hasBrain?.(repoId) ?? false);
-      // A catch-up (the first dream of a brain) reads every task, covered or not.
       const catchUp = brain && state.brainSince === null;
-      const keep =
-        brain && !catchUp && d.mayBeMerged
-          ? // A merge not dreamt yet is material although the task's sessions did not change.
-            async (taskId: string) =>
-              !(taskId in state.merged) && d.mayBeMerged!(repoId, taskId)
-          : undefined;
-      const tasks = keep
-        ? await d.sessionsOf(repoId, covered, keep)
-        : await d.sessionsOf(repoId, catchUp ? undefined : covered);
-      if (brain)
-        for (const t of tasks)
-          t.code = await d.codeOf!(repoId, t).catch(() => null);
+      const tasks = brain
+        ? await brainSessions(
+            { ...d, codeOf: d.codeOf! },
+            repoId,
+            state,
+            catchUp,
+          )
+        : await d.sessionsOf(repoId, covered);
       const m = pickMaterial(tasks, covered, {
         merged: state.merged,
         brain,

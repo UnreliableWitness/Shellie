@@ -1796,14 +1796,16 @@ async function boot(): Promise<void> {
           ).base,
         pulse: () => pulseSnapshot(),
         brainDirs: () => brains.list().map((b) => b.path),
-        hasBrain: (repoId) => {
+        brainOf: (repoId) => {
           const connectionId =
             repos.list().find((r) => r.id === repoId)?.connectionId ?? null;
-          return (
-            taskBrainOf(brains, connectionId, null, (id) =>
-              connectionProject(connections, id),
-            ) !== null
+          const b = taskBrainOf(brains, connectionId, null, (id) =>
+            connectionProject(connections, id),
           );
+          // An archived brain is no project's; a newer shared brain waits for an update of Shellie.
+          return b && !shellieOutdated(b)
+            ? { id: b.id, dir: b.path, name: b.name }
+            : null;
         },
         // Shared with `dream:get`; asked only once the cheap checks pass.
         models: dreamModels,

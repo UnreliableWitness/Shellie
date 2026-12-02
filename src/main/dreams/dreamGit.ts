@@ -8,6 +8,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathExists, removeTree } from '../fsRetry';
 import { dayKey } from '../../shared/budget';
+import { DREAM_PREFIX } from '../brain/brainCommits';
 import { configFlags, type GitClient } from '../services/GitClient';
 
 /**
@@ -41,7 +42,8 @@ export const dreamDate = (ms: number): string => dayKey(new Date(ms));
 
 /**
  * `<date>-<n>`, the first `n` not in `taken` (the ids the journal names) for which neither the branch `dream/<id>` nor
- * the folder `<repoDir>/<id>` exists.
+ * the folder `<repoDir>/<id>` exists, nor, with `brainDir`, the branch `dream/<id>` in the brain: the repos of one
+ * project share their brain, and ids are only unique per repo.
  */
 export async function nextDreamId(
   git: Git,
@@ -49,6 +51,7 @@ export async function nextDreamId(
   repoDir: string,
   ms: number,
   taken: ReadonlySet<string> = new Set(),
+  brainDir: string | null = null,
 ): Promise<string> {
   const date = dreamDate(ms);
   for (let n = 1; ; n++) {
@@ -56,7 +59,8 @@ export async function nextDreamId(
     if (
       !taken.has(id) &&
       !(await git.branchExists(repoPath, `dream/${id}`)) &&
-      !(await pathExists(path.join(repoDir, id)))
+      !(await pathExists(path.join(repoDir, id))) &&
+      !(brainDir !== null && (await git.branchExists(brainDir, `dream/${id}`)))
     )
       return id;
   }
@@ -416,17 +420,43 @@ const PREFIX = 'dream: ';
  * `dream: <title>`, at most 72 characters in all: line breaks and control characters become single spaces, a longer
  * title is cut with an ellipsis, never inside a surrogate pair.
  */
-export function commitSubject(title: string): string {
+export function commitSubject(title: string, prefix = PREFIX): string {
   const clean = title.replace(
     // eslint-disable-next-line no-control-regex -- control characters are what is replaced
     /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g,
     ' ',
   );
-  const full = PREFIX + clean;
+  const full = prefix + clean;
   if (full.length <= SUBJECT_MAX) return full;
   let cut = full.slice(0, SUBJECT_MAX - 1);
   if (/[\ud800-\udbff]$/.test(cut)) cut = cut.slice(0, -1);
   return `${cut}…`;
+}
+
+/** `Brain: dream: <title>` for a brain proposal's commit, cut as `commitSubject` cuts: Health counts it as the brain's. */
+export const brainCommitSubject = (title: string): string =>
+  commitSubject(title, DREAM_PREFIX);
+
+/**
+ * The lines of `file` in the worktree that `base` does not have (a file new since `base` is all added), for the
+ * secret scan of what a dream wrote. Customer text: returned, never logged.
+ */
+export async function addedLines(
+  git: Git,
+  worktree: string,
+  o: { base: string; file: string; config: string[] },
+): Promise<string> {
+  const now = await fs
+    .readFile(path.join(worktree, o.file), 'utf8')
+    .catch(() => '');
+  const was = await git
+    .run(worktree, [...configFlags(o.config), 'show', `${o.base}:${o.file}`])
+    .catch(() => '');
+  const old = new Set(was.split(/\r?\n/));
+  return now
+    .split(/\r?\n/)
+    .filter((l) => !old.has(l))
+    .join('\n');
 }
 
 /**

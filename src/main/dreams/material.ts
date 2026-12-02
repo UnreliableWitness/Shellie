@@ -35,6 +35,13 @@ export type Material = {
   mergedMarks: Record<string, string>;
 };
 
+/** How a repo's material is picked: the merges already dreamt, whether the brain is read, and whether as a catch-up. */
+export type PickOptions = {
+  merged: Record<string, string>;
+  brain: boolean;
+  catchUp: boolean;
+};
+
 export const MAX_DREAM_TASKS = 20;
 
 const at = (t: TurnAt): number => t.at ?? 0;
@@ -65,7 +72,7 @@ export const sessionCount = (m: Material): number =>
 export function pickMaterial(
   all: TaskSessions[],
   covered: Record<string, number>,
-  o: { merged: Record<string, string>; brain: boolean; catchUp: boolean },
+  o: PickOptions,
 ): Material {
   const picked: {
     t: TaskSessions;

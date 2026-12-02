@@ -29,7 +29,11 @@ import type { DreamStore } from './DreamStore';
 import { unattendedConfig } from './dreamGit';
 import type { limitChecks } from './limit';
 import type { TaskSessions } from './material';
-import { startDreamScheduler, type DreamSchedulerDeps } from './scheduler';
+import {
+  brainSessions,
+  startDreamScheduler,
+  type DreamSchedulerDeps,
+} from './scheduler';
 import { mergedCode, type TaskCode } from './taskCode';
 
 /** The folder (under `dreamsDir`) of the empty hooks a code read's git calls use; a leftover goes in the sweep. */
@@ -317,8 +321,11 @@ export async function startDreams(
       configBase: (repoPath: string) => Promise<string>;
       /** The pull requests of the tasks, as the pulse last saw them. */
       pulse: () => Promise<PulseSnapshot>;
-      /** Whether the repo's project has a brain. */
-      hasBrain: (repoId: string) => boolean;
+      /**
+       * The brain of the repo's project a dream may read and change: null when there is none, it is archived, or its
+       * skills are newer than this Shellie knows.
+       */
+      brainOf: DreamRunnerDeps['brainOf'];
     },
 ) {
   await d.store.load();
@@ -357,13 +364,35 @@ export async function startDreams(
       await d.configBase(repo.path),
       await d.git.remotes(repo.path).catch(() => []),
     );
+  const codeOf = (repoId: string, t: TaskSessions) =>
+    dreamCodeOf({ ...d, baseBranch }, repoId, t.taskId);
+  const mayBe = (repoId: string, taskId: string) =>
+    mayBeMerged(d, repoId, taskId);
+  const settingsOf = (repoId: string) => {
+    const project = d.repos().find((x) => x.id === repoId)?.connectionId;
+    return project
+      ? dreamingOf(d.settings.get().dreaming, project).repos[repoId]
+      : undefined;
+  };
+  // The repo's brain only with its brain tick on.
+  const brainOf = (repoId: string) =>
+    settingsOf(repoId)?.brain ? d.brainOf(repoId) : null;
   const runner: DreamRunner = new DreamRunner({
     git: d.git,
     platform: d.platform,
     run: d.run,
     store: d.store,
     dreamsDir: d.dreamsDir,
-    sessionsOf,
+    // Read as the scheduler reads it, so a task merged without new turns reaches the dream too.
+    sessionsOf: (repoId, o) =>
+      o.brain
+        ? brainSessions(
+            { sessionsOf, codeOf, mayBeMerged: mayBe },
+            repoId,
+            { covered: d.store.repo(repoId).covered, merged: o.merged },
+            o.catchUp,
+          )
+        : sessionsOf(repoId),
     sessionModels: (id) => d.reader.sessionModels(id),
     dreamTokens: (since, until) =>
       checks.tokens(runner.running()?.project ?? '', since, until),
@@ -374,10 +403,19 @@ export async function startDreams(
       return checks.overLimitFor(r?.project ?? '', r?.startedAt ?? now());
     },
     folders: (repoId) => {
-      const project = d.repos().find((x) => x.id === repoId)?.connectionId;
-      if (!project) return [];
-      const r = dreamingOf(d.settings.get().dreaming, project).repos[repoId];
+      const r = settingsOf(repoId);
       return r?.on ? r.folders : [];
+    },
+    brainOf,
+    pickOptions: (repoId) => {
+      const state = d.store.repo(repoId);
+      const brain = brainOf(repoId) !== null;
+      return {
+        merged: state.merged,
+        brain,
+        // The first dream of the brain reads the past work again, once.
+        catchUp: brain && state.brainSince === null,
+      };
     },
   });
   const scheduler = startDreamScheduler({
@@ -392,9 +430,9 @@ export async function startDreams(
         connectionId,
       })),
     sessionsOf,
-    codeOf: (repoId, t) => dreamCodeOf({ ...d, baseBranch }, repoId, t.taskId),
-    mayBeMerged: (repoId, taskId) => mayBeMerged(d, repoId, taskId),
-    hasBrain: d.hasBrain,
+    codeOf,
+    mayBeMerged: mayBe,
+    hasBrain: (repoId) => d.brainOf(repoId) !== null,
     limit: checks,
     now,
   });

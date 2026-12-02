@@ -24,6 +24,7 @@ import { DreamStore } from './DreamStore';
 import { opencodeModelList } from './models';
 import type { TaskSessions } from './material';
 import {
+  brainSessions,
   DREAM_TICK_MS,
   startDreamScheduler,
   type DreamSchedulerDeps,
@@ -1346,5 +1347,70 @@ describe('sweep', () => {
     expect(existsSync(left)).toBe(true);
     expect(error).not.toHaveBeenCalled();
     error.mockRestore();
+  });
+});
+
+describe('brainSessions', () => {
+  const code = {
+    mergeSha: 'f'.repeat(40),
+    commits: [],
+    stat: '',
+    diff: '',
+  };
+  const t = (id: string): TaskSessions => ({
+    taskId: id,
+    label: id,
+    workItemId: null,
+    createdAt: '2026-11-19T10:00:00.000Z',
+    agents: ['opencode'],
+    sessions: [],
+    code: null,
+  });
+
+  it('reads every task in a catch-up, each with its merged code', async () => {
+    const sessionsOf = vi.fn(async () => [t('a'), t('b')]);
+    const tasks = await brainSessions(
+      {
+        sessionsOf,
+        codeOf: async (_r, x) => (x.taskId === 'a' ? code : null),
+        mayBeMerged: async () => true,
+      },
+      'r1',
+      { covered: { a: 1 }, merged: {} },
+      true,
+    );
+    expect(sessionsOf).toHaveBeenCalledWith('r1', undefined);
+    expect(tasks.map((x) => [x.taskId, x.code])).toEqual([
+      ['a', code],
+      ['b', null],
+    ]);
+  });
+
+  it('otherwise keeps a covered task only when it may have a merge no dream read', async () => {
+    let keep: ((id: string) => Promise<boolean>) | undefined;
+    const sessionsOf = vi.fn(
+      async (
+        _r: string,
+        _c?: Record<string, number>,
+        k?: (id: string) => Promise<boolean>,
+      ) => {
+        keep = k;
+        return [];
+      },
+    );
+    await brainSessions(
+      {
+        sessionsOf,
+        codeOf: async () => null,
+        mayBeMerged: async (_r, id) => id !== 'gone',
+      },
+      'r1',
+      { covered: { a: 1 }, merged: { dreamt: 'x' } },
+      false,
+    );
+    expect(sessionsOf.mock.calls[0][1]).toEqual({ a: 1 });
+    expect(await keep!('new')).toBe(true);
+    expect(await keep!('dreamt')).toBe(false);
+    expect(await keep!('gone')).toBe(false);
   });
 });
