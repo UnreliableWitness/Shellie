@@ -320,6 +320,7 @@ describe('raised conflicts', () => {
   it('lists a raised conflict as open', () => {
     const r = listConflicts([], file({ r1: raised('r1') }), NOW);
     expect(r.open.map((o) => o.id)).toEqual(['r1']);
+    expect(r.open[0].by).toBe('dream');
   });
   it('keeps a raised conflict after a lint replaced the findings', () => {
     const r = listConflicts(
@@ -362,6 +363,7 @@ describe('raised conflicts', () => {
     );
     expect(r.open).toHaveLength(1);
     expect(r.open[0].detail).toBe('from lint');
+    expect(r.open[0].by).toBeUndefined();
   });
 });
 

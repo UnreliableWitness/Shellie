@@ -92,6 +92,24 @@ function noteBody(proposals: DreamProposal[]): string {
   return `${out.join('\n').replace(/\n+$/, '')}\n`;
 }
 
+/**
+ * Claim b's source as the owner reads it in Settle: the task's label for a task id (or for a commit of its evidence),
+ * "a merged change" for another commit; anything else (a page, a source) as it is.
+ */
+function claimSource(source: string | null, r: DreamResult): string | null {
+  if (source === null) return null;
+  const s = source.trim();
+  const evidence = r.proposals.flatMap((p) => p.evidence);
+  const task = evidence.find((e) => e.taskId === s);
+  if (task) return task.label;
+  if (!/^[0-9a-f]{7,40}$/i.test(s)) return source;
+  const sha = s.toLowerCase();
+  return (
+    evidence.find((e) => e.commit?.sha.startsWith(sha))?.label ??
+    'a merged change'
+  );
+}
+
 /** Whether the page (`wiki/...`) cites a source of type `sow` in its `sources`. Any doubt is false. */
 async function citesSow(brainDir: string, page: string): Promise<boolean> {
   const rel = relUnder(page, 'wiki');
@@ -277,7 +295,13 @@ export async function addToBrain(
                 conflict: {
                   id: `dream-${r.repoId}-${r.id}-${p.id}`,
                   question: c.question,
-                  claims: c.claims,
+                  claims: {
+                    ...c.claims,
+                    b: {
+                      ...c.claims.b,
+                      source: claimSource(c.claims.b.source, r),
+                    },
+                  },
                   suggestion: c.suggestion,
                   reopens: null,
                 },

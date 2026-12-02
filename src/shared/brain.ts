@@ -336,6 +336,8 @@ export type BrainConflictRow = {
   conflict: Conflict | null;
   /** Someone's reply to the question asked, kept as a source for the settle to read. */
   answer?: { path: string; text: string } | null;
+  /** Who found it: lint (the default), or a dream that raised it. */
+  by?: 'lint' | 'dream';
 };
 export type ParkedConflictRow = BrainConflictRow & {
   question: string;

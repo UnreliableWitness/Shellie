@@ -445,6 +445,62 @@ describe('addToBrain', () => {
     expect(status()).toBe('');
   });
 
+  it('names claim b’s source by its task, not its id', async () => {
+    await makeBrain(brainDir, {
+      'wiki/notes.md': '---\ntitle: Notes\nsources: []\n---\n\nX\n',
+    });
+    const sha = 'abcdef1234567890abcdef1234567890abcdef12';
+    const conflict = (source: string | null) => ({
+      page: 'wiki/notes.md',
+      question: 'X or Y?',
+      claims: {
+        a: { page: 'wiki/notes.md', quote: 'X', source: null, date: null },
+        b: { page: 'src/notes.ts', quote: 'Y', source, date: null },
+      },
+      suggestion: null,
+    });
+    const r = await result(
+      [],
+      [
+        {
+          id: 'p1',
+          title: 'By task',
+          evidence: [you('it is Y')],
+          conflict: conflict('t1'),
+        },
+        {
+          id: 'p2',
+          title: 'By commit',
+          evidence: [merged(sha, 'Y now')],
+          conflict: conflict(sha.slice(0, 7)),
+        },
+        {
+          id: 'p3',
+          title: 'Other commit',
+          evidence: [you('it is Y')],
+          conflict: conflict('1234567'),
+        },
+        {
+          id: 'p4',
+          title: 'A source',
+          evidence: [you('it is Y')],
+          conflict: conflict('sources/x.md'),
+        },
+      ],
+    );
+    await addToBrain(deps(), r, 'Portal');
+    const file = await readConflicts(brainDir);
+    const source = (id: string) =>
+      (
+        file.conflicts[`dream-r1-${DREAM_ID}-${id}`]?.raised?.finding
+          .conflict as { claims: { b: { source: string | null } } } | undefined
+      )?.claims.b.source;
+    expect(source('p1')).toBe('Billing rounding');
+    expect(source('p2')).toBe('Invoice export');
+    expect(source('p3')).toBe('a merged change');
+    expect(source('p4')).toBe('sources/x.md');
+  });
+
   it('the note holds quotes and commit subjects but no diff', async () => {
     await makeBrain(brainDir);
     const sha = 'abcdef1234567890abcdef1234567890abcdef12';

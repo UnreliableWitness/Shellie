@@ -102,6 +102,7 @@ export function listConflicts(
       ? [r.raised.finding]
       : [],
   );
+  const byDream = new Set(raised);
   const byNewest = [...findings, ...raised].sort((a, b) =>
     b.at.localeCompare(a.at),
   );
@@ -122,6 +123,7 @@ export function listConflicts(
       answer: rec?.answered
         ? { path: rec.answered.path, text: rec.answered.text }
         : null,
+      ...(byDream.has(f) ? { by: 'dream' as const } : {}),
     };
     if (rec?.settled && !conflict?.reopens) continue;
     if (rec?.parked)
