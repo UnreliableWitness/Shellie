@@ -1,6 +1,7 @@
 /**
- * What a dream proposal's commit changes, as git itself says (spec section 8): read-only plumbing from the repo's
- * own path, by commit (never the worktree, never files on disk), with no diff driver, text conversion or colour.
+ * What a dream proposal's commit changes, as git itself says (spec section 8): read-only plumbing from the own path
+ * of the repo the commit is in (the repo's, or the brain's for a brain proposal), by commit (never the worktree, never
+ * files on disk), with no diff driver, text conversion or colour.
  * Everything returned is bounded: the text came from a model that read untrusted sessions.
  */
 

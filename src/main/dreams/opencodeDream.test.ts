@@ -17,6 +17,7 @@ const config = (
     dataDir?: string;
     brainWorktree?: string;
     readOnlyWorktree?: boolean;
+    brainPagesOnly?: boolean;
   } = {},
 ) =>
   JSON.parse(
@@ -351,6 +352,16 @@ describe('dreamEnv', () => {
     expect(decide(permission, 'external_directory', `${BRAIN}/wiki/x.md`)).toBe(
       'allow',
     );
+  });
+
+  it('an ask on a brain proposal may edit brain pages and the data folder only', () => {
+    const c = config({ brainWorktree: BRAIN, brainPagesOnly: true });
+    const { permission } = c;
+    for (const p of ['../brain/wiki/x.md', '../data/adjust.json'])
+      expect(decide(permission, 'edit', p), p).toBe('allow');
+    for (const p of ['README.md', '.apm/rules/a.md', '../brain/index.md'])
+      expect(decide(permission, 'edit', p), p).toBe('deny');
+    expect(decide(permission, 'read', 'src/a.ts')).toBe('allow');
   });
 
   it('opens no brain without a brain worktree', () => {

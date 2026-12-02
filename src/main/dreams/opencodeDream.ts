@@ -99,14 +99,17 @@ function dreamPermission(
   dataDir: string,
   readOnlyWorktree: boolean,
   brainWorktree?: string,
+  brainPagesOnly = false,
 ) {
   const rel = (to: string) => slashes(pathFor(worktree).relative(worktree, to));
   const data = rel(dataDir);
   const abs = (dir: string) => `${slashes(dir).replace(/\/+$/, '')}/**`;
-  // Every path in the worktree, then back out: a path above the worktree or on another drive.
-  const worktreeRules = readOnlyWorktree
-    ? {}
-    : { '**': 'allow', '../**': 'deny', '?:/**': 'deny', '//**': 'deny' };
+  // Every path in the worktree, then back out: a path above the worktree or on another drive. None for the check run
+  // or an ask about a brain proposal.
+  const worktreeRules =
+    readOnlyWorktree || brainPagesOnly
+      ? {}
+      : { '**': 'allow', '../**': 'deny', '?:/**': 'deny', '//**': 'deny' };
   // The brain's pages only: its sources, index, log, schema and own folders are Shellie's to write.
   const brainRules =
     brainWorktree && !readOnlyWorktree
@@ -209,6 +212,8 @@ export function dreamEnv(
     readOnlyWorktree?: boolean;
     /** The brain's worktree of the dream, beside the worktree: read, and its `wiki/` written. */
     brainWorktree?: string;
+    /** An ask about a brain proposal: the brain's `wiki/` and the data folder written, nothing in the worktree. */
+    brainPagesOnly?: boolean;
   },
 ): Record<string, string> {
   const model = checkedModel(o.model);
@@ -234,6 +239,7 @@ export function dreamEnv(
     dataDir,
     o.readOnlyWorktree === true,
     brainWorktree,
+    o.brainPagesOnly === true,
   );
   return {
     ...base,

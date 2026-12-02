@@ -26,6 +26,7 @@ import {
   type DreamProposal,
   DREAM_ASK_MAX,
   DREAM_QUOTE_MAX,
+  type DreamBrainPart,
   type DreamResult,
   type DreamUsage,
   type DreamView,
@@ -44,6 +45,8 @@ import {
 import type { BrainStore } from '../brain/BrainStore';
 import type { Handlers } from '../../shared/ipc';
 import type { AppSettings } from '../../shared/usage';
+import { parsePage } from '../brain/pages';
+import { findSecrets } from '../brain/secrets';
 import { pathExists, removeTree } from '../fsRetry';
 import type { Platform } from '../platform/Platform';
 import { samePath } from '../paths';
@@ -56,7 +59,9 @@ import {
 import type { DreamStore } from './DreamStore';
 import { DREAM_READ_TIMEOUT_MS, proposalDiff, proposalFile } from './dreamDiff';
 import {
+  addedLines,
   authorConfig,
+  brainCommitSubject,
   changedPaths,
   COMMIT_BODY,
   commitSubject,
@@ -122,6 +127,9 @@ export const ASK = {
   noRedo: 'This proposal has no change to put back',
   redo: 'The change could not be put back',
   undo: 'The change could not be taken back',
+  conflict: 'A conflict cannot be changed; drop it or add it to the brain',
+  secret: 'The change holds what looks like a secret',
+  uncited: 'The change took the dream out of a page’s sources',
 } as const;
 /** The note of an ask whose run left none. */
 const NO_NOTE = 'No note';
@@ -453,31 +461,53 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         !samePath(r.brain.worktreePath, path.join(dir, 'brain')))
     )
       throw refuse(MISMATCH);
-    if (!(await pathExists(r.worktreePath))) return { dir, worktree: 'gone' };
+    return {
+      dir,
+      worktree: await liveness(r.worktreePath, r.branch, dir),
+    };
+  };
+
+  /**
+   * Whether `wt` (a worktree of the dream's folder `dir`) is a git worktree of its own on `branch`: `gone` when it is
+   * not (removed, or half removed, where git would walk up into an enclosing repo; no git command then runs with
+   * `wt` as its folder). A real worktree on another branch is refused.
+   */
+  const liveness = async (
+    wt: string,
+    branch: string,
+    dir: string,
+  ): Promise<'live' | 'gone'> => {
+    if (!(await pathExists(wt))) return 'gone';
     const c = configFlags(unattendedConfig(path.join(dir, 'hooks')));
     // Read-only, to learn whether `wt` is a worktree of its own; nothing else runs there unless it is.
     const top = await d.git
-      .run(r.worktreePath, [...c, 'rev-parse', '--show-toplevel'], {
+      .run(wt, [...c, 'rev-parse', '--show-toplevel'], {
         timeoutMs: DREAM_READ_TIMEOUT_MS,
       })
       .then(
         (x) => fs.realpath(x.trim()),
         () => null,
       );
-    const wtReal = await fs.realpath(r.worktreePath).catch(() => null);
+    const wtReal = await fs.realpath(wt).catch(() => null);
     if (top === null || wtReal === null || !samePath(top, wtReal))
-      return { dir, worktree: 'gone' };
+      return 'gone';
     const head = await d.git
-      .run(r.worktreePath, [...c, 'symbolic-ref', '--short', 'HEAD'], {
+      .run(wt, [...c, 'symbolic-ref', '--short', 'HEAD'], {
         timeoutMs: DREAM_READ_TIMEOUT_MS,
       })
       .then(
         (x) => x.trim(),
         () => null,
       );
-    if (head !== r.branch) throw refuse(MISMATCH);
-    return { dir, worktree: 'live' };
+    if (head !== branch) throw refuse(MISMATCH);
+    return 'live';
   };
+
+  /** The brain's worktree of a result `checked` passed (`dir` its folder): `gone` without one, or a brain not known. */
+  const brainLive = async (r: DreamResult, dir: string) =>
+    r.brain && brainMade(r)
+      ? liveness(r.brain.worktreePath, r.brain.branch, dir)
+      : 'gone';
 
   /**
    * The brain side of what the result made: nothing when its brain is no longer known (its folder is then not ours to
@@ -505,10 +535,13 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     const repo = gone ?? repoOf(r.repoId);
     const config = unattendedConfig(path.join(dir, 'hooks'));
     // The commits an ask replaced were kept for the open dream only. Never fails the removal.
-    if (repo && (await pathExists(repo.path)))
-      await forgetCommits(d.git, repo.path, r.id, config).catch((e: unknown) =>
+    const forget = (where: string) =>
+      forgetCommits(d.git, where, r.id, config).catch((e: unknown) =>
         console.error('[dreams] a dream’s kept commits were not forgotten', e),
       );
+    if (repo && (await pathExists(repo.path))) await forget(repo.path);
+    const brain = brainMade(r);
+    if (brain && (await pathExists(brain.dir))) await forget(brain.dir);
     const failure = repo
       ? await removeDream(
           d.git,
@@ -623,6 +656,17 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     return true;
   };
 
+  /** A worktree of the dream and the commit its branch starts from: the repo's, or the brain's. */
+  type Tree = { wt: string; base: string };
+  const repoTree = (r: DreamResult): Tree => ({
+    wt: r.worktreePath,
+    base: r.baseSha,
+  });
+  const brainTree = (b: DreamBrainPart): Tree => ({
+    wt: b.worktreePath,
+    base: b.baseSha,
+  });
+
   /**
    * Whether the branch already is the base plus the kept proposals' changes, one commit each: nothing dropped, or an
    * earlier call rebuilt it and then failed to remove the worktree. Asked in the repo (read-only git, no hooks), so it
@@ -669,15 +713,15 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
   };
 
   /**
-   * The branch as the base plus the kept proposals' commits, in order, with hooks off. On a failure the branch is put
-   * back where it was.
+   * The branch of `t` as its base plus the kept proposals' commits, in order, with hooks off. On a failure the branch
+   * is put back where it was.
    */
   const rebuild = async (
-    r: DreamResult,
+    t: Tree,
     kept: DreamProposal[],
     failed = OPEN_FAILED,
   ) => {
-    const wt = r.worktreePath;
+    const wt = t.wt;
     if (!(await pathExists(wt))) throw refuse(failed);
     let c: string[];
     let tip: string;
@@ -691,7 +735,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       throw refuse(failed);
     }
     try {
-      await d.git.run(wt, [...c, 'reset', '-q', '--hard', r.baseSha]);
+      await d.git.run(wt, [...c, 'reset', '-q', '--hard', t.base]);
       // Nothing kept (every proposal dropped while an ask ran): the base alone.
       if (kept.length > 0)
         await d.git.run(wt, [
@@ -722,8 +766,10 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     quote?: string;
     project: string;
     model: string;
-    /** The folders the run may change, as the settings said when it started. */
+    /** The folders the run may change, as the settings said when it started (`wiki` in the brain for a brain proposal). */
     folders: string[];
+    /** The proposal changes the brain: the run works in the brain's worktree. */
+    brain: boolean;
     stop: AbortController;
     startedAt: number;
     /** What the run did, as far as its events said; filled while it runs. */
@@ -743,31 +789,109 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     return r?.on ? r.folders : [];
   };
 
+  /** What an ask about a brain proposal may change in the brain: its pages, while the repo's brain tick is on. */
+  const brainFoldersOf = (repo: Repo): string[] => {
+    if (repo.connectionId === null) return [];
+    const r = dreamingOf(d.settings.get().dreaming, repo.connectionId).repos[
+      repo.id
+    ];
+    return r?.on && r.brain ? ['wiki'] : [];
+  };
+
+  /** Whether the text of `page` (a `wiki/` file) cites the dream note `note` in its `sources`. */
+  const citesNote = (page: string, text: string, note: string) =>
+    (parsePage(page, text).sources ?? []).some(
+      (x) => x.trim().replace(/^(?:\.\.?\/)+/, '') === note,
+    );
+
   /**
-   * The dream's worktree as the base plus `kept`, with nothing uncommitted left: every untracked and ignored file
-   * removed (first: one in the way of a commit would stop the rebuild), then `rebuild`. Only for a worktree
-   * `checked` found live.
+   * Shellie's own checks of a brain proposal's pages after an ask, as after a dream: no added line looks like a
+   * secret, and a page that cited the dream note (or is new) still does. The fixed phrase it fails for, else null.
    */
-  const cleaned = async (
+  const brainPagesHold = async (
+    b: DreamBrainPart,
+    p: DreamProposal,
+    pages: string[],
+    config: string[],
+  ): Promise<string | null> => {
+    for (const f of pages)
+      if (
+        findSecrets(
+          await addedLines(d.git, b.worktreePath, {
+            base: b.baseSha,
+            file: f,
+            config,
+          }),
+        ).length > 0
+      )
+        return ASK.secret;
+    for (const f of pages.filter((x) => x.endsWith('.md'))) {
+      const now = await fs
+        .readFile(path.join(b.worktreePath, f), 'utf8')
+        .catch(() => null);
+      // A page taken out of the proposal cites nothing.
+      if (now === null || citesNote(f, now, b.note)) continue;
+      const was = await d.git
+        .run(b.worktreePath, [
+          ...configFlags(config),
+          'show',
+          `${p.commit}:${f}`,
+        ])
+        .catch(() => null);
+      if (was === null || citesNote(f, was, b.note)) return ASK.uncited;
+    }
+    return null;
+  };
+
+  /**
+   * Every untracked and ignored file of a worktree of the dream removed; with `head`, its tracked files put back to
+   * its HEAD too.
+   */
+  const scrubbed = async (wt: string, failed: string, head = false) => {
+    const c = configFlags(
+      unattendedConfig(path.join(path.dirname(wt), 'hooks')),
+    );
+    try {
+      await d.git.run(wt, [...c, 'clean', '-q', '-f', '-d', '-x']);
+      if (head) await d.git.run(wt, [...c, 'reset', '-q', '--hard']);
+    } catch (e) {
+      console.error('[dreams] the dream worktree could not be cleaned', e);
+      throw refuse(failed);
+    }
+  };
+
+  /**
+   * A worktree of the dream (`t`) as its base plus `kept`, with nothing uncommitted left: every untracked and ignored
+   * file removed (first: one in the way of a commit would stop the rebuild), then `rebuild`. Only for a worktree
+   * found live.
+   */
+  const cleaned = async (t: Tree, kept: DreamProposal[], failed: string) => {
+    await scrubbed(t.wt, failed);
+    await rebuild(t, kept, failed);
+  };
+
+  /** The brain's kept page proposals: what its worktree and branch are built from (a conflict has no commit). */
+  const pagesOf = (r: DreamResult) =>
+    keptOn(r, 'brain').filter((p) => p.kind !== 'conflict');
+
+  /**
+   * The worktrees as an ask about `p` must find and leave them, with `commit` as `p`'s: for a repo proposal the repo's
+   * built from its kept proposals; for a brain proposal the brain's built from its kept pages, and the repo's as its
+   * branch stands (the agent may only read it).
+   */
+  const putBack = async (
     r: DreamResult,
-    kept: DreamProposal[],
+    p: DreamProposal,
     failed: string,
+    commit = p.commit,
   ) => {
-    const hooks = path.join(path.dirname(r.worktreePath), 'hooks');
-    await d.git
-      .run(r.worktreePath, [
-        ...configFlags(unattendedConfig(hooks)),
-        'clean',
-        '-q',
-        '-f',
-        '-d',
-        '-x',
-      ])
-      .catch((e: unknown) => {
-        console.error('[dreams] the dream worktree could not be cleaned', e);
-        throw refuse(failed);
-      });
-    await rebuild(r, kept, failed);
+    const swap = (x: DreamProposal) => (x.id === p.id ? { ...x, commit } : x);
+    if (p.target !== 'brain' || !r.brain) {
+      await cleaned(repoTree(r), keptOf(r).map(swap), failed);
+      return;
+    }
+    await cleaned(brainTree(r.brain), pagesOf(r).map(swap), failed);
+    await scrubbed(r.worktreePath, failed, true);
   };
 
   /** The repo's kept proposals: what its worktree and branch are built from. */
@@ -817,17 +941,25 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     if (!p || !FULL_SHA.test(p.commit)) return ASK.finish;
     const { dir, worktree } = await checked(repo.id, r);
     if (worktree !== 'live') return ASK.gone;
-    const wt = r.worktreePath;
+    // A brain proposal's commit is made in the brain's worktree and kept in the brain.
+    const b = a.brain ? r.brain : null;
+    const home = b ? brainMade(r)?.dir : repo.path;
+    if (a.brain && (!b || !home || (await brainLive(r, dir)) !== 'live'))
+      return ASK.gone;
+    if (!home) return ASK.finish;
+    const wt = b ? b.worktreePath : r.worktreePath;
     const config = unattendedConfig(path.join(dir, 'hooks'));
     const said = await readNote(r.dataDir);
     // Allowed at the start and still at the end, as in a dream.
-    const still = new Set(foldersOf(repo));
+    const still = new Set(a.brain ? brainFoldersOf(repo) : foldersOf(repo));
     const { allowed, outside } = splitAllowed(
       await changedPaths(d.git, wt, config),
       a.folders.filter((f) => still.has(f)),
     );
     const theirs = new Set(
-      r.proposals.filter((x) => x.id !== p.id).flatMap((x) => x.files),
+      r.proposals
+        .filter((x) => x.id !== p.id && x.target === p.target)
+        .flatMap((x) => x.files),
     );
     const mine = allowed.filter((f) => !theirs.has(f));
     // Not undone one by one: only `mine` goes into the commit, and the rebuild below leaves nothing else.
@@ -836,6 +968,10 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       .slice(0, REVERTED_MAX)
       .map((f) => f.slice(0, REVERTED_PATH_MAX));
     const title = said.title ?? p.title;
+    if (b) {
+      const fails = await brainPagesHold(b, p, mine, config);
+      if (fails) return fails;
+    }
     const made =
       mine.length === 0
         ? 'same'
@@ -843,7 +979,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
             commit: p.commit,
             paths: mine,
             index: path.join(dir, 'adjust.index'),
-            subject: commitSubject(title),
+            subject: b ? brainCommitSubject(title) : commitSubject(title),
             // A fixed line, as for the dream's own commits: the model's words stay on the page.
             body: COMMIT_BODY,
             config,
@@ -880,18 +1016,12 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     };
     // The old commit and the new one are on no branch: kept by a ref each until the dream closes.
     if (made !== 'same')
-      await keepCommits(
-        d.git,
-        repo.path,
-        r.id,
-        [p.commit, made.commit],
-        config,
-      );
+      await keepCommits(d.git, home, r.id, [p.commit, made.commit], config);
     // Which files this ask touched and by how many lines; the change stands without it when git cannot say.
     if (made !== 'same')
       try {
         adjustment.stat = (
-          await proposalDiff(d.git, repo.path, config, made.commit, p.commit)
+          await proposalDiff(d.git, home, config, made.commit, p.commit)
         )
           .slice(0, STAT_MAX)
           .map((f) => ({ path: f.path, added: f.added, removed: f.removed }));
@@ -902,13 +1032,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         );
       }
     // Before anything is stored: a change the branch cannot be built with is no change.
-    await cleaned(
-      r,
-      keptOf(r).map((x) =>
-        x.id === p.id && made !== 'same' ? { ...x, commit: made.commit } : x,
-      ),
-      ASK.apply,
-    );
+    await putBack(r, p, ASK.apply, made === 'same' ? p.commit : made.commit);
     await d.store.updateResult(repo.id, r.id, (x) => {
       const target = x.proposals.find((y) => y.id === p.id);
       if (!target) return;
@@ -918,6 +1042,8 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         target.files = made.files;
         target.title = title;
         target.why = said.why ?? p.why;
+        // Skipped for the page it was: the changed one is tried again on the next Add to the brain.
+        if (target.skipped) delete target.skipped;
       }
       target.adjustments = [
         // The proposal changed again: what was undone before can no longer be put back.
@@ -971,8 +1097,14 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       // The proposal stays as it was; what the run left in the worktree goes (only in a worktree that is the dream's).
       try {
         const cur = d.store.repo(repo.id).result ?? r;
-        if ((await checked(repo.id, cur)).worktree === 'live')
-          await cleaned(cur, keptOf(cur), ASK.finish);
+        const p = cur.proposals.find((x) => x.id === a.proposalId);
+        const { dir, worktree } = await checked(repo.id, cur);
+        if (
+          p &&
+          worktree === 'live' &&
+          (!a.brain || (await brainLive(cur, dir)) === 'live')
+        )
+          await putBack(cur, p, ASK.finish);
       } catch (e) {
         console.error('[dreams] the dream worktree was not put back', e);
       }
@@ -1043,6 +1175,9 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           project: a.project,
           worktree: r.worktreePath,
           dataDir: r.dataDir,
+          ...(a.brain && r.brain
+            ? { brainWorktree: r.brain.worktreePath, brainPagesOnly: true }
+            : {}),
           prompt,
           timeoutMs: DREAM_ADJUST_TIMEOUT_MS,
           signal: a.stop.signal,
@@ -1084,11 +1219,15 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     const p = r.proposals.find((x) => x.id === proposalId);
     if (!p) throw refuse('This dream has no such proposal');
     const { dir } = await checked(repoId, r);
+    // A conflict has no commit: nothing to read.
+    if (p.target === 'brain' && p.kind === 'conflict') return null;
     if (!FULL_SHA.test(p.commit)) throw refuse(MISMATCH);
-    const repo = repoOf(repoId);
-    if (!repo) throw refuse(DIFF_FAILED);
+    // A brain proposal's commit is in the brain: read from the brain's own folder, as the repo's from the repo's.
+    const home =
+      p.target === 'brain' ? brainMade(r)?.dir : repoOf(repoId)?.path;
+    if (!home) throw refuse(DIFF_FAILED);
     return {
-      repoPath: repo.path,
+      repoPath: home,
       config: unattendedConfig(path.join(dir, 'hooks')),
       commit: p.commit,
     };
@@ -1232,6 +1371,12 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     }
   };
 
+  /** Sent, opened as a task, added to the brain, or its side closed: done with it. */
+  const done = (r: DreamResult, p: DreamProposal) =>
+    p.target === 'brain'
+      ? p.skipped === false || Boolean(r.brain?.done)
+      : r.repoDone !== null;
+
   /**
    * Undo puts a proposal back to its newest kept adjustment's `before` and marks that row undone (Redo can put
    * the change back); redo puts the newest undone row's `after` back and refuses a dropped proposal.
@@ -1250,22 +1395,19 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         const p = r.proposals.find((x) => x.id === proposalId);
         if (!p) throw refuse('This dream has no such proposal');
         if (!undo && p.dropped) throw refuse(ASK.dropped);
+        if (done(r, p)) throw refuse(NOT_CHANGEABLE);
         if (asks.has(repoId)) throw refuse(ASK.busy);
         const list = p.adjustments ?? [];
         const at = undo ? undoAt(list) : redoAt(list);
         const to = undo ? list[at]?.before : list[at]?.after;
         if (!to) throw refuse(undo ? ASK.noUndo : ASK.noRedo);
-        const { worktree } = await checked(repoId, r);
+        const { dir, worktree } = await checked(repoId, r);
         if (worktree !== 'live') throw refuse(ASK.gone);
+        if (p.target === 'brain' && (await brainLive(r, dir)) !== 'live')
+          throw refuse(ASK.gone);
         if (!FULL_SHA.test(to.commit)) throw refuse(MISMATCH);
         // The branch first: a state the branch cannot be built with is not stored.
-        await cleaned(
-          r,
-          keptOf(r).map((x) =>
-            x.id === p.id ? { ...x, commit: to.commit } : x,
-          ),
-          label,
-        );
+        await putBack(r, p, label, to.commit);
         await d.store.updateResult(repoId, r.id, (x) => {
           const target = x.proposals.find((y) => y.id === p.id);
           if (!target) return;
@@ -1273,6 +1415,8 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           target.files = to.files;
           target.title = to.title;
           target.why = to.why;
+          // Skipped for the page it was: tried again on the next Add to the brain.
+          if (target.skipped) delete target.skipped;
           target.adjustments = list.map((y, i) =>
             i === at ? { ...y, undone: undo } : y,
           );
@@ -1470,13 +1614,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           const r = openResult(repoId);
           const p = r.proposals.find((x) => x.id === proposalId);
           if (!p) throw refuse('This dream has no such proposal');
-          // Sent, opened as a task, added to the brain, or its side closed: done with it.
-          if (
-            p.target === 'brain'
-              ? p.skipped === false || r.brain?.done
-              : r.repoDone !== null
-          )
-            throw refuse(NOT_CHANGEABLE);
+          if (done(r, p)) throw refuse(NOT_CHANGEABLE);
           await d.store.setDropped(repoId, proposalId, dropped === true);
           d.broadcast();
         }),
@@ -1497,7 +1635,11 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           const r = openResult(repoId);
           const p = r.proposals.find((x) => x.id === proposalId);
           if (!p) throw refuse('This dream has no such proposal');
+          const brain = p.target === 'brain';
+          // A conflict has no page to change: the owner settles it in the brain.
+          if (brain && p.kind === 'conflict') throw refuse(ASK.conflict);
           if (p.dropped) throw refuse(ASK.dropped);
+          if (done(r, p)) throw refuse(NOT_CHANGEABLE);
           if (asks.has(repoId)) throw refuse(ASK.running);
           const repo = repoOf(repoId);
           if (!repo) throw refuse(ASK.start);
@@ -1506,17 +1648,20 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
             repo.connectionId === null
               ? null
               : dreamingOf(d.settings.get().dreaming, repo.connectionId);
-          const folders = foldersOf(repo);
+          const folders = brain ? brainFoldersOf(repo) : foldersOf(repo);
           if (!s || repo.connectionId === null || folders.length === 0)
             throw refuse(ASK.notSetUp);
           if (s.model === null || s.testedModel !== s.model)
             throw refuse(ASK.untested);
-          // Before any git: the record must be the dream's own, and its worktree there to work in.
-          const { worktree } = await checked(repoId, r);
+          // Before any git: the record must be the dream's own, and its worktrees there to work in (the repo's is
+          // where the run starts, also for a brain proposal).
+          const { dir, worktree } = await checked(repoId, r);
           if (worktree !== 'live') throw refuse(ASK.gone);
+          if (brain && (await brainLive(r, dir)) !== 'live')
+            throw refuse(ASK.gone);
           if (!FULL_SHA.test(p.commit)) throw refuse(MISMATCH);
           // The agent reads every kept proposal as it stands, and nothing an earlier run left.
-          await cleaned(r, keptOf(r), ASK.start);
+          await putBack(r, p, ASK.start);
           await fs.rm(path.join(r.dataDir, 'adjust.json'), { force: true });
           const a: Ask = {
             dreamId: r.id,
@@ -1526,6 +1671,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
             project: repo.connectionId,
             model: s.model,
             folders,
+            brain,
             stop: new AbortController(),
             startedAt: now(),
             steps: [],
@@ -1534,6 +1680,15 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           const prompt = adjustPrompt({
             dataDir: r.dataDir,
             folders,
+            ...(brain && r.brain
+              ? {
+                  brain: {
+                    dir: r.brain.worktreePath,
+                    note: r.brain.note,
+                    name: r.brain.brainName,
+                  },
+                }
+              : {}),
             proposal: { title: p.title, why: p.why, files: p.files },
             ask: a.ask,
             quote: a.quote,
@@ -1684,7 +1839,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           // nothing to build in: it goes on only when the branch is built.
           if (!(await built(r, kept, dir))) {
             if (worktree !== 'live') throw refuse(OPEN_FAILED);
-            await rebuild(r, kept);
+            await rebuild(repoTree(r), kept);
           }
           const opened = {
             dreamId: r.id,
@@ -1788,6 +1943,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     'dream:diff': (repoId, proposalId, askAt) =>
       phrased(DIFF_FAILED, async () => {
         const src = await proposalSource(repoId, proposalId);
+        if (!src) return [];
         if (askAt === undefined)
           return proposalDiff(d.git, src.repoPath, src.config, src.commit);
         // One ask's own change: from the proposal as it was before it to what it left.
@@ -1805,7 +1961,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       phrased(DIFF_FAILED, async () => {
         const src = await proposalSource(repoId, proposalId);
         const texts =
-          typeof file === 'string'
+          src && typeof file === 'string'
             ? await proposalFile(
                 d.git,
                 src.repoPath,
@@ -1919,7 +2075,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         const dropped = r.proposals.filter((p) => p.dropped);
         if (kept.length === 0) throw refuse('Nothing left to push');
         if (!(await built(r, kept, dir)))
-          await rebuild(r, kept, PUBLISH_FAILED);
+          await rebuild(repoTree(r), kept, PUBLISH_FAILED);
         const sent = await send({
           repoPath: repo.path,
           worktreePath: r.worktreePath,

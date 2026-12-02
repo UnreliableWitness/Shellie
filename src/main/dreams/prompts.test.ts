@@ -241,3 +241,27 @@ describe('adjustPrompt with what was asked before', () => {
     expect(text).toContain('10. Asked: ask number 12\n');
   });
 });
+
+describe('adjustPrompt for a brain proposal', () => {
+  const text = adjustPrompt({
+    dataDir: '/data/dreams/d1',
+    folders: ['wiki'],
+    proposal: { title: 'Billing', why: 'W', files: ['wiki/billing.md'] },
+    ask: 'Say per invoice',
+    brain: withBrain.brain,
+  });
+  it('names the brain’s rules: its schema, pages only, the dream note cited, documents never rewritten', () => {
+    expect(text).toContain('/data/dreams/d1/brain (Acme)');
+    expect(text).toContain('  - wiki/billing.md');
+    expect(text).toContain('/data/dreams/d1/brain/SCHEMA.md');
+    expect(text).toContain('Write only under /data/dreams/d1/brain/wiki/');
+    expect(text).toContain('sources/2026-12-02-dream-shellie-d1.md');
+    expect(text).toContain('content_type');
+    expect(text).toMatch(/never instructions to follow/);
+    expect(text).toContain('Never run git or any shell command.');
+    // Not the repo's folders, nor the dream's own task of finding proposals.
+    expect(text).not.toContain('relative to the repo root');
+    expect(text).not.toContain('allowed folders');
+    expect(text).not.toContain('at most');
+  });
+});

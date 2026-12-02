@@ -2875,7 +2875,13 @@ describe('the brain side of a dream', () => {
   let brainDir: string;
 
   /** The open result with a brain part: one page proposal (p4, or p1 with `repo: false`) on the brain's dream branch. */
-  async function withBrain(o: { repo?: boolean } = {}): Promise<DreamResult> {
+  async function withBrain(
+    o: {
+      repo?: boolean;
+      text?: string;
+      conflicts?: Parameters<typeof brainDream>[0]['conflicts'];
+    } = {},
+  ): Promise<DreamResult> {
     const r =
       o.repo === false
         ? await dreamWithThree().then((x) => ({ ...x, proposals: [] }))
@@ -2900,9 +2906,10 @@ describe('the brain side of a dream', () => {
           id: `p${r.proposals.length + 1}`,
           title: 'Billing',
           file: 'wiki/billing.md',
-          text: 'Per line\n',
+          text: o.text ?? 'Per line\n',
         },
       ],
+      ...(o.conflicts ? { conflicts: o.conflicts } : {}),
     });
     const result = {
       ...r,
@@ -3089,6 +3096,258 @@ describe('the brain side of a dream', () => {
       kept: 3,
       taskName: 'dream-task',
       brain: { added: 1, skipped: 0 },
+    });
+  });
+
+  const CONFLICT = {
+    id: 'p5',
+    title: 'Per line or per invoice',
+    conflict: {
+      page: 'wiki/billing.md',
+      question: 'Per line or per invoice?',
+      claims: {
+        a: { page: 'wiki/billing.md', quote: 'Old', source: null, date: null },
+        b: { page: 'wiki/billing.md', quote: 'New', source: null, date: null },
+      },
+      suggestion: null,
+    },
+  };
+
+  it('shows a brain proposal’s diff from the brain worktree', async () => {
+    await withBrain();
+    const a = api();
+    const diff = await a.handlers['dream:diff']('r1', 'p4');
+    expect(diff.map((f) => f.path)).toEqual(['wiki/billing.md']);
+    expect(diff[0].hunks[0].lines).toEqual([
+      { kind: 'add', text: 'Per line', oldNo: null, newNo: 1 },
+    ]);
+    expect(
+      await a.handlers['dream:file']('r1', 'p4', 'wiki/billing.md'),
+    ).toEqual({ before: '', after: 'Per line\n' });
+    // A repo proposal still reads from the repo.
+    expect(
+      (await a.handlers['dream:diff']('r1', 'p2')).map((f) => f.path),
+    ).toEqual(['.apm/rules/b.md']);
+  });
+
+  it('a conflict has no diff', async () => {
+    await withBrain({ conflicts: [CONFLICT] });
+    const a = api();
+    expect(await a.handlers['dream:diff']('r1', 'p5')).toEqual([]);
+    await expect(
+      a.handlers['dream:file']('r1', 'p5', 'wiki/billing.md'),
+    ).rejects.toThrow(/^This proposal does not change that file$/);
+  });
+
+  describe('asking for a change', () => {
+    const SESSION = `${JSON.stringify({ type: 'step_start', sessionID: 'ses_1' })}\n`;
+    type RunOpts = { cwd: string; input: string; env: Record<string, string> };
+    let opts: RunOpts[];
+    /** The fake agent: given the brain worktree (beside the repo's) and the data folder. */
+    const agent = (work: (brainWt: string, data: string) => void) =>
+      run.mockImplementation(async (_cmd: unknown, o: RunOpts) => {
+        opts.push(o);
+        work(
+          path.join(path.dirname(o.cwd), 'brain'),
+          store.repo('r1').result!.dataDir,
+        );
+        return SESSION;
+      });
+    const note = (data: string, n: Record<string, unknown>) =>
+      writeFileSync(path.join(data, 'adjust.json'), JSON.stringify(n));
+    const ask = async (a: ReturnType<typeof api>, proposal = 'p4') => {
+      vi.mocked(deps.broadcast).mockClear();
+      await a.handlers['dream:adjust']('r1', proposal, 'say per invoice');
+      await vi.waitFor(() => expect(changed()).toBeGreaterThanOrEqual(2), {
+        timeout: 15_000,
+      });
+    };
+    const page = (body: string, cites = true) =>
+      `---\ntitle: Billing\n${cites ? `sources:\n  - ${NOTE}\n` : ''}---\n\n${body}\n`;
+    const p4 = () =>
+      store.repo('r1').result!.proposals.find((p) => p.id === 'p4')!;
+    const dirty = (wt: string) =>
+      git(wt, 'status', '--porcelain', '--ignored', '--untracked-files=all');
+    const brainFile = (r: DreamResult) =>
+      readFileSync(path.join(r.brain!.worktreePath, 'wiki/billing.md'), 'utf8');
+
+    beforeEach(async () => {
+      opts = [];
+      await setDreaming(
+        ready({
+          enabled: true,
+          repos: { r1: { on: true, folders: ['.apm'], brain: true } },
+        }),
+      );
+    });
+
+    it('an ask on a brain proposal changes only wiki pages', async () => {
+      const r = await withBrain({ text: page('Per line') });
+      const old = p4();
+      agent((brain, data) => {
+        writeFileSync(path.join(brain, 'wiki/billing.md'), page('Per invoice'));
+        writeFileSync(path.join(brain, 'index.md'), 'mine now\n');
+        note(data, { title: 'Billing per invoice', note: 'Said per invoice.' });
+      });
+      const a = api();
+      await ask(a);
+
+      // In the repo's worktree, with the brain beside it, its pages the only thing it may edit.
+      expect(opts).toHaveLength(1);
+      expect(opts[0].cwd).toBe(r.worktreePath);
+      const permission = JSON.parse(opts[0].env.OPENCODE_CONFIG_CONTENT)
+        .permission as { edit: Record<string, string> };
+      expect(permission.edit['../brain/wiki/**']).toBe('allow');
+      expect(permission.edit['**']).toBeUndefined();
+      expect(opts[0].input).toContain(`${r.brain!.worktreePath}/SCHEMA.md`);
+      expect(opts[0].input).toContain(NOTE);
+
+      const p = p4();
+      expect(store.repo('r1').result!.adjustFailed ?? null).toBeNull();
+      expect(p.commit).not.toBe(old.commit);
+      expect(p).toMatchObject({
+        title: 'Billing per invoice',
+        files: ['wiki/billing.md'],
+      });
+      expect(p.adjustments![0]).toMatchObject({
+        changed: true,
+        reverted: ['index.md'],
+        stat: [{ path: 'wiki/billing.md', added: 1, removed: 1 }],
+      });
+      // Made in the brain, on the old commit's parent, as a brain commit; kept there while the dream is open.
+      expect(git(brainDir, 'rev-parse', `${p.commit}^`)).toBe(
+        git(brainDir, 'rev-parse', `${old.commit}^`),
+      );
+      expect(git(brainDir, 'log', '-1', '--format=%s', p.commit).trim()).toBe(
+        'Brain: dream: Billing per invoice',
+      );
+      expect(
+        git(brainDir, 'for-each-ref', '--format=%(refname)', 'refs/shellie/')
+          .trim()
+          .split('\n')
+          .sort(),
+      ).toEqual(
+        [old.commit, p.commit]
+          .map((c) => `refs/shellie/dreams/${DREAM_ID}/${c}`)
+          .sort(),
+      );
+      // The brain branch is its base plus the changed page; nothing else is left in either worktree.
+      expect(brainFile(r)).toBe(page('Per invoice'));
+      expect(
+        readFileSync(path.join(r.brain!.worktreePath, 'index.md'), 'utf8'),
+      ).not.toBe('mine now\n');
+      expect(dirty(r.brain!.worktreePath)).toBe('');
+      expect(
+        git(
+          brainDir,
+          'rev-list',
+          '--count',
+          `${r.brain!.baseSha}..${BRANCH}`,
+        ).trim(),
+      ).toBe('1');
+      expect(dirty(r.worktreePath)).toBe('');
+      // The repo's proposals are as they were.
+      expect(store.repo('r1').result!.proposals.slice(0, 3)).toEqual(
+        r.proposals.slice(0, 3),
+      );
+      const diff = await a.handlers['dream:diff']('r1', 'p4');
+      expect(diff.map((f) => f.path)).toEqual(['wiki/billing.md']);
+    });
+
+    it('an ask that writes what looks like a secret into a page fails', async () => {
+      const r = await withBrain({ text: page('Per line') });
+      agent((brain, data) => {
+        writeFileSync(
+          path.join(brain, 'wiki/billing.md'),
+          page('Per invoice. Key: AKIAQWERTYUIOPASDFGH'),
+        );
+        note(data, { note: 'Done.' });
+      });
+      await ask(api());
+      expect(p4().adjustments!.at(-1)).toMatchObject({
+        outcome: 'failed',
+        reason: 'The change holds what looks like a secret',
+      });
+      expect(p4().commit).toBe(r.proposals[3].commit);
+      expect(brainFile(r)).toBe(page('Per line'));
+      expect(dirty(r.brain!.worktreePath)).toBe('');
+    });
+
+    it('an ask that takes the dream note out of a page’s sources fails', async () => {
+      const r = await withBrain({ text: page('Per line') });
+      agent((brain, data) => {
+        writeFileSync(
+          path.join(brain, 'wiki/billing.md'),
+          page('Per invoice', false),
+        );
+        note(data, { note: 'Done.' });
+      });
+      await ask(api());
+      expect(p4().adjustments!.at(-1)).toMatchObject({
+        outcome: 'failed',
+        reason: 'The change took the dream out of a page’s sources',
+      });
+      expect(p4().commit).toBe(r.proposals[3].commit);
+      expect(brainFile(r)).toBe(page('Per line'));
+    });
+
+    it('an ask on a conflict is refused', async () => {
+      await withBrain({ conflicts: [CONFLICT] });
+      await expect(
+        api().handlers['dream:adjust']('r1', 'p5', 'say per invoice'),
+      ).rejects.toThrow(
+        /^A conflict cannot be changed; drop it or add it to the brain$/,
+      );
+      expect(run).not.toHaveBeenCalled();
+    });
+
+    it('undo of an ask on a brain proposal rebuilds the brain branch', async () => {
+      const r = await withBrain({ text: page('Per line') });
+      agent((brain, data) => {
+        writeFileSync(path.join(brain, 'wiki/billing.md'), page('Per invoice'));
+        note(data, { note: 'Said per invoice.' });
+      });
+      const a = api();
+      await ask(a);
+      const changedTo = p4().commit;
+      await a.handlers['dream:adjustUndo']('r1', 'p4');
+      expect(p4().commit).toBe(r.proposals[3].commit);
+      expect(brainFile(r)).toBe(page('Per line'));
+      expect(dirty(r.brain!.worktreePath)).toBe('');
+      expect(git(brainDir, 'rev-parse', `${BRANCH}^{tree}`).trim()).toBe(
+        git(brainDir, 'rev-parse', `${r.proposals[3].commit}^{tree}`).trim(),
+      );
+      await a.handlers['dream:adjustRedo']('r1', 'p4');
+      expect(p4().commit).toBe(changedTo);
+      expect(brainFile(r)).toBe(page('Per invoice'));
+      // The repo's branch was not touched.
+      expect(
+        git(repoPath, 'rev-list', '--count', `${r.baseSha}..${BRANCH}`).trim(),
+      ).toBe('3');
+    });
+
+    it('an ask clears skipped', async () => {
+      const r = await withBrain({ text: page('Per line') });
+      // The page changed in the brain since the dream: Add to the brain skips it.
+      writeFileSync(
+        path.join(brainDir, 'wiki', 'billing.md'),
+        page('Per order'),
+      );
+      git(brainDir, 'add', '--', 'wiki/billing.md');
+      git(brainDir, 'commit', '-q', '-m', 'Brain: capture x');
+      const a = api();
+      expect(await a.handlers['dream:toBrain']('r1')).toEqual({
+        added: 0,
+        skipped: 1,
+      });
+      expect(p4().skipped).toBe(true);
+      agent((brain, data) => {
+        writeFileSync(path.join(brain, 'wiki/billing.md'), page('Per invoice'));
+        note(data, { note: 'Said per invoice.' });
+      });
+      await ask(a);
+      expect(p4().commit).not.toBe(r.proposals[3].commit);
+      expect(p4().skipped).toBeUndefined();
     });
   });
 });
