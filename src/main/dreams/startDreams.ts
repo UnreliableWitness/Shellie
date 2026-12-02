@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { AttentionState } from '../../shared/attention';
 import {
+  brainTicked,
   dreamingOf,
   projectsOnModel,
   pruneDreaming,
@@ -374,9 +375,11 @@ export async function startDreams(
       ? dreamingOf(d.settings.get().dreaming, project).repos[repoId]
       : undefined;
   };
-  // The repo's brain only with its brain tick on.
-  const brainOf = (repoId: string) =>
-    settingsOf(repoId)?.brain ? d.brainOf(repoId) : null;
+  // The repo's brain only with its brain tick on, confirmed for that very brain.
+  const brainOf = (repoId: string) => {
+    const b = d.brainOf(repoId);
+    return brainTicked(settingsOf(repoId), b?.id ?? null) ? b : null;
+  };
   const runner: DreamRunner = new DreamRunner({
     git: d.git,
     platform: d.platform,
@@ -432,7 +435,7 @@ export async function startDreams(
     sessionsOf,
     codeOf,
     mayBeMerged: mayBe,
-    hasBrain: (repoId) => d.brainOf(repoId) !== null,
+    brainIdOf: (repoId) => d.brainOf(repoId)?.id ?? null,
     limit: checks,
     now,
   });

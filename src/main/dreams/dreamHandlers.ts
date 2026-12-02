@@ -255,7 +255,7 @@ export type DreamHandlerDeps = {
     update(fn: (current: AppSettings) => AppSettings): Promise<AppSettings>;
   };
   /** The brain a repo's dream may update (main: the runner's lookup); null when none, archived or too new. */
-  brainOf: (repoId: string) => { name: string } | null;
+  brainOf: (repoId: string) => { id: string; name: string } | null;
   /** The connection ids that exist: a dream call names one of them. */
   projects: () => string[];
   store: DreamStore;
@@ -395,6 +395,22 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
   };
 
   /** A narrowing that leaves no limit or no repo to dream about switches dreaming off with it. */
+  /**
+   * Each ticked brain marked as confirmed for the project's brain of now: called only where the owner confirmed what
+   * the settings send (a save that widens nothing or was confirmed, and switching on).
+   */
+  const confirmedBrains = (s: DreamingSettings): DreamingSettings => ({
+    ...s,
+    repos: Object.fromEntries(
+      Object.entries(s.repos).map(([id, r]) => [
+        id,
+        r.brain
+          ? { ...r, brainId: d.brainOf(id)?.id ?? null }
+          : { on: r.on, folders: r.folders, brain: false },
+      ]),
+    ),
+  });
+
   const narrowed = (s: DreamingSettings): DreamingSettings => ({
     ...s,
     enabled: s.enabled && canSwitchOn(s) === null,
@@ -1479,7 +1495,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         const brains = Object.fromEntries(
           repos.map((r) => {
             const b = r.orphan ? null : d.brainOf(r.id);
-            return [r.id, b ? { name: b.name } : null];
+            return [r.id, b ? { id: b.id, name: b.name } : null];
           }),
         );
         return {
@@ -1576,9 +1592,14 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
             testedModel: prev.testedModel,
             repos: Object.fromEntries(named),
           };
-          if (prev.enabled && widens(prev, merged) && acknowledged !== true)
+          if (
+            prev.enabled &&
+            widens(prev, merged, d.brainOf) &&
+            acknowledged !== true
+          )
             throw refuse('Confirm the change first');
-          return narrowed(merged);
+          // While dreaming is off nothing is sent: switching on is confirmed with every tick in its sentence.
+          return narrowed(confirmedBrains(merged));
         });
         const wasOn = before.enabled;
         // As `dream:switchOff`: no more calls once dreaming is off or the running dream's repo is unticked.
@@ -1610,7 +1631,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
             const again = canSwitchOn(cur);
             if (again)
               throw refuse(`Dreaming cannot be switched on yet: ${again}`);
-            return { ...cur, enabled: true };
+            return { ...confirmedBrains(cur), enabled: true };
           }));
         });
         if (on) event('dream.enabled', enabledProps(on));

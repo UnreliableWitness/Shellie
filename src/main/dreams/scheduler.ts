@@ -8,6 +8,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
+  brainTicked,
   dreamingOf,
   projectsOnModel,
   type DreamingAll,
@@ -82,8 +83,8 @@ export type DreamSchedulerDeps = {
   codeOf?: (repoId: string, task: TaskSessions) => Promise<TaskCode | null>;
   /** Whether the task may have merged code (its pull request completed or its branch is gone). */
   mayBeMerged?: (repoId: string, taskId: string) => Promise<boolean>;
-  /** Whether the repo's project has a brain. */
-  hasBrain?: (repoId: string) => boolean;
+  /** The id of the repo's project's brain, or null when it has none. */
+  brainIdOf?: (repoId: string) => string | null;
   /** The folders of every brain (archived ones too): the sweep removes the dream worktrees and branches left there. */
   brainDirs?: () => string[];
   /** Whether the project (its connection id) has room under its own daily limit. */
@@ -192,8 +193,11 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
       const brain =
         d.codeOf !== undefined &&
         project !== null &&
-        (dreamingOf(all(), project).repos[repoId]?.brain ?? false) &&
-        (d.hasBrain?.(repoId) ?? false);
+        // A tick confirmed for another brain, or for none, is off.
+        brainTicked(
+          dreamingOf(all(), project).repos[repoId],
+          d.brainIdOf?.(repoId) ?? null,
+        );
       const catchUp = brain && state.brainSince === null;
       const tasks = brain
         ? await brainSessions(

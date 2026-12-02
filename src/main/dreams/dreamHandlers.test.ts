@@ -296,16 +296,16 @@ describe('the brain tick and its notice in dream:get', () => {
     });
 
   it('names the brain a repo may update, and null for a repo without one', async () => {
-    deps.brainOf = (id) => (id === 'r1' ? { name: 'Acme' } : null);
+    deps.brainOf = (id) => (id === 'r1' ? { id: 'b1', name: 'Acme' } : null);
     expect((await api().handlers['dream:get'](P)).brains).toEqual({
-      r1: { name: 'Acme' },
+      r1: { id: 'b1', name: 'Acme' },
     });
     deps.brainOf = () => null;
     expect((await api().handlers['dream:get'](P)).brains).toEqual({ r1: null });
   });
 
   it('the notice shows until the setup was opened', async () => {
-    deps.brainOf = () => ({ name: 'Acme' });
+    deps.brainOf = () => ({ id: 'b1', name: 'Acme' });
     await on(false);
     const h = api().handlers;
     expect((await h['dream:get'](P)).brainNotice).toBe(true);
@@ -318,16 +318,81 @@ describe('the brain tick and its notice in dream:get', () => {
     ['the brain tick is already on', true, 'Acme'],
     ['the repo has no brain', false, null],
   ])('there is no notice when %s', async (_n, brain, name) => {
-    deps.brainOf = () => (name ? { name } : null);
+    deps.brainOf = () => (name ? { id: 'b1', name } : null);
     await on(brain);
     expect((await api().handlers['dream:get'](P)).brainNotice).toBe(false);
   });
 
   it('there is no notice while dreaming is off', async () => {
-    deps.brainOf = () => ({ name: 'Acme' });
+    deps.brainOf = () => ({ id: 'b1', name: 'Acme' });
     await on(false);
     await setDreaming({ ...block(), enabled: false });
     expect((await api().handlers['dream:get'](P)).brainNotice).toBe(false);
+  });
+});
+
+describe('the brain tick is confirmed for one brain', () => {
+  const withTick = (brainId?: string | null, enabled = true) =>
+    ready({
+      enabled,
+      repos: { r1: { on: true, folders: ['.apm'], brain: true, brainId } },
+    });
+  beforeEach(() => {
+    deps.brainOf = () => ({ id: 'b1', name: 'Acme' });
+  });
+
+  it('a confirmed save stores the brain it was confirmed for', async () => {
+    await setDreaming(ready({ enabled: true }));
+    await expect(
+      api().handlers['dream:save'](P, withTick(), false),
+    ).rejects.toThrow('Confirm the change first');
+    await api().handlers['dream:save'](P, withTick(), true);
+    expect(block().repos.r1).toEqual({
+      on: true,
+      folders: ['.apm'],
+      brain: true,
+      brainId: 'b1',
+    });
+    // Saved again for the same brain: nothing to confirm.
+    await api().handlers['dream:save'](
+      P,
+      { ...withTick('b1'), limit: { kind: 'tokens', perDay: 10 } },
+      false,
+    );
+    expect(block().repos.r1.brainId).toBe('b1');
+  });
+
+  it.each([
+    ['another brain', 'b0'],
+    ['older settings without a brain id', undefined],
+  ])('a tick confirmed for %s needs the confirmation again', async (_n, id) => {
+    await setDreaming(withTick(id));
+    await expect(
+      api().handlers['dream:save'](P, withTick(id), false),
+    ).rejects.toThrow('Confirm the change first');
+    // Off in main until then: an ask about a brain proposal may change no page.
+    await api().handlers['dream:save'](P, withTick(id), true);
+    expect(block().repos.r1.brainId).toBe('b1');
+  });
+
+  it('turning the stale tick off is saved at once', async () => {
+    await setDreaming(withTick('b0'));
+    const off = ready({
+      enabled: true,
+      repos: { r1: { on: true, folders: ['.apm'], brain: false } },
+    });
+    await api().handlers['dream:save'](P, off, false);
+    expect(block().repos.r1).toEqual({
+      on: true,
+      folders: ['.apm'],
+      brain: false,
+    });
+  });
+
+  it('switching on confirms the ticks for the brain of now', async () => {
+    await setDreaming(withTick('b0', false));
+    await api().handlers['dream:switchOn'](P, true);
+    expect(block().repos.r1.brainId).toBe('b1');
   });
 });
 

@@ -318,7 +318,10 @@ describe('DreamSetupScreen: changes while off and on', () => {
   });
 });
 
-const ACME = { r1: { name: 'Acme' }, r2: { name: 'Acme' } };
+const ACME = {
+  r1: { id: 'b1', name: 'Acme' },
+  r2: { id: 'b1', name: 'Acme' },
+};
 const repoRow = (repo: string) =>
   screen
     .getByRole('checkbox', { name: repo })
@@ -326,7 +329,9 @@ const repoRow = (repo: string) =>
 
 describe('DreamSetupScreen: the brain tick', () => {
   it('shows the brain tick only for a repo whose project has a brain', async () => {
-    open(viewOf(ready(), { brains: { r1: { name: 'Acme' }, r2: null } }));
+    open(
+      viewOf(ready(), { brains: { r1: { id: 'b1', name: 'Acme' }, r2: null } }),
+    );
     render(<DreamSetupScreen />);
     await screen.findByRole('checkbox', { name: 'portal' });
     expect(
@@ -385,6 +390,56 @@ describe('DreamSetupScreen: the brain tick', () => {
     expect(
       (callsOf(a.calls, 'dream:save')[0][0] as DreamingSettings).repos.r1.brain,
     ).toBe(true);
+  });
+
+  it('a tick confirmed for another brain waits for the confirmation again', async () => {
+    const a = open(
+      viewOf(
+        ready({
+          enabled: true,
+          repos: {
+            r1: { on: true, folders: ['.apm'], brain: true, brainId: 'b0' },
+          },
+        }),
+        { brains: ACME },
+      ),
+    );
+    render(<DreamSetupScreen />);
+    expect(
+      await screen.findByRole('heading', { name: 'Confirm the change' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('portal may now also propose updates to the Acme brain'),
+    ).toBeInTheDocument();
+    await userEvent.click(tick());
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Confirm the change' }),
+    );
+    await waitFor(() =>
+      expect(callsOf(a.calls, 'dream:save')[0][1]).toBe(true),
+    );
+    expect(
+      (callsOf(a.calls, 'dream:save')[0][0] as DreamingSettings).repos.r1.brain,
+    ).toBe(true);
+  });
+
+  it('undoing a tick that waits for its confirmation turns it off', async () => {
+    const a = open(
+      viewOf(
+        ready({
+          enabled: true,
+          repos: { r1: { on: true, folders: ['.apm'], brain: true } },
+        }),
+        { brains: ACME },
+      ),
+    );
+    render(<DreamSetupScreen />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(callsOf(a.calls, 'dream:save')).toHaveLength(1));
+    expect(callsOf(a.calls, 'dream:save')[0][1]).toBe(false);
+    expect(
+      (callsOf(a.calls, 'dream:save')[0][0] as DreamingSettings).repos.r1.brain,
+    ).toBe(false);
   });
 
   it('the sentence names the brain', async () => {

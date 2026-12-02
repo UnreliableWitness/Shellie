@@ -103,6 +103,28 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
 
   const shown = held ?? saved;
   const on = saved.enabled;
+  const brainOf = (id: string) => view.brains[id] ?? null;
+  // A brain tick confirmed for another brain, or for none (older settings), is off in main until confirmed again: it
+  // waits here as a change does, with the line naming the brain.
+  const stale = on && widens(saved, saved, brainOf);
+  const savedJson = JSON.stringify(saved);
+  useEffect(() => {
+    if (stale) setHeld((h) => h ?? saved);
+    // Held again only when the saved settings or the brains change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stale, savedJson]);
+  /** The saved settings with every tick that waits for its confirmation turned off: undoing turns them off. */
+  const withoutStale = (): DreamingSettings => ({
+    ...saved,
+    repos: Object.fromEntries(
+      Object.entries(saved.repos).map(([id, r]) => [
+        id,
+        widens(saved, { ...saved, repos: { [id]: r } }, brainOf)
+          ? { ...r, brain: false }
+          : r,
+      ]),
+    ),
+  });
 
   const [error, setError] = useState<string | null>(null);
   const [ticked, setTicked] = useState(false);
@@ -167,7 +189,7 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
   /** A change: saved at once unless dreaming is on and it widens, then it waits for the owner's tick. */
   const change = async (next: DreamingSettings) => {
     setDroppedNote(null);
-    if (on && widens(saved, next)) {
+    if (on && widens(saved, next, brainOf)) {
       setError(null);
       setHeld(next);
       return;
@@ -448,12 +470,7 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
                 )}
                 {held && (
                   <ul className="dream-adds" aria-label="What this change adds">
-                    {widenings(
-                      saved,
-                      held,
-                      repoName,
-                      (id) => view.brains[id]?.name ?? null,
-                    ).map((line) => (
+                    {widenings(saved, held, repoName, brainOf).map((line) => (
                       <li key={line}>{line}</li>
                     ))}
                   </ul>
@@ -486,6 +503,7 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
                           onClick={() => {
                             setHeld(null);
                             setError(null);
+                            if (stale) void change(withoutStale());
                           }}
                         >
                           Undo

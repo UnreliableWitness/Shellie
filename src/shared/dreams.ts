@@ -58,7 +58,22 @@ export const DreamRepoSchema = z.object({
   folders: z.array(DreamFolderSchema),
   /** The dream may also propose changes to the pages of the project's brain. */
   brain: z.boolean().default(false),
+  /**
+   * The brain (its id) the brain tick was confirmed for; null or missing before a confirmation (settings older than
+   * it have none). A tick confirmed for no brain or another brain is off until confirmed for the project's brain of
+   * now.
+   */
+  brainId: z.string().nullable().optional(),
 });
+export type DreamRepo = z.infer<typeof DreamRepoSchema>;
+
+/** Whether the repo's brain tick holds for the project's brain of now (`brainId`; null when it has none). */
+export function brainTicked(
+  repo: DreamRepo | undefined,
+  brainId: string | null,
+): boolean {
+  return Boolean(repo?.brain) && brainId !== null && repo?.brainId === brainId;
+}
 
 const ModelSchema = z.string().refine(isOpencodeModel, 'a provider/model');
 
@@ -210,8 +225,11 @@ export function widenings(
   prev: DreamingSettings,
   next: DreamingSettings,
   nameOf: (repoId: string) => string = (id) => id,
-  /** The name of the project's brain a repo's dream may update; null when not known (the line is then generic). */
-  brainNameOf: (repoId: string) => string | null = () => null,
+  /**
+   * The project's brain a repo's dream may update; null when not known (the line is then generic). A tick confirmed
+   * for another brain, or for none, is a widening again.
+   */
+  brainOf: (repoId: string) => { id: string; name: string } | null = () => null,
 ): string[] {
   const lines: string[] = [];
   for (const [id, repo] of Object.entries(next.repos)) {
@@ -227,15 +245,18 @@ export function widenings(
       for (const f of repo.folders)
         if (!before.folders.includes(f))
           lines.push(`${nameOf(id)} may now also change ${f}`);
-    if (repo.brain && !(before?.on && before.brain)) {
+    const brain = brainOf(id);
+    const confirmed =
+      before?.on &&
+      before.brain &&
+      (brain === null || before.brainId === brain.id);
+    if (repo.brain && !confirmed)
       // Without a name the line is generic: the tick turning on is a widening whatever the lookup knows.
-      const brain = brainNameOf(id);
       lines.push(
         brain === null
           ? `${nameOf(id)} may now also propose updates to its project's brain`
-          : `${nameOf(id)} may now also propose updates to the ${brain} brain`,
+          : `${nameOf(id)} may now also propose updates to the ${brain.name} brain`,
       );
-    }
   }
   const p = prev.limit;
   const n = next.limit;
@@ -257,8 +278,9 @@ export function widenings(
 export function widens(
   prev: DreamingSettings,
   next: DreamingSettings,
+  brainOf?: (repoId: string) => { id: string; name: string } | null,
 ): boolean {
-  return widenings(prev, next).length > 0;
+  return widenings(prev, next, undefined, brainOf).length > 0;
 }
 
 export function confirmSentence(
@@ -768,7 +790,7 @@ export type DreamView = {
    * The brain a repo's dream may update (its project's, when not archived and not newer than this Shellie); null for a
    * repo without one. Keyed by repo id.
    */
-  brains: Record<string, { name: string } | null>;
+  brains: Record<string, { id: string; name: string } | null>;
   /** Dreaming is on, a repo has a brain with the tick off, and the owner has not yet opened the setup since. */
   brainNotice: boolean;
   /** Newest first. */

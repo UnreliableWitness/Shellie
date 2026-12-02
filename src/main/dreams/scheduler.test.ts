@@ -246,7 +246,14 @@ describe('the dream scheduler', () => {
   it('a merged task without new turns makes the repo ready', async () => {
     setBlock(
       dreaming({
-        repos: { [REPO.id]: { on: true, folders: ['.apm'], brain: true } },
+        repos: {
+          [REPO.id]: {
+            on: true,
+            folders: ['.apm'],
+            brain: true,
+            brainId: 'b1',
+          },
+        },
       }),
     );
     await store.markCovered(REPO.id, { t1: NOW });
@@ -259,7 +266,7 @@ describe('the dream scheduler', () => {
     };
     const codeOf = vi.fn(async () => code);
     deps.sessionsOf = vi.fn(async () => [task('t1')]);
-    start({ codeOf, hasBrain: () => true });
+    start({ codeOf, brainIdOf: () => 'b1' });
     await tick();
     expect(codeOf).toHaveBeenCalledWith(
       REPO.id,
@@ -268,10 +275,46 @@ describe('the dream scheduler', () => {
     expect(fake.calls).toHaveLength(1);
   });
 
+  it.each([
+    ['another brain', 'b0'],
+    ['no brain id (older settings)', undefined],
+  ])(
+    'a brain tick confirmed for %s is off: no merged code is read',
+    async (_n, brainId) => {
+      setBlock(
+        dreaming({
+          repos: {
+            [REPO.id]: { on: true, folders: ['.apm'], brain: true, brainId },
+          },
+        }),
+      );
+      await store.markCovered(REPO.id, { t1: NOW });
+      await store.setBrainSince(REPO.id, '2026-11-30T10:00:00.000Z');
+      const codeOf = vi.fn(async () => ({
+        mergeSha: 'm1',
+        commits: [],
+        stat: '',
+        diff: '',
+      }));
+      deps.sessionsOf = vi.fn(async () => [task('t1')]);
+      start({ codeOf, brainIdOf: () => 'b1' });
+      await tick();
+      expect(codeOf).not.toHaveBeenCalled();
+      expect(fake.calls).toHaveLength(0);
+    },
+  );
+
   it('a merged task whose sessions did not change is still read, through the real filter', async () => {
     setBlock(
       dreaming({
-        repos: { [REPO.id]: { on: true, folders: ['.apm'], brain: true } },
+        repos: {
+          [REPO.id]: {
+            on: true,
+            folders: ['.apm'],
+            brain: true,
+            brainId: 'b1',
+          },
+        },
       }),
     );
     await store.markCovered(REPO.id, { t1: NOW });
@@ -326,7 +369,7 @@ describe('the dream scheduler', () => {
         }));
       },
       codeOf: async () => code,
-      hasBrain: () => true,
+      brainIdOf: () => 'b1',
       mayBeMerged: async () => true,
     });
     await tick();

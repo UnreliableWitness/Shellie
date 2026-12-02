@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  brainTicked,
   redoAt,
   undoAt,
   type DreamAdjustment,
@@ -422,7 +423,7 @@ describe('brain proposals', () => {
         brainOn(false),
         brainOn(true),
         () => 'Portal',
-        () => 'Portal',
+        () => ({ id: 'b1', name: 'Portal' }),
       ),
     ).toEqual(['Portal may now also propose updates to the Portal brain']);
   });
@@ -432,9 +433,47 @@ describe('brain proposals', () => {
         brainOn(true),
         brainOn(false),
         () => 'Portal',
-        () => 'Portal',
+        () => ({ id: 'b1', name: 'Portal' }),
       ),
     ).toEqual([]);
+  });
+  const brainFor = (brainId?: string | null) =>
+    ready({
+      repos: { r1: { on: true, folders: ['.apm'], brain: true, brainId } },
+    });
+  const portal = () => ({ id: 'b1', name: 'Portal' });
+  it('a tick confirmed for this brain widens nothing', () => {
+    expect(
+      widenings(brainFor('b1'), brainFor('b1'), undefined, portal),
+    ).toEqual([]);
+  });
+  it.each([
+    ['another brain', 'b0'],
+    ['no brain', null],
+    ['older settings without one', undefined],
+  ])(
+    'a tick confirmed for %s is a widening again, naming the brain',
+    (_n, id) => {
+      expect(widenings(brainFor(id), brainFor(id), undefined, portal)).toEqual([
+        'r1 may now also propose updates to the Portal brain',
+      ]);
+      expect(widens(brainFor(id), brainFor(id), portal)).toBe(true);
+    },
+  );
+  it('brainTicked holds only for the brain the tick was confirmed for', () => {
+    const r = (brainId?: string | null, brain = true) => ({
+      on: true,
+      folders: [],
+      brain,
+      brainId,
+    });
+    expect(brainTicked(r('b1'), 'b1')).toBe(true);
+    expect(brainTicked(r('b1'), 'b2')).toBe(false);
+    expect(brainTicked(r('b1'), null)).toBe(false);
+    expect(brainTicked(r(undefined), 'b1')).toBe(false);
+    expect(brainTicked(r(null), 'b1')).toBe(false);
+    expect(brainTicked(r('b1', false), 'b1')).toBe(false);
+    expect(brainTicked(undefined, 'b1')).toBe(false);
   });
   it('widens on the brain tick with no name lookup, not when narrowed', () => {
     expect(widens(brainOn(false), brainOn(true))).toBe(true);
