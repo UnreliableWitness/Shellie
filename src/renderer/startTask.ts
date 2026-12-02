@@ -3,7 +3,7 @@ import type { AgentId } from '../shared/agents';
 import { renderBranch } from '../shared/naming';
 import { isGuarded } from '../shared/secrets';
 import { setupTabsFrom } from '../shared/terminals';
-import type { Repo, Task, WorkItemRef } from '../shared/types';
+import type { Connection, Repo, Task, WorkItemRef } from '../shared/types';
 import { api, tryInvoke } from './api';
 import { useStore } from './store';
 
@@ -13,6 +13,22 @@ export function reposForConnection(
   connectionId: string,
 ): Repo[] {
   return repos.filter((r) => r.connectionId === connectionId && !r.discovered);
+}
+
+/**
+ * The repo a Start for this project begins on: the project's default repository (Settings > Project) while it is
+ * still one of its repos, else the first one added.
+ */
+export function startRepoFor(
+  repos: Repo[],
+  connections: Pick<Connection, 'id' | 'defaultRepoId'>[],
+  connectionId: string,
+): Repo | null {
+  const linked = reposForConnection(repos, connectionId);
+  const preferred = connections.find(
+    (c) => c.id === connectionId,
+  )?.defaultRepoId;
+  return linked.find((r) => r.id === preferred) ?? linked[0] ?? null;
 }
 
 /**

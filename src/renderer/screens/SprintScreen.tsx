@@ -31,7 +31,7 @@ import {
 } from '../../shared/sprintTime';
 import { formatDuration, type LocalItemTime } from '../../shared/time';
 import { eur, sprintDates } from '../format';
-import { reposForConnection, useStartTask } from '../startTask';
+import { reposForConnection, startRepoFor, useStartTask } from '../startTask';
 import { activeConnection, useStore } from '../store';
 import { taskStatusOf } from '../taskStatus';
 import {
@@ -338,8 +338,9 @@ function SprintGrid({
 }) {
   const tasks = useStore((s) => s.tasks);
   const repos = useStore((s) => s.repos);
+  const connections = useStore((s) => s.connections);
   const linked = reposForConnection(repos, connectionId);
-  const repoId = linked[0]?.id ?? null;
+  const repoId = startRepoFor(repos, connections, connectionId)?.id ?? null;
   // Totals cover the whole sprint, so a filter never changes a parent's roll-up.
   const times = useMemo(() => sprintTime(allRows, local), [allRows, local]);
   const shown = visibleRows(rows, collapsed).map((r) => ({

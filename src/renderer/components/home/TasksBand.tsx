@@ -9,7 +9,11 @@ import { taskConnectionId } from '../../../shared/workspaces';
 import { eur, formatDuration } from '../../format';
 import { useTaskCosts } from '../../hooks/useTaskCosts';
 import { daysLeft, upNext } from '../../homeView';
-import { reposForConnection, useStartTask } from '../../startTask';
+import {
+  reposForConnection,
+  startRepoFor,
+  useStartTask,
+} from '../../startTask';
 import { useStore } from '../../store';
 import { taskStatusOf } from '../../taskStatus';
 import { track } from '../../telemetry';
@@ -88,8 +92,9 @@ function UpNextRow({
   item: HomeItem;
 }) {
   const repos = useStore((s) => s.repos);
+  const connections = useStore((s) => s.connections);
   const linked = reposForConnection(repos, connectionId);
-  const repoId = linked[0]?.id ?? null;
+  const repoId = startRepoFor(repos, connections, connectionId)?.id ?? null;
   const label = `${item.type} ${item.id} ${item.title}`;
   // Several repos share the project: New task asks which one.
   const { starting, start: startTask } = useStartTask(

@@ -128,6 +128,36 @@ describe('ConnectionStore', () => {
       /Unknown connection/,
     );
   });
+  it('patch sets the default repository and null clears it', async () => {
+    const f = file();
+    const store = new ConnectionStore(f, fakeCrypto());
+    await store.load();
+    const c = await store.save({
+      organizationUrl: 'https://dev.azure.com/unreliablewitness/',
+      project: 'Shellie',
+      pat: 'secret-pat',
+    });
+    expect(c.defaultRepoId).toBeUndefined();
+    expect(
+      (await store.patch(c.id, { defaultRepoId: 'r2' })).defaultRepoId,
+    ).toBe('r2');
+    // Another setting's patch leaves it alone, and it survives a reload.
+    await store.patch(c.id, { writeTimeToAdo: true });
+    const again = new ConnectionStore(f, fakeCrypto());
+    await again.load();
+    expect(again.get(c.id).defaultRepoId).toBe('r2');
+    // A new token saves the connection again and keeps it.
+    const resaved = await again.save({
+      id: c.id,
+      organizationUrl: 'https://dev.azure.com/unreliablewitness/',
+      project: 'Shellie',
+      pat: 'new-pat',
+    });
+    expect(resaved.defaultRepoId).toBe('r2');
+    expect(
+      (await again.patch(c.id, { defaultRepoId: null })).defaultRepoId,
+    ).toBeUndefined();
+  });
   it('reloads from disk and still decrypts', async () => {
     const f = file();
     const a = new ConnectionStore(f, fakeCrypto());

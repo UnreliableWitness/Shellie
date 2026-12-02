@@ -1,7 +1,8 @@
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultSettings } from '../shared/usage';
-import { startTaskFor, useStartTask } from './startTask';
+import type { Repo } from '../shared/types';
+import { startRepoFor, startTaskFor, useStartTask } from './startTask';
 import { useStore } from './store';
 import { installFakeApi, noOverrides } from './test-helpers/fakeApi';
 
@@ -234,5 +235,51 @@ describe('useStartTask', () => {
     expect(go).not.toHaveBeenCalled();
     expect(select).not.toHaveBeenCalled();
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('startRepoFor', () => {
+  const repo = (
+    id: string,
+    connectionId: string | null,
+    discovered = false,
+  ): Repo => ({
+    id,
+    name: id,
+    path: `/src/${id}`,
+    baseBranch: 'main',
+    connectionId,
+    configFound: true,
+    discovered,
+    overrides: {},
+  });
+  const repos = [
+    repo('loose', null),
+    repo('found', 'c1', true),
+    repo('api', 'c1'),
+    repo('web', 'c1'),
+    repo('other', 'c2'),
+  ];
+
+  it("is the project's first added repo without a default", () => {
+    expect(startRepoFor(repos, [{ id: 'c1' }], 'c1')?.id).toBe('api');
+    expect(startRepoFor(repos, [], 'c1')?.id).toBe('api');
+  });
+
+  it("is the project's default repository", () => {
+    expect(
+      startRepoFor(repos, [{ id: 'c1', defaultRepoId: 'web' }], 'c1')?.id,
+    ).toBe('web');
+  });
+
+  it('ignores a default that is gone, discovered or in another project', () => {
+    for (const defaultRepoId of ['ghost', 'found', 'other', 'loose'])
+      expect(startRepoFor(repos, [{ id: 'c1', defaultRepoId }], 'c1')?.id).toBe(
+        'api',
+      );
+  });
+
+  it('is null for a project without repos', () => {
+    expect(startRepoFor(repos, [{ id: 'c3' }], 'c3')).toBeNull();
   });
 });

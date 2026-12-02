@@ -334,6 +334,7 @@ const defaults: FakeHandlers = {
     workItemOnStart: StartSettingsSchema.parse({}),
     writeTimeToAdo: false,
     ...patch,
+    defaultRepoId: patch.defaultRepoId ?? undefined,
   }),
   'secrets:list': () => [],
   'secrets:forget': () => undefined,

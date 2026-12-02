@@ -480,6 +480,53 @@ describe('NewTaskScreen', () => {
     );
   });
 
+  it("starts on the project's default repository, else its first repo, before a repo linked to no project", async () => {
+    installFakeApi({
+      'repos:config': () => config,
+      'workItems:currentIteration': () => null,
+      'workItems:search': () => [],
+    });
+    const api = { ...webshop, id: 'r2', name: 'api', connectionId: 'c1' };
+    const web = { ...webshop, id: 'r3', name: 'web', connectionId: 'c1' };
+    const connection = {
+      id: 'c1',
+      name: 'uw',
+      organizationUrl: 'https://dev.azure.com/unreliablewitness',
+      project: 'Shellie',
+      user: 'D',
+      status: 'ok' as const,
+      checkedAt: null,
+      userUniqueName: null,
+      provider: 'azure-devops' as const,
+      workItemOnStart: {
+        moveToInProgress: true,
+        assignToMe: true,
+        stateOverrides: {},
+      },
+      writeTimeToAdo: false,
+    };
+    // webshop is linked to no project and was added first.
+    useStore.setState({
+      repos: [webshop, api, web],
+      connections: [connection],
+      connectionId: 'c1',
+    });
+    const first = render(<NewTaskScreen />);
+    expect(screen.getByLabelText('Repo')).toHaveValue('r2');
+    first.unmount();
+
+    useStore.setState({
+      connections: [{ ...connection, defaultRepoId: 'r3' }],
+    });
+    const second = render(<NewTaskScreen />);
+    expect(screen.getByLabelText('Repo')).toHaveValue('r3');
+    second.unmount();
+
+    // A repo it was opened with still wins.
+    render(<NewTaskScreen initial={{ repoId: 'r2' }} />);
+    expect(screen.getByLabelText('Repo')).toHaveValue('r2');
+  });
+
   it('returns to the previous page on Cancel', async () => {
     installFakeApi({ 'repos:config': () => config });
     useStore.setState({ screen: { kind: 'settings' }, previous: null });

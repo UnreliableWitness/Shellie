@@ -182,6 +182,7 @@ export class ConnectionStore {
         input.workItemOnStart ?? existing?.workItemOnStart ?? {},
       ),
       writeTimeToAdo: existing?.writeTimeToAdo ?? false,
+      ...(existing?.defaultRepoId && { defaultRepoId: existing.defaultRepoId }),
       tokenCiphertext,
     };
     await this.update((f) => {
@@ -206,6 +207,9 @@ export class ConnectionStore {
       if (workItemOnStart) c.workItemOnStart = workItemOnStart;
       if (patch.writeTimeToAdo !== undefined)
         c.writeTimeToAdo = patch.writeTimeToAdo;
+      if (patch.defaultRepoId === null) delete c.defaultRepoId;
+      else if (patch.defaultRepoId !== undefined)
+        c.defaultRepoId = patch.defaultRepoId;
     });
     return this.get(id);
   }
@@ -284,5 +288,6 @@ function strip(c: Stored): Connection {
     provider: c.provider,
     workItemOnStart: c.workItemOnStart,
     writeTimeToAdo: c.writeTimeToAdo,
+    ...(c.defaultRepoId && { defaultRepoId: c.defaultRepoId }),
   };
 }
