@@ -232,7 +232,7 @@ export const DOCUMENT_SOURCE_TYPES: ReadonlySet<SourceType> = new Set([
  * A finding on a page: Shellie finds `broken-link`, `stale`, `uncaptured`, `frontmatter` and `picture` (on a source)
  * itself on every Health read; `/lint` writes `contradiction` and `scope-change` into state. `orphan` is a kind older lints wrote.
  */
-const BrainFindingSchema = z.object({
+export const BrainFindingSchema = z.object({
   kind: z.enum([
     'contradiction',
     'orphan',

@@ -1016,10 +1016,16 @@ export function createBrainHandlers(
     },
     'brain:answer': async (id, conflictId, text) => {
       const b = live(id);
-      const { state } = await readState(b.path);
-      const f = (state?.findings ?? []).find(
-        (x) => conflictIdOf(x) === conflictId,
-      );
+      const [{ state }, saved] = await Promise.all([
+        readState(b.path),
+        readConflicts(b.path),
+      ]);
+      const f = [
+        ...(state?.findings ?? []),
+        ...(saved.conflicts[conflictId]?.raised
+          ? [saved.conflicts[conflictId].raised.finding]
+          : []),
+      ].find((x) => conflictIdOf(x) === conflictId);
       const question = f ? (conflictOf(f)?.question ?? f.detail) : 'a conflict';
       // A source the settle reads: no capture of its own.
       const r = await addSource(

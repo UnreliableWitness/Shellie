@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import {
+  BrainFindingSchema,
   CONFLICT_KINDS,
   conflictIdOf,
   conflictOf,
@@ -19,6 +20,14 @@ const ConflictsFileSchema = z.object({
   conflicts: z.record(
     z.string(),
     z.object({
+      /** A conflict a dream raised: kept here, since a lint replaces `state.findings`. Lint's finding of the same id wins. */
+      raised: z
+        .object({
+          finding: BrainFindingSchema,
+          by: z.literal('dream'),
+          at: z.string(),
+        })
+        .optional(),
       parked: z.object({ question: z.string(), at: z.string() }).optional(),
       /** Someone's reply, added as a source: the conflict is open again and its settle reads it. */
       answered: z
@@ -86,7 +95,16 @@ export function listConflicts(
   const open: BrainConflicts['open'] = [];
   const parked: BrainConflicts['parked'] = [];
   const seen = new Set<string>();
-  const byNewest = [...findings].sort((a, b) => b.at.localeCompare(a.at));
+  // A raised conflict is one more finding, unless lint has a finding of the same id: that one wins.
+  const inState = new Set(findings.map(conflictIdOf));
+  const raised = Object.values(file.conflicts).flatMap((r) =>
+    r.raised && !inState.has(conflictIdOf(r.raised.finding))
+      ? [r.raised.finding]
+      : [],
+  );
+  const byNewest = [...findings, ...raised].sort((a, b) =>
+    b.at.localeCompare(a.at),
+  );
   for (const f of byNewest) {
     if (!CONFLICT_KINDS.has(f.kind)) continue;
     const id = conflictIdOf(f);
@@ -143,6 +161,33 @@ export function listConflicts(
       ),
     ],
   };
+}
+
+/** Records the conflicts a dream raised (kind `contradiction` or `scope-change`, each with its `conflict`), one commit. */
+export async function raiseConflicts(
+  git: GitClient,
+  dir: string,
+  findings: BrainFinding[],
+  message: string,
+): Promise<void> {
+  const at = new Date().toISOString();
+  await saveConflicts(
+    git,
+    dir,
+    (f) => {
+      const conflicts = { ...f.conflicts };
+      for (const finding of findings) {
+        if (!CONFLICT_KINDS.has(finding.kind) || !conflictOf(finding)) continue;
+        const id = conflictIdOf(finding);
+        conflicts[id] = {
+          ...conflicts[id],
+          raised: { finding, by: 'dream', at },
+        };
+      }
+      return { ...f, conflicts };
+    },
+    message,
+  );
 }
 
 /** Changes the conflicts file and commits it alone, under the brain's git lock, as `message`. */

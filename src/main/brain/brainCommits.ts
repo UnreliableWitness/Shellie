@@ -19,6 +19,8 @@ export const KEEPER_MESSAGE = 'Brain: keeper';
 export const JOIN_MESSAGE = 'Brain: joined';
 export const SHARE_MESSAGE = 'Brain: shared';
 export const LEAVE_MESSAGE = 'Brain: left';
+/** The subject prefix of a commit Shellie makes when the owner adds a dream's proposals to the brain. */
+export const DREAM_PREFIX = 'Brain: dream: ';
 export const SQUASH_MESSAGE = 'Brain: changes since the last send';
 
 /** A job named by its commit subject: its kind, source, and a write's target or a settle's conflict id (`target`). */
@@ -101,4 +103,6 @@ const PERSON_FREE: ReadonlySet<string> = new Set([
   SHARE_MESSAGE,
 ]);
 export const isPersonFree = (subject: string) =>
-  PERSON_FREE.has(subject.trim()) || subject.startsWith(VERIFIED_PREFIX);
+  PERSON_FREE.has(subject.trim()) ||
+  subject.startsWith(VERIFIED_PREFIX) ||
+  subject.startsWith(DREAM_PREFIX);
