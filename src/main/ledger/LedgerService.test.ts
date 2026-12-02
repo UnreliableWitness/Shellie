@@ -505,11 +505,13 @@ describe('LedgerService', () => {
     priceBook.set({
       own: [
         {
-          model: 'claude-fable-5-2',
-          inputPerM: 2,
-          outputPerM: 10,
-          cachedInputPerM: 0.2,
-          cacheWritePerM: 2.5,
+          ...{
+            model: 'claude-fable-5-2',
+            inputPerM: 2,
+            outputPerM: 10,
+            cachedInputPerM: 0.2,
+            cacheWritePerM: 2.5,
+          },
           outputPerM: 20,
         },
       ],

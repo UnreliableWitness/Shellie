@@ -38,7 +38,7 @@ export const ShellieAttention = async () => {
         }
         const child = p.sessionID && children.has(p.sessionID);
         // A subagent's prompt blocks the run, but its status, idle and error events would give a false done.
-        if (child && !/^(permission|question)./.test(event.type)) return;
+        if (child && !/^(permission|question)\./.test(event.type)) return;
         switch (event.type) {
           case 'permission.asked':
             return send('blocked', 'permission', [p.permission, (p.patterns || []).join(' ')].filter(Boolean).join(': '));
