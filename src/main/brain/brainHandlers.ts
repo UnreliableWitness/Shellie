@@ -465,7 +465,7 @@ export async function verifyPage(
     const m = /^---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)/.exec(text);
     if (!m) throw new Error('The page has no frontmatter');
     const eol = text.includes('\r\n') ? '\r\n' : '\n';
-    const lines = m[1].split(/\r?\n/).filter((l) => !/^verified:/.test(l));
+    const lines = m[1].split(/\r?\n/).filter((l) => !l.startsWith('verified:'));
     lines.push(`verified: ${day}`);
     const next = `---${eol}${lines.join(eol)}${eol}---${m[2]}${text.slice(m[0].length)}`;
     // Already verified today, wherever the line sits: nothing to commit.

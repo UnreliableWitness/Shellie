@@ -374,70 +374,64 @@ button.navmark:hover {
 .navmark-merged {
   color: var(--green);
 }
-/* The line by a task row's left edge (rows and rail): busy glides, waiting breathes for 5 minutes, done draws in once,
-   broken stays. It sits in the gutter, clear of the current row's bar at the very edge, so the two never read alike.
-   Nothing moves the row or changes its size; tokens.css stills it all under reduced motion. */
-.navedge {
+/* The glow behind a task row (rows and rail), option C of the task list motion: busy, a faint sheen drifts across the
+   row; waiting, the row warms and cools with amber for 5 minutes, then rests warm; done, the row flashes blue once,
+   then rests faintly blue; broken, a still red tint. It sits under the row's content (the row isolates, the glow is
+   z-index -1) and never moves the row or changes its size; tokens.css stills it all under reduced motion. */
+.navrow,
+.railitem {
+  isolation: isolate;
+}
+.navglow {
   position: absolute;
-  left: 6px;
-  top: 8px;
-  bottom: 8px;
-  width: 2px;
-  border-radius: 2px;
+  inset: 0;
   pointer-events: none;
-  /* Above the rail button that follows it, whose hover and current backgrounds would cover it. */
-  z-index: 1;
+  z-index: -1;
 }
-.navedge-broken {
-  background: var(--red);
+.navglow-broken {
+  background: color-mix(in srgb, var(--red) 8%, transparent);
 }
-.navedge-waits {
-  background: var(--warn);
-  animation: navedge-breathe 3s ease-in-out 100;
+.navglow-waits {
+  background: color-mix(in srgb, var(--warn) 7%, transparent);
+  animation: navglow-warm 3.6s ease-in-out 83;
 }
-.navedge-done {
-  background: var(--link);
-  animation: navedge-draw 1.2s ease-out 1;
+.navglow-done {
+  background: color-mix(in srgb, var(--link) 6%, transparent);
+  animation: navglow-flash 1.6s ease-out 1;
 }
-.navedge-busy {
-  background:
-    linear-gradient(
-        180deg,
-        transparent 0%,
-        color-mix(in srgb, var(--text) 55%, transparent) 50%,
-        transparent 100%
-      )
-      0 0 / 100% 200%,
-    var(--line-strong);
-  animation: navedge-glide 2.6s ease-in-out infinite alternate;
+.navglow-busy {
+  background: linear-gradient(
+      100deg,
+      transparent 30%,
+      color-mix(in srgb, var(--text) 7%, transparent) 50%,
+      transparent 70%
+    )
+    0 0 / 250% 100%;
+  animation: navglow-sweep 4.5s linear infinite;
 }
-@keyframes navedge-breathe {
+@keyframes navglow-warm {
   0%,
   100% {
-    opacity: 1;
+    background-color: color-mix(in srgb, var(--warn) 4%, transparent);
   }
   50% {
-    opacity: 0.35;
+    background-color: color-mix(in srgb, var(--warn) 14%, transparent);
   }
 }
-@keyframes navedge-draw {
+@keyframes navglow-flash {
   from {
-    transform: scaleY(0);
+    background-color: color-mix(in srgb, var(--link) 22%, transparent);
   }
   to {
-    transform: scaleY(1);
+    background-color: color-mix(in srgb, var(--link) 6%, transparent);
   }
 }
-@keyframes navedge-glide {
+@keyframes navglow-sweep {
   from {
-    background-position:
-      0 100%,
-      0 0;
+    background-position: 120% 0;
   }
   to {
-    background-position:
-      0 0,
-      0 0;
+    background-position: -120% 0;
   }
 }
 .ibtn.nav-discard:hover:not(:disabled) {

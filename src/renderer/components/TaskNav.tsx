@@ -86,20 +86,20 @@ function TypeIcon({ task, size = 16 }: { task: TaskView; size?: number }) {
   );
 }
 
-/** The line on the row's left edge: busy, waiting, done or broken (rowEdge). */
+/** The glow behind the row: busy, waiting, done or broken (rowEdge). */
 function useEdge(task: TaskView, signal: TaskSignal | null): RowEdge | null {
   const attention = useStore((s) => s.attention);
   const working = useStore((s) => s.working);
   return rowEdge(task, signal, { attention, working });
 }
 
-/** The line itself; keyed by its kind so a new state starts its animation afresh (done draws in once). */
+/** The glow itself; keyed by its kind so a new state starts its animation afresh (done flashes once). */
 function Edge({ edge }: { edge: RowEdge | null }) {
   if (!edge) return null;
   return (
     <span
       key={edge.kind}
-      className={`navedge navedge-${edge.kind}`}
+      className={`navglow navglow-${edge.kind}`}
       aria-hidden="true"
     />
   );
