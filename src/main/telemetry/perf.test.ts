@@ -70,6 +70,53 @@ describe('PerfStats', () => {
       'push:timeout',
     ]);
   });
+
+  it('gives a failed git sample its error class, and a refused branch -D the outcome expected', async () => {
+    const p = new PerfStats();
+    const gitError = (stderr: string) =>
+      Object.assign(new Error(`git failed: ${stderr}`), { stderr });
+    const fail = (op: string, e: unknown) =>
+      p
+        .time('git.ms', op, async () => {
+          throw e;
+        })
+        .catch(() => undefined);
+    await fail(
+      'branch',
+      gitError(
+        "error: cannot delete branch 'feat/x' used by worktree at '/w/x'",
+      ),
+    );
+    await fail('branch', gitError("error: branch 'feat/x' not found."));
+    await fail(
+      'worktree remove',
+      gitError("error: failed to delete '/w/x': Directory not empty"),
+    );
+    await fail(
+      'worktree remove',
+      Object.assign(new Error('Could not delete /w/x'), { code: 'EBUSY' }),
+    );
+    await fail('fetch', new Error('git fetch timed out'));
+    await fail('status', gitError('fatal: not a git repository'));
+    await fail('branch', gitError('fatal: something else'));
+    await p
+      .time('ipc.ms', 'tasks:list', async () => {
+        throw new Error('not found');
+      })
+      .catch(() => undefined);
+    const { t, metric } = fake();
+    p.report(t);
+    expect(metric.mock.calls.map((c) => c[2])).toEqual([
+      { op: 'branch', outcome: 'expected', errorClass: 'branch-in-use' },
+      { op: 'branch', outcome: 'expected', errorClass: 'not-found' },
+      { op: 'worktree remove', outcome: 'failed', errorClass: 'other' },
+      { op: 'worktree remove', outcome: 'failed', errorClass: 'ebusy' },
+      { op: 'fetch', outcome: 'timeout', errorClass: 'timeout' },
+      { op: 'status', outcome: 'failed', errorClass: 'other' },
+      { op: 'branch', outcome: 'failed', errorClass: 'other' },
+      { op: 'tasks:list', outcome: 'failed' },
+    ]);
+  });
 });
 
 describe('gitOperation', () => {

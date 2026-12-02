@@ -534,6 +534,21 @@ describe('handlers: reopen a finished task', () => {
     expect(hx.store.state.tasks[0].status).toBe('done');
   });
 
+  it('Finish that deletes the branch does not fail when the branch is already gone (#437)', async () => {
+    const hx = await finished(
+      { removeWorktree: false, deleteBranch: true },
+      {},
+      {
+        beforeFinish: (t) => {
+          git(t.worktreePath, 'checkout', '-q', '--detach');
+          git(t.worktreePath, 'branch', '-D', t.branch);
+        },
+      },
+    );
+    expect(hx.store.state.tasks[0].status).toBe('done');
+    expect(existsSync(hx.t.worktreePath)).toBe(true);
+  });
+
   it('Finish keeps the tabs it closed, so Reopen can bring them back', async () => {
     const hx = await finished({ removeWorktree: true, deleteBranch: false });
     expect(hx.store.state.tasks[0]).toMatchObject({
