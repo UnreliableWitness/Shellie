@@ -24,6 +24,7 @@ import { settledWithin } from './dreamRun';
 import type { OpencodeModelList } from './models';
 import { runProps, sendSafely, type DreamEvent } from './dreamTelemetry';
 import { pickMaterial, sessionCount, type TaskSessions } from './material';
+import type { TaskCode } from './taskCode';
 import { nextDream, type ReadyInput, type Wait } from './ready';
 
 export const DREAM_TICK_MS = 60_000;
@@ -67,6 +68,13 @@ export type DreamSchedulerDeps = {
     repoId: string,
     covered?: Record<string, number>,
   ) => Promise<TaskSessions[]>;
+  /**
+   * What the task merged into the repo's PR target, or null. Asked only for repos whose brain tick is on and that
+   * have a brain; the dep itself looks at the task's pull request and branch before running git.
+   */
+  codeOf?: (repoId: string, task: TaskSessions) => Promise<TaskCode | null>;
+  /** Whether the repo's project has a brain. */
+  hasBrain?: (repoId: string) => boolean;
   /** Whether the project (its connection id) has room under its own daily limit. */
   limit: { hasRoom(project: string): boolean };
   /** Sends `dream:changed`. */
@@ -140,8 +148,25 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
     if (k && !fresh && d.now() - k.at < MATERIAL_MS) return k;
     let next: Known;
     try {
-      const covered = d.store.repo(repoId).covered;
-      const m = pickMaterial(await d.sessionsOf(repoId, covered), covered);
+      const state = d.store.repo(repoId);
+      const covered = state.covered;
+      const project = projectOf(repoId);
+      const brain =
+        d.codeOf !== undefined &&
+        project !== null &&
+        (dreamingOf(all(), project).repos[repoId]?.brain ?? false) &&
+        (d.hasBrain?.(repoId) ?? false);
+      // A catch-up (the first dream of a brain) reads every task, covered or not.
+      const catchUp = brain && state.brainSince === null;
+      const tasks = await d.sessionsOf(repoId, catchUp ? undefined : covered);
+      if (brain)
+        for (const t of tasks)
+          t.code = await d.codeOf!(repoId, t).catch(() => null);
+      const m = pickMaterial(tasks, covered, {
+        merged: state.merged,
+        brain,
+        catchUp,
+      });
       const marks = Object.values(m.marks);
       next = {
         at: d.now(),

@@ -45,6 +45,7 @@ const task = (id: string, at = NOW - 60_000): TaskSessions => ({
   createdAt: '2026-11-19T10:00:00.000Z',
   agents: ['claude'],
   sessions: [[{ who: 'Developer', text: 'use the helper', at }]],
+  code: null,
 });
 
 const dreaming = (over: Partial<DreamingSettings> = {}): DreamingSettings => ({
@@ -236,6 +237,31 @@ describe('the dream scheduler', () => {
     scheduler!.materialChanged(REPO.id);
     await tick();
     expect(deps.sessionsOf).toHaveBeenCalledTimes(5);
+  });
+
+  it('a merged task without new turns makes the repo ready', async () => {
+    setBlock(
+      dreaming({
+        repos: { [REPO.id]: { on: true, folders: ['.apm'], brain: true } },
+      }),
+    );
+    await store.markCovered(REPO.id, { t1: NOW });
+    await store.setBrainSince(REPO.id, '2026-11-30T10:00:00.000Z');
+    const code = {
+      mergeSha: 'm1',
+      commits: [],
+      stat: '',
+      diff: '',
+    };
+    const codeOf = vi.fn(async () => code);
+    deps.sessionsOf = vi.fn(async () => [task('t1')]);
+    start({ codeOf, hasBrain: () => true });
+    await tick();
+    expect(codeOf).toHaveBeenCalledWith(
+      REPO.id,
+      expect.objectContaining({ taskId: 't1' }),
+    );
+    expect(fake.calls).toHaveLength(1);
   });
 
   it('asks for the sessions with the repo’s covered marks, so unchanged tasks need not be read', async () => {

@@ -32,6 +32,8 @@ import {
 } from './shared/brainShare';
 import type { UsageEvent } from './shared/usage';
 import type { Task } from './shared/types';
+import type { PulseSnapshot } from './shared/pulse';
+import { connectionProject, taskBrainOf } from './main/brain/context';
 import { brainAskKey, dreamAskKey } from './shared/askProgress';
 import { AskThreadStore } from './main/brain/askThreads';
 import { agentReady, brainTaskId, type Brain } from './shared/brain';
@@ -382,6 +384,12 @@ let dreams: DreamScheduler | null = null;
 let dreamsQuit: Promise<void> | null = null;
 /** When the pulse last refreshed (set where the handlers are made). */
 let pulseLastRefreshAt: () => number | null = () => null;
+/** The pull requests of the tasks as the pulse last saw them (set where the handlers are made). */
+let pulseSnapshot: () => Promise<PulseSnapshot> = async () => ({
+  tasks: {},
+  error: null,
+  checkedAt: null,
+});
 /** The phone reader's push: asked for whenever a brain changes, stopped on quit. */
 let readerBrainChanged: () => void = () => {};
 let stopReader: () => void = () => {};
@@ -1384,9 +1392,12 @@ async function boot(): Promise<void> {
     const handlers = createHandlers({
       dreams: dreamApi,
       opencodeModelsRead: (m) => dreamModels.seen(m),
-      pulseReady: (f) => {
+      pulseReady: (f, snapshot) => {
         pulseLastRefreshAt = f;
+        pulseSnapshot = snapshot;
       },
+      // A pull request may have completed: the repos' material (merged code) is known again.
+      pulseChanged: () => dreams?.materialChanged(),
       brainTerminals,
       brain: {
         store: brains,
@@ -1783,6 +1794,16 @@ async function boot(): Promise<void> {
               { lenient: true },
             )
           ).base,
+        pulse: () => pulseSnapshot(),
+        hasBrain: (repoId) => {
+          const connectionId =
+            repos.list().find((r) => r.id === repoId)?.connectionId ?? null;
+          return (
+            taskBrainOf(brains, connectionId, null, (id) =>
+              connectionProject(connections, id),
+            ) !== null
+          );
+        },
         // Shared with `dream:get`; asked only once the cheap checks pass.
         models: dreamModels,
         idleSeconds: () => powerMonitor.getSystemIdleTime(),

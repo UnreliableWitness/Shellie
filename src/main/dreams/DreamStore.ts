@@ -147,6 +147,20 @@ export class DreamStore {
     });
   }
 
+  /** The merge each task was last dreamt at, so a merge is read once. */
+  markMerged(repoId: string, marks: Record<string, string>): Promise<void> {
+    return this.change(repoId, (r) => {
+      Object.assign(r.merged, marks);
+    });
+  }
+
+  /** When the first dream of the repo's brain read the past work (the catch-up); later dreams are not one. */
+  setBrainSince(repoId: string, at: string): Promise<void> {
+    return this.change(repoId, (r) => {
+      r.brainSince = at;
+    });
+  }
+
   setResult(repoId: string, result: DreamResult | null): Promise<void> {
     return this.change(repoId, (r) => {
       r.result = result;

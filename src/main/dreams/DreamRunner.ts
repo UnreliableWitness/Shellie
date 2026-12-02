@@ -195,7 +195,7 @@ export class DreamRunner {
       project: o.project,
       model: o.model,
       folders: o.folders,
-      material: { tasks: [], marks: {} },
+      material: { tasks: [], marks: {}, mode: 'repo-only', mergedMarks: {} },
       startedAt,
       stop: new AbortController(),
       id: `${dreamDate(startedAt)}-0`,
@@ -210,6 +210,8 @@ export class DreamRunner {
       m.material = pickMaterial(
         await d.sessionsOf(repo.id),
         d.store.repo(repo.id).covered,
+        // Task 7 wires the brain and the catch-up.
+        { merged: d.store.repo(repo.id).merged, brain: false, catchUp: false },
       );
     } catch {
       return this.settle(m, { outcome: 'failed', reason: REASON.sessions });

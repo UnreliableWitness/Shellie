@@ -11,8 +11,11 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { TaskSchema, type Task } from '../../shared/types';
 import { pickMaterial } from './material';
+
+const NO_BRAIN = { merged: {}, brain: false, catchUp: false };
 import {
   changedTaskRepos,
+  dreamCodeOf,
   dreamSessionsOf,
   taskAgentWorking,
   toProjects,
@@ -120,13 +123,21 @@ describe('dreamSessionsOf', () => {
       });
 
     it('is picked again for a developer turn after its mark, and its newest turn is the mark', async () => {
-      const m = pickMaterial(await sessionsAt(T1, T1 + 5000), { oc: T1 });
+      const m = pickMaterial(
+        await sessionsAt(T1, T1 + 5000),
+        { oc: T1 },
+        NO_BRAIN,
+      );
       expect(m.tasks.map((t) => t.taskId)).toEqual(['oc']);
       expect(m.marks).toEqual({ oc: T1 + 5000 });
     });
 
     it('is not picked with turns before its mark only', async () => {
-      const m = pickMaterial(await sessionsAt(T1 - 5000, T1), { oc: T1 });
+      const m = pickMaterial(
+        await sessionsAt(T1 - 5000, T1),
+        { oc: T1 },
+        NO_BRAIN,
+      );
       expect(m.tasks).toEqual([]);
     });
   });
@@ -352,5 +363,36 @@ describe('toProjects', () => {
     await toProjects(s, store({ ...of, repoId: '' }), repos);
     await toProjects(s, store({ ...of, repoId: 'gone' }), repos);
     expect(asked).toEqual([['p2'], ['p1', 'p2'], ['p1', 'p2']]);
+  });
+});
+
+describe('dreamCodeOf', () => {
+  const base = (git: { run: unknown; branchExists: unknown }, t: Task) => ({
+    tasks: () => [t],
+    repos: () => [{ id: 'r1', path: '/nowhere' } as never],
+    git: git as never,
+    baseBranch: async () => 'main',
+    pulse: async () => ({ tasks: {}, error: null, checkedAt: null }),
+    dreamsDir: mkdtempSync(path.join(tmpdir(), 'dream-code-')),
+  });
+
+  it('runs no git for a task whose pull request is not completed and whose branch is there', async () => {
+    const run = vi.fn();
+    const git = { run, branchExists: vi.fn(async () => true) };
+    expect(await dreamCodeOf(base(git, makeTask({})), 'r1', 't')).toBeNull();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('is null, not an error, when git fails', async () => {
+    const git = {
+      run: vi.fn(async () => {
+        throw new Error('secret path /x');
+      }),
+      branchExists: vi.fn(async () => false),
+    };
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(await dreamCodeOf(base(git, makeTask({})), 'r1', 't')).toBeNull();
+    expect(JSON.stringify(log.mock.calls)).not.toContain('secret');
+    log.mockRestore();
   });
 });

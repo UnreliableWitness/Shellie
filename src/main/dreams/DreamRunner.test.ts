@@ -34,6 +34,7 @@ const task = (id: string): TaskSessions => ({
   workItemId: 7,
   createdAt: '2026-11-19T10:00:00.000Z',
   agents: ['opencode'],
+  code: null,
   sessions: [
     [
       { who: 'Developer', text: 'use the helper', at: NOW - 5000 },

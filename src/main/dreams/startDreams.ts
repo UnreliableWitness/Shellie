@@ -4,6 +4,7 @@
  */
 
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import type { AttentionState } from '../../shared/attention';
 import {
   dreamingOf,
@@ -11,10 +12,13 @@ import {
   pruneDreaming,
   splitLegacyDreaming,
 } from '../../shared/dreams';
+import type { PulseSnapshot } from '../../shared/pulse';
 import type { Repo, Task } from '../../shared/types';
+import { HOME_ID } from '../../shared/workspaces';
 import type { OpenCodeReader } from '../budget/openCode';
 import type { TurnAt } from '../sessions/claudeTranscript';
 import { targetBranch } from '../services/azureRepos';
+import type { GitClient } from '../services/GitClient';
 import {
   claudeSessionTurns,
   opencodeSessionTurns,
@@ -22,9 +26,14 @@ import {
 import { claudeSessionIds, hasTab, opencodeDirs } from '../sessions/taskTabs';
 import { DreamRunner, type DreamRunnerDeps } from './DreamRunner';
 import type { DreamStore } from './DreamStore';
+import { unattendedConfig } from './dreamGit';
 import type { limitChecks } from './limit';
 import type { TaskSessions } from './material';
 import { startDreamScheduler, type DreamSchedulerDeps } from './scheduler';
+import { mergedCode, type TaskCode } from './taskCode';
+
+/** The folder (under `dreamsDir`) of the empty hooks a code read's git calls use; a leftover goes in the sweep. */
+const CODE_HOOKS_PREFIX = '.sweep-code-';
 
 const AGENTS = ['claude', 'opencode'] as const;
 /** The tabs that use the owner's agent licences. */
@@ -105,6 +114,7 @@ export async function dreamSessionsOf(
       workItemId: Number.isInteger(id) ? id : null,
       createdAt: t.createdAt,
       agents: AGENTS.filter((a) => hasTab(t, a)),
+      code: null,
       sessions: [
         ...(await claudeSessionTurns(t, read.sessionFile)),
         ...opencodeSessionTurns(
@@ -116,6 +126,60 @@ export async function dreamSessionsOf(
     });
   }
   return out;
+}
+
+/**
+ * What the task merged into the repo's PR target. Git runs only for a task whose pull request completed (the pulse's
+ * snapshot, else the stored one) or whose branch is gone; any failure is null (a fixed phrase is logged, never what
+ * git said or the code).
+ */
+export async function dreamCodeOf(
+  d: {
+    tasks: () => Task[];
+    repos: () => Repo[];
+    git: Pick<GitClient, 'run' | 'branchExists'>;
+    baseBranch: (repo: Repo) => Promise<string>;
+    pulse: () => Promise<PulseSnapshot>;
+    dreamsDir: string;
+  },
+  repoId: string,
+  taskId: string,
+): Promise<TaskCode | null> {
+  const task = d.tasks().find((t) => t.id === taskId && t.repoId === repoId);
+  const repo = d.repos().find((r) => r.id === repoId);
+  if (!task || !repo || !task.branch) return null;
+  let hooks: string | null = null;
+  try {
+    const home = (await d.pulse().catch(() => null))?.tasks[task.id]?.find(
+      (p) => p.workspaceId === HOME_ID,
+    )?.pr;
+    const pr =
+      home?.status === 'completed'
+        ? home
+        : task.pullRequest?.status === 'completed'
+          ? task.pullRequest
+          : null;
+    if (!pr && (await d.git.branchExists(repo.path, task.branch))) return null;
+    await fs.mkdir(d.dreamsDir, { recursive: true });
+    hooks = await fs.mkdtemp(path.join(d.dreamsDir, CODE_HOOKS_PREFIX));
+    const target = await d.baseBranch(repo);
+    for (const targetRef of [`origin/${target}`, target]) {
+      const code = await mergedCode(d.git, repo.path, {
+        targetRef,
+        branch: task.branch,
+        baseSha: task.baseSha,
+        prId: pr?.id ?? task.pullRequest?.id ?? null,
+        config: unattendedConfig(hooks),
+      });
+      if (code) return code;
+    }
+    return null;
+  } catch {
+    console.error('[dreams] the merged code of a task could not be read');
+    return null;
+  } finally {
+    if (hooks) await fs.rm(hooks, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -217,6 +281,10 @@ export async function startDreams(
       sessionFile: (sessionId: string) => string | null;
       /** The repo's configured base (`origin/main`), as a new task starts from it. */
       configBase: (repoPath: string) => Promise<string>;
+      /** The pull requests of the tasks, as the pulse last saw them. */
+      pulse: () => Promise<PulseSnapshot>;
+      /** Whether the repo's project has a brain. */
+      hasBrain: (repoId: string) => boolean;
     },
 ) {
   await d.store.load();
@@ -244,6 +312,12 @@ export async function startDreams(
       },
       covered,
     );
+  // The PR target, as a task's pull request resolves it from its base.
+  const baseBranch = async (repo: { path: string }) =>
+    targetBranch(
+      await d.configBase(repo.path),
+      await d.git.remotes(repo.path).catch(() => []),
+    );
   const runner: DreamRunner = new DreamRunner({
     git: d.git,
     platform: d.platform,
@@ -254,12 +328,7 @@ export async function startDreams(
     sessionModels: (id) => d.reader.sessionModels(id),
     dreamTokens: (since, until) =>
       checks.tokens(runner.running()?.project ?? '', since, until),
-    // The PR target, as a task's pull request resolves it from its base.
-    baseBranch: async (repo) =>
-      targetBranch(
-        await d.configBase(repo.path),
-        await d.git.remotes(repo.path).catch(() => []),
-      ),
+    baseBranch,
     now,
     overLimit: () => {
       const r = runner.running();
@@ -284,6 +353,8 @@ export async function startDreams(
         connectionId,
       })),
     sessionsOf,
+    codeOf: (repoId, t) => dreamCodeOf({ ...d, baseBranch }, repoId, t.taskId),
+    hasBrain: d.hasBrain,
     limit: checks,
     now,
   });
