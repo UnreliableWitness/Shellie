@@ -71,6 +71,58 @@ describe('mergedCode', () => {
     expect(code?.diff).not.toContain('+x');
   });
 
+  it('finds a rebase and fast-forward by patch id (new commits, no merge commit)', async () => {
+    const repo = makeRepo();
+    const base = taskBranch(repo);
+    commitFile(repo, 'c.txt', 'other\n', 'main moves');
+    // What Azure DevOps' rebase and fast-forward does: the task's commits replayed on the target, new shas.
+    git(repo, 'cherry-pick', `${base}..task/1`);
+    const copy = head(repo);
+    commitFile(repo, 'later.txt', 'x\n', 'later');
+    for (const extra of [{}, { baseSha: base }, { prId: 42 }]) {
+      const code = await mergedCode(gc, repo, o(repo, extra));
+      expect(code?.mergeSha).toBe(copy);
+      expect(code?.commits.map((c) => c.subject)).toEqual(['add b', 'add a']);
+      expect(code?.commits[0]?.sha).toBe(copy);
+      expect(code?.diff).toContain('+two');
+      expect(code?.diff).toContain('+one');
+      expect(code?.diff).not.toContain('+other');
+      expect(code?.diff).not.toContain('+x');
+    }
+  });
+
+  it('is null when only some of the task’s commits reached the target', async () => {
+    const repo = makeRepo();
+    taskBranch(repo);
+    git(repo, 'cherry-pick', 'task/1~1');
+    expect(await mergedCode(gc, repo, o(repo))).toBeNull();
+  });
+
+  it('keeps the commits and stat when the diff is too large to read', async () => {
+    const repo = makeRepo();
+    taskBranch(repo);
+    git(repo, 'merge', '-q', '--no-ff', '-m', 'Merge task', 'task/1');
+    const capped = {
+      run: (cwd: string, args: string[], opts?: { timeoutMs?: number }) =>
+        args.includes('diff') &&
+        !args.includes('--stat') &&
+        !args.includes('--numstat')
+          ? Promise.reject(new Error('stdout maxBuffer length exceeded'))
+          : gc.run(cwd, args, opts),
+    };
+    const code = await mergedCode(capped, repo, o(repo));
+    expect(code?.mergeSha).toBe(head(repo));
+    expect(code?.commits.map((c) => c.subject)).toEqual(['add b', 'add a']);
+    expect(code?.stat).toContain('b.txt');
+    expect(code?.diff).toBe('');
+    expect(code?.diffLeftOut).toBe(true);
+    const r = renderCode('Task one', code!, 500_000);
+    expect(r.text).toContain('add b');
+    expect(r.text).toContain('b.txt');
+    expect(r.text).toContain('(diff left out: too large to read)');
+    expect(r.used).toBe(0);
+  });
+
   it('is null for an unmerged branch', async () => {
     const repo = makeRepo();
     taskBranch(repo);

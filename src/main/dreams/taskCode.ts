@@ -11,6 +11,8 @@ export type TaskCode = {
   commits: { sha: string; subject: string; date: string }[];
   stat: string;
   diff: string;
+  /** The diff could not be read (larger than git's output cap, or too slow): only the commits and stat are written. */
+  diffLeftOut?: true;
 };
 
 /** One task's diff in `tasks/<name>.code.md` is cut to this many characters. */
@@ -37,7 +39,9 @@ type Git = Pick<GitClient, 'run'>;
 /**
  * The merged code of the task, or null when it is not merged into `targetRef`. A branch tip (local, else origin's)
  * that is an ancestor of the target is merged (a merge commit or a fast-forward); else a `prId` finds the newest
- * commit on the target whose subject starts `Merged PR <prId>:` (Azure DevOps' merge and squash subject).
+ * commit on the target whose subject starts `Merged PR <prId>:` (Azure DevOps' merge and squash subject); else the
+ * task's commits are looked for on the target by their patch ids (a rebase and fast-forward made new commits with
+ * the same changes and no merge commit).
  */
 export async function mergedCode(
   git: Git,
@@ -104,21 +108,23 @@ export async function mergedCode(
       return { mergeSha, commits, ...(await statAndDiff(run, range)) };
   }
 
-  if (o.prId === null) return null;
-  const found = (
-    await run([
-      'log',
-      '--first-parent',
-      '--format=%H%x00%s',
-      `--grep=^Merged PR ${o.prId}:`,
-      target,
-    ])
-  )
-    .split('\n')
-    .map((l) => l.split('\0'))
-    .find(([, subject]) => subject?.startsWith(`Merged PR ${o.prId}:`));
+  const found =
+    o.prId === null
+      ? undefined
+      : (
+          await run([
+            'log',
+            '--first-parent',
+            '--format=%H%x00%s',
+            `--grep=^Merged PR ${o.prId}:`,
+            target,
+          ])
+        )
+          .split('\n')
+          .map((l) => l.split('\0'))
+          .find(([, subject]) => subject?.startsWith(`Merged PR ${o.prId}:`));
   const sha = found?.[0];
-  if (!sha) return null;
+  if (!sha) return tip ? rebased(run, attempt, tip, target, o.baseSha) : null;
   const range = `${sha}^1..${sha}`;
   try {
     return {
@@ -128,6 +134,54 @@ export async function mergedCode(
     };
   } catch {
     // A root commit has no first parent.
+    return null;
+  }
+}
+
+/**
+ * A task rebased onto the target and fast-forwarded there: every commit of the branch has a commit with the same
+ * patch id on the target since they parted, and those copies follow one another on the target's first-parent line.
+ * The newest copy is the merge; the copies are the commits. Null when any of that does not hold.
+ */
+async function rebased(
+  run: (args: string[]) => Promise<string>,
+  attempt: (args: string[]) => Promise<string | null>,
+  tip: string,
+  target: string,
+  baseSha: string | null,
+): Promise<TaskCode | null> {
+  const parted = ((await attempt(['merge-base', tip, target])) ?? '').trim();
+  if (!parted) return null;
+  // `git cherry <upstream> <head> <limit>`: each commit of limit..head, `-` when upstream has one with its patch id.
+  const marks = async (upstream: string, head: string, limit: string) =>
+    ((await attempt(['cherry', upstream, head, limit])) ?? '')
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => ({ same: l.startsWith('-'), sha: l.slice(2).trim() }));
+  const mine = await marks(target, tip, baseSha ?? parted);
+  if (mine.length === 0 || mine.some((c) => !c.same)) return null;
+  const copies = new Set(
+    (await marks(tip, target, parted)).filter((c) => c.same).map((c) => c.sha),
+  );
+  if (copies.size === 0) return null;
+  // Newest first, as the target's line has them; they must be next to one another there.
+  const line = (
+    await run(['rev-list', '--first-parent', `${parted}..${target}`])
+  )
+    .split('\n')
+    .filter(Boolean);
+  const at = line.flatMap((c, i) => (copies.has(c) ? [i] : []));
+  if (at.length !== copies.size || at[at.length - 1] - at[0] !== at.length - 1)
+    return null;
+  const mergeSha = line[at[0]];
+  const range = `${line[at[at.length - 1]]}^1..${mergeSha}`;
+  try {
+    return {
+      mergeSha,
+      commits: await commitList(run, range),
+      ...(await statAndDiff(run, range)),
+    };
+  } catch {
     return null;
   }
 }
@@ -148,7 +202,7 @@ async function commitList(
 async function statAndDiff(
   run: (args: string[]) => Promise<string>,
   range: string,
-): Promise<{ stat: string; diff: string }> {
+): Promise<Pick<TaskCode, 'stat' | 'diff' | 'diffLeftOut'>> {
   const flags = [
     '--no-ext-diff',
     '--no-textconv',
@@ -161,16 +215,21 @@ async function statAndDiff(
     .split('\0')
     .filter((e) => e.startsWith('-\t-\t'))
     .map((e) => `:(exclude,literal)${e.slice(4)}`);
-  const diff = await run([
-    'diff',
-    ...flags,
-    range,
-    '--',
-    '.',
-    ...DIFF_EXCLUDES,
-    ...binaries,
-  ]);
-  return { stat, diff };
+  try {
+    const diff = await run([
+      'diff',
+      ...flags,
+      range,
+      '--',
+      '.',
+      ...DIFF_EXCLUDES,
+      ...binaries,
+    ]);
+    return { stat, diff };
+  } catch {
+    // Larger than git's output cap, or too slow: the commits and the stat still tell the dream what was merged.
+    return { stat, diff: '', diffLeftOut: true };
+  }
 }
 
 /**
@@ -202,6 +261,10 @@ export function renderCode(
     '',
   ];
   const limit = Math.min(CODE_TASK_MAX, room);
+  if (code.diffLeftOut) {
+    lines.push('(diff left out: too large to read)');
+    return { text: `${lines.join('\n')}\n`, used: 0 };
+  }
   if (room < MIN_ROOM) {
     lines.push('(diff left out: too much code tonight)');
     return { text: `${lines.join('\n')}\n`, used: 0 };
