@@ -80,7 +80,14 @@ import {
   sessionOf,
   settledWithin,
 } from './dreamRun';
-import { enabledProps, sendSafely, type DreamEvent } from './dreamTelemetry';
+import {
+  enabledProps,
+  resultProps,
+  sendSafely,
+  toBrainOutcome,
+  toBrainProps,
+  type DreamEvent,
+} from './dreamTelemetry';
 import { hasPrice } from './limit';
 import type { OpencodeModelList } from './models';
 import { dreamArgs, dreamEnv, otherModels } from './opencodeDream';
@@ -291,7 +298,7 @@ export type DreamHandlerDeps = {
   /** Told what a repo's ask is doing while its run is under way (`ask:progress`). */
   progress?: (repoId: string, p: AskProgress) => void;
   now?: () => number;
-  /** `dream.enabled`, `dream.switched_off`, `dream.test`, `dream.result`, `dream.adjust` (`docs/telemetry.md`); none when absent. */
+  /** `dream.enabled`, `dream.switched_off`, `dream.test`, `dream.result`, `dream.adjust`, `dream.to_brain` (`docs/telemetry.md`); none when absent. */
   event?: DreamEvent;
 };
 
@@ -411,11 +418,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       dropped: r.proposals.length,
       taskName: null,
     });
-    event('dream.result', {
-      kept: 0,
-      dropped: r.proposals.length,
-      outcome: 'discarded',
-    });
+    event('dream.result', resultProps(r, 0, r.proposals.length, 'discarded'));
   };
 
   const openResult = (repoId: string): DreamResult => {
@@ -611,11 +614,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       ...brainCounts(r),
     });
     await d.store.setResult(repoId, null);
-    event('dream.result', {
-      kept,
-      dropped: rejected.length,
-      outcome: 'discarded',
-    });
+    event('dream.result', resultProps(r, kept, rejected.length, 'discarded'));
     d.broadcast();
   };
 
@@ -653,11 +652,10 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       done?.as !== 'task',
       'The dream could not be removed',
     ).catch(() => undefined);
-    event('dream.result', {
-      kept,
-      dropped: dropped.length,
-      outcome: done?.as ?? 'brain',
-    });
+    event(
+      'dream.result',
+      resultProps(r, kept, dropped.length, done?.as ?? 'brain'),
+    );
     return true;
   };
 
@@ -1851,11 +1849,32 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
                 repo.name,
               );
             } catch (e) {
+              event(
+                'dream.to_brain',
+                toBrainProps(
+                  e instanceof ToBrainRefused
+                    ? toBrainOutcome(e.message)
+                    : 'failed',
+                ),
+              );
               if (e instanceof ToBrainRefused) throw refuse(e.message);
               throw e;
             }
             const added = new Set(out.added);
             const skipped = new Set(out.skipped);
+            event(
+              'dream.to_brain',
+              toBrainProps('added', {
+                added: out.added.length,
+                skipped: out.skipped.length,
+                conflicts: r.proposals.filter(
+                  (p) =>
+                    p.target === 'brain' &&
+                    p.kind === 'conflict' &&
+                    added.has(p.id),
+                ).length,
+              }),
+            );
             await d.store.updateResult(repoId, r.id, (x) => {
               for (const p of x.proposals)
                 if (added.has(p.id)) p.skipped = false;
@@ -1941,11 +1960,10 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           // The result goes and its branch is remembered in one write: until a task is made from it (also after a
           // restart), Dreams offers to make it.
           await d.store.openedAsTask(repoId, opened);
-          event('dream.result', {
-            kept: kept.length,
-            dropped: dropped.length,
-            outcome: 'task',
-          });
+          event(
+            'dream.result',
+            resultProps(r, kept.length, dropped.length, 'task'),
+          );
           d.broadcast();
           return { branch: r.branch };
         }),
@@ -2172,11 +2190,10 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         // The branch is on the remote: the local one goes with the worktree and the data. Best effort: what a
         // locked file keeps here, the sweep at the next launch removes (no open result names it any more).
         await removeResult(r, dir, true, PUBLISH_FAILED).catch(() => undefined);
-        event('dream.result', {
-          kept: kept.length,
-          dropped: dropped.length,
-          outcome: sent.as,
-        });
+        event(
+          'dream.result',
+          resultProps(r, kept.length, dropped.length, sent.as),
+        );
         d.broadcast();
         return { ...sent, branch: r.branch };
       }),

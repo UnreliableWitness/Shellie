@@ -1736,7 +1736,16 @@ describe('telemetry', () => {
     await a.handlers['dream:drop']('r1', 'p2', true);
     await a.handlers['dream:openAsTask']('r1');
     expect(events()).toEqual([
-      ['dream.result', { kept: 2, dropped: 1, outcome: 'task' }],
+      [
+        'dream.result',
+        {
+          kept: 2,
+          dropped: 1,
+          outcome: 'task',
+          brainProposals: 0,
+          brainKept: 0,
+        },
+      ],
     ]);
     safe(events()[0][1]);
   });
@@ -1745,7 +1754,16 @@ describe('telemetry', () => {
     await dreamWithThree();
     await api().handlers['dream:discard']('r1');
     expect(events()).toEqual([
-      ['dream.result', { kept: 0, dropped: 3, outcome: 'discarded' }],
+      [
+        'dream.result',
+        {
+          kept: 0,
+          dropped: 3,
+          outcome: 'discarded',
+          brainProposals: 0,
+          brainKept: 0,
+        },
+      ],
     ]);
   });
 });
@@ -3102,6 +3120,30 @@ describe('the brain side of a dream', () => {
       path.dirname(r.worktreePath),
     );
     expect(store.repo('r1').rejections).toHaveLength(4);
+  });
+
+  it('Add to the brain sends dream.to_brain with counts and an outcome only', async () => {
+    deps.event = vi.fn();
+    await withBrain();
+    const a = api();
+    const live = brainRec!;
+    brainRec = { ...live, archived: true };
+    await expect(a.handlers['dream:toBrain']('r1')).rejects.toThrow();
+    brainRec = live;
+    await a.handlers['dream:toBrain']('r1');
+    const sent = (deps.event as ReturnType<typeof vi.fn>).mock.calls.filter(
+      ([n]) => n === 'dream.to_brain',
+    );
+    expect(sent[1][1]).toMatchObject({ outcome: 'added' });
+    expect(Object.keys(sent[1][1]).sort()).toEqual(
+      ['added', 'conflicts', 'outcome', 'skipped'].sort(),
+    );
+    expect(sent[0][1]).toEqual({
+      added: 0,
+      skipped: 0,
+      conflicts: 0,
+      outcome: 'gone',
+    });
   });
 
   it('Add to the brain on a brain that is gone refuses', async () => {

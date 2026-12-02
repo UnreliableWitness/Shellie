@@ -46,6 +46,7 @@ import {
   pickMaterial,
   sessionCount,
   writeMaterial,
+  type DreamMode,
   type Material,
   type PickOptions,
   type TaskSessions,
@@ -128,6 +129,8 @@ type DreamOptions = {
   folders: string[];
   signal: AbortSignal;
   project: string;
+  /** Told what the dream read, once picked (for its telemetry). */
+  onMaterial?: (m: { mode: DreamMode; withCode: number }) => void;
 };
 type Running = {
   repoId: string;
@@ -250,6 +253,10 @@ export class DreamRunner {
     } catch {
       return this.settle(m, { outcome: 'failed', reason: REASON.sessions });
     }
+    o.onMaterial?.({
+      mode: m.material.mode,
+      withCode: m.material.tasks.filter((t) => t.code !== null).length,
+    });
     if (m.material.tasks.length === 0) return { outcome: 'nothing' };
 
     const stop = m.stop;

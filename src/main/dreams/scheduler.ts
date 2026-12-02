@@ -23,7 +23,12 @@ import type { DreamStore } from './DreamStore';
 import { DREAM_TEST_PREFIX, removeDream, unattendedConfig } from './dreamGit';
 import { settledWithin } from './dreamRun';
 import type { OpencodeModelList } from './models';
-import { runProps, sendSafely, type DreamEvent } from './dreamTelemetry';
+import {
+  runProps,
+  sendSafely,
+  type DreamEvent,
+  type RunMaterial,
+} from './dreamTelemetry';
 import { pickMaterial, sessionCount, type TaskSessions } from './material';
 import type { TaskCode } from './taskCode';
 import { nextDream, type ReadyInput, type Wait } from './ready';
@@ -300,6 +305,7 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
     model: string,
     startedAt: number,
     out: Awaited<ReturnType<DreamRunner['dream']>>,
+    read?: RunMaterial,
   ) => {
     // The journal line the runner wrote for this dream, when it wrote one: newest first, at or after the start.
     const entry =
@@ -307,7 +313,11 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
         .journal()
         .find((e) => e.repoId === repoId && Date.parse(e.at) >= startedAt) ??
       null;
-    sendSafely(d.event, 'dream.run', runProps(out, entry, d.now() - startedAt));
+    sendSafely(
+      d.event,
+      'dream.run',
+      runProps(out, entry, d.now() - startedAt, read),
+    );
     if (out.outcome !== 'wrong-model') return;
     await serial(() =>
       switchOffModel({
@@ -407,14 +417,18 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
     const model = s.model;
     const stop = new AbortController();
     const startedAt = d.now();
+    let read: RunMaterial | undefined;
     const done = d.runner
       .dream(repo, {
         model,
         folders: cfg.folders,
         signal: stop.signal,
         project,
+        onMaterial: (m) => {
+          read = m;
+        },
       })
-      .then((out) => finished(repoId, project, model, startedAt, out))
+      .then((out) => finished(repoId, project, model, startedAt, out, read))
       .catch((e: unknown) =>
         console.error('[dreams] the dream did not settle', e),
       )

@@ -216,3 +216,26 @@ Brain · Portal brain · 3 kept                          [Add 3 to the brain]
 - Only merged code counts as true for the brain.
 - Pages cite a short dream note in `sources/` with only the evidence, not full digests or diffs.
 - A contradicted page that rests on a customer document becomes a conflict to settle; work-made pages are fixed.
+
+## Changed during the build
+
+Rulings made while building that change what the spec above says:
+
+- **Brain asks** (section 4): the ask run starts in the repo worktree as the spec says, but once the repo's worktree
+  is gone (after Open as a task, while brain proposals wait) it starts in the brain worktree, with edits under
+  `wiki/` only.
+- **Add to the brain** (section 5): the kept pages' changes are applied as patches to the index and files
+  (`git apply --check --index`), not cherry-picked, so the brain's HEAD moves once, at the dream commit, and a shared
+  brain's push never sees a temporary commit. A change already in the brain counts as added.
+- **Close the brain part** (section 5): when every brain proposal is dropped, the Add button reads "Close the brain
+  part" and closes that side; dropping the last one does not close it, so Undo stays.
+- **Conflicts** (section 4): written by Shellie in the add commit into `brain/conflicts.json` under `raised`, not
+  through a separate commit; Settle and Health list them with `/lint`'s.
+- **The launch sweep** (section 5) removes a brain dream branch that no open result names without needing the
+  dream's folder.
+- **Commit evidence** (section 5) is shown as text (short hash, subject, task), with no link opening the commit's
+  diff.
+- **Brain-only dreams** do not advance the turn marks, so the rules side still reads those turns.
+- **Dream note on asks:** a change from an ask that takes the dream note out of a page's sources fails.
+- **Telemetry** (section 6): also `dream.run` gains `mode` and `withCode`, and `dream.result` has the outcome
+  `brain`.

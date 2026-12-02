@@ -77,6 +77,7 @@ function fakeRunner() {
     dream: (repo, o) => {
       calls.push({ repoId: repo.id, signal: o.signal, model: o.model });
       projects.push(o.project);
+      o.onMaterial?.({ mode: 'both', withCode: 2 });
       current = {
         repoId: repo.id,
         project: o.project,
@@ -965,12 +966,21 @@ describe('telemetry', () => {
   /** The keys, and the value types: an outcome from the fixed list and counts. Never a model, repo or path. */
   const safeRun = (p: Record<string, unknown>) => {
     expect(Object.keys(p).sort()).toEqual(
-      ['droppedByCheck', 'ms', 'outcome', 'proposals'].sort(),
+      [
+        'droppedByCheck',
+        'mode',
+        'ms',
+        'outcome',
+        'proposals',
+        'withCode',
+      ].sort(),
     );
     expect(OUTCOMES.has(p.outcome as string)).toBe(true);
     expect(typeof p.ms).toBe('number');
     expect(typeof p.proposals).toBe('number');
     expect(typeof p.droppedByCheck).toBe('number');
+    expect(['both', 'brain-only', 'repo-only']).toContain(p.mode);
+    expect(typeof p.withCode).toBe('number');
   };
   const result = (): DreamResult => ({
     id: '2026-11-20-1',
@@ -1017,6 +1027,8 @@ describe('telemetry', () => {
       ms: expect.any(Number),
       proposals: 2,
       droppedByCheck: 1,
+      mode: 'both',
+      withCode: 2,
     });
     // vi.waitFor moves the fake clock on a little while it waits.
     expect(props.ms).toBeGreaterThanOrEqual(90_000);
