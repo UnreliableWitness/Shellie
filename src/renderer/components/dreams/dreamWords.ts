@@ -2,6 +2,7 @@ import type {
   DreamJournalEntry,
   DreamProposal,
   DreamProposalKind,
+  DreamResult,
   DreamView,
   DreamWait,
 } from '../../../shared/dreams';
@@ -131,23 +132,32 @@ export function journalLine(e: DreamJournalEntry): string {
   const n = plural(e.proposals, 'proposal');
   switch (e.outcome) {
     case 'proposed': {
-      if (e.closed?.as === 'discarded') return `${n} · discarded`;
+      // What went to the brain, named after the repo's side.
+      const added = e.closed?.brain?.added ?? 0;
+      const brain = added > 0 ? ` · ${added} added to the brain` : '';
+      const dropped =
+        e.closed && e.closed.dropped > 0
+          ? ` · ${e.closed.dropped} dropped`
+          : '';
+      if (e.closed?.as === 'discarded')
+        return added > 0
+          ? `${n} · ${added} added to the brain · the rest discarded`
+          : `${n} · discarded`;
+      if (e.closed?.as === 'brain')
+        return `${n} · ${added} added to the brain${dropped}`;
       if (e.closed?.as === 'pr' || e.closed?.as === 'pushed') {
+        // With the brain's part after it the line is long enough without "created".
         const how =
           e.closed.as === 'pr' && e.closed.pr
-            ? `pull request !${e.closed.pr.id} created`
+            ? `pull request !${e.closed.pr.id}${brain ? '' : ' created'}`
             : `branch ${e.closed.branch ?? ''} pushed`.replace('  ', ' ');
-        const dropped =
-          e.closed.dropped > 0 ? ` · ${e.closed.dropped} dropped` : '';
-        return `${n} · ${e.closed.kept} kept, ${how}${dropped}`;
+        return `${n} · ${e.closed.kept} kept, ${how}${brain}${dropped}`;
       }
       if (e.closed) {
         const task = e.closed.taskName
           ? `opened as task “${e.closed.taskName}”`
           : 'opened as a task';
-        const dropped =
-          e.closed.dropped > 0 ? ` · ${e.closed.dropped} dropped` : '';
-        return `${n} · ${e.closed.kept} kept, ${task}${dropped}`;
+        return `${n} · ${e.closed.kept} kept, ${task}${brain}${dropped}`;
       }
       const checked =
         e.removedByCheck > 0
@@ -248,7 +258,7 @@ export const KIND_LABEL: Record<DreamProposalKind, string> = {
   'changed-agent': 'Changed agent',
   'new-page': 'New page',
   'changed-page': 'Changed page',
-  'fix-page': 'Fixed page',
+  'fix-page': 'Fixes page',
   conflict: 'Conflict',
 };
 
@@ -285,6 +295,19 @@ export function proposalLine(
     ...(working ? ['working'] : []),
   ].join(' · ');
 }
+
+/** Whether a proposal was taken already: its repo side was sent, or it was added to the brain. Main's `done`. */
+export const taken = (
+  r: Pick<DreamResult, 'repoDone' | 'brain'>,
+  p: Pick<DreamProposal, 'target' | 'skipped'>,
+): boolean =>
+  p.target === 'brain'
+    ? p.skipped === false || Boolean(r.brain?.done)
+    : r.repoDone !== null;
+
+/** The proposals of a result that still wait for the owner, in its order (dropped ones too). */
+export const untaken = (r: DreamResult): DreamProposal[] =>
+  r.proposals.filter((p) => !taken(r, p));
 
 /** The line under the proposals when the dream's own check removed ideas; null when it removed none. */
 export function checkLine(removedByCheck: number): string | null {

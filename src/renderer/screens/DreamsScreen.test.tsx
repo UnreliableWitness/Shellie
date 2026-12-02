@@ -174,6 +174,26 @@ describe('DreamsScreen: on', () => {
     expect(useStore.getState().screen).toEqual({ kind: 'dream', repoId: 'r2' });
   });
 
+  it('names only what still waits in a result whose pull request was made', async () => {
+    const v = withResults();
+    const res = v.repos[0].state.result!;
+    res.repoDone = { as: 'pr', pr: { id: 9, url: 'u' } };
+    res.proposals.push({
+      ...res.proposals[0],
+      id: 'b1',
+      kind: 'fix-page',
+      title: 'Invoices are rounded per line',
+      target: 'brain',
+    });
+    open(v);
+    render(<DreamsScreen />);
+    const waiting = await screen.findByRole('region', {
+      name: 'Waiting for you',
+    });
+    expect(waiting).toHaveTextContent('Invoices are rounded per line');
+    expect(waiting).not.toHaveTextContent('write migrations by hand');
+  });
+
   it('offers to make the task of a result opened as a task whose task was never made', async () => {
     const v = viewOf();
     v.repos[0].state = emptyState({ opened: OPENED });
