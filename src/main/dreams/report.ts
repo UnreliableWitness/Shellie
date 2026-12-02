@@ -51,8 +51,17 @@ const EvidenceSchema = z.object({
     .optional(),
 });
 
+/** A page of the brain: `wiki/…`, no `..`, not absolute. */
+const BrainPageSchema = line(500).refine(
+  (f) =>
+    normalise(f).startsWith('wiki/') &&
+    !f.startsWith('/') &&
+    !f.split(/[\\/]/).includes('..'),
+  'a brain-relative wiki/ path',
+);
+
 const ClaimSchema = z.object({
-  page: line(500),
+  page: BrainPageSchema,
   quote: z.string().max(1000),
   source: line(500).nullable().default(null),
   date: line(100).nullable().default(null),
@@ -60,7 +69,7 @@ const ClaimSchema = z.object({
 
 /** Only a `conflict` proposal: the same shape as the brain's own conflicts, with bounded text. */
 const ConflictSchema = z.object({
-  page: line(500),
+  page: BrainPageSchema,
   question: z.string().max(1000),
   claims: z.object({ a: ClaimSchema, b: ClaimSchema }),
   suggestion: z

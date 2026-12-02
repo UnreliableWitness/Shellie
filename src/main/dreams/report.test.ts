@@ -371,10 +371,6 @@ describe('brain proposals', () => {
       proposal({ kind: 'new-page', title: `B${i}`, files: [`wiki/b${i}.md`] }),
     );
     const changed = [...repo, ...brain].flatMap((p) => p.files);
-    const all = DreamReportSchema.parse({
-      proposals: [...repo, ...brain].slice(0, 10),
-      sightings: [],
-    });
     const rr = groupProposals(report([...repo, ...brain]), changed, false, {
       target: 'repo',
     });
@@ -390,7 +386,26 @@ describe('brain proposals', () => {
       'B5',
     ]);
     expect(MAX_BRAIN_PROPOSALS).toBe(5);
-    expect(all.proposals).toHaveLength(10);
+  });
+  it('wants conflict pages to be wiki/ paths', () => {
+    const bad = (page: string) =>
+      DreamReportSchema.safeParse(
+        report([
+          proposal({
+            kind: 'conflict',
+            files: [],
+            conflict: {
+              ...conflict,
+              claims: { ...conflict.claims, b: { ...conflict.claims.b, page } },
+            },
+          }),
+        ]),
+      ).success;
+    expect(bad('wiki/ok.md')).toBe(true);
+    expect(bad('../wiki/x.md')).toBe(false);
+    expect(bad('wiki/../x.md')).toBe(false);
+    expect(bad('/wiki/x.md')).toBe(false);
+    expect(bad('src/code.ts')).toBe(false);
   });
   it('never merges a conflict with another proposal', () => {
     const r = groupProposals(

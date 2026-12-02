@@ -117,6 +117,26 @@ describe('brain section', () => {
     expect(t).not.toContain('brain');
     expect(checkPrompt(o)).not.toContain('brain-changes.diff');
   });
+  it('does not ask a developer quote of brain proposals, and scopes the base text', () => {
+    const c = checkPrompt(withBrain);
+    expect(c).toContain('A rule, skill or agent proposal without such a quote');
+    expect(c).toMatch(/brain proposal needs such a quote or a commit/);
+    expect(c).not.toContain('A proposal without such a quote');
+    const p = proposePrompt(withBrain);
+    expect(p).toContain('at most 3 rule, skill or agent proposals');
+    expect(p).toContain('Each rule, skill or agent proposal needs');
+    expect(p).toContain('at most 5 brain proposals');
+  });
+  it('lists the brain wiki as writable, and no repo folder in brain-only', () => {
+    for (const t of [proposePrompt(withBrain), checkPrompt(withBrain)])
+      expect(t).toContain(
+        'In the brain only under /data/dreams/d1/brain/wiki/',
+      );
+    const only = proposePrompt({ ...withBrain, mode: 'brain-only' });
+    expect(only).toContain('Change no file in the repo.');
+    expect(only).not.toContain('.apm');
+    expect(proposePrompt(withBrain)).toContain('.apm');
+  });
   it('tells the check run about brain-changes.diff', () => {
     const t = checkPrompt(withBrain);
     expect(t).toContain('/data/dreams/d1/brain-changes.diff');
