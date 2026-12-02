@@ -58,6 +58,8 @@ const emptyRepo = (): DreamRepoState => ({
   lastOutcome: null,
   result: null,
   opened: null,
+  brainSince: null,
+  merged: {},
 });
 
 /** What dreams remember between runs: covered sessions, sightings, rejections, failures, the open result and a journal. */
@@ -145,6 +147,20 @@ export class DreamStore {
     });
   }
 
+  /** The merge each task was last dreamt at, so a merge is read once. */
+  markMerged(repoId: string, marks: Record<string, string>): Promise<void> {
+    return this.change(repoId, (r) => {
+      Object.assign(r.merged, marks);
+    });
+  }
+
+  /** When the first dream of the repo's brain read the past work (the catch-up); later dreams are not one. */
+  setBrainSince(repoId: string, at: string): Promise<void> {
+    return this.change(repoId, (r) => {
+      r.brainSince = at;
+    });
+  }
+
   setResult(repoId: string, result: DreamResult | null): Promise<void> {
     return this.change(repoId, (r) => {
       r.result = result;
@@ -202,14 +218,17 @@ export class DreamStore {
   }
 
   /**
-   * The task of an opened result was made: the journal entry names it and the record is cleared, in one write.
-   * Nothing for another dream's id.
+   * The task of an opened result was made: the journal entry (or, while the result waits for its brain side, the
+   * result) names it and the record is cleared, in one write. Nothing for another dream's id.
    */
   taskMade(repoId: string, dreamId: string, taskName: string): Promise<void> {
     return this.write((f) => {
       const r = f.repos[repoId];
       if (!r?.opened || r.opened.dreamId !== dreamId) return;
       r.opened = null;
+      // Still open for its brain proposals: the journal names the task when it closes.
+      if (r.result?.id === dreamId && r.result.repoDone?.as === 'task')
+        r.result.repoDone.taskName = taskName;
       const e = f.journal.find(
         (x) => x.repoId === repoId && x.dreamId === dreamId,
       );

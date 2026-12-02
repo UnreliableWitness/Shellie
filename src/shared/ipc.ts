@@ -1011,6 +1011,8 @@ export type Channels = {
     result: DreamingSettings;
   };
   'dream:switchOff': { args: [connectionId: string]; result: DreamingSettings };
+  /** The dream setup was opened: the "Dreams can now update the brain" line is not shown again. */
+  'dream:brainNoticeSeen': { args: []; result: void };
   /** Dream now, for the repo's project: starts at once unless a rule says to wait. */
   'dream:now': {
     args: [repoId: string];
@@ -1048,13 +1050,24 @@ export type Channels = {
   /** Removes the open result's worktree, branch and data; every proposal is remembered as rejected. */
   'dream:discard': { args: [repoId: string]; result: void };
   /**
+   * Add to the brain: the open result's kept brain proposals go onto the brain in one `Brain: dream:` commit with the
+   * dream note; one whose page changed since is skipped and stays (`skipped`). The dream closes once neither side
+   * waits. Failures: "The brain is busy; try again in a moment", "The brain is not there any more", "The dream note
+   * holds a secret", "The dream could not be added to the brain".
+   */
+  'dream:toBrain': {
+    args: [repoId: string];
+    result: { added: number; skipped: number };
+  };
+  /**
    * The open result's branch with the kept proposals only, its worktree removed; `tasks:create` with `fromDream`
-   * then makes a task on it.
+   * then makes a task on it. While brain proposals wait, the dream stays open for them.
    */
   'dream:openAsTask': { args: [repoId: string]; result: { branch: string } };
   /**
    * Create pull request: pushes the open result's branch with the kept proposals and opens a published pull request
-   * to the repo's PR target, or only pushes where Shellie can make none (`dream:prTarget`); then the dream closes.
+   * to the repo's PR target, or only pushes where Shellie can make none (`dream:prTarget`); then the dream closes,
+   * or, while brain proposals wait, stays open for them.
    * A stored secret in what would be pushed refuses the push (the message holds `LEAK_IN_BRANCH` or
    * `LEAK_UNCHECKED`) unless `pushAnyway`. The other failures are "Could not push the branch" and "Could not create
    * the pull request"; after the second, a new call finds the branch pushed and creates the pull request.

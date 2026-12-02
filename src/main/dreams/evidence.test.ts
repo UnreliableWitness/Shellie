@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { TurnAt } from '../sessions/claudeTranscript';
 import { DreamEvidenceSchema } from '../../shared/dreams';
-import { cleanQuote, quoteWho } from './evidence';
+import { cleanQuote, commitWho, quoteWho } from './evidence';
+import type { TaskSessions } from './material';
 
 const turn = (who: TurnAt['who'], text: string): TurnAt => ({
   who,
@@ -159,5 +160,62 @@ describe('a stored result from before the check', () => {
         quote: 'q',
       }).who,
     ).toBe('unknown');
+  });
+});
+
+describe('commitWho', () => {
+  const A = 'a'.repeat(40);
+  const B = `abc${'1'.repeat(37)}`;
+  const MERGE = 'f'.repeat(40);
+  const withCode = (code: TaskSessions['code']): TaskSessions => ({
+    taskId: 't1',
+    label: 'Task 1',
+    workItemId: null,
+    createdAt: '2026-11-19T10:00:00.000Z',
+    agents: ['opencode'],
+    sessions: [],
+    code,
+  });
+  const task = withCode({
+    mergeSha: MERGE,
+    commits: [
+      { sha: A, subject: 'Round invoices per line', date: '2026-11-19' },
+      { sha: B, subject: 'Add the billing job', date: '2026-11-18' },
+    ],
+    stat: '',
+    diff: '',
+  });
+
+  it('finds a commit of the task by its full sha', () => {
+    expect(commitWho(A, task)).toEqual({
+      sha: A,
+      subject: 'Round invoices per line',
+    });
+  });
+
+  it('finds a commit by a prefix of 7 or more characters, and gives the full sha', () => {
+    expect(commitWho('abc1111', task)).toEqual({
+      sha: B,
+      subject: 'Add the billing job',
+    });
+    expect(commitWho('ABC1111', task)?.sha).toBe(B);
+    expect(commitWho(MERGE.slice(0, 12), task)?.sha).toBe(MERGE);
+  });
+
+  it('finds nothing for an unknown sha, a short or shared prefix, or a task without code', () => {
+    expect(commitWho('b'.repeat(40), task)).toBeNull();
+    expect(commitWho('aaaaaa', task)).toBeNull();
+    expect(commitWho('not a sha at all', task)).toBeNull();
+    expect(commitWho(A, withCode(null))).toBeNull();
+    const shared = withCode({
+      mergeSha: MERGE,
+      commits: [
+        { sha: `1234567${'0'.repeat(33)}`, subject: 'one', date: '' },
+        { sha: `1234567${'9'.repeat(33)}`, subject: 'two', date: '' },
+      ],
+      stat: '',
+      diff: '',
+    });
+    expect(commitWho('1234567', shared)).toBeNull();
   });
 });

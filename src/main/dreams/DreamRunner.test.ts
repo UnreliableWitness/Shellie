@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { scaffoldBrain } from '../brain/scaffold';
 import { GitClient } from '../services/GitClient';
 import { runWithInput } from '../services/prSummary';
 import { fakeOpencode, type FakeRun } from '../test-helpers/fakeOpencode';
@@ -34,6 +35,7 @@ const task = (id: string): TaskSessions => ({
   workItemId: 7,
   createdAt: '2026-11-19T10:00:00.000Z',
   agents: ['opencode'],
+  code: null,
   sessions: [
     [
       { who: 'Developer', text: 'use the helper', at: NOW - 5000 },
@@ -124,6 +126,8 @@ function runner(runs: FakeRun[], over: Partial<DreamRunnerDeps> = {}) {
     now: () => NOW,
     overLimit: () => limited,
     folders: () => ['.apm'],
+    brainOf: () => null,
+    pickOptions: () => ({ merged: {}, brain: false, catchUp: false }),
     ...over,
   });
 }
@@ -951,5 +955,598 @@ describe('DreamRunner', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(await done).toEqual({ outcome: 'interrupted', why: 'stopped' });
     expectNothingLeft();
+  });
+});
+
+describe('DreamRunner with a brain', () => {
+  const MERGE = 'f'.repeat(40);
+  const COMMIT = `c0ffee${'1'.repeat(34)}`;
+  const NOTE = `sources/${DATE}-dream-repo-${DATE}-1.md`;
+  let brain: string;
+  let brainHead: string;
+  let pick: {
+    merged: Record<string, string>;
+    brain: boolean;
+    catchUp: boolean;
+  };
+
+  beforeEach(async () => {
+    brain = path.join(root, 'brain');
+    await scaffoldBrain(new GitClient(), brain, 'Portal');
+    // As on a Windows runner: the brain's own git calls must not turn its pages into CRLF.
+    git(brain, 'config', 'core.autocrlf', 'true');
+    brainHead = show(brain, 'rev-parse', 'HEAD');
+    pick = { merged: {}, brain: true, catchUp: false };
+    tasks = [
+      {
+        ...task('t1'),
+        code: {
+          mergeSha: MERGE,
+          commits: [
+            { sha: COMMIT, subject: 'Round invoices per line', date: DATE },
+          ],
+          stat: '',
+          diff: '',
+        },
+      },
+    ];
+  });
+
+  const withBrain = (runs: FakeRun[], over: Partial<DreamRunnerDeps> = {}) =>
+    runner(runs, {
+      brainOf: () => ({ id: 'b1', dir: brain, name: 'Portal' }),
+      pickOptions: () => pick,
+      ...over,
+    });
+
+  /** The brain's dream branches, and how many worktrees it has. */
+  const brainLeft = () => ({
+    branches: dreamBranches(brain),
+    worktrees: git(brain, 'worktree', 'list', '--porcelain')
+      .split('\n')
+      .filter((l) => l.startsWith('worktree ')).length,
+  });
+
+  const page = (
+    title: string,
+    file: string,
+    evidence: Record<string, unknown>[] = [
+      { task: 't1', date: '2026-11-19', quote: 'use the helper' },
+    ],
+  ): Record<string, unknown> => ({
+    kind: 'new-page',
+    title,
+    why: `Because ${title}.`,
+    evidence,
+    files: [file],
+  });
+
+  const PAGE = `---\ntitle: Billing\nsources: [x, ${NOTE}]\n---\n\nInvoices are rounded per line.\n`;
+
+  it('proposes a brain page and commits it on the brain dream branch', async () => {
+    let diff: string | null = null;
+    let calls = 0;
+    const r = withBrain(
+      [
+        {
+          sessionId: 'ses_p',
+          edits: {
+            '.apm/rules/a.md': 'A\n',
+            '../brain/wiki/billing.md': PAGE,
+          },
+          report: report(
+            proposal('Rule A', '.apm/rules/a.md'),
+            page('Billing page', 'wiki/billing.md'),
+          ),
+        },
+        { sessionId: 'ses_c', verdicts: ['pass', 'pass'] },
+      ],
+      {
+        run: (cmd, o) => {
+          calls += 1;
+          if (calls === 2) {
+            const file = path.join(
+              path.dirname(o.cwd),
+              'data',
+              'brain-changes.diff',
+            );
+            diff = existsSync(file) ? readFileSync(file, 'utf8') : null;
+          }
+          return runWithInput(cmd, o);
+        },
+      },
+    );
+    const out = await r.dream(repoArg(), opts());
+    if (out.outcome !== 'proposed') throw new Error(out.outcome);
+    const { result } = out;
+    expect(result.brain).toEqual({
+      brainId: 'b1',
+      brainName: 'Portal',
+      worktreePath: realpathSync(
+        path.join(dreamsDir, 'r1', result.id, 'brain'),
+      ),
+      branch: `dream/${DATE}-1`,
+      baseSha: brainHead,
+      note: NOTE,
+      done: null,
+    });
+    expect(result.proposals.map((p) => [p.id, p.target, p.kind])).toEqual([
+      ['p1', 'repo', 'new-rule'],
+      ['p2', 'brain', 'new-page'],
+    ]);
+    const commits = show(
+      brain,
+      'rev-list',
+      `${brainHead}..dream/${DATE}-1`,
+    ).split('\n');
+    expect(commits).toEqual([result.proposals[1].commit]);
+    expect(show(brain, 'log', '-1', '--format=%s%n%b', commits[0])).toBe(
+      'Brain: dream: Billing page\nProposed by a Shellie dream. Review before merging.',
+    );
+    expect(show(brain, 'show', '--name-only', '--format=', commits[0])).toBe(
+      'wiki/billing.md',
+    );
+    // The brain's own checkout did not move.
+    expect(show(brain, 'rev-parse', 'HEAD')).toBe(brainHead);
+    expect(show(brain, 'status', '--porcelain')).toBe('');
+    expect(diff).toContain('+++ b/wiki/billing.md');
+    const [propose, check] = fake!.calls();
+    expect(propose.input).toContain(NOTE);
+    expect(propose.input).toContain(`${result.brain!.worktreePath}/SCHEMA.md`);
+    expect(check.input).toContain('brain-changes.diff');
+    expect(store.journal()).toMatchObject([{ proposals: 2 }]);
+  });
+
+  it('reverts an index.md the dream wrote in the brain', async () => {
+    const index = readFileSync(path.join(brain, 'index.md'), 'utf8');
+    const out = await withBrain([
+      {
+        sessionId: 'ses_p',
+        edits: {
+          '../brain/wiki/billing.md': PAGE,
+          '../brain/index.md': 'rewritten\n',
+          '../brain/sources/made-up.md': 'made up\n',
+        },
+        report: report({
+          ...page('Billing page', 'wiki/billing.md'),
+          files: ['wiki/billing.md', 'index.md'],
+        }),
+      },
+      { sessionId: 'ses_c', verdicts: ['pass'] },
+    ]).dream(repoArg(), opts());
+    if (out.outcome !== 'proposed') throw new Error(out.outcome);
+    const wt = out.result.brain!.worktreePath;
+    expect(readFileSync(path.join(wt, 'index.md'), 'utf8')).toBe(index);
+    expect(existsSync(path.join(wt, 'sources', 'made-up.md'))).toBe(false);
+    expect(show(wt, 'status', '--porcelain')).toBe('');
+    expect(out.result.proposals[0].files).toEqual(['wiki/billing.md']);
+    expect(
+      show(brain, 'show', '--name-only', '--format=', out.result.brain!.branch),
+    ).toBe('wiki/billing.md');
+  });
+
+  it('keeps a brain proposal resting only on a merged commit', async () => {
+    const out = await withBrain([
+      {
+        sessionId: 'ses_p',
+        edits: { '../brain/wiki/billing.md': PAGE },
+        report: report(
+          page('Billing page', 'wiki/billing.md', [
+            {
+              task: 't1',
+              date: '2026-11-19',
+              quote: '',
+              commit: COMMIT.slice(0, 10),
+            },
+          ]),
+        ),
+      },
+      { sessionId: 'ses_c', verdicts: ['pass'] },
+    ]).dream(repoArg(), opts());
+    if (out.outcome !== 'proposed') throw new Error(out.outcome);
+    expect(out.result.proposals[0].evidence).toEqual([
+      {
+        taskId: 't1',
+        label: 'Label t1',
+        date: '2026-11-19',
+        quote: '',
+        who: 'commit',
+        commit: { sha: COMMIT, subject: 'Round invoices per line' },
+      },
+    ]);
+    // The merge it read is stored: the next dream does not read it again.
+    expect(store.repo('r1').merged).toEqual({ t1: MERGE });
+  });
+
+  it('keeps a developer quote that comes with a commit: a rule still rests on it', async () => {
+    const both = {
+      task: 't1',
+      date: '2026-11-19',
+      quote: 'use the helper',
+      commit: COMMIT,
+    };
+    const out = await withBrain([
+      {
+        sessionId: 'ses_p',
+        edits: { '.apm/rules/a.md': 'A\n' },
+        report: report({
+          ...proposal('Rule A', '.apm/rules/a.md'),
+          evidence: [both],
+        }),
+      },
+      { sessionId: 'ses_c', verdicts: ['pass'] },
+    ]).dream(repoArg(), opts());
+    if (out.outcome !== 'proposed') throw new Error(out.outcome);
+    expect(out.result.proposals.map((p) => p.title)).toEqual(['Rule A']);
+    expect(out.result.proposals[0].evidence).toEqual([
+      {
+        taskId: 't1',
+        label: 'Label t1',
+        date: '2026-11-19',
+        quote: 'use the helper',
+        who: 'you',
+        commit: { sha: COMMIT, subject: 'Round invoices per line' },
+      },
+    ]);
+  });
+
+  it('drops a brain proposal resting only on an agent quote', async () => {
+    tasks = [
+      {
+        ...tasks[0],
+        sessions: [
+          [
+            { who: 'Developer', text: 'use the helper', at: NOW - 5000 },
+            {
+              who: 'Claude',
+              text: 'Invoices are rounded per line now',
+              at: NOW - 4000,
+            },
+          ],
+        ],
+      },
+    ];
+    const out = await withBrain([
+      {
+        sessionId: 'ses_p',
+        edits: { '../brain/wiki/billing.md': PAGE },
+        report: report(
+          page('Billing page', 'wiki/billing.md', [
+            {
+              task: 't1',
+              date: '2026-11-19',
+              quote: 'Invoices are rounded per line now',
+            },
+            {
+              task: 't1',
+              date: '2026-11-19',
+              quote: '',
+              commit: 'b'.repeat(40),
+            },
+          ]),
+        ),
+      },
+      { sessionId: 'ses_c', verdicts: ['pass'] },
+    ]).dream(repoArg(), opts());
+    expect(out.outcome).toBe('nothing');
+    expect(store.journal()).toMatchObject([
+      { outcome: 'nothing', removedByCheck: 1 },
+    ]);
+    expect(brainLeft()).toEqual({ branches: [], worktrees: 1 });
+  });
+
+  it('drops a brain proposal whose page does not cite the dream note', async () => {
+    const out = await withBrain([
+      {
+        sessionId: 'ses_p',
+        edits: {
+          '../brain/wiki/billing.md': PAGE,
+          '../brain/wiki/uncited.md':
+            '---\ntitle: Uncited\nsources: [sources/other.md]\n---\n\nX\n',
+          '../brain/wiki/bare.md': '# Bare\n\nNo frontmatter.\n',
+        },
+        report: report(
+          page('Billing page', 'wiki/billing.md'),
+          page('Uncited page', 'wiki/uncited.md'),
+          page('Bare page', 'wiki/bare.md'),
+        ),
+      },
+      { sessionId: 'ses_c', verdicts: ['pass', 'pass', 'pass'] },
+    ]).dream(repoArg(), opts());
+    if (out.outcome !== 'proposed') throw new Error(out.outcome);
+    expect(out.result.proposals.map((p) => p.title)).toEqual(['Billing page']);
+    expect(out.result.removedByCheck).toBe(2);
+    const wt = out.result.brain!.worktreePath;
+    expect(existsSync(path.join(wt, 'wiki', 'uncited.md'))).toBe(false);
+  });
+
+  it('drops a brain proposal whose page holds a secret', async () => {
+    const token = `ghp_${'A1b2C3d4E5'.repeat(4)}`;
+    const out = await withBrain([
+      {
+        sessionId: 'ses_p',
+        edits: {
+          '.apm/rules/a.md': 'A\n',
+          '../brain/wiki/billing.md': `${PAGE}\nThe token is ${token}\n`,
+          '../brain/wiki/clean.md': PAGE,
+        },
+        report: report(
+          proposal('Rule A', '.apm/rules/a.md'),
+          page('Billing page', 'wiki/billing.md'),
+          page('Clean page', 'wiki/clean.md'),
+        ),
+      },
+      { sessionId: 'ses_c', verdicts: ['pass', 'pass', 'pass'] },
+    ]).dream(repoArg(), opts());
+    if (out.outcome !== 'proposed') throw new Error(out.outcome);
+    expect(out.result.proposals.map((p) => p.title)).toEqual([
+      'Rule A',
+      'Clean page',
+    ]);
+    expect(out.result.removedByCheck).toBe(1);
+    const wt = out.result.brain!.worktreePath;
+    expect(existsSync(path.join(wt, 'wiki', 'billing.md'))).toBe(false);
+    expect(JSON.stringify(store.journal())).not.toContain(token);
+    expect(JSON.stringify(store.repo('r1'))).not.toContain(token);
+  });
+
+  it('stores a conflict proposal with no commit', async () => {
+    const conflict = {
+      page: 'wiki/billing.md',
+      question: 'Are invoices rounded per line or in total?',
+      claims: {
+        a: {
+          page: 'wiki/billing.md',
+          quote: 'Rounded in total',
+          source: 'sources/sow.md',
+          date: '2026-10-01',
+        },
+        b: {
+          page: 'wiki/billing.md',
+          quote: 'Rounded per line',
+          source: 't1',
+          date: '2026-11-19',
+        },
+      },
+      suggestion: null,
+    };
+    const out = await withBrain([
+      {
+        sessionId: 'ses_p',
+        report: report({
+          kind: 'conflict',
+          title: 'Rounding differs from the SOW',
+          why: 'The code rounds per line.',
+          evidence: [
+            { task: 't1', date: '2026-11-19', quote: '', commit: COMMIT },
+          ],
+          files: [],
+          conflict,
+        }),
+      },
+      { sessionId: 'ses_c', verdicts: ['pass'] },
+    ]).dream(repoArg(), opts());
+    if (out.outcome !== 'proposed') throw new Error(out.outcome);
+    expect(out.result.proposals).toMatchObject([
+      {
+        id: 'p1',
+        kind: 'conflict',
+        target: 'brain',
+        commit: '',
+        files: [],
+        conflict: { page: 'wiki/billing.md', question: conflict.question },
+      },
+    ]);
+    expect(out.result.brain).not.toBeNull();
+    expect(show(brain, 'rev-parse', out.result.brain!.branch)).toBe(brainHead);
+  });
+
+  it('keeps a conflict whose claim b names a repo file, and drops only a misshapen proposal', async () => {
+    const out = await withBrain([
+      {
+        sessionId: 'ses_p',
+        edits: { '.apm/rules/a.md': 'A\n' },
+        report: report(
+          proposal('Rule A', '.apm/rules/a.md'),
+          {
+            kind: 'conflict',
+            title: 'Rounding differs from the SOW',
+            why: 'The code rounds per line.',
+            evidence: [
+              // As a model may write it: upper case.
+              {
+                task: 't1',
+                date: '2026-11-19',
+                quote: '',
+                commit: COMMIT.toUpperCase(),
+              },
+            ],
+            files: [],
+            conflict: {
+              page: 'wiki/billing.md',
+              question: 'Are invoices rounded per line or in total?',
+              claims: {
+                a: {
+                  page: 'wiki/billing.md',
+                  quote: 'Rounded in total',
+                  source: 'sources/sow.md',
+                  date: null,
+                },
+                b: {
+                  page: 'src/billing.ts',
+                  quote: 'Rounded per line',
+                  source: 't1',
+                  date: null,
+                },
+              },
+              suggestion: null,
+            },
+          },
+          { ...proposal('Odd one', '.apm/rules/a.md'), kind: 'new-thing' },
+        ),
+      },
+      { sessionId: 'ses_c', verdicts: ['pass', 'pass', 'pass'] },
+    ]).dream(repoArg(), opts());
+    if (out.outcome !== 'proposed') throw new Error(JSON.stringify(out));
+    expect(out.result.proposals.map((p) => [p.title, p.target])).toEqual([
+      ['Rule A', 'repo'],
+      ['Rounding differs from the SOW', 'brain'],
+    ]);
+    expect(out.result.proposals[1].conflict?.claims.b.page).toBe(
+      'src/billing.ts',
+    );
+    expect(out.result.proposals[1].evidence[0].who).toBe('commit');
+    expect(out.result.removedByCheck).toBe(1);
+  });
+
+  it('drops a conflict whose text holds a secret', async () => {
+    const token = `ghp_${'A1b2C3d4E5'.repeat(4)}`;
+    const claim = (quote: string) => ({
+      page: 'wiki/billing.md',
+      quote,
+      source: null,
+      date: null,
+    });
+    const out = await withBrain([
+      {
+        sessionId: 'ses_p',
+        edits: { '.apm/rules/a.md': 'A\n' },
+        report: report(proposal('Rule A', '.apm/rules/a.md'), {
+          kind: 'conflict',
+          title: 'Token differs',
+          why: 'W',
+          evidence: [
+            { task: 't1', date: '2026-11-19', quote: '', commit: COMMIT },
+          ],
+          files: [],
+          conflict: {
+            page: 'wiki/billing.md',
+            question: 'Which token?',
+            claims: { a: claim('the old one'), b: claim(`now ${token}`) },
+            suggestion: null,
+          },
+        }),
+      },
+      { sessionId: 'ses_c', verdicts: ['pass', 'pass'] },
+    ]).dream(repoArg(), opts());
+    if (out.outcome !== 'proposed') throw new Error(out.outcome);
+    expect(out.result.proposals.map((p) => p.title)).toEqual(['Rule A']);
+    expect(out.result.removedByCheck).toBe(1);
+    expect(JSON.stringify(store.repo('r1'))).not.toContain(token);
+  });
+
+  it('a brain-only catch-up makes no repo proposal and sets brainSince', async () => {
+    pick = { merged: {}, brain: true, catchUp: true };
+    const out = await withBrain([
+      {
+        sessionId: 'ses_p',
+        edits: {
+          '.apm/rules/a.md': 'A\n',
+          '../brain/wiki/billing.md': PAGE,
+        },
+        report: report(
+          proposal('Rule A', '.apm/rules/a.md'),
+          page('Billing page', 'wiki/billing.md'),
+        ),
+      },
+      { sessionId: 'ses_c', verdicts: ['pass', 'pass'] },
+    ]).dream(repoArg(), opts());
+    if (out.outcome !== 'proposed') throw new Error(out.outcome);
+    expect(out.result.proposals.map((p) => [p.id, p.target])).toEqual([
+      ['p1', 'brain'],
+    ]);
+    expect(out.result.reverted).toEqual(['.apm/rules/a.md']);
+    expect(
+      show(repo, 'rev-list', '--count', `main..${out.result.branch}`),
+    ).toBe('0');
+    expect(fake!.calls()[0].input).toContain('for the brain only');
+    const state = store.repo('r1');
+    expect(state.brainSince).toBe(new Date(NOW).toISOString());
+    // The rules side was not read: its turns stay material for a later dream.
+    expect(state.covered).toEqual({});
+    expect(state.merged).toEqual({ t1: MERGE });
+  });
+
+  it('without a brain the dream is as before', async () => {
+    const out = await runner(twoProposals(), {
+      brainOf: () => null,
+      pickOptions: () => ({ merged: {}, brain: false, catchUp: false }),
+    }).dream(repoArg(), opts());
+    if (out.outcome !== 'proposed') throw new Error(out.outcome);
+    expect(out.result.brain).toBeNull();
+    expect(fake!.calls()[0].input).not.toContain('SCHEMA.md');
+    expect(fake!.calls()[1].input).not.toContain('brain-changes.diff');
+    expect(
+      existsSync(path.join(out.result.dataDir, 'brain-changes.diff')),
+    ).toBe(false);
+    expect(brainLeft()).toEqual({ branches: [], worktrees: 1 });
+    expect(store.repo('r1').merged).toEqual({});
+    expect(store.repo('r1').brainSince).toBeNull();
+  });
+
+  it('removes the brain worktree and branch when only the repo has proposals', async () => {
+    const out = await withBrain(twoProposals()).dream(repoArg(), opts());
+    if (out.outcome !== 'proposed') throw new Error(out.outcome);
+    expect(out.result.brain).toBeNull();
+    expect(brainLeft()).toEqual({ branches: [], worktrees: 1 });
+    expect(dreamBranches()).toEqual([out.result.branch]);
+  });
+
+  it('takes a number free in the brain too', async () => {
+    git(brain, 'branch', `dream/${DATE}-1`);
+    const out = await withBrain(twoProposals()).dream(repoArg(), opts());
+    if (out.outcome !== 'proposed') throw new Error(out.outcome);
+    expect(out.result.id).toBe(`${DATE}-2`);
+  });
+
+  it('a failed dream removes the brain worktree and branch', async () => {
+    const out = await withBrain([
+      {
+        sessionId: 'ses_p',
+        edits: { '../brain/wiki/billing.md': PAGE },
+        report: report(page('Billing page', 'wiki/billing.md')),
+      },
+      { exitCode: 1 },
+    ]).dream(repoArg(), opts());
+    expect(out).toEqual({ outcome: 'failed', reason: 'OpenCode stopped' });
+    expectNothingLeft();
+    expect(brainLeft()).toEqual({ branches: [], worktrees: 1 });
+    expect(show(brain, 'status', '--porcelain')).toBe('');
+  });
+
+  it('fails with a fixed reason when the brain worktree cannot be made', async () => {
+    const out = await withBrain(twoProposals(), {
+      brainOf: () => ({
+        id: 'b1',
+        dir: path.join(root, 'no-brain'),
+        name: 'X',
+      }),
+    }).dream(repoArg(), opts());
+    expect(out).toEqual({
+      outcome: 'failed',
+      reason: 'git could not create the brain worktree',
+    });
+    expectNothingLeft();
+  });
+
+  it('the check run editing the brain fails the dream', async () => {
+    const out = await withBrain([
+      {
+        sessionId: 'ses_p',
+        edits: { '../brain/wiki/billing.md': PAGE },
+        report: report(page('Billing page', 'wiki/billing.md')),
+      },
+      {
+        sessionId: 'ses_c',
+        verdicts: ['pass'],
+        edits: { '../brain/wiki/billing.md': 'rewritten by the check\n' },
+      },
+    ]).dream(repoArg(), opts());
+    expect(out).toEqual({
+      outcome: 'failed',
+      reason: 'The check run changed files',
+    });
+    expectNothingLeft();
+    expect(brainLeft()).toEqual({ branches: [], worktrees: 1 });
   });
 });

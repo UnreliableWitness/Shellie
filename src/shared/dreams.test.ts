@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  brainTicked,
   redoAt,
   undoAt,
   type DreamAdjustment,
@@ -14,6 +15,9 @@ import {
   projectsOnModel,
   splitLegacyDreaming,
   DreamingSettingsSchema,
+  DreamEvidenceSchema,
+  DreamRepoStateSchema,
+  isBrainKind,
   widens,
   widenings,
   type DreamingSettings,
@@ -25,7 +29,7 @@ const ready = (over: Partial<DreamingSettings> = {}): DreamingSettings => ({
   model: 'zai/glm-5.3',
   testedModel: 'zai/glm-5.3',
   limit: { kind: 'tokens', perDay: 5e6 },
-  repos: { r1: { on: true, folders: ['src'] } },
+  repos: { r1: { on: true, folders: ['src'], brain: false } },
   ...over,
 });
 
@@ -94,11 +98,11 @@ describe('dreaming per project', () => {
       enabled: true,
       idleMinutes: 20,
       repos: {
-        r1: { on: true, folders: ['.apm'] },
-        r2: { on: false, folders: ['.apm'] },
-        r3: { on: true, folders: ['AGENTS.md'] },
-        loose: { on: true, folders: ['.apm'] },
-        gone: { on: true, folders: ['.apm'] },
+        r1: { on: true, folders: ['.apm'], brain: false },
+        r2: { on: false, folders: ['.apm'], brain: false },
+        r3: { on: true, folders: ['AGENTS.md'], brain: false },
+        loose: { on: true, folders: ['.apm'], brain: false },
+        gone: { on: true, folders: ['.apm'], brain: false },
       },
     });
     const repos = [
@@ -136,7 +140,7 @@ describe('dreaming per project', () => {
 describe('schema', () => {
   it.each(['../x', '/abs', ''])('rejects folder %j', (f) => {
     const r = DreamingSettingsSchema.safeParse(
-      ready({ repos: { r1: { on: true, folders: [f] } } }),
+      ready({ repos: { r1: { on: true, folders: [f], brain: false } } }),
     );
     expect(r.success).toBe(false);
   });
@@ -157,7 +161,7 @@ describe('schema', () => {
     '.apm/Hooks/format.json',
   ])('rejects folder %j as not a real sub-path', (f) => {
     const r = DreamingSettingsSchema.safeParse(
-      ready({ repos: { r1: { on: true, folders: [f] } } }),
+      ready({ repos: { r1: { on: true, folders: [f], brain: false } } }),
     );
     expect(r.success).toBe(false);
   });
@@ -165,7 +169,7 @@ describe('schema', () => {
     'accepts folder %j',
     (f) => {
       const r = DreamingSettingsSchema.safeParse(
-        ready({ repos: { r1: { on: true, folders: [f] } } }),
+        ready({ repos: { r1: { on: true, folders: [f], brain: false } } }),
       );
       expect(r.success).toBe(true);
     },
@@ -186,10 +190,14 @@ describe('canSwitchOn', () => {
     expect(canSwitchOn(ready({ limit: null }))).toBe('limit');
     expect(canSwitchOn(ready({ repos: {} }))).toBe('repos');
     expect(
-      canSwitchOn(ready({ repos: { r: { on: true, folders: [] } } })),
+      canSwitchOn(
+        ready({ repos: { r: { on: true, folders: [], brain: false } } }),
+      ),
     ).toBe('repos');
     expect(
-      canSwitchOn(ready({ repos: { r: { on: false, folders: ['a'] } } })),
+      canSwitchOn(
+        ready({ repos: { r: { on: false, folders: ['a'], brain: false } } }),
+      ),
     ).toBe('repos');
     expect(canSwitchOn(ready())).toBeNull();
   });
@@ -201,13 +209,17 @@ describe('widens', () => {
     expect(
       widens(
         base,
-        ready({ repos: { ...base.repos, r2: { on: true, folders: [] } } }),
+        ready({
+          repos: { ...base.repos, r2: { on: true, folders: [], brain: false } },
+        }),
       ),
     ).toBe(true);
     expect(
       widens(
         base,
-        ready({ repos: { r1: { on: true, folders: ['src', 'lib'] } } }),
+        ready({
+          repos: { r1: { on: true, folders: ['src', 'lib'], brain: false } },
+        }),
       ),
     ).toBe(true);
     expect(
@@ -220,10 +232,16 @@ describe('widens', () => {
   });
   it('is false when less or unrelated changes', () => {
     expect(
-      widens(base, ready({ repos: { r1: { on: false, folders: ['src'] } } })),
+      widens(
+        base,
+        ready({ repos: { r1: { on: false, folders: ['src'], brain: false } } }),
+      ),
     ).toBe(false);
     expect(
-      widens(base, ready({ repos: { r1: { on: true, folders: [] } } })),
+      widens(
+        base,
+        ready({ repos: { r1: { on: true, folders: [], brain: false } } }),
+      ),
     ).toBe(false);
     expect(
       widens(base, ready({ limit: { kind: 'tokens', perDay: 4e6 } })),
@@ -241,7 +259,7 @@ describe('widenings', () => {
       ready({
         repos: {
           ...base.repos,
-          r2: { on: true, folders: ['.apm', 'AGENTS.md'] },
+          r2: { on: true, folders: ['.apm', 'AGENTS.md'], brain: false },
         },
       }),
       ['Adds repo Billing, which may change .apm, AGENTS.md'],
@@ -251,14 +269,18 @@ describe('widenings', () => {
       ready({
         repos: {
           r1: base.repos.r1,
-          r2: { on: true, folders: ['x'] },
+          r2: { on: true, folders: ['x'], brain: false },
         },
       }),
       ['Adds repo Billing, which may change x'],
     ],
     [
       'folders added',
-      ready({ repos: { r1: { on: true, folders: ['src', 'lib', 'docs'] } } }),
+      ready({
+        repos: {
+          r1: { on: true, folders: ['src', 'lib', 'docs'], brain: false },
+        },
+      }),
       ['Portal may now also change lib', 'Portal may now also change docs'],
     ],
     [
@@ -282,7 +304,11 @@ describe('widenings', () => {
     ],
     ['narrowing', ready({ limit: { kind: 'tokens', perDay: 4e6 } }), []],
     ['unrelated', ready({ idleMinutes: 30 }), []],
-    ['repo off', ready({ repos: { r1: { on: false, folders: ['src'] } } }), []],
+    [
+      'repo off',
+      ready({ repos: { r1: { on: false, folders: ['src'], brain: false } } }),
+      [],
+    ],
   ];
   it.each(cases)('%s', (_n, next, lines) => {
     expect(widenings(base, next, names)).toEqual(lines);
@@ -292,7 +318,9 @@ describe('widenings', () => {
     expect(
       widenings(
         base,
-        ready({ repos: { r1: { on: true, folders: ['src', 'a'] } } }),
+        ready({
+          repos: { r1: { on: true, folders: ['src', 'a'], brain: false } },
+        }),
       ),
     ).toEqual(['r1 may now also change a']);
   });
@@ -315,23 +343,179 @@ describe('confirmSentence', () => {
   const tail =
     " What was said in those repos' agent sessions is sent to that model.";
   it('reads in full', () => {
-    expect(confirmSentence(ready(), ['Portal', 'Billing'])).toBe(
+    expect(confirmSentence(ready(), ['Portal', 'Billing'], [])).toBe(
       'Dreams run on OpenCode with zai/glm-5.3, when this machine is idle, for 2 repos (Portal, Billing), up to 5 million tokens a day.' +
         tail,
     );
   });
   it('covers other limits and one repo', () => {
     expect(
-      confirmSentence(ready({ limit: { kind: 'none' } }), ['Portal']),
+      confirmSentence(ready({ limit: { kind: 'none' } }), ['Portal'], []),
     ).toContain('for 1 repo (Portal), with no limit.');
     expect(
-      confirmSentence(ready({ limit: { kind: 'eur', perDay: 2 } }), ['Portal']),
+      confirmSentence(
+        ready({ limit: { kind: 'eur', perDay: 2 } }),
+        ['Portal'],
+        [],
+      ),
     ).toContain('up to € 2.00 a day.');
     expect(
-      confirmSentence(ready({ limit: { kind: 'tokens', perDay: 750000 } }), [
-        'A',
-      ]),
+      confirmSentence(
+        ready({ limit: { kind: 'tokens', perDay: 750000 } }),
+        ['A'],
+        [],
+      ),
     ).toContain('up to 750 000 tokens a day.');
+  });
+});
+
+describe('brain proposals', () => {
+  it('reads an older result with no brain part', () => {
+    const state = DreamRepoStateSchema.parse({
+      covered: {},
+      sightings: [],
+      rejections: [],
+      failures: 0,
+      lastFailureAt: null,
+      lastFailure: null,
+      lastDreamAt: null,
+      lastOutcome: null,
+      result: {
+        id: 'd1',
+        repoId: 'r1',
+        branch: 'dream/1',
+        baseSha: 'a',
+        worktreePath: '/w',
+        dataDir: '/d',
+        at: 't',
+        model: 'm',
+        tokens: 1,
+        sessions: 1,
+        proposals: [
+          {
+            id: 'p1',
+            kind: 'new-rule',
+            title: 't',
+            why: 'w',
+            evidence: [],
+            files: [],
+            commit: '',
+            dropped: false,
+          },
+        ],
+        reverted: [],
+        removedByCheck: 0,
+      },
+    });
+    expect(state.result?.brain).toBeNull();
+    expect(state.result?.repoDone).toBeNull();
+    expect(state.result?.proposals.every((p) => p.target === 'repo')).toBe(
+      true,
+    );
+    expect(state.brainSince).toBeNull();
+    expect(state.merged).toEqual({});
+  });
+  const brainOn = (brain: boolean) =>
+    ready({ repos: { r1: { on: true, folders: ['.apm'], brain } } });
+  it('lists the brain tick as a widening', () => {
+    expect(
+      widenings(
+        brainOn(false),
+        brainOn(true),
+        () => 'Portal',
+        () => ({ id: 'b1', name: 'Portal' }),
+      ),
+    ).toEqual(['Portal may now also propose updates to the Portal brain']);
+  });
+  it('narrowing the brain tick is no widening', () => {
+    expect(
+      widenings(
+        brainOn(true),
+        brainOn(false),
+        () => 'Portal',
+        () => ({ id: 'b1', name: 'Portal' }),
+      ),
+    ).toEqual([]);
+  });
+  const brainFor = (brainId?: string | null) =>
+    ready({
+      repos: { r1: { on: true, folders: ['.apm'], brain: true, brainId } },
+    });
+  const portal = () => ({ id: 'b1', name: 'Portal' });
+  it('a tick confirmed for this brain widens nothing', () => {
+    expect(
+      widenings(brainFor('b1'), brainFor('b1'), undefined, portal),
+    ).toEqual([]);
+  });
+  it.each([
+    ['another brain', 'b0'],
+    ['no brain', null],
+    ['older settings without one', undefined],
+  ])(
+    'a tick confirmed for %s is a widening again, naming the brain',
+    (_n, id) => {
+      expect(widenings(brainFor(id), brainFor(id), undefined, portal)).toEqual([
+        'r1 may now also propose updates to the Portal brain',
+      ]);
+      expect(widens(brainFor(id), brainFor(id), portal)).toBe(true);
+    },
+  );
+  it('brainTicked holds only for the brain the tick was confirmed for', () => {
+    const r = (brainId?: string | null, brain = true) => ({
+      on: true,
+      folders: [],
+      brain,
+      brainId,
+    });
+    expect(brainTicked(r('b1'), 'b1')).toBe(true);
+    expect(brainTicked(r('b1'), 'b2')).toBe(false);
+    expect(brainTicked(r('b1'), null)).toBe(false);
+    expect(brainTicked(r(undefined), 'b1')).toBe(false);
+    expect(brainTicked(r(null), 'b1')).toBe(false);
+    expect(brainTicked(r('b1', false), 'b1')).toBe(false);
+    expect(brainTicked(undefined, 'b1')).toBe(false);
+  });
+  it('widens on the brain tick with no name lookup, not when narrowed', () => {
+    expect(widens(brainOn(false), brainOn(true))).toBe(true);
+    expect(widenings(brainOn(false), brainOn(true))).toEqual([
+      "r1 may now also propose updates to its project's brain",
+    ]);
+    expect(widens(brainOn(true), brainOn(false))).toBe(false);
+  });
+  it('names the brain in the sentence', () => {
+    expect(confirmSentence(ready(), ['Portal'], ['Portal'])).toMatch(
+      /is sent to that model\. And the pages of the Portal brain\.$/,
+    );
+    expect(confirmSentence(ready(), ['Portal'], ['A', 'B'])).toMatch(
+      /And the pages of the A, B brains\.$/,
+    );
+  });
+  const evidence = (sha: string) => ({
+    taskId: 't',
+    label: 'l',
+    date: 'd',
+    quote: '',
+    who: 'commit',
+    commit: { sha, subject: 's' },
+  });
+  it('accepts commit evidence with an empty quote', () => {
+    expect(
+      DreamEvidenceSchema.parse(evidence('a'.repeat(40))).commit?.sha,
+    ).toBe('a'.repeat(40));
+  });
+  it('refuses 40 characters that are not hex', () => {
+    expect(
+      DreamEvidenceSchema.safeParse(evidence('g'.repeat(40))).success,
+    ).toBe(false);
+  });
+  it('refuses a commit that is not 40 hex', () => {
+    expect(DreamEvidenceSchema.safeParse(evidence('abc123')).success).toBe(
+      false,
+    );
+  });
+  it('tells brain kinds from repo kinds', () => {
+    expect(isBrainKind('fix-page')).toBe(true);
+    expect(isBrainKind('new-rule')).toBe(false);
   });
 });
 

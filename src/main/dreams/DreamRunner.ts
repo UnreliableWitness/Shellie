@@ -1,7 +1,8 @@
 /**
  * One dream, end to end (spec sections 3 to 5): a hidden worktree on a new local `dream/<date>-<n>` branch, a propose
- * run and a check run of OpenCode in it, the model rule after each, and Shellie's own commits of what passed. Runs
- * unattended: every outcome but `proposed` removes what the dream made (never anything else).
+ * run and a check run of OpenCode in it, the model rule after each, and Shellie's own commits of what passed. With the
+ * repo's brain, a second worktree of the brain on a branch of the same name, whose `wiki/` the dream may change.
+ * Runs unattended: every outcome but `proposed` removes what the dream made (never anything else).
  *
  * Session text (run output, the report), paths and git's own errors never go into a failure reason or the journal:
  * reasons are short fixed phrases.
@@ -16,11 +17,17 @@ import type {
   DreamResult,
   DreamSighting,
 } from '../../shared/dreams';
+import { isBrainKind } from '../../shared/dreams';
+import { slugify } from '../../shared/naming';
+import { findSecrets } from '../brain/secrets';
 import type { Platform } from '../platform/Platform';
 import { GitError, type GitClient } from '../services/GitClient';
 import type { runWithInput } from '../services/prSummary';
 import type { DreamStore } from './DreamStore';
 import {
+  addBrainWorktree,
+  addedLines,
+  brainCommitSubject,
   changedPaths,
   COMMIT_BODY,
   commitFiles,
@@ -31,6 +38,7 @@ import {
   sameSnapshot,
   snapshot,
   unattendedConfig,
+  brainGitConfig,
   writeChangesDiff,
   type DreamMade,
 } from './dreamGit';
@@ -39,12 +47,16 @@ import {
   pickMaterial,
   sessionCount,
   writeMaterial,
+  type DreamMode,
   type Material,
+  type PickOptions,
   type TaskSessions,
 } from './material';
-import { cleanQuote, quoteWho } from './evidence';
+import { cleanQuote, commitWho, quoteWho } from './evidence';
 import { checkPrompt, proposePrompt } from './prompts';
 import {
+  citesNote,
+  conflictText,
   groupProposals,
   readReport,
   splitAllowed,
@@ -61,8 +73,10 @@ const REASON = {
   sessions: 'The sessions could not be read',
   taken: 'A dream of that name already exists',
   worktree: 'git could not create the worktree',
+  brainWorktree: 'git could not create the brain worktree',
   target: 'the target branch was not found',
   changes: 'git could not read the changes',
+  brainChanges: 'git could not read the brain changes',
   undo: 'git could not undo a change',
   commit: 'git could not commit',
   remove: 'git could not remove the dream',
@@ -89,7 +103,8 @@ export type DreamRunnerDeps = {
   run: typeof runWithInput;
   store: DreamStore;
   dreamsDir: string;
-  sessionsOf: (repoId: string) => Promise<TaskSessions[]>;
+  /** The repo's tasks with their sessions, and with the brain their merged code, as `o` picks the material. */
+  sessionsOf: (repoId: string, o: PickOptions) => Promise<TaskSessions[]>;
   /** The models of every assistant message of the session and its child sessions. */
   sessionModels: (sessionId: string) => string[];
   /** Tokens of dream sessions between the two times (ms). */
@@ -101,6 +116,13 @@ export type DreamRunnerDeps = {
   overLimit: () => boolean;
   /** The folders a dream of the repo may change as the settings say now; asked again when a run ends. */
   folders: (repoId: string) => string[];
+  /**
+   * The brain a dream of the repo may also change: null when the repo's brain tick is off, its project has no brain,
+   * the brain is archived, or its skills are newer than this Shellie knows.
+   */
+  brainOf: (repoId: string) => { id: string; dir: string; name: string } | null;
+  /** How the repo's material is picked now (`pickMaterial`). */
+  pickOptions: (repoId: string) => PickOptions;
 };
 
 type DreamRepoArg = { id: string; path: string; name: string };
@@ -110,6 +132,8 @@ type DreamOptions = {
   folders: string[];
   signal: AbortSignal;
   project: string;
+  /** Told what the dream read, once picked (for its telemetry). */
+  onMaterial?: (m: { mode: DreamMode; withCode: number }) => void;
 };
 type Running = {
   repoId: string;
@@ -142,6 +166,12 @@ type Dream = {
   dataDir: string;
   /** What this dream made, and so may remove. */
   made: DreamMade;
+  /** The brain the dream also changes; null without one. */
+  brain: { id: string; dir: string; name: string } | null;
+  /** The brain's worktree, once made. */
+  brainWorktree: string;
+  /** The first dream of the repo's brain, reading past work again (`brainSince`). */
+  catchUp: boolean;
   sightings: DreamReport['sightings'];
   removedByCheck: number;
 };
@@ -195,25 +225,41 @@ export class DreamRunner {
       project: o.project,
       model: o.model,
       folders: o.folders,
-      material: { tasks: [], marks: {} },
+      material: { tasks: [], marks: {}, mode: 'repo-only', mergedMarks: {} },
       startedAt,
       stop: new AbortController(),
       id: `${dreamDate(startedAt)}-0`,
       branch: '',
       worktree: '',
       dataDir: '',
-      made: { dir: null, worktree: null, branch: null },
+      made: { dir: null, worktree: null, branch: null, brain: null },
+      brain: null,
+      brainWorktree: '',
+      catchUp: false,
       sightings: [],
       removedByCheck: 0,
     };
     try {
+      const o = d.pickOptions(repo.id);
+      m.brain = o.brain ? d.brainOf(repo.id) : null;
+      m.catchUp = m.brain !== null && o.catchUp;
+      const pick = {
+        merged: o.merged,
+        brain: m.brain !== null,
+        catchUp: m.catchUp,
+      };
       m.material = pickMaterial(
-        await d.sessionsOf(repo.id),
+        await d.sessionsOf(repo.id, pick),
         d.store.repo(repo.id).covered,
+        pick,
       );
     } catch {
       return this.settle(m, { outcome: 'failed', reason: REASON.sessions });
     }
+    o.onMaterial?.({
+      mode: m.material.mode,
+      withCode: m.material.tasks.filter((t) => t.code !== null).length,
+    });
     if (m.material.tasks.length === 0) return { outcome: 'nothing' };
 
     const stop = m.stop;
@@ -284,7 +330,14 @@ export class DreamRunner {
         .filter((e) => e.repoId === m.repo.id)
         .map((e) => e.dreamId),
     );
-    m.id = await nextDreamId(git, repoPath, repoDir, m.startedAt, journaled);
+    m.id = await nextDreamId(
+      git,
+      repoPath,
+      repoDir,
+      m.startedAt,
+      journaled,
+      m.brain?.dir ?? null,
+    );
     const dir = path.join(repoDir, m.id);
     m.branch = `dream/${m.id}`;
     // A folder or branch that is there already is not this dream's: it fails and leaves them alone.
@@ -316,25 +369,39 @@ export class DreamRunner {
     m.worktree = await fs.realpath(worktree);
     m.made = { ...m.made, branch: m.branch, worktree: m.worktree };
     m.dataDir = await fs.realpath(path.join(dir, 'data'));
+    const brainBase = m.brain
+      ? await this.addBrain(m, dir, brainGitConfig(config))
+      : '';
+    // Picked before the run: the pages the dream writes cite it; Shellie writes it on Add to the brain.
+    const note = `sources/${dreamDate(m.startedAt)}-dream-${slugify(m.repo.name)}-${m.id}.md`;
+    const brainPrompt = m.brain
+      ? { dir: m.brainWorktree, note, name: m.brain.name }
+      : null;
     await writeMaterial(m.dataDir, m.material, d.store.repo(m.repo.id));
-    const changes = () =>
-      step(REASON.changes, async () => {
-        const paths = await changedPaths(git, m.worktree, config);
-        return { paths, snap: await snapshot(m.worktree, paths) };
+    const brainConfig = brainGitConfig(config);
+    const changesOf = (worktree: string, reason: string, c = config) =>
+      step(reason, async () => {
+        const paths = await changedPaths(git, worktree, c);
+        return { paths, snap: await snapshot(worktree, paths) };
       });
+    const changes = () => changesOf(m.worktree, REASON.changes);
+    const brainChanges = () =>
+      m.brain
+        ? changesOf(m.brainWorktree, REASON.brainChanges, brainConfig)
+        : Promise.resolve(null);
+    const prompt = {
+      dataDir: m.dataDir,
+      folders: m.folders,
+      mode: m.material.mode,
+      brain: brainPrompt,
+    };
 
-    await this.opencode(
-      m,
-      'propose',
-      proposePrompt({
-        dataDir: m.dataDir,
-        folders: m.folders,
-      }),
-    );
+    await this.opencode(m, 'propose', proposePrompt(prompt));
     const proposed = await this.report(m);
     m.sightings = proposed.sightings;
     if (proposed.proposals.length === 0) return { outcome: 'nothing' };
     const before = await changes();
+    const brainBefore = await brainChanges();
     // What the propose run changed, for the check run: the worktree already holds it, the sources as they were are
     // the diff's old side. In the data folder, outside the worktree, so the read-only comparison does not count it.
     await step(REASON.changes, () =>
@@ -346,25 +413,43 @@ export class DreamRunner {
         paths: before.paths,
       }),
     );
+    // The same for the brain, against the brain as it was when the dream began.
+    if (brainBefore)
+      await step(REASON.brainChanges, () =>
+        writeChangesDiff(git, m.brainWorktree, {
+          base: brainBase,
+          file: path.join(m.dataDir, 'brain-changes.diff'),
+          index: path.join(dir, 'brain-changes.index'),
+          config: brainConfig,
+          paths: brainBefore.paths,
+        }),
+      );
 
     if (this.current) this.current.step = 'checking';
-    await this.opencode(
-      m,
-      'check',
-      checkPrompt({ dataDir: m.dataDir, folders: m.folders }),
-    );
+    await this.opencode(m, 'check', checkPrompt(prompt));
     const checked = await this.report(m);
     this.checkStop(m);
     const after = await changes();
-    if (!sameSnapshot(before.snap, after.snap))
+    const brainAfter = await brainChanges();
+    if (
+      !sameSnapshot(before.snap, after.snap) ||
+      (brainBefore &&
+        brainAfter &&
+        !sameSnapshot(brainBefore.snap, brainAfter.snap))
+    )
       throw new DreamFailed(REASON.checkEdited);
 
-    // Allowed at the start and still at the end: a folder the owner removed during the run is not kept.
+    // Allowed at the start and still at the end: a folder the owner removed during the run is not kept. A dream for
+    // the brain only changes no file of the repo.
     const now = new Set(d.folders(m.repo.id));
     const { allowed, outside } = splitAllowed(
       after.paths,
-      m.folders.filter((f) => now.has(f)),
+      m.material.mode === 'brain-only'
+        ? []
+        : m.folders.filter((f) => now.has(f)),
     );
+    // In the brain only pages: Shellie alone writes its sources, index, log and settings.
+    const brainSplit = splitAllowed(brainAfter?.paths ?? [], ['wiki']);
     // Who said each quote, from the task's own turns, decided before the cap and the merge: a proposal without a
     // quote of the developer counts as failed, so it takes no place and joins no kept group.
     type Quoted = DreamReport['proposals'][number]['evidence'][number];
@@ -375,31 +460,87 @@ export class DreamRunner {
       if (!v) {
         const ref = taskRef(e.task, m.material.tasks);
         const t = m.material.tasks.find((x) => x.taskId === ref.taskId);
-        v = {
-          ...ref,
-          date: e.date,
-          // The words looked for: no digest label or quotation marks in what the screen shows.
-          quote: cleanQuote(e.quote) || e.quote,
-          who: t ? quoteWho(e.quote, t.sessions) : 'unknown',
-        };
+        // A commit is checked as a quote is: it must be one the task's code file lists.
+        const commit = e.commit && t ? commitWho(e.commit, t) : null;
+        const who = t ? quoteWho(e.quote, t.sessions) : 'unknown';
+        // A developer's quote stays one, with the commit beside it; otherwise a verified commit stands for the item.
+        v =
+          commit && who !== 'you'
+            ? { ...ref, date: e.date, quote: '', who: 'commit', commit }
+            : {
+                ...ref,
+                date: e.date,
+                // The words looked for: no digest label or quotation marks in what the screen shows.
+                quote: cleanQuote(e.quote) || e.quote,
+                who,
+                ...(commit ? { commit } : {}),
+              };
         found.set(e, v);
       }
       return v;
     };
+    // A page that holds what looks like a secret is never committed to the brain: its proposals fail.
+    const listed = new Set(
+      checked.proposals
+        .filter((p) => isBrainKind(p.kind))
+        .flatMap((p) => p.files),
+    );
+    const secret = new Set<string>();
+    for (const f of brainSplit.allowed)
+      if (
+        listed.has(f) &&
+        findSecrets(
+          await addedLines(git, m.brainWorktree, {
+            base: brainBase,
+            file: f,
+            config: brainConfig,
+          }),
+        ).length > 0
+      )
+        secret.add(f);
+    // So does a page that does not cite the dream note: every page a dream writes or changes names it in its sources.
+    const uncited = new Set<string>();
+    for (const f of brainSplit.allowed) {
+      if (!listed.has(f) || !f.endsWith('.md')) continue;
+      const text = await fs
+        .readFile(path.join(m.brainWorktree, f), 'utf8')
+        .catch(() => null);
+      // A page the dream removed cites nothing.
+      if (text !== null && !citesNote(f, text, note)) uncited.add(f);
+    }
+    // A rule proposal rests on a developer quote; a brain proposal on one or on a merged commit, never on an agent's.
     const heard: DreamReport = {
       ...checked,
-      proposals: checked.proposals.map((p) =>
-        p.evidence.some((e) => evidence(e).who === 'you')
-          ? p
-          : { ...p, verdict: 'fail' },
-      ),
+      proposals: checked.proposals.map((p) => {
+        const brain = isBrainKind(p.kind);
+        const rests = p.evidence.some((e) => {
+          const who = evidence(e).who;
+          return who === 'you' || (brain && who === 'commit');
+        });
+        const leaks =
+          (brain && p.files.some((f) => secret.has(f) || uncited.has(f))) ||
+          (p.conflict !== undefined &&
+            findSecrets(conflictText(p.conflict)).length > 0);
+        return rests && !leaks ? p : { ...p, verdict: 'fail' };
+      }),
     };
-    const grouped = groupProposals(heard, allowed, true);
-    const groups = grouped.groups.map((g) => ({
+    const withEvidence = <G extends { evidence: Quoted[] }>(g: G) => ({
       ...g,
       evidence: g.evidence.map(evidence),
-    }));
-    m.removedByCheck = grouped.removedByCheck;
+    });
+    const grouped = groupProposals(heard, allowed, true, {
+      target: 'repo',
+    });
+    const groups = grouped.groups.map(withEvidence);
+    const brainGrouped = m.brain
+      ? groupProposals(heard, brainSplit.allowed, true, { target: 'brain' })
+      : null;
+    const brainGroups = (brainGrouped?.groups ?? []).map(withEvidence);
+    // A misshapen proposal the report left out counts as removed too.
+    m.removedByCheck =
+      grouped.removedByCheck +
+      (brainGrouped?.removedByCheck ?? 0) +
+      (checked.dropped ?? 0);
     await step(REASON.undo, () =>
       git.discardPaths(
         m.worktree,
@@ -408,7 +549,17 @@ export class DreamRunner {
         config,
       ),
     );
-    if (groups.length === 0) return { outcome: 'nothing' };
+    if (brainGrouped)
+      await step(REASON.undo, () =>
+        git.discardPaths(
+          m.brainWorktree,
+          brainBase,
+          [...brainSplit.outside, ...brainGrouped.unlisted],
+          brainConfig,
+        ),
+      );
+    if (groups.length === 0 && brainGroups.length === 0)
+      return { outcome: 'nothing' };
 
     const proposals: DreamProposal[] = [];
     for (const [i, g] of groups.entries()) {
@@ -430,7 +581,49 @@ export class DreamRunner {
         files: g.files,
         commit,
         dropped: false,
+        target: 'repo',
       });
+    }
+    // Ids go on across the groups: p1… for the repo, then the brain's.
+    for (const g of brainGroups) {
+      const base = {
+        id: `p${proposals.length + 1}`,
+        kind: g.kind,
+        title: g.title,
+        why: g.why,
+        evidence: g.evidence,
+        dropped: false,
+        target: 'brain' as const,
+      };
+      if (g.kind === 'conflict') {
+        // Written by Shellie into the brain's conflicts on Add to the brain: no page, no commit.
+        proposals.push({
+          ...base,
+          files: [],
+          commit: '',
+          conflict: g.conflict,
+        });
+        continue;
+      }
+      const commit = await step(REASON.commit, () =>
+        commitFiles(git, m.brainWorktree, {
+          files: g.files,
+          subject: brainCommitSubject(g.title),
+          body: COMMIT_BODY,
+          config: brainConfig,
+        }),
+      );
+      proposals.push({ ...base, files: g.files, commit });
+    }
+    // Nothing for the brain: its worktree and branch go now, the repo's side stays.
+    if (m.made.brain && brainGroups.length === 0) {
+      await removeDream(
+        git,
+        m.repo.path,
+        { dir: null, worktree: null, branch: null, brain: m.made.brain },
+        brainConfig,
+      ).catch(() => undefined);
+      m.made = { ...m.made, brain: null };
     }
     return {
       outcome: 'proposed',
@@ -447,9 +640,65 @@ export class DreamRunner {
         sessions: sessionCount(m.material),
         proposals,
         reverted: outside,
-        removedByCheck: grouped.removedByCheck,
+        removedByCheck: m.removedByCheck,
+        brain:
+          m.brain && brainGroups.length > 0
+            ? {
+                brainId: m.brain.id,
+                brainName: m.brain.name,
+                worktreePath: m.brainWorktree,
+                branch: m.branch,
+                baseSha: brainBase,
+                note,
+                done: null,
+              }
+            : null,
+        repoDone: null,
       },
     };
+  }
+
+  /**
+   * The brain's worktree at `<dir>/brain` on the dream's branch, from the brain's HEAD; returns that commit. The brain's
+   * lock is not held: the brain keeps working, and its own checkout is not touched.
+   */
+  private async addBrain(
+    m: Dream,
+    dir: string,
+    config: string[],
+  ): Promise<string> {
+    const { git } = this.deps;
+    const brain = m.brain!;
+    if (await git.branchExists(brain.dir, m.branch))
+      throw new DreamFailed(REASON.taken);
+    m.made = {
+      ...m.made,
+      brain: { dir: brain.dir, worktree: null, branch: null },
+    };
+    const worktree = path.join(dir, 'brain');
+    let base: string;
+    try {
+      base = await addBrainWorktree(git, brain.dir, {
+        branch: m.branch,
+        path: worktree,
+        config,
+      });
+    } catch (e) {
+      // As with the repo's worktree: a half-made branch is this dream's unless git says it is someone else's.
+      const taken = e instanceof GitError && /already exists/i.test(e.stderr);
+      if (!taken)
+        m.made = {
+          ...m.made,
+          brain: { dir: brain.dir, worktree, branch: m.branch },
+        };
+      throw new DreamFailed(taken ? REASON.taken : REASON.brainWorktree);
+    }
+    m.brainWorktree = await fs.realpath(worktree);
+    m.made = {
+      ...m.made,
+      brain: { dir: brain.dir, worktree: m.brainWorktree, branch: m.branch },
+    };
+    return base;
   }
 
   /** Throws the interruption once the dream was stopped. */
@@ -476,6 +725,7 @@ export class DreamRunner {
         worktree: m.worktree,
         dataDir: m.dataDir,
         readOnlyWorktree: what === 'check',
+        ...(m.brain ? { brainWorktree: m.brainWorktree } : {}),
         prompt,
         timeoutMs: DREAM_RUN_TIMEOUT_MS,
         signal: m.stop.signal,
@@ -545,6 +795,10 @@ export class DreamRunner {
       await safe(() => store.addSightings(repoId, sightings()));
       await safe(() => store.succeeded(repoId, done));
       await safe(() => store.markCovered(repoId, m.material.marks));
+      if (Object.keys(m.material.mergedMarks).length > 0)
+        await safe(() => store.markMerged(repoId, m.material.mergedMarks));
+      // The catch-up is done once: the next dream of the brain reads only what is new.
+      if (m.catchUp) await safe(() => store.setBrainSince(repoId, at));
     } else if (outcome.outcome === 'failed') {
       const { reason } = outcome;
       await safe(() => store.failed(repoId, reason));

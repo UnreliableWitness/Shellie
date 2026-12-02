@@ -268,6 +268,7 @@ const defaults: FakeHandlers = {
   'dream:save': (_project, next) => next,
   'dream:switchOn': () => ({ ...defaultDreaming(), enabled: true }),
   'dream:switchOff': () => defaultDreaming(),
+  'dream:brainNoticeSeen': () => undefined,
   'dream:now': () => ({ started: true }),
   'dream:stop': () => undefined,
   'dream:drop': () => undefined,

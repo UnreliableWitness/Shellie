@@ -8,6 +8,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathExists, removeTree } from '../fsRetry';
 import { dayKey } from '../../shared/budget';
+import { DREAM_PREFIX } from '../brain/brainCommits';
 import { configFlags, type GitClient } from '../services/GitClient';
 
 /**
@@ -36,12 +37,23 @@ export const unattendedConfig = (emptyHooksDir: string): string[] => [
   'core.longpaths=true',
 ];
 
+/**
+ * The same settings for a git call in the brain or its dream worktree. The brain's pages stay byte-identical (the diff
+ * and `git apply --index` Add to the brain runs, the commits): on Windows, where git has core.autocrlf=true, a page
+ * put back or checked out would come back with CRLF. Never for the repo's own worktree.
+ */
+export const brainGitConfig = (config: string[]): string[] => [
+  ...config,
+  'core.autocrlf=false',
+];
+
 /** The local calendar date of `ms`, `YYYY-MM-DD`. */
 export const dreamDate = (ms: number): string => dayKey(new Date(ms));
 
 /**
  * `<date>-<n>`, the first `n` not in `taken` (the ids the journal names) for which neither the branch `dream/<id>` nor
- * the folder `<repoDir>/<id>` exists.
+ * the folder `<repoDir>/<id>` exists, nor, with `brainDir`, the branch `dream/<id>` in the brain: the repos of one
+ * project share their brain, and ids are only unique per repo.
  */
 export async function nextDreamId(
   git: Git,
@@ -49,6 +61,7 @@ export async function nextDreamId(
   repoDir: string,
   ms: number,
   taken: ReadonlySet<string> = new Set(),
+  brainDir: string | null = null,
 ): Promise<string> {
   const date = dreamDate(ms);
   for (let n = 1; ; n++) {
@@ -56,7 +69,8 @@ export async function nextDreamId(
     if (
       !taken.has(id) &&
       !(await git.branchExists(repoPath, `dream/${id}`)) &&
-      !(await pathExists(path.join(repoDir, id)))
+      !(await pathExists(path.join(repoDir, id))) &&
+      !(brainDir !== null && (await git.branchExists(brainDir, `dream/${id}`)))
     )
       return id;
   }
@@ -209,7 +223,7 @@ export const sameSnapshot = (
 
 /** The author settings for a commit: none when the repo has an author, else Shellie's own. */
 export async function authorConfig(
-  git: Git,
+  git: Pick<GitClient, 'run'>,
   worktree: string,
   config: string[],
 ): Promise<string[]> {
@@ -416,17 +430,61 @@ const PREFIX = 'dream: ';
  * `dream: <title>`, at most 72 characters in all: line breaks and control characters become single spaces, a longer
  * title is cut with an ellipsis, never inside a surrogate pair.
  */
-export function commitSubject(title: string): string {
+export function commitSubject(title: string, prefix = PREFIX): string {
   const clean = title.replace(
     // eslint-disable-next-line no-control-regex -- control characters are what is replaced
     /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g,
     ' ',
   );
-  const full = PREFIX + clean;
+  const full = prefix + clean;
   if (full.length <= SUBJECT_MAX) return full;
   let cut = full.slice(0, SUBJECT_MAX - 1);
   if (/[\ud800-\udbff]$/.test(cut)) cut = cut.slice(0, -1);
   return `${cut}…`;
+}
+
+/** `Brain: dream: <title>` for a brain proposal's commit, cut as `commitSubject` cuts: Health counts it as the brain's. */
+export const brainCommitSubject = (title: string): string =>
+  commitSubject(title, DREAM_PREFIX);
+
+/**
+ * The lines of `file` in the worktree that `base` does not have (a file new since `base` is all added), for the
+ * secret scan of what a dream wrote. Customer text: returned, never logged.
+ */
+export async function addedLines(
+  git: Git,
+  worktree: string,
+  o: { base: string; file: string; config: string[] },
+): Promise<string> {
+  const now = await fs
+    .readFile(path.join(worktree, o.file), 'utf8')
+    .catch(() => '');
+  const was = await git
+    .run(worktree, [...configFlags(o.config), 'show', `${o.base}:${o.file}`])
+    .catch(() => '');
+  const old = new Set(was.split(/\r?\n/));
+  return now
+    .split(/\r?\n/)
+    .filter((l) => !old.has(l))
+    .join('\n');
+}
+
+/**
+ * A worktree of the brain (`dir`, its own folder) at `o.path` on a new local branch `o.branch` from the brain's HEAD;
+ * returns that commit. Nothing is fetched, the brain's own checkout, index and remote settings stay as they are, and
+ * the branch tracks nothing: a shared brain pushes `main` by name only, so the branch never leaves the machine.
+ */
+export async function addBrainWorktree(
+  git: Pick<GitClient, 'worktreeAdd'>,
+  brainDir: string,
+  o: { branch: string; path: string; config: string[] },
+): Promise<string> {
+  return git.worktreeAdd(brainDir, {
+    branch: o.branch,
+    path: o.path,
+    baseRef: 'HEAD',
+    config: o.config,
+  });
 }
 
 /** What a dream made itself, and so may remove; null for what it did not make (or found already there). */
@@ -434,13 +492,20 @@ export type DreamMade = {
   dir: string | null;
   worktree: string | null;
   branch: string | null;
+  /** In the brain (`dir`, the brain's own folder); null when the dream made nothing there. */
+  brain: {
+    dir: string;
+    worktree: string | null;
+    branch: string | null;
+  } | null;
 };
 
 /**
- * Removes what the dream made: its worktree (git's own removal first), its folder (worktree, data, hooks) and its
- * branch (with `config`, `unattendedConfig`); also after a half-made worktree. Never anything it did not make. Best
- * effort; the first failure is returned. When the repo's folder is gone from disk, removing the dream's folder is all
- * there is to do: git has nothing to prune or delete there.
+ * Removes what the dream made: its worktree (git's own removal first), its folder (worktree, data, hooks, the brain
+ * worktree) and its branch, then the brain worktree's registration and the brain branch in the brain (all with
+ * `config`, `unattendedConfig`); also after a half-made worktree. Never anything it did not make. Best effort; the
+ * first failure is returned. When the repo's folder is gone from disk, git has nothing to prune or delete there; when
+ * the brain's folder is gone, nothing in the brain either.
  */
 export async function removeDream(
   git: Git,
@@ -453,19 +518,41 @@ export async function removeDream(
     p.catch((e: unknown) => {
       failure ??= e;
     });
-  if (!(await pathExists(repoPath))) {
-    if (made.dir) await step(removeTree(made.dir));
-    return failure;
-  }
-  if (made.worktree)
+  const repoThere = await pathExists(repoPath);
+  const brain =
+    made.brain && (await pathExists(made.brain.dir)) ? made.brain : null;
+  if (repoThere && made.worktree)
     await git
       .worktreeRemove(repoPath, made.worktree, true)
       .catch(() => undefined);
+  if (brain?.worktree)
+    await git
+      .worktreeRemove(brain.dir, brain.worktree, true)
+      .catch(() => undefined);
   if (made.dir) await step(removeTree(made.dir));
-  if (made.worktree) await step(git.worktreePrune(repoPath));
-  if (made.branch && (await git.branchExists(repoPath, made.branch)))
-    await step(
-      git.run(repoPath, [...configFlags(config), 'branch', '-D', made.branch]),
-    );
+  if (repoThere) {
+    if (made.worktree) await step(git.worktreePrune(repoPath));
+    if (made.branch && (await git.branchExists(repoPath, made.branch)))
+      await step(
+        git.run(repoPath, [
+          ...configFlags(config),
+          'branch',
+          '-D',
+          made.branch,
+        ]),
+      );
+  }
+  if (brain) {
+    if (brain.worktree) await step(git.worktreePrune(brain.dir));
+    if (brain.branch && (await git.branchExists(brain.dir, brain.branch)))
+      await step(
+        git.run(brain.dir, [
+          ...configFlags(config),
+          'branch',
+          '-D',
+          brain.branch,
+        ]),
+      );
+  }
   return failure;
 }

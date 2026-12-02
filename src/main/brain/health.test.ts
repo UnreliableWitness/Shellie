@@ -74,6 +74,35 @@ describe('brainHealth', () => {
     expect(h.queuePaused).toBe('cap');
   });
 
+  it('a raised conflict shows in Health findings, once, until settled', async () => {
+    const at = '2026-11-10T08:00:00.000Z';
+    const conflict = {
+      id: 'r1',
+      question: 'q',
+      claims: {
+        a: { page: 'wiki/a.md', quote: 'x' },
+        b: { page: 'wiki/b.md', quote: 'y' },
+      },
+    };
+    const finding = {
+      kind: 'contradiction' as const,
+      page: 'wiki/a.md',
+      detail: 'raised',
+      at,
+      conflict,
+    };
+    await updateConflicts(dir, () => ({
+      version: 1,
+      conflicts: { r1: { raised: { finding, by: 'dream', at } } },
+    }));
+    const only = (h: Awaited<ReturnType<typeof brainHealth>>) =>
+      h.findings.filter((f) => f.kind === 'contradiction');
+    expect(only(await brainHealth(dir, git, today, false))).toHaveLength(1);
+    // Lint wrote the same id: shown once.
+    await writeState(dir, (s) => ({ ...s, findings: [finding] }));
+    expect(only(await brainHealth(dir, git, today, false))).toHaveLength(1);
+  });
+
   it('leaves out conflicts that are parked or settled, and counts a pending answer as in flight', async () => {
     const at = '2026-11-10T08:00:00.000Z';
     const c = (id: string) => ({

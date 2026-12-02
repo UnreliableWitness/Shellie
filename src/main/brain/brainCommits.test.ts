@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BrainJob } from '../../shared/brain';
 import {
+  isPersonFree,
   jobSubject,
   jobTarget,
   jobTargetOpts,
@@ -41,5 +42,13 @@ describe('job subjects', () => {
   it('gives no target options without a target or for a source job', () => {
     expect(jobTargetOpts('write', null)).toEqual({});
     expect(jobTargetOpts('capture', 'x')).toEqual({});
+  });
+});
+
+describe('dream commits', () => {
+  it('are person-free and not jobs', () => {
+    const s = 'Brain: dream: Invoices are rounded per line';
+    expect(isPersonFree(s)).toBe(true);
+    expect(parseJobSubject(s)).toBeNull();
   });
 });

@@ -46,6 +46,7 @@ const proposal = (
   files: [],
   commit: 'c'.repeat(40),
   dropped: false,
+  target: 'repo',
   ...over,
 });
 
@@ -204,11 +205,11 @@ const callsOf = (
   channel: string,
 ) => calls.filter((c) => c.channel === channel).map((c) => c.args);
 
-const list = () => screen.getByRole('list', { name: 'Proposals' });
+const list = () => screen.getByRole('navigation', { name: 'Proposal list' });
 const rowButton = (title: string) =>
   within(list()).getByRole('button', { name: new RegExp(title) });
 const detail = () =>
-  screen.getByRole('region', { name: /^(Title|Migrations|Skill)/ });
+  screen.getByRole('region', { name: /^(Title|Migrations|Skill )/ });
 
 beforeEach(() => {
   useStore.setState({ askDrafts: {}, askQueue: {}, askUnseen: {} });
@@ -243,7 +244,7 @@ describe('DreamScreen', () => {
     expect(useStore.getState().screen).toEqual({ kind: 'dreams' });
   });
 
-  it('shows the head: title, meta and kept count, without Change with an agent', async () => {
+  it('shows the head: title and meta, the kept count in its group, without Change with an agent', async () => {
     fakeMain(twoProposals());
     render(<DreamScreen repoId="r1" />);
     expect(
@@ -256,7 +257,7 @@ describe('DreamScreen', () => {
     expect(screen.getByText('zai/glm-5.3')).toBeInTheDocument();
     expect(screen.getByText('790 000 tokens')).toBeInTheDocument();
     expect(screen.getByText('dream/2026-11-20-1')).toBeInTheDocument();
-    expect(screen.getByText('2 of 2 kept')).toBeInTheDocument();
+    expect(screen.getByText('Skills and rules · 2 kept')).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'Change with an agent' }),
     ).toBeNull();
@@ -270,7 +271,7 @@ describe('DreamScreen', () => {
         <DreamScreen repoId="r1" />
       </>,
     );
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     rowButton('Migrations').focus();
     fireEvent.keyDown(window, { code: 'KeyL', key: 'l', ctrlKey: true });
     expect(
@@ -291,7 +292,7 @@ describe('DreamScreen', () => {
   it('opens on the proposal the route names', async () => {
     fakeMain(twoProposals());
     render(<DreamScreen repoId="r1" proposalId="p2" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     expect(rowButton('Skill release-notes')).toHaveAttribute(
       'aria-current',
       'true',
@@ -303,7 +304,7 @@ describe('DreamScreen', () => {
     r.proposals[0].dropped = true;
     fakeMain(r);
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     expect(rowButton('Skill release-notes')).toHaveAttribute(
       'aria-current',
       'true',
@@ -345,7 +346,7 @@ describe('DreamScreen', () => {
     expect(file.querySelectorAll('.dream-line.is-del')).toHaveLength(1);
 
     await userEvent.click(rowButton('Skill release-notes'));
-    const second = screen.getByRole('region', { name: /^Skill/ });
+    const second = screen.getByRole('region', { name: /^Skill / });
     expect(within(second).getByText('Changed skill')).toBeInTheDocument();
     expect(
       within(second).getByText('“Use the release-notes skill.”'),
@@ -370,7 +371,7 @@ describe('DreamScreen', () => {
   it('shows the kind and the tasks seen in each row', async () => {
     fakeMain(twoProposals());
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     expect(rowButton('Migrations')).toHaveTextContent(
       'New rule · seen in 2 tasks',
     );
@@ -456,7 +457,9 @@ describe('DreamScreen', () => {
     });
     await userEvent.click(drop);
     expect(callsOf(calls, 'dream:drop')).toEqual([['r1', 'p1', true]]);
-    expect(await screen.findByText('1 of 2 kept')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Skills and rules · 1 kept'),
+    ).toBeInTheDocument();
     expect(rowButton('Migrations')).toHaveTextContent('Dropped');
     const undo = within(list()).getByRole('button', { name: /^Undo/ });
     await userEvent.click(undo);
@@ -464,7 +467,9 @@ describe('DreamScreen', () => {
       ['r1', 'p1', true],
       ['r1', 'p1', false],
     ]);
-    expect(await screen.findByText('2 of 2 kept')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Skills and rules · 2 kept'),
+    ).toBeInTheDocument();
   });
 
   it('keeps Drop disabled until the new view has arrived', async () => {
@@ -519,14 +524,16 @@ describe('DreamScreen', () => {
     for (const p of r.proposals) p.dropped = true;
     fakeMain(r);
     render(<DreamScreen repoId="r1" />);
-    expect(await screen.findByText('0 of 2 kept')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Skills and rules · 0 kept'),
+    ).toBeInTheDocument();
     expect(openCommand()).toBeUndefined();
   });
 
   it('opens as a task from the palette: New task with the repo, the branch, the dream and its name', async () => {
     const { calls } = fakeMain(twoProposals());
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     expect(openCommand()).toMatchObject({
       title: 'Open this dream as a task',
       group: 'tasks',
@@ -560,7 +567,7 @@ describe('DreamScreen', () => {
     });
     fakeMain(twoProposals());
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     act(() => openCommand()!.run());
     await waitFor(() =>
       expect(useStore.getState().screen).toMatchObject({
@@ -577,7 +584,7 @@ describe('DreamScreen', () => {
       },
     });
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     act(() => openCommand()!.run());
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'The dream could not be opened as a task',
@@ -618,7 +625,7 @@ describe('DreamScreen', () => {
   it('names the reverted paths only when there are some', async () => {
     const m = fakeMain(twoProposals());
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     expect(
       screen.queryByText(/Changes outside the allowed folders/),
     ).toBeNull();
@@ -676,7 +683,9 @@ describe('DreamScreen', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: 'Drop this proposal' }),
     );
-    expect(await screen.findByText('1 of 2 kept')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Skills and rules · 1 kept'),
+    ).toBeInTheDocument();
     await userEvent.click(rowButton('Skill release-notes'));
     await userEvent.click(rowButton('Migrations'));
     await screen.findByText('- old line');
@@ -689,7 +698,7 @@ describe('DreamScreen', () => {
   it('moves between proposals with Up and Down', async () => {
     fakeMain(twoProposals());
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     rowButton('Migrations').focus();
     await userEvent.keyboard('{ArrowDown}');
     expect(rowButton('Skill release-notes')).toHaveAttribute(
@@ -706,7 +715,7 @@ describe('DreamScreen', () => {
     r.proposals[0].dropped = true;
     fakeMain(r);
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     within(list()).getByRole('button', { name: /^Undo/ }).focus();
     await userEvent.keyboard('{ArrowUp}');
     expect(rowButton('Skill release-notes')).toHaveAttribute(
@@ -733,7 +742,7 @@ describe('DreamScreen', () => {
   it('goes back to Dreams when the repo has no open result', async () => {
     const m = fakeMain(twoProposals());
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     m.set(null);
     await waitFor(() =>
       expect(useStore.getState().screen).toEqual({ kind: 'dreams' }),
@@ -758,7 +767,7 @@ describe('DreamScreen', () => {
     fail = false;
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(
-      await screen.findByRole('list', { name: 'Proposals' }),
+      await screen.findByRole('navigation', { name: 'Proposal list' }),
     ).toBeInTheDocument();
   });
 });
@@ -946,7 +955,7 @@ describe('DreamScreen: asking for a change', () => {
   it('sends the trimmed ask with Enter, and empties the box', async () => {
     const { calls } = fakeMain(twoProposals());
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     expect(box()).toHaveAttribute(
       'placeholder',
       'Ask for a change to this proposal',
@@ -961,7 +970,7 @@ describe('DreamScreen: asking for a change', () => {
   it('says how to send and how to ask about a line, until the proposal has an ask', async () => {
     const m = fakeMain(twoProposals());
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     const hint =
       'Enter sends · Shift+Enter starts a new line · select text above to ask about it';
     expect(within(foot()).getByText(hint)).toBeInTheDocument();
@@ -972,7 +981,7 @@ describe('DreamScreen: asking for a change', () => {
   it('makes a new line with Shift+Enter, and sends with the Ask button', async () => {
     const { calls } = fakeMain(twoProposals());
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     await userEvent.type(box(), 'one{Shift>}{Enter}{/Shift}two');
     expect(callsOf(calls, 'dream:adjust')).toEqual([]);
     expect(box()).toHaveValue('one\ntwo');
@@ -983,7 +992,7 @@ describe('DreamScreen: asking for a change', () => {
   it('cannot send an empty ask', async () => {
     const { calls } = fakeMain(twoProposals());
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     expect(screen.getByRole('button', { name: 'Ask' })).toBeDisabled();
     await userEvent.type(box(), '   {Enter}');
     expect(screen.getByRole('button', { name: 'Ask' })).toBeDisabled();
@@ -1078,7 +1087,7 @@ describe('DreamScreen: asking for a change', () => {
       },
     });
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     await userEvent.type(box(), 'make it shorter{Enter}');
     expect(await within(foot()).findByRole('alert')).toHaveTextContent(
       'A change is already being made',
@@ -1089,7 +1098,7 @@ describe('DreamScreen: asking for a change', () => {
   it('keeps what was typed while another proposal is read', async () => {
     fakeMain(twoProposals());
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     await userEvent.type(box(), 'half an ask');
     await userEvent.click(rowButton('Skill release-notes'));
     expect(box()).toHaveValue('');
@@ -1100,7 +1109,7 @@ describe('DreamScreen: asking for a change', () => {
   it('shows the run under way: Working on, Stop, the other boxes and Create pull request off', async () => {
     const { calls } = fakeMain(twoProposals(running('p1')));
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     expect(within(foot()).getByText('make it shorter')).toBeInTheDocument();
     expect(working()).toHaveTextContent(/^Working · /);
     // The box stays, and takes the next ask: kept until the run is done, nothing sent now.
@@ -1153,7 +1162,7 @@ describe('DreamScreen: asking for a change', () => {
   it('says what the ask came to and puts the focus back in the box when the run ends', async () => {
     const m = fakeMain(twoProposals());
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     await userEvent.type(box(), 'make it shorter{Enter}');
     m.set(twoProposals(running('p1')));
     await waitFor(() => expect(working()).toHaveFocus());
@@ -1197,7 +1206,7 @@ describe('DreamScreen: asking for a change', () => {
       }),
     );
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     const asks = within(foot())
       .getAllByRole('listitem')
       .map((li) => li.textContent);
@@ -1238,7 +1247,7 @@ describe('DreamScreen: asking for a change', () => {
       },
     );
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     expect(within(foot()).getByText('second').tagName).toBe('STRONG');
     const strip = within(foot()).getByRole('group', {
       name: 'What this ask changed',
@@ -1282,7 +1291,7 @@ describe('DreamScreen: asking for a change', () => {
       },
     );
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     // The whole proposal's files can be opened in full.
     expect(
       await screen.findByRole('button', { name: 'Open in full diff' }),
@@ -1325,7 +1334,7 @@ describe('DreamScreen: asking for a change', () => {
       { 'dream:adjustRedo': () => undefined },
     );
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     const rows = within(foot()).getAllByRole('listitem');
     // Undo on the newest change that stands; Redo on the oldest that was taken back.
     expect(within(rows[0]).getByRole('button', { name: 'Undo' })).toBeEnabled();
@@ -1358,17 +1367,17 @@ describe('DreamScreen: asking for a change', () => {
       }),
     );
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     expect(within(foot()).queryByRole('button', { name: 'Redo' })).toBeNull();
     expect(within(foot()).getByRole('button', { name: 'Undo' })).toBeEnabled();
   });
 
-  it('says what Create pull request waits for, and has Open as a task in the head', async () => {
+  it('says what Create pull request waits for, and has Open as a task in its group', async () => {
     const m = fakeMain(twoProposals(running('p1')), {
       'dream:openAsTask': () => ({ branch: 'dream/2026-11-26-1' }),
     });
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     expect(
       screen.getByText(
         'Create pull request waits: a change to “Migrations are written by hand, never generated” is being made.',
@@ -1392,7 +1401,7 @@ describe('DreamScreen: asking for a change', () => {
     });
     const m = fakeMain(withP1({ adjustments: [answer] }));
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     expect(within(foot()).queryByRole('button', { name: 'Undo' })).toBeNull();
     expect(rowButton('Migrations')).not.toHaveTextContent('changed');
     m.set(
@@ -1417,7 +1426,7 @@ describe('DreamScreen: asking for a change', () => {
       }),
     );
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     const shown = () =>
       within(foot())
         .getAllByRole('listitem')
@@ -1455,7 +1464,7 @@ describe('DreamScreen: asking for a change', () => {
       }),
     );
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     expect(within(foot()).getByRole('alert')).toHaveTextContent(
       'Could not finish. The agent changed nothing',
     );
@@ -1490,7 +1499,7 @@ describe('DreamScreen: asking for a change', () => {
       }),
     );
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     await userEvent.click(
       screen.getByRole('button', { name: "Open the dream's settings" }),
     );
@@ -1511,7 +1520,7 @@ describe('DreamScreen: asking for a change', () => {
       }),
     );
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     expect(
       within(foot()).getByText('Stopped after 18 s. Nothing was changed.'),
     ).toBeInTheDocument();
@@ -1539,7 +1548,7 @@ describe('DreamScreen: asking for a change', () => {
       ),
     );
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     expect(
       within(foot()).getByText('Stopped. Nothing was changed.'),
     ).toBeInTheDocument();
@@ -1557,7 +1566,7 @@ describe('DreamScreen: asking for a change', () => {
       }),
     );
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     expect(within(foot()).getByRole('alert')).toHaveTextContent(
       'Could not finish. The agent changed nothing',
     );
@@ -1599,7 +1608,7 @@ describe('DreamScreen: asking for a change', () => {
   it('shows what the agent is doing while it works, and the steps of a finished ask behind their count', async () => {
     const m = fakeMain(twoProposals(running('p1')));
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     expect(
       within(foot()).queryByRole('list', { name: 'What the agent did' }),
     ).toBeNull();
@@ -1647,14 +1656,14 @@ describe('DreamScreen: asking for a change', () => {
       }),
     );
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     expect(within(foot()).getByText('Took 1 min 12 s')).toBeInTheDocument();
   });
 
   it('says a run that could not finish when it ends', async () => {
     const m = fakeMain(twoProposals(running('p1')));
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     m.set(
       withP1({
         adjustments: [
@@ -1675,7 +1684,7 @@ describe('DreamScreen: asking for a change', () => {
   it('switches the box off for a dropped proposal', async () => {
     fakeMain(withP1({ dropped: true }));
     render(<DreamScreen repoId="r1" />);
-    await screen.findByRole('list', { name: 'Proposals' });
+    await screen.findByRole('navigation', { name: 'Proposal list' });
     await userEvent.click(rowButton('Migrations'));
     expect(box()).toBeDisabled();
     expect(box()).toHaveAccessibleDescription(
@@ -1719,6 +1728,381 @@ describe('DreamScreen: asking for a change', () => {
     expect(await screen.findByText('.apm/new.md')).toBeInTheDocument();
     expect(
       screen.queryByText('.apm/instructions/database.instructions.md'),
+    ).toBeNull();
+  });
+});
+
+describe('DreamScreen: the brain beside the rules', () => {
+  const notices = () => useStore.getState().notices.map((n) => n.message);
+  const brainPart = (
+    over: Partial<NonNullable<DreamResult['brain']>> = {},
+  ): NonNullable<DreamResult['brain']> => ({
+    brainId: 'b',
+    brainName: 'Portal',
+    worktreePath: '/tmp/brain',
+    branch: 'dream/2026-11-20-1',
+    baseSha: 'b'.repeat(40),
+    note: 'sources/2026-11-20-dream-portal-1.md',
+    done: null,
+    ...over,
+  });
+  const page = (id: string, over: Partial<DreamProposal> = {}) =>
+    proposal(id, {
+      target: 'brain',
+      kind: 'fix-page',
+      title: `Page ${id}`,
+      why: `Why page ${id}`,
+      files: [`wiki/${id}.md`],
+      ...over,
+    });
+  const withBrain = (
+    pages: DreamProposal[] = [page('b1'), page('b2', { kind: 'new-page' })],
+    over: Partial<DreamResult> = {},
+  ): DreamResult => {
+    const r = twoProposals();
+    return {
+      ...r,
+      proposals: [...r.proposals, ...pages],
+      brain: brainPart(),
+      ...over,
+    };
+  };
+  const group = (name: RegExp) => screen.getByRole('region', { name });
+
+  it('shows two groups with their own actions', async () => {
+    fakeMain(withBrain());
+    render(<DreamScreen repoId="r1" />);
+    await screen.findByRole('navigation', { name: 'Proposal list' });
+    const rules = group(/^Skills and rules · 2 kept$/);
+    expect(
+      within(rules).getByRole('button', { name: 'Create pull request' }),
+    ).toBeInTheDocument();
+    expect(
+      within(rules).getByRole('button', { name: 'Open as a task' }),
+    ).toBeInTheDocument();
+    const brain = group(/^Brain · Portal · 2 kept$/);
+    const add = within(brain).getByRole('button', {
+      name: 'Add 2 to the brain',
+    });
+    expect(add).toBeEnabled();
+    expect(
+      within(brain).getByRole('button', { name: /Page b1/ }),
+    ).toHaveTextContent('Fixes page');
+    expect(
+      within(brain).getByRole('button', { name: /Page b2/ }),
+    ).toHaveTextContent('New page');
+    expect(
+      within(brain).queryByRole('button', { name: 'Create pull request' }),
+    ).toBeNull();
+  });
+
+  it('turns Add to the brain off while an ask runs and says what it waits for; at 0 it closes the part', async () => {
+    const m = fakeMain(
+      withBrain(undefined, {
+        adjusting: { proposalId: 'b1', ask: 'shorter', startedAt: 1 },
+      }),
+    );
+    render(<DreamScreen repoId="r1" />);
+    await screen.findByRole('navigation', { name: 'Proposal list' });
+    expect(
+      screen.getByRole('button', { name: 'Add 2 to the brain' }),
+    ).toBeDisabled();
+    expect(
+      screen.getByText(
+        'Add to the brain waits: a change to “Page b1” is being made.',
+      ),
+    ).toBeInTheDocument();
+    m.set(
+      withBrain([
+        page('b1', { dropped: true }),
+        page('b2', { kind: 'new-page', dropped: true }),
+      ]),
+    );
+    // Nothing left to add: the press only closes the brain's part.
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Close the brain part' }),
+      ).toBeEnabled(),
+    );
+    expect(
+      screen.queryByRole('button', { name: /^Add \d+ to the brain$/ }),
+    ).toBeNull();
+  });
+
+  it('offers Close the brain part once the last brain proposal is dropped, and sends dream:toBrain', async () => {
+    const m = fakeMain(
+      withBrain([page('b1')], {
+        repoDone: { as: 'pr', pr: { id: 9, url: 'u' }, branch: 'dream/x' },
+      }),
+      { 'dream:toBrain': () => ({ added: 0, skipped: 0 }) },
+    );
+    render(<DreamScreen repoId="r1" proposalId="b1" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Drop this proposal' }),
+    );
+    const close = await screen.findByRole('button', {
+      name: 'Close the brain part',
+    });
+    expect(close).toBeEnabled();
+    await userEvent.click(close);
+    expect(callsOf(m.calls, 'dream:toBrain')).toEqual([['r1']]);
+  });
+
+  it('hides a group with no proposals', async () => {
+    const r = withBrain();
+    r.proposals = r.proposals.filter((p) => p.target === 'brain');
+    fakeMain(r);
+    render(<DreamScreen repoId="r1" />);
+    await screen.findByRole('navigation', { name: 'Proposal list' });
+    expect(
+      screen.queryByRole('region', { name: /^Skills and rules/ }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Create pull request' }),
+    ).toBeNull();
+    expect(group(/^Brain · Portal/)).toBeInTheDocument();
+  });
+
+  it('shows no brain group for a dream of rules only', async () => {
+    fakeMain(twoProposals());
+    render(<DreamScreen repoId="r1" />);
+    await screen.findByRole('navigation', { name: 'Proposal list' });
+    expect(screen.queryByRole('region', { name: /^Brain/ })).toBeNull();
+  });
+
+  it('Add to the brain sends dream:toBrain and shows the outcome', async () => {
+    const m = fakeMain(withBrain(), {
+      'dream:toBrain': () => {
+        m.set(
+          withBrain([
+            page('b1', { skipped: false }),
+            page('b2', { kind: 'new-page', skipped: true }),
+          ]),
+        );
+        return { added: 1, skipped: 1 };
+      },
+    });
+    render(<DreamScreen repoId="r1" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Add 2 to the brain' }),
+    );
+    expect(callsOf(m.calls, 'dream:toBrain')).toEqual([['r1']]);
+    await waitFor(() =>
+      expect(notices()).toContain(
+        '1 added to the Portal brain · 1 skipped: the page changed since',
+      ),
+    );
+    expect(useStore.getState().screen).toEqual({ kind: 'dream', repoId: 'r1' });
+    expect(
+      await screen.findByRole('button', { name: 'Add 1 to the brain' }),
+    ).toBeEnabled();
+  });
+
+  it('shows a refused Add to the brain in its phrase', async () => {
+    fakeMain(withBrain(), {
+      'dream:toBrain': () => {
+        throw new Error('The brain is busy; try again in a moment');
+      },
+    });
+    render(<DreamScreen repoId="r1" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Add 2 to the brain' }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The brain is busy; try again in a moment',
+    );
+  });
+
+  it('shows a commit as evidence', async () => {
+    fakeMain(
+      withBrain([
+        page('b1', {
+          evidence: [
+            {
+              taskId: 't1',
+              label: '812 Rounding in invoice totals',
+              date: '2026-11-14',
+              quote: '',
+              who: 'commit',
+              commit: {
+                sha: 'abcdef1'.padEnd(40, '0'),
+                subject: 'Round per line',
+              },
+            },
+          ],
+        }),
+      ]),
+    );
+    const { container } = render(<DreamScreen repoId="r1" proposalId="b1" />);
+    await screen.findByRole('region', { name: 'Where it comes from' });
+    expect(
+      screen.getByText('Commit abcdef1 · Round per line'),
+    ).toBeInTheDocument();
+    const caption = container.querySelector('.dream-quote figcaption')!;
+    expect(caption.textContent).toBe(
+      'Merged, in812 Rounding in invoice totals14 Nov',
+    );
+    expect(container.querySelector('.dream-quote blockquote')).toBeNull();
+  });
+
+  it('shows a quote of yours with its commit beside it', async () => {
+    fakeMain(
+      withBrain([
+        page('b1', {
+          evidence: [
+            {
+              taskId: 't1',
+              label: '812 Rounding in invoice totals',
+              date: '2026-11-14',
+              quote: 'round each line',
+              who: 'you',
+              commit: {
+                sha: 'abcdef1'.padEnd(40, '0'),
+                subject: 'Round per line',
+              },
+            },
+          ],
+        }),
+      ]),
+    );
+    const { container } = render(<DreamScreen repoId="r1" proposalId="b1" />);
+    await screen.findByRole('region', { name: 'Where it comes from' });
+    expect(
+      container.querySelector('.dream-quote blockquote')?.textContent,
+    ).toBe('“round each line”');
+    expect(
+      screen.getByText('Commit abcdef1 · Round per line'),
+    ).toBeInTheDocument();
+  });
+
+  it('shows a conflict’s claims instead of a diff', async () => {
+    const { calls } = fakeMain(
+      withBrain([
+        page('c1', {
+          kind: 'conflict',
+          title: 'Rounding per line or per total?',
+          files: [],
+          commit: '',
+          conflict: {
+            page: 'wiki/component-billing.md',
+            question: 'Are invoices rounded per line or on the total?',
+            claims: {
+              a: {
+                page: 'wiki/component-billing.md',
+                quote: 'Totals are rounded once.',
+                source: 'sources/sow.md',
+                date: '2026-10-01',
+              },
+              b: {
+                page: 'wiki/decision-rounding.md',
+                quote: 'Each line is rounded.',
+                source: null,
+                date: null,
+              },
+            },
+            suggestion: null,
+          },
+        }),
+      ]),
+    );
+    render(<DreamScreen repoId="r1" proposalId="c1" />);
+    const pane = await screen.findByRole('region', {
+      name: 'Rounding per line or per total?',
+    });
+    expect(
+      within(pane).getByText('Are invoices rounded per line or on the total?'),
+    ).toBeInTheDocument();
+    expect(
+      within(pane).getByText('“Totals are rounded once.”'),
+    ).toBeInTheDocument();
+    expect(
+      within(pane).getByText('“Each line is rounded.”'),
+    ).toBeInTheDocument();
+    expect(
+      within(pane).getAllByText('wiki/component-billing.md').length,
+    ).toBeGreaterThan(0);
+    expect(
+      within(pane).getByText('wiki/decision-rounding.md'),
+    ).toBeInTheDocument();
+    expect(
+      within(pane).getByText('Goes to Settle in the brain when added'),
+    ).toBeInTheDocument();
+    expect(within(pane).queryByText('What it changes')).toBeNull();
+    expect(
+      within(pane).queryByRole('textbox', {
+        name: 'Ask for a change to this proposal',
+      }),
+    ).toBeNull();
+    expect(callsOf(calls, 'dream:diff')).toEqual([]);
+  });
+
+  it('shows a skipped proposal’s line', async () => {
+    fakeMain(withBrain([page('b1', { skipped: true })]));
+    render(<DreamScreen repoId="r1" proposalId="b1" />);
+    const pane = await screen.findByRole('region', { name: 'Page b1' });
+    expect(
+      within(pane).getByText(
+        'The page changed since; ask for a change or drop it',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('a done repo group keeps the brain group open', async () => {
+    const m = fakeMain(withBrain(), {
+      'dream:pr': () => {
+        m.set(
+          withBrain(undefined, {
+            repoDone: {
+              as: 'pr',
+              pr: { id: 9, url: 'https://example.invalid/pr/9' },
+              branch: 'dream/2026-11-20-1',
+            },
+          }),
+        );
+        return { kind: 'pr', id: 9, url: 'https://example.invalid/pr/9' };
+      },
+    });
+    render(<DreamScreen repoId="r1" />);
+    const create = await screen.findByRole('button', {
+      name: 'Create pull request',
+    });
+    await waitFor(() => expect(create).toBeEnabled());
+    await userEvent.click(create);
+    const rules = group(/^Skills and rules/);
+    expect(
+      await within(rules).findByText('Pull request !9 created'),
+    ).toBeInTheDocument();
+    expect(
+      within(rules).queryByRole('button', { name: 'Create pull request' }),
+    ).toBeNull();
+    expect(
+      within(rules).queryByRole('button', { name: 'Open as a task' }),
+    ).toBeNull();
+    expect(useStore.getState().screen).toEqual({ kind: 'dream', repoId: 'r1' });
+    expect(
+      screen.getByRole('button', { name: 'Add 2 to the brain' }),
+    ).toBeEnabled();
+    // What was sent can no longer be dropped.
+    await userEvent.click(rowButton('Migrations'));
+    expect(
+      screen.queryByRole('button', { name: 'Drop this proposal' }),
+    ).toBeNull();
+  });
+
+  it('a done brain group says so instead of its action', async () => {
+    fakeMain(
+      withBrain([page('b1', { skipped: false })], {
+        brain: brainPart({
+          done: { at: '2026-11-21T10:00:00Z', added: 1, skipped: 0 },
+        }),
+      }),
+    );
+    render(<DreamScreen repoId="r1" />);
+    await screen.findByRole('navigation', { name: 'Proposal list' });
+    const brain = group(/^Brain · Portal/);
+    expect(within(brain).getByText('Added to the brain')).toBeInTheDocument();
+    expect(
+      within(brain).queryByRole('button', { name: /to the brain/ }),
     ).toBeNull();
   });
 });

@@ -10,6 +10,7 @@ import {
   openResults,
   ownRepos,
   repoStateLine,
+  untaken,
   waitLine,
   whenWords,
 } from '../components/dreams/dreamWords';
@@ -108,6 +109,18 @@ function Dreams({ view, project }: { view: DreamView; project: string }) {
       )}
       <div className="page-body dreams">
         <SwitchedOffNotice view={view} />
+        {view.brainNotice && (
+          <p className="muted small">
+            Dreams can now update the brain. Turn it on per repo.{' '}
+            <button
+              type="button"
+              className="link"
+              onClick={() => go({ kind: 'dream-setup' })}
+            >
+              Open the setup
+            </button>
+          </p>
+        )}
         {error && (
           <p role="alert" className="text-red">
             {error}
@@ -311,14 +324,16 @@ function Waiting({ view, now }: { view: DreamView; now: number }) {
           {rows.map((r) => {
             const res = r.state.result;
             if (!res) return null;
-            const more = res.proposals.length - 1;
+            // What a side already took (a pull request, pages added) no longer waits here.
+            const waiting = untaken(res);
+            const more = waiting.length - 1;
             return (
               <div key={`${r.id}/${res.id}`} className="dream-row">
                 <strong className="dream-name" id={`dream-name-w-${r.id}`}>
                   {r.name}
                 </strong>
                 <span className="grow dream-clamp">
-                  {res.proposals[0]?.title ?? 'No proposals'}
+                  {waiting[0]?.title ?? 'No proposals'}
                   {more > 0 ? `, and ${more} more` : ''}
                 </span>
                 <span className="muted small">

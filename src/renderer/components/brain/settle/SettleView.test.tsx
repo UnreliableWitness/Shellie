@@ -169,6 +169,25 @@ describe('SettleView: one conflict', () => {
     expect(onOpenPage).toHaveBeenCalledWith('wiki/plan.md');
   });
 
+  it('says who found it: lint, or a dream', () => {
+    installFakeApi();
+    render(
+      <Host conflicts={{ ...none, open: [goLive] }} initial="c-go-live" />,
+    );
+    expect(screen.getByText(/Found by lint · 2026-11-10/)).toBeInTheDocument();
+    cleanup();
+    render(
+      <Host
+        conflicts={{ ...none, open: [{ ...goLive, by: 'dream' }] }}
+        initial="c-go-live"
+      />,
+    );
+    expect(
+      screen.getByText(/Found by a dream · 2026-11-10/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Found by lint/)).toBeNull();
+  });
+
   it('preselects nothing, marks the suggestion, and settles with the choice and why, then moves on', async () => {
     const a = installFakeApi({ 'brain:settle': () => undefined });
     render(

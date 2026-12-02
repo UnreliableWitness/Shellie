@@ -214,14 +214,25 @@ export const SourceTypeSchema = z.enum([
   'note',
   'task',
   'wiki-page',
+  /** Shellie's own note of what a dream found; never added by a person. */
+  'dream',
 ]);
 export type SourceType = z.infer<typeof SourceTypeSchema>;
+
+/** The source types whose pages are documents someone agreed on: a contradiction with one is a conflict to settle, not a fix. */
+export const DOCUMENT_SOURCE_TYPES: ReadonlySet<SourceType> = new Set([
+  'sow',
+  'deck',
+  'doc',
+  'transcript',
+  'wiki-page',
+]);
 
 /**
  * A finding on a page: Shellie finds `broken-link`, `stale`, `uncaptured`, `frontmatter` and `picture` (on a source)
  * itself on every Health read; `/lint` writes `contradiction` and `scope-change` into state. `orphan` is a kind older lints wrote.
  */
-const BrainFindingSchema = z.object({
+export const BrainFindingSchema = z.object({
   kind: z.enum([
     'contradiction',
     'orphan',
@@ -249,7 +260,7 @@ export const CONFLICT_KINDS: ReadonlySet<BrainFinding['kind']> = new Set([
 ]);
 export type ConflictKind = 'contradiction' | 'scope-change';
 
-const ConflictClaimSchema = z.object({
+export const ConflictClaimSchema = z.object({
   page: z.string().min(1),
   quote: z.string(),
   source: z.string().nullable().default(null),
@@ -325,6 +336,8 @@ export type BrainConflictRow = {
   conflict: Conflict | null;
   /** Someone's reply to the question asked, kept as a source for the settle to read. */
   answer?: { path: string; text: string } | null;
+  /** Who found it: lint (the default), or a dream that raised it. */
+  by?: 'lint' | 'dream';
 };
 export type ParkedConflictRow = BrainConflictRow & {
   question: string;

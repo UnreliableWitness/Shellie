@@ -8,6 +8,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { DreamRepoState } from '../../shared/dreams';
 import { sessionDigest } from '../brain/sessionDigest';
+import { CODE_TOTAL_MAX, renderCode, type TaskCode } from './taskCode';
 import type { TurnAt } from '../sessions/claudeTranscript';
 
 export type TaskSessions = {
@@ -17,10 +18,28 @@ export type TaskSessions = {
   createdAt: string;
   agents: ('claude' | 'opencode')[];
   sessions: TurnAt[][];
+  /** What the task merged into the repo's PR target; null when unmerged or the repo's brain tick is off. */
+  code: TaskCode | null;
 };
+/** What a dream may change: the repo's rules, the project's brain, or both. */
+export type DreamMode = 'both' | 'brain-only' | 'repo-only';
 export type Material = {
-  tasks: (TaskSessions & { newSince: number | null })[];
+  tasks: (TaskSessions & {
+    newSince: number | null;
+    /** Why the task is read: developer turns not seen before, a merge not seen before. */
+    why: ('turns' | 'merged')[];
+  })[];
   marks: Record<string, number>;
+  mode: DreamMode;
+  /** The merge commit per task the dream reads the code of; stored once the dream settles. */
+  mergedMarks: Record<string, string>;
+};
+
+/** How a repo's material is picked: the merges already dreamt, whether the brain is read, and whether as a catch-up. */
+export type PickOptions = {
+  merged: Record<string, string>;
+  brain: boolean;
+  catchUp: boolean;
 };
 
 export const MAX_DREAM_TASKS = 20;
@@ -45,29 +64,62 @@ const latest = (
 export const sessionCount = (m: Material): number =>
   m.tasks.reduce((n, t) => n + t.sessions.length, 0);
 
-/** Tasks with a developer turn after their covered mark, newest activity first, at most 20. */
+/**
+ * Tasks with a developer turn after their covered mark and, with `brain`, tasks merged since the last dream
+ * (`merged` holds the merge each was last dreamt at), newest activity first, at most 20. A catch-up (the first dream
+ * of a brain) takes the newest tasks with any turn, covered or not.
+ */
 export function pickMaterial(
   all: TaskSessions[],
   covered: Record<string, number>,
+  o: PickOptions,
 ): Material {
-  const picked: { t: TaskSessions; last: number }[] = [];
+  const picked: {
+    t: TaskSessions;
+    last: number;
+    why: ('turns' | 'merged')[];
+  }[] = [];
   for (const t of all) {
     const lastDev = latest(t.sessions, true);
-    if (lastDev === null) continue;
+    const lastAny = latest(t.sessions, false);
+    if (lastAny === null) continue;
     const mark = covered[t.taskId];
-    if (mark !== undefined && lastDev <= mark) continue;
-    picked.push({ t, last: latest(t.sessions, false) ?? lastDev });
+    const why: ('turns' | 'merged')[] = [];
+    if (lastDev !== null && (mark === undefined || lastDev > mark))
+      why.push('turns');
+    if (
+      o.brain &&
+      (o.catchUp || (t.code !== null && o.merged[t.taskId] !== t.code.mergeSha))
+    )
+      why.push('merged');
+    if (why.length === 0) continue;
+    picked.push({ t, last: lastAny, why });
   }
   picked.sort((a, b) => b.last - a.last);
   const top = picked.slice(0, MAX_DREAM_TASKS);
+  const mode: DreamMode = !o.brain
+    ? 'repo-only'
+    : o.catchUp || !top.some((p) => p.why.includes('turns'))
+      ? 'brain-only'
+      : 'both';
   const marks: Record<string, number> = {};
-  for (const p of top) marks[p.t.taskId] = p.last;
+  const mergedMarks: Record<string, string> = {};
+  for (const p of top) {
+    // A brain-only dream has not read the rules side: new turns stay material for a later repo dream.
+    if (mode !== 'brain-only' || !p.why.includes('turns'))
+      marks[p.t.taskId] = p.last;
+    if (p.why.includes('merged') && p.t.code)
+      mergedMarks[p.t.taskId] = p.t.code.mergeSha;
+  }
   return {
     tasks: top.map((p) => ({
       ...p.t,
       newSince: covered[p.t.taskId] ?? null,
+      why: p.why,
     })),
     marks,
+    mode,
+    mergedMarks,
   };
 }
 
@@ -102,16 +154,30 @@ export async function writeMaterial(
   await fs.mkdir(path.join(dir, 'tasks'), { recursive: true });
   const names = fileNames(m.tasks.map((t) => t.taskId));
   const lines: string[] = ['# Sessions to read', ''];
+  const written = ['index.md'];
+  // The newest task first: the code of an older one is cut when the night's room is used up.
+  let room = CODE_TOTAL_MAX;
   for (const [i, t] of m.tasks.entries()) {
     const body =
       sessionDigest(t.label, t.sessions) ?? `# Session of task: ${t.label}\n`;
     await fs.writeFile(path.join(dir, names[i]), body, 'utf8');
+    written.push(names[i]);
+    let codeNote = ', code: not merged';
+    if (t.code) {
+      const file = names[i].replace(/\.md$/, '.code.md');
+      const r = renderCode(t.label, t.code, room);
+      room -= r.used;
+      await fs.writeFile(path.join(dir, file), r.text, 'utf8');
+      written.push(file);
+      codeNote = `, code: merged (${t.code.commits.length} commits, ${file})`;
+    }
     lines.push(
       `- ${t.label} (${names[i]}): work item ${t.workItemId ?? 'none'}, created ${day(t.createdAt)}, ` +
         `agents ${t.agents.join(', ')}, ` +
         (t.newSince === null
           ? 'not seen before'
-          : `new since ${new Date(t.newSince).toISOString()}`),
+          : `new since ${new Date(t.newSince).toISOString()}`) +
+        codeNote,
     );
   }
   lines.push('');
@@ -129,5 +195,5 @@ export async function writeMaterial(
     lines.push('');
   }
   await fs.writeFile(path.join(dir, 'index.md'), lines.join('\n'), 'utf8');
-  return ['index.md', ...names];
+  return written;
 }

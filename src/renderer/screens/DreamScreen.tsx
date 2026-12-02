@@ -18,6 +18,7 @@ import type {
   DreamProposal,
   DreamResult,
 } from '../../shared/dreams';
+import { brainWaiting, keptOn } from '../../shared/dreams';
 import { errorMessage } from '../../shared/errors';
 import { LEAK_IN_BRANCH, LEAK_UNCHECKED } from '../../shared/secrets';
 
@@ -27,10 +28,12 @@ import {
   checkLine,
   dreamTaskName,
   KIND_LABEL,
-  proposalLine,
   shortDate,
+  taken,
   whenWords,
 } from '../components/dreams/dreamWords';
+import { DreamConflictClaims } from '../components/dreams/DreamConflictClaims';
+import { ProposalGroup } from '../components/dreams/ProposalGroup';
 import { spacedNumber } from '../components/dreams/folders';
 import { useDreamsState } from '../components/dreams/useDreams';
 import { useBusyCall } from '../hooks/useBusyCall';
@@ -55,6 +58,7 @@ const WHO_CAPTION: Record<DreamEvidence['who'], string> = {
   you: 'You, in',
   agent: 'The agent, in',
   unknown: 'From',
+  commit: 'Merged, in',
 };
 
 /**
@@ -111,7 +115,14 @@ function Review({
 }) {
   const go = useStore((s) => s.go);
   const ids = useId();
-  const { proposals } = result;
+  // The repo's side first, then the brain's: the order of the list.
+  const proposals = useMemo(
+    () => [
+      ...result.proposals.filter((p) => p.target === 'repo'),
+      ...result.proposals.filter((p) => p.target === 'brain'),
+    ],
+    [result.proposals],
+  );
   const [chosenId, setChosenId] = useState(
     () =>
       (
@@ -160,14 +171,25 @@ function Review({
       live = false;
     };
   }, [result.repoId]);
-  const kept = proposals.filter((p) => !p.dropped).length;
+  const kept = keptOn(result, 'repo').length;
+  const repoProposals = proposals.filter((p) => p.target === 'repo');
+  const brainProposals = proposals.filter((p) => p.target === 'brain');
+  // The brain's proposals Add to the brain sends: the kept ones not added yet.
+  const toAdd = brainWaiting(result).length;
+  const brainName = result.brain?.brainName ?? null;
+  // Nothing left to add (all dropped, or the rest added): the press only closes the brain's part, as main allows.
+  const brainAction =
+    toAdd === 0 ? 'Close the brain part' : `Add ${toAdd} to the brain`;
+  // A side that waits keeps the result open when the other one is done.
+  const brainOpen = result.brain !== null && !result.brain.done && toAdd > 0;
   // The secret prompt is about the proposals as they were checked: a Drop or Undo since asks the check again.
   const keptIds = proposals
     .filter((p) => !p.dropped)
     .map((p) => p.id)
     .join(' ');
   useEffect(() => setLeak(null), [keptIds]);
-  const closing = busy === 'open' || busy === 'discard' || busy === 'pr';
+  const closing =
+    busy === 'open' || busy === 'discard' || busy === 'pr' || busy === 'brain';
   useEffect(() => {
     if (
       pendingDrop &&
@@ -184,9 +206,11 @@ function Review({
   // The key each proposal's changes are wanted under now: an answer for an older commit is kept, not shown.
   const wanted = useRef(new Map<string, string>());
   const chosenPid = chosen?.id ?? null;
-  const diffKey = chosen
-    ? `${result.repoId}/${result.id}/${chosen.id}/${chosen.commit}`
-    : null;
+  // A conflict has no files: its claims show instead.
+  const diffKey =
+    chosen && chosen.kind !== 'conflict'
+      ? `${result.repoId}/${result.id}/${chosen.id}/${chosen.commit}`
+      : null;
   useEffect(() => {
     if (!chosenPid || !diffKey) return;
     wanted.current.set(chosenPid, diffKey);
@@ -279,7 +303,10 @@ function Review({
     }
   };
   const dropping = (p: DreamProposal) =>
-    closing || adjusting !== null || pendingDrop?.id === p.id;
+    closing ||
+    adjusting !== null ||
+    pendingDrop?.id === p.id ||
+    taken(result, p);
 
   const openAsTask = () =>
     call('open', async () => {
@@ -304,7 +331,8 @@ function Review({
   useEffect(() => {
     openNow.current = openAsTask;
   });
-  const canOpen = kept > 0 && !closing && adjusting === null;
+  const canOpen =
+    kept > 0 && result.repoDone === null && !closing && adjusting === null;
   const commands = useMemo<Command[]>(
     () => [
       ...(canOpen
@@ -342,7 +370,8 @@ function Review({
                 ? `Pull request !${sent.id} created from the dream`
                 : `Branch ${sent.branch} pushed`,
             );
-          go({ kind: 'dreams' });
+          // The brain's side still waits: the result stays, with this side's line.
+          if (!brainOpen) go({ kind: 'dreams' });
         },
         (e: unknown) => {
           const message = errorMessage(e);
@@ -355,6 +384,26 @@ function Review({
       )
       .finally(() => setBusy((b) => (b === 'pr' ? null : b)));
   };
+
+  /** Add to the brain: the kept brain proposals go in; one whose page changed since stays, marked. */
+  const toBrain = () =>
+    call('brain', async () => {
+      const out = await api().invoke('dream:toBrain', result.repoId);
+      const where = brainName ? `the ${brainName} brain` : 'the brain';
+      useStore
+        .getState()
+        .notify(
+          'info',
+          out.added === 0 && out.skipped === 0
+            ? `Nothing more goes to ${where}`
+            : [
+                ...(out.added > 0 ? [`${out.added} added to ${where}`] : []),
+                ...(out.skipped > 0
+                  ? [`${out.skipped} skipped: the page changed since`]
+                  : []),
+              ].join(' · '),
+        );
+    });
 
   const discard = () => {
     setConfirmDiscard(false);
@@ -385,6 +434,48 @@ function Review({
   };
 
   const check = checkLine(result.removedByCheck);
+  const pushOnly = target !== null && !target.available;
+  const sendLabel = pushOnly ? 'Push branch' : 'Create pull request';
+  /** "Create pull request waits: a change to … is being made." */
+  const waitsFor = (action: string) =>
+    adjusting
+      ? `${action} waits: ${adjusting.charAt(0).toLowerCase()}${adjusting.slice(1)}.`
+      : null;
+  const repoDone = result.repoDone;
+  const repoDoneLine = !repoDone
+    ? null
+    : repoDone.as === 'pr'
+      ? repoDone.pr
+        ? `Pull request !${repoDone.pr.id} created`
+        : 'Pull request created'
+      : repoDone.as === 'pushed'
+        ? `Branch ${repoDone.branch ?? result.branch} pushed`
+        : repoDone.taskName
+          ? `Opened as task “${repoDone.taskName}”`
+          : 'Opened as a task';
+  const group = {
+    chosenId: chosen?.id ?? null,
+    adjustingId: result.adjusting?.proposalId ?? null,
+    rowId,
+    onChoose: (p: DreamProposal) => setChosenId(p.id),
+    onUndo: (p: DreamProposal) => void drop(p, false),
+    undoOff: dropping,
+    onListKey,
+  };
+  const parts =
+    repoProposals.length === 0
+      ? `the ${brainName ?? 'project’s'} brain’s pages`
+      : brainProposals.length === 0
+        ? 'this repo’s skills and rules'
+        : `this repo’s skills and rules and to the ${brainName ?? 'project’s'} brain’s pages`;
+  const then =
+    brainProposals.length === 0
+      ? pushOnly
+        ? 'push the branch'
+        : 'create a pull request'
+      : repoProposals.length === 0
+        ? 'add them to the brain'
+        : 'send each group on its way';
   return (
     <div className="page dream-review">
       <PageHeader
@@ -400,41 +491,14 @@ function Review({
           </button>
         }
         commands={
-          <>
-            <span className="muted small">{`${kept} of ${proposals.length} kept`}</span>
-            <button
-              type="button"
-              className="btn"
-              disabled={!canOpen}
-              title="Work on these proposals in a task, on the dream's branch"
-              onClick={() => void openAsTask()}
-            >
-              Open as a task
-            </button>
-            <button
-              type="button"
-              className="btn"
-              disabled={closing}
-              onClick={() => setConfirmDiscard(true)}
-            >
-              Discard dream
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={
-                kept === 0 || closing || target === null || adjusting !== null
-              }
-              title={adjusting ?? undefined}
-              onClick={() => void send(false)}
-            >
-              {busy === 'pr'
-                ? `Sending${ELLIPSIS}`
-                : target && !target.available
-                  ? 'Push branch'
-                  : 'Create pull request'}
-            </button>
-          </>
+          <button
+            type="button"
+            className="btn"
+            disabled={closing}
+            onClick={() => setConfirmDiscard(true)}
+          >
+            Discard dream
+          </button>
         }
       />
       <div className="dream-review-meta muted small">
@@ -444,22 +508,11 @@ function Review({
         <span className="mono">{result.branch}</span>
       </div>
       <p className="dream-review-note">
-        Shellie proposes these changes to this repo&rsquo;s skills and rules,
-        from your past sessions. Drop what you don&rsquo;t want, ask for a
-        change where one is nearly right, then{' '}
-        {target && !target.available
-          ? 'push the branch'
-          : 'create a pull request'}
-        .
+        {`Shellie proposes these changes to ${parts}, from your past sessions. Drop what you don’t want, ask for a change where one is nearly right, then ${then}.`}
       </p>
-      {target && !target.available && (
+      {pushOnly && repoProposals.length > 0 && !repoDone && (
         <p className="muted small dream-review-note">
-          {`Shellie cannot make a pull request here: ${target.reason ?? 'unknown reason'}. It pushes the branch instead.`}
-        </p>
-      )}
-      {adjusting && (
-        <p className="muted small dream-review-note" role="status">
-          {`${target && !target.available ? 'Push branch' : 'Create pull request'} waits: ${adjusting.charAt(0).toLowerCase()}${adjusting.slice(1)}.`}
+          {`Shellie cannot make a pull request here: ${target?.reason ?? 'unknown reason'}. It pushes the branch instead.`}
         </p>
       )}
       {leak && (
@@ -490,58 +543,74 @@ function Review({
       )}
       <div className="dream-review-body">
         <nav aria-label="Proposal list" className="dream-review-list">
-          <ul
-            aria-label="Proposals"
-            className="dream-proposals"
-            onKeyDown={onListKey}
-          >
-            {proposals.map((p, i) => (
-              <li key={p.id} className="dream-proposal">
-                <button
-                  type="button"
-                  id={rowId(p)}
-                  className="dream-proposal-pick"
-                  aria-current={p.id === chosen?.id ? 'true' : undefined}
-                  onClick={() => setChosenId(p.id)}
-                >
-                  <span className="mono small muted">{i + 1}</span>
-                  <span className="dream-proposal-text">
-                    <span
-                      id={`${rowId(p)}-title`}
-                      className={
-                        p.dropped
-                          ? 'dream-proposal-dropped'
-                          : 'dream-proposal-title'
-                      }
-                    >
-                      {p.title}
-                    </span>
-                    <span className="muted small">
-                      {proposalLine(p, result.adjusting?.proposalId === p.id)}
-                    </span>
-                  </span>
-                  {result.adjusting?.proposalId === p.id && (
-                    <span
-                      className="dot dream-proposal-dot"
-                      role="img"
-                      aria-label="A change is being made"
-                    />
-                  )}
-                </button>
-                {p.dropped && (
+          {repoProposals.length > 0 && (
+            <ProposalGroup
+              {...group}
+              title={`Skills and rules · ${kept} kept`}
+              listLabel="Skill and rule proposals"
+              proposals={repoProposals}
+              done={repoDoneLine}
+              waits={waitsFor(sendLabel)}
+              actions={
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={
+                      kept === 0 ||
+                      closing ||
+                      target === null ||
+                      adjusting !== null
+                    }
+                    title={adjusting ?? undefined}
+                    onClick={() => void send(false)}
+                  >
+                    {busy === 'pr' ? `Sending${ELLIPSIS}` : sendLabel}
+                  </button>
                   <button
                     type="button"
                     className="btn btn-sm"
-                    aria-describedby={`${rowId(p)}-title`}
-                    disabled={dropping(p)}
-                    onClick={() => void drop(p, false)}
+                    disabled={!canOpen}
+                    title="Work on these proposals in a task, on the dream's branch"
+                    onClick={() => void openAsTask()}
                   >
-                    Undo
+                    Open as a task
                   </button>
-                )}
-              </li>
-            ))}
-          </ul>
+                </>
+              }
+            />
+          )}
+          {brainProposals.length > 0 && (
+            <ProposalGroup
+              {...group}
+              title={`Brain · ${brainName === null ? '' : `${brainName} · `}${keptOn(result, 'brain').length} kept`}
+              listLabel="Brain proposals"
+              proposals={brainProposals}
+              done={
+                !result.brain?.done
+                  ? null
+                  : result.brain.done.added > 0
+                    ? 'Added to the brain'
+                    : 'Brain part closed'
+              }
+              waits={waitsFor(
+                toAdd === 0 ? 'Close the brain part' : 'Add to the brain',
+              )}
+              actions={
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={closing || adjusting !== null}
+                  title={adjusting ?? undefined}
+                  onClick={() => void toBrain()}
+                >
+                  {busy === 'brain'
+                    ? `${toAdd === 0 ? 'Closing' : 'Adding'}${ELLIPSIS}`
+                    : brainAction}
+                </button>
+              }
+            />
+          )}
           {check && <p className="muted small">{check}</p>}
         </nav>
         {chosen && (
@@ -573,6 +642,7 @@ function Review({
               });
             }}
             busy={dropping(chosen)}
+            done={taken(result, chosen)}
             onDrop={(dropped) => void drop(chosen, dropped)}
             draft={draft}
             onDraft={setDraft}
@@ -588,6 +658,7 @@ function Detail({
   proposal: p,
   diff,
   busy,
+  done,
   onDrop,
   draft,
   onDraft,
@@ -601,6 +672,8 @@ function Detail({
   onShowAsk: (at: string | null) => void;
   diff: DiffState | null;
   busy: boolean;
+  /** Sent with its side, or added to the brain: it can no longer be dropped or changed. */
+  done: boolean;
   onDrop: (dropped: boolean) => void;
   draft: AskDraft;
   onDraft: (update: (d: AskDraft) => AskDraft) => void;
@@ -620,8 +693,13 @@ function Detail({
           <span className="muted small">{KIND_LABEL[p.kind]}</span>
           <h2 id={`${id}-title`}>{p.title}</h2>
           <p className="dream-detail-why">{p.why}</p>
+          {p.skipped && !done && (
+            <p className="text-warn small">
+              The page changed since; ask for a change or drop it
+            </p>
+          )}
         </div>
-        {p.dropped ? (
+        {done ? null : p.dropped ? (
           <button
             type="button"
             className="btn"
@@ -650,7 +728,12 @@ function Detail({
               ...p.evidence.filter((e) => e.who === 'unknown'),
             ].map((e, i) => (
               <figure key={i} className="dream-quote">
-                <blockquote>{`“${e.quote}”`}</blockquote>
+                {e.who !== 'commit' && (
+                  <blockquote>{`“${e.quote}”`}</blockquote>
+                )}
+                {e.commit && (
+                  <p className="dream-commit">{`Commit ${e.commit.sha.slice(0, 7)} · ${e.commit.subject}`}</p>
+                )}
                 <figcaption className="muted small">
                   <span>{WHO_CAPTION[e.who]}</span>
                   {tasks.some((t) => t.id === e.taskId) ? (
@@ -671,46 +754,57 @@ function Detail({
           </div>
         </section>
       )}
-      <section aria-labelledby={`${id}-ch`} className="dream-detail-part">
-        <div className="dream-detail-part-head">
-          <h3 id={`${id}-ch`}>
-            {shownAsk ? 'What this ask changed' : 'What it changes'}
-          </h3>
-          {shownAsk && (
-            <div role="group" aria-label="Showing" className="dream-showing">
-              <span className="muted small">Showing</span>
-              <button
-                type="button"
-                className="btn btn-sm"
-                aria-pressed={false}
-                onClick={() => onShowAsk(null)}
-              >
-                The whole proposal
-              </button>
-              <button type="button" className="btn btn-sm" aria-pressed={true}>
-                This ask
-              </button>
-            </div>
-          )}
-        </div>
-        <Changes
-          repoId={result.repoId}
-          dreamId={result.id}
-          proposalId={p.id}
-          commit={p.commit}
-          diff={diff}
-          whole={shownAsk === null}
+      {p.conflict ? (
+        <DreamConflictClaims conflict={p.conflict} />
+      ) : (
+        <section aria-labelledby={`${id}-ch`} className="dream-detail-part">
+          <div className="dream-detail-part-head">
+            <h3 id={`${id}-ch`}>
+              {shownAsk ? 'What this ask changed' : 'What it changes'}
+            </h3>
+            {shownAsk && (
+              <div role="group" aria-label="Showing" className="dream-showing">
+                <span className="muted small">Showing</span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  aria-pressed={false}
+                  onClick={() => onShowAsk(null)}
+                >
+                  The whole proposal
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  aria-pressed={true}
+                >
+                  This ask
+                </button>
+              </div>
+            )}
+          </div>
+          <Changes
+            repoId={result.repoId}
+            dreamId={result.id}
+            proposalId={p.id}
+            commit={p.commit}
+            diff={diff}
+            whole={shownAsk === null}
+          />
+        </section>
+      )}
+      {/* A conflict has no page to change (main refuses an ask about it), and one that is done cannot change. */}
+      {!done && p.kind !== 'conflict' && (
+        <DreamAsk
+          result={result}
+          proposal={p}
+          draft={draft}
+          onDraft={onDraft}
+          scope={pane}
+          shownAsk={shownAsk}
+          onShowAsk={onShowAsk}
         />
-      </section>
-      <DreamAsk
-        result={result}
-        proposal={p}
-        draft={draft}
-        onDraft={onDraft}
-        scope={pane}
-        shownAsk={shownAsk}
-        onShowAsk={onShowAsk}
-      />
+      )}
     </section>
   );
 }

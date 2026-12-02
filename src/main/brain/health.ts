@@ -169,7 +169,18 @@ export async function brainHealth(
     findings: [
       ...own,
       ...pictureFindings(pictures, now.toISOString()),
-      ...lintFindings(state?.findings ?? []).filter(
+      ...lintFindings([
+        ...(state?.findings ?? []),
+        // A dream's raised conflict, unless lint has a finding of the same id.
+        ...Object.values(saved.conflicts).flatMap((r) =>
+          r.raised &&
+          !(state?.findings ?? []).some(
+            (f) => conflictIdOf(f) === conflictIdOf(r.raised!.finding),
+          )
+            ? [r.raised.finding]
+            : [],
+        ),
+      ]).filter(
         (f) => !CONFLICT_KINDS.has(f.kind) || open.has(conflictIdOf(f)),
       ),
     ],

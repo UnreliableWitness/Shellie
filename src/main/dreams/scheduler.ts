@@ -8,22 +8,30 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
+  brainTicked,
   dreamingOf,
   projectsOnModel,
   type DreamingAll,
+  type DreamRepoState,
   type DreamSwitchedOff,
 } from '../../shared/dreams';
 import type { AppSettings } from '../../shared/usage';
 import { pathExists, removeTree } from '../fsRetry';
-import { isInside } from '../paths';
+import { isInside, sameFolder, samePath } from '../paths';
 import { configFlags, type GitClient } from '../services/GitClient';
 import type { DreamRunner } from './DreamRunner';
 import type { DreamStore } from './DreamStore';
 import { DREAM_TEST_PREFIX, removeDream, unattendedConfig } from './dreamGit';
 import { settledWithin } from './dreamRun';
 import type { OpencodeModelList } from './models';
-import { runProps, sendSafely, type DreamEvent } from './dreamTelemetry';
+import {
+  runProps,
+  sendSafely,
+  type DreamEvent,
+  type RunMaterial,
+} from './dreamTelemetry';
 import { pickMaterial, sessionCount, type TaskSessions } from './material';
+import type { TaskCode } from './taskCode';
 import { nextDream, type ReadyInput, type Wait } from './ready';
 
 export const DREAM_TICK_MS = 60_000;
@@ -66,7 +74,19 @@ export type DreamSchedulerDeps = {
   sessionsOf: (
     repoId: string,
     covered?: Record<string, number>,
+    keep?: (taskId: string) => Promise<boolean>,
   ) => Promise<TaskSessions[]>;
+  /**
+   * What the task merged into the repo's PR target, or null. Asked only for repos whose brain tick is on and that
+   * have a brain; the dep itself looks at the task's pull request and branch before running git.
+   */
+  codeOf?: (repoId: string, task: TaskSessions) => Promise<TaskCode | null>;
+  /** Whether the task may have merged code (its pull request completed or its branch is gone). */
+  mayBeMerged?: (repoId: string, taskId: string) => Promise<boolean>;
+  /** The id of the repo's project's brain, or null when it has none. */
+  brainIdOf?: (repoId: string) => string | null;
+  /** The folders of every brain (archived ones too): the sweep removes the dream worktrees and branches left there. */
+  brainDirs?: () => string[];
   /** Whether the project (its connection id) has room under its own daily limit. */
   limit: { hasRoom(project: string): boolean };
   /** Sends `dream:changed`. */
@@ -102,6 +122,33 @@ type Known = {
   newestMaterialAt: number | null;
   sessions: number;
 };
+
+/**
+ * The repo's tasks for a dream that also reads its brain, each with its merged code. A catch-up (the first dream of a
+ * brain) reads every task, covered or not; otherwise a task whose sessions did not change after its mark is read only
+ * when it may have merged code no dream read yet. The scheduler and the runner pick from the same list.
+ */
+export async function brainSessions(
+  d: Pick<DreamSchedulerDeps, 'sessionsOf' | 'mayBeMerged'> & {
+    codeOf: NonNullable<DreamSchedulerDeps['codeOf']>;
+  },
+  repoId: string,
+  state: Pick<DreamRepoState, 'covered' | 'merged'>,
+  catchUp: boolean,
+): Promise<TaskSessions[]> {
+  const { mayBeMerged } = d;
+  const keep =
+    !catchUp && mayBeMerged
+      ? // A merge not dreamt yet is material although the task's sessions did not change.
+        async (taskId: string) =>
+          !(taskId in state.merged) && mayBeMerged(repoId, taskId)
+      : undefined;
+  const tasks = keep
+    ? await d.sessionsOf(repoId, state.covered, keep)
+    : await d.sessionsOf(repoId, catchUp ? undefined : state.covered);
+  for (const t of tasks) t.code = await d.codeOf(repoId, t).catch(() => null);
+  return tasks;
+}
 
 export function startDreamScheduler(d: DreamSchedulerDeps) {
   let stopped = false;
@@ -140,8 +187,31 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
     if (k && !fresh && d.now() - k.at < MATERIAL_MS) return k;
     let next: Known;
     try {
-      const covered = d.store.repo(repoId).covered;
-      const m = pickMaterial(await d.sessionsOf(repoId, covered), covered);
+      const state = d.store.repo(repoId);
+      const covered = state.covered;
+      const project = projectOf(repoId);
+      const brain =
+        d.codeOf !== undefined &&
+        project !== null &&
+        // A tick confirmed for another brain, or for none, is off.
+        brainTicked(
+          dreamingOf(all(), project).repos[repoId],
+          d.brainIdOf?.(repoId) ?? null,
+        );
+      const catchUp = brain && state.brainSince === null;
+      const tasks = brain
+        ? await brainSessions(
+            { ...d, codeOf: d.codeOf! },
+            repoId,
+            state,
+            catchUp,
+          )
+        : await d.sessionsOf(repoId, covered);
+      const m = pickMaterial(tasks, covered, {
+        merged: state.merged,
+        brain,
+        catchUp,
+      });
       const marks = Object.values(m.marks);
       next = {
         at: d.now(),
@@ -239,6 +309,7 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
     model: string,
     startedAt: number,
     out: Awaited<ReturnType<DreamRunner['dream']>>,
+    read?: RunMaterial,
   ) => {
     // The journal line the runner wrote for this dream, when it wrote one: newest first, at or after the start.
     const entry =
@@ -246,7 +317,11 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
         .journal()
         .find((e) => e.repoId === repoId && Date.parse(e.at) >= startedAt) ??
       null;
-    sendSafely(d.event, 'dream.run', runProps(out, entry, d.now() - startedAt));
+    sendSafely(
+      d.event,
+      'dream.run',
+      runProps(out, entry, d.now() - startedAt, read),
+    );
     if (out.outcome !== 'wrong-model') return;
     await serial(() =>
       switchOffModel({
@@ -346,14 +421,18 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
     const model = s.model;
     const stop = new AbortController();
     const startedAt = d.now();
+    let read: RunMaterial | undefined;
     const done = d.runner
       .dream(repo, {
         model,
         folders: cfg.folders,
         signal: stop.signal,
         project,
+        onMaterial: (m) => {
+          read = m;
+        },
       })
-      .then((out) => finished(repoId, project, model, startedAt, out))
+      .then((out) => finished(repoId, project, model, startedAt, out, read))
       .catch((e: unknown) =>
         console.error('[dreams] the dream did not settle', e),
       )
@@ -424,7 +503,7 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
       const failure = await removeDream(
         d.git,
         repo.path,
-        { dir, worktree: path.join(dir, 'wt'), branch: null },
+        { dir, worktree: path.join(dir, 'wt'), branch: null, brain: null },
         config,
       );
       if (failure)
@@ -477,6 +556,68 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
     }
   };
 
+  /**
+   * A brain's dream worktrees (`<dreamsDir>/<repo>/<id>/brain`) and `dream/<YYYY-MM-DD>-<n>` branches no open result
+   * names. No brain dream branch is ever handed to the owner (a brain's proposals are added to the brain, never opened
+   * as a task), so a branch needs no folder to be a dream's leftover; one checked out outside the dreams folder stays.
+   */
+  const sweepBrain = async (
+    brainDir: string,
+    config: string[],
+    keep: { worktrees: string[]; branches: Set<string> },
+    dreamsDirs: string[],
+  ) => {
+    if (!(await pathExists(brainDir))) return;
+    const c = configFlags(config);
+    const isDreamWorktree = (p: string) =>
+      path.basename(p) === 'brain' &&
+      dreamsDirs.some((top) =>
+        samePath(path.dirname(path.dirname(path.dirname(p))), top),
+      ) &&
+      !keep.worktrees.some((k) => sameFolder(k, p));
+    for (const w of (await d.git.worktreeList(brainDir)).slice(1))
+      if (isDreamWorktree(w.path))
+        await d.git
+          .worktreeRemove(brainDir, w.path, true)
+          .catch(() => undefined);
+    await d.git.worktreePrune(brainDir);
+    const checkedOut = new Set(
+      (await d.git.worktreeList(brainDir)).map((w) => w.branch),
+    );
+    const branches = (
+      await d.git.run(brainDir, [
+        ...c,
+        'for-each-ref',
+        '--format=%(refname:short)',
+        'refs/heads/dream/',
+      ])
+    )
+      .split(/\r?\n/)
+      .filter(
+        (b) =>
+          DREAM_BRANCH.test(b) && !keep.branches.has(b) && !checkedOut.has(b),
+      );
+    for (const b of branches)
+      await d.git
+        .run(brainDir, [...c, 'branch', '-D', b])
+        .catch((e: unknown) =>
+          console.error('[dreams] sweep could not delete a dream branch', e),
+        );
+  };
+
+  /** What the open results keep in the brains: their brain worktrees and branches. */
+  const brainKeep = () => {
+    const worktrees: string[] = [];
+    const branches = new Set<string>();
+    for (const id of d.store.repoIds()) {
+      const b = d.store.repo(id).result?.brain;
+      if (!b) continue;
+      worktrees.push(b.worktreePath);
+      branches.add(b.branch);
+    }
+    return { worktrees, branches };
+  };
+
   const sweep = async () => {
     await fs.mkdir(d.dreamsDir, { recursive: true });
     const hooks = await fs.mkdtemp(path.join(d.dreamsDir, SWEEP_PREFIX));
@@ -486,6 +627,16 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
       const onDisk = new Map<string, boolean>();
       for (const r of repos.values())
         onDisk.set(r.id, await pathExists(r.path));
+      // The brains first: git removes its own worktrees there before the repo sweep removes the dream folders.
+      const dreamsDirs = [
+        d.dreamsDir,
+        await fs.realpath(d.dreamsDir).catch(() => d.dreamsDir),
+      ];
+      const keep = brainKeep();
+      for (const brainDir of d.brainDirs?.() ?? [])
+        await sweepBrain(brainDir, config, keep, dreamsDirs).catch(
+          (x: unknown) => console.error('[dreams] sweep', x),
+        );
       for (const e of await fs.readdir(d.dreamsDir, { withFileTypes: true })) {
         if (!e.isDirectory() || e.name === path.basename(hooks)) continue;
         if (e.name.startsWith(SWEEP_PREFIX)) {

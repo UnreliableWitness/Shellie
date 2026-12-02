@@ -3,9 +3,10 @@
  * model. A proposal rests on what the developer said (spec section 4, "Changed during the build").
  */
 
-import type { DreamEvidenceWho } from '../../shared/dreams';
+import type { DreamEvidence, DreamEvidenceWho } from '../../shared/dreams';
 import type { TurnAt } from '../sessions/claudeTranscript';
 import { oneLine } from '../../shared/text';
+import type { TaskSessions } from './material';
 
 /** A digest's speaker label (`**Developer:**`, `**Claude:**`, `**Agent:**`), as `sessionDigest` writes it. */
 const LABEL = /\*\*(?:Developer|Claude|Agent):\*\*/;
@@ -83,4 +84,28 @@ export function quoteWho(
   if (inside((t) => t.who === 'Developer')) return 'you';
   if (inside((t) => t.who !== 'Developer')) return 'agent';
   return 'unknown';
+}
+
+/** The subject a merge commit is shown with: the task's code file holds no subject for it. */
+const MERGE_SUBJECT = 'The merge of the task';
+
+/**
+ * The merged commit a brain proposal names as evidence, checked like a quote: a full sha or a prefix of at least 7
+ * characters (any case) of exactly one of the commits in the task's code file, or of its merge. Returns the full sha
+ * and the subject; null when the task has no code or the sha names none, or more than one.
+ */
+export function commitWho(
+  sha: string,
+  task: Pick<TaskSessions, 'code'>,
+): DreamEvidence['commit'] | null {
+  const want = sha.trim().toLowerCase();
+  if (!task.code || !/^[0-9a-f]{7,40}$/.test(want)) return null;
+  const known = new Map<string, string>();
+  for (const c of task.code.commits) known.set(c.sha.toLowerCase(), c.subject);
+  const merge = task.code.mergeSha.toLowerCase();
+  if (!known.has(merge)) known.set(merge, MERGE_SUBJECT);
+  const found = [...known].filter(([full]) => full.startsWith(want));
+  if (found.length !== 1) return null;
+  const [full, subject] = found[0];
+  return /^[0-9a-f]{40}$/.test(full) ? { sha: full, subject } : null;
 }

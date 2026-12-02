@@ -85,6 +85,29 @@ export function appendLog(
   return run;
 }
 
+/**
+ * Puts the line at the top of log.md's entries (right after the `# Log` heading, newest first), nothing committed. For
+ * a caller that holds the brain lock and commits log.md itself.
+ */
+export async function writeLogLine(
+  brainDir: string,
+  line: string,
+): Promise<void> {
+  const file = path.join(brainDir, 'log.md');
+  const text = await fs.readFile(file, 'utf8').catch(() => '# Log\n\n');
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const lines = text.split(/\r?\n/);
+  let at = lines.findIndex((l) => l.trim() === '# Log');
+  if (at < 0) {
+    lines.unshift('# Log', '');
+    at = 0;
+  }
+  // Keep the blank line under the heading.
+  const insert = lines[at + 1]?.trim() === '' ? at + 2 : at + 1;
+  lines.splice(insert, 0, line);
+  await fs.writeFile(file, lines.join(eol), 'utf8');
+}
+
 async function appendLogLocked(
   git: GitClient,
   brainDir: string,
@@ -103,19 +126,7 @@ async function appendLogLocked(
     await sleep(pollMs);
   }
   try {
-    const file = path.join(brainDir, 'log.md');
-    const text = await fs.readFile(file, 'utf8').catch(() => '# Log\n\n');
-    const eol = text.includes('\r\n') ? '\r\n' : '\n';
-    const lines = text.split(/\r?\n/);
-    let at = lines.findIndex((l) => l.trim() === '# Log');
-    if (at < 0) {
-      lines.unshift('# Log', '');
-      at = 0;
-    }
-    // Keep the blank line under the heading.
-    const insert = lines[at + 1]?.trim() === '' ? at + 2 : at + 1;
-    lines.splice(insert, 0, line);
-    await fs.writeFile(file, lines.join(eol), 'utf8');
+    await writeLogLine(brainDir, line);
     await withBrainGit(brainDir, async () => {
       await git.run(brainDir, ['add', '--', 'log.md']);
       await git.run(brainDir, [

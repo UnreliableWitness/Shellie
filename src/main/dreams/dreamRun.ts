@@ -105,6 +105,10 @@ export async function dreamCall(
     dataDir: string;
     /** The check run: edits only in the data folder. */
     readOnlyWorktree?: boolean;
+    /** The dream's brain worktree, when it dreams into a brain (`dreamEnv`). */
+    brainWorktree?: string;
+    /** An ask about a brain proposal: only the brain's pages may be written (`dreamEnv`). */
+    brainPagesOnly?: boolean;
     prompt: string;
     timeoutMs: number;
     signal: AbortSignal;
@@ -121,6 +125,10 @@ export async function dreamCall(
     worktree: o.worktree,
     dataDir: o.dataDir,
     readOnlyWorktree: o.readOnlyWorktree === true,
+    ...(o.brainWorktree === undefined
+      ? {}
+      : { brainWorktree: o.brainWorktree }),
+    ...(o.brainPagesOnly ? { brainPagesOnly: true } : {}),
   });
   const running = d.run(
     { ...cmd, env },

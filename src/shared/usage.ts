@@ -158,6 +158,8 @@ export const AppSettingsSchema = z.object({
    * old shape) loads as dreaming off, and the rest of the file still loads. Writers validate it first
    * (`dream:save`), since a bad block written here would also become dreaming off without an error.
    */
+  /** The "Dreams can now update the brain" line was shown until the dream setup was opened. */
+  dreamBrainNoticeSeen: z.boolean().optional(),
   dreaming: DreamingAllSchema.default(defaultDreamingAll()).catch(() =>
     defaultDreamingAll(),
   ),

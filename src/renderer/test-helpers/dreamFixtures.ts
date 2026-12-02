@@ -27,8 +27,8 @@ export const settings = (
   testedModel: MODEL,
   limit: { kind: 'tokens', perDay: 5_000_000 },
   repos: {
-    r1: { on: true, folders: ['.apm'] },
-    r2: { on: true, folders: ['.apm', 'AGENTS.md'] },
+    r1: { on: true, folders: ['.apm'], brain: false },
+    r2: { on: true, folders: ['.apm', 'AGENTS.md'], brain: false },
   },
   ...patch,
 });
@@ -45,6 +45,8 @@ export const emptyState = (
   lastDreamAt: null,
   lastOutcome: null,
   opened: null,
+  brainSince: null,
+  merged: {},
   result: null,
   ...patch,
 });
@@ -74,9 +76,12 @@ export const result = (
     files: [],
     commit: 'c',
     dropped: false,
+    target: 'repo',
   })),
   reverted: [],
   removedByCheck: 0,
+  brain: null,
+  repoDone: null,
   ...patch,
 });
 
@@ -128,6 +133,8 @@ export const viewOf = (patch: Partial<DreamView> = {}): DreamView => ({
       state: emptyState(),
     },
   ],
+  brains: {},
+  brainNotice: false,
   journal: [],
   ...patch,
 });

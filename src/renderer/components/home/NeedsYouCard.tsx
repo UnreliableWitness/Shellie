@@ -12,7 +12,7 @@ import { useStore } from '../../store';
 import { taskMark } from '../../taskMark';
 import { track } from '../../telemetry';
 import { hideKey, readHidden, writeHidden } from '../dreams/dreamHidden';
-import { openResults } from '../dreams/dreamWords';
+import { openResults, untaken } from '../dreams/dreamWords';
 import { useDreams } from '../dreams/useDreams';
 import { NeedsList } from './NeedsList';
 
@@ -96,7 +96,7 @@ export function NeedsYouCard({ snapshot }: { snapshot: HomeSnapshot | null }) {
             {
               repoId: r.id,
               repoName: r.name,
-              proposals: res.proposals.length,
+              proposals: untaken(res).length,
               at: res.at,
               hideKey: hideKey(res),
             },

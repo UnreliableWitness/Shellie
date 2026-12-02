@@ -128,6 +128,7 @@ import {
 import { type CostServerStatus, validServerUrl } from '../../shared/costServer';
 import { HomeService } from '../home/HomeService';
 import { TaskPulseService } from '../pulse/TaskPulseService';
+import type { PulseSnapshot } from '../../shared/pulse';
 import {
   ReadingService,
   type ReadingWorkItem,
@@ -437,7 +438,12 @@ export type Services = {
   home?: HomeService;
   pulse?: TaskPulseService;
   /** Told once with how to ask when the pulse last refreshed (for the focus check in main). */
-  pulseReady?: (lastRefreshAt: () => number | null) => void;
+  pulseReady?: (
+    lastRefreshAt: () => number | null,
+    snapshot: () => Promise<PulseSnapshot>,
+  ) => void;
+  /** Told when the pulse snapshot changed (a pull request completed, say). */
+  pulseChanged?: () => void;
   budget?: BudgetService;
   /** The ledger's records, for the prices it lacks; absent in tests that don't care. */
   ledgerRecords?: () => Iterable<CostRecord>;
@@ -3481,7 +3487,10 @@ export function createHandlers(s: Services): Handlers {
       link: async (taskId, workspaceId, ref) => {
         await patchWorkspace(taskId, workspaceId, { pullRequest: ref });
       },
-      onChanged: (snapshot) => s.broadcast('pulse:changed', snapshot),
+      onChanged: (snapshot) => {
+        s.broadcast('pulse:changed', snapshot);
+        s.pulseChanged?.();
+      },
       onRefreshed: (info) =>
         tel.event(
           'pulse.refreshed',
@@ -3489,7 +3498,10 @@ export function createHandlers(s: Services): Handlers {
           { durationMs: info.durationMs },
         ),
     });
-  s.pulseReady?.(() => pulse.lastRefreshAt());
+  s.pulseReady?.(
+    () => pulse.lastRefreshAt(),
+    () => pulse.get(),
+  );
 
   /**
    * Stops what runs in the task's folders: its Docs and git watchers and every terminal. Before a folder goes:

@@ -7,16 +7,21 @@ import { folderProblem } from './folders';
 export function RepoRow({
   repo,
   settings,
+  brainOf = null,
   onChange,
 }: {
   repo: DreamView['repos'][number];
   settings: DreamingSettings;
-  onChange: (rec: { on: boolean; folders: string[] }) => void;
+  /** The brain a dream of this repo may update; the tick shows only with one. */
+  brainOf?: { name: string } | null;
+  onChange: (rec: DreamingSettings['repos'][string]) => void;
 }) {
   const rec = settings.repos[repo.id];
   const found = !rec && repo.suggestedFolders.length > 0;
   const folders = rec ? rec.folders : repo.suggestedFolders;
   const on = rec?.on ?? false;
+  // A folder change keeps the brain tick as it is; ticking the repo itself ticks it too, when there is a brain.
+  const brain = rec?.brain ?? false;
   const [adding, setAdding] = useState(false);
   const [text, setText] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
@@ -45,7 +50,7 @@ export function RepoRow({
     }
     setWarned(null);
     if (!folders.includes(value))
-      onChange({ on, folders: [...folders, value] });
+      onChange({ on, folders: [...folders, value], brain });
     setText('');
     setProblem(null);
     setAdding(false);
@@ -58,7 +63,13 @@ export function RepoRow({
           type="checkbox"
           checked={on}
           disabled={folders.length === 0}
-          onChange={(e) => onChange({ on: e.target.checked, folders })}
+          onChange={(e) =>
+            onChange({
+              on: e.target.checked,
+              folders,
+              brain: e.target.checked ? brain || brainOf !== null : brain,
+            })
+          }
         />
         <span>{repo.name}</span>
       </label>
@@ -71,7 +82,7 @@ export function RepoRow({
               className="link"
               aria-label={`Remove ${f} from ${repo.name}`}
               onClick={() =>
-                onChange({ on, folders: folders.filter((x) => x !== f) })
+                onChange({ on, folders: folders.filter((x) => x !== f), brain })
               }
             >
               &times;
@@ -79,6 +90,20 @@ export function RepoRow({
           </li>
         ))}
       </ul>
+      {brainOf && (
+        <label className="dream-repo-brain">
+          <input
+            type="checkbox"
+            checked={brain}
+            onChange={(e) => onChange({ on, folders, brain: e.target.checked })}
+          />
+          <span>Also propose brain updates</span>
+          <span className="muted small">
+            {brainOf.name} brain: fixes, new pages and decisions, for you to
+            review
+          </span>
+        </label>
+      )}
       {found && <span className="muted small">found in the repo</span>}
       {folders.length === 0 && (
         <span className="muted small">

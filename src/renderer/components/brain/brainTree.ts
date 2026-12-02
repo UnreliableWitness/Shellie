@@ -6,6 +6,7 @@ import {
   type BrainPageRow,
   type BrainPageType,
   type BrainSourceRow,
+  type SourceType,
 } from '../../../shared/brain';
 import { sourceLabel } from './recent';
 
@@ -32,6 +33,10 @@ export const TYPE_LABELS: Record<BrainPageType, string> = {
 };
 
 const WIKI_MIRROR = 'sources/wiki/';
+
+/** A source type in words: the type's own name, but for Shellie's note of a dream. */
+export const sourceTypeLabel = (type: SourceType): string =>
+  type === 'dream' ? 'Dream note' : type;
 
 /** The pages pinned on the front: the account and scope pages, then only the latest digest. */
 export function pinnedPages(rows: BrainPageRow[]): BrainPageRow[] {
@@ -65,7 +70,9 @@ export function sourceGroup(sources: BrainSourceRow[]): TreeGroup | null {
   const mirror = sources.filter((s) => s.path.startsWith(WIKI_MIRROR));
   const subgroups: TreeGroup[] = SourceTypeSchema.options.flatMap((type) => {
     const items = own.filter((s) => s.type === type).map(toItem);
-    return items.length ? [{ key: type, label: type, items }] : [];
+    return items.length
+      ? [{ key: type, label: sourceTypeLabel(type), items }]
+      : [];
   });
   if (mirror.length)
     subgroups.push({

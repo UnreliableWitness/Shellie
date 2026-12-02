@@ -15,6 +15,8 @@ import type {
   DreamingSettings,
 } from '../../shared/dreams';
 import { AppSettingsSchema, type AppSettings } from '../../shared/usage';
+import { TaskSchema } from '../../shared/types';
+import { dreamSessionsOf } from './startDreams';
 import { GitClient } from '../services/GitClient';
 import { cleanupTempRepos, git, makeRepo } from '../test-helpers/gitRepo';
 import type { DreamOutcome } from './DreamRunner';
@@ -22,6 +24,7 @@ import { DreamStore } from './DreamStore';
 import { opencodeModelList } from './models';
 import type { TaskSessions } from './material';
 import {
+  brainSessions,
   DREAM_TICK_MS,
   startDreamScheduler,
   type DreamSchedulerDeps,
@@ -45,6 +48,7 @@ const task = (id: string, at = NOW - 60_000): TaskSessions => ({
   createdAt: '2026-11-19T10:00:00.000Z',
   agents: ['claude'],
   sessions: [[{ who: 'Developer', text: 'use the helper', at }]],
+  code: null,
 });
 
 const dreaming = (over: Partial<DreamingSettings> = {}): DreamingSettings => ({
@@ -52,7 +56,7 @@ const dreaming = (over: Partial<DreamingSettings> = {}): DreamingSettings => ({
   model: MODEL,
   testedModel: MODEL,
   limit: { kind: 'none' },
-  repos: { [REPO.id]: { on: true, folders: ['.apm'] } },
+  repos: { [REPO.id]: { on: true, folders: ['.apm'], brain: false } },
   idleMinutes: 10,
   ...over,
 });
@@ -73,6 +77,7 @@ function fakeRunner() {
     dream: (repo, o) => {
       calls.push({ repoId: repo.id, signal: o.signal, model: o.model });
       projects.push(o.project);
+      o.onMaterial?.({ mode: 'both', withCode: 2 });
       current = {
         repoId: repo.id,
         project: o.project,
@@ -238,6 +243,139 @@ describe('the dream scheduler', () => {
     expect(deps.sessionsOf).toHaveBeenCalledTimes(5);
   });
 
+  it('a merged task without new turns makes the repo ready', async () => {
+    setBlock(
+      dreaming({
+        repos: {
+          [REPO.id]: {
+            on: true,
+            folders: ['.apm'],
+            brain: true,
+            brainId: 'b1',
+          },
+        },
+      }),
+    );
+    await store.markCovered(REPO.id, { t1: NOW });
+    await store.setBrainSince(REPO.id, '2026-11-30T10:00:00.000Z');
+    const code = {
+      mergeSha: 'm1',
+      commits: [],
+      stat: '',
+      diff: '',
+    };
+    const codeOf = vi.fn(async () => code);
+    deps.sessionsOf = vi.fn(async () => [task('t1')]);
+    start({ codeOf, brainIdOf: () => 'b1' });
+    await tick();
+    expect(codeOf).toHaveBeenCalledWith(
+      REPO.id,
+      expect.objectContaining({ taskId: 't1' }),
+    );
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  it.each([
+    ['another brain', 'b0'],
+    ['no brain id (older settings)', undefined],
+  ])(
+    'a brain tick confirmed for %s is off: no merged code is read',
+    async (_n, brainId) => {
+      setBlock(
+        dreaming({
+          repos: {
+            [REPO.id]: { on: true, folders: ['.apm'], brain: true, brainId },
+          },
+        }),
+      );
+      await store.markCovered(REPO.id, { t1: NOW });
+      await store.setBrainSince(REPO.id, '2026-11-30T10:00:00.000Z');
+      const codeOf = vi.fn(async () => ({
+        mergeSha: 'm1',
+        commits: [],
+        stat: '',
+        diff: '',
+      }));
+      deps.sessionsOf = vi.fn(async () => [task('t1')]);
+      start({ codeOf, brainIdOf: () => 'b1' });
+      await tick();
+      expect(codeOf).not.toHaveBeenCalled();
+      expect(fake.calls).toHaveLength(0);
+    },
+  );
+
+  it('a merged task whose sessions did not change is still read, through the real filter', async () => {
+    setBlock(
+      dreaming({
+        repos: {
+          [REPO.id]: {
+            on: true,
+            folders: ['.apm'],
+            brain: true,
+            brainId: 'b1',
+          },
+        },
+      }),
+    );
+    await store.markCovered(REPO.id, { t1: NOW });
+    await store.setBrainSince(REPO.id, '2026-11-30T10:00:00.000Z');
+    const stored = TaskSchema.parse({
+      id: 't1',
+      repoId: REPO.id,
+      name: 'T',
+      workItem: null,
+      slug: 't',
+      branch: 'feature/t',
+      worktreePath: '/w/t',
+      baseRef: 'origin/main',
+      status: 'done',
+      setup: {
+        copy: false,
+        commands: [],
+        startClaude: false,
+        openShell: false,
+      },
+      terminals: [],
+      createdAt: '2026-11-19T10:00:00.000Z',
+      finishedAt: null,
+    });
+    // Nothing changed after the mark, so only `keep` can bring the task in.
+    const real = (
+      repoId: string,
+      covered?: Record<string, number>,
+      keep?: (id: string) => Promise<boolean>,
+    ) =>
+      dreamSessionsOf(
+        [stored],
+        repoId,
+        {
+          sessionFile: () => null,
+          opencodeSessionTurns: () => [
+            [{ who: 'Developer', text: 'x', at: 1 }],
+          ],
+        },
+        covered,
+        keep,
+      );
+    const unchanged = await real(REPO.id, { t1: NOW });
+    expect(unchanged).toEqual([]);
+    const code = { mergeSha: 'm1', commits: [], stat: '', diff: '' };
+    start({
+      sessionsOf: async (repoId, covered, keep) => {
+        const out = await real(repoId, covered, keep);
+        return out.map((t) => ({
+          ...t,
+          sessions: [[{ who: 'Developer' as const, text: 'x', at: 1 }]],
+        }));
+      },
+      codeOf: async () => code,
+      brainIdOf: () => 'b1',
+      mayBeMerged: async () => true,
+    });
+    await tick();
+    expect(fake.calls).toHaveLength(1);
+  });
+
   it('asks for the sessions with the repo’s covered marks, so unchanged tasks need not be read', async () => {
     sessions = [];
     await store.markCovered(REPO.id, { t1: 5 });
@@ -350,8 +488,8 @@ describe('the dream scheduler', () => {
     setBlock(
       dreaming({
         repos: {
-          r1: { on: true, folders: ['.apm'] },
-          r2: { on: true, folders: ['.apm'] },
+          r1: { on: true, folders: ['.apm'], brain: false },
+          r2: { on: true, folders: ['.apm'], brain: false },
         },
       }),
     );
@@ -637,7 +775,10 @@ describe('several projects', () => {
     connectionId: project,
   });
   const blockFor = (repoId: string, over: Partial<DreamingSettings> = {}) =>
-    dreaming({ repos: { [repoId]: { on: true, folders: ['.apm'] } }, ...over });
+    dreaming({
+      repos: { [repoId]: { on: true, folders: ['.apm'], brain: false } },
+      ...over,
+    });
   it('one dream at a time: the project that dreamt longest ago goes first, the other waits', async () => {
     setBlock(blockFor('r2'), Q);
     // Project P dreamt a moment ago; Q never did.
@@ -678,8 +819,8 @@ describe('several projects', () => {
     setBlock(
       dreaming({
         repos: {
-          r2: { on: true, folders: ['.apm'] },
-          loose: { on: true, folders: ['.apm'] },
+          r2: { on: true, folders: ['.apm'], brain: false },
+          loose: { on: true, folders: ['.apm'], brain: false },
         },
       }),
     );
@@ -868,12 +1009,21 @@ describe('telemetry', () => {
   /** The keys, and the value types: an outcome from the fixed list and counts. Never a model, repo or path. */
   const safeRun = (p: Record<string, unknown>) => {
     expect(Object.keys(p).sort()).toEqual(
-      ['droppedByCheck', 'ms', 'outcome', 'proposals'].sort(),
+      [
+        'droppedByCheck',
+        'mode',
+        'ms',
+        'outcome',
+        'proposals',
+        'withCode',
+      ].sort(),
     );
     expect(OUTCOMES.has(p.outcome as string)).toBe(true);
     expect(typeof p.ms).toBe('number');
     expect(typeof p.proposals).toBe('number');
     expect(typeof p.droppedByCheck).toBe('number');
+    expect(['both', 'brain-only', 'repo-only']).toContain(p.mode);
+    expect(typeof p.withCode).toBe('number');
   };
   const result = (): DreamResult => ({
     id: '2026-11-20-1',
@@ -895,9 +1045,12 @@ describe('telemetry', () => {
       files: [`.apm/rules/${i}.md`],
       commit: 'b'.repeat(40),
       dropped: false,
+      target: 'repo',
     })),
     reverted: [],
     removedByCheck: 1,
+    brain: null,
+    repoDone: null,
   });
 
   beforeEach(() => {
@@ -917,6 +1070,8 @@ describe('telemetry', () => {
       ms: expect.any(Number),
       proposals: 2,
       droppedByCheck: 1,
+      mode: 'both',
+      withCode: 2,
     });
     // vi.waitFor moves the fake clock on a little while it waits.
     expect(props.ms).toBeGreaterThanOrEqual(90_000);
@@ -1046,6 +1201,8 @@ describe('sweep', () => {
       proposals: [],
       reverted: [],
       removedByCheck: 0,
+      brain: null,
+      repoDone: null,
     };
     await store.setResult(REPO.id, result);
     const s = startDreamScheduler({
@@ -1094,6 +1251,126 @@ describe('sweep', () => {
     expect(worktrees).not.toContain('2026-11-19-2');
   });
 
+  it('the sweep removes a brain dream branch no result names', async () => {
+    vi.useRealTimers();
+    const repo = makeRepo();
+    const brain = makeRepo('brain');
+    const root = path.dirname(repo);
+    const dreamsDir = path.join(root, 'userdata', 'dreams');
+    const repoDir = path.join(dreamsDir, REPO.id);
+    // The open result's brain worktree and branch stay.
+    const kept = path.join(repoDir, '2026-11-19-1');
+    mkdirSync(kept, { recursive: true });
+    git(
+      repo,
+      'worktree',
+      'add',
+      '-q',
+      '-b',
+      'dream/2026-11-19-1',
+      path.join(kept, 'wt'),
+    );
+    git(
+      brain,
+      'worktree',
+      'add',
+      '-q',
+      '-b',
+      'dream/2026-11-19-1',
+      path.join(kept, 'brain'),
+    );
+    // A dream a crash interrupted: its brain worktree and branch go.
+    const stray = path.join(repoDir, '2026-11-19-2');
+    mkdirSync(stray, { recursive: true });
+    git(
+      repo,
+      'worktree',
+      'add',
+      '-q',
+      '-b',
+      'dream/2026-11-19-2',
+      path.join(stray, 'wt'),
+    );
+    git(
+      brain,
+      'worktree',
+      'add',
+      '-q',
+      '-b',
+      'dream/2026-11-19-2',
+      path.join(stray, 'brain'),
+    );
+    writeFileSync(path.join(stray, 'brain', 'wiki.md'), 'unsaved\n');
+    // A brain dream branch left without its worktree goes too.
+    git(brain, 'branch', 'dream/2026-11-20-2');
+    // Branches that are not a dream's, and a dream branch checked out outside the dreams folder, stay.
+    git(brain, 'branch', 'dream/my-idea');
+    git(brain, 'branch', 'feature/x');
+    git(brain, 'branch', 'dream/2026-11-17-1');
+    const elsewhere = path.join(root, 'brain-elsewhere');
+    git(brain, 'worktree', 'add', '-q', elsewhere, 'dream/2026-11-17-1');
+    const result: DreamResult = {
+      id: '2026-11-19-1',
+      repoId: REPO.id,
+      branch: 'dream/2026-11-19-1',
+      baseSha: 'abc',
+      worktreePath: path.join(kept, 'wt'),
+      dataDir: path.join(kept, 'data'),
+      at: new Date(NOW).toISOString(),
+      model: MODEL,
+      tokens: 0,
+      sessions: 1,
+      proposals: [],
+      reverted: [],
+      removedByCheck: 0,
+      brain: {
+        brainId: 'b1',
+        brainName: 'Acme',
+        worktreePath: path.join(kept, 'brain'),
+        branch: 'dream/2026-11-19-1',
+        baseSha: 'abc',
+        note: 'sources/2026-11-19-dream-repo-2026-11-19-1.md',
+        done: null,
+      },
+      repoDone: null,
+    };
+    await store.setResult(REPO.id, result);
+    // A brain folder that is gone is passed over quietly.
+    const gone = path.join(root, 'gone-brain');
+    const s = startDreamScheduler({
+      ...deps,
+      repos: () => [{ ...REPO, path: repo }],
+      brainDirs: () => [gone, brain],
+      dreamsDir,
+      now: Date.now,
+    });
+    scheduler = s;
+    await s.sweep();
+
+    const branches = git(
+      brain,
+      'for-each-ref',
+      '--format=%(refname:short)',
+      'refs/heads/',
+    )
+      .trim()
+      .split('\n')
+      .sort();
+    expect(branches).toEqual([
+      'dream/2026-11-17-1',
+      'dream/2026-11-19-1',
+      'dream/my-idea',
+      'feature/x',
+      'main',
+    ]);
+    expect(existsSync(path.join(kept, 'brain'))).toBe(true);
+    expect(existsSync(stray)).toBe(false);
+    expect(existsSync(elsewhere)).toBe(true);
+    expect(
+      (await new GitClient().worktreeList(brain)).map((w) => w.path).sort(),
+    ).toEqual([brain, elsewhere, path.join(kept, 'brain')].sort());
+  });
+
   it('removes a test call’s folder a crash left, whole, and never takes it for a repo', async () => {
     vi.useRealTimers();
     const dreamsDir = path.join(dir, 'dreams');
@@ -1125,5 +1402,70 @@ describe('sweep', () => {
     expect(existsSync(left)).toBe(true);
     expect(error).not.toHaveBeenCalled();
     error.mockRestore();
+  });
+});
+
+describe('brainSessions', () => {
+  const code = {
+    mergeSha: 'f'.repeat(40),
+    commits: [],
+    stat: '',
+    diff: '',
+  };
+  const t = (id: string): TaskSessions => ({
+    taskId: id,
+    label: id,
+    workItemId: null,
+    createdAt: '2026-11-19T10:00:00.000Z',
+    agents: ['opencode'],
+    sessions: [],
+    code: null,
+  });
+
+  it('reads every task in a catch-up, each with its merged code', async () => {
+    const sessionsOf = vi.fn(async () => [t('a'), t('b')]);
+    const tasks = await brainSessions(
+      {
+        sessionsOf,
+        codeOf: async (_r, x) => (x.taskId === 'a' ? code : null),
+        mayBeMerged: async () => true,
+      },
+      'r1',
+      { covered: { a: 1 }, merged: {} },
+      true,
+    );
+    expect(sessionsOf).toHaveBeenCalledWith('r1', undefined);
+    expect(tasks.map((x) => [x.taskId, x.code])).toEqual([
+      ['a', code],
+      ['b', null],
+    ]);
+  });
+
+  it('otherwise keeps a covered task only when it may have a merge no dream read', async () => {
+    let keep: ((id: string) => Promise<boolean>) | undefined;
+    const sessionsOf = vi.fn(
+      async (
+        _r: string,
+        _c?: Record<string, number>,
+        k?: (id: string) => Promise<boolean>,
+      ) => {
+        keep = k;
+        return [];
+      },
+    );
+    await brainSessions(
+      {
+        sessionsOf,
+        codeOf: async () => null,
+        mayBeMerged: async (_r, id) => id !== 'gone',
+      },
+      'r1',
+      { covered: { a: 1 }, merged: { dreamt: 'x' } },
+      false,
+    );
+    expect(sessionsOf.mock.calls[0][1]).toEqual({ a: 1 });
+    expect(await keep!('new')).toBe(true);
+    expect(await keep!('dreamt')).toBe(false);
+    expect(await keep!('gone')).toBe(false);
   });
 });
