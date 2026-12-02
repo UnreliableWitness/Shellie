@@ -8,9 +8,17 @@ import { dreamArgs, dreamEnv, otherModels } from './opencodeDream';
 const MODEL = 'zai/glm-5.3';
 const WORKTREE = '/u/Shellie/dreams/2026-11-20-1/worktree';
 const DATA = '/u/Shellie/dreams/2026-11-20-1/data';
+const BRAIN = '/u/Shellie/dreams/2026-11-20-1/brain';
 
 type Rules = Record<string, unknown>;
-const config = (o: { worktree?: string; dataDir?: string } = {}) =>
+const config = (
+  o: {
+    worktree?: string;
+    dataDir?: string;
+    brainWorktree?: string;
+    readOnlyWorktree?: boolean;
+  } = {},
+) =>
   JSON.parse(
     dreamEnv({}, { model: MODEL, worktree: WORKTREE, dataDir: DATA, ...o })
       .OPENCODE_CONFIG_CONTENT,
@@ -285,6 +293,78 @@ describe('dreamEnv', () => {
     expect(
       decide(permission, 'external_directory', `${DATA}/report.json`),
     ).toBe('allow');
+  });
+
+  it('the permission lets the dream edit brain wiki pages only', () => {
+    const c = config({ brainWorktree: BRAIN });
+    const { permission } = c;
+    expect(c.agent.build.permission).toEqual(permission);
+    const edit = permission.edit as Rules;
+    expect(edit['../brain/wiki/**']).toBe('allow');
+    const keys = Object.keys(edit);
+    expect(keys.indexOf('../brain/wiki/**')).toBeGreaterThan(
+      keys.indexOf('../**'),
+    );
+    expect(keys.indexOf('../brain/wiki/**')).toBeLessThan(
+      keys.indexOf('opencode.json'),
+    );
+    expect(edit).not.toHaveProperty(['../brain/**']);
+    for (const p of [
+      '../brain/wiki/x.md',
+      '../brain/wiki/decisions/decision-a.md',
+      'README.md',
+      '../data/report.md',
+    ])
+      expect(decide(permission, 'edit', p), p).toBe('allow');
+    for (const p of [
+      '../brain/index.md',
+      '../brain/log.md',
+      '../brain/SCHEMA.md',
+      '../brain/book.json',
+      '../brain/sources/y.md',
+      '../brain/brain/conflicts.json',
+      '../brain/.claude/skills/x.md',
+      '../brain/wiki/opencode.json',
+      '../brain/wiki/.opencode/plugin/x.ts',
+      '../brain/wiki/hooks/x',
+      '../brainy/wiki/x.md',
+    ])
+      expect(decide(permission, 'edit', p), p).toBe('deny');
+    expect(decide(permission, 'external_directory', `${BRAIN}/SCHEMA.md`)).toBe(
+      'allow',
+    );
+    expect(decide(permission, 'external_directory', `${BRAIN}/wiki/*`)).toBe(
+      'allow',
+    );
+    expect(decide(permission, 'read', '../brain/index.md')).toBe('allow');
+  });
+
+  it('the check run may not edit the brain', () => {
+    const c = config({ brainWorktree: BRAIN, readOnlyWorktree: true });
+    const { permission } = c;
+    expect(Object.keys(permission.edit as Rules)).not.toContain(
+      '../brain/wiki/**',
+    );
+    for (const p of ['../brain/wiki/x.md', '../brain/index.md'])
+      expect(decide(permission, 'edit', p), p).toBe('deny');
+    expect(decide(permission, 'edit', '../data/report.json')).toBe('allow');
+    expect(decide(permission, 'external_directory', `${BRAIN}/wiki/x.md`)).toBe(
+      'allow',
+    );
+  });
+
+  it('opens no brain without a brain worktree', () => {
+    const { permission } = config();
+    expect(decide(permission, 'external_directory', `${BRAIN}/wiki/x.md`)).toBe(
+      'deny',
+    );
+    expect(decide(permission, 'edit', '../brain/wiki/x.md')).toBe('deny');
+  });
+
+  it('refuses a brain worktree that is, holds or sits inside the worktree or the data folder', () => {
+    for (const b of [WORKTREE, `${WORKTREE}/brain`, DATA, `${DATA}/brain`])
+      expect(() => config({ brainWorktree: b }), b).toThrow();
+    expect(() => config({ brainWorktree: '/u/Shellie/dreams' })).toThrow();
   });
 
   it('opens only the data folder outside the worktree', () => {

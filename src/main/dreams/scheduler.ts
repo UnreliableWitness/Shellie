@@ -15,7 +15,7 @@ import {
 } from '../../shared/dreams';
 import type { AppSettings } from '../../shared/usage';
 import { pathExists, removeTree } from '../fsRetry';
-import { isInside } from '../paths';
+import { isInside, sameFolder, samePath } from '../paths';
 import { configFlags, type GitClient } from '../services/GitClient';
 import type { DreamRunner } from './DreamRunner';
 import type { DreamStore } from './DreamStore';
@@ -78,6 +78,8 @@ export type DreamSchedulerDeps = {
   mayBeMerged?: (repoId: string, taskId: string) => Promise<boolean>;
   /** Whether the repo's project has a brain. */
   hasBrain?: (repoId: string) => boolean;
+  /** The folders of every brain (archived ones too): the sweep removes the dream worktrees and branches left there. */
+  brainDirs?: () => string[];
   /** Whether the project (its connection id) has room under its own daily limit. */
   limit: { hasRoom(project: string): boolean };
   /** Sends `dream:changed`. */
@@ -460,7 +462,7 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
       const failure = await removeDream(
         d.git,
         repo.path,
-        { dir, worktree: path.join(dir, 'wt'), branch: null },
+        { dir, worktree: path.join(dir, 'wt'), branch: null, brain: null },
         config,
       );
       if (failure)
@@ -513,6 +515,68 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
     }
   };
 
+  /**
+   * A brain's dream worktrees (`<dreamsDir>/<repo>/<id>/brain`) and `dream/<YYYY-MM-DD>-<n>` branches no open result
+   * names. No brain dream branch is ever handed to the owner (a brain's proposals are added to the brain, never opened
+   * as a task), so a branch needs no folder to be a dream's leftover; one checked out outside the dreams folder stays.
+   */
+  const sweepBrain = async (
+    brainDir: string,
+    config: string[],
+    keep: { worktrees: string[]; branches: Set<string> },
+    dreamsDirs: string[],
+  ) => {
+    if (!(await pathExists(brainDir))) return;
+    const c = configFlags(config);
+    const isDreamWorktree = (p: string) =>
+      path.basename(p) === 'brain' &&
+      dreamsDirs.some((top) =>
+        samePath(path.dirname(path.dirname(path.dirname(p))), top),
+      ) &&
+      !keep.worktrees.some((k) => sameFolder(k, p));
+    for (const w of (await d.git.worktreeList(brainDir)).slice(1))
+      if (isDreamWorktree(w.path))
+        await d.git
+          .worktreeRemove(brainDir, w.path, true)
+          .catch(() => undefined);
+    await d.git.worktreePrune(brainDir);
+    const checkedOut = new Set(
+      (await d.git.worktreeList(brainDir)).map((w) => w.branch),
+    );
+    const branches = (
+      await d.git.run(brainDir, [
+        ...c,
+        'for-each-ref',
+        '--format=%(refname:short)',
+        'refs/heads/dream/',
+      ])
+    )
+      .split(/\r?\n/)
+      .filter(
+        (b) =>
+          DREAM_BRANCH.test(b) && !keep.branches.has(b) && !checkedOut.has(b),
+      );
+    for (const b of branches)
+      await d.git
+        .run(brainDir, [...c, 'branch', '-D', b])
+        .catch((e: unknown) =>
+          console.error('[dreams] sweep could not delete a dream branch', e),
+        );
+  };
+
+  /** What the open results keep in the brains: their brain worktrees and branches. */
+  const brainKeep = () => {
+    const worktrees: string[] = [];
+    const branches = new Set<string>();
+    for (const id of d.store.repoIds()) {
+      const b = d.store.repo(id).result?.brain;
+      if (!b) continue;
+      worktrees.push(b.worktreePath);
+      branches.add(b.branch);
+    }
+    return { worktrees, branches };
+  };
+
   const sweep = async () => {
     await fs.mkdir(d.dreamsDir, { recursive: true });
     const hooks = await fs.mkdtemp(path.join(d.dreamsDir, SWEEP_PREFIX));
@@ -522,6 +586,16 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
       const onDisk = new Map<string, boolean>();
       for (const r of repos.values())
         onDisk.set(r.id, await pathExists(r.path));
+      // The brains first: git removes its own worktrees there before the repo sweep removes the dream folders.
+      const dreamsDirs = [
+        d.dreamsDir,
+        await fs.realpath(d.dreamsDir).catch(() => d.dreamsDir),
+      ];
+      const keep = brainKeep();
+      for (const brainDir of d.brainDirs?.() ?? [])
+        await sweepBrain(brainDir, config, keep, dreamsDirs).catch(
+          (x: unknown) => console.error('[dreams] sweep', x),
+        );
       for (const e of await fs.readdir(d.dreamsDir, { withFileTypes: true })) {
         if (!e.isDirectory() || e.name === path.basename(hooks)) continue;
         if (e.name.startsWith(SWEEP_PREFIX)) {

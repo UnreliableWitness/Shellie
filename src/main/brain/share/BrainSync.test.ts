@@ -228,6 +228,37 @@ describe('BrainSync', () => {
     expect(changed).toContain('a');
   });
 
+  it('a shared brain push never names a dream branch', async () => {
+    // A dream's brain worktree: a local branch with a commit of its own, checked out next to the brain.
+    const wt = path.join(root, 'dream-brain');
+    await git.run(a, ['worktree', 'add', '-q', '-b', 'dream/2026-12-02-1', wt]);
+    await write(wt, 'wiki/d.md', PAGE('dream'));
+    await commit(wt, 'Brain: dream: a page');
+    await write(a, 'sources/a.md', 'from A\n');
+    await commit(a, 'Brain: add source a.md');
+    const push = vi.spyOn(git, 'push');
+    try {
+      await sync().push('a');
+      expect(push).toHaveBeenCalled();
+      for (const args of push.mock.calls)
+        expect(JSON.stringify(args)).not.toContain('dream/');
+      expect(push.mock.calls[0].slice(1, 3)).toEqual([
+        'origin',
+        `${await head(a)}:refs/heads/main`,
+      ]);
+    } finally {
+      push.mockRestore();
+    }
+    expect(await serverHead()).toBe(await head(a));
+    const refs = await git.run(root, [
+      '--git-dir',
+      server,
+      'for-each-ref',
+      '--format=%(refname)',
+    ]);
+    expect(refs).not.toContain('dream/');
+  });
+
   it('merges and pushes again when the server rejects the push', async () => {
     await write(b, 'sources/b.md', 'from B\n');
     await commit(b, 'Brain: add source b.md');

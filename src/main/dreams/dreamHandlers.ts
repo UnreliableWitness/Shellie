@@ -488,6 +488,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
             dir,
             worktree: r.worktreePath,
             branch: branch ? r.branch : null,
+            brain: null,
           },
           config,
         )

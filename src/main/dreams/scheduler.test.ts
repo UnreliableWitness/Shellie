@@ -1195,6 +1195,126 @@ describe('sweep', () => {
     expect(worktrees).not.toContain('2026-11-19-2');
   });
 
+  it('the sweep removes a brain dream branch no result names', async () => {
+    vi.useRealTimers();
+    const repo = makeRepo();
+    const brain = makeRepo('brain');
+    const root = path.dirname(repo);
+    const dreamsDir = path.join(root, 'userdata', 'dreams');
+    const repoDir = path.join(dreamsDir, REPO.id);
+    // The open result's brain worktree and branch stay.
+    const kept = path.join(repoDir, '2026-11-19-1');
+    mkdirSync(kept, { recursive: true });
+    git(
+      repo,
+      'worktree',
+      'add',
+      '-q',
+      '-b',
+      'dream/2026-11-19-1',
+      path.join(kept, 'wt'),
+    );
+    git(
+      brain,
+      'worktree',
+      'add',
+      '-q',
+      '-b',
+      'dream/2026-11-19-1',
+      path.join(kept, 'brain'),
+    );
+    // A dream a crash interrupted: its brain worktree and branch go.
+    const stray = path.join(repoDir, '2026-11-19-2');
+    mkdirSync(stray, { recursive: true });
+    git(
+      repo,
+      'worktree',
+      'add',
+      '-q',
+      '-b',
+      'dream/2026-11-19-2',
+      path.join(stray, 'wt'),
+    );
+    git(
+      brain,
+      'worktree',
+      'add',
+      '-q',
+      '-b',
+      'dream/2026-11-19-2',
+      path.join(stray, 'brain'),
+    );
+    writeFileSync(path.join(stray, 'brain', 'wiki.md'), 'unsaved\n');
+    // A brain dream branch left without its worktree goes too.
+    git(brain, 'branch', 'dream/2026-11-20-2');
+    // Branches that are not a dream's, and a dream branch checked out outside the dreams folder, stay.
+    git(brain, 'branch', 'dream/my-idea');
+    git(brain, 'branch', 'feature/x');
+    git(brain, 'branch', 'dream/2026-11-17-1');
+    const elsewhere = path.join(root, 'brain-elsewhere');
+    git(brain, 'worktree', 'add', '-q', elsewhere, 'dream/2026-11-17-1');
+    const result: DreamResult = {
+      id: '2026-11-19-1',
+      repoId: REPO.id,
+      branch: 'dream/2026-11-19-1',
+      baseSha: 'abc',
+      worktreePath: path.join(kept, 'wt'),
+      dataDir: path.join(kept, 'data'),
+      at: new Date(NOW).toISOString(),
+      model: MODEL,
+      tokens: 0,
+      sessions: 1,
+      proposals: [],
+      reverted: [],
+      removedByCheck: 0,
+      brain: {
+        brainId: 'b1',
+        brainName: 'Acme',
+        worktreePath: path.join(kept, 'brain'),
+        branch: 'dream/2026-11-19-1',
+        baseSha: 'abc',
+        note: 'sources/2026-11-19-dream-repo-2026-11-19-1.md',
+        done: null,
+      },
+      repoDone: null,
+    };
+    await store.setResult(REPO.id, result);
+    // A brain folder that is gone is passed over quietly.
+    const gone = path.join(root, 'gone-brain');
+    const s = startDreamScheduler({
+      ...deps,
+      repos: () => [{ ...REPO, path: repo }],
+      brainDirs: () => [gone, brain],
+      dreamsDir,
+      now: Date.now,
+    });
+    scheduler = s;
+    await s.sweep();
+
+    const branches = git(
+      brain,
+      'for-each-ref',
+      '--format=%(refname:short)',
+      'refs/heads/',
+    )
+      .trim()
+      .split('\n')
+      .sort();
+    expect(branches).toEqual([
+      'dream/2026-11-17-1',
+      'dream/2026-11-19-1',
+      'dream/my-idea',
+      'feature/x',
+      'main',
+    ]);
+    expect(existsSync(path.join(kept, 'brain'))).toBe(true);
+    expect(existsSync(stray)).toBe(false);
+    expect(existsSync(elsewhere)).toBe(true);
+    expect(
+      (await new GitClient().worktreeList(brain)).map((w) => w.path).sort(),
+    ).toEqual([brain, elsewhere, path.join(kept, 'brain')].sort());
+  });
+
   it('removes a test call’s folder a crash left, whole, and never takes it for a repo', async () => {
     vi.useRealTimers();
     const dreamsDir = path.join(dir, 'dreams');

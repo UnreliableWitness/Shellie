@@ -1795,6 +1795,7 @@ async function boot(): Promise<void> {
             )
           ).base,
         pulse: () => pulseSnapshot(),
+        brainDirs: () => brains.list().map((b) => b.path),
         hasBrain: (repoId) => {
           const connectionId =
             repos.list().find((r) => r.id === repoId)?.connectionId ?? null;

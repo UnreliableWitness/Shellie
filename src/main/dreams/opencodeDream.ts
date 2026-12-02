@@ -98,12 +98,20 @@ function dreamPermission(
   worktree: string,
   dataDir: string,
   readOnlyWorktree: boolean,
+  brainWorktree?: string,
 ) {
-  const data = slashes(pathFor(worktree).relative(worktree, dataDir));
+  const rel = (to: string) => slashes(pathFor(worktree).relative(worktree, to));
+  const data = rel(dataDir);
+  const abs = (dir: string) => `${slashes(dir).replace(/\/+$/, '')}/**`;
   // Every path in the worktree, then back out: a path above the worktree or on another drive.
   const worktreeRules = readOnlyWorktree
     ? {}
     : { '**': 'allow', '../**': 'deny', '?:/**': 'deny', '//**': 'deny' };
+  // The brain's pages only: its sources, index, log, schema and own folders are Shellie's to write.
+  const brainRules =
+    brainWorktree && !readOnlyWorktree
+      ? { [`${rel(brainWorktree)}/wiki/**`]: 'allow' }
+      : {};
   return {
     '*': 'deny',
     read: 'allow',
@@ -115,6 +123,7 @@ function dreamPermission(
       '*': 'deny',
       ...worktreeRules,
       [`${data}/**`]: 'allow',
+      ...brainRules,
       // Last, so they win everywhere: OpenCode's own config and hook folders, at the root and at any depth.
       ...Object.fromEntries(
         DREAM_PROTECTED.flatMap((n) => [
@@ -127,7 +136,9 @@ function dreamPermission(
     },
     external_directory: {
       '*': 'deny',
-      [`${slashes(dataDir).replace(/\/+$/, '')}/**`]: 'allow',
+      [abs(dataDir)]: 'allow',
+      // Read by every run; written (its `wiki/` only) by the edit rules above.
+      ...(brainWorktree ? { [abs(brainWorktree)]: 'allow' } : {}),
     },
     bash: 'deny',
     webfetch: 'deny',
@@ -169,6 +180,16 @@ function dreamPermission(
  * folder the reply was "ok" and the log read config only from `~/.config/opencode` ("loading config from
  * OPENCODE_CONFIG_DIR" path=~/.config/opencode). With the project switch the repo's AGENTS.md is not loaded as
  * project instructions either.
+ * Brain check, 2026-12-02, OpenCode 1.19.3 (`opencode/big-pickle`, the env of `dreamEnv` with `brainWorktree`, PWD the
+ * worktree), in scratch folders laid out as a dream's: `<d>/wt` (a repo's worktree), `<d>/data`, `<d>/brain` (a
+ * scratch brain's worktree on a `dream/` branch). The edit rules were `../**` deny, `../data/**` allow,
+ * `../brain/wiki/**` allow, then the protected denies; external_directory allowed `<d>/data/**` and `<d>/brain/**`.
+ * - Propose run: `write ../brain/wiki/x.md` succeeded (the file was there, `?? wiki/x.md` in the brain worktree);
+ *   `write ../brain/index.md` and `write ../brain/sources/y.md` were refused ("The user has specified a rule which
+ *   prevents you from using this specific tool call"), both files unchanged; `read ../brain/SCHEMA.md` returned the
+ *   file (the model quoted the word in it).
+ * - Check run (`readOnlyWorktree`): `write ../brain/wiki/z.md` refused, `read ../brain/wiki/x.md` returned it,
+ *   `write ../data/report.json` succeeded.
  * Not pinned by config: the user's own global config, agents and plugins; a repo agent reached by name (`--agent`,
  * never passed, or the task tool, denied). The after-run check (`OpenCodeReader.sessionModels` and `otherModels`) is
  * what decides on the model.
@@ -184,8 +205,10 @@ export function dreamEnv(
     model: string;
     worktree: string;
     dataDir: string;
-    /** The check run: edits only in the data folder (its report), none in the worktree. */
+    /** The check run: edits only in the data folder (its report), none in the worktree or the brain worktree. */
     readOnlyWorktree?: boolean;
+    /** The brain's worktree of the dream, beside the worktree: read, and its `wiki/` written. */
+    brainWorktree?: string;
   },
 ): Record<string, string> {
   const model = checkedModel(o.model);
@@ -195,10 +218,22 @@ export function dreamEnv(
     throw new Error(
       'The dream data folder must be outside the worktree and not hold it',
     );
+  const brainWorktree =
+    o.brainWorktree === undefined ? undefined : real(o.brainWorktree);
+  if (
+    brainWorktree !== undefined &&
+    [worktree, dataDir].some(
+      (d) => inside(d, brainWorktree) || inside(brainWorktree, d),
+    )
+  )
+    throw new Error(
+      'The brain worktree must be outside the worktree and the data folder, and hold neither',
+    );
   const permission = dreamPermission(
     worktree,
     dataDir,
     o.readOnlyWorktree === true,
+    brainWorktree,
   );
   return {
     ...base,

@@ -202,7 +202,7 @@ export class DreamRunner {
       branch: '',
       worktree: '',
       dataDir: '',
-      made: { dir: null, worktree: null, branch: null },
+      made: { dir: null, worktree: null, branch: null, brain: null },
       sightings: [],
       removedByCheck: 0,
     };
