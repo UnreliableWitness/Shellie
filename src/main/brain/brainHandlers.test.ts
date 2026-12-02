@@ -1614,6 +1614,44 @@ describe('brain handlers', () => {
       });
     });
 
+    it('a settled raised conflict stays hidden and a failed settle of it can be retried', async () => {
+      const v = await h['brain:create'](NEW);
+      await updateConflicts(v.path, () => ({
+        version: 1,
+        conflicts: {
+          [conflict.id]: {
+            raised: {
+              finding: {
+                kind: 'contradiction',
+                page: 'wiki/a.md',
+                detail: 'go-live differs',
+                at: '2026-11-10T08:00:00.000Z',
+                conflict,
+              },
+              by: 'dream',
+              at: '2026-11-10T09:00:00.000Z',
+            },
+          },
+        },
+      }));
+      expect((await h['brain:conflicts'](v.id)).open).toHaveLength(1);
+      await h['brain:settle'](v.id, decision);
+      expect((await h['brain:conflicts'](v.id)).open).toEqual([]);
+      await updateConflicts(v.path, (f) => ({
+        ...f,
+        conflicts: {
+          [conflict.id]: {
+            ...f.conflicts[conflict.id],
+            settled: { ...f.conflicts[conflict.id].settled!, status: 'failed' },
+          },
+        },
+      }));
+      await h['brain:settleRetry'](v.id, conflict.id);
+      const c = await h['brain:conflicts'](v.id);
+      expect(c.open).toEqual([]);
+      expect(c.settled[0]).toMatchObject({ status: 'pending' });
+    });
+
     it("keeps someone's answer with its conflict: a source with no capture, the conflict open again with it", async () => {
       const v = await withFinding();
       await h['brain:park'](v.id, conflict.id, 'Which date?');

@@ -952,6 +952,10 @@ export function createBrainHandlers(
           conflicts: {
             ...f.conflicts,
             [decision.id]: {
+              // A dream's raised conflict keeps its record of origin.
+              ...(f.conflicts[decision.id]?.raised && {
+                raised: f.conflicts[decision.id].raised,
+              }),
               settled: {
                 at,
                 status: 'pending',
