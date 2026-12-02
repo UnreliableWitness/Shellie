@@ -113,10 +113,10 @@ async function citesSow(brainDir: string, page: string): Promise<boolean> {
 
 /**
  * Adds the result's kept brain proposals that are not added yet. Under the brain's lock: what is dirty in the wiki is
- * committed first as an outside edit; then each page proposal's commit is picked onto HEAD in order, one that does not
- * apply (the page changed since) skipped; then the picks, the dream note (all added proposals), its `captured` mark,
- * the kept conflicts, the index and one log line go in as one `Brain: dream: <repo> <id>` commit. Any other failure
- * puts the brain back at the HEAD it had before the add, with nothing of it in the files.
+ * committed first as an outside edit; then each page proposal's change is applied to the index and files in order (HEAD
+ * does not move), one that does not apply (the page changed since) skipped; then those changes, the dream note (all
+ * added proposals), its `captured` mark, the kept conflicts, the index and one log line go in as one
+ * `Brain: dream: <repo> <id>` commit. Any other failure leaves the brain as it was, with nothing of the add in it.
  */
 export async function addToBrain(
   d: ToBrainDeps,
@@ -179,34 +179,58 @@ export async function addToBrain(
           CONFLICTS_FILE,
           ...pages.flatMap((p) => p.files),
         ]);
+        const patch = path.join(
+          path.dirname(part.worktreePath),
+          'brain-add.patch',
+        );
         try {
           const picked: DreamProposal[] = [];
           const skipped: DreamProposal[] = [];
-          // One commit per pick, so a pick that does not apply undoes only itself; squashed into one below.
-          for (const p of pages)
-            try {
-              await g(['cherry-pick', p.commit]);
-              picked.push(p);
-            } catch (e) {
-              const clash = await g([
-                'rev-parse',
-                '-q',
-                '--verify',
-                'CHERRY_PICK_HEAD',
+          // Each proposal's change goes into the index and the files, never onto HEAD before the one commit below:
+          // a shared brain's send reads HEAD without the lock. No three-way apply, so a clash leaves no markers.
+          for (const p of pages) {
+            for (const f of (
+              await g(['diff', '--name-only', '-z', `${p.commit}^`, p.commit])
+            )
+              .split('\0')
+              .filter(Boolean))
+              touched.add(f);
+            await fs.writeFile(
+              patch,
+              await g([
+                'diff',
+                '--binary',
+                '--no-color',
+                '--no-ext-diff',
+                '--no-textconv',
+                `${p.commit}^`,
+                p.commit,
+              ]),
+            );
+            const applies = (reverse: boolean) =>
+              g([
+                'apply',
+                '--check',
+                '--index',
+                ...(reverse ? ['--reverse'] : []),
+                patch,
               ]).then(
                 () => true,
                 () => false,
               );
-              if (!clash) throw e;
-              await g(['cherry-pick', '--abort']);
-              skipped.push(p);
-            }
+            if (await applies(false)) {
+              await g(['apply', '--index', patch]);
+              picked.push(p);
+            } else if (await applies(true))
+              // The brain has this change already (an earlier add whose record was not saved): added.
+              picked.push(p);
+            else skipped.push(p);
+          }
           const result = {
             added: [...picked, ...conflicts].map((p) => p.id),
             skipped: skipped.map((p) => p.id),
           };
           if (result.added.length === 0) return result;
-          await g(['reset', '-q', '--soft', head]);
 
           const now = new Set(result.added);
           const inNote = kept.filter(
@@ -284,6 +308,8 @@ export async function addToBrain(
           );
           await putBack(g, dir, head, [...touched]);
           throw new ToBrainRefused(TO_BRAIN.failed);
+        } finally {
+          await fs.rm(patch, { force: true }).catch(() => undefined);
         }
       });
     },
@@ -300,8 +326,8 @@ export async function addToBrain(
 }
 
 /**
- * The brain back at `head` after a failed add: no pick under way, HEAD and the index at `head`, and each file the add
- * wrote as `head` has it (gone when `head` has none). Other changes in the folder are left alone. Best effort.
+ * The brain back as it was after a failed add (HEAD never moved): each path the add wrote or staged as `head` has it,
+ * in the index and in the folder (gone when `head` has none). Other changes in the folder are left alone. Best effort.
  */
 async function putBack(
   g: (args: string[]) => Promise<string>,
@@ -313,8 +339,7 @@ async function putBack(
     p.catch((e: unknown) =>
       console.error('[dreams] the brain could not be put back', e),
     );
-  await g(['cherry-pick', '--abort']).catch(() => undefined);
-  await step(g(['reset', '-q', head]));
+  await step(g(['reset', '-q', head, '--', ...touched]));
   const tracked = new Set(
     (
       await g(['ls-tree', '-r', '--name-only', head, '--', ...touched]).catch(

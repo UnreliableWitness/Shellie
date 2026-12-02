@@ -263,6 +263,75 @@ describe('addToBrain', () => {
     expect(afterCommit).not.toHaveBeenCalled();
   });
 
+  it('never moves HEAD before the one dream commit', async () => {
+    await makeBrain(brainDir);
+    const r = await result([
+      { id: 'p1', title: 'Billing', file: 'wiki/billing.md', text: 'B\n' },
+      { id: 'p2', title: 'Exports', file: 'wiki/exports.md', text: 'E\n' },
+    ]);
+    const before = git(brainDir, 'rev-parse', 'HEAD').trim();
+    const g = new GitClient();
+    const real = g.run.bind(g);
+    const seen: string[] = [];
+    g.run = async (cwd, args, o) => {
+      const out = await real(cwd, args, o);
+      // What a shared brain's send would read at any moment of the add, until the dream commit.
+      if (!args.includes('commit'))
+        seen.push(git(brainDir, 'rev-parse', 'HEAD').trim());
+      return out;
+    };
+    await addToBrain(deps(g), r, 'Portal');
+    expect(seen.length).toBeGreaterThan(4);
+    expect(new Set(seen)).toEqual(new Set([before]));
+    expect(git(brainDir, 'rev-parse', 'HEAD~1').trim()).toBe(before);
+  });
+
+  it('leaves the brain as it was when git fails between two pages, after an outside edit', async () => {
+    await makeBrain(brainDir);
+    const r = await result([
+      { id: 'p1', title: 'Billing', file: 'wiki/billing.md', text: 'B\n' },
+      { id: 'p2', title: 'Exports', file: 'wiki/exports.md', text: 'E\n' },
+    ]);
+    writeFileSync(path.join(brainDir, 'wiki', 'hand.md'), 'by hand\n');
+    const g = new GitClient();
+    const real = g.run.bind(g);
+    let applied = 0;
+    g.run = (cwd, args, o) => {
+      if (
+        args.includes('apply') &&
+        !args.includes('--check') &&
+        ++applied === 2
+      )
+        return Promise.reject(new Error('disk full'));
+      return real(cwd, args, o);
+    };
+    await expect(addToBrain(deps(g), r, 'Portal')).rejects.toThrow(
+      TO_BRAIN.failed,
+    );
+    // The hand edit stays committed as an outside edit; nothing of the dream is left.
+    expect(subjects(1)).toEqual(['Edited outside a capture']);
+    expect(status()).toBe('');
+    expect(existsSync(path.join(brainDir, 'wiki', 'billing.md'))).toBe(false);
+    expect(existsSync(path.join(brainDir, 'wiki', 'exports.md'))).toBe(false);
+    expect(afterCommit).not.toHaveBeenCalled();
+  });
+
+  it('counts a page the brain has already as added', async () => {
+    await makeBrain(brainDir);
+    const r = await result([
+      { id: 'p1', title: 'Billing', file: 'wiki/billing.md', text: 'B\n' },
+    ]);
+    // An earlier add whose record was not saved.
+    writeFileSync(path.join(brainDir, 'wiki', 'billing.md'), 'B\n');
+    git(brainDir, 'add', '--', 'wiki/billing.md');
+    git(brainDir, 'commit', '-q', '-m', `Brain: dream: Portal ${DREAM_ID}`);
+    expect(await addToBrain(deps(), r, 'Portal')).toEqual({
+      added: ['p1'],
+      skipped: [],
+    });
+    expect(status()).toBe('');
+  });
+
   it('refuses while a job holds the brain lock', async () => {
     await makeBrain(brainDir);
     const r = await result([

@@ -1470,8 +1470,12 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           const r = openResult(repoId);
           const p = r.proposals.find((x) => x.id === proposalId);
           if (!p) throw refuse('This dream has no such proposal');
-          // Sent, opened as a task, or added to the brain: its side is done with it.
-          if (p.target === 'brain' ? p.skipped === false : r.repoDone !== null)
+          // Sent, opened as a task, added to the brain, or its side closed: done with it.
+          if (
+            p.target === 'brain'
+              ? p.skipped === false || r.brain?.done
+              : r.repoDone !== null
+          )
             throw refuse(NOT_CHANGEABLE);
           await d.store.setDropped(repoId, proposalId, dropped === true);
           d.broadcast();

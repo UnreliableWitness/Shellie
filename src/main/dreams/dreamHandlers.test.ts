@@ -2996,6 +2996,21 @@ describe('the brain side of a dream', () => {
     expect(existsSync(r.brain!.worktreePath)).toBe(false);
   });
 
+  it('a brain side closed by dropping everything cannot be taken back', async () => {
+    await withBrain();
+    const a = api();
+    await a.handlers['dream:drop']('r1', 'p4', true);
+    expect(await a.handlers['dream:toBrain']('r1')).toEqual({
+      added: 0,
+      skipped: 0,
+    });
+    // The repo's side still waits; the brain's is done.
+    expect(store.repo('r1').result?.brain?.done).not.toBeNull();
+    await expect(a.handlers['dream:drop']('r1', 'p4', false)).rejects.toThrow(
+      /^This proposal can no longer be changed$/,
+    );
+  });
+
   it('discard removes the brain worktree and branch', async () => {
     const r = await withBrain();
     await api().handlers['dream:discard']('r1');
