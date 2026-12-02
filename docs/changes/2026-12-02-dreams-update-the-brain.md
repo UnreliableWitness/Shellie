@@ -105,7 +105,68 @@ code change, a brain page the work proved wrong) stayed in old sessions.
 
 ## Seen in the app
 
-To be filled after the dev-app check.
+Checked on 2026-12-02 in the dev app on a scratch data folder, with a fake `opencode` (no model call) and no Azure
+DevOps or Keychain use. Screenshots, light and dark: `assets/2026-12-02-dreams-update-the-brain/`.
+
+**How.** `SHELLIE_USER_DATA`, `CLAUDE_CONFIG_DIR` and `XDG_DATA_HOME` on scratch folders, `SHELLIE_TELEMETRY=0`,
+`--remote-debugging-port=9371 --use-mock-keychain`, driven over the DevTools protocol. The fake `opencode` sat first
+on the login shell's PATH (`ZDOTDIR` with a `.zprofile`), listed `opencode/big-pickle`, wrote a real-shaped
+`session` and assistant `message` row per run into the scratch OpenCode database, and played the runs: propose wrote
+one rule under `.apm/`, a fix of `wiki/component-export-client.md`, a new `wiki/decision-2026-11-30-export-retry.md`
+and a report with those three plus a `conflict` on `wiki/scope-export.md`; check gave every proposal `pass`. The
+project was a `connections.json` entry for an organization that does not exist (no token); a throwaway repo with a
+bare local remote, one task whose branch was merged into `main` with a merge commit (its pull request stored as
+completed), and an invented Claude Code session in which the developer gives the decision, asks twice for the lint
+and asks to upload on every ledger change. The brain was scaffolded by `brain:create`, then one `note` source with
+`component-export-client` citing it and one `sow` source with `scope-export` citing it were committed by hand as a
+`Brain: capture` commit.
+
+**Seen.**
+
+- Setup (`setup-brain-tick-held-widening`): "Also propose brain updates" under the repo, with "Export tool brain:
+  fixes, new pages and decisions, for you to review". Ticking the repo ticked the brain too. With dreaming on, ticking
+  the brain held the change: "Confirm the change", the sentence ending "And the pages of the Export tool brain.", the
+  line "repo may now also propose updates to the Export tool brain" and the tick box; the stored setting stayed
+  `brain: false` until the change was confirmed, then `true`.
+- The first dream after the tick was the catch-up, for the brain only (`result-catch-up-brain-only`): one Brain group,
+  3 kept; the rule the fake wrote anyway was removed ("Changes outside the allowed folders were removed: .apm/…") and
+  counted as "One more idea did not survive the dream's own check". It was discarded.
+- The next dream (mode both) showed the two groups (`result-two-groups`): "Skills and rules · 1 kept" with Push branch
+  and Open as a task, "Brain · Export tool · 3 kept" with "Add 3 to the brain", and the line "Shellie cannot make a
+  pull request here: origin is not an Azure Repos URL. It pushes the branch instead." The fix rested on a commit only:
+  "Commit 5e7873d · Retry export uploads three times with backoff", "Merged, in Retry export uploads 30 Nov", and the
+  page diff adds the dream note to `sources` (`result-fix-page-commit-evidence`). The conflict showed both claims with
+  page and date, "Goes to Settle in the brain when added", and no ask box (`result-conflict`).
+- Push branch put `dream/2026-12-02-4` (one commit) on the throwaway bare remote; the repo group read "Branch
+  dream/2026-12-02-4 pushed" and the brain group stayed open with "Add 3 to the brain"
+  (`after-push-branch-brain-open`).
+- Add to the brain: one commit `Brain: dream: repo 2026-12-02-4` with both pages, the dream note
+  `sources/2026-12-02-dream-repo-2026-12-02-4.md` (`content_type: dream`; the commit's short hash and subject, the two
+  developer quotes, no diff), its `captured` mark, `brain/conflicts.json` `raised` (`by: dream`), the index and the
+  log line "[2026-12-02] dream | 2 pages from a dream of repo" (`brain-log-line`, `brain-dream-note`,
+  `brain-fixed-component-page`). Before it, Shellie committed a dirty `index.md` (left by the seed, outside `wiki/`) as
+  "Edited outside a capture". Toast "3 added to the Export tool brain"; the journal line "4 proposals · 1 kept, branch
+  dream/2026-12-02-4 pushed · 3 added to the brain" (`after-add-to-brain-journal`, `journal-lines`); the dream closed
+  and both dream branches and worktrees went.
+- Health after the add (`brain-health-after-add`): 3 pages, 0 uncaptured, no missing sources, no edited-outside list;
+  one finding "scope-change wiki/scope-export.md" with the dream's question and Settle. The Settle view showed it as
+  a scope change, "Exports scope and Export client", with both claims, the agent's read and the scope choices
+  (`brain-settle-dream-conflict`, `brain-settle-dream-conflict-open`). It was not settled (that runs an agent).
+- Close the brain part: a third dream (after one new developer turn) proposed the rule, the decision page again and
+  the conflict again; with both brain proposals dropped the button read "Close the brain part"
+  (`close-the-brain-part`); it closed the side ("Brain part closed", `done.added: 0`) and left the brain's HEAD as it
+  was, the repo side still open (`after-close-the-brain-part`). That dream was then discarded.
+
+**Found.**
+
+- A dream fails whole, "The dream left no readable report", when a conflict's claim `b` names a repo file as its
+  page: the propose prompt offers `"page": "wiki/the-page.md or the repo file"`, the report schema takes only `wiki/`
+  pages for both claims. Seen twice with `"page": "src/exportClient.ts"` (`dreams-journal-failed-claim-page`); with a
+  `wiki/` page the same report passed. Not fixed here.
+- Settle shows a dream's conflict as "Found by lint" and claim `b`'s source as the bare task id.
+
+**Not seen.** A real model; Create pull request (no Azure Repos remote); a settle run; asks on brain proposals; a
+shared brain; Windows.
 
 ## Known gaps, not seen for real
 
