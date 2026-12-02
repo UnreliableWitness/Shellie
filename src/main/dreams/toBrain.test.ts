@@ -496,6 +496,45 @@ describe('addToBrain', () => {
     expect(status()).toBe('');
   });
 
+  it('refuses the whole add when a conflict holds a secret', async () => {
+    await makeBrain(brainDir, {
+      'wiki/notes.md': '---\ntitle: Notes\nsources: []\n---\n\nX\n',
+    });
+    const head = git(brainDir, 'rev-parse', 'HEAD').trim();
+    const claim = (quote: string) => ({
+      page: 'wiki/notes.md',
+      quote,
+      source: null,
+      date: null,
+    });
+    const r = await result(
+      [],
+      [
+        {
+          id: 'p1',
+          title: 'Notes disagree',
+          evidence: [you('it is Y')],
+          conflict: {
+            page: 'wiki/notes.md',
+            question: 'X or Y?',
+            claims: {
+              a: claim('X'),
+              b: claim('the key is AKIAABCDEFGHIJKLMNOP'),
+            },
+            suggestion: null,
+          },
+        },
+      ],
+    );
+    await expect(addToBrain(deps(), r, 'Portal')).rejects.toThrow(
+      TO_BRAIN.secret,
+    );
+    expect(git(brainDir, 'rev-parse', 'HEAD').trim()).toBe(head);
+    expect(existsSync(path.join(brainDir, 'brain', 'conflicts.json'))).toBe(
+      false,
+    );
+  });
+
   it('records the note as captured', async () => {
     await makeBrain(brainDir);
     const r = await result([

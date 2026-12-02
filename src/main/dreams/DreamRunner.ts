@@ -54,6 +54,7 @@ import {
 import { cleanQuote, commitWho, quoteWho } from './evidence';
 import { checkPrompt, proposePrompt } from './prompts';
 import {
+  conflictText,
   groupProposals,
   readReport,
   splitAllowed,
@@ -497,9 +498,11 @@ export class DreamRunner {
           const who = evidence(e).who;
           return who === 'you' || (brain && who === 'commit');
         });
-        return rests && !(brain && p.files.some((f) => secret.has(f)))
-          ? p
-          : { ...p, verdict: 'fail' };
+        const leaks =
+          (brain && p.files.some((f) => secret.has(f))) ||
+          (p.conflict !== undefined &&
+            findSecrets(conflictText(p.conflict)).length > 0);
+        return rests && !leaks ? p : { ...p, verdict: 'fail' };
       }),
     };
     const withEvidence = <G extends { evidence: Quoted[] }>(g: G) => ({

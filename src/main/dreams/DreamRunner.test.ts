@@ -1341,6 +1341,42 @@ describe('DreamRunner with a brain', () => {
     expect(out.result.removedByCheck).toBe(1);
   });
 
+  it('drops a conflict whose text holds a secret', async () => {
+    const token = `ghp_${'A1b2C3d4E5'.repeat(4)}`;
+    const claim = (quote: string) => ({
+      page: 'wiki/billing.md',
+      quote,
+      source: null,
+      date: null,
+    });
+    const out = await withBrain([
+      {
+        sessionId: 'ses_p',
+        edits: { '.apm/rules/a.md': 'A\n' },
+        report: report(proposal('Rule A', '.apm/rules/a.md'), {
+          kind: 'conflict',
+          title: 'Token differs',
+          why: 'W',
+          evidence: [
+            { task: 't1', date: '2026-11-19', quote: '', commit: COMMIT },
+          ],
+          files: [],
+          conflict: {
+            page: 'wiki/billing.md',
+            question: 'Which token?',
+            claims: { a: claim('the old one'), b: claim(`now ${token}`) },
+            suggestion: null,
+          },
+        }),
+      },
+      { sessionId: 'ses_c', verdicts: ['pass', 'pass'] },
+    ]).dream(repoArg(), opts());
+    if (out.outcome !== 'proposed') throw new Error(out.outcome);
+    expect(out.result.proposals.map((p) => p.title)).toEqual(['Rule A']);
+    expect(out.result.removedByCheck).toBe(1);
+    expect(JSON.stringify(store.repo('r1'))).not.toContain(token);
+  });
+
   it('a brain-only catch-up makes no repo proposal and sets brainSince', async () => {
     pick = { merged: {}, brain: true, catchUp: true };
     const out = await withBrain([

@@ -102,6 +102,35 @@ const ConflictSchema = z.object({
     .default(null),
 });
 
+interface ConflictClaimText {
+  page: string;
+  quote: string;
+  source: string | null;
+  date: string | null;
+}
+
+/** Every string of a conflict that goes into the brain's conflicts, one per line: what the secret scan reads. */
+export function conflictText(c: {
+  page: string;
+  question: string;
+  claims: { a: ConflictClaimText; b: ConflictClaimText };
+  suggestion: { reason: string } | null;
+}): string {
+  const claim = (x: ConflictClaimText) => [
+    x.page,
+    x.quote,
+    x.source ?? '',
+    x.date ?? '',
+  ];
+  return [
+    c.page,
+    c.question,
+    ...claim(c.claims.a),
+    ...claim(c.claims.b),
+    c.suggestion?.reason ?? '',
+  ].join('\n');
+}
+
 const ProposalSchema = z.object({
   kind: z.enum(DREAM_PROPOSAL_KINDS),
   title: line(200),

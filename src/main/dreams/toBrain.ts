@@ -34,6 +34,7 @@ import { withBrainLock, writeState } from '../brain/state';
 import { pathExists } from '../fsRetry';
 import { configFlags, type GitClient } from '../services/GitClient';
 import { authorConfig, commitSubject, unattendedConfig } from './dreamGit';
+import { conflictText } from './report';
 
 export const TO_BRAIN = {
   busy: 'The brain is busy; try again in a moment',
@@ -139,7 +140,11 @@ export async function addToBrain(
   if (pages.some((p) => !FULL_SHA.test(p.commit)))
     throw new ToBrainRefused(TO_BRAIN.failed);
   // On everything the note could hold: a skip only leaves text out.
-  if (findSecrets(noteBody(kept)).length > 0)
+  // And on what a conflict writes into the brain's conflicts.
+  if (
+    findSecrets(noteBody(kept)).length > 0 ||
+    conflicts.some((p) => findSecrets(conflictText(p.conflict!)).length > 0)
+  )
     throw new ToBrainRefused(TO_BRAIN.secret);
   const at = new Date(d.now());
   let committed = false;
