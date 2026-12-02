@@ -239,3 +239,13 @@ Rulings made while building that change what the spec above says:
 - **Dream note on asks:** a change from an ask that takes the dream note out of a page's sources fails.
 - **Telemetry** (section 6): also `dream.run` gains `mode` and `withCode`, and `dream.result` has the outcome
   `brain`.
+- **The report** (section 4): a conflict's claim `b` may name a repo file (relative, no `..`), as the prompt asks;
+  claim `a` and the conflict's page stay `wiki/` pages. A misshapen proposal (or one past the first 10) is dropped on
+  its own and counted as removed by the check, never the whole report; an evidence `commit` is lowercased and an
+  invalid one counts as none.
+- **Merged code** (section 3): an Azure DevOps "rebase and fast-forward" (new commits, no merge commit) is found by
+  patch id (`git cherry`) when the branch tip is not on the target and no `Merged PR <id>:` commit exists. A diff too
+  large to read still gives the task a code file with its commits and stat, the diff left out with a line saying so.
+- **The brain tick** (section 2): stored with `brainId`, the brain it was confirmed for. A tick confirmed for another
+  brain, or for none (older settings included), is off for the scheduler and the runner, and the setup asks for the
+  confirmation again with a line naming the brain.

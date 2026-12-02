@@ -17,11 +17,18 @@ code change, a brain page the work proved wrong) stayed in old sessions.
   they can hold customer documents): the confirmation sentence names the brain and the switch needs the tick again.
   Unticking applies at once. Setups that were already on show one line, until the setup screen was seen once, that
   dreams can now update the brain; nothing turns on by itself. Stored as `brain` beside the repo's other dream
-  settings; older settings read as off.
+  settings, with `brainId`, the brain the tick was confirmed for (written by a confirmed save and by switching on);
+  older settings read as off. A tick confirmed for another brain, or for none (a brain added later, or settings from
+  before `brainId`), is off for the scheduler and the runner, and the setup holds it as a change with the line "<repo>
+  may now also propose updates to the <name> brain" until it is confirmed again; Undo there turns it off.
 - **Material.** Beside the session digests, each task whose work was merged into the repo's PR target gets
-  `tasks/<name>.code.md` (`taskCode.ts`): its commits there (merged, rebased or squashed), with subject, date and
-  stat, then the diff, cut at `CODE_TASK_MAX` per task and `CODE_TOTAL_MAX` per dream; lock files, generated files
-  and binaries are in the stat only. **Only merged code counts**; an unmerged task has none. A task merged since the
+  `tasks/<name>.code.md` (`taskCode.ts`): its commits there, with subject, date and stat, then the diff, cut at
+  `CODE_TASK_MAX` per task and `CODE_TOTAL_MAX` per dream; lock files, generated files and binaries are in the stat
+  only. A task is found merged when its branch tip is on the target (a merge commit, or a local rebase that was
+  fast-forwarded), by its `Merged PR <id>:` commit (Azure DevOps' merge and squash), or, for Azure DevOps' "rebase and
+  fast-forward" (new commits, no merge commit), by patch id: every commit of the branch has one with the same patch
+  on the target (`git cherry`), and those copies follow one another there. A diff too large for git's output cap
+  leaves the commits and stat, with "(diff left out: too large to read)". **Only merged code counts**; an unmerged task has none. A task merged since the
   last dream starts a dream by itself (a task's code usually lands after its last turns) and is dreamt for the brain
   only. The run's mode is `both`, `brain-only` or `repo-only`; in `brain-only` the turn marks are not advanced, so
   the rules side still reads those turns later.
@@ -35,7 +42,13 @@ code change, a brain page the work proved wrong) stayed in old sessions.
 - **Evidence.** A rule proposal still needs a developer quote. A brain proposal needs a developer quote or a commit
   Shellie verified against that task's code file (full hash and task); an agent quote alone never counts. Each
   passing proposal is one commit `Brain: dream: <title>` on the brain's dream branch, and the secret scan
-  (`findSecrets`) runs on its added lines.
+  (`findSecrets`) runs on its added lines, and on a conflict's question, claims and reason (again before Add raises
+  it). A quote of the developer given with a commit stays a quote, the commit beside it. Each page a brain proposal
+  writes or changes must cite the dream note in its `sources`, or the proposal fails (as an ask already did).
+- **A misshapen proposal drops alone.** `readReport` reads each proposal on its own: one that does not fit the
+  schema, or one past the first 10, is left out and counted as removed by the check, not the whole report. An
+  evidence `commit` is lowercased; an empty, null or non-hex one counts as none. A conflict's claim `b` may name a
+  repo file (relative, no `..`), as the prompt says; claim `a` and the conflict's page stay `wiki/` pages.
 - **Fix or conflict.** A page resting on a customer document (`sow`, `deck`, `doc`, `transcript`, `wiki-page`) is
   never rewritten when the work contradicts it: the dream proposes a `conflict` with both claims, and no page. Pages
   the work produced are fixed in place. Pages cite one dream note in `sources/`.
@@ -162,8 +175,12 @@ and asks to upload on every ledger change. The brain was scaffolded by `brain:cr
 - A dream fails whole, "The dream left no readable report", when a conflict's claim `b` names a repo file as its
   page: the propose prompt offers `"page": "wiki/the-page.md or the repo file"`, the report schema takes only `wiki/`
   pages for both claims. Seen twice with `"page": "src/exportClient.ts"` (`dreams-journal-failed-claim-page`); with a
-  `wiki/` page the same report passed. Not fixed here.
-- Settle shows a dream's conflict as "Found by lint" and claim `b`'s source as the bare task id.
+  `wiki/` page the same report passed. Fixed after the final review: claim `b` takes a repo file, and a misshapen
+  proposal drops alone.
+- Settle shows a dream's conflict as "Found by lint" and claim `b`'s source as the bare task id. Fixed after the
+  final review: "Found by a dream", and Add writes the task's label (or "a merged change") as claim `b`'s source.
+- In the dream note, a developer quote and its "— you, in <task>" line read as one paragraph. Fixed after the final
+  review: the attribution is its own paragraph of the quote.
 
 **Not seen.** A real model; Create pull request (no Azure Repos remote); a settle run; asks on brain proposals; a
 shared brain; Windows.
@@ -181,7 +198,9 @@ shared brain; Windows.
 - Brain-only saves without the tick are not covered by a handler test; the "brain updates" notice is marked seen
   only when it was shown at open.
 - An abandoned task whose branch is gone is looked up for merged code on each material read (cost only).
-- A commit hash with uppercase hex is refused by the schema.
-- Evidence with both a quote and a commit drops the quote on the rules side and can fail a rule proposal.
+- The patch-id match for a rebased and fast-forwarded task needs the task's branch (local or origin's); with the
+  branch gone and no `Merged PR` commit, the task has no code file. A task whose branch gained commits after the
+  merge is not matched either.
+- A stale brain tick is held in the setup only while dreaming is on; while it is off, switching on confirms it.
 - The journal wording "created" differs with and without a brain part.
 - Windows is not exercised: patch files and worktrees go through the path helpers, but no Windows run was made.
