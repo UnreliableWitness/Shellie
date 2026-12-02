@@ -1157,6 +1157,38 @@ describe('DreamRunner with a brain', () => {
     expect(store.repo('r1').merged).toEqual({ t1: MERGE });
   });
 
+  it('keeps a developer quote that comes with a commit: a rule still rests on it', async () => {
+    const both = {
+      task: 't1',
+      date: '2026-11-19',
+      quote: 'use the helper',
+      commit: COMMIT,
+    };
+    const out = await withBrain([
+      {
+        sessionId: 'ses_p',
+        edits: { '.apm/rules/a.md': 'A\n' },
+        report: report({
+          ...proposal('Rule A', '.apm/rules/a.md'),
+          evidence: [both],
+        }),
+      },
+      { sessionId: 'ses_c', verdicts: ['pass'] },
+    ]).dream(repoArg(), opts());
+    if (out.outcome !== 'proposed') throw new Error(out.outcome);
+    expect(out.result.proposals.map((p) => p.title)).toEqual(['Rule A']);
+    expect(out.result.proposals[0].evidence).toEqual([
+      {
+        taskId: 't1',
+        label: 'Label t1',
+        date: '2026-11-19',
+        quote: 'use the helper',
+        who: 'you',
+        commit: { sha: COMMIT, subject: 'Round invoices per line' },
+      },
+    ]);
+  });
+
   it('drops a brain proposal resting only on an agent quote', async () => {
     tasks = [
       {

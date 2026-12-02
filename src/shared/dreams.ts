@@ -318,7 +318,7 @@ export const DreamEvidenceSchema = z.object({
   quote: z.string(),
   /** Missing in a result stored before the check: reads as `unknown`. */
   who: DreamEvidenceWhoSchema.default('unknown'),
-  /** A merged commit the proposal rests on (`who` is `commit`, `quote` is empty). */
+  /** A merged commit the proposal rests on: alone (`who` is `commit`, `quote` is empty), or beside a quote of yours. */
   commit: z
     .object({ sha: z.string().regex(/^[0-9a-f]{40}$/), subject: z.string() })
     .optional(),

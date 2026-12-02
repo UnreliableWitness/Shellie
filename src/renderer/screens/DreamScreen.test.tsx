@@ -1945,6 +1945,36 @@ describe('DreamScreen: the brain beside the rules', () => {
     expect(container.querySelector('.dream-quote blockquote')).toBeNull();
   });
 
+  it('shows a quote of yours with its commit beside it', async () => {
+    fakeMain(
+      withBrain([
+        page('b1', {
+          evidence: [
+            {
+              taskId: 't1',
+              label: '812 Rounding in invoice totals',
+              date: '2026-11-14',
+              quote: 'round each line',
+              who: 'you',
+              commit: {
+                sha: 'abcdef1'.padEnd(40, '0'),
+                subject: 'Round per line',
+              },
+            },
+          ],
+        }),
+      ]),
+    );
+    const { container } = render(<DreamScreen repoId="r1" proposalId="b1" />);
+    await screen.findByRole('region', { name: 'Where it comes from' });
+    expect(
+      container.querySelector('.dream-quote blockquote')?.textContent,
+    ).toBe('“round each line”');
+    expect(
+      screen.getByText('Commit abcdef1 · Round per line'),
+    ).toBeInTheDocument();
+  });
+
   it('shows a conflict’s claims instead of a diff', async () => {
     const { calls } = fakeMain(
       withBrain([

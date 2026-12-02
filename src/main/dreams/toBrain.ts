@@ -81,7 +81,7 @@ function noteBody(proposals: DreamProposal[]): string {
           '',
         );
     const commits = p.evidence.flatMap((e) =>
-      e.who === 'commit' && e.commit ? [{ ...e.commit, label: e.label }] : [],
+      e.commit ? [{ ...e.commit, label: e.label }] : [],
     );
     for (const c of commits)
       out.push(

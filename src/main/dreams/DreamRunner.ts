@@ -457,15 +457,19 @@ export class DreamRunner {
         const t = m.material.tasks.find((x) => x.taskId === ref.taskId);
         // A commit is checked as a quote is: it must be one the task's code file lists.
         const commit = e.commit && t ? commitWho(e.commit, t) : null;
-        v = commit
-          ? { ...ref, date: e.date, quote: '', who: 'commit', commit }
-          : {
-              ...ref,
-              date: e.date,
-              // The words looked for: no digest label or quotation marks in what the screen shows.
-              quote: cleanQuote(e.quote) || e.quote,
-              who: t ? quoteWho(e.quote, t.sessions) : 'unknown',
-            };
+        const who = t ? quoteWho(e.quote, t.sessions) : 'unknown';
+        // A developer's quote stays one, with the commit beside it; otherwise a verified commit stands for the item.
+        v =
+          commit && who !== 'you'
+            ? { ...ref, date: e.date, quote: '', who: 'commit', commit }
+            : {
+                ...ref,
+                date: e.date,
+                // The words looked for: no digest label or quotation marks in what the screen shows.
+                quote: cleanQuote(e.quote) || e.quote,
+                who,
+                ...(commit ? { commit } : {}),
+              };
         found.set(e, v);
       }
       return v;

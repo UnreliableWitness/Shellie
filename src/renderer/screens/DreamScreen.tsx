@@ -728,10 +728,11 @@ function Detail({
               ...p.evidence.filter((e) => e.who === 'unknown'),
             ].map((e, i) => (
               <figure key={i} className="dream-quote">
-                {e.commit ? (
-                  <p className="dream-commit">{`Commit ${e.commit.sha.slice(0, 7)} · ${e.commit.subject}`}</p>
-                ) : (
+                {e.who !== 'commit' && (
                   <blockquote>{`“${e.quote}”`}</blockquote>
+                )}
+                {e.commit && (
+                  <p className="dream-commit">{`Commit ${e.commit.sha.slice(0, 7)} · ${e.commit.subject}`}</p>
                 )}
                 <figcaption className="muted small">
                   <span>{WHO_CAPTION[e.who]}</span>

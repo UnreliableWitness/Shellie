@@ -458,6 +458,10 @@ describe('addToBrain', () => {
           you('round each line\nnot the total'),
           agent('AGENT-SAID-THIS'),
           merged(sha, 'Round invoice lines'),
+          {
+            ...you('a quote with a commit'),
+            commit: { sha: '1234567'.padEnd(40, '0'), subject: 'Both said' },
+          },
         ],
       },
     ]);
@@ -472,6 +476,7 @@ describe('addToBrain', () => {
       '> round each line\n> not the total\n> — you, in Billing rounding',
     );
     expect(note).toContain('- abcdef1 Round invoice lines (Invoice export)');
+    expect(note).toContain('- 1234567 Both said (Billing rounding)');
     expect(note).not.toContain('AGENT-SAID-THIS');
     expect(note).not.toContain('PAGE-BODY-LINE');
     expect(note).not.toContain('Why Invoices');
