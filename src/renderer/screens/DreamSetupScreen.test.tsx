@@ -19,7 +19,7 @@ const ready = (patch: Partial<DreamingSettings> = {}): DreamingSettings => ({
   model: MODEL,
   testedModel: MODEL,
   limit: { kind: 'tokens', perDay: 5_000_000 },
-  repos: { r1: { on: true, folders: ['.apm'] } },
+  repos: { r1: { on: true, folders: ['.apm'], brain: false } },
   ...patch,
 });
 
@@ -33,6 +33,8 @@ const state = {
   lastDreamAt: null,
   lastOutcome: null,
   opened: null,
+  brainSince: null,
+  merged: {},
   result: null,
 };
 
@@ -170,7 +172,7 @@ describe('DreamSetupScreen: switching on', () => {
     open(viewOf(ready()));
     render(<DreamSetupScreen />);
     expect(
-      await screen.findByText(confirmSentence(ready(), ['portal'])),
+      await screen.findByText(confirmSentence(ready(), ['portal'], [])),
     ).toBeInTheDocument();
     await userEvent.click(screen.getByRole('checkbox', { name: 'billing' }));
     expect(
@@ -178,11 +180,12 @@ describe('DreamSetupScreen: switching on', () => {
         confirmSentence(
           ready({
             repos: {
-              r1: { on: true, folders: ['.apm'] },
-              r2: { on: true, folders: ['.apm'] },
+              r1: { on: true, folders: ['.apm'], brain: false },
+              r2: { on: true, folders: ['.apm'], brain: false },
             },
           }),
           ['portal', 'billing'],
+          [],
         ),
       ),
     ).toBeInTheDocument();
@@ -253,8 +256,8 @@ describe('DreamSetupScreen: changes while off and on', () => {
     const next = ready({
       enabled: true,
       repos: {
-        r1: { on: true, folders: ['.apm'] },
-        r2: { on: true, folders: ['.apm'] },
+        r1: { on: true, folders: ['.apm'], brain: false },
+        r2: { on: true, folders: ['.apm'], brain: false },
       },
     });
     await waitFor(() =>
@@ -286,7 +289,7 @@ describe('DreamSetupScreen: changes while off and on', () => {
         [
           ready({
             enabled: true,
-            repos: { r1: { on: false, folders: ['.apm'] } },
+            repos: { r1: { on: false, folders: ['.apm'], brain: false } },
           }),
           false,
         ],
@@ -464,7 +467,9 @@ describe('DreamSetupScreen: steps', () => {
     await userEvent.type(field, 'AGENTS.md{Enter}');
     await waitFor(() =>
       expect(callsOf(a.calls, 'dream:save')[0][0]).toMatchObject({
-        repos: { r1: { on: true, folders: ['.apm', 'AGENTS.md'] } },
+        repos: {
+          r1: { on: true, folders: ['.apm', 'AGENTS.md'], brain: false },
+        },
       }),
     );
   });
@@ -490,7 +495,9 @@ describe('DreamSetupScreen: steps', () => {
     await userEvent.type(field, '{Enter}');
     await waitFor(() =>
       expect(callsOf(a.calls, 'dream:save')[0][0]).toMatchObject({
-        repos: { r1: { on: true, folders: ['.apm', 'agents.md'] } },
+        repos: {
+          r1: { on: true, folders: ['.apm', 'agents.md'], brain: false },
+        },
       }),
     );
   });

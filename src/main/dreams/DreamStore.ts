@@ -58,6 +58,8 @@ const emptyRepo = (): DreamRepoState => ({
   lastOutcome: null,
   result: null,
   opened: null,
+  brainSince: null,
+  merged: {},
 });
 
 /** What dreams remember between runs: covered sessions, sightings, rejections, failures, the open result and a journal. */

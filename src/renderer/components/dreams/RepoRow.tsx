@@ -11,12 +11,14 @@ export function RepoRow({
 }: {
   repo: DreamView['repos'][number];
   settings: DreamingSettings;
-  onChange: (rec: { on: boolean; folders: string[] }) => void;
+  onChange: (rec: DreamingSettings['repos'][string]) => void;
 }) {
   const rec = settings.repos[repo.id];
   const found = !rec && repo.suggestedFolders.length > 0;
   const folders = rec ? rec.folders : repo.suggestedFolders;
   const on = rec?.on ?? false;
+  // The brain tick has its own control (a later step); a change here keeps it as it is.
+  const brain = rec?.brain ?? false;
   const [adding, setAdding] = useState(false);
   const [text, setText] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
@@ -45,7 +47,7 @@ export function RepoRow({
     }
     setWarned(null);
     if (!folders.includes(value))
-      onChange({ on, folders: [...folders, value] });
+      onChange({ on, folders: [...folders, value], brain });
     setText('');
     setProblem(null);
     setAdding(false);
@@ -58,7 +60,7 @@ export function RepoRow({
           type="checkbox"
           checked={on}
           disabled={folders.length === 0}
-          onChange={(e) => onChange({ on: e.target.checked, folders })}
+          onChange={(e) => onChange({ on: e.target.checked, folders, brain })}
         />
         <span>{repo.name}</span>
       </label>
@@ -71,7 +73,7 @@ export function RepoRow({
               className="link"
               aria-label={`Remove ${f} from ${repo.name}`}
               onClick={() =>
-                onChange({ on, folders: folders.filter((x) => x !== f) })
+                onChange({ on, folders: folders.filter((x) => x !== f), brain })
               }
             >
               &times;

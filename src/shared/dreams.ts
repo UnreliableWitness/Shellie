@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { isOpencodeModel } from './brain';
+import { ConflictClaimSchema, isOpencodeModel } from './brain';
 import { oneLine, plural } from './text';
 
 /** The title every dream session carries, so the job and its sessions can be told apart from normal work. */
@@ -56,6 +56,8 @@ const DreamFolderSchema = z
 export const DreamRepoSchema = z.object({
   on: z.boolean(),
   folders: z.array(DreamFolderSchema),
+  /** The dream may also propose changes to the pages of the project's brain. */
+  brain: z.boolean().default(false),
 });
 
 const ModelSchema = z.string().refine(isOpencodeModel, 'a provider/model');
@@ -208,6 +210,8 @@ export function widenings(
   prev: DreamingSettings,
   next: DreamingSettings,
   nameOf: (repoId: string) => string = (id) => id,
+  /** The name of the project's brain a repo's dream may update; null when the project has none. */
+  brainNameOf: (repoId: string) => string | null = () => null,
 ): string[] {
   const lines: string[] = [];
   for (const [id, repo] of Object.entries(next.repos)) {
@@ -223,6 +227,13 @@ export function widenings(
       for (const f of repo.folders)
         if (!before.folders.includes(f))
           lines.push(`${nameOf(id)} may now also change ${f}`);
+    if (repo.brain && !(before?.on && before.brain)) {
+      const brain = brainNameOf(id);
+      if (brain !== null)
+        lines.push(
+          `${nameOf(id)} may now also propose updates to the ${brain} brain`,
+        );
+    }
   }
   const p = prev.limit;
   const n = next.limit;
@@ -251,12 +262,19 @@ export function widens(
 export function confirmSentence(
   d: DreamingSettings,
   repoNames: string[],
+  /** The brains whose pages a dream may change (names); empty when none. */
+  brainNames: string[],
 ): string {
+  const brains =
+    brainNames.length > 0
+      ? ` And the pages of the ${brainNames.join(', ')} ${brainNames.length === 1 ? 'brain' : 'brains'}.`
+      : '';
   return (
     `Dreams run on OpenCode with ${d.model}, when this machine is idle, ` +
     `for ${plural(repoNames.length, 'repo')} (${repoNames.join(', ')}), ` +
     `${limitText(d.limit)}. ` +
-    `What was said in those repos' agent sessions is sent to that model.`
+    `What was said in those repos' agent sessions is sent to that model.` +
+    brains
   );
 }
 
@@ -267,11 +285,25 @@ export const DREAM_PROPOSAL_KINDS = [
   'changed-skill',
   'new-agent',
   'changed-agent',
+  'new-page',
+  'changed-page',
+  'fix-page',
+  'conflict',
 ] as const;
 export type DreamProposalKind = (typeof DREAM_PROPOSAL_KINDS)[number];
 
+/** The kinds that propose a change to the brain rather than to the repo. */
+export const BRAIN_PROPOSAL_KINDS = [
+  'new-page',
+  'changed-page',
+  'fix-page',
+  'conflict',
+] as const;
+export const isBrainKind = (kind: DreamProposalKind): boolean =>
+  (BRAIN_PROPOSAL_KINDS as readonly string[]).includes(kind);
+
 /** Who said a quote, as Shellie found it in the task's turns (`src/main/dreams/evidence.ts`). */
-const DreamEvidenceWhoSchema = z.enum(['you', 'agent', 'unknown']);
+const DreamEvidenceWhoSchema = z.enum(['you', 'agent', 'unknown', 'commit']);
 export type DreamEvidenceWho = z.infer<typeof DreamEvidenceWhoSchema>;
 
 export const DreamEvidenceSchema = z.object({
@@ -281,6 +313,10 @@ export const DreamEvidenceSchema = z.object({
   quote: z.string(),
   /** Missing in a result stored before the check: reads as `unknown`. */
   who: DreamEvidenceWhoSchema.default('unknown'),
+  /** A merged commit the proposal rests on (`who` is `commit`, `quote` is empty). */
+  commit: z
+    .object({ sha: z.string().regex(/^[0-9a-f]{40}$/), subject: z.string() })
+    .optional(),
 });
 export type DreamEvidence = z.infer<typeof DreamEvidenceSchema>;
 
@@ -409,6 +445,20 @@ export function endAsk(
 export const askEndedBadly = (a: DreamAdjustment): boolean =>
   a.outcome === 'stopped' || a.outcome === 'failed';
 
+/** A conflict a dream found between two claims in the brain: the owner settles it, no page is written. */
+export const DreamConflictSchema = z.object({
+  page: z.string(),
+  question: z.string(),
+  claims: z.object({ a: ConflictClaimSchema, b: ConflictClaimSchema }),
+  suggestion: z
+    .object({
+      pick: z.enum(['a', 'b', 'both', 'neither']).nullable().default(null),
+      reason: z.string().default(''),
+    })
+    .nullable(),
+});
+export type DreamConflict = z.infer<typeof DreamConflictSchema>;
+
 const DreamProposalSchema = z.object({
   id: z.string(),
   kind: z.enum(DREAM_PROPOSAL_KINDS),
@@ -418,10 +468,30 @@ const DreamProposalSchema = z.object({
   files: z.array(z.string()),
   commit: z.string(),
   dropped: z.boolean(),
+  /** Whether it changes the repo or the brain; missing in a result of before brain proposals. */
+  target: z.enum(['repo', 'brain']).default('repo'),
+  /** Only a `conflict` proposal, which has no files and no commit. */
+  conflict: DreamConflictSchema.optional(),
   /** The asks made about this proposal, oldest first; missing in a result of before asks existed. */
   adjustments: z.array(DreamAdjustmentSchema).optional(),
 });
 export type DreamProposal = z.infer<typeof DreamProposalSchema>;
+
+/** The brain's side of a result: its own worktree and branch, and the note that records the dream. */
+const DreamBrainPartSchema = z.object({
+  brainId: z.string(),
+  brainName: z.string(),
+  worktreePath: z.string(),
+  branch: z.string(),
+  baseSha: z.string(),
+  /** `sources/<date>-dream-<repo>-<id>.md` */
+  note: z.string(),
+  /** Set when the brain's proposals were added to the brain. */
+  done: z
+    .object({ at: z.string(), added: z.number(), skipped: z.number() })
+    .nullable(),
+});
+export type DreamBrainPart = z.infer<typeof DreamBrainPartSchema>;
 
 const DreamResultSchema = z.object({
   id: z.string(),
@@ -438,6 +508,18 @@ const DreamResultSchema = z.object({
   /** Paths changed outside the allowed folders. */
   reverted: z.array(z.string()),
   removedByCheck: z.number(),
+  /** Null when the dream proposed nothing for a brain, and in a result of before brain proposals. */
+  brain: DreamBrainPartSchema.nullable().default(null),
+  /** How the repo's side was closed, once it was. */
+  repoDone: z
+    .object({
+      as: z.enum(['pr', 'pushed', 'task']),
+      pr: z.object({ id: z.number(), url: z.string() }).optional(),
+      branch: z.string().optional(),
+      taskName: z.string().optional(),
+    })
+    .nullable()
+    .default(null),
   /** The ask being worked on now (`dream:adjust`), one per result at a time. */
   adjusting: z
     .object({
@@ -515,7 +597,7 @@ export const DreamJournalEntrySchema = z.object({
   closed: z
     .object({
       /** `pr`: a pull request was created from the dream; `pushed`: its branch was pushed where none can be made. */
-      as: z.enum(['task', 'discarded', 'pr', 'pushed']),
+      as: z.enum(['task', 'discarded', 'pr', 'pushed', 'brain']),
       kept: z.number(),
       dropped: z.number(),
       taskName: z.string().nullable(),
@@ -523,6 +605,8 @@ export const DreamJournalEntrySchema = z.object({
       pr: z.object({ id: z.number(), url: z.string() }).optional(),
       /** The pushed branch (`pr` and `pushed`). */
       branch: z.string().optional(),
+      /** What was added to the brain, and what was left out. */
+      brain: z.object({ added: z.number(), skipped: z.number() }).optional(),
     })
     .nullable(),
 });
@@ -584,6 +668,10 @@ export const DreamRepoStateSchema = z.object({
   result: DreamResultSchema.nullable(),
   /** A result opened as a task, until its task is made; missing in a file written before it existed. */
   opened: DreamOpenedSchema.nullable().default(null),
+  /** When the brain's pages were last read by a dream; null before the first. */
+  brainSince: z.string().nullable().default(null),
+  /** Task id to the merge sha already dreamt about. */
+  merged: z.record(z.string(), z.string()).default({}),
 });
 export type DreamRepoState = z.infer<typeof DreamRepoStateSchema>;
 
@@ -666,6 +754,7 @@ const WHO: Record<DreamEvidenceWho, string> = {
   you: 'The developer',
   agent: 'The agent',
   unknown: 'Someone',
+  commit: 'A merged commit',
 };
 
 /**

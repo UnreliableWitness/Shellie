@@ -46,6 +46,7 @@ const proposal = (
   files: [],
   commit: 'c'.repeat(40),
   dropped: false,
+  target: 'repo',
   ...over,
 });
 

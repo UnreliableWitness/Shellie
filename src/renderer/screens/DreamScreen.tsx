@@ -55,6 +55,7 @@ const WHO_CAPTION: Record<DreamEvidence['who'], string> = {
   you: 'You, in',
   agent: 'The agent, in',
   unknown: 'From',
+  commit: 'Merged commit, in',
 };
 
 /**

@@ -124,7 +124,7 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
     view.repos.find((r) => r.id === id)?.name ?? id;
   const names = repoNames(view, shown);
   const missing = canSwitchOn(shown);
-  const sentence = missing === null ? confirmSentence(shown, names) : null;
+  const sentence = missing === null ? confirmSentence(shown, names, []) : null;
   const isHeld = held !== null;
   // The tick is for one sentence in one state and one draft: any other is read again.
   const heldJson = JSON.stringify(held);

@@ -310,6 +310,10 @@ describe('proposalLine', () => {
       'changed-skill': 'Changed skill',
       'new-agent': 'New agent',
       'changed-agent': 'Changed agent',
+      'new-page': 'New page',
+      'changed-page': 'Changed page',
+      'fix-page': 'Fixed page',
+      conflict: 'Conflict',
     });
   });
 });

@@ -229,7 +229,10 @@ describe('DreamsScreen: on', () => {
     const { calls } = open({
       ...v,
       settings: settings({
-        repos: { ...v.settings.repos, r3: { on: true, folders: ['x'] } },
+        repos: {
+          ...v.settings.repos,
+          r3: { on: true, folders: ['x'], brain: false },
+        },
       }),
     });
     render(<DreamsScreen />);

@@ -52,7 +52,7 @@ const dreaming = (over: Partial<DreamingSettings> = {}): DreamingSettings => ({
   model: MODEL,
   testedModel: MODEL,
   limit: { kind: 'none' },
-  repos: { [REPO.id]: { on: true, folders: ['.apm'] } },
+  repos: { [REPO.id]: { on: true, folders: ['.apm'], brain: false } },
   idleMinutes: 10,
   ...over,
 });
@@ -350,8 +350,8 @@ describe('the dream scheduler', () => {
     setBlock(
       dreaming({
         repos: {
-          r1: { on: true, folders: ['.apm'] },
-          r2: { on: true, folders: ['.apm'] },
+          r1: { on: true, folders: ['.apm'], brain: false },
+          r2: { on: true, folders: ['.apm'], brain: false },
         },
       }),
     );
@@ -637,7 +637,10 @@ describe('several projects', () => {
     connectionId: project,
   });
   const blockFor = (repoId: string, over: Partial<DreamingSettings> = {}) =>
-    dreaming({ repos: { [repoId]: { on: true, folders: ['.apm'] } }, ...over });
+    dreaming({
+      repos: { [repoId]: { on: true, folders: ['.apm'], brain: false } },
+      ...over,
+    });
   it('one dream at a time: the project that dreamt longest ago goes first, the other waits', async () => {
     setBlock(blockFor('r2'), Q);
     // Project P dreamt a moment ago; Q never did.
@@ -678,8 +681,8 @@ describe('several projects', () => {
     setBlock(
       dreaming({
         repos: {
-          r2: { on: true, folders: ['.apm'] },
-          loose: { on: true, folders: ['.apm'] },
+          r2: { on: true, folders: ['.apm'], brain: false },
+          loose: { on: true, folders: ['.apm'], brain: false },
         },
       }),
     );
@@ -895,9 +898,12 @@ describe('telemetry', () => {
       files: [`.apm/rules/${i}.md`],
       commit: 'b'.repeat(40),
       dropped: false,
+      target: 'repo',
     })),
     reverted: [],
     removedByCheck: 1,
+    brain: null,
+    repoDone: null,
   });
 
   beforeEach(() => {
@@ -1046,6 +1052,8 @@ describe('sweep', () => {
       proposals: [],
       reverted: [],
       removedByCheck: 0,
+      brain: null,
+      repoDone: null,
     };
     await store.setResult(REPO.id, result);
     const s = startDreamScheduler({

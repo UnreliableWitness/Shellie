@@ -237,7 +237,7 @@ describe('SettingsStore', () => {
         // Hand-edited: a folder that is not a repo sub-path, and enabled as a string.
         dreaming: {
           enabled: 'yes',
-          repos: { r1: { on: true, folders: ['.'] } },
+          repos: { r1: { on: true, folders: ['.'], brain: false } },
         },
       }),
     );

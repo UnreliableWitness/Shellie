@@ -21,6 +21,8 @@ const state = (over: Partial<DreamRepoState> = {}): DreamRepoState => ({
   lastDreamAt: null,
   lastOutcome: null,
   opened: null,
+  brainSince: null,
+  merged: {},
   result: null,
   ...over,
 });
@@ -34,8 +36,8 @@ const settings = (over: Partial<DreamingSettings> = {}): DreamingSettings => ({
   testedModel: MODEL,
   limit: { kind: 'none' },
   repos: {
-    a: { on: true, folders: ['.apm'] },
-    b: { on: true, folders: ['.apm'] },
+    a: { on: true, folders: ['.apm'], brain: false },
+    b: { on: true, folders: ['.apm'], brain: false },
   },
   ...over,
 });
@@ -117,11 +119,11 @@ describe('nextDream', () => {
   it('never picks a repo that is off, has no folders, has an open result, no material or is backing off', () => {
     const s = settings({
       repos: {
-        off: { on: false, folders: ['.apm'] },
-        empty: { on: true, folders: [] },
-        open: { on: true, folders: ['.apm'] },
-        dry: { on: true, folders: ['.apm'] },
-        failing: { on: true, folders: ['.apm'] },
+        off: { on: false, folders: ['.apm'], brain: false },
+        empty: { on: true, folders: [], brain: false },
+        open: { on: true, folders: ['.apm'], brain: false },
+        dry: { on: true, folders: ['.apm'], brain: false },
+        failing: { on: true, folders: ['.apm'], brain: false },
       },
     });
     const repos = [

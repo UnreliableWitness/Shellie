@@ -214,8 +214,19 @@ export const SourceTypeSchema = z.enum([
   'note',
   'task',
   'wiki-page',
+  /** Shellie's own note of what a dream found; never added by a person. */
+  'dream',
 ]);
 export type SourceType = z.infer<typeof SourceTypeSchema>;
+
+/** The source types whose pages are documents someone agreed on: a contradiction with one is a conflict to settle, not a fix. */
+export const DOCUMENT_SOURCE_TYPES: ReadonlySet<SourceType> = new Set([
+  'sow',
+  'deck',
+  'doc',
+  'transcript',
+  'wiki-page',
+]);
 
 /**
  * A finding on a page: Shellie finds `broken-link`, `stale`, `uncaptured`, `frontmatter` and `picture` (on a source)
@@ -249,7 +260,7 @@ export const CONFLICT_KINDS: ReadonlySet<BrainFinding['kind']> = new Set([
 ]);
 export type ConflictKind = 'contradiction' | 'scope-change';
 
-const ConflictClaimSchema = z.object({
+export const ConflictClaimSchema = z.object({
   page: z.string().min(1),
   quote: z.string(),
   source: z.string().nullable().default(null),

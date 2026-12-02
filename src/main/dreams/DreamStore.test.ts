@@ -44,6 +44,8 @@ describe('DreamStore', () => {
       lastOutcome: null,
       result: null,
       opened: null,
+      brainSince: null,
+      merged: {},
     });
   });
 
@@ -173,6 +175,7 @@ describe('DreamStore', () => {
       files: [],
       commit: 'c',
       dropped: false,
+      target: 'repo' as const,
     });
     await s.reject(
       'r',
@@ -257,6 +260,7 @@ describe('DreamStore', () => {
       files: [],
       commit: 'c',
       dropped: false,
+      target: 'repo' as const,
     };
     await s.setResult('r', {
       id: 'd',
@@ -272,6 +276,8 @@ describe('DreamStore', () => {
       proposals: [p],
       reverted: [],
       removedByCheck: 0,
+      brain: null,
+      repoDone: null,
     });
     await s.setDropped('r', 'p1', true);
     expect(s.repo('r').result?.proposals[0].dropped).toBe(true);

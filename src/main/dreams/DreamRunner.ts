@@ -430,6 +430,7 @@ export class DreamRunner {
         files: g.files,
         commit,
         dropped: false,
+        target: 'repo',
       });
     }
     return {
@@ -448,6 +449,8 @@ export class DreamRunner {
         proposals,
         reverted: outside,
         removedByCheck: grouped.removedByCheck,
+        brain: null,
+        repoDone: null,
       },
     };
   }

@@ -257,8 +257,8 @@ describe('toProjects', () => {
     testedModel: 'zai/glm-5',
     limit: { kind: 'tokens', perDay: 1000 },
     repos: {
-      r1: { on: true, folders: ['.apm'] },
-      r2: { on: true, folders: ['.apm'] },
+      r1: { on: true, folders: ['.apm'], brain: false },
+      r2: { on: true, folders: ['.apm'], brain: false },
     },
     ...over,
   });
@@ -287,8 +287,12 @@ describe('toProjects', () => {
     await toProjects(s, noRecord, repos);
     expect(s.all()).toEqual({
       projects: {
-        p1: block({ repos: { r1: { on: true, folders: ['.apm'] } } }),
-        p2: block({ repos: { r2: { on: true, folders: ['.apm'] } } }),
+        p1: block({
+          repos: { r1: { on: true, folders: ['.apm'], brain: false } },
+        }),
+        p2: block({
+          repos: { r2: { on: true, folders: ['.apm'], brain: false } },
+        }),
       },
       legacy: null,
     });
@@ -316,7 +320,9 @@ describe('toProjects', () => {
   it('takes a repo out of the block of a project it no longer belongs to, and switches that block off when nothing is left', async () => {
     const s = make({
       projects: {
-        p1: block({ repos: { r2: { on: true, folders: ['.apm'] } } }),
+        p1: block({
+          repos: { r2: { on: true, folders: ['.apm'], brain: false } },
+        }),
       },
       legacy: null,
     });

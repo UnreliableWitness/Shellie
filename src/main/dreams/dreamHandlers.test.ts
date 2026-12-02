@@ -77,7 +77,7 @@ const ready = (over: Partial<DreamingSettings> = {}): DreamingSettings => ({
   model: MODEL,
   testedModel: MODEL,
   limit: { kind: 'tokens', perDay: 1_000_000 },
-  repos: { r1: { on: true, folders: ['.apm'] } },
+  repos: { r1: { on: true, folders: ['.apm'], brain: false } },
   idleMinutes: 10,
   ...over,
 });
@@ -200,6 +200,7 @@ async function dreamWithThree(
       files: [file],
       commit,
       dropped: false,
+      target: 'repo',
     });
   }
   const result: DreamResult = {
@@ -216,6 +217,8 @@ async function dreamWithThree(
     proposals,
     reverted: [],
     removedByCheck: 0,
+    brain: null,
+    repoDone: null,
   };
   await store.setResult('r1', result);
   await store.log(entry(DREAM_ID, result.at));
@@ -278,7 +281,10 @@ describe('dream:switchOn', () => {
     ['model', { model: null, testedModel: null }],
     ['test', { testedModel: OTHER }],
     ['limit', { limit: null }],
-    ['repos', { repos: { r1: { on: false, folders: ['.apm'] } } }],
+    [
+      'repos',
+      { repos: { r1: { on: false, folders: ['.apm'], brain: false } } },
+    ],
   ] as const)('refuses while %s is missing', async (reason, over) => {
     await setDreaming(ready(over as Partial<DreamingSettings>));
     await expect(api().handlers['dream:switchOn'](P, true)).rejects.toThrow(
@@ -335,7 +341,7 @@ describe('dream:switchOn', () => {
 describe('dream:save', () => {
   const wider = (d: DreamingSettings): DreamingSettings => ({
     ...d,
-    repos: { r1: { on: true, folders: ['.apm', 'AGENTS.md'] } },
+    repos: { r1: { on: true, folders: ['.apm', 'AGENTS.md'], brain: false } },
   });
 
   it('applies a narrowing change while on without the tick', async () => {
@@ -368,7 +374,7 @@ describe('dream:save', () => {
       P,
       {
         ...ready({ enabled: true }),
-        repos: { r1: { on: false, folders: ['.apm'] } },
+        repos: { r1: { on: false, folders: ['.apm'], brain: false } },
       },
       false,
     );
@@ -382,8 +388,8 @@ describe('dream:save', () => {
       ready({
         enabled: true,
         repos: {
-          r1: { on: true, folders: ['.apm'] },
-          r2: { on: true, folders: ['.apm'] },
+          r1: { on: true, folders: ['.apm'], brain: false },
+          r2: { on: true, folders: ['.apm'], brain: false },
         },
       }),
     );
@@ -407,8 +413,8 @@ describe('dream:save', () => {
       {
         ...block(),
         repos: {
-          r1: { on: false, folders: ['.apm'] },
-          r2: { on: true, folders: ['.apm'] },
+          r1: { on: false, folders: ['.apm'], brain: false },
+          r2: { on: true, folders: ['.apm'], brain: false },
         },
       },
       false,
@@ -423,7 +429,7 @@ describe('dream:save', () => {
       P,
       {
         ...ready({ enabled: true }),
-        repos: { r1: { on: false, folders: ['.apm'] } },
+        repos: { r1: { on: false, folders: ['.apm'], brain: false } },
       },
       false,
     );
@@ -457,8 +463,8 @@ describe('dream:save', () => {
         model: OTHER,
         testedModel: OTHER,
         repos: {
-          r1: { on: true, folders: ['.apm'] },
-          gone: { on: true, folders: ['x'] },
+          r1: { on: true, folders: ['.apm'], brain: false },
+          gone: { on: true, folders: ['x'], brain: false },
         },
       },
       true,
@@ -479,7 +485,10 @@ describe('dream:save', () => {
       await expect(
         api().handlers['dream:save'](
           P,
-          { ...ready(), repos: { r1: { on: true, folders: [folder] } } },
+          {
+            ...ready(),
+            repos: { r1: { on: true, folders: [folder], brain: false } },
+          },
           true,
         ),
       ).rejects.toThrow('These dream settings are not valid');
@@ -1224,8 +1233,8 @@ describe('a repo that goes away', () => {
       ready({
         enabled: true,
         repos: {
-          r1: { on: true, folders: ['.apm'] },
-          r2: { on: true, folders: ['.apm'] },
+          r1: { on: true, folders: ['.apm'], brain: false },
+          r2: { on: true, folders: ['.apm'], brain: false },
         },
       }),
     );
@@ -1309,10 +1318,13 @@ describe('dream:diff and dream:file', () => {
           files: ['a.md'],
           commit,
           dropped: false,
+          target: 'repo',
         },
       ],
       reverted: [],
       removedByCheck: 0,
+      brain: null,
+      repoDone: null,
     };
     await store.setResult('r1', result);
     return result;
@@ -1641,7 +1653,7 @@ describe('telemetry', () => {
       P,
       {
         ...ready({ enabled: true }),
-        repos: { r1: { on: false, folders: ['.apm'] } },
+        repos: { r1: { on: false, folders: ['.apm'], brain: false } },
       },
       false,
     );
@@ -1704,7 +1716,10 @@ describe('dreams of several projects', () => {
     ];
   };
   const forQ = (over: Partial<DreamingSettings> = {}) =>
-    ready({ repos: { r2: { on: true, folders: ['.apm'] } }, ...over });
+    ready({
+      repos: { r2: { on: true, folders: ['.apm'], brain: false } },
+      ...over,
+    });
 
   it('dream:get shows the project’s own setup, repos and journal lines only', async () => {
     withRepos(repoQ());
@@ -1763,8 +1778,8 @@ describe('dreams of several projects', () => {
           P,
           ready({
             repos: {
-              r1: { on: true, folders: ['.apm'] },
-              [id]: { on: true, folders: ['.apm'] },
+              r1: { on: true, folders: ['.apm'], brain: false },
+              [id]: { on: true, folders: ['.apm'], brain: false },
             },
           }),
           true,
@@ -1810,7 +1825,7 @@ describe('dreams of several projects', () => {
         enabled: true,
         model: OTHER,
         testedModel: OTHER,
-        repos: { r3: { on: true, folders: ['.apm'] } },
+        repos: { r3: { on: true, folders: ['.apm'], brain: false } },
       }),
       'p3',
     );
@@ -2709,7 +2724,7 @@ describe('asking for a change to a proposal', () => {
       'Test the dreaming model first',
     );
     await setDreaming(
-      ready({ repos: { r1: { on: false, folders: ['.apm'] } } }),
+      ready({ repos: { r1: { on: false, folders: ['.apm'], brain: false } } }),
     );
     await expect(h['dream:adjust']('r1', 'p2', 'shorter')).rejects.toThrow(
       'This repo is not set up to dream',
