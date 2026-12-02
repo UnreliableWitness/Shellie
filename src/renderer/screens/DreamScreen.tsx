@@ -177,6 +177,9 @@ function Review({
   // The brain's proposals Add to the brain sends: the kept ones not added yet.
   const toAdd = brainWaiting(result).length;
   const brainName = result.brain?.brainName ?? null;
+  // Nothing left to add (all dropped, or the rest added): the press only closes the brain's part, as main allows.
+  const brainAction =
+    toAdd === 0 ? 'Close the brain part' : `Add ${toAdd} to the brain`;
   // A side that waits keeps the result open when the other one is done.
   const brainOpen = result.brain !== null && !result.brain.done && toAdd > 0;
   // The secret prompt is about the proposals as they were checked: a Drop or Undo since asks the check again.
@@ -583,19 +586,27 @@ function Review({
               title={`Brain · ${brainName === null ? '' : `${brainName} · `}${keptOn(result, 'brain').length} kept`}
               listLabel="Brain proposals"
               proposals={brainProposals}
-              done={result.brain?.done ? 'Added to the brain' : null}
-              waits={waitsFor('Add to the brain')}
+              done={
+                !result.brain?.done
+                  ? null
+                  : result.brain.done.added > 0
+                    ? 'Added to the brain'
+                    : 'Brain part closed'
+              }
+              waits={waitsFor(
+                toAdd === 0 ? 'Close the brain part' : 'Add to the brain',
+              )}
               actions={
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  disabled={toAdd === 0 || closing || adjusting !== null}
+                  disabled={closing || adjusting !== null}
                   title={adjusting ?? undefined}
                   onClick={() => void toBrain()}
                 >
                   {busy === 'brain'
-                    ? `Adding${ELLIPSIS}`
-                    : `Add ${toAdd} to the brain`}
+                    ? `${toAdd === 0 ? 'Closing' : 'Adding'}${ELLIPSIS}`
+                    : brainAction}
                 </button>
               }
             />

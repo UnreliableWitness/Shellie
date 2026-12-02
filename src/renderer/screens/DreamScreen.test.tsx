@@ -1796,7 +1796,7 @@ describe('DreamScreen: the brain beside the rules', () => {
     ).toBeNull();
   });
 
-  it('turns Add to the brain off while an ask runs and at 0, and says what it waits for', async () => {
+  it('turns Add to the brain off while an ask runs and says what it waits for; at 0 it closes the part', async () => {
     const m = fakeMain(
       withBrain(undefined, {
         adjusting: { proposalId: 'b1', ask: 'shorter', startedAt: 1 },
@@ -1818,11 +1818,34 @@ describe('DreamScreen: the brain beside the rules', () => {
         page('b2', { kind: 'new-page', dropped: true }),
       ]),
     );
+    // Nothing left to add: the press only closes the brain's part.
     await waitFor(() =>
       expect(
-        screen.getByRole('button', { name: 'Add 0 to the brain' }),
-      ).toBeDisabled(),
+        screen.getByRole('button', { name: 'Close the brain part' }),
+      ).toBeEnabled(),
     );
+    expect(
+      screen.queryByRole('button', { name: /^Add \d+ to the brain$/ }),
+    ).toBeNull();
+  });
+
+  it('offers Close the brain part once the last brain proposal is dropped, and sends dream:toBrain', async () => {
+    const m = fakeMain(
+      withBrain([page('b1')], {
+        repoDone: { as: 'pr', pr: { id: 9, url: 'u' }, branch: 'dream/x' },
+      }),
+      { 'dream:toBrain': () => ({ added: 0, skipped: 0 }) },
+    );
+    render(<DreamScreen repoId="r1" proposalId="b1" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Drop this proposal' }),
+    );
+    const close = await screen.findByRole('button', {
+      name: 'Close the brain part',
+    });
+    expect(close).toBeEnabled();
+    await userEvent.click(close);
+    expect(callsOf(m.calls, 'dream:toBrain')).toEqual([['r1']]);
   });
 
   it('hides a group with no proposals', async () => {

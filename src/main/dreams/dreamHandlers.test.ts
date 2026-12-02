@@ -3051,6 +3051,32 @@ describe('the brain side of a dream', () => {
     expect(existsSync(r.brain!.worktreePath)).toBe(false);
   });
 
+  it('Close the brain part with nothing kept closes the dream once the repo part is done', async () => {
+    const r = await withBrain();
+    const a = api();
+    await a.publish('r1', async () => ({ as: 'pr', pr }));
+    await a.handlers['dream:drop']('r1', 'p4', true);
+    expect(await a.handlers['dream:toBrain']('r1')).toEqual({
+      added: 0,
+      skipped: 0,
+    });
+    expect(store.repo('r1').result).toBeNull();
+    expect(store.journal()[0].closed).toEqual({
+      as: 'pr',
+      kept: 3,
+      dropped: 1,
+      taskName: null,
+      branch: BRANCH,
+      pr,
+      // Nothing went to the brain: the journal names only the pull request.
+    });
+    expect(store.repo('r1').rejections.map((x) => x.title)).toEqual([
+      'Billing',
+    ]);
+    expect(existsSync(r.brain!.worktreePath)).toBe(false);
+    expect(brainBranch()).toBe('');
+  });
+
   it('a brain side closed by dropping everything cannot be taken back', async () => {
     await withBrain();
     const a = api();
