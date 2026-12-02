@@ -18,6 +18,9 @@ import { clip } from '../../shared/text';
 export const MAX_PROPOSALS = 3;
 export const MAX_BRAIN_PROPOSALS = 5;
 
+/** At most this many proposals are read from a report. */
+const MAX_REPORT_PROPOSALS = 10;
+
 const oneLine = (s: string): string => s.replace(/\s*[\r\n]+\s*/g, ' ').trim();
 /** Forward slashes, no leading `./`. */
 const normalise = (p: string): string =>
@@ -44,11 +47,15 @@ const EvidenceSchema = z.object({
   date: line(100),
   /** Empty for a commit. */
   quote: z.string().max(500).default(''),
-  /** A merged commit from the task's code file, in full; Shellie checks it against that file. */
-  commit: z
-    .string()
-    .regex(/^[0-9a-f]{7,40}$/)
-    .optional(),
+  /**
+   * A merged commit from the task's code file, in full; Shellie checks it against that file. Lowercased; anything that
+   * is not 7-40 hex digits (empty, null, a word) counts as no commit.
+   */
+  commit: z.preprocess((v) => {
+    if (typeof v !== 'string') return undefined;
+    const c = v.trim().toLowerCase();
+    return /^[0-9a-f]{7,40}$/.test(c) ? c : undefined;
+  }, z.string().optional()),
 });
 
 /** A page of the brain: `wiki/…`, no `..`, not absolute. */
@@ -60,18 +67,32 @@ const BrainPageSchema = line(500).refine(
   'a brain-relative wiki/ path',
 );
 
-const ClaimSchema = z.object({
-  page: BrainPageSchema,
-  quote: z.string().max(1000),
-  source: line(500).nullable().default(null),
-  date: line(100).nullable().default(null),
-});
+/** A page of the brain, or a file of the repo (what the code shows): relative, no `..`. */
+const ClaimPageSchema = line(500)
+  .refine(
+    (f) =>
+      !f.startsWith('/') &&
+      !f.startsWith('\\') &&
+      !/^[A-Za-z]:/.test(f) &&
+      !f.split(/[\\/]/).includes('..'),
+    'a brain page or a repo-relative path without ..',
+  )
+  .transform(normalise);
+
+const claim = <P extends z.ZodTypeAny>(page: P) =>
+  z.object({
+    page,
+    quote: z.string().max(1000),
+    source: line(500).nullable().default(null),
+    date: line(100).nullable().default(null),
+  });
 
 /** Only a `conflict` proposal: the same shape as the brain's own conflicts, with bounded text. */
 const ConflictSchema = z.object({
   page: BrainPageSchema,
   question: z.string().max(1000),
-  claims: z.object({ a: ClaimSchema, b: ClaimSchema }),
+  // `a` is the document-backed page; `b` what the work shows, a page or a repo file.
+  claims: z.object({ a: claim(BrainPageSchema), b: claim(ClaimPageSchema) }),
   suggestion: z
     .object({
       pick: z.enum(['a', 'b', 'both', 'neither']).nullable().default(null),
@@ -93,7 +114,7 @@ const ProposalSchema = z.object({
 });
 
 export const DreamReportSchema = z.object({
-  proposals: z.array(ProposalSchema).max(10),
+  proposals: z.array(ProposalSchema).max(MAX_REPORT_PROPOSALS),
   sightings: z
     .array(
       z.object({
@@ -104,9 +125,21 @@ export const DreamReportSchema = z.object({
     )
     .max(50),
 });
-export type DreamReport = z.infer<typeof DreamReportSchema>;
+export type DreamReport = z.infer<typeof DreamReportSchema> & {
+  /** Proposals `readReport` left out as misshapen (or past the bound); they count as removed by the check. */
+  dropped?: number;
+};
 
-/** Reads `<dataDir>/report.json`; a missing, unparsable or misshapen file is the same error. */
+/** The report's outline: each proposal is read on its own, so one misshapen proposal is dropped, not the report. */
+const OutlineSchema = z.object({
+  proposals: z.array(z.unknown()),
+  sightings: DreamReportSchema.shape.sightings,
+});
+
+/**
+ * Reads `<dataDir>/report.json`; a missing, unparsable or misshapen file is the same error. A proposal that does not
+ * fit the schema, or one past the first 10, is left out and counted in `dropped`.
+ */
 export async function readReport(dataDir: string): Promise<DreamReport> {
   const failure = new Error('The dream left no readable report');
   let raw: string;
@@ -121,9 +154,17 @@ export async function readReport(dataDir: string): Promise<DreamReport> {
   } catch {
     throw failure;
   }
-  const parsed = DreamReportSchema.safeParse(json);
-  if (!parsed.success) throw failure;
-  return parsed.data;
+  const outline = OutlineSchema.safeParse(json);
+  if (!outline.success) throw failure;
+  const proposals: DreamReport['proposals'] = [];
+  let dropped = 0;
+  for (const raw of outline.data.proposals) {
+    const p = ProposalSchema.safeParse(raw);
+    if (p.success && proposals.length < MAX_REPORT_PROPOSALS)
+      proposals.push(p.data);
+    else dropped += 1;
+  }
+  return { proposals, sightings: outline.data.sightings, dropped };
 }
 
 /**

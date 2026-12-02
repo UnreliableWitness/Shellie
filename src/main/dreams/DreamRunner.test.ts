@@ -1283,6 +1283,64 @@ describe('DreamRunner with a brain', () => {
     expect(show(brain, 'rev-parse', out.result.brain!.branch)).toBe(brainHead);
   });
 
+  it('keeps a conflict whose claim b names a repo file, and drops only a misshapen proposal', async () => {
+    const out = await withBrain([
+      {
+        sessionId: 'ses_p',
+        edits: { '.apm/rules/a.md': 'A\n' },
+        report: report(
+          proposal('Rule A', '.apm/rules/a.md'),
+          {
+            kind: 'conflict',
+            title: 'Rounding differs from the SOW',
+            why: 'The code rounds per line.',
+            evidence: [
+              // As a model may write it: upper case.
+              {
+                task: 't1',
+                date: '2026-11-19',
+                quote: '',
+                commit: COMMIT.toUpperCase(),
+              },
+            ],
+            files: [],
+            conflict: {
+              page: 'wiki/billing.md',
+              question: 'Are invoices rounded per line or in total?',
+              claims: {
+                a: {
+                  page: 'wiki/billing.md',
+                  quote: 'Rounded in total',
+                  source: 'sources/sow.md',
+                  date: null,
+                },
+                b: {
+                  page: 'src/billing.ts',
+                  quote: 'Rounded per line',
+                  source: 't1',
+                  date: null,
+                },
+              },
+              suggestion: null,
+            },
+          },
+          { ...proposal('Odd one', '.apm/rules/a.md'), kind: 'new-thing' },
+        ),
+      },
+      { sessionId: 'ses_c', verdicts: ['pass', 'pass', 'pass'] },
+    ]).dream(repoArg(), opts());
+    if (out.outcome !== 'proposed') throw new Error(JSON.stringify(out));
+    expect(out.result.proposals.map((p) => [p.title, p.target])).toEqual([
+      ['Rule A', 'repo'],
+      ['Rounding differs from the SOW', 'brain'],
+    ]);
+    expect(out.result.proposals[1].conflict?.claims.b.page).toBe(
+      'src/billing.ts',
+    );
+    expect(out.result.proposals[1].evidence[0].who).toBe('commit');
+    expect(out.result.removedByCheck).toBe(1);
+  });
+
   it('a brain-only catch-up makes no repo proposal and sets brainSince', async () => {
     pick = { merged: {}, brain: true, catchUp: true };
     const out = await withBrain([

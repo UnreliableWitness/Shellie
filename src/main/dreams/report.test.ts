@@ -68,6 +68,41 @@ describe('readReport', () => {
     expect(r.proposals[0].evidence[0].task).toBe('t 1');
     expect(r.proposals[0].evidence[0].quote).toBe('q\nq');
     expect(r.sightings[0].note).toBe('n m');
+    expect(r.dropped).toBe(0);
+  });
+  it('drops a misshapen proposal, not the report', async () => {
+    await fs.writeFile(
+      path.join(dir, 'report.json'),
+      JSON.stringify({
+        proposals: [
+          proposal({ title: 'good' }),
+          { ...proposal({ title: 'bad kind' }), kind: 'new-thing' },
+          proposal({ title: 'x'.repeat(201) }),
+          {
+            ...proposal({ kind: 'conflict', files: [] }),
+            conflict: { page: 'wiki/a.md', question: 'q' },
+          },
+          proposal({ title: 'good too', files: ['/abs.md'] }),
+          proposal({ title: 'last' }),
+        ],
+        sightings: [],
+      }),
+    );
+    const r = await readReport(dir);
+    expect(r.proposals.map((p) => p.title)).toEqual(['good', 'last']);
+    expect(r.dropped).toBe(4);
+  });
+  it('reads at most 10 proposals and counts the rest as dropped', async () => {
+    await fs.writeFile(
+      path.join(dir, 'report.json'),
+      JSON.stringify({
+        proposals: Array.from({ length: 12 }, () => proposal()),
+        sightings: [],
+      }),
+    );
+    const r = await readReport(dir);
+    expect(r.proposals).toHaveLength(10);
+    expect(r.dropped).toBe(2);
   });
 });
 
@@ -351,17 +386,34 @@ describe('brain proposals', () => {
       expect(r.data.proposals[0].evidence[0].quote).toBe('');
     }
   });
-  it('refuses a commit that is not hex', () => {
+  it.each([['not-a-sha'], [''], [null], [42]])(
+    'treats commit %j as no commit, keeping the item',
+    (commit) => {
+      const r = DreamReportSchema.safeParse(
+        report([
+          proposal({
+            evidence: [{ task: 't1', date: 'd', quote: 'q', commit } as never],
+          }),
+        ]),
+      );
+      expect(r.success).toBe(true);
+      if (r.success) {
+        expect(r.data.proposals[0].evidence[0].commit).toBeUndefined();
+        expect(r.data.proposals[0].evidence[0].quote).toBe('q');
+      }
+    },
+  );
+  it('lowercases an uppercase commit', () => {
     const r = DreamReportSchema.safeParse(
       report([
         proposal({
           evidence: [
-            { task: 't1', date: 'd', quote: '', commit: 'not-a-sha' } as never,
+            { task: 't1', date: 'd', quote: '', commit: 'ABCDEF1' } as never,
           ],
         }),
       ]),
     );
-    expect(r.success).toBe(false);
+    expect(r.success && r.data.proposals[0].evidence[0].commit).toBe('abcdef1');
   });
   it('groups brain and repo proposals apart with their own caps', () => {
     const repo = [1, 2, 3, 4].map((i) =>
@@ -405,7 +457,52 @@ describe('brain proposals', () => {
     expect(bad('../wiki/x.md')).toBe(false);
     expect(bad('wiki/../x.md')).toBe(false);
     expect(bad('/wiki/x.md')).toBe(false);
-    expect(bad('src/code.ts')).toBe(false);
+    expect(bad('C:\\x.ts')).toBe(false);
+    const withA = (page: string) =>
+      DreamReportSchema.safeParse(
+        report([
+          proposal({
+            kind: 'conflict',
+            files: [],
+            conflict: {
+              ...conflict,
+              claims: { ...conflict.claims, a: { ...conflict.claims.a, page } },
+            },
+          }),
+        ]),
+      ).success;
+    expect(withA('src/code.ts')).toBe(false);
+    expect(
+      DreamReportSchema.safeParse(
+        report([
+          proposal({
+            kind: 'conflict',
+            files: [],
+            conflict: { ...conflict, page: 'src/code.ts' },
+          }),
+        ]),
+      ).success,
+    ).toBe(false);
+  });
+  it('lets claim b name a repo file, as the prompt says', () => {
+    const r = DreamReportSchema.safeParse(
+      report([
+        proposal({
+          kind: 'conflict',
+          files: [],
+          conflict: {
+            ...conflict,
+            claims: {
+              ...conflict.claims,
+              b: { ...conflict.claims.b, page: './src\\exportClient.ts' },
+            },
+          },
+        }),
+      ]),
+    );
+    expect(r.success && r.data.proposals[0].conflict?.claims.b.page).toBe(
+      'src/exportClient.ts',
+    );
   });
   it('never merges a conflict with another proposal', () => {
     const r = groupProposals(

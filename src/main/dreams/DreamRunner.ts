@@ -514,8 +514,11 @@ export class DreamRunner {
       ? groupProposals(heard, brainSplit.allowed, true, { target: 'brain' })
       : null;
     const brainGroups = (brainGrouped?.groups ?? []).map(withEvidence);
+    // A misshapen proposal the report left out counts as removed too.
     m.removedByCheck =
-      grouped.removedByCheck + (brainGrouped?.removedByCheck ?? 0);
+      grouped.removedByCheck +
+      (brainGrouped?.removedByCheck ?? 0) +
+      (checked.dropped ?? 0);
     await step(REASON.undo, () =>
       git.discardPaths(
         m.worktree,
