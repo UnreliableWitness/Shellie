@@ -70,6 +70,7 @@ import {
   remadeCommit,
   removeDream,
   unattendedConfig,
+  brainGitConfig,
 } from './dreamGit';
 import {
   dreamCall,
@@ -984,7 +985,8 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     const home = b ? brainMade(r)?.dir : repo.path;
     if (!home || !(await workable(r, p, dir, worktree))) return ASK.gone;
     const wt = b ? b.worktreePath : r.worktreePath;
-    const config = unattendedConfig(path.join(dir, 'hooks'));
+    const hooked = unattendedConfig(path.join(dir, 'hooks'));
+    const config = b ? brainGitConfig(hooked) : hooked;
     const said = await readNote(r.dataDir);
     // Allowed at the start and still at the end, as in a dream.
     const still = new Set(a.brain ? brainFoldersOf(repo) : foldersOf(repo));

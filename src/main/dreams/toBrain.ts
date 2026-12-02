@@ -33,7 +33,12 @@ import {
 import { withBrainLock, writeState } from '../brain/state';
 import { pathExists } from '../fsRetry';
 import { configFlags, type GitClient } from '../services/GitClient';
-import { authorConfig, commitSubject, unattendedConfig } from './dreamGit';
+import {
+  authorConfig,
+  brainGitConfig,
+  commitSubject,
+  unattendedConfig,
+} from './dreamGit';
 import { conflictText } from './report';
 
 export const TO_BRAIN = {
@@ -188,10 +193,12 @@ export async function addToBrain(
           const hooks = path.join(path.dirname(part.worktreePath), 'hooks');
           await fs.mkdir(hooks, { recursive: true });
           const base = unattendedConfig(hooks);
-          const c = configFlags([
-            ...base,
-            ...(await authorConfig(d.git, dir, base)),
-          ]);
+          const c = configFlags(
+            brainGitConfig([
+              ...base,
+              ...(await authorConfig(d.git, dir, base)),
+            ]),
+          );
           g = (args) => d.git.run(dir, [...c, ...args]);
           head = (await g(['rev-parse', 'HEAD'])).trim();
         } catch (e) {

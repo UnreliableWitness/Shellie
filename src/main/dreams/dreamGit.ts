@@ -37,6 +37,16 @@ export const unattendedConfig = (emptyHooksDir: string): string[] => [
   'core.longpaths=true',
 ];
 
+/**
+ * The same settings for a git call in the brain or its dream worktree. The brain's pages stay byte-identical (the diff
+ * and `git apply --index` Add to the brain runs, the commits): on Windows, where git has core.autocrlf=true, a page
+ * put back or checked out would come back with CRLF. Never for the repo's own worktree.
+ */
+export const brainGitConfig = (config: string[]): string[] => [
+  ...config,
+  'core.autocrlf=false',
+];
+
 /** The local calendar date of `ms`, `YYYY-MM-DD`. */
 export const dreamDate = (ms: number): string => dayKey(new Date(ms));
 

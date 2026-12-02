@@ -38,6 +38,7 @@ import {
   sameSnapshot,
   snapshot,
   unattendedConfig,
+  brainGitConfig,
   writeChangesDiff,
   type DreamMade,
 } from './dreamGit';
@@ -368,22 +369,25 @@ export class DreamRunner {
     m.worktree = await fs.realpath(worktree);
     m.made = { ...m.made, branch: m.branch, worktree: m.worktree };
     m.dataDir = await fs.realpath(path.join(dir, 'data'));
-    const brainBase = m.brain ? await this.addBrain(m, dir, config) : '';
+    const brainBase = m.brain
+      ? await this.addBrain(m, dir, brainGitConfig(config))
+      : '';
     // Picked before the run: the pages the dream writes cite it; Shellie writes it on Add to the brain.
     const note = `sources/${dreamDate(m.startedAt)}-dream-${slugify(m.repo.name)}-${m.id}.md`;
     const brainPrompt = m.brain
       ? { dir: m.brainWorktree, note, name: m.brain.name }
       : null;
     await writeMaterial(m.dataDir, m.material, d.store.repo(m.repo.id));
-    const changesOf = (worktree: string, reason: string) =>
+    const brainConfig = brainGitConfig(config);
+    const changesOf = (worktree: string, reason: string, c = config) =>
       step(reason, async () => {
-        const paths = await changedPaths(git, worktree, config);
+        const paths = await changedPaths(git, worktree, c);
         return { paths, snap: await snapshot(worktree, paths) };
       });
     const changes = () => changesOf(m.worktree, REASON.changes);
     const brainChanges = () =>
       m.brain
-        ? changesOf(m.brainWorktree, REASON.brainChanges)
+        ? changesOf(m.brainWorktree, REASON.brainChanges, brainConfig)
         : Promise.resolve(null);
     const prompt = {
       dataDir: m.dataDir,
@@ -416,7 +420,7 @@ export class DreamRunner {
           base: brainBase,
           file: path.join(m.dataDir, 'brain-changes.diff'),
           index: path.join(dir, 'brain-changes.index'),
-          config,
+          config: brainConfig,
           paths: brainBefore.paths,
         }),
       );
@@ -489,7 +493,7 @@ export class DreamRunner {
           await addedLines(git, m.brainWorktree, {
             base: brainBase,
             file: f,
-            config,
+            config: brainConfig,
           }),
         ).length > 0
       )
@@ -551,7 +555,7 @@ export class DreamRunner {
           m.brainWorktree,
           brainBase,
           [...brainSplit.outside, ...brainGrouped.unlisted],
-          config,
+          brainConfig,
         ),
       );
     if (groups.length === 0 && brainGroups.length === 0)
@@ -606,7 +610,7 @@ export class DreamRunner {
           files: g.files,
           subject: brainCommitSubject(g.title),
           body: COMMIT_BODY,
-          config,
+          config: brainConfig,
         }),
       );
       proposals.push({ ...base, files: g.files, commit });
@@ -617,7 +621,7 @@ export class DreamRunner {
         git,
         m.repo.path,
         { dir: null, worktree: null, branch: null, brain: m.made.brain },
-        config,
+        brainConfig,
       ).catch(() => undefined);
       m.made = { ...m.made, brain: null };
     }

@@ -973,6 +973,8 @@ describe('DreamRunner with a brain', () => {
   beforeEach(async () => {
     brain = path.join(root, 'brain');
     await scaffoldBrain(new GitClient(), brain, 'Portal');
+    // As on a Windows runner: the brain's own git calls must not turn its pages into CRLF.
+    git(brain, 'config', 'core.autocrlf', 'true');
     brainHead = show(brain, 'rev-parse', 'HEAD');
     pick = { merged: {}, brain: true, catchUp: false };
     tasks = [
