@@ -263,5 +263,20 @@ describe('adjustPrompt for a brain proposal', () => {
     expect(text).not.toContain('relative to the repo root');
     expect(text).not.toContain('allowed folders');
     expect(text).not.toContain('at most');
+    expect(text).toContain("The repo's files (the repo worktree");
+  });
+  it('without the repo worktree, reads the brain and the data only', () => {
+    const t = adjustPrompt({
+      dataDir: '/data/dreams/d1',
+      folders: ['wiki'],
+      proposal: { title: 'Billing', why: 'W', files: ['wiki/billing.md'] },
+      ask: 'Say per invoice',
+      brain: withBrain.brain,
+      noRepo: true,
+    });
+    expect(t).not.toContain("The repo's files");
+    expect(t).toContain(
+      "What you may read:\n- The brain's pages at /data/dreams/d1/brain",
+    );
   });
 });

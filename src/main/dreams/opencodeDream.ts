@@ -110,11 +110,15 @@ function dreamPermission(
     readOnlyWorktree || brainPagesOnly
       ? {}
       : { '**': 'allow', '../**': 'deny', '?:/**': 'deny', '//**': 'deny' };
-  // The brain's pages only: its sources, index, log, schema and own folders are Shellie's to write.
-  const brainRules =
-    brainWorktree && !readOnlyWorktree
+  // The brain's pages only: its sources, index, log, schema and own folders are Shellie's to write. An ask about a
+  // brain proposal without the repo's worktree runs in the brain's worktree itself: its `wiki/`.
+  const brainRules = readOnlyWorktree
+    ? {}
+    : brainWorktree
       ? { [`${rel(brainWorktree)}/wiki/**`]: 'allow' }
-      : {};
+      : brainPagesOnly
+        ? { 'wiki/**': 'allow' }
+        : {};
   return {
     '*': 'deny',
     read: 'allow',
@@ -212,7 +216,10 @@ export function dreamEnv(
     readOnlyWorktree?: boolean;
     /** The brain's worktree of the dream, beside the worktree: read, and its `wiki/` written. */
     brainWorktree?: string;
-    /** An ask about a brain proposal: the brain's `wiki/` and the data folder written, nothing in the worktree. */
+    /**
+     * An ask about a brain proposal: the brain's `wiki/` and the data folder written, nothing else. Without
+     * `brainWorktree` the worktree is the brain's own, and its `wiki/` is what may be written.
+     */
     brainPagesOnly?: boolean;
   },
 ): Record<string, string> {

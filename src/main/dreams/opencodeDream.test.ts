@@ -364,6 +364,30 @@ describe('dreamEnv', () => {
     expect(decide(permission, 'read', 'src/a.ts')).toBe('allow');
   });
 
+  it('an ask in the brain’s own worktree may edit its wiki pages and the data folder only', () => {
+    const { permission } = config({ worktree: BRAIN, brainPagesOnly: true });
+    const edit = permission.edit as Rules;
+    expect(
+      Object.entries(edit)
+        .filter(([, v]) => v === 'allow')
+        .map(([k]) => k)
+        .sort(),
+    ).toEqual(['../data/**', 'wiki/**']);
+    for (const p of ['wiki/x.md', 'wiki/decisions/a.md', '../data/adjust.json'])
+      expect(decide(permission, 'edit', p), p).toBe('allow');
+    for (const p of [
+      'index.md',
+      'log.md',
+      'sources/y.md',
+      'brain/conflicts.json',
+      'book.json',
+      'wiki/opencode.json',
+      'wiki/hooks/x',
+      '../worktree/README.md',
+    ])
+      expect(decide(permission, 'edit', p), p).toBe('deny');
+  });
+
   it('opens no brain without a brain worktree', () => {
     const { permission } = config();
     expect(decide(permission, 'external_directory', `${BRAIN}/wiki/x.md`)).toBe(

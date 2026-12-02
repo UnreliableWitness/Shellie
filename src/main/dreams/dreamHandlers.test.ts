@@ -3310,6 +3310,7 @@ describe('the brain side of a dream', () => {
       const a = api();
       await ask(a);
       const changedTo = p4().commit;
+      const brainHead = git(brainDir, 'rev-parse', 'HEAD');
       await a.handlers['dream:adjustUndo']('r1', 'p4');
       expect(p4().commit).toBe(r.proposals[3].commit);
       expect(brainFile(r)).toBe(page('Per line'));
@@ -3320,10 +3321,87 @@ describe('the brain side of a dream', () => {
       await a.handlers['dream:adjustRedo']('r1', 'p4');
       expect(p4().commit).toBe(changedTo);
       expect(brainFile(r)).toBe(page('Per invoice'));
-      // The repo's branch was not touched.
+      // The brain's own HEAD and the repo's branch were not touched.
+      expect(git(brainDir, 'rev-parse', 'HEAD')).toBe(brainHead);
       expect(
         git(repoPath, 'rev-list', '--count', `${r.baseSha}..${BRANCH}`).trim(),
       ).toBe('3');
+    });
+
+    it('after Open as task an ask on a brain proposal runs in the brain worktree and changes only wiki pages; undo and redo work', async () => {
+      const r = await withBrain({ text: page('Per line') });
+      const a = api();
+      await a.handlers['dream:openAsTask']('r1');
+      expect(existsSync(r.worktreePath)).toBe(false);
+      const head = git(brainDir, 'rev-parse', 'HEAD');
+      agent((brain, data) => {
+        writeFileSync(path.join(brain, 'wiki/billing.md'), page('Per invoice'));
+        writeFileSync(path.join(brain, 'log.md'), 'mine now\n');
+        note(data, { note: 'Said per invoice.' });
+      });
+      await ask(a);
+      expect(opts[0].cwd).toBe(r.brain!.worktreePath);
+      const edit = (
+        JSON.parse(opts[0].env.OPENCODE_CONFIG_CONTENT).permission as {
+          edit: Record<string, string>;
+        }
+      ).edit;
+      expect(
+        Object.entries(edit)
+          .filter(([, v]) => v === 'allow')
+          .map(([k]) => k)
+          .sort(),
+      ).toEqual(['../data/**', 'wiki/**']);
+      expect(opts[0].input).not.toContain("The repo's files");
+      const p = p4();
+      expect(p.commit).not.toBe(r.proposals[3].commit);
+      expect(p.adjustments![0]).toMatchObject({
+        outcome: 'changed',
+        reverted: ['log.md'],
+      });
+      expect(brainFile(r)).toBe(page('Per invoice'));
+      expect(dirty(r.brain!.worktreePath)).toBe('');
+      expect(existsSync(r.worktreePath)).toBe(false);
+
+      await a.handlers['dream:adjustUndo']('r1', 'p4');
+      expect(p4().commit).toBe(r.proposals[3].commit);
+      expect(brainFile(r)).toBe(page('Per line'));
+      await a.handlers['dream:adjustRedo']('r1', 'p4');
+      expect(p4().commit).toBe(p.commit);
+      expect(brainFile(r)).toBe(page('Per invoice'));
+      expect(git(brainDir, 'rev-parse', 'HEAD')).toBe(head);
+
+      // Add to the brain takes the changed page, and the dream closes.
+      await a.taskLink.taskCreated(DREAM_ID, 'r1', 'dream-task');
+      expect(await a.handlers['dream:toBrain']('r1')).toEqual({
+        added: 1,
+        skipped: 0,
+      });
+      expect(store.repo('r1').result).toBeNull();
+      expect(
+        readFileSync(path.join(brainDir, 'wiki', 'billing.md'), 'utf8'),
+      ).toBe(page('Per invoice'));
+    });
+
+    it('undo and asks are refused once the proposal’s side is done', async () => {
+      await withBrain({ text: page('Per line') });
+      agent((brain, data) => {
+        writeFileSync(path.join(brain, 'wiki/billing.md'), page('Per order'));
+        note(data, { note: 'Changed.' });
+      });
+      const a = api();
+      await ask(a);
+      // The repo's side is sent while the brain's waits: its proposals are done.
+      await a.publish('r1', async () => ({ as: 'pushed' }));
+      await expect(a.handlers['dream:adjustUndo']('r1', 'p2')).rejects.toThrow(
+        /^This proposal can no longer be changed$/,
+      );
+      await expect(
+        a.handlers['dream:adjust']('r1', 'p2', 'shorter'),
+      ).rejects.toThrow(/^This proposal can no longer be changed$/);
+      // The brain's page still waits: its ask can be taken back.
+      await a.handlers['dream:adjustUndo']('r1', 'p4');
+      expect(brainFile(store.repo('r1').result!)).toBe(page('Per line'));
     });
 
     it('an ask clears skipped', async () => {
