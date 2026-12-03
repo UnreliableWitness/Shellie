@@ -27,6 +27,11 @@ const MAX_JOBS = 50;
 const JOB_TIMEOUT_MS = 600_000;
 /** A long read is read from many pages and written in one go: it gets twice the time of another job. */
 const WRITE_TIMEOUT_MS = 1_200_000;
+/**
+ * A /sync reads every source captured since the last one into the wiki: the first over a whole Azure DevOps wiki ran
+ * past 10 minutes and was cut off each time, so a share waiting on it never went (2026-12-03). An hour, as a guard.
+ */
+const SYNC_TIMEOUT_MS = 3_600_000;
 
 function brainJobFlags(model: BrainModel): string[] {
   return [
@@ -598,7 +603,12 @@ export class BrainJobRunner {
   ): Promise<void> {
     const d = this.deps;
     const timeoutMs =
-      d.timeoutMs ?? (job.kind === 'write' ? WRITE_TIMEOUT_MS : JOB_TIMEOUT_MS);
+      d.timeoutMs ??
+      (job.kind === 'write'
+        ? WRITE_TIMEOUT_MS
+        : job.kind === 'sync'
+          ? SYNC_TIMEOUT_MS
+          : JOB_TIMEOUT_MS);
     let result: string;
     let sessionId: string | null;
     if (job.agent === 'opencode') {

@@ -741,7 +741,8 @@ describe('jobs on the brain agent', () => {
       '/write chapter:Orders',
       '/sync',
     ]);
-    expect(timeouts).toEqual([1_200_000, 600_000]);
+    // A sync gets an hour: the first over a whole wiki runs long.
+    expect(timeouts).toEqual([1_200_000, 3_600_000]);
     expect(committed).toEqual([
       'Brain: write chapter:Orders <- chapter:Orders',
       'Brain: sync <- undefined',
