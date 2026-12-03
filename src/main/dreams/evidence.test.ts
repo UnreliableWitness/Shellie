@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { TurnAt } from '../sessions/claudeTranscript';
 import { DreamEvidenceSchema } from '../../shared/dreams';
 import { cleanQuote, commitWho, quoteWho } from './evidence';
-import type { TaskSessions } from './material';
+import type { Material } from './material';
+
+type Task = Material['tasks'][number];
 
 const turn = (who: TurnAt['who'], text: string): TurnAt => ({
   who,
@@ -167,14 +169,17 @@ describe('commitWho', () => {
   const A = 'a'.repeat(40);
   const B = `abc${'1'.repeat(37)}`;
   const MERGE = 'f'.repeat(40);
-  const withCode = (code: TaskSessions['code']): TaskSessions => ({
+  const withCode = (code: Task['code']): Task => ({
     taskId: 't1',
     label: 'Task 1',
     workItemId: null,
     createdAt: '2026-11-19T10:00:00.000Z',
     agents: ['opencode'],
     sessions: [],
+    merge: code && { mergeSha: code.mergeSha, range: '' },
     code,
+    newSince: null,
+    why: ['merged'],
   });
   const task = withCode({
     mergeSha: MERGE,

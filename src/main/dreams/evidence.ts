@@ -6,7 +6,7 @@
 import type { DreamEvidence, DreamEvidenceWho } from '../../shared/dreams';
 import type { TurnAt } from '../sessions/claudeTranscript';
 import { oneLine } from '../../shared/text';
-import type { TaskSessions } from './material';
+import type { Material } from './material';
 
 /** A digest's speaker label (`**Developer:**`, `**Claude:**`, `**Agent:**`), as `sessionDigest` writes it. */
 const LABEL = /\*\*(?:Developer|Claude|Agent):\*\*/;
@@ -96,7 +96,7 @@ const MERGE_SUBJECT = 'The merge of the task';
  */
 export function commitWho(
   sha: string,
-  task: Pick<TaskSessions, 'code'>,
+  task: Pick<Material['tasks'][number], 'code'>,
 ): DreamEvidence['commit'] | null {
   const want = sha.trim().toLowerCase();
   if (!task.code || !/^[0-9a-f]{7,40}$/.test(want)) return null;

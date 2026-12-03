@@ -23,6 +23,7 @@ import {
 import { DreamStore } from './DreamStore';
 import { DreamRunner, type DreamRunnerDeps } from './DreamRunner';
 import type { TaskSessions } from './material';
+import type { TaskCode } from './taskCode';
 
 const MODEL = 'zai/glm-5';
 /** Local noon on 2026-11-20: the dream date is the local date. */
@@ -35,7 +36,7 @@ const task = (id: string): TaskSessions => ({
   workItemId: 7,
   createdAt: '2026-11-19T10:00:00.000Z',
   agents: ['opencode'],
-  code: null,
+  merge: null,
   sessions: [
     [
       { who: 'Developer', text: 'use the helper', at: NOW - 5000 },
@@ -83,6 +84,8 @@ let fake: ReturnType<typeof fakeOpencode> | null = null;
 let models: Record<string, string[]>;
 let limited: boolean;
 let tasks: TaskSessions[];
+/** The code `readCode` gives per merge sha; a merge without one fails to read. */
+let codes: Record<string, TaskCode>;
 
 beforeEach(async () => {
   repo = makeRepo();
@@ -100,6 +103,7 @@ beforeEach(async () => {
   models = {};
   limited = false;
   tasks = [task('t1')];
+  codes = {};
 });
 
 afterEach(() => {
@@ -120,6 +124,11 @@ function runner(runs: FakeRun[], over: Partial<DreamRunnerDeps> = {}) {
     store,
     dreamsDir,
     sessionsOf: async () => tasks,
+    readCode: async (_repoPath, _config, merge) => {
+      const c = codes[merge.mergeSha];
+      if (!c) throw new Error('git failed');
+      return c;
+    },
     sessionModels: (id) => models[id] ?? [MODEL],
     dreamTokens: () => 1234,
     baseBranch: async () => 'main',
@@ -977,19 +986,15 @@ describe('DreamRunner with a brain', () => {
     git(brain, 'config', 'core.autocrlf', 'true');
     brainHead = show(brain, 'rev-parse', 'HEAD');
     pick = { merged: {}, brain: true, catchUp: false };
-    tasks = [
-      {
-        ...task('t1'),
-        code: {
-          mergeSha: MERGE,
-          commits: [
-            { sha: COMMIT, subject: 'Round invoices per line', date: DATE },
-          ],
-          stat: '',
-          diff: '',
-        },
-      },
-    ];
+    tasks = [{ ...task('t1'), merge: { mergeSha: MERGE, range: 'a..b' } }];
+    codes[MERGE] = {
+      mergeSha: MERGE,
+      commits: [
+        { sha: COMMIT, subject: 'Round invoices per line', date: DATE },
+      ],
+      stat: '',
+      diff: '',
+    };
   });
 
   const withBrain = (runs: FakeRun[], over: Partial<DreamRunnerDeps> = {}) =>
@@ -1465,6 +1470,50 @@ describe('DreamRunner with a brain', () => {
     // The rules side was not read: its turns stay material for a later dream.
     expect(state.covered).toEqual({});
     expect(state.merged).toEqual({ t1: MERGE });
+  });
+
+  it('reads the code of the picked tasks only, and writes their code files', async () => {
+    tasks = Array.from({ length: 25 }, (_, i) => ({
+      ...task(`t${i}`),
+      merge: { mergeSha: `m${i}`, range: `b${i}..m${i}` },
+    }));
+    for (let i = 0; i < 25; i++)
+      codes[`m${i}`] = {
+        mergeSha: `m${i}`,
+        commits: [{ sha: `c${i}`, subject: `Work ${i}`, date: DATE }],
+        stat: ` f${i}.ts | 1 +`,
+        diff: `+line ${i}\n`,
+      };
+    const read: string[] = [];
+    const out = await withBrain(twoProposals(), {
+      readCode: async (_p, _c, merge) => {
+        read.push(merge.range);
+        return codes[merge.mergeSha];
+      },
+    }).dream(repoArg(), opts());
+    if (out.outcome !== 'proposed') throw new Error(out.outcome);
+    expect(read).toHaveLength(20);
+    const files = readdirSync(path.join(out.result.dataDir, 'tasks')).filter(
+      (f) => f.endsWith('.code.md'),
+    );
+    expect(files).toHaveLength(20);
+    const first = readFileSync(
+      path.join(out.result.dataDir, 'tasks', 't0.code.md'),
+      'utf8',
+    );
+    expect(first).toContain('Merged as m0.');
+    expect(first).toContain('Work 0');
+    expect(first).toContain('+line 0');
+  });
+
+  it('a merge whose code cannot be read is written without it and not marked', async () => {
+    delete codes[MERGE];
+    const out = await withBrain(twoProposals()).dream(repoArg(), opts());
+    if (out.outcome !== 'proposed') throw new Error(out.outcome);
+    expect(
+      existsSync(path.join(out.result.dataDir, 'tasks', 't1.code.md')),
+    ).toBe(false);
+    expect(store.repo('r1').merged).toEqual({});
   });
 
   it('without a brain the dream is as before', async () => {
