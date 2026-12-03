@@ -1242,6 +1242,8 @@ async function boot(): Promise<void> {
     const brainRunner = new BrainJobRunner({
       ...brainRunDeps,
       discard: (id) => discardJobOutput(git, brainOf(id).path),
+      progress: (brainId, jobId, p) =>
+        broadcast('brain:jobProgress', { brainId, jobId, ...p }),
       commit: async (id, message, job) => {
         const b = brainOf(id);
         // Before the commit, so what a long read was written from is part of it.

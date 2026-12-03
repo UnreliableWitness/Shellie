@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import type { BrainView } from '../../../shared/brain';
+import { SYNC_TIMEOUT_MS, type BrainView } from '../../../shared/brain';
 import type { BrainHome, ShareStep } from '../../../shared/brainShare';
 import { errorMessage } from '../../../shared/errors';
 import { api } from '../../api';
 import { useStore } from '../../store';
+import { plural } from '../../../shared/text';
+import { AskSteps } from '../ask/AskSteps';
 import { CopyField } from './CopyField';
+import { stepCount, useJobProgress } from './jobProgress';
 import { orgName } from './sharing';
 
 type Where = 'company' | 'customer' | 'repo';
@@ -61,6 +64,7 @@ const mmss = (ms: number) => {
 
 /** What the sync a share waits on is doing: queued, running and for how long, or paused by the daily token cap. */
 function SyncLine({ brain }: { brain: BrainView }) {
+  const progress = useJobProgress(brain.id);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -106,13 +110,28 @@ function SyncLine({ brain }: { brain: BrainView }) {
   const running = brain.jobs.find(
     (j) => j.status === 'running' && j.kind !== 'sync',
   );
+  if (job?.status === 'running') {
+    const p = progress.get(job.id);
+    const steps = stepCount(p);
+    return (
+      <div className="small">
+        <div className="muted">
+          The sync is running
+          {job.startedAt && ` · ${mmss(now - Date.parse(job.startedAt))}`} of at
+          most {mmss(SYNC_TIMEOUT_MS)}
+          {steps > 0 && ` · ${plural(steps, 'step')}`}. It reads every source
+          added since the last sync into the wiki pages; a whole wiki takes a
+          while.
+        </div>
+        {p && p.steps.length > 0 && <AskSteps steps={p.steps.slice(-5)} />}
+      </div>
+    );
+  }
   const text = !job
     ? 'Waiting for the sync to start'
-    : job.status === 'running'
-      ? `The sync is running${job.startedAt ? ` · ${mmss(now - Date.parse(job.startedAt))}` : ''}. A large brain can take several minutes.`
-      : running
-        ? 'The sync is queued behind a job that is running now'
-        : 'The sync is queued';
+    : running
+      ? `The sync is queued behind the ${running.kind} that is running now`
+      : 'The sync is queued';
   return <div className="small muted">{text}</div>;
 }
 

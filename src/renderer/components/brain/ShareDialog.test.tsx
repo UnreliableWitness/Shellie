@@ -530,4 +530,22 @@ describe('ShareDialog', () => {
     ).toBeInTheDocument();
     expect(a.calls.filter((c) => c.channel === 'brain:share')).toHaveLength(1);
   });
+
+  it('shows the steps of the running sync it waits on', async () => {
+    const { a } = await syncFirst(() => ({ status: 'syncing' as const }));
+    act(() =>
+      a.emit('brain:jobProgress', {
+        brainId: 'b1',
+        jobId: 's',
+        steps: [
+          { kind: 'read', label: 'Read sources/wiki/Setup.md' },
+          { kind: 'edit', label: 'Edited wiki/setup.md' },
+        ],
+        earlier: 10,
+        text: '',
+      }),
+    );
+    expect(await screen.findByText('Edited wiki/setup.md')).toBeInTheDocument();
+    expect(screen.getByText(/of at most 60:00 · 12 steps/)).toBeInTheDocument();
+  });
 });
