@@ -265,6 +265,28 @@ export function ShareDialog({
     }
   };
 
+  /** Redacts what the check found (main reads the values; they never come here), then shares again. */
+  const scrubFound = async (files: string[]) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api().invoke('brain:scrubFound', brain.id, files);
+      if (r.values === 0) {
+        setBusy(false);
+        setError(
+          'Nothing to scrub was found in those files any more. Share again, or open the files and look.',
+        );
+        return;
+      }
+    } catch (e) {
+      setBusy(false);
+      setError(errorMessage(e));
+      return;
+    }
+    setResult({ status: 'idle' });
+    await share();
+  };
+
   // A /sync was queued first: when it is done, ask once more; when it failed, say so and stop.
   const shareAgain = useRef(share);
   shareAgain.current = share;
@@ -445,6 +467,20 @@ export function ShareDialog({
                   </li>
                 ))}
               </ul>
+              <p className="muted">
+                Scrub them replaces each value the check found with REDACTED, in
+                these files and everywhere else in the brain, then shares. A
+                wiki page gets the value back when it changes in the wiki:
+                remove it there too.
+              </p>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={busy}
+                onClick={() => void scrubFound(result.files)}
+              >
+                Scrub them
+              </button>
             </div>
           )}
           {error && (

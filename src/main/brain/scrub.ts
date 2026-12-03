@@ -8,7 +8,7 @@ import { absPath } from './paths';
 import { brainReads, READS_RECORD, restampAfterScrub } from './reads';
 
 /** Shorter than this would redact half the brain by accident. */
-const SCRUB_MIN_LENGTH = 6;
+export const SCRUB_MIN_LENGTH = 6;
 /**
  * One token for text and for names, so a renamed file still matches the links and state keys that name it. No
  * brackets: git reads `[…]` in a pathspec as a glob.

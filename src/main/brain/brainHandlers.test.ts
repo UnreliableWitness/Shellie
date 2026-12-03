@@ -959,6 +959,36 @@ describe('brain handlers', () => {
     expect((await h['brain:read'](v.id, r.path)).text).toContain('REDACTED');
   });
 
+  it('scrubs what the secret check finds in the given files, everywhere in the brain', async () => {
+    const v = await h['brain:create'](NEW);
+    // As the wiki mirror writes them: a drop with a secret is refused.
+    const dir = brains.get(v.id)!.path;
+    const a = 'sources/wiki/Setup.md';
+    const b = 'wiki/setup.md';
+    await fs.mkdir(path.join(dir, 'sources/wiki'), { recursive: true });
+    await fs.writeFile(
+      path.join(dir, a),
+      'conn: Server=db;Password=Zx9!Qw7#Lk2p;\n',
+    );
+    await fs.writeFile(
+      path.join(dir, b),
+      '# Setup\n\nThe same one again: Zx9!Qw7#Lk2p\n',
+    );
+    expect(
+      await h['brain:scrubFound'](v.id, [a, '../outside.md', '/etc/x']),
+    ).toEqual({ values: 1, files: 2 });
+    expect(await fs.readFile(path.join(dir, a), 'utf8')).toContain(
+      'Password=REDACTED;',
+    );
+    expect(await fs.readFile(path.join(dir, b), 'utf8')).not.toContain(
+      'Zx9!Qw7#Lk2p',
+    );
+    expect(await h['brain:scrubFound'](v.id, [a])).toEqual({
+      values: 0,
+      files: 0,
+    });
+  });
+
   it('an archived brain refuses sources, jobs and refreshes until restored, and is no task brain', async () => {
     const v = await h['brain:create'](NEW);
     const archived = await h['brain:update'](v.id, { archived: true });
