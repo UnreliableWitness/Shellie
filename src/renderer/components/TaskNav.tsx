@@ -93,13 +93,26 @@ function useEdge(task: TaskView, signal: TaskSignal | null): RowEdge | null {
   return rowEdge(task, signal, { attention, working });
 }
 
-/** The glow itself; keyed by its kind so a new state starts its animation afresh (done flashes once). */
+/** How long one busy sweep takes (shell.css `.navglow-busy`). */
+const SWEEP_MS = 4500;
+
+/**
+ * The glow itself; keyed by its kind so a new state starts its animation afresh (done flashes once). The busy sweep
+ * takes its phase from the clock, so a row drawn again (busy flickering off and on) goes on where it was, not from the
+ * start, and every busy row sweeps together.
+ */
 function Edge({ edge }: { edge: RowEdge | null }) {
   if (!edge) return null;
+  return <Glow key={edge.kind} kind={edge.kind} />;
+}
+
+/** The phase is read once, when the glow mounts: changing the delay of a running animation would make it jump. */
+function Glow({ kind }: { kind: RowEdge['kind'] }) {
+  const [phase] = useState(() => Date.now() % SWEEP_MS);
   return (
     <span
-      key={edge.kind}
-      className={`navglow navglow-${edge.kind}`}
+      className={`navglow navglow-${kind}`}
+      style={kind === 'busy' ? { animationDelay: `-${phase}ms` } : undefined}
       aria-hidden="true"
     />
   );

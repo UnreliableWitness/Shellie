@@ -9,7 +9,7 @@ import {
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Repo, TaskView } from '../../shared/types';
 import { allCommands } from '../commands/registry';
 import { useStore } from '../store';
@@ -944,6 +944,26 @@ describe('TaskNav calm list', () => {
     expect(
       screen.getByRole('button', { name: /Checkout/ }).getAttribute('title'),
     ).not.toMatch(/CI failing/);
+  });
+
+  it('starts a busy sweep at the clock’s phase and keeps it when the row is drawn again', () => {
+    installFakeApi();
+    vi.spyOn(Date, 'now').mockReturnValue(10_000 * 4500 + 1234);
+    useStore.setState({
+      tasks: [{ ...tasks[0], status: 'finishing' }],
+      selectedTaskId: null,
+    });
+    render(<TaskNav />);
+    const glow = () => document.querySelector<HTMLElement>('.navglow-busy')!;
+    expect(glow().style.animationDelay).toBe('-1234ms');
+    vi.spyOn(Date, 'now').mockReturnValue(10_000 * 4500 + 3000);
+    act(() =>
+      useStore.setState({
+        tasks: [{ ...tasks[0], status: 'finishing', name: 'Renamed' }],
+      }),
+    );
+    expect(glow().style.animationDelay).toBe('-1234ms');
+    vi.restoreAllMocks();
   });
 
   it('marks a failed setup and a missing worktree folder in red', () => {

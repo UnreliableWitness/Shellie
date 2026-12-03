@@ -406,7 +406,8 @@ button.navmark:hover {
       color-mix(in srgb, var(--text) 7%, transparent) 50%,
       transparent 70%
     )
-    0 0 / 250% 100%;
+    0 0 / 250% 100% no-repeat;
+  /* The delay is set per row from the clock (TaskNav's Edge), so a row drawn again keeps the sweep where it was. */
   animation: navglow-sweep 4.5s linear infinite;
 }
 @keyframes navglow-warm {
@@ -426,12 +427,14 @@ button.navmark:hover {
     background-color: color-mix(in srgb, var(--link) 6%, transparent);
   }
 }
+/* One sheen (no tiling: a repeated copy crossed the row and jumped back mid-row at each loop). The image is 2.5 rows
+   wide with the sheen in its middle 40%; 117% starts it just left of the row, -17% ends it just past the right. */
 @keyframes navglow-sweep {
   from {
-    background-position: 120% 0;
+    background-position: 117% 0;
   }
   to {
-    background-position: -120% 0;
+    background-position: -17% 0;
   }
 }
 .ibtn.nav-discard:hover:not(:disabled) {
