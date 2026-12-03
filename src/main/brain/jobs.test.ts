@@ -123,7 +123,8 @@ describe('BrainJobRunner', () => {
     expect(calls[0].cmd.args).toEqual([
       '-p',
       '--output-format',
-      'json',
+      'stream-json',
+      '--verbose',
       '--model',
       'sonnet',
       '--permission-mode',
@@ -714,6 +715,39 @@ describe('jobs on the brain agent', () => {
     await idle(r, 'b1');
     expect(calls.map((c) => c.input)).toEqual(['/sync', '/sync book']);
     expect(commits.at(-1)?.[1]).toBe('Brain: sync');
+  });
+
+  it('tells the steps of a running job as its agent streams them, and takes the result from the stream', async () => {
+    const said: { jobId: string; labels: string[] }[] = [];
+    run = (async (
+      _cmd: unknown,
+      o: { onLine?: (l: string) => void; cwd: string },
+    ) => {
+      const call = (name: string, input: object) =>
+        JSON.stringify({
+          type: 'assistant',
+          message: { content: [{ type: 'tool_use', name, input }] },
+        });
+      const lines = [
+        call('Read', { file_path: `${o.cwd}/sources/wiki/Setup.md` }),
+        call('Edit', { file_path: `${o.cwd}/wiki/setup.md` }),
+        ok('s9'),
+      ];
+      for (const l of lines) o.onLine?.(l);
+      // The collected output may be cut short on a long run: the result line seen in the stream counts.
+      return lines.slice(0, 2).join('\n');
+    }) as never;
+    const r = runner({
+      progress: (_b, jobId, p) =>
+        said.push({ jobId, labels: p.steps.map((x) => x.label) }),
+    });
+    const job = r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    expect(r.jobs('b1')[0]).toMatchObject({ status: 'done', sessionId: 's9' });
+    expect(said[0]).toEqual({
+      jobId: job.id,
+      labels: ['Read sources/wiki/Setup.md'],
+    });
   });
 
   it('a write job keeps its target, runs on the prompt it is handed, gets twice the time, and its commit gets the job', async () => {

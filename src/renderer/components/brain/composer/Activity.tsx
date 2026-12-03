@@ -5,10 +5,12 @@ import {
   type BrainSourceRow,
   type BrainView,
 } from '../../../../shared/brain';
+import { plural } from '../../../../shared/text';
 import type { TerminalDef } from '../../../../shared/types';
 import { api, tryInvoke } from '../../../api';
 import { useStore } from '../../../store';
 import { openBrainTerminal, trackBrain } from '../brainActions';
+import { stepCount, useJobProgress } from '../jobProgress';
 import { writeLabel } from '../longReads';
 import { pagesChangedBy } from '../recent';
 import { activityRows, type ActivityRow } from './activityRows';
@@ -293,6 +295,9 @@ function ActivityLine({
             <span className="muted small"> · {modelLabel(job.model)}</span>
           )}
         </span>
+        {job?.status === 'running' && (
+          <LiveStep brainId={brain.id} jobId={job.id} />
+        )}
         {failed && reason && (
           <span className="brain-error small">{reason.text}</span>
         )}
@@ -351,5 +356,17 @@ function ActivityLine({
         </button>
       )}
     </li>
+  );
+}
+
+/** The newest step of a running job's agent, and how many it took so far. */
+function LiveStep({ brainId, jobId }: { brainId: string; jobId: string }) {
+  const p = useJobProgress(brainId).get(jobId);
+  const last = p?.steps.at(-1);
+  if (!p || !last) return null;
+  return (
+    <span className="muted small" role="status">
+      {plural(stepCount(p), 'step')} · {last.label}
+    </span>
   );
 }

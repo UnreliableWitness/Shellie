@@ -681,3 +681,9 @@ export type RefreshResult =
       warnings?: string[];
     }
   | { ok: false; message: string };
+
+/**
+ * How long a /sync may run. It reads every source captured since the last one into the wiki: the first over a whole
+ * Azure DevOps wiki ran past the 10 minutes other jobs get, and was cut off each time (2026-12-03). An hour, as a guard.
+ */
+export const SYNC_TIMEOUT_MS = 3_600_000;

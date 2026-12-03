@@ -5,6 +5,7 @@ import {
   brainTaskId,
   isBookJob,
   SOURCE_JOB_KINDS,
+  SYNC_TIMEOUT_MS,
   type BrainAgent,
   type BrainJob,
   type BrainJobKind,
@@ -18,6 +19,14 @@ import {
   ExitError,
   type runWithInput,
 } from '../services/prSummary';
+import type { AskProgress } from '../../shared/askProgress';
+import {
+  claudeEvent,
+  claudeStreamResult,
+  isClaudeResultLine,
+  opencodeStep,
+  progressLog,
+} from '../ask/steps';
 import { jobSubject } from './brainCommits';
 import { opencodeResultWithSession } from './opencodeResult';
 import { acquireLock, releaseLock, writeState } from './state';
@@ -27,17 +36,14 @@ const MAX_JOBS = 50;
 const JOB_TIMEOUT_MS = 600_000;
 /** A long read is read from many pages and written in one go: it gets twice the time of another job. */
 const WRITE_TIMEOUT_MS = 1_200_000;
-/**
- * A /sync reads every source captured since the last one into the wiki: the first over a whole Azure DevOps wiki ran
- * past 10 minutes and was cut off each time, so a share waiting on it never went (2026-12-03). An hour, as a guard.
- */
-const SYNC_TIMEOUT_MS = 3_600_000;
 
 function brainJobFlags(model: BrainModel): string[] {
   return [
     '-p',
+    // A stream of events, so the run's steps can be shown while it goes; the result is its last line.
     '--output-format',
-    'json',
+    'stream-json',
+    '--verbose',
     '--model',
     model,
     '--permission-mode',
@@ -151,6 +157,8 @@ export type BrainJobDeps = {
    * job's beforeJob would otherwise commit it as an outside edit). Runs with the lock held. Absent: nothing is done.
    */
   discard?: (brainId: string) => Promise<void>;
+  /** What a running job's agent is doing (its steps), at most once a second; absent: not told. */
+  progress?: (brainId: string, jobId: string, p: AskProgress) => void;
   /** Called when a held lock arms the retry timer (tests wait for it). */
   onLockRetry?: (brainId: string) => void;
   timeoutMs?: number;
@@ -611,39 +619,68 @@ export class BrainJobRunner {
           : JOB_TIMEOUT_MS);
     let result: string;
     let sessionId: string | null;
-    if (job.agent === 'opencode') {
-      const stdout = await d
-        .run(
-          d.platform.opencodeCommand(
-            undefined,
-            opencodeJobArgs(
-              job.kind,
-              opencodeModelArg(job.model) ?? d.opencodeModel(brainId),
+    let resultLine: string | null = null;
+    // The steps only: what the agent writes as it thinks is not shown.
+    const log = progressLog((p) => d.progress?.(brainId, job.id, p), {
+      everyMs: 1000,
+    });
+    try {
+      if (job.agent === 'opencode') {
+        const stdout = await d
+          .run(
+            d.platform.opencodeCommand(
+              undefined,
+              opencodeJobArgs(
+                job.kind,
+                opencodeModelArg(job.model) ?? d.opencodeModel(brainId),
+              ),
+            ),
+            {
+              cwd: dir,
+              input: opencodeInput(job.kind, input),
+              timeoutMs,
+              env: opencodeJobEnv(d.env(brainId)),
+              signal,
+              onLine: (line) => {
+                const step = opencodeStep(line, dir);
+                if (step) log.step(step);
+              },
+            },
+          )
+          .catch((e: unknown) => {
+            throw opencodeFailure(e);
+          });
+        ({ result, sessionId } = opencodeResultWithSession(stdout));
+      } else {
+        const stdout = await d.run(
+          d.platform.claudeCommand(
+            null,
+            brainJobFlags(
+              job.model && isBrainModel(job.model)
+                ? job.model
+                : d.model(brainId),
             ),
           ),
           {
             cwd: dir,
-            input: opencodeInput(job.kind, input),
+            input,
             timeoutMs,
-            env: opencodeJobEnv(d.env(brainId)),
+            env: d.env(brainId),
             signal,
+            onLine: (line) => {
+              // Kept as it passes: a long run prints more than the runner collects, and the result comes last.
+              if (isClaudeResultLine(line)) resultLine = line;
+              const step = claudeEvent(line, dir)?.step;
+              if (step) log.step(step);
+            },
           },
-        )
-        .catch((e: unknown) => {
-          throw opencodeFailure(e);
-        });
-      ({ result, sessionId } = opencodeResultWithSession(stdout));
-    } else {
-      const stdout = await d.run(
-        d.platform.claudeCommand(
-          null,
-          brainJobFlags(
-            job.model && isBrainModel(job.model) ? job.model : d.model(brainId),
-          ),
-        ),
-        { cwd: dir, input, timeoutMs, env: d.env(brainId), signal },
-      );
-      ({ result, sessionId } = claudeResultWithSession(stdout));
+        );
+        ({ result, sessionId } = resultLine
+          ? claudeResultWithSession(resultLine)
+          : claudeStreamResult(stdout));
+      }
+    } finally {
+      log.stop();
     }
     // Stopped as the run ended: nothing of it is kept.
     if (signal.aborted) throw new Error('stopped');

@@ -1187,6 +1187,8 @@ export type Events = {
     step: ShareStep;
     percent: number | null;
   };
+  /** What a running brain job's agent is doing (its steps so far), at most once a second per job; never kept. */
+  'brain:jobProgress': { brainId: string; jobId: string } & AskProgress;
   /** A `shellie://join?…` link was opened (macOS open-url, Windows argv); the renderer shows the join screen. */
   'brain:openJoin': { link: string };
   /** A dream started or ended, or what dreams remember or wait for changed; the renderer fetches `dream:get` again. */
