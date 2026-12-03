@@ -95,7 +95,7 @@ import { brainHealth } from './health';
 import { rebuildIndex } from './indexPage';
 import { listPageFiles, readPages } from './pages';
 import { brainReads, checkWriteTarget } from './reads';
-import { absPath, relUnder } from './paths';
+import { absPath, brainRel, relUnder } from './paths';
 import { refreshMirror, type MirrorAuth } from './mirror';
 import {
   DROPPED_FILE,
@@ -111,7 +111,8 @@ import {
   templateDiff,
 } from './scaffold';
 import type { Rasterize } from './convert';
-import { scrubBrain } from './scrub';
+import { SCRUB_MIN_LENGTH, scrubBrain } from './scrub';
+import { secretValues } from './secrets';
 import { addSource, countSources, listSources, removeSource } from './sources';
 import { acquireLock, readState, releaseLock } from './state';
 import { TEMPLATES_VERSION } from './templates';
@@ -170,6 +171,7 @@ type BrainChannels =
   | 'brain:park'
   | 'brain:answer'
   | 'brain:scrub'
+  | 'brain:scrubFound'
   | 'brain:asset'
   | 'brain:terminal'
   | 'brain:templateDiff'
@@ -613,6 +615,29 @@ export function createBrainHandlers(
     const b = d.brains.get(id);
     if (!b) throw new Error(`Unknown brain ${id}`);
     return b;
+  };
+  /** Scrubs one value; a failure says what to do and nothing of the value (an error may hold a path named after it). */
+  const scrubOrSay = async (dir: string, value: string) => {
+    try {
+      return await scrubBrain(d.git, dir, value);
+    } catch (e) {
+      console.error('[brain] scrub failed', e instanceof Error ? e.name : '');
+      throw new Error(
+        'The scrub stopped halfway; check the brain folder with git status and try again',
+      );
+    }
+  };
+  /** After a scrub: a shared brain held for a secret folds its unsent commits into one, so the old text never goes out. */
+  const afterScrub = async (id: string) => {
+    if (d.sync && d.brains.get(id)?.sharing?.status === 'held') {
+      await d.sync
+        .squashUnsent(id)
+        .catch((e: unknown) =>
+          console.error('[brain] fold unsent commits', errorMessage(e)),
+        );
+      void d.sync.push(id);
+    }
+    changed(id);
   };
   /** A brain that takes work: an archived one is read-only until restored. */
   const live = (id: string): Brain => {
@@ -1191,27 +1216,31 @@ export function createBrainHandlers(
     'brain:scrub': async (id, value) => {
       const b = brainOf(id);
       if (d.runner.running(id)) throw new Error(BUSY);
-      let r: { files: number; skipped: number };
-      try {
-        r = await scrubBrain(d.git, b.path, value);
-      } catch (e) {
-        // The error text may hold a path named after the value: nothing of it leaves main.
-        console.error('[brain] scrub failed', e instanceof Error ? e.name : '');
-        throw new Error(
-          'The scrub stopped halfway; check the brain folder with git status and try again',
-        );
-      }
-      // A shared brain held for a secret: the unsent commits fold into one, so the scrubbed text never goes out.
-      if (d.sync && d.brains.get(id)?.sharing?.status === 'held') {
-        await d.sync
-          .squashUnsent(id)
-          .catch((e: unknown) =>
-            console.error('[brain] fold unsent commits', errorMessage(e)),
-          );
-        void d.sync.push(id);
-      }
-      changed(id);
+      const r = await scrubOrSay(b.path, value);
+      await afterScrub(id);
       return r;
+    },
+    'brain:scrubFound': async (id, files) => {
+      const b = brainOf(id);
+      if (d.runner.running(id)) throw new Error(BUSY);
+      // What the scan flags in those files, read here: the values never leave main.
+      const values = new Set<string>();
+      for (const f of files) {
+        const rel = brainRel(f);
+        if (!rel) continue;
+        const text = await fs
+          .readFile(absPath(b.path, rel), 'utf8')
+          .catch(() => '');
+        for (const v of secretValues(text)) values.add(v);
+      }
+      const found = [...values]
+        .filter((v) => v.trim().length >= SCRUB_MIN_LENGTH)
+        .sort((a, c) => c.length - a.length);
+      let changedFiles = 0;
+      for (const v of found)
+        changedFiles += (await scrubOrSay(b.path, v)).files;
+      if (found.length) await afterScrub(id);
+      return { values: found.length, files: changedFiles };
     },
     'brain:verify': async (id, page) => {
       const b = brainOf(id);

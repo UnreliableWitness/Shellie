@@ -736,6 +736,12 @@ export type Channels = {
     /** `files` changed; `skipped`: too large to scan. */
     result: { files: number; skipped: number };
   };
+  /** Redacts what the secret scan flags in these brain files, everywhere in the brain; the values never leave main. */
+  'brain:scrubFound': {
+    args: [brainId: string, files: string[]];
+    /** `values` found and scrubbed; `files` changed by them. */
+    result: { values: number; files: number };
+  };
   /** Every wiki page as the front page shows it, in its order. */
   'brain:pages': { args: [brainId: string]; result: BrainPageRow[] };
   /** The brain's book (`brain/book.json`) read against its pages, or null without a usable one. */

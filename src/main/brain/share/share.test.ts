@@ -351,6 +351,19 @@ describe('shareBrain', () => {
     expect(enqueued).toEqual([['a', 'sync']]);
   });
 
+  it('needs no sync for a scrub after the last sync', async () => {
+    const synced = await head();
+    await writeState(dir, (s) => ({ ...s, lastSyncCommit: synced }));
+    await commit('Brain: sync');
+    await write('wiki/y.md', '# Y\n\nThe code is REDACTED.\n');
+    await commit('Brain: scrub');
+    remoteUrl = path.join(root, 'nowhere.git');
+    await expect(
+      shareBrain(deps(), { brainId: 'a', home: 'company', repoName: 'x' }),
+    ).rejects.toThrow(/can be deleted/);
+    expect(enqueued).toEqual([]);
+  });
+
   it('runs a sync first when there are captures and never a sync', async () => {
     await writeState(dir, (s) => ({
       ...s,

@@ -166,6 +166,7 @@ const defaults: FakeHandlers = {
   'brain:verify': () => ({ verified: '2026-11-04' }),
   'brain:removeSource': () => undefined,
   'brain:scrub': () => ({ files: 0, skipped: 0 }),
+  'brain:scrubFound': () => ({ values: 0, files: 0 }),
   'brain:pages': () => [],
   'brain:book': () => null,
   'brain:reads': () => ({ reads: [], letters: [] }),

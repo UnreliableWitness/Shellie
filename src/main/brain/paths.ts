@@ -12,3 +12,10 @@ export function relUnder(rel: string, dir: string): string | null {
   const p = path.posix.normalize(rel.replace(/\\/g, '/'));
   return p.startsWith(`${dir}/`) && !p.startsWith(`${dir}/../`) ? p : null;
 }
+
+/** `rel` (either slash) as a normalized posix path inside the brain folder; null for an absolute path or one climbing out. */
+export function brainRel(rel: string): string | null {
+  const p = path.posix.normalize(rel.replace(/\\/g, '/'));
+  if (!p || p === '.' || p.startsWith('/') || /^[A-Za-z]:/.test(p)) return null;
+  return p === '..' || p.startsWith('../') ? null : p;
+}

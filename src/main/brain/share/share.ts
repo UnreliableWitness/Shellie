@@ -20,7 +20,7 @@ import { AdoClient } from '../../services/AdoClient';
 import { parseAzureReposRemote } from '../../services/azureRepos';
 import type { GitClient } from '../../services/GitClient';
 import { PENDING } from '../bookPass';
-import { LEAVE_MESSAGE, SHARE_MESSAGE } from '../brainCommits';
+import { LEAVE_MESSAGE, SCRUB_MESSAGE, SHARE_MESSAGE } from '../brainCommits';
 import type { BrainStore } from '../BrainStore';
 import { withBrainGit } from '../gitMutex';
 import { isSyncCommit, outsideEdits, uncommittedWikiEdits } from '../health';
@@ -152,9 +152,17 @@ async function needsSync(
     .catch(() => null);
   // A lastSyncCommit git does not know: a /sync sets a good one.
   if (log === null) return true;
-  return log
-    .split('\n')
-    .some((subject) => subject.trim() && !isSyncCommit(subject));
+  return (
+    log
+      .split('\n')
+      // A scrub only redacts: nothing in it for /sync to fold in (and it may be the one Share asked for).
+      .some(
+        (subject) =>
+          subject.trim() &&
+          !isSyncCommit(subject) &&
+          subject.trim() !== SCRUB_MESSAGE,
+      )
+  );
 }
 
 /** When the brain's last /sync job that ended well ended (epoch ms), null when there was none this session. */

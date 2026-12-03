@@ -484,4 +484,50 @@ describe('ShareDialog', () => {
       await screen.findByRole('button', { name: 'Share' }),
     ).toBeInTheDocument();
   });
+
+  it('Scrub them redacts what the check found, then shares again', async () => {
+    let n = 0;
+    const a = setup({
+      'brain:share': () =>
+        ++n === 1
+          ? { status: 'secrets' as const, files: ['sources/wiki/Setup.md'] }
+          : { status: 'shared' as const, joinLink: 'shellie://join?s' },
+      'brain:scrubFound': () => ({ values: 1, files: 2 }),
+    });
+    render(
+      <ShareDialog brain={brainView()} onClose={vi.fn()} onSources={vi.fn()} />,
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Share' }));
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Scrub them' }),
+    );
+    expect(await screen.findByLabelText('Join link')).toHaveValue(
+      'shellie://join?s',
+    );
+    expect(a.calls).toContainEqual({
+      channel: 'brain:scrubFound',
+      args: ['b1', ['sources/wiki/Setup.md']],
+    });
+  });
+
+  it('says so when Scrub them finds nothing, and does not share', async () => {
+    const a = setup({
+      'brain:share': () => ({
+        status: 'secrets' as const,
+        files: ['sources/wiki/Setup.md'],
+      }),
+      'brain:scrubFound': () => ({ values: 0, files: 0 }),
+    });
+    render(
+      <ShareDialog brain={brainView()} onClose={vi.fn()} onSources={vi.fn()} />,
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Share' }));
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Scrub them' }),
+    );
+    expect(
+      await screen.findByText(/Nothing to scrub was found in those files/),
+    ).toBeInTheDocument();
+    expect(a.calls.filter((c) => c.channel === 'brain:share')).toHaveLength(1);
+  });
 });
