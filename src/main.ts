@@ -1921,8 +1921,10 @@ async function boot(): Promise<void> {
       );
     lap('receiverMs');
     // Runtime copies of earlier builds no host runs from any more; this build's copy stays. After a host launch in
-    // progress, so a copy it is making or just made is never taken for an old one.
+    // progress, so a copy it is making or just made is never taken for an old one. Packaged only: a dev app runs
+    // from no copy and may share user data with the installed app, whose idle copy it must not remove.
     void (async () => {
+      if (!app.isPackaged) return;
       await terminalHost.launchSettled();
       const keep = (await launchTerminalHost().currentCopyDir()) ?? '';
       const inUse = await copiesInUse(terminalHostDir, processAlive);
