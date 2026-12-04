@@ -70,15 +70,22 @@ export function createTerminalHost(
       }
     }
   };
+  let done = false;
   const finish = () => {
+    if (done) return;
+    done = true;
+    o.clearTimer(idleTimer);
+    o.clearTimer(orphanTimer);
+    idleTimer = undefined;
+    orphanTimer = undefined;
     killAll();
     o.exit();
   };
   const startIdle = () => {
-    if (idleTimer !== undefined || running() > 0) return;
+    if (done || idleTimer !== undefined || running() > 0) return;
     idleTimer = o.setTimer(() => {
       idleTimer = undefined;
-      if (running() === 0) o.exit();
+      if (running() === 0) finish();
     }, IDLE_MS);
   };
   const stopIdle = () => {
@@ -86,6 +93,7 @@ export function createTerminalHost(
     idleTimer = undefined;
   };
   const startOrphan = () => {
+    if (done) return;
     o.clearTimer(orphanTimer);
     orphanTimer = o.setTimer(finish, ORPHAN_MS);
   };
@@ -96,6 +104,14 @@ export function createTerminalHost(
     client: NonNullable<typeof current>,
     m: Extract<ToTermHost, { t: 'spawn' }>,
   ) => {
+    if (terms.get(m.n) && !terms.get(m.n)?.exited) {
+      client.send({
+        t: 'spawnError',
+        n: m.n,
+        message: `Terminal ${m.n} already exists`,
+      });
+      return;
+    }
     let proc: IPty;
     try {
       proc = pty.spawn(m.file, m.args, ptySpawnOptions(m));
@@ -188,7 +204,12 @@ export function createTerminalHost(
               return;
             case 'attach': {
               const t = terms.get(m.n);
-              if (!t) return;
+              if (!t) {
+                // Gone (forgotten or never there): a client waiting for the terminal still gets an answer.
+                client.send({ t: 'scrollback', n: m.n, data: '' });
+                client.send({ t: 'exit', n: m.n, exitCode: undefined });
+                return;
+              }
               client.send({ t: 'scrollback', n: m.n, data: t.buffer });
               client.attached.add(m.n);
               return;

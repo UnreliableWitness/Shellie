@@ -205,4 +205,59 @@ describe('terminal host', () => {
     expect(host.envTokens()).toEqual(['aaa']);
     expect(host.running()).toBe(2);
   });
+
+  it('refuses a live n twice and keeps the first', () => {
+    const { client, ptys } = setup();
+    const c = client();
+    c.receive(spawnMsg(1));
+    c.receive(spawnMsg(1));
+    expect(ptys).toHaveLength(1);
+    expect(c.got.at(-1)).toEqual({
+      t: 'spawnError',
+      n: 1,
+      message: 'Terminal 1 already exists',
+    });
+    ptys[0].data('x');
+    expect(c.got.at(-1)).toEqual({ t: 'data', n: 1, data: 'x' });
+  });
+
+  it('calls exit once: shutdown, then the idle timer', () => {
+    const { client, exit } = setup();
+    const c = client();
+    c.receive({ t: 'shutdown' });
+    vi.advanceTimersByTime(10 * 60_000);
+    vi.advanceTimersByTime(25 * 3600_000);
+    expect(exit).toHaveBeenCalledTimes(1);
+  });
+
+  it('shutdown kills running terminals and exits', () => {
+    const { client, exit, ptys } = setup();
+    const c = client();
+    c.receive(spawnMsg(1));
+    c.receive(spawnMsg(2));
+    ptys[1].exit(0);
+    c.receive({ t: 'shutdown' });
+    expect(ptys.map((p) => p.killed)).toEqual([1, 0]);
+    expect(exit).toHaveBeenCalledTimes(1);
+  });
+
+  it('attach of an unknown n answers an empty scrollback and an exit', () => {
+    const { client } = setup();
+    const c = client();
+    c.receive({ t: 'attach', n: 9 });
+    expect(c.got).toEqual([
+      { t: 'scrollback', n: 9, data: '' },
+      { t: 'exit', n: 9, exitCode: undefined },
+    ]);
+  });
+
+  it('kill on an exited terminal forgets it', () => {
+    const { client, host, ptys } = setup();
+    const c = client();
+    c.receive(spawnMsg(1));
+    ptys[0].exit(0);
+    c.receive({ t: 'kill', n: 1 });
+    expect(host.terminals()).toEqual([]);
+    expect(ptys[0].killed).toBe(0);
+  });
 });
