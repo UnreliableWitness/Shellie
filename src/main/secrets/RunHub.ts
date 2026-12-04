@@ -121,10 +121,22 @@ export class RunHub {
   private readonly waiting = new Map<string, Waiting>();
   private readonly random: () => string;
   private readonly platform: NodeJS.Platform;
+  private readonly held: () => Map<string, string>;
 
-  constructor(o: { random?: () => string; platform?: NodeJS.Platform } = {}) {
+  /**
+   * `held`: the tokens running terminals still hold from an earlier launch (adopted from the terminal host), with
+   * their task, so an agent that outlived a restart can still `shellie run`.
+   */
+  constructor(
+    o: {
+      random?: () => string;
+      platform?: NodeJS.Platform;
+      held?: () => Map<string, string>;
+    } = {},
+  ) {
     this.random = o.random ?? (() => randomBytes(24).toString('hex'));
     this.platform = o.platform ?? process.platform;
+    this.held = o.held ?? (() => new Map());
   }
 
   attach(backend: RunBackend): void {
@@ -141,16 +153,25 @@ export class RunHub {
     return t;
   }
 
-  /** The task a token is for, compared in constant time; null when it is no task's. */
+  /**
+   * The task a token is for, compared in constant time; this launch's tokens first, then those running terminals
+   * hold from an earlier launch. Null when it is no task's.
+   */
   taskFor(token: string): string | null {
     const given = Buffer.from(token, 'utf8');
-    let found: string | null = null;
-    for (const [taskId, t] of this.tokens) {
-      const mine = Buffer.from(t, 'utf8');
-      if (mine.length === given.length && timingSafeEqual(mine, given))
-        found = taskId;
-    }
-    return found;
+    const match = (tokens: Iterable<[string, string]>) => {
+      let found: string | null = null;
+      for (const [t, taskId] of tokens) {
+        const mine = Buffer.from(t, 'utf8');
+        if (mine.length === given.length && timingSafeEqual(mine, given))
+          found = taskId;
+      }
+      return found;
+    };
+    const current = [...this.tokens].map(
+      ([taskId, t]) => [t, taskId] as [string, string],
+    );
+    return match(current) ?? match(this.held());
   }
 
   /** The names an agent can run in the task (in the workspace `folder` is in, else the home). */

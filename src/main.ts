@@ -1,6 +1,12 @@
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, promises as fs, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  promises as fs,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -158,6 +164,16 @@ import { ClaudeRetheme } from './main/services/ClaudeRetheme';
 import { TerminalManager } from './main/services/TerminalManager';
 import { PtyHostClient } from './main/ptyHost/client';
 import { utilityPtyHost } from './main/ptyHost/utility';
+import { TerminalHostClient } from './main/terminalHost/client';
+import { hostFiles } from './main/terminalHost/endpoint';
+import {
+  copiesInUse,
+  hostLauncher,
+  removeOldCopies,
+  removeStaleFiles,
+} from './main/terminalHost/launch';
+import { TERMINAL_HOST_VERSION } from './main/terminalHost/protocol';
+import { reattach } from './main/terminalHost/reattach';
 import { TerminalFailures } from './main/services/TerminalFailures';
 import { CopilotFileTailer } from './main/usage/CopilotFileTailer';
 import { ActivityTracker } from './main/time/ActivityTracker';
@@ -363,11 +379,64 @@ function openJoinLink(link: string): void {
   w.show();
   w.focus();
 }
-/** Starts terminals and headless brain jobs in a utility process, so a slow Windows spawn never blocks main (#271). */
+/** Runs headless brain jobs in a utility process, so a slow Windows spawn never blocks main (#271). */
 const ptyHost = new PtyHostClient(
   utilityPtyHost(path.join(__dirname, 'ptyHost.cjs')),
 );
-const terminals = new TerminalManager(ptyHost);
+/** The terminal host's socket, token and pid files; a dev app has its own host, apart from the installed app's. */
+const terminalHostFiles = hostFiles(app.getPath('userData'), {
+  version: TERMINAL_HOST_VERSION,
+  dev: !app.isPackaged,
+  platform: process.platform,
+});
+let launchTerminalHost: (() => Promise<void>) | null = null;
+/**
+ * Terminals run in the terminal host, a detached process that outlives the app, so they keep running over an update
+ * or restart and are picked up again at launch. It is started on the first spawn.
+ */
+const terminalHost = new TerminalHostClient({
+  files: terminalHostFiles,
+  launch: async () => {
+    launchTerminalHost ??= hostLauncher({
+      platform: createPlatform(),
+      packaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+      appDir: app.getAppPath(),
+      userData: app.getPath('userData'),
+    });
+    try {
+      await launchTerminalHost();
+    } catch (e) {
+      telemetry.event('terminalHost.connectFailed', {
+        reason: (e as { code?: string }).code ?? 'spawnFailed',
+      });
+      throw e;
+    }
+    telemetry.event('terminalHost.started');
+  },
+  onStartTimeout: () =>
+    telemetry.event('terminalHost.connectFailed', { reason: 'timeout' }),
+});
+const terminals = new TerminalManager(terminalHost);
+/** How long the launch waits for the terminal host before the window opens without its terminals. */
+const REATTACH_TIMEOUT_MS = 5000;
+/** Whether a process runs (one of another user still counts). */
+const processAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+};
+/** The folder's real path, so a symlinked or differently cased path still matches; the path itself when unknown. */
+const realPath = (p: string): string => {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return p;
+  }
+};
 /** How long after a terminal's exit its output is read for a diagnosis (late ConPTY output, #109). */
 const EXIT_SETTLE_MS = 150;
 const DOT = String.fromCharCode(0xb7);
@@ -828,7 +897,8 @@ async function boot(): Promise<void> {
         console.error('[attention] could not write the OpenCode plugin', err),
       );
     // `shellie run` for agents: a token per task per launch, and the shim first on agent tabs' PATH.
-    const runs = new RunHub();
+    // An agent that outlived a restart in an adopted terminal still holds its old token.
+    const runs = new RunHub({ held: () => terminals.heldTokens().run });
     const shimDir = path.join(userData, 'bin');
     let shimsReady = false;
     const shimsWritten = writeShims(shimDir)
@@ -979,7 +1049,12 @@ async function boot(): Promise<void> {
       (points) => {
         for (const p of points) keep(time.addClaudeActive(p));
       },
-      { token: attentionToken, onSignal: (id, s) => attention.signal(id, s) },
+      {
+        // Agents in terminals adopted after a restart still hold an earlier launch's token.
+        tokens: () =>
+          new Set([attentionToken, ...terminals.heldTokens().attention]),
+        onSignal: (id, s) => attention.signal(id, s),
+      },
       runs,
     );
     const copilot = new CopilotFileTailer(
@@ -1752,6 +1827,29 @@ async function boot(): Promise<void> {
       }
     };
 
+    // Before the window loads: the terminals that kept running while Shellie was away are its tabs' again.
+    reporter.step('Picking up running terminals');
+    await removeStaleFiles(terminalHostFiles, processAlive);
+    await reattach({
+      client: terminalHost,
+      terminals,
+      // Open tabs and brain terminals; a closed tab is not running.
+      claimed: (id) =>
+        store.state.tasks.some((t) => t.terminals.some((d) => d.id === id)) ||
+        brains.list().some((b) => b.terminal?.id === id),
+      timeoutMs: REATTACH_TIMEOUT_MS,
+      track: (event, props) => telemetry.event(event, props),
+    });
+    lap('reattachMs');
+    // Runtime copies of earlier builds no host runs from any more.
+    void (async () => {
+      const used = new Set(
+        [...(await copiesInUse(userData, processAlive))].map(realPath),
+      );
+      await removeOldCopies(userData, '', (dir) => used.has(realPath(dir)));
+    })().catch((err) =>
+      console.error('[terminals] could not remove old host copies', err),
+    );
     reporter.step(
       `Checking Azure DevOps ${DOT} ${connections.list().length} connection(s)`,
     );
@@ -1965,7 +2063,8 @@ if (process.env.SHELLIE_SMOKE === '1') {
     .whenReady()
     .then(() =>
       runSmoke({
-        terminals,
+        // Still on the pty host until the smoke check spawns through the terminal host.
+        terminals: new TerminalManager(ptyHost),
         platform: createPlatform(),
         log: (line) => console.error(line),
         openCode: openCodeRemote.reader(openCodeDbPath()),

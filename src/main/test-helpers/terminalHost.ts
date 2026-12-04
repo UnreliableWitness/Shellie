@@ -15,7 +15,11 @@ import { serveTerminalHost } from '../terminalHost/server';
  */
 export function inProcessTerminalHost(
   dir: string,
-  o: { launch?: () => Promise<void>; connectTimeoutMs?: number } = {},
+  o: {
+    launch?: () => Promise<void>;
+    connectTimeoutMs?: number;
+    onStartTimeout?: () => void;
+  } = {},
 ) {
   const files = hostFiles(dir, {
     version: TERMINAL_HOST_VERSION,
@@ -40,6 +44,7 @@ export function inProcessTerminalHost(
       files,
       launch: o.launch ?? launch,
       connectTimeoutMs: o.connectTimeoutMs,
+      onStartTimeout: o.onStartTimeout,
     });
   return {
     files,

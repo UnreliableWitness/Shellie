@@ -56,8 +56,8 @@ export class TerminalHostClient implements PtyHost {
   private socket: net.Socket | null = null;
   /** The connect or launch in progress, with the host's terminals once it answered; spawns wait behind it. */
   private connecting: Promise<HostTerminal[] | null> | null = null;
-  /** The launch in progress: one at a time, even across a detach. */
-  private launching: Promise<void> | null = null;
+  /** The launch in progress (true when it started a host): one at a time, even across a detach. */
+  private launching: Promise<boolean> | null = null;
   /** Raised by detach: a connect begun before it gives up. */
   private generation = 0;
   private queue: Queued[] = [];
@@ -72,15 +72,19 @@ export class TerminalHostClient implements PtyHost {
   private readonly files: HostFiles;
   private readonly launch: () => Promise<void>;
   private readonly connectTimeoutMs: number;
+  private readonly onStartTimeout: () => void;
 
+  /** `onStartTimeout`: a launched host did not answer within `connectTimeoutMs`. */
   constructor(o: {
     files: HostFiles;
     launch(): Promise<void>;
     connectTimeoutMs?: number;
+    onStartTimeout?(): void;
   }) {
     this.files = o.files;
     this.launch = o.launch;
     this.connectTimeoutMs = o.connectTimeoutMs ?? 2000;
+    this.onStartTimeout = o.onStartTimeout ?? (() => {});
   }
 
   /** The host's terminals, when a host answers; null when none runs (none is started). */
@@ -154,6 +158,15 @@ export class TerminalHostClient implements PtyHost {
     });
     this.write({ t: 'attach', n });
     return { proc, scrollback };
+  }
+
+  /**
+   * Ends a terminal the host listed that no tab claims, without attaching it: a running one is killed, an exited one
+   * forgotten. Its exit is not reported to anyone.
+   */
+  discard(t: Pick<HostTerminal, 'n' | 'exited'>): void {
+    if (this.ptys.has(t.n)) return;
+    this.write(t.exited ? { t: 'forget', n: t.n } : { t: 'kill', n: t.n });
   }
 
   /** Closes the socket and forgets the terminals, leaving them running in the host. A connect in progress gives up. */
@@ -240,16 +253,20 @@ export class TerminalHostClient implements PtyHost {
       if (found || !launch || !live()) return found;
       const end = Date.now() + this.connectTimeoutMs;
       this.launching ??= this.launch()
-        .catch(() => {
+        .then(
+          () => true,
           // Retried below: another app may have started a host in the meantime.
-        })
+          () => false,
+        )
         .finally(() => (this.launching = null));
-      await this.launching;
+      const launched = await this.launching;
       while (live() && Date.now() < end) {
         const terminals = await this.open(generation);
         if (terminals) return terminals;
         await new Promise((r) => setTimeout(r, RETRY_MS));
       }
+      // A failed launch was reported by the launch itself.
+      if (launched && live()) this.onStartTimeout();
       return null;
     })();
     this.connecting = connecting;

@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import {
   createServer,
   type IncomingMessage,
@@ -34,6 +35,21 @@ const RunPostSchema = z.object({
 /** The run route's side of RunHub. */
 const ROUTES = new Set(['/v1/logs', '/v1/metrics', '/v1/attention', '/v1/run']);
 
+/** Whether `given` is one of `tokens`, each compared in constant time. */
+function knownToken(
+  given: string | string[] | undefined,
+  tokens: Set<string>,
+): boolean {
+  if (typeof given !== 'string') return false;
+  const g = Buffer.from(given, 'utf8');
+  let found = false;
+  for (const t of tokens) {
+    const mine = Buffer.from(t, 'utf8');
+    if (mine.length === g.length && timingSafeEqual(mine, g)) found = true;
+  }
+  return found;
+}
+
 export type RunRoute = Pick<RunHub, 'taskFor' | 'names' | 'start'>;
 type Status = { listening: boolean; port: number; error: string | null };
 
@@ -48,8 +64,9 @@ export class UsageReceiver {
   constructor(
     private readonly onEvents: (events: UsageEvent[]) => void,
     private readonly onActiveTime?: (points: ClaudeActive[]) => void,
+    /** `tokens`: this launch's attention token and the old ones running terminals still hold. */
     private readonly attention?: {
-      token: string;
+      tokens(): Set<string>;
       onSignal: (terminalId: string, s: AttentionSignal) => boolean;
     },
     private readonly runs?: RunRoute,
@@ -116,7 +133,7 @@ export class UsageReceiver {
     if (req.method !== 'POST') return reply(405);
     if (
       isAttention &&
-      req.headers['x-shellie-token'] !== this.attention!.token
+      !knownToken(req.headers['x-shellie-token'], this.attention!.tokens())
     ) {
       req.resume();
       return reply(403);

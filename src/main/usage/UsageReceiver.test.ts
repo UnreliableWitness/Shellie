@@ -200,10 +200,13 @@ describe('POST /v1/attention', () => {
   const signals: [string, unknown][] = [];
   let r: UsageReceiver;
   let base: string;
+  /** Old tokens the running terminals hold (from before a restart). */
+  const held = new Set<string>();
   beforeEach(async () => {
     signals.length = 0;
+    held.clear();
     r = new UsageReceiver(() => undefined, undefined, {
-      token: 'secret',
+      tokens: () => new Set(['secret', ...held]),
       onSignal: (id, s) => {
         if (id === 'unknown') return false;
         signals.push([id, s]);
@@ -247,6 +250,21 @@ describe('POST /v1/attention', () => {
       404,
     );
     expect(signals).toEqual([]);
+  });
+
+  it('accepts attention from an old token held by a running terminal', async () => {
+    expect(
+      (await post({ terminalId: 't1', state: 'done' }, 'old')).status,
+    ).toBe(403);
+    held.add('old');
+    expect(
+      (await post({ terminalId: 't1', state: 'done' }, 'old')).status,
+    ).toBe(200);
+    held.clear();
+    expect(
+      (await post({ terminalId: 't1', state: 'done' }, 'old')).status,
+    ).toBe(403);
+    expect(signals).toEqual([['t1', { state: 'done' }]]);
   });
 
   it('clamps the message', async () => {

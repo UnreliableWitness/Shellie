@@ -178,9 +178,11 @@ describe('TerminalHostClient', () => {
   });
 
   it('fails a spawn when the host does not start', async () => {
+    let timeouts = 0;
     const h = inProcessTerminalHost(dir, {
       launch: async () => {},
       connectTimeoutMs: 300,
+      onStartTimeout: () => timeouts++,
     });
     hosts.push(h);
     const { started } = h.client.spawn(
@@ -188,6 +190,41 @@ describe('TerminalHostClient', () => {
       { data: () => {}, exit: () => {} },
     );
     await expect(started).rejects.toThrow('The terminal host did not start');
+    expect(timeouts).toBe(1);
+  });
+
+  it('does not report a start timeout when the launch itself failed', async () => {
+    let timeouts = 0;
+    const h = inProcessTerminalHost(dir, {
+      launch: () => Promise.reject(new Error('no runtime')),
+      connectTimeoutMs: 300,
+      onStartTimeout: () => timeouts++,
+    });
+    hosts.push(h);
+    const { started } = h.client.spawn(
+      spawnOptions(testPlatform().shellCommand('exit 0'), 'n1'),
+      { data: () => {}, exit: () => {} },
+    );
+    await expect(started).rejects.toThrow('The terminal host did not start');
+    expect(timeouts).toBe(0);
+  });
+
+  it('discard kills a running terminal and forgets an exited one, without attaching', async () => {
+    const h = harness();
+    const frames: ToTermHost[] = [];
+    await fakeHost(h.files, (m, socket) => {
+      frames.push(m);
+      if (m.t === 'hello') reply(socket, { t: 'welcome', version: 1, pid: 1 });
+      if (m.t === 'list') reply(socket, { t: 'listed', q: m.q, terminals: [] });
+    });
+    expect(await h.client.connect()).toEqual([]);
+    h.client.discard({ n: 4, exited: false });
+    h.client.discard({ n: 5, exited: true });
+    await until(() => frames.length === 4);
+    expect(frames.slice(2)).toEqual([
+      { t: 'kill', n: 4 },
+      { t: 'forget', n: 5 },
+    ]);
   });
 
   it('releasePort resolves null without a host', async () => {
