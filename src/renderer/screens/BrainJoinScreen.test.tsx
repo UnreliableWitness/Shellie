@@ -217,7 +217,7 @@ describe('BrainJoinScreen, a GitHub repo nothing on the machine opens', () => {
         signedIn
           ? preview({
               own: true,
-              github: { repo: 'acme/brain', user: 'maxime-x' },
+              github: { repo: 'acme/brain', user: 'anna-x' },
             })
           : nobody,
       'brain:githubSignIn:start': () => CODE,
@@ -229,14 +229,12 @@ describe('BrainJoinScreen, a GitHub repo nothing on the machine opens', () => {
     );
     await screen.findByLabelText('Code');
     signedIn = true;
-    act(() =>
-      a.emit('brain:githubSignIn', { state: 'done', user: 'maxime-x' }),
-    );
+    act(() => a.emit('brain:githubSignIn', { state: 'done', user: 'anna-x' }));
     expect(
       await screen.findByText('Acme, the brain for Shellie'),
     ).toBeInTheDocument();
     expect(
-      screen.getByText('Signed in to GitHub as maxime-x.'),
+      screen.getByText('Signed in to GitHub as anna-x.'),
     ).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Join' }));
     await waitFor(() =>
@@ -264,9 +262,7 @@ describe('BrainJoinScreen, a GitHub repo nothing on the machine opens', () => {
       await screen.findByRole('button', { name: 'Sign in with GitHub' }),
     );
     await screen.findByLabelText('Code');
-    act(() =>
-      a.emit('brain:githubSignIn', { state: 'done', user: 'maxime-x' }),
-    );
+    act(() => a.emit('brain:githubSignIn', { state: 'done', user: 'anna-x' }));
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Looking at the repo',
     );
@@ -302,7 +298,7 @@ describe('BrainJoinScreen, a GitHub repo nothing on the machine opens', () => {
       'brain:previewJoin': () =>
         stuck({
           repo: 'acme/brain',
-          user: 'maxime-x',
+          user: 'anna-x',
           problem: { kind: 'noAccess' },
         }),
       'brain:githubSignIn:signOut': () => undefined,
@@ -310,7 +306,7 @@ describe('BrainJoinScreen, a GitHub repo nothing on the machine opens', () => {
     render(<BrainJoinScreen link="l" />);
     expect(
       await screen.findByText(
-        /You are signed in to GitHub as maxime-x, and that account cannot see acme\/brain/,
+        /You are signed in to GitHub as anna-x, and that account cannot see acme\/brain/,
       ),
     ).toBeInTheDocument();
     expect(
@@ -343,11 +339,11 @@ describe('BrainJoinScreen, a GitHub repo nothing on the machine opens', () => {
         accepted
           ? preview({
               own: true,
-              github: { repo: 'acme/brain', user: 'maxime-x' },
+              github: { repo: 'acme/brain', user: 'anna-x' },
             })
           : stuck({
               repo: 'acme/brain',
-              user: 'maxime-x',
+              user: 'anna-x',
               problem: { kind: 'invited', invitationId: 42, inviter: 'dries' },
             }),
       'brain:githubSignIn:acceptInvitation': () => {
@@ -356,7 +352,7 @@ describe('BrainJoinScreen, a GitHub repo nothing on the machine opens', () => {
     });
     render(<BrainJoinScreen link="l" />);
     expect(
-      await screen.findByText('dries invited maxime-x to acme/brain.'),
+      await screen.findByText('dries invited anna-x to acme/brain.'),
     ).toBeInTheDocument();
     await userEvent.click(
       screen.getByRole('button', { name: 'Accept and continue' }),
@@ -375,15 +371,13 @@ describe('BrainJoinScreen, a GitHub repo nothing on the machine opens', () => {
       'brain:previewJoin': () =>
         stuck({
           repo: 'acme/brain',
-          user: 'maxime-x',
+          user: 'anna-x',
           problem: { kind: 'readOnly' },
         }),
     });
     render(<BrainJoinScreen link="l" />);
     expect(
-      await screen.findByText(
-        /maxime-x can read acme\/brain but not add to it/,
-      ),
+      await screen.findByText(/anna-x can read acme\/brain but not add to it/),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'Join' }),

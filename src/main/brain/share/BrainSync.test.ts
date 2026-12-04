@@ -607,7 +607,7 @@ describe('BrainSync', () => {
       await brains.patch('a', {
         sharing: {
           ...cur.sharing!,
-          signIn: { kind: 'shellie', user: 'maxime-x' },
+          signIn: { kind: 'shellie', user: 'anna-x' },
         },
       });
       await write(a, 'sources/n.md', 'a note\n');

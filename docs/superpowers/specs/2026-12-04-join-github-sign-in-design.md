@@ -5,7 +5,7 @@ sign in to GitHub. Make the flow support them.
 
 ## Why
 
-A teammate's machine often has no GitHub login at all (Maxime, 2026-12-04: git not signed in, GitHub CLI without an
+A teammate's machine often has no GitHub login at all (a teammate, 2026-12-04: git not signed in, GitHub CLI without an
 account). Joining then ends on a bare token field and a paragraph of advice. The ways out are all outside Shellie and
 all hard: `gh auth login` in a terminal (its one-time code was taken for an MFA prompt), or a hand-made token, for
 which the advice names a fine-grained token, a kind that cannot open a repo under another person's account. Git
@@ -130,15 +130,15 @@ Waiting for GitHub…                                        [Cancel]
 
 On `done` the preview is asked again by itself. Then one of:
 
-- it opens: the brain's name and **Join**, as today, with "Signed in to GitHub as maxime-x".
-- `invited`: "<inviter> invited maxime-x to this repo." **[Accept and continue]**
-- `noAccess`: "You are signed in as maxime-x, and that account cannot see unreliablewitness/brain. Ask its owner to
-  invite maxime-x, or check the address." **[Copy my account name]** **[Check again]** **[Use another account]**
-- `readOnly`: "maxime-x can read this repo but not add to it. Ask its owner for write access." **[Check again]**
+- it opens: the brain's name and **Join**, as today, with "Signed in to GitHub as anna-x".
+- `invited`: "<inviter> invited anna-x to this repo." **[Accept and continue]**
+- `noAccess`: "You are signed in as anna-x, and that account cannot see unreliablewitness/brain. Ask its owner to
+  invite anna-x, or check the address." **[Copy my account name]** **[Check again]** **[Use another account]**
+- `readOnly`: "anna-x can read this repo but not add to it. Ask its owner for write access." **[Check again]**
 
 "Use another account" forgets the sign-in on this machine and starts again; its text says to switch account on
 github.com in the browser first, since GitHub's page uses whichever account the browser is signed in to. It is the
-only place to sign out; the brain's sharing line shows "signed in as maxime-x (Shellie)".
+only place to sign out; the brain's sharing line shows "signed in as anna-x (Shellie)".
 
 "Other ways: enter a token" opens the token field of today. Its advice changes to: a classic token with the `repo`
 scope; a fine-grained token only works when the repo's owner is you or an organization. The "Tried: …" list stays

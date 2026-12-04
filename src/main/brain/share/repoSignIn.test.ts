@@ -176,7 +176,7 @@ describe('findSignIn', () => {
 });
 
 describe("findSignIn with Shellie's own GitHub sign-in", () => {
-  const withShellie = (user: string | null = 'maxime-x'): RepoSignInDeps => ({
+  const withShellie = (user: string | null = 'anna-x'): RepoSignInDeps => ({
     ...deps(),
     github: { user: () => user, token: async () => 'shellie-token' },
   });
@@ -185,7 +185,7 @@ describe("findSignIn with Shellie's own GitHub sign-in", () => {
     const { git, seen } = gitFor(['shellie-token']);
     const found = await findSignIn(withShellie(), git, '/', repo);
     expect(found).toMatchObject({
-      signIn: { kind: 'shellie', user: 'maxime-x' },
+      signIn: { kind: 'shellie', user: 'anna-x' },
     });
     expect(seen).toEqual([
       null,
@@ -227,9 +227,9 @@ describe("findSignIn with Shellie's own GitHub sign-in", () => {
         'git as it is signed in on this machine',
         'the GitHub CLI account personal',
         'the GitHub CLI account work',
-        "Shellie's GitHub sign-in as maxime-x",
+        "Shellie's GitHub sign-in as anna-x",
       ],
-      shellieUser: 'maxime-x',
+      shellieUser: 'anna-x',
     });
   });
 
@@ -259,7 +259,7 @@ describe("findSignIn with Shellie's own GitHub sign-in", () => {
         sharing: {
           home: 'repo',
           remoteUrl: repo.remoteUrl,
-          signIn: { kind: 'shellie', user: 'maxime-x' },
+          signIn: { kind: 'shellie', user: 'anna-x' },
         } as never,
       },
     ];

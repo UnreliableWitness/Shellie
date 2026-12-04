@@ -118,7 +118,7 @@ describe('SharedStatus', () => {
       homeOrganizationUrl: 'https://github.com/acme',
       homeProject: 'brain',
       status: 'unauthorized' as const,
-      signIn: { kind: 'shellie' as const, user: 'maxime-x' },
+      signIn: { kind: 'shellie' as const, user: 'anna-x' },
       signInEnded,
     });
 
@@ -145,7 +145,7 @@ describe('SharedStatus', () => {
       );
       expect(await screen.findByLabelText('Code')).toHaveValue('AB12-CD34');
       act(() =>
-        a.emit('brain:githubSignIn', { state: 'done', user: 'maxime-x' }),
+        a.emit('brain:githubSignIn', { state: 'done', user: 'anna-x' }),
       );
       await waitFor(() =>
         expect(a.calls).toContainEqual({
@@ -159,7 +159,7 @@ describe('SharedStatus', () => {
     it('says the account lost the repo when the sign-in itself is good', () => {
       text(github(false));
       expect(screen.getByRole('status')).toHaveTextContent(
-        'maxime-x can no longer open this repo',
+        'anna-x can no longer open this repo',
       );
       expect(
         screen.queryByRole('button', { name: 'Sign in again' }),
