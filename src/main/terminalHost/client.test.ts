@@ -210,6 +210,29 @@ describe('TerminalHostClient', () => {
     expect(timeouts).toBe(1);
   });
 
+  it('a launch that takes longer than connectTimeoutMs still connects afterwards', async () => {
+    let timeouts = 0;
+    const h: ReturnType<typeof inProcessTerminalHost> = inProcessTerminalHost(
+      dir,
+      {
+        // A slow runtime copy, then a host that listens a moment after the launch returned.
+        launch: async () => {
+          await new Promise((r) => setTimeout(r, 500));
+          setTimeout(() => void h.start(), 50);
+        },
+        connectTimeoutMs: 300,
+        onStartTimeout: () => timeouts++,
+      },
+    );
+    hosts.push(h);
+    const { started } = h.client.spawn(
+      spawnOptions(testPlatform().shellCommand('exit 0'), 's1'),
+      { data: () => {}, exit: () => {} },
+    );
+    await started;
+    expect(timeouts).toBe(0);
+  });
+
   it('launchSettled waits for a launch in progress', async () => {
     let finish: (() => void) | null = null;
     const h = inProcessTerminalHost(dir, {

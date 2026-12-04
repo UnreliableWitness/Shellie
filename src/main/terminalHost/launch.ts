@@ -53,9 +53,11 @@ async function renameRetrying(from: string, to: string) {
 export async function ensureHostCopy(o: {
   userData: string;
   files: CopyFile[];
+  /** The copy's folder when already known (`hostCopyDir` of these files), so the content is not hashed again. */
+  dir?: string;
 }): Promise<string> {
   const files = [...o.files].sort((a, b) => (a.to < b.to ? -1 : 1));
-  const dir = await hostCopyDir(o.userData, files);
+  const dir = o.dir ?? (await hostCopyDir(o.userData, files));
   if (existsSync(dir)) return dir;
 
   const tmp = `${dir}.tmp-${randomBytes(4).toString('hex')}`;
@@ -280,6 +282,22 @@ export function hostLauncher(o: {
     )),
   ];
 
+  /** The runtime's files and the copy they go to: hashed once per process (over 100 MB), shared by launch and cleanup. */
+  let planned: Promise<{ files: CopyFile[]; dir: string }> | null = null;
+  const plannedCopy = () => {
+    if (planned) return planned;
+    const p = (async () => {
+      const files = await runtimeFiles();
+      return { files, dir: await hostCopyDir(o.userData, files) };
+    })();
+    planned = p;
+    // A failed read is tried again next time.
+    p.catch(() => {
+      if (planned === p) planned = null;
+    });
+    return p;
+  };
+
   const launch = async () => {
     if (!o.packaged) {
       const entry = path.join(o.appDir, '.vite', 'build', 'terminalHost.cjs');
@@ -295,10 +313,8 @@ export function hostLauncher(o: {
       throw launchError('noRuntime', `${node} is missing`);
     let copy: string;
     try {
-      copy = await ensureHostCopy({
-        userData: o.userData,
-        files: await runtimeFiles(),
-      });
+      const { files, dir } = await plannedCopy();
+      copy = await ensureHostCopy({ userData: o.userData, files, dir });
     } catch (e) {
       throw launchError('noRuntime', e);
     }
@@ -313,7 +329,7 @@ export function hostLauncher(o: {
     currentCopyDir: async () => {
       if (!o.packaged || !existsSync(nodeFrom)) return null;
       try {
-        return await hostCopyDir(o.userData, await runtimeFiles());
+        return (await plannedCopy()).dir;
       } catch {
         return null;
       }

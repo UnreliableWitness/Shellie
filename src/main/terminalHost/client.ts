@@ -281,7 +281,6 @@ export class TerminalHostClient implements PtyHost {
     const connecting = (async () => {
       const found = await this.open(generation);
       if (found || !launch || !live()) return found;
-      const end = Date.now() + this.connectTimeoutMs;
       this.launching ??= this.launch()
         .then(
           () => true,
@@ -290,6 +289,8 @@ export class TerminalHostClient implements PtyHost {
         )
         .finally(() => (this.launching = null));
       const launched = await this.launching;
+      // Counted from here: copying the runtime can take longer than the wait itself (a cold disk, antivirus).
+      const end = Date.now() + this.connectTimeoutMs;
       while (live() && Date.now() < end) {
         const terminals = await this.open(generation);
         if (terminals) return terminals;

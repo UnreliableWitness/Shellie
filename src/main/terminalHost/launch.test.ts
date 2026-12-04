@@ -357,6 +357,24 @@ describe('hostLauncher', () => {
     expect(existsSync(current!)).toBe(true);
   });
 
+  it('hashes the runtime once per process: currentCopyDir and the launch share it', async () => {
+    const spawned: Spawned[] = [];
+    const { resourcesPath, appDir, userData } = packagedApp();
+    const launch = hostLauncher({
+      platform: fakePlatform(spawned),
+      packaged: true,
+      resourcesPath,
+      appDir,
+      userData,
+    });
+    const current = await launch.currentCopyDir();
+    // Not hashed again: a change to the sources after the first hash does not move the copy.
+    writeFileSync(path.join(appDir, '.vite', 'build', 'terminalHost.cjs'), 'x');
+    expect(await launch.currentCopyDir()).toBe(current);
+    await launch();
+    expect(path.dirname(spawned[0].file)).toBe(current);
+  });
+
   it('currentCopyDir is null in dev and without a runtime', async () => {
     const o = {
       platform: fakePlatform([]),

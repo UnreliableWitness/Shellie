@@ -48,6 +48,8 @@ export function inProcessTerminalHost(
     });
   return {
     files,
+    /** Starts the host as the default launch does (for a custom `launch` that starts it itself). */
+    start: launch,
     client: newClient(),
     newClient,
     launches: () => launches,
