@@ -633,7 +633,7 @@ describe('TerminalManager adopting from the terminal host', () => {
       env: { ONLY_THIS: '1' },
       ...sh(
         isWindows
-          ? 'Write-Output before; $x = Read-Host; Write-Output "after:$x"; Start-Sleep -Seconds 5'
+          ? 'Write-Output before; $x = [Console]::In.ReadLine(); Write-Output "after:$x"; Start-Sleep -Seconds 5'
           : 'echo before; read x; echo after:$x; sleep 5',
       ),
     };

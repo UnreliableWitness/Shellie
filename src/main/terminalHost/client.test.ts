@@ -50,7 +50,7 @@ const meta = (id: string): TerminalMeta => ({
 const readAndEcho = () =>
   testPlatform().shellCommand(
     isWindows
-      ? 'Write-Output ready; $x = Read-Host; Write-Output "got:$x"'
+      ? 'Write-Output ready; $x = [Console]::In.ReadLine(); Write-Output "got:$x"'
       : 'echo ready; read x; echo got:$x',
   );
 
@@ -158,7 +158,8 @@ describe('TerminalHostClient', () => {
     );
     await started;
     expect(h.launches()).toBe(1);
-    expect(proc.pid).toBeGreaterThan(0);
+    // ConPTY (conpty.dll) learns the pid only after its connect: the spawn reports 0 on Windows.
+    if (!isWindows) expect(proc.pid).toBeGreaterThan(0);
     await until(() => exitCode !== 'none');
     expect(out).toContain('hello-host');
     expect(exitCode).toBe(0);
@@ -362,7 +363,7 @@ describe('TerminalHostClient', () => {
     );
     await Promise.all([a.started, b.started]);
     expect(h.launches()).toBe(1);
-    expect(new Set([a.proc.pid, b.proc.pid]).size).toBe(2);
+    if (!isWindows) expect(new Set([a.proc.pid, b.proc.pid]).size).toBe(2);
   });
 
   it('treats a garbled frame from the host as the host going away', async () => {

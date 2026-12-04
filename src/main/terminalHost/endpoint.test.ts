@@ -9,19 +9,21 @@ describe('hostFiles', () => {
       dev: false,
       platform: 'darwin',
     });
-    expect(a.dir).toBe('/u/data/terminal-host');
-    expect(a.address).toBe('/u/data/terminal-host/v1.sock');
-    expect(a.token).toBe('/u/data/terminal-host/v1.token');
-    expect(a.pid).toBe('/u/data/terminal-host/v1.pid');
-    expect(a.spool).toBe('/u/data/terminal-host/otlp-spool');
+    expect(a.dir).toBe(path.join('/u/data', 'terminal-host'));
+    expect(a.address).toBe(path.join('/u/data', 'terminal-host', 'v1.sock'));
+    expect(a.token).toBe(path.join('/u/data', 'terminal-host', 'v1.token'));
+    expect(a.pid).toBe(path.join('/u/data', 'terminal-host', 'v1.pid'));
+    expect(a.spool).toBe(path.join('/u/data', 'terminal-host', 'otlp-spool'));
     const b = hostFiles('/u/data', {
       version: 2,
       dev: true,
       platform: 'darwin',
     });
-    expect(b.address).toBe('/u/data/terminal-host/v2-dev.sock');
-    expect(b.token).toBe('/u/data/terminal-host/v2-dev.token');
-    expect(b.pid).toBe('/u/data/terminal-host/v2-dev.pid');
+    expect(b.address).toBe(
+      path.join('/u/data', 'terminal-host', 'v2-dev.sock'),
+    );
+    expect(b.token).toBe(path.join('/u/data', 'terminal-host', 'v2-dev.token'));
+    expect(b.pid).toBe(path.join('/u/data', 'terminal-host', 'v2-dev.pid'));
   });
 
   it('uses a pipe name on win32 that does not contain the user data path', () => {
