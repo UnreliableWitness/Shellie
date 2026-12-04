@@ -116,6 +116,12 @@ const config: ForgeConfig = {
           target: 'main',
         },
         {
+          // The terminal host: a detached process that keeps the terminals alive across an update or restart.
+          entry: 'src/terminalHost.ts',
+          config: 'vite.main.config.mts',
+          target: 'main',
+        },
+        {
           entry: 'src/preload.ts',
           config: 'vite.preload.config.mts',
           target: 'preload',
