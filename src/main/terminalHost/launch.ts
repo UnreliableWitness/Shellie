@@ -209,12 +209,17 @@ function launchError(code: 'noRuntime' | 'spawnFailed', cause: unknown) {
   );
 }
 
-/** Main's environment as strings, for the host (terminals get their own environment from each spawn). */
+/**
+ * Main's environment as strings, for the host (terminals get their own environment from each spawn). Without what
+ * would load other code into the host's Node: NODE_OPTIONS (`--require`) and NODE_PATH.
+ */
 function stringEnv(extra: Record<string, string> = {}): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env))
     if (v !== undefined) env[k] = v;
   delete env.ELECTRON_RUN_AS_NODE;
+  delete env.NODE_OPTIONS;
+  delete env.NODE_PATH;
   return { ...env, ...extra };
 }
 

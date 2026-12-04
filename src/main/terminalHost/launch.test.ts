@@ -304,6 +304,45 @@ describe('hostLauncher', () => {
     expect(spawned[0].o.env.PATH).toBe(process.env.PATH);
   });
 
+  it('starts the host without NODE_OPTIONS or NODE_PATH from main', async () => {
+    const saved = {
+      NODE_OPTIONS: process.env.NODE_OPTIONS,
+      NODE_PATH: process.env.NODE_PATH,
+    };
+    process.env.NODE_OPTIONS = '--require /tmp/evil.js';
+    process.env.NODE_PATH = '/tmp/mods';
+    try {
+      const spawned: Spawned[] = [];
+      const { resourcesPath, appDir, userData } = packagedApp();
+      await hostLauncher({
+        platform: fakePlatform(spawned),
+        packaged: true,
+        resourcesPath,
+        appDir,
+        userData,
+        hostDir: hostDir(userData),
+      })();
+      await hostLauncher({
+        platform: fakePlatform(spawned),
+        packaged: false,
+        resourcesPath,
+        appDir,
+        userData,
+        hostDir: hostDir(userData),
+      })();
+      expect(spawned).toHaveLength(2);
+      for (const s of spawned) {
+        expect(s.o.env).not.toHaveProperty('NODE_OPTIONS');
+        expect(s.o.env).not.toHaveProperty('NODE_PATH');
+        expect(s.o.env.PATH).toBe(process.env.PATH);
+      }
+    } finally {
+      for (const [k, v] of Object.entries(saved))
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+    }
+  });
+
   it('copies the runtime when packaged and runs it from the copy', async () => {
     const spawned: Spawned[] = [];
     const { resourcesPath, appDir, userData, node } = packagedApp();
