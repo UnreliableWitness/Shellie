@@ -159,7 +159,7 @@ describe('reattach', () => {
     ]);
   });
 
-  it('gives up on an adopt whose scrollback never comes, and adopts nothing after', async () => {
+  it('gives up on an adopt whose scrollback never comes and keeps none of the others', async () => {
     const s = setup({
       list: [term(1, 'a'), term(2, 'b'), term(3, 'c')],
       scrollback: (n) =>
@@ -167,7 +167,8 @@ describe('reattach', () => {
     });
     await s.run(() => true, 20);
     expect(s.terminals.ids()).toEqual([]);
-    expect(s.attached).toEqual([1, 2]);
+    // The adopts run at once: all three attached, then let go of at the timeout.
+    expect(s.attached).toEqual([1, 2, 3]);
     // Nothing is killed on a failed reattach: the next launch may still claim them.
     expect(s.discarded).toEqual([]);
     expect(s.events).toEqual([

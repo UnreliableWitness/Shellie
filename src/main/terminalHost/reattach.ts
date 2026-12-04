@@ -56,19 +56,21 @@ export async function reattach(o: {
     const list = await o.client.connect();
     if (!list || gaveUp) return;
     const { adopt, kill } = claimTerminals(list, o.claimed);
-    const adopted: HostTerminal[] = [];
-    for (const t of adopt) {
-      if (gaveUp) return;
-      try {
-        await o.terminals.adopt(t);
-        adopted.push(t);
-      } catch (e) {
-        if (gaveUp) return;
-        log('[terminals] could not reattach a terminal', e);
-        kill.push(t);
-      }
-    }
+    // All at once: each waits for its own scrollback. One that fails is logged and ended with the unclaimed ones.
+    const ok = await Promise.all(
+      adopt.map((t) =>
+        o.terminals.adopt(t).then(
+          () => true,
+          (e: unknown) => {
+            if (!gaveUp) log('[terminals] could not reattach a terminal', e);
+            return false;
+          },
+        ),
+      ),
+    );
     if (gaveUp) return;
+    const adopted = adopt.filter((_, i) => ok[i]);
+    kill.push(...adopt.filter((_, i) => !ok[i]));
     for (const t of kill) o.client.discard(t);
     o.track('terminalHost.reattached', {
       terminals: adopted.length,
