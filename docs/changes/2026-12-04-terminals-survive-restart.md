@@ -40,6 +40,7 @@ Not verified:
 - A real update of the packaged macOS app with terminals running, and the signed build: whether Gatekeeper lets the copied `node` start from user data (it keeps its signature, since the copy is byte for byte, and Shellie writes it, so it carries no quarantine flag). See `docs/macos-release.md`.
 - Anything packaged on Windows: a Squirrel update with a host running from the copy, the uninstall path, the host and ConPTY on plain Node, and the host's folder in `%LOCALAPPDATA%\Shellie\terminal-host\`.
 - A real Claude turn surviving an update (the dev-app check used a shell loop).
+- `%LOCALAPPDATA%\Shellie` is Squirrel's install folder too; how a Squirrel update and uninstall treat `terminal-host` there is unchecked.
 - Windows job objects: if Shellie is started from a launcher that puts it in a kill-on-close job object, the detached host may die with the app. This needs a manual check on a packaged Windows install.
 
 Known gaps:
@@ -49,6 +50,7 @@ Known gaps:
 
 Left on purpose (minor, from the reviews):
 
+- After a reattach timeout (5 s), a tab whose agent was not adopted starts a second terminal for the same id; the next launch keeps the newest running one and kills the original agent. Adopting on a later connect would avoid it; timeouts should be rare.
 - Writes to the socket ignore backpressure, so replaying a large scrollback is written in one go.
 - The host logs nothing when it starts or binds, only errors.
 - On macOS, two hosts started at the same instant could both pass the probe before `listen`. The launcher starts once per process, and the single-instance lock covers the app.
