@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { JoinGithub } from './githubApp';
 import { BrainWikiSchema } from './brain';
 
 // BrainSharingSchema lives in brain.ts (BrainSchema uses it; this file imports brain.ts), re-exported here.
@@ -179,6 +180,10 @@ export const isJoinLink = (text: string): boolean =>
     parseRepoJoin(text) !== null);
 
 /** How a repo home is recorded and shown: `https://<host>/<owner>` as the organization, the repo's name as the project. */
+/** A repo as its host names it: `owner/name`. */
+export const repoFullName = (a: Pick<RepoAddress, 'owner' | 'name'>): string =>
+  `${a.owner}/${a.name}`;
+
 export const repoHomeOf = (
   a: RepoAddress,
 ): { organizationUrl: string; project: string } => ({
@@ -225,6 +230,8 @@ export type JoinPreview = {
   own?: boolean;
   /** With `needsToken` on such a repo: the sign-ins that were tried and did not open it. */
   tried?: string[];
+  /** Such a repo on github.com, in a Shellie that has its own GitHub sign-in: who is signed in, and what stops them. */
+  github?: JoinGithub;
 };
 
 /** A shared brain found in a connection's project (the Join card). */

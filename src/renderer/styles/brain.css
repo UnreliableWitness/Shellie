@@ -160,7 +160,8 @@
 .brain-help:hover {
   color: var(--text);
 }
-.brain-howto-pop {
+.brain-howto-pop,
+.brain-signin-pop {
   position: absolute;
   top: 48px;
   right: 0;
@@ -2393,6 +2394,37 @@ button.brain-reads-row:hover {
   flex: 1;
   min-width: 0;
   text-overflow: ellipsis;
+}
+
+/* Shellie's own sign-in to GitHub on the join page: the button, the code to type, what GitHub says. */
+.github-sign-in {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 560px;
+}
+.github-sign-in > p {
+  margin: 0;
+}
+.github-sign-in-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.github-sign-in-steps .copy-field {
+  margin-top: 6px;
+  max-width: 260px;
+}
+.github-sign-in-steps .copy-field > .field {
+  font-size: 18px;
+  letter-spacing: 0.08em;
+}
+
+/* "Sign in again" on a brain whose GitHub sign-in ended: the sign-in, under the header (a .brain-howto-pop, wider). */
+.brain-signin-pop {
+  width: 420px;
 }
 
 /* A share at work: its step, and a bar that fills with the upload or slides while the size is unknown. */

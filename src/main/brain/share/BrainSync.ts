@@ -65,6 +65,12 @@ type BrainSyncDeps = {
   commitOutsideEdits: (brainId: string) => Promise<void>;
   /** This install's id: the keeper picks up colleagues' sources left uncaptured. Absent: never the keeper. */
   installId?: string;
+  /**
+   * Asked when a brain's sync starts failing on the server (refused, or its repo not reached): whether the
+   * brain's sign-in itself ended. Null: this kind of sign-in cannot tell, or it could not be asked. Absent: never
+   * asked. An ended sign-in is the reason whatever git made of it, so the brain then reads `unauthorized`.
+   */
+  signInEnded?: (brain: Brain) => Promise<boolean | null>;
   /** Telemetry: one `brain.sync` per pull or push that merged, sent, held or failed on the server. Absent: none. */
   event?: (name: string, props?: TelemetryProps) => void;
   now?: () => Date;
@@ -140,6 +146,9 @@ export class BrainSync {
   private async patch(id: string, change: Partial<BrainSharing>) {
     const sharing = this.d.brains.get(id)?.sharing;
     if (!sharing) return;
+    // Only a sync the server took ends the note that the sign-in ended: "can't reach" and "held" know nothing of it.
+    if (change.status === 'ok' && sharing.signInEnded !== undefined)
+      change = { ...change, signInEnded: false };
     const keys = Object.keys(change) as (keyof BrainSharing)[];
     if (keys.every((k) => sharing[k] === change[k])) return;
     await this.d.brains.patch(id, { sharing: { ...sharing, ...change } });
@@ -152,7 +161,25 @@ export class BrainSync {
     const status = failureStatus(e);
     if (status === 'unreachable' || status === 'unauthorized')
       this.report({ outcome: status, replays: 0 });
-    if (status) await this.patch(id, { status }).catch(() => undefined);
+    if (!status) return;
+    const brain = this.d.brains.get(id);
+    const was = brain?.sharing;
+    // Asked once per turn for the worse, not on every tick of a server that stays away; an ended one stays ended.
+    const ask =
+      (status === 'unauthorized' || status === 'unreachable') &&
+      was?.signInEnded !== true &&
+      was?.status !== status;
+    const ended =
+      ask && brain && this.d.signInEnded
+        ? await this.d.signInEnded(brain).catch(() => null)
+        : null;
+    // An ended sign-in is the reason, whatever git made of it: the person signs in again.
+    const gone =
+      ended === true || (ended === null && was?.signInEnded === true);
+    await this.patch(id, {
+      status: gone ? 'unauthorized' : status,
+      ...(ended === null ? {} : { signInEnded: ended }),
+    }).catch(() => undefined);
   }
 
   /** One `brain.sync` event: no names, paths or URLs. */

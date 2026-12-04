@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { BusyBar } from './BusyBar';
 import { SYNC_TIMEOUT_MS, type BrainView } from '../../../shared/brain';
 import type { BrainHome, ShareStep } from '../../../shared/brainShare';
 import { errorMessage } from '../../../shared/errors';
@@ -461,20 +462,14 @@ export function ShareDialog({
           </p>
           {busy && <ShareProgress brainId={brain.id} />}
           {result.status === 'syncing' && (
-            <div className="brain-share-progress">
-              <div role="status" className="small">
-                Syncing first. Shellie shares when that is done…
-              </div>
-              <div className="brain-share-bar is-busy">
-                <span />
-              </div>
+            <BusyBar text="Syncing first. Shellie shares when that is done…">
               <SyncLine brain={brain} />
               <p className="small muted">
                 Nothing is shared yet. You can leave this page: the card comes
                 back when you open the brain again, and shares when the sync is
                 done.
               </p>
-            </div>
+            </BusyBar>
           )}
           {result.status === 'secrets' && (
             <div className="small" role="alert">
