@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import {
   isGuarded,
@@ -7,6 +7,7 @@ import {
 } from '../../shared/secrets';
 import type { ShellieConfig } from '../../shared/types';
 import { errorMessage } from '../../shared/errors';
+import { sameToken } from '../tokens';
 import { argsRefusal, packageScripts, withScriptSeparator } from './runArgs';
 
 /** The name agents may not `shellie run`: tests run in their own shell (#319). */
@@ -158,20 +159,13 @@ export class RunHub {
    * hold from an earlier launch. Null when it is no task's.
    */
   taskFor(token: string): string | null {
-    const given = Buffer.from(token, 'utf8');
-    const match = (tokens: Iterable<[string, string]>) => {
-      let found: string | null = null;
-      for (const [t, taskId] of tokens) {
-        const mine = Buffer.from(t, 'utf8');
-        if (mine.length === given.length && timingSafeEqual(mine, given))
-          found = taskId;
-      }
-      return found;
-    };
-    const current = [...this.tokens].map(
-      ([taskId, t]) => [t, taskId] as [string, string],
-    );
-    return match(current) ?? match(this.held());
+    let found: string | null = null;
+    for (const [taskId, t] of this.tokens)
+      if (sameToken(token, t)) found = taskId;
+    if (found !== null) return found;
+    for (const [t, taskId] of this.held())
+      if (sameToken(token, t)) found = taskId;
+    return found;
   }
 
   /** The names an agent can run in the task (in the workspace `folder` is in, else the home). */

@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { mkdir, readdir } from 'node:fs/promises';
 import {
   createServer,
@@ -8,39 +8,20 @@ import {
 import path from 'node:path';
 import { sleep } from '../async';
 import { writeAtomic } from '../fsRetry';
+import { tokenIn } from '../tokens';
+// Type only: zod (in UsageReceiver) stays out of the host's bundle.
+import type { SpooledRequest } from '../usage/UsageReceiver';
+import { header, USAGE_BODY_LIMIT } from '../usage/wire';
 
-/** As `UsageReceiver`'s limit: a request main would refuse is not kept either. */
-const LIMIT = 5 * 1024 * 1024;
 const RETRY_EVERY_MS = 100;
 const SPOOLED = new Set(['/v1/logs', '/v1/metrics', '/v1/attention']);
 export const RESTARTING = 'Shellie is restarting; try again in a moment.';
 
-/** One spooled request, as `UsageReceiver.replay` reads it back. */
-export type SpooledRequest = {
-  path: string;
-  contentType?: string;
-  contentEncoding?: string;
-  /** base64 */
-  body: string;
-  at: number;
-};
-
-function knownToken(given: unknown, tokens: Set<string>): boolean {
-  if (typeof given !== 'string') return false;
-  const g = Buffer.from(given, 'utf8');
-  let found = false;
-  for (const t of tokens) {
-    const mine = Buffer.from(t, 'utf8');
-    if (mine.length === g.length && timingSafeEqual(mine, g)) found = true;
-  }
-  return found;
-}
-
-const header = (v: string | string[] | undefined) =>
-  typeof v === 'string' && v !== '' ? v : undefined;
-
 /** Written whole under a `.tmp` name, then renamed: the replay reads only `.json`, so never half a request. */
-async function keep(dir: string, r: SpooledRequest): Promise<void> {
+async function keep(
+  dir: string,
+  r: SpooledRequest & { at: number },
+): Promise<void> {
   await mkdir(dir, { recursive: true });
   // Names sort in arrival order.
   const name = `${String(r.at).padStart(15, '0')}-${randomBytes(6).toString('hex')}.json`;
@@ -94,7 +75,7 @@ export async function startSpool(o: {
     }
     if (
       p === '/v1/attention' &&
-      !knownToken(req.headers['x-shellie-token'], o.tokens())
+      !tokenIn(req.headers['x-shellie-token'], o.tokens())
     ) {
       req.resume();
       return reply(403);
@@ -104,7 +85,7 @@ export async function startSpool(o: {
     let tooBig = false;
     req.on('data', (c: Buffer) => {
       size += c.length;
-      if (size > LIMIT) {
+      if (size > USAGE_BODY_LIMIT) {
         tooBig = true;
         reply(413);
         req.destroy();

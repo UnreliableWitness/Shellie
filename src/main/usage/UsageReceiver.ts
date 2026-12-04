@@ -1,4 +1,3 @@
-import { timingSafeEqual } from 'node:crypto';
 import {
   createServer,
   type IncomingMessage,
@@ -18,26 +17,29 @@ import type { UsageEvent } from '../../shared/usage';
 import { sleep } from '../async';
 import { RUN_EXIT, type RunHub } from '../secrets/RunHub';
 import { perf } from '../telemetry/perf';
+import { tokenIn } from '../tokens';
 import {
   type ClaudeActive,
   parseClaudeActiveTime,
   parseClaudeLogs,
 } from './otlp';
+import { header, USAGE_BODY_LIMIT } from './wire';
 
-const LIMIT = 5 * 1024 * 1024;
 /** How often `start` tries again while the port is still taken (by the terminal host letting go of it). */
 const RETRY_EVERY_MS = 100;
 
 /** A request the terminal host spooled while Shellie was away (see `terminalHost/spool.ts`). */
-const SpooledSchema = z.object({
+export const SpooledSchema = z.object({
   path: z.string(),
   contentType: z.string().optional(),
   contentEncoding: z.string().optional(),
+  /** base64 */
   body: z.string(),
+  /** When the spool took it (ms); the file names sort by it. */
+  at: z.number().optional(),
 });
+export type SpooledRequest = z.infer<typeof SpooledSchema>;
 
-const header = (v: string | string[] | undefined) =>
-  typeof v === 'string' && v !== '' ? v : undefined;
 /** A `shellie run` request is a name and its arguments. */
 const RUN_LIMIT = 1024 * 1024;
 
@@ -50,18 +52,6 @@ const RunPostSchema = z.object({
 
 /** The run route's side of RunHub. */
 const ROUTES = new Set(['/v1/logs', '/v1/metrics', '/v1/attention', '/v1/run']);
-
-/** Whether `given` is one of `tokens`, each compared in constant time. */
-function knownToken(given: string | undefined, tokens: Set<string>): boolean {
-  if (given === undefined) return false;
-  const g = Buffer.from(given, 'utf8');
-  let found = false;
-  for (const t of tokens) {
-    const mine = Buffer.from(t, 'utf8');
-    if (mine.length === g.length && timingSafeEqual(mine, g)) found = true;
-  }
-  return found;
-}
 
 export type RunRoute = Pick<RunHub, 'taskFor' | 'names' | 'start'>;
 type Status = { listening: boolean; port: number; error: string | null };
@@ -167,7 +157,7 @@ export class UsageReceiver {
     let tooBig = false;
     req.on('data', (c: Buffer) => {
       size += c.length;
-      if (size > LIMIT) {
+      if (size > USAGE_BODY_LIMIT) {
         tooBig = true;
         reply(413);
         req.destroy();
@@ -194,7 +184,7 @@ export class UsageReceiver {
     if (
       isAttention &&
       !o.trusted &&
-      !knownToken(headers.token, this.attention!.tokens())
+      !tokenIn(headers.token, this.attention!.tokens())
     )
       return 403;
     if (
@@ -216,7 +206,7 @@ export class UsageReceiver {
   ): number {
     const refused = this.refuse(path, headers, o);
     if (refused !== null) return refused;
-    if (body.length > LIMIT) return 413;
+    if (body.length > USAGE_BODY_LIMIT) return 413;
     if (path === '/v1/attention') {
       let post: ReturnType<typeof AttentionPostSchema.parse>;
       try {
@@ -239,7 +229,7 @@ export class UsageReceiver {
     try {
       let buf = body;
       if ((headers.contentEncoding ?? '').toLowerCase() === 'gzip')
-        buf = gunzipSync(buf, { maxOutputLength: LIMIT });
+        buf = gunzipSync(buf, { maxOutputLength: USAGE_BODY_LIMIT });
       const doc: unknown = JSON.parse(buf.toString('utf8'));
       if (path === '/v1/metrics') active = parseClaudeActiveTime(doc);
       else ({ events, skipped } = parseClaudeLogs(doc));
