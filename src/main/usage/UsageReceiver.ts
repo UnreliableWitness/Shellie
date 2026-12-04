@@ -15,6 +15,7 @@ import {
   type AttentionSignal,
 } from '../../shared/attention';
 import type { UsageEvent } from '../../shared/usage';
+import { sleep } from '../async';
 import { RUN_EXIT, type RunHub } from '../secrets/RunHub';
 import { perf } from '../telemetry/perf';
 import {
@@ -116,7 +117,7 @@ export class UsageReceiver {
         return this.current;
       }
       if (!inUse || Date.now() >= deadline) return this.current;
-      await new Promise((r) => setTimeout(r, RETRY_EVERY_MS));
+      await sleep(RETRY_EVERY_MS);
     }
   }
 

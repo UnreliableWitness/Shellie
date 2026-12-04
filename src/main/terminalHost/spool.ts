@@ -6,6 +6,7 @@ import {
   type ServerResponse,
 } from 'node:http';
 import path from 'node:path';
+import { sleep } from '../async';
 
 /** As `UsageReceiver`'s limit: a request main would refuse is not kept either. */
 const LIMIT = 5 * 1024 * 1024;
@@ -156,7 +157,7 @@ export async function startSpool(o: {
       );
       return closed;
     }
-    await new Promise((r) => setTimeout(r, RETRY_EVERY_MS));
+    await sleep(RETRY_EVERY_MS);
   }
   const stop = async () => {
     await new Promise<void>((resolve) => {

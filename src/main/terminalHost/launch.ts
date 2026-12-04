@@ -12,6 +12,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
+import { renameWithRetry } from '../fsRetry';
 import type { Platform } from '../platform/Platform';
 import type { hostFiles } from './endpoint';
 import { TERMINAL_HOST_VERSION } from './protocol';
@@ -28,21 +29,6 @@ const TMP_NAME = /^runtime-[0-9a-f]{16}\.tmp-/;
 const TMP_MAX_AGE_MS = 60 * 60 * 1000;
 /** Inside an asar archive (not the unpacked folder next to it): only Electron's patched fs reads reach it. */
 const IN_ASAR = /\.asar[\\/]/;
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/** Renames, retrying a few times while antivirus or the indexer holds the folder (EPERM/EBUSY on Windows). */
-async function renameRetrying(from: string, to: string) {
-  for (let i = 0; ; i++) {
-    try {
-      return await rename(from, to);
-    } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code;
-      if (i >= 5 || (code !== 'EPERM' && code !== 'EBUSY')) throw e;
-      await sleep(200 * (i + 1));
-    }
-  }
-}
 
 /**
  * Copies the host's runtime out of the app bundle, so an update that replaces the bundle cannot pull it from under a
@@ -74,7 +60,8 @@ export async function ensureHostCopy(o: {
         await copyFile(f.from, dest);
       }
     }
-    await renameRetrying(tmp, dir);
+    // Retried while antivirus or the indexer holds the folder (EPERM/EBUSY on Windows).
+    await renameWithRetry(tmp, dir);
   } catch (e) {
     await rm(tmp, { recursive: true, force: true });
     // Another app instance finished the same copy first.

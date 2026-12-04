@@ -1,5 +1,6 @@
 import { readFileSync, rmSync } from 'node:fs';
 import type { AppSettings } from '../../shared/usage';
+import { sleep, withTimeout } from '../async';
 import { TerminalHostClient } from './client';
 import type { hostFiles } from './endpoint';
 import type { HostTerminal } from './protocol';
@@ -126,13 +127,8 @@ function hostPid(file: string): number | null {
 }
 
 /** `p`, or nothing once `ms` passed. */
-async function within(p: Promise<unknown>, ms: number): Promise<void> {
-  let timer: NodeJS.Timeout | undefined;
-  await Promise.race([
-    p.then(() => undefined),
-    new Promise<void>((r) => (timer = setTimeout(r, ms))),
-  ]).finally(() => clearTimeout(timer));
-}
+const within = (p: Promise<unknown>, ms: number): Promise<unknown> =>
+  withTimeout(p, ms, () => undefined);
 
 /**
  * Windows uninstall: tells a running host to stop its terminals and exit, waits for it to be gone (its program files
@@ -172,8 +168,7 @@ export async function stopHostForUninstall(o: {
   }
   // Its connection closes as it exits; the process itself can take a moment longer to end.
   if (answered && pid !== null)
-    while (left() > 0 && alive(pid))
-      await new Promise((r) => setTimeout(r, 50));
+    while (left() > 0 && alive(pid)) await sleep(50);
   try {
     rmSync(o.files.dir, {
       recursive: true,

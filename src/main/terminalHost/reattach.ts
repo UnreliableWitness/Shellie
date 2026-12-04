@@ -1,4 +1,5 @@
 import type { TelemetryProps } from '../../shared/telemetry';
+import { withTimeout } from '../async';
 import type { TerminalManager } from '../services/TerminalManager';
 import type { TerminalHostClient } from './client';
 import type { HostTerminal } from './protocol';
@@ -74,15 +75,15 @@ export async function reattach(o: {
       exitedMeanwhile: adopted.filter((t) => t.exited).length,
     });
   };
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<'timeout'>((resolve) => {
-    timer = setTimeout(() => resolve('timeout'), o.timeoutMs);
-  });
   try {
     const job = work();
     // Once given up, its late failure is of no interest.
     job.catch(() => {});
-    const result = await Promise.race([job, timeout]);
+    const result = await withTimeout(
+      job.then(() => 'done' as const),
+      o.timeoutMs,
+      () => 'timeout' as const,
+    );
     if (result !== 'timeout') return;
     gaveUp = true;
     o.terminals.detachAll();
@@ -93,7 +94,5 @@ export async function reattach(o: {
     o.terminals.detachAll();
     log('[terminals] reattach failed', e);
     o.track('terminalHost.connectFailed', { reason: 'refused' });
-  } finally {
-    clearTimeout(timer);
   }
 }

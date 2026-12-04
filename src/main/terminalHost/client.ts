@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import net from 'node:net';
+import { sleep, withTimeout } from '../async';
 import type {
   PtyHost,
   PtyListeners,
@@ -221,16 +222,13 @@ export class TerminalHostClient implements PtyHost {
   releasePort(): Promise<string | null> {
     if (!this.socket) return Promise.resolve(null);
     const q = this.q++;
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => done(null), RELEASE_PORT_MS);
-      const done = (spool: string | null) => {
-        clearTimeout(timer);
-        this.releases.delete(q);
-        resolve(spool);
-      };
-      this.releases.set(q, done);
+    const released = new Promise<string | null>((resolve) => {
+      this.releases.set(q, resolve);
       this.write({ t: 'releasePort', q });
     });
+    return withTimeout(released, RELEASE_PORT_MS, () => null).finally(() =>
+      this.releases.delete(q),
+    );
   }
 
   private proc(ref: Pty['ref']): PtyProcess {
@@ -295,7 +293,7 @@ export class TerminalHostClient implements PtyHost {
       while (live() && Date.now() < end) {
         const terminals = await this.open(generation);
         if (terminals) return terminals;
-        await new Promise((r) => setTimeout(r, RETRY_MS));
+        await sleep(RETRY_MS);
       }
       // A failed launch was reported by the launch itself.
       if (launched && live()) this.onStartTimeout();
