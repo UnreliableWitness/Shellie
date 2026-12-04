@@ -1,5 +1,6 @@
 import type { Command } from '../platform/Platform';
 import { ExitError, type runWithInput } from '../services/prSummary';
+import type { TerminalMeta } from '../terminalHost/protocol';
 import type { FromHost, ToHost } from './protocol';
 
 /** A started host: takes messages; its own messages and its exit go to the callbacks given to the starter. */
@@ -9,13 +10,15 @@ export type HostStarter = (on: {
   exit(): void;
 }) => HostChannel;
 
-type PtyOptions = {
+export type PtyOptions = {
   file: string;
   args: string[];
   cols: number;
   rows: number;
   cwd: string;
   env: Record<string, string>;
+  /** Kept by the terminal host, so main can restore the terminal after a restart; the pty host ignores it. */
+  meta?: TerminalMeta;
 };
 
 /** A pty in the host, as TerminalManager holds it. */
@@ -104,7 +107,8 @@ export class PtyHostClient implements PtyHost {
       exited: false,
       forgotten: false,
     });
-    this.host().post({ t: 'spawn', n, ...o });
+    const { file, args, cols, rows, cwd, env } = o;
+    this.host().post({ t: 'spawn', n, file, args, cols, rows, cwd, env });
     return { proc, started: startedPromise };
   }
 
