@@ -24,6 +24,8 @@ const RELEASE_PORT_MS = 2000;
 const RETRY_MS = 100;
 
 type Pty = {
+  /** The terminal's number: set once its spawn is sent (a spawn waiting for the host has none yet). */
+  ref: { n?: number };
   on: PtyListeners;
   started?: { resolve(): void; reject(e: Error): void };
   scrollback?: (data: string) => void;
@@ -34,18 +36,31 @@ type Pty = {
   forgotten: boolean;
 };
 
+type SpawnFields = Omit<Extract<ToTermHost, { t: 'spawn' }>, 't' | 'n'>;
+
+/** A message waiting for the host: a spawn, or a message for a terminal whose spawn waits. */
+type Queued =
+  | { spawn: SpawnFields; pty: Pty }
+  | { pty: Pty; make(n: number): ToTermHost };
+
 /**
  * Main's side of the terminal host: connects to a host that outlived the previous app (`connect`, then `attach`), or
  * launches one on the first spawn. Spawned and attached terminals behave as the pty host's do. When the host goes
  * away, every terminal exits with `hostLost` and pending spawns fail, as in `PtyHostClient.gone()`; `detach` only
  * closes the socket, leaving the terminals running in the host.
+ * A spawn made while not connected waits, and gets its number only once the host listed its terminals, so it never
+ * takes the number of one the host still holds.
  */
 export class TerminalHostClient implements PtyHost {
+  /** Set once the host welcomed this client and listed its terminals. */
   private socket: net.Socket | null = null;
-  /** The connect or launch in progress; spawns wait behind it. */
-  private connecting: Promise<boolean> | null = null;
-  /** Messages sent while connecting, flushed in order once connected. */
-  private queue: ToTermHost[] = [];
+  /** The connect or launch in progress, with the host's terminals once it answered; spawns wait behind it. */
+  private connecting: Promise<HostTerminal[] | null> | null = null;
+  /** The launch in progress: one at a time, even across a detach. */
+  private launching: Promise<void> | null = null;
+  /** Raised by detach: a connect begun before it gives up. */
+  private generation = 0;
+  private queue: Queued[] = [];
   private next = 1;
   private q = 1;
   private readonly ptys = new Map<number, Pty>();
@@ -70,62 +85,57 @@ export class TerminalHostClient implements PtyHost {
 
   /** The host's terminals, when a host answers; null when none runs (none is started). */
   async connect(): Promise<HostTerminal[] | null> {
-    if (!this.socket && !(await this.begin(false))) return null;
+    if (!this.socket) return this.begin(false);
     const q = this.q++;
-    const terminals = await new Promise<HostTerminal[] | null>((resolve) => {
+    return new Promise<HostTerminal[] | null>((resolve) => {
       this.lists.set(q, resolve);
       this.write({ t: 'list', q });
     });
-    if (terminals) {
-      for (const t of terminals) this.next = Math.max(this.next, t.n + 1);
-    }
-    return terminals;
   }
 
   spawn(
     o: PtyOptions & { meta: TerminalMeta },
     on: PtyListeners,
   ): { proc: PtyProcess; started: Promise<void> } {
-    const n = this.next++;
     let started!: NonNullable<Pty['started']>;
     const startedPromise = new Promise<void>((resolve, reject) => {
       started = { resolve, reject };
     });
-    const proc = this.proc(n);
-    this.ptys.set(n, {
+    const ref: Pty['ref'] = {};
+    const pty: Pty = {
+      ref,
       on,
       started,
-      proc,
+      proc: this.proc(ref),
       spawned: false,
       exited: false,
       forgotten: false,
-    });
-    const { file, args, cols, rows, cwd, env, meta } = o;
-    const m: ToTermHost = {
-      t: 'spawn',
-      n,
-      file,
-      args,
-      cols,
-      rows,
-      cwd,
-      env,
-      meta,
     };
-    if (this.socket) this.write(m);
+    const { file, args, cols, rows, cwd, env, meta } = o;
+    if (!meta) {
+      // The host keeps meta to restore the terminal; one without it could not be.
+      started.reject(new Error('Terminal meta missing'));
+      return { proc: pty.proc, started: startedPromise };
+    }
+    const fields: SpawnFields = { file, args, cols, rows, cwd, env, meta };
+    if (this.socket) this.sendSpawn(fields, pty);
     else {
-      this.queue.push(m);
+      this.queue.push({ spawn: fields, pty });
       void this.begin(true);
     }
-    return { proc, started: startedPromise };
+    return { proc: pty.proc, started: startedPromise };
   }
 
-  /** Takes over a terminal the host runs: its scrollback first, then its live output and exit go to `on`. */
+  /**
+   * Takes over a terminal the host runs: its scrollback first, then its live output and exit go to `on`. Call it only
+   * after `connect()` returned a list holding `n`.
+   */
   attach(
     n: number,
     on: PtyListeners,
   ): { proc: PtyProcess; scrollback: Promise<string> } {
-    const proc = this.proc(n);
+    const ref = { n };
+    const proc = this.proc(ref);
     if (!this.socket) {
       // No host: the terminal is gone.
       setImmediate(() => on.exit(undefined, true));
@@ -133,6 +143,7 @@ export class TerminalHostClient implements PtyHost {
     }
     const scrollback = new Promise<string>((resolve) => {
       this.ptys.set(n, {
+        ref,
         on,
         scrollback: resolve,
         proc,
@@ -145,13 +156,15 @@ export class TerminalHostClient implements PtyHost {
     return { proc, scrollback };
   }
 
-  /** Closes the socket and forgets the terminals, leaving them running in the host. */
+  /** Closes the socket and forgets the terminals, leaving them running in the host. A connect in progress gives up. */
   detach(): void {
+    this.generation++;
+    this.connecting = null;
     const socket = this.socket;
     this.socket = null;
     socket?.destroy();
-    this.queue = [];
-    for (const p of this.drop())
+    const waiting = this.takeQueuedSpawns();
+    for (const p of [...this.drop(), ...waiting])
       if (!p.spawned)
         p.started?.reject(new Error('Detached from the terminal host'));
   }
@@ -176,91 +189,126 @@ export class TerminalHostClient implements PtyHost {
     });
   }
 
-  private proc(n: number): PtyProcess {
+  private proc(ref: Pty['ref']): PtyProcess {
     return {
-      write: (data) => this.send({ t: 'write', n, data }),
-      resize: (cols, rows) => this.send({ t: 'resize', n, cols, rows }),
+      write: (data) => this.send(ref, (n) => ({ t: 'write', n, data })),
+      resize: (cols, rows) =>
+        this.send(ref, (n) => ({ t: 'resize', n, cols, rows })),
       kill: () => {
-        const p = this.ptys.get(n);
+        const p = this.pty(ref);
         if (!p) return;
         if (p.exited) {
           // The host keeps an exited terminal's scrollback until told to forget it.
-          this.send({ t: 'forget', n });
-          this.ptys.delete(n);
+          this.send(ref, (n) => ({ t: 'forget', n }));
+          if (ref.n !== undefined) this.ptys.delete(ref.n);
         } else {
           // Kept until its exit arrives, which settles the caller's wait.
           p.forgotten = true;
-          this.send({ t: 'kill', n });
+          this.send(ref, (n) => ({ t: 'kill', n }));
         }
       },
     };
   }
 
+  /** The terminal behind `ref`, numbered or still waiting for the host. */
+  private pty(ref: Pty['ref']): Pty | undefined {
+    if (ref.n !== undefined) {
+      const p = this.ptys.get(ref.n);
+      return p?.ref === ref ? p : undefined;
+    }
+    return this.queue.find((q) => 'spawn' in q && q.pty.ref === ref)?.pty;
+  }
+
+  /** Numbers the terminal and sends its spawn. */
+  private sendSpawn(fields: SpawnFields, pty: Pty): void {
+    const n = this.next++;
+    pty.ref.n = n;
+    this.ptys.set(n, pty);
+    this.write({ t: 'spawn', n, ...fields });
+  }
+
   /**
-   * Connects, launching the host when none answers and `launch` is set; one connect or launch at a time, which a
-   * second caller joins. Once connected the queued messages go out; when no host starts, the queued spawns fail.
+   * Connects, launching the host when none answers and `launch` is set; one connect at a time, which a second caller
+   * joins. When no host starts, the queued spawns fail.
    */
-  private begin(launch: boolean): Promise<boolean> {
+  private begin(launch: boolean): Promise<HostTerminal[] | null> {
     if (this.connecting) return this.connecting;
+    const generation = this.generation;
+    const live = () => this.generation === generation;
     const connecting = (async () => {
-      if (await this.open()) return true;
-      if (!launch) return false;
+      const found = await this.open(generation);
+      if (found || !launch || !live()) return found;
       const end = Date.now() + this.connectTimeoutMs;
-      try {
-        await this.launch();
-      } catch {
-        // Retried below: another app may have started a host in the meantime.
-      }
-      while (Date.now() < end) {
-        if (await this.open()) return true;
+      this.launching ??= this.launch()
+        .catch(() => {
+          // Retried below: another app may have started a host in the meantime.
+        })
+        .finally(() => (this.launching = null));
+      await this.launching;
+      while (live() && Date.now() < end) {
+        const terminals = await this.open(generation);
+        if (terminals) return terminals;
         await new Promise((r) => setTimeout(r, RETRY_MS));
       }
-      return false;
+      return null;
     })();
     this.connecting = connecting;
-    void connecting.then((ok) => {
-      if (this.connecting === connecting) this.connecting = null;
-      if (ok) {
-        const queued = this.queue;
-        this.queue = [];
-        for (const m of queued) this.write(m);
-      } else if (launch) this.failQueued('The terminal host did not start');
+    void connecting.then((terminals) => {
+      if (this.connecting !== connecting) return;
+      this.connecting = null;
+      if (terminals) return;
+      if (launch) this.failQueued('The terminal host did not start');
       // A spawn queued behind a plain connect still needs its host.
-      else if (this.queue.some((m) => m.t === 'spawn')) void this.begin(true);
+      else if (this.queue.some((m) => 'spawn' in m)) void this.begin(true);
     });
     return connecting;
   }
 
-  /** Spawns that never reached a host fail; their other messages are dropped. */
+  /** Takes the spawns waiting for the host out of the queue, with their other messages. */
+  private takeQueuedSpawns(): Pty[] {
+    const queued = this.queue;
+    this.queue = [];
+    return queued.flatMap((m) => ('spawn' in m ? [m.pty] : []));
+  }
+
   private failQueued(message: string): void {
+    for (const p of this.takeQueuedSpawns())
+      p.started?.reject(new Error(message));
+  }
+
+  /** Once connected: numbers the queued spawns after the host's terminals and sends the queue in order. */
+  private adopt(socket: net.Socket, terminals: HostTerminal[]): void {
+    this.socket = socket;
+    for (const t of terminals) this.next = Math.max(this.next, t.n + 1);
     const queued = this.queue;
     this.queue = [];
     for (const m of queued) {
-      if (m.t !== 'spawn') continue;
-      const p = this.ptys.get(m.n);
-      if (!p) continue;
-      this.ptys.delete(m.n);
-      p.started?.reject(new Error(message));
+      if ('spawn' in m) this.sendSpawn(m.spawn, m.pty);
+      else if (m.pty.ref.n !== undefined) this.write(m.make(m.pty.ref.n));
     }
   }
 
-  /** Opens the socket and says hello with the token the running host wrote; false when no host answers. */
-  private open(): Promise<boolean> {
+  /**
+   * Opens the socket, says hello with the token the running host wrote and asks for its terminals; null when no host
+   * answers, or when a detach came in between.
+   */
+  private open(generation: number): Promise<HostTerminal[] | null> {
     let token: string;
     try {
       token = readFileSync(this.files.token, 'utf8');
     } catch {
-      return Promise.resolve(false);
+      return Promise.resolve(null);
     }
-    return new Promise<boolean>((resolve) => {
+    return new Promise<HostTerminal[] | null>((resolve) => {
       const socket = net.connect(this.files.address);
       const decoder = new FrameDecoder();
-      let welcomed = false;
+      const q = this.q++;
+      let stage: 'hello' | 'list' | 'ready' = 'hello';
       const timer = setTimeout(() => socket.destroy(), this.connectTimeoutMs);
       socket.on('error', () => socket.destroy());
       socket.on('close', () => {
         clearTimeout(timer);
-        if (!welcomed) return resolve(false);
+        if (stage !== 'ready') return resolve(null);
         if (this.socket === socket) {
           this.socket = null;
           this.gone();
@@ -278,18 +326,28 @@ export class TerminalHostClient implements PtyHost {
         for (const f of frames) {
           if (socket.destroyed) return;
           const m = f as FromTermHost;
-          if (!welcomed) {
+          if (stage === 'ready') {
+            if (this.socket === socket) this.receive(m);
+            continue;
+          }
+          if (this.generation !== generation) {
+            socket.destroy();
+            return;
+          }
+          if (stage === 'hello') {
             if (m?.t !== 'welcome' || m.version !== TERMINAL_HOST_VERSION) {
               socket.destroy();
               return;
             }
-            welcomed = true;
-            clearTimeout(timer);
-            this.socket = socket;
-            resolve(true);
+            stage = 'list';
+            socket.write(encodeFrame({ t: 'list', q }));
             continue;
           }
-          if (this.socket === socket) this.receive(m);
+          if (m?.t !== 'listed' || m.q !== q) continue;
+          stage = 'ready';
+          clearTimeout(timer);
+          this.adopt(socket, m.terminals);
+          resolve(m.terminals);
         }
       });
       socket.write(
@@ -303,11 +361,12 @@ export class TerminalHostClient implements PtyHost {
       this.socket.write(encodeFrame(m));
   }
 
-  /** Messages for a terminal this client does not hold are dropped; while connecting they wait in the queue. */
-  private send(m: Extract<ToTermHost, { n: number }>): void {
-    if (!this.ptys.has(m.n)) return;
-    if (this.socket) this.write(m);
-    else if (this.connecting) this.queue.push(m);
+  /** Messages for a terminal this client does not hold are dropped; one whose spawn waits for the host waits too. */
+  private send(ref: Pty['ref'], make: (n: number) => ToTermHost): void {
+    const p = this.pty(ref);
+    if (!p) return;
+    if (ref.n !== undefined) this.write(make(ref.n));
+    else this.queue.push({ pty: p, make });
   }
 
   private receive(m: FromTermHost): void {
@@ -342,7 +401,7 @@ export class TerminalHostClient implements PtyHost {
         // An exited terminal stays until TerminalManager forgets it: output can still arrive after the exit.
         p.exited = true;
         if (p.forgotten) {
-          this.send({ t: 'forget', n: m.n });
+          this.write({ t: 'forget', n: m.n });
           this.ptys.delete(m.n);
         }
         return p.on.exit(m.exitCode);

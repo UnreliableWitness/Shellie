@@ -1,19 +1,27 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isWindows, testPlatform } from '../test-helpers/shell';
 import { inProcessTerminalHost } from '../test-helpers/terminalHost';
-import type { TerminalMeta } from './protocol';
+import { encodeFrame, FrameDecoder } from './frames';
+import type { TerminalMeta, ToTermHost } from './protocol';
 
 let dir: string;
 let hosts: ReturnType<typeof inProcessTerminalHost>[];
+let fakes: { server: net.Server; sockets: net.Socket[] }[];
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), 'thc-'));
   hosts = [];
+  fakes = [];
 });
 afterEach(async () => {
   for (const h of hosts) await h.stop();
+  for (const f of fakes) {
+    for (const s of f.sockets) s.destroy();
+    await new Promise((r) => f.server.close(r));
+  }
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -61,6 +69,32 @@ const spawnOptions = (
   ),
   meta: meta(id),
 });
+
+/**
+ * A hand-driven host on the harness's address: its token file is written, and `onFrame` sees each frame a client
+ * sends with that client's socket.
+ */
+async function fakeHost(
+  files: ReturnType<typeof inProcessTerminalHost>['files'],
+  onFrame: (m: ToTermHost, socket: net.Socket) => void,
+) {
+  mkdirSync(files.dir, { recursive: true });
+  const sockets: net.Socket[] = [];
+  const server = net.createServer((socket) => {
+    sockets.push(socket);
+    const dec = new FrameDecoder();
+    socket.on('error', () => {});
+    socket.on('data', (c) => {
+      for (const m of dec.push(c as Buffer)) onFrame(m as ToTermHost, socket);
+    });
+  });
+  fakes.push({ server, sockets });
+  await new Promise<void>((r) => server.listen(files.address, r));
+  writeFileSync(files.token, 'tok');
+  return { sockets };
+}
+
+const reply = (socket: net.Socket, m: unknown) => socket.write(encodeFrame(m));
 
 describe('TerminalHostClient', () => {
   it('connect returns null when no host runs', async () => {
@@ -159,5 +193,117 @@ describe('TerminalHostClient', () => {
   it('releasePort resolves null without a host', async () => {
     const h = harness();
     expect(await h.client.releasePort()).toBeNull();
+  });
+
+  it('numbers a spawn made before connect after the host terminals, keeping them', async () => {
+    const h = harness();
+    let exited = false;
+    const first = h.client.spawn(
+      spawnOptions(testPlatform().shellCommand('echo first'), 'a'),
+      { data: () => {}, exit: () => (exited = true) },
+    );
+    await first.started;
+    await until(() => exited);
+    h.client.detach();
+
+    const second = h.newClient();
+    const { started } = second.spawn(
+      spawnOptions(testPlatform().shellCommand('exit 0'), 'b'),
+      { data: () => {}, exit: () => {} },
+    );
+    await started;
+    const listed = await second.connect();
+    expect(listed?.map((t) => [t.n, t.meta.id, t.exited])).toEqual([
+      [1, 'a', true],
+      [2, 'b', expect.any(Boolean)],
+    ]);
+    const back = second.attach(1, { data: () => {}, exit: () => {} });
+    expect(await back.scrollback).toContain('first');
+  });
+
+  it('launches the host once for concurrent spawns', async () => {
+    const h = harness();
+    const a = h.client.spawn(
+      spawnOptions(testPlatform().shellCommand('exit 0'), 'a'),
+      { data: () => {}, exit: () => {} },
+    );
+    const b = h.client.spawn(
+      spawnOptions(testPlatform().shellCommand('exit 0'), 'b'),
+      { data: () => {}, exit: () => {} },
+    );
+    await Promise.all([a.started, b.started]);
+    expect(h.launches()).toBe(1);
+    expect(new Set([a.proc.pid, b.proc.pid]).size).toBe(2);
+  });
+
+  it('treats a garbled frame from the host as the host going away', async () => {
+    const h = inProcessTerminalHost(dir, { launch: async () => {} });
+    await fakeHost(h.files, (m, socket) => {
+      if (m.t === 'hello') reply(socket, { t: 'welcome', version: 1, pid: 1 });
+      if (m.t === 'list') reply(socket, { t: 'listed', q: m.q, terminals: [] });
+      if (m.t === 'spawn') {
+        reply(socket, { t: 'spawned', n: m.n, pid: 42 });
+        // A length past the frame limit, after the spawn's answer was read.
+        setTimeout(
+          () => socket.write(Buffer.from([0xff, 0xff, 0xff, 0xff])),
+          50,
+        );
+      }
+    });
+    const exits: [unknown, boolean | undefined][] = [];
+    const { started } = h.client.spawn(
+      spawnOptions(testPlatform().shellCommand('exit 0'), 'g'),
+      { data: () => {}, exit: (c, lost) => exits.push([c, lost]) },
+    );
+    await started;
+    await until(() => exits.length === 1);
+    expect(exits).toEqual([[undefined, true]]);
+  });
+
+  it('drops a welcome that arrives after detach', async () => {
+    const h = inProcessTerminalHost(dir, { launch: async () => {} });
+    let hello: net.Socket | null = null;
+    const fake = await fakeHost(h.files, (m, socket) => {
+      if (m.t === 'hello') hello = socket;
+    });
+    const listed = h.client.connect();
+    await until(() => hello !== null);
+    h.client.detach();
+    reply(hello!, { t: 'welcome', version: 1, pid: 1 });
+    expect(await listed).toBeNull();
+    await until(() =>
+      fake.sockets.every((s) => s.destroyed || s.readableEnded),
+    );
+  });
+
+  it('stops trying to reach a launched host after detach', async () => {
+    const h = inProcessTerminalHost(dir, {
+      launch: () => new Promise((r) => setTimeout(r, 100)),
+      connectTimeoutMs: 5000,
+    });
+    const { started } = h.client.spawn(
+      spawnOptions(testPlatform().shellCommand('exit 0'), 'd'),
+      { data: () => {}, exit: () => {} },
+    );
+    h.client.detach();
+    await expect(started).rejects.toThrow('Detached from the terminal host');
+    // The host comes up only after the detach: nobody may connect to it.
+    await new Promise((r) => setTimeout(r, 150));
+    const fake = await fakeHost(h.files, () => {});
+    await new Promise((r) => setTimeout(r, 400));
+    expect(fake.sockets).toHaveLength(0);
+  });
+
+  it('fails a spawn without meta', async () => {
+    const h = harness();
+    const { started } = h.client.spawn(
+      {
+        ...spawnOptions(testPlatform().shellCommand('exit 0'), 'm'),
+        meta: undefined as unknown as TerminalMeta,
+      },
+      { data: () => {}, exit: () => {} },
+    );
+    await expect(started).rejects.toThrow('Terminal meta missing');
+    expect(h.launches()).toBe(0);
   });
 });
