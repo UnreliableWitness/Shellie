@@ -13,6 +13,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
+import { mapLimit } from '../async';
 import { readTextIfExists, renameWithRetry } from '../fsRetry';
 import type { Platform } from '../platform/Platform';
 import { definedEnv } from '../ptyHost/client';
@@ -46,15 +47,17 @@ export async function ensureHostCopy(o: {
   /** The copy's folder when already known (`hostCopyDir` of these files), so the content is not hashed again. */
   dir?: string;
 }): Promise<string> {
-  const files = [...o.files].sort((a, b) => (a.to < b.to ? -1 : 1));
-  const dir = o.dir ?? (await hostCopyDir(o.root, files));
+  const dir = o.dir ?? (await hostCopyDir(o.root, o.files));
   if (existsSync(dir)) return dir;
 
   const tmp = `${dir}.tmp-${randomBytes(4).toString('hex')}`;
   try {
-    for (const f of files) {
+    const folders = new Set(
+      o.files.map((f) => path.dirname(path.join(tmp, f.to))),
+    );
+    for (const d of folders) await mkdir(d, { recursive: true });
+    await mapLimit(o.files, 8, async (f) => {
       const dest = path.join(tmp, f.to);
-      await mkdir(path.dirname(dest), { recursive: true });
       if (IN_ASAR.test(f.from)) {
         await writeFile(dest, await readFile(f.from));
         await chmod(dest, (await stat(f.from)).mode & 0o777);
@@ -62,7 +65,7 @@ export async function ensureHostCopy(o: {
         // copyFile keeps the mode.
         await copyFile(f.from, dest);
       }
-    }
+    });
     // Retried while antivirus or the indexer holds the folder (EPERM/EBUSY on Windows).
     await renameWithRetry(tmp, dir);
   } catch (e) {
@@ -74,12 +77,28 @@ export async function ensureHostCopy(o: {
   return dir;
 }
 
-/** Where the copy of `files` goes: named after a hash of their names and content (made or not). */
+/** A file up to this size is hashed whole; of a bigger one (the Node binary) its first and last `HASH_EDGE` bytes. */
+const HASH_WHOLE_MAX = 8 * 1024 * 1024;
+const HASH_EDGE = 1024 * 1024;
+
+/**
+ * Where the copy of `files` goes: named after a hash of their names, sizes and content (made or not). Only the ends
+ * of a big file are read, so a launch does not read the whole runtime (some 100 MB); a new Node build differs in
+ * size or in those bytes.
+ */
 async function hostCopyDir(root: string, files: CopyFile[]): Promise<string> {
   const hash = createHash('sha256');
   for (const f of [...files].sort((a, b) => (a.to < b.to ? -1 : 1))) {
-    hash.update(f.to).update('\0');
-    for await (const chunk of createReadStream(f.from)) hash.update(chunk);
+    const { size } = await stat(f.from);
+    hash.update(f.to).update('\0').update(String(size)).update('\0');
+    // Streams, as the asar-patched fs reads them inside the app's archive too.
+    const parts =
+      size <= HASH_WHOLE_MAX
+        ? [{ start: 0 }]
+        : [{ start: 0, end: HASH_EDGE - 1 }, { start: size - HASH_EDGE }];
+    for (const part of parts)
+      for await (const chunk of createReadStream(f.from, part))
+        hash.update(chunk as Buffer);
     hash.update('\0');
   }
   return path.join(root, `runtime-${hash.digest('hex').slice(0, 16)}`);
@@ -283,7 +302,7 @@ export function hostLauncher(o: {
     )),
   ];
 
-  /** The runtime's files and the copy they go to: hashed once per process (over 100 MB), shared by launch and cleanup. */
+  /** The runtime's files and the copy they go to: hashed once per process, shared by launch and cleanup. */
   let planned: Promise<{ files: CopyFile[]; dir: string }> | null = null;
   const plannedCopy = () => {
     if (planned) return planned;
