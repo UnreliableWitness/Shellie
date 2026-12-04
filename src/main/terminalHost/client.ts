@@ -187,6 +187,11 @@ export class TerminalHostClient implements PtyHost {
         p.started?.reject(new Error('Detached from the terminal host'));
   }
 
+  /** Whether a host is connected now. */
+  get connected(): boolean {
+    return this.socket !== null && !this.socket.destroyed;
+  }
+
   /** Asks the host to serve the usage port while main is away; resolves once the frame is written (at once when not connected). */
   takePort(port: number, attentionTokens: string[]): Promise<void> {
     return this.flushed({ t: 'takePort', port, attentionTokens });

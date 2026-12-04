@@ -508,6 +508,28 @@ describe('replay and accept', () => {
     expect(signals).toEqual(['t1']);
   });
 
+  it('replay applies only the last spooled attention per terminal', async () => {
+    const signals: [string, string][] = [];
+    const r = new UsageReceiver(() => undefined, undefined, {
+      tokens: () => new Set(),
+      onSignal: (id, s) => {
+        signals.push([id, s.state]);
+        return true;
+      },
+    });
+    const signal = (terminalId: string, state: string) =>
+      Buffer.from(JSON.stringify({ terminalId, state }));
+    spooled(1000, '/v1/attention', signal('t1', 'blocked'));
+    spooled(2000, '/v1/attention', signal('t2', 'working'));
+    spooled(3000, '/v1/attention', signal('t1', 'done'));
+    expect(await r.replay(dir)).toEqual({ replayed: 3, failed: 0 });
+    expect(signals).toEqual([
+      ['t2', 'working'],
+      ['t1', 'done'],
+    ]);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
   it('replay deletes what it replayed and keeps a file that fails', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});

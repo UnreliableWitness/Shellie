@@ -264,21 +264,57 @@ export class UsageReceiver {
 
   /**
    * Hands what the terminal host spooled while Shellie was away to `accept`, in arrival order (the file names).
-   * A replayed file is deleted, and so is one refused with a 4xx (it never succeeds); one that got a 500 stays for
-   * the next launch. `replayed` counts the accepted ones, `failed` the kept ones.
+   * All files are read first and then applied in one go, so live attention arriving meanwhile is never overwritten
+   * by an older spooled signal; of the spooled attention only the last per terminal is applied (older ones would
+   * raise notifications that are over). A handled file is deleted, and so is one refused with a 4xx (it never
+   * succeeds); one that got a 500 stays for the next launch. `replayed` counts the handled ones, `failed` the kept.
    */
   async replay(dir: string): Promise<{ replayed: number; failed: number }> {
     const names = (await readdir(dir).catch(() => [] as string[]))
       .filter((n) => n.endsWith('.json'))
       .sort();
+    const read = await Promise.all(
+      names.map(async (name) => {
+        const file = join(dir, name);
+        try {
+          const r = SpooledSchema.parse(
+            JSON.parse(await readFile(file, 'utf8')),
+          );
+          return { file, r, body: Buffer.from(r.body, 'base64') };
+        } catch {
+          return { file, r: null, body: null };
+        }
+      }),
+    );
+    // The last spooled attention per terminal; the others are superseded.
+    const lastSignal = new Map<string, number>();
+    const terminalOf = (body: Buffer) => {
+      try {
+        const id = (
+          JSON.parse(body.toString('utf8')) as { terminalId?: unknown }
+        ).terminalId;
+        return typeof id === 'string' ? id : null;
+      } catch {
+        return null;
+      }
+    };
+    const signalOf = read.map(({ r, body }) =>
+      r?.path === '/v1/attention' && body ? terminalOf(body) : null,
+    );
+    signalOf.forEach((id, i) => {
+      if (id !== null) lastSignal.set(id, i);
+    });
     let replayed = 0;
     let refused = 0;
     let failed = 0;
-    for (const name of names) {
-      const file = join(dir, name);
+    const done: string[] = [];
+    // No awaits in this loop: nothing live comes between the spooled requests.
+    read.forEach(({ file, r, body }, i) => {
       let status: number;
-      try {
-        const r = SpooledSchema.parse(JSON.parse(await readFile(file, 'utf8')));
+      if (!r || !body) status = 400; // Unreadable: it never succeeds either.
+      else if (signalOf[i] != null && lastSignal.get(signalOf[i]!) !== i)
+        status = 200; // Superseded by a later signal for its terminal.
+      else
         status = this.accept(
           r.path,
           {
@@ -287,21 +323,20 @@ export class UsageReceiver {
               ? { contentEncoding: r.contentEncoding }
               : {}),
           },
-          Buffer.from(r.body, 'base64'),
+          body,
           { trusted: true },
         );
-      } catch {
-        // Unreadable: it never succeeds either.
-        status = 400;
-      }
       if (status >= 500) {
         failed++;
-        continue;
+        return;
       }
       if (status < 400) replayed++;
       else refused++;
-      await rm(file, { force: true }).catch(() => undefined);
-    }
+      done.push(file);
+    });
+    await Promise.all(
+      done.map((f) => rm(f, { force: true }).catch(() => undefined)),
+    );
     if (refused > 0)
       console.warn(
         `[usage] dropped ${refused} spooled request(s) refused on replay`,

@@ -86,11 +86,23 @@ export function createTerminalHost(
     idleTimer = undefined;
     orphanTimer = undefined;
     killAll();
-    if (portTokens !== null) {
-      portTokens = null;
-      void o.spool?.stop().catch(() => undefined);
-    }
-    o.exit();
+    if (portTokens === null || !o.spool) return o.exit();
+    // The spool lets go of the port before the host exits; at most a second.
+    portTokens = null;
+    let exited = false;
+    const exitOnce = () => {
+      if (exited) return;
+      exited = true;
+      o.exit();
+    };
+    const cap = o.setTimer(exitOnce, 1000);
+    void o.spool
+      .stop()
+      .catch(() => undefined)
+      .then(() => {
+        o.clearTimer(cap);
+        exitOnce();
+      });
   };
   const startIdle = () => {
     if (done || idleTimer !== undefined || running() > 0) return;
@@ -202,6 +214,11 @@ export function createTerminalHost(
     connect(send) {
       const client = { send, attached: new Set<number>() };
       current = client;
+      // Main is back: the spool's job is done (also when main then never asks, after a reattach that timed out).
+      if (portTokens !== null) {
+        portTokens = null;
+        void o.spool?.stop().catch(() => undefined);
+      }
       o.clearTimer(orphanTimer);
       orphanTimer = undefined;
       return {

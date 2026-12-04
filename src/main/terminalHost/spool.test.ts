@@ -4,7 +4,7 @@ import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { startSpool } from './spool';
+import { spoolPort, startSpool } from './spool';
 
 const freePort = () =>
   new Promise<number>((resolve) => {
@@ -161,5 +161,27 @@ describe('usage spool', () => {
     });
     await s.close();
     expect(lines.join('\n')).toMatch(/in use/);
+  });
+
+  it('spoolPort: a second stop waits for the close; the folder only when it holds requests', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'shellie-spool-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const port = await freePort();
+    const sp = spoolPort({ dir, retryMs: 3000, log: () => {} });
+    await sp.start(port, () => new Set());
+    const first = sp.stop();
+    // The second caller (releasePort after a connect stopped it) answers once the port is free.
+    expect(await sp.stop()).toBeNull();
+    const probe = createHttpServer();
+    await new Promise<void>((r) => probe.listen(port, '127.0.0.1', r));
+    await new Promise<void>((r) => probe.close(() => r()));
+    expect(await first).toBeNull();
+    await sp.start(port, () => new Set());
+    await fetch(`http://127.0.0.1:${port}/v1/logs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    expect(await sp.stop()).toBe(dir);
   });
 });

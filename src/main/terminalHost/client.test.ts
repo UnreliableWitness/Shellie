@@ -252,6 +252,7 @@ describe('TerminalHostClient', () => {
 
   it('releasePort resolves null without a host', async () => {
     const h = harness();
+    expect(h.client.connected).toBe(false);
     expect(await h.client.releasePort()).toBeNull();
   });
 

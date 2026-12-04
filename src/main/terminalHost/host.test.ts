@@ -326,11 +326,36 @@ describe('terminal host', () => {
     );
   });
 
-  it('exit stops the spool', () => {
-    const { client, spool } = setup();
+  it('exit stops the spool, then exits', async () => {
+    const { client, spool, exit } = setup();
     const c = client();
     c.receive({ t: 'takePort', port: 4318, attentionTokens: [] });
     c.receive({ t: 'shutdown' });
+    expect(spool.stops).toBe(1);
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledTimes(1));
+  });
+
+  it('exits after a second when the spool does not stop', () => {
+    const { client, spool, exit } = setup();
+    spool.stop.mockImplementation(() => new Promise(() => {}));
+    const c = client();
+    c.receive({ t: 'takePort', port: 4318, attentionTokens: [] });
+    c.receive({ t: 'shutdown' });
+    expect(exit).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
+    expect(exit).toHaveBeenCalledTimes(1);
+  });
+
+  it('a new client stops the spool: main is back', () => {
+    const { client, spool } = setup();
+    const a = client();
+    a.receive({ t: 'takePort', port: 4318, attentionTokens: ['a'] });
+    a.close();
+    expect(spool.stops).toBe(0);
+    client();
+    expect(spool.stops).toBe(1);
+    // Nothing left to stop on the next connect.
+    client();
     expect(spool.stops).toBe(1);
   });
 });

@@ -186,6 +186,7 @@ export function spoolPort(o: {
     ac: AbortController;
     spool: Promise<{ close(): Promise<void> }>;
   } | null = null;
+  let closing: Promise<void> = Promise.resolve();
   return {
     start(port: number, tokens: () => Set<string>): Promise<void> {
       if (!running) {
@@ -204,13 +205,15 @@ export function spoolPort(o: {
       }
       return running.spool.then(() => undefined);
     },
+    /** A second `stop` while the first still closes waits for that close too: the port is free when it answers. */
     async stop(): Promise<string | null> {
       const r = running;
       running = null;
       if (r) {
         r.ac.abort();
-        await (await r.spool).close();
+        closing = r.spool.then((s) => s.close());
       }
+      await closing;
       return (await hasSpooled(o.dir)) ? o.dir : null;
     },
   };
