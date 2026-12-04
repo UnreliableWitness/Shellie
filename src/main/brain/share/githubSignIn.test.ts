@@ -9,6 +9,7 @@ import {
   githubApi,
   GithubSignInStore,
   joinGithubInfo,
+  signInEnded,
 } from './githubSignIn';
 
 const crypto = {
@@ -269,30 +270,23 @@ function signedIn(user: string | null, problem: RepoProblem = { kind: 'ok' }) {
 }
 
 describe('joinGithubInfo', () => {
-  const nothingOpens = (shellieUser?: string) => ({
-    needsToken: true as const,
-    tried: [],
-    ...(shellieUser ? { shellieUser } : {}),
-  });
+  const nothingOpens = () => ({ needsToken: true as const, tried: [] });
 
   it('offers the sign-in when nobody is signed in', async () => {
     const s = signedIn(null);
     expect(await joinGithubInfo(s.gh, repo, nothingOpens())).toEqual({
-      info: { repo: 'acme/brain', user: null },
-      blocked: true,
+      repo: 'acme/brain',
+      user: null,
     });
     expect(s.asked).toEqual([]);
   });
 
   it('a stored account without access is named with noAccess', async () => {
     const s = signedIn('anna-x', { kind: 'noAccess' });
-    expect(await joinGithubInfo(s.gh, repo, nothingOpens('anna-x'))).toEqual({
-      info: {
-        repo: 'acme/brain',
-        user: 'anna-x',
-        problem: { kind: 'noAccess' },
-      },
-      blocked: true,
+    expect(await joinGithubInfo(s.gh, repo, nothingOpens())).toEqual({
+      repo: 'acme/brain',
+      user: 'anna-x',
+      problem: { kind: 'noAccess' },
     });
   });
 
@@ -303,24 +297,26 @@ describe('joinGithubInfo', () => {
       inviter: 'dries',
     } as const;
     const s = signedIn('anna-x', invited);
-    expect(
-      (await joinGithubInfo(s.gh, repo, nothingOpens('anna-x')))?.info,
-    ).toEqual({ repo: 'acme/brain', user: 'anna-x', problem: invited });
+    expect(await joinGithubInfo(s.gh, repo, nothingOpens())).toEqual({
+      repo: 'acme/brain',
+      user: 'anna-x',
+      problem: invited,
+    });
   });
 
   it('a dead sign-in is cleared and the button comes back', async () => {
     const s = signedIn('anna-x', { kind: 'signedOut' });
-    expect(await joinGithubInfo(s.gh, repo, nothingOpens('anna-x'))).toEqual({
-      info: { repo: 'acme/brain', user: null },
-      blocked: true,
+    expect(await joinGithubInfo(s.gh, repo, nothingOpens())).toEqual({
+      repo: 'acme/brain',
+      user: null,
     });
     expect(s.gh.store.user()).toBeNull();
   });
 
   it('says so when GitHub lets the account in and git still does not', async () => {
     const s = signedIn('anna-x', { kind: 'ok' });
-    const got = await joinGithubInfo(s.gh, repo, nothingOpens('anna-x'));
-    expect(got?.info.problem).toMatchObject({ kind: 'failed' });
+    const got = await joinGithubInfo(s.gh, repo, nothingOpens());
+    expect(got?.problem).toMatchObject({ kind: 'failed' });
   });
 
   it('a read-only account does not reach Join', async () => {
@@ -330,12 +326,9 @@ describe('joinGithubInfo', () => {
         signIn: { kind: 'shellie', user: 'anna-x' },
       }),
     ).toEqual({
-      info: {
-        repo: 'acme/brain',
-        user: 'anna-x',
-        problem: { kind: 'readOnly' },
-      },
-      blocked: true,
+      repo: 'acme/brain',
+      user: 'anna-x',
+      problem: { kind: 'readOnly' },
     });
   });
 
@@ -345,10 +338,7 @@ describe('joinGithubInfo', () => {
       await joinGithubInfo(s.gh, repo, {
         signIn: { kind: 'shellie', user: 'anna-x' },
       }),
-    ).toEqual({
-      info: { repo: 'acme/brain', user: 'anna-x' },
-      blocked: false,
-    });
+    ).toEqual({ repo: 'acme/brain', user: 'anna-x' });
   });
 
   it('a check that could not run does not stop a join git can do', async () => {
@@ -357,10 +347,7 @@ describe('joinGithubInfo', () => {
       await joinGithubInfo(s.gh, repo, {
         signIn: { kind: 'shellie', user: 'anna-x' },
       }),
-    ).toEqual({
-      info: { repo: 'acme/brain', user: 'anna-x' },
-      blocked: false,
-    });
+    ).toEqual({ repo: 'acme/brain', user: 'anna-x' });
   });
 
   it('says nothing when another sign-in opens the repo', async () => {
@@ -513,5 +500,53 @@ describe('createGithubSignIn', () => {
     await expect(t.signIn.acceptInvitation(42)).rejects.toThrow(
       /Sign in to GitHub first/,
     );
+  });
+});
+
+describe('signInEnded', () => {
+  const shellie = {
+    sharing: { signIn: { kind: 'shellie' as const, user: 'anna-x' } },
+  };
+
+  it('cannot tell for a brain signed in another way, and asks nothing', async () => {
+    const s = signedIn('anna-x');
+    s.gh.api.login = vi.fn(async () => null);
+    expect(await signInEnded(s.gh, { sharing: { signIn: null } })).toBeNull();
+    expect(
+      await signInEnded(s.gh, {
+        sharing: { signIn: { kind: 'gh', user: 'work' } },
+      }),
+    ).toBeNull();
+    expect(s.gh.api.login).not.toHaveBeenCalled();
+    expect(s.gh.store.user()).toBe('anna-x');
+  });
+
+  it('has ended when nobody is signed in, without asking GitHub', async () => {
+    const s = signedIn(null);
+    s.gh.api.login = vi.fn(async () => 'anna-x');
+    expect(await signInEnded(s.gh, shellie)).toBe(true);
+    expect(s.gh.api.login).not.toHaveBeenCalled();
+  });
+
+  it('has not ended while GitHub still names the account', async () => {
+    const s = signedIn('anna-x');
+    expect(await signInEnded(s.gh, shellie)).toBe(false);
+    expect(s.gh.store.user()).toBe('anna-x');
+  });
+
+  it('has ended, and is forgotten, when GitHub no longer takes the token', async () => {
+    const s = signedIn('anna-x');
+    s.gh.api.login = async () => null;
+    expect(await signInEnded(s.gh, shellie)).toBe(true);
+    expect(s.gh.store.user()).toBeNull();
+  });
+
+  it('keeps the sign-in when GitHub cannot be asked', async () => {
+    const s = signedIn('anna-x');
+    s.gh.api.login = async () => {
+      throw new Error('offline');
+    };
+    await expect(signInEnded(s.gh, shellie)).rejects.toThrow('offline');
+    expect(s.gh.store.user()).toBe('anna-x');
   });
 });

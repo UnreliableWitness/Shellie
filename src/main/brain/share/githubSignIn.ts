@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import { errorMessage } from '../../../shared/errors';
 import type { BrainRepoSignIn } from '../../../shared/brain';
+import { repoFullName, type RepoAddress } from '../../../shared/brainShare';
 import type {
   GithubSignInState,
   JoinGithub,
@@ -27,6 +28,8 @@ const FileSchema = z.object({
 /** `github-sign-in.json`: the account's name in clear, its token encrypted with safeStorage. */
 export class GithubSignInStore {
   private readonly store: JsonFileStore<z.infer<typeof FileSchema>>;
+  /** The token once decrypted, kept in memory: every network git command of a brain signed in this way asks it. */
+  private plain: string | null = null;
 
   constructor(
     filePath: string,
@@ -50,7 +53,9 @@ export class GithubSignInStore {
   async token(): Promise<string | null> {
     const s = this.store.value.signIn;
     if (!s) return null;
-    return this.crypto.decrypt(Buffer.from(s.token, 'base64'));
+    return (this.plain ??= await this.crypto.decrypt(
+      Buffer.from(s.token, 'base64'),
+    ));
   }
 
   async set(user: string, token: string): Promise<void> {
@@ -62,9 +67,11 @@ export class GithubSignInStore {
     await this.store.update((f) => {
       f.signIn = { user, token: c };
     });
+    this.plain = token;
   }
 
   async clear(): Promise<void> {
+    this.plain = null;
     if (!this.store.value.signIn) return;
     await this.store.update((f) => {
       f.signIn = null;
@@ -173,7 +180,7 @@ export function githubApi(fetchFn: typeof fetch = fetch): GithubApi {
           return { kind: 'noAccess' };
         }
         if (res.status === 404) {
-          const invited = await invitation(token, `${repo.owner}/${repo.name}`);
+          const invited = await invitation(token, repoFullName(repo));
           return invited
             ? { kind: 'invited', ...invited }
             : { kind: 'noAccess' };
@@ -202,69 +209,80 @@ export function githubApi(fetchFn: typeof fetch = fetch): GithubApi {
 
 /** The store and the API, as joining and syncing use them. */
 export type GithubAccess = {
-  store: Pick<GithubSignInStore, 'user' | 'token' | 'set' | 'clear'>;
+  store: Pick<GithubSignInStore, 'user' | 'token' | 'clear'>;
   api: GithubApi;
 };
 
 /**
  * What a join preview says about Shellie's GitHub sign-in for a github.com repo, given what the sign-in search
- * found; null when another sign-in opens the repo (nothing to say). `blocked`: the person cannot join yet.
- * A read-only account is caught here: `git ls-remote` opens for it, the first push would not.
+ * found; null when another sign-in opens the repo (nothing to say). A `problem`, or no signed-in account while
+ * nothing opens the repo, means the person cannot join yet. A read-only account is caught here: `git ls-remote`
+ * opens for it, the first push would not.
  */
 export async function joinGithubInfo(
-  gh: Pick<GithubAccess, 'api'> & {
-    store: Pick<GithubSignInStore, 'user' | 'token' | 'clear'>;
-  },
-  repo: { owner: string; name: string },
+  gh: GithubAccess,
+  repo: Pick<RepoAddress, 'owner' | 'name'>,
   found:
-    | { needsToken: true; shellieUser?: string }
+    | { needsToken: true }
     | { needsToken?: false; signIn: BrainRepoSignIn | null },
-): Promise<{ info: JoinGithub; blocked: boolean } | null> {
-  const name = `${repo.owner}/${repo.name}`;
-  if (!found.needsToken) {
-    if (found.signIn?.kind !== 'shellie') return null;
-    const user = found.signIn.user;
-    const token = await gh.store.token().catch(() => null);
-    const p = token ? await gh.api.diagnose(token, repo) : null;
-    return p?.kind === 'readOnly'
-      ? { info: { repo: name, user, problem: p }, blocked: true }
-      : { info: { repo: name, user }, blocked: false };
-  }
-  const user = found.shellieUser ?? gh.store.user();
-  if (!user) return { info: { repo: name, user: null }, blocked: true };
-  const token = await gh.store.token().catch(() => null);
-  const p: RepoProblem = token
-    ? await gh.api.diagnose(token, repo)
-    : { kind: 'signedOut' };
+): Promise<JoinGithub | null> {
+  if (!found.needsToken && found.signIn?.kind !== 'shellie') return null;
+  const name = repoFullName(repo);
+  const user = gh.store.user();
+  const token = user ? await gh.store.token().catch(() => null) : null;
+  const p: RepoProblem =
+    user && token ? await gh.api.diagnose(token, repo) : { kind: 'signedOut' };
+  if (!found.needsToken)
+    // Git opens it: only an account that cannot push is stopped; a check that could not run stops nothing.
+    return p.kind === 'readOnly'
+      ? { repo: name, user, problem: p }
+      : { repo: name, user };
   if (p.kind === 'signedOut') {
     await gh.store.clear();
-    return { info: { repo: name, user: null }, blocked: true };
+    return { repo: name, user: null };
   }
   return {
-    info: {
-      repo: name,
-      user,
-      problem:
-        p.kind === 'ok'
-          ? {
-              kind: 'failed',
-              message: `GitHub says ${user} can open this repo, but git could not. Try again in a moment.`,
-            }
-          : p,
-    },
-    blocked: true,
+    repo: name,
+    user,
+    problem:
+      p.kind === 'ok'
+        ? {
+            kind: 'failed',
+            message: `GitHub says ${user} can open this repo, but git could not. Try again in a moment.`,
+          }
+        : p,
   };
 }
 
-export type GithubSignInDeps = GithubAccess & {
-  flow: {
-    start(): Promise<{
-      userCode: string;
-      verificationUri: string;
-      finished: Promise<FlowEnd>;
-    }>;
-    cancel(): void;
-  };
+/**
+ * For a sync the server refused, or that could not reach its repo: whether the brain's sign-in is Shellie's own
+ * and has ended (it is forgotten then). Null: another kind of sign-in, or GitHub could not be asked.
+ * Without its sign-in such a brain syncs as git is on the machine, and another account there is answered
+ * "repository not found", which is why "can't reach" is asked about too.
+ */
+export async function signInEnded(
+  gh: GithubAccess,
+  brain: { sharing?: { signIn?: BrainRepoSignIn | null } | null },
+): Promise<boolean | null> {
+  if (brain.sharing?.signIn?.kind !== 'shellie') return null;
+  // Nobody signed in (forgotten earlier, or "Use another account"): ended, without asking GitHub.
+  if (!gh.store.user()) return true;
+  const token = await gh.store.token();
+  if (token && (await gh.api.login(token)) !== null) return false;
+  await gh.store.clear();
+  return true;
+}
+
+type StartedFlow = {
+  userCode: string;
+  verificationUri: string;
+  finished: Promise<FlowEnd>;
+};
+
+export type GithubSignInDeps = {
+  flow: { start(): Promise<StartedFlow>; cancel(): void };
+  store: GithubAccess['store'] & Pick<GithubSignInStore, 'set'>;
+  api: GithubApi;
   openExternal: (url: string) => Promise<void>;
   broadcast: (state: GithubSignInState) => void;
   event: (name: string, props?: TelemetryProps) => void;
@@ -287,13 +305,13 @@ const isGithubPage = (url: string): boolean =>
 
 /** The sign-in as the IPC handlers drive it. The token stays in main: states and events never carry it. */
 export function createGithubSignIn(d: GithubSignInDeps): GithubSignIn {
-  /** The waiting flow: its number tells a stale end from the current one. */
-  let run = 0;
-  let page: string | null = null;
-  /** GitHub is being asked a code: nothing waits yet, and a cancel still has to stop it. */
-  let starting = false;
+  /**
+   * The sign-in under way, from the click on: `page` is null while GitHub is still asked a code. An older one
+   * finds itself replaced (`mine !== current`) and does nothing more.
+   */
+  let current: { page: string | null } | null = null;
   const end = (state: GithubSignInState, outcome: string) => {
-    page = null;
+    current = null;
     d.broadcast(state);
     d.event('brain.githubSignIn', { outcome });
   };
@@ -304,17 +322,11 @@ export function createGithubSignIn(d: GithubSignInDeps): GithubSignIn {
     store: d.store,
     api: d.api,
     start: async () => {
-      const mine = ++run;
-      starting = true;
-      let s: Awaited<ReturnType<GithubSignInDeps['flow']['start']>>;
-      try {
-        s = await d.flow.start();
-      } finally {
-        if (mine === run) starting = false;
-      }
+      const mine = (current = { page: null as string | null });
+      const s = await d.flow.start();
       // Cancelled, or started again, while GitHub was asked: no page opens, and nothing is waited for.
-      if (mine !== run) throw new Error('The sign-in was cancelled');
-      page = s.verificationUri;
+      if (mine !== current) throw new Error('The sign-in was cancelled');
+      mine.page = s.verificationUri;
       await open(s.verificationUri);
       d.broadcast({
         state: 'waiting',
@@ -322,7 +334,7 @@ export function createGithubSignIn(d: GithubSignInDeps): GithubSignIn {
         verificationUri: s.verificationUri,
       });
       void s.finished.then(async (e) => {
-        if (mine !== run) return;
+        if (mine !== current) return;
         if (!('token' in e)) {
           end(e, e.state);
           return;
@@ -330,7 +342,7 @@ export function createGithubSignIn(d: GithubSignInDeps): GithubSignIn {
         try {
           const user = await d.api.login(e.token);
           if (!user) throw new Error('GitHub did not say who signed in');
-          if (mine !== run) return;
+          if (mine !== current) return;
           await d.store.set(user, e.token);
           end({ state: 'done', user }, 'done');
         } catch (err) {
@@ -340,14 +352,12 @@ export function createGithubSignIn(d: GithubSignInDeps): GithubSignIn {
       return { userCode: s.userCode, verificationUri: s.verificationUri };
     },
     cancel: () => {
-      if (!page && !starting) return;
-      starting = false;
-      run += 1;
+      if (!current) return;
       d.flow.cancel();
       end({ state: 'cancelled' }, 'cancelled');
     },
     openPage: async () => {
-      if (page) await open(page);
+      if (current?.page) await open(current.page);
     },
     signOut: async () => {
       await d.store.clear();

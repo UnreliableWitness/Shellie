@@ -1,12 +1,22 @@
 import { useState } from 'react';
 import type { BrainView } from '../../../shared/brain';
-import { NEWER_SHELLIE, parseRepoUrl } from '../../../shared/brainShare';
+import {
+  NEWER_SHELLIE,
+  parseRepoUrl,
+  repoFullName,
+} from '../../../shared/brainShare';
 import { plural } from '../../../shared/text';
 import { api } from '../../api';
 import { GithubSignIn } from './GithubSignIn';
 import { orgName } from './sharing';
 
 const RAN_AGAIN_MS = 60 * 60 * 1000;
+
+/** `owner/name` of a repo address, or null when it is not one. */
+const repoName = (remoteUrl: string): string | null => {
+  const repo = parseRepoUrl(remoteUrl);
+  return repo ? repoFullName(repo) : null;
+};
 
 /** The sync line of a shared brain (nothing for a local one): what the sync is doing, and a newer-Shellie note. */
 export function SharedStatus({ brain }: { brain: BrainView }) {
@@ -43,7 +53,6 @@ export function SharedStatus({ brain }: { brain: BrainView }) {
         (j.endedAt !== null &&
           Date.now() - Date.parse(j.endedAt) < RAN_AGAIN_MS)),
   );
-  const repo = parseRepoUrl(s.remoteUrl);
   return (
     <>
       <span
@@ -70,10 +79,7 @@ export function SharedStatus({ brain }: { brain: BrainView }) {
           aria-label="Sign in to GitHub"
         >
           <GithubSignIn
-            github={{
-              repo: repo ? `${repo.owner}/${repo.name}` : org,
-              user: null,
-            }}
+            github={{ repo: repoName(s.remoteUrl) ?? org, user: null }}
             onChanged={() => {
               setSigningIn(false);
               void api()

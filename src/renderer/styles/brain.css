@@ -160,7 +160,8 @@
 .brain-help:hover {
   color: var(--text);
 }
-.brain-howto-pop {
+.brain-howto-pop,
+.brain-signin-pop {
   position: absolute;
   top: 48px;
   right: 0;
@@ -2405,15 +2406,6 @@ button.brain-reads-row:hover {
 .github-sign-in > p {
   margin: 0;
 }
-/* Its buttons sit under their text, at the left: not at the page's foot as a page's own actions do. */
-.github-sign-in .actions,
-.github-sign-in + .actions {
-  margin-top: 0;
-  justify-content: flex-start;
-}
-.github-sign-in + .actions {
-  max-width: 560px;
-}
 .github-sign-in-steps {
   margin: 0;
   padding-left: 20px;
@@ -2430,18 +2422,9 @@ button.brain-reads-row:hover {
   letter-spacing: 0.08em;
 }
 
-/* "Sign in again" on a brain whose GitHub sign-in ended: the sign-in, under the header. */
+/* "Sign in again" on a brain whose GitHub sign-in ended: the sign-in, under the header (a .brain-howto-pop, wider). */
 .brain-signin-pop {
-  position: absolute;
-  top: 48px;
-  right: 0;
-  z-index: 5;
   width: 420px;
-  padding: 14px 16px;
-  background: var(--bg-card);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-2);
 }
 
 /* A share at work: its step, and a bar that fills with the upload or slides while the size is unknown. */

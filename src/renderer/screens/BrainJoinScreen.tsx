@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { JoinPreview } from '../../shared/brainShare';
 import { errorMessage } from '../../shared/errors';
 import { api } from '../api';
+import { BusyBar } from '../components/brain/BusyBar';
 import { GithubSignIn } from '../components/brain/GithubSignIn';
 import { PageHeader } from '../components/ui';
 import { useStore } from '../store';
@@ -92,7 +93,7 @@ export function BrainJoinScreen({
               onChanged={() => setAsked((n) => n + 1)}
             />
             {!tokenWay && (
-              <div className="actions">
+              <div className="actions actions-start">
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
@@ -167,14 +168,7 @@ export function BrainJoinScreen({
           </>
         )}
         {can && busy && (
-          <div className="brain-share-progress">
-            <div role="status" className="small">
-              Downloading the brain… A large one can take a few minutes.
-            </div>
-            <div className="brain-share-bar is-busy">
-              <span />
-            </div>
-          </div>
+          <BusyBar text="Downloading the brain… A large one can take a few minutes." />
         )}
         {can && (
           <div className="actions">

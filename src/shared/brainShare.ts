@@ -180,6 +180,10 @@ export const isJoinLink = (text: string): boolean =>
     parseRepoJoin(text) !== null);
 
 /** How a repo home is recorded and shown: `https://<host>/<owner>` as the organization, the repo's name as the project. */
+/** A repo as its host names it: `owner/name`. */
+export const repoFullName = (a: Pick<RepoAddress, 'owner' | 'name'>): string =>
+  `${a.owner}/${a.name}`;
+
 export const repoHomeOf = (
   a: RepoAddress,
 ): { organizationUrl: string; project: string } => ({

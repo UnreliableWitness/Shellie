@@ -660,15 +660,15 @@ describe('BrainSync', () => {
       const away = `${server}-away`;
       await fs.rename(server, away);
       try {
-        const statuses: string[] = [];
+        let asked = 0;
         const s = sync({
-          signInEnded: async (_b, status) => {
-            statuses.push(status);
+          signInEnded: async () => {
+            asked += 1;
             return true;
           },
         });
         await s.pull('a');
-        expect(statuses).toEqual(['unreachable']);
+        expect(asked).toBe(1);
         expect(sharing()).toMatchObject({
           status: 'unauthorized',
           signInEnded: true,
@@ -678,6 +678,8 @@ describe('BrainSync', () => {
           status: 'unauthorized',
           signInEnded: true,
         });
+        // An ended sign-in is not asked about again.
+        expect(asked).toBe(1);
       } finally {
         await fs.rename(away, server);
       }
@@ -699,18 +701,21 @@ describe('BrainSync', () => {
       }
     });
 
-    it('is not asked for a brain signed in another way', async () => {
+    it('is asked once while the server stays away, and leaves a sign-in that cannot tell alone', async () => {
       await write(a, 'sources/n.md', 'a note\n');
       await commit(a, 'Brain: add source n.md');
       let asked = 0;
-      await sync({
+      const s = sync({
         git: new NoSignIn(),
         signInEnded: async () => {
           asked += 1;
-          return true;
+          return null;
         },
-      }).push('a');
-      expect(asked).toBe(0);
+      });
+      await s.push('a');
+      await s.push('a');
+      expect(asked).toBe(1);
+      expect(sharing()?.status).toBe('unauthorized');
       expect(sharing()?.signInEnded).toBeUndefined();
     });
   });

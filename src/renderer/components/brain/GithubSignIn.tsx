@@ -1,8 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
-import { errorMessage } from '../../../shared/errors';
-import type { GithubSignInState, JoinGithub } from '../../../shared/githubApp';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type {
+  GithubSignInState,
+  JoinGithub,
+  JoinProblem,
+} from '../../../shared/githubApp';
 import { api } from '../../api';
+import { useBusyCall } from '../../hooks/useBusyCall';
 import { useCopied } from '../../hooks/useCopied';
+import { BusyBar } from './BusyBar';
 import { CopyField } from './CopyField';
 
 type Waiting = Extract<GithubSignInState, { state: 'waiting' }>;
@@ -16,6 +21,37 @@ const ended = (s: GithubSignInState): string | null =>
       : s.state === 'failed'
         ? s.message
         : null;
+
+/** What stops the signed-in account, and what to do about it. */
+function problemText(p: JoinProblem, user: string, repo: string): ReactNode {
+  switch (p.kind) {
+    case 'invited':
+      return `${p.inviter} invited ${user} to ${repo}.`;
+    case 'noAccess':
+      return `You are signed in to GitHub as ${user}, and that account cannot see ${repo}. Ask the brain's owner to invite ${user} to the repo, then check again. If they did, check that the address is right.`;
+    case 'readOnly':
+      return `${user} can read ${repo} but not add to it. Ask the brain's owner for write access, then check again.`;
+    case 'sso':
+      return (
+        <>
+          The organization of {repo} asks you to authorize Shellie for its
+          single sign-on.{' '}
+          {p.url ? (
+            <a href={p.url} target="_blank" rel="noreferrer">
+              Authorize on GitHub
+            </a>
+          ) : (
+            'Do that on GitHub, under your organization’s single sign-on.'
+          )}{' '}
+          Then check again.
+        </>
+      );
+    case 'appRestricted':
+      return `The organization of ${repo} lets no app in until one of its owners approves it. Ask an owner to approve Shellie (GitHub › the organization's settings › Third-party access), then check again.`;
+    case 'failed':
+      return p.message;
+  }
+}
 
 /**
  * Shellie's own sign-in to GitHub, for a repo nothing on the machine opens: a button, then a code to type on a
@@ -34,94 +70,48 @@ export function GithubSignIn({
 }) {
   const [waiting, setWaiting] = useState<Waiting | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { busy, error, call } = useBusyCall();
   const { copied, copy } = useCopied();
   const changed = useRef(onChanged);
   changed.current = onChanged;
-  // Leaving while GitHub is waited for ends the flow: a token arriving later is dropped in main.
-  const isWaiting = useRef(false);
-  /** A code is being asked: leaving now has to stop that too, or the browser opens for nobody. */
-  const starting = useRef(false);
-  isWaiting.current = waiting !== null;
 
-  useEffect(
-    () =>
-      api().on('brain:githubSignIn', (s) => {
-        if (s.state === 'waiting') {
-          setWaiting(s);
-          return;
-        }
-        setWaiting(null);
-        setNote(ended(s));
-        if (s.state === 'done') changed.current();
-      }),
-    [],
-  );
-  useEffect(
-    () => () => {
-      if (isWaiting.current || starting.current)
-        void api()
-          .invoke('brain:githubSignIn:cancel')
-          .catch(() => undefined);
-    },
-    [],
-  );
+  useEffect(() => {
+    const off = api().on('brain:githubSignIn', (s) => {
+      if (s.state === 'waiting') {
+        setWaiting(s);
+        return;
+      }
+      setWaiting(null);
+      setNote(ended(s));
+      if (s.state === 'done') changed.current();
+    });
+    return () => {
+      off();
+      // Leaving ends a sign-in under way, also one whose code is still being asked; main ignores it when none is.
+      void api()
+        .invoke('brain:githubSignIn:cancel')
+        .catch(() => undefined);
+    };
+  }, []);
 
   /** Runs one step, showing its failure; the buttons wait meanwhile. */
-  const run = async (step: () => Promise<void>) => {
-    setBusy(true);
-    setError(null);
+  const run = (step: () => Promise<void>) => {
     setNote(null);
-    try {
-      await step();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+    return call('step', step);
   };
-  const start = () =>
-    run(async () => {
-      starting.current = true;
-      try {
-        const code = await api().invoke('brain:githubSignIn:start');
-        setWaiting({ state: 'waiting', ...code });
-      } finally {
-        starting.current = false;
-      }
-    });
-  const cancel = () =>
-    run(async () => {
-      setWaiting(null);
-      await api().invoke('brain:githubSignIn:cancel');
-    });
-  const another = () =>
-    run(async () => {
-      await api().invoke('brain:githubSignIn:signOut');
-      onChanged();
-    });
-  const again = (
-    <button type="button" className="btn" disabled={busy} onClick={onChanged}>
-      Check again
-    </button>
-  );
-  const other = (
-    <button
-      type="button"
-      className="btn btn-ghost"
-      disabled={busy}
-      onClick={() => void another()}
-    >
-      Use another account
-    </button>
-  );
   const { repo, user, problem } = github;
   const alert = error && (
     <p role="alert" className="conn-status-bad">
       {error}
     </p>
   );
+
+  if (checking)
+    return (
+      <div className="github-sign-in">
+        <BusyBar text="Looking at the repo…" />
+      </div>
+    );
 
   if (waiting)
     return (
@@ -151,20 +141,18 @@ export function GithubSignIn({
           GitHub may first ask you to sign in, and may email you a code to check
           it is you. That is GitHub, not Shellie, and it is not the code above.
         </p>
-        <div className="brain-share-progress">
-          <div role="status" className="small">
-            Waiting for GitHub…
-          </div>
-          <div className="brain-share-bar is-busy">
-            <span />
-          </div>
-        </div>
-        <div className="actions">
+        <BusyBar text="Waiting for GitHub…" />
+        <div className="actions actions-start">
           <button
             type="button"
             className="btn"
-            disabled={busy}
-            onClick={() => void cancel()}
+            disabled={busy !== null}
+            onClick={() =>
+              void run(async () => {
+                setWaiting(null);
+                await api().invoke('brain:githubSignIn:cancel');
+              })
+            }
           >
             Cancel
           </button>
@@ -173,31 +161,22 @@ export function GithubSignIn({
       </div>
     );
 
-  if (checking)
-    return (
-      <div className="github-sign-in">
-        <div className="brain-share-progress">
-          <div role="status" className="small">
-            Looking at the repo…
-          </div>
-          <div className="brain-share-bar is-busy">
-            <span />
-          </div>
-        </div>
-      </div>
-    );
-
   if (!user)
     return (
       <div className="github-sign-in">
         <p>You need to sign in to GitHub to open {repo}.</p>
         {note && <p className="small">{note}</p>}
-        <div className="actions">
+        <div className="actions actions-start">
           <button
             type="button"
             className="btn btn-primary"
-            disabled={busy}
-            onClick={() => void start()}
+            disabled={busy !== null}
+            onClick={() =>
+              void run(async () => {
+                const code = await api().invoke('brain:githubSignIn:start');
+                setWaiting({ state: 'waiting', ...code });
+              })
+            }
           >
             Sign in with GitHub
           </button>
@@ -211,117 +190,73 @@ export function GithubSignIn({
       </div>
     );
 
+  if (!problem)
+    return (
+      <div className="github-sign-in">
+        <p>Signed in to GitHub as {user}.</p>
+      </div>
+    );
+
   return (
     <div className="github-sign-in">
-      {problem?.kind === 'invited' && (
-        <>
-          <p>
-            {problem.inviter} invited {user} to {repo}.
-          </p>
-          <div className="actions">
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busy}
-              onClick={() =>
-                void run(async () => {
-                  await api().invoke(
-                    'brain:githubSignIn:acceptInvitation',
-                    problem.invitationId,
-                  );
-                  onChanged();
-                })
-              }
-            >
-              Accept and continue
-            </button>
-            {other}
-          </div>
-        </>
-      )}
-      {problem?.kind === 'noAccess' && (
-        <>
-          <p>
-            You are signed in to GitHub as {user}, and that account cannot see{' '}
-            {repo}. Ask the brain&apos;s owner to invite {user} to the repo,
-            then check again. If they did, check that the address is right.
-          </p>
-          <div className="actions">
-            <button
-              type="button"
-              className="btn"
-              aria-live="polite"
-              onClick={() => void copy(user)}
-            >
-              {copied !== null ? 'Copied' : 'Copy my account name'}
-            </button>
-            {again}
-            {other}
-          </div>
-        </>
-      )}
-      {problem?.kind === 'readOnly' && (
-        <>
-          <p>
-            {user} can read {repo} but not add to it. Ask the brain&apos;s owner
-            for write access, then check again.
-          </p>
-          <div className="actions">
-            {again}
-            {other}
-          </div>
-        </>
-      )}
-      {problem?.kind === 'sso' && (
-        <>
-          <p>
-            The organization of {repo} asks you to authorize Shellie for its
-            single sign-on.{' '}
-            {problem.url ? (
-              <a href={problem.url} target="_blank" rel="noreferrer">
-                Authorize on GitHub
-              </a>
-            ) : (
-              'Do that on GitHub, under your organization’s single sign-on.'
-            )}{' '}
-            Then check again.
-          </p>
-          <div className="actions">
-            {again}
-            {other}
-          </div>
-        </>
-      )}
-      {problem?.kind === 'appRestricted' && (
-        <>
-          <p>
-            The organization of {repo} lets no app in until one of its owners
-            approves it. Ask an owner to approve Shellie (GitHub › the
-            organization&apos;s settings › Third-party access), then check
-            again.
-          </p>
-          <div className="actions">
-            {again}
-            {other}
-          </div>
-        </>
-      )}
-      {problem?.kind === 'failed' && (
-        <>
-          <p>{problem.message}</p>
-          <div className="actions">
-            {again}
-            {other}
-          </div>
-        </>
-      )}
-      {!problem && <p>Signed in to GitHub as {user}.</p>}
-      {problem && (
-        <p className="small muted">
-          Another account? Switch to it on github.com in your browser first:
-          GitHub signs Shellie in as whoever the browser is.
-        </p>
-      )}
+      <p>{problemText(problem, user, repo)}</p>
+      <div className="actions actions-start">
+        {problem.kind === 'invited' && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy !== null}
+            onClick={() =>
+              void run(async () => {
+                await api().invoke(
+                  'brain:githubSignIn:acceptInvitation',
+                  problem.invitationId,
+                );
+                onChanged();
+              })
+            }
+          >
+            Accept and continue
+          </button>
+        )}
+        {problem.kind === 'noAccess' && (
+          <button
+            type="button"
+            className="btn"
+            aria-live="polite"
+            onClick={() => void copy(user)}
+          >
+            {copied !== null ? 'Copied' : 'Copy my account name'}
+          </button>
+        )}
+        {problem.kind !== 'invited' && (
+          <button
+            type="button"
+            className="btn"
+            disabled={busy !== null}
+            onClick={onChanged}
+          >
+            Check again
+          </button>
+        )}
+        <button
+          type="button"
+          className="btn btn-ghost"
+          disabled={busy !== null}
+          onClick={() =>
+            void run(async () => {
+              await api().invoke('brain:githubSignIn:signOut');
+              onChanged();
+            })
+          }
+        >
+          Use another account
+        </button>
+      </div>
+      <p className="small muted">
+        Another account? Switch to it on github.com in your browser first:
+        GitHub signs Shellie in as whoever the browser is.
+      </p>
       {alert}
     </div>
   );
