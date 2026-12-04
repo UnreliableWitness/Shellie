@@ -13,6 +13,7 @@ import { inProcessPtyHost } from '../test-helpers/ptyHost';
 import { inProcessTerminalHost } from '../test-helpers/terminalHost';
 import type { PtyHost, PtyListeners } from '../ptyHost/client';
 import { LeakMatcher } from '../secrets/LeakMatcher';
+import type { HostTerminal } from '../terminalHost/protocol';
 import {
   mergeEnv,
   normaliseExitCode,
@@ -758,5 +759,71 @@ describe('TerminalManager adopting from the terminal host', () => {
     expect(a.heldTokens()).toEqual(expected);
     const { b } = await restart();
     expect(b.heldTokens()).toEqual(expected);
+  });
+});
+
+describe('TerminalManager adopt with a hand-driven host', () => {
+  const proc = { write() {}, resize() {}, kill() {} };
+  const terminal = (filtered = false): HostTerminal => ({
+    n: 0,
+    meta: {
+      id: 'h',
+      taskId: 'task',
+      command: 'sh',
+      args: [],
+      cwd: os.tmpdir(),
+      filtered,
+    },
+    pid: 1,
+    startedAt: 0,
+    exited: false,
+  });
+  /** A host whose `attach` hands its listeners to `attached` and answers with `scrollback`. */
+  const fakeHost = (
+    scrollback: string,
+    attached: (on: PtyListeners) => void = () => {},
+  ) => ({
+    spawn: () => ({ proc, started: Promise.resolve() }),
+    attach: (_n: number, on: PtyListeners) => {
+      attached(on);
+      return { proc, scrollback: Promise.resolve(scrollback) };
+    },
+  });
+
+  it('shows live output that came before the scrollback after it', async () => {
+    const m = new TerminalManager(fakeHost('old', (on) => on.data('live')));
+    const chunks: string[] = [];
+    m.on('data', (_id, d) => chunks.push(d));
+    await m.adopt(terminal());
+    expect(m.buffer('h')).toBe('oldlive');
+    expect(chunks).toEqual(['old', 'live']);
+    m.detachAll();
+  });
+
+  it('carries a value the filter held back from the scrollback into the live output', async () => {
+    let on!: PtyListeners;
+    const m = new TerminalManager(
+      fakeHost('key=SECR', (l) => {
+        on = l;
+      }),
+      { flushMs: 2000 },
+    );
+    const VALUE = 'SECRET';
+    m.setOutputFilter((_o, data, carry, final) => {
+      const text = (carry + data).replaceAll(VALUE, '[MASKED]');
+      if (!final)
+        for (let k = Math.min(VALUE.length - 1, text.length); k > 0; k--)
+          if (VALUE.startsWith(text.slice(-k)))
+            return { text: text.slice(0, -k), carry: text.slice(-k) };
+      return { text, carry: '' };
+    });
+    const chunks: string[] = [];
+    m.on('data', (_id, d) => chunks.push(d));
+    await m.adopt(terminal(true));
+    expect(m.buffer('h')).toBe('key=');
+    on.data('ET!');
+    expect(m.buffer('h')).toBe('key=[MASKED]!');
+    expect(chunks.join('')).not.toContain(VALUE);
+    m.detachAll();
   });
 });
