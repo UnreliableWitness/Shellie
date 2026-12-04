@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { errorMessage } from '../../../shared/errors';
 import type { Brain, BrainRepoSignIn } from '../../../shared/brain';
 import { parseRepoUrl, type RepoAddress } from '../../../shared/brainShare';
+import { GITHUB_HOST } from '../../../shared/githubApp';
 import { isGitAuthFailure } from '../../../shared/gitAuth';
 import type { Platform } from '../../platform/Platform';
 import { runProbe, type ProbeRunner } from '../../services/agentDetector';
@@ -46,7 +47,18 @@ type RepoTokens = {
   delete(brainId: string): Promise<void>;
 };
 
-export type RepoSignInDeps = { gh: GhCli; tokens: RepoTokens };
+/** The machine's GitHub sign-in made inside Shellie (`GithubSignInStore`); `user()` null: nobody is signed in. */
+type ShellieGithub = {
+  user(): string | null;
+  token(): Promise<string | null>;
+};
+
+export type RepoSignInDeps = {
+  gh: GhCli;
+  tokens: RepoTokens;
+  /** Absent: Shellie's own sign-in is not offered (no GitHub app in this build). */
+  github?: ShellieGithub;
+};
 
 /** The header's scope: every repo of that owner on that host. Null for ssh: a token is for https. */
 const scopeOf = (repo: RepoAddress): string | null =>
@@ -98,11 +110,16 @@ export type FoundSignIn = {
 };
 
 /** Nothing here opens the repo; `tried` names what was tried, for the person to read. */
-type NeedsToken = { needsToken: true; tried: string[] };
+type NeedsToken = {
+  needsToken: true;
+  tried: string[];
+  /** The account of Shellie's own GitHub sign-in, when that was tried too. */
+  shellieUser?: string;
+};
 
 /**
  * Finds a sign-in that opens the repo: the typed `token` alone when one is given; else git as it is, then each
- * GitHub CLI account of the host. `needsToken`: an https repo nothing here can open, so the person types a token.
+ * GitHub CLI account of the host, then (github.com) the sign-in made inside Shellie. `needsToken`: an https repo nothing here can open, so the person types a token.
  * A failure that is not about access (offline, a wrong host) throws at once, as does a repo over ssh nothing opens.
  */
 export async function findSignIn(
@@ -153,6 +170,25 @@ export async function findSignIn(
       if (!isAccessFailure(e)) throw new Error(cantReach(repo, first));
     }
   }
+  const shellieUser =
+    repo.host.toLowerCase() === GITHUB_HOST ? (d.github?.user() ?? null) : null;
+  if (shellieUser) {
+    tried.push(`Shellie's GitHub sign-in as ${shellieUser}`);
+    const t = await d.github?.token().catch(() => null);
+    if (t) {
+      const env = tokenEnv(repo, t);
+      try {
+        return {
+          signIn: { kind: 'shellie', user: shellieUser },
+          env,
+          heads: await heads(env),
+        };
+      } catch (e) {
+        if (!isAccessFailure(e)) throw new Error(cantReach(repo, first));
+      }
+    }
+    return { needsToken: true, tried, shellieUser };
+  }
   return { needsToken: true, tried };
 }
 
@@ -167,7 +203,9 @@ async function signInEnv(
   const token =
     signIn.kind === 'gh'
       ? await d.gh.token(repo.host, signIn.user).catch(() => null)
-      : await d.tokens.get(brainId).catch(() => null);
+      : signIn.kind === 'shellie'
+        ? ((await d.github?.token().catch(() => null)) ?? null)
+        : await d.tokens.get(brainId).catch(() => null);
   return token ? tokenEnv(repo, token) : {};
 }
 
