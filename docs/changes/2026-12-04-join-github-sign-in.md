@@ -50,7 +50,15 @@ prompt he had never set up. Spec `docs/superpowers/specs/2026-12-04-join-github-
 - Unit tests: the device flow's states (pending, slow down, expired, denied, a failed poll, cancel, a second start),
   the store, each answer of `diagnose`, the search order with the new step, what a preview says, the controller
   behind the IPC, the join page's states, the sync flag and the status line. `npm run typecheck`, `npm run lint`.
-- GitHub accepts the client id for the device flow (a code was given for it).
+- In a dev app on macOS (scratch data, mock keychain) with the real client id: the join page of a github.com repo
+  nothing opens shows the button; a click gets a real code from GitHub and shows the code step; Cancel brings the
+  button back.
+
+## Not verified
+
+- A sign-in carried to its end (approving on GitHub), and so: joining with it, a sync with it, the account
+  messages against real GitHub (no access, an invitation accepted in place, read only), "Sign in again" on a brain.
+  The owner approving in the browser is the first real run.
 
 ## Known gaps
 
