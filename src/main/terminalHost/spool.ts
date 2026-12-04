@@ -6,14 +6,12 @@ import {
   type ServerResponse,
 } from 'node:http';
 import path from 'node:path';
-import { sleep } from '../async';
 import { writeAtomic } from '../fsRetry';
 import { tokenIn } from '../tokens';
 // Type only: zod (in UsageReceiver) stays out of the host's bundle.
 import type { SpooledRequest } from '../usage/UsageReceiver';
-import { header, USAGE_BODY_LIMIT } from '../usage/wire';
+import { header, listenWithRetry, USAGE_BODY_LIMIT } from '../usage/wire';
 
-const RETRY_EVERY_MS = 100;
 const SPOOLED = new Set(['/v1/logs', '/v1/metrics', '/v1/attention']);
 export const RESTARTING = 'Shellie is restarting; try again in a moment.';
 
@@ -22,11 +20,9 @@ async function keep(
   dir: string,
   r: SpooledRequest & { at: number },
 ): Promise<void> {
-  await mkdir(dir, { recursive: true });
   // Names sort in arrival order.
   const name = `${String(r.at).padStart(15, '0')}-${randomBytes(6).toString('hex')}.json`;
-  const file = path.join(dir, name);
-  await writeAtomic(file, JSON.stringify(r));
+  await writeAtomic(path.join(dir, name), JSON.stringify(r));
 }
 
 /** Whether the folder holds spooled requests. */
@@ -39,20 +35,22 @@ export async function hasSpooled(dir: string): Promise<boolean> {
  * Serves the usage port while main is away: OTLP logs and metrics, and attention with a known token, are written to
  * `dir` one file per request and answered `200 {}`, so the agents never notice and main replays them at launch.
  * `/v1/run` answers 503 (a run needs main). Binding retries while the port is still main's, for up to `retryMs`;
- * after that the host gives up (logged) and the requests meanwhile are lost, as without a spool.
+ * after that the host gives up (logged) and the requests meanwhile are lost, as without a spool. `listening` settles
+ * once the bind did (true when it listens); `close` also ends a bind still retrying.
  */
-export async function startSpool(o: {
+export function startSpool(o: {
   port: number;
   dir: string;
   tokens(): Set<string>;
   retryMs: number;
   log?: (line: string) => void;
-  /** Stops a bind still retrying. */
-  signal?: AbortSignal;
-}): Promise<{ close(): Promise<void> }> {
+}): { listening: Promise<boolean>; close(): Promise<void> } {
   const server = createServer((req, res) => handle(req, res));
   /** Files being written: a close waits for them, so the release sees every request the spool took. */
   const writing = new Set<Promise<void>>();
+  let stopped = false;
+  // Made once; a write into a folder that could not be made fails (500).
+  const folder = mkdir(o.dir, { recursive: true }).catch(() => undefined);
 
   function handle(req: IncomingMessage, res: ServerResponse): void {
     const reply = (status: number, body = '{}', type = 'application/json') => {
@@ -97,62 +95,56 @@ export async function startSpool(o: {
       if (tooBig) return;
       const contentType = header(req.headers['content-type']);
       const contentEncoding = header(req.headers['content-encoding']);
-      const w = keep(o.dir, {
-        path: p,
-        ...(contentType ? { contentType } : {}),
-        ...(contentEncoding ? { contentEncoding } : {}),
-        body: Buffer.concat(chunks).toString('base64'),
-        at: Date.now(),
-      }).then(
-        () => reply(200),
-        (e: unknown) => {
-          o.log?.(`usage spool: could not write a request: ${String(e)}`);
-          reply(500);
-        },
-      );
+      const w = folder
+        .then(() =>
+          keep(o.dir, {
+            path: p,
+            ...(contentType ? { contentType } : {}),
+            ...(contentEncoding ? { contentEncoding } : {}),
+            body: Buffer.concat(chunks).toString('base64'),
+            at: Date.now(),
+          }),
+        )
+        .then(
+          () => reply(200),
+          (e: unknown) => {
+            o.log?.(`usage spool: could not write a request: ${String(e)}`);
+            reply(500);
+          },
+        );
       writing.add(w);
       void w.finally(() => writing.delete(w));
     });
   }
 
-  const listen = () =>
-    new Promise<NodeJS.ErrnoException | null>((resolve) => {
-      const onError = (e: NodeJS.ErrnoException) => resolve(e);
-      server.once('error', onError);
-      server.listen(o.port, '127.0.0.1', () => {
-        server.off('error', onError);
-        resolve(null);
-      });
-    });
-  const closed = { close: async () => undefined };
-  const deadline = Date.now() + o.retryMs;
-  for (;;) {
-    if (o.signal?.aborted) return closed;
-    const e = await listen();
-    if (!e) break;
-    if (e.code !== 'EADDRINUSE' || Date.now() >= deadline) {
+  const listening = listenWithRetry(
+    server,
+    o.port,
+    o.retryMs,
+    () => stopped,
+  ).then((e) => {
+    if (e === null) return true;
+    if (e !== 'stopped')
       o.log?.(
         e.code === 'EADDRINUSE'
           ? `usage spool: port ${o.port} is in use; agent usage until Shellie starts again is lost`
           : `usage spool: could not serve port ${o.port}: ${e.message}`,
       );
-      return closed;
-    }
-    await sleep(RETRY_EVERY_MS);
-  }
-  const stop = async () => {
-    await new Promise<void>((resolve) => {
-      server.close(() => resolve());
-      // Keep-alive connections would hold the close open.
-      server.closeAllConnections();
-    });
-    await Promise.all(writing);
+    return false;
+  });
+  return {
+    listening,
+    async close() {
+      stopped = true;
+      if (await listening)
+        await new Promise<void>((resolve) => {
+          server.close(() => resolve());
+          // Keep-alive connections would hold the close open.
+          server.closeAllConnections();
+        });
+      await Promise.all(writing);
+    },
   };
-  if (o.signal?.aborted) {
-    await stop();
-    return closed;
-  }
-  return { close: stop };
 }
 
 /**
@@ -164,37 +156,24 @@ export function spoolPort(o: {
   retryMs: number;
   log(line: string): void;
 }) {
-  let running: {
-    ac: AbortController;
-    spool: Promise<{ close(): Promise<void> }>;
-  } | null = null;
+  let running: ReturnType<typeof startSpool> | null = null;
   let closing: Promise<void> = Promise.resolve();
   return {
     start(port: number, tokens: () => Set<string>): Promise<void> {
-      if (!running) {
-        const ac = new AbortController();
-        running = {
-          ac,
-          spool: startSpool({
-            port,
-            dir: o.dir,
-            tokens,
-            retryMs: o.retryMs,
-            log: o.log,
-            signal: ac.signal,
-          }),
-        };
-      }
-      return running.spool.then(() => undefined);
+      running ??= startSpool({
+        port,
+        dir: o.dir,
+        tokens,
+        retryMs: o.retryMs,
+        log: o.log,
+      });
+      return running.listening.then(() => undefined);
     },
     /** A second `stop` while the first still closes waits for that close too: the port is free when it answers. */
     async stop(): Promise<string | null> {
       const r = running;
       running = null;
-      if (r) {
-        r.ac.abort();
-        closing = r.spool.then((s) => s.close());
-      }
+      if (r) closing = r.close();
       await closing;
       return (await hasSpooled(o.dir)) ? o.dir : null;
     },

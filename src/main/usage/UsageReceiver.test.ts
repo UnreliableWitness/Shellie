@@ -443,7 +443,7 @@ describe('/v1/run', () => {
   });
 });
 
-describe('replay and accept', () => {
+describe('replay and process', () => {
   let dir: string;
   beforeEach(() => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'shellie-replay-'));
@@ -553,7 +553,7 @@ describe('replay and accept', () => {
     warns.mockRestore();
   });
 
-  it('accept gives the same statuses as handle', async () => {
+  it('process gives the same statuses as handle', async () => {
     const { r, port } = await start();
     const json = { contentType: 'application/json' };
     const cases: [
@@ -583,7 +583,7 @@ describe('replay and accept', () => {
         },
         body: new Uint8Array(body),
       });
-      expect(r.accept(p, h, body)).toBe(res.status);
+      expect(r.process(p, h, body)).toBe(res.status);
       statuses.push(res.status);
     }
     expect(statuses).toEqual([415, 400, 413, 413, 200]);

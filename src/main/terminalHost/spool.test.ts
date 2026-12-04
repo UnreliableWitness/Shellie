@@ -24,12 +24,13 @@ async function spool(tokens = new Set<string>(['secret'])) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'shellie-spool-'));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   const port = await freePort();
-  const s = await startSpool({
+  const s = startSpool({
     port,
     dir,
     tokens: () => tokens,
     retryMs: 3000,
   });
+  await s.listening;
   cleanup.push(() => s.close());
   return { dir, base: `http://127.0.0.1:${port}`, port };
 }
@@ -128,12 +129,13 @@ describe('usage spool', () => {
     const holder = createHttpServer();
     await new Promise<void>((r) => holder.listen(port, '127.0.0.1', r));
     setTimeout(() => holder.close(), 300);
-    const s = await startSpool({
+    const s = startSpool({
       port,
       dir,
       tokens: () => new Set(),
       retryMs: 3000,
     });
+    await s.listening;
     cleanup.push(() => s.close());
     const res = await fetch(`http://127.0.0.1:${port}/v1/logs`, {
       method: 'POST',
@@ -152,13 +154,14 @@ describe('usage spool', () => {
     await new Promise<void>((r) => holder.listen(port, '127.0.0.1', r));
     cleanup.push(() => new Promise<void>((r) => holder.close(() => r())));
     const lines: string[] = [];
-    const s = await startSpool({
+    const s = startSpool({
       port,
       dir,
       tokens: () => new Set(),
       retryMs: 300,
       log: (l) => lines.push(l),
     });
+    expect(await s.listening).toBe(false);
     await s.close();
     expect(lines.join('\n')).toMatch(/in use/);
   });
