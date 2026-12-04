@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { FrameDecoder, encodeFrame } from './frames';
 import type { TerminalHostCore } from './host';
@@ -25,16 +25,26 @@ function sameToken(given: unknown, token: string): boolean {
 export async function serveTerminalHost(
   core: TerminalHostCore,
   files: ReturnType<typeof hostFiles>,
+  o: { helloTimeoutMs?: number } = {},
 ): Promise<{ close(): Promise<void> }> {
   mkdirSync(files.dir, { recursive: true });
-  const token = randomBytes(32).toString('hex');
-  writeFileSync(files.token, token, { mode: 0o600 });
-  writeFileSync(files.pid, String(process.pid));
+  // A live host owns the address: touch nothing of it.
+  if (await isLive(files.address)) {
+    throw Object.assign(new Error('terminal host already running'), {
+      code: 'EADDRINUSE',
+    });
+  }
   // A socket file left by a host that died would make listen fail.
   if (process.platform !== 'win32') rmSync(files.address, { force: true });
+  const token = randomBytes(32).toString('hex');
+  const helloTimeoutMs = o.helloTimeoutMs ?? 5000;
+  const sockets = new Set<net.Socket>();
 
   let active: net.Socket | null = null;
   const server = net.createServer((socket) => {
+    sockets.add(socket);
+    // A client that never says hello must not hold the host (or its close) open.
+    const hello = setTimeout(() => socket.destroy(), helloTimeoutMs);
     const decoder = new FrameDecoder();
     let conn: ReturnType<TerminalHostCore['connect']> | null = null;
     const send = (m: FromTermHost) => {
@@ -42,6 +52,8 @@ export async function serveTerminalHost(
     };
     socket.on('error', () => socket.destroy());
     socket.on('close', () => {
+      clearTimeout(hello);
+      sockets.delete(socket);
       conn?.close();
       if (active === socket) active = null;
     });
@@ -64,6 +76,7 @@ export async function serveTerminalHost(
             socket.destroy();
             return;
           }
+          clearTimeout(hello);
           active?.destroy();
           active = socket;
           conn = core.connect(send);
@@ -87,14 +100,35 @@ export async function serveTerminalHost(
     });
   });
 
+  // Written only now that this host owns the address; a rename keeps the mode of the temp file.
+  const write = (file: string, text: string, mode: number) => {
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, text, { mode });
+    renameSync(tmp, file);
+  };
+  write(files.token, token, 0o600);
+  write(files.pid, String(process.pid), 0o644);
+
   return {
     close: () =>
       new Promise<void>((resolve) => {
-        active?.destroy();
+        for (const s of sockets) s.destroy();
         server.close(() => resolve());
         for (const f of [files.token, files.pid]) rmSync(f, { force: true });
         if (process.platform !== 'win32')
           rmSync(files.address, { force: true });
       }),
   };
+}
+
+/** Whether something accepts connections at the address. */
+function isLive(address: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = net.connect(address);
+    probe.once('connect', () => {
+      probe.destroy();
+      resolve(true);
+    });
+    probe.once('error', () => resolve(false));
+  });
 }

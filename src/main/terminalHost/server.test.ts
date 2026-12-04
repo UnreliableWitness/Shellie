@@ -42,7 +42,7 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function start() {
+async function start(o?: { helloTimeoutMs?: number }) {
   const files = hostFiles(dir, {
     version: 1,
     dev: false,
@@ -54,7 +54,7 @@ async function start() {
     clearTimer: clearTimeout,
     exit: () => {},
   });
-  const server = await serveTerminalHost(core, files);
+  const server = await serveTerminalHost(core, files, o);
   servers.push(server);
   return { files, server };
 }
@@ -173,4 +173,36 @@ describe('serveTerminalHost', () => {
       expect(existsSync(files.address)).toBe(true);
     },
   );
+
+  it('never takes over a live host', async () => {
+    const { files } = await start();
+    const token = readFileSync(files.token, 'utf8');
+    const core = createTerminalHost(pty, {
+      now: () => Date.now(),
+      setTimer: setTimeout,
+      clearTimer: clearTimeout,
+      exit: () => {},
+    });
+    await expect(serveTerminalHost(core, files)).rejects.toMatchObject({
+      code: 'EADDRINUSE',
+    });
+    expect(readFileSync(files.token, 'utf8')).toBe(token);
+    const c = client(files.address);
+    c.send({ t: 'hello', version: 1, token });
+    await until(() => c.got.length === 1);
+  });
+
+  it('close drops a client that sent nothing', async () => {
+    const { files, server } = await start();
+    const c = client(files.address);
+    await until(() => c.socket.connecting === false);
+    await server.close();
+    await until(c.isClosed);
+  });
+
+  it('drops a client that stays silent past the hello timeout', async () => {
+    const { files } = await start({ helloTimeoutMs: 50 });
+    const c = client(files.address);
+    await until(c.isClosed);
+  });
 });
