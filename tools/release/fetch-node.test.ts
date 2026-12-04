@@ -16,12 +16,14 @@ describe('fetch-node', () => {
     expect(mac.name).toMatch(/^node-v22\.\d+\.\d+-darwin-arm64\.tar\.gz$/);
     expect(mac.binary).toMatch(/^node-v22\.\d+\.\d+-darwin-arm64\/bin\/node$/);
     expect(mac.out).toBe('node');
+    expect(mac.marker).toBe(`.${mac.name.replace(/\.tar\.gz$/, '')}`);
     expect(mac.sha256).toMatch(/^[0-9a-f]{64}$/);
 
     const win = nodeArchive('win32', 'x64');
     expect(win.name).toMatch(/^node-v22\.\d+\.\d+-win-x64\.zip$/);
     expect(win.binary).toMatch(/^node-v22\.\d+\.\d+-win-x64\/node\.exe$/);
     expect(win.out).toBe('node.exe');
+    expect(win.marker).not.toBe(mac.marker);
     expect(win.sha256).not.toBe(mac.sha256);
 
     expect(() => nodeArchive('linux', 'x64')).toThrow(/no pinned Node/);

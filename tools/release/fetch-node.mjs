@@ -6,7 +6,14 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
-import { chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { withRetries } from './fetch-electron.mjs';
@@ -21,7 +28,7 @@ const SHA256 = {
 
 /**
  * The release archive for a build target: its file name, the binary inside it, the binary's name in the runtime
- * folder and the pinned checksum. Throws for a target without a pinned checksum.
+ * folder, the marker that says it was extracted, and the pinned checksum. Throws for a target without a pinned checksum.
  * @param {string} platform
  * @param {string} arch
  */
@@ -35,12 +42,14 @@ export function nodeArchive(platform, arch) {
         name: `${base}.zip`,
         binary: `${base}/node.exe`,
         out: 'node.exe',
+        marker: `.${base}`,
         sha256,
       }
     : {
         name: `${base}.tar.gz`,
         binary: `${base}/bin/node`,
         out: 'node',
+        marker: `.${base}`,
         sha256,
       };
 }
@@ -71,6 +80,18 @@ export async function fetchNode(o) {
   const archive = nodeArchive(o.platform, o.arch);
   const cacheDir = path.join(out, 'node-download');
   const file = path.join(cacheDir, archive.name);
+  const runtime = path.join(out, 'terminal-host-runtime');
+  const dest = path.join(runtime, archive.out);
+  // Holds the checksum of the archive the binary came from. Kept in the cache, not next to the binary: the runtime
+  // folder ships as it is.
+  const marker = path.join(cacheDir, archive.marker);
+  if (
+    existsSync(dest) &&
+    (await readFile(marker, 'utf8').catch(() => '')) === archive.sha256
+  ) {
+    log(`Node ${VERSION} (${o.platform}-${o.arch}): ${dest} (up to date)`);
+    return dest;
+  }
 
   const cached =
     existsSync(file) &&
@@ -96,7 +117,7 @@ export async function fetchNode(o) {
   }
 
   // Only the binary: the folder is shipped as it is.
-  const runtime = path.join(out, 'terminal-host-runtime');
+  await rm(marker, { force: true });
   const unpack = path.join(cacheDir, 'unpack');
   await rm(unpack, { recursive: true, force: true });
   await mkdir(unpack, { recursive: true });
@@ -116,10 +137,10 @@ export async function fetchNode(o) {
     throw new Error(`could not extract ${archive.binary} from ${archive.name}`);
   await rm(runtime, { recursive: true, force: true });
   await mkdir(runtime, { recursive: true });
-  const dest = path.join(runtime, archive.out);
   await rename(path.join(unpack, archive.binary), dest);
   await chmod(dest, 0o755);
   await rm(unpack, { recursive: true, force: true });
+  await writeFile(marker, archive.sha256);
   log(`Node ${VERSION} (${o.platform}-${o.arch}): ${dest}`);
   return dest;
 }
