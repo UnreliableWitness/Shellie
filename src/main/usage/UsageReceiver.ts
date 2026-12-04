@@ -264,9 +264,10 @@ export class UsageReceiver {
 
   /**
    * Hands what the terminal host spooled while Shellie was away to `accept`, in arrival order (the file names).
-   * All files are read first and then applied in one go, so live attention arriving meanwhile is never overwritten
-   * by an older spooled signal; of the spooled attention only the last per terminal is applied (older ones would
-   * raise notifications that are over). A handled file is deleted, and so is one refused with a 4xx (it never
+   * All files are read first and then applied in one synchronous loop, so nothing live comes between the spooled
+   * requests. Live attention that arrives during the read can still be overwritten by an older spooled signal for
+   * the same terminal, applied after it. Of the spooled attention only the last per terminal is applied (older ones
+   * would raise notifications that are over). A handled file is deleted, and so is one refused with a 4xx (it never
    * succeeds); one that got a 500 stays for the next launch. `replayed` counts the handled ones, `failed` the kept.
    */
   async replay(dir: string): Promise<{ replayed: number; failed: number }> {
