@@ -1,0 +1,221 @@
+import type { IPty } from 'node-pty';
+import { errorMessage } from '../../shared/errors';
+import { ptySpawnOptions, type PtyModule } from '../ptyHost/host';
+import type {
+  FromTermHost,
+  HostTerminal,
+  TerminalMeta,
+  ToTermHost,
+} from './protocol';
+
+/** The raw output kept per terminal, for a client that attaches later. */
+const SCROLLBACK_CHARS = 200_000;
+/** The host exits this long after its last terminal ended. */
+const IDLE_MS = 10 * 60_000;
+/** The host kills its terminals and exits this long after its last client left. */
+const ORPHAN_MS = 24 * 60 * 60_000;
+
+type Term = {
+  n: number;
+  meta: TerminalMeta;
+  proc: IPty;
+  pid: number;
+  startedAt: number;
+  exited: boolean;
+  exitCode?: unknown;
+  buffer: string;
+};
+
+export type TerminalHostCore = {
+  connect(send: (m: FromTermHost) => void): {
+    receive(m: ToTermHost): void;
+    close(): void;
+  };
+  running(): number;
+  terminals(): HostTerminal[];
+  /** The attention token of every running terminal, for the port the host serves. */
+  envTokens(): string[];
+};
+
+/**
+ * The terminal host's logic, without a transport: owns the ptys and their scrollback, talks to one client at a time
+ * and ends itself when idle or abandoned. `data` and `exit` go only to the current client, for the terminals it
+ * attached (a spawn counts as attached).
+ */
+export function createTerminalHost(
+  pty: PtyModule,
+  o: {
+    now(): number;
+    setTimer: typeof setTimeout;
+    clearTimer: typeof clearTimeout;
+    exit(): void;
+  },
+): TerminalHostCore {
+  const terms = new Map<number, Term>();
+  let current: {
+    send: (m: FromTermHost) => void;
+    attached: Set<number>;
+  } | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let orphanTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const running = () => [...terms.values()].filter((t) => !t.exited).length;
+  const killAll = () => {
+    for (const t of terms.values()) {
+      if (t.exited) continue;
+      try {
+        t.proc.kill();
+      } catch {
+        // Already gone.
+      }
+    }
+  };
+  const finish = () => {
+    killAll();
+    o.exit();
+  };
+  const startIdle = () => {
+    if (idleTimer !== undefined || running() > 0) return;
+    idleTimer = o.setTimer(() => {
+      idleTimer = undefined;
+      if (running() === 0) o.exit();
+    }, IDLE_MS);
+  };
+  const stopIdle = () => {
+    o.clearTimer(idleTimer);
+    idleTimer = undefined;
+  };
+  const startOrphan = () => {
+    o.clearTimer(orphanTimer);
+    orphanTimer = o.setTimer(finish, ORPHAN_MS);
+  };
+  startIdle();
+  startOrphan();
+
+  const spawn = (
+    client: NonNullable<typeof current>,
+    m: Extract<ToTermHost, { t: 'spawn' }>,
+  ) => {
+    let proc: IPty;
+    try {
+      proc = pty.spawn(m.file, m.args, ptySpawnOptions(m));
+    } catch (e) {
+      client.send({ t: 'spawnError', n: m.n, message: errorMessage(e) });
+      return;
+    }
+    const term: Term = {
+      n: m.n,
+      meta: m.meta,
+      proc,
+      pid: proc.pid,
+      startedAt: o.now(),
+      exited: false,
+      buffer: '',
+    };
+    terms.set(m.n, term);
+    stopIdle();
+    client.attached.add(m.n);
+    client.send({ t: 'spawned', n: m.n, pid: proc.pid });
+    proc.onData((data) => {
+      term.buffer += data;
+      if (term.buffer.length > SCROLLBACK_CHARS)
+        term.buffer = term.buffer.slice(-SCROLLBACK_CHARS);
+      if (current?.attached.has(m.n)) current.send({ t: 'data', n: m.n, data });
+    });
+    proc.onExit(({ exitCode }) => {
+      term.exited = true;
+      term.exitCode = exitCode;
+      if (current?.attached.has(m.n))
+        current.send({ t: 'exit', n: m.n, exitCode });
+      startIdle();
+    });
+  };
+
+  const forget = (n: number) => {
+    if (terms.get(n)?.exited) terms.delete(n);
+  };
+
+  const list = (): HostTerminal[] =>
+    [...terms.values()].map((t) => ({
+      n: t.n,
+      meta: t.meta,
+      pid: t.pid,
+      startedAt: t.startedAt,
+      exited: t.exited,
+      ...(t.exited ? { exitCode: t.exitCode } : {}),
+    }));
+
+  return {
+    connect(send) {
+      const client = { send, attached: new Set<number>() };
+      current = client;
+      o.clearTimer(orphanTimer);
+      orphanTimer = undefined;
+      return {
+        receive(m) {
+          if (current !== client) return;
+          switch (m.t) {
+            case 'spawn':
+              return spawn(client, m);
+            case 'write':
+              terms.get(m.n)?.proc.write(m.data);
+              return;
+            case 'resize':
+              try {
+                terms.get(m.n)?.proc.resize(m.cols, m.rows);
+              } catch {
+                // The pty closed in the meantime; its exit is on the way.
+              }
+              return;
+            case 'kill': {
+              const t = terms.get(m.n);
+              if (!t) return;
+              if (t.exited) {
+                forget(m.n);
+                return;
+              }
+              try {
+                t.proc.kill();
+              } catch {
+                // Already gone; its exit is on the way.
+              }
+              return;
+            }
+            case 'forget':
+              return forget(m.n);
+            case 'list':
+              client.send({ t: 'listed', q: m.q, terminals: list() });
+              return;
+            case 'attach': {
+              const t = terms.get(m.n);
+              if (!t) return;
+              client.send({ t: 'scrollback', n: m.n, data: t.buffer });
+              client.attached.add(m.n);
+              return;
+            }
+            case 'releasePort':
+              client.send({ t: 'portReleased', q: m.q, spool: null });
+              return;
+            case 'shutdown':
+              return finish();
+            default:
+              // hello and takePort are not the core's job (yet).
+              return;
+          }
+        },
+        close() {
+          if (current !== client) return;
+          current = null;
+          startOrphan();
+        },
+      };
+    },
+    running,
+    terminals: list,
+    envTokens: () =>
+      [...terms.values()]
+        .filter((t) => !t.exited)
+        .map((t) => t.meta.env?.SHELLIE_ATTENTION_TOKEN)
+        .filter((v): v is string => typeof v === 'string'),
+  };
+}
