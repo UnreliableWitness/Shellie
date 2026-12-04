@@ -159,15 +159,13 @@ import { TerminalManager } from './main/services/TerminalManager';
 import { PtyHostClient } from './main/ptyHost/client';
 import { utilityPtyHost } from './main/ptyHost/utility';
 import { TerminalHostClient } from './main/terminalHost/client';
-import { hostFiles, terminalHostRoot } from './main/terminalHost/endpoint';
+import { terminalHostLocation } from './main/terminalHost/endpoint';
 import {
-  copiesInUse,
   hostLauncher,
-  removeOldCopies,
+  pruneHostCopies,
   removeStaleFiles,
 } from './main/terminalHost/launch';
 import { processAlive } from './main/terminalHost/pidFile';
-import { TERMINAL_HOST_VERSION } from './main/terminalHost/protocol';
 import {
   createQuitFlow,
   questionParent,
@@ -249,17 +247,12 @@ if (
   process.argv.includes('--squirrel-uninstall')
 ) {
   uninstalling = stopHostForUninstall({
-    files: hostFiles(app.getPath('userData'), {
-      version: TERMINAL_HOST_VERSION,
-      dev: false,
+    files: terminalHostLocation({
+      userData: app.getPath('userData'),
+      packaged: app.isPackaged,
       platform: process.platform,
-      dir: terminalHostRoot({
-        userData: app.getPath('userData'),
-        platform: process.platform,
-        packaged: app.isPackaged,
-        env: process.env,
-      }),
-    }),
+      env: process.env,
+    }).files,
   }).finally(() => {
     uninstalling = null;
     app.quit();
@@ -413,20 +406,17 @@ function openJoinLink(link: string): void {
 const ptyHost = new PtyHostClient(
   utilityPtyHost(path.join(__dirname, 'ptyHost.cjs')),
 );
-/** The terminal host's folder: runtime copies, token, pid, spool and log (local app data on a packaged Windows app). */
-const terminalHostDir = terminalHostRoot({
-  userData: app.getPath('userData'),
-  platform: process.platform,
-  packaged: app.isPackaged,
-  env: process.env,
-});
-/** The terminal host's socket, token and pid files; a dev app has its own host, apart from the installed app's. */
-const terminalHostFiles = hostFiles(app.getPath('userData'), {
-  version: TERMINAL_HOST_VERSION,
-  dev: !app.isPackaged,
-  platform: process.platform,
-  dir: terminalHostDir,
-});
+/**
+ * The terminal host's folder (runtime copies, token, pid, spool and log; local app data on a packaged Windows app) and
+ * its socket, token and pid files; a dev app has its own host, apart from the installed app's.
+ */
+const { root: terminalHostDir, files: terminalHostFiles } =
+  terminalHostLocation({
+    userData: app.getPath('userData'),
+    packaged: app.isPackaged,
+    platform: process.platform,
+    env: process.env,
+  });
 let terminalHostLauncher: ReturnType<typeof hostLauncher> | null = null;
 const launchTerminalHost = () =>
   (terminalHostLauncher ??= hostLauncher({
@@ -462,8 +452,6 @@ const terminals = new TerminalManager(terminalHost);
 const REATTACH_TIMEOUT_MS = 5000;
 /** How long the launch keeps trying the usage port while the terminal host lets go of it. */
 const RECEIVER_RETRY_MS = 3000;
-/** The folder's real path, so a symlinked or differently cased path still matches; the path itself when unknown. */
-const realPath = (p: string): Promise<string> => fs.realpath(p).catch(() => p);
 /** How long after a terminal's exit its output is read for a diagnosis (late ConPTY output, #109). */
 const EXIT_SETTLE_MS = 150;
 const DOT = String.fromCharCode(0xb7);
@@ -1917,20 +1905,11 @@ async function boot(): Promise<void> {
     void (async () => {
       if (!app.isPackaged) return;
       await terminalHost.launchSettled();
-      const keep = (await launchTerminalHost().currentCopyDir()) ?? '';
-      const inUse = await copiesInUse(terminalHostDir, processAlive);
-      const used = new Set(await Promise.all([...inUse].map(realPath)));
-      const dirs = await fs
-        .readdir(terminalHostDir)
-        .catch(() => [] as string[]);
-      const real = new Map<string, string>();
-      for (const d of dirs) {
-        const dir = path.join(terminalHostDir, d);
-        real.set(dir, await realPath(dir));
-      }
-      await removeOldCopies(terminalHostDir, keep, (dir) =>
-        used.has(real.get(dir) ?? dir),
-      );
+      await pruneHostCopies({
+        root: terminalHostDir,
+        keep: (await launchTerminalHost().currentCopyDir()) ?? '',
+        alive: processAlive,
+      });
     })().catch((err) =>
       console.error('[terminals] could not remove old host copies', err),
     );
@@ -2150,19 +2129,14 @@ async function smokeWithTerminalHost(): Promise<boolean> {
   const userData = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-smoke-'));
   // The folder as the app derives it, with the temp folder as local app data: on Windows the same layout, kept apart
   // from the user's host.
-  const hostDir = terminalHostRoot({
+  const { root: hostDir, files } = terminalHostLocation({
     userData,
-    platform: process.platform,
     packaged: app.isPackaged,
+    platform: process.platform,
     env: { LOCALAPPDATA: userData },
   });
   const client = new TerminalHostClient({
-    files: hostFiles(userData, {
-      version: TERMINAL_HOST_VERSION,
-      dev: !app.isPackaged,
-      platform: process.platform,
-      dir: hostDir,
-    }),
+    files,
     launch: hostLauncher({
       platform: createPlatform(),
       packaged: app.isPackaged,

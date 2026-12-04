@@ -6,6 +6,7 @@ import {
   mkdir,
   readdir,
   readFile,
+  realpath,
   rename,
   rm,
   stat,
@@ -143,6 +144,32 @@ export async function removeOldCopies(
     }
     await rm(trash, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+/**
+ * Removes the runtime copies of earlier builds that no live host runs from (`removeOldCopies`); `keep` is this build's
+ * copy. Paths are compared by their real path, so a symlinked or differently cased one still matches.
+ */
+export async function pruneHostCopies(o: {
+  root: string;
+  keep: string;
+  alive: (pid: number) => boolean;
+}): Promise<void> {
+  const realPath = (p: string) => realpath(p).catch(() => p);
+  const inUse = await copiesInUse(o.root, o.alive);
+  const names = await readdir(o.root).catch(() => [] as string[]);
+  const [used, real] = await Promise.all([
+    Promise.all([...inUse].map(realPath)).then((l) => new Set(l)),
+    Promise.all(
+      names.map(async (n) => {
+        const dir = path.join(o.root, n);
+        return [dir, await realPath(dir)] as const;
+      }),
+    ).then((l) => new Map(l)),
+  ]);
+  await removeOldCopies(o.root, o.keep, (dir) =>
+    used.has(real.get(dir) ?? dir),
+  );
 }
 
 /**

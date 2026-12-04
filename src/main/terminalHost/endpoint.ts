@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { TERMINAL_HOST_VERSION } from './protocol';
 
 /**
  * The terminal host's folder: its runtime copies, token, pid, spool and log. A packaged Windows app keeps it in
@@ -45,5 +46,27 @@ export function hostFiles(
     token: path.join(dir, `${name}.token`),
     pid: path.join(dir, `${name}.pid`),
     spool: path.join(dir, 'otlp-spool'),
+  };
+}
+
+/**
+ * This app's terminal host: its folder (`terminalHostRoot`) and the files of the host for this protocol version (a
+ * dev app has its own host, apart from the installed app's).
+ */
+export function terminalHostLocation(o: {
+  userData: string;
+  packaged: boolean;
+  platform: NodeJS.Platform;
+  env: NodeJS.ProcessEnv;
+}): { root: string; files: ReturnType<typeof hostFiles> } {
+  const root = terminalHostRoot(o);
+  return {
+    root,
+    files: hostFiles(o.userData, {
+      version: TERMINAL_HOST_VERSION,
+      dev: !o.packaged,
+      platform: o.platform,
+      dir: root,
+    }),
   };
 }
