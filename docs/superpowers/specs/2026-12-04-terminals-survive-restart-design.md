@@ -140,6 +140,13 @@ terminal the host does not know falls back to today's path ("Process ended", aut
 The agents keep exporting OTLP to the fixed port while main is restarting (seconds to tens of seconds on an update),
 and the owner invoices customers for that usage, so it must not be lost.
 
+> Note (2026-12-04, final review): for Claude Code the invoiced amount does not depend on OTLP. The ledger prices
+> Claude Code from its transcripts (`ClaudeTranscriptReader`); the OTLP records feed the Usage panel and map a task's
+> session ids to its transcripts, which is how that cost is attributed to the task. So for Claude Code the spool keeps
+> the attribution and the Usage panel, not the priced amount itself. Copilot CLI requests are priced from the usage
+> store, so for those the spooled records are the priced ones. After a main crash nothing is spooled (the host takes
+> the port only on a quit).
+
 - When main quits with terminals left running, it tells the host to take the port; the host binds it as soon as main
   has released it (retrying briefly).
 - The host answers `/v1/logs`, `/v1/metrics` (and any other OTLP path main accepts) with success and appends each
