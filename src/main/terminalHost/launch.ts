@@ -21,7 +21,11 @@ type HostFiles = ReturnType<typeof hostFiles>;
 /** One file of the runtime copy: an absolute source (may be inside the app's asar) and its place in the copy. */
 export type CopyFile = { from: string; to: string };
 
-const COPY_NAME = /^runtime-[0-9a-f]{16}/;
+const COPY_NAME = /^runtime-[0-9a-f]{16}$/;
+/** A copy being made (or cut short by a crash): `runtime-<hash>.tmp-<random>`. */
+const TMP_NAME = /^runtime-[0-9a-f]{16}\.tmp-/;
+/** A temp copy older than this was left by a crash; a younger one may be a copy in progress. */
+const TMP_MAX_AGE_MS = 60 * 60 * 1000;
 /** Inside an asar archive (not the unpacked folder next to it): only Electron's patched fs reads reach it. */
 const IN_ASAR = /\.asar[\\/]/;
 
@@ -51,14 +55,7 @@ export async function ensureHostCopy(o: {
   files: CopyFile[];
 }): Promise<string> {
   const files = [...o.files].sort((a, b) => (a.to < b.to ? -1 : 1));
-  const hash = createHash('sha256');
-  for (const f of files) {
-    hash.update(f.to).update('\0');
-    for await (const chunk of createReadStream(f.from)) hash.update(chunk);
-    hash.update('\0');
-  }
-  const root = path.join(o.userData, 'terminal-host');
-  const dir = path.join(root, `runtime-${hash.digest('hex').slice(0, 16)}`);
+  const dir = await hostCopyDir(o.userData, files);
   if (existsSync(dir)) return dir;
 
   const tmp = `${dir}.tmp-${randomBytes(4).toString('hex')}`;
@@ -82,6 +79,24 @@ export async function ensureHostCopy(o: {
     throw e;
   }
   return dir;
+}
+
+/** Where the copy of `files` goes: named after a hash of their names and content (made or not). */
+async function hostCopyDir(
+  userData: string,
+  files: CopyFile[],
+): Promise<string> {
+  const hash = createHash('sha256');
+  for (const f of [...files].sort((a, b) => (a.to < b.to ? -1 : 1))) {
+    hash.update(f.to).update('\0');
+    for await (const chunk of createReadStream(f.from)) hash.update(chunk);
+    hash.update('\0');
+  }
+  return path.join(
+    userData,
+    'terminal-host',
+    `runtime-${hash.digest('hex').slice(0, 16)}`,
+  );
 }
 
 /** The first line of a pid file: the host's pid; the second: the runtime folder it runs from. */
@@ -121,8 +136,8 @@ export async function copiesInUse(
 }
 
 /**
- * Removes runtime copies other than `keep` and those `inUse`, temp copies left by a crash, and `trash-*` folders left
- * by an earlier cleanup. Only those folders: the socket, token, pid, spool and log stay. A copy is first renamed to
+ * Removes runtime copies other than `keep` and those `inUse`, temp copies older than an hour (left by a crash; a
+ * younger one may be a copy in progress), and `trash-*` folders left by an earlier cleanup. Only those folders: the socket, token, pid, spool and log stay. A copy is first renamed to
  * `trash-<random>` and removed only when the rename worked: on Windows a folder with a file in use cannot be renamed,
  * so a copy a host still runs from stays whole instead of half deleted. A copy that cannot be renamed is left for
  * next time.
@@ -143,6 +158,12 @@ export async function removeOldCopies(
     const dir = path.join(root, name);
     if (name.startsWith('trash-')) {
       await rm(dir, { recursive: true, force: true }).catch(() => {});
+      continue;
+    }
+    if (TMP_NAME.test(name)) {
+      const s = await stat(dir).catch(() => null);
+      if (s && Date.now() - s.mtimeMs > TMP_MAX_AGE_MS)
+        await rm(dir, { recursive: true, force: true }).catch(() => {});
       continue;
     }
     if (!COPY_NAME.test(name) || dir === keep || inUse(dir)) continue;
@@ -207,6 +228,8 @@ function stringEnv(extra: Record<string, string> = {}): Record<string, string> {
  * The `launch` for `TerminalHostClient`: starts a detached terminal host. Packaged, it runs the bundled Node binary
  * from a runtime copy in user data; in dev, Electron as Node runs the built entry with node-pty from the repo. Never
  * throws: rejects with `code` 'noRuntime' (no Node binary, or the copy failed) or 'spawnFailed'.
+ * `currentCopyDir` names the copy this build runs from without making it (null in dev or without a runtime), so a
+ * cleanup keeps it.
  */
 export function hostLauncher(o: {
   platform: Platform;
@@ -214,7 +237,7 @@ export function hostLauncher(o: {
   resourcesPath: string;
   appDir: string;
   userData: string;
-}): () => Promise<void> {
+}): (() => Promise<void>) & { currentCopyDir(): Promise<string | null> } {
   const hostArgs = (entry: string) => [
     entry,
     '--user-data',
@@ -237,7 +260,27 @@ export function hostLauncher(o: {
     }
   };
 
-  return async () => {
+  const node = process.platform === 'win32' ? 'node.exe' : 'node';
+  const nodeFrom = path.join(o.resourcesPath, 'terminal-host-runtime', node);
+  /** What the copy holds: the Node binary, the entry and, next to it so its require('node-pty') finds it, node-pty. */
+  const runtimeFiles = async (): Promise<CopyFile[]> => [
+    { from: nodeFrom, to: node },
+    {
+      from: path.join(o.appDir, '.vite', 'build', 'terminalHost.cjs'),
+      to: 'terminalHost.cjs',
+    },
+    ...(await tree(
+      path.join(
+        o.resourcesPath,
+        'app.asar.unpacked',
+        'node_modules',
+        'node-pty',
+      ),
+      'node_modules/node-pty',
+    )),
+  ];
+
+  const launch = async () => {
     if (!o.packaged) {
       const entry = path.join(o.appDir, '.vite', 'build', 'terminalHost.cjs');
       spawn(
@@ -248,31 +291,13 @@ export function hostLauncher(o: {
       );
       return;
     }
-    const node = process.platform === 'win32' ? 'node.exe' : 'node';
-    const nodeFrom = path.join(o.resourcesPath, 'terminal-host-runtime', node);
     if (!existsSync(nodeFrom))
       throw launchError('noRuntime', `${node} is missing`);
     let copy: string;
     try {
       copy = await ensureHostCopy({
         userData: o.userData,
-        files: [
-          { from: nodeFrom, to: node },
-          {
-            from: path.join(o.appDir, '.vite', 'build', 'terminalHost.cjs'),
-            to: 'terminalHost.cjs',
-          },
-          // Next to the entry, so its require('node-pty') finds it.
-          ...(await tree(
-            path.join(
-              o.resourcesPath,
-              'app.asar.unpacked',
-              'node_modules',
-              'node-pty',
-            ),
-            'node_modules/node-pty',
-          )),
-        ],
+        files: await runtimeFiles(),
       });
     } catch (e) {
       throw launchError('noRuntime', e);
@@ -284,4 +309,14 @@ export function hostLauncher(o: {
       stringEnv(),
     );
   };
+  return Object.assign(launch, {
+    currentCopyDir: async () => {
+      if (!o.packaged || !existsSync(nodeFrom)) return null;
+      try {
+        return await hostCopyDir(o.userData, await runtimeFiles());
+      } catch {
+        return null;
+      }
+    },
+  });
 }

@@ -160,6 +160,11 @@ export class TerminalHostClient implements PtyHost {
     return { proc, scrollback };
   }
 
+  /** Resolves once no launch of the host is in progress (at once when none is). */
+  async launchSettled(): Promise<void> {
+    while (this.launching) await this.launching;
+  }
+
   /**
    * Ends a terminal the host listed that no tab claims, without attaching it: a running one is killed, an exited one
    * forgotten. Its exit is not reported to anyone.

@@ -62,9 +62,16 @@ function fakeClient(o: {
   };
 }
 
-function setup(o: Parameters<typeof fakeClient>[0]) {
+function setup(o: Parameters<typeof fakeClient>[0] & { failAdopt?: string }) {
   const f = fakeClient(o);
-  const terminals = new TerminalManager(f.client);
+  const manager = new TerminalManager(f.client);
+  const terminals = {
+    adopt: (t: HostTerminal) =>
+      t.meta.id === o.failAdopt
+        ? Promise.reject(new Error('adopt failed'))
+        : manager.adopt(t),
+    detachAll: () => manager.detachAll(),
+  };
   const events: [string, Record<string, unknown> | undefined][] = [];
   const logs: string[] = [];
   const run = (claimed: (id: string) => boolean, timeoutMs = 5000) =>
@@ -76,7 +83,7 @@ function setup(o: Parameters<typeof fakeClient>[0]) {
       track: (event, props) => events.push([event, props]),
       log: (line) => logs.push(line),
     });
-  return { ...f, terminals, events, logs, run };
+  return { ...f, terminals: manager, events, logs, run };
 }
 
 describe('claimTerminals', () => {
@@ -89,6 +96,23 @@ describe('claimTerminals', () => {
     expect(
       claimTerminals([tab, brain, closed, gone], (id) => tabs.has(id)),
     ).toEqual({ adopt: [tab, brain], kill: [closed, gone] });
+  });
+
+  it('keeps one terminal per tab id: a running one first, then the newest', () => {
+    const exited = term(1, 'a', true);
+    const older = term(2, 'a');
+    const newer = term(3, 'a');
+    const onlyExited = term(4, 'b', true);
+    const newerExited = term(5, 'b', true);
+    expect(
+      claimTerminals(
+        [exited, older, newer, onlyExited, newerExited],
+        () => true,
+      ),
+    ).toEqual({
+      adopt: [newer, newerExited],
+      kill: [exited, older, onlyExited],
+    });
   });
 });
 
@@ -151,13 +175,26 @@ describe('reattach', () => {
     ]);
   });
 
-  it('reports a failed adopt as refused', async () => {
+  it('skips a terminal that fails to adopt and adopts the rest', async () => {
+    const s = setup({
+      list: [term(1, 'a'), term(2, 'bad'), term(3, 'c')],
+      failAdopt: 'bad',
+    });
+    await s.run(() => true);
+    expect(s.terminals.ids().sort()).toEqual(['a', 'c']);
+    expect(s.discarded).toEqual([{ n: 2, exited: false }]);
+    expect(s.logs).toEqual(['[terminals] could not reattach a terminal']);
+    expect(s.events).toEqual([
+      ['terminalHost.reattached', { terminals: 2, exitedMeanwhile: 0 }],
+    ]);
+  });
+
+  it('adopts one terminal of a duplicated tab id and discards the other', async () => {
     const s = setup({ list: [term(1, 'a'), term(2, 'a')] });
     await s.run(() => true);
-    expect(s.terminals.ids()).toEqual([]);
-    expect(s.logs).toEqual(['[terminals] reattach failed']);
-    expect(s.events).toEqual([
-      ['terminalHost.connectFailed', { reason: 'refused' }],
-    ]);
+    expect(s.terminals.ids()).toEqual(['a']);
+    expect(s.attached).toEqual([2]);
+    expect(s.discarded).toEqual([{ n: 1, exited: false }]);
+    expect(s.logs).toEqual([]);
   });
 });

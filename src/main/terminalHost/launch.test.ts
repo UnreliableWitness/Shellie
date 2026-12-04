@@ -6,6 +6,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -122,9 +123,13 @@ describe('removeOldCopies', () => {
       'runtime-bbbbbbbbbbbbbbbb',
       'runtime-cccccccccccccccc',
       'runtime-dddddddddddddddd.tmp-1234',
+      'runtime-eeeeeeeeeeeeeeee.tmp-5678',
       'trash-12345678',
     ];
     for (const n of names) mkdirSync(path.join(root, n), { recursive: true });
+    // A temp copy older than an hour was left by a crash; a younger one may be a copy in progress.
+    const twoHoursAgo = (Date.now() - 2 * 3600_000) / 1000;
+    utimesSync(path.join(root, names[4]), twoHoursAgo, twoHoursAgo);
     const others = ['v1.sock', 'v1.token', 'v1.pid', 'host.log'];
     for (const n of others) writeFileSync(path.join(root, n), '');
     mkdirSync(path.join(root, 'otlp-spool'));
@@ -134,8 +139,21 @@ describe('removeOldCopies', () => {
     await removeOldCopies(userData, keep, (d) => d === used);
 
     expect(readdirSync(root).sort()).toEqual(
-      [names[0], names[1], ...others, 'otlp-spool'].sort(),
+      [names[0], names[1], names[3], ...others, 'otlp-spool'].sort(),
     );
+  });
+
+  it('a .tmp- folder is not treated as a copy', async () => {
+    const userData = tmp();
+    const root = path.join(userData, 'terminal-host');
+    const copy = path.join(root, 'runtime-aaaaaaaaaaaaaaaa');
+    const inProgress = `${copy}.tmp-1234`;
+    mkdirSync(copy, { recursive: true });
+    mkdirSync(inProgress);
+    // Neither kept nor in use: the copy goes, the temp folder is left because it is no copy (and young).
+    await removeOldCopies(userData, '', () => false);
+    expect(existsSync(inProgress)).toBe(true);
+    expect(existsSync(copy)).toBe(false);
   });
 
   it('copiesInUse names the copies of live hosts only', async () => {
@@ -225,6 +243,37 @@ describe('hostLauncher', () => {
       },
     }) as unknown as Platform;
 
+  /** A packaged app's resources: the Node binary, the host entry and node-pty. */
+  const packagedApp = () => {
+    const resourcesPath = tmp();
+    const appDir = path.join(resourcesPath, 'app.asar');
+    const userData = tmp();
+    const node = process.platform === 'win32' ? 'node.exe' : 'node';
+    mkdirSync(path.join(resourcesPath, 'terminal-host-runtime'));
+    writeFileSync(
+      path.join(resourcesPath, 'terminal-host-runtime', node),
+      'n',
+      {
+        mode: 0o755,
+      },
+    );
+    mkdirSync(path.join(appDir, '.vite', 'build'), { recursive: true });
+    writeFileSync(path.join(appDir, '.vite', 'build', 'terminalHost.cjs'), 'e');
+    const pty = path.join(
+      resourcesPath,
+      'app.asar.unpacked',
+      'node_modules',
+      'node-pty',
+    );
+    mkdirSync(path.join(pty, 'build', 'Release'), { recursive: true });
+    writeFileSync(path.join(pty, 'package.json'), '{}');
+    writeFileSync(path.join(pty, 'build', 'Release', 'spawn-helper'), 'h', {
+      mode: 0o755,
+    });
+
+    return { resourcesPath, appDir, userData, node };
+  };
+
   it('runs the bundled entry with Electron as Node in dev, from the repo', async () => {
     const spawned: Spawned[] = [];
     const appDir = tmp();
@@ -252,32 +301,7 @@ describe('hostLauncher', () => {
 
   it('copies the runtime when packaged and runs it from the copy', async () => {
     const spawned: Spawned[] = [];
-    const resourcesPath = tmp();
-    const appDir = path.join(resourcesPath, 'app.asar');
-    const userData = tmp();
-    const node = process.platform === 'win32' ? 'node.exe' : 'node';
-    mkdirSync(path.join(resourcesPath, 'terminal-host-runtime'));
-    writeFileSync(
-      path.join(resourcesPath, 'terminal-host-runtime', node),
-      'n',
-      {
-        mode: 0o755,
-      },
-    );
-    mkdirSync(path.join(appDir, '.vite', 'build'), { recursive: true });
-    writeFileSync(path.join(appDir, '.vite', 'build', 'terminalHost.cjs'), 'e');
-    const pty = path.join(
-      resourcesPath,
-      'app.asar.unpacked',
-      'node_modules',
-      'node-pty',
-    );
-    mkdirSync(path.join(pty, 'build', 'Release'), { recursive: true });
-    writeFileSync(path.join(pty, 'package.json'), '{}');
-    writeFileSync(path.join(pty, 'build', 'Release', 'spawn-helper'), 'h', {
-      mode: 0o755,
-    });
-
+    const { resourcesPath, appDir, userData, node } = packagedApp();
     await hostLauncher({
       platform: fakePlatform(spawned),
       packaged: true,
@@ -312,6 +336,40 @@ describe('hostLauncher', () => {
     expect(
       existsSync(path.join(copy, 'node_modules', 'node-pty', 'package.json')),
     ).toBe(true);
+  });
+
+  it('currentCopyDir names the copy a launch runs from without copying, and removeOldCopies keeps it', async () => {
+    const spawned: Spawned[] = [];
+    const { resourcesPath, appDir, userData } = packagedApp();
+    const launch = hostLauncher({
+      platform: fakePlatform(spawned),
+      packaged: true,
+      resourcesPath,
+      appDir,
+      userData,
+    });
+    const current = await launch.currentCopyDir();
+    expect(current).not.toBeNull();
+    expect(existsSync(current!)).toBe(false);
+    await launch();
+    expect(path.dirname(spawned[0].file)).toBe(current);
+    await removeOldCopies(userData, current!, () => false);
+    expect(existsSync(current!)).toBe(true);
+  });
+
+  it('currentCopyDir is null in dev and without a runtime', async () => {
+    const o = {
+      platform: fakePlatform([]),
+      resourcesPath: tmp(),
+      appDir: tmp(),
+      userData: tmp(),
+    };
+    expect(
+      await hostLauncher({ ...o, packaged: false }).currentCopyDir(),
+    ).toBeNull();
+    expect(
+      await hostLauncher({ ...o, packaged: true }).currentCopyDir(),
+    ).toBeNull();
   });
 
   it("rejects with code 'noRuntime' when the node binary is missing", async () => {

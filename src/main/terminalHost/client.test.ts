@@ -193,6 +193,29 @@ describe('TerminalHostClient', () => {
     expect(timeouts).toBe(1);
   });
 
+  it('launchSettled waits for a launch in progress', async () => {
+    let finish: (() => void) | null = null;
+    const h = inProcessTerminalHost(dir, {
+      launch: () => new Promise<void>((r) => (finish = r)),
+      connectTimeoutMs: 300,
+    });
+    hosts.push(h);
+    await h.client.launchSettled();
+    const { started } = h.client.spawn(
+      spawnOptions(testPlatform().shellCommand('exit 0'), 'w1'),
+      { data: () => {}, exit: () => {} },
+    );
+    started.catch(() => {});
+    await until(() => finish !== null);
+    let settled = false;
+    const wait = h.client.launchSettled().then(() => (settled = true));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(settled).toBe(false);
+    finish!();
+    await wait;
+    expect(settled).toBe(true);
+  });
+
   it('does not report a start timeout when the launch itself failed', async () => {
     let timeouts = 0;
     const h = inProcessTerminalHost(dir, {

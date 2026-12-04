@@ -1,12 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-  promises as fs,
-  realpathSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, promises as fs, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -389,7 +383,15 @@ const terminalHostFiles = hostFiles(app.getPath('userData'), {
   dev: !app.isPackaged,
   platform: process.platform,
 });
-let launchTerminalHost: (() => Promise<void>) | null = null;
+let terminalHostLauncher: ReturnType<typeof hostLauncher> | null = null;
+const launchTerminalHost = () =>
+  (terminalHostLauncher ??= hostLauncher({
+    platform: createPlatform(),
+    packaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    appDir: app.getAppPath(),
+    userData: app.getPath('userData'),
+  }));
 /**
  * Terminals run in the terminal host, a detached process that outlives the app, so they keep running over an update
  * or restart and are picked up again at launch. It is started on the first spawn.
@@ -397,15 +399,8 @@ let launchTerminalHost: (() => Promise<void>) | null = null;
 const terminalHost = new TerminalHostClient({
   files: terminalHostFiles,
   launch: async () => {
-    launchTerminalHost ??= hostLauncher({
-      platform: createPlatform(),
-      packaged: app.isPackaged,
-      resourcesPath: process.resourcesPath,
-      appDir: app.getAppPath(),
-      userData: app.getPath('userData'),
-    });
     try {
-      await launchTerminalHost();
+      await launchTerminalHost()();
     } catch (e) {
       telemetry.event('terminalHost.connectFailed', {
         reason: (e as { code?: string }).code ?? 'spawnFailed',
@@ -430,13 +425,7 @@ const processAlive = (pid: number): boolean => {
   }
 };
 /** The folder's real path, so a symlinked or differently cased path still matches; the path itself when unknown. */
-const realPath = (p: string): string => {
-  try {
-    return realpathSync.native(p);
-  } catch {
-    return p;
-  }
-};
+const realPath = (p: string): Promise<string> => fs.realpath(p).catch(() => p);
 /** How long after a terminal's exit its output is read for a diagnosis (late ConPTY output, #109). */
 const EXIT_SETTLE_MS = 150;
 const DOT = String.fromCharCode(0xb7);
@@ -1841,12 +1830,24 @@ async function boot(): Promise<void> {
       track: (event, props) => telemetry.event(event, props),
     });
     lap('reattachMs');
-    // Runtime copies of earlier builds no host runs from any more.
+    // Runtime copies of earlier builds no host runs from any more; this build's copy stays. After a host launch in
+    // progress, so a copy it is making or just made is never taken for an old one.
     void (async () => {
-      const used = new Set(
-        [...(await copiesInUse(userData, processAlive))].map(realPath),
+      await terminalHost.launchSettled();
+      const keep = (await launchTerminalHost().currentCopyDir()) ?? '';
+      const inUse = await copiesInUse(userData, processAlive);
+      const used = new Set(await Promise.all([...inUse].map(realPath)));
+      const dirs = await fs
+        .readdir(path.join(userData, 'terminal-host'))
+        .catch(() => [] as string[]);
+      const real = new Map<string, string>();
+      for (const d of dirs) {
+        const dir = path.join(userData, 'terminal-host', d);
+        real.set(dir, await realPath(dir));
+      }
+      await removeOldCopies(userData, keep, (dir) =>
+        used.has(real.get(dir) ?? dir),
       );
-      await removeOldCopies(userData, '', (dir) => used.has(realPath(dir)));
     })().catch((err) =>
       console.error('[terminals] could not remove old host copies', err),
     );
