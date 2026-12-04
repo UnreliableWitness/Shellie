@@ -64,7 +64,9 @@ function client(address: string) {
   const dec = new FrameDecoder();
   const got: FromTermHost[] = [];
   let closed = false;
-  socket.on('data', (c) => got.push(...(dec.push(c) as FromTermHost[])));
+  socket.on('data', (c) =>
+    got.push(...(dec.push(c as Buffer) as FromTermHost[])),
+  );
   socket.on('close', () => (closed = true));
   socket.on('error', () => {});
   return {

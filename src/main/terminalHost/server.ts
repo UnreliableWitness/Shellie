@@ -48,7 +48,7 @@ export async function serveTerminalHost(
     socket.on('data', (chunk) => {
       let frames: unknown[];
       try {
-        frames = decoder.push(chunk);
+        frames = decoder.push(chunk as Buffer);
       } catch {
         socket.destroy();
         return;
