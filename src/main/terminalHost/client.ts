@@ -69,6 +69,7 @@ export class TerminalHostClient implements PtyHost {
     (t: HostTerminal[] | null) => void
   >();
   private readonly releases = new Map<number, (spool: string | null) => void>();
+  private readonly connectedListeners = new Set<() => void>();
   private readonly files: HostFiles;
   private readonly launch: () => Promise<void>;
   private readonly connectTimeoutMs: number;
@@ -185,6 +186,12 @@ export class TerminalHostClient implements PtyHost {
     for (const p of [...this.drop(), ...waiting])
       if (!p.spawned)
         p.started?.reject(new Error('Detached from the terminal host'));
+  }
+
+  /** Calls `cb` each time a connection to the host is made; returns the unsubscribe. */
+  onConnected(cb: () => void): () => void {
+    this.connectedListeners.add(cb);
+    return () => this.connectedListeners.delete(cb);
   }
 
   /** Whether a host is connected now. */
@@ -326,6 +333,7 @@ export class TerminalHostClient implements PtyHost {
       if ('spawn' in m) this.sendSpawn(m.spawn, m.pty);
       else if (m.pty.ref.n !== undefined) this.write(m.make(m.pty.ref.n));
     }
+    for (const cb of this.connectedListeners) cb();
   }
 
   /**

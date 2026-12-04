@@ -103,6 +103,23 @@ describe('TerminalHostClient', () => {
     expect(h.launches()).toBe(0);
   });
 
+  it('onConnected fires once per connect, until unsubscribed', async () => {
+    const h = harness();
+    let calls = 0;
+    const off = h.client.onConnected(() => calls++);
+    const { started } = h.client.spawn(
+      spawnOptions(testPlatform().shellCommand('echo hi'), 't1'),
+      { data: () => {}, exit: () => {} },
+    );
+    await started;
+    expect(calls).toBe(1);
+    expect(h.client.connected).toBe(true);
+    off();
+    h.client.detach();
+    await h.client.connect();
+    expect(calls).toBe(1);
+  });
+
   it('spawn launches the host when none runs, then streams output', async () => {
     const h = harness();
     let out = '';

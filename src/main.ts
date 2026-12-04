@@ -175,7 +175,10 @@ import {
   stopHostForUninstall,
 } from './main/terminalHost/quit';
 import { reattach } from './main/terminalHost/reattach';
-import { takeBackUsagePort } from './main/terminalHost/usagePort';
+import {
+  takeBackUsagePort,
+  takeBackUsagePortOnConnect,
+} from './main/terminalHost/usagePort';
 import { TerminalFailures } from './main/services/TerminalFailures';
 import { CopilotFileTailer } from './main/usage/CopilotFileTailer';
 import { ActivityTracker } from './main/time/ActivityTracker';
@@ -1886,14 +1889,20 @@ async function boot(): Promise<void> {
     reporter.step(
       `Starting usage receiver 127.0.0.1:${settings.get().receiverPort}`,
     );
-    const receiverStarted = await takeBackUsagePort({
+    const usagePort = {
       client: terminalHost,
       receiver,
       port: settings.get().receiverPort,
       spoolDir: terminalHostFiles.spool,
       retryMs: RECEIVER_RETRY_MS,
-      log: (line) => console.info(line),
-    });
+      log: (line: string) => console.info(line),
+    };
+    const receiverStarted = await takeBackUsagePort(usagePort);
+    // A reattach that timed out leaves the host serving the port: take it back when the host connects again.
+    if (!receiverStarted.listening)
+      takeBackUsagePortOnConnect(usagePort, () =>
+        console.info('[usage] usage receiver listening after the host let go'),
+      );
     lap('receiverMs');
     // Runtime copies of earlier builds no host runs from any more; this build's copy stays. After a host launch in
     // progress, so a copy it is making or just made is never taken for an old one.
