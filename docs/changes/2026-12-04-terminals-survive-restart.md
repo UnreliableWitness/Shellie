@@ -33,7 +33,7 @@ On the macOS dev app with a scratch `SHELLIE_USER_DATA` (2026-12-04, by the cont
 - Quitting with Keep running left the host running (ppid 1) with a shell loop in a task tab.
 - A usage request POSTed to the receiver port while the app was down got 200 and was spooled.
 - On restart the tab showed the earlier scrollback (tick-1..88, contiguous) and kept receiving live output; typed input worked. The spool was replayed (1 request) and the request appeared in the task's Usage data.
-- Stop them killed the terminals but left the idle host running (no shutdown was sent). Fixed afterwards in this branch (the host is now shut down when nothing it holds runs); the re-check on the dev app is pending.
+- Stop them killed the terminals but left the idle host running (no shutdown was sent). Fixed afterwards in this branch (the host is now shut down when nothing it holds runs). Re-checked on the dev app: after Stop them no host, no task shell and no socket, token or pid file remained within a second, also when no terminal had been opened; Keep running still kept the host and the shell loop, and the restart showed the earlier scrollback (tick-1..60) with live output and working input.
 
 Not verified:
 
