@@ -439,6 +439,8 @@ const terminalHost = new TerminalHostClient({
 const terminals = new TerminalManager(terminalHost);
 /** How long the launch waits for the terminal host before the window opens without its terminals. */
 const REATTACH_TIMEOUT_MS = 5000;
+/** How long the launch keeps trying the usage port while the terminal host lets go of it. */
+const RECEIVER_RETRY_MS = 3000;
 /** Whether a process runs (one of another user still counts). */
 const processAlive = (pid: number): boolean => {
   try {
@@ -1761,13 +1763,8 @@ async function boot(): Promise<void> {
       },
     });
     registerIpc(ipcMain, trackHandlerFailures(handlers, telemetry), isMainPage);
-    reporter.step(
-      `Starting usage receiver 127.0.0.1:${settings.get().receiverPort}`,
-    );
     lap('handlersMs');
-    const receiverStarted = await receiver.start(settings.get().receiverPort);
     copilot.start();
-    lap('receiverMs');
     stopUsage = () => {
       copilot.stop();
       void receiver.stop();
@@ -1883,6 +1880,22 @@ async function boot(): Promise<void> {
       track: (event, props) => telemetry.event(event, props),
     });
     lap('reattachMs');
+    // After the reattach (the host connection): agents kept sending usage to the port while Shellie was away, and
+    // the host spooled it. It lets go of the port, the receiver binds it once free, then replays what was spooled.
+    reporter.step(
+      `Starting usage receiver 127.0.0.1:${settings.get().receiverPort}`,
+    );
+    const usageSpool = await terminalHost.releasePort();
+    const receiverStarted = await receiver.start(settings.get().receiverPort, {
+      retryMs: RECEIVER_RETRY_MS,
+    });
+    if (usageSpool) {
+      const { replayed, failed } = await receiver.replay(usageSpool);
+      console.info(
+        `[usage] replayed ${replayed} request(s) sent while Shellie was away; ${failed} kept for the next launch`,
+      );
+    }
+    lap('receiverMs');
     // Runtime copies of earlier builds no host runs from any more; this build's copy stays. After a host launch in
     // progress, so a copy it is making or just made is never taken for an old one.
     void (async () => {

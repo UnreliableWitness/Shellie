@@ -5,6 +5,7 @@ import { hostFiles } from './main/terminalHost/endpoint';
 import { createTerminalHost } from './main/terminalHost/host';
 import { TERMINAL_HOST_VERSION } from './main/terminalHost/protocol';
 import { serveTerminalHost } from './main/terminalHost/server';
+import { spoolPort } from './main/terminalHost/spool';
 
 // The terminal host: a detached process that owns the terminals so they outlive the app.
 // Started as: terminalHost --user-data <dir> --version <n> [--dev]
@@ -47,6 +48,8 @@ const core = createTerminalHost(pty, {
   exit: () => {
     void server.then((s) => s.close()).then(() => process.exit(0));
   },
+  // While main is away, agent usage sent to its port is kept here for main to replay.
+  spool: spoolPort({ dir: files.spool, retryMs: 3000, log }),
 });
 // The folder this file runs from (a runtime copy when packaged): named in the pid file so the app keeps it.
 const server = serveTerminalHost(core, files, { runtimeDir: __dirname });

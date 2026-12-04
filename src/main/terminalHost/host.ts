@@ -49,6 +49,11 @@ export function createTerminalHost(
     setTimer: typeof setTimeout;
     clearTimer: typeof clearTimeout;
     exit(): void;
+    /** Serves the usage port while main is away; `stop` answers the spool folder when it holds requests. */
+    spool?: {
+      start(port: number, tokens: () => Set<string>): Promise<void>;
+      stop(): Promise<string | null>;
+    };
   },
 ): TerminalHostCore {
   const terms = new Map<number, Term>();
@@ -58,6 +63,8 @@ export function createTerminalHost(
   } | null = null;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let orphanTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The tokens main handed over with `takePort`; null while the host does not serve the port. */
+  let portTokens: string[] | null = null;
 
   const running = () => [...terms.values()].filter((t) => !t.exited).length;
   const killAll = () => {
@@ -79,6 +86,10 @@ export function createTerminalHost(
     idleTimer = undefined;
     orphanTimer = undefined;
     killAll();
+    if (portTokens !== null) {
+      portTokens = null;
+      void o.spool?.stop().catch(() => undefined);
+    }
     o.exit();
   };
   const startIdle = () => {
@@ -145,6 +156,32 @@ export function createTerminalHost(
         current.send({ t: 'exit', n: m.n, exitCode });
       startIdle();
     });
+  };
+
+  const envTokens = () =>
+    [...terms.values()]
+      .filter((t) => !t.exited)
+      .map((t) => t.meta.env?.SHELLIE_ATTENTION_TOKEN)
+      .filter((v): v is string => typeof v === 'string');
+
+  const takePort = (m: Extract<ToTermHost, { t: 'takePort' }>) => {
+    const serving = portTokens !== null;
+    portTokens = m.attentionTokens;
+    if (serving || !o.spool) return;
+    // Read per request: a terminal that exits meanwhile no longer vouches for its token.
+    void o.spool
+      .start(m.port, () => new Set([...(portTokens ?? []), ...envTokens()]))
+      .catch(() => undefined);
+  };
+
+  const releasePort = (client: NonNullable<typeof current>, q: number) => {
+    portTokens = null;
+    // Also when this host never served the port: an earlier one may have left requests in the folder.
+    const stopped = o.spool ? o.spool.stop() : Promise.resolve(null);
+    void stopped.then(
+      (spool) => client.send({ t: 'portReleased', q, spool }),
+      () => client.send({ t: 'portReleased', q, spool: null }),
+    );
   };
 
   const forget = (n: number) => {
@@ -214,13 +251,14 @@ export function createTerminalHost(
               client.attached.add(m.n);
               return;
             }
+            case 'takePort':
+              return takePort(m);
             case 'releasePort':
-              client.send({ t: 'portReleased', q: m.q, spool: null });
-              return;
+              return releasePort(client, m.q);
             case 'shutdown':
               return finish();
             default:
-              // hello and takePort are not the core's job (yet).
+              // hello is the server's job.
               return;
           }
         },
@@ -233,10 +271,6 @@ export function createTerminalHost(
     },
     running,
     terminals: list,
-    envTokens: () =>
-      [...terms.values()]
-        .filter((t) => !t.exited)
-        .map((t) => t.meta.env?.SHELLIE_ATTENTION_TOKEN)
-        .filter((v): v is string => typeof v === 'string'),
+    envTokens,
   };
 }

@@ -63,18 +63,34 @@ function setup() {
   const { pty, ptys } = fake();
   const exit = vi.fn();
   vi.setSystemTime(1000);
+  // The usage spool, without a port: what the host asked of it.
+  const spool = {
+    ports: [] as number[],
+    tokens: null as (() => Set<string>) | null,
+    stops: 0,
+    dir: null as string | null,
+    start: vi.fn(async (port: number, tokens: () => Set<string>) => {
+      spool.ports.push(port);
+      spool.tokens = tokens;
+    }),
+    stop: vi.fn(async () => {
+      spool.stops++;
+      return spool.dir;
+    }),
+  };
   const host = createTerminalHost(pty, {
     now: () => Date.now(),
     setTimer: setTimeout,
     clearTimer: clearTimeout,
     exit,
+    spool,
   });
   const client = () => {
     const got: FromTermHost[] = [];
     const c = host.connect((m) => got.push(m));
     return { got, ...c };
   };
-  return { host, ptys, exit, client };
+  return { host, ptys, exit, client, spool };
 }
 
 beforeEach(() => vi.useFakeTimers());
@@ -259,5 +275,62 @@ describe('terminal host', () => {
     c.receive({ t: 'kill', n: 1 });
     expect(host.terminals()).toEqual([]);
     expect(ptys[0].killed).toBe(0);
+  });
+
+  it('takePort spools with the given tokens and those of running terminals', () => {
+    const { client, spool, ptys } = setup();
+    const c = client();
+    c.receive(spawnMsg(1, { SHELLIE_ATTENTION_TOKEN: 'held' }));
+    c.receive({ t: 'takePort', port: 4318, attentionTokens: ['main'] });
+    expect(spool.ports).toEqual([4318]);
+    expect([...spool.tokens!()].sort()).toEqual(['held', 'main']);
+    // Evaluated per request: an exited terminal's token no longer counts.
+    ptys[0].exit(0);
+    expect([...spool.tokens!()]).toEqual(['main']);
+  });
+
+  it('a second takePort replaces the tokens only', () => {
+    const { client, spool } = setup();
+    const c = client();
+    c.receive({ t: 'takePort', port: 4318, attentionTokens: ['a'] });
+    c.receive({ t: 'takePort', port: 4318, attentionTokens: ['b'] });
+    expect(spool.start).toHaveBeenCalledTimes(1);
+    expect([...spool.tokens!()]).toEqual(['b']);
+  });
+
+  it('releasePort stops the spool, then answers with its folder', async () => {
+    const { client, spool } = setup();
+    spool.dir = '/u/terminal-host/otlp-spool';
+    const c = client();
+    c.receive({ t: 'takePort', port: 4318, attentionTokens: [] });
+    c.receive({ t: 'releasePort', q: 3 });
+    await vi.waitFor(() =>
+      expect(c.got.at(-1)).toEqual({
+        t: 'portReleased',
+        q: 3,
+        spool: '/u/terminal-host/otlp-spool',
+      }),
+    );
+    expect(spool.stops).toBe(1);
+    // Serving again after a release starts a new spool.
+    c.receive({ t: 'takePort', port: 4318, attentionTokens: [] });
+    expect(spool.start).toHaveBeenCalledTimes(2);
+  });
+
+  it('releasePort answers null when nothing was spooled', async () => {
+    const { client } = setup();
+    const c = client();
+    c.receive({ t: 'releasePort', q: 1 });
+    await vi.waitFor(() =>
+      expect(c.got.at(-1)).toEqual({ t: 'portReleased', q: 1, spool: null }),
+    );
+  });
+
+  it('exit stops the spool', () => {
+    const { client, spool } = setup();
+    const c = client();
+    c.receive({ t: 'takePort', port: 4318, attentionTokens: [] });
+    c.receive({ t: 'shutdown' });
+    expect(spool.stops).toBe(1);
   });
 });
