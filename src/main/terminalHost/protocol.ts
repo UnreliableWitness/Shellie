@@ -1,0 +1,65 @@
+import type { FromHost } from '../ptyHost/protocol';
+
+/**
+ * The messages between main and the terminal host: a detached process that owns the terminals, so they survive an
+ * update or restart of the app. Frames are length-prefixed JSON (`frames.ts`) on a local socket.
+ * `n` is allocated by main's client, as in the pty host. The host keeps it across clients, so a new client continues
+ * numbering from `max(n)+1` of the `listed` answer.
+ * Only v1 exists, so there is no compatibility layer yet; from v2 on main keeps speaking an older host's version.
+ */
+export const TERMINAL_HOST_VERSION = 1;
+
+/** Main's `SpawnOptions`, stored opaquely by the host. */
+export type TerminalMeta = {
+  id: string;
+  taskId: string;
+  command: string;
+  args: string[];
+  cwd: string;
+  filtered?: boolean;
+  env?: Record<string, string>;
+  cols?: number;
+  rows?: number;
+};
+
+export type HostTerminal = {
+  n: number;
+  meta: TerminalMeta;
+  pid: number;
+  startedAt: number;
+  exited: boolean;
+  exitCode?: unknown;
+};
+
+export type ToTermHost =
+  | { t: 'hello'; version: number; token: string }
+  | {
+      t: 'spawn';
+      n: number;
+      file: string;
+      args: string[];
+      cols: number;
+      rows: number;
+      cwd: string;
+      env: Record<string, string>;
+      meta: TerminalMeta;
+    }
+  | { t: 'write'; n: number; data: string }
+  | { t: 'resize'; n: number; cols: number; rows: number }
+  | { t: 'kill'; n: number }
+  /** Drops an exited terminal (its scrollback) from the host. */
+  | { t: 'forget'; n: number }
+  | { t: 'list'; q: number }
+  /** Asks for the terminal's scrollback; its live `data` and `exit` follow, to this client only. */
+  | { t: 'attach'; n: number }
+  | { t: 'takePort'; port: number; attentionTokens: string[] }
+  | { t: 'releasePort'; q: number }
+  | { t: 'shutdown' };
+
+/** `data` and `exit` go only to a client that attached that `n` (a spawning client is attached to its own spawns). */
+export type FromTermHost =
+  | { t: 'welcome'; version: number; pid: number }
+  | Extract<FromHost, { t: 'spawned' | 'spawnError' | 'data' | 'exit' }>
+  | { t: 'listed'; q: number; terminals: HostTerminal[] }
+  | { t: 'scrollback'; n: number; data: string }
+  | { t: 'portReleased'; q: number; spool: string | null };
