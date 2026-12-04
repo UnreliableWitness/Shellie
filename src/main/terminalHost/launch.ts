@@ -12,9 +12,10 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
-import { renameWithRetry } from '../fsRetry';
+import { readTextIfExists, renameWithRetry } from '../fsRetry';
 import type { Platform } from '../platform/Platform';
 import type { hostFiles } from './endpoint';
+import { parsePidFile, readPidFile } from './pidFile';
 import { TERMINAL_HOST_VERSION } from './protocol';
 
 type HostFiles = ReturnType<typeof hostFiles>;
@@ -82,20 +83,6 @@ async function hostCopyDir(root: string, files: CopyFile[]): Promise<string> {
   return path.join(root, `runtime-${hash.digest('hex').slice(0, 16)}`);
 }
 
-/** The first line of a pid file: the host's pid; the second: the runtime folder it runs from. */
-async function readPidFile(
-  file: string,
-): Promise<{ pid: number; runtimeDir: string } | null> {
-  try {
-    const [pid, runtimeDir = ''] = (await readFile(file, 'utf8')).split('\n');
-    return { pid: Number(pid.trim()), runtimeDir: runtimeDir.trim() };
-  } catch {
-    return null;
-  }
-}
-
-const isPid = (pid: number) => Number.isInteger(pid) && pid > 0;
-
 /** The runtime folders that live hosts (any version or flavour) name in their pid files in the host's folder `root`. */
 export async function copiesInUse(
   root: string,
@@ -111,8 +98,7 @@ export async function copiesInUse(
   for (const name of names) {
     if (!/^v.*\.pid$/.test(name)) continue;
     const p = await readPidFile(path.join(root, name));
-    if (p && p.runtimeDir && isPid(p.pid) && alive(p.pid))
-      used.add(p.runtimeDir);
+    if (p && p.runtimeDir && alive(p.pid)) used.add(p.runtimeDir);
   }
   return used;
 }
@@ -166,9 +152,10 @@ export async function removeStaleFiles(
   files: HostFiles,
   alive: (pid: number) => boolean,
 ): Promise<void> {
-  const p = await readPidFile(files.pid);
-  if (!p) return;
-  if (isPid(p.pid) && alive(p.pid)) return;
+  const text = await readTextIfExists(files.pid).catch(() => null);
+  if (text === null) return;
+  const p = parsePidFile(text);
+  if (p && alive(p.pid)) return;
   // A Windows pipe is no file: it goes with its host.
   const stale = [files.token, files.pid];
   if (!files.address.startsWith('\\\\.\\pipe\\')) stale.push(files.address);

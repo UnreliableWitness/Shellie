@@ -1,10 +1,12 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import net from 'node:net';
+import { writeAtomicSync } from '../fsRetry';
 import { FrameDecoder, encodeFrame } from './frames';
 import { handshakeProof, isNonce, newNonce, proofMatches } from './handshake';
 import type { TerminalHostCore } from './host';
 import type { hostFiles } from './endpoint';
+import { formatPidFile } from './pidFile';
 import {
   TERMINAL_HOST_VERSION,
   type FromTermHost,
@@ -116,15 +118,13 @@ export async function serveTerminalHost(
     });
   });
 
-  // Written only now that this host owns the address; a rename keeps the mode of the temp file.
-  const write = (file: string, text: string, mode: number) => {
-    const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, text, { mode });
-    renameSync(tmp, file);
-  };
-  write(files.token, token, 0o600);
-  // Two lines: this host's pid, then the runtime folder it runs from.
-  write(files.pid, `${process.pid}\n${o.runtimeDir ?? ''}`, 0o644);
+  // Written only now that this host owns the address.
+  const tmpSuffix = `.${process.pid}.tmp`;
+  writeAtomicSync(files.token, token, { mode: 0o600, tmpSuffix });
+  writeAtomicSync(files.pid, formatPidFile(process.pid, o.runtimeDir ?? ''), {
+    mode: 0o644,
+    tmpSuffix,
+  });
 
   return {
     close: () =>

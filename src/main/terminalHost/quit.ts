@@ -1,8 +1,9 @@
-import { readFileSync, rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import type { AppSettings } from '../../shared/usage';
 import { sleep, withTimeout } from '../async';
 import { TerminalHostClient } from './client';
 import type { hostFiles } from './endpoint';
+import { processAlive, readPidFile } from './pidFile';
 import type { HostTerminal } from './protocol';
 
 type HostFiles = ReturnType<typeof hostFiles>;
@@ -106,26 +107,6 @@ export async function stopHostWhenIdle(client: {
   return true;
 }
 
-/** Whether a process runs (one of another user still counts). */
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
-/** The host's pid from its pid file (first line); null when there is none. */
-function hostPid(file: string): number | null {
-  try {
-    const pid = Number(readFileSync(file, 'utf8').split('\n')[0]);
-    return Number.isInteger(pid) && pid > 0 ? pid : null;
-  } catch {
-    return null;
-  }
-}
-
 /** `p`, or nothing once `ms` passed. */
 const within = (p: Promise<unknown>, ms: number): Promise<unknown> =>
   withTimeout(p, ms, () => undefined);
@@ -143,7 +124,7 @@ export async function stopHostForUninstall(o: {
   const left = () => Math.max(0, deadline - Date.now());
   const alive = o.alive ?? processAlive;
   // Read first: the host removes the file as it exits.
-  const pid = hostPid(o.files.pid);
+  const pid = (await readPidFile(o.files.pid))?.pid ?? null;
   const client = new TerminalHostClient({
     files: o.files,
     // Never start a host to stop it.

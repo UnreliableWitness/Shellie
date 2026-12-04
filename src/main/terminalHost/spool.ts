@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { mkdir, readdir, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readdir } from 'node:fs/promises';
 import {
   createServer,
   type IncomingMessage,
@@ -7,6 +7,7 @@ import {
 } from 'node:http';
 import path from 'node:path';
 import { sleep } from '../async';
+import { writeAtomic } from '../fsRetry';
 
 /** As `UsageReceiver`'s limit: a request main would refuse is not kept either. */
 const LIMIT = 5 * 1024 * 1024;
@@ -44,8 +45,7 @@ async function keep(dir: string, r: SpooledRequest): Promise<void> {
   // Names sort in arrival order.
   const name = `${String(r.at).padStart(15, '0')}-${randomBytes(6).toString('hex')}.json`;
   const file = path.join(dir, name);
-  await writeFile(`${file}.tmp`, JSON.stringify(r));
-  await rename(`${file}.tmp`, file);
+  await writeAtomic(file, JSON.stringify(r));
 }
 
 /** Whether the folder holds spooled requests. */

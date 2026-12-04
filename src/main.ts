@@ -166,6 +166,7 @@ import {
   removeOldCopies,
   removeStaleFiles,
 } from './main/terminalHost/launch';
+import { processAlive } from './main/terminalHost/pidFile';
 import { TERMINAL_HOST_VERSION } from './main/terminalHost/protocol';
 import {
   createQuitFlow,
@@ -461,15 +462,6 @@ const terminals = new TerminalManager(terminalHost);
 const REATTACH_TIMEOUT_MS = 5000;
 /** How long the launch keeps trying the usage port while the terminal host lets go of it. */
 const RECEIVER_RETRY_MS = 3000;
-/** Whether a process runs (one of another user still counts). */
-const processAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'EPERM';
-  }
-};
 /** The folder's real path, so a symlinked or differently cased path still matches; the path itself when unknown. */
 const realPath = (p: string): Promise<string> => fs.realpath(p).catch(() => p);
 /** How long after a terminal's exit its output is read for a diagnosis (late ConPTY output, #109). */
