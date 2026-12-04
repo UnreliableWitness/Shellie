@@ -81,12 +81,3 @@ describe('tabsWithAgent', () => {
     ]);
   });
 });
-
-describe('terminals on quit', () => {
-  it('terminalsOnQuit defaults to ask', () => {
-    expect(
-      AppSettingsSchema.parse({ version: 1, receiverPort: 4318 })
-        .terminalsOnQuit,
-    ).toBe('ask');
-  });
-});

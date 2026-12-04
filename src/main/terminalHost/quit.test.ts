@@ -13,7 +13,13 @@ import type { PtyModule } from '../ptyHost/host';
 import { hostFiles } from './endpoint';
 import { createTerminalHost } from './host';
 import { TERMINAL_HOST_VERSION } from './protocol';
-import { quitAction, quitQuestion, stopHostForUninstall } from './quit';
+import {
+  createQuitFlow,
+  questionParent,
+  quitAction,
+  quitQuestion,
+  stopHostForUninstall,
+} from './quit';
 import { serveTerminalHost } from './server';
 
 describe('quitAction', () => {
@@ -58,6 +64,81 @@ describe('quitQuestion', () => {
   });
 });
 
+describe('questionParent', () => {
+  const win = (o: {
+    destroyed?: boolean;
+    visible?: boolean;
+    min?: boolean;
+  }) => ({
+    isDestroyed: () => o.destroyed ?? false,
+    isVisible: () => o.visible ?? true,
+    isMinimized: () => o.min ?? false,
+  });
+
+  it('parents the question to a shown window only', () => {
+    const shown = win({});
+    expect(questionParent(shown)).toBe(shown);
+    expect(questionParent(win({ visible: false }))).toBeNull();
+    expect(questionParent(win({ min: true }))).toBeNull();
+    expect(questionParent(win({ destroyed: true }))).toBeNull();
+    expect(questionParent(null)).toBeNull();
+  });
+});
+
+describe('createQuitFlow', () => {
+  function flow(action: 'ask' | 'keep' | 'stop') {
+    let answer!: (c: 'keep' | 'stop') => void;
+    const ask = vi.fn(() => new Promise<'keep' | 'stop'>((r) => (answer = r)));
+    const endTerminals = vi.fn(() => null);
+    const quit = vi.fn();
+    const f = createQuitFlow({
+      decide: () => ({ action, running: 2 }),
+      ask,
+      endTerminals,
+      quit,
+    });
+    return {
+      f,
+      ask,
+      endTerminals,
+      quit,
+      answer: (c: 'keep' | 'stop') => answer(c),
+    };
+  }
+
+  it('asks once, even when a second quit comes during the question', async () => {
+    const t = flow('ask');
+    expect(t.f.beforeQuit()).toBe(false);
+    expect(t.f.beforeQuit()).toBe(false);
+    expect(t.ask).toHaveBeenCalledTimes(1);
+    expect(t.ask).toHaveBeenCalledWith(2);
+    t.answer('stop');
+    await vi.waitFor(() => expect(t.quit).toHaveBeenCalledTimes(1));
+    // The second pass goes ahead without asking again.
+    expect(t.f.beforeQuit()).toBe(true);
+    expect(t.ask).toHaveBeenCalledTimes(1);
+    t.f.end();
+    expect(t.endTerminals).toHaveBeenCalledWith('stop');
+  });
+
+  it('goes ahead at once when the setting decides', () => {
+    const t = flow('keep');
+    expect(t.f.beforeQuit()).toBe(true);
+    expect(t.ask).not.toHaveBeenCalled();
+    t.f.end();
+    expect(t.endTerminals).toHaveBeenCalledWith('keep');
+  });
+
+  it('ends the terminals exactly once', () => {
+    const t = flow('stop');
+    t.f.beforeQuit();
+    t.f.end();
+    t.f.beforeQuit();
+    t.f.end();
+    expect(t.endTerminals).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('stopHostForUninstall', () => {
   let dir: string;
   let servers: { close(): Promise<void> }[];
@@ -77,33 +158,39 @@ describe('stopHostForUninstall', () => {
       platform: process.platform,
     });
 
-  it('tells a running host to shut down and removes its folder', async () => {
-    const kill = vi.fn();
+  it('waits for the host to exit before it removes the folder', async () => {
     const pty: PtyModule = {
       spawn: () =>
         ({
           pid: 7,
           write: () => {},
           resize: () => {},
-          kill,
+          kill: () => {},
           onData: () => {},
           onExit: () => {},
         }) as unknown as IPty,
     };
-    const exit = vi.fn();
+    const f = files();
+    let folderAtExit: boolean | null = null;
+    let exited = false;
+    let server!: { close(): Promise<void> };
     const core = createTerminalHost(pty, {
       now: () => Date.now(),
       setTimer: setTimeout,
       clearTimer: clearTimeout,
-      exit,
+      // As a real host: the process ends a little later, which closes its connections.
+      exit: () => {
+        setTimeout(() => {
+          folderAtExit = existsSync(f.dir);
+          exited = true;
+          void server.close();
+        }, 100);
+      },
     });
-    const f = files();
-    servers.push(await serveTerminalHost(core, f));
-    expect(existsSync(f.dir)).toBe(true);
-    await stopHostForUninstall({ files: f });
-    for (let i = 0; i < 100 && !exit.mock.calls.length; i++)
-      await new Promise((r) => setTimeout(r, 10));
-    expect(exit).toHaveBeenCalled();
+    server = await serveTerminalHost(core, f);
+    servers.push(server);
+    await stopHostForUninstall({ files: f, alive: () => !exited });
+    expect(folderAtExit).toBe(true);
     expect(existsSync(f.dir)).toBe(false);
   });
 
@@ -112,7 +199,7 @@ describe('stopHostForUninstall', () => {
     mkdirSync(f.dir, { recursive: true });
     writeFileSync(f.token, 'stale');
     const start = Date.now();
-    await stopHostForUninstall({ files: f, timeoutMs: 300 });
+    await stopHostForUninstall({ files: f, budgetMs: 300 });
     expect(Date.now() - start).toBeLessThan(1000);
     expect(existsSync(f.dir)).toBe(false);
   });

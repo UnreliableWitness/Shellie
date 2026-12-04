@@ -197,6 +197,13 @@ export class TerminalHostClient implements PtyHost {
     return this.flushed({ t: 'shutdown' });
   }
 
+  /** Resolves when the connection to the host closes (at once when not connected). */
+  closed(): Promise<void> {
+    const socket = this.socket;
+    if (!socket || socket.destroyed) return Promise.resolve();
+    return new Promise((resolve) => socket.once('close', () => resolve()));
+  }
+
   /** The host's OTLP spool folder once it stopped serving the port; null when no host answers within 2 s. */
   releasePort(): Promise<string | null> {
     if (!this.socket) return Promise.resolve(null);

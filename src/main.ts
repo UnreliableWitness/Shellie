@@ -168,6 +168,8 @@ import {
 } from './main/terminalHost/launch';
 import { TERMINAL_HOST_VERSION } from './main/terminalHost/protocol';
 import {
+  createQuitFlow,
+  questionParent,
   quitAction,
   quitQuestion,
   stopHostForUninstall,
@@ -455,10 +457,6 @@ let stopUsage: () => void = () => {};
 type TerminalsOnQuit = AppSettings['terminalsOnQuit'];
 /** Set when Restart to update quits: the terminals keep running, nothing is asked. */
 let updateRestart = false;
-/** What the quit does with the running terminals, once known (the setting, the answer, or nothing runs). */
-let quitDecision: 'keep' | 'stop' | null = null;
-/** The quit question is showing; a second quit meanwhile waits for it. */
-let quitAsking = false;
 /** The terminals' end on quit (killed, or handed to the terminal host); will-quit waits for it, at most 3 s. */
 let terminalsQuit: Promise<unknown> | null = null;
 /** Set in boot: the quit setting, storing the question's answer, and handing the terminals to the terminal host. */
@@ -1517,7 +1515,7 @@ async function boot(): Promise<void> {
     /** The tasks as the last `tasks:changed` left them, to tell which repos' tasks changed. */
     const tasksSeen: Parameters<typeof changedTaskRepos>[0] = new Map();
     const handlers = createHandlers({
-      markUpdateRestart: () => (updateRestart = true),
+      markUpdateRestart: (on) => (updateRestart = on),
       dreams: dreamApi,
       opencodeModelsRead: (m) => dreamModels.seen(m),
       pulseReady: (f, snapshot) => {
@@ -2200,7 +2198,7 @@ async function askAboutTerminals(running: number): Promise<'keep' | 'stop'> {
     cancelId: 0,
     noLink: true,
   };
-  const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+  const parent = questionParent(mainWindow);
   try {
     const r = parent
       ? await dialog.showMessageBox(parent, options)
@@ -2229,32 +2227,24 @@ function endTerminals(decision: 'keep' | 'stop'): Promise<unknown> | null {
   return ids.length ? Promise.all(ids.map((id) => terminals.kill(id))) : null;
 }
 
-app.on('before-quit', (e) => {
-  // The uninstall cleanup quits again once it is done.
-  if (uninstalling) return e.preventDefault();
-  if (!quitDecision) {
-    if (quitAsking) return e.preventDefault();
+const quitFlow = createQuitFlow({
+  decide: () => {
     // Nothing runs while booting (or on a Squirrel event quit), so nothing is asked then.
     const running = terminals
       .ids()
       .filter((id) => terminals.isRunning(id)).length;
-    const action = quitAction({
-      setting: quitHooks?.setting() ?? 'stop',
-      running,
-      updateRestart,
-    });
-    if (action === 'ask') {
-      e.preventDefault();
-      quitAsking = true;
-      void askAboutTerminals(running).then((choice) => {
-        quitDecision = choice;
-        quitAsking = false;
-        app.quit();
-      });
-      return;
-    }
-    quitDecision = action;
-  }
+    const setting = quitHooks?.setting() ?? 'stop';
+    return { action: quitAction({ setting, running, updateRestart }), running };
+  },
+  ask: askAboutTerminals,
+  endTerminals,
+  quit: () => app.quit(),
+});
+
+app.on('before-quit', (e) => {
+  // The uninstall cleanup quits again once it is done.
+  if (uninstalling) return e.preventDefault();
+  if (!quitFlow.beforeQuit()) return e.preventDefault();
   // A running dream is stopped as on suspend; will-quit waits for it, at most 3 s.
   dreamsQuit ??= dreams?.quit(3000) ?? null;
   dreams?.stop();
@@ -2263,7 +2253,7 @@ app.on('before-quit', (e) => {
   gitDirWatcher.stopAll();
   // The receiver lets go of the port first, so a host keeping the terminals can take it.
   stopUsage();
-  terminalsQuit ??= endTerminals(quitDecision);
+  terminalsQuit = quitFlow.end();
   stopBudget();
   stopLedger();
   stopBrains();
