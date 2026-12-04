@@ -14,7 +14,7 @@ afterEach(() => {
 describe.runIf(process.platform === 'darwin' || process.platform === 'win32')(
   'Platform.spawnDetached',
   () => {
-    it('spawnDetached starts a process that outlives the parent', async () => {
+    it('spawnDetached starts a process that outlives its parent process', async () => {
       dir = mkdtempSync(path.join(os.tmpdir(), 'shellie-detached-'));
       const flag = path.join(dir, 'flag');
       // The outer child loads this OS's Platform (TypeScript, through jiti), starts the grandchild and exits at once.

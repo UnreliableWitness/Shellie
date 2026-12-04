@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import path from 'node:path';
 import type { Command, Platform } from './Platform';
 import { shellQuote } from './shellQuote';
@@ -98,14 +98,5 @@ export function darwinPlatform(env: NodeJS.ProcessEnv): Platform {
       child.on('error', () => {});
       child.unref();
     },
-    processCommandLine: (pid) =>
-      new Promise((resolve) => {
-        execFile(
-          'ps',
-          ['-o', 'args=', '-p', String(pid)],
-          { timeout: 2000 },
-          (err, stdout) => resolve(err ? null : stdout.trim() || null),
-        );
-      }),
   };
 }

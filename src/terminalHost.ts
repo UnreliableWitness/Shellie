@@ -48,7 +48,8 @@ const core = createTerminalHost(pty, {
     void server.then((s) => s.close()).then(() => process.exit(0));
   },
 });
-const server = serveTerminalHost(core, files);
+// The folder this file runs from (a runtime copy when packaged): named in the pid file so the app keeps it.
+const server = serveTerminalHost(core, files, { runtimeDir: __dirname });
 server.catch((e) => {
   log(String(e?.stack ?? e));
   process.exit(1);

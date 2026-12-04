@@ -86,6 +86,4 @@ export interface Platform {
     args: string[],
     o: { cwd: string; env: Record<string, string> },
   ): void;
-  /** A running process's command line; null when it is gone or cannot be read. */
-  processCommandLine(pid: number): Promise<string | null>;
 }

@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Platform } from '../platform/Platform';
 import { hostFiles } from './endpoint';
 import {
+  copiesInUse,
   ensureHostCopy,
   hostLauncher,
   removeOldCopies,
@@ -121,6 +122,7 @@ describe('removeOldCopies', () => {
       'runtime-bbbbbbbbbbbbbbbb',
       'runtime-cccccccccccccccc',
       'runtime-dddddddddddddddd.tmp-1234',
+      'trash-12345678',
     ];
     for (const n of names) mkdirSync(path.join(root, n), { recursive: true });
     const others = ['v1.sock', 'v1.token', 'v1.pid', 'host.log'];
@@ -134,6 +136,35 @@ describe('removeOldCopies', () => {
     expect(readdirSync(root).sort()).toEqual(
       [names[0], names[1], ...others, 'otlp-spool'].sort(),
     );
+  });
+
+  it('copiesInUse names the copies of live hosts only', async () => {
+    const userData = tmp();
+    const root = path.join(userData, 'terminal-host');
+    mkdirSync(root);
+    const live = path.join(root, 'runtime-aaaaaaaaaaaaaaaa');
+    const dead = path.join(root, 'runtime-bbbbbbbbbbbbbbbb');
+    writeFileSync(path.join(root, 'v1.pid'), `100\n${live}`);
+    writeFileSync(path.join(root, 'v1-dev.pid'), `200\n${dead}`);
+    writeFileSync(path.join(root, 'v2.pid'), '100');
+    const used = await copiesInUse(userData, (pid) => pid === 100);
+    expect([...used]).toEqual([live]);
+  });
+
+  it('keeps a copy named in a live pid file and removes one whose host is dead', async () => {
+    const userData = tmp();
+    const root = path.join(userData, 'terminal-host');
+    const live = path.join(root, 'runtime-aaaaaaaaaaaaaaaa');
+    const dead = path.join(root, 'runtime-bbbbbbbbbbbbbbbb');
+    const current = path.join(root, 'runtime-cccccccccccccccc');
+    for (const d of [live, dead, current]) mkdirSync(d, { recursive: true });
+    writeFileSync(path.join(root, 'v1.pid'), `100\n${live}`);
+    writeFileSync(path.join(root, 'v1-dev.pid'), `200\n${dead}`);
+    const used = await copiesInUse(userData, (pid) => pid === 100);
+    await removeOldCopies(userData, current, (d) => used.has(d));
+    expect(existsSync(live)).toBe(true);
+    expect(existsSync(current)).toBe(true);
+    expect(existsSync(dead)).toBe(false);
   });
 
   it('does nothing when there is no terminal-host folder', async () => {
@@ -155,7 +186,7 @@ describe('removeStaleFiles', () => {
       mkdirSync(files.dir, { recursive: true });
       writeFileSync(files.address, '');
       writeFileSync(files.token, 't');
-      writeFileSync(files.pid, '4242');
+      writeFileSync(files.pid, '4242\n/rt/runtime-x');
     };
     write();
     await removeStaleFiles(files, (pid) => pid === 4242);
@@ -204,7 +235,6 @@ describe('hostLauncher', () => {
       resourcesPath: '/unused',
       appDir,
       userData,
-      dev: true,
     })();
     expect(spawned).toHaveLength(1);
     expect(spawned[0].file).toBe(process.execPath);
@@ -254,7 +284,6 @@ describe('hostLauncher', () => {
       resourcesPath,
       appDir,
       userData,
-      dev: false,
     })();
     expect(spawned).toHaveLength(1);
     const copy = path.dirname(spawned[0].file);
@@ -294,7 +323,6 @@ describe('hostLauncher', () => {
         resourcesPath: tmp(),
         appDir: tmp(),
         userData: tmp(),
-        dev: false,
       })(),
     ).rejects.toMatchObject({ code: 'noRuntime' });
     expect(spawned).toEqual([]);
@@ -308,7 +336,6 @@ describe('hostLauncher', () => {
         resourcesPath: '/unused',
         appDir: tmp(),
         userData: tmp(),
-        dev: true,
       })(),
     ).rejects.toMatchObject({ code: 'spawnFailed' });
   });

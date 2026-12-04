@@ -25,7 +25,8 @@ function sameToken(given: unknown, token: string): boolean {
 export async function serveTerminalHost(
   core: TerminalHostCore,
   files: ReturnType<typeof hostFiles>,
-  o: { helloTimeoutMs?: number } = {},
+  /** `runtimeDir`: the folder this host runs from, named in the pid file so app cleanup keeps it. */
+  o: { helloTimeoutMs?: number; runtimeDir?: string } = {},
 ): Promise<{ close(): Promise<void> }> {
   mkdirSync(files.dir, { recursive: true });
   // A live host owns the address: touch nothing of it.
@@ -107,7 +108,8 @@ export async function serveTerminalHost(
     renameSync(tmp, file);
   };
   write(files.token, token, 0o600);
-  write(files.pid, String(process.pid), 0o644);
+  // Two lines: this host's pid, then the runtime folder it runs from.
+  write(files.pid, `${process.pid}\n${o.runtimeDir ?? ''}`, 0o644);
 
   return {
     close: () =>

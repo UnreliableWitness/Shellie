@@ -42,7 +42,7 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function start(o?: { helloTimeoutMs?: number }) {
+async function start(o?: { helloTimeoutMs?: number; runtimeDir?: string }) {
   const files = hostFiles(dir, {
     version: 1,
     dev: false,
@@ -146,9 +146,15 @@ describe('serveTerminalHost', () => {
       const { files } = await start();
       expect(statSync(files.token).mode & 0o777).toBe(0o600);
       expect(readFileSync(files.token, 'utf8')).toMatch(/^[0-9a-f]{64}$/);
-      expect(readFileSync(files.pid, 'utf8')).toBe(String(process.pid));
     },
   );
+
+  it('names its pid and runtime folder in the pid file', async () => {
+    const { files } = await start({ runtimeDir: '/rt/runtime-x' });
+    expect(readFileSync(files.pid, 'utf8')).toBe(
+      `${process.pid}\n/rt/runtime-x`,
+    );
+  });
 
   it('close removes the socket, token and pid files', async () => {
     const { files, server } = await start();

@@ -239,21 +239,5 @@ export function windowsPlatform(
       child.on('error', () => {});
       child.unref();
     },
-    // wmic is deprecated (absent on new Windows 11 installs); CIM works on PowerShell 5.1 and 7.
-    processCommandLine: (pid) =>
-      new Promise((resolve) => {
-        execFile(
-          shell,
-          [
-            ...BASE_ARGS,
-            '-NoProfile',
-            '-NonInteractive',
-            '-Command',
-            `(Get-CimInstance Win32_Process -Filter "ProcessId=${Math.trunc(pid)}").CommandLine`,
-          ],
-          { timeout: 2000, windowsHide: true },
-          (err, stdout) => resolve(err ? null : stdout.trim() || null),
-        );
-      }),
   };
 }

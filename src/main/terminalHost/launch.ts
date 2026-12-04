@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import {
   chmod,
+  copyFile,
   mkdir,
   readdir,
   readFile,
@@ -21,6 +22,23 @@ type HostFiles = ReturnType<typeof hostFiles>;
 export type CopyFile = { from: string; to: string };
 
 const COPY_NAME = /^runtime-[0-9a-f]{16}/;
+/** Inside an asar archive (not the unpacked folder next to it): only Electron's patched fs reads reach it. */
+const IN_ASAR = /\.asar[\\/]/;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Renames, retrying a few times while antivirus or the indexer holds the folder (EPERM/EBUSY on Windows). */
+async function renameRetrying(from: string, to: string) {
+  for (let i = 0; ; i++) {
+    try {
+      return await rename(from, to);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (i >= 5 || (code !== 'EPERM' && code !== 'EBUSY')) throw e;
+      await sleep(200 * (i + 1));
+    }
+  }
+}
 
 /**
  * Copies the host's runtime out of the app bundle, so an update that replaces the bundle cannot pull it from under a
@@ -36,7 +54,8 @@ export async function ensureHostCopy(o: {
   const hash = createHash('sha256');
   for (const f of files) {
     hash.update(f.to).update('\0');
-    hash.update(await readFile(f.from)).update('\0');
+    for await (const chunk of createReadStream(f.from)) hash.update(chunk);
+    hash.update('\0');
   }
   const root = path.join(o.userData, 'terminal-host');
   const dir = path.join(root, `runtime-${hash.digest('hex').slice(0, 16)}`);
@@ -47,11 +66,15 @@ export async function ensureHostCopy(o: {
     for (const f of files) {
       const dest = path.join(tmp, f.to);
       await mkdir(path.dirname(dest), { recursive: true });
-      const mode = (await stat(f.from)).mode & 0o777;
-      await writeFile(dest, await readFile(f.from));
-      await chmod(dest, mode);
+      if (IN_ASAR.test(f.from)) {
+        await writeFile(dest, await readFile(f.from));
+        await chmod(dest, (await stat(f.from)).mode & 0o777);
+      } else {
+        // copyFile keeps the mode.
+        await copyFile(f.from, dest);
+      }
     }
-    await rename(tmp, dir);
+    await renameRetrying(tmp, dir);
   } catch (e) {
     await rm(tmp, { recursive: true, force: true });
     // Another app instance finished the same copy first.
@@ -61,10 +84,48 @@ export async function ensureHostCopy(o: {
   return dir;
 }
 
+/** The first line of a pid file: the host's pid; the second: the runtime folder it runs from. */
+async function readPidFile(
+  file: string,
+): Promise<{ pid: number; runtimeDir: string } | null> {
+  try {
+    const [pid, runtimeDir = ''] = (await readFile(file, 'utf8')).split('\n');
+    return { pid: Number(pid.trim()), runtimeDir: runtimeDir.trim() };
+  } catch {
+    return null;
+  }
+}
+
+const isPid = (pid: number) => Number.isInteger(pid) && pid > 0;
+
+/** The runtime folders that live hosts (any version or flavour) name in their pid files. */
+export async function copiesInUse(
+  userData: string,
+  alive: (pid: number) => boolean,
+): Promise<Set<string>> {
+  const root = path.join(userData, 'terminal-host');
+  const used = new Set<string>();
+  let names: string[];
+  try {
+    names = await readdir(root);
+  } catch {
+    return used;
+  }
+  for (const name of names) {
+    if (!/^v.*\.pid$/.test(name)) continue;
+    const p = await readPidFile(path.join(root, name));
+    if (p && p.runtimeDir && isPid(p.pid) && alive(p.pid))
+      used.add(p.runtimeDir);
+  }
+  return used;
+}
+
 /**
- * Removes runtime copies (and temp copies left by a crash) other than `keep` and those a running host uses. Only the
- * `runtime-*` folders: the socket, token, pid, spool and log stay. A copy that cannot be removed (a file in use on
- * Windows) is left for next time.
+ * Removes runtime copies other than `keep` and those `inUse`, temp copies left by a crash, and `trash-*` folders left
+ * by an earlier cleanup. Only those folders: the socket, token, pid, spool and log stay. A copy is first renamed to
+ * `trash-<random>` and removed only when the rename worked: on Windows a folder with a file in use cannot be renamed,
+ * so a copy a host still runs from stays whole instead of half deleted. A copy that cannot be renamed is left for
+ * next time.
  */
 export async function removeOldCopies(
   userData: string,
@@ -79,10 +140,19 @@ export async function removeOldCopies(
     return;
   }
   for (const name of names) {
-    if (!COPY_NAME.test(name)) continue;
     const dir = path.join(root, name);
-    if (dir === keep || inUse(dir)) continue;
-    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    if (name.startsWith('trash-')) {
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+      continue;
+    }
+    if (!COPY_NAME.test(name) || dir === keep || inUse(dir)) continue;
+    const trash = path.join(root, `trash-${randomBytes(4).toString('hex')}`);
+    try {
+      await rename(dir, trash);
+    } catch {
+      continue;
+    }
+    await rm(trash, { recursive: true, force: true }).catch(() => {});
   }
 }
 
@@ -94,13 +164,9 @@ export async function removeStaleFiles(
   files: HostFiles,
   alive: (pid: number) => boolean,
 ): Promise<void> {
-  let pid: number;
-  try {
-    pid = Number((await readFile(files.pid, 'utf8')).trim());
-  } catch {
-    return;
-  }
-  if (Number.isInteger(pid) && pid > 0 && alive(pid)) return;
+  const p = await readPidFile(files.pid);
+  if (!p) return;
+  if (isPid(p.pid) && alive(p.pid)) return;
   // A Windows pipe is no file: it goes with its host.
   const stale = [files.token, files.pid];
   if (!files.address.startsWith('\\\\.\\pipe\\')) stale.push(files.address);
@@ -148,7 +214,6 @@ export function hostLauncher(o: {
   resourcesPath: string;
   appDir: string;
   userData: string;
-  dev: boolean;
 }): () => Promise<void> {
   const hostArgs = (entry: string) => [
     entry,
@@ -156,7 +221,8 @@ export function hostLauncher(o: {
     o.userData,
     '--version',
     String(TERMINAL_HOST_VERSION),
-    ...(o.dev ? ['--dev'] : []),
+    // A dev app's host always uses the dev endpoint, so it never takes over the installed app's host.
+    ...(o.packaged ? [] : ['--dev']),
   ];
   const spawn = (
     file: string,
