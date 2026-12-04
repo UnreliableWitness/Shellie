@@ -88,6 +88,11 @@ export const BrainSharingSchema = z.object({
   homeProject: z.string(),
   /** A `repo` home's sign-in; absent or null: git as it is on the machine. */
   signIn: BrainRepoSignInSchema.nullable().optional(),
+  /**
+   * With `unauthorized` on a brain signed in through Shellie's GitHub sign-in: whether GitHub no longer takes that
+   * sign-in (true: the person signs in again) or still does (false: the account lost the repo). Absent: not known.
+   */
+  signInEnded: z.boolean().optional(),
   joinedAt: z.string(),
   lastPullAt: z.string().nullable(),
   lastPushAt: z.string().nullable(),

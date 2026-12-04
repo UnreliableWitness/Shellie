@@ -65,6 +65,11 @@ type BrainSyncDeps = {
   commitOutsideEdits: (brainId: string) => Promise<void>;
   /** This install's id: the keeper picks up colleagues' sources left uncaptured. Absent: never the keeper. */
   installId?: string;
+  /**
+   * Asked when a brain signed in through Shellie's GitHub sign-in is refused: whether that sign-in itself ended
+   * (and is forgotten by then). Null: could not tell. Absent: never asked.
+   */
+  signInEnded?: (brain: Brain) => Promise<boolean | null>;
   /** Telemetry: one `brain.sync` per pull or push that merged, sent, held or failed on the server. Absent: none. */
   event?: (name: string, props?: TelemetryProps) => void;
   now?: () => Date;
@@ -140,6 +145,13 @@ export class BrainSync {
   private async patch(id: string, change: Partial<BrainSharing>) {
     const sharing = this.d.brains.get(id)?.sharing;
     if (!sharing) return;
+    // A sync that signs in again ends the note that the sign-in ended.
+    if (
+      change.status &&
+      change.status !== 'unauthorized' &&
+      sharing.signInEnded !== undefined
+    )
+      change = { ...change, signInEnded: false };
     const keys = Object.keys(change) as (keyof BrainSharing)[];
     if (keys.every((k) => sharing[k] === change[k])) return;
     await this.d.brains.patch(id, { sharing: { ...sharing, ...change } });
@@ -152,7 +164,18 @@ export class BrainSync {
     const status = failureStatus(e);
     if (status === 'unreachable' || status === 'unauthorized')
       this.report({ outcome: status, replays: 0 });
-    if (status) await this.patch(id, { status }).catch(() => undefined);
+    if (!status) return;
+    const brain = this.d.brains.get(id);
+    const ended =
+      status === 'unauthorized' &&
+      brain?.sharing?.signIn?.kind === 'shellie' &&
+      this.d.signInEnded
+        ? await this.d.signInEnded(brain).catch(() => null)
+        : null;
+    await this.patch(id, {
+      status,
+      ...(ended === null ? {} : { signInEnded: ended }),
+    }).catch(() => undefined);
   }
 
   /** One `brain.sync` event: no names, paths or URLs. */

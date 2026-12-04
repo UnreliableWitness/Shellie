@@ -589,6 +589,87 @@ describe('BrainSync', () => {
     expect(sharing()?.status).toBe('unauthorized');
   });
 
+  describe("a brain signed in through Shellie's GitHub sign-in", () => {
+    class NoSignIn extends GitClient {
+      refuse = true;
+      override async push(...args: Parameters<GitClient['push']>) {
+        if (this.refuse)
+          throw new GitAuthError('denied', 'Authentication failed', {
+            host: 'github.com',
+            connectionId: null,
+            path: a,
+          });
+        return super.push(...args);
+      }
+    }
+    const asShellie = async () => {
+      const cur = brains.get('a')!;
+      await brains.patch('a', {
+        sharing: {
+          ...cur.sharing!,
+          signIn: { kind: 'shellie', user: 'maxime-x' },
+        },
+      });
+      await write(a, 'sources/n.md', 'a note\n');
+      await commit(a, 'Brain: add source n.md');
+    };
+
+    it('an ended sign-in is flagged', async () => {
+      await asShellie();
+      const asked: string[] = [];
+      await sync({
+        git: new NoSignIn(),
+        signInEnded: async (b) => {
+          asked.push(b.id);
+          return true;
+        },
+      }).push('a');
+      expect(asked).toEqual(['a']);
+      expect(sharing()).toMatchObject({
+        status: 'unauthorized',
+        signInEnded: true,
+      });
+    });
+
+    it('a sign-in GitHub still takes is not flagged as ended', async () => {
+      await asShellie();
+      await sync({
+        git: new NoSignIn(),
+        signInEnded: async () => false,
+      }).push('a');
+      expect(sharing()).toMatchObject({
+        status: 'unauthorized',
+        signInEnded: false,
+      });
+    });
+
+    it('a good sync clears the flag', async () => {
+      await asShellie();
+      const git = new NoSignIn();
+      const s = sync({ git, signInEnded: async () => true });
+      await s.push('a');
+      expect(sharing()?.signInEnded).toBe(true);
+      git.refuse = false;
+      await s.push('a');
+      expect(sharing()).toMatchObject({ status: 'ok', signInEnded: false });
+    });
+
+    it('is not asked for a brain signed in another way', async () => {
+      await write(a, 'sources/n.md', 'a note\n');
+      await commit(a, 'Brain: add source n.md');
+      let asked = 0;
+      await sync({
+        git: new NoSignIn(),
+        signInEnded: async () => {
+          asked += 1;
+          return true;
+        },
+      }).push('a');
+      expect(asked).toBe(0);
+      expect(sharing()?.signInEnded).toBeUndefined();
+    });
+  });
+
   it("the keeper captures a colleague's source uncaptured for over an hour, not a newer one", async () => {
     const now = new Date('2026-11-13T12:00:00Z');
     const ago = (min: number) =>

@@ -1215,6 +1215,13 @@ async function boot(): Promise<void> {
         await commitJobOutput(git, b.path, OUTSIDE_EDIT_MESSAGE, b.name);
       },
       installId: installIdHere,
+      // GitHub is asked who the stored sign-in is: no answer for it means it ended, and it is forgotten.
+      signInEnded: async () => {
+        const token = await githubStore.token().catch(() => null);
+        if (token && (await githubApi().login(token)) !== null) return false;
+        await githubStore.clear();
+        return true;
+      },
       event: (name, props) => telemetry.event(name, props),
     });
     const stopSyncListener = onBrainGitIdle((dir) => brainSync.afterGit(dir));

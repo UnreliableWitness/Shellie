@@ -2421,6 +2421,20 @@ button.brain-reads-row:hover {
   letter-spacing: 0.08em;
 }
 
+/* "Sign in again" on a brain whose GitHub sign-in ended: the sign-in, under the header. */
+.brain-signin-pop {
+  position: absolute;
+  top: 48px;
+  right: 0;
+  z-index: 5;
+  width: 420px;
+  padding: 14px 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-2);
+}
+
 /* A share at work: its step, and a bar that fills with the upload or slides while the size is unknown. */
 .brain-share-progress {
   display: flex;
