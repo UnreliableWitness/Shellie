@@ -1,3 +1,4 @@
+import { execFile, spawn } from 'node:child_process';
 import path from 'node:path';
 import type { Command, Platform } from './Platform';
 import { shellQuote } from './shellQuote';
@@ -86,5 +87,25 @@ export function darwinPlatform(env: NodeJS.ProcessEnv): Platform {
       args: [wt, '-g', `${f}:${line ?? 1}:${col ?? 1}`],
     }),
     killTree: darwinKillTree,
+    spawnDetached: (file, args, o) => {
+      const child = spawn(file, args, {
+        cwd: o.cwd,
+        env: o.env,
+        detached: true,
+        stdio: 'ignore',
+      });
+      // A missing file fails later, as an event: unheard, it would crash the app. The caller sees no host answer.
+      child.on('error', () => {});
+      child.unref();
+    },
+    processCommandLine: (pid) =>
+      new Promise((resolve) => {
+        execFile(
+          'ps',
+          ['-o', 'args=', '-p', String(pid)],
+          { timeout: 2000 },
+          (err, stdout) => resolve(err ? null : stdout.trim() || null),
+        );
+      }),
   };
 }

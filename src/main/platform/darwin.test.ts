@@ -232,4 +232,15 @@ describe('darwinPlatform', () => {
   it('falls back to /bin/zsh when SHELL is unset', () => {
     expect(darwinPlatform({}).interactiveShell().command).toBe('/bin/zsh');
   });
+  it.runIf(process.platform === 'darwin')(
+    "reads a live process's command line and null for a gone one",
+    async () => {
+      const p = darwinPlatform({});
+      expect(await p.processCommandLine(process.pid)).toContain(
+        process.argv[1] ?? 'node',
+      );
+      const gone = spawnSync(process.execPath, ['-e', '']).pid;
+      expect(await p.processCommandLine(gone)).toBeNull();
+    },
+  );
 });

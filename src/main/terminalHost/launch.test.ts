@@ -1,0 +1,315 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { Platform } from '../platform/Platform';
+import { hostFiles } from './endpoint';
+import {
+  ensureHostCopy,
+  hostLauncher,
+  removeOldCopies,
+  removeStaleFiles,
+} from './launch';
+
+const dirs: string[] = [];
+function tmp() {
+  const d = mkdtempSync(path.join(os.tmpdir(), 'shellie-launch-'));
+  dirs.push(d);
+  return d;
+}
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+/** A source folder with a node binary, the entry and a node-pty file. */
+function source() {
+  const src = tmp();
+  writeFileSync(path.join(src, 'node'), 'binary', { mode: 0o755 });
+  writeFileSync(path.join(src, 'terminalHost.cjs'), 'entry');
+  mkdirSync(path.join(src, 'pty', 'lib'), { recursive: true });
+  writeFileSync(path.join(src, 'pty', 'lib', 'index.js'), 'pty');
+  return {
+    src,
+    files: [
+      { from: path.join(src, 'node'), to: 'node' },
+      { from: path.join(src, 'terminalHost.cjs'), to: 'terminalHost.cjs' },
+      {
+        from: path.join(src, 'pty', 'lib', 'index.js'),
+        to: 'node_modules/node-pty/lib/index.js',
+      },
+    ],
+  };
+}
+
+describe('ensureHostCopy', () => {
+  it('ensureHostCopy copies once per content hash and reuses it', async () => {
+    const userData = tmp();
+    const { src, files } = source();
+    const dir = await ensureHostCopy({ userData, files });
+    expect(path.dirname(dir)).toBe(path.join(userData, 'terminal-host'));
+    expect(path.basename(dir)).toMatch(/^runtime-[0-9a-f]{16}$/);
+    expect(readFileSync(path.join(dir, 'terminalHost.cjs'), 'utf8')).toBe(
+      'entry',
+    );
+    expect(
+      readFileSync(
+        path.join(dir, 'node_modules', 'node-pty', 'lib', 'index.js'),
+        'utf8',
+      ),
+    ).toBe('pty');
+    if (process.platform !== 'win32')
+      expect(statSync(path.join(dir, 'node')).mode & 0o777).toBe(0o755);
+
+    // Same content: the same folder, not copied again (a marker left in it survives).
+    writeFileSync(path.join(dir, 'marker'), '');
+    expect(await ensureHostCopy({ userData, files })).toBe(dir);
+    expect(existsSync(path.join(dir, 'marker'))).toBe(true);
+
+    // New content: a new folder next to it.
+    writeFileSync(path.join(src, 'terminalHost.cjs'), 'entry 2');
+    const next = await ensureHostCopy({ userData, files });
+    expect(next).not.toBe(dir);
+    expect(readFileSync(path.join(next, 'terminalHost.cjs'), 'utf8')).toBe(
+      'entry 2',
+    );
+  });
+
+  it('a half copy (tmp dir) is never returned', async () => {
+    const userData = tmp();
+    const { files } = source();
+    // A copy that fails half way (a file where a folder must go) leaves nothing behind, not even its temp folder.
+    await expect(
+      ensureHostCopy({
+        userData,
+        files: [
+          ...files,
+          { from: files[1].from, to: 'zz' },
+          { from: files[1].from, to: 'zz/after' },
+        ],
+      }),
+    ).rejects.toThrow();
+    const root = path.join(userData, 'terminal-host');
+    expect(readdirSync(root)).toEqual([]);
+
+    // A tmp folder left by a crashed copy is not taken for the copy.
+    const dir = await ensureHostCopy({ userData, files });
+    rmSync(dir, { recursive: true });
+    mkdirSync(`${dir}.tmp-abc`);
+    const again = await ensureHostCopy({ userData, files });
+    expect(again).toBe(dir);
+    expect(readFileSync(path.join(again, 'terminalHost.cjs'), 'utf8')).toBe(
+      'entry',
+    );
+  });
+});
+
+describe('removeOldCopies', () => {
+  it('removeOldCopies keeps the current and in-use copies', async () => {
+    const userData = tmp();
+    const root = path.join(userData, 'terminal-host');
+    const names = [
+      'runtime-aaaaaaaaaaaaaaaa',
+      'runtime-bbbbbbbbbbbbbbbb',
+      'runtime-cccccccccccccccc',
+      'runtime-dddddddddddddddd.tmp-1234',
+    ];
+    for (const n of names) mkdirSync(path.join(root, n), { recursive: true });
+    const others = ['v1.sock', 'v1.token', 'v1.pid', 'host.log'];
+    for (const n of others) writeFileSync(path.join(root, n), '');
+    mkdirSync(path.join(root, 'otlp-spool'));
+
+    const keep = path.join(root, names[0]);
+    const used = path.join(root, names[1]);
+    await removeOldCopies(userData, keep, (d) => d === used);
+
+    expect(readdirSync(root).sort()).toEqual(
+      [names[0], names[1], ...others, 'otlp-spool'].sort(),
+    );
+  });
+
+  it('does nothing when there is no terminal-host folder', async () => {
+    await expect(
+      removeOldCopies(tmp(), '/nowhere', () => false),
+    ).resolves.toBeUndefined();
+  });
+});
+
+describe('removeStaleFiles', () => {
+  it("removeStaleFiles removes files of a dead pid and keeps a live one's", async () => {
+    const userData = tmp();
+    const files = hostFiles(userData, {
+      version: 1,
+      dev: false,
+      platform: 'darwin',
+    });
+    const write = () => {
+      mkdirSync(files.dir, { recursive: true });
+      writeFileSync(files.address, '');
+      writeFileSync(files.token, 't');
+      writeFileSync(files.pid, '4242');
+    };
+    write();
+    await removeStaleFiles(files, (pid) => pid === 4242);
+    for (const f of [files.address, files.token, files.pid])
+      expect(existsSync(f)).toBe(true);
+
+    await removeStaleFiles(files, () => false);
+    for (const f of [files.address, files.token, files.pid])
+      expect(existsSync(f)).toBe(false);
+  });
+
+  it('leaves the files alone when there is no pid file', async () => {
+    const files = hostFiles(tmp(), {
+      version: 1,
+      dev: false,
+      platform: 'darwin',
+    });
+    mkdirSync(files.dir, { recursive: true });
+    writeFileSync(files.token, 't');
+    await removeStaleFiles(files, () => false);
+    expect(existsSync(files.token)).toBe(true);
+  });
+});
+
+describe('hostLauncher', () => {
+  type Spawned = {
+    file: string;
+    args: string[];
+    o: { cwd: string; env: Record<string, string> };
+  };
+  const fakePlatform = (spawned: Spawned[], fail = false) =>
+    ({
+      spawnDetached: (file: string, args: string[], o: Spawned['o']) => {
+        if (fail) throw new Error('spawn failed');
+        spawned.push({ file, args, o });
+      },
+    }) as unknown as Platform;
+
+  it('runs the bundled entry with Electron as Node in dev, from the repo', async () => {
+    const spawned: Spawned[] = [];
+    const appDir = tmp();
+    const userData = tmp();
+    await hostLauncher({
+      platform: fakePlatform(spawned),
+      packaged: false,
+      resourcesPath: '/unused',
+      appDir,
+      userData,
+      dev: true,
+    })();
+    expect(spawned).toHaveLength(1);
+    expect(spawned[0].file).toBe(process.execPath);
+    expect(spawned[0].args).toEqual([
+      path.join(appDir, '.vite', 'build', 'terminalHost.cjs'),
+      '--user-data',
+      userData,
+      '--version',
+      '1',
+      '--dev',
+    ]);
+    expect(spawned[0].o.env.ELECTRON_RUN_AS_NODE).toBe('1');
+    expect(spawned[0].o.env.PATH).toBe(process.env.PATH);
+  });
+
+  it('copies the runtime when packaged and runs it from the copy', async () => {
+    const spawned: Spawned[] = [];
+    const resourcesPath = tmp();
+    const appDir = path.join(resourcesPath, 'app.asar');
+    const userData = tmp();
+    const node = process.platform === 'win32' ? 'node.exe' : 'node';
+    mkdirSync(path.join(resourcesPath, 'terminal-host-runtime'));
+    writeFileSync(
+      path.join(resourcesPath, 'terminal-host-runtime', node),
+      'n',
+      {
+        mode: 0o755,
+      },
+    );
+    mkdirSync(path.join(appDir, '.vite', 'build'), { recursive: true });
+    writeFileSync(path.join(appDir, '.vite', 'build', 'terminalHost.cjs'), 'e');
+    const pty = path.join(
+      resourcesPath,
+      'app.asar.unpacked',
+      'node_modules',
+      'node-pty',
+    );
+    mkdirSync(path.join(pty, 'build', 'Release'), { recursive: true });
+    writeFileSync(path.join(pty, 'package.json'), '{}');
+    writeFileSync(path.join(pty, 'build', 'Release', 'spawn-helper'), 'h', {
+      mode: 0o755,
+    });
+
+    await hostLauncher({
+      platform: fakePlatform(spawned),
+      packaged: true,
+      resourcesPath,
+      appDir,
+      userData,
+      dev: false,
+    })();
+    expect(spawned).toHaveLength(1);
+    const copy = path.dirname(spawned[0].file);
+    expect(path.basename(copy)).toMatch(/^runtime-[0-9a-f]{16}$/);
+    expect(spawned[0].file).toBe(path.join(copy, node));
+    expect(spawned[0].args).toEqual([
+      path.join(copy, 'terminalHost.cjs'),
+      '--user-data',
+      userData,
+      '--version',
+      '1',
+    ]);
+    expect(spawned[0].o.cwd).toBe(copy);
+    expect(spawned[0].o.env.ELECTRON_RUN_AS_NODE).toBeUndefined();
+    const helper = path.join(
+      copy,
+      'node_modules',
+      'node-pty',
+      'build',
+      'Release',
+      'spawn-helper',
+    );
+    expect(readFileSync(helper, 'utf8')).toBe('h');
+    if (process.platform !== 'win32')
+      expect(statSync(helper).mode & 0o777).toBe(0o755);
+    expect(
+      existsSync(path.join(copy, 'node_modules', 'node-pty', 'package.json')),
+    ).toBe(true);
+  });
+
+  it("rejects with code 'noRuntime' when the node binary is missing", async () => {
+    const spawned: Spawned[] = [];
+    await expect(
+      hostLauncher({
+        platform: fakePlatform(spawned),
+        packaged: true,
+        resourcesPath: tmp(),
+        appDir: tmp(),
+        userData: tmp(),
+        dev: false,
+      })(),
+    ).rejects.toMatchObject({ code: 'noRuntime' });
+    expect(spawned).toEqual([]);
+  });
+
+  it("rejects with code 'spawnFailed' when the spawn throws", async () => {
+    await expect(
+      hostLauncher({
+        platform: fakePlatform([], true),
+        packaged: false,
+        resourcesPath: '/unused',
+        appDir: tmp(),
+        userData: tmp(),
+        dev: true,
+      })(),
+    ).rejects.toMatchObject({ code: 'spawnFailed' });
+  });
+});

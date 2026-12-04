@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { shimSafePrompt, windowsPlatform } from './windows';
 
@@ -454,4 +455,14 @@ describe('windowsPlatform', () => {
   it('shimSafePrompt strips quotes and cmd metacharacters', () => {
     expect(shimSafePrompt(`a "b" & c | <d> ^ 5%`)).toBe("a 'b' c d 5");
   });
+  it.runIf(process.platform === 'win32')(
+    "reads a live process's command line and null for a gone one",
+    async () => {
+      const p = windowsPlatform(process.env, { which: () => null });
+      expect(await p.processCommandLine(process.pid)).toContain('node');
+      const gone = spawnSync(process.execPath, ['-e', '']).pid;
+      expect(await p.processCommandLine(gone!)).toBeNull();
+    },
+    20_000,
+  );
 });
