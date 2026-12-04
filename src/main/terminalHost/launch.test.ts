@@ -23,6 +23,8 @@ import {
 } from './launch';
 
 const dirs: string[] = [];
+/** The host's folder in a user data folder, as `terminalHostRoot` gives it on macOS. */
+const hostDir = (userData: string) => path.join(userData, 'terminal-host');
 function tmp() {
   const d = mkdtempSync(path.join(os.tmpdir(), 'shellie-launch-'));
   dirs.push(d);
@@ -56,7 +58,7 @@ describe('ensureHostCopy', () => {
   it('ensureHostCopy copies once per content hash and reuses it', async () => {
     const userData = tmp();
     const { src, files } = source();
-    const dir = await ensureHostCopy({ userData, files });
+    const dir = await ensureHostCopy({ root: hostDir(userData), files });
     expect(path.dirname(dir)).toBe(path.join(userData, 'terminal-host'));
     expect(path.basename(dir)).toMatch(/^runtime-[0-9a-f]{16}$/);
     expect(readFileSync(path.join(dir, 'terminalHost.cjs'), 'utf8')).toBe(
@@ -73,12 +75,12 @@ describe('ensureHostCopy', () => {
 
     // Same content: the same folder, not copied again (a marker left in it survives).
     writeFileSync(path.join(dir, 'marker'), '');
-    expect(await ensureHostCopy({ userData, files })).toBe(dir);
+    expect(await ensureHostCopy({ root: hostDir(userData), files })).toBe(dir);
     expect(existsSync(path.join(dir, 'marker'))).toBe(true);
 
     // New content: a new folder next to it.
     writeFileSync(path.join(src, 'terminalHost.cjs'), 'entry 2');
-    const next = await ensureHostCopy({ userData, files });
+    const next = await ensureHostCopy({ root: hostDir(userData), files });
     expect(next).not.toBe(dir);
     expect(readFileSync(path.join(next, 'terminalHost.cjs'), 'utf8')).toBe(
       'entry 2',
@@ -91,7 +93,7 @@ describe('ensureHostCopy', () => {
     // A copy that fails half way (a file where a folder must go) leaves nothing behind, not even its temp folder.
     await expect(
       ensureHostCopy({
-        userData,
+        root: hostDir(userData),
         files: [
           ...files,
           { from: files[1].from, to: 'zz' },
@@ -103,10 +105,10 @@ describe('ensureHostCopy', () => {
     expect(readdirSync(root)).toEqual([]);
 
     // A tmp folder left by a crashed copy is not taken for the copy.
-    const dir = await ensureHostCopy({ userData, files });
+    const dir = await ensureHostCopy({ root: hostDir(userData), files });
     rmSync(dir, { recursive: true });
     mkdirSync(`${dir}.tmp-abc`);
-    const again = await ensureHostCopy({ userData, files });
+    const again = await ensureHostCopy({ root: hostDir(userData), files });
     expect(again).toBe(dir);
     expect(readFileSync(path.join(again, 'terminalHost.cjs'), 'utf8')).toBe(
       'entry',
@@ -136,7 +138,7 @@ describe('removeOldCopies', () => {
 
     const keep = path.join(root, names[0]);
     const used = path.join(root, names[1]);
-    await removeOldCopies(userData, keep, (d) => d === used);
+    await removeOldCopies(hostDir(userData), keep, (d) => d === used);
 
     expect(readdirSync(root).sort()).toEqual(
       [names[0], names[1], names[3], ...others, 'otlp-spool'].sort(),
@@ -151,7 +153,7 @@ describe('removeOldCopies', () => {
     mkdirSync(copy, { recursive: true });
     mkdirSync(inProgress);
     // Neither kept nor in use: the copy goes, the temp folder is left because it is no copy (and young).
-    await removeOldCopies(userData, '', () => false);
+    await removeOldCopies(hostDir(userData), '', () => false);
     expect(existsSync(inProgress)).toBe(true);
     expect(existsSync(copy)).toBe(false);
   });
@@ -165,7 +167,7 @@ describe('removeOldCopies', () => {
     writeFileSync(path.join(root, 'v1.pid'), `100\n${live}`);
     writeFileSync(path.join(root, 'v1-dev.pid'), `200\n${dead}`);
     writeFileSync(path.join(root, 'v2.pid'), '100');
-    const used = await copiesInUse(userData, (pid) => pid === 100);
+    const used = await copiesInUse(hostDir(userData), (pid) => pid === 100);
     expect([...used]).toEqual([live]);
   });
 
@@ -178,8 +180,8 @@ describe('removeOldCopies', () => {
     for (const d of [live, dead, current]) mkdirSync(d, { recursive: true });
     writeFileSync(path.join(root, 'v1.pid'), `100\n${live}`);
     writeFileSync(path.join(root, 'v1-dev.pid'), `200\n${dead}`);
-    const used = await copiesInUse(userData, (pid) => pid === 100);
-    await removeOldCopies(userData, current, (d) => used.has(d));
+    const used = await copiesInUse(hostDir(userData), (pid) => pid === 100);
+    await removeOldCopies(hostDir(userData), current, (d) => used.has(d));
     expect(existsSync(live)).toBe(true);
     expect(existsSync(current)).toBe(true);
     expect(existsSync(dead)).toBe(false);
@@ -284,6 +286,7 @@ describe('hostLauncher', () => {
       resourcesPath: '/unused',
       appDir,
       userData,
+      hostDir: hostDir(userData),
     })();
     expect(spawned).toHaveLength(1);
     expect(spawned[0].file).toBe(process.execPath);
@@ -291,6 +294,8 @@ describe('hostLauncher', () => {
       path.join(appDir, '.vite', 'build', 'terminalHost.cjs'),
       '--user-data',
       userData,
+      '--host-dir',
+      hostDir(userData),
       '--version',
       '1',
       '--dev',
@@ -302,21 +307,27 @@ describe('hostLauncher', () => {
   it('copies the runtime when packaged and runs it from the copy', async () => {
     const spawned: Spawned[] = [];
     const { resourcesPath, appDir, userData, node } = packagedApp();
+    // Apart from user data, as on Windows (local app data).
+    const host = tmp();
     await hostLauncher({
       platform: fakePlatform(spawned),
       packaged: true,
       resourcesPath,
       appDir,
       userData,
+      hostDir: host,
     })();
     expect(spawned).toHaveLength(1);
     const copy = path.dirname(spawned[0].file);
+    expect(path.dirname(copy)).toBe(host);
     expect(path.basename(copy)).toMatch(/^runtime-[0-9a-f]{16}$/);
     expect(spawned[0].file).toBe(path.join(copy, node));
     expect(spawned[0].args).toEqual([
       path.join(copy, 'terminalHost.cjs'),
       '--user-data',
       userData,
+      '--host-dir',
+      host,
       '--version',
       '1',
     ]);
@@ -347,13 +358,14 @@ describe('hostLauncher', () => {
       resourcesPath,
       appDir,
       userData,
+      hostDir: hostDir(userData),
     });
     const current = await launch.currentCopyDir();
     expect(current).not.toBeNull();
     expect(existsSync(current!)).toBe(false);
     await launch();
     expect(path.dirname(spawned[0].file)).toBe(current);
-    await removeOldCopies(userData, current!, () => false);
+    await removeOldCopies(hostDir(userData), current!, () => false);
     expect(existsSync(current!)).toBe(true);
   });
 
@@ -366,6 +378,7 @@ describe('hostLauncher', () => {
       resourcesPath,
       appDir,
       userData,
+      hostDir: hostDir(userData),
     });
     const current = await launch.currentCopyDir();
     // Not hashed again: a change to the sources after the first hash does not move the copy.
@@ -381,6 +394,7 @@ describe('hostLauncher', () => {
       resourcesPath: tmp(),
       appDir: tmp(),
       userData: tmp(),
+      hostDir: tmp(),
     };
     expect(
       await hostLauncher({ ...o, packaged: false }).currentCopyDir(),
@@ -399,6 +413,7 @@ describe('hostLauncher', () => {
         resourcesPath: tmp(),
         appDir: tmp(),
         userData: tmp(),
+        hostDir: tmp(),
       })(),
     ).rejects.toMatchObject({ code: 'noRuntime' });
     expect(spawned).toEqual([]);
@@ -412,6 +427,7 @@ describe('hostLauncher', () => {
         resourcesPath: '/unused',
         appDir: tmp(),
         userData: tmp(),
+        hostDir: tmp(),
       })(),
     ).rejects.toMatchObject({ code: 'spawnFailed' });
   });

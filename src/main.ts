@@ -159,7 +159,7 @@ import { TerminalManager } from './main/services/TerminalManager';
 import { PtyHostClient } from './main/ptyHost/client';
 import { utilityPtyHost } from './main/ptyHost/utility';
 import { TerminalHostClient } from './main/terminalHost/client';
-import { hostFiles } from './main/terminalHost/endpoint';
+import { hostFiles, terminalHostRoot } from './main/terminalHost/endpoint';
 import {
   copiesInUse,
   hostLauncher,
@@ -252,6 +252,12 @@ if (
       version: TERMINAL_HOST_VERSION,
       dev: false,
       platform: process.platform,
+      dir: terminalHostRoot({
+        userData: app.getPath('userData'),
+        platform: process.platform,
+        packaged: app.isPackaged,
+        env: process.env,
+      }),
     }),
   }).finally(() => {
     uninstalling = null;
@@ -406,11 +412,19 @@ function openJoinLink(link: string): void {
 const ptyHost = new PtyHostClient(
   utilityPtyHost(path.join(__dirname, 'ptyHost.cjs')),
 );
+/** The terminal host's folder: runtime copies, token, pid, spool and log (local app data on a packaged Windows app). */
+const terminalHostDir = terminalHostRoot({
+  userData: app.getPath('userData'),
+  platform: process.platform,
+  packaged: app.isPackaged,
+  env: process.env,
+});
 /** The terminal host's socket, token and pid files; a dev app has its own host, apart from the installed app's. */
 const terminalHostFiles = hostFiles(app.getPath('userData'), {
   version: TERMINAL_HOST_VERSION,
   dev: !app.isPackaged,
   platform: process.platform,
+  dir: terminalHostDir,
 });
 let terminalHostLauncher: ReturnType<typeof hostLauncher> | null = null;
 const launchTerminalHost = () =>
@@ -420,6 +434,7 @@ const launchTerminalHost = () =>
     resourcesPath: process.resourcesPath,
     appDir: app.getAppPath(),
     userData: app.getPath('userData'),
+    hostDir: terminalHostDir,
   }));
 /**
  * Terminals run in the terminal host, a detached process that outlives the app, so they keep running over an update
@@ -1910,17 +1925,17 @@ async function boot(): Promise<void> {
     void (async () => {
       await terminalHost.launchSettled();
       const keep = (await launchTerminalHost().currentCopyDir()) ?? '';
-      const inUse = await copiesInUse(userData, processAlive);
+      const inUse = await copiesInUse(terminalHostDir, processAlive);
       const used = new Set(await Promise.all([...inUse].map(realPath)));
       const dirs = await fs
-        .readdir(path.join(userData, 'terminal-host'))
+        .readdir(terminalHostDir)
         .catch(() => [] as string[]);
       const real = new Map<string, string>();
       for (const d of dirs) {
-        const dir = path.join(userData, 'terminal-host', d);
+        const dir = path.join(terminalHostDir, d);
         real.set(dir, await realPath(dir));
       }
-      await removeOldCopies(userData, keep, (dir) =>
+      await removeOldCopies(terminalHostDir, keep, (dir) =>
         used.has(real.get(dir) ?? dir),
       );
     })().catch((err) =>
@@ -2140,11 +2155,20 @@ async function boot(): Promise<void> {
  */
 async function smokeWithTerminalHost(): Promise<boolean> {
   const userData = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-smoke-'));
+  // The folder as the app derives it, with the temp folder as local app data: on Windows the same layout, kept apart
+  // from the user's host.
+  const hostDir = terminalHostRoot({
+    userData,
+    platform: process.platform,
+    packaged: app.isPackaged,
+    env: { LOCALAPPDATA: userData },
+  });
   const client = new TerminalHostClient({
     files: hostFiles(userData, {
       version: TERMINAL_HOST_VERSION,
       dev: !app.isPackaged,
       platform: process.platform,
+      dir: hostDir,
     }),
     launch: hostLauncher({
       platform: createPlatform(),
@@ -2152,6 +2176,7 @@ async function smokeWithTerminalHost(): Promise<boolean> {
       resourcesPath: process.resourcesPath,
       appDir: app.getAppPath(),
       userData,
+      hostDir,
     }),
     // A cold CI runner can take a while to copy the runtime and start Node.
     connectTimeoutMs: 15_000,

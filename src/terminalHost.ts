@@ -8,7 +8,7 @@ import { serveTerminalHost } from './main/terminalHost/server';
 import { spoolPort } from './main/terminalHost/spool';
 
 // The terminal host: a detached process that owns the terminals so they outlive the app.
-// Started as: terminalHost --user-data <dir> --version <n> [--dev]
+// Started as: terminalHost --user-data <dir> --host-dir <dir> --version <n> [--dev]
 const argv = process.argv.slice(2);
 const arg = (name: string) => {
   const i = argv.indexOf(name);
@@ -22,6 +22,8 @@ const files = hostFiles(userData, {
   version: TERMINAL_HOST_VERSION,
   dev: argv.includes('--dev'),
   platform: process.platform,
+  // The folder main chose (terminalHostRoot); the pipe name still comes from the user data folder.
+  dir: arg('--host-dir'),
 });
 
 const LOG_CAP = 1024 * 1024;

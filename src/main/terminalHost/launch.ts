@@ -51,13 +51,14 @@ async function renameRetrying(from: string, to: string) {
  * File modes are kept (node, spawn-helper must stay executable).
  */
 export async function ensureHostCopy(o: {
-  userData: string;
+  /** The host's folder (`terminalHostRoot`). */
+  root: string;
   files: CopyFile[];
   /** The copy's folder when already known (`hostCopyDir` of these files), so the content is not hashed again. */
   dir?: string;
 }): Promise<string> {
   const files = [...o.files].sort((a, b) => (a.to < b.to ? -1 : 1));
-  const dir = o.dir ?? (await hostCopyDir(o.userData, files));
+  const dir = o.dir ?? (await hostCopyDir(o.root, files));
   if (existsSync(dir)) return dir;
 
   const tmp = `${dir}.tmp-${randomBytes(4).toString('hex')}`;
@@ -84,21 +85,14 @@ export async function ensureHostCopy(o: {
 }
 
 /** Where the copy of `files` goes: named after a hash of their names and content (made or not). */
-async function hostCopyDir(
-  userData: string,
-  files: CopyFile[],
-): Promise<string> {
+async function hostCopyDir(root: string, files: CopyFile[]): Promise<string> {
   const hash = createHash('sha256');
   for (const f of [...files].sort((a, b) => (a.to < b.to ? -1 : 1))) {
     hash.update(f.to).update('\0');
     for await (const chunk of createReadStream(f.from)) hash.update(chunk);
     hash.update('\0');
   }
-  return path.join(
-    userData,
-    'terminal-host',
-    `runtime-${hash.digest('hex').slice(0, 16)}`,
-  );
+  return path.join(root, `runtime-${hash.digest('hex').slice(0, 16)}`);
 }
 
 /** The first line of a pid file: the host's pid; the second: the runtime folder it runs from. */
@@ -115,12 +109,11 @@ async function readPidFile(
 
 const isPid = (pid: number) => Number.isInteger(pid) && pid > 0;
 
-/** The runtime folders that live hosts (any version or flavour) name in their pid files. */
+/** The runtime folders that live hosts (any version or flavour) name in their pid files in the host's folder `root`. */
 export async function copiesInUse(
-  userData: string,
+  root: string,
   alive: (pid: number) => boolean,
 ): Promise<Set<string>> {
-  const root = path.join(userData, 'terminal-host');
   const used = new Set<string>();
   let names: string[];
   try {
@@ -145,11 +138,10 @@ export async function copiesInUse(
  * next time.
  */
 export async function removeOldCopies(
-  userData: string,
+  root: string,
   keep: string,
   inUse: (dir: string) => boolean,
 ): Promise<void> {
-  const root = path.join(userData, 'terminal-host');
   let names: string[];
   try {
     names = await readdir(root);
@@ -239,11 +231,15 @@ export function hostLauncher(o: {
   resourcesPath: string;
   appDir: string;
   userData: string;
+  /** The host's folder (`terminalHostRoot`): the runtime copies, and the host's own files. */
+  hostDir: string;
 }): (() => Promise<void>) & { currentCopyDir(): Promise<string | null> } {
   const hostArgs = (entry: string) => [
     entry,
     '--user-data',
     o.userData,
+    '--host-dir',
+    o.hostDir,
     '--version',
     String(TERMINAL_HOST_VERSION),
     // A dev app's host always uses the dev endpoint, so it never takes over the installed app's host.
@@ -288,7 +284,7 @@ export function hostLauncher(o: {
     if (planned) return planned;
     const p = (async () => {
       const files = await runtimeFiles();
-      return { files, dir: await hostCopyDir(o.userData, files) };
+      return { files, dir: await hostCopyDir(o.hostDir, files) };
     })();
     planned = p;
     // A failed read is tried again next time.
@@ -314,7 +310,7 @@ export function hostLauncher(o: {
     let copy: string;
     try {
       const { files, dir } = await plannedCopy();
-      copy = await ensureHostCopy({ userData: o.userData, files, dir });
+      copy = await ensureHostCopy({ root: o.hostDir, files, dir });
     } catch (e) {
       throw launchError('noRuntime', e);
     }
