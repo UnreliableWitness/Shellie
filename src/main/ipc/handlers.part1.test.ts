@@ -1474,6 +1474,21 @@ describe('handlers: update', () => {
     expect(install).toHaveBeenCalledTimes(1);
   });
 
+  it('marks the quit as an update restart right before it installs', async () => {
+    const order: string[] = [];
+    const { h } = await harness(fakeCrypto(), {
+      markUpdateRestart: () => order.push('mark'),
+      update: {
+        pending: () => ({ version: '1.0.3' }),
+        install: () => (order.push('install'), true),
+        needsMove: () => false,
+        moveToApplications: () => false,
+      },
+    });
+    await h['update:install']();
+    expect(order).toEqual(['mark', 'install']);
+  });
+
   it('reports whether Shellie must move to Applications and starts the move', async () => {
     const { h: dev } = await harness();
     expect(await dev['update:needsMove']()).toBe(false);

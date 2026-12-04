@@ -30,7 +30,7 @@ import {
   NEWER_SHELLIE,
   isJoinLink,
 } from './shared/brainShare';
-import type { UsageEvent } from './shared/usage';
+import type { AppSettings, UsageEvent } from './shared/usage';
 import type { Task } from './shared/types';
 import type { PulseSnapshot } from './shared/pulse';
 import { connectionProject, taskBrainOf } from './main/brain/context';
@@ -167,6 +167,11 @@ import {
   removeStaleFiles,
 } from './main/terminalHost/launch';
 import { TERMINAL_HOST_VERSION } from './main/terminalHost/protocol';
+import {
+  quitAction,
+  quitQuestion,
+  stopHostForUninstall,
+} from './main/terminalHost/quit';
 import { reattach } from './main/terminalHost/reattach';
 import { TerminalFailures } from './main/services/TerminalFailures';
 import { CopilotFileTailer } from './main/usage/CopilotFileTailer';
@@ -228,7 +233,24 @@ import { migrateOnboarding } from './main/onboardingMigration';
 import { createWhatsNew, seenAtBoot } from './main/releaseNotes';
 import { folderPaths, userDataOverride } from './main/paths';
 
-if (started) app.quit();
+/** Windows uninstall: the terminal host is stopped and its folder removed before Shellie quits (before-quit waits). */
+let uninstalling: Promise<void> | null = null;
+if (
+  started &&
+  process.platform === 'win32' &&
+  process.argv.includes('--squirrel-uninstall')
+) {
+  uninstalling = stopHostForUninstall({
+    files: hostFiles(app.getPath('userData'), {
+      version: TERMINAL_HOST_VERSION,
+      dev: false,
+      platform: process.platform,
+    }),
+  }).finally(() => {
+    uninstalling = null;
+    app.quit();
+  });
+} else if (started) app.quit();
 
 // Dev only (ignored when packaged): SHELLIE_USER_DATA points the app at a separate data folder (a fresh profile);
 // set before anything reads it.
@@ -430,6 +452,21 @@ const realPath = (p: string): Promise<string> => fs.realpath(p).catch(() => p);
 const EXIT_SETTLE_MS = 150;
 const DOT = String.fromCharCode(0xb7);
 let stopUsage: () => void = () => {};
+type TerminalsOnQuit = AppSettings['terminalsOnQuit'];
+/** Set when Restart to update quits: the terminals keep running, nothing is asked. */
+let updateRestart = false;
+/** What the quit does with the running terminals, once known (the setting, the answer, or nothing runs). */
+let quitDecision: 'keep' | 'stop' | null = null;
+/** The quit question is showing; a second quit meanwhile waits for it. */
+let quitAsking = false;
+/** The terminals' end on quit (killed, or handed to the terminal host); will-quit waits for it, at most 3 s. */
+let terminalsQuit: Promise<unknown> | null = null;
+/** Set in boot: the quit setting, storing the question's answer, and handing the terminals to the terminal host. */
+let quitHooks: {
+  setting(): TerminalsOnQuit;
+  remember(choice: 'keep' | 'stop'): Promise<void>;
+  handOver(): Promise<void>;
+} | null = null;
 /** Ends the time tracking timers and closes the open intervals (on quit). */
 let stopTime: () => void = () => {};
 let stopBudget: () => void = () => {};
@@ -1480,6 +1517,7 @@ async function boot(): Promise<void> {
     /** The tasks as the last `tasks:changed` left them, to tell which repos' tasks changed. */
     const tasksSeen: Parameters<typeof changedTaskRepos>[0] = new Map();
     const handlers = createHandlers({
+      markUpdateRestart: () => (updateRestart = true),
       dreams: dreamApi,
       opencodeModelsRead: (m) => dreamModels.seen(m),
       pulseReady: (f, snapshot) => {
@@ -1735,6 +1773,23 @@ async function boot(): Promise<void> {
     stopUsage = () => {
       copilot.stop();
       void receiver.stop();
+    };
+    quitHooks = {
+      setting: () => settings.get().terminalsOnQuit,
+      remember: (choice) =>
+        settings
+          .update((cur) => ({ ...cur, terminalsOnQuit: choice }))
+          .then(() => undefined),
+      handOver: async () => {
+        // The receiver has let go of the port (stopUsage runs first); the host binds it, retrying until it is free.
+        // The tokens are read before detachAll forgets the terminals that hold them.
+        const sent = terminalHost.takePort(settings.get().receiverPort, [
+          attentionToken,
+          ...terminals.heldTokens().attention,
+        ]);
+        await Promise.race([sent, sleep(1000)]);
+        terminals.detachAll();
+      },
     };
     terminals.on('data', (id, data) =>
       broadcast('terminal:data', { id, data }),
@@ -2135,15 +2190,80 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-app.on('before-quit', () => {
+/** Asks whether the running terminals keep running after the quit; "Don't ask again" stores the answer. */
+async function askAboutTerminals(running: number): Promise<'keep' | 'stop'> {
+  const options = {
+    type: 'question' as const,
+    ...quitQuestion(running),
+    defaultId: 0,
+    // Escape keeps them: nothing is lost that way.
+    cancelId: 0,
+    noLink: true,
+  };
+  const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+  try {
+    const r = parent
+      ? await dialog.showMessageBox(parent, options)
+      : await dialog.showMessageBox(options);
+    const choice = r.response === 1 ? 'stop' : 'keep';
+    if (r.checkboxChecked)
+      await quitHooks
+        ?.remember(choice)
+        .catch((e) => console.error('[quit] could not save the answer', e));
+    return choice;
+  } catch (e) {
+    console.error('[quit] could not ask about the terminals', e);
+    return 'keep';
+  }
+}
+
+/** Ends the terminals as decided: handed to the terminal host (they keep running), or killed and waited for. */
+function endTerminals(decision: 'keep' | 'stop'): Promise<unknown> | null {
+  if (decision === 'keep') {
+    if (quitHooks) return quitHooks.handOver();
+    terminals.detachAll();
+    return null;
+  }
+  const ids = terminals.ids();
+  // Waited for, so the kills reach the host before main exits.
+  return ids.length ? Promise.all(ids.map((id) => terminals.kill(id))) : null;
+}
+
+app.on('before-quit', (e) => {
+  // The uninstall cleanup quits again once it is done.
+  if (uninstalling) return e.preventDefault();
+  if (!quitDecision) {
+    if (quitAsking) return e.preventDefault();
+    // Nothing runs while booting (or on a Squirrel event quit), so nothing is asked then.
+    const running = terminals
+      .ids()
+      .filter((id) => terminals.isRunning(id)).length;
+    const action = quitAction({
+      setting: quitHooks?.setting() ?? 'stop',
+      running,
+      updateRestart,
+    });
+    if (action === 'ask') {
+      e.preventDefault();
+      quitAsking = true;
+      void askAboutTerminals(running).then((choice) => {
+        quitDecision = choice;
+        quitAsking = false;
+        app.quit();
+      });
+      return;
+    }
+    quitDecision = action;
+  }
   // A running dream is stopped as on suspend; will-quit waits for it, at most 3 s.
   dreamsQuit ??= dreams?.quit(3000) ?? null;
   dreams?.stop();
   stopTime();
   docsWatcher.stopAll();
   gitDirWatcher.stopAll();
-  for (const id of terminals.ids()) terminals.kill(id);
+  // The receiver lets go of the port first, so a host keeping the terminals can take it.
   stopUsage();
+  terminalsQuit ??= endTerminals(quitDecision);
   stopBudget();
   stopLedger();
   stopBrains();
@@ -2157,7 +2277,10 @@ let quitHeld = false;
 app.on('will-quit', (e) => {
   // Hold the quit for the last time writes and one best-effort telemetry send (at most 2 s), then exit.
   const sendTelemetry = telemetry !== NoopTelemetry;
-  if (quitHeld || (!sendTelemetry && timeWrites.size === 0 && !dreamsQuit))
+  if (
+    quitHeld ||
+    (!sendTelemetry && timeWrites.size === 0 && !dreamsQuit && !terminalsQuit)
+  )
     return;
   quitHeld = true;
   e.preventDefault();
@@ -2171,7 +2294,8 @@ app.on('will-quit', (e) => {
       ...timeWrites,
       ...(sendTelemetry ? [telemetry.flush()] : []),
       ...(dreamsQuit ? [dreamsQuit] : []),
+      ...(terminalsQuit ? [terminalsQuit] : []),
     ]),
-    sleep(dreamsQuit ? 3000 : 2000),
+    sleep(dreamsQuit || terminalsQuit ? 3000 : 2000),
   ]).finally(() => app.exit(0));
 });

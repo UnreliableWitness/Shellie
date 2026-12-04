@@ -452,6 +452,23 @@ describe('SettingsScreen', () => {
     await waitFor(() => expect(box).not.toBeChecked());
   });
 
+  it('changing "When Shellie quits with terminals running" saves terminalsOnQuit', async () => {
+    const { calls } = installFakeApi({ 'settings:save': (next) => next });
+    render(<SettingsScreen />);
+    const select = await screen.findByRole('combobox', {
+      name: 'When Shellie quits with terminals running',
+    });
+    await waitFor(() => expect(select).toHaveValue('ask'));
+    expect(
+      [...(select as HTMLSelectElement).options].map((o) => o.text),
+    ).toEqual(['Ask', 'Keep them running', 'Stop them']);
+    await userEvent.selectOptions(select, 'Keep them running');
+    expect(
+      calls.find((c) => c.channel === 'settings:save')?.args[0],
+    ).toMatchObject({ terminalsOnQuit: 'keep' });
+    await waitFor(() => expect(select).toHaveValue('keep'));
+  });
+
   it('picks the theme, starting at System', async () => {
     const { calls } = installFakeApi({ 'settings:save': (next) => next });
     render(<SettingsScreen />);
@@ -485,6 +502,7 @@ describe('SettingsScreen', () => {
         alerts: { at80: true, forecastOver: true, at100: true },
       },
       sendTelemetry: true,
+      terminalsOnQuit: 'ask',
       prices: { own: [], usdToEur: 0.92 },
       editor: { default: null, repos: {} },
       secrets: { productionMinutes: 60 },
@@ -546,6 +564,7 @@ describe('SettingsScreen', () => {
         alerts: { at80: true, forecastOver: true, at100: true },
       },
       sendTelemetry: true,
+      terminalsOnQuit: 'ask',
       prices: { own: [], usdToEur: 0.92 },
       editor: { default: null, repos: {} },
       secrets: { productionMinutes: 60 },
@@ -587,6 +606,7 @@ describe('SettingsScreen', () => {
         alerts: { at80: true, forecastOver: true, at100: true },
       },
       sendTelemetry: true,
+      terminalsOnQuit: 'ask',
       prices: { own: [], usdToEur: 0.92 },
       editor: { default: null, repos: {} },
       secrets: { productionMinutes: 60 },
@@ -649,6 +669,7 @@ describe('SettingsScreen', () => {
         alerts: { at80: true, forecastOver: true, at100: true },
       },
       sendTelemetry: true,
+      terminalsOnQuit: 'ask',
       prices: { own: [], usdToEur: 0.92 },
       editor: { default: null, repos: {} },
       secrets: { productionMinutes: 60 },

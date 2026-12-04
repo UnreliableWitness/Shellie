@@ -187,8 +187,14 @@ export class TerminalHostClient implements PtyHost {
         p.started?.reject(new Error('Detached from the terminal host'));
   }
 
-  takePort(port: number, attentionTokens: string[]): void {
-    if (this.socket) this.write({ t: 'takePort', port, attentionTokens });
+  /** Asks the host to serve the usage port while main is away; resolves once the frame is written (at once when not connected). */
+  takePort(port: number, attentionTokens: string[]): Promise<void> {
+    return this.flushed({ t: 'takePort', port, attentionTokens });
+  }
+
+  /** Tells the host to stop every terminal and exit; resolves once the frame is written (at once when not connected). */
+  shutdown(): Promise<void> {
+    return this.flushed({ t: 'shutdown' });
   }
 
   /** The host's OTLP spool folder once it stopped serving the port; null when no host answers within 2 s. */
@@ -376,6 +382,15 @@ export class TerminalHostClient implements PtyHost {
         encodeFrame({ t: 'hello', version: TERMINAL_HOST_VERSION, token }),
       );
     });
+  }
+
+  /** Writes `m`; resolves once it left this process, so a detach or exit right after does not drop it. */
+  private flushed(m: ToTermHost): Promise<void> {
+    const socket = this.socket;
+    if (!socket || socket.destroyed) return Promise.resolve();
+    return new Promise((resolve) =>
+      socket.write(encodeFrame(m), () => resolve()),
+    );
   }
 
   private write(m: ToTermHost): void {

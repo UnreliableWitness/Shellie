@@ -131,6 +131,8 @@ export const AppSettingsSchema = z.object({
     .default({ own: [], usdToEur: OFFICIAL_USD_TO_EUR }),
   /** Send anonymous usage and error data (see docs/telemetry.md). */
   sendTelemetry: z.boolean().default(true),
+  /** What a quit does with running terminals: ask, keep them running in the terminal host, or stop them. */
+  terminalsOnQuit: z.enum(['ask', 'keep', 'stop']).default('ask'),
   /** Which editor Open in editor uses, globally and per repo. */
   editor: EditorPrefsSchema.default(defaultEditorPrefs()),
   /** The tabs Start opens and New task pre-ticks (Settings > Terminals and agents). */
