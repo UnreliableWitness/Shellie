@@ -32,11 +32,15 @@ export type HostTerminal = {
   exitCode?: unknown;
 };
 
-export type ToTermHost =
-  /** Opens the handshake (`handshake.ts`): the client's nonce. */
+/** The client's side of the handshake (`handshake.ts`), which the server runs before the session. */
+export type HandshakeToHost =
+  /** Opens the handshake: the client's nonce. */
   | { t: 'hello'; version: number; nonce: string }
   /** The client's proof of the host's nonce; the host welcomes it or closes. */
-  | { t: 'prove'; proof: string }
+  | { t: 'prove'; proof: string };
+
+/** What a welcomed client sends; the host's core handles these. */
+export type SessionToHost =
   | {
       t: 'spawn';
       n: number;
@@ -60,12 +64,19 @@ export type ToTermHost =
   | { t: 'releasePort'; q: number }
   | { t: 'shutdown' };
 
-/** `data` and `exit` go only to a client that attached that `n` (a spawning client is attached to its own spawns). */
-export type FromTermHost =
+export type ToTermHost = HandshakeToHost | SessionToHost;
+
+/** The host's side of the handshake. */
+export type HandshakeFromHost =
   /** The host's proof of the client's nonce, and a nonce for the client to prove. */
   | { t: 'challenge'; version: number; proof: string; nonce: string }
-  | { t: 'welcome'; version: number; pid: number }
+  | { t: 'welcome'; version: number; pid: number };
+
+/** `data` and `exit` go only to a client that attached that `n` (a spawning client is attached to its own spawns). */
+export type SessionFromHost =
   | Extract<FromHost, { t: 'spawned' | 'spawnError' | 'data' | 'exit' }>
   | { t: 'listed'; q: number; terminals: HostTerminal[] }
   | { t: 'scrollback'; n: number; data: string }
   | { t: 'portReleased'; q: number; spool: string | null };
+
+export type FromTermHost = HandshakeFromHost | SessionFromHost;

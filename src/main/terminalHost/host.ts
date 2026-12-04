@@ -1,7 +1,7 @@
 import type { IPty } from 'node-pty';
 import { errorMessage } from '../../shared/errors';
 import { ptySpawnOptions, type PtyModule } from '../ptyHost/host';
-import type { FromTermHost, HostTerminal, ToTermHost } from './protocol';
+import type { HostTerminal, SessionFromHost, SessionToHost } from './protocol';
 
 /** The raw output kept per terminal, for a client that attaches later. */
 const SCROLLBACK_CHARS = 200_000;
@@ -30,8 +30,8 @@ const ORPHAN_MS = 24 * 60 * 60_000;
 type Term = HostTerminal & { proc: IPty; buffer: string };
 
 export type TerminalHostCore = {
-  connect(send: (m: FromTermHost) => void): {
-    receive(m: ToTermHost): void;
+  connect(send: (m: SessionFromHost) => void): {
+    receive(m: SessionToHost): void;
     close(): void;
   };
   running(): number;
@@ -61,13 +61,19 @@ export function createTerminalHost(
 ): TerminalHostCore {
   const terms = new Map<number, Term>();
   let current: {
-    send: (m: FromTermHost) => void;
+    send: (m: SessionFromHost) => void;
     attached: Set<number>;
   } | null = null;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let orphanTimer: ReturnType<typeof setTimeout> | undefined;
   /** The tokens main handed over with `takePort`; null while the host does not serve the port. */
   let portTokens: string[] | null = null;
+
+  /** The host stops serving the usage port; answers the spool folder when it holds requests. */
+  const dropPort = (): Promise<string | null> => {
+    portTokens = null;
+    return o.spool ? o.spool.stop() : Promise.resolve(null);
+  };
 
   const running = () => [...terms.values()].filter((t) => !t.exited).length;
   const killAll = () => {
@@ -91,21 +97,14 @@ export function createTerminalHost(
     killAll();
     if (portTokens === null || !o.spool) return o.exit();
     // The spool lets go of the port before the host exits; at most a second.
-    portTokens = null;
-    let exited = false;
-    const exitOnce = () => {
-      if (exited) return;
-      exited = true;
+    let cap: ReturnType<typeof setTimeout> | undefined;
+    void Promise.race([
+      dropPort().catch(() => undefined),
+      new Promise((resolve) => (cap = o.setTimer(resolve, 1000))),
+    ]).then(() => {
+      o.clearTimer(cap);
       o.exit();
-    };
-    const cap = o.setTimer(exitOnce, 1000);
-    void o.spool
-      .stop()
-      .catch(() => undefined)
-      .then(() => {
-        o.clearTimer(cap);
-        exitOnce();
-      });
+    });
   };
   const startIdle = () => {
     if (done || idleTimer !== undefined || running() > 0) return;
@@ -128,7 +127,7 @@ export function createTerminalHost(
 
   const spawn = (
     client: NonNullable<typeof current>,
-    m: Extract<ToTermHost, { t: 'spawn' }>,
+    m: Extract<SessionToHost, { t: 'spawn' }>,
   ) => {
     if (terms.get(m.n) && !terms.get(m.n)?.exited) {
       client.send({
@@ -180,7 +179,7 @@ export function createTerminalHost(
       .map((t) => t.meta.env?.SHELLIE_ATTENTION_TOKEN)
       .filter((v): v is string => typeof v === 'string');
 
-  const takePort = (m: Extract<ToTermHost, { t: 'takePort' }>) => {
+  const takePort = (m: Extract<SessionToHost, { t: 'takePort' }>) => {
     const serving = portTokens !== null;
     portTokens = m.attentionTokens;
     if (serving || !o.spool) return;
@@ -191,10 +190,8 @@ export function createTerminalHost(
   };
 
   const releasePort = (client: NonNullable<typeof current>, q: number) => {
-    portTokens = null;
     // Also when this host never served the port: an earlier one may have left requests in the folder.
-    const stopped = o.spool ? o.spool.stop() : Promise.resolve(null);
-    void stopped.then(
+    void dropPort().then(
       (spool) => client.send({ t: 'portReleased', q, spool }),
       () => client.send({ t: 'portReleased', q, spool: null }),
     );
@@ -219,10 +216,7 @@ export function createTerminalHost(
       const client = { send, attached: new Set<number>() };
       current = client;
       // Main is back: the spool's job is done (also when main then never asks, after a reattach that timed out).
-      if (portTokens !== null) {
-        portTokens = null;
-        void o.spool?.stop().catch(() => undefined);
-      }
+      if (portTokens !== null) void dropPort().catch(() => undefined);
       o.clearTimer(orphanTimer);
       orphanTimer = undefined;
       return {
@@ -279,9 +273,6 @@ export function createTerminalHost(
               return releasePort(client, m.q);
             case 'shutdown':
               return finish();
-            default:
-              // hello is the server's job.
-              return;
           }
         },
         close() {

@@ -14,6 +14,7 @@ import {
   TERMINAL_HOST_VERSION,
   type FromTermHost,
   type HostTerminal,
+  type SessionFromHost,
   type TerminalMeta,
   type ToTermHost,
 } from './protocol';
@@ -198,7 +199,12 @@ export class TerminalHostClient implements PtyHost {
 
   /** Whether a host is connected now. */
   get connected(): boolean {
-    return this.socket !== null && !this.socket.destroyed;
+    return this.live !== null;
+  }
+
+  /** The socket to the host while it is open. */
+  private get live(): net.Socket | null {
+    return this.socket && !this.socket.destroyed ? this.socket : null;
   }
 
   /** Asks the host to serve the usage port while main is away; resolves once the frame is written (at once when not connected). */
@@ -213,8 +219,8 @@ export class TerminalHostClient implements PtyHost {
 
   /** Resolves when the connection to the host closes (at once when not connected). */
   closed(): Promise<void> {
-    const socket = this.socket;
-    if (!socket || socket.destroyed) return Promise.resolve();
+    const socket = this.live;
+    if (!socket) return Promise.resolve();
     return new Promise((resolve) => socket.once('close', () => resolve()));
   }
 
@@ -276,10 +282,10 @@ export class TerminalHostClient implements PtyHost {
   private begin(launch: boolean): Promise<HostTerminal[] | null> {
     if (this.connecting) return this.connecting;
     const generation = this.generation;
-    const live = () => this.generation === generation;
+    const wanted = () => this.generation === generation;
     const connecting = (async () => {
       const found = await this.open(generation);
-      if (found || !launch || !live()) return found;
+      if (found || !launch || !wanted()) return found;
       this.launching ??= this.launch()
         .then(
           () => true,
@@ -290,13 +296,13 @@ export class TerminalHostClient implements PtyHost {
       const launched = await this.launching;
       // Counted from here: copying the runtime can take longer than the wait itself (a cold disk, antivirus).
       const end = Date.now() + this.connectTimeoutMs;
-      while (live() && Date.now() < end) {
+      while (wanted() && Date.now() < end) {
         const terminals = await this.open(generation);
         if (terminals) return terminals;
         await sleep(RETRY_MS);
       }
       // A failed launch was reported by the launch itself.
-      if (launched && live()) this.onStartTimeout();
+      if (launched && wanted()) this.onStartTimeout();
       return null;
     })();
     this.connecting = connecting;
@@ -377,7 +383,7 @@ export class TerminalHostClient implements PtyHost {
           if (socket.destroyed) return;
           const m = f as FromTermHost;
           if (stage === 'ready') {
-            if (this.socket === socket) this.receive(m);
+            if (this.socket === socket) this.receive(m as SessionFromHost);
             continue;
           }
           if (this.generation !== generation) {
@@ -428,16 +434,15 @@ export class TerminalHostClient implements PtyHost {
 
   /** Writes `m`; resolves once it left this process, so a detach or exit right after does not drop it. */
   private flushed(m: ToTermHost): Promise<void> {
-    const socket = this.socket;
-    if (!socket || socket.destroyed) return Promise.resolve();
+    const socket = this.live;
+    if (!socket) return Promise.resolve();
     return new Promise((resolve) =>
       socket.write(encodeFrame(m), () => resolve()),
     );
   }
 
   private write(m: ToTermHost): void {
-    if (this.socket && !this.socket.destroyed)
-      this.socket.write(encodeFrame(m));
+    this.live?.write(encodeFrame(m));
   }
 
   /** Messages for a terminal this client does not hold are dropped; one whose spawn waits for the host waits too. */
@@ -448,11 +453,8 @@ export class TerminalHostClient implements PtyHost {
     else this.queue.push({ pty: p, make });
   }
 
-  private receive(m: FromTermHost): void {
+  private receive(m: SessionFromHost): void {
     switch (m.t) {
-      case 'challenge':
-      case 'welcome':
-        return;
       case 'listed': {
         const r = this.lists.get(m.q);
         this.lists.delete(m.q);

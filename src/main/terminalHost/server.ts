@@ -10,6 +10,7 @@ import { formatPidFile } from './pidFile';
 import {
   TERMINAL_HOST_VERSION,
   type FromTermHost,
+  type SessionToHost,
   type ToTermHost,
 } from './protocol';
 
@@ -105,7 +106,7 @@ export async function serveTerminalHost(
           });
           continue;
         }
-        conn.receive(m);
+        conn.receive(m as SessionToHost);
       }
     });
   });

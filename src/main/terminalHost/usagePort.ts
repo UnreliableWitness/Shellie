@@ -49,12 +49,11 @@ export function takeBackUsagePortOnConnect(
   onListening: () => void = () => {},
 ): () => void {
   let busy = false;
-  let done = false;
+  // Once unsubscribed, no connect calls this again.
   const off = o.client.onConnected(() => {
-    if (busy || done) return;
+    if (busy) return;
     // Listening meanwhile (the port was changed in Settings): nothing to take back.
     if (o.receiver.status.listening) {
-      done = true;
       off();
       return;
     }
@@ -62,7 +61,6 @@ export function takeBackUsagePortOnConnect(
     void takeBackUsagePort(o)
       .then((s) => {
         if (!s.listening) return;
-        done = true;
         off();
         onListening();
       })

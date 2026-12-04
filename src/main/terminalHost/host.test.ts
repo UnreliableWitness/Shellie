@@ -2,7 +2,7 @@ import type { IPty } from 'node-pty';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PtyModule } from '../ptyHost/host';
 import { createTerminalHost, trimScrollback } from './host';
-import type { FromTermHost, TerminalMeta, ToTermHost } from './protocol';
+import type { SessionFromHost, TerminalMeta, SessionToHost } from './protocol';
 
 type FakePty = {
   killed: number;
@@ -47,7 +47,7 @@ const meta = (id: string, env?: Record<string, string>): TerminalMeta => ({
   cwd: '/tmp',
   ...(env ? { env } : {}),
 });
-const spawnMsg = (n: number, env?: Record<string, string>): ToTermHost => ({
+const spawnMsg = (n: number, env?: Record<string, string>): SessionToHost => ({
   t: 'spawn',
   n,
   file: 'sh',
@@ -86,7 +86,7 @@ function setup() {
     spool,
   });
   const client = () => {
-    const got: FromTermHost[] = [];
+    const got: SessionFromHost[] = [];
     const c = host.connect((m) => got.push(m));
     return { got, ...c };
   };
@@ -135,7 +135,7 @@ describe('terminal host', () => {
     ptys[0].data('a'.repeat(150_000));
     ptys[0].data('b'.repeat(100_000));
     c.receive({ t: 'attach', n: 1 });
-    const sb = c.got.at(-1) as Extract<FromTermHost, { t: 'scrollback' }>;
+    const sb = c.got.at(-1) as Extract<SessionFromHost, { t: 'scrollback' }>;
     expect(sb.data).toBe('a'.repeat(100_000) + 'b'.repeat(100_000));
   });
 
@@ -146,7 +146,7 @@ describe('terminal host', () => {
     // 500 000 characters: over twice the limit, so trimmed as it arrives.
     ptys[0].data('x'.repeat(300_100) + 'cut\n' + 'y'.repeat(199_896));
     c.receive({ t: 'attach', n: 1 });
-    const sb = c.got.at(-1) as Extract<FromTermHost, { t: 'scrollback' }>;
+    const sb = c.got.at(-1) as Extract<SessionFromHost, { t: 'scrollback' }>;
     expect(sb.data).toBe('y'.repeat(199_896));
   });
 
@@ -346,14 +346,15 @@ describe('terminal host', () => {
     await vi.waitFor(() => expect(exit).toHaveBeenCalledTimes(1));
   });
 
-  it('exits after a second when the spool does not stop', () => {
+  it('exits after a second when the spool does not stop', async () => {
     const { client, spool, exit } = setup();
     spool.stop.mockImplementation(() => new Promise(() => {}));
     const c = client();
     c.receive({ t: 'takePort', port: 4318, attentionTokens: [] });
     c.receive({ t: 'shutdown' });
+    await vi.advanceTimersByTimeAsync(999);
     expect(exit).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1000);
+    await vi.advanceTimersByTimeAsync(1);
     expect(exit).toHaveBeenCalledTimes(1);
   });
 
