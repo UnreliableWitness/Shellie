@@ -24,9 +24,12 @@ const ended = (s: GithubSignInState): string | null =>
  */
 export function GithubSignIn({
   github,
+  checking = false,
   onChanged,
 }: {
   github: JoinGithub;
+  /** The caller is looking at the repo again (after `onChanged`): nothing here can be started meanwhile. */
+  checking?: boolean;
   onChanged: () => void;
 }) {
   const [waiting, setWaiting] = useState<Waiting | null>(null);
@@ -38,6 +41,8 @@ export function GithubSignIn({
   changed.current = onChanged;
   // Leaving while GitHub is waited for ends the flow: a token arriving later is dropped in main.
   const isWaiting = useRef(false);
+  /** A code is being asked: leaving now has to stop that too, or the browser opens for nobody. */
+  const starting = useRef(false);
   isWaiting.current = waiting !== null;
 
   useEffect(
@@ -55,7 +60,7 @@ export function GithubSignIn({
   );
   useEffect(
     () => () => {
-      if (isWaiting.current)
+      if (isWaiting.current || starting.current)
         void api()
           .invoke('brain:githubSignIn:cancel')
           .catch(() => undefined);
@@ -78,8 +83,13 @@ export function GithubSignIn({
   };
   const start = () =>
     run(async () => {
-      const code = await api().invoke('brain:githubSignIn:start');
-      setWaiting({ state: 'waiting', ...code });
+      starting.current = true;
+      try {
+        const code = await api().invoke('brain:githubSignIn:start');
+        setWaiting({ state: 'waiting', ...code });
+      } finally {
+        starting.current = false;
+      }
     });
   const cancel = () =>
     run(async () => {
@@ -160,6 +170,20 @@ export function GithubSignIn({
           </button>
         </div>
         {alert}
+      </div>
+    );
+
+  if (checking)
+    return (
+      <div className="github-sign-in">
+        <div className="brain-share-progress">
+          <div role="status" className="small">
+            Looking at the repo…
+          </div>
+          <div className="brain-share-bar is-busy">
+            <span />
+          </div>
+        </div>
       </div>
     );
 

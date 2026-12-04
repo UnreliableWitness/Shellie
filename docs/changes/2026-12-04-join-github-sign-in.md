@@ -36,6 +36,18 @@ prompt he had never set up. Spec `docs/superpowers/specs/2026-12-04-join-github-
   only on the person's click.
 - Telemetry: `brain.githubSignIn` and `brain.joinProblem` (`docs/telemetry.md`).
 
+## After the review
+
+- A sign-in that is gone is the reason whatever git says: without it such a brain syncs as git is on the machine,
+  and another account there is answered "repository not found" ("Can't reach"), so `signInEnded` is asked for an
+  unreachable server too, an ended sign-in shows as "Your GitHub sign-in ended", and only a sync the server took
+  clears the note.
+- A cancel while GitHub is still asked for a code stops the sign-in (no browser opens, nothing is saved), from main
+  and when the page is left.
+- After approving, accepting an invitation or Check again, the block says "Looking at the repo…" until main
+  answers, instead of showing its buttons again.
+- GitHub's API gets fifteen seconds to answer.
+
 ## Decided without the owner
 
 - One sign-in per machine; "Use another account" on the join page replaces it for every brain that uses it.
@@ -70,4 +82,9 @@ prompt he had never set up. Spec `docs/superpowers/specs/2026-12-04-join-github-
   as no access.
 - GitHub drops a token unused for a year, and the oldest when one person signs in more than ten times.
 - A mistyped address still reads as no access; the text says to check the address.
+- Left from the review: a decrypt failure of the stored token forgets the sign-in; a failed "who is this" call right
+  after approving drops the token (the flow is done again); a renamed or moved repo shows "GitHub says X can open
+  this repo, but git could not"; the single sign-on link is not checked to be a GitHub page (it goes through the
+  window's link rules); invitations are read up to 100; `joinGithubInfo`'s call in `inspectOwnRepo` has no test of
+  its own.
 - After "Sign in again" as another account, the brain's sharing line keeps the old account's name.

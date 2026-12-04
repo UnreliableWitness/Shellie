@@ -27,18 +27,22 @@ export function BrainJoinScreen({
   const [tokenWay, setTokenWay] = useState(false);
   /** Counts up to ask main again: after a GitHub sign-in, an accepted invitation, "Check again". */
   const [asked, setAsked] = useState(0);
+  /** Main is being asked again: the sign-in block says so instead of offering its buttons. */
+  const [checking, setChecking] = useState(false);
 
   useEffect(() => {
     let live = true;
     // The first look shows "Loading"; a look again keeps what is on screen until the answer is there.
     if (asked === 0) setPreview(null);
     setError(null);
+    setChecking(asked > 0);
     api()
       .invoke('brain:previewJoin', link)
       .then(
         (p) => live && setPreview(p),
         (e: unknown) => live && setError(errorMessage(e)),
-      );
+      )
+      .finally(() => live && setChecking(false));
     return () => {
       live = false;
     };
@@ -84,6 +88,7 @@ export function BrainJoinScreen({
           <>
             <GithubSignIn
               github={github}
+              checking={checking}
               onChanged={() => setAsked((n) => n + 1)}
             />
             {!tokenWay && (

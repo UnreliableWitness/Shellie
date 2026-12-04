@@ -1217,7 +1217,9 @@ async function boot(): Promise<void> {
       installId: installIdHere,
       // GitHub is asked who the stored sign-in is: no answer for it means it ended, and it is forgotten.
       signInEnded: async () => {
-        const token = await githubStore.token().catch(() => null);
+        // Nobody signed in (forgotten earlier, or "Use another account"): ended, without asking GitHub.
+        if (!githubStore.user()) return true;
+        const token = await githubStore.token();
         if (token && (await githubApi().login(token)) !== null) return false;
         await githubStore.clear();
         return true;

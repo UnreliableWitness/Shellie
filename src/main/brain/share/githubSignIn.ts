@@ -83,6 +83,7 @@ export type GithubApi = {
 };
 
 const API = 'https://api.github.com';
+const API_TIMEOUT_MS = 15_000;
 const RATE_LIMITED =
   'GitHub is not answering just now (too many requests). Try again in a few minutes.';
 
@@ -90,6 +91,8 @@ export function githubApi(fetchFn: typeof fetch = fetch): GithubApi {
   const call = (token: string, path: string, method = 'GET') =>
     fetchFn(`${API}${path}`, {
       method,
+      // A GitHub that does not answer must not hold up a sync or a join page.
+      signal: AbortSignal.timeout(API_TIMEOUT_MS),
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/vnd.github+json',
@@ -287,6 +290,8 @@ export function createGithubSignIn(d: GithubSignInDeps): GithubSignIn {
   /** The waiting flow: its number tells a stale end from the current one. */
   let run = 0;
   let page: string | null = null;
+  /** GitHub is being asked a code: nothing waits yet, and a cancel still has to stop it. */
+  let starting = false;
   const end = (state: GithubSignInState, outcome: string) => {
     page = null;
     d.broadcast(state);
@@ -300,8 +305,15 @@ export function createGithubSignIn(d: GithubSignInDeps): GithubSignIn {
     api: d.api,
     start: async () => {
       const mine = ++run;
-      const s = await d.flow.start();
-      if (mine !== run) throw new Error('The sign-in was started again');
+      starting = true;
+      let s: Awaited<ReturnType<GithubSignInDeps['flow']['start']>>;
+      try {
+        s = await d.flow.start();
+      } finally {
+        if (mine === run) starting = false;
+      }
+      // Cancelled, or started again, while GitHub was asked: no page opens, and nothing is waited for.
+      if (mine !== run) throw new Error('The sign-in was cancelled');
       page = s.verificationUri;
       await open(s.verificationUri);
       d.broadcast({
@@ -328,7 +340,8 @@ export function createGithubSignIn(d: GithubSignInDeps): GithubSignIn {
       return { userCode: s.userCode, verificationUri: s.verificationUri };
     },
     cancel: () => {
-      if (!page) return;
+      if (!page && !starting) return;
+      starting = false;
       run += 1;
       d.flow.cancel();
       end({ state: 'cancelled' }, 'cancelled');

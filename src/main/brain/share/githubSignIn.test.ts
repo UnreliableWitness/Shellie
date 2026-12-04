@@ -440,6 +440,33 @@ describe('createGithubSignIn', () => {
     ]);
   });
 
+  it('a cancel while the code is still being asked stops the sign-in', async () => {
+    const t = setup();
+    let give!: () => void;
+    t.flow.start.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          give = () =>
+            resolve({
+              userCode: 'AB12-CD34',
+              verificationUri: 'https://github.com/login/device',
+              finished: new Promise<FlowEnd>((r) => t.ends.push(r)),
+            });
+        }),
+    );
+    const started = t.signIn.start();
+    // The person left the page before GitHub answered with a code.
+    t.signIn.cancel();
+    give();
+    await expect(started).rejects.toThrow(/cancelled/);
+    expect(t.flow.cancel).toHaveBeenCalled();
+    expect(t.opened).toEqual([]);
+    t.ends[0]({ token: 'gho_late' });
+    await t.settle();
+    expect(t.s.gh.store.user()).toBeNull();
+    expect(t.states.some((s) => s.state === 'waiting')).toBe(false);
+  });
+
   it('tells how a flow ended', async () => {
     const t = setup();
     await t.signIn.start();

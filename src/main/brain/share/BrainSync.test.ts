@@ -654,6 +654,51 @@ describe('BrainSync', () => {
       expect(sharing()).toMatchObject({ status: 'ok', signInEnded: false });
     });
 
+    it('says the sign-in ended when git only says it cannot find the repo, and keeps saying so', async () => {
+      // The sign-in is gone, so git answers as it is on the machine: another account, "repository not found".
+      await asShellie();
+      const away = `${server}-away`;
+      await fs.rename(server, away);
+      try {
+        const statuses: string[] = [];
+        const s = sync({
+          signInEnded: async (_b, status) => {
+            statuses.push(status);
+            return true;
+          },
+        });
+        await s.pull('a');
+        expect(statuses).toEqual(['unreachable']);
+        expect(sharing()).toMatchObject({
+          status: 'unauthorized',
+          signInEnded: true,
+        });
+        await s.pull('a');
+        expect(sharing()).toMatchObject({
+          status: 'unauthorized',
+          signInEnded: true,
+        });
+      } finally {
+        await fs.rename(away, server);
+      }
+    });
+
+    it('an unreachable server does not end a sign-in that is still good', async () => {
+      await asShellie();
+      const git = new NoSignIn();
+      const s = sync({ git, signInEnded: async () => true });
+      await s.push('a');
+      const away = `${server}-away`;
+      await fs.rename(server, away);
+      try {
+        // Offline: nothing is known, the note stays.
+        await sync({ signInEnded: async () => null }).pull('a');
+        expect(sharing()?.signInEnded).toBe(true);
+      } finally {
+        await fs.rename(away, server);
+      }
+    });
+
     it('is not asked for a brain signed in another way', async () => {
       await write(a, 'sources/n.md', 'a note\n');
       await commit(a, 'Brain: add source n.md');

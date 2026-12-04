@@ -247,6 +247,56 @@ describe('BrainJoinScreen, a GitHub repo nothing on the machine opens', () => {
     );
   });
 
+  it('says it is looking at the repo after the sign-in, with no button to start again', async () => {
+    let answer!: (p: JoinPreview) => void;
+    let asked = 0;
+    const a = installFakeApi({
+      'brain:previewJoin': () => {
+        asked += 1;
+        return asked === 1
+          ? nobody
+          : new Promise<JoinPreview>((r) => (answer = r));
+      },
+      'brain:githubSignIn:start': () => CODE,
+    });
+    render(<BrainJoinScreen link="l" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Sign in with GitHub' }),
+    );
+    await screen.findByLabelText('Code');
+    act(() =>
+      a.emit('brain:githubSignIn', { state: 'done', user: 'maxime-x' }),
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Looking at the repo',
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Sign in with GitHub' }),
+    ).not.toBeInTheDocument();
+    await act(async () => answer(preview({ own: true })));
+    expect(
+      await screen.findByText('Acme, the brain for Shellie'),
+    ).toBeInTheDocument();
+  });
+
+  it('cancels a sign-in whose code was still being asked when the person leaves', async () => {
+    const a = installFakeApi({
+      'brain:previewJoin': () => nobody,
+      'brain:githubSignIn:start': () =>
+        new Promise<typeof CODE>(() => undefined),
+      'brain:githubSignIn:cancel': () => undefined,
+    });
+    const view = render(<BrainJoinScreen link="l" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Sign in with GitHub' }),
+    );
+    view.unmount();
+    expect(a.calls).toContainEqual({
+      channel: 'brain:githubSignIn:cancel',
+      args: [],
+    });
+  });
+
   it('names the account that has no access, and lets them check again or use another', async () => {
     const a = installFakeApi({
       'brain:previewJoin': () =>
