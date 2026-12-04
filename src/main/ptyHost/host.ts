@@ -12,6 +12,28 @@ export type PtyModule = {
   ): IPty;
 };
 
+/** The options for a pty, shared by the pty host and the terminal host. */
+export function ptySpawnOptions(m: {
+  cols: number;
+  rows: number;
+  cwd: string;
+  env: Record<string, string>;
+}): IPtyForkOptions | IWindowsPtyForkOptions {
+  return {
+    name: 'xterm-256color',
+    cols: m.cols,
+    rows: m.rows,
+    cwd: m.cwd,
+    env: m.env,
+    // Windows: the bundled conpty.dll. The default (system ConPTY) kill path forks a helper with
+    // child_process.fork, which the RunAsNode fuse turns into a second Shellie.exe launch.
+    // node-pty is pinned to 1.2.0-beta.15 or later: 1.1.0 has a data race on its Windows pty handle
+    // list (microsoft/node-pty#921, fixed in 1.2.0-beta.13) that crashes the process with an access
+    // violation when one pty exits while another is spawned, resized or killed.
+    ...(process.platform === 'win32' ? { useConptyDll: true } : {}),
+  };
+}
+
 /** How often a run's lines are sent to main. */
 const LINES_EVERY_MS = 250;
 
@@ -30,19 +52,7 @@ export function createPtyHost(
   const spawn = (m: Extract<ToHost, { t: 'spawn' }>) => {
     let proc: IPty;
     try {
-      proc = pty.spawn(m.file, m.args, {
-        name: 'xterm-256color',
-        cols: m.cols,
-        rows: m.rows,
-        cwd: m.cwd,
-        env: m.env,
-        // Windows: the bundled conpty.dll. The default (system ConPTY) kill path forks a helper with
-        // child_process.fork, which the RunAsNode fuse turns into a second Shellie.exe launch.
-        // node-pty is pinned to 1.2.0-beta.15 or later: 1.1.0 has a data race on its Windows pty handle
-        // list (microsoft/node-pty#921, fixed in 1.2.0-beta.13) that crashes the process with an access
-        // violation when one pty exits while another is spawned, resized or killed.
-        ...(process.platform === 'win32' ? { useConptyDll: true } : {}),
-      });
+      proc = pty.spawn(m.file, m.args, ptySpawnOptions(m));
     } catch (e) {
       post({ t: 'spawnError', n: m.n, message: errorMessage(e) });
       return;

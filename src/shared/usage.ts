@@ -131,6 +131,8 @@ export const AppSettingsSchema = z.object({
     .default({ own: [], usdToEur: OFFICIAL_USD_TO_EUR }),
   /** Send anonymous usage and error data (see docs/telemetry.md). */
   sendTelemetry: z.boolean().default(true),
+  /** What a quit does with running terminals: ask, keep them running in the terminal host, or stop them. */
+  terminalsOnQuit: z.enum(['ask', 'keep', 'stop']).default('ask'),
   /** Which editor Open in editor uses, globally and per repo. */
   editor: EditorPrefsSchema.default(defaultEditorPrefs()),
   /** The tabs Start opens and New task pre-ticks (Settings > Terminals and agents). */
@@ -165,6 +167,8 @@ export const AppSettingsSchema = z.object({
   ),
 });
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
+/** What a quit does with the terminals still running. */
+export type TerminalsOnQuit = AppSettings['terminalsOnQuit'];
 /** The required fields; every other setting takes its schema default. */
 export const defaultSettings = (): AppSettings =>
   AppSettingsSchema.parse({ version: 1, receiverPort: 4319 });

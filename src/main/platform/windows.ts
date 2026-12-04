@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { Command, Platform } from './Platform';
+import { spawnDetached } from './spawnDetached';
 
 /** Makes a prompt safe to pass through a .cmd/.bat shim: no quotes or cmd.exe metacharacters. */
 export function shimSafePrompt(s: string): string {
@@ -226,5 +227,6 @@ export function windowsPlatform(
     editorGotoCommand: (wt, f, line, col) =>
       vscode([wt, '-g', `${f}:${line ?? 1}:${col ?? 1}`]),
     killTree: windowsKillTree,
+    spawnDetached,
   };
 }

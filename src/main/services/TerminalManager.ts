@@ -1,20 +1,12 @@
 import { EventEmitter } from 'node:events';
 import type { ColorScheme } from '../../shared/theme';
 import { withTimeout } from '../async';
-import type { PtyHost, PtyProcess } from '../ptyHost/client';
+import type { PtyHost, PtyListeners, PtyProcess } from '../ptyHost/client';
+import type { TerminalHostClient } from '../terminalHost/client';
+import type { HostTerminal, TerminalMeta } from '../terminalHost/protocol';
 
-export type SpawnOptions = {
-  id: string;
-  taskId: string;
-  cwd: string;
-  command: string;
-  args: string[];
-  cols?: number;
-  rows?: number;
-  env?: Record<string, string>;
-  /** The output goes through the output filter (agent tabs: leak watch). */
-  filtered?: boolean;
-};
+/** Defined with the terminal host's protocol, which keeps it to restore the terminal after a restart. */
+export type SpawnOptions = TerminalMeta;
 
 /**
  * Rewrites a filtered tab's output before it is kept or shown (main: leak watch masks stored values). `carry` is
@@ -114,9 +106,13 @@ export class TerminalManager extends EventEmitter<{
   private readonly flushMs: number;
   private filter: OutputFilter | null = null;
 
-  /** `host` starts the ptys: the pty host's utility process in the app, so a slow spawn never blocks main (#271). */
+  /**
+   * `host` starts the ptys: the pty host's utility process in the app, so a slow spawn never blocks main (#271); the
+   * terminal host can also hand over the terminals it kept running while the app restarted.
+   */
   constructor(
-    private readonly host: PtyHost,
+    private readonly host: PtyHost &
+      Partial<Pick<TerminalHostClient, 'attach' | 'detach'>>,
     o: { killWaitMs?: number; now?: () => number; flushMs?: number } = {},
   ) {
     super();
@@ -164,29 +160,10 @@ export class TerminalManager extends EventEmitter<{
         rows: size?.rows ?? options.rows ?? 30,
         cwd: options.cwd,
         env,
+        // The terminal host keeps the options as given (the tab's own environment), to hand them back after a restart.
+        meta: options,
       },
-      {
-        data: (data) => {
-          if (this.entries.get(options.id) !== entry) return;
-          const seen = entry.tail + data;
-          entry.schemeReports = schemeReportsAfter(entry.schemeReports, seen);
-          entry.tail = seen.slice(-TAIL);
-          this.deliver(entry, this.filtered(entry, data, false));
-        },
-        exit: (exitCode, hostLost = false) => {
-          exitResolve();
-          if (this.entries.get(options.id) !== entry) return;
-          if (entry.carry) this.deliver(entry, this.filtered(entry, '', true));
-          entry.exited = true;
-          entry.exitedAt = this.now();
-          entry.exitCode = normaliseExitCode(exitCode);
-          // Tells a lost host from a program that ended, when a tab shows Process ended (#288).
-          console.error(
-            `[terminals] ${options.id} ended (code ${entry.exitCode === UNKNOWN_EXIT ? 'unknown' : entry.exitCode}, host lost: ${hostLost})`,
-          );
-          this.emit('exit', options.id, entry.exitCode);
-        },
-      },
+      this.ptyListeners(options.id, () => entry, exitResolve),
     );
     entry = {
       options,
@@ -208,6 +185,112 @@ export class TerminalManager extends EventEmitter<{
       }
       throw error;
     });
+  }
+
+  /**
+   * Takes over a terminal the terminal host kept running (or kept after its exit) while the app restarted: its
+   * scrollback is shown as output, then its live output follows. The view's last size is not known; it resizes on mount.
+   */
+  async adopt(t: HostTerminal): Promise<void> {
+    const options = t.meta;
+    if (this.entries.has(options.id))
+      throw new Error(`Terminal ${options.id} already exists`);
+    if (!this.host.attach)
+      throw new Error('This host cannot hand over terminals');
+    let exitResolve = () => {};
+    const exit = new Promise<void>((r) => {
+      exitResolve = r;
+    });
+    let entry!: Entry;
+    const on = this.ptyListeners(options.id, () => entry, exitResolve);
+    // Live output can arrive before the scrollback is shown: it is held until then, so the order stays.
+    let held: (() => void)[] | null = [];
+    const { proc, scrollback } = this.host.attach(t.n, {
+      data: (data) => (held ? held.push(() => on.data(data)) : on.data(data)),
+      exit: (code, hostLost) =>
+        held
+          ? held.push(() => on.exit(code, hostLost))
+          : on.exit(code, hostLost),
+    });
+    entry = {
+      options,
+      proc,
+      exited: t.exited,
+      buffer: '',
+      schemeReports: false,
+      tail: '',
+      exit,
+      startedAt: t.startedAt,
+      carry: '',
+    };
+    if (t.exited) {
+      // When it ended is not known: its run time stops at the adoption.
+      entry.exitedAt = this.now();
+      entry.exitCode = normaliseExitCode(t.exitCode);
+      exitResolve();
+    }
+    this.entries.set(options.id, entry);
+    on.data(await scrollback);
+    const later = held;
+    held = null;
+    for (const f of later) f();
+  }
+
+  /** Forgets every terminal without killing it, and lets go of the host: they keep running there for the next app. */
+  detachAll(): void {
+    for (const e of this.entries.values()) clearTimeout(e.flushTimer);
+    this.entries.clear();
+    this.host.detach?.();
+  }
+
+  /**
+   * The tokens running terminals hold in their environment: attention tokens, and `shellie run` tokens with the task
+   * they belong to, so a restarted app keeps accepting them.
+   */
+  heldTokens(): { attention: Set<string>; run: Map<string, string> } {
+    const attention = new Set<string>();
+    const run = new Map<string, string>();
+    for (const e of this.entries.values()) {
+      if (e.exited) continue;
+      const env = e.options.env ?? {};
+      if (env.SHELLIE_ATTENTION_TOKEN)
+        attention.add(env.SHELLIE_ATTENTION_TOKEN);
+      if (env.SHELLIE_RUN_TOKEN)
+        run.set(env.SHELLIE_RUN_TOKEN, e.options.taskId);
+    }
+    return { attention, run };
+  }
+
+  /** What a terminal's output and exit do; `entry` is the terminal's entry (output of a replaced one is dropped). */
+  private ptyListeners(
+    id: string,
+    entry: () => Entry,
+    exitResolve: () => void,
+  ): PtyListeners {
+    return {
+      data: (data) => {
+        const e = entry();
+        if (this.entries.get(id) !== e) return;
+        const seen = e.tail + data;
+        e.schemeReports = schemeReportsAfter(e.schemeReports, seen);
+        e.tail = seen.slice(-TAIL);
+        this.deliver(e, this.filtered(e, data, false));
+      },
+      exit: (exitCode, hostLost = false) => {
+        exitResolve();
+        const e = entry();
+        if (this.entries.get(id) !== e) return;
+        if (e.carry) this.deliver(e, this.filtered(e, '', true));
+        e.exited = true;
+        e.exitedAt = this.now();
+        e.exitCode = normaliseExitCode(exitCode);
+        // Tells a lost host from a program that ended, when a tab shows Process ended (#288).
+        console.error(
+          `[terminals] ${id} ended (code ${e.exitCode === UNKNOWN_EXIT ? 'unknown' : e.exitCode}, host lost: ${hostLost})`,
+        );
+        this.emit('exit', id, e.exitCode);
+      },
+    };
   }
 
   /** Keeps and shows output (already filtered). */

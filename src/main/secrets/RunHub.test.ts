@@ -4,6 +4,8 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { Environment, PendingRun } from '../../shared/secrets';
 import type { ShellieConfig } from '../../shared/types';
+import type { PtyListeners } from '../ptyHost/client';
+import { TerminalManager } from '../services/TerminalManager';
 import { LeakMatcher } from './LeakMatcher';
 import { RUN_EXIT, RunHub, type RunSpec, type RunTask } from './RunHub';
 
@@ -128,6 +130,57 @@ describe('RunHub tokens', () => {
     expect(hub.taskFor('nope')).toBeNull();
     expect(hub.taskFor('')).toBeNull();
     expect(hub.taskFor(`${a}x`)).toBeNull();
+  });
+});
+
+/** A manager that adopted one terminal from the terminal host, holding `env`; `exit` ends it. */
+async function heldTerminal(env: Record<string, string>) {
+  let on: PtyListeners | undefined;
+  const proc = { write: () => {}, resize: () => {}, kill: () => {} };
+  const terminals = new TerminalManager({
+    spawn: () => {
+      throw new Error('no spawns here');
+    },
+    attach: (_n, listeners) => {
+      on = listeners;
+      return { proc, scrollback: Promise.resolve('') };
+    },
+  });
+  await terminals.adopt({
+    n: 1,
+    meta: {
+      id: 'tab',
+      taskId: 'task-old',
+      command: 'sh',
+      args: [],
+      cwd: '/',
+      env,
+    },
+    pid: 1,
+    startedAt: 0,
+    exited: false,
+  });
+  return { terminals, exit: () => on?.exit(0) };
+}
+
+describe('RunHub tokens held by running terminals', () => {
+  it("taskFor accepts a running terminal's old token for its task", async () => {
+    const { terminals } = await heldTerminal({ SHELLIE_RUN_TOKEN: 'old-tok' });
+    const hub = new RunHub({ held: () => terminals.heldTokens().run });
+    expect(hub.taskFor('old-tok')).toBe('task-old');
+    expect(hub.taskFor('old-to')).toBeNull();
+    // This launch's tokens still win.
+    const fresh = hub.tokenFor('task-new');
+    expect(hub.taskFor(fresh)).toBe('task-new');
+  });
+
+  it('refuses it once that terminal has exited', async () => {
+    const { terminals, exit } = await heldTerminal({
+      SHELLIE_RUN_TOKEN: 'old-tok',
+    });
+    const hub = new RunHub({ held: () => terminals.heldTokens().run });
+    exit();
+    expect(hub.taskFor('old-tok')).toBeNull();
   });
 });
 

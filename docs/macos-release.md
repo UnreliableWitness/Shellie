@@ -28,6 +28,12 @@ Allow**; Deny makes every connection ask for its PAT again.
 - A failed macOS job never touches the Windows release. Retry it with **Re-run failed jobs**; it uploads to the existing
   release.
 - Auto-update (`src/main/autoUpdate.ts`) uses update.electronjs.org (`darwin-arm64`), same schedule as Windows.
+- The app carries a plain Node binary, `Contents/Resources/terminal-host-runtime/node` (Node 22 LTS from nodejs.org,
+  pinned with its checksum in `tools/release/fetch-node.mjs`): the terminal host runs on it, so terminals keep running
+  over an update. `macSigning.mjs` signs it with every other file in the bundle (hardened runtime, the same
+  entitlements; Node's JIT needs `allow-jit`). At the first terminal Shellie copies it, with the host's script and
+  node-pty, to `~/Library/Application Support/Shellie/terminal-host/runtime-<hash>/` and starts it from there. The copy
+  is byte for byte, so it keeps the signature.
 
 ## Owner setup
 
@@ -53,6 +59,9 @@ Not done yet; it needs the setup above.
    in `src/main.ts`.
 4. Launch another copy from the mounted DMG: the Move card shows; **Move** relaunches it from `/Applications`.
 5. `codesign --verify --deep --strict /Applications/Shellie.app` and `spctl --assess` pass.
+6. Open a terminal tab, then `codesign --verify --strict` on the copied
+   `~/Library/Application Support/Shellie/terminal-host/runtime-*/node` passes and the terminal host runs from it
+   (`ps -axo pid,ppid,command | grep terminalHost.cjs`). After the update in step 3 the tab is still running.
 
 ## Known gaps
 
@@ -61,4 +70,6 @@ Not done yet; it needs the setup above.
   in terminals, with matching usage descriptions in Info.plist). `disable-library-validation` may still be needed; the
   first signed run decides.
 - The DMG itself is not signed or notarized (the `.app` inside is).
+- Gatekeeper on the copied Node runtime outside the bundle is unverified: it is signed and notarized as part of the app
+  and carries no quarantine flag (Shellie writes the copy itself), so it should start, but no signed build has run it.
 - No Intel build, no delta updates.

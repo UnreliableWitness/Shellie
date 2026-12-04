@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { Command, Platform } from './Platform';
+import { spawnDetached } from './spawnDetached';
 import { shellQuote } from './shellQuote';
 
 /**
@@ -86,5 +87,6 @@ export function darwinPlatform(env: NodeJS.ProcessEnv): Platform {
       args: [wt, '-g', `${f}:${line ?? 1}:${col ?? 1}`],
     }),
     killTree: darwinKillTree,
+    spawnDetached,
   };
 }

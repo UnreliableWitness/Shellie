@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import {
   isGuarded,
@@ -7,6 +7,7 @@ import {
 } from '../../shared/secrets';
 import type { ShellieConfig } from '../../shared/types';
 import { errorMessage } from '../../shared/errors';
+import { sameToken } from '../tokens';
 import { argsRefusal, packageScripts, withScriptSeparator } from './runArgs';
 
 /** The name agents may not `shellie run`: tests run in their own shell (#319). */
@@ -121,10 +122,22 @@ export class RunHub {
   private readonly waiting = new Map<string, Waiting>();
   private readonly random: () => string;
   private readonly platform: NodeJS.Platform;
+  private readonly held: () => Map<string, string>;
 
-  constructor(o: { random?: () => string; platform?: NodeJS.Platform } = {}) {
+  /**
+   * `held`: the tokens running terminals still hold from an earlier launch (adopted from the terminal host), with
+   * their task, so an agent that outlived a restart can still `shellie run`.
+   */
+  constructor(
+    o: {
+      random?: () => string;
+      platform?: NodeJS.Platform;
+      held?: () => Map<string, string>;
+    } = {},
+  ) {
     this.random = o.random ?? (() => randomBytes(24).toString('hex'));
     this.platform = o.platform ?? process.platform;
+    this.held = o.held ?? (() => new Map());
   }
 
   attach(backend: RunBackend): void {
@@ -141,15 +154,17 @@ export class RunHub {
     return t;
   }
 
-  /** The task a token is for, compared in constant time; null when it is no task's. */
+  /**
+   * The task a token is for, compared in constant time; this launch's tokens first, then those running terminals
+   * hold from an earlier launch. Null when it is no task's.
+   */
   taskFor(token: string): string | null {
-    const given = Buffer.from(token, 'utf8');
     let found: string | null = null;
-    for (const [taskId, t] of this.tokens) {
-      const mine = Buffer.from(t, 'utf8');
-      if (mine.length === given.length && timingSafeEqual(mine, given))
-        found = taskId;
-    }
+    for (const [taskId, t] of this.tokens)
+      if (sameToken(token, t)) found = taskId;
+    if (found !== null) return found;
+    for (const [t, taskId] of this.held())
+      if (sameToken(token, t)) found = taskId;
     return found;
   }
 

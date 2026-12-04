@@ -12,6 +12,7 @@ import { FuseV1Options, FuseVersion } from '@electron/fuses';
 import { keepInPackage } from './tools/forge/packageFilter.mjs';
 import { trimLocales } from './tools/forge/trimLocales.mjs';
 import { macSigning } from './tools/forge/macSigning.mjs';
+import { fetchNode } from './tools/release/fetch-node.mjs';
 
 // Signing is switched on by CI only (Azure Artifact Signing), see tools/windows-sign.
 const signing = process.env.ARTIFACT_SIGNING_ENDPOINT
@@ -35,6 +36,10 @@ const config: ForgeConfig = {
       unpack: '{**/node_modules/node-pty/**,**/node_modules/@napi-rs/**}',
     },
     ignore: (file: string) => !keepInPackage(file),
+    // The Node binary the terminal host runs on, as Resources/terminal-host-runtime/ (src/main/terminalHost/launch.ts).
+    // Put in out/ by the prePackage hook below (tools/release/fetch-node.mjs); `npm start` runs the host on Electron
+    // and does not need it.
+    extraResource: ['out/terminal-host-runtime'],
     // The checksums the electron package ships: packaging then needs no SHASUMS256.txt from GitHub, which is fetched
     // anew even for a cached zip (tools/release/fetch-electron.mjs puts the zip in the cache, with retries).
     download: {
@@ -63,6 +68,10 @@ const config: ForgeConfig = {
   },
   rebuildConfig: {},
   hooks: {
+    // The terminal host's Node binary for the target, downloaded once and then taken from out/node-download/.
+    prePackage: async (_config, platform, arch) => {
+      await fetchNode({ platform, arch });
+    },
     // Runs on the freshly extracted Electron folder, before the app is copied in, before signing and
     // before any maker reads the output. Locale packs sit outside app.asar, so asar integrity is unaffected.
     // Windows/Linux only: keeps en-US and nl, drops the other Chromium locale packs (about 50 MB).
@@ -112,6 +121,12 @@ const config: ForgeConfig = {
         {
           // The pty host's utility process: terminals and headless brain jobs start there, not in main (#271).
           entry: 'src/ptyHost.ts',
+          config: 'vite.main.config.mts',
+          target: 'main',
+        },
+        {
+          // The terminal host: a detached process that keeps the terminals alive across an update or restart.
+          entry: 'src/terminalHost.ts',
           config: 'vite.main.config.mts',
           target: 'main',
         },

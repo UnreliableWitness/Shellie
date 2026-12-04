@@ -85,6 +85,9 @@ This is separate from the AI usage capture (the OTLP receiver on 127.0.0.1:4319 
 | `terminal.restarted` | kind; after an app relaunch or not (a Claude Code restart resumes its session); `withoutProjectConfig` when OpenCode was started again without the repo's config (#109) |
 | `terminal.failed` | an agent tab (`claude`, `copilot`, `opencode`) whose exit needed explaining (#109); `kind`; `reason` (`missing-cli`: the program is not installed or not on PATH, `invalid-config`: OpenCode refused its configuration, `crashed`: a non-zero exit within 30 s of the start, `spawn-failed`: the pty could not start it); `exitCode` (`none` for a spawn failure); measurement `runMs`. Never the terminal output or the config file's name |
 | `terminal.exitedEarly` | any other tab (`shell`, `run`) that exited non-zero within 30 s of its start; `kind`, `exitCode`; measurement `runMs` |
+| `terminalHost.started` | Shellie started the terminal host (the detached process the terminals run in, so they outlive a restart or update); none |
+| `terminalHost.reattached` | at launch, the terminals that kept running while Shellie was away were picked up again; `terminals` (count picked up), `exitedMeanwhile` (how many of them ended while Shellie was away) |
+| `terminalHost.connectFailed` | the terminal host could not be reached; `reason`: `noRuntime` (the bundled Node binary is missing or could not be copied to user data), `spawnFailed` (it could not be started), `timeout` (a started host did not answer, or the launch gave up picking up the running terminals), `refused` (picking them up failed with an error) |
 | `usage.opened` | via the tab or the task strip |
 | `time.booked` | Finish booked time; `closest`: the measure the booked time is closest to (`measured`, `realistic`, `wallClock`), or `custom` when it is more than 5 minutes from all of them |
 | `docs.opened` | view (`rendered`, `source`); from (`list`, `link`, `terminal`); the file opened automatically with the tab is not tracked |
@@ -158,7 +161,7 @@ This is separate from the AI usage capture (the OTLP receiver on 127.0.0.1:4319 
 
 ## Performance
 
-- `app.started` measurements: settings load, telemetry init, task/connection load, usage store load, IPC setup, usage receiver start, main window load (`windowMs`), boot to window ready (`readyMs`, also sent as metric `app.startup.readyMs`) and process start to window shown (`visibleMs`, includes the splash).
+- `app.started` measurements: settings load, telemetry init, task/connection load, usage store load, IPC setup, usage receiver start, picking up the terminals that kept running (`reattachMs`), main window load (`windowMs`), boot to window ready (`readyMs`, also sent as metric `app.startup.readyMs`) and process start to window shown (`visibleMs`, includes the splash).
 - Metric `setup.step.<kind>` per setup step in ms (`setup.step.worktree` is worktree creation), with the step status.
 - Metrics `setup.copy.files` and `setup.copy.bytes`: how many files and bytes a finished copy step copied from its `copy` entries (agent config files not counted).
 - `setup.finished` duration.

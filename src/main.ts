@@ -30,7 +30,7 @@ import {
   NEWER_SHELLIE,
   isJoinLink,
 } from './shared/brainShare';
-import type { UsageEvent } from './shared/usage';
+import type { TerminalsOnQuit, UsageEvent } from './shared/usage';
 import type { Task } from './shared/types';
 import type { PulseSnapshot } from './shared/pulse';
 import { connectionProject, taskBrainOf } from './main/brain/context';
@@ -109,7 +109,7 @@ import {
   type TokenMigration,
 } from './main/migrate/tokens';
 import { budgetMonth, VENDORS, type Vendor } from './shared/budget';
-import { sleep } from './main/async';
+import { sleep, withTimeout } from './main/async';
 import { BudgetService, inShellieFor } from './main/budget/BudgetService';
 import { effectiveBudget } from './main/budget/serverBudgets';
 import { BudgetStore } from './main/budget/BudgetStore';
@@ -166,6 +166,27 @@ import { ClaudeRetheme } from './main/services/ClaudeRetheme';
 import { TerminalManager } from './main/services/TerminalManager';
 import { PtyHostClient } from './main/ptyHost/client';
 import { utilityPtyHost } from './main/ptyHost/utility';
+import { TerminalHostClient } from './main/terminalHost/client';
+import { terminalHostLocation } from './main/terminalHost/endpoint';
+import {
+  hostLauncher,
+  pruneHostCopies,
+  removeStaleFiles,
+} from './main/terminalHost/launch';
+import { processAlive } from './main/terminalHost/pidFile';
+import {
+  createQuitFlow,
+  questionParent,
+  quitAction,
+  quitQuestion,
+  stopHostForUninstall,
+  stopHostWhenIdle,
+} from './main/terminalHost/quit';
+import { reattach } from './main/terminalHost/reattach';
+import {
+  takeBackUsagePort,
+  takeBackUsagePortOnConnect,
+} from './main/terminalHost/usagePort';
 import { TerminalFailures } from './main/services/TerminalFailures';
 import { CopilotFileTailer } from './main/usage/CopilotFileTailer';
 import { ActivityTracker } from './main/time/ActivityTracker';
@@ -226,7 +247,25 @@ import { migrateOnboarding } from './main/onboardingMigration';
 import { createWhatsNew, seenAtBoot } from './main/releaseNotes';
 import { folderPaths, userDataOverride } from './main/paths';
 
-if (started) app.quit();
+/** Windows uninstall: the terminal host is stopped and its folder removed before Shellie quits (before-quit waits). */
+let uninstalling: Promise<void> | null = null;
+if (
+  started &&
+  process.platform === 'win32' &&
+  process.argv.includes('--squirrel-uninstall')
+) {
+  uninstalling = stopHostForUninstall({
+    files: terminalHostLocation({
+      userData: app.getPath('userData'),
+      packaged: app.isPackaged,
+      platform: process.platform,
+      env: process.env,
+    }).files,
+  }).finally(() => {
+    uninstalling = null;
+    app.quit();
+  });
+} else if (started) app.quit();
 
 // Dev only (ignored when packaged): SHELLIE_USER_DATA points the app at a separate data folder (a fresh profile);
 // set before anything reads it.
@@ -371,15 +410,70 @@ function openJoinLink(link: string): void {
   w.show();
   w.focus();
 }
-/** Starts terminals and headless brain jobs in a utility process, so a slow Windows spawn never blocks main (#271). */
+/** Runs headless brain jobs in a utility process, so a slow Windows spawn never blocks main (#271). */
 const ptyHost = new PtyHostClient(
   utilityPtyHost(path.join(__dirname, 'ptyHost.cjs')),
 );
-const terminals = new TerminalManager(ptyHost);
+/**
+ * The terminal host's folder (runtime copies, token, pid, spool and log; local app data on a packaged Windows app) and
+ * its socket, token and pid files; a dev app has its own host, apart from the installed app's.
+ */
+const { root: terminalHostDir, files: terminalHostFiles } =
+  terminalHostLocation({
+    userData: app.getPath('userData'),
+    packaged: app.isPackaged,
+    platform: process.platform,
+    env: process.env,
+  });
+let terminalHostLauncher: ReturnType<typeof hostLauncher> | null = null;
+const launchTerminalHost = () =>
+  (terminalHostLauncher ??= hostLauncher({
+    platform: createPlatform(),
+    packaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    appDir: app.getAppPath(),
+    userData: app.getPath('userData'),
+    hostDir: terminalHostDir,
+  }));
+/**
+ * Terminals run in the terminal host, a detached process that outlives the app, so they keep running over an update
+ * or restart and are picked up again at launch. It is started on the first spawn.
+ */
+const terminalHost = new TerminalHostClient({
+  files: terminalHostFiles,
+  launch: async () => {
+    try {
+      await launchTerminalHost()();
+    } catch (e) {
+      telemetry.event('terminalHost.connectFailed', {
+        reason: (e as { code?: string }).code ?? 'spawnFailed',
+      });
+      throw e;
+    }
+    telemetry.event('terminalHost.started');
+  },
+  onStartTimeout: () =>
+    telemetry.event('terminalHost.connectFailed', { reason: 'timeout' }),
+});
+const terminals = new TerminalManager(terminalHost);
+/** How long the launch waits for the terminal host before the window opens without its terminals. */
+const REATTACH_TIMEOUT_MS = 5000;
+/** How long the launch keeps trying the usage port while the terminal host lets go of it. */
+const RECEIVER_RETRY_MS = 3000;
 /** How long after a terminal's exit its output is read for a diagnosis (late ConPTY output, #109). */
 const EXIT_SETTLE_MS = 150;
 const DOT = String.fromCharCode(0xb7);
 let stopUsage: () => void = () => {};
+/** Set when Restart to update quits: the terminals keep running, nothing is asked. */
+let updateRestart = false;
+/** The terminals' end on quit (killed, or handed to the terminal host); will-quit waits for it, at most 3 s. */
+let terminalsQuit: Promise<unknown> | null = null;
+/** Set in boot: the quit setting, storing the question's answer, and handing the terminals to the terminal host. */
+let quitHooks: {
+  setting(): TerminalsOnQuit;
+  remember(choice: 'keep' | 'stop'): Promise<void>;
+  handOver(): Promise<void>;
+} | null = null;
 /** Ends the time tracking timers and closes the open intervals (on quit). */
 let stopTime: () => void = () => {};
 let stopBudget: () => void = () => {};
@@ -861,7 +955,8 @@ async function boot(): Promise<void> {
         console.error('[attention] could not write the OpenCode plugin', err),
       );
     // `shellie run` for agents: a token per task per launch, and the shim first on agent tabs' PATH.
-    const runs = new RunHub();
+    // An agent that outlived a restart in an adopted terminal still holds its old token.
+    const runs = new RunHub({ held: () => terminals.heldTokens().run });
     const shimDir = path.join(userData, 'bin');
     let shimsReady = false;
     const shimsWritten = writeShims(shimDir)
@@ -1012,7 +1107,12 @@ async function boot(): Promise<void> {
       (points) => {
         for (const p of points) keep(time.addClaudeActive(p));
       },
-      { token: attentionToken, onSignal: (id, s) => attention.signal(id, s) },
+      {
+        // Agents in terminals adopted after a restart still hold an earlier launch's token.
+        tokens: () =>
+          new Set([attentionToken, ...terminals.heldTokens().attention]),
+        onSignal: (id, s) => attention.signal(id, s),
+      },
       runs,
     );
     const copilot = new CopilotFileTailer(
@@ -1451,6 +1551,7 @@ async function boot(): Promise<void> {
     /** The tasks as the last `tasks:changed` left them, to tell which repos' tasks changed. */
     const tasksSeen: Parameters<typeof changedTaskRepos>[0] = new Map();
     const handlers = createHandlers({
+      markUpdateRestart: (on) => (updateRestart = on),
       dreams: dreamApi,
       opencodeModelsRead: (m) => dreamModels.seen(m),
       pulseReady: (f, snapshot) => {
@@ -1697,16 +1798,28 @@ async function boot(): Promise<void> {
       },
     });
     registerIpc(ipcMain, trackHandlerFailures(handlers, telemetry), isMainPage);
-    reporter.step(
-      `Starting usage receiver 127.0.0.1:${settings.get().receiverPort}`,
-    );
     lap('handlersMs');
-    const receiverStarted = await receiver.start(settings.get().receiverPort);
     copilot.start();
-    lap('receiverMs');
     stopUsage = () => {
       copilot.stop();
       void receiver.stop();
+    };
+    quitHooks = {
+      setting: () => settings.get().terminalsOnQuit,
+      remember: (choice) =>
+        settings
+          .update((cur) => ({ ...cur, terminalsOnQuit: choice }))
+          .then(() => undefined),
+      handOver: async () => {
+        // The receiver has let go of the port (stopUsage runs first); the host binds it, retrying until it is free.
+        // The tokens are read before detachAll forgets the terminals that hold them.
+        const sent = terminalHost.takePort(settings.get().receiverPort, [
+          attentionToken,
+          ...terminals.heldTokens().attention,
+        ]);
+        await Promise.race([sent, sleep(1000)]);
+        terminals.detachAll();
+      },
     };
     terminals.on('data', (id, data) =>
       broadcast('terminal:data', { id, data }),
@@ -1788,6 +1901,54 @@ async function boot(): Promise<void> {
       }
     };
 
+    // Before the window loads: the terminals that kept running while Shellie was away are its tabs' again.
+    reporter.step('Picking up running terminals');
+    await removeStaleFiles(terminalHostFiles, processAlive);
+    await reattach({
+      client: terminalHost,
+      terminals,
+      // Open tabs and brain terminals; a closed tab is not running.
+      claimed: (id) =>
+        store.state.tasks.some((t) => t.terminals.some((d) => d.id === id)) ||
+        brains.list().some((b) => b.terminal?.id === id),
+      timeoutMs: REATTACH_TIMEOUT_MS,
+      track: (event, props) => telemetry.event(event, props),
+    });
+    lap('reattachMs');
+    // After the reattach (the host connection): agents kept sending usage to the port while Shellie was away, and
+    // the host spooled it. It lets go of the port, the receiver binds it, then replays what was spooled.
+    reporter.step(
+      `Starting usage receiver 127.0.0.1:${settings.get().receiverPort}`,
+    );
+    const usagePort = {
+      client: terminalHost,
+      receiver,
+      port: settings.get().receiverPort,
+      spoolDir: terminalHostFiles.spool,
+      retryMs: RECEIVER_RETRY_MS,
+      log: (line: string) => console.info(line),
+    };
+    const receiverStarted = await takeBackUsagePort(usagePort);
+    // A reattach that timed out leaves the host serving the port: take it back when the host connects again.
+    if (!receiverStarted.listening)
+      takeBackUsagePortOnConnect(usagePort, () =>
+        console.info('[usage] usage receiver listening after the host let go'),
+      );
+    lap('receiverMs');
+    // Runtime copies of earlier builds no host runs from any more; this build's copy stays. After a host launch in
+    // progress, so a copy it is making or just made is never taken for an old one. Packaged only: a dev app runs
+    // from no copy and may share user data with the installed app, whose idle copy it must not remove.
+    void (async () => {
+      if (!app.isPackaged) return;
+      await terminalHost.launchSettled();
+      await pruneHostCopies({
+        root: terminalHostDir,
+        keep: (await launchTerminalHost().currentCopyDir()) ?? '',
+        alive: processAlive,
+      });
+    })().catch((err) =>
+      console.error('[terminals] could not remove old host copies', err),
+    );
     reporter.step(
       `Checking Azure DevOps ${DOT} ${connections.list().length} connection(s)`,
     );
@@ -1995,18 +2156,58 @@ async function boot(): Promise<void> {
   }
 }
 
+/**
+ * The smoke check's pty goes through a terminal host of its own, in a temp user data folder: it proves the packaged
+ * runtime copies out, starts on plain Node and loads node-pty, without touching the user's host or terminals.
+ * Shut down and removed afterwards.
+ */
+async function smokeWithTerminalHost(): Promise<boolean> {
+  const userData = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-smoke-'));
+  // The folder as the app derives it, with the temp folder as local app data: on Windows the same layout, kept apart
+  // from the user's host.
+  const { root: hostDir, files } = terminalHostLocation({
+    userData,
+    packaged: app.isPackaged,
+    platform: process.platform,
+    env: { LOCALAPPDATA: userData },
+  });
+  const client = new TerminalHostClient({
+    files,
+    launch: hostLauncher({
+      platform: createPlatform(),
+      packaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+      appDir: app.getAppPath(),
+      userData,
+      hostDir,
+    }),
+    // A cold CI runner can take a while to copy the runtime and start Node.
+    connectTimeoutMs: 15_000,
+  });
+  try {
+    return await runSmoke({
+      terminals: new TerminalManager(client),
+      platform: createPlatform(),
+      log: (line) => console.error(line),
+      openCode: openCodeRemote.reader(openCodeDbPath()),
+    });
+  } finally {
+    const closed = client.closed();
+    await client.shutdown();
+    await withTimeout(closed, 5000, () =>
+      console.error('smoke: the terminal host did not close'),
+    );
+    await fs
+      .rm(userData, { recursive: true, force: true, maxRetries: 5 })
+      .catch(() => undefined);
+  }
+}
+
 if (process.env.SHELLIE_SMOKE === '1') {
   // Packaged-app smoke check for CI: one pty, then exit. No window, no stores, no single-instance lock.
   app
     .whenReady()
-    .then(() =>
-      runSmoke({
-        terminals,
-        platform: createPlatform(),
-        log: (line) => console.error(line),
-        openCode: openCodeRemote.reader(openCodeDbPath()),
-      }),
-    )
+    .then(smokeWithTerminalHost)
     .then((ok) => {
       if (ok) console.log('SHELLIE_SMOKE_OK');
       app.exit(ok ? 0 : 1);
@@ -2071,15 +2272,79 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-app.on('before-quit', () => {
+/** Asks whether the running terminals keep running after the quit; "Don't ask again" stores the answer. */
+async function askAboutTerminals(running: number): Promise<'keep' | 'stop'> {
+  const options = {
+    type: 'question' as const,
+    ...quitQuestion(running),
+    defaultId: 0,
+    // Escape keeps them: nothing is lost that way.
+    cancelId: 0,
+    noLink: true,
+  };
+  const parent = questionParent(mainWindow);
+  try {
+    const r = parent
+      ? await dialog.showMessageBox(parent, options)
+      : await dialog.showMessageBox(options);
+    const choice = r.response === 1 ? 'stop' : 'keep';
+    if (r.checkboxChecked)
+      await quitHooks
+        ?.remember(choice)
+        .catch((e) => console.error('[quit] could not save the answer', e));
+    return choice;
+  } catch (e) {
+    console.error('[quit] could not ask about the terminals', e);
+    return 'keep';
+  }
+}
+
+/** Ends the terminals as decided: handed to the terminal host (they keep running), or killed and waited for. */
+function endTerminals(decision: 'keep' | 'stop'): Promise<unknown> | null {
+  if (decision === 'keep') {
+    if (quitHooks) return quitHooks.handOver();
+    terminals.detachAll();
+    return null;
+  }
+  const ids = terminals.ids();
+  // Waited for, so the kills reach the host before main exits.
+  const kills = Promise.all(ids.map((id) => terminals.kill(id)));
+  // Before boot finished nothing was handed to or taken from the host: leave it be.
+  if (!quitHooks) return ids.length ? kills : null;
+  // Then the host exits now instead of idling for ten minutes, unless it runs a terminal no tab took back.
+  return kills
+    .catch(() => undefined)
+    .then(() => stopHostWhenIdle(terminalHost))
+    .catch((e) => console.error('[quit] could not stop the terminal host', e));
+}
+
+const quitFlow = createQuitFlow({
+  decide: () => {
+    // Nothing runs while booting (or on a Squirrel event quit), so nothing is asked then.
+    const running = terminals
+      .ids()
+      .filter((id) => terminals.isRunning(id)).length;
+    const setting = quitHooks?.setting() ?? 'stop';
+    return { action: quitAction({ setting, running, updateRestart }), running };
+  },
+  ask: askAboutTerminals,
+  endTerminals,
+  quit: () => app.quit(),
+});
+
+app.on('before-quit', (e) => {
+  // The uninstall cleanup quits again once it is done.
+  if (uninstalling) return e.preventDefault();
+  if (!quitFlow.beforeQuit()) return e.preventDefault();
   // A running dream is stopped as on suspend; will-quit waits for it, at most 3 s.
   dreamsQuit ??= dreams?.quit(3000) ?? null;
   dreams?.stop();
   stopTime();
   docsWatcher.stopAll();
   gitDirWatcher.stopAll();
-  for (const id of terminals.ids()) terminals.kill(id);
+  // The receiver lets go of the port first, so a host keeping the terminals can take it.
   stopUsage();
+  terminalsQuit = quitFlow.end();
   stopBudget();
   stopLedger();
   stopBrains();
@@ -2093,7 +2358,10 @@ let quitHeld = false;
 app.on('will-quit', (e) => {
   // Hold the quit for the last time writes and one best-effort telemetry send (at most 2 s), then exit.
   const sendTelemetry = telemetry !== NoopTelemetry;
-  if (quitHeld || (!sendTelemetry && timeWrites.size === 0 && !dreamsQuit))
+  if (
+    quitHeld ||
+    (!sendTelemetry && timeWrites.size === 0 && !dreamsQuit && !terminalsQuit)
+  )
     return;
   quitHeld = true;
   e.preventDefault();
@@ -2107,7 +2375,8 @@ app.on('will-quit', (e) => {
       ...timeWrites,
       ...(sendTelemetry ? [telemetry.flush()] : []),
       ...(dreamsQuit ? [dreamsQuit] : []),
+      ...(terminalsQuit ? [terminalsQuit] : []),
     ]),
-    sleep(dreamsQuit ? 3000 : 2000),
+    sleep(dreamsQuit || terminalsQuit ? 3000 : 2000),
   ]).finally(() => app.exit(0));
 });

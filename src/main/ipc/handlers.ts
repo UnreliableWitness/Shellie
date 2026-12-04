@@ -513,6 +513,8 @@ export type Services = {
   expiryTimers?: ExpiryTimers;
   /** Stops the task's `shellie run` processes (RunHub.stopForTask) when Production ends or at Finish; `reason` is what the agent reads. */
   stopRuns?: (taskId: string, reason?: string) => void;
+  /** Marks the coming quit as an update restart (terminals are kept running, not stopped), or takes the mark back. */
+  markUpdateRestart?: (on: boolean) => void;
   /** Windows auto-update: the downloaded update and how to apply it. Absent in dev, on macOS and in tests. */
   update?: {
     pending(): PendingUpdate | null;
@@ -5367,7 +5369,12 @@ export function createHandlers(s: Services): Handlers {
         throw new Error('No update is ready to install');
       // The quit flushes telemetry (will-quit) while Squirrel's Update.exe waits to start the new version.
       tel.event('update.restart');
-      if (!s.update.install()) throw new Error('No update is ready to install');
+      // Marked before: the quit can begin inside install().
+      s.markUpdateRestart?.(true);
+      if (!s.update.install()) {
+        s.markUpdateRestart?.(false);
+        throw new Error('No update is ready to install');
+      }
     },
     'app:whatsNew': async () => (await s.whatsNew?.get()) ?? null,
     'app:info': async () => ({

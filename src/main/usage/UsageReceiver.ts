@@ -4,6 +4,8 @@ import {
   type Server,
   type ServerResponse,
 } from 'node:http';
+import { readdir, readFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { z } from 'zod';
 import {
@@ -12,15 +14,47 @@ import {
   type AttentionSignal,
 } from '../../shared/attention';
 import type { UsageEvent } from '../../shared/usage';
+import { mapLimit } from '../async';
 import { RUN_EXIT, type RunHub } from '../secrets/RunHub';
 import { perf } from '../telemetry/perf';
+import { tokenIn } from '../tokens';
 import {
   type ClaudeActive,
   parseClaudeActiveTime,
   parseClaudeLogs,
 } from './otlp';
+import { header, listenWithRetry, USAGE_BODY_LIMIT } from './wire';
 
-const LIMIT = 5 * 1024 * 1024;
+/** A request the terminal host spooled while Shellie was away (see `terminalHost/spool.ts`). */
+export const SpooledSchema = z.object({
+  path: z.string(),
+  contentType: z.string().optional(),
+  contentEncoding: z.string().optional(),
+  /** base64 */
+  body: z.string(),
+  /** When the spool took it (ms); the file names sort by it. */
+  at: z.number().optional(),
+});
+export type SpooledRequest = z.infer<typeof SpooledSchema>;
+
+/** The terminal a spooled attention signal is for; null for anything else (or a body that does not say). */
+function signalTerminal(r: SpooledRequest): string | null {
+  if (r.path !== '/v1/attention') return null;
+  try {
+    const id = (
+      JSON.parse(Buffer.from(r.body, 'base64').toString('utf8')) as {
+        terminalId?: unknown;
+      }
+    ).terminalId;
+    return typeof id === 'string' ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+const isJson = (contentType: string | undefined) =>
+  (contentType ?? '').toLowerCase().startsWith('application/json');
+
 /** A `shellie run` request is a name and its arguments. */
 const RUN_LIMIT = 1024 * 1024;
 
@@ -48,8 +82,9 @@ export class UsageReceiver {
   constructor(
     private readonly onEvents: (events: UsageEvent[]) => void,
     private readonly onActiveTime?: (points: ClaudeActive[]) => void,
+    /** `tokens`: this launch's attention token and the old ones running terminals still hold. */
     private readonly attention?: {
-      token: string;
+      tokens(): Set<string>;
       onSignal: (terminalId: string, s: AttentionSignal) => boolean;
     },
     private readonly runs?: RunRoute,
@@ -59,25 +94,26 @@ export class UsageReceiver {
     return this.current;
   }
 
-  async start(port: number): Promise<Status> {
+  /** `retryMs`: keep trying a port in use this long (the terminal host is letting go of it). */
+  async start(port: number, o: { retryMs?: number } = {}): Promise<Status> {
     await this.stop();
     const server = createServer((req, res) => this.handle(req, res));
-    this.current = await new Promise<Status>((resolve) => {
-      server.once('error', (e: NodeJS.ErrnoException) => {
-        resolve({
-          listening: false,
-          port,
-          error:
-            e.code === 'EADDRINUSE'
-              ? `Port ${port} is in use by another program`
-              : e.message,
-        });
-      });
-      server.listen(port, '127.0.0.1', () =>
-        resolve({ listening: true, port, error: null }),
-      );
-    });
-    this.server = this.current.listening ? server : null;
+    const e = await listenWithRetry(server, port, o.retryMs ?? 0);
+    if (e === null) {
+      this.server = server;
+      this.current = { listening: true, port, error: null };
+    } else {
+      const inUse = e !== 'stopped' && e.code === 'EADDRINUSE';
+      this.current = {
+        listening: false,
+        port,
+        error: inUse
+          ? `Port ${port} is in use by another program`
+          : e === 'stopped'
+            ? null
+            : e.message,
+      };
+    }
     return this.current;
   }
 
@@ -88,13 +124,14 @@ export class UsageReceiver {
     if (s) await new Promise<void>((resolve) => s.close(() => resolve()));
   }
 
+  /** Refuses what it can before the body is read, then reads the body and processes it. */
   private handle(req: IncomingMessage, res: ServerResponse): void {
-    const reply = (status: number, body = '{}') => {
+    const reply = (status: number) => {
       if (res.headersSent) return;
       res.writeHead(status, { 'content-type': 'application/json' });
-      res.end(body);
+      res.end('{}');
     };
-    const path = (req.url ?? '').split('?')[0];
+    const path = (req.url ?? '').split('?')[0]!;
     // Metric `usage.receive.ms`: a refused post (400, 413, 415, 500) is AI usage that was not priced.
     const t0 = performance.now();
     res.once('finish', () => {
@@ -109,32 +146,22 @@ export class UsageReceiver {
     });
     if (path === '/v1/run' && this.runs !== undefined)
       return this.handleRun(req, res, this.runs);
-    const isAttention =
-      path === '/v1/attention' && this.attention !== undefined;
-    if (!isAttention && path !== '/v1/logs' && path !== '/v1/metrics')
-      return reply(404);
-    if (req.method !== 'POST') return reply(405);
-    if (
-      isAttention &&
-      req.headers['x-shellie-token'] !== this.attention!.token
-    ) {
+    const headers = {
+      contentType: header(req.headers['content-type']),
+      contentEncoding: header(req.headers['content-encoding']),
+      token: header(req.headers['x-shellie-token']),
+    };
+    const refused = this.refuse(path, req.method, headers);
+    if (refused !== null) {
       req.resume();
-      return reply(403);
-    }
-    if (
-      !(req.headers['content-type'] ?? '')
-        .toLowerCase()
-        .startsWith('application/json')
-    ) {
-      req.resume();
-      return reply(415);
+      return reply(refused);
     }
     const chunks: Buffer[] = [];
     let size = 0;
     let tooBig = false;
     req.on('data', (c: Buffer) => {
       size += c.length;
-      if (size > LIMIT) {
+      if (size > USAGE_BODY_LIMIT) {
         tooBig = true;
         reply(413);
         req.destroy();
@@ -144,53 +171,151 @@ export class UsageReceiver {
     });
     req.on('end', () => {
       if (tooBig) return;
-      if (isAttention) {
-        let body: ReturnType<typeof AttentionPostSchema.parse>;
-        try {
-          body = AttentionPostSchema.parse(
-            JSON.parse(Buffer.concat(chunks).toString('utf8')),
-          );
-        } catch {
-          return reply(400);
-        }
-        const { terminalId, state, kind } = body;
-        const message = body.message ? clampMessage(body.message) : '';
-        const known = this.attention!.onSignal(terminalId, {
-          state,
-          ...(kind ? { kind } : {}),
-          ...(message ? { message } : {}),
-        });
-        return reply(known ? 200 : 404);
-      }
-      let events: UsageEvent[] = [];
-      let skipped = 0;
-      let active: ClaudeActive[] = [];
-      try {
-        let buf = Buffer.concat(chunks);
-        if ((req.headers['content-encoding'] ?? '').toLowerCase() === 'gzip')
-          buf = gunzipSync(buf, { maxOutputLength: LIMIT });
-        const doc: unknown = JSON.parse(buf.toString('utf8'));
-        if (path === '/v1/metrics') active = parseClaudeActiveTime(doc);
-        else ({ events, skipped } = parseClaudeLogs(doc));
-      } catch (e) {
-        const tooLarge =
-          (e as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE' ||
-          (e instanceof RangeError && /larger|size/i.test(e.message));
-        return reply(tooLarge ? 413 : 400);
-      }
-      if (skipped > 0)
-        console.warn(
-          `[usage] skipped ${skipped} api_request record(s) without a model or request id`,
-        );
-      try {
-        if (events.length > 0) this.onEvents(events);
-        if (active.length > 0) this.onActiveTime?.(active);
-      } catch (e) {
-        console.error('[usage] failed to handle usage data', e);
-        return reply(500);
-      }
-      reply(200);
+      reply(this.process(path, headers, Buffer.concat(chunks)));
     });
+  }
+
+  /** Whether this receiver takes posts on `path` (attention only when it has an attention route). */
+  private serves(path: string): boolean {
+    return (
+      path === '/v1/logs' ||
+      path === '/v1/metrics' ||
+      (path === '/v1/attention' && this.attention !== undefined)
+    );
+  }
+
+  /**
+   * The status for a request refused before its body is read; null when the body decides. In this order: an
+   * unknown route is 404 whatever the method, then anything but POST is 405, then a wrong attention token 403, then
+   * a body that is not JSON 415.
+   */
+  private refuse(
+    path: string,
+    method: string | undefined,
+    headers: { contentType?: string; token?: string },
+  ): number | null {
+    if (!this.serves(path)) return 404;
+    if (method !== 'POST') return 405;
+    if (
+      path === '/v1/attention' &&
+      !tokenIn(headers.token, this.attention!.tokens())
+    )
+      return 403;
+    return isJson(headers.contentType) ? null : 415;
+  }
+
+  /**
+   * Handles one posted body (logs, metrics or attention) and answers the status for it. The route and the type are
+   * checked here too: a spooled request (`replay`) passed only the spool's checks, which have no type check, and an
+   * attention route may be gone. The token is not: the terminal host checked it when it spooled the request.
+   */
+  process(
+    path: string,
+    headers: { contentType?: string; contentEncoding?: string },
+    body: Buffer,
+  ): number {
+    if (!this.serves(path)) return 404;
+    if (!isJson(headers.contentType)) return 415;
+    if (body.length > USAGE_BODY_LIMIT) return 413;
+    if (path === '/v1/attention') {
+      let post: ReturnType<typeof AttentionPostSchema.parse>;
+      try {
+        post = AttentionPostSchema.parse(JSON.parse(body.toString('utf8')));
+      } catch {
+        return 400;
+      }
+      const { terminalId, state, kind } = post;
+      const message = post.message ? clampMessage(post.message) : '';
+      const known = this.attention!.onSignal(terminalId, {
+        state,
+        ...(kind ? { kind } : {}),
+        ...(message ? { message } : {}),
+      });
+      return known ? 200 : 404;
+    }
+    let events: UsageEvent[] = [];
+    let skipped = 0;
+    let active: ClaudeActive[] = [];
+    try {
+      let buf = body;
+      if ((headers.contentEncoding ?? '').toLowerCase() === 'gzip')
+        buf = gunzipSync(buf, { maxOutputLength: USAGE_BODY_LIMIT });
+      const doc: unknown = JSON.parse(buf.toString('utf8'));
+      if (path === '/v1/metrics') active = parseClaudeActiveTime(doc);
+      else ({ events, skipped } = parseClaudeLogs(doc));
+    } catch (e) {
+      const tooLarge =
+        (e as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE' ||
+        (e instanceof RangeError && /larger|size/i.test(e.message));
+      return tooLarge ? 413 : 400;
+    }
+    if (skipped > 0)
+      console.warn(
+        `[usage] skipped ${skipped} api_request record(s) without a model or request id`,
+      );
+    try {
+      if (events.length > 0) this.onEvents(events);
+      if (active.length > 0) this.onActiveTime?.(active);
+    } catch (e) {
+      console.error('[usage] failed to handle usage data', e);
+      return 500;
+    }
+    return 200;
+  }
+
+  /**
+   * Hands what the terminal host spooled while Shellie was away to `process`, in arrival order (the file names).
+   * All files are read first (32 at a time) and then applied in one synchronous loop, so nothing live comes between
+   * the spooled requests. Live attention that arrives during the read can still be overwritten by an older spooled
+   * signal for the same terminal, applied after it. Of the spooled attention only the last per terminal is applied
+   * (older ones would raise notifications that are over). A handled file is deleted, and so is one refused with a
+   * 4xx (it never succeeds); one that got a 500 stays for the next launch. `replayed` counts the handled ones,
+   * `failed` the kept.
+   */
+  async replay(dir: string): Promise<{ replayed: number; failed: number }> {
+    const names = (await readdir(dir).catch(() => [] as string[]))
+      .filter((n) => n.endsWith('.json'))
+      .sort();
+    const read = await mapLimit(names, 32, async (name) => {
+      const file = join(dir, name);
+      try {
+        const r = SpooledSchema.parse(JSON.parse(await readFile(file, 'utf8')));
+        return { file, r, terminal: signalTerminal(r) };
+      } catch {
+        return { file, r: null, terminal: null };
+      }
+    });
+    // The last spooled attention per terminal; the others are superseded.
+    const lastSignal = new Map<string, number>();
+    read.forEach(({ terminal }, i) => {
+      if (terminal !== null) lastSignal.set(terminal, i);
+    });
+    let replayed = 0;
+    let failed = 0;
+    const done: string[] = [];
+    // No awaits in this loop: nothing live comes between the spooled requests.
+    read.forEach(({ file, r, terminal }, i) => {
+      const status = !r
+        ? 400 // Unreadable: it never succeeds either.
+        : terminal !== null && lastSignal.get(terminal) !== i
+          ? 200 // Superseded by a later signal for its terminal.
+          : this.process(r.path, r, Buffer.from(r.body, 'base64'));
+      if (status >= 500) {
+        failed++;
+        return;
+      }
+      if (status < 400) replayed++;
+      done.push(file);
+    });
+    await Promise.all(
+      done.map((f) => rm(f, { force: true }).catch(() => undefined)),
+    );
+    const refused = done.length - replayed;
+    if (refused > 0)
+      console.warn(
+        `[usage] dropped ${refused} spooled request(s) refused on replay`,
+      );
+    return { replayed, failed };
   }
 
   /**

@@ -77,4 +77,13 @@ export interface Platform {
     line?: number,
     col?: number,
   ): Command;
+  /**
+   * Start a process that outlives the app (the terminal host): its own process group, no console window, no pipes
+   * back to the app, not waited for. `env` is the whole environment. Throws when the spawn fails at once.
+   */
+  spawnDetached(
+    file: string,
+    args: string[],
+    o: { cwd: string; env: Record<string, string> },
+  ): void;
 }
