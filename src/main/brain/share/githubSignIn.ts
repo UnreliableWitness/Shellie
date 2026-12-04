@@ -5,7 +5,14 @@
  */
 import { z } from 'zod';
 import { errorMessage } from '../../../shared/errors';
-import type { RepoProblem } from '../../../shared/githubApp';
+import type { BrainRepoSignIn } from '../../../shared/brain';
+import type {
+  GithubSignInState,
+  JoinGithub,
+  RepoProblem,
+} from '../../../shared/githubApp';
+import type { TelemetryProps } from '../../../shared/telemetry';
+import type { FlowEnd } from './githubDeviceFlow';
 import {
   TokenUnavailableError,
   type TokenCrypto,
@@ -186,6 +193,154 @@ export function githubApi(fetchFn: typeof fetch = fetch): GithubApi {
         throw new Error(
           `The invitation could not be accepted (GitHub answered ${res.status}). Accept it on github.com/notifications instead.`,
         );
+    },
+  };
+}
+
+/** The store and the API, as joining and syncing use them. */
+export type GithubAccess = {
+  store: Pick<GithubSignInStore, 'user' | 'token' | 'set' | 'clear'>;
+  api: GithubApi;
+};
+
+/**
+ * What a join preview says about Shellie's GitHub sign-in for a github.com repo, given what the sign-in search
+ * found; null when another sign-in opens the repo (nothing to say). `blocked`: the person cannot join yet.
+ * A read-only account is caught here: `git ls-remote` opens for it, the first push would not.
+ */
+export async function joinGithubInfo(
+  gh: Pick<GithubAccess, 'api'> & {
+    store: Pick<GithubSignInStore, 'user' | 'token' | 'clear'>;
+  },
+  repo: { owner: string; name: string },
+  found:
+    | { needsToken: true; shellieUser?: string }
+    | { needsToken?: false; signIn: BrainRepoSignIn | null },
+): Promise<{ info: JoinGithub; blocked: boolean } | null> {
+  if (!found.needsToken) {
+    if (found.signIn?.kind !== 'shellie') return null;
+    const user = found.signIn.user;
+    const token = await gh.store.token().catch(() => null);
+    const p = token ? await gh.api.diagnose(token, repo) : null;
+    return p?.kind === 'readOnly'
+      ? { info: { user, problem: p }, blocked: true }
+      : { info: { user }, blocked: false };
+  }
+  const user = found.shellieUser ?? gh.store.user();
+  if (!user) return { info: { user: null }, blocked: true };
+  const token = await gh.store.token().catch(() => null);
+  const p: RepoProblem = token
+    ? await gh.api.diagnose(token, repo)
+    : { kind: 'signedOut' };
+  if (p.kind === 'signedOut') {
+    await gh.store.clear();
+    return { info: { user: null }, blocked: true };
+  }
+  return {
+    info: {
+      user,
+      problem:
+        p.kind === 'ok'
+          ? {
+              kind: 'failed',
+              message: `GitHub says ${user} can open this repo, but git could not. Try again in a moment.`,
+            }
+          : p,
+    },
+    blocked: true,
+  };
+}
+
+export type GithubSignInDeps = GithubAccess & {
+  flow: {
+    start(): Promise<{
+      userCode: string;
+      verificationUri: string;
+      finished: Promise<FlowEnd>;
+    }>;
+    cancel(): void;
+  };
+  openExternal: (url: string) => Promise<void>;
+  broadcast: (state: GithubSignInState) => void;
+  event: (name: string, props?: TelemetryProps) => void;
+};
+
+export type GithubSignIn = GithubAccess & {
+  /** Asks GitHub a code, opens its page in the browser and follows the flow; states go out by `broadcast`. */
+  start(): Promise<{ userCode: string; verificationUri: string }>;
+  cancel(): void;
+  /** The waiting flow's page once more (the person closed the tab). */
+  openPage(): Promise<void>;
+  /** Forgets the sign-in on this machine; GitHub keeps the grant until the person revokes it there. */
+  signOut(): Promise<void>;
+  acceptInvitation(invitationId: number): Promise<void>;
+};
+
+/** Only GitHub's own pages are opened: the address comes from a network answer. */
+const isGithubPage = (url: string): boolean =>
+  /^https:\/\/github\.com\//i.test(url);
+
+/** The sign-in as the IPC handlers drive it. The token stays in main: states and events never carry it. */
+export function createGithubSignIn(d: GithubSignInDeps): GithubSignIn {
+  /** The waiting flow: its number tells a stale end from the current one. */
+  let run = 0;
+  let page: string | null = null;
+  const end = (state: GithubSignInState, outcome: string) => {
+    page = null;
+    d.broadcast(state);
+    d.event('brain.githubSignIn', { outcome });
+  };
+  const open = async (url: string) => {
+    if (isGithubPage(url)) await d.openExternal(url).catch(() => undefined);
+  };
+  return {
+    store: d.store,
+    api: d.api,
+    start: async () => {
+      const mine = ++run;
+      const s = await d.flow.start();
+      if (mine !== run) throw new Error('The sign-in was started again');
+      page = s.verificationUri;
+      await open(s.verificationUri);
+      d.broadcast({
+        state: 'waiting',
+        userCode: s.userCode,
+        verificationUri: s.verificationUri,
+      });
+      void s.finished.then(async (e) => {
+        if (mine !== run) return;
+        if (!('token' in e)) {
+          end(e, e.state);
+          return;
+        }
+        try {
+          const user = await d.api.login(e.token);
+          if (!user) throw new Error('GitHub did not say who signed in');
+          if (mine !== run) return;
+          await d.store.set(user, e.token);
+          end({ state: 'done', user }, 'done');
+        } catch (err) {
+          end({ state: 'failed', message: errorMessage(err) }, 'failed');
+        }
+      });
+      return { userCode: s.userCode, verificationUri: s.verificationUri };
+    },
+    cancel: () => {
+      if (!page) return;
+      run += 1;
+      d.flow.cancel();
+      end({ state: 'cancelled' }, 'cancelled');
+    },
+    openPage: async () => {
+      if (page) await open(page);
+    },
+    signOut: async () => {
+      await d.store.clear();
+    },
+    acceptInvitation: async (invitationId) => {
+      const token = await d.store.token();
+      if (!token) throw new Error('Sign in to GitHub first');
+      await d.api.accept(token, invitationId);
     },
   };
 }

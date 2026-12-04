@@ -1,8 +1,15 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { githubApi, GithubSignInStore } from './githubSignIn';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { GithubSignInState, RepoProblem } from '../../../shared/githubApp';
+import type { FlowEnd } from './githubDeviceFlow';
+import {
+  createGithubSignIn,
+  githubApi,
+  GithubSignInStore,
+  joinGithubInfo,
+} from './githubSignIn';
 
 const crypto = {
   available: async () => true,
@@ -232,6 +239,238 @@ describe('githubApi', () => {
     const g = api({ 'PATCH /user/repository_invitations/42': { status: 404 } });
     await expect(g.api.accept('t', 42)).rejects.toThrow(
       /could not be accepted/,
+    );
+  });
+});
+
+/** A store in memory, and an API that answers `diagnose` with `problem`. */
+function signedIn(user: string | null, problem: RepoProblem = { kind: 'ok' }) {
+  let u = user;
+  const asked: string[] = [];
+  return {
+    asked,
+    gh: {
+      store: {
+        user: () => u,
+        token: async () => (u ? 'gho_secret' : null),
+        set: async (name: string) => void (u = name),
+        clear: async () => void (u = null),
+      },
+      api: {
+        login: async () => 'maxime-x' as string | null,
+        diagnose: async (token: string) => {
+          asked.push(token);
+          return problem;
+        },
+        accept: vi.fn(async () => undefined),
+      },
+    },
+  };
+}
+
+describe('joinGithubInfo', () => {
+  const nothingOpens = (shellieUser?: string) => ({
+    needsToken: true as const,
+    tried: [],
+    ...(shellieUser ? { shellieUser } : {}),
+  });
+
+  it('offers the sign-in when nobody is signed in', async () => {
+    const s = signedIn(null);
+    expect(await joinGithubInfo(s.gh, repo, nothingOpens())).toEqual({
+      info: { user: null },
+      blocked: true,
+    });
+    expect(s.asked).toEqual([]);
+  });
+
+  it('a stored account without access is named with noAccess', async () => {
+    const s = signedIn('maxime-x', { kind: 'noAccess' });
+    expect(await joinGithubInfo(s.gh, repo, nothingOpens('maxime-x'))).toEqual({
+      info: { user: 'maxime-x', problem: { kind: 'noAccess' } },
+      blocked: true,
+    });
+  });
+
+  it('a waiting invitation is on the preview', async () => {
+    const invited = {
+      kind: 'invited',
+      invitationId: 42,
+      inviter: 'dries',
+    } as const;
+    const s = signedIn('maxime-x', invited);
+    expect(
+      (await joinGithubInfo(s.gh, repo, nothingOpens('maxime-x')))?.info,
+    ).toEqual({ user: 'maxime-x', problem: invited });
+  });
+
+  it('a dead sign-in is cleared and the button comes back', async () => {
+    const s = signedIn('maxime-x', { kind: 'signedOut' });
+    expect(await joinGithubInfo(s.gh, repo, nothingOpens('maxime-x'))).toEqual({
+      info: { user: null },
+      blocked: true,
+    });
+    expect(s.gh.store.user()).toBeNull();
+  });
+
+  it('says so when GitHub lets the account in and git still does not', async () => {
+    const s = signedIn('maxime-x', { kind: 'ok' });
+    const got = await joinGithubInfo(s.gh, repo, nothingOpens('maxime-x'));
+    expect(got?.info.problem).toMatchObject({ kind: 'failed' });
+  });
+
+  it('a read-only account does not reach Join', async () => {
+    const s = signedIn('maxime-x', { kind: 'readOnly' });
+    expect(
+      await joinGithubInfo(s.gh, repo, {
+        signIn: { kind: 'shellie', user: 'maxime-x' },
+      }),
+    ).toEqual({
+      info: { user: 'maxime-x', problem: { kind: 'readOnly' } },
+      blocked: true,
+    });
+  });
+
+  it('an account that can push goes on to Join, named', async () => {
+    const s = signedIn('maxime-x', { kind: 'ok' });
+    expect(
+      await joinGithubInfo(s.gh, repo, {
+        signIn: { kind: 'shellie', user: 'maxime-x' },
+      }),
+    ).toEqual({ info: { user: 'maxime-x' }, blocked: false });
+  });
+
+  it('a check that could not run does not stop a join git can do', async () => {
+    const s = signedIn('maxime-x', { kind: 'failed', message: 'offline' });
+    expect(
+      await joinGithubInfo(s.gh, repo, {
+        signIn: { kind: 'shellie', user: 'maxime-x' },
+      }),
+    ).toEqual({ info: { user: 'maxime-x' }, blocked: false });
+  });
+
+  it('says nothing when another sign-in opens the repo', async () => {
+    const s = signedIn('maxime-x');
+    expect(await joinGithubInfo(s.gh, repo, { signIn: null })).toBeNull();
+    expect(
+      await joinGithubInfo(s.gh, repo, {
+        signIn: { kind: 'gh', user: 'work' },
+      }),
+    ).toBeNull();
+    expect(s.asked).toEqual([]);
+  });
+});
+
+describe('createGithubSignIn', () => {
+  /** A flow whose end the test decides. */
+  function setup(user: string | null = null) {
+    const s = signedIn(user);
+    const ends: ((e: FlowEnd) => void)[] = [];
+    const flow = {
+      start: vi.fn(async () => ({
+        userCode: 'AB12-CD34',
+        verificationUri: 'https://github.com/login/device',
+        finished: new Promise<FlowEnd>((r) => ends.push(r)),
+      })),
+      cancel: vi.fn(),
+    };
+    const opened: string[] = [];
+    const states: GithubSignInState[] = [];
+    const events: [string, unknown][] = [];
+    const signIn = createGithubSignIn({
+      flow,
+      store: s.gh.store,
+      api: s.gh.api,
+      openExternal: async (url) => void opened.push(url),
+      broadcast: (st) => states.push(st),
+      event: (n, p) => events.push([n, p]),
+    });
+    const settle = () => new Promise((r) => setTimeout(r, 0));
+    return { s, flow, ends, opened, states, events, signIn, settle };
+  }
+
+  it('start opens the page and done follows a token', async () => {
+    const t = setup();
+    expect(await t.signIn.start()).toEqual({
+      userCode: 'AB12-CD34',
+      verificationUri: 'https://github.com/login/device',
+    });
+    expect(t.opened).toEqual(['https://github.com/login/device']);
+    t.ends[0]({ token: 'gho_new' });
+    await t.settle();
+    expect(t.s.gh.store.user()).toBe('maxime-x');
+    expect(t.states).toEqual([
+      {
+        state: 'waiting',
+        userCode: 'AB12-CD34',
+        verificationUri: 'https://github.com/login/device',
+      },
+      { state: 'done', user: 'maxime-x' },
+    ]);
+    expect(t.events).toEqual([['brain.githubSignIn', { outcome: 'done' }]]);
+    expect(JSON.stringify([t.states, t.events])).not.toContain('gho_new');
+  });
+
+  it('a cancelled flow saves nothing', async () => {
+    const t = setup();
+    await t.signIn.start();
+    t.signIn.cancel();
+    expect(t.flow.cancel).toHaveBeenCalled();
+    // The token arrives after the person walked away.
+    t.ends[0]({ token: 'gho_late' });
+    await t.settle();
+    expect(t.s.gh.store.user()).toBeNull();
+    expect(t.states.at(-1)).toEqual({ state: 'cancelled' });
+    expect(t.events).toEqual([
+      ['brain.githubSignIn', { outcome: 'cancelled' }],
+    ]);
+  });
+
+  it('tells how a flow ended', async () => {
+    const t = setup();
+    await t.signIn.start();
+    t.ends[0]({ state: 'expired' });
+    await t.settle();
+    expect(t.states.at(-1)).toEqual({ state: 'expired' });
+    expect(t.events).toEqual([['brain.githubSignIn', { outcome: 'expired' }]]);
+  });
+
+  it('fails with words when the sign-in cannot be saved', async () => {
+    const t = setup();
+    t.s.gh.store.set = async () => {
+      throw new Error('Token encryption is not available on this machine');
+    };
+    await t.signIn.start();
+    t.ends[0]({ token: 'gho_new' });
+    await t.settle();
+    expect(t.states.at(-1)).toEqual({
+      state: 'failed',
+      message: 'Token encryption is not available on this machine',
+    });
+  });
+
+  it('opens the page again only while a flow waits', async () => {
+    const t = setup();
+    await t.signIn.openPage();
+    expect(t.opened).toEqual([]);
+    await t.signIn.start();
+    await t.signIn.openPage();
+    expect(t.opened).toHaveLength(2);
+  });
+
+  it('signs out on this machine', async () => {
+    const t = setup('maxime-x');
+    await t.signIn.signOut();
+    expect(t.s.gh.store.user()).toBeNull();
+  });
+
+  it('accepts an invitation as the signed-in account, and refuses without one', async () => {
+    const t = setup('maxime-x');
+    await t.signIn.acceptInvitation(42);
+    expect(t.s.gh.api.accept).toHaveBeenCalledWith('gho_secret', 42);
+    await t.signIn.signOut();
+    await expect(t.signIn.acceptInvitation(42)).rejects.toThrow(
+      /Sign in to GitHub first/,
     );
   });
 });

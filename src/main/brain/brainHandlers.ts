@@ -32,6 +32,7 @@ import {
 } from '../../shared/brainAsk';
 import type { Events, Handlers } from '../../shared/ipc';
 import type { TelemetryProps } from '../../shared/telemetry';
+import type { GithubSignIn } from './share/githubSignIn';
 import { dayKey } from '../../shared/time';
 import type { Connection, Repo, Task } from '../../shared/types';
 import { taskConnectionId } from '../../shared/workspaces';
@@ -159,6 +160,11 @@ type BrainChannels =
   | 'brain:join'
   | 'brain:discover'
   | 'brain:pendingJoin'
+  | 'brain:githubSignIn:start'
+  | 'brain:githubSignIn:cancel'
+  | 'brain:githubSignIn:openPage'
+  | 'brain:githubSignIn:signOut'
+  | 'brain:githubSignIn:acceptInvitation'
   | 'brain:sources'
   | 'brain:counts'
   | 'brain:files'
@@ -208,6 +214,8 @@ export type BrainHandlerDeps = {
   home: Pick<BrainHomeStore, 'get' | 'save' | 'remove' | 'token'>;
   /** How git signs in to a brain's repo on GitHub or another host; absent: only as the machine's git does. */
   signIn?: RepoSignInDeps;
+  /** Shellie's own sign-in to GitHub (createGithubSignIn); absent: not offered (no GitHub app in this build, tests). */
+  github?: GithubSignIn;
   /** Converts pictures in formats the agent cannot view (createRasterizer); absent in tests. */
   rasterize?: Rasterize;
   git: GitClient;
@@ -590,7 +598,13 @@ export function createBrainHandlers(
     installId: myInstall,
     ado: d.ado,
     signIn: d.signIn,
+    github: d.github,
     now: d.now,
+  };
+  /** Shellie's GitHub sign-in, or the words for a build that has none. */
+  const github = (): GithubSignIn => {
+    if (!d.github) throw new Error("Shellie's GitHub sign-in is not set up");
+    return d.github;
   };
   const shareDeps: ShareDeps = {
     brains: d.brains,
@@ -1152,7 +1166,18 @@ export function createBrainHandlers(
       keeperChange(id, (dir, me) => handOver(d.git, dir, me, target)),
     'brain:takeOver': (id) =>
       keeperChange(id, (dir, me) => takeOver(d.git, dir, me, now())),
-    'brain:previewJoin': (link, pat) => previewJoin(joinDeps, link, { pat }),
+    'brain:previewJoin': async (link, pat) => {
+      const p = await previewJoin(joinDeps, link, { pat });
+      const problem = p.github?.problem?.kind;
+      if (problem) d.event('brain.joinProblem', { problem });
+      return p;
+    },
+    'brain:githubSignIn:start': () => github().start(),
+    'brain:githubSignIn:cancel': async () => d.github?.cancel(),
+    'brain:githubSignIn:openPage': async () => d.github?.openPage(),
+    'brain:githubSignIn:signOut': async () => d.github?.signOut(),
+    'brain:githubSignIn:acceptInvitation': (id) =>
+      github().acceptInvitation(id),
     'brain:join': async (link, pat, via) => {
       const from = via === 'card' ? 'card' : 'link';
       let b: Brain;

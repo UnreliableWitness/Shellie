@@ -25,3 +25,15 @@ export type RepoProblem =
   /** The sign-in itself ended (revoked, expired). */
   | { kind: 'signedOut' }
   | { kind: 'failed'; message: string };
+
+/** What the join screen may show of a problem: `ok` and `signedOut` never reach it. */
+export type JoinProblem = Exclude<
+  RepoProblem,
+  { kind: 'ok' } | { kind: 'signedOut' }
+>;
+
+/**
+ * Shellie's GitHub sign-in on a join preview, present when it is offered for the repo: the signed-in account
+ * (null: nobody, the button is shown) and what GitHub says stops that account.
+ */
+export type JoinGithub = { user: string | null; problem?: JoinProblem };
