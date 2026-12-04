@@ -93,6 +93,8 @@ export function darwinPlatform(env: NodeJS.ProcessEnv): Platform {
         env: o.env,
         detached: true,
         stdio: 'ignore',
+        // No effect on macOS; every child_process call carries it (windowsHide.test.ts).
+        windowsHide: true,
       });
       // A missing file fails later, as an event: unheard, it would crash the app. The caller sees no host answer.
       child.on('error', () => {});

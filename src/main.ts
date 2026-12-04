@@ -109,7 +109,7 @@ import {
   type TokenMigration,
 } from './main/migrate/tokens';
 import { budgetMonth, VENDORS, type Vendor } from './shared/budget';
-import { sleep } from './main/async';
+import { sleep, withTimeout } from './main/async';
 import { BudgetService, inShellieFor } from './main/budget/BudgetService';
 import { effectiveBudget } from './main/budget/serverBudgets';
 import { BudgetStore } from './main/budget/BudgetStore';
@@ -2132,19 +2132,53 @@ async function boot(): Promise<void> {
   }
 }
 
+/**
+ * The smoke check's pty goes through a terminal host of its own, in a temp user data folder: it proves the packaged
+ * runtime copies out, starts on plain Node and loads node-pty, without touching the user's host or terminals.
+ * Shut down and removed afterwards.
+ */
+async function smokeWithTerminalHost(): Promise<boolean> {
+  const userData = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-smoke-'));
+  const client = new TerminalHostClient({
+    files: hostFiles(userData, {
+      version: TERMINAL_HOST_VERSION,
+      dev: !app.isPackaged,
+      platform: process.platform,
+    }),
+    launch: hostLauncher({
+      platform: createPlatform(),
+      packaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+      appDir: app.getAppPath(),
+      userData,
+    }),
+    // A cold CI runner can take a while to copy the runtime and start Node.
+    connectTimeoutMs: 15_000,
+  });
+  try {
+    return await runSmoke({
+      terminals: new TerminalManager(client),
+      platform: createPlatform(),
+      log: (line) => console.error(line),
+      openCode: openCodeRemote.reader(openCodeDbPath()),
+    });
+  } finally {
+    const closed = client.closed();
+    await client.shutdown();
+    await withTimeout(closed, 5000, () =>
+      console.error('smoke: the terminal host did not close'),
+    );
+    await fs
+      .rm(userData, { recursive: true, force: true, maxRetries: 5 })
+      .catch(() => undefined);
+  }
+}
+
 if (process.env.SHELLIE_SMOKE === '1') {
   // Packaged-app smoke check for CI: one pty, then exit. No window, no stores, no single-instance lock.
   app
     .whenReady()
-    .then(() =>
-      runSmoke({
-        // Still on the pty host until the smoke check spawns through the terminal host.
-        terminals: new TerminalManager(ptyHost),
-        platform: createPlatform(),
-        log: (line) => console.error(line),
-        openCode: openCodeRemote.reader(openCodeDbPath()),
-      }),
-    )
+    .then(smokeWithTerminalHost)
     .then((ok) => {
       if (ok) console.log('SHELLIE_SMOKE_OK');
       app.exit(ok ? 0 : 1);
