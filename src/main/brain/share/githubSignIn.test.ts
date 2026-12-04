@@ -278,7 +278,7 @@ describe('joinGithubInfo', () => {
   it('offers the sign-in when nobody is signed in', async () => {
     const s = signedIn(null);
     expect(await joinGithubInfo(s.gh, repo, nothingOpens())).toEqual({
-      info: { user: null },
+      info: { repo: 'acme/brain', user: null },
       blocked: true,
     });
     expect(s.asked).toEqual([]);
@@ -287,7 +287,11 @@ describe('joinGithubInfo', () => {
   it('a stored account without access is named with noAccess', async () => {
     const s = signedIn('maxime-x', { kind: 'noAccess' });
     expect(await joinGithubInfo(s.gh, repo, nothingOpens('maxime-x'))).toEqual({
-      info: { user: 'maxime-x', problem: { kind: 'noAccess' } },
+      info: {
+        repo: 'acme/brain',
+        user: 'maxime-x',
+        problem: { kind: 'noAccess' },
+      },
       blocked: true,
     });
   });
@@ -301,13 +305,13 @@ describe('joinGithubInfo', () => {
     const s = signedIn('maxime-x', invited);
     expect(
       (await joinGithubInfo(s.gh, repo, nothingOpens('maxime-x')))?.info,
-    ).toEqual({ user: 'maxime-x', problem: invited });
+    ).toEqual({ repo: 'acme/brain', user: 'maxime-x', problem: invited });
   });
 
   it('a dead sign-in is cleared and the button comes back', async () => {
     const s = signedIn('maxime-x', { kind: 'signedOut' });
     expect(await joinGithubInfo(s.gh, repo, nothingOpens('maxime-x'))).toEqual({
-      info: { user: null },
+      info: { repo: 'acme/brain', user: null },
       blocked: true,
     });
     expect(s.gh.store.user()).toBeNull();
@@ -326,7 +330,11 @@ describe('joinGithubInfo', () => {
         signIn: { kind: 'shellie', user: 'maxime-x' },
       }),
     ).toEqual({
-      info: { user: 'maxime-x', problem: { kind: 'readOnly' } },
+      info: {
+        repo: 'acme/brain',
+        user: 'maxime-x',
+        problem: { kind: 'readOnly' },
+      },
       blocked: true,
     });
   });
@@ -337,7 +345,10 @@ describe('joinGithubInfo', () => {
       await joinGithubInfo(s.gh, repo, {
         signIn: { kind: 'shellie', user: 'maxime-x' },
       }),
-    ).toEqual({ info: { user: 'maxime-x' }, blocked: false });
+    ).toEqual({
+      info: { repo: 'acme/brain', user: 'maxime-x' },
+      blocked: false,
+    });
   });
 
   it('a check that could not run does not stop a join git can do', async () => {
@@ -346,7 +357,10 @@ describe('joinGithubInfo', () => {
       await joinGithubInfo(s.gh, repo, {
         signIn: { kind: 'shellie', user: 'maxime-x' },
       }),
-    ).toEqual({ info: { user: 'maxime-x' }, blocked: false });
+    ).toEqual({
+      info: { repo: 'acme/brain', user: 'maxime-x' },
+      blocked: false,
+    });
   });
 
   it('says nothing when another sign-in opens the repo', async () => {

@@ -36,4 +36,9 @@ export type JoinProblem = Exclude<
  * Shellie's GitHub sign-in on a join preview, present when it is offered for the repo: the signed-in account
  * (null: nobody, the button is shown) and what GitHub says stops that account.
  */
-export type JoinGithub = { user: string | null; problem?: JoinProblem };
+export type JoinGithub = {
+  /** The repo as GitHub names it: `owner/name`. */
+  repo: string;
+  user: string | null;
+  problem?: JoinProblem;
+};

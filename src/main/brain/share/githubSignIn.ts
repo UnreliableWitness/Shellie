@@ -217,27 +217,29 @@ export async function joinGithubInfo(
     | { needsToken: true; shellieUser?: string }
     | { needsToken?: false; signIn: BrainRepoSignIn | null },
 ): Promise<{ info: JoinGithub; blocked: boolean } | null> {
+  const name = `${repo.owner}/${repo.name}`;
   if (!found.needsToken) {
     if (found.signIn?.kind !== 'shellie') return null;
     const user = found.signIn.user;
     const token = await gh.store.token().catch(() => null);
     const p = token ? await gh.api.diagnose(token, repo) : null;
     return p?.kind === 'readOnly'
-      ? { info: { user, problem: p }, blocked: true }
-      : { info: { user }, blocked: false };
+      ? { info: { repo: name, user, problem: p }, blocked: true }
+      : { info: { repo: name, user }, blocked: false };
   }
   const user = found.shellieUser ?? gh.store.user();
-  if (!user) return { info: { user: null }, blocked: true };
+  if (!user) return { info: { repo: name, user: null }, blocked: true };
   const token = await gh.store.token().catch(() => null);
   const p: RepoProblem = token
     ? await gh.api.diagnose(token, repo)
     : { kind: 'signedOut' };
   if (p.kind === 'signedOut') {
     await gh.store.clear();
-    return { info: { user: null }, blocked: true };
+    return { info: { repo: name, user: null }, blocked: true };
   }
   return {
     info: {
+      repo: name,
       user,
       problem:
         p.kind === 'ok'

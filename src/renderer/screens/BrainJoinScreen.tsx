@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react';
 import type { JoinPreview } from '../../shared/brainShare';
 import { errorMessage } from '../../shared/errors';
 import { api } from '../api';
+import { GithubSignIn } from '../components/brain/GithubSignIn';
 import { PageHeader } from '../components/ui';
 import { useStore } from '../store';
 
 /**
  * What a `shellie://join` link leads to: a token field first when nothing reaches the link's organization (main is
- * then asked again with it), then the brain and project, and Join.
+ * then asked again with it), then the brain and project, and Join. A GitHub repo nothing on the machine opens gets
+ * Shellie's own sign-in first (`GithubSignIn`), with the token field behind "Other ways".
  * `via`: whether a link or the "Your team has a brain" card opened it (telemetry only).
  */
 export function BrainJoinScreen({
@@ -22,10 +24,14 @@ export function BrainJoinScreen({
   const [pat, setPat] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [tokenWay, setTokenWay] = useState(false);
+  /** Counts up to ask main again: after a GitHub sign-in, an accepted invitation, "Check again". */
+  const [asked, setAsked] = useState(0);
 
   useEffect(() => {
     let live = true;
-    setPreview(null);
+    // The first look shows "Loading"; a look again keeps what is on screen until the answer is there.
+    if (asked === 0) setPreview(null);
     setError(null);
     api()
       .invoke('brain:previewJoin', link)
@@ -36,7 +42,7 @@ export function BrainJoinScreen({
     return () => {
       live = false;
     };
-  }, [link]);
+  }, [link, asked]);
 
   /** With a token typed: asks main again with it, which reads the brain's name and project from the repo. */
   const check = async () => {
@@ -67,12 +73,33 @@ export function BrainJoinScreen({
 
   const known = preview && !preview.needsToken ? preview : null;
   const can = known && known.connectionId !== null && !known.alreadyHave;
+  /** Shellie's own GitHub sign-in is offered for this repo, and nothing opens it yet. */
+  const github = preview?.needsToken ? preview.github : undefined;
   return (
     <div className="page">
       <PageHeader title="Join a brain" />
       <div className="page-body brain-join">
         {!preview && !error && <p className="muted">Loading</p>}
-        {preview?.needsToken && (
+        {github && (
+          <>
+            <GithubSignIn
+              github={github}
+              onChanged={() => setAsked((n) => n + 1)}
+            />
+            {!tokenWay && (
+              <div className="actions">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setTokenWay(true)}
+                >
+                  Other ways: enter a token
+                </button>
+              </div>
+            )}
+          </>
+        )}
+        {preview?.needsToken && (!github || tokenWay) && (
           <form
             className="conn-form"
             onSubmit={(e) => {
@@ -92,7 +119,7 @@ export function BrainJoinScreen({
             <span />
             <span className="small muted">
               {preview.own
-                ? `Nothing on this machine can open the repo at ${preview.organizationUrl}.${preview.tried?.length ? ` Tried: ${preview.tried.join('; ')}.` : ''} Check the address and that your account has access (an invitation to accept on GitHub), sign in with "gh auth login" and try again, or enter a token that can read and write it (for GitHub: a fine-grained personal access token with Contents: read and write). Shellie keeps it encrypted.`
+                ? `Nothing on this machine can open the repo at ${preview.organizationUrl}.${preview.tried?.length ? ` Tried: ${preview.tried.join('; ')}.` : ''} Check the address and that your account has access (an invitation to accept on GitHub), sign in with "gh auth login" and try again, or enter a token that can read and write it (for GitHub: a classic token with the repo scope; a fine-grained token only works when the repo's owner is you or an organization). Shellie keeps it encrypted.`
                 : `A token for ${preview.organizationUrl}, with Code read and write. Shellie keeps it encrypted.`}
             </span>
             <span />
@@ -111,6 +138,11 @@ export function BrainJoinScreen({
           <h2>
             {known.name}, the brain for {known.project}
           </h2>
+        )}
+        {known?.github?.user && (
+          <p className="small muted">
+            Signed in to GitHub as {known.github.user}.
+          </p>
         )}
         {known?.alreadyHave && (
           <p>You already have a brain for this project.</p>
