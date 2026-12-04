@@ -32,7 +32,10 @@ export type HostTerminal = {
 };
 
 export type ToTermHost =
-  | { t: 'hello'; version: number; token: string }
+  /** Opens the handshake (`handshake.ts`): the client's nonce. */
+  | { t: 'hello'; version: number; nonce: string }
+  /** The client's proof of the host's nonce; the host welcomes it or closes. */
+  | { t: 'prove'; proof: string }
   | {
       t: 'spawn';
       n: number;
@@ -58,6 +61,8 @@ export type ToTermHost =
 
 /** `data` and `exit` go only to a client that attached that `n` (a spawning client is attached to its own spawns). */
 export type FromTermHost =
+  /** The host's proof of the client's nonce, and a nonce for the client to prove. */
+  | { t: 'challenge'; version: number; proof: string; nonce: string }
   | { t: 'welcome'; version: number; pid: number }
   | Extract<FromHost, { t: 'spawned' | 'spawnError' | 'data' | 'exit' }>
   | { t: 'listed'; q: number; terminals: HostTerminal[] }

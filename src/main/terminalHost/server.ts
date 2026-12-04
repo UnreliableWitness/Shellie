@@ -1,7 +1,8 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { FrameDecoder, encodeFrame } from './frames';
+import { handshakeProof, isNonce, newNonce, proofMatches } from './handshake';
 import type { TerminalHostCore } from './host';
 import type { hostFiles } from './endpoint';
 import {
@@ -10,17 +11,12 @@ import {
   type ToTermHost,
 } from './protocol';
 
-function sameToken(given: unknown, token: string): boolean {
-  if (typeof given !== 'string') return false;
-  const a = Buffer.from(given);
-  const b = Buffer.from(token);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
 /**
- * Serves the core on a socket (a pipe on Windows). The first frame of a connection must be `hello` with the token and
- * this version, else the socket is closed. One client at a time: a new authenticated client replaces the old one.
- * Node cannot set a pipe ACL on Windows; the token file in the user's own profile folder is the guard there.
+ * Serves the core on a socket (a pipe on Windows). A connection starts with the handshake (`handshake.ts`): `hello`
+ * with this version and the client's nonce, answered by `challenge`; then `prove`, answered by `welcome`. Anything
+ * else, or a wrong proof, closes the socket. One client at a time: a new authenticated client replaces the old one.
+ * Node cannot set a pipe ACL on Windows; the token file in the user's own profile folder is the guard there, and the
+ * token itself never goes over the pipe.
  */
 export async function serveTerminalHost(
   core: TerminalHostCore,
@@ -44,8 +40,10 @@ export async function serveTerminalHost(
   let active: net.Socket | null = null;
   const server = net.createServer((socket) => {
     sockets.add(socket);
-    // A client that never says hello must not hold the host (or its close) open.
+    // A client that does not finish the handshake must not hold the host (or its close) open.
     const hello = setTimeout(() => socket.destroy(), helloTimeoutMs);
+    /** Set once `hello` was answered: the nonce the client must prove. */
+    let hostNonce: string | null = null;
     const decoder = new FrameDecoder();
     let conn: ReturnType<TerminalHostCore['connect']> | null = null;
     const send = (m: FromTermHost) => {
@@ -68,11 +66,28 @@ export async function serveTerminalHost(
       }
       for (const f of frames) {
         const m = f as ToTermHost;
-        if (!conn) {
+        if (!conn && hostNonce === null) {
           if (
             m?.t !== 'hello' ||
             m.version !== TERMINAL_HOST_VERSION ||
-            !sameToken(m.token, token)
+            !isNonce(m.nonce)
+          ) {
+            socket.destroy();
+            return;
+          }
+          hostNonce = newNonce();
+          send({
+            t: 'challenge',
+            version: TERMINAL_HOST_VERSION,
+            proof: handshakeProof(token, 'host', m.nonce),
+            nonce: hostNonce,
+          });
+          continue;
+        }
+        if (!conn) {
+          if (
+            m?.t !== 'prove' ||
+            !proofMatches(m.proof, token, 'client', hostNonce!)
           ) {
             socket.destroy();
             return;

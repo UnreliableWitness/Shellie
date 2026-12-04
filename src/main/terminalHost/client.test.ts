@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isWindows, testPlatform } from '../test-helpers/shell';
 import { inProcessTerminalHost } from '../test-helpers/terminalHost';
 import { encodeFrame, FrameDecoder } from './frames';
+import { handshakeProof, newNonce } from './handshake';
 import type { TerminalMeta, ToTermHost } from './protocol';
 
 let dir: string;
@@ -72,25 +73,52 @@ const spawnOptions = (
 
 /**
  * A hand-driven host on the harness's address: its token file is written, and `onFrame` sees each frame a client
- * sends with that client's socket.
+ * sends with that client's socket. It answers the handshake itself with the token it knows (`hostToken`, the file's
+ * by default), unless `handshake` is false; `raw` collects every byte clients sent.
  */
 async function fakeHost(
   files: ReturnType<typeof inProcessTerminalHost>['files'],
   onFrame: (m: ToTermHost, socket: net.Socket) => void,
+  o: {
+    handshake?: boolean;
+    token?: string;
+    hostToken?: string;
+    raw?: Buffer[];
+  } = {},
 ) {
+  const token = o.token ?? 'tok';
+  const hostToken = o.hostToken ?? token;
   mkdirSync(files.dir, { recursive: true });
   const sockets: net.Socket[] = [];
   const server = net.createServer((socket) => {
     sockets.push(socket);
     const dec = new FrameDecoder();
+    const hostNonce = newNonce();
     socket.on('error', () => {});
     socket.on('data', (c) => {
-      for (const m of dec.push(c as Buffer)) onFrame(m as ToTermHost, socket);
+      o.raw?.push(c as Buffer);
+      for (const f of dec.push(c as Buffer)) {
+        const m = f as ToTermHost;
+        if (o.handshake !== false && m.t === 'hello') {
+          reply(socket, {
+            t: 'challenge',
+            version: 1,
+            proof: handshakeProof(hostToken, 'host', m.nonce),
+            nonce: hostNonce,
+          });
+          continue;
+        }
+        if (o.handshake !== false && m.t === 'prove') {
+          reply(socket, { t: 'welcome', version: 1, pid: 1 });
+          continue;
+        }
+        onFrame(m, socket);
+      }
     });
   });
   fakes.push({ server, sockets });
   await new Promise<void>((r) => server.listen(files.address, r));
-  writeFileSync(files.token, 'tok');
+  writeFileSync(files.token, token);
   return { sockets };
 }
 
@@ -277,14 +305,14 @@ describe('TerminalHostClient', () => {
     const frames: ToTermHost[] = [];
     await fakeHost(h.files, (m, socket) => {
       frames.push(m);
-      if (m.t === 'hello') reply(socket, { t: 'welcome', version: 1, pid: 1 });
       if (m.t === 'list') reply(socket, { t: 'listed', q: m.q, terminals: [] });
     });
     expect(await h.client.connect()).toEqual([]);
     h.client.discard({ n: 4, exited: false });
     h.client.discard({ n: 5, exited: true });
-    await until(() => frames.length === 4);
-    expect(frames.slice(2)).toEqual([
+    // The handshake is the fake's own; it sees the list, then these.
+    await until(() => frames.length === 3);
+    expect(frames.slice(1)).toEqual([
       { t: 'kill', n: 4 },
       { t: 'forget', n: 5 },
     ]);
@@ -340,7 +368,6 @@ describe('TerminalHostClient', () => {
   it('treats a garbled frame from the host as the host going away', async () => {
     const h = inProcessTerminalHost(dir, { launch: async () => {} });
     await fakeHost(h.files, (m, socket) => {
-      if (m.t === 'hello') reply(socket, { t: 'welcome', version: 1, pid: 1 });
       if (m.t === 'list') reply(socket, { t: 'listed', q: m.q, terminals: [] });
       if (m.t === 'spawn') {
         reply(socket, { t: 'spawned', n: m.n, pid: 42 });
@@ -361,20 +388,58 @@ describe('TerminalHostClient', () => {
     expect(exits).toEqual([[undefined, true]]);
   });
 
-  it('drops a welcome that arrives after detach', async () => {
+  it('drops a host answer that arrives after detach', async () => {
     const h = inProcessTerminalHost(dir, { launch: async () => {} });
-    let hello: net.Socket | null = null;
-    const fake = await fakeHost(h.files, (m, socket) => {
-      if (m.t === 'hello') hello = socket;
-    });
+    let hello: { socket: net.Socket; nonce: string } | null = null;
+    const fake = await fakeHost(
+      h.files,
+      (m, socket) => {
+        if (m.t === 'hello') hello = { socket, nonce: m.nonce };
+      },
+      { handshake: false },
+    );
     const listed = h.client.connect();
     await until(() => hello !== null);
     h.client.detach();
-    reply(hello!, { t: 'welcome', version: 1, pid: 1 });
+    reply(hello!.socket, {
+      t: 'challenge',
+      version: 1,
+      proof: handshakeProof('tok', 'host', hello!.nonce),
+      nonce: newNonce(),
+    });
     expect(await listed).toBeNull();
     await until(() =>
       fake.sockets.every((s) => s.destroyed || s.readableEnded),
     );
+  });
+
+  it('a squatter without the token never gets the token or a spawn', async () => {
+    const h = inProcessTerminalHost(dir, {
+      launch: async () => {},
+      connectTimeoutMs: 300,
+    });
+    hosts.push(h);
+    const token = 'c'.repeat(64);
+    const raw: Buffer[] = [];
+    const seen: ToTermHost['t'][] = [];
+    // Listens where the host would and answers the hello, but cannot prove the token it does not have.
+    await fakeHost(h.files, (m) => seen.push(m.t), {
+      token,
+      hostToken: 'guess',
+      raw,
+    });
+    expect(await h.client.connect()).toBeNull();
+    const { started } = h.client.spawn(
+      spawnOptions(testPlatform().shellCommand('exit 0'), 'sq'),
+      { data: () => {}, exit: () => {} },
+    );
+    await expect(started).rejects.toThrow('The terminal host did not start');
+    expect(seen).toEqual([]);
+    const sent = Buffer.concat(raw).toString('utf8');
+    expect(sent).toContain('"hello"');
+    expect(sent).not.toContain(token);
+    expect(sent).not.toContain('"prove"');
+    expect(sent).not.toContain('"spawn"');
   });
 
   it('stops trying to reach a launched host after detach', async () => {

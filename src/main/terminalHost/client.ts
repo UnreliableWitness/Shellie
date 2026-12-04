@@ -8,6 +8,7 @@ import type {
 } from '../ptyHost/client';
 import type { hostFiles } from './endpoint';
 import { FrameDecoder, encodeFrame } from './frames';
+import { isNonce, handshakeProof, newNonce, proofMatches } from './handshake';
 import {
   TERMINAL_HOST_VERSION,
   type FromTermHost,
@@ -338,8 +339,9 @@ export class TerminalHostClient implements PtyHost {
   }
 
   /**
-   * Opens the socket, says hello with the token the running host wrote and asks for its terminals; null when no host
-   * answers, or when a detach came in between.
+   * Opens the socket, runs the handshake with the token the running host wrote (`handshake.ts`: the token is never
+   * sent) and asks for its terminals; null when no host answers, when what answers cannot prove the token, or when a
+   * detach came in between.
    */
   private open(generation: number): Promise<HostTerminal[] | null> {
     let token: string;
@@ -352,7 +354,8 @@ export class TerminalHostClient implements PtyHost {
       const socket = net.connect(this.files.address);
       const decoder = new FrameDecoder();
       const q = this.q++;
-      let stage: 'hello' | 'list' | 'ready' = 'hello';
+      const nonce = newNonce();
+      let stage: 'challenge' | 'welcome' | 'list' | 'ready' = 'challenge';
       const timer = setTimeout(() => socket.destroy(), this.connectTimeoutMs);
       socket.on('error', () => socket.destroy());
       socket.on('close', () => {
@@ -383,7 +386,27 @@ export class TerminalHostClient implements PtyHost {
             socket.destroy();
             return;
           }
-          if (stage === 'hello') {
+          if (stage === 'challenge') {
+            if (
+              m?.t !== 'challenge' ||
+              m.version !== TERMINAL_HOST_VERSION ||
+              !proofMatches(m.proof, token, 'host', nonce) ||
+              !isNonce(m.nonce)
+            ) {
+              // Not our host (or not this version): it gets nothing more.
+              socket.destroy();
+              return;
+            }
+            stage = 'welcome';
+            socket.write(
+              encodeFrame({
+                t: 'prove',
+                proof: handshakeProof(token, 'client', m.nonce),
+              }),
+            );
+            continue;
+          }
+          if (stage === 'welcome') {
             if (m?.t !== 'welcome' || m.version !== TERMINAL_HOST_VERSION) {
               socket.destroy();
               return;
@@ -400,7 +423,7 @@ export class TerminalHostClient implements PtyHost {
         }
       });
       socket.write(
-        encodeFrame({ t: 'hello', version: TERMINAL_HOST_VERSION, token }),
+        encodeFrame({ t: 'hello', version: TERMINAL_HOST_VERSION, nonce }),
       );
     });
   }
@@ -429,6 +452,7 @@ export class TerminalHostClient implements PtyHost {
 
   private receive(m: FromTermHost): void {
     switch (m.t) {
+      case 'challenge':
       case 'welcome':
         return;
       case 'listed': {
