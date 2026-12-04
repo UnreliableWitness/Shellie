@@ -173,6 +173,7 @@ import {
   quitAction,
   quitQuestion,
   stopHostForUninstall,
+  stopHostWhenIdle,
 } from './main/terminalHost/quit';
 import { reattach } from './main/terminalHost/reattach';
 import {
@@ -2279,7 +2280,14 @@ function endTerminals(decision: 'keep' | 'stop'): Promise<unknown> | null {
   }
   const ids = terminals.ids();
   // Waited for, so the kills reach the host before main exits.
-  return ids.length ? Promise.all(ids.map((id) => terminals.kill(id))) : null;
+  const kills = Promise.all(ids.map((id) => terminals.kill(id)));
+  // Before boot finished nothing was handed to or taken from the host: leave it be.
+  if (!quitHooks) return ids.length ? kills : null;
+  // Then the host exits now instead of idling for ten minutes, unless it runs a terminal no tab took back.
+  return kills
+    .catch(() => undefined)
+    .then(() => stopHostWhenIdle(terminalHost))
+    .catch((e) => console.error('[quit] could not stop the terminal host', e));
 }
 
 const quitFlow = createQuitFlow({

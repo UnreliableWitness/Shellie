@@ -2,6 +2,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import type { AppSettings } from '../../shared/usage';
 import { TerminalHostClient } from './client';
 import type { hostFiles } from './endpoint';
+import type { HostTerminal } from './protocol';
 
 type HostFiles = ReturnType<typeof hostFiles>;
 type TerminalsOnQuit = AppSettings['terminalsOnQuit'];
@@ -88,6 +89,20 @@ export function createQuitFlow(o: {
       return ending;
     },
   };
+}
+
+/**
+ * After "Stop them": tells the host to exit when nothing it holds still runs (every terminal main held was killed;
+ * one the reattach did not adopt keeps it). Never starts a host. True when the shutdown was sent.
+ */
+export async function stopHostWhenIdle(client: {
+  connect(): Promise<HostTerminal[] | null>;
+  shutdown(): Promise<void>;
+}): Promise<boolean> {
+  const terminals = await client.connect();
+  if (!terminals || terminals.some((t) => !t.exited)) return false;
+  await client.shutdown();
+  return true;
 }
 
 /** Whether a process runs (one of another user still counts). */

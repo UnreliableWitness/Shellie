@@ -19,7 +19,9 @@ import {
   quitAction,
   quitQuestion,
   stopHostForUninstall,
+  stopHostWhenIdle,
 } from './quit';
+import type { HostTerminal } from './protocol';
 import { serveTerminalHost } from './server';
 
 describe('quitAction', () => {
@@ -136,6 +138,39 @@ describe('createQuitFlow', () => {
     t.f.beforeQuit();
     t.f.end();
     expect(t.endTerminals).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('stopHostWhenIdle', () => {
+  const term = (n: number, exited: boolean): HostTerminal => ({
+    n,
+    meta: { id: `t${n}`, taskId: 'k', command: 'sh', args: [], cwd: '/' },
+    pid: 100 + n,
+    startedAt: 0,
+    exited,
+  });
+  const fakeClient = (list: HostTerminal[] | null) => ({
+    connect: vi.fn(async () => list),
+    shutdown: vi.fn(async () => {}),
+  });
+
+  it('stop sends shutdown only when nothing unadopted runs', async () => {
+    const allExited = fakeClient([term(1, true), term(2, true)]);
+    expect(await stopHostWhenIdle(allExited)).toBe(true);
+    expect(allExited.shutdown).toHaveBeenCalledTimes(1);
+
+    const empty = fakeClient([]);
+    expect(await stopHostWhenIdle(empty)).toBe(true);
+    expect(empty.shutdown).toHaveBeenCalledTimes(1);
+
+    // A terminal the reattach did not adopt still runs in the host: it stays.
+    const oneRunning = fakeClient([term(1, true), term(2, false)]);
+    expect(await stopHostWhenIdle(oneRunning)).toBe(false);
+    expect(oneRunning.shutdown).not.toHaveBeenCalled();
+
+    const noHost = fakeClient(null);
+    expect(await stopHostWhenIdle(noHost)).toBe(false);
+    expect(noHost.shutdown).not.toHaveBeenCalled();
   });
 });
 
