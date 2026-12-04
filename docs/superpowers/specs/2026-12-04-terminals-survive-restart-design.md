@@ -88,8 +88,8 @@ Both spawns go behind the `Platform` interface.
 
 - One terminal host per protocol version: socket `userData/terminal-host/v<N>.sock` on macOS, named pipe
   `\\.\pipe\shellie-terminal-host-<user>-v<N>` on Windows, with a pid file and a random token file
-  (`v<N>.token`, owner-only permissions). A client must send the token first; the Windows pipe gets an ACL for the
-  current user only.
+  (`v<N>.token`, owner-only permissions). A client must send the token first. (Node cannot set a named pipe's ACL; on Windows the token, in the user's
+  own profile folder, is the guard. Found while planning.)
 - At launch main looks for hosts of every version it speaks (newest first), connects, authenticates and asks for
   `list`. If none answers, it starts one of its own version when the first terminal is spawned.
 - Messages are length-prefixed JSON frames. The protocol is today's `spawn/write/resize/kill` + `spawned/data/exit`,
@@ -115,7 +115,8 @@ terminal the host does not know falls back to today's path ("Process ended", aut
 
 ### Quit, update and host lifetime (owner's choice, 2026-12-04)
 
-- **Update restart** (`update:install`, also the automatic install on quit): main disconnects, it does not kill.
+- **Update restart** (`update:install`, the "Restart to update" action): main disconnects, it does not kill. A normal
+  quit while an update waits is a normal quit (asks as below), since nothing relaunches right away.
 - **Normal quit** (Cmd+Q, last window closed on Windows) with running terminals: Shellie asks "Keep N terminals
   running in the background?" (Keep running / Stop them) with a "Don't ask again" box that stores the answer in a
   setting (Settings, next to the other app settings, where it can be changed back). Stop them kills every terminal
