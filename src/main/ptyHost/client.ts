@@ -233,7 +233,7 @@ export class PtyHostClient implements PtyHost {
 }
 
 /** process.env without its unset names: a structured-clone message holds strings only. */
-function definedEnv(
+export function definedEnv(
   env: Record<string, string | undefined>,
 ): Record<string, string> {
   const out: Record<string, string> = {};

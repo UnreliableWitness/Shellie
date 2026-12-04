@@ -3,20 +3,10 @@ import type { ColorScheme } from '../../shared/theme';
 import { withTimeout } from '../async';
 import type { PtyHost, PtyListeners, PtyProcess } from '../ptyHost/client';
 import type { TerminalHostClient } from '../terminalHost/client';
-import type { HostTerminal } from '../terminalHost/protocol';
+import type { HostTerminal, TerminalMeta } from '../terminalHost/protocol';
 
-export type SpawnOptions = {
-  id: string;
-  taskId: string;
-  cwd: string;
-  command: string;
-  args: string[];
-  cols?: number;
-  rows?: number;
-  env?: Record<string, string>;
-  /** The output goes through the output filter (agent tabs: leak watch). */
-  filtered?: boolean;
-};
+/** Defined with the terminal host's protocol, which keeps it to restore the terminal after a restart. */
+export type SpawnOptions = TerminalMeta;
 
 /**
  * Rewrites a filtered tab's output before it is kept or shown (main: leak watch masks stored values). `carry` is

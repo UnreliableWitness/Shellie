@@ -9,17 +9,18 @@ import type { FromHost } from '../ptyHost/protocol';
  */
 export const TERMINAL_HOST_VERSION = 1;
 
-/** Main's `SpawnOptions`, stored opaquely by the host. */
+/** A terminal as main starts it (`TerminalManager`'s `SpawnOptions`), stored opaquely by the host. */
 export type TerminalMeta = {
   id: string;
   taskId: string;
+  cwd: string;
   command: string;
   args: string[];
-  cwd: string;
-  filtered?: boolean;
-  env?: Record<string, string>;
   cols?: number;
   rows?: number;
+  env?: Record<string, string>;
+  /** The output goes through the output filter (agent tabs: leak watch). */
+  filtered?: boolean;
 };
 
 export type HostTerminal = {

@@ -1,5 +1,5 @@
 import { rmSync } from 'node:fs';
-import type { AppSettings } from '../../shared/usage';
+import type { TerminalsOnQuit } from '../../shared/usage';
 import { sleep, withTimeout } from '../async';
 import { TerminalHostClient } from './client';
 import type { hostFiles } from './endpoint';
@@ -7,7 +7,6 @@ import { processAlive, readPidFile } from './pidFile';
 import type { HostTerminal } from './protocol';
 
 type HostFiles = ReturnType<typeof hostFiles>;
-type TerminalsOnQuit = AppSettings['terminalsOnQuit'];
 
 /**
  * What a quit does with the running terminals: an update restart keeps them (Shellie comes back at once), a quit with

@@ -14,6 +14,7 @@ import {
 import path from 'node:path';
 import { readTextIfExists, renameWithRetry } from '../fsRetry';
 import type { Platform } from '../platform/Platform';
+import { definedEnv } from '../ptyHost/client';
 import type { hostFiles } from './endpoint';
 import { parsePidFile, readPidFile } from './pidFile';
 import { TERMINAL_HOST_VERSION } from './protocol';
@@ -188,9 +189,7 @@ function launchError(code: 'noRuntime' | 'spawnFailed', cause: unknown) {
  * would load other code into the host's Node: NODE_OPTIONS (`--require`) and NODE_PATH.
  */
 function stringEnv(extra: Record<string, string> = {}): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env))
-    if (v !== undefined) env[k] = v;
+  const env = definedEnv(process.env);
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.NODE_OPTIONS;
   delete env.NODE_PATH;

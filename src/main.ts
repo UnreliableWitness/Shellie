@@ -30,7 +30,7 @@ import {
   NEWER_SHELLIE,
   isJoinLink,
 } from './shared/brainShare';
-import type { AppSettings, UsageEvent } from './shared/usage';
+import type { TerminalsOnQuit, UsageEvent } from './shared/usage';
 import type { Task } from './shared/types';
 import type { PulseSnapshot } from './shared/pulse';
 import { connectionProject, taskBrainOf } from './main/brain/context';
@@ -468,7 +468,6 @@ const realPath = (p: string): Promise<string> => fs.realpath(p).catch(() => p);
 const EXIT_SETTLE_MS = 150;
 const DOT = String.fromCharCode(0xb7);
 let stopUsage: () => void = () => {};
-type TerminalsOnQuit = AppSettings['terminalsOnQuit'];
 /** Set when Restart to update quits: the terminals keep running, nothing is asked. */
 let updateRestart = false;
 /** The terminals' end on quit (killed, or handed to the terminal host); will-quit waits for it, at most 3 s. */

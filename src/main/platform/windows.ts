@@ -1,7 +1,8 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { Command, Platform } from './Platform';
+import { spawnDetached } from './spawnDetached';
 
 /** Makes a prompt safe to pass through a .cmd/.bat shim: no quotes or cmd.exe metacharacters. */
 export function shimSafePrompt(s: string): string {
@@ -226,18 +227,6 @@ export function windowsPlatform(
     editorGotoCommand: (wt, f, line, col) =>
       vscode([wt, '-g', `${f}:${line ?? 1}:${col ?? 1}`]),
     killTree: windowsKillTree,
-    // detached: a new process group outside main's console, so closing the app does not take it down.
-    spawnDetached: (file, args, o) => {
-      const child = spawn(file, args, {
-        cwd: o.cwd,
-        env: o.env,
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-      // A missing file fails later, as an event: unheard, it would crash the app. The caller sees no host answer.
-      child.on('error', () => {});
-      child.unref();
-    },
+    spawnDetached,
   };
 }

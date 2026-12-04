@@ -167,6 +167,8 @@ export const AppSettingsSchema = z.object({
   ),
 });
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
+/** What a quit does with the terminals still running. */
+export type TerminalsOnQuit = AppSettings['terminalsOnQuit'];
 /** The required fields; every other setting takes its schema default. */
 export const defaultSettings = (): AppSettings =>
   AppSettingsSchema.parse({ version: 1, receiverPort: 4319 });

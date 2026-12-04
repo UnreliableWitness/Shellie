@@ -8,14 +8,16 @@ import {
   type AgentsDetected,
 } from '../../shared/agents';
 import type { DefaultTerminals } from '../../shared/terminals';
-import { type AppSettings, defaultSettings } from '../../shared/usage';
+import {
+  type AppSettings,
+  defaultSettings,
+  type TerminalsOnQuit,
+} from '../../shared/usage';
 import { pretick } from '../agentsPretick';
 import type { PrSummaryModel } from '../../shared/prDraft';
 import { api, saveSettings, tryInvoke } from '../api';
 import { useStore } from '../store';
 import { SettingRow, SettingsCategory } from './settings/SettingRow';
-
-type TerminalsOnQuit = AppSettings['terminalsOnQuit'];
 
 const DOTS: Record<AgentId, string> = {
   claude: 'var(--chart-claude)',
