@@ -10,6 +10,23 @@ import type {
 
 /** The raw output kept per terminal, for a client that attaches later. */
 const SCROLLBACK_CHARS = 200_000;
+/** How far into the kept output a trim looks for a line break to start at. */
+const TRIM_LINE_WINDOW = 4096;
+
+/**
+ * The last `limit` characters of `buffer`, starting at a safe place: never on the second half of a surrogate pair,
+ * and just after the first line break when one is within the first 4 KB, so the replay starts at a line rather than
+ * halfway through one (or through an escape sequence).
+ */
+export function trimScrollback(buffer: string, limit: number): string {
+  if (buffer.length <= limit) return buffer;
+  let start = buffer.length - limit;
+  const unit = buffer.charCodeAt(start);
+  if (unit >= 0xdc00 && unit <= 0xdfff) start++;
+  const nl = buffer.indexOf('\n', start);
+  if (nl !== -1 && nl - start < TRIM_LINE_WINDOW) start = nl + 1;
+  return buffer.slice(start);
+}
 /** The host exits this long after its last terminal ended. */
 const IDLE_MS = 10 * 60_000;
 /** The host kills its terminals and exits this long after its last client left. */
@@ -157,8 +174,9 @@ export function createTerminalHost(
     client.send({ t: 'spawned', n: m.n, pid: proc.pid });
     proc.onData((data) => {
       term.buffer += data;
-      if (term.buffer.length > SCROLLBACK_CHARS)
-        term.buffer = term.buffer.slice(-SCROLLBACK_CHARS);
+      // Trimmed only once twice over the limit, so a busy terminal does not copy its scrollback on every chunk.
+      if (term.buffer.length > 2 * SCROLLBACK_CHARS)
+        term.buffer = trimScrollback(term.buffer, SCROLLBACK_CHARS);
       if (current?.attached.has(m.n)) current.send({ t: 'data', n: m.n, data });
     });
     proc.onExit(({ exitCode }) => {
@@ -264,6 +282,7 @@ export function createTerminalHost(
                 client.send({ t: 'exit', n: m.n, exitCode: undefined });
                 return;
               }
+              t.buffer = trimScrollback(t.buffer, SCROLLBACK_CHARS);
               client.send({ t: 'scrollback', n: m.n, data: t.buffer });
               client.attached.add(m.n);
               return;

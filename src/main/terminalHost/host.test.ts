@@ -1,7 +1,7 @@
 import type { IPty } from 'node-pty';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PtyModule } from '../ptyHost/host';
-import { createTerminalHost } from './host';
+import { createTerminalHost, trimScrollback } from './host';
 import type { FromTermHost, TerminalMeta, ToTermHost } from './protocol';
 
 type FakePty = {
@@ -137,6 +137,17 @@ describe('terminal host', () => {
     c.receive({ t: 'attach', n: 1 });
     const sb = c.got.at(-1) as Extract<FromTermHost, { t: 'scrollback' }>;
     expect(sb.data).toBe('a'.repeat(100_000) + 'b'.repeat(100_000));
+  });
+
+  it('starts trimmed scrollback after the first line break in its first 4 KB', () => {
+    const { ptys, client } = setup();
+    const c = client();
+    c.receive(spawnMsg(1));
+    // 500 000 characters: over twice the limit, so trimmed as it arrives.
+    ptys[0].data('x'.repeat(300_100) + 'cut\n' + 'y'.repeat(199_896));
+    c.receive({ t: 'attach', n: 1 });
+    const sb = c.got.at(-1) as Extract<FromTermHost, { t: 'scrollback' }>;
+    expect(sb.data).toBe('y'.repeat(199_896));
   });
 
   it('list returns meta, pid, exited and exitCode', () => {
@@ -357,5 +368,28 @@ describe('terminal host', () => {
     // Nothing left to stop on the next connect.
     client();
     expect(spool.stops).toBe(1);
+  });
+});
+
+describe('trimScrollback', () => {
+  it('keeps the last `limit` characters when they hold no early line break', () => {
+    expect(trimScrollback('abcdef', 4)).toBe('cdef');
+    expect(trimScrollback('abc', 4)).toBe('abc');
+  });
+
+  it('never starts inside a surrogate pair', () => {
+    // '😀' is two UTF-16 units: keeping 3 would start on its second half.
+    expect(trimScrollback('ab😀cd', 3)).toBe('cd');
+    expect(trimScrollback('ab😀cd', 4)).toBe('😀cd');
+  });
+
+  it('starts after the first line break within the first 4 KB of what is kept', () => {
+    const kept = 'abc\n' + 'z'.repeat(10);
+    expect(trimScrollback('0123456789' + kept, kept.length)).toBe(
+      'z'.repeat(10),
+    );
+    // A break further in than 4 KB: cut where the limit says.
+    const far = 'q'.repeat(5000) + '\nend';
+    expect(trimScrollback('0123' + far, far.length)).toBe(far);
   });
 });
