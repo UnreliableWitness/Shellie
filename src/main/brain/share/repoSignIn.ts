@@ -66,6 +66,10 @@ const scopeOf = (repo: RepoAddress): string | null =>
     ? `https://${repo.host}/${repo.owner}/`
     : null;
 
+/** Whether Shellie's own GitHub sign-in is for this repo: github.com, over https. */
+export const shellieSignInApplies = (repo: RepoAddress): boolean =>
+  repo.host.toLowerCase() === GITHUB_HOST && scopeOf(repo) !== null;
+
 /** Git's environment for a token on an https repo (GitHub and GitLab take any user name with a token as password). */
 export function tokenEnv(
   repo: RepoAddress,
@@ -110,12 +114,7 @@ export type FoundSignIn = {
 };
 
 /** Nothing here opens the repo; `tried` names what was tried, for the person to read. */
-type NeedsToken = {
-  needsToken: true;
-  tried: string[];
-  /** The account of Shellie's own GitHub sign-in, when that was tried too. */
-  shellieUser?: string;
-};
+type NeedsToken = { needsToken: true; tried: string[] };
 
 /**
  * Finds a sign-in that opens the repo: the typed `token` alone when one is given; else git as it is, then each
@@ -159,35 +158,33 @@ export async function findSignIn(
   const accounts = await d.gh.accounts(repo.host).catch(() => []);
   if (!accounts.length)
     tried.push(`the GitHub CLI (no account for ${repo.host} found)`);
-  for (const user of accounts) {
-    tried.push(`the GitHub CLI account ${user}`);
-    const t = await d.gh.token(repo.host, user).catch(() => null);
+  // The sign-ins that carry a token, in the order they are tried.
+  const candidates: {
+    signIn: BrainRepoSignIn;
+    label: string;
+    token: () => Promise<string | null>;
+  }[] = accounts.map((user) => ({
+    signIn: { kind: 'gh', user },
+    label: `the GitHub CLI account ${user}`,
+    token: () => d.gh.token(repo.host, user),
+  }));
+  const shellieUser = shellieSignInApplies(repo) ? d.github?.user() : null;
+  if (shellieUser && d.github)
+    candidates.push({
+      signIn: { kind: 'shellie', user: shellieUser },
+      label: `Shellie's GitHub sign-in as ${shellieUser}`,
+      token: d.github.token,
+    });
+  for (const c of candidates) {
+    tried.push(c.label);
+    const t = await c.token().catch(() => null);
     if (!t) continue;
     const env = tokenEnv(repo, t);
     try {
-      return { signIn: { kind: 'gh', user }, env, heads: await heads(env) };
+      return { signIn: c.signIn, env, heads: await heads(env) };
     } catch (e) {
       if (!isAccessFailure(e)) throw new Error(cantReach(repo, first));
     }
-  }
-  const shellieUser =
-    repo.host.toLowerCase() === GITHUB_HOST ? (d.github?.user() ?? null) : null;
-  if (shellieUser) {
-    tried.push(`Shellie's GitHub sign-in as ${shellieUser}`);
-    const t = await d.github?.token().catch(() => null);
-    if (t) {
-      const env = tokenEnv(repo, t);
-      try {
-        return {
-          signIn: { kind: 'shellie', user: shellieUser },
-          env,
-          heads: await heads(env),
-        };
-      } catch (e) {
-        if (!isAccessFailure(e)) throw new Error(cantReach(repo, first));
-      }
-    }
-    return { needsToken: true, tried, shellieUser };
   }
   return { needsToken: true, tried };
 }

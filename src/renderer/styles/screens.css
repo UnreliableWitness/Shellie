@@ -202,6 +202,11 @@
   justify-content: flex-end;
   flex-wrap: wrap;
 }
+/* Buttons that belong to the text above them, not to the page's foot: under it, at the left. */
+.actions.actions-start {
+  margin-top: 0;
+  justify-content: flex-start;
+}
 
 /* New task: the work item grid on the left, a 380 px details panel on the right that gives up to 60 px in a narrow window. */
 .newtask {

@@ -40,12 +40,13 @@ import {
   cantReach,
   findSignIn,
   NO_PROMPT,
+  shellieSignInApplies,
   type FoundSignIn,
   type RepoSignInDeps,
 } from './repoSignIn';
 import { setCommitIdentity } from './keeper';
-import { joinGithubInfo } from './githubSignIn';
-import { GITHUB_HOST, type JoinGithub } from '../../../shared/githubApp';
+import { joinGithubInfo, type GithubAccess } from './githubSignIn';
+import type { JoinGithub } from '../../../shared/githubApp';
 
 const ORIGIN_PATH = '/brain/origin.json';
 /** A clone no one watches gives up after this long (a credential prompt may be waiting). */
@@ -73,7 +74,7 @@ export type JoinDeps = {
   /** The GitHub CLI's accounts and the typed tokens, for a repo home; absent: only git as it is on the machine. */
   signIn?: RepoSignInDeps;
   /** Shellie's own GitHub sign-in, for what a preview says of a github.com repo; absent: not offered. */
-  github?: Parameters<typeof joinGithubInfo>[0];
+  github?: GithubAccess;
   /** Reads a pasted repo address; tests pass one that takes a local folder as the server. */
   parseRepo?: (url: string) => RepoAddress | null;
   now?: () => Date;
@@ -234,19 +235,17 @@ async function inspectOwnRepo(
   const home = repoHomeOf(repo);
   const found = await findSignIn(d.signIn, d.git, os.tmpdir(), repo, pat);
   // What GitHub itself says of the account signed in through Shellie: git's "not found" does not tell.
-  const gh =
-    d.github &&
-    repo.host.toLowerCase() === GITHUB_HOST &&
-    /^https:\/\//i.test(repo.remoteUrl)
+  const github =
+    d.github && shellieSignInApplies(repo)
       ? await joinGithubInfo(d.github, repo, found)
       : null;
-  if (found.needsToken || gh?.blocked)
+  if (found.needsToken || github?.problem)
     return {
       needsToken: true,
       link: home,
       own: true,
       tried: found.needsToken ? found.tried : [],
-      ...(gh ? { github: gh.info } : {}),
+      ...(github ? { github } : {}),
     };
   const text = found.heads.trim()
     ? await originTextOf(d.git, repo, found.env)
@@ -272,7 +271,7 @@ async function inspectOwnRepo(
       ? haveBrain(d, connection.id, origin.project)
       : false,
     own: found,
-    ...(gh ? { github: gh.info } : {}),
+    ...(github ? { github } : {}),
   };
 }
 
@@ -368,7 +367,8 @@ export async function joinBrain(
   link: string,
   o: { pat?: string } = {},
 ): Promise<Brain> {
-  const i = await inspect(d, link, o.pat);
+  // The preview asked GitHub's API about the account a moment ago; joining only needs git to open the repo.
+  const i = await inspect({ ...d, github: undefined }, link, o.pat);
   if (i.needsToken)
     throw new Error(
       `Enter a personal access token for ${i.link.organizationUrl}`,

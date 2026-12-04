@@ -149,6 +149,7 @@ import { GithubDeviceFlow } from './main/brain/share/githubDeviceFlow';
 import {
   createGithubSignIn,
   githubApi,
+  signInEnded,
   GithubSignInStore,
 } from './main/brain/share/githubSignIn';
 import { GITHUB_CLIENT_ID } from './shared/githubApp';
@@ -751,16 +752,17 @@ async function boot(): Promise<void> {
     // Shellie's own sign-in to GitHub, for a machine with no other; not offered in a build without the app's id.
     const githubClientId =
       process.env.SHELLIE_GITHUB_CLIENT_ID ?? GITHUB_CLIENT_ID;
+    const githubCalls = githubApi();
     const githubSignIn = githubClientId
       ? createGithubSignIn({
           flow: new GithubDeviceFlow({
             clientId: githubClientId,
             fetch: (...a) => fetch(...a),
             now: Date.now,
-            sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+            sleep,
           }),
           store: githubStore,
-          api: githubApi(),
+          api: githubCalls,
           openExternal: openLink,
           broadcast: (state) => broadcast('brain:githubSignIn', state),
           event: (n, p) => telemetry.event(n, p),
@@ -1215,15 +1217,8 @@ async function boot(): Promise<void> {
         await commitJobOutput(git, b.path, OUTSIDE_EDIT_MESSAGE, b.name);
       },
       installId: installIdHere,
-      // GitHub is asked who the stored sign-in is: no answer for it means it ended, and it is forgotten.
-      signInEnded: async () => {
-        // Nobody signed in (forgotten earlier, or "Use another account"): ended, without asking GitHub.
-        if (!githubStore.user()) return true;
-        const token = await githubStore.token();
-        if (token && (await githubApi().login(token)) !== null) return false;
-        await githubStore.clear();
-        return true;
-      },
+      signInEnded: (brain) =>
+        signInEnded({ store: githubStore, api: githubCalls }, brain),
       event: (name, props) => telemetry.event(name, props),
     });
     const stopSyncListener = onBrainGitIdle((dir) => brainSync.afterGit(dir));

@@ -216,7 +216,6 @@ describe("findSignIn with Shellie's own GitHub sign-in", () => {
     const found = await findSignIn(withShellie(null), git, '/', repo);
     expect(found).toMatchObject({ needsToken: true });
     expect(seen).not.toContain('shellie-token');
-    expect('shellieUser' in found).toBe(false);
   });
 
   it('needsToken names the Shellie account that could not open it', async () => {
@@ -229,7 +228,6 @@ describe("findSignIn with Shellie's own GitHub sign-in", () => {
         'the GitHub CLI account work',
         "Shellie's GitHub sign-in as anna-x",
       ],
-      shellieUser: 'anna-x',
     });
   });
 
