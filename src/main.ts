@@ -145,6 +145,13 @@ import {
   RepoTokenStore,
   type RepoSignInDeps,
 } from './main/brain/share/repoSignIn';
+import { GithubDeviceFlow } from './main/brain/share/githubDeviceFlow';
+import {
+  createGithubSignIn,
+  githubApi,
+  GithubSignInStore,
+} from './main/brain/share/githubSignIn';
+import { GITHUB_CLIENT_ID } from './shared/githubApp';
 import { loadEffectiveConfig } from './main/services/effectiveConfig';
 import { claudeSessionFile } from './main/services/claudeSessions';
 import { opencodeModels, runProbe } from './main/services/agentDetector';
@@ -695,6 +702,10 @@ async function boot(): Promise<void> {
       path.join(userData, 'brain-repo-tokens.json'),
       secretCrypto,
     );
+    const githubStore = new GithubSignInStore(
+      path.join(userData, 'github-sign-in.json'),
+      secretCrypto,
+    );
     const [loaded, connectionsLoaded, secretsLoaded] = await Promise.all([
       store.load(),
       connections.load(),
@@ -702,6 +713,7 @@ async function boot(): Promise<void> {
       brains.load(),
       brainHome.load(),
       repoTokens.load(),
+      githubStore.load(),
     ]);
     // Once per install: installs that already have repositories skip the first-run page and keep their tabs.
     const migrated = migrateOnboarding(
@@ -736,9 +748,28 @@ async function boot(): Promise<void> {
     const recovered = await recoverInterruptedTasks(store);
     const platform = createPlatform();
     // A brain in a repo on GitHub or another host signs in as found when it was shared or joined.
+    // Shellie's own sign-in to GitHub, for a machine with no other; not offered in a build without the app's id.
+    const githubClientId =
+      process.env.SHELLIE_GITHUB_CLIENT_ID ?? GITHUB_CLIENT_ID;
+    const githubSignIn = githubClientId
+      ? createGithubSignIn({
+          flow: new GithubDeviceFlow({
+            clientId: githubClientId,
+            fetch: (...a) => fetch(...a),
+            now: Date.now,
+            sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+          }),
+          store: githubStore,
+          api: githubApi(),
+          openExternal: openLink,
+          broadcast: (state) => broadcast('brain:githubSignIn', state),
+          event: (n, p) => telemetry.event(n, p),
+        })
+      : undefined;
     const repoSignIn: RepoSignInDeps = {
       gh: ghCli(platform),
       tokens: repoTokens,
+      ...(githubSignIn ? { github: githubStore } : {}),
     };
     // Fetch and push to Azure Repos sign in with the connection's token, not a credential helper that may not start.
     const adoAuth = createGitAuth({
@@ -1184,6 +1215,15 @@ async function boot(): Promise<void> {
         await commitJobOutput(git, b.path, OUTSIDE_EDIT_MESSAGE, b.name);
       },
       installId: installIdHere,
+      // GitHub is asked who the stored sign-in is: no answer for it means it ended, and it is forgotten.
+      signInEnded: async () => {
+        // Nobody signed in (forgotten earlier, or "Use another account"): ended, without asking GitHub.
+        if (!githubStore.user()) return true;
+        const token = await githubStore.token();
+        if (token && (await githubApi().login(token)) !== null) return false;
+        await githubStore.clear();
+        return true;
+      },
       event: (name, props) => telemetry.event(name, props),
     });
     const stopSyncListener = onBrainGitIdle((dir) => brainSync.afterGit(dir));
@@ -1429,6 +1469,7 @@ async function boot(): Promise<void> {
         store: brains,
         home: brainHome,
         signIn: repoSignIn,
+        github: githubSignIn,
         runner: brainRunner,
         asks: brainAsks,
         askThreads,

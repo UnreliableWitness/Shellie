@@ -323,6 +323,7 @@ export type Services = {
     home: BrainHomeStore;
     /** How git signs in to a brain's repo on GitHub or another host; absent: only as the machine's git does. */
     signIn?: RepoSignInDeps;
+    github?: BrainHandlerDeps['github'];
     runner: BrainRunner;
     ledgerToday: (brainId: string) => { tokens: number; costEur: number };
     userData: string;
@@ -1046,6 +1047,7 @@ export function createHandlers(s: Services): Handlers {
     brains: brain.store,
     home: brain.home,
     signIn: 'signIn' in brain ? brain.signIn : undefined,
+    github: 'github' in brain ? brain.github : undefined,
     rasterize: createRasterizer({ platform: s.platform, run: runWithInput }),
     git: s.git,
     runner: brain.runner,

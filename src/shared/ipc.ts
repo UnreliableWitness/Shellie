@@ -1,4 +1,5 @@
 import type { CostReport, CostReportQuery } from './costReport';
+import type { GithubSignInState } from './githubApp';
 import type { AskProgress, DreamAskEnded } from './askProgress';
 import type {
   AddSourceResult,
@@ -943,6 +944,24 @@ export type Channels = {
     args: [link: string, pat?: string, via?: 'link' | 'card'];
     result: BrainView;
   };
+  /**
+   * Shellie's own sign-in to GitHub (the device flow): asks GitHub a code, opens its page in the browser and
+   * follows it; how it goes arrives as `brain:githubSignIn` events. The token never leaves main.
+   */
+  'brain:githubSignIn:start': {
+    args: [];
+    result: { userCode: string; verificationUri: string };
+  };
+  'brain:githubSignIn:cancel': { args: []; result: void };
+  /** The waiting sign-in's GitHub page once more. */
+  'brain:githubSignIn:openPage': { args: []; result: void };
+  /** Forgets the GitHub sign-in on this machine. */
+  'brain:githubSignIn:signOut': { args: []; result: void };
+  /** Accepts a waiting invitation to a repo (from a join preview's `github.problem`) as the signed-in account. */
+  'brain:githubSignIn:acceptInvitation': {
+    args: [invitationId: number];
+    result: void;
+  };
   /** The join link opened before the renderer was listening (a cold start), cleared once returned; null when none. */
   'brain:pendingJoin': { args: []; result: string | null };
   /** The shared brains in a connection's project (the Join card), kept for the app session; `refresh` looks again. */
@@ -1187,6 +1206,8 @@ export type Events = {
     step: ShareStep;
     percent: number | null;
   };
+  /** Where Shellie's GitHub sign-in is: waiting for the person, done, or how it ended. */
+  'brain:githubSignIn': GithubSignInState;
   /** What a running brain job's agent is doing (its steps so far), at most once a second per job; never kept. */
   'brain:jobProgress': { brainId: string; jobId: string } & AskProgress;
   /** A `shellie://join?…` link was opened (macOS open-url, Windows argv); the renderer shows the join screen. */

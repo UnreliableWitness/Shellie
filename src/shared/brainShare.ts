@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { JoinGithub } from './githubApp';
 import { BrainWikiSchema } from './brain';
 
 // BrainSharingSchema lives in brain.ts (BrainSchema uses it; this file imports brain.ts), re-exported here.
@@ -225,6 +226,8 @@ export type JoinPreview = {
   own?: boolean;
   /** With `needsToken` on such a repo: the sign-ins that were tried and did not open it. */
   tried?: string[];
+  /** Such a repo on github.com, in a Shellie that has its own GitHub sign-in: who is signed in, and what stops them. */
+  github?: JoinGithub;
 };
 
 /** A shared brain found in a connection's project (the Join card). */

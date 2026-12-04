@@ -1,7 +1,9 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { BrainSharing } from '../../../shared/brain';
 import { brainJob, brainView } from '../../test-helpers/brainFixture';
+import { installFakeApi } from '../../test-helpers/fakeApi';
 import { SharedStatus } from './SharedStatus';
 
 const sharing = (over: Partial<BrainSharing>): BrainSharing => ({
@@ -107,5 +109,68 @@ describe('SharedStatus', () => {
     expect(
       screen.getByText("A colleague's Shellie is newer: update Shellie."),
     ).toBeInTheDocument();
+  });
+
+  describe("a brain signed in through Shellie's GitHub sign-in that can no longer sign in", () => {
+    const github = (signInEnded: boolean | undefined) => ({
+      home: 'repo' as const,
+      remoteUrl: 'https://github.com/acme/brain.git',
+      homeOrganizationUrl: 'https://github.com/acme',
+      homeProject: 'brain',
+      status: 'unauthorized' as const,
+      signIn: { kind: 'shellie' as const, user: 'anna-x' },
+      signInEnded,
+    });
+
+    it('says the sign-in ended, and signs in again in place, then syncs', async () => {
+      const a = installFakeApi({
+        'brain:githubSignIn:start': () => ({
+          userCode: 'AB12-CD34',
+          verificationUri: 'https://github.com/login/device',
+        }),
+        'brain:syncNow': () => undefined,
+      });
+      text(github(true));
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Your GitHub sign-in ended',
+      );
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Sign in again' }),
+      );
+      expect(
+        screen.getByText('You need to sign in to GitHub to open acme/brain.'),
+      ).toBeInTheDocument();
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Sign in with GitHub' }),
+      );
+      expect(await screen.findByLabelText('Code')).toHaveValue('AB12-CD34');
+      act(() =>
+        a.emit('brain:githubSignIn', { state: 'done', user: 'anna-x' }),
+      );
+      await waitFor(() =>
+        expect(a.calls).toContainEqual({
+          channel: 'brain:syncNow',
+          args: ['b1'],
+        }),
+      );
+      expect(screen.queryByLabelText('Code')).not.toBeInTheDocument();
+    });
+
+    it('says the account lost the repo when the sign-in itself is good', () => {
+      text(github(false));
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'anna-x can no longer open this repo',
+      );
+      expect(
+        screen.queryByRole('button', { name: 'Sign in again' }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("keeps today's words when it is not known why", () => {
+      text(github(undefined));
+      expect(screen.getByRole('status')).toHaveTextContent(
+        "Can't sign in to acme",
+      );
+    });
   });
 });

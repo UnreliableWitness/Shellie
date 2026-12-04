@@ -68,10 +68,12 @@ export type BrainWiki = z.infer<typeof BrainWikiSchema>;
 
 /**
  * How git signs in to a `repo` home when not as the machine's git does by itself: as an account of the GitHub CLI
- * (its token is asked from `gh` each time), or with a token typed for this brain (kept encrypted in main).
+ * (its token is asked from `gh` each time), with a token typed for this brain (kept encrypted in main), or with
+ * the machine's GitHub sign-in made inside Shellie (`user` is for display: the machine has one such sign-in).
  */
 const BrainRepoSignInSchema = z.union([
   z.object({ kind: z.literal('gh'), user: z.string() }),
+  z.object({ kind: z.literal('shellie'), user: z.string() }),
   z.object({ kind: z.literal('token') }),
 ]);
 export type BrainRepoSignIn = z.infer<typeof BrainRepoSignInSchema>;
@@ -86,6 +88,11 @@ export const BrainSharingSchema = z.object({
   homeProject: z.string(),
   /** A `repo` home's sign-in; absent or null: git as it is on the machine. */
   signIn: BrainRepoSignInSchema.nullable().optional(),
+  /**
+   * With `unauthorized` on a brain signed in through Shellie's GitHub sign-in: whether GitHub no longer takes that
+   * sign-in (true: the person signs in again) or still does (false: the account lost the repo). Absent: not known.
+   */
+  signInEnded: z.boolean().optional(),
   joinedAt: z.string(),
   lastPullAt: z.string().nullable(),
   lastPushAt: z.string().nullable(),
