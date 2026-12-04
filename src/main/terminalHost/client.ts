@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import net from 'node:net';
 import { sleep, withTimeout } from '../async';
 import type {
@@ -347,12 +347,12 @@ export class TerminalHostClient implements PtyHost {
    * sent) and asks for its terminals; null when no host answers, when what answers cannot prove the token, or when a
    * detach came in between.
    */
-  private open(generation: number): Promise<HostTerminal[] | null> {
+  private async open(generation: number): Promise<HostTerminal[] | null> {
     let token: string;
     try {
-      token = readFileSync(this.files.token, 'utf8');
+      token = await readFile(this.files.token, 'utf8');
     } catch {
-      return Promise.resolve(null);
+      return null;
     }
     return new Promise<HostTerminal[] | null>((resolve) => {
       const socket = net.connect(this.files.address);
