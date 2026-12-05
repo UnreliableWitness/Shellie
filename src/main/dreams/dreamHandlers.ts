@@ -227,6 +227,14 @@ export type DreamApi = {
    */
   repoRemoved(repo: Repo): Promise<void>;
   /**
+   * The model test alone, for bots: one small call with the model in an empty folder, nothing saved. Null when the
+   * model is listed by OpenCode and it alone answered; else why not.
+   */
+  testModel(
+    model: string,
+    project: string,
+  ): Promise<{ message: string } | null>;
+  /**
    * Create pull request (`dream:pr`): the open result's branch is made the base plus the kept proposals, `send`
    * pushes it and makes the pull request, and the dream closes (dropped proposals remembered as rejected, the
    * worktree, data and local branch removed, the journal naming the pull request or the branch). All in the chain of
@@ -336,6 +344,7 @@ export function noDreams(): DreamApi {
       briefing: () => null,
     },
     repoRemoved: async () => undefined,
+    testModel: no,
     publish: no,
     projectsChanged: async () => undefined,
   };
@@ -2255,5 +2264,23 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       d.broadcast();
     });
 
-  return { handlers, taskLink, repoRemoved, publish, projectsChanged };
+  const testModel: DreamApi['testModel'] = async (model, project) => {
+    const listed = async (fresh: boolean) =>
+      (await d.models.get(fresh))?.includes(model) ?? false;
+    if (
+      !isOpencodeModel(model) ||
+      !((await listed(false)) || (await listed(true)))
+    )
+      return { message: `${model} is not available in OpenCode` };
+    const failure = await testCall(model, project);
+    return failure ? { message: failure.message } : null;
+  };
+  return {
+    handlers,
+    taskLink,
+    repoRemoved,
+    testModel,
+    publish,
+    projectsChanged,
+  };
 }

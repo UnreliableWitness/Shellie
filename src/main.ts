@@ -63,6 +63,9 @@ import { getInstallId } from './main/installId';
 import { startBrainScheduler } from './main/brain/scheduler';
 import { BotStore } from './main/bots/BotStore';
 import { botRunsFor, startBots, type Bots } from './main/bots/startBots';
+import { createBotHandlers } from './main/bots/botHandlers';
+import { botLimit } from './main/bots/limit';
+import { botsOf } from './shared/bots';
 import { DreamStore } from './main/dreams/DreamStore';
 import type { DreamScheduler } from './main/dreams/scheduler';
 import {
@@ -1558,11 +1561,48 @@ async function boot(): Promise<void> {
       askEnded: (e) => broadcast('ask:ended', e),
       event: (name, props) => telemetry.event(name, props),
     });
+    const botTrackers = new TrackerRegistry(connections, timedFetch(telemetry));
+    const botUsage = botLimit({
+      reader: openCodeSessions,
+      limit: (project) => botsOf(settings.get().bots, project).limit,
+      now: Date.now,
+    }).usage;
+    const botApi = createBotHandlers({
+      store: botStore,
+      settings,
+      bots: () => bots,
+      git,
+      installId: installIdHere,
+      connection: (id) => connections.list().find((c) => c.id === id) ?? null,
+      tracker: (id) => {
+        try {
+          return botTrackers.tracker(id);
+        } catch {
+          return null;
+        }
+      },
+      brainOf: (connectionId) => {
+        const b = taskBrainOf(brains, connectionId, null, (id) =>
+          connectionProject(connections, id),
+        );
+        return b && !shellieOutdated(b)
+          ? { id: b.id, name: b.name, dir: b.path, shared: b.sharing !== null }
+          : null;
+      },
+      usage: botUsage,
+      testModel: (model, project) => dreamApi.testModel(model, project),
+      // As after a job: a shared brain sends by itself once its git writes are quiet.
+      afterBrainCommit: (brainId) => broadcast('brain:changed', { brainId }),
+      changed: () => broadcast('bot:changed', {}),
+      progress: (p) => broadcast('bot:progress', p),
+      now: Date.now,
+    });
     /** The tasks as the last `tasks:changed` left them, to tell which repos' tasks changed. */
     const tasksSeen: Parameters<typeof changedTaskRepos>[0] = new Map();
     const handlers = createHandlers({
       markUpdateRestart: (on) => (updateRestart = on),
       dreams: dreamApi,
+      bots: botApi.handlers,
       opencodeModelsRead: (m) => dreamModels.seen(m),
       pulseReady: (f, snapshot) => {
         pulseLastRefreshAt = f;
@@ -2058,7 +2098,8 @@ async function boot(): Promise<void> {
         platform,
         run: (cmd, o) => ptyHost.run(cmd, o),
         reader: openCodeSessions,
-        trackers: new TrackerRegistry(connections, timedFetch(telemetry)),
+        trackers: botTrackers,
+        onLine: (project, runId, line) => botApi.line(project, runId, line),
         connections: () => connections.list(),
         repos: () => repos.list(),
         brainOf: (connectionId) => {

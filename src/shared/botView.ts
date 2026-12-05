@@ -1,0 +1,173 @@
+import type { BotCreature, BotLimit, BotPage, BotsSettings } from './bots';
+import type { BotReport } from './bots';
+import type { BotRisk, BotSize } from './botTags';
+
+/** Why no bot starts now on this computer (the scheduler's reasons, in the order they are checked). */
+export type BotWait =
+  | 'off'
+  | 'switched-off'
+  | 'paused'
+  | 'no-brain'
+  | 'no-bot'
+  | 'needs-tick'
+  | 'model-missing'
+  | 'limit'
+  | 'backing-off'
+  | 'agents-busy'
+  | 'battery'
+  | 'dream-running'
+  | 'running'
+  | 'nothing-new'
+  | 'error';
+
+/** `not-on`: this computer does not run the project's bots. `needs-tick`: new, or it may write more than was agreed. */
+export type BotCardState = 'on' | 'off-here' | 'needs-tick' | 'not-on';
+
+export type BotCard = {
+  bot: BotPage;
+  creature: BotCreature;
+  state: BotCardState;
+  /** Who last changed the bot's page in the brain, and when. */
+  changed: { by: string; at: string } | null;
+  /** The last seven days on this computer. */
+  week: {
+    posted: number;
+    failed: number;
+    highRisk: number;
+    tokens: number;
+    eur: number | null;
+  };
+};
+
+export type BotOutcome =
+  | 'running'
+  | 'posted'
+  | 'tried'
+  | 'failed'
+  | 'lost-claim'
+  | 'stopped';
+
+/** One run on this computer, as a row. */
+export type BotRunRow = {
+  id: string;
+  botId: string;
+  itemId: number;
+  itemTitle: string;
+  startedAt: string;
+  endedAt: string | null;
+  outcome: BotOutcome;
+  reason: string | null;
+  tokens: number | null;
+  size: BotSize | null;
+  risk: BotRisk | null;
+  feedback: { right: boolean; note: string } | null;
+};
+
+/** One run with everything kept of it. Nothing of this leaves the computer. */
+export type BotRunDetail = BotRunRow & {
+  model: string;
+  eur: number | null;
+  report: (BotReport & { dropped: number }) | null;
+  /** The comment as it was, or would be, posted (markdown). */
+  comment: string | null;
+  notes: string[];
+  read: string[];
+  posted: boolean;
+};
+
+export type BotRunning = {
+  runId: string | null;
+  botId: string | null;
+  itemId: number;
+  itemTitle: string | null;
+  startedAt: string | null;
+  kind: 'run' | 'try';
+  /** What the agent is doing, in plain words. */
+  step: string | null;
+};
+
+/** Everything the bot screens show of one project that this computer knows by itself (`bot:get`). */
+export type BotsView = {
+  /** The Azure DevOps project's name. */
+  project: string;
+  brain: { id: string; name: string; shared: boolean } | null;
+  settings: BotsSettings;
+  wait: BotWait;
+  /** Why bots switched themselves off on this computer; null when they did not. */
+  off: string | null;
+  /** Bot pages that cannot be run. */
+  broken: { id: string; reason: 'unreadable' | 'newer-shellie' }[];
+  bots: BotCard[];
+  /** The computers whose owners let them take work. */
+  runners: { name: string; since: string; me: boolean }[];
+  running: BotRunning | null;
+  /** A try that waits for the run that is going. */
+  queuedTry: { itemId: number } | null;
+  /** The last try that ended, until the next one starts. */
+  tried: { itemId: number; runId: string | null; reason: string | null } | null;
+  usage: { tokens: number; limit: BotLimit };
+  /** This computer's runs, newest first, at most 50. */
+  runs: BotRunRow[];
+  /** Whose name a comment from this computer carries. */
+  signedInAs: string | null;
+};
+
+/** What Azure DevOps shows of every computer's bot work (`bot:team`). */
+export type BotTeam = {
+  /** Items a computer is triaging now, this computer's own run left out. */
+  claims: { itemId: number; title: string; by: string | null; since: string }[];
+  /** Items triaged in the last 14 days, newest first. `by` is who last changed the item. */
+  triaged: {
+    itemId: number;
+    title: string;
+    by: string | null;
+    at: string;
+    size: BotSize | null;
+    risk: BotRisk | null;
+  }[];
+  /** New items no computer has taken for half an hour. */
+  waiting: number;
+};
+
+export type BotRunView = {
+  run: BotRunDetail;
+  bot: BotPage | null;
+  itemUrl: string | null;
+};
+
+/** A triage as Azure DevOps has it: any computer's. */
+export type BotTeamRun = {
+  itemId: number;
+  title: string;
+  comment: string | null;
+  by: string | null;
+  at: string | null;
+  tags: string[];
+  itemUrl: string | null;
+};
+
+/** A work item to try a bot on. */
+export type BotPick = {
+  id: number;
+  title: string;
+  type: string;
+  state: 'new' | 'claimed' | 'triaged' | 'left';
+  changedAt: string;
+  by: string | null;
+  size: BotSize | null;
+  risk: BotRisk | null;
+};
+
+export type BotSaved = Pick<BotsSettings, 'limit' | 'when' | 'mainsOnly'>;
+
+/** What a handler refuses with; the screens show these words as they are. */
+export const BOT_REFUSALS = {
+  tick: 'Tick the box first',
+  model: 'Test the model first',
+  brain: 'This project has no brain yet',
+  none: 'The project has no bots yet',
+  exists: 'The project already has a Triage bot',
+  emptyJob: 'The job cannot be empty',
+  gone: 'That bot is not in the brain',
+  notStarted: 'Bots have not started yet; try again in a moment',
+} as const;

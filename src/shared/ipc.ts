@@ -39,6 +39,15 @@ import type {
   DreamView,
   DreamWait,
 } from './dreams';
+import type { BotsSettings } from './bots';
+import type {
+  BotPick,
+  BotRunView,
+  BotSaved,
+  BotsView,
+  BotTeam,
+  BotTeamRun,
+} from './botView';
 import type {
   Environment,
   EnvironmentInfo,
@@ -1012,6 +1021,78 @@ export type Channels = {
     result: void;
   };
   'brain:openFolder': { args: [brainId: string]; result: void };
+  /** A project's bots as this computer knows them: the pages in its brain, the settings, what runs, the runs. */
+  'bot:get': { args: [connectionId: string]; result: BotsView };
+  /** What every computer's bots did, from Azure DevOps; fails when Azure DevOps cannot be asked. */
+  'bot:team': { args: [connectionId: string]; result: BotTeam };
+  /** Adds the Triage bot to the project's brain with Shellie's job text. */
+  'bot:add': { args: [connectionId: string]; result: void };
+  'bot:saveJob': {
+    args: [connectionId: string, botId: string, job: string];
+    result: void;
+  };
+  /** One small call with the model; on success it is saved as chosen and tested. */
+  'bot:test': {
+    args: [connectionId: string, model: string];
+    result: { ok: true } | { ok: false; message: string };
+  };
+  /** Saves the limit and when to run; never `enabled`, the model or what was accepted. */
+  'bot:save': {
+    args: [connectionId: string, next: BotSaved];
+    result: BotsSettings;
+  };
+  /** The only way this computer starts running a project's bots: with a tested model and the colleague's tick. */
+  'bot:switchOn': {
+    args: [connectionId: string, acknowledged: boolean];
+    result: BotsSettings;
+  };
+  /** The tick for a bot that is new, or that may write more than was agreed. */
+  'bot:accept': {
+    args: [connectionId: string, botId: string, acknowledged: boolean];
+    result: BotsSettings;
+  };
+  'bot:switchOff': { args: [connectionId: string]; result: BotsSettings };
+  'bot:pause': {
+    args: [connectionId: string, paused: boolean];
+    result: BotsSettings;
+  };
+  /** "Switch off here" for one bot, and on again. */
+  'bot:botOff': {
+    args: [connectionId: string, botId: string, off: boolean];
+    result: BotsSettings;
+  };
+  /** Work items to try a bot on: the recently changed ones, or those matching a number or words. */
+  'bot:items': {
+    args: [connectionId: string, query: string];
+    result: BotPick[];
+  };
+  /** Runs the bot on an item and posts nothing. It answers at once; the view tells how it goes. */
+  'bot:try': {
+    args: [connectionId: string, botId: string, itemId: number];
+    result: { queued: boolean };
+  };
+  'bot:stop': { args: [connectionId: string]; result: void };
+  'bot:run': {
+    args: [connectionId: string, runId: string];
+    result: BotRunView | null;
+  };
+  'bot:teamRun': {
+    args: [connectionId: string, itemId: number];
+    result: BotTeamRun;
+  };
+  'bot:postTry': {
+    args: [connectionId: string, runId: string];
+    result: { ok: true } | { ok: false; reason: string };
+  };
+  /** Throws a try away. */
+  'bot:dropTry': { args: [connectionId: string, runId: string]; result: void };
+  /** "Was this right?" Kept on this computer. */
+  'bot:feedback': {
+    args: [connectionId: string, runId: string, right: boolean, note: string];
+    result: void;
+  };
+  /** An item that failed or was left alone is given to the bots again. */
+  'bot:retry': { args: [connectionId: string, itemId: number]; result: void };
   /**
    * Dreams of one project (`connectionId`): its settings, what the scheduler knows of it, its repos' records and
    * their journal. Every call about a setup takes the project; the ones about one repo's result take the repo.
@@ -1214,6 +1295,8 @@ export type Events = {
   'brain:openJoin': { link: string };
   /** A dream started or ended, or what dreams remember or wait for changed; the renderer fetches `dream:get` again. */
   'dream:changed': Record<string, never>;
+  /** What the agent of the running bot run is doing now. */
+  'bot:progress': { project: string; runId: string | null; step: string };
   /** A bot's run started or ended, or what bots wait for changed. */
   'bot:changed': Record<string, never>;
   /**

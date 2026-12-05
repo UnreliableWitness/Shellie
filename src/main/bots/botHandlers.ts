@@ -1,0 +1,717 @@
+import {
+  BOT_KINDS,
+  botGrant,
+  botsOf,
+  BotsSettingsSchema,
+  type BotPage,
+  type BotsAll,
+  type BotsSettings,
+} from '../../shared/bots';
+import { isTriageComment } from '../../shared/botComment';
+import {
+  BOT_TAGS,
+  hasTag,
+  riskOf,
+  sizeOf,
+  withoutFailed,
+} from '../../shared/botTags';
+import {
+  BOT_REFUSALS,
+  type BotCard,
+  type BotCardState,
+  type BotPick,
+  type BotRunDetail,
+  type BotRunRow,
+  type BotsView,
+  type BotTeam,
+} from '../../shared/botView';
+import { isOpencodeModel } from '../../shared/brain';
+import type { DreamUsage } from '../../shared/dreams';
+import type { Handlers } from '../../shared/ipc';
+import type { Connection } from '../../shared/types';
+import type { BotItem } from '../services/AdoClient';
+import type { GitClient } from '../services/GitClient';
+import type { Tracker } from '../trackers/Tracker';
+import type { BotRun, BotStore } from './BotStore';
+import { listBots, readRunners, saveBot, setRunner } from './pages';
+import { stepOf } from './progress';
+import type { Bots } from './startBots';
+
+type BotChannel = Extract<keyof Handlers, `bot:${string}`>;
+export type BotHandlers = Pick<Handlers, BotChannel>;
+
+const WEEK_MS = 7 * 24 * 60 * 60_000;
+const TEAM_DAYS_MS = 14 * 24 * 60 * 60_000;
+/** A new item that no computer has taken for this long counts as waiting. */
+export const WAITING_AFTER_MS = 30 * 60_000;
+const RUNS_SHOWN = 50;
+const RECENT = 100;
+/** Azure DevOps cuts a comment far above this; a job text has no need of more. */
+const JOB_MAX = 20_000;
+
+export type BotHandlerDeps = {
+  store: BotStore;
+  settings: {
+    get(): { bots: BotsAll };
+    updateBotsOf(
+      connectionId: string,
+      fn: (current: BotsSettings) => BotsSettings,
+    ): Promise<unknown>;
+  };
+  /** The scheduler; null until it has started. */
+  bots: () => Bots | null;
+  git: GitClient;
+  installId: string;
+  connection: (connectionId: string) => Connection | null;
+  tracker: (
+    connectionId: string,
+  ) => Pick<
+    Tracker,
+    | 'recentItems'
+    | 'botCandidates'
+    | 'itemForBot'
+    | 'itemComments'
+    | 'updateItemTags'
+  > | null;
+  /** The project's brain; null when it has none this Shellie can use. */
+  brainOf: (
+    connectionId: string,
+  ) => { id: string; name: string; dir: string; shared: boolean } | null;
+  /** Today's bot usage of the project on this computer. */
+  usage: (connectionId: string) => DreamUsage;
+  /** One small call with the model, as dreams test theirs: null when the model alone answered. */
+  testModel: (
+    model: string,
+    connectionId: string,
+  ) => Promise<{ message: string } | null>;
+  /** A page or the runners file was committed to the brain: a shared brain sends it. */
+  afterBrainCommit: (brainId: string) => void;
+  changed: () => void;
+  progress: (p: {
+    project: string;
+    runId: string | null;
+    step: string;
+  }) => void;
+  now: () => number;
+};
+
+export type BotApi = {
+  handlers: BotHandlers;
+  /** A line of the running run's output (the engine's `onLine`). */
+  line: (project: string, runId: string, line: string) => void;
+};
+
+const rowOf = (r: BotRun): BotRunRow => ({
+  id: r.id,
+  botId: r.botId,
+  itemId: r.itemId,
+  itemTitle: r.itemTitle,
+  startedAt: r.startedAt,
+  endedAt: r.endedAt,
+  outcome: r.outcome,
+  reason: r.reason,
+  tokens: r.tokens,
+  size: r.report?.size ?? null,
+  risk: r.report?.risk ?? null,
+  feedback: r.feedback,
+});
+
+const detailOf = (r: BotRun, read: string[]): BotRunDetail => ({
+  ...rowOf(r),
+  model: r.model,
+  eur: r.eur,
+  report: r.report,
+  comment: r.comment,
+  notes: r.notes,
+  read: r.read.length > 0 ? r.read : read,
+  posted: r.posted,
+});
+
+const stateOf = (s: BotsSettings, b: BotPage): BotCardState =>
+  !s.enabled
+    ? 'not-on'
+    : s.off.includes(b.id)
+      ? 'off-here'
+      : s.accepted[b.id] !== botGrant(b.kind)
+        ? 'needs-tick'
+        : 'on';
+
+export function createBotHandlers(d: BotHandlerDeps): BotApi {
+  const settingsOf = (project: string) =>
+    botsOf(d.settings.get().bots, project);
+  const update = async (
+    project: string,
+    fn: (s: BotsSettings) => BotsSettings,
+  ): Promise<BotsSettings> => {
+    await d.settings.updateBotsOf(project, fn);
+    d.changed();
+    return settingsOf(project);
+  };
+  const connectionOf = (project: string): Connection => {
+    const c = d.connection(project);
+    if (!c) throw new Error('The project is not in Shellie any more');
+    return c;
+  };
+  const writer = (c: Connection) => ({
+    git: d.git,
+    person: { installId: d.installId, name: c.user ?? 'Shellie' },
+  });
+  const trackerOf = (project: string) => {
+    const t = d.tracker(project);
+    if (!t) throw new Error('The Azure DevOps connection is not there');
+    return t;
+  };
+  const urlOf = (c: Connection, id: number) =>
+    `${c.organizationUrl}/${encodeURIComponent(c.project)}/_workitems/edit/${id}`;
+  const pagesOf = async (project: string) => {
+    const brain = d.brainOf(project);
+    const pages = brain ? await listBots(d.git, brain.dir) : [];
+    return {
+      brain,
+      bots: pages.flatMap((p) => (p.ok ? [p.bot] : [])),
+      broken: pages.flatMap((p) =>
+        p.ok ? [] : [{ id: p.id, reason: p.reason }],
+      ),
+    };
+  };
+  const scheduler = (): Bots => {
+    const b = d.bots();
+    if (!b) throw new Error(BOT_REFUSALS.notStarted);
+    return b;
+  };
+
+  /** Tries asked for here: the scheduler runs them like any run, so this is how a try is told from a run. */
+  const tries = new Map<string, { itemId: number; botId: string }>();
+  const tried = new Map<
+    string,
+    { itemId: number; runId: string | null; reason: string | null }
+  >();
+  /** What the running run does and opened, by run id; kept until the run is read once after it ended. */
+  const steps = new Map<
+    string,
+    { project: string; step: string; read: string[] }
+  >();
+  // What a run opened is kept with the run once it has ended.
+  d.store.onChange(() => {
+    for (const [id, s] of steps) {
+      const run = d.store.run(s.project, id);
+      if (!run) steps.delete(id);
+      else if (run.outcome !== 'running') {
+        steps.delete(id);
+        if (run.read.length === 0 && s.read.length > 0)
+          void d.store
+            .finish(s.project, id, { read: s.read })
+            .catch(() => undefined);
+      }
+    }
+  });
+
+  const lastChange = async (dir: string, id: string) => {
+    const out = await d.git
+      .run(dir, [
+        '--literal-pathspecs',
+        'log',
+        '-1',
+        '--format=%an%x00%aI',
+        '--',
+        `bots/${id}.md`,
+      ])
+      .catch(() => '');
+    const [by, at] = out.trim().split('\0');
+    return by && at ? { by, at: new Date(at).toISOString() } : null;
+  };
+
+  const cardOf = async (
+    project: string,
+    dir: string,
+    s: BotsSettings,
+    bot: BotPage,
+  ): Promise<BotCard> => {
+    const since = d.now() - WEEK_MS;
+    const mine = d.store
+      .runs(project)
+      .filter((r) => r.botId === bot.id && Date.parse(r.startedAt) >= since);
+    const posted = mine.filter((r) => r.outcome === 'posted');
+    const eur = mine.reduce<number | null>(
+      (sum, r) => (r.eur === null ? sum : (sum ?? 0) + r.eur),
+      null,
+    );
+    return {
+      bot,
+      creature: BOT_KINDS[bot.kind].creature,
+      state: stateOf(s, bot),
+      changed: await lastChange(dir, bot.id),
+      week: {
+        posted: posted.length,
+        failed: mine.filter((r) => r.outcome === 'failed').length,
+        highRisk: posted.filter((r) => r.report?.risk === 'high').length,
+        tokens: mine.reduce((sum, r) => sum + (r.tokens ?? 0), 0),
+        eur,
+      },
+    };
+  };
+
+  const runningOf = (project: string): BotsView['running'] => {
+    const now = d.bots()?.running() ?? null;
+    if (!now || now.project !== project) return null;
+    const run = now.runId ? d.store.run(project, now.runId) : null;
+    const asked = tries.get(project);
+    return {
+      runId: now.runId,
+      botId: run?.botId ?? null,
+      itemId: now.itemId,
+      itemTitle: run?.itemTitle ?? null,
+      startedAt: run?.startedAt ?? null,
+      kind: asked?.itemId === now.itemId ? 'try' : 'run',
+      step: (now.runId ? steps.get(now.runId)?.step : null) ?? null,
+    };
+  };
+
+  const getView = async (project: string): Promise<BotsView> => {
+    const c = connectionOf(project);
+    const s = settingsOf(project);
+    const { brain, bots, broken } = await pagesOf(project);
+    const runners = brain ? (await readRunners(brain.dir)).runners : [];
+    const running = runningOf(project);
+    const asked = tries.get(project);
+    return {
+      project: c.project,
+      brain: brain
+        ? { id: brain.id, name: brain.name, shared: brain.shared }
+        : null,
+      settings: s,
+      wait:
+        d.bots()?.status(project).wait ?? (s.enabled ? 'nothing-new' : 'off'),
+      off: d.store.setup(project).off,
+      broken,
+      bots: brain
+        ? await Promise.all(bots.map((b) => cardOf(project, brain.dir, s, b)))
+        : [],
+      runners: runners.map((r) => ({
+        name: r.name,
+        since: r.since,
+        me: r.installId === d.installId,
+      })),
+      running,
+      queuedTry:
+        asked && !(running?.kind === 'try') ? { itemId: asked.itemId } : null,
+      tried: tried.get(project) ?? null,
+      usage: { tokens: d.usage(project).tokens, limit: s.limit },
+      runs: d.store.runs(project).slice(0, RUNS_SHOWN).map(rowOf),
+      signedInAs: c.user,
+    };
+  };
+
+  const pickOf = (i: BotItem): BotPick => ({
+    id: i.id,
+    title: i.title,
+    type: i.type,
+    state: hasTag(i.tags, BOT_TAGS.claim)
+      ? 'claimed'
+      : hasTag(i.tags, BOT_TAGS.done)
+        ? 'triaged'
+        : hasTag(i.tags, BOT_TAGS.failed)
+          ? 'left'
+          : 'new',
+    changedAt: i.changedDate,
+    by: i.changedBy,
+    size: sizeOf(i.tags),
+    risk: riskOf(i.tags),
+  });
+
+  const handlers: BotHandlers = {
+    'bot:get': getView,
+
+    'bot:team': async (project): Promise<BotTeam> => {
+      const c = connectionOf(project);
+      const t = trackerOf(project);
+      const { bots } = await pagesOf(project);
+      const mine = runningOf(project);
+      const recent = await t.recentItems(c.project, RECENT);
+      const since = d.now() - TEAM_DAYS_MS;
+      const first = bots.map((b) => b.since).sort()[0];
+      const waiting = first
+        ? (await t.botCandidates(c.project, first)).filter(
+            (i) => Date.parse(i.createdDate) <= d.now() - WAITING_AFTER_MS,
+          ).length
+        : 0;
+      return {
+        claims: recent
+          .filter(
+            (i) =>
+              hasTag(i.tags, BOT_TAGS.claim) &&
+              !(mine?.kind === 'run' && mine.itemId === i.id),
+          )
+          .map((i) => ({
+            itemId: i.id,
+            title: i.title,
+            by: i.changedBy,
+            since: i.changedDate,
+          })),
+        triaged: recent
+          .filter(
+            (i) =>
+              hasTag(i.tags, BOT_TAGS.done) &&
+              Date.parse(i.changedDate) >= since,
+          )
+          .map((i) => ({
+            itemId: i.id,
+            title: i.title,
+            by: i.changedBy,
+            at: i.changedDate,
+            size: sizeOf(i.tags),
+            risk: riskOf(i.tags),
+          })),
+        waiting,
+      };
+    },
+
+    'bot:add': async (project) => {
+      const c = connectionOf(project);
+      const { brain, bots, broken } = await pagesOf(project);
+      if (!brain) throw new Error(BOT_REFUSALS.brain);
+      if (
+        bots.some((b) => b.kind === 'triage') ||
+        broken.some((b) => b.id === 'triage')
+      )
+        throw new Error(BOT_REFUSALS.exists);
+      await saveBot(writer(c), brain.dir, {
+        id: 'triage',
+        name: BOT_KINDS.triage.name,
+        kind: 'triage',
+        since: new Date(d.now()).toISOString(),
+        job: BOT_KINDS.triage.defaultJob,
+      });
+      d.afterBrainCommit(brain.id);
+      d.changed();
+    },
+
+    'bot:saveJob': async (project, botId, job) => {
+      const c = connectionOf(project);
+      const { brain, bots } = await pagesOf(project);
+      if (!brain) throw new Error(BOT_REFUSALS.brain);
+      const bot = bots.find((b) => b.id === botId);
+      if (!bot) throw new Error(BOT_REFUSALS.gone);
+      const text = typeof job === 'string' ? job.trim() : '';
+      if (text === '') throw new Error(BOT_REFUSALS.emptyJob);
+      if (text.length > JOB_MAX) throw new Error('The job is too long');
+      await saveBot(writer(c), brain.dir, { ...bot, job: text });
+      d.afterBrainCommit(brain.id);
+      d.changed();
+    },
+
+    'bot:test': async (project, model) => {
+      connectionOf(project);
+      if (typeof model !== 'string' || !isOpencodeModel(model))
+        return {
+          ok: false,
+          message: `${String(model)} is not available in OpenCode`,
+        };
+      const failure = await d.testModel(model, project);
+      if (failure) return { ok: false, message: failure.message };
+      await d.store.clearOff(project);
+      await update(project, (s) => ({ ...s, model, testedModel: model }));
+      return { ok: true };
+    },
+
+    'bot:save': async (project, next) => {
+      connectionOf(project);
+      const saved = BotsSettingsSchema.pick({
+        limit: true,
+        when: true,
+        mainsOnly: true,
+      }).parse(next);
+      return update(project, (s) => ({
+        ...s,
+        limit: saved.limit,
+        when: saved.when,
+        mainsOnly: saved.mainsOnly,
+      }));
+    },
+
+    'bot:switchOn': async (project, acknowledged) => {
+      const c = connectionOf(project);
+      if (acknowledged !== true) throw new Error(BOT_REFUSALS.tick);
+      const { brain, bots } = await pagesOf(project);
+      if (!brain) throw new Error(BOT_REFUSALS.brain);
+      if (bots.length === 0) throw new Error(BOT_REFUSALS.none);
+      const cur = settingsOf(project);
+      if (!cur.model || cur.testedModel !== cur.model)
+        throw new Error(BOT_REFUSALS.model);
+      await setRunner(
+        writer(c),
+        brain.dir,
+        true,
+        new Date(d.now()).toISOString(),
+      );
+      d.afterBrainCommit(brain.id);
+      await d.store.clearOff(project);
+      const next = await update(project, (s) => ({
+        ...s,
+        enabled: true,
+        paused: false,
+        // What the colleague read on the page they ticked: every bot that is not switched off here.
+        accepted: {
+          ...s.accepted,
+          ...Object.fromEntries(
+            bots
+              .filter((b) => !s.off.includes(b.id))
+              .map((b) => [b.id, botGrant(b.kind)]),
+          ),
+        },
+      }));
+      void d
+        .bots()
+        ?.lookNow(project)
+        .catch(() => undefined);
+      return next;
+    },
+
+    'bot:accept': async (project, botId, acknowledged) => {
+      connectionOf(project);
+      if (acknowledged !== true) throw new Error(BOT_REFUSALS.tick);
+      const { bots } = await pagesOf(project);
+      const bot = bots.find((b) => b.id === botId);
+      if (!bot) throw new Error(BOT_REFUSALS.gone);
+      return update(project, (s) => ({
+        ...s,
+        accepted: { ...s.accepted, [bot.id]: botGrant(bot.kind) },
+      }));
+    },
+
+    'bot:switchOff': async (project) => {
+      const c = connectionOf(project);
+      const next = await update(project, (s) => ({ ...s, enabled: false }));
+      const now = d.bots()?.running() ?? null;
+      if (now?.project === project) await d.bots()?.stopRun();
+      // The courtesy list: best effort, the brain may be gone.
+      const brain = d.brainOf(project);
+      if (brain) {
+        try {
+          await setRunner(
+            writer(c),
+            brain.dir,
+            false,
+            new Date(d.now()).toISOString(),
+          );
+          d.afterBrainCommit(brain.id);
+        } catch (e) {
+          console.error('[bots] this computer stays on the runners list', e);
+        }
+      }
+      d.changed();
+      return next;
+    },
+
+    'bot:pause': async (project, paused) => {
+      connectionOf(project);
+      return update(project, (s) => ({ ...s, paused: paused === true }));
+    },
+
+    'bot:botOff': async (project, botId, off) => {
+      connectionOf(project);
+      return update(project, (s) => ({
+        ...s,
+        off:
+          off === true
+            ? [...new Set([...s.off, botId])]
+            : s.off.filter((id) => id !== botId),
+      }));
+    },
+
+    'bot:items': async (project, query) => {
+      const c = connectionOf(project);
+      const t = trackerOf(project);
+      const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
+      const recent = await t.recentItems(c.project, RECENT);
+      const number = /^#?(\d{1,9})$/.exec(q);
+      if (number) {
+        const id = Number(number[1]);
+        const found =
+          recent.find((i) => i.id === id) ??
+          (await t.itemForBot(c.project, id).catch(() => null));
+        return found ? [pickOf(found)] : [];
+      }
+      const words = q.split(/\s+/).filter(Boolean);
+      return recent
+        .filter((i) => {
+          const title = i.title.toLowerCase();
+          return words.every((w) => title.includes(w));
+        })
+        .slice(0, 30)
+        .map(pickOf);
+    },
+
+    'bot:try': async (project, botId, itemId) => {
+      connectionOf(project);
+      const s = settingsOf(project);
+      if (!s.model || s.testedModel !== s.model)
+        throw new Error(BOT_REFUSALS.model);
+      const { brain, bots } = await pagesOf(project);
+      if (!brain) throw new Error(BOT_REFUSALS.brain);
+      if (!bots.some((b) => b.id === botId)) throw new Error(BOT_REFUSALS.gone);
+      if (tries.has(project))
+        throw new Error('A try is already going or waiting');
+      const b = scheduler();
+      const queued = b.running() !== null;
+      tries.set(project, { itemId, botId });
+      tried.delete(project);
+      d.changed();
+      void b
+        .tryItem(project, botId, itemId)
+        .then(
+          (r) => ({
+            runId: r.runId,
+            reason:
+              r.outcome === 'tried'
+                ? null
+                : 'reason' in r && r.reason
+                  ? r.reason
+                  : r.outcome === 'stopped'
+                    ? 'Stopped'
+                    : 'The try did not finish',
+          }),
+          (e: unknown) => ({
+            runId: null,
+            reason: e instanceof Error ? e.message : String(e),
+          }),
+        )
+        .then((end) => {
+          tries.delete(project);
+          tried.set(project, { itemId, ...end });
+          d.changed();
+        });
+      return { queued };
+    },
+
+    'bot:stop': async (project) => {
+      const b = d.bots();
+      if (b?.running()?.project === project) await b.stopRun();
+    },
+
+    'bot:run': async (project, runId) => {
+      const c = connectionOf(project);
+      const run = d.store.run(project, runId);
+      if (!run) return null;
+      const { bots } = await pagesOf(project);
+      return {
+        run: detailOf(run, steps.get(run.id)?.read ?? []),
+        bot: bots.find((b) => b.id === run.botId) ?? null,
+        itemUrl: urlOf(c, run.itemId),
+      };
+    },
+
+    'bot:teamRun': async (project, itemId) => {
+      const c = connectionOf(project);
+      const t = trackerOf(project);
+      const item = await t.itemForBot(c.project, itemId);
+      if (!item) throw new Error('The work item is gone');
+      const comments = await t.itemComments(c.project, itemId, {
+        strict: true,
+      });
+      const found = [...comments]
+        .reverse()
+        .find((x) => isTriageComment(x.text));
+      return {
+        itemId,
+        title: item.title,
+        comment: found?.text ?? null,
+        by: found?.author ?? null,
+        at: found?.createdDate ?? null,
+        tags: item.tags,
+        itemUrl: urlOf(c, itemId),
+      };
+    },
+
+    'bot:postTry': async (project, runId) => {
+      connectionOf(project);
+      const r = await scheduler().postTry(project, runId);
+      d.changed();
+      return r;
+    },
+
+    'bot:dropTry': async (project, runId) => {
+      await d.store.dropTry(project, runId);
+      if (tried.get(project)?.runId === runId) tried.delete(project);
+      d.changed();
+    },
+
+    'bot:feedback': async (project, runId, right, note) => {
+      const run = d.store.run(project, runId);
+      if (!run) throw new Error('That run is not kept any more');
+      await d.store.setFeedback(project, runId, {
+        right: right === true,
+        note: (typeof note === 'string' ? note : '').trim().slice(0, 2000),
+      });
+      d.changed();
+    },
+
+    'bot:retry': async (project, itemId) => {
+      const c = connectionOf(project);
+      const t = trackerOf(project);
+      const item = await t.itemForBot(c.project, itemId);
+      if (item && hasTag(item.tags, BOT_TAGS.failed)) {
+        const r = await t.updateItemTags(
+          item.id,
+          item.rev,
+          withoutFailed(item.tags),
+        );
+        if (r === 'moved')
+          throw new Error('The item changed just now; try again');
+      }
+      await d.store.clearItem(project, itemId);
+      d.changed();
+      void d
+        .bots()
+        ?.lookNow(project)
+        .catch(() => undefined);
+    },
+  };
+
+  return {
+    handlers,
+    line(project, runId, line) {
+      const s = stepOf(line);
+      if (!s) return;
+      const cur = steps.get(runId) ?? { project, step: '', read: [] };
+      if (s.read && !cur.read.includes(s.read)) cur.read.push(s.read);
+      const moved = cur.step !== s.step;
+      cur.step = s.step;
+      steps.set(runId, cur);
+      if (moved) d.progress({ project, runId, step: s.step });
+    },
+  };
+}
+
+const BOT_CHANNELS = [
+  'bot:get',
+  'bot:team',
+  'bot:add',
+  'bot:saveJob',
+  'bot:test',
+  'bot:save',
+  'bot:switchOn',
+  'bot:accept',
+  'bot:switchOff',
+  'bot:pause',
+  'bot:botOff',
+  'bot:items',
+  'bot:try',
+  'bot:stop',
+  'bot:run',
+  'bot:teamRun',
+  'bot:postTry',
+  'bot:dropTry',
+  'bot:feedback',
+  'bot:retry',
+] as const satisfies readonly BotChannel[];
+
+/** The handlers when bots are not wired (tests that do not care): every call fails. */
+export function noBotHandlers(): BotHandlers {
+  const no = async (): Promise<never> => {
+    throw new Error('Bots are not available');
+  };
+  return Object.fromEntries(
+    BOT_CHANNELS.map((c) => [c, no]),
+  ) as unknown as BotHandlers;
+}

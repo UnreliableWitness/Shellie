@@ -67,6 +67,8 @@ export type StartBotsDeps = {
   agentWorking: () => boolean;
   dreamRunning: () => boolean;
   changed: () => void;
+  /** A line of a run's output, as OpenCode prints it. */
+  onLine?: (project: string, runId: string, line: string) => void;
   every?: (ms: number, fn: () => Promise<void>) => () => void;
 };
 
@@ -145,6 +147,12 @@ export async function startBots(d: StartBotsDeps): Promise<
       random: Math.random,
       now: Date.now,
       newId: () => `${Date.now().toString(36)}-${(n += 1).toString(36)}`,
+      ...(d.onLine
+        ? {
+            onLine: (runId: string, line: string) =>
+              d.onLine?.(project, runId, line),
+          }
+        : {}),
     };
   };
 
