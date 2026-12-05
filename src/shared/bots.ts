@@ -25,6 +25,22 @@ Say what is missing before someone can start. If nothing is missing, say "nothin
 Write plainly and briefly. Do not guess: leave out what you cannot point at.`;
 
 /**
+ * The crew: a little worker from the sea per kind of bot, drawn once (`assets/ART.md`). A kind names one; the ones
+ * no kind uses yet wait for theirs.
+ */
+export const BOT_CREATURES = [
+  'octopus',
+  'puffer',
+  'angler',
+  'jelly',
+  'snail',
+  'shrimp',
+  'crab',
+  'seahorse',
+] as const;
+export type BotCreature = (typeof BOT_CREATURES)[number];
+
+/**
  * The kinds of bot this Shellie knows. The kind, never the page, fixes when a bot runs, what it may read and what it
  * may write: a colleague can reword a job, but cannot give a bot more reach by editing a page.
  */
@@ -36,6 +52,8 @@ export const BOT_KINDS: Record<
     reads: readonly ('brain' | 'repos' | 'work-items')[];
     writes: readonly ('comment' | 'tags')[];
     defaultJob: string;
+    /** The sea creature that is this kind's face (`assets/bots/<name>.png`). */
+    creature: BotCreature;
   }
 > = {
   triage: {
@@ -44,6 +62,8 @@ export const BOT_KINDS: Record<
     reads: ['brain', 'repos', 'work-items'],
     writes: ['comment', 'tags'],
     defaultJob: TRIAGE_JOB,
+    // Many arms, a tag in each.
+    creature: 'octopus',
   },
 };
 
