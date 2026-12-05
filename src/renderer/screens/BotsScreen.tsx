@@ -257,7 +257,7 @@ export function BotsScreen() {
           )}
         </section>
 
-        {view.bots.length > 0 && (
+        {(view.bots.length > 0 || view.runs.length > 0) && (
           <section aria-label="Runs" className="bots-section">
             <div className="home-band-head">
               <h2 className="home-band-title">Runs</h2>

@@ -240,6 +240,7 @@
   line-height: 1.6;
   max-width: 68ch;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .bot-job-text p {
   margin: 0 0 12px;
@@ -477,4 +478,9 @@
 .bots .pagehead-inline .pagehead-title > .bots-sub {
   flex: 0 1000 auto;
   min-width: 0;
+}
+/* A reason or a step can be one long path. */
+.bot-failed,
+.bot-line-words {
+  overflow-wrap: anywhere;
 }

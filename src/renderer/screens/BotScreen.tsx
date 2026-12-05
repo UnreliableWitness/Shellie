@@ -90,7 +90,13 @@ export function BotScreen({ botId }: { botId: string }) {
       <div className="page">
         <PageHeader inline title="Bot" before={back} />
         <div className="page-body">
-          <p>This bot is not in the project&rsquo;s brain any more.</p>
+          <p>
+            {view.brain
+              ? 'This bot is not in the project’s brain any more.'
+              : view.brainOutdated
+                ? 'The project’s brain needs a newer Shellie, so its bots cannot be shown here.'
+                : 'The project has no brain any more, so it has no bots.'}
+          </p>
         </div>
       </div>
     );

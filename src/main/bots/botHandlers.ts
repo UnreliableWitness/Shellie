@@ -77,6 +77,8 @@ export type BotHandlerDeps = {
   brainOf: (
     connectionId: string,
   ) => { id: string; name: string; dir: string; shared: boolean } | null;
+  /** Whether the project has a brain only a newer Shellie can use. */
+  brainOutdated?: (connectionId: string) => boolean;
   /** Today's bot usage of the project on this computer. */
   usage: (connectionId: string) => DreamUsage;
   /** One small call with the model, as dreams test theirs: null when the model alone answered. */
@@ -279,6 +281,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       brain: brain
         ? { id: brain.id, name: brain.name, shared: brain.shared }
         : null,
+      brainOutdated: !brain && (d.brainOutdated?.(project) ?? false),
       settings: s,
       wait:
         d.bots()?.status(project).wait ?? (s.enabled ? 'nothing-new' : 'off'),

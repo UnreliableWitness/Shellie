@@ -1589,6 +1589,12 @@ async function boot(): Promise<void> {
           ? { id: b.id, name: b.name, dir: b.path, shared: b.sharing !== null }
           : null;
       },
+      brainOutdated: (connectionId) => {
+        const b = taskBrainOf(brains, connectionId, null, (id) =>
+          connectionProject(connections, id),
+        );
+        return !!b && shellieOutdated(b);
+      },
       usage: botUsage,
       testModel: (model, project) => dreamApi.testModel(model, project),
       // As after a job: a shared brain sends by itself once its git writes are quiet.

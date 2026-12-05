@@ -298,6 +298,37 @@ describe('the Bots page', () => {
     expect(went()).toEqual({ kind: 'bot', botId: 'triage' });
   });
 
+  it('the brain is gone while bots are on: says so and keeps this computer’s runs', async () => {
+    open(botsView({ brain: null, bots: [], runs: [botRow()] }));
+    render(<BotsScreen />);
+    const now = await screen.findByRole('region', { name: 'Now' });
+    expect(within(now).getByText('Takes no work')).toBeVisible();
+    expect(within(now).getByText('the project has no brain')).toBeVisible();
+    expect(
+      screen.getAllByText(
+        'Bots are on here, but the project has no brain any more.',
+      )[0],
+    ).toBeVisible();
+    expect(screen.queryByText('Takes work while Shellie is open')).toBeNull();
+    expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(
+      2,
+    );
+  });
+
+  it('a brain from a newer Shellie: says to update, and offers no new brain', async () => {
+    open(botsView({ brain: null, brainOutdated: true, bots: [] }));
+    render(<BotsScreen />);
+    expect(
+      (
+        await screen.findAllByText('The project’s brain needs a newer Shellie.')
+      )[0],
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'New brain' })).toBeNull();
+    expect(
+      screen.getByText('the project’s brain needs a newer Shellie'),
+    ).toBeVisible();
+  });
+
   it('not switched on here: one way in, no pause', async () => {
     open(botsOff());
     render(<BotsScreen />);
@@ -467,6 +498,16 @@ describe('a bot', () => {
     );
     await userEvent.click(go);
     expect(callsOf(api.calls, 'bot:accept')).toEqual([['triage', true]]);
+  });
+
+  it('a brain this Shellie cannot use: the bot page says that, not that the bot is gone', async () => {
+    open(botsView({ brain: null, brainOutdated: true, bots: [] }));
+    render(<BotScreen botId="triage" />);
+    expect(
+      await screen.findByText(
+        'The project’s brain needs a newer Shellie, so its bots cannot be shown here.',
+      ),
+    ).toBeVisible();
   });
 
   it('a bot that is gone from the brain', async () => {
@@ -642,6 +683,14 @@ describe('switching on', () => {
     expect(callsOf(api.calls, 'bot:switchOff')).toEqual([[]]);
   });
 
+  it('on, and the brain is gone: says what is missing', async () => {
+    setup(botsView({ brain: null, bots: [] }));
+    render(<BotSetupScreen />);
+    expect(
+      await screen.findByText('This project has no brain yet.'),
+    ).toBeVisible();
+  });
+
   it('no brain: says what is missing', async () => {
     setup(botsOff({ brain: null, bots: [] }));
     render(<BotSetupScreen />);
@@ -795,7 +844,23 @@ describe('trying a bot', () => {
     });
 
   it('what it would post: the comment, the tags, and nothing posted', async () => {
-    const api = tried({ 'bot:postTry': () => ({ ok: true }) });
+    let posted = false;
+    const api = tried({
+      'bot:postTry': () => {
+        posted = true;
+        return { ok: true };
+      },
+      'bot:run': () => ({
+        run: botRun({
+          id: 't1',
+          itemId: 419,
+          outcome: posted ? 'posted' : 'tried',
+          posted,
+        }),
+        bot: botCard().bot,
+        itemUrl: null,
+      }),
+    });
     render(<BotTryScreen botId="triage" />);
     const out = await screen.findByRole('region', {
       name: 'What it would post',
@@ -810,6 +875,20 @@ describe('trying a bot', () => {
     expect(callsOf(api.calls, 'bot:postTry')).toEqual([['t1']]);
     expect(await within(out).findByText(/Posted to #419\./)).toBeVisible();
     expect(within(out).queryByText('Nothing was posted')).toBeNull();
+  });
+
+  it('a try that was posted before still says so, with nothing left to post', async () => {
+    tried({
+      'bot:run': () => ({
+        run: botRun({ id: 't1', itemId: 419, outcome: 'posted', posted: true }),
+        bot: botCard().bot,
+        itemUrl: null,
+      }),
+    });
+    render(<BotTryScreen botId="triage" />);
+    expect(await screen.findByText(/Posted to #419\./)).toBeVisible();
+    expect(screen.queryByText('Nothing was posted')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Post it/ })).toBeNull();
   });
 
   it('a post that is refused says why and keeps the try', async () => {
@@ -918,6 +997,41 @@ describe('one run', () => {
       channel: 'shell:openExternal',
       args: ['https://dev.azure.com/acme/Fenix/_workitems/edit/417'],
     });
+  });
+
+  it('opens for the project that is active without ever having been picked', async () => {
+    own();
+    useStore.setState({ connectionId: null });
+    render(<BotRunScreen runId="r1" />);
+    expect(
+      await screen.findByRole('heading', {
+        name: '#417 Rotate the storage keys without downtime',
+      }),
+    ).toBeVisible();
+  });
+
+  it('saving feedback keeps the page while the run is read again', async () => {
+    let asked = 0;
+    own(botRun(), {
+      'bot:feedback': () => undefined,
+      'bot:run': () => {
+        asked += 1;
+        const answer = {
+          run: botRun(),
+          bot: botCard().bot,
+          itemUrl: null,
+        };
+        // The second read never answers: the page must not wait for it.
+        return asked === 1 ? answer : new Promise<typeof answer>(() => {});
+      },
+    });
+    render(<BotRunScreen runId="r1" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Right' }));
+    expect(
+      await screen.findByText('Saved. Kept on this computer.'),
+    ).toBeVisible();
+    expect(asked).toBe(2);
+    expect(screen.queryByText('Loading…')).toBeNull();
   });
 
   it('Right is kept at once; Off asks how, in your own words', async () => {

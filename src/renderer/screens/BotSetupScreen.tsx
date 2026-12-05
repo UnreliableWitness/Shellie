@@ -121,7 +121,9 @@ function Setup({
   const ready =
     tested && picked === null && view.brain !== null && mine.length > 0;
   const missing = !view.brain
-    ? 'This project has no brain yet.'
+    ? view.brainOutdated
+      ? 'The project’s brain needs a newer Shellie.'
+      : 'This project has no brain yet.'
     : mine.length === 0
       ? 'The project has no bots yet.'
       : !ready
@@ -335,6 +337,7 @@ function Setup({
             )}
             {s.enabled ? (
               <>
+                {!view.brain && <p className="text-warn small">{missing}</p>}
                 <p className="muted small">
                   A bot a colleague adds later, or one that is given more to
                   write, waits for your tick before this computer runs it.

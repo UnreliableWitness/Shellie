@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BOT_SIGNATURE } from '../../shared/bots';
 import { riskOf, sizeOf } from '../../shared/botTags';
 import type { BotRunView, BotTeamRun } from '../../shared/botView';
@@ -10,7 +10,7 @@ import { outcomeWords, shellieOf } from '../components/bots/botWords';
 import { botError } from '../components/bots/useBotActions';
 import { PageHeader } from '../components/ui';
 import { compact, dateTime, duration, eur, plural } from '../format';
-import { useStore } from '../store';
+import { activeConnection, useStore } from '../store';
 
 type Loaded<T> =
   | { state: 'loading' }
@@ -23,9 +23,12 @@ function useLoaded<T>(
 ): [Loaded<T>, () => void] {
   const [s, setS] = useState<Loaded<T>>({ state: 'loading' });
   const [n, setN] = useState(0);
+  const shownKey = useRef<string | null>(null);
   useEffect(() => {
     let live = true;
-    setS({ state: 'loading' });
+    // A reload of the same thing keeps what is shown until the new answer is there.
+    if (shownKey.current !== key) setS({ state: 'loading' });
+    shownKey.current = key;
     load().then(
       (value) => live && setS({ state: 'ok', value }),
       (e: unknown) => live && setS({ state: 'failed', why: botError(e) }),
@@ -58,7 +61,7 @@ export function BotRunScreen({
   runId?: string;
   itemId?: number;
 }) {
-  const project = useStore((s) => s.connectionId);
+  const project = useStore((s) => activeConnection(s)?.id ?? null);
   const back = <BotBack to={{ kind: 'bots' }} label="Bots" />;
   if (project === null || (runId === undefined && itemId === undefined))
     return (

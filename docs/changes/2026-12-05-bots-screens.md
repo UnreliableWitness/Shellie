@@ -29,6 +29,16 @@ With this change a colleague can add the Triage bot to a project, let their own 
 - `botWords.test.ts` (17 tests). The whole renderer suite, typecheck and lint.
 - Looked at: all five pages and the band, each in light and dark and two at 820 px wide, in Chrome with the app's real styles and sample data. That found a dream sentence in the limit step and a header that cut off its buttons on a narrow window; both fixed.
 
+## What the review found
+
+A fresh review of the whole branch found three defects, fixed here, each with a test that fails without the fix:
+
+- The run page read the picked project, not the active one, so with one project and a switcher never used every run opened as "There is no run to show."
+- A brain that is gone, or written by a newer Shellie, while bots are on: the Bots page hid this computer's runs and still said "Takes work while Shellie is open", and a brain from a newer Shellie was answered with "New brain". The view now says which of the two it is (`brainOutdated`), and the pages say so.
+- A try that was posted showed "Nothing was posted" and a live "Post it" again after leaving the page, or in a second window. The Try page now shows what main has stored about the run, and reads it again whenever the view changes.
+
+Also fixed: saving feedback no longer blanks the run page while the run is read again; a job, a reason or a step that is one very long word wraps.
+
 ## Known gaps
 
 - **Not seen in the running app.** The app only accepts dev.azure.com and visualstudio.com addresses, so a dev app cannot be pointed at the stand-in, and connecting one to the real project is the owner's to do. The pages were seen in a browser on sample data, the handlers are tested against the stand-in, and the engine ran for real in #460; the three have not run together.
@@ -37,3 +47,7 @@ With this change a colleague can add the Triage bot to a project, let their own 
 - The Euro limit is not offered for bots; tokens or no limit.
 - Feedback stays on this computer and nothing reads it yet.
 - Not run on Windows.
+- Left from the review, each small: a failed try counts as a failed run in the week's numbers and gets a "Try again" that does nothing useful; a try queued for the very item the scheduler is triaging is taken for the try; the run page says "tried once more" for failures where that is not true (a try, a setup failure, a second failure); a comment that names an HTML tag such as `<span>` is shown with the tag stripped; two setup changes within a fraction of a second can revert each other; `bot:botOff`, `bot:try`, `bot:teamRun` and `bot:retry` do not check the type of their ids; switching off with a brain from a newer Shellie leaves this computer on the colleagues' list; a switch-off reason that contains "token" is read as a sign-in problem; with every bot switched off here the team line can read "Only this computer takes work"; moving between bot pages may flash "Loading…".
+- "Post it" on a try posts in the colleague's name without bots being switched on or the tick. It is one explicit click on a comment they have just read, and the spec's "Try it" allows it; said here so it is a known choice.
+- Three places mention dreams on purpose, because they answer a question a person has there: "Dreaming keeps its own limit", "dreaming has its own", "Waiting: a dream is running".
+

@@ -91,6 +91,8 @@ export type BotsView = {
   /** The Azure DevOps project's name. */
   project: string;
   brain: { id: string; name: string; shared: boolean } | null;
+  /** The project has a brain, written by a newer Shellie than this one: `brain` is null and a new brain is no answer. */
+  brainOutdated: boolean;
   settings: BotsSettings;
   wait: BotWait;
   /** Why bots switched themselves off on this computer; null when they did not. */

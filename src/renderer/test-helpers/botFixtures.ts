@@ -79,6 +79,7 @@ export const botRun = (over: Partial<BotRunDetail> = {}): BotRunDetail => ({
 export const botsView = (over: Partial<BotsView> = {}): BotsView => ({
   project: 'Fenix Logistics',
   brain: { id: 'b1', name: 'Fenix Logistics', shared: true },
+  brainOutdated: false,
   settings: {
     ...defaultBots(),
     enabled: true,

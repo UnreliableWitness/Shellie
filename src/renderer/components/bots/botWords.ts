@@ -91,6 +91,19 @@ export function nowLine(v: BotsView, team: BotTeam | null): BotLine {
       action: { kind: 'stop', label: 'Stop' },
     };
   }
+  if (!v.brain && v.brainOutdated)
+    return {
+      tone: 'warn',
+      text: 'The project’s brain needs a newer Shellie.',
+      sub: 'A colleague’s newer Shellie wrote it. Bots take no work here until this Shellie is updated.',
+    };
+  if (!v.brain && v.settings.enabled)
+    return {
+      tone: 'warn',
+      text: 'Bots are on here, but the project has no brain any more.',
+      sub: 'A bot’s job is a page in the brain. Nothing runs here until the project has one.',
+      action: { kind: 'new-brain', label: 'New brain' },
+    };
   if (!v.brain)
     return {
       tone: 'calm',
@@ -253,6 +266,13 @@ export function waitingForYou(v: BotsView): BotLine[] {
 export function thisComputer(v: BotsView): { text: string; sub: string } {
   if (!v.settings.enabled)
     return { text: 'Does not take work', sub: 'bots are not switched on here' };
+  if (!v.brain)
+    return {
+      text: 'Takes no work',
+      sub: v.brainOutdated
+        ? 'the project’s brain needs a newer Shellie'
+        : 'the project has no brain',
+    };
   if (v.settings.paused)
     return { text: 'Paused', sub: 'takes no work until you carry on' };
   const sub = [

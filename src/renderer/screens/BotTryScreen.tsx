@@ -51,7 +51,13 @@ export function BotTryScreen({
       <div className="page">
         <PageHeader inline title="Try a bot" before={back} />
         <div className="page-body">
-          <p>This bot is not in the project&rsquo;s brain any more.</p>
+          <p>
+            {view.brain
+              ? 'This bot is not in the project’s brain any more.'
+              : view.brainOutdated
+                ? 'The project’s brain needs a newer Shellie, so its bots cannot be shown here.'
+                : 'The project has no brain any more, so it has no bots.'}
+          </p>
         </div>
       </div>
     );
@@ -125,14 +131,14 @@ function Try({
   const tried = view.tried;
   const mine = view.running?.kind === 'try' ? view.running : null;
   const [shown, setShown] = useState<BotRunView | null>(null);
-  const [posted, setPosted] = useState<number | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
   const triedRun = tried?.runId ?? null;
+  const triedFailed = !!tried?.reason;
+  // Read again whenever the view is: posted or thrown away in another window shows here too.
   useEffect(() => {
     let live = true;
-    setShown(null);
-    setRefused(null);
-    if (triedRun === null || tried?.reason) return;
+    setShown((s) => (s && s.run.id === triedRun ? s : null));
+    if (triedRun === null || triedFailed) return;
     api()
       .invoke('bot:run', project, triedRun)
       .then(
@@ -142,21 +148,20 @@ function Try({
     return () => {
       live = false;
     };
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, triedRun]);
+  }, [project, triedRun, triedFailed, view]);
 
   const start = (id: number) => {
-    setPosted(null);
     setRefused(null);
     void run(() => api().invoke('bot:try', project, card.bot.id, id));
   };
   const post = async () => {
     if (!shown) return;
-    const id = shown.run.itemId;
+    const id = shown.run.id;
     await run(async () => {
-      const r = await api().invoke('bot:postTry', project, shown.run.id);
-      if (r.ok) setPosted(id);
-      else setRefused(r.reason);
+      const r = await api().invoke('bot:postTry', project, id);
+      if (!r.ok) return setRefused(r.reason);
+      setRefused(null);
+      setShown(await api().invoke('bot:run', project, id));
     });
   };
   const going = mine !== null || view.queuedTry !== null;
@@ -266,7 +271,7 @@ function Try({
           <section className="bot-main" aria-label="What it would post">
             <div className="home-band-head">
               <h2 className="home-band-title">What it would post</h2>
-              {r && posted === null && (
+              {r && !r.posted && (
                 <span className="tag tag-muted">Nothing was posted</span>
               )}
             </div>
@@ -289,9 +294,9 @@ function Try({
                 {view.running ? `#${view.running.itemId}` : 'another item'}{' '}
                 ends.
               </p>
-            ) : posted !== null ? (
+            ) : r?.posted ? (
               <p role="status">
-                Posted to #{posted}. It counts as the item&rsquo;s triage: the
+                Posted to #{r.itemId}. It counts as the item&rsquo;s triage: the
                 tags are on and no other computer takes it.{' '}
                 {triedRun && (
                   <button
