@@ -327,7 +327,11 @@ describe('the bot scheduler', () => {
     results = [fail, fail, fail, fail, fail];
     const s = start();
     await tick();
+    // The item is left for an hour, so others get their turn; this one is the only one.
     now += LOOK_MS;
+    await tick();
+    expect(jobs).toHaveLength(1);
+    now += 61 * 60_000;
     await tick();
     expect(jobs).toHaveLength(2);
     now += LOOK_MS;
@@ -354,6 +358,30 @@ describe('the bot scheduler', () => {
     now += LOOK_MS;
     await tick();
     expect(store.setup('c1').failures).toBe(0);
+  });
+  it('an item the setup failed on is left for an hour, so the others get their turn', async () => {
+    candidates = [7, 8];
+    results = [{ outcome: 'failed', kind: 'setup', reason: 'x', runId: 'r' }];
+    start();
+    await tick();
+    now += LOOK_MS;
+    await tick();
+    expect(looks.at(-1)?.exclude).toEqual([7]);
+    expect(jobs.map((j) => j.itemId)).toEqual([7, 8]);
+  });
+  it('a look that fails now and then never adds up', async () => {
+    const s = start();
+    for (let i = 0; i < 6; i += 1) {
+      lookFails = new Error('offline');
+      await tick();
+      expect(store.setup('c1').failures).toBe(1);
+      lookFails = null;
+      now += 60_000;
+      await tick();
+      expect(store.setup('c1').failures).toBe(0);
+      now += LOOK_MS;
+    }
+    expect(s.status('c1').wait).toBe('nothing-new');
   });
   it('another model answering switches bots off at once', async () => {
     candidates = [7];

@@ -42,6 +42,8 @@ const RunSchema = z.object({
   /** What the agent opened, as the progress steps named it. */
   read: z.array(z.string()),
   posted: z.boolean(),
+  /** The item's revision right after this computer's claim: a claim on another revision is no longer this run's. */
+  claimRev: z.number().int().optional(),
   /** "Was this right?" Kept on this computer only. */
   feedback: z.object({ right: z.boolean(), note: z.string() }).nullable(),
 });

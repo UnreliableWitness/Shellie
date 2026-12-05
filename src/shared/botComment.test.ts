@@ -124,3 +124,18 @@ describe('text from a model, made inert', () => {
     expect(text.match(/(?<!\\)\]\(/g)).toHaveLength(1);
   });
 });
+
+describe('addresses and mentions hidden in other text', () => {
+  it('finds an address glued to a digit or an underscore', () => {
+    const out = plain(
+      'a 1https://evil.com b _www.evil.com c _http://evil.com/x',
+      300,
+    );
+    expect(out).not.toContain('evil');
+  });
+  it('leaves no entity, and no pull request mention', () => {
+    const out = plain('http&colon;//x &commat;bob see !123', 300);
+    expect(out).not.toMatch(/&(?!amp;)/);
+    expect(out).not.toMatch(/!\d/);
+  });
+});

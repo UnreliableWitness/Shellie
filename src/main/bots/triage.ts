@@ -38,6 +38,8 @@ import { checkReport, readReport, type CheckedReport } from './report';
  */
 export const CLAIM_JITTER_MS = 20_000;
 export const RUN_TIMEOUT_MS = 10 * 60_000;
+/** A claim nobody finished in this long is taken over: its computer went to sleep. */
+export const STALE_CLAIM_MS = 30 * 60_000;
 /** Failures of one item on this computer after which it is left alone. */
 export const ITEM_FAILURES = 2;
 const RECENT_ITEMS = 200;
@@ -58,6 +60,7 @@ export type TriageDeps = {
     item: WorkItemDetails;
     itemId: number;
     recent: BotItem[];
+    signal: AbortSignal;
   }) => Promise<RunFolder>;
   /** One agent run in the folder (bound to the platform and the project). */
   call: (o: {
@@ -180,26 +183,45 @@ async function writeTags(
   throw new Error('The work item kept changing');
 }
 
-/** Takes the claim off again, and after a second failure leaves `triage-failed`. Never throws. */
+/**
+ * Takes the claim off again, and after a second failure leaves `triage-failed`. Never throws.
+ *
+ * With `ownRev` (the item's revision right after this computer's claim) the claim comes off only while the item
+ * still is on that revision: after a sleep or a crash another computer may have taken the item over, and its claim
+ * is not this computer's to remove. A person who changed the item meanwhile leaves the claim on too; it is taken
+ * over like any stale one. Without `ownRev` (this computer just posted on the item) the claim always comes off.
+ */
 async function release(
-  d: TriageDeps,
+  d: Pick<TriageDeps, 'tracker'>,
   o: { adoProject: string; itemId: number },
   failed: boolean,
+  ownRev: number | null,
 ): Promise<void> {
-  await writeTags(d, o, (tags) =>
-    hasTag(tags, BOT_TAGS.claim)
-      ? failed
-        ? withFailed(tags)
-        : withoutClaim(tags)
-      : tags,
-  ).catch(() => undefined);
+  try {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const item = await d.tracker.itemForBot(o.adoProject, o.itemId);
+      if (!item || !hasTag(item.tags, BOT_TAGS.claim)) return;
+      if (ownRev !== null && item.rev !== ownRev) return;
+      const result = await d.tracker.updateItemTags(
+        item.id,
+        item.rev,
+        failed ? withFailed(item.tags) : withoutClaim(item.tags),
+      );
+      if (result !== 'moved' || ownRev !== null) return;
+    }
+  } catch {
+    /* the claim is taken over when it is old enough */
+  }
 }
 
 async function existingTriage(
   d: TriageDeps,
   o: { adoProject: string; itemId: number },
 ): Promise<{ comment: string; size: BotSize; risk: BotRisk } | null> {
-  const comments = await d.tracker.itemComments(o.adoProject, o.itemId);
+  // Strict: a read that failed must never pass for "no comment yet".
+  const comments = await d.tracker.itemComments(o.adoProject, o.itemId, {
+    strict: true,
+  });
   for (const c of [...comments].reverse()) {
     const found = triageOfComment(c.text);
     if (found) return { comment: c.text, ...found };
@@ -222,7 +244,12 @@ async function work(
     d.tracker.itemDetails(o.itemId),
     d.tracker.recentItems(o.adoProject, RECENT_ITEMS),
   ]);
-  const folder = await d.prepare({ item, itemId: o.itemId, recent });
+  const folder = await d.prepare({
+    item,
+    itemId: o.itemId,
+    recent,
+    signal: o.signal,
+  });
   const called = await d.call({
     model: o.model,
     work: folder.work,
@@ -267,11 +294,15 @@ async function post(
   d: TriageDeps,
   o: { adoProject: string; itemId: number },
   made: { report: { size: BotSize; risk: BotRisk }; comment: string },
+  /** Told once this computer's comment is on the item. */
+  commented: () => void = () => undefined,
 ): Promise<{ comment: string }> {
   // Asked again here: the run took minutes, and a computer that lost its claim may have posted meanwhile.
   const there = await existingTriage(d, o);
-  if (!there)
+  if (!there) {
     await d.tracker.addItemComment(o.adoProject, o.itemId, made.comment);
+    commented();
+  }
   const rating = there ?? made.report;
   await writeTags(d, o, (tags) => withTriage(tags, rating));
   return { comment: there?.comment ?? made.comment };
@@ -284,7 +315,13 @@ async function end(
   patch: Partial<BotRun>,
 ): Promise<void> {
   const ended = d.now();
-  const used = d.usage(Date.parse(run.startedAt), ended + 1);
+  // What the run cost is nice to know; a usage read that fails must not undo how the run ended.
+  let used: { tokens: number | null; eur: number | null };
+  try {
+    used = d.usage(Date.parse(run.startedAt), ended + 1);
+  } catch {
+    used = { tokens: null, eur: null };
+  }
   await d.store.finish(o.project, run.id, {
     endedAt: iso(ended),
     tokens: used.tokens,
@@ -299,6 +336,8 @@ export async function triageItem(
 ): Promise<TriageResult> {
   // Not all computers look at the same second, but those that do should not all claim in the same one.
   await d.wait(Math.floor(d.random() * CLAIM_JITTER_MS));
+  // Sleep or quit came during the wait: claim nothing that would then be left behind.
+  if (o.signal.aborted) return { outcome: 'stopped', runId: null };
   const target = { adoProject: o.adoProject, itemId: o.itemId };
   let item = await d.tracker.itemForBot(o.adoProject, o.itemId);
   const lost: TriageResult = { outcome: 'lost-claim', runId: null };
@@ -307,6 +346,10 @@ export async function triageItem(
     return lost;
   if (hasTag(item.tags, BOT_TAGS.claim)) {
     if (!o.takeOver) return lost;
+    // The list this came from can be minutes old: another computer may have taken the item over since. Only a
+    // claim that is old on this very read is taken.
+    const changed = Date.parse(item.changedDate);
+    if (!(changed <= d.now() - STALE_CLAIM_MS)) return lost;
     // Taking over is a change of its own: of two computers that try, the revision lets one through.
     const freed = await d.tracker.updateItemTags(
       item.id,
@@ -323,8 +366,13 @@ export async function triageItem(
     withClaim(item.tags),
   );
   if (claimed !== 'ok') return lost;
+  const mine = await d.tracker
+    .itemForBot(o.adoProject, o.itemId)
+    .catch(() => null);
+  const ownRev =
+    mine && hasTag(mine.tags, BOT_TAGS.claim) ? mine.rev : item.rev + 1;
 
-  const run = newRun(d, o, item);
+  const run: BotRun = { ...newRun(d, o, item), claimRev: ownRev };
   await d.store.start(o.project, run);
   let commented = false;
   try {
@@ -342,8 +390,9 @@ export async function triageItem(
     }
     const made = await work(d, o, run.id);
     if (o.signal.aborted) throw new BotCallFailed('stopped');
-    const posted = await post(d, target, made);
-    commented = true;
+    const posted = await post(d, target, made, () => {
+      commented = true;
+    });
     await end(d, o, run, {
       outcome: 'posted',
       posted: true,
@@ -359,7 +408,7 @@ export async function triageItem(
       o.signal.aborted ||
       (e instanceof BotCallFailed && e.reason === 'stopped')
     ) {
-      await release(d, target, false);
+      await release(d, target, false, commented ? null : ownRev);
       await end(d, o, run, { outcome: 'stopped', reason: STOPPED });
       return { outcome: 'stopped', runId: run.id };
     }
@@ -372,13 +421,13 @@ export async function triageItem(
       !(e instanceof ItemFailure || e instanceof BotCallFailed)
     ) {
       const reason = setup ?? (e instanceof Error ? e.message : String(e));
-      await release(d, target, false);
+      await release(d, target, false, commented ? null : ownRev);
       await end(d, o, run, { outcome: 'failed', reason });
       return { outcome: 'failed', kind: 'setup', reason, runId: run.id };
     }
     const reason = e.message;
     const count = await d.store.itemFailed(o.project, o.itemId);
-    await release(d, target, count >= ITEM_FAILURES);
+    await release(d, target, count >= ITEM_FAILURES, ownRev);
     await end(d, o, run, { outcome: 'failed', reason });
     return { outcome: 'failed', kind: 'item', reason, runId: run.id };
   }
@@ -451,7 +500,7 @@ export async function postTry(
     await d.store.clearItem(o.project, run.itemId);
     return { ok: true };
   } catch (e) {
-    await release(d, target, false);
+    await release(d, target, false, null);
     return { ok: false, reason: e instanceof Error ? e.message : String(e) };
   }
 }
@@ -463,11 +512,14 @@ export async function releaseOwnClaims(
 ): Promise<void> {
   for (const { project, run } of d.store.unfinished()) {
     if (project !== o.project) continue;
-    await release(
-      d as TriageDeps,
-      { adoProject: o.adoProject, itemId: run.itemId },
-      false,
-    );
+    // A run from before claims carried their revision is left to be taken over.
+    if (run.claimRev !== undefined)
+      await release(
+        d,
+        { adoProject: o.adoProject, itemId: run.itemId },
+        false,
+        run.claimRev,
+      );
     await d.store.finish(project, run.id, {
       outcome: 'stopped',
       reason: 'Shellie was closed during the run',

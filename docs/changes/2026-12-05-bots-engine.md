@@ -24,6 +24,16 @@ Things that are easy to get wrong and are pinned by tests:
 - **Sleep and quit** stop the run and take the claim off; a run a crash left "running" has its claim released at the next start, before the first look.
 - **Stop** by the person also leaves the item alone for an hour.
 
+Found by the review of the whole branch and fixed with a test each:
+
+- **A claim is taken over only when it is old on the read made just before** (30 minutes), not because a list from minutes ago said so; otherwise two computers that looked in the same five minutes both ran the item.
+- **A claim is released only while the item is still on the revision this computer's claim made** (`BotRun.claimRev`), so a computer that wakes up, or starts again after a crash, never takes off the claim of the computer that took the item over. After this computer's own comment the claim always comes off.
+- **"Is the comment there already?" is a read that may not fail quietly**: when the comments cannot be read nothing is posted.
+- **A stop during the wait before the claim claims nothing.**
+- **A setup failure also leaves that item for an hour**, so one item OpenCode always ends badly on does not keep the others from their turn; **a look that fails once is forgotten by the next look that works**.
+- Every git call of the run folder has a time limit (5 minutes) and the unattended settings; links committed in a repo are written as plain files (`core.symlinks=false`), so the agent cannot follow one out of the folder; repo folders are told apart whatever their case.
+- Model text: an address glued to a digit or underscore, an entity (`&`) and `!123` are made inert too.
+
 `tryItem` runs steps 4-6 on any item and posts nothing (outcome `tried`); `postTry` claims and posts a tried run's stored comment, and refuses plainly when the item was triaged meanwhile.
 
 ## Cost
@@ -52,6 +62,10 @@ Things that are easy to get wrong and are pinned by tests:
 - F5 of change 1 (an account that may not create tags) is still unseen: the first `triaging` write would throw, which counts as a setup failure.
 
 ## Known gaps
+
+- A project whose only new item is one OpenCode always ends badly on still goes off after five tries (about five hours), on every computer; the reason is kept. Telling "this item" from "this setup" better needs a real run to learn from.
+- A claim write that threw but landed leaves a claim without a run until it is taken over after 30 minutes. The same when a person edits an item during a run that then fails.
+- A failed run's usage, read only during the project's next run, is put on that next run's work item.
 
 - Progress lines of a run (`onLine`) are not sent anywhere yet; the run's `read` list stays empty until the screens ask for it.
 - A run's cost is the project's bot sessions between its start and end; right while one bot runs at a time.

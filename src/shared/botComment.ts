@@ -18,11 +18,16 @@ export const REPORT_LIMITS = { summary: 300, line: 240, lines: 5 } as const;
 export function plain(text: string, max: number): string {
   const inert = text
     .replace(/\s+/g, ' ')
-    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S*/gi, '')
-    .replace(/\bmailto:\S*/gi, '')
-    .replace(/\bwww\.\S*/gi, '')
+    // No word boundary: an address glued to a digit or an underscore is still one.
+    .replace(/[a-z][a-z0-9+.-]*:\/\/\S*/gi, '')
+    .replace(/mailto:\S*/gi, '')
+    .replace(/www\.\S*/gi, '')
+    // An entity could spell any of the characters taken out here.
+    .replace(/&/g, '&amp;')
     .replace(/@/g, 'at ')
     .replace(/#/g, '# ')
+    // `!123` mentions a pull request in Azure DevOps.
+    .replace(/!(?=\d)/g, '! ')
     .replace(/[\\*_[\]<>|~`]/g, '\\$&')
     .replace(/ {2,}/g, ' ')
     .trim();

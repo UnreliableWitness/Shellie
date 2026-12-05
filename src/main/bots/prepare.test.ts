@@ -182,6 +182,64 @@ describe('preparing a run folder', () => {
     });
     expect(f.repos).toEqual(['api', 'api-2']);
   });
+  it('repo names that differ only in case get their own folders', async () => {
+    const twin = makeRepo('twin');
+    const f = await prep({
+      repos: [
+        { name: 'API', path: repo },
+        { name: 'api', path: twin },
+      ],
+    });
+    expect(f.repos).toEqual(['API', 'api-2']);
+  });
+  it('a link committed in a repo is not followed: it is a plain file', async () => {
+    fs.symlinkSync('/etc/hosts', path.join(repo, 'hosts-link'));
+    git(repo, 'add', 'hosts-link');
+    git(repo, 'commit', '-q', '-m', 'a link');
+    git(repo, 'push', '-q', 'origin', 'main');
+    const f = await prep();
+    const at = path.join(f.work, 'repos', 'fenix-export', 'hosts-link');
+    expect(fs.lstatSync(at).isSymbolicLink()).toBe(false);
+    expect(fs.readFileSync(at, 'utf8')).toBe('/etc/hosts');
+  });
+  it('every git call that could hang has a time limit and the unattended settings', async () => {
+    const real = new GitClient();
+    const seen: { args: string[]; timeoutMs?: number }[] = [];
+    await prepareRun(
+      {
+        git: {
+          fetch: real.fetch.bind(real),
+          run: (cwd, args, opts) => {
+            seen.push({ args, timeoutMs: opts?.timeoutMs });
+            return real.run(cwd, args, opts);
+          },
+        },
+        baseBranch: async () => 'main',
+      },
+      {
+        root,
+        item,
+        itemId: 7,
+        brainDir: brain,
+        repos: [{ name: 'fenix-export', path: repo }],
+        recent,
+      },
+    );
+    const slow = seen.filter((c) =>
+      c.args.some((a) => ['checkout', 'clean', 'worktree'].includes(a)),
+    );
+    expect(slow.length).toBeGreaterThan(0);
+    for (const c of slow) {
+      expect(c.timeoutMs, c.args.join(' ')).toBeGreaterThan(0);
+      if (!c.args.includes('prune'))
+        expect(c.args.join(' ')).toContain('core.hooksPath=');
+    }
+  });
+  it('stops between repos when told to', async () => {
+    const stop = new AbortController();
+    stop.abort();
+    await expect(prep({ signal: stop.signal })).rejects.toThrow('stopped');
+  });
   it('answers what the check asks from the folder', async () => {
     const f = await prep();
     fs.symlinkSync(

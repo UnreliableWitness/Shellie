@@ -145,6 +145,42 @@ describe('two computers, one Azure DevOps', () => {
     }
   }, 60_000);
 
+  it('two computers take over the same old claim: still one comment', async () => {
+    // Changes are stamped with the real time here, as Azure DevOps does: a claim just taken is new.
+    const live = adoItems(server, {
+      org: '',
+      project: 'Shellie',
+      now: Date.now,
+    });
+    for (let round = 0; round < 30; round += 1) {
+      const id = 500 + round;
+      live.add(id, { 'System.Tags': 'triaging' });
+      live.items.get(id)!.fields['System.ChangedDate'] = '2026-12-01T08:00:00Z';
+      const a = await computer(`ta${round}`, seeded(round * 5 + 1));
+      const b = await computer(`tb${round}`, seeded(round * 3 + 2));
+      const job = (): TriageJob => ({
+        project: 'c1',
+        adoProject: 'Shellie',
+        bot,
+        itemId: id,
+        model: MODEL,
+        signal: new AbortController().signal,
+        takeOver: true,
+      });
+      // The second computer comes a moment later, as its own wait before a claim makes it.
+      const first = triageItem(a.deps, job());
+      await sleep((round % 6) * 3);
+      const outcomes = (
+        await Promise.all([first, triageItem(b.deps, job())])
+      ).map((r) => r.outcome);
+      expect(outcomes.sort(), `round ${round}`).toEqual([
+        'lost-claim',
+        'posted',
+      ]);
+      expect(live.comments(id), `round ${round}`).toHaveLength(1);
+    }
+  }, 60_000);
+
   it('three items, two computers: each item is triaged exactly once', async () => {
     for (const id of [1, 2, 3]) ado.add(id);
     const settings: BotsSettings = {

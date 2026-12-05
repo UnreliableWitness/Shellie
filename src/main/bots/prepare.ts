@@ -34,6 +34,10 @@ export type RunFolder = {
 
 type Git = Pick<GitClient, 'run' | 'fetch'>;
 
+/** No git call of a run folder may hang the bots of this computer: a checkout can wait on the network (LFS, a partial clone). */
+const GIT_TIMEOUT_MS = 5 * 60_000;
+const limited = { timeoutMs: GIT_TIMEOUT_MS };
+
 /** Files bigger than this are not counted line by line; any line range is taken as it is. */
 const COUNT_MAX_BYTES = 5 * 1024 * 1024;
 
@@ -74,8 +78,12 @@ async function placeRepo(
   commit: string,
 ): Promise<void> {
   const reuse = async () => {
-    await git.run(dir, [...cfg(config), 'checkout', '-q', '--detach', commit]);
-    await git.run(dir, ['clean', '-fdxq']);
+    await git.run(
+      dir,
+      [...cfg(config), 'checkout', '-q', '--detach', commit],
+      limited,
+    );
+    await git.run(dir, [...cfg(config), 'clean', '-fdxq'], limited);
   };
   if (fs.existsSync(path.join(dir, '.git')))
     try {
@@ -86,17 +94,21 @@ async function placeRepo(
       /* a folder from another repo, or a broken one: made again below */
     }
   await fsp.rm(dir, { recursive: true, force: true });
-  await git.run(repoPath, ['worktree', 'prune']);
-  await git.run(repoPath, [
-    ...cfg(config),
-    'worktree',
-    'add',
-    '-q',
-    '--force',
-    '--detach',
-    dir,
-    commit,
-  ]);
+  await git.run(repoPath, ['worktree', 'prune'], limited);
+  await git.run(
+    repoPath,
+    [
+      ...cfg(config),
+      'worktree',
+      'add',
+      '-q',
+      '--force',
+      '--detach',
+      dir,
+      commit,
+    ],
+    limited,
+  );
 }
 
 async function copyMarkdown(from: string, to: string): Promise<void> {
@@ -153,6 +165,8 @@ export async function prepareRun(
     brainDir: string;
     repos: { name: string; path: string }[];
     recent: BotItem[];
+    /** Sleep, quit or Stop: no further repo is placed. */
+    signal?: AbortSignal;
   },
 ): Promise<RunFolder> {
   const work = path.join(o.root, 'work');
@@ -191,14 +205,20 @@ export async function prepareRun(
     .catch(() => undefined);
   await copyMarkdown(path.join(o.brainDir, 'wiki'), path.join(brain, 'wiki'));
 
-  const config = unattendedConfig(hooks);
+  // A link committed in a repo could point anywhere on this disk, and the agent would follow it: with
+  // core.symlinks off git writes it as a small file holding the link's text.
+  const config = [...unattendedConfig(hooks), 'core.symlinks=false'];
   const placed: string[] = [];
   const paths = new Map<string, string>();
   for (const repo of o.repos) {
     const base =
       repo.name.replace(/[^\w.-]+/g, '-').replace(/^[.-]+/, '') || 'repo';
     let name = base;
-    for (let n = 2; placed.includes(name); n += 1) name = `${base}-${n}`;
+    // Folders that differ only in case are one folder on macOS and Windows.
+    const taken = (x: string) =>
+      placed.some((p) => p.toLowerCase() === x.toLowerCase());
+    for (let n = 2; taken(name); n += 1) name = `${base}-${n}`;
+    if (o.signal?.aborted) throw new Error('stopped');
     try {
       const at = await baseOf(d.git, repo.path, await d.baseBranch(repo));
       if (!at) throw new Error('no commit');

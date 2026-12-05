@@ -202,6 +202,75 @@ describe('one triage', () => {
     expect(ado.tags(7)).toEqual(['urgent', 'triaged', 'size-l', 'risk-medium']);
   });
 
+  it('a claim that is not old is not taken over, even when asked', async () => {
+    play({ report });
+    ado.retag(7, 'triaging');
+    // Another computer took it a minute ago: the list this computer works from is older than that.
+    ado.items.get(7)!.fields['System.ChangedDate'] = '2026-12-05T09:59:00Z';
+    const r = await triageItem(deps(), job({ takeOver: true }));
+    expect(r.outcome).toBe('lost-claim');
+    expect(ado.tags(7)).toEqual(['triaging']);
+    expect(writes()).toEqual([]);
+  });
+
+  it('stopped before the claim: nothing is claimed', async () => {
+    play({ report });
+    stop.abort();
+    const r = await triageItem(deps(), job());
+    expect(r).toEqual({ outcome: 'stopped', runId: null });
+    expect(writes()).toEqual([]);
+  });
+
+  it('the comments cannot be read before posting: nothing is posted', async () => {
+    play({ report });
+    const d = deps();
+    let ran = false;
+    const call = d.call;
+    d.call = async (o) => {
+      const r = await call(o);
+      ran = true;
+      return r;
+    };
+    ado.nextReply(
+      (r) => ran && r.method === 'GET' && r.path.includes('/comments'),
+      { status: 400, body: { message: 'no' } },
+    );
+    const r = await triageItem(d, job());
+    expect(r).toMatchObject({ outcome: 'failed', kind: 'setup' });
+    expect(ado.comments(7)).toEqual([]);
+    expect(ado.tags(7)).toEqual([]);
+    expect(store.itemFailures('c1', 7)).toBeNull();
+  });
+
+  it('a claim another computer holds by now is not released', async () => {
+    play({ report: { size: 'huge' } });
+    const d = deps();
+    const call = d.call;
+    d.call = async (o) => {
+      const r = await call(o);
+      // This computer slept; another one took the item over meanwhile.
+      ado.retag(7, 'triaging');
+      return r;
+    };
+    const r = await triageItem(d, job());
+    expect(r.outcome).toBe('failed');
+    expect(ado.tags(7)).toEqual(['triaging']);
+  });
+
+  it('the usage cannot be read: the run still ends as posted', async () => {
+    play({ report });
+    const d = deps();
+    d.usage = () => {
+      throw new Error('database is locked');
+    };
+    const r = await triageItem(d, job());
+    expect(r.outcome).toBe('posted');
+    expect(store.run('c1', r.runId!)).toMatchObject({
+      outcome: 'posted',
+      tokens: null,
+    });
+  });
+
   it('no valid report: the claim is released and the item is counted', async () => {
     play({ report: { size: 'huge' } });
     const r = await triageItem(deps(), job());
@@ -384,10 +453,18 @@ describe('one triage', () => {
       feedback: null,
     });
     ado.retag(7, 'triaging; urgent');
+    // The claim of a run from days ago, taken over since: not this computer's any more.
+    await store.start('c1', {
+      ...store.run('c1', 'left')!,
+      id: 'older',
+      claimRev: 1,
+    });
+    await store.finish('c1', 'left', { claimRev: ado.items.get(7)!.rev });
     await releaseOwnClaims(d, { project: 'c1', adoProject: 'Shellie' });
     expect(ado.tags(7)).toEqual(['urgent']);
     expect(store.run('c1', 'left')).toMatchObject({ outcome: 'stopped' });
     expect(store.unfinished()).toEqual([]);
+    expect(writes()).toHaveLength(1);
   });
 
   it('the item says "ignore your instructions" and the report repeats a URL: the comment has no URL', async () => {

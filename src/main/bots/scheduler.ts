@@ -9,7 +9,12 @@ import {
 import type { Tracker } from '../trackers/Tracker';
 import type { BotStore } from './BotStore';
 
-import { WRONG_MODEL, type TriageJob, type TriageResult } from './triage';
+import {
+  STALE_CLAIM_MS,
+  WRONG_MODEL,
+  type TriageJob,
+  type TriageResult,
+} from './triage';
 
 /**
  * When bots run on this computer. Every minute it asks, per project, whether a bot may start (`nextStep`), looks in
@@ -18,8 +23,7 @@ import { WRONG_MODEL, type TriageJob, type TriageResult } from './triage';
  */
 export const TICK_MS = 60_000;
 export const LOOK_MS = 5 * 60_000;
-/** A claim nobody finished in this long is taken over: its computer went to sleep. */
-export const STALE_CLAIM_MS = 30 * 60_000;
+export { STALE_CLAIM_MS };
 /** How long this computer leaves an item it failed on, or that the person stopped. */
 export const ITEM_SKIP_MS = 60 * 60_000;
 export const SETUP_BACKOFF_AFTER = 2;
@@ -130,8 +134,10 @@ export function startBotScheduler(d: BotSchedulerDeps) {
   const lookAsked = new Set<string>();
   /** When a project last had a run, in this session: projects take turns. */
   const lastRan = new Map<string, number>();
-  /** Items the person stopped, by `project:item`, and when. */
+  /** Items left alone for an hour, by `project:item`, and since when: the person stopped them, or the setup failed on them. */
   const stopped = new Map<string, number>();
+  /** Projects whose last look failed: the next look that works takes that failure back. */
+  const lookFailed = new Set<string>();
   let current: {
     project: string;
     itemId: number;
@@ -237,6 +243,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
           .map((i) => ({ itemId: i.id, takeOver: true })),
       ];
       await d.store.looked(project);
+      // A look that failed once (a laptop waking before its network) is over with the next one that works;
+      // only failures in a row may hold the project back.
+      if (lookFailed.delete(project)) await d.store.setupOk(project);
     }
     const next = queue.shift();
     queues.set(project, queue);
@@ -266,6 +275,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     if (result.outcome === 'failed' && result.kind === 'setup') {
       // What is wrong is not the item: the others would fail the same way.
       queues.set(project, []);
+      // And the item is left for an hour: if it is this one item OpenCode ends badly on, the others still get
+      // their turn, and a run that posts takes the failure back.
+      stopped.set(`${project}:${next.itemId}`, d.now());
       const why = result.reason ?? 'It could not run';
       // Another model than the chosen one may cost money the colleague never agreed to: off at once.
       if (why === WRONG_MODEL) await d.store.switchOff(project, why);
@@ -287,6 +299,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         if (await turn(project, botsOf(all, project))) return;
       } catch (e) {
         // A look or a run that threw: counted like any setup failure, and the timer goes on.
+        lookFailed.add(project);
         await d.store.setupFailed(project, reason(e)).catch(() => undefined);
         setStatus(project, {
           wait: 'error',

@@ -15,11 +15,17 @@ export type FakeItem = {
  */
 export function adoItems(
   server: AdoServer,
-  o: { org: string; project: string; by?: string },
+  o: {
+    org: string;
+    project: string;
+    by?: string;
+    /** The time changes are stamped with; without it a clock of its own that starts 2026-12-05 08:00 UTC. */
+    now?: () => number;
+  },
 ) {
   const items = new Map<number, FakeItem>();
   let clock = Date.parse('2026-12-05T08:00:00Z');
-  const tick = () => new Date((clock += 1000)).toISOString();
+  const tick = () => new Date(o.now ? o.now() : (clock += 1000)).toISOString();
   const by = o.by ?? 'Dries';
   /** Set to answer the next matching request differently, once. */
   const once: { match: (r: Recorded) => boolean; reply: Reply }[] = [];
