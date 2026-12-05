@@ -5,6 +5,7 @@ import {
   parseTags,
   riskOf,
   sizeOf,
+  claimIs,
   withClaim,
   withFailed,
   withTriage,
@@ -29,9 +30,25 @@ describe('bot tags', () => {
     expect(riskOf(['risk-urgent'])).toBeNull();
   });
   it('claims once', () => {
-    expect(withClaim(['a', 'Triaging'])).toEqual(['a', 'Triaging']);
-    expect(withClaim(['a'])).toEqual(['a', 'triaging']);
-    expect(withoutClaim(['a', 'Triaging'])).toEqual(['a']);
+    expect(withClaim(['a', 'Triaging', 'triaging-beef00'], '00c1a1')).toEqual([
+      'a',
+      'triaging',
+      'triaging-00c1a1',
+    ]);
+    expect(withClaim(['a'], '00c1a1')).toEqual([
+      'a',
+      'triaging',
+      'triaging-00c1a1',
+    ]);
+    expect(withoutClaim(['a', 'Triaging', 'Triaging-BEEF00'])).toEqual(['a']);
+    // A tag a person made that only looks like it stays.
+    expect(withoutClaim(['triaging-later', 'triaging-12345'])).toEqual([
+      'triaging-later',
+      'triaging-12345',
+    ]);
+    expect(claimIs(['triaging', 'triaging-00c1a1'], '00c1a1')).toBe(true);
+    expect(claimIs(['triaging', 'triaging-beef00'], '00c1a1')).toBe(false);
+    expect(claimIs(['triaging-00c1a1'], '00c1a1')).toBe(false);
   });
   it('finishes a triage', () => {
     expect(withTriage(['a', 'triaging'], { size: 'm', risk: 'high' })).toEqual([

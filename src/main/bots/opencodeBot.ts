@@ -35,6 +35,16 @@ export function botArgs(model: string, project: string): string[] {
   ];
 }
 
+/**
+ * How long a run may say nothing before it is ended. OpenCode prints a line per step, tool call and piece of text;
+ * when the model cannot be reached or is out of usage it prints nothing and does not exit (seen 2026-12-05 with
+ * "Free usage limit reached", which is only in OpenCode's own log). Without this the run held its item for the
+ * whole `timeoutMs` and the item took the blame.
+ */
+export const QUIET_MS = 4 * 60_000;
+export const WENT_QUIET =
+  'OpenCode went quiet: the model may be unreachable or out of usage';
+
 /** A bot run that did not end well: `stopped` when it was told to stop, else a plain reason. */
 export class BotCallFailed extends Error {
   constructor(readonly reason: string) {
@@ -57,6 +67,8 @@ export async function botCall(
     out: string;
     prompt: string;
     timeoutMs: number;
+    /** How long the run may say nothing; `QUIET_MS` when left out. */
+    quietMs?: number;
     signal: AbortSignal;
     onLine?: (line: string) => void;
   },
@@ -71,6 +83,22 @@ export async function botCall(
     dataDir: o.out,
     readOnlyWorktree: true,
   });
+  // Told to stop, or quiet for too long: either ends the process.
+  const ending = new AbortController();
+  const stop = () => ending.abort();
+  o.signal.addEventListener('abort', stop, { once: true });
+  if (o.signal.aborted) stop();
+  let wentQuiet = false;
+  const quietMs = o.quietMs ?? QUIET_MS;
+  let quiet: ReturnType<typeof setTimeout> | undefined;
+  const heard = () => {
+    clearTimeout(quiet);
+    quiet = setTimeout(() => {
+      wentQuiet = true;
+      stop();
+    }, quietMs);
+  };
+  heard();
   const running = d.run(
     { ...cmd, env },
     {
@@ -78,20 +106,30 @@ export async function botCall(
       input: o.prompt,
       timeoutMs: o.timeoutMs,
       env,
-      signal: o.signal,
-      ...(o.onLine ? { onLine: o.onLine } : {}),
+      signal: ending.signal,
+      onLine: (line) => {
+        heard();
+        o.onLine?.(line);
+      },
     },
   );
   let stdout: string;
   try {
-    stdout = await abortable(running, o.signal);
+    stdout = await abortable(running, ending.signal);
   } catch (e) {
+    if (wentQuiet && !o.signal.aborted) {
+      await settledWithin(running, RUN_GRACE_MS);
+      throw new BotCallFailed(WENT_QUIET);
+    }
     if (o.signal.aborted) {
       // Give the process time to end before its folder is used again.
       await settledWithin(running, RUN_GRACE_MS);
       throw new BotCallFailed('stopped');
     }
     throw new BotCallFailed(runReason(e, o.timeoutMs));
+  } finally {
+    clearTimeout(quiet);
+    o.signal.removeEventListener('abort', stop);
   }
   if (o.signal.aborted) throw new BotCallFailed('stopped');
   let sessionId: string | null;
