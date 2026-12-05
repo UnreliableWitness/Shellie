@@ -200,7 +200,8 @@ describe('preparing a run folder', () => {
     const f = await prep();
     const at = path.join(f.work, 'repos', 'fenix-export', 'hosts-link');
     expect(fs.lstatSync(at).isSymbolicLink()).toBe(false);
-    expect(fs.readFileSync(at, 'utf8')).toBe('/etc/hosts');
+    // The link's text; Windows stores it with a drive letter.
+    expect(fs.readFileSync(at, 'utf8')).toMatch(/^(\w:)?\/etc\/hosts$/);
   });
   it('every git call that could hang has a time limit and the unattended settings', async () => {
     const real = new GitClient();
