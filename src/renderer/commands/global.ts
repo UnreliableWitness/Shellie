@@ -125,6 +125,12 @@ export function globalCommands(s: Store): Command[] {
               track('project.open', { from: 'palette' });
             },
           },
+          {
+            id: 'goto.bots',
+            title: 'Bots',
+            group: 'goto' as const,
+            run: () => s.go({ kind: 'bots' }),
+          },
         ]
       : []),
     place('goto.newTask'),

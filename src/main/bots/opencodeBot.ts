@@ -47,7 +47,11 @@ const wentQuietOf = (agent: string): string =>
 
 /** A bot run that did not end well: `stopped` when it was told to stop, else a plain reason. */
 export class BotCallFailed extends Error {
-  constructor(readonly reason: string) {
+  constructor(
+    readonly reason: string,
+    /** What the process itself said when it ended, for the run's log; never shown as the reason. */
+    readonly detail?: string,
+  ) {
     super(reason);
   }
 }
@@ -114,7 +118,10 @@ export async function botProcess(
       await settledWithin(running, RUN_GRACE_MS);
       throw new BotCallFailed('stopped');
     }
-    throw new BotCallFailed(runReason(e, o.timeoutMs));
+    throw new BotCallFailed(
+      runReason(e, o.timeoutMs),
+      e instanceof Error ? e.message : String(e),
+    );
   } finally {
     clearTimeout(quiet);
     o.signal.removeEventListener('abort', stop);

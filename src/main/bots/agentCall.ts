@@ -21,6 +21,8 @@ export function agentCall(
      * does; OpenCode's use is read from its database afterwards, so it never calls this.
      */
     onUsed?: (used: { tokens: number; eur: number | null }) => void;
+    /** What the run used so far, when the agent says it as it goes (Claude Code does). */
+    onUsing?: (used: { tokens: number; eur: number | null }) => void;
   },
   o: Parameters<typeof botCall>[1],
 ): Promise<{ sessionId: string | null; others: string[] }> {
@@ -29,7 +31,13 @@ export function agentCall(
   if (!model)
     return Promise.reject(new BotCallFailed('Not a Claude Code model'));
   return claudeBotCall(
-    { platform: d.platform, run: d.run, base: d.claudeBase, onUsed: d.onUsed },
+    {
+      platform: d.platform,
+      run: d.run,
+      base: d.claudeBase,
+      onUsed: d.onUsed,
+      onUsing: d.onUsing,
+    },
     { ...o, model },
   );
 }

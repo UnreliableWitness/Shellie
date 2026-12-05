@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BOT_SIGNATURE, botModelLabel } from '../../shared/bots';
 import { riskOf, sizeOf } from '../../shared/botTags';
-import type { BotRunView, BotTeamRun } from '../../shared/botView';
+import type { BotRunLog, BotRunView, BotTeamRun } from '../../shared/botView';
 import { api } from '../api';
 import { ItemId, RiskTags } from '../components/bots/BotBits';
 import { BotComment } from '../components/bots/BotComment';
@@ -16,6 +16,83 @@ type Loaded<T> =
   | { state: 'loading' }
   | { state: 'failed'; why: string }
   | { state: 'ok'; value: T };
+
+/**
+ * Everything this computer kept of the run: what it was started with, every line the agent printed, how it ended
+ * and what it wrote. Open by itself when the run gave no comment, since that is when someone comes looking.
+ */
+function RunLog({
+  project,
+  runId,
+  open,
+  stamp,
+}: {
+  project: string;
+  runId: string;
+  open: boolean;
+  stamp: string;
+}) {
+  const [log, setLog] = useState<BotRunLog | null>(null);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    let live = true;
+    api()
+      .invoke('bot:log', project, runId)
+      .then(
+        (l) => live && setLog(l),
+        () => undefined,
+      );
+    return () => {
+      live = false;
+    };
+  }, [project, runId, stamp]);
+  if (!log) return null;
+  return (
+    <details className="card bot-log" open={open}>
+      <summary>Run log</summary>
+      <section aria-label="What the bot wrote" className="bot-log-part">
+        <span className="bot-rail-label">What the bot wrote</span>
+        {log.output === null ? (
+          <p className="muted small">
+            {log.log === null
+              ? 'Nothing was kept of this run: it ran before Shellie kept run logs.'
+              : `It wrote no report.json. Its out folder holds ${log.outFiles.join(', ') || 'nothing'}.`}
+          </p>
+        ) : (
+          <>
+            <pre className="bot-log-text">{log.output}</pre>
+            {log.outFiles.length > 1 && (
+              <p className="muted small">
+                Its out folder holds {log.outFiles.join(', ')}.
+              </p>
+            )}
+          </>
+        )}
+      </section>
+      {log.log !== null && (
+        <section aria-label="What the run printed" className="bot-log-part">
+          <span className="bot-log-head">
+            <span className="bot-rail-label">
+              What the run printed
+              {log.truncated ? ' (the end of a longer log)' : ''}
+            </span>
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                void navigator.clipboard.writeText(log.log ?? '');
+                setCopied(true);
+              }}
+            >
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+          </span>
+          <pre className="bot-log-text is-long">{log.log}</pre>
+        </section>
+      )}
+    </details>
+  );
+}
 
 function useLoaded<T>(
   load: () => Promise<T>,
@@ -199,6 +276,13 @@ function OwnRun({
                 {n}
               </p>
             ))}
+            <RunLog
+              project={project}
+              runId={run.id}
+              open={!run.comment}
+              // A run that is still going prints more: read again when it changes.
+              stamp={`${run.outcome}:${run.endedAt ?? ''}`}
+            />
             {run.comment && (
               <Feedback
                 project={project}

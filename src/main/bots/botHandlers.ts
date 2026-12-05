@@ -610,6 +610,14 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       };
     },
 
+    'bot:log': async (project, runId) =>
+      (await d.bots()?.runLog(project, runId)) ?? {
+        log: null,
+        truncated: false,
+        output: null,
+        outFiles: [],
+      },
+
     'bot:teamRun': async (project, itemId) => {
       const c = connectionOf(project);
       const t = trackerOf(project);
@@ -708,6 +716,7 @@ const BOT_CHANNELS = [
   'bot:try',
   'bot:stop',
   'bot:run',
+  'bot:log',
   'bot:teamRun',
   'bot:postTry',
   'bot:dropTry',

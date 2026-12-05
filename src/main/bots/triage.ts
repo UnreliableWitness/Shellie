@@ -66,6 +66,8 @@ export type TriageDeps = {
   }) => Promise<RunFolder>;
   /** One agent run in the folder (bound to the platform and the project). */
   call: (o: {
+    /** The run this call is of: what it prints is kept under it. */
+    runId: string;
     model: string;
     work: string;
     out: string;
@@ -280,6 +282,7 @@ async function work(
     signal: o.signal,
   });
   const called = await d.call({
+    runId,
     model: o.model,
     work: folder.work,
     out: folder.out,

@@ -397,6 +397,7 @@ describe('Home page', () => {
       'Week',
       'Acme',
       'Dreams',
+      'Bots',
       'Project',
       'Secrets',
       'Settings',

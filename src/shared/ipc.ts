@@ -42,6 +42,7 @@ import type {
 import type { BotsSettings } from './bots';
 import type {
   BotPick,
+  BotRunLog,
   BotRunView,
   BotSaved,
   BotsView,
@@ -1076,6 +1077,8 @@ export type Channels = {
     args: [connectionId: string, runId: string];
     result: BotRunView | null;
   };
+  /** What a run of this computer printed and wrote, for the person who wants to see why. */
+  'bot:log': { args: [connectionId: string, runId: string]; result: BotRunLog };
   'bot:teamRun': {
     args: [connectionId: string, itemId: number];
     result: BotTeamRun;

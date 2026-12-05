@@ -104,14 +104,22 @@ describe('the flags of a Claude Code bot run', () => {
 
   it('may read the run’s folders and write only in out; no rule lets a search leave them', () => {
     // Folders that are not there have no other real path: one rule each.
-    const { allow } = claudeBotSettings(
-      '/gone/work',
-      'C:\\gone\\out\\',
-    ).permissions;
+    const { allow } = claudeBotSettings('/gone/work', '/gone/out/').permissions;
     expect(allow).toEqual([
       'Read(//gone/work/**)',
-      'Read(//C:/gone/out/**)',
-      'Edit(//C:/gone/out/**)',
+      'Read(//gone/out/**)',
+      'Edit(//gone/out/**)',
+    ]);
+    // A Windows folder is named the way Claude Code matches it (`/c/…`), and as it is written, to be sure.
+    expect(
+      claudeBotSettings('C:\\gone\\work', 'D:\\gone\\out\\').permissions.allow,
+    ).toEqual([
+      'Read(//c/gone/work/**)',
+      'Read(//C:/gone/work/**)',
+      'Read(//d/gone/out/**)',
+      'Read(//D:/gone/out/**)',
+      'Edit(//d/gone/out/**)',
+      'Edit(//D:/gone/out/**)',
     ]);
     // A folder behind a link is also named by its real path, which is what a rule is matched against.
     expect(

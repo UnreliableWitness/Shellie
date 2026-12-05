@@ -133,6 +133,18 @@ export type BotTeam = {
   waiting: number;
 };
 
+/** What a run printed and wrote, as kept on this computer (`bot:log`). */
+export type BotRunLog = {
+  /** What the run was started with and every line its agent printed; null when nothing was kept. */
+  log: string | null;
+  /** The log is longer than what is shown: this is its end. */
+  truncated: boolean;
+  /** `report.json` as the bot wrote it, valid or not; null when it wrote none. */
+  output: string | null;
+  /** The files the bot left in its `out` folder. */
+  outFiles: string[];
+};
+
 export type BotRunView = {
   run: BotRunDetail;
   bot: BotPage | null;

@@ -1048,6 +1048,95 @@ describe('one run', () => {
       ...extra,
     });
 
+  const failed = () =>
+    botRun({
+      outcome: 'failed',
+      reason: 'no report',
+      comment: null,
+      report: null,
+    });
+
+  it('a run without a comment shows its log open: what the bot wrote and what the run printed', async () => {
+    own(failed(), {
+      'bot:log': () => ({
+        log: 'model: opencode/x\n--- the prompt\nTriage it.\n{"type":"error"}\n--- ended: OpenCode stopped',
+        truncated: true,
+        output: null,
+        outFiles: ['notes.txt'],
+      }),
+    });
+    render(<BotRunScreen runId="r1" />);
+    const wrote = await screen.findByRole('region', {
+      name: 'What the bot wrote',
+    });
+    expect(wrote).toBeVisible();
+    expect(
+      within(wrote).getByText(
+        'It wrote no report.json. Its out folder holds notes.txt.',
+      ),
+    ).toBeVisible();
+    const printed = screen.getByRole('region', {
+      name: 'What the run printed',
+    });
+    expect(
+      within(printed).getByText(
+        'What the run printed (the end of a longer log)',
+      ),
+    ).toBeVisible();
+    expect(
+      within(printed).getByText(/--- ended: OpenCode stopped/),
+    ).toBeVisible();
+    expect(within(printed).getByRole('button', { name: 'Copy' })).toBeVisible();
+  });
+
+  it('shows the report as the bot wrote it, valid or not', async () => {
+    own(failed(), {
+      'bot:log': () => ({
+        log: 'x',
+        truncated: false,
+        output: '{"size":"huge"',
+        outFiles: ['report.json'],
+      }),
+    });
+    render(<BotRunScreen runId="r1" />);
+    const wrote = await screen.findByRole('region', {
+      name: 'What the bot wrote',
+    });
+    expect(within(wrote).getByText('{"size":"huge"')).toBeVisible();
+  });
+
+  it('a run from before logs were kept says so; a run with a comment keeps its log closed', async () => {
+    own(failed(), {
+      'bot:log': () => ({
+        log: null,
+        truncated: false,
+        output: null,
+        outFiles: [],
+      }),
+    });
+    const first = render(<BotRunScreen runId="r1" />);
+    expect(
+      await screen.findByText(
+        'Nothing was kept of this run: it ran before Shellie kept run logs.',
+      ),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('region', { name: 'What the run printed' }),
+    ).toBeNull();
+    first.unmount();
+    own(botRun(), {
+      'bot:log': () => ({
+        log: 'x',
+        truncated: false,
+        output: '{}',
+        outFiles: [],
+      }),
+    });
+    render(<BotRunScreen runId="r1" />);
+    const summary = await screen.findByText('Run log');
+    expect(summary.closest('details')).not.toHaveAttribute('open');
+  });
+
   it('the comment, what it rests on and what it opened', async () => {
     const api = own(botRun(), { 'shell:openExternal': () => undefined });
     render(<BotRunScreen runId="r1" />);
