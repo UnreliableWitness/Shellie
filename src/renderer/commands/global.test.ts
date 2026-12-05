@@ -64,6 +64,7 @@ describe('globalCommands', () => {
         'goto.week',
         'goto.cost',
         'goto.project',
+        'goto.bots',
         'goto.settings',
         'goto.newTask',
         'goto.secrets',
@@ -81,10 +82,18 @@ describe('globalCommands', () => {
     expect(useStore.getState().screen.kind).toBe('sprint');
   });
 
+  it('goes to the project’s bots', () => {
+    commands()
+      .find((c) => c.id === 'goto.bots')
+      ?.run();
+    expect(useStore.getState().screen.kind).toBe('bots');
+  });
+
   it('has no Project and no switch without a second connection', () => {
     expect(ids().some((id) => id.startsWith('goto.connection.'))).toBe(false);
     useStore.setState({ connections: [], connectionId: null });
     expect(ids()).not.toContain('goto.project');
+    expect(ids()).not.toContain('goto.bots');
   });
 
   it('switches to the other project and stays on a page that follows it', () => {

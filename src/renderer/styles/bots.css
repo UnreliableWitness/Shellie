@@ -102,6 +102,14 @@
   margin-top: 10px;
 }
 
+/* In a narrow place (a fact tile) the words keep a readable width and the action goes under them. */
+.bot-fact .bot-line {
+  flex-wrap: wrap;
+}
+.bot-fact .bot-line-words {
+  flex-basis: 12em;
+}
+
 /* The four facts on the Bots page. */
 .bot-facts {
   display: grid;

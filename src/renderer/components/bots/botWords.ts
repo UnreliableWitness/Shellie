@@ -76,6 +76,22 @@ function offLine(v: BotsView, reason: string): BotLine {
   };
 }
 
+/** How one bot stands on this computer, as its chip says it. */
+export const BOT_CHIP = {
+  on: 'On here',
+  'off-here': 'Off here',
+  'needs-tick': 'Waits for your tick',
+  'not-on': 'Not on here',
+} as const;
+
+/** The project's bots in the few words a row of Home's places has room for. */
+export function placeLine(v: BotsView): string {
+  if (v.running) return nowLine(v, null).text;
+  if (v.off) return 'Switched off here';
+  const first = v.bots[0];
+  return first ? BOT_CHIP[first.state] : 'None yet';
+}
+
 /** The one line that says how the project's bots are doing on this computer now (board 7's words). */
 export function nowLine(v: BotsView, team: BotTeam | null): BotLine {
   if (v.running) {

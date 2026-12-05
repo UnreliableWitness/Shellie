@@ -1,18 +1,11 @@
 import type { Connection } from '../../../shared/types';
 import { BotAvatar } from '../../components/bots/BotAvatar';
 import { BotStateLine } from '../../components/bots/BotBits';
-import { nowLine, weekWords } from '../../components/bots/botWords';
+import { BOT_CHIP, nowLine, weekWords } from '../../components/bots/botWords';
 import { useBotActions } from '../../components/bots/useBotActions';
 import { useBotsState, useBotTeam } from '../../components/bots/useBots';
 import { Band } from '../../components/home/Band';
 import { useStore } from '../../store';
-
-const CHIP = {
-  on: 'On here',
-  'off-here': 'Off here',
-  'needs-tick': 'Waits for your tick',
-  'not-on': 'Not on here',
-} as const;
 
 /** The project's bots among its brains and repositories: the front door to the bot pages. */
 export function BotsBand({ connection }: { connection: Connection }) {
@@ -58,7 +51,7 @@ export function BotsBand({ connection }: { connection: Connection }) {
                   <span
                     className={`tag ${b.state === 'on' ? 'tag-green' : b.state === 'needs-tick' ? 'tag-warn' : 'tag-muted'}`}
                   >
-                    {CHIP[b.state]}
+                    {BOT_CHIP[b.state]}
                   </span>
                 </span>
                 <span className="muted small">

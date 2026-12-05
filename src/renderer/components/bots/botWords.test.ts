@@ -9,6 +9,7 @@ import {
   limitWords,
   nowLine,
   outcomeWords,
+  placeLine,
   shellieOf,
   theTeam,
   thisComputer,
@@ -283,6 +284,21 @@ describe('the facts', () => {
     );
     expect(outcomeWords({ outcome: 'lost-claim', reason: null })).toBe(
       'Another computer was first',
+    );
+  });
+});
+
+describe('the bots in a line of Home’s places', () => {
+  it('what runs now, else how the bots stand on this computer', () => {
+    expect(placeLine(botsView({ running }))).toBe('Triaging #418');
+    expect(placeLine(botsView())).toBe('On here');
+    expect(placeLine(botsOff())).toBe('Not on here');
+    expect(
+      placeLine(botsView({ bots: [botCard({ state: 'needs-tick' })] })),
+    ).toBe('Waits for your tick');
+    expect(placeLine(botsView({ bots: [] }))).toBe('None yet');
+    expect(placeLine(botsView({ off: 'Another model answered' }))).toBe(
+      'Switched off here',
     );
   });
 });

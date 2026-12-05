@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { BudgetView } from '../../../shared/budgetView';
 import type { HomeStats } from '../../../shared/home';
 import { useStore } from '../../store';
+import { botsOff } from '../../test-helpers/botFixtures';
 import { installFakeApi } from '../../test-helpers/fakeApi';
 import { HomeSide } from './HomeSide';
 
@@ -190,5 +191,34 @@ describe('HomeSide', () => {
       within(places).getByRole('button', { name: /^Get started/ }),
     );
     expect(useStore.getState().screen).toEqual({ kind: 'get-started' });
+  });
+
+  it('lists Bots for a project, with how they stand here, one click from their page', async () => {
+    installFakeApi({
+      'home:stats': (period) => stats({ period }),
+      'budget:get': () => budget(0, null),
+      'bot:get': () => botsOff(),
+    });
+    useStore.setState({
+      connections: [{ id: 'c1', name: 'Work', project: 'Fenix' } as never],
+      connectionId: 'c1',
+    });
+    render(<HomeSide today={null} />);
+    const places = await screen.findByRole('navigation', { name: 'Places' });
+    const bots = await within(places).findByRole('button', {
+      name: /^Bots.*Not on here/,
+    });
+    await userEvent.click(bots);
+    expect(useStore.getState().screen).toEqual({ kind: 'bots' });
+  });
+
+  it('has no Bots without a project', async () => {
+    installFakeApi({
+      'home:stats': (period) => stats({ period }),
+      'budget:get': () => budget(0, null),
+    });
+    render(<HomeSide today={null} />);
+    const places = await screen.findByRole('navigation', { name: 'Places' });
+    expect(within(places).queryByRole('button', { name: /^Bots/ })).toBeNull();
   });
 });

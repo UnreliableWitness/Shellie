@@ -11,13 +11,21 @@ import { BotCallFailed, botProcess } from './opencodeBot';
 
 const NAME = BOT_AGENT_LABELS.claude;
 
-/** A folder as a permission rule names it: absolute, so with a second slash in front. */
-function rulePath(folder: string): string {
+/**
+ * A folder as a permission rule names it: absolute, so with a second slash in front. A Windows folder gets two
+ * forms: `//c/Users/…`, the POSIX form Claude Code's documentation says it matches against, and `//C:/Users/…` as
+ * it is written. Both name the same folder, so the second opens nothing more.
+ */
+function rulePath(folder: string): string[] {
   const p = folder.replaceAll('\\', '/').replace(/\/+$/, '');
-  return p.startsWith('/') ? `/${p}` : `//${p}`;
+  if (p.startsWith('/')) return [`/${p}`];
+  const drive = /^([A-Za-z]):(\/.*)?$/.exec(p);
+  return drive
+    ? [`//${drive[1].toLowerCase()}${drive[2] ?? ''}`, `//${p}`]
+    : [`//${p}`];
 }
 /** A folder's rule paths, as given and as its real path: a rule is matched against the real one. */
-const rulePaths = (folder: string) => folderPaths(folder).map(rulePath);
+const rulePaths = (folder: string) => folderPaths(folder).flatMap(rulePath);
 
 /**
  * What the run may do, as Claude Code's settings: read the run's two folders, write in `out`, nothing else. There
