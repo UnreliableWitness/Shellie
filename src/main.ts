@@ -62,10 +62,16 @@ import { onBrainGitIdle } from './main/brain/gitMutex';
 import { getInstallId } from './main/installId';
 import { startBrainScheduler } from './main/brain/scheduler';
 import { BotStore } from './main/bots/BotStore';
-import { botRunsFor, startBots, type Bots } from './main/bots/startBots';
+import { testClaudeBot } from './main/bots/claudeBot';
+import {
+  botRunsFor,
+  botsDirOf,
+  startBots,
+  type Bots,
+} from './main/bots/startBots';
 import { createBotHandlers } from './main/bots/botHandlers';
 import { botLimit } from './main/bots/limit';
-import { botsOf } from './shared/bots';
+import { botsOf, claudeModelOf } from './shared/bots';
 import { DreamStore } from './main/dreams/DreamStore';
 import type { DreamScheduler } from './main/dreams/scheduler';
 import {
@@ -1596,7 +1602,16 @@ async function boot(): Promise<void> {
         return !!b && shellieOutdated(b);
       },
       usage: botUsage,
-      testModel: (model, project) => dreamApi.testModel(model, project),
+      testModel: (model, project) => {
+        const claude = claudeModelOf(model);
+        return claude
+          ? testClaudeBot(
+              { platform, run: (cmd, o) => ptyHost.run(cmd, o) },
+              claude,
+              path.join(botsDirOf(userData), project, 'test'),
+            )
+          : dreamApi.testModel(model, project);
+      },
       // As after a job: a shared brain sends by itself once its git writes are quiet.
       afterBrainCommit: (brainId) => broadcast('brain:changed', { brainId }),
       changed: () => broadcast('bot:changed', {}),

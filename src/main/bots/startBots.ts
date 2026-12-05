@@ -1,5 +1,10 @@
 import path from 'node:path';
-import { botsOf, type BotsAll } from '../../shared/bots';
+import {
+  botAgentOf,
+  botsOf,
+  claudeModelOf,
+  type BotsAll,
+} from '../../shared/bots';
 import type { Connection, Repo } from '../../shared/types';
 import type { OpenCodeReader } from '../budget/openCode';
 import type { OpencodeModelList } from '../dreams/models';
@@ -10,8 +15,9 @@ import type { GitClient } from '../services/GitClient';
 import type { runWithInput } from '../services/prSummary';
 import type { Tracker } from '../trackers/Tracker';
 import type { BotStore } from './BotStore';
+import { dayWindow } from '../dreams/limit';
+import { agentCall } from './agentCall';
 import { botLimit } from './limit';
-import { botCall } from './opencodeBot';
 import { listBots } from './pages';
 import { prepareRun } from './prepare';
 import { startBotScheduler, type BotScheduler } from './scheduler';
@@ -52,7 +58,7 @@ export type StartBotsDeps = {
   store: BotStore;
   settings: { get(): { bots: BotsAll } };
   git: GitClient;
-  platform: Pick<Platform, 'opencodeCommand'>;
+  platform: Pick<Platform, 'opencodeCommand' | 'claudeCommand'>;
   run: typeof runWithInput;
   reader: Pick<OpenCodeReader, 'dreamTokens' | 'sessionModels'>;
   trackers: { tracker(connectionId: string): Tracker };
@@ -67,7 +73,9 @@ export type StartBotsDeps = {
   agentWorking: () => boolean;
   dreamRunning: () => boolean;
   changed: () => void;
-  /** A line of a run's output, as OpenCode prints it. */
+  /** Another command line than plain `claude` for a Claude Code run (a fake in tests). */
+  claudeBase?: string;
+  /** A line of a run's output, as the agent prints it. */
   onLine?: (project: string, runId: string, line: string) => void;
   every?: (ms: number, fn: () => Promise<void>) => () => void;
 };
@@ -90,6 +98,7 @@ export async function startBots(d: StartBotsDeps): Promise<
       const s = settingsOf(project);
       return s.enabled ? s.limit : null;
     },
+    reported: (project, day) => d.store.reportedOn(project, day),
     now: Date.now,
   });
   const connection = (project: string) =>
@@ -112,6 +121,8 @@ export async function startBots(d: StartBotsDeps): Promise<
     const t = tracker(project);
     if (!conn || !t)
       throw new Error('The Azure DevOps connection is not there');
+    // One run's own report of what it used. These deps are made anew for every job, so it is never another run's.
+    let reportedUse: { tokens: number; eur: number | null } | null = null;
     return {
       tracker: t,
       store: d.store,
@@ -132,15 +143,25 @@ export async function startBots(d: StartBotsDeps): Promise<
         );
       },
       call: (o) =>
-        botCall(
+        agentCall(
           {
             platform: d.platform,
             run: d.run,
             sessionModels: (id) => d.reader.sessionModels(id),
+            claudeBase: d.claudeBase,
+            // Whether the run ends well or not: what it used counts for the run and against the day.
+            onUsed: (used) => {
+              reportedUse = used;
+              void d.store
+                .addReported(project, dayWindow(Date.now()).day, used)
+                .catch(() => undefined);
+            },
           },
           { project, ...o },
         ),
-      usage: (since, until) => limit.between(project, since, until),
+      // What the run reported itself (Claude Code does, when it ends); else OpenCode's database, by the minutes.
+      usage: (since, until) =>
+        reportedUse ?? limit.between(project, since, until),
       workItemUrl: (id) =>
         `${conn.organizationUrl}/${encodeURIComponent(conn.project)}/_workitems/edit/${id}`,
       wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -171,6 +192,8 @@ export async function startBots(d: StartBotsDeps): Promise<
     listBots: (brainDir) => listBots(d.git, brainDir),
     tracker,
     modelKnown: (model) => {
+      // Claude Code's three are always there; whether Claude Code itself is shows when a run starts.
+      if (botAgentOf(model) === 'claude') return claudeModelOf(model) !== null;
       const list = d.models.known();
       // Not asked yet in this session: ask, and the next minute knows.
       if (list === null) void d.models.get().catch(() => null);

@@ -370,9 +370,31 @@ describe('the model test', () => {
       await h({ testModel: asked })['bot:test'](P, 'not a model' as never),
     ).toEqual({
       ok: false,
-      message: 'not a model is not available in OpenCode',
+      message: 'not a model is not a model a bot can run with',
+    });
+    expect(
+      await h({ testModel: asked })['bot:test'](P, 'claude-code:gpt' as never),
+    ).toEqual({
+      ok: false,
+      message: 'claude-code:gpt is not a model a bot can run with',
     });
     expect(asked).not.toHaveBeenCalled();
+  });
+
+  it('a Claude Code model is tested and kept like an OpenCode one, and its limit can be in euros', async () => {
+    const asked = vi.fn(async () => null);
+    const handlers = h({ testModel: asked });
+    expect((await handlers['bot:get'](P)).euroLimitOffered).toBe(false);
+    expect(await handlers['bot:test'](P, 'claude-code:sonnet')).toEqual({
+      ok: true,
+    });
+    expect(asked).toHaveBeenCalledWith('claude-code:sonnet', P);
+    expect(botsOf(all, P)).toMatchObject({
+      model: 'claude-code:sonnet',
+      testedModel: 'claude-code:sonnet',
+      enabled: false,
+    });
+    expect((await handlers['bot:get'](P)).euroLimitOffered).toBe(true);
   });
 });
 

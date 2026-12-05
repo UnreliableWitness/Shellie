@@ -29,7 +29,7 @@ const RunSchema = z.object({
   ]),
   /** Why it failed or stopped, in plain words. */
   reason: z.string().nullable(),
-  /** The OpenCode session: how its cost is found, and how a ledger record is known as this run's. */
+  /** The agent's session: how a ledger record is known as this run's, and how an OpenCode run's cost is found. */
   sessionId: z.string().nullable(),
   model: z.string(),
   tokens: z.number().nullable(),
@@ -66,6 +66,18 @@ const ProjectSchema = z.object({
     })
     .default({ failures: 0, lastAt: null, off: null }),
   lastLook: z.number().nullable().default(null),
+  /**
+   * What the project's runs reported themselves on one day (Claude Code's do), counted as each run ends. Apart from the runs, which keep
+   * only the newest and lose a try that is thrown away. (OpenCode's use is read from OpenCode's own database.)
+   */
+  reported: z
+    .object({
+      day: z.string(),
+      tokens: z.number(),
+      eur: z.number().nullable(),
+    })
+    .nullable()
+    .default(null),
 });
 type Project = z.infer<typeof ProjectSchema>;
 const FileSchema = z.object({
@@ -221,6 +233,36 @@ export class BotStore {
   clearOff(project: string): Promise<void> {
     return this.write(project, (p) => {
       p.setup = { failures: 0, lastAt: null, off: null };
+    });
+  }
+
+  /** What runs reported on `day` (a local `YYYY-MM-DD`): nothing when the count is of another day. */
+  reportedOn(
+    project: string,
+    day: string,
+  ): { tokens: number; eur: number | null } {
+    const c = this.project(project)?.reported;
+    return c && c.day === day
+      ? { tokens: c.tokens, eur: c.eur }
+      : { tokens: 0, eur: 0 };
+  }
+
+  /** Adds what one run reported to the count of `day`; a use without a price leaves the day's euros unknown. */
+  addReported(
+    project: string,
+    day: string,
+    used: { tokens: number; eur: number | null },
+  ): Promise<void> {
+    return this.write(project, (p) => {
+      const c =
+        p.reported && p.reported.day === day
+          ? p.reported
+          : { day, tokens: 0, eur: 0 as number | null };
+      p.reported = {
+        day,
+        tokens: c.tokens + used.tokens,
+        eur: c.eur === null || used.eur === null ? null : c.eur + used.eur,
+      };
     });
   }
 

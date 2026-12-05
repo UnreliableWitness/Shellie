@@ -521,10 +521,21 @@ describe('a bot', () => {
   });
 });
 
+const agentsFound = (opencode: boolean) => {
+  const here = { found: true, version: '1', path: '/usr/local/bin/x' };
+  const gone = { found: false, version: null, path: null };
+  return {
+    checkedAt: '2026-12-05T10:00:00.000Z',
+    agents: { claude: here, copilot: gone, opencode: opencode ? here : gone },
+    shell: { label: 'zsh' },
+  };
+};
+
 describe('switching on', () => {
   const setup = (view: BotsView, extra: Extra = {}) =>
     open(view, botTeam(), {
       'agents:opencodeModels': () => [MODEL, 'opencode/other'],
+      'agents:detect': () => agentsFound(true),
       ...extra,
     });
 
@@ -549,9 +560,13 @@ describe('switching on', () => {
       screen.getByText('a day · bots take no new item after it is reached'),
     ).toBeVisible();
     expect(screen.queryByText(/dream is stopped/)).toBeNull();
-    for (const h of ['Model', 'Limit a day', 'When', 'In your name'])
+    for (const h of ['Agent and model', 'Limit a day', 'When', 'In your name'])
       expect(screen.getByRole('heading', { name: h })).toBeVisible();
     expect(screen.getByText('Dries Hoebeke', { exact: false })).toBeVisible();
+    await userEvent.selectOptions(
+      await screen.findByRole('combobox', { name: 'Agent' }),
+      'opencode',
+    );
     await userEvent.selectOptions(
       await screen.findByRole('combobox', { name: /Model/ }),
       MODEL,
@@ -636,6 +651,10 @@ describe('switching on', () => {
     });
     render(<BotSetupScreen />);
     await userEvent.selectOptions(
+      await screen.findByRole('combobox', { name: 'Agent' }),
+      'opencode',
+    );
+    await userEvent.selectOptions(
       await screen.findByRole('combobox', { name: /Model/ }),
       MODEL,
     );
@@ -643,6 +662,71 @@ describe('switching on', () => {
       `Not tested: ${MODEL} did not answer`,
     );
     expect(screen.getByRole('button', { name: 'Switch on' })).toBeDisabled();
+  });
+
+  it('nothing chosen: starts on Claude Code when it is here, with its three models', async () => {
+    const api = setup(botsOff(), {
+      'bot:test': () => ({ ok: true }),
+      'agents:detect': () => agentsFound(false),
+    });
+    render(<BotSetupScreen />);
+    const agent = await screen.findByRole('combobox', { name: 'Agent' });
+    await waitFor(() => expect(agent).toHaveValue('claude'));
+    expect(
+      within(agent).getByRole('option', { name: 'Claude Code (found)' }),
+    ).toBeVisible();
+    expect(
+      within(agent).getByRole('option', { name: 'OpenCode (not found)' }),
+    ).toBeDisabled();
+    const model = screen.getByRole('combobox', { name: 'Model' });
+    expect(
+      within(model)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Choose a model', 'Sonnet', 'Opus', 'Haiku']);
+    expect(
+      screen.getByText(
+        'Every run is one call with this model, on your Claude Code licence.',
+      ),
+    ).toBeVisible();
+    await userEvent.selectOptions(model, 'Sonnet');
+    expect(callsOf(api.calls, 'bot:test')).toEqual([['claude-code:sonnet']]);
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Claude Code · Sonnet answered.',
+    );
+  });
+
+  it('a tested Claude Code model: Tested, and another agent is not', async () => {
+    setup(
+      botsOff({
+        settings: {
+          ...defaultBots(),
+          model: 'claude-code:opus',
+          testedModel: 'claude-code:opus',
+        },
+        euroLimitOffered: true,
+      }),
+    );
+    render(<BotSetupScreen />);
+    expect(await screen.findByText('Tested')).toBeVisible();
+    expect(screen.getByRole('combobox', { name: 'Model' })).toHaveValue(
+      'claude-code:opus',
+    );
+    expect(screen.getByRole('radio', { name: 'Euros' })).toBeEnabled();
+    await userEvent.click(
+      screen.getByRole('checkbox', { name: /I have read/ }),
+    );
+    expect(screen.getByRole('button', { name: 'Switch on' })).toBeEnabled();
+    // Looking at the other agent is not a tested choice: nothing is switched on with it.
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: 'Agent' }),
+      'opencode',
+    );
+    expect(screen.queryByText('Tested')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Switch on' })).toBeDisabled();
+    expect(
+      await screen.findByRole('combobox', { name: /Model, from OpenCode/ }),
+    ).toHaveValue('');
   });
 
   it('saves when and mains power as they are changed', async () => {

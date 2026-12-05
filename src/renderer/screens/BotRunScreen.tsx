@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BOT_SIGNATURE } from '../../shared/bots';
+import { BOT_SIGNATURE, botModelLabel } from '../../shared/bots';
 import { riskOf, sizeOf } from '../../shared/botTags';
 import type { BotRunView, BotTeamRun } from '../../shared/botView';
 import { api } from '../api';
@@ -139,7 +139,7 @@ function OwnRun({
     run.outcome === 'posted'
       ? `Triaged ${dateTime(run.endedAt ?? run.startedAt)} on this computer`
       : `${outcomeWords(run)} · ${dateTime(run.startedAt)} on this computer`,
-    run.model,
+    botModelLabel(run.model),
     run.tokens ? `${compact(run.tokens)} tokens` : null,
     run.eur !== null ? eur(run.eur) : null,
     took,

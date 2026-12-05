@@ -52,6 +52,43 @@ describe('what a bot run is doing', () => {
       'Writing what it found',
     );
   });
+  it('reads Claude Code’s lines as it reads OpenCode’s', () => {
+    const claude = (name: string, input: Record<string, unknown>) =>
+      JSON.stringify({
+        type: 'assistant',
+        message: {
+          content: [
+            { type: 'text', text: 'Let me look.' },
+            { type: 'tool_use', name, input },
+          ],
+        },
+      });
+    expect(
+      stepOf(
+        claude('Read', { file_path: '/u/bots/c1/work/brain/wiki/retry.md' }),
+      ),
+    ).toEqual({
+      step: 'Reading the brain: wiki/retry.md',
+      read: 'brain/wiki/retry.md',
+    });
+    expect(
+      stepOf(
+        claude('Grep', { pattern: 'upload', path: '/u/bots/c1/work/repos' }),
+      ),
+    ).toEqual({ step: 'Searching the code', read: null });
+    expect(
+      stepOf(claude('Write', { file_path: '/u/bots/c1/out/report.json' })),
+    ).toEqual({ step: 'Writing what it found', read: null });
+    expect(
+      stepOf(
+        JSON.stringify({
+          type: 'assistant',
+          message: { content: [{ type: 'text', text: 'Done.' }] },
+        }),
+      ),
+    ).toBeNull();
+  });
+
   it('says nothing for what is not a step', () => {
     expect(stepOf('not json')).toBeNull();
     expect(stepOf(JSON.stringify({ type: 'step_start' }))).toBeNull();

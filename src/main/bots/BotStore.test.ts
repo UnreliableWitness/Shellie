@@ -134,4 +134,35 @@ describe('BotStore', () => {
     expect((await s.load()).recovered).toBe(true);
     expect(s.runs('p1')).toEqual([]);
   });
+
+  it('counts what Claude Code runs used per day, apart from the runs', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-botstore-'));
+    const store = new BotStore(dir);
+    await store.load();
+    expect(store.reportedOn('c1', '2026-12-05')).toEqual({
+      tokens: 0,
+      eur: 0,
+    });
+    await store.addReported('c1', '2026-12-05', { tokens: 100, eur: 0.01 });
+    await store.addReported('c1', '2026-12-05', { tokens: 50, eur: 0.02 });
+    expect(store.reportedOn('c1', '2026-12-05').tokens).toBe(150);
+    expect(store.reportedOn('c1', '2026-12-05').eur).toBeCloseTo(0.03);
+    expect(store.reportedOn('c2', '2026-12-05').tokens).toBe(0);
+    // A use without a price leaves the day's euros unknown.
+    await store.addReported('c1', '2026-12-05', { tokens: 1, eur: null });
+    expect(store.reportedOn('c1', '2026-12-05')).toEqual({
+      tokens: 151,
+      eur: null,
+    });
+    // The next day starts at nothing, and the count survives a restart.
+    await store.addReported('c1', '2026-12-06', { tokens: 7, eur: 0 });
+    expect(store.reportedOn('c1', '2026-12-05').tokens).toBe(0);
+    const again = new BotStore(dir);
+    await again.load();
+    expect(again.reportedOn('c1', '2026-12-06')).toEqual({
+      tokens: 7,
+      eur: 0,
+    });
+    await fs.rm(dir, { recursive: true, force: true });
+  });
 });

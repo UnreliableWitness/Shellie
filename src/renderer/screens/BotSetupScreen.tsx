@@ -1,6 +1,17 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
+import type { AgentsDetected } from '../../shared/agents';
+import {
+  BOT_AGENT_LABELS,
+  BOT_AGENTS,
+  botAgentOf,
+  botModelLabel,
+  botModelName,
+  CLAUDE_BOT_MODELS,
+  type BotAgent,
+} from '../../shared/bots';
 import type { BotSaved, BotsView } from '../../shared/botView';
 import { api } from '../api';
+import { defaultBrainAgent } from '../brainAgent';
 import { BotAvatar } from '../components/bots/BotAvatar';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
 import { botError, useBotActions } from '../components/bots/useBotActions';
@@ -81,15 +92,42 @@ function Setup({
       live = false;
     };
   }, []);
+  // Which agents are on this computer: a missing one is named as such, as in a brain's settings.
+  const [detected, setDetected] = useState<AgentsDetected | null>(null);
+  useEffect(() => {
+    let live = true;
+    api()
+      .invoke('agents:detect', false)
+      .then(
+        (a) => live && setDetected(a),
+        () => undefined,
+      );
+    return () => {
+      live = false;
+    };
+  }, []);
+  const [pickedAgent, setPickedAgent] = useState<BotAgent | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
-  const selected = picked ?? s.model;
-  const tested = s.model !== null && s.testedModel === s.model;
+  // Nothing chosen yet: the agent a new brain starts with.
+  const agent: BotAgent =
+    pickedAgent ??
+    (s.model !== null
+      ? botAgentOf(s.model)
+      : defaultBrainAgent(detected).agent);
+  // A pick or a saved model of the other agent is not this agent's.
+  const ofAgent = (m: string | null) =>
+    m !== null && botAgentOf(m) === agent ? m : null;
+  const selected = ofAgent(picked) ?? ofAgent(s.model);
+  const tested =
+    selected !== null && selected === s.model && selected === s.testedModel;
   const models =
-    listed && selected && !listed.includes(selected)
-      ? [selected, ...listed]
-      : listed;
+    agent === 'claude'
+      ? CLAUDE_BOT_MODELS
+      : listed && selected && !listed.includes(selected)
+        ? [selected, ...listed]
+        : listed;
   const testModel = async (model: string) => {
     if (testing) return;
     setPicked(model);
@@ -99,7 +137,7 @@ function Setup({
       const r = await api().invoke('bot:test', project, model);
       if (r.ok) {
         setPicked(null);
-        setTest({ ok: true, text: `${model} answered.` });
+        setTest({ ok: true, text: `${botModelLabel(model)} answered.` });
       } else setTest({ ok: false, text: r.message });
     } catch (e) {
       setTest({ ok: false, text: botError(e) });
@@ -118,8 +156,7 @@ function Setup({
     );
   const mine = view.bots.filter((b) => b.state !== 'off-here');
   const name = view.signedInAs ?? 'you';
-  const ready =
-    tested && picked === null && view.brain !== null && mine.length > 0;
+  const ready = tested && view.brain !== null && mine.length > 0;
   const missing = !view.brain
     ? view.brainOutdated
       ? 'The project’s brain needs a newer Shellie.'
@@ -144,24 +181,51 @@ function Setup({
         </p>
         <div className="dream-setup-grid">
           <div className="dream-steps">
-            <Step
-              n={1}
-              title="Model"
-              aside={tested && picked === null && 'Tested'}
-            >
+            <Step n={1} title="Agent and model" aside={tested && 'Tested'}>
               <div className="dream-model-row">
                 <div className="dream-field">
-                  <span className="muted small">Agent</span>
-                  <span>OpenCode</span>
+                  <label htmlFor="bot-agent" className="muted small">
+                    Agent
+                  </label>
+                  <select
+                    id="bot-agent"
+                    className="field"
+                    value={agent}
+                    disabled={testing}
+                    onChange={(e) => {
+                      setPickedAgent(e.target.value as BotAgent);
+                      setTest(null);
+                    }}
+                  >
+                    {BOT_AGENTS.map((a) => (
+                      <option
+                        key={a}
+                        value={a}
+                        // One that is not installed cannot be picked; the one in use stays shown.
+                        disabled={
+                          !!detected && !detected.agents[a].found && a !== agent
+                        }
+                      >
+                        {BOT_AGENT_LABELS[a]}
+                        {detected
+                          ? detected.agents[a].found
+                            ? ' (found)'
+                            : ' (not found)'
+                          : ''}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 {models ? (
                   <div className="dream-field grow">
                     <label htmlFor="bot-model" className="muted small">
-                      Model, from OpenCode&rsquo;s own list
+                      {agent === 'claude'
+                        ? 'Model'
+                        : 'Model, from OpenCode’s own list'}
                     </label>
                     <select
                       id="bot-model"
-                      className="field mono"
+                      className={agent === 'claude' ? 'field' : 'field mono'}
                       value={selected ?? ''}
                       disabled={testing}
                       onChange={(e) => {
@@ -173,7 +237,7 @@ function Setup({
                       )}
                       {models.map((m) => (
                         <option key={m} value={m}>
-                          {m}
+                          {botModelName(m)}
                         </option>
                       ))}
                     </select>
@@ -206,13 +270,14 @@ function Setup({
                 </p>
               )}
               <p className="muted small">
-                Every run is one call with this model, on your OpenCode licence.
+                Every run is one call with this model, on your{' '}
+                {BOT_AGENT_LABELS[agent]} licence.
               </p>
             </Step>
             <Step n={2} title="Limit a day">
               <LimitStep
                 limit={s.limit}
-                euroLimitOffered={false}
+                euroLimitOffered={view.euroLimitOffered}
                 model={s.model}
                 stops="bots take no new item after it is reached"
                 onLimit={(limit) => {

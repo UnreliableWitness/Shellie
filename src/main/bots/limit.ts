@@ -35,16 +35,28 @@ export function botUsage(
 export function botLimit(deps: {
   reader: Reader;
   priceEur?: Price;
+  /** What the project's runs reported themselves on a day (Claude Code's do; OpenCode's use is read from its database). */
+  reported?: (
+    project: string,
+    day: string,
+  ) => { tokens: number; eur: number | null };
   /** The project's limit; null when bots are not set up for it. */
   limit: (project: string) => DreamLimit | null;
   now: () => number;
 }) {
   const price = deps.priceEur ?? priceDreamEur;
+  const between = (project: string, since: number, until: number) =>
+    botUsage(deps.reader, price, project, since, until);
   const usage = (project: string): DreamUsage => {
     const w = dayWindow(deps.now());
+    const o = between(project, w.since, w.until);
+    const c = deps.reported?.(project, w.day);
     return {
       day: w.day,
-      ...botUsage(deps.reader, price, project, w.since, w.until),
+      tokens: o.tokens + (c?.tokens ?? 0),
+      // Euros nobody can count are unknown for the whole day, and a euro limit then leaves no room.
+      eur:
+        o.eur === null || (c && c.eur === null) ? null : o.eur + (c?.eur ?? 0),
     };
   };
   return {
@@ -55,9 +67,7 @@ export function botLimit(deps: {
       return limit !== null && !overLimit(limit, usage(project));
     },
     /** What one run used: only one bot runs at a time, so the bot sessions of its minutes are its own. */
-    between(project: string, since: number, until: number) {
-      return botUsage(deps.reader, price, project, since, until);
-    },
+    between,
   };
 }
 export type BotLimitChecks = ReturnType<typeof botLimit>;
