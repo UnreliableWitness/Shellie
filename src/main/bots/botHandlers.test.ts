@@ -76,6 +76,12 @@ const fakeScheduler = () => {
       s.posted.push(runId);
       return s.postAnswer;
     },
+    runLog: async (project: string, runId: string) => ({
+      log: `log of ${project}/${runId}`,
+      truncated: false,
+      output: null,
+      outFiles: [],
+    }),
   } as unknown as Bots;
   return { s, bots };
 };

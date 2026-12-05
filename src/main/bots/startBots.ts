@@ -18,8 +18,10 @@ import type { BotStore } from './BotStore';
 import { dayWindow } from '../dreams/limit';
 import { agentCall } from './agentCall';
 import { botLimit } from './limit';
+import { BotCallFailed } from './opencodeBot';
 import { listBots } from './pages';
 import { prepareRun } from './prepare';
+import { createRunLogs, type RunLogs } from './runLog';
 import { startBotScheduler, type BotScheduler } from './scheduler';
 import {
   postTry,
@@ -87,6 +89,8 @@ export type StartBotsDeps = {
 export async function startBots(d: StartBotsDeps): Promise<
   BotScheduler & {
     postTry: (project: string, runId: string) => ReturnType<typeof postTry>;
+    /** What a run printed and wrote, as kept on this computer. */
+    runLog: RunLogs['read'];
   }
 > {
   await d.store.load();
@@ -101,6 +105,7 @@ export async function startBots(d: StartBotsDeps): Promise<
     reported: (project, day) => d.store.reportedOn(project, day),
     now: Date.now,
   });
+  const logs = createRunLogs(botsDirOf(d.userData));
   const connection = (project: string) =>
     d.connections().find((c) => c.id === project) ?? null;
   const tracker = (project: string) => {
@@ -142,23 +147,56 @@ export async function startBots(d: StartBotsDeps): Promise<
           },
         );
       },
-      call: (o) =>
-        agentCall(
-          {
-            platform: d.platform,
-            run: d.run,
-            sessionModels: (id) => d.reader.sessionModels(id),
-            claudeBase: d.claudeBase,
-            // Whether the run ends well or not: what it used counts for the run and against the day.
-            onUsed: (used) => {
-              reportedUse = used;
-              void d.store
-                .addReported(project, dayWindow(Date.now()).day, used)
-                .catch(() => undefined);
+      call: async (o) => {
+        logs.start(
+          project,
+          o.runId,
+          [
+            `started: ${new Date().toISOString()}`,
+            `model: ${o.model}`,
+            `work folder: ${o.work}`,
+            `out folder: ${o.out}`,
+            '--- the prompt',
+            o.prompt,
+          ].join('\n'),
+        );
+        try {
+          const r = await agentCall(
+            {
+              platform: d.platform,
+              run: d.run,
+              sessionModels: (id) => d.reader.sessionModels(id),
+              claudeBase: d.claudeBase,
+              // Whether the run ends well or not: what it used counts for the run and against the day.
+              onUsed: (used) => {
+                reportedUse = used;
+                void d.store
+                  .addReported(project, dayWindow(Date.now()).day, used)
+                  .catch(() => undefined);
+              },
             },
-          },
-          { project, ...o },
-        ),
+            {
+              project,
+              ...o,
+              onLine: (line) => {
+                logs.add(project, o.runId, line);
+                o.onLine?.(line);
+              },
+            },
+          );
+          await logs.end(project, o.runId, { out: o.out });
+          return r;
+        } catch (e) {
+          await logs.end(project, o.runId, {
+            out: o.out,
+            error:
+              e instanceof BotCallFailed
+                ? [e.reason, e.detail].filter(Boolean).join('\n')
+                : String(e),
+          });
+          throw e;
+        }
+      },
       // What the run reported itself (Claude Code does, when it ends); else OpenCode's database, by the minutes.
       usage: (since, until) =>
         reportedUse ?? limit.between(project, since, until),
@@ -218,6 +256,7 @@ export async function startBots(d: StartBotsDeps): Promise<
   });
   return {
     ...scheduler,
+    runLog: (project, runId) => logs.read(project, runId),
     postTry: (project, runId) => {
       const conn = connection(project);
       if (!conn)
