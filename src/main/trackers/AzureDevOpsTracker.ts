@@ -45,4 +45,18 @@ export class AzureDevOpsTracker implements Tracker {
     this.client.pullRequestStatuses(...a);
   pullRequestThreads: Tracker['pullRequestThreads'] = (...a) =>
     this.client.pullRequestThreads(...a);
+  addItemComment: Tracker['addItemComment'] = (...a) =>
+    this.client.addComment(...a);
+  itemComments: Tracker['itemComments'] = (...a) =>
+    this.client.workItemComments(...a);
+  itemForBot: Tracker['itemForBot'] = (...a) =>
+    this.client.workItemForBot(...a);
+  updateItemTags: Tracker['updateItemTags'] = (...a) =>
+    this.client.updateWorkItemTags(...a);
+  botCandidates: Tracker['botCandidates'] = (...a) =>
+    this.client.botCandidates(...a);
+  staleBotClaims: Tracker['staleBotClaims'] = (...a) =>
+    this.client.staleBotClaims(...a);
+  recentItems: Tracker['recentItems'] = (...a) =>
+    this.client.recentWorkItems(...a);
 }

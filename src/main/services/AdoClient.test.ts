@@ -316,6 +316,7 @@ describe('AdoClient reads', () => {
         assignedTo: 'Dries Hoebeke',
         url: 'https://dev.azure.com/unreliablewitness/Shellie/_workitems/edit/12',
         project: 'Shellie',
+        tags: [],
       },
       {
         id: '7',
@@ -327,6 +328,7 @@ describe('AdoClient reads', () => {
         assignedTo: null,
         url: `${server.url}/unreliablewitness/Shellie/_workitems/edit/7`,
         project: 'Shellie',
+        tags: [],
       },
     ]);
     const wiql = server.requests.find((r) => r.method === 'POST');

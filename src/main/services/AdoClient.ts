@@ -12,6 +12,7 @@ import type {
 import { errorMessage } from '../../shared/errors';
 import { sleep } from '../async';
 import { prWebUrl } from './azureRepos';
+import { BOT_TAGS, formatTags, hasTag, parseTags } from '../../shared/botTags';
 
 type AdoErrorKind =
   | 'unauthorized'
@@ -42,6 +43,7 @@ const FIELDS = [
   'System.AreaPath',
   'System.IterationPath',
   'System.AssignedTo',
+  'System.Tags',
 ];
 const REMAINING_WORK = 'Microsoft.VSTS.Scheduling.RemainingWork';
 const ORIGINAL_ESTIMATE = 'Microsoft.VSTS.Scheduling.OriginalEstimate';
@@ -88,6 +90,99 @@ export function buildWiql(opts: {
     );
   }
   return `SELECT [System.Id] FROM WorkItems WHERE ${where.join(' AND ')} ORDER BY [System.ChangedDate] DESC`;
+}
+
+/** A work item as a bot needs it: what it is, its tags, and the revision a tag write is tested against. */
+export type BotItem = {
+  id: number;
+  rev: number;
+  project: string;
+  type: string;
+  title: string;
+  state: string;
+  tags: string[];
+  createdDate: string;
+  changedDate: string;
+  changedBy: string | null;
+};
+
+const BOT_FIELDS = [
+  'System.TeamProject',
+  'System.WorkItemType',
+  'System.Title',
+  'System.State',
+  'System.Tags',
+  'System.CreatedDate',
+  'System.ChangedDate',
+  'System.ChangedBy',
+];
+/** How many items a bot looks at in one go. */
+const BOT_LOOK = 20;
+const NOT_CLOSED = `[System.State] NOT IN (${EXCLUDED_STATES.map(wiqlString).join(', ')})`;
+
+/** `since` as WIQL takes it with `timePrecision`; throws on anything that is not a date. */
+function wiqlTime(iso: string): string {
+  return wiqlString(strictTime(iso).toISOString());
+}
+
+/** An ISO UTC time and nothing else; Date.parse alone takes far too much for something that goes into a query. */
+function strictTime(iso: string): Date {
+  const at = new Date(
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(iso) ? iso : NaN,
+  );
+  if (Number.isNaN(at.getTime())) throw new Error(`Not a date: ${iso}`);
+  return at;
+}
+
+const sameProject = (a: string, b: string) =>
+  a.toLowerCase() === b.toLowerCase();
+
+/**
+ * New, open work items no bot has touched, oldest first. Tags match whole tags, whatever their case.
+ * `excludeIds` are items the asking computer is leaving alone for now, so they cannot fill the look and hide newer ones.
+ */
+export function buildBotLookWiql(
+  sinceIso: string,
+  excludeIds: number[] = [],
+): string {
+  if (!excludeIds.every((id) => Number.isSafeInteger(id) && id > 0))
+    throw new Error('Not work item ids');
+  const skipped =
+    excludeIds.length > 0
+      ? ` AND [System.Id] NOT IN (${excludeIds.join(', ')})`
+      : '';
+  const untouched = [BOT_TAGS.done, BOT_TAGS.claim, BOT_TAGS.failed]
+    .map((t) => `NOT [System.Tags] CONTAINS ${wiqlString(t)}`)
+    .join(' AND ');
+  return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${NOT_CLOSED} AND [System.CreatedDate] >= ${wiqlTime(sinceIso)} AND ${untouched}${skipped} ORDER BY [System.CreatedDate] ASC`;
+}
+
+/** Open work items a computer is working on, the longest untouched first. */
+export function buildStaleClaimWiql(sinceIso: string): string {
+  return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${NOT_CLOSED} AND [System.CreatedDate] >= ${wiqlTime(sinceIso)} AND [System.Tags] CONTAINS ${wiqlString(BOT_TAGS.claim)} ORDER BY [System.ChangedDate] ASC`;
+}
+
+function botItem(w: {
+  id?: unknown;
+  rev?: unknown;
+  fields?: Json;
+}): BotItem | null {
+  const f = w.fields ?? {};
+  if (typeof w.id !== 'number' || typeof w.rev !== 'number') return null;
+  const by = f['System.ChangedBy'] as Json | string | undefined;
+  const name = typeof by === 'string' ? by : by?.displayName;
+  return {
+    id: w.id,
+    rev: w.rev,
+    project: String(f['System.TeamProject'] ?? ''),
+    type: String(f['System.WorkItemType'] ?? ''),
+    title: String(f['System.Title'] ?? ''),
+    state: String(f['System.State'] ?? ''),
+    tags: parseTags(f['System.Tags']),
+    createdDate: String(f['System.CreatedDate'] ?? ''),
+    changedDate: String(f['System.ChangedDate'] ?? ''),
+    changedBy: typeof name === 'string' && name ? name : null,
+  };
 }
 
 export const WRITE_DENIED =
@@ -400,10 +495,20 @@ export class AdoClient {
   }
 
   /** Ids of the work items a WIQL query matches, in the query's order. */
-  private async wiqlIds(project: string, query: string): Promise<number[]> {
+  private async wiqlIds(
+    project: string,
+    query: string,
+    opts: {
+      /** Dates in the query carry a time; Azure DevOps refuses one without this. */
+      timePrecision?: boolean;
+      /** The most ids wanted. Without it Azure DevOps refuses a query that matches more than 20 000 items. */
+      top?: number;
+    } = {},
+  ): Promise<number[]> {
+    const params = `${opts.timePrecision ? 'timePrecision=true&' : ''}${opts.top ? `$top=${opts.top}&` : ''}`;
     const result = await this.send<{ workItems?: { id: number }[] }>(
       'POST',
-      `/${encodeURIComponent(project)}/_apis/wit/wiql?${API}`,
+      `/${encodeURIComponent(project)}/_apis/wit/wiql?${params}${API}`,
       { query },
     );
     return (result.workItems ?? []).map((w) => w.id);
@@ -526,6 +631,7 @@ export class AdoClient {
         `${this.organizationUrl}/${encodeURIComponent(project)}/_workitems/edit/${w.id}`,
       // Every query here is scoped to the project (`[System.TeamProject] = @project`).
       project,
+      tags: parseTags(f['System.Tags']),
     };
   }
 
@@ -679,6 +785,154 @@ export class AdoClient {
       { write: true },
       'application/json-patch+json',
     );
+  }
+
+  /** A work item of the project as a bot needs it; null when it is gone, moved to another project, or cannot be read as one. */
+  async workItemForBot(project: string, id: number): Promise<BotItem | null> {
+    try {
+      const item = botItem(
+        await this.request<{ id?: unknown; rev?: unknown; fields?: Json }>(
+          `/_apis/wit/workitems/${id}?fields=${BOT_FIELDS.join(',')}&${API}`,
+        ),
+      );
+      return item && sameProject(item.project, project) ? item : null;
+    } catch (e) {
+      if (e instanceof AdoError && e.kind === 'not-found') return null;
+      throw e;
+    }
+  }
+
+  /**
+   * Replaces a work item's tags, but only while its revision is still `rev`: this is how one computer
+   * among several claims an item. `moved` when someone changed the item first (Azure DevOps answers 412
+   * to the failed revision test), `gone` when the item no longer exists. Anything else throws.
+   */
+  async updateWorkItemTags(
+    id: number,
+    rev: number,
+    tags: string[],
+  ): Promise<'ok' | 'moved' | 'gone'> {
+    try {
+      await this.send<Json>(
+        'PATCH',
+        `/_apis/wit/workitems/${id}?${API}`,
+        [
+          { op: 'test', path: '/rev', value: rev },
+          { op: 'add', path: '/fields/System.Tags', value: formatTags(tags) },
+        ],
+        { write: true },
+        'application/json-patch+json',
+      );
+      return 'ok';
+    } catch (e) {
+      if (e instanceof AdoError && e.kind === 'not-found') return 'gone';
+      // VS403351 is the failed revision test; no other 412 means a lost claim.
+      if (
+        e instanceof AdoError &&
+        e.status === 412 &&
+        e.message.includes('VS403351')
+      )
+        return 'moved';
+      throw e;
+    }
+  }
+
+  /** Bot items by id in the order of `ids`, those of another project left out. */
+  private async botItems(project: string, ids: number[]): Promise<BotItem[]> {
+    const raw = (await this.fetchWorkItems(ids, BOT_FIELDS)) as {
+      id?: unknown;
+      rev?: unknown;
+      fields?: Json;
+    }[];
+    return raw.flatMap((w) => {
+      const item = botItem(w);
+      return item && sameProject(item.project, project) ? [item] : [];
+    });
+  }
+
+  /** New, open items of the project created since `sinceIso` that no bot has touched: oldest first, at most 20. */
+  async botCandidates(
+    project: string,
+    sinceIso: string,
+    excludeIds: number[] = [],
+  ): Promise<BotItem[]> {
+    const ids = await this.wiqlIds(
+      project,
+      buildBotLookWiql(sinceIso, excludeIds),
+      { timePrecision: true, top: BOT_LOOK },
+    );
+    const items = await this.botItems(project, ids.slice(0, BOT_LOOK));
+    // The query and the read are two moments; a tag may have landed in between.
+    return items.filter(
+      (i) =>
+        !hasTag(i.tags, BOT_TAGS.done) &&
+        !hasTag(i.tags, BOT_TAGS.claim) &&
+        !hasTag(i.tags, BOT_TAGS.failed),
+    );
+  }
+
+  /** Items a computer claimed and has not touched since `olderThanIso`: the longest untouched first, at most 20. */
+  async staleBotClaims(
+    project: string,
+    sinceIso: string,
+    olderThanIso: string,
+  ): Promise<BotItem[]> {
+    const mark = strictTime(olderThanIso).getTime();
+    const ids = await this.wiqlIds(project, buildStaleClaimWiql(sinceIso), {
+      timePrecision: true,
+      top: BOT_LOOK,
+    });
+    const items = await this.botItems(project, ids.slice(0, BOT_LOOK));
+    return items.filter(
+      (i) =>
+        hasTag(i.tags, BOT_TAGS.claim) &&
+        new Date(i.changedDate).getTime() < mark,
+    );
+  }
+
+  /** The project's most recently changed work items, open or closed, newest first; at most 200. */
+  async recentWorkItems(project: string, top: number): Promise<BotItem[]> {
+    const n = Math.max(0, Math.min(Math.floor(top), BATCH));
+    if (n === 0) return [];
+    const ids = await this.wiqlIds(
+      project,
+      'SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project ORDER BY [System.ChangedDate] DESC',
+      { top: n },
+    );
+    return this.botItems(project, ids.slice(0, n));
+  }
+
+  /** The newest 200 comments of a work item, oldest first; none when they cannot be read. */
+  async workItemComments(
+    project: string,
+    id: number,
+  ): Promise<{ author: string; createdDate: string; text: string }[]> {
+    try {
+      const c = await this.request<{
+        comments?: {
+          text?: unknown;
+          createdBy?: { displayName?: unknown };
+          createdDate?: unknown;
+        }[];
+      }>(
+        `/${encodeURIComponent(project)}/_apis/wit/workItems/${id}/comments?format=markdown&order=desc&$top=200&api-version=7.1-preview.4`,
+      );
+      return (c.comments ?? [])
+        .flatMap((x) =>
+          typeof x.text === 'string'
+            ? [
+                {
+                  author: String(x.createdBy?.displayName ?? 'Someone'),
+                  createdDate: String(x.createdDate ?? ''),
+                  text: x.text,
+                },
+              ]
+            : [],
+        )
+        .reverse();
+    } catch {
+      return [];
+    }
   }
 
   async addComment(

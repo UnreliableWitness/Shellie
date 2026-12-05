@@ -38,6 +38,8 @@ const HomeItemSchema = z.object({
   assignedTo: z.string().nullable(),
   url: z.string(),
   project: z.string().nullable().default(null),
+  // Absent in a Home kept from before items carried tags.
+  tags: z.array(z.string()).default([]),
   remainingWork: z.number().nullable(),
   originalEstimate: z.number().nullable(),
   completedWork: z.number().nullable(),

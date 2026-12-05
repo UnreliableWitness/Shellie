@@ -1,4 +1,5 @@
 import { useTaskCosts } from '../hooks/useTaskCosts';
+import { BOT_TAGS, hasTag, riskOf, sizeOf } from '../../shared/botTags';
 import { Failed, Loading } from '../components/ui/LoadState';
 import {
   ArrowClockwise16Regular,
@@ -190,6 +191,20 @@ function TaskCell({
   );
 }
 
+/** Size and risk as a Triage bot rated the item; nothing for an item no bot has rated. */
+function TriageTags({ tags }: { tags: string[] }) {
+  if (!hasTag(tags, BOT_TAGS.done)) return null;
+  const size = sizeOf(tags);
+  const risk = riskOf(tags);
+  if (!size && !risk) return null;
+  return (
+    <span className="sprint-tags">
+      {size && <span className="sprint-tag">size {size}</span>}
+      {risk && <span className={`sprint-tag is-${risk}`}>risk {risk}</span>}
+    </span>
+  );
+}
+
 function Row({
   row,
   connectionId,
@@ -285,6 +300,7 @@ function Row({
         >
           {w.title}
         </button>
+        <TriageTags tags={w.tags} />
       </span>
       <span role="cell">
         <StateDot state={w.state} type={w.type} connectionId={connectionId} />

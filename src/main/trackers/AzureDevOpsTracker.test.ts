@@ -25,6 +25,17 @@ const table: [keyof Tracker, keyof AdoClient, unknown[]][] = [
   ['findActivePullRequest', 'findActivePullRequest', ['P', 'r', 'b']],
   ['createPullRequest', 'createPullRequest', ['P', 'r', { title: 't' }]],
   ['pullRequest', 'pullRequest', ['P', 'r', 7]],
+  ['addItemComment', 'addComment', ['P', 7, 'hi']],
+  ['itemComments', 'workItemComments', ['P', 7]],
+  ['itemForBot', 'workItemForBot', ['P', 7]],
+  ['updateItemTags', 'updateWorkItemTags', [7, 12, ['a']]],
+  ['botCandidates', 'botCandidates', ['P', '2026-12-05T09:00:00Z']],
+  [
+    'staleBotClaims',
+    'staleBotClaims',
+    ['P', '2026-12-05T09:00:00Z', '2026-12-05T09:30:00Z'],
+  ],
+  ['recentItems', 'recentWorkItems', ['P', 200]],
 ];
 
 describe('AzureDevOpsTracker', () => {

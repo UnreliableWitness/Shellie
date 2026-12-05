@@ -39,6 +39,7 @@ const item = (
   assignedTo: 'Me',
   url: `https://x/${id}`,
   project: null,
+  tags: [],
   remainingWork: null,
   originalEstimate: null,
   completedWork: null,

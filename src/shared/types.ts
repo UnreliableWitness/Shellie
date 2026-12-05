@@ -636,6 +636,8 @@ export type WorkItemSummary = {
   url: string;
   /** The Azure DevOps project the item lives in. */
   project: string | null;
+  /** The item's tags as people and bots set them, in Azure DevOps's order. */
+  tags: string[];
 };
 
 export type WorkItemSearch = { scope: 'sprint' | 'mine'; text: string };
