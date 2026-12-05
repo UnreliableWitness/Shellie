@@ -1,0 +1,352 @@
+import { useEffect, useRef, useState } from 'react';
+import { BOT_KINDS } from '../../shared/bots';
+import type { BotCard, BotsView } from '../../shared/botView';
+import { api } from '../api';
+import { BotAvatar } from '../components/bots/BotAvatar';
+import { ItemId, RiskTags } from '../components/bots/BotBits';
+import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
+import { outcomeWords } from '../components/bots/botWords';
+import { useBotActions } from '../components/bots/useBotActions';
+import { useBotsState } from '../components/bots/useBots';
+import { PageHeader } from '../components/ui';
+import { compact, dateTime, eur, plural, shortDate } from '../format';
+import { useStore } from '../store';
+
+const CHIP = {
+  on: 'On, on this computer',
+  'off-here': 'Switched off on this computer',
+  'needs-tick': 'Waits for your tick',
+  'not-on': 'Not on this computer',
+} as const;
+
+const READS = {
+  brain: (v: BotsView) => `The ${v.brain?.name ?? 'project'} brain`,
+  repos: () => 'The project’s repositories, as they are on their main branch',
+  'work-items': () => 'The work item, its comments and other work items',
+} as const;
+
+/** What a kind of bot may and may not do, in the words the colleague ticks. */
+export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
+  const kind = BOT_KINDS[card.bot.kind];
+  return (
+    <>
+      <div className="bot-rail-row">
+        <span className="bot-rail-label">Starts when</span>
+        <span>
+          A work item in {view.project} is new and has no{' '}
+          <span className="tag tag-muted">triaged</span> tag.
+        </span>
+      </div>
+      <div className="bot-rail-row">
+        <span className="bot-rail-label">May read</span>
+        {kind.reads.map((r) => (
+          <span key={r}>{READS[r](view)}</span>
+        ))}
+      </div>
+      <div className="bot-rail-row">
+        <span className="bot-rail-label">May write</span>
+        <span>One comment on the work item</span>
+        <span>
+          Three tags: <span className="tag tag-muted">triaged</span>{' '}
+          <span className="tag tag-muted">size-…</span>{' '}
+          <span className="tag tag-muted">risk-…</span>
+        </span>
+      </div>
+      <div className="bot-rail-row">
+        <span className="bot-rail-label">Cannot</span>
+        <span>Change code, fields, state or who it is assigned to</span>
+        <span>Run commands or use the web</span>
+        <span>Touch an item it has triaged before</span>
+      </div>
+      <div className="bot-rail-row">
+        <span className="bot-rail-label">Posts as</span>
+        <span>Whoever&rsquo;s computer ran it, and the comment says so</span>
+      </div>
+    </>
+  );
+}
+
+/** A bot: the job as the team wrote it, and what the bot may and may not do (board 2). */
+export function BotScreen({ botId }: { botId: string }) {
+  const go = useStore((s) => s.go);
+  const { view, failed, retry, project } = useBotsState();
+  const { run, busy, error, setError } = useBotActions(project);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [ticked, setTicked] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (draft !== null) field.current?.focus();
+    // Only when editing starts.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft === null]);
+  const back = <BotBack to={{ kind: 'bots' }} label="Bots" />;
+  if (project === null || view === null)
+    return (
+      <BotsLoading title="Bot" failed={failed} retry={retry} before={back} />
+    );
+  const card = view.bots.find((b) => b.bot.id === botId);
+  if (!card)
+    return (
+      <div className="page">
+        <PageHeader inline title="Bot" before={back} />
+        <div className="page-body">
+          <p>This bot is not in the project&rsquo;s brain any more.</p>
+        </div>
+      </div>
+    );
+  const b = card.bot;
+  const runs = view.runs.filter((r) => r.botId === b.id).slice(0, 5);
+  const w = card.week;
+  const others = view.runners.filter((r) => !r.me).length;
+  const save = async () => {
+    if (draft === null) return;
+    if (draft.trim() === '') return setError('The job cannot be empty');
+    if (await run(() => api().invoke('bot:saveJob', project, b.id, draft)))
+      setDraft(null);
+  };
+  return (
+    <div className="page bots">
+      <PageHeader
+        inline
+        title={b.name}
+        before={
+          <>
+            {back}
+            <BotAvatar
+              creature={card.creature}
+              size={40}
+              dim={card.state !== 'on'}
+            />
+          </>
+        }
+        after={
+          <span
+            className={`tag ${card.state === 'on' ? 'tag-green' : card.state === 'needs-tick' ? 'tag-warn' : 'tag-muted'}`}
+          >
+            {CHIP[card.state]}
+          </span>
+        }
+        commands={
+          <>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => go({ kind: 'bot-try', botId: b.id })}
+            >
+              Try it on an item
+            </button>
+            {draft === null && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setDraft(b.job)}
+              >
+                Edit the job
+              </button>
+            )}
+            {card.state === 'not-on' ? (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => go({ kind: 'bot-setup' })}
+              >
+                Let this computer run it
+              </button>
+            ) : card.state === 'off-here' ? (
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={() =>
+                  void run(() =>
+                    api().invoke('bot:botOff', project, b.id, false),
+                  )
+                }
+              >
+                Switch on here
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={() =>
+                  void run(() =>
+                    api().invoke('bot:botOff', project, b.id, true),
+                  )
+                }
+              >
+                Switch off here
+              </button>
+            )}
+          </>
+        }
+      />
+      <div className="page-body bots-body">
+        <p className="muted small bot-where">
+          <span className="mono">bots/{b.id}.md</span> in the{' '}
+          {view.brain?.name ?? 'project’s'} brain
+          {card.changed && (
+            <>
+              {' · '}last changed by {card.changed.by.split(' ')[0]},{' '}
+              {shortDate(card.changed.at)}
+            </>
+          )}
+          {' · '}
+          {view.runners.length === 0
+            ? 'runs on no computer yet'
+            : `runs on ${plural(view.runners.length, 'computer')}`}
+        </p>
+        {error && (
+          <p role="alert" className="text-red">
+            {error}
+          </p>
+        )}
+        {card.state === 'needs-tick' && (
+          <section className="card bot-tick" aria-label="Your tick">
+            <strong>{b.name} waits for your tick.</strong>
+            <span>
+              {others > 0
+                ? `It runs on ${plural(others, 'other computer')} already.`
+                : 'A colleague added it, or it may now write more than before.'}{' '}
+              On this computer it runs only after you have read what it may do,
+              to the right.
+            </span>
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={ticked}
+                onChange={(e) => setTicked(e.target.checked)}
+              />
+              <span>I have read what this bot may do in my name.</span>
+            </label>
+            <div className="actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={!ticked || busy}
+                onClick={() =>
+                  void run(() =>
+                    api().invoke('bot:accept', project, b.id, true),
+                  )
+                }
+              >
+                Let it run here
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={() =>
+                  void run(() =>
+                    api().invoke('bot:botOff', project, b.id, true),
+                  )
+                }
+              >
+                Not on this computer
+              </button>
+            </div>
+          </section>
+        )}
+        <div className="bot-cols">
+          <article className="bot-job" aria-label="The job">
+            <span className="bot-rail-label">
+              The job, as the team wrote it
+            </span>
+            {draft === null ? (
+              <div className="bot-job-text">
+                {b.job.split(/\n{2,}/).map((p, i) => (
+                  <p key={i}>{p}</p>
+                ))}
+              </div>
+            ) : (
+              <>
+                <label htmlFor="bot-job" className="muted small">
+                  Plain words. Your colleagues&rsquo; computers follow it as
+                  soon as their brain has it; nobody needs to tick again.
+                </label>
+                <textarea
+                  id="bot-job"
+                  ref={field}
+                  className="field bot-job-field"
+                  rows={16}
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                />
+                <div className="actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={busy || draft.trim() === b.job.trim()}
+                    onClick={() => void save()}
+                  >
+                    Save the job
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={busy}
+                    onClick={() => {
+                      setDraft(null);
+                      setError(null);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </>
+            )}
+          </article>
+          <aside className="card bot-rail" aria-label="What it may do">
+            <BotMay view={view} card={card} />
+            <div className="bot-rail-row">
+              <span className="bot-rail-label">
+                This week, on this computer
+              </span>
+              <span>
+                {plural(w.posted, 'comment')} posted
+                {w.failed > 0 && ` · ${w.failed} failed`}
+                {w.highRisk > 0 && ` · ${w.highRisk} rated high risk`}
+              </span>
+              {w.tokens > 0 && (
+                <span className="muted small">
+                  {compact(w.tokens)} tokens
+                  {w.eur !== null && `, ${eur(w.eur)}`}
+                </span>
+              )}
+            </div>
+          </aside>
+        </div>
+        <section aria-label="Latest" className="bots-section">
+          <h2 className="home-band-title">Latest on this computer</h2>
+          {runs.length === 0 ? (
+            <p className="muted">Nothing yet.</p>
+          ) : (
+            <div className="card bot-latest">
+              {runs.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  className="bot-latest-row"
+                  disabled={r.outcome === 'running'}
+                  onClick={() => go({ kind: 'bot-run', runId: r.id })}
+                >
+                  <span className="muted small">{dateTime(r.startedAt)}</span>
+                  <span className="bot-latest-title">
+                    <ItemId id={r.itemId} /> {r.itemTitle}
+                  </span>
+                  <span className="bot-said">
+                    {r.outcome !== 'posted' && (
+                      <span className="muted">{outcomeWords(r)}</span>
+                    )}
+                    <RiskTags size={r.size} risk={r.risk} />
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

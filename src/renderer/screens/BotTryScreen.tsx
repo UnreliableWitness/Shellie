@@ -1,0 +1,396 @@
+import { useEffect, useRef, useState } from 'react';
+import type { BotPick, BotRunView, BotsView } from '../../shared/botView';
+import { api } from '../api';
+import { BotAvatar } from '../components/bots/BotAvatar';
+import { BotStateLine, ItemId, RiskTags } from '../components/bots/BotBits';
+import { BotComment } from '../components/bots/BotComment';
+import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
+import { nowLine, shellieOf } from '../components/bots/botWords';
+import { botError, useBotActions } from '../components/bots/useBotActions';
+import { useBotsState } from '../components/bots/useBots';
+import { PageHeader } from '../components/ui';
+import { compact, duration, eur, shortDate } from '../format';
+import { useStore } from '../store';
+
+/** What a pick says under its title. */
+export function pickNote(p: BotPick): string {
+  switch (p.state) {
+    case 'claimed':
+      return `${shellieOf(p.by)} is triaging it now`;
+    case 'triaged':
+      return `triaged on ${shortDate(p.changedAt)}${p.risk ? ` · rated ${p.risk} risk` : ''} · try it again without posting`;
+    case 'left':
+      return 'left alone after two failures';
+    case 'new':
+      return `${p.type} · not triaged`;
+  }
+}
+
+/** Try it on an item: see what the bot would say before it may say anything to the team (board 4). */
+export function BotTryScreen({
+  botId,
+  itemId,
+}: {
+  botId: string;
+  itemId?: number;
+}) {
+  const { view, failed, retry, project } = useBotsState();
+  const back = <BotBack to={{ kind: 'bot', botId }} label="Bot" />;
+  if (project === null || view === null)
+    return (
+      <BotsLoading
+        title="Try a bot"
+        failed={failed}
+        retry={retry}
+        before={back}
+      />
+    );
+  const card = view.bots.find((b) => b.bot.id === botId);
+  if (!card)
+    return (
+      <div className="page">
+        <PageHeader inline title="Try a bot" before={back} />
+        <div className="page-body">
+          <p>This bot is not in the project&rsquo;s brain any more.</p>
+        </div>
+      </div>
+    );
+  return (
+    <Try
+      view={view}
+      project={project}
+      card={card}
+      first={itemId ?? null}
+      back={back}
+    />
+  );
+}
+
+function Try({
+  view,
+  project,
+  card,
+  first,
+  back,
+}: {
+  view: BotsView;
+  project: string;
+  card: BotsView['bots'][number];
+  first: number | null;
+  back: React.ReactNode;
+}) {
+  const go = useStore((s) => s.go);
+  const { run, busy, error, act } = useBotActions(project);
+  const name = card.bot.name;
+  const tested =
+    view.settings.model !== null &&
+    view.settings.testedModel === view.settings.model;
+
+  const [query, setQuery] = useState(first ? `#${first}` : '');
+  const [items, setItems] = useState<BotPick[] | null>(null);
+  const [itemsFailed, setItemsFailed] = useState<string | null>(null);
+  const [picked, setPicked] = useState<number | null>(first);
+  const asked = useRef(0);
+  useEffect(() => {
+    const n = ++asked.current;
+    const t = setTimeout(
+      () => {
+        api()
+          .invoke('bot:items', project, query)
+          .then(
+            (list) => {
+              if (n !== asked.current) return;
+              setItems(list);
+              setItemsFailed(null);
+              setPicked((p) =>
+                p !== null &&
+                list.some((i) => i.id === p && i.state !== 'claimed')
+                  ? p
+                  : (list.find((i) => i.state !== 'claimed')?.id ?? null),
+              );
+            },
+            (e: unknown) => {
+              if (n !== asked.current) return;
+              setItems([]);
+              setItemsFailed(botError(e));
+            },
+          );
+      },
+      query === '' ? 0 : 250,
+    );
+    return () => clearTimeout(t);
+  }, [project, query]);
+
+  // The try this page shows: the one that ended last, as main remembers it.
+  const tried = view.tried;
+  const mine = view.running?.kind === 'try' ? view.running : null;
+  const [shown, setShown] = useState<BotRunView | null>(null);
+  const [posted, setPosted] = useState<number | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
+  const triedRun = tried?.runId ?? null;
+  useEffect(() => {
+    let live = true;
+    setShown(null);
+    setRefused(null);
+    if (triedRun === null || tried?.reason) return;
+    api()
+      .invoke('bot:run', project, triedRun)
+      .then(
+        (r) => live && setShown(r),
+        () => undefined,
+      );
+    return () => {
+      live = false;
+    };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [project, triedRun]);
+
+  const start = (id: number) => {
+    setPosted(null);
+    setRefused(null);
+    void run(() => api().invoke('bot:try', project, card.bot.id, id));
+  };
+  const post = async () => {
+    if (!shown) return;
+    const id = shown.run.itemId;
+    await run(async () => {
+      const r = await api().invoke('bot:postTry', project, shown.run.id);
+      if (r.ok) setPosted(id);
+      else setRefused(r.reason);
+    });
+  };
+  const going = mine !== null || view.queuedTry !== null;
+  const r = shown?.run ?? null;
+  const took = r?.endedAt ? duration(r.startedAt, r.endedAt) : null;
+
+  return (
+    <div className="page bots">
+      <PageHeader
+        inline
+        title={`Try ${name} on an item`}
+        before={
+          <>
+            {back}
+            <BotAvatar creature={card.creature} size={40} />
+          </>
+        }
+      />
+      <div className="page-body bots-body">
+        <p className="muted bot-intro">
+          It runs on this computer with the job as it is in your brain now,
+          changes you have not shared included. Nothing reaches Azure DevOps
+          unless you post it.
+        </p>
+        {!tested && (
+          <p role="status" className="bot-need">
+            A try needs a tested model.{' '}
+            <button
+              type="button"
+              className="link"
+              onClick={() => go({ kind: 'bot-setup' })}
+            >
+              Test a model
+            </button>
+          </p>
+        )}
+        <div className="bot-cols">
+          <section className="bot-pick" aria-label="Pick an item">
+            <h2 className="home-band-title">Pick an item</h2>
+            <div className="card bot-pick-card">
+              <label htmlFor="bot-find" className="visually-hidden">
+                Find a work item
+              </label>
+              <input
+                id="bot-find"
+                type="search"
+                className="field"
+                placeholder="Find by number or words"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              {items === null ? (
+                <p className="muted small bot-pick-note">Loading&hellip;</p>
+              ) : itemsFailed ? (
+                <p role="alert" className="small text-red bot-pick-note">
+                  Azure DevOps could not be asked: {itemsFailed}
+                </p>
+              ) : items.length === 0 ? (
+                <p className="muted small bot-pick-note">
+                  No work item matches.
+                </p>
+              ) : (
+                <div
+                  role="radiogroup"
+                  aria-label="Work items"
+                  className="bot-picks"
+                >
+                  {items.map((i) => (
+                    <label
+                      key={i.id}
+                      className={`bot-pick-row${i.state === 'claimed' ? ' is-off' : ''}`}
+                    >
+                      <input
+                        type="radio"
+                        name="bot-item"
+                        checked={picked === i.id}
+                        disabled={i.state === 'claimed' || going}
+                        onChange={() => setPicked(i.id)}
+                      />
+                      <span className="bot-pick-words">
+                        <span>
+                          <ItemId id={i.id} /> {i.title}
+                        </span>
+                        <span className="muted small">{pickNote(i)}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={picked === null || !tested || going || busy}
+                onClick={() => picked !== null && start(picked)}
+              >
+                {picked === null ? `Run ${name}` : `Run ${name} on #${picked}`}
+              </button>
+            </div>
+            <p className="muted small">
+              An item that was triaged before is a good test after you change
+              the job. A try counts against today&rsquo;s limit.
+            </p>
+          </section>
+
+          <section className="bot-main" aria-label="What it would post">
+            <div className="home-band-head">
+              <h2 className="home-band-title">What it would post</h2>
+              {r && posted === null && (
+                <span className="tag tag-muted">Nothing was posted</span>
+              )}
+            </div>
+            {error && (
+              <p role="alert" className="text-red">
+                {error}
+              </p>
+            )}
+            {mine ? (
+              <div className="card bot-waits">
+                <BotStateLine
+                  line={nowLine(view, null)}
+                  onAction={act}
+                  busy={busy}
+                />
+              </div>
+            ) : view.queuedTry ? (
+              <p role="status" className="muted">
+                Starts when the run on{' '}
+                {view.running ? `#${view.running.itemId}` : 'another item'}{' '}
+                ends.
+              </p>
+            ) : posted !== null ? (
+              <p role="status">
+                Posted to #{posted}. It counts as the item&rsquo;s triage: the
+                tags are on and no other computer takes it.{' '}
+                {triedRun && (
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => go({ kind: 'bot-run', runId: triedRun })}
+                  >
+                    Read the run
+                  </button>
+                )}
+              </p>
+            ) : tried?.reason ? (
+              <div className="card bot-failed" role="alert">
+                <strong>The try on #{tried.itemId} did not finish.</strong>
+                <span>{tried.reason}</span>
+              </div>
+            ) : r ? (
+              <>
+                <div className="card bot-comment-card">
+                  {r.comment ? (
+                    <BotComment text={r.comment} />
+                  ) : (
+                    <p className="muted">It wrote nothing.</p>
+                  )}
+                  <div className="bot-comment-foot">
+                    <span className="muted small">Tags it would add</span>
+                    <span className="tag tag-muted">triaged</span>
+                    <RiskTags
+                      size={r.report?.size ?? null}
+                      risk={r.report?.risk ?? null}
+                    />
+                  </div>
+                </div>
+                <p className="muted small bot-where">
+                  {[
+                    `on #${r.itemId}`,
+                    r.model,
+                    r.tokens ? `${compact(r.tokens)} tokens` : null,
+                    r.eur !== null ? eur(r.eur) : null,
+                    took,
+                    r.read.length > 0 ? `opened ${r.read.length}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+                {refused && (
+                  <p role="alert" className="text-red">
+                    {refused}
+                  </p>
+                )}
+                <div className="actions bot-try-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={busy || !r.comment}
+                    onClick={() => void post()}
+                  >
+                    Post it to #{r.itemId}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={busy}
+                    onClick={() => start(r.itemId)}
+                  >
+                    Run again
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => go({ kind: 'bot', botId: card.bot.id })}
+                  >
+                    Edit the job
+                  </button>
+                  <span className="grow" />
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(() => api().invoke('bot:dropTry', project, r.id))
+                    }
+                  >
+                    Throw away
+                  </button>
+                </div>
+                <p className="muted small">
+                  Posting it here counts as the triage of #{r.itemId}: the tags
+                  go on and no other computer takes the item.
+                </p>
+              </>
+            ) : (
+              <p className="muted">
+                Pick an item and run {name} on it. What it would say shows here.
+              </p>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,1043 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { defaultBots } from '../../shared/bots';
+import type { BotPick, BotsView, BotTeam } from '../../shared/botView';
+import { useStore } from '../store';
+import {
+  botCard,
+  botRow,
+  botRun,
+  botsOff,
+  botsView,
+  botTeam,
+  MODEL,
+} from '../test-helpers/botFixtures';
+import { installFakeApi } from '../test-helpers/fakeApi';
+import { activateProject, PROJECT_ID } from '../test-helpers/project';
+import { BotRunScreen } from './BotRunScreen';
+import { BotScreen } from './BotScreen';
+import { BotSetupScreen } from './BotSetupScreen';
+import { BotsScreen } from './BotsScreen';
+import { BotTryScreen } from './BotTryScreen';
+import { BotsBand } from './project/BotsBand';
+
+const P = PROJECT_ID;
+const at = (h: number, m: number) => new Date(2026, 11, 5, h, m).toISOString();
+
+beforeEach(() => {
+  useStore.setState({ screen: { kind: 'bots' }, previous: null, notices: [] });
+  activateProject();
+});
+
+type Extra = Parameters<typeof installFakeApi>[0];
+const open = (
+  view: BotsView,
+  team: BotTeam | Error = botTeam(),
+  extra: Extra = {},
+) =>
+  installFakeApi({
+    'bot:get': () => view,
+    'bot:team': () => {
+      if (team instanceof Error) throw team;
+      return team;
+    },
+    ...extra,
+  });
+/** The calls of a channel, without the project every one of them must name first. */
+const callsOf = (
+  calls: { channel: string; args: unknown[] }[],
+  channel: string,
+) =>
+  calls
+    .filter((c) => c.channel === channel)
+    .map((c) => {
+      expect(c.args[0]).toBe(P);
+      return c.args.slice(1);
+    });
+const went = () => useStore.getState().screen;
+const click = (name: string | RegExp) =>
+  userEvent.click(screen.getByRole('button', { name }));
+
+describe('the Bots band on the project page', () => {
+  const band = () => render(<BotsBand connection={activateProject()} />);
+
+  it('a project without a brain: a bot needs one, and Azure DevOps is not asked', async () => {
+    const api = open(botsOff({ brain: null, bots: [] }));
+    band();
+    expect(await screen.findByText('A bot needs a brain.')).toBeVisible();
+    await click('New brain');
+    expect(went()).toMatchObject({ kind: 'settings', connectionId: P });
+    expect(api.calls.some((c) => c.channel === 'bot:team')).toBe(false);
+    expect(
+      screen.queryByRole('button', { name: 'All bots and runs' }),
+    ).toBeNull();
+  });
+
+  it('no bots yet: adds the Triage bot', async () => {
+    const api = open(botsOff({ bots: [] }), botTeam(), {
+      'bot:add': () => undefined,
+    });
+    band();
+    expect(
+      await screen.findByText('Fenix Logistics has no bots yet'),
+    ).toBeVisible();
+    await click('Add the Triage bot');
+    expect(callsOf(api.calls, 'bot:add')).toEqual([[]]);
+  });
+
+  it('a bot that does not run here: its tile, and the way to switch on', async () => {
+    open(botsOff());
+    band();
+    expect(await screen.findByText('Triage')).toBeVisible();
+    expect(screen.getByText('Not on here')).toBeVisible();
+    expect(
+      screen.getByText('This computer does not run the project’s bots.'),
+    ).toBeVisible();
+    await click('Let this computer run them');
+    expect(went()).toEqual({ kind: 'bot-setup' });
+  });
+
+  it('a bot that runs here: chip, week, Open, Try it, and who is working', async () => {
+    open(
+      botsView(),
+      botTeam({
+        claims: [
+          { itemId: 418, title: 'x', by: 'Anna Peeters', since: at(9, 41) },
+        ],
+      }),
+    );
+    band();
+    expect(await screen.findByText('On here')).toBeVisible();
+    expect(
+      screen.getByText(
+        '5 items this week on this computer · 1 rated high risk · 31k tokens',
+      ),
+    ).toBeVisible();
+    expect(
+      await screen.findByText('Anna’s Shellie is triaging #418'),
+    ).toBeVisible();
+    await click('Try it');
+    expect(went()).toEqual({ kind: 'bot-try', botId: 'triage' });
+    await click('Open');
+    expect(went()).toEqual({ kind: 'bot', botId: 'triage' });
+    await click('All bots and runs');
+    expect(went()).toEqual({ kind: 'bots' });
+  });
+
+  it('says so when the bots cannot be read', async () => {
+    installFakeApi({
+      'bot:get': () => {
+        throw new Error('no');
+      },
+    });
+    band();
+    expect(
+      await screen.findByText('The project’s bots could not be read.'),
+    ).toBeVisible();
+  });
+});
+
+describe('the Bots page', () => {
+  it('the four facts, nothing waiting, the bot and the runs of every computer', async () => {
+    open(
+      botsView({
+        runs: [
+          botRow({ startedAt: at(9, 11), endedAt: at(9, 12) }),
+          botRow({
+            id: 'r0',
+            itemId: 413,
+            itemTitle: 'Show the export size',
+            outcome: 'failed',
+            reason: 'Could not post the comment',
+            size: null,
+            risk: null,
+            startedAt: at(8, 0),
+            endedAt: at(8, 1),
+          }),
+        ],
+      }),
+      botTeam({
+        claims: [
+          {
+            itemId: 418,
+            title: 'Export fails',
+            by: 'Anna Peeters',
+            since: at(9, 41),
+          },
+        ],
+        triaged: [
+          {
+            itemId: 415,
+            title: 'Retry export uploads on a 503',
+            by: 'Bram Claes',
+            at: at(7, 0),
+            size: 's',
+            risk: 'low',
+          },
+          // This computer's own run, as Azure DevOps has it: shown once.
+          {
+            itemId: 417,
+            title: 'Rotate',
+            by: 'Dries Hoebeke',
+            at: at(9, 12),
+            size: 'm',
+            risk: 'high',
+          },
+        ],
+      }),
+    );
+    render(<BotsScreen />);
+    const now = await screen.findByRole('region', { name: 'Now' });
+    expect(
+      within(now).getByText('Takes work while Shellie is open'),
+    ).toBeVisible();
+    expect(within(now).getByText('41 200 of 500 000 tokens')).toBeVisible();
+    expect(within(now).getByText('3 computers take work')).toBeVisible();
+    expect(within(now).getByText('you, Anna and Bram')).toBeVisible();
+    expect(
+      await within(now).findByText('Anna’s Shellie is triaging #418'),
+    ).toBeVisible();
+    expect(screen.getByText('Nothing waits for you.')).toBeVisible();
+
+    const rows = within(screen.getByRole('table')).getAllByRole('row').slice(1);
+    expect(
+      rows.map((r) => within(r).getAllByRole('cell')[2].textContent),
+    ).toEqual([
+      'Anna’s computer',
+      'This computer',
+      'This computer',
+      'Bram’s computer',
+    ]);
+    expect(within(rows[0]).getByText('Triaging…')).toBeVisible();
+    expect(within(rows[1]).getByText('risk-high')).toHaveClass('tag-red');
+    expect(within(rows[1]).getByText('9k')).toBeVisible();
+    expect(
+      within(rows[2]).getByText('Could not post the comment'),
+    ).toBeVisible();
+    expect(within(rows[3]).getByText('size-s')).toBeVisible();
+
+    await userEvent.click(within(rows[3]).getByRole('button'));
+    expect(went()).toEqual({ kind: 'bot-run', itemId: 415 });
+    await userEvent.click(within(rows[1]).getByRole('button'));
+    expect(went()).toEqual({ kind: 'bot-run', runId: 'r1' });
+  });
+
+  it('gives a failed item to the bots again', async () => {
+    const api = open(
+      botsView({
+        runs: [botRow({ outcome: 'failed', reason: 'No report', itemId: 413 })],
+      }),
+      botTeam(),
+      { 'bot:retry': () => undefined },
+    );
+    render(<BotsScreen />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Try again' }),
+    );
+    expect(callsOf(api.calls, 'bot:retry')).toEqual([[413]]);
+  });
+
+  it('Azure DevOps cannot be asked: this computer’s runs and one quiet line', async () => {
+    open(botsView(), new Error('offline'));
+    render(<BotsScreen />);
+    expect(
+      await screen.findByText(
+        'Could not ask Azure DevOps what your colleagues’ computers did. These are this computer’s runs.',
+      ),
+    ).toBeVisible();
+    expect(screen.getAllByRole('row')).toHaveLength(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('pauses and carries on', async () => {
+    const api = open(botsView(), botTeam(), {
+      'bot:pause': () => defaultBots(),
+    });
+    render(<BotsScreen />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Pause on this computer' }),
+    );
+    expect(callsOf(api.calls, 'bot:pause')).toEqual([[true]]);
+  });
+
+  it('paused: says so and offers to carry on, twice', async () => {
+    open(botsView({ settings: { ...botsView().settings, paused: true } }));
+    render(<BotsScreen />);
+    expect(await screen.findByText('Paused on this computer.')).toBeVisible();
+    expect(screen.getAllByRole('button', { name: 'Carry on' })).toHaveLength(2);
+  });
+
+  it('what waits for you: a tick and a switch-off, each with its way out', async () => {
+    open(
+      botsView({
+        off: 'Another model answered than the one you chose',
+        bots: [botCard({ state: 'needs-tick' })],
+      }),
+    );
+    render(<BotsScreen />);
+    const waits = await screen.findByRole('region', {
+      name: 'Waiting for you',
+    });
+    expect(
+      within(waits).getByText(
+        'Switched off on this computer: another model answered.',
+      ),
+    ).toBeVisible();
+    expect(
+      within(waits).getByText(
+        'The run was thrown away and nothing was posted.',
+      ),
+    ).toBeVisible();
+    expect(
+      within(waits).getByText('A new bot waits for your tick: Triage.'),
+    ).toBeVisible();
+    await userEvent.click(
+      within(waits).getByRole('button', { name: 'Read its job' }),
+    );
+    expect(went()).toEqual({ kind: 'bot', botId: 'triage' });
+  });
+
+  it('not switched on here: one way in, no pause', async () => {
+    open(botsOff());
+    render(<BotsScreen />);
+    expect(await screen.findByText('Does not take work')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Pause/ })).toBeNull();
+    await userEvent.click(
+      screen.getAllByRole('button', { name: 'Let this computer run them' })[0],
+    );
+    expect(went()).toEqual({ kind: 'bot-setup' });
+  });
+
+  it('a run that is going on this computer shows its step as it changes', async () => {
+    const api = open(
+      botsView({
+        running: {
+          runId: 'r2',
+          botId: 'triage',
+          itemId: 418,
+          itemTitle: 'Export fails',
+          startedAt: at(9, 41),
+          kind: 'run',
+          step: null,
+        },
+      }),
+      botTeam(),
+      { 'bot:stop': () => undefined },
+    );
+    render(<BotsScreen />);
+    expect(await screen.findByText('Triaging #418')).toBeVisible();
+    expect(screen.getByText('since 09:41')).toBeVisible();
+    act(() =>
+      api.emit('bot:progress', {
+        project: P,
+        runId: 'r2',
+        step: 'Searching the brain',
+      }),
+    );
+    expect(await screen.findByText('Searching the brain')).toBeVisible();
+    await click('Stop');
+    expect(callsOf(api.calls, 'bot:stop')).toEqual([[]]);
+  });
+});
+
+describe('a bot', () => {
+  it('the job as text, what it may do, and its week', async () => {
+    open(
+      botsView({
+        bots: [
+          botCard({
+            bot: { ...botCard().bot, job: 'Rate it.\n\n<b>Plainly</b>.' },
+          }),
+        ],
+      }),
+    );
+    render(<BotScreen botId="triage" />);
+    expect(
+      await screen.findByRole('heading', { name: 'Triage' }),
+    ).toBeVisible();
+    expect(screen.getByText('On, on this computer')).toBeVisible();
+    expect(screen.getByText('Rate it.')).toBeVisible();
+    // Markup in a job is text.
+    expect(screen.getByText('<b>Plainly</b>.')).toBeVisible();
+    expect(screen.getByText(/last changed by Anna/)).toBeVisible();
+    expect(screen.getByText(/runs on 3 computers/)).toBeVisible();
+    const rail = screen.getByRole('complementary', { name: 'What it may do' });
+    for (const words of [
+      'One comment on the work item',
+      'Change code, fields, state or who it is assigned to',
+      'Run commands or use the web',
+      'Touch an item it has triaged before',
+      'Whoever’s computer ran it, and the comment says so',
+      'The Fenix Logistics brain',
+    ])
+      expect(within(rail).getByText(words)).toBeVisible();
+    expect(
+      within(rail).getByText('5 comments posted · 1 rated high risk'),
+    ).toBeVisible();
+  });
+
+  it('edits the job: saved as typed, an empty one refused here', async () => {
+    const api = open(botsView(), botTeam(), { 'bot:saveJob': () => undefined });
+    render(<BotScreen botId="triage" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Edit the job' }),
+    );
+    const field = screen.getByRole('textbox');
+    expect(field).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Save the job' })).toBeDisabled();
+    await userEvent.clear(field);
+    await click('Save the job');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The job cannot be empty',
+    );
+    expect(callsOf(api.calls, 'bot:saveJob')).toEqual([]);
+    await userEvent.type(field, 'Rate every item. Be brief.');
+    await click('Save the job');
+    await waitFor(() =>
+      expect(callsOf(api.calls, 'bot:saveJob')).toEqual([
+        ['triage', 'Rate every item. Be brief.'],
+      ]),
+    );
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  it('a refused save keeps what was typed', async () => {
+    open(botsView(), botTeam(), {
+      'bot:saveJob': () => {
+        throw new Error('This project has no brain yet');
+      },
+    });
+    render(<BotScreen botId="triage" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Edit the job' }),
+    );
+    await userEvent.type(screen.getByRole('textbox'), ' More.');
+    await click('Save the job');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This project has no brain yet',
+    );
+    expect(screen.getByRole('textbox')).toHaveValue(
+      `${botCard().bot.job} More.`,
+    );
+  });
+
+  it('switches off here and on again', async () => {
+    const api = open(botsView(), botTeam(), {
+      'bot:botOff': () => defaultBots(),
+    });
+    const { unmount } = render(<BotScreen botId="triage" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Switch off here' }),
+    );
+    expect(callsOf(api.calls, 'bot:botOff')).toEqual([['triage', true]]);
+    unmount();
+    const again = open(
+      botsView({ bots: [botCard({ state: 'off-here' })] }),
+      botTeam(),
+      {
+        'bot:botOff': () => defaultBots(),
+      },
+    );
+    render(<BotScreen botId="triage" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Switch on here' }),
+    );
+    expect(callsOf(again.calls, 'bot:botOff')).toEqual([['triage', false]]);
+  });
+
+  it('a bot that waits for the tick runs here only after it', async () => {
+    const api = open(
+      botsView({ bots: [botCard({ state: 'needs-tick' })] }),
+      botTeam(),
+      { 'bot:accept': () => defaultBots() },
+    );
+    render(<BotScreen botId="triage" />);
+    const tick = await screen.findByRole('region', { name: 'Your tick' });
+    expect(within(tick).getByText('Triage waits for your tick.')).toBeVisible();
+    expect(
+      within(tick).getByText(/It runs on 2 other computers already\./),
+    ).toBeVisible();
+    const go = within(tick).getByRole('button', { name: 'Let it run here' });
+    expect(go).toBeDisabled();
+    await userEvent.click(
+      within(tick).getByRole('checkbox', {
+        name: 'I have read what this bot may do in my name.',
+      }),
+    );
+    await userEvent.click(go);
+    expect(callsOf(api.calls, 'bot:accept')).toEqual([['triage', true]]);
+  });
+
+  it('a bot that is gone from the brain', async () => {
+    open(botsView());
+    render(<BotScreen botId="other" />);
+    expect(
+      await screen.findByText(
+        'This bot is not in the project’s brain any more.',
+      ),
+    ).toBeVisible();
+  });
+});
+
+describe('switching on', () => {
+  const setup = (view: BotsView, extra: Extra = {}) =>
+    open(view, botTeam(), {
+      'agents:opencodeModels': () => [MODEL, 'opencode/other'],
+      ...extra,
+    });
+
+  it('nothing set up: Switch on waits for a tested model and the tick', async () => {
+    const api = setup(botsOff(), {
+      'bot:test': () => ({ ok: true }),
+      'bot:switchOn': () => defaultBots(),
+    });
+    render(<BotSetupScreen />);
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Let this computer run Fenix Logistics’s bots',
+      }),
+    ).toBeVisible();
+    const on = screen.getByRole('button', { name: 'Switch on' });
+    expect(on).toBeDisabled();
+    expect(screen.getByText('Test a model first (step 1).')).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Try Triage first' }),
+    ).toBeDisabled();
+    for (const h of ['Model', 'Limit a day', 'When', 'In your name'])
+      expect(screen.getByRole('heading', { name: h })).toBeVisible();
+    expect(screen.getByText('Dries Hoebeke', { exact: false })).toBeVisible();
+    await userEvent.selectOptions(
+      await screen.findByRole('combobox', { name: /Model/ }),
+      MODEL,
+    );
+    expect(callsOf(api.calls, 'bot:test')).toEqual([[MODEL]]);
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      `${MODEL} answered.`,
+    );
+  });
+
+  it('tested and ticked: switches on and goes to the Bots page', async () => {
+    const api = setup(
+      botsOff({
+        settings: { ...defaultBots(), model: MODEL, testedModel: MODEL },
+      }),
+      { 'bot:switchOn': () => defaultBots() },
+    );
+    render(<BotSetupScreen />);
+    const on = await screen.findByRole('button', { name: 'Switch on' });
+    expect(screen.getByText('Tested')).toBeVisible();
+    expect(on).toBeDisabled();
+    await userEvent.click(
+      screen.getByRole('checkbox', {
+        name: 'I have read what these bots may do in my name.',
+      }),
+    );
+    expect(on).toBeEnabled();
+    await userEvent.click(on);
+    await waitFor(() => expect(went()).toEqual({ kind: 'bots' }));
+    expect(callsOf(api.calls, 'bot:switchOn')).toEqual([[true]]);
+  });
+
+  it('the keyboard alone gets from the tick to Switch on', async () => {
+    const api = setup(
+      botsOff({
+        settings: { ...defaultBots(), model: MODEL, testedModel: MODEL },
+      }),
+      { 'bot:switchOn': () => defaultBots() },
+    );
+    render(<BotSetupScreen />);
+    const tick = await screen.findByRole('checkbox', {
+      name: 'I have read what these bots may do in my name.',
+    });
+    tick.focus();
+    await userEvent.keyboard(' ');
+    await userEvent.tab();
+    expect(screen.getByRole('button', { name: 'Switch on' })).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() =>
+      expect(callsOf(api.calls, 'bot:switchOn')).toEqual([[true]]),
+    );
+  });
+
+  it('a refused switch-on stays on the page and says why', async () => {
+    setup(
+      botsOff({
+        settings: { ...defaultBots(), model: MODEL, testedModel: MODEL },
+      }),
+      {
+        'bot:switchOn': () => {
+          throw new Error(
+            "Error invoking remote method 'bot:switchOn': Error: Test the model first",
+          );
+        },
+      },
+    );
+    render(<BotSetupScreen />);
+    await userEvent.click(
+      await screen.findByRole('checkbox', { name: /I have read/ }),
+    );
+    await click('Switch on');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Test the model first',
+    );
+    expect(went()).toEqual({ kind: 'bots' });
+    expect(screen.getByRole('button', { name: 'Switch on' })).toBeVisible();
+  });
+
+  it('a model that does not answer is not tested', async () => {
+    setup(botsOff(), {
+      'bot:test': () => ({ ok: false, message: `${MODEL} did not answer` }),
+    });
+    render(<BotSetupScreen />);
+    await userEvent.selectOptions(
+      await screen.findByRole('combobox', { name: /Model/ }),
+      MODEL,
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      `Not tested: ${MODEL} did not answer`,
+    );
+    expect(screen.getByRole('button', { name: 'Switch on' })).toBeDisabled();
+  });
+
+  it('saves when and mains power as they are changed', async () => {
+    const api = setup(botsView(), { 'bot:save': () => defaultBots() });
+    render(<BotSetupScreen />);
+    await userEvent.click(
+      await screen.findByRole('radio', { name: /Whenever Shellie is open/ }),
+    );
+    await userEvent.click(
+      screen.getByRole('checkbox', { name: 'Only on mains power' }),
+    );
+    expect(callsOf(api.calls, 'bot:save')).toEqual([
+      [
+        {
+          limit: { kind: 'tokens', perDay: 500_000 },
+          when: 'open',
+          mainsOnly: true,
+        },
+      ],
+      [
+        {
+          limit: { kind: 'tokens', perDay: 500_000 },
+          when: 'agents-idle',
+          mainsOnly: false,
+        },
+      ],
+    ]);
+  });
+
+  it('already on: no tick, and a way to switch off', async () => {
+    const api = setup(botsView(), { 'bot:switchOff': () => defaultBots() });
+    render(<BotSetupScreen />);
+    expect(
+      await screen.findByRole('heading', { name: 'Bots run on this computer' }),
+    ).toBeVisible();
+    expect(screen.queryByRole('checkbox', { name: /I have read/ })).toBeNull();
+    await click('Switch off on this computer');
+    expect(callsOf(api.calls, 'bot:switchOff')).toEqual([[]]);
+  });
+
+  it('no brain: says what is missing', async () => {
+    setup(botsOff({ brain: null, bots: [] }));
+    render(<BotSetupScreen />);
+    expect(
+      await screen.findByText('This project has no brain yet.'),
+    ).toBeVisible();
+  });
+});
+
+describe('trying a bot', () => {
+  const picks: BotPick[] = [
+    {
+      id: 419,
+      title: 'Customers ask for export to SFTP',
+      type: 'Issue',
+      state: 'new',
+      changedAt: at(8, 0),
+      by: 'Anna Peeters',
+      size: null,
+      risk: null,
+    },
+    {
+      id: 418,
+      title: 'Export fails for files over 2 GB',
+      type: 'Issue',
+      state: 'claimed',
+      changedAt: at(9, 41),
+      by: 'Anna Peeters',
+      size: null,
+      risk: null,
+    },
+    {
+      id: 409,
+      title: 'Move the export queue',
+      type: 'Issue',
+      state: 'triaged',
+      changedAt: new Date(2026, 10, 28, 9).toISOString(),
+      by: 'Bram Claes',
+      size: 'l',
+      risk: 'high',
+    },
+  ];
+  const trying = (view: BotsView, extra: Extra = {}) =>
+    open(view, botTeam(), { 'bot:items': () => picks, ...extra });
+
+  it('the items to pick: one being triaged cannot be picked', async () => {
+    const api = trying(botsView(), { 'bot:try': () => ({ queued: false }) });
+    render(<BotTryScreen botId="triage" />);
+    const list = await screen.findByRole('radiogroup', { name: 'Work items' });
+    const radios = within(list).getAllByRole('radio');
+    expect(radios[0]).toBeChecked();
+    expect(radios[1]).toBeDisabled();
+    expect(within(list).getByText('Issue · not triaged')).toBeVisible();
+    expect(
+      within(list).getByText('Anna’s Shellie is triaging it now'),
+    ).toBeVisible();
+    expect(
+      within(list).getByText(
+        'triaged on 28 Nov · rated high risk · try it again without posting',
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/Pick an item and run Triage on it\./),
+    ).toBeVisible();
+    await userEvent.click(radios[2]);
+    await click('Run Triage on #409');
+    expect(callsOf(api.calls, 'bot:try')).toEqual([['triage', 409]]);
+  });
+
+  it('finds by number or words', async () => {
+    const api = trying(botsView());
+    render(<BotTryScreen botId="triage" />);
+    await userEvent.type(
+      await screen.findByRole('searchbox', { name: 'Find a work item' }),
+      'sftp',
+    );
+    await waitFor(() =>
+      expect(callsOf(api.calls, 'bot:items').at(-1)).toEqual(['sftp']),
+    );
+  });
+
+  it('needs a tested model', async () => {
+    trying(botsOff());
+    render(<BotTryScreen botId="triage" />);
+    expect(
+      await screen.findByText(/A try needs a tested model\./),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole('button', { name: /Run Triage/ }),
+    ).toBeDisabled();
+    await click('Test a model');
+    expect(went()).toEqual({ kind: 'bot-setup' });
+  });
+
+  it('a try that waits for a run says so', async () => {
+    trying(
+      botsView({
+        queuedTry: { itemId: 419 },
+        running: {
+          runId: 'r2',
+          botId: 'triage',
+          itemId: 418,
+          itemTitle: 'x',
+          startedAt: at(9, 41),
+          kind: 'run',
+          step: null,
+        },
+      }),
+    );
+    render(<BotTryScreen botId="triage" />);
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Starts when the run on #418 ends.',
+    );
+    expect(
+      await screen.findByRole('button', { name: /Run Triage/ }),
+    ).toBeDisabled();
+  });
+
+  it('a try that is going shows what it does and can be stopped', async () => {
+    const api = trying(
+      botsView({
+        running: {
+          runId: 'r2',
+          botId: 'triage',
+          itemId: 419,
+          itemTitle: 'x',
+          startedAt: at(9, 41),
+          kind: 'try',
+          step: 'Reading the brain: wiki/exports.md',
+        },
+      }),
+      { 'bot:stop': () => undefined },
+    );
+    render(<BotTryScreen botId="triage" />);
+    expect(await screen.findByText('Trying Triage on #419')).toBeVisible();
+    expect(
+      screen.getByText('Reading the brain: wiki/exports.md'),
+    ).toBeVisible();
+    await click('Stop');
+    expect(callsOf(api.calls, 'bot:stop')).toEqual([[]]);
+  });
+
+  const tried = (extra: Extra = {}) =>
+    trying(botsView({ tried: { itemId: 419, runId: 't1', reason: null } }), {
+      'bot:run': () => ({
+        run: botRun({ id: 't1', itemId: 419, outcome: 'tried', posted: false }),
+        bot: botCard().bot,
+        itemUrl: null,
+      }),
+      ...extra,
+    });
+
+  it('what it would post: the comment, the tags, and nothing posted', async () => {
+    const api = tried({ 'bot:postTry': () => ({ ok: true }) });
+    render(<BotTryScreen botId="triage" />);
+    const out = await screen.findByRole('region', {
+      name: 'What it would post',
+    });
+    expect(await within(out).findByText('Size M, risk high.')).toBeVisible();
+    expect(within(out).getByText('Nothing was posted')).toBeVisible();
+    expect(within(out).getByText('risk-high')).toHaveClass('tag-red');
+    expect(within(out).getByText(/9k tokens/)).toBeVisible();
+    await userEvent.click(
+      within(out).getByRole('button', { name: 'Post it to #419' }),
+    );
+    expect(callsOf(api.calls, 'bot:postTry')).toEqual([['t1']]);
+    expect(await within(out).findByText(/Posted to #419\./)).toBeVisible();
+    expect(within(out).queryByText('Nothing was posted')).toBeNull();
+  });
+
+  it('a post that is refused says why and keeps the try', async () => {
+    tried({
+      'bot:postTry': () => ({
+        ok: false,
+        reason: 'The item was triaged in the meantime',
+      }),
+    });
+    render(<BotTryScreen botId="triage" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Post it to #419' }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The item was triaged in the meantime',
+    );
+    expect(
+      screen.getByRole('button', { name: 'Post it to #419' }),
+    ).toBeVisible();
+  });
+
+  it('runs again, and throws away', async () => {
+    const api = tried({
+      'bot:try': () => ({ queued: false }),
+      'bot:dropTry': () => undefined,
+    });
+    render(<BotTryScreen botId="triage" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Run again' }),
+    );
+    expect(callsOf(api.calls, 'bot:try')).toEqual([['triage', 419]]);
+    await click('Throw away');
+    expect(callsOf(api.calls, 'bot:dropTry')).toEqual([['t1']]);
+  });
+
+  it('a try that failed says why', async () => {
+    trying(
+      botsView({
+        tried: {
+          itemId: 419,
+          runId: 't1',
+          reason: 'The bot handed back no report',
+        },
+      }),
+    );
+    render(<BotTryScreen botId="triage" />);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('The try on #419 did not finish.');
+    expect(alert).toHaveTextContent('The bot handed back no report');
+  });
+
+  it('Azure DevOps cannot be asked for items', async () => {
+    trying(botsView(), {
+      'bot:items': () => {
+        throw new Error('offline');
+      },
+    });
+    render(<BotTryScreen botId="triage" />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Azure DevOps could not be asked: offline',
+    );
+  });
+});
+
+describe('one run', () => {
+  const own = (run = botRun(), extra: Extra = {}) =>
+    installFakeApi({
+      'bot:run': () => ({
+        run,
+        bot: botCard().bot,
+        itemUrl: 'https://dev.azure.com/acme/Fenix/_workitems/edit/417',
+      }),
+      ...extra,
+    });
+
+  it('the comment, what it rests on and what it opened', async () => {
+    const api = own(botRun(), { 'shell:openExternal': () => undefined });
+    render(<BotRunScreen runId="r1" />);
+    expect(
+      await screen.findByRole('heading', {
+        name: '#417 Rotate the storage keys without downtime',
+      }),
+    ).toBeVisible();
+    const comment = screen.getByRole('region', { name: 'The comment' });
+    expect(
+      within(comment).getByText('The comment, as your colleagues see it'),
+    ).toBeVisible();
+    expect(within(comment).getByText('Size M, risk high.')).toBeVisible();
+    expect(within(comment).getByText('Tags added')).toBeVisible();
+    const rests = screen.getByRole('region', {
+      name: 'What it rests on',
+    });
+    expect(
+      within(rests).getByText(/1 claim it could not open was left out\./),
+    ).toBeVisible();
+    expect(within(rests).getByText('wiki/retry.md')).toBeVisible();
+    expect(
+      within(rests).getByText('fenix-export/src/storage/keys.ts'),
+    ).toBeVisible();
+    expect(within(rests).getByText('Code · lines 12 to 40')).toBeVisible();
+    expect(within(rests).getByText('#381')).toBeVisible();
+    expect(screen.getByText('What it opened (2)')).toBeVisible();
+    expect(screen.getByText(/opencode\/glm-5\.3 · 9k tokens/)).toBeVisible();
+    await click('Open in Azure DevOps');
+    expect(api.calls.at(-1)).toMatchObject({
+      channel: 'shell:openExternal',
+      args: ['https://dev.azure.com/acme/Fenix/_workitems/edit/417'],
+    });
+  });
+
+  it('Right is kept at once; Off asks how, in your own words', async () => {
+    const api = own(botRun(), { 'bot:feedback': () => undefined });
+    render(<BotRunScreen runId="r1" />);
+    const box = await screen.findByRole('region', { name: 'Was this right?' });
+    expect(within(box).getByText('Kept on this computer.')).toBeVisible();
+    await userEvent.click(within(box).getByRole('button', { name: 'Right' }));
+    expect(callsOf(api.calls, 'bot:feedback')).toEqual([['r1', true, '']]);
+    expect(
+      await within(box).findByText('Saved. Kept on this computer.'),
+    ).toBeVisible();
+    await userEvent.click(within(box).getByRole('button', { name: 'Off' }));
+    await userEvent.type(
+      within(box).getByRole('textbox', {
+        name: 'If it was off, say how, in your own words.',
+      }),
+      'Two days at most',
+    );
+    await userEvent.click(within(box).getByRole('button', { name: 'Save' }));
+    expect(callsOf(api.calls, 'bot:feedback').at(-1)).toEqual([
+      'r1',
+      false,
+      'Two days at most',
+    ]);
+  });
+
+  it('feedback given before is shown', async () => {
+    own(botRun({ feedback: { right: false, note: 'Too big' } }));
+    render(<BotRunScreen runId="r1" />);
+    expect(await screen.findByRole('textbox')).toHaveValue('Too big');
+    expect(screen.getByRole('button', { name: 'Off' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
+
+  it('a failed run: its reason, no comment card and no feedback', async () => {
+    own(
+      botRun({
+        outcome: 'failed',
+        reason: 'The bot handed back no report',
+        report: null,
+        comment: null,
+        posted: false,
+        read: [],
+      }),
+    );
+    render(<BotRunScreen runId="r1" />);
+    expect(
+      await screen.findByText('The bot handed back no report', {
+        selector: 'strong',
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/Nothing was posted\. The item is tried once more/),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('region', { name: 'Was this right?' }),
+    ).toBeNull();
+    expect(screen.getByText('Nothing was kept.')).toBeVisible();
+  });
+
+  it('a run that is not kept any more', async () => {
+    installFakeApi({ 'bot:run': () => null });
+    render(<BotRunScreen runId="gone" />);
+    expect(
+      await screen.findByText(/This run is not kept any more\./),
+    ).toBeVisible();
+  });
+
+  it('a colleague’s triage: the comment from Azure DevOps, no feedback', async () => {
+    installFakeApi({
+      'bot:teamRun': () => ({
+        itemId: 415,
+        title: 'Retry export uploads on a 503',
+        comment:
+          '<div><b>Size S, risk low.</b> One place.</div><div>Triage, by Shellie</div>',
+        by: 'Bram Claes',
+        at: at(17, 20),
+        tags: ['triaged', 'size-s', 'risk-low'],
+        itemUrl: null,
+      }),
+    });
+    render(<BotRunScreen itemId={415} />);
+    expect(
+      await screen.findByText('The comment, as it is on the work item'),
+    ).toBeVisible();
+    expect(screen.getByText(/Size S, risk low\. One place\./)).toBeVisible();
+    expect(screen.getByText(/on Bram’s computer/)).toBeVisible();
+    expect(screen.getByText('size-s')).toBeVisible();
+    expect(
+      screen.queryByRole('region', { name: 'Was this right?' }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Open in Azure DevOps' }),
+    ).toBeNull();
+  });
+
+  it('Azure DevOps cannot be asked: says why and tries again', async () => {
+    let n = 0;
+    installFakeApi({
+      'bot:teamRun': () => {
+        if ((n += 1) === 1) throw new Error('The work item is gone');
+        return {
+          itemId: 415,
+          title: 'T',
+          comment: null,
+          by: null,
+          at: null,
+          tags: [],
+          itemUrl: null,
+        };
+      },
+    });
+    render(<BotRunScreen itemId={415} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The work item is gone',
+    );
+    await click('Try again');
+    expect(
+      await screen.findByText(
+        'No comment that ends with “Triage, by Shellie”.',
+      ),
+    ).toBeVisible();
+  });
+});

@@ -1,0 +1,82 @@
+import type { ReactNode } from 'react';
+import type { BotRisk, BotSize } from '../../../shared/botTags';
+import type { BotAction, BotLine } from './botWords';
+
+/** The size and risk tags as the board shows them; a high risk is the only one in red. */
+export function RiskTags({
+  size,
+  risk,
+}: {
+  size: BotSize | null;
+  risk: BotRisk | null;
+}) {
+  if (!size && !risk) return null;
+  return (
+    <span className="bot-tags">
+      {size && <span className="tag tag-muted">size-{size}</span>}
+      {risk && (
+        <span
+          className={`tag ${risk === 'high' ? 'tag-red' : risk === 'medium' ? 'tag-warn' : 'tag-muted'}`}
+        >
+          risk-{risk}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** One state of the bots: a dot, the words of the board, what the person can do about it. */
+export function BotStateLine({
+  line,
+  onAction,
+  busy = false,
+}: {
+  line: BotLine;
+  onAction?: (kind: BotAction, botId?: string) => void;
+  busy?: boolean;
+}) {
+  const a = line.action;
+  return (
+    <div className={`bot-line is-${line.tone}`}>
+      <span className="bot-dot" aria-hidden="true" />
+      <div className="bot-line-words">
+        <span>{line.text}</span>
+        {line.sub && <span className="muted small">{line.sub}</span>}
+      </div>
+      {a && onAction && (
+        <button
+          type="button"
+          className="link"
+          disabled={busy}
+          onClick={() => onAction(a.kind, a.botId)}
+        >
+          {a.label}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** A labelled fact: small label, the fact, a muted line under it. */
+export function BotFact({
+  label,
+  children,
+  sub,
+}: {
+  label: string;
+  children: ReactNode;
+  sub?: ReactNode;
+}) {
+  return (
+    <div className="bot-fact">
+      <span className="muted small">{label}</span>
+      <span>{children}</span>
+      {sub && <span className="muted small">{sub}</span>}
+    </div>
+  );
+}
+
+/** A work item's number in the code font, muted. */
+export const ItemId = ({ id }: { id: number }) => (
+  <span className="bot-item-id">#{id}</span>
+);

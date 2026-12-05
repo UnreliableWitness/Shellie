@@ -172,6 +172,16 @@ export type Screen =
       /** The proposal to open on (a sign that its ask ended leads here). */
       proposalId?: string;
     }
+  /** The active project's bots: what they did and what waits. */
+  | { kind: 'bots' }
+  /** One bot: its job and what it may touch. */
+  | { kind: 'bot'; botId: string }
+  /** One triage: a run of this computer (`runId`) or what Azure DevOps has of any computer's (`itemId`). */
+  | { kind: 'bot-run'; runId?: string; itemId?: number }
+  /** Trying a bot on an item without posting. */
+  | { kind: 'bot-try'; botId: string; itemId?: number }
+  /** "Let this computer run the project's bots": setting up and switching on. */
+  | { kind: 'bot-setup' }
   | { kind: 'sprint' }
   /** Every task's time in one week, across projects (for timesheets). */
   | { kind: 'week' }
@@ -471,6 +481,7 @@ const TRANSIENT = new Set<Screen['kind']>([
   'agents',
   'brain-new',
   'dream-setup',
+  'bot-setup',
 ]);
 
 export const useStore = create<Store>((set, get) => ({
@@ -1132,6 +1143,7 @@ const FOLLOWS_PROJECT: ReadonlySet<Screen['kind']> = new Set([
   'week',
   'cost',
   'dreams',
+  'bots',
   'project',
   'settings',
   'secrets',
