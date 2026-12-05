@@ -10,6 +10,8 @@ import {
 } from '../../shared/brainShare';
 import type { GitClient } from '../services/GitClient';
 import {
+  BOT_COMMIT_PREFIX,
+  BOT_RUNNERS_MESSAGE,
   CREATED_MESSAGE,
   JOIN_MESSAGE,
   LEAVE_MESSAGE,
@@ -87,6 +89,9 @@ function kindOf(subject: string, pages: boolean, sources: boolean): Kinded {
       return { kind: 'tidied', subject: null };
     return { kind: 'changed', subject: null };
   }
+  if (s === BOT_RUNNERS_MESSAGE) return null;
+  if (s.startsWith(BOT_COMMIT_PREFIX))
+    return { kind: 'bot', subject: s.slice(BOT_COMMIT_PREFIX.length) };
   if (s.startsWith('Brain:')) return null;
   // A commit Shellie did not make (someone used git by hand).
   return pages || sources ? { kind: 'edited', subject: null } : null;

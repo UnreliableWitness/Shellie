@@ -104,6 +104,12 @@ describe('brainActivity', () => {
     ]);
   });
 
+  it('shows who changed a bot, and not who takes bot work', async () => {
+    await commit('Brain: bot triage', { 'bots/triage.md': 'job' }, anna);
+    await commit('Brain: bot runners', { 'brain/bots.json': '{}' }, anna);
+    expect((await lines())[0]).toBe('Anna changed the triage bot');
+  });
+
   it('counts every commit of a local brain as this person', async () => {
     await commit('Brain: add source a.md', { 'sources/a.md': 'a' }, anna);
     expect((await lines(null))[0]).toBe('You added a.md');

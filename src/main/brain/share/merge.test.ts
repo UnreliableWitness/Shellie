@@ -165,6 +165,32 @@ describe('parseJobSubject', () => {
 });
 
 describe('mergeServer', () => {
+  it('a clash in a bot page takes the server side', async () => {
+    await write(a, 'bots/triage.md', 'job by A\n');
+    await commit(a, 'Brain: bot triage');
+    await write(b, 'bots/triage.md', 'job by B\n');
+    await commit(b, 'Brain: bot triage');
+    const r = await serverThenMerge();
+    expect(r).toEqual({ merged: true, rerun: [], notes: [] });
+    expect(await read(a, 'bots/triage.md')).toBe('job by B\n');
+    await expectCleanTree(a);
+  });
+
+  it('a clash in the bot runners keeps both computers', async () => {
+    const runners = (id: string) =>
+      `${JSON.stringify({ format: 1, runners: [{ installId: id, name: id, since: '2026-12-05T09:00:00Z' }] }, null, 2)}\n`;
+    await write(a, 'brain/bots.json', runners('a'));
+    await commit(a, 'Brain: bot runners');
+    await write(b, 'brain/bots.json', runners('b'));
+    await commit(b, 'Brain: bot runners');
+    await serverThenMerge();
+    const merged = (await json(a, 'brain/bots.json')) as {
+      runners: { installId: string }[];
+    };
+    expect(merged.runners.map((x) => x.installId)).toEqual(['a', 'b']);
+    await expectCleanTree(a);
+  });
+
   it('(a) merges two new sources cleanly', async () => {
     await write(a, 'sources/a.md', 'from A\n');
     await commit(a, 'Brain: add source a.md');

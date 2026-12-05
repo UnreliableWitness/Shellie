@@ -275,6 +275,7 @@ const BRAIN_ACTIVITY_KINDS = [
   'answered',
   'edited',
   'scrubbed',
+  'bot',
   'changed',
 ] as const;
 export type BrainActivityKind = (typeof BRAIN_ACTIVITY_KINDS)[number];
@@ -312,6 +313,8 @@ export function activityText(e: BrainActivityEntry): string {
       return 'edited pages by hand';
     case 'scrubbed':
       return 'scrubbed a value';
+    case 'bot':
+      return s ? `changed the ${s} bot` : 'changed a bot';
     case 'changed':
       return 'changed pages';
   }
