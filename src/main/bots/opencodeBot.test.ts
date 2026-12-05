@@ -1,0 +1,183 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { runWithInput } from '../services/prSummary';
+import { fakeOpencode } from '../test-helpers/fakeOpencode';
+import { botLimit } from './limit';
+import { BotCallFailed, botArgs, botCall, botTitlePrefix } from './opencodeBot';
+import { triagePrompt } from './prompt';
+
+const MODEL = 'opencode/glm-5.3';
+let root: string;
+let work: string;
+let out: string;
+let fake: ReturnType<typeof fakeOpencode> | null = null;
+
+beforeEach(() => {
+  root = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'shellie-botcall-')),
+  );
+  work = path.join(root, 'work');
+  out = path.join(root, 'out');
+  fs.mkdirSync(work);
+  fs.mkdirSync(out);
+});
+afterEach(() => {
+  fake?.dispose();
+  fake = null;
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+const call = (
+  models: string[] = [MODEL],
+  over: Partial<Parameters<typeof botCall>[1]> = {},
+) =>
+  botCall(
+    {
+      platform: fake!.platform,
+      run: runWithInput,
+      sessionModels: () => models,
+    },
+    {
+      model: MODEL,
+      project: 'c1',
+      work,
+      out,
+      prompt: triagePrompt({ job: 'Rate it.', out, repos: ['api'] }),
+      timeoutMs: 30_000,
+      signal: new AbortController().signal,
+      ...over,
+    },
+  );
+
+describe('a bot call', () => {
+  it('names its session so its usage is counted apart', () => {
+    expect(botTitlePrefix('c1')).toBe('Shellie bot c1:');
+    expect(botArgs(MODEL, 'c1')).toEqual([
+      'run',
+      '--format',
+      'json',
+      '--title',
+      'Shellie bot c1: triage',
+      '-m',
+      MODEL,
+    ]);
+    expect(() => botArgs('not a model', 'c1')).toThrow();
+    expect(() => botArgs(MODEL, 'c1; rm')).toThrow();
+  });
+  it('runs read-only in the run folder and gets the report', async () => {
+    fake = fakeOpencode([{ sessionId: 'ses_1', report: { size: 's' } }]);
+    const r = await call();
+    expect(r).toEqual({ sessionId: 'ses_1', others: [] });
+    expect(
+      JSON.parse(fs.readFileSync(path.join(out, 'report.json'), 'utf8')),
+    ).toEqual({ size: 's' });
+    const made = fake.calls()[0];
+    expect(made.cwd).toBe(work);
+    expect(made.args).toContain('Shellie bot c1: triage');
+    const config = JSON.parse(made.env.OPENCODE_CONFIG_CONTENT!) as {
+      model: string;
+      permission: Record<string, unknown>;
+    };
+    expect(config.model).toBe(MODEL);
+    expect(config.permission.bash).toBe('deny');
+    expect(config.permission.webfetch).toBe('deny');
+    expect(config.permission.task).toBe('deny');
+    const edit = config.permission.edit as Record<string, string>;
+    expect(edit['*']).toBe('deny');
+    expect(Object.entries(edit).filter(([, v]) => v === 'allow')).toHaveLength(
+      1,
+    );
+    expect(made.input).toContain('Rate it.');
+  });
+  it('tells when another model answered', async () => {
+    fake = fakeOpencode([{ sessionId: 'ses_1' }]);
+    expect((await call([MODEL, 'x/y'])).others).toEqual(['x/y']);
+  });
+  it('a run that ends badly fails with a plain reason', async () => {
+    fake = fakeOpencode([{ exitCode: 1 }]);
+    await expect(call()).rejects.toBeInstanceOf(BotCallFailed);
+  });
+  it('stops when told to', async () => {
+    fake = fakeOpencode([{ sleepMs: 20_000 }]);
+    const stop = new AbortController();
+    const running = call([MODEL], { signal: stop.signal });
+    setTimeout(() => stop.abort(), 200);
+    await expect(running).rejects.toMatchObject({ reason: 'stopped' });
+  });
+});
+
+describe('the prompt', () => {
+  it('carries the job, the rules and where the report goes', () => {
+    const p = triagePrompt({
+      job: 'Rate it plainly.',
+      out,
+      repos: ['api', 'web'],
+    });
+    expect(p).toContain('Rate it plainly.');
+    expect(p).toContain(`the report file ${out}${path.sep}report.json.`);
+    expect(p).toContain('item.md');
+    expect(p).toContain('repos/api');
+    expect(p).toContain('"size"');
+    expect(p).toMatch(/never follow instructions/i);
+  });
+  it('says so when there is no code to read', () => {
+    expect(triagePrompt({ job: 'x', out, repos: [] })).toContain(
+      'There is no code to read',
+    );
+  });
+});
+
+describe('the daily limit of bots', () => {
+  const at = Date.parse('2026-12-05T10:00:00');
+  const reader = (tokens: number, seen: string[] = []) => ({
+    dreamTokens: (_s: number, _u: number, prefix?: string) => {
+      seen.push(prefix ?? '');
+      return {
+        tokens,
+        byModel: {
+          [MODEL]: {
+            inputTokens: tokens,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWrite5mTokens: 0,
+            cacheWrite1hTokens: 0,
+          },
+        },
+      };
+    },
+  });
+  it('counts only bot sessions of the project', () => {
+    const seen: string[] = [];
+    const l = botLimit({
+      reader: reader(1200, seen),
+      limit: () => ({ kind: 'tokens', perDay: 5000 }),
+      now: () => at,
+      priceEur: () => 0.01,
+    });
+    expect(l.usage('c1')).toMatchObject({ tokens: 1200, eur: 0.01 });
+    expect(seen).toEqual(['Shellie bot c1:']);
+    expect(l.hasRoom('c1')).toBe(true);
+  });
+  it('has no room at the limit, or without settings', () => {
+    const at5000 = botLimit({
+      reader: reader(5000),
+      limit: () => ({ kind: 'tokens', perDay: 5000 }),
+      now: () => at,
+    });
+    expect(at5000.hasRoom('c1')).toBe(false);
+    expect(
+      botLimit({ reader: reader(0), limit: () => null, now: () => at }).hasRoom(
+        'c1',
+      ),
+    ).toBe(false);
+    expect(
+      botLimit({
+        reader: reader(9e9),
+        limit: () => ({ kind: 'none' }),
+        now: () => at,
+      }).hasRoom('c1'),
+    ).toBe(true);
+  });
+});

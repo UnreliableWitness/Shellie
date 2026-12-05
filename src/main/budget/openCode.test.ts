@@ -675,6 +675,18 @@ describe('OpenCodeReader session reads for the PR draft', () => {
       [{ who: 'Developer', text: 'Mine' }],
     ]);
   });
+
+  it('sessionTexts leaves a bot run out', () => {
+    const { file, session, say, close } = makeDb();
+    session('ses_a', 100, 100);
+    session('ses_bot', 120, 120, { title: 'Shellie bot c1: triage' });
+    say('ses_a', 'user', 100, ['Mine']);
+    say('ses_bot', 'user', 120, ['The job']);
+    close();
+    expect(new OpenCodeReader(file).sessionTexts(['/w'])).toEqual([
+      [{ who: 'Developer', text: 'Mine' }],
+    ]);
+  });
 });
 
 describe('OpenCodeReader dream reads', () => {
