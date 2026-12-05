@@ -22,6 +22,10 @@ export const LEAVE_MESSAGE = 'Brain: left';
 /** The subject prefix of a commit Shellie makes when the owner adds a dream's proposals to the brain. */
 export const DREAM_PREFIX = 'Brain: dream: ';
 export const SQUASH_MESSAGE = 'Brain: changes since the last send';
+/** A person changed a bot's page (`bots/<id>.md`); the id follows. */
+export const BOT_COMMIT_PREFIX = 'Brain: bot ';
+/** A computer started or stopped taking bot work (`brain/bots.json`). Housekeeping: not shown in History. */
+export const BOT_RUNNERS_MESSAGE = 'Brain: bot runners';
 
 /** A job named by its commit subject: its kind, source, and a write's target or a settle's conflict id (`target`). */
 export type JobRef = {

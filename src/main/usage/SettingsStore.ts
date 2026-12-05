@@ -8,6 +8,7 @@ import {
   defaultSettings,
   type AppSettings,
 } from '../../shared/usage';
+import { botsOf, type BotsAll, type BotsSettings } from '../../shared/bots';
 import { priceBook } from '../pricing/priceBook';
 import { JsonFileStore } from './JsonFileStore';
 
@@ -41,7 +42,8 @@ export class SettingsStore {
     const saved = await this.store.update((cur) => {
       // Taken before `fn` runs: a caller that changes the draft in place cannot get past this.
       const dreaming = structuredClone(cur.dreaming);
-      return { ...fn(cur), dreaming };
+      const bots = structuredClone(cur.bots);
+      return { ...fn(cur), dreaming, bots };
     });
     // Every cost store reads its prices from the book.
     priceBook.set(saved.prices);
@@ -63,6 +65,24 @@ export class SettingsStore {
       projects: {
         ...all.projects,
         [connectionId]: fn(dreamingOf(all, connectionId)),
+      },
+    }));
+  }
+
+  /** The only writer of `bots` (the `bot:*` handlers and the bot scheduler); `update` keeps the block as stored. */
+  updateBots(fn: (current: BotsAll) => BotsAll): Promise<AppSettings> {
+    return this.store.update((cur) => ({ ...cur, bots: fn(cur.bots) }));
+  }
+
+  updateBotsOf(
+    connectionId: string,
+    fn: (current: BotsSettings) => BotsSettings,
+  ): Promise<AppSettings> {
+    return this.updateBots((all) => ({
+      ...all,
+      projects: {
+        ...all.projects,
+        [connectionId]: fn(botsOf(all, connectionId)),
       },
     }));
   }

@@ -1,0 +1,133 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { botGrant, defaultBots, type BotsAll } from '../../shared/bots';
+import { BotStore } from './BotStore';
+import { botRunsFor, botsDirOf, startBots } from './startBots';
+
+let dir: string;
+let store: BotStore;
+let asked: string[];
+let bots: BotsAll;
+let tick: () => Promise<void>;
+
+const start = () =>
+  startBots({
+    userData: dir,
+    store,
+    settings: { get: () => ({ bots }) },
+    git: {
+      run: async () => {
+        asked.push('git');
+        return '';
+      },
+    } as never,
+    platform: {} as never,
+    run: (async () => {
+      asked.push('run');
+      return '';
+    }) as never,
+    reader: {
+      dreamTokens: () => ({ tokens: 0, byModel: {} }),
+      sessionModels: () => [],
+    },
+    trackers: {
+      tracker: () => {
+        asked.push('tracker');
+        throw new Error('not connected');
+      },
+    },
+    connections: () => [
+      {
+        id: 'c1',
+        organizationUrl: 'https://dev.azure.com/acme',
+        project: 'Shop',
+      } as never,
+    ],
+    repos: () => [],
+    brainOf: () => {
+      asked.push('brain');
+      return null;
+    },
+    configBase: async () => 'main',
+    models: { known: () => null, get: async () => null },
+    onBattery: () => false,
+    agentWorking: () => false,
+    dreamRunning: () => false,
+    changed: () => undefined,
+    every: (_ms, fn) => {
+      tick = fn;
+      return () => undefined;
+    },
+  });
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shellie-startbots-'));
+  store = new BotStore(dir);
+  asked = [];
+  bots = { projects: {} };
+});
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+describe('starting bots', () => {
+  it('with bots off it starts no run and asks nothing of anyone', async () => {
+    bots = { projects: { c1: defaultBots() } };
+    const s = await start();
+    await tick();
+    expect(asked).toEqual([]);
+    expect(s.status('c1').wait).toBe('off');
+    expect(s.running()).toBeNull();
+    expect(fs.existsSync(botsDirOf(dir))).toBe(false);
+  });
+  it('switched on without a brain it waits, and still makes no Azure DevOps call', async () => {
+    bots = {
+      projects: {
+        c1: {
+          ...defaultBots(),
+          enabled: true,
+          model: 'opencode/x',
+          testedModel: 'opencode/x',
+          accepted: { triage: botGrant('triage') },
+        },
+      },
+    };
+    const s = await start();
+    await tick();
+    expect(s.status('c1').wait).toBe('no-brain');
+    expect(asked).toEqual(['brain']);
+  });
+  it('tells the ledger which run a session was, and the running one before its session is known', async () => {
+    await store.load();
+    const runs = botRunsFor(store, dir);
+    expect(runs.dir).toBe(botsDirOf(dir));
+    expect(runs.runOf('c1', 'ses_1')).toBeNull();
+    const run = {
+      id: 'r1',
+      botId: 'triage',
+      itemId: 7,
+      itemTitle: 'Export fails',
+      startedAt: '2026-12-05T10:00:00.000Z',
+      endedAt: null,
+      outcome: 'running' as const,
+      reason: null,
+      sessionId: null,
+      model: 'opencode/x',
+      tokens: null,
+      eur: null,
+      report: null,
+      comment: null,
+      notes: [],
+      read: [],
+      posted: false,
+      feedback: null,
+    };
+    await store.start('c1', run);
+    const told = { bot: 'triage', itemId: 7, itemTitle: 'Export fails' };
+    expect(runs.runOf('c1', 'ses_1')).toEqual(told);
+    expect(runs.runOf('c2', 'ses_1')).toBeNull();
+    await store.finish('c1', 'r1', { outcome: 'posted', sessionId: 'ses_1' });
+    expect(runs.runOf('c1', 'ses_1')).toEqual(told);
+    expect(runs.runOf('c1', 'ses_other')).toBeNull();
+  });
+});

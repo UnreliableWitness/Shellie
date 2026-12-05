@@ -111,6 +111,25 @@ describe('LedgerStore', () => {
     expect(s.dirtyCount()).toBe(1);
   });
 
+  it('a bot record stays out of the dirty set', async () => {
+    const s = new LedgerStore(dir);
+    await s.load();
+    const bot = rec('oc:b', {
+      attribution: {
+        level: 'bot',
+        organization: 'o',
+        project: 'p',
+        bot: 'triage',
+        workItemId: 7,
+        workItemTitle: 'x',
+      },
+      billable: false,
+    });
+    await s.upsert([bot, rec('cc:a')]);
+    expect(s.dirty(500).map((r) => r.id)).toEqual(['cc:a']);
+    expect(s.dirtyCount()).toBe(1);
+  });
+
   it('keeps sent state across reloads', async () => {
     const s = new LedgerStore(dir);
     await s.load();

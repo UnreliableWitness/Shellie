@@ -246,7 +246,9 @@ export class CostSender {
     // resend quadratic. A record that changes meanwhile stays dirty (its new hash differs) for the next pass.
     const pending = this.d.ledger
       .dirty(Number.MAX_SAFE_INTEGER)
-      .filter((r) => r.attribution.level !== 'dream');
+      .filter(
+        (r) => r.attribution.level !== 'dream' && r.attribution.level !== 'bot',
+      );
     let at = 0;
     try {
       for (;;) {

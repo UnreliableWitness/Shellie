@@ -1,0 +1,125 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { REPORT_LIMITS } from '../../shared/botComment';
+import type { BotReport } from '../../shared/bots';
+
+/** A report whose every line points at something the run could really read; `dropped` counts the lines that did not. */
+export type CheckedReport = BotReport & { dropped: number };
+
+/** What the run folder holds, as the check asks about it. */
+export type ReportWorld = {
+  /** The item being triaged; it is never "close to" itself. */
+  itemId: number;
+  hasPage: (page: string) => boolean;
+  /** The file's line count; null when it is not a file inside that repo. */
+  fileLines: (repo: string, file: string) => number | null;
+  hasItem: (id: number) => boolean;
+};
+
+const obj = (v: unknown): Record<string, unknown> | null =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : null;
+const text = (v: unknown): string | null =>
+  typeof v === 'string' && v.trim() !== '' ? v.trim() : null;
+const rows = (v: unknown): Record<string, unknown>[] =>
+  Array.isArray(v)
+    ? v.flatMap((x) => {
+        const o = obj(x);
+        return o ? [o] : [];
+      })
+    : [];
+
+/**
+ * Checks what the agent handed back, line by line, and never trusts it as a whole: a model that was talked into
+ * something by a work item's text still cannot name a page, file or item that is not there. Size and risk are the
+ * one thing a triage cannot do without.
+ */
+export function checkReport(
+  raw: unknown,
+  world: ReportWorld,
+): CheckedReport | { failed: string } {
+  const r = obj(raw);
+  if (!r) return { failed: 'no report' };
+  const size = r.size;
+  const risk = r.risk;
+  if (
+    (size !== 's' && size !== 'm' && size !== 'l') ||
+    (risk !== 'low' && risk !== 'medium' && risk !== 'high')
+  )
+    return { failed: 'no valid size or risk' };
+  const summary = text(r.summary);
+  if (!summary) return { failed: 'no summary' };
+
+  let dropped = 0;
+  /** The first five lines that pass; every line that does not pass, or does not fit, is counted. */
+  const keep = <T>(list: unknown[], pick: (x: unknown) => T | null): T[] => {
+    const out: T[] = [];
+    for (const x of list) {
+      const v = pick(x);
+      if (v !== null && out.length < REPORT_LIMITS.lines) out.push(v);
+      else dropped += 1;
+    }
+    return out;
+  };
+
+  const brain = keep(rows(r.brain), (x) => {
+    const b = x as Record<string, unknown>;
+    const page = text(b.page);
+    const says = text(b.says);
+    return page && says && world.hasPage(page) ? { page, says } : null;
+  });
+  const code = keep(rows(r.code), (x) => {
+    const c = x as Record<string, unknown>;
+    const repo = text(c.repo);
+    const file = text(c.file);
+    const says = text(c.says);
+    if (!repo || !file || !says) return null;
+    const count = world.fileLines(repo, file);
+    if (count === null) return null;
+    const l = c.lines;
+    const lines =
+      Array.isArray(l) &&
+      l.length === 2 &&
+      Number.isInteger(l[0]) &&
+      Number.isInteger(l[1]) &&
+      l[0] >= 1 &&
+      l[0] <= l[1] &&
+      l[1] <= count
+        ? ([l[0], l[1]] as [number, number])
+        : undefined;
+    return lines ? { repo, file, lines, says } : { repo, file, says };
+  });
+  const seen = new Set<number>();
+  const closeTo = keep(rows(r.closeTo), (x) => {
+    const c = x as Record<string, unknown>;
+    const id = c.id;
+    const why = text(c.why);
+    if (
+      typeof id !== 'number' ||
+      !Number.isInteger(id) ||
+      !why ||
+      id === world.itemId ||
+      seen.has(id) ||
+      !world.hasItem(id)
+    )
+      return null;
+    seen.add(id);
+    return { id, why };
+  });
+  const missing = keep(Array.isArray(r.missing) ? r.missing : [], (x) =>
+    text(x),
+  );
+  return { size, risk, summary, brain, code, closeTo, missing, dropped };
+}
+
+/** What the agent wrote to `<out>/report.json`; null when it wrote nothing readable. */
+export async function readReport(outDir: string): Promise<unknown> {
+  try {
+    return JSON.parse(
+      await fs.readFile(path.join(outDir, 'report.json'), 'utf8'),
+    );
+  } catch {
+    return null;
+  }
+}

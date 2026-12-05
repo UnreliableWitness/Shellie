@@ -1,0 +1,410 @@
+import {
+  botsOf,
+  waitingForTick,
+  type BotPage,
+  type BotPageRead,
+  type BotsAll,
+  type BotsSettings,
+} from '../../shared/bots';
+import type { Tracker } from '../trackers/Tracker';
+import type { BotStore } from './BotStore';
+
+import {
+  STALE_CLAIM_MS,
+  WRONG_MODEL,
+  type TriageJob,
+  type TriageResult,
+} from './triage';
+
+/**
+ * When bots run on this computer. Every minute it asks, per project, whether a bot may start (`nextStep`), looks in
+ * Azure DevOps at most every five minutes, and runs one item. One run at a time for the whole computer; projects
+ * take turns. Nothing here knows how a triage is done (`triage.ts`); nothing there knows when.
+ */
+export const TICK_MS = 60_000;
+export const LOOK_MS = 5 * 60_000;
+export { STALE_CLAIM_MS };
+/** How long this computer leaves an item it failed on, or that the person stopped. */
+export const ITEM_SKIP_MS = 60 * 60_000;
+export const SETUP_BACKOFF_AFTER = 2;
+export const SETUP_BACKOFF_MS = 60 * 60_000;
+
+/** Why no bot starts now, in the order the reasons are checked. */
+export type BotWait =
+  | 'off'
+  | 'switched-off'
+  | 'paused'
+  | 'no-brain'
+  | 'no-bot'
+  | 'needs-tick'
+  | 'model-missing'
+  | 'limit'
+  | 'backing-off'
+  | 'agents-busy'
+  | 'battery'
+  | 'dream-running'
+  | 'running'
+  | 'nothing-new'
+  | 'error';
+
+export type BotFacts = {
+  settings: BotsSettings;
+  setup: { failures: number; lastAt: string | null; off: string | null };
+  hasBrain: boolean;
+  /** The bot pages of the brain that could be read. */
+  bots: BotPage[];
+  /** OpenCode still lists the chosen model. */
+  modelKnown: boolean;
+  hasRoom: boolean;
+  agentWorking: boolean;
+  onBattery: boolean;
+  dreamRunning: boolean;
+  botRunning: boolean;
+  now: number;
+};
+
+export function nextStep(f: BotFacts): { run: BotPage } | { wait: BotWait } {
+  const s = f.settings;
+  if (!s.enabled) return { wait: 'off' };
+  if (f.setup.off !== null) return { wait: 'switched-off' };
+  if (s.paused) return { wait: 'paused' };
+  if (!f.hasBrain) return { wait: 'no-brain' };
+  const mine = f.bots.filter((b) => !s.off.includes(b.id));
+  if (mine.length === 0) return { wait: 'no-bot' };
+  // A bot the colleague has not ticked yet holds the others too: what runs here is what they agreed to, as a whole.
+  if (waitingForTick(s, f.bots).length > 0) return { wait: 'needs-tick' };
+  if (!s.model || s.testedModel !== s.model || !f.modelKnown)
+    return { wait: 'model-missing' };
+  if (!f.hasRoom) return { wait: 'limit' };
+  if (
+    f.setup.failures >= SETUP_BACKOFF_AFTER &&
+    f.setup.lastAt !== null &&
+    f.now - Date.parse(f.setup.lastAt) < SETUP_BACKOFF_MS
+  )
+    return { wait: 'backing-off' };
+  if (s.when === 'agents-idle' && f.agentWorking)
+    return { wait: 'agents-busy' };
+  if (s.mainsOnly && f.onBattery) return { wait: 'battery' };
+  if (f.dreamRunning) return { wait: 'dream-running' };
+  if (f.botRunning) return { wait: 'running' };
+  return { run: mine[0] };
+}
+
+export type BotStatus = {
+  wait: BotWait;
+  /** Bot pages that cannot be run, and why. */
+  broken: { id: string; reason: 'unreadable' | 'newer-shellie' }[];
+};
+
+export type BotSchedulerDeps = {
+  settings: () => BotsAll;
+  store: BotStore;
+  /** The project behind a connection id; null when the connection is gone. `brainDir` null: no brain. */
+  project: (
+    connectionId: string,
+  ) => { adoProject: string; brainDir: string | null } | null;
+  listBots: (brainDir: string) => Promise<BotPageRead[]>;
+  tracker: (
+    connectionId: string,
+  ) => Pick<Tracker, 'botCandidates' | 'staleBotClaims'> | null;
+  modelKnown: (model: string) => boolean;
+  hasRoom: (connectionId: string) => boolean;
+  agentWorking: () => boolean;
+  onBattery: () => boolean;
+  dreamRunning: () => boolean;
+  triage: (job: TriageJob) => Promise<TriageResult>;
+  tryItem: (job: TriageJob) => Promise<TriageResult>;
+  releaseOwnClaims: (o: {
+    project: string;
+    adoProject: string;
+  }) => Promise<void>;
+  now: () => number;
+  /** Calls `fn` every `ms`; returns how to stop. */
+  every: (ms: number, fn: () => Promise<void>) => () => void;
+  /** Something the screens show changed. */
+  changed: () => void;
+};
+
+type Queued = { itemId: number; takeOver: boolean };
+
+export function startBotScheduler(d: BotSchedulerDeps) {
+  const queues = new Map<string, Queued[]>();
+  const statuses = new Map<string, BotStatus>();
+  const released = new Set<string>();
+  const lookAsked = new Set<string>();
+  /** When a project last had a run, in this session: projects take turns. */
+  const lastRan = new Map<string, number>();
+  /** Items left alone for an hour, by `project:item`, and since when: the person stopped them, or the setup failed on them. */
+  const stopped = new Map<string, number>();
+  /** Projects whose last look failed: the next look that works takes that failure back. */
+  const lookFailed = new Set<string>();
+  let current: {
+    project: string;
+    itemId: number;
+    abort: AbortController;
+    isTry: boolean;
+  } | null = null;
+  let busy = false;
+  let closed = false;
+  let chain: Promise<void> = Promise.resolve();
+
+  const setStatus = (project: string, status: BotStatus) => {
+    const was = statuses.get(project);
+    statuses.set(project, status);
+    if (was?.wait !== status.wait || was.broken.length !== status.broken.length)
+      d.changed();
+  };
+  const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  const lastRunOf = (project: string) =>
+    Math.max(
+      lastRan.get(project) ?? 0,
+      Date.parse(d.store.runs(project)[0]?.startedAt ?? '') || 0,
+    );
+  const stoppedItems = (project: string): number[] => {
+    const since = d.now() - ITEM_SKIP_MS;
+    const out: number[] = [];
+    for (const [key, at] of stopped) {
+      if (at <= since) stopped.delete(key);
+      else if (key.startsWith(`${project}:`))
+        out.push(Number(key.slice(project.length + 1)));
+    }
+    return out;
+  };
+
+  async function pages(project: string) {
+    const info = d.project(project);
+    const read = info?.brainDir ? await d.listBots(info.brainDir) : [];
+    return {
+      info,
+      bots: read.flatMap((p) => (p.ok ? [p.bot] : [])),
+      broken: read.flatMap((p) =>
+        p.ok ? [] : [{ id: p.id, reason: p.reason }],
+      ),
+    };
+  }
+
+  /** One project's turn; true when it ran an item. */
+  async function turn(project: string, s: BotsSettings): Promise<boolean> {
+    const { info, bots, broken } = await pages(project);
+    if (!info) {
+      setStatus(project, { wait: 'off', broken: [] });
+      return false;
+    }
+    const step = nextStep({
+      settings: s,
+      setup: d.store.setup(project),
+      hasBrain: info.brainDir !== null,
+      bots,
+      modelKnown: s.model !== null && d.modelKnown(s.model),
+      hasRoom: d.hasRoom(project),
+      agentWorking: d.agentWorking(),
+      onBattery: d.onBattery(),
+      dreamRunning: d.dreamRunning(),
+      botRunning: false,
+      now: d.now(),
+    });
+    if ('wait' in step) {
+      setStatus(project, { wait: step.wait, broken });
+      return false;
+    }
+    const bot = step.run;
+    const tracker = d.tracker(project);
+    if (!tracker) throw new Error('The Azure DevOps connection is not there');
+    if (!released.has(project)) {
+      await d.releaseOwnClaims({ project, adoProject: info.adoProject });
+      released.add(project);
+    }
+    const now = d.now();
+    let queue = queues.get(project) ?? [];
+    if (
+      lookAsked.delete(project) ||
+      now - (d.store.lastLook(project) ?? 0) >= LOOK_MS
+    ) {
+      const skip = [
+        ...new Set([
+          ...d.store.skippedItems(project, ITEM_SKIP_MS),
+          ...stoppedItems(project),
+        ]),
+      ];
+      const fresh = await tracker.botCandidates(
+        info.adoProject,
+        bot.since,
+        skip,
+      );
+      const stale = await tracker.staleBotClaims(
+        info.adoProject,
+        bot.since,
+        new Date(now - STALE_CLAIM_MS).toISOString(),
+      );
+      queue = [
+        ...fresh.map((i) => ({ itemId: i.id, takeOver: false })),
+        ...stale
+          .filter((i) => !skip.includes(i.id))
+          .map((i) => ({ itemId: i.id, takeOver: true })),
+      ];
+      await d.store.looked(project);
+      // A look that failed once (a laptop waking before its network) is over with the next one that works;
+      // only failures in a row may hold the project back.
+      if (lookFailed.delete(project)) await d.store.setupOk(project);
+    }
+    const next = queue.shift();
+    queues.set(project, queue);
+    if (!next) {
+      setStatus(project, { wait: 'nothing-new', broken });
+      return false;
+    }
+    const abort = new AbortController();
+    current = { project, itemId: next.itemId, abort, isTry: false };
+    lastRan.set(project, now);
+    setStatus(project, { wait: 'running', broken });
+    let result: TriageResult;
+    try {
+      result = await d.triage({
+        project,
+        adoProject: info.adoProject,
+        bot,
+        itemId: next.itemId,
+        model: s.model as string,
+        signal: abort.signal,
+        takeOver: next.takeOver,
+      });
+    } finally {
+      current = null;
+    }
+    if (result.outcome === 'posted') await d.store.setupOk(project);
+    if (result.outcome === 'failed' && result.kind === 'setup') {
+      // What is wrong is not the item: the others would fail the same way.
+      queues.set(project, []);
+      // And the item is left for an hour: if it is this one item OpenCode ends badly on, the others still get
+      // their turn, and a run that posts takes the failure back.
+      stopped.set(`${project}:${next.itemId}`, d.now());
+      const why = result.reason ?? 'It could not run';
+      // Another model than the chosen one may cost money the colleague never agreed to: off at once.
+      if (why === WRONG_MODEL) await d.store.switchOff(project, why);
+      else await d.store.setupFailed(project, why);
+    }
+    setStatus(project, { wait: 'nothing-new', broken });
+    d.changed();
+    return true;
+  }
+
+  async function pass(): Promise<void> {
+    const all = d.settings();
+    const projects = Object.keys(all.projects)
+      .filter((p) => all.projects[p].enabled)
+      .sort((a, b) => lastRunOf(a) - lastRunOf(b));
+    for (const project of projects) {
+      if (closed) return;
+      try {
+        if (await turn(project, botsOf(all, project))) return;
+      } catch (e) {
+        // A look or a run that threw: counted like any setup failure, and the timer goes on.
+        lookFailed.add(project);
+        await d.store.setupFailed(project, reason(e)).catch(() => undefined);
+        setStatus(project, {
+          wait: 'error',
+          broken: statuses.get(project)?.broken ?? [],
+        });
+      }
+    }
+  }
+
+  const tick = (): Promise<void> => {
+    if (busy || closed) return chain;
+    busy = true;
+    chain = pass()
+      .catch(() => undefined)
+      .finally(() => {
+        busy = false;
+      });
+    return chain;
+  };
+  const stopTimer = d.every(TICK_MS, tick);
+
+  const abortRun = () => current?.abort.abort();
+
+  return {
+    stop(): void {
+      closed = true;
+      stopTimer();
+    },
+    status(project: string): BotStatus {
+      if (!botsOf(d.settings(), project).enabled)
+        return { wait: 'off', broken: [] };
+      return statuses.get(project) ?? { wait: 'nothing-new', broken: [] };
+    },
+    running(): {
+      project: string;
+      itemId: number;
+      runId: string | null;
+    } | null {
+      if (!current) return null;
+      const { project, itemId } = current;
+      const run = d.store
+        .unfinished()
+        .find((u) => u.project === project && u.run.itemId === itemId);
+      return { project, itemId, runId: run?.run.id ?? null };
+    },
+    /** The person stops the run: its claim comes off and the item is left for an hour. */
+    async stopRun(): Promise<void> {
+      if (current && !current.isTry)
+        stopped.set(`${current.project}:${current.itemId}`, d.now());
+      abortRun();
+      await chain;
+    },
+    /** Looks at the project now instead of when the five minutes are over. */
+    lookNow(project: string): Promise<void> {
+      lookAsked.add(project);
+      return tick();
+    },
+    /** The computer goes to sleep: the run stops and its claim comes off, so another computer can take the item. */
+    suspend(): void {
+      abortRun();
+    },
+    async quit(): Promise<void> {
+      closed = true;
+      stopTimer();
+      abortRun();
+      await chain;
+    },
+    /** Runs the bot on any item without posting; waits for a run that is going. */
+    async tryItem(
+      project: string,
+      botId: string,
+      itemId: number,
+    ): Promise<TriageResult> {
+      while (busy) await chain;
+      busy = true;
+      const run = (async () => {
+        const { info, bots } = await pages(project);
+        const bot = bots.find((b) => b.id === botId);
+        if (!info || !bot) throw new Error('That bot is not in the brain');
+        const model = botsOf(d.settings(), project).model;
+        if (!model) throw new Error('Choose a model first');
+        const abort = new AbortController();
+        current = { project, itemId, abort, isTry: true };
+        d.changed();
+        return d.tryItem({
+          project,
+          adoProject: info.adoProject,
+          bot,
+          itemId,
+          model,
+          signal: abort.signal,
+        });
+      })();
+      chain = run
+        .then(
+          () => undefined,
+          () => undefined,
+        )
+        .finally(() => {
+          current = null;
+          busy = false;
+          d.changed();
+        });
+      return run;
+    },
+  };
+}
+export type BotScheduler = ReturnType<typeof startBotScheduler>;

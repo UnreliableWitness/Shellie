@@ -902,10 +902,14 @@ export class AdoClient {
     return this.botItems(project, ids.slice(0, n));
   }
 
-  /** The newest 200 comments of a work item, oldest first; none when they cannot be read. */
+  /**
+   * The newest 200 comments of a work item, oldest first; none when they cannot be read, unless `strict`: a bot
+   * decides from them whether its comment is already there, and must not take "could not read" for "none".
+   */
   async workItemComments(
     project: string,
     id: number,
+    opts: { strict?: boolean } = {},
   ): Promise<{ author: string; createdDate: string; text: string }[]> {
     try {
       const c = await this.request<{
@@ -930,7 +934,8 @@ export class AdoClient {
             : [],
         )
         .reverse();
-    } catch {
+    } catch (e) {
+      if (opts.strict) throw e;
       return [];
     }
   }

@@ -100,6 +100,26 @@ describe('CostSender', () => {
     t.sender.stop();
   });
 
+  it('a bot record is not sent to the cost server', async () => {
+    const t = make(['cc:1']);
+    const bot = rec('oc:bot', '2026-10-01T00:00:05Z', {
+      level: 'bot',
+      organization: 'o',
+      project: 'p',
+      bot: 'triage',
+      workItemId: 7,
+      workItemTitle: 'x',
+    });
+    t.ledger.dirty.mockImplementation((limit: number) =>
+      [rec('cc:1'), bot].slice(0, limit),
+    );
+    t.sender.start();
+    await vi.advanceTimersByTimeAsync(30_000);
+    const ids = t.send.mock.calls.flatMap((c) => c[1].map((r) => r.id));
+    expect(ids).toEqual(['cc:1']);
+    t.sender.stop();
+  });
+
   it('sends dirty records in batches of 500, oldest first', async () => {
     const t = make(Array.from({ length: 1200 }, (_, i) => `cc:${i}`));
     t.sender.start();

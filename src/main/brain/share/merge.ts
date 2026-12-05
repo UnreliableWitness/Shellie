@@ -32,6 +32,8 @@ import {
   mergeState,
 } from './jsonMerge';
 
+import { mergeRunnersJson } from '../../bots/pages';
+
 type MergeResult = { merged: boolean; rerun: JobRef[]; notes: string[] };
 
 const RAW = ['-c', 'core.quotepath=off'];
@@ -170,6 +172,7 @@ const JSON_RULES: Record<string, JsonRule> = {
   },
   'brain/shared.json': ({ ours, theirs }) =>
     mergeShared(SharedFactsSchema.parse(ours), SharedFactsSchema.parse(theirs)),
+  'brain/bots.json': ({ ours, theirs }) => mergeRunnersJson(ours, theirs),
   'brain/members.json': ({ base, ours, theirs }) =>
     mergeMembers(
       MembersSchema.parse(ours),
@@ -201,6 +204,8 @@ const PATH_RULES: [
 ][] = [
   // Rebuilt from the pages after the merge.
   [(p) => p === 'index.md', (_, c) => c.take('theirs')],
+  // A bot's page is one small text people rarely change at once; the server's wins, as for anything unknown.
+  [(p) => p.startsWith('bots/'), (_, c) => c.take('theirs')],
   [isSkillsPath, async (_, c) => c.take(await c.skillsWinner())],
   // The mirror: the next refresh brings either side up to date.
   [(p) => p.startsWith('sources/wiki/'), (_, c) => c.take('theirs')],
