@@ -1,0 +1,521 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  botGrant,
+  defaultBots,
+  type BotPage,
+  type BotPageRead,
+  type BotsSettings,
+} from '../../shared/bots';
+import type { BotItem } from '../services/AdoClient';
+import { BotStore } from './BotStore';
+
+import {
+  LOOK_MS,
+  nextStep,
+  startBotScheduler,
+  TICK_MS,
+  type BotFacts,
+  type BotSchedulerDeps,
+} from './scheduler';
+import { WRONG_MODEL, type TriageJob, type TriageResult } from './triage';
+
+const MODEL = 'opencode/glm-5.3';
+const bot: BotPage = {
+  id: 'triage',
+  name: 'Triage',
+  kind: 'triage',
+  since: '2026-12-01T00:00:00.000Z',
+  job: 'Rate it.',
+};
+const on = (over: Partial<BotsSettings> = {}): BotsSettings => ({
+  ...defaultBots(),
+  enabled: true,
+  model: MODEL,
+  testedModel: MODEL,
+  accepted: { triage: botGrant('triage') },
+  ...over,
+});
+const facts = (over: Partial<BotFacts> = {}): BotFacts => ({
+  settings: on(),
+  setup: { failures: 0, lastAt: null, off: null },
+  hasBrain: true,
+  bots: [bot],
+  modelKnown: true,
+  hasRoom: true,
+  agentWorking: false,
+  onBattery: false,
+  dreamRunning: false,
+  botRunning: false,
+  now: 0,
+  ...over,
+});
+
+describe('whether a bot may start', () => {
+  it('runs when nothing is in the way', () => {
+    expect(nextStep(facts())).toEqual({ run: bot });
+  });
+  const cases: [string, Partial<BotFacts>][] = [
+    ['off', { settings: on({ enabled: false }) }],
+    ['switched-off', { setup: { failures: 5, lastAt: null, off: 'why' } }],
+    ['paused', { settings: on({ paused: true }) }],
+    ['no-brain', { hasBrain: false }],
+    ['no-bot', { bots: [] }],
+    ['no-bot', { settings: on({ off: ['triage'] }) }],
+    ['needs-tick', { settings: on({ accepted: {} }) }],
+    [
+      'needs-tick',
+      { settings: on({ accepted: { triage: 'triage:comment' } }) },
+    ],
+    ['model-missing', { settings: on({ model: null }) }],
+    ['model-missing', { settings: on({ testedModel: 'other/x' }) }],
+    ['model-missing', { modelKnown: false }],
+    ['limit', { hasRoom: false }],
+    [
+      'backing-off',
+      {
+        setup: { failures: 2, lastAt: new Date(0).toISOString(), off: null },
+        now: 59 * 60_000,
+      },
+    ],
+    ['agents-busy', { agentWorking: true }],
+    ['battery', { onBattery: true }],
+    ['dream-running', { dreamRunning: true }],
+    ['running', { botRunning: true }],
+  ];
+  it.each(cases)('waits: %s', (wait, over) => {
+    expect(nextStep(facts(over))).toEqual({ wait });
+  });
+  it('the earlier reason wins', () => {
+    expect(
+      nextStep(facts({ settings: on({ paused: true }), onBattery: true })),
+    ).toEqual({ wait: 'paused' });
+  });
+  it('when: open ignores working agents, and mainsOnly off ignores the battery', () => {
+    expect(
+      nextStep(
+        facts({
+          settings: on({ when: 'open', mainsOnly: false }),
+          agentWorking: true,
+          onBattery: true,
+        }),
+      ),
+    ).toEqual({ run: bot });
+  });
+  it('one failure, or two an hour ago, do not hold it back', () => {
+    const lastAt = new Date(0).toISOString();
+    expect(
+      nextStep(facts({ setup: { failures: 1, lastAt, off: null }, now: 1 })),
+    ).toEqual({ run: bot });
+    expect(
+      nextStep(
+        facts({ setup: { failures: 2, lastAt, off: null }, now: 60 * 60_000 }),
+      ),
+    ).toEqual({ run: bot });
+  });
+});
+
+let dir: string;
+let store: BotStore;
+let now: number;
+let settings: Record<string, BotsSettings>;
+let pages: BotPageRead[];
+let candidates: number[];
+let stale: number[];
+let looks: { since: string; exclude: number[] }[];
+let staleAsked: string[];
+let jobs: TriageJob[];
+let results: (TriageResult | Error | (() => Promise<TriageResult>))[];
+let released: string[];
+let flags: {
+  room: boolean;
+  working: boolean;
+  battery: boolean;
+  dream: boolean;
+};
+let lookFails: Error | null;
+let tick: () => Promise<void>;
+let tickMs: number;
+
+const item = (id: number) => ({ id }) as BotItem;
+const start = (over: Partial<BotSchedulerDeps> = {}) =>
+  startBotScheduler({
+    settings: () => ({ projects: settings }),
+    store,
+    project: () => ({ adoProject: 'Shellie', brainDir: '/brain' }),
+    listBots: async () => pages,
+    tracker: () => ({
+      botCandidates: async (_p, since, exclude = []) => {
+        if (lookFails) throw lookFails;
+        looks.push({ since, exclude });
+        return candidates.filter((c) => !exclude.includes(c)).map(item);
+      },
+      staleBotClaims: async (_p, _since, older) => {
+        staleAsked.push(older);
+        return stale.map(item);
+      },
+    }),
+    modelKnown: () => true,
+    hasRoom: () => flags.room,
+    agentWorking: () => flags.working,
+    onBattery: () => flags.battery,
+    dreamRunning: () => flags.dream,
+    triage: async (job) => {
+      jobs.push(job);
+      const r = results.shift() ?? { outcome: 'posted', runId: 'r' };
+      if (r instanceof Error) throw r;
+      return typeof r === 'function' ? r() : r;
+    },
+    tryItem: async (job) => {
+      jobs.push({ ...job, itemId: -job.itemId });
+      return { outcome: 'tried', runId: 'try' };
+    },
+    releaseOwnClaims: async (o) => {
+      released.push(o.project);
+    },
+    now: () => now,
+    every: (ms, fn) => {
+      tickMs = ms;
+      tick = fn;
+      return () => undefined;
+    },
+    changed: () => undefined,
+    ...over,
+  });
+
+beforeEach(async () => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shellie-botsched-'));
+  now = Date.parse('2026-12-05T10:00:00Z');
+  store = new BotStore(dir, () => now);
+  await store.load();
+  settings = { c1: on() };
+  pages = [{ ok: true, bot }];
+  candidates = [];
+  stale = [];
+  looks = [];
+  staleAsked = [];
+  jobs = [];
+  results = [];
+  released = [];
+  flags = { room: true, working: false, battery: false, dream: false };
+  lookFails = null;
+});
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+describe('the bot scheduler', () => {
+  it('ticks every 60 s and looks at most every 5 min', async () => {
+    start();
+    expect(tickMs).toBe(TICK_MS);
+    expect(TICK_MS).toBe(60_000);
+    await tick();
+    now += 60_000;
+    await tick();
+    expect(looks).toHaveLength(1);
+    now += LOOK_MS;
+    await tick();
+    expect(looks).toHaveLength(2);
+    expect(looks[0].since).toBe(bot.since);
+  });
+  it('runs the oldest candidate, then the next on the following tick', async () => {
+    candidates = [7, 8];
+    const s = start();
+    await tick();
+    expect(jobs.map((j) => j.itemId)).toEqual([7]);
+    expect(jobs[0]).toMatchObject({
+      project: 'c1',
+      adoProject: 'Shellie',
+      bot,
+      model: MODEL,
+      takeOver: false,
+    });
+    now += 60_000;
+    await tick();
+    expect(jobs.map((j) => j.itemId)).toEqual([7, 8]);
+    now += 60_000;
+    await tick();
+    expect(jobs).toHaveLength(2);
+    expect(s.status('c1').wait).toBe('nothing-new');
+  });
+  it('does not start, or even look, while something is in the way', async () => {
+    candidates = [7];
+    const s = start();
+    const blocked: [string, () => void, () => void][] = [
+      [
+        'dream-running',
+        () => (flags.dream = true),
+        () => (flags.dream = false),
+      ],
+      [
+        'agents-busy',
+        () => (flags.working = true),
+        () => (flags.working = false),
+      ],
+      ['battery', () => (flags.battery = true), () => (flags.battery = false)],
+      ['limit', () => (flags.room = false), () => (flags.room = true)],
+      [
+        'paused',
+        () => (settings.c1 = on({ paused: true })),
+        () => (settings.c1 = on()),
+      ],
+      [
+        'needs-tick',
+        () => (settings.c1 = on({ accepted: {} })),
+        () => (settings.c1 = on()),
+      ],
+      [
+        'no-bot',
+        () => (settings.c1 = on({ off: ['triage'] })),
+        () => (settings.c1 = on()),
+      ],
+    ];
+    for (const [wait, set, unset] of blocked) {
+      set();
+      await tick();
+      expect(s.status('c1').wait).toBe(wait);
+      unset();
+    }
+    expect(looks).toEqual([]);
+    expect(jobs).toEqual([]);
+    expect(released).toEqual([]);
+    await tick();
+    expect(jobs).toHaveLength(1);
+  });
+  it('a project with bots off is never looked at', async () => {
+    settings = { c1: on({ enabled: false }) };
+    candidates = [7];
+    const s = start();
+    await tick();
+    expect(looks).toEqual([]);
+    expect(s.status('c1').wait).toBe('off');
+    expect(s.status('unknown').wait).toBe('off');
+  });
+  it('skips an item it failed on for an hour, and passes it as excluded', async () => {
+    candidates = [7, 8];
+    await store.itemFailed('c1', 7);
+    start();
+    await tick();
+    expect(looks[0].exclude).toEqual([7]);
+    expect(jobs.map((j) => j.itemId)).toEqual([8]);
+    now += 61 * 60_000;
+    await tick();
+    expect(looks.at(-1)?.exclude).toEqual([]);
+    expect(jobs.map((j) => j.itemId)).toEqual([8, 7]);
+  });
+  it('takes over a stale claim, after the new items', async () => {
+    candidates = [7];
+    stale = [3];
+    start();
+    await tick();
+    now += 60_000;
+    await tick();
+    expect(jobs.map((j) => [j.itemId, j.takeOver])).toEqual([
+      [7, false],
+      [3, true],
+    ]);
+    expect(staleAsked[0]).toBe('2026-12-05T09:30:00.000Z');
+  });
+  it('two setup failures back off an hour; five switch bots off and store why', async () => {
+    candidates = [7];
+    const fail: TriageResult = {
+      outcome: 'failed',
+      kind: 'setup',
+      reason: 'OpenCode (opencode) was not found',
+      runId: 'r',
+    };
+    results = [fail, fail, fail, fail, fail];
+    const s = start();
+    await tick();
+    now += LOOK_MS;
+    await tick();
+    expect(jobs).toHaveLength(2);
+    now += LOOK_MS;
+    await tick();
+    expect(s.status('c1').wait).toBe('backing-off');
+    expect(jobs).toHaveLength(2);
+    for (let i = 0; i < 3; i += 1) {
+      now += 61 * 60_000;
+      await tick();
+    }
+    expect(jobs).toHaveLength(5);
+    expect(store.setup('c1').off).toBe('OpenCode (opencode) was not found');
+    now += 61 * 60_000;
+    await tick();
+    expect(s.status('c1').wait).toBe('switched-off');
+    expect(jobs).toHaveLength(5);
+  });
+  it('a posted run forgets earlier setup failures', async () => {
+    candidates = [7, 8];
+    results = [{ outcome: 'failed', kind: 'setup', reason: 'x', runId: 'r' }];
+    start();
+    await tick();
+    expect(store.setup('c1').failures).toBe(1);
+    now += LOOK_MS;
+    await tick();
+    expect(store.setup('c1').failures).toBe(0);
+  });
+  it('another model answering switches bots off at once', async () => {
+    candidates = [7];
+    results = [
+      { outcome: 'failed', kind: 'setup', reason: WRONG_MODEL, runId: 'r' },
+    ];
+    const s = start();
+    await tick();
+    expect(store.setup('c1').off).toBe(WRONG_MODEL);
+    await tick();
+    expect(s.status('c1').wait).toBe('switched-off');
+  });
+  it('an item failure is not counted against the project', async () => {
+    candidates = [7];
+    results = [{ outcome: 'failed', kind: 'item', reason: 'x', runId: 'r' }];
+    start();
+    await tick();
+    expect(store.setup('c1').failures).toBe(0);
+  });
+  it('an error thrown by the look is counted and does not stop the next tick', async () => {
+    lookFails = new Error('Azure DevOps did not answer');
+    const s = start();
+    await tick();
+    expect(store.setup('c1').failures).toBe(1);
+    expect(s.status('c1').wait).toBe('error');
+    lookFails = null;
+    candidates = [7];
+    now += 60_000;
+    await tick();
+    expect(jobs).toHaveLength(1);
+  });
+  it('an error thrown by a run does not stop the next tick either', async () => {
+    candidates = [7, 8];
+    results = [new Error('boom')];
+    start();
+    await tick();
+    now += 60_000;
+    await tick();
+    expect(jobs.map((j) => j.itemId)).toEqual([7, 8]);
+  });
+  it('releases its own claims once, before the first look', async () => {
+    start();
+    await tick();
+    now += LOOK_MS;
+    await tick();
+    expect(released).toEqual(['c1']);
+  });
+  it('one run at a time: a tick during a run starts nothing', async () => {
+    candidates = [7, 8];
+    let done!: (r: TriageResult) => void;
+    results = [() => new Promise<TriageResult>((resolve) => (done = resolve))];
+    const s = start();
+    const first = tick();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(s.running()).toMatchObject({ project: 'c1', itemId: 7 });
+    expect(s.status('c1').wait).toBe('running');
+    await Promise.race([tick(), new Promise((r) => setTimeout(r, 20))]);
+    expect(jobs).toHaveLength(1);
+    done({ outcome: 'posted', runId: 'r' });
+    await first;
+    expect(s.running()).toBeNull();
+  });
+  it('suspend and stop abort the run; a stopped item is left for an hour', async () => {
+    candidates = [7];
+    const s = start();
+    for (const how of ['suspend', 'stopRun'] as const) {
+      results = [
+        () =>
+          new Promise<TriageResult>((resolve) =>
+            jobs
+              .at(-1)!
+              .signal.addEventListener('abort', () =>
+                resolve({ outcome: 'stopped', runId: 'r' }),
+              ),
+          ),
+      ];
+      const running = tick();
+      await new Promise((r) => setTimeout(r, 20));
+      await s[how]();
+      await running;
+      expect(jobs.at(-1)!.signal.aborted).toBe(true);
+      now += LOOK_MS;
+    }
+    expect(jobs).toHaveLength(2);
+    await tick();
+    expect(looks.at(-1)?.exclude).toEqual([7]);
+    expect(jobs).toHaveLength(2);
+  });
+  it('a try waits for the running bot run', async () => {
+    candidates = [7];
+    let done!: (r: TriageResult) => void;
+    results = [() => new Promise<TriageResult>((resolve) => (done = resolve))];
+    const s = start();
+    const first = tick();
+    await new Promise((r) => setTimeout(r, 20));
+    const tried = s.tryItem('c1', 'triage', 9);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(jobs.map((j) => j.itemId)).toEqual([7]);
+    done({ outcome: 'posted', runId: 'r' });
+    await first;
+    expect(await tried).toEqual({ outcome: 'tried', runId: 'try' });
+    expect(jobs.map((j) => j.itemId)).toEqual([7, -9]);
+  });
+  it('a try needs a bot that is there and a model', async () => {
+    const s = start();
+    await expect(s.tryItem('c1', 'nope', 9)).rejects.toThrow(
+      'That bot is not in the brain',
+    );
+    settings.c1 = on({ model: null });
+    await expect(s.tryItem('c1', 'triage', 9)).rejects.toThrow(
+      'Choose a model first',
+    );
+  });
+  it('the limit reached during a run lets it finish and stops the next', async () => {
+    candidates = [7, 8];
+    results = [
+      async () => {
+        flags.room = false;
+        return { outcome: 'posted', runId: 'r' };
+      },
+    ];
+    const s = start();
+    await tick();
+    now += 60_000;
+    await tick();
+    expect(jobs).toHaveLength(1);
+    expect(s.status('c1').wait).toBe('limit');
+  });
+  it('a brain with a broken page reports it and runs the good one', async () => {
+    pages = [
+      { ok: false, id: 'broken', reason: 'unreadable' },
+      { ok: true, bot },
+    ];
+    candidates = [7];
+    const s = start();
+    await tick();
+    expect(jobs).toHaveLength(1);
+    expect(s.status('c1').broken).toEqual([
+      { id: 'broken', reason: 'unreadable' },
+    ]);
+  });
+  it('projects take turns: the one that ran longest ago goes first', async () => {
+    settings = { c1: on(), c2: on() };
+    candidates = [7, 8, 9];
+    start();
+    await tick();
+    now += 60_000;
+    await tick();
+    expect(jobs.map((j) => j.project)).toEqual(['c1', 'c2']);
+  });
+  it('look now looks before the five minutes are over', async () => {
+    const s = start();
+    await tick();
+    candidates = [7];
+    await s.lookNow('c1');
+    expect(jobs).toHaveLength(1);
+  });
+  it('after quit nothing starts', async () => {
+    candidates = [7];
+    const s = start();
+    await s.quit();
+    await tick();
+    expect(jobs).toEqual([]);
+  });
+});

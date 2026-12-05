@@ -108,7 +108,7 @@ export type TriageResult = {
 class SetupFailure extends Error {}
 class ItemFailure extends Error {}
 
-const WRONG_MODEL = 'Another model answered than the one you chose';
+export const WRONG_MODEL = 'Another model answered than the one you chose';
 const STOPPED = 'Stopped';
 
 function setupReason(e: unknown): string | null {

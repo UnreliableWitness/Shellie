@@ -202,6 +202,13 @@ export class BotStore {
     });
   }
 
+  /** Switches bots off for the project at once, with the reason the person is shown. */
+  switchOff(project: string, reason: string): Promise<void> {
+    return this.write(project, (p) => {
+      p.setup = { ...p.setup, lastAt: this.iso(), off: reason };
+    });
+  }
+
   clearOff(project: string): Promise<void> {
     return this.write(project, (p) => {
       p.setup = { failures: 0, lastAt: null, off: null };
