@@ -1,0 +1,486 @@
+/* Bots: the band on the project page and the five bot pages. Tokens only. */
+.bots-body {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  max-width: 1180px;
+}
+.bots-sub {
+  margin-left: 12px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bots-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bots-section > .home-band-title,
+.bots-section > .home-band-head {
+  margin: 0;
+}
+
+/* A bot's face: its creature on a tinted tile. */
+.bot-avatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: var(--accent-bg);
+}
+.bot-avatar img {
+  display: block;
+  object-fit: contain;
+}
+.bot-avatar.is-dim {
+  background: var(--bg-selected);
+}
+.bot-avatar.is-dim img {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+.bot-tags {
+  display: inline-flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.bot-item-id {
+  font-family: var(--font-code);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* One state: a dot, the words, what to do about it. */
+.bot-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.bot-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  transform: translateY(-1px);
+}
+.bot-line.is-work .bot-dot {
+  background: var(--link);
+}
+.bot-line.is-warn .bot-dot {
+  background: var(--warn);
+}
+.bot-line.is-bad .bot-dot {
+  background: var(--red);
+}
+.bot-line-words {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bot-line > .link {
+  flex: none;
+  font-weight: 600;
+}
+
+/* The project page band. */
+.bot-tile {
+  gap: 6px;
+  padding: 10px 12px;
+}
+.bot-tile .home-card-title {
+  gap: 10px;
+}
+.home-band .bot-line {
+  margin-top: 10px;
+}
+
+/* The four facts on the Bots page. */
+.bot-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+.bot-fact {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px;
+  min-width: 0;
+  border-right: 1px solid var(--line);
+}
+.bot-fact:last-child {
+  border-right: 0;
+}
+.bot-waits {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+/* A bot on the Bots page. */
+.bot-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 20px;
+  padding: 16px;
+}
+.bot-card-words {
+  flex: 3 1 320px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.bot-card-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+  font-size: 15px;
+}
+.bot-card-week {
+  flex: 1 1 170px;
+}
+
+/* Runs. */
+.bot-runs {
+  width: 100%;
+  border-collapse: collapse;
+  overflow: hidden;
+}
+.bot-runs th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  padding: 9px 16px;
+}
+.bot-runs td {
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  vertical-align: baseline;
+}
+.bot-runs .num {
+  text-align: right;
+  white-space: nowrap;
+}
+.bot-runs td:first-child {
+  white-space: nowrap;
+}
+.bot-run-item {
+  max-width: 0;
+  width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-run-open {
+  color: var(--text);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.bot-said {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+/* One bot, a run, a try: the main part beside a narrower column. */
+.bot-where {
+  margin: 0;
+}
+.bot-cols {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 24px 32px;
+}
+.bot-job,
+.bot-main {
+  flex: 3 1 460px;
+  min-width: 0;
+  max-width: 700px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bot-side,
+.bot-rail,
+.bot-pick {
+  flex: 1 1 300px;
+  min-width: 0;
+  max-width: 400px;
+}
+.bot-side,
+.bot-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.bot-side > .bot-rail {
+  flex: none;
+  max-width: none;
+}
+.bot-job-text {
+  font-family: var(--font-read);
+  font-size: 16px;
+  line-height: 1.6;
+  max-width: 68ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.bot-job-text p {
+  margin: 0 0 12px;
+}
+.bot-job-field {
+  height: auto;
+  padding: 10px 12px;
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+.bot-rail-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  font-size: 13.5px;
+  min-width: 0;
+}
+.bot-rail-row:first-child {
+  border-top: 0;
+}
+.bot-rail-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.bot-read {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-tick {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-left: 3px solid var(--warn);
+  max-width: 700px;
+}
+.bot-latest {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.bot-latest-row {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: baseline;
+  padding: 10px 16px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.bot-latest-row:first-child {
+  border-top: 0;
+}
+.bot-latest-row:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.bot-latest-row:disabled {
+  cursor: default;
+}
+.bot-latest-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The comment, as colleagues see it. */
+.bot-comment-card {
+  overflow: hidden;
+}
+.bot-comment {
+  padding: 16px 18px 6px;
+  font-size: 14.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.bot-comment p {
+  margin: 0 0 11px;
+}
+.bot-comment code {
+  font-family: var(--font-code);
+  font-size: 12.5px;
+}
+.bot-comment-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--line);
+}
+.bot-failed {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+}
+.bot-feedback {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+.bot-feedback-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.bot-feedback .btn[aria-pressed='true'] {
+  background: var(--bg-selected);
+  border-color: var(--line-strong);
+}
+.bot-note {
+  height: auto;
+  padding: 8px 10px;
+  font: inherit;
+  resize: vertical;
+}
+
+/* Switching on. */
+.bot-radios {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bot-radio-note {
+  display: block;
+}
+.bot-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.bot-panel-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.bot-panel-bot {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.bot-panel-words {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.bot-panel-words .link {
+  align-self: flex-start;
+}
+
+/* Trying. */
+.bot-intro {
+  margin: 0;
+  max-width: 80ch;
+}
+.bot-need {
+  margin: 0;
+}
+.bot-pick-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.bot-pick-card > .field {
+  margin: 12px;
+}
+.bot-pick-note {
+  margin: 0;
+  padding: 0 14px 12px;
+}
+.bot-picks {
+  display: flex;
+  flex-direction: column;
+  max-height: 420px;
+  overflow-y: auto;
+}
+.bot-pick-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+.bot-pick-row:has(input:checked) {
+  background: var(--accent-bg);
+}
+.bot-pick-row.is-off {
+  cursor: default;
+  color: var(--muted);
+}
+.bot-pick-row input {
+  margin-top: 3px;
+}
+.bot-pick-words {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.bot-try-actions {
+  flex-wrap: wrap;
+}
+.bots .actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.bots .actions .grow {
+  flex: 1 1 auto;
+}
+.bots .dream-step-head .grow {
+  flex: 1 1 auto;
+}
+/* The line after the title gives way first, then the title; the commands stay. */
+.bots .pagehead-inline .pagehead-title > .bots-sub {
+  flex: 0 1000 auto;
+  min-width: 0;
+}
+/* A reason or a step can be one long path. */
+.bot-failed,
+.bot-line-words {
+  overflow-wrap: anywhere;
+}

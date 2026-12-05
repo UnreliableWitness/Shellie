@@ -139,6 +139,13 @@ export class BotStore {
     });
   }
 
+  /** Throws a try away; any other run stays. */
+  dropTry(project: string, id: string): Promise<void> {
+    return this.write(project, (p) => {
+      p.runs = p.runs.filter((r) => !(r.id === id && r.outcome === 'tried'));
+    });
+  }
+
   setFeedback(
     project: string,
     id: string,

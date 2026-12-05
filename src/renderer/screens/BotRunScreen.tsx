@@ -1,0 +1,443 @@
+import { useEffect, useRef, useState } from 'react';
+import { BOT_SIGNATURE } from '../../shared/bots';
+import { riskOf, sizeOf } from '../../shared/botTags';
+import type { BotRunView, BotTeamRun } from '../../shared/botView';
+import { api } from '../api';
+import { ItemId, RiskTags } from '../components/bots/BotBits';
+import { BotComment } from '../components/bots/BotComment';
+import { BotBack } from '../components/bots/BotsLoading';
+import { outcomeWords, shellieOf } from '../components/bots/botWords';
+import { botError } from '../components/bots/useBotActions';
+import { PageHeader } from '../components/ui';
+import { compact, dateTime, duration, eur, plural } from '../format';
+import { activeConnection, useStore } from '../store';
+
+type Loaded<T> =
+  | { state: 'loading' }
+  | { state: 'failed'; why: string }
+  | { state: 'ok'; value: T };
+
+function useLoaded<T>(
+  load: () => Promise<T>,
+  key: string,
+): [Loaded<T>, () => void] {
+  const [s, setS] = useState<Loaded<T>>({ state: 'loading' });
+  const [n, setN] = useState(0);
+  const shownKey = useRef<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    // A reload of the same thing keeps what is shown until the new answer is there.
+    if (shownKey.current !== key) setS({ state: 'loading' });
+    shownKey.current = key;
+    load().then(
+      (value) => live && setS({ state: 'ok', value }),
+      (e: unknown) => live && setS({ state: 'failed', why: botError(e) }),
+    );
+    return () => {
+      live = false;
+    };
+    // `load` is made anew on every render; `key` says what it loads.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, n]);
+  return [s, () => setN((x) => x + 1)];
+}
+
+const openItem = (url: string | null) =>
+  url && (
+    <button
+      type="button"
+      className="btn"
+      onClick={() => void api().invoke('shell:openExternal', url)}
+    >
+      Open in Azure DevOps
+    </button>
+  );
+
+/** One triage: the comment as the team sees it, what it rests on, and a way to say it was wrong (board 3). */
+export function BotRunScreen({
+  runId,
+  itemId,
+}: {
+  runId?: string;
+  itemId?: number;
+}) {
+  const project = useStore((s) => activeConnection(s)?.id ?? null);
+  const back = <BotBack to={{ kind: 'bots' }} label="Bots" />;
+  if (project === null || (runId === undefined && itemId === undefined))
+    return (
+      <div className="page">
+        <PageHeader inline title="Triage" before={back} />
+        <div className="page-body">
+          <p className="muted">There is no run to show.</p>
+        </div>
+      </div>
+    );
+  return runId !== undefined ? (
+    <OwnRun project={project} runId={runId} back={back} />
+  ) : (
+    <TeamRun project={project} itemId={itemId!} back={back} />
+  );
+}
+
+function Waiting({
+  back,
+  s,
+  retry,
+}: {
+  back: React.ReactNode;
+  s: { state: 'loading' } | { state: 'failed'; why: string };
+  retry: () => void;
+}) {
+  return (
+    <div className="page">
+      <PageHeader inline title="Triage" before={back} />
+      <div className="page-body">
+        {s.state === 'loading' ? (
+          <p className="muted">Loading&hellip;</p>
+        ) : (
+          <>
+            <p role="alert">{s.why}</p>
+            <div className="actions">
+              <button type="button" className="btn" onClick={retry}>
+                Try again
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function OwnRun({
+  project,
+  runId,
+  back,
+}: {
+  project: string;
+  runId: string;
+  back: React.ReactNode;
+}) {
+  const [s, reload] = useLoaded<BotRunView | null>(
+    () => api().invoke('bot:run', project, runId),
+    `${project}:${runId}`,
+  );
+  if (s.state !== 'ok') return <Waiting back={back} s={s} retry={reload} />;
+  if (s.value === null)
+    return (
+      <div className="page">
+        <PageHeader inline title="Triage" before={back} />
+        <div className="page-body">
+          <p>This run is not kept any more. Shellie keeps the newest 200.</p>
+        </div>
+      </div>
+    );
+  const { run, itemUrl } = s.value;
+  const rep = run.report;
+  const took = run.endedAt ? duration(run.startedAt, run.endedAt) : null;
+  const facts = [
+    run.outcome === 'posted'
+      ? `Triaged ${dateTime(run.endedAt ?? run.startedAt)} on this computer`
+      : `${outcomeWords(run)} · ${dateTime(run.startedAt)} on this computer`,
+    run.model,
+    run.tokens ? `${compact(run.tokens)} tokens` : null,
+    run.eur !== null ? eur(run.eur) : null,
+    took,
+  ].filter(Boolean);
+  return (
+    <div className="page bots">
+      <PageHeader
+        inline
+        title={
+          <>
+            <ItemId id={run.itemId} /> {run.itemTitle}
+          </>
+        }
+        before={back}
+        commands={openItem(itemUrl)}
+      />
+      <div className="page-body bots-body">
+        <p className="muted small bot-where">{facts.join(' · ')}</p>
+        <div className="bot-cols">
+          <section className="bot-main" aria-label="The comment">
+            {run.comment ? (
+              <>
+                <span className="bot-rail-label">
+                  {run.posted
+                    ? 'The comment, as your colleagues see it'
+                    : 'What it would have posted'}
+                </span>
+                <div className="card bot-comment-card">
+                  <BotComment text={run.comment} />
+                  <div className="bot-comment-foot">
+                    <span className="muted small">
+                      {run.posted ? 'Tags added' : 'Tags it would add'}
+                    </span>
+                    <span className="tag tag-muted">triaged</span>
+                    <RiskTags
+                      size={rep?.size ?? null}
+                      risk={rep?.risk ?? null}
+                    />
+                    {!run.posted && (
+                      <span className="tag tag-muted">Nothing was posted</span>
+                    )}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="card bot-failed" role="status">
+                <strong>{outcomeWords(run)}</strong>
+                <span className="muted">
+                  {run.outcome === 'failed'
+                    ? 'Nothing was posted. The item is tried once more, then left alone.'
+                    : 'Nothing was posted.'}
+                </span>
+              </div>
+            )}
+            {run.notes.map((n) => (
+              <p key={n} className="muted small">
+                {n}
+              </p>
+            ))}
+            {run.comment && (
+              <Feedback
+                project={project}
+                runId={run.id}
+                saved={run.feedback}
+                onSaved={reload}
+              />
+            )}
+          </section>
+          <aside className="bot-side">
+            <section className="card bot-rail" aria-label="What it rests on">
+              <div className="bot-rail-row">
+                <span className="bot-rail-label">What it rests on</span>
+                {rep ? (
+                  <span className="small text-green">
+                    Every line of the comment points at something Shellie could
+                    open.
+                    {rep.dropped > 0 &&
+                      ` ${plural(rep.dropped, 'claim')} it could not open ${rep.dropped === 1 ? 'was' : 'were'} left out.`}
+                  </span>
+                ) : (
+                  <span className="muted small">Nothing was kept.</span>
+                )}
+              </div>
+              {rep?.brain.map((b) => (
+                <div key={`b:${b.page}`} className="bot-rail-row">
+                  <span>{b.page}</span>
+                  <span className="muted small">Brain page</span>
+                </div>
+              ))}
+              {rep?.code.map((c) => (
+                <div key={`c:${c.repo}/${c.file}`} className="bot-rail-row">
+                  <span className="mono small">
+                    {c.repo}/{c.file}
+                  </span>
+                  <span className="muted small">
+                    Code
+                    {c.lines ? ` · lines ${c.lines[0]} to ${c.lines[1]}` : ''}
+                  </span>
+                </div>
+              ))}
+              {rep?.closeTo.map((c) => (
+                <div key={`i:${c.id}`} className="bot-rail-row">
+                  <span>
+                    <ItemId id={c.id} />
+                  </span>
+                  <span className="muted small">Work item</span>
+                </div>
+              ))}
+            </section>
+            {run.read.length > 0 && (
+              <section className="card bot-rail" aria-label="What it opened">
+                <div className="bot-rail-row">
+                  <span className="bot-rail-label">
+                    What it opened ({run.read.length})
+                  </span>
+                  {run.read.slice(0, 12).map((r) => (
+                    <span key={r} className="mono small bot-read">
+                      {r.replace(/^repos\//, '')}
+                    </span>
+                  ))}
+                  {run.read.length > 12 && (
+                    <span className="muted small">
+                      and {run.read.length - 12} more
+                    </span>
+                  )}
+                </div>
+              </section>
+            )}
+          </aside>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Feedback({
+  project,
+  runId,
+  saved,
+  onSaved,
+}: {
+  project: string;
+  runId: string;
+  saved: { right: boolean; note: string } | null;
+  onSaved: () => void;
+}) {
+  const [right, setRight] = useState<boolean | null>(saved?.right ?? null);
+  const [note, setNote] = useState(saved?.note ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
+  const send = async (r: boolean, n: string) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api().invoke('bot:feedback', project, runId, r, n);
+      setDone(true);
+      onSaved();
+    } catch (e) {
+      setError(botError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="bot-feedback" aria-label="Was this right?">
+      <div className="bot-feedback-head">
+        <strong>Was this right?</strong>
+        <div className="actions" role="group" aria-label="Was this right?">
+          <button
+            type="button"
+            className="btn"
+            aria-pressed={right === true}
+            disabled={busy}
+            onClick={() => {
+              setRight(true);
+              void send(true, '');
+            }}
+          >
+            Right
+          </button>
+          <button
+            type="button"
+            className="btn"
+            aria-pressed={right === false}
+            disabled={busy}
+            onClick={() => {
+              setRight(false);
+              setDone(false);
+            }}
+          >
+            Off
+          </button>
+        </div>
+      </div>
+      {right === false && (
+        <>
+          <label htmlFor="bot-off" className="muted small">
+            If it was off, say how, in your own words.
+          </label>
+          <textarea
+            id="bot-off"
+            className="field bot-note"
+            rows={2}
+            placeholder="The size is wrong: this is two days of work at most"
+            value={note}
+            onChange={(e) => {
+              setNote(e.target.value);
+              setDone(false);
+            }}
+          />
+          <div className="actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() => void send(false, note)}
+            >
+              Save
+            </button>
+          </div>
+        </>
+      )}
+      {error && (
+        <p role="alert" className="small text-red">
+          {error}
+        </p>
+      )}
+      <span className="muted small" role="status">
+        {done ? 'Saved. ' : ''}Kept on this computer.
+      </span>
+    </section>
+  );
+}
+
+function TeamRun({
+  project,
+  itemId,
+  back,
+}: {
+  project: string;
+  itemId: number;
+  back: React.ReactNode;
+}) {
+  const [s, reload] = useLoaded<BotTeamRun>(
+    () => api().invoke('bot:teamRun', project, itemId),
+    `${project}:item:${itemId}`,
+  );
+  if (s.state !== 'ok') return <Waiting back={back} s={s} retry={reload} />;
+  const t = s.value;
+  return (
+    <div className="page bots">
+      <PageHeader
+        inline
+        title={
+          <>
+            <ItemId id={t.itemId} /> {t.title}
+          </>
+        }
+        before={back}
+        commands={openItem(t.itemUrl)}
+      />
+      <div className="page-body bots-body">
+        <p className="muted small bot-where">
+          {t.at
+            ? `Triaged ${dateTime(t.at)} on ${shellieOf(t.by).replace('Shellie', 'computer')}`
+            : 'Triaged on a colleague’s computer'}
+          {' · '}what Azure DevOps has; the run itself is kept on that computer
+        </p>
+        <div className="bot-cols">
+          <section className="bot-main" aria-label="The comment">
+            {t.comment ? (
+              <>
+                <span className="bot-rail-label">
+                  The comment, as it is on the work item
+                </span>
+                <div className="card bot-comment-card">
+                  <BotComment text={t.comment} />
+                  <div className="bot-comment-foot">
+                    <span className="muted small">Tags</span>
+                    <span className="tag tag-muted">triaged</span>
+                    <RiskTags size={sizeOf(t.tags)} risk={riskOf(t.tags)} />
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="card bot-failed" role="status">
+                <strong>No comment that ends with “{BOT_SIGNATURE}”.</strong>
+                <span className="muted">
+                  The item carries the tag, and the comment was removed or
+                  changed by a person.
+                </span>
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

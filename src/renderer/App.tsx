@@ -27,6 +27,11 @@ import { NewTaskScreen } from './screens/NewTaskScreen';
 import { SecretsImportScreen } from './screens/SecretsImportScreen';
 import { SecretsScreen } from './screens/SecretsScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
+import { BotRunScreen } from './screens/BotRunScreen';
+import { BotScreen } from './screens/BotScreen';
+import { BotSetupScreen } from './screens/BotSetupScreen';
+import { BotsScreen } from './screens/BotsScreen';
+import { BotTryScreen } from './screens/BotTryScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { ProjectScreen } from './screens/ProjectScreen';
 import { SetupScreen } from './screens/SetupScreen';
@@ -60,6 +65,28 @@ function Page() {
       );
     case 'dream-setup':
       return <DreamSetupScreen />;
+    case 'bots':
+      return <BotsScreen />;
+    case 'bot':
+      return <BotScreen key={screen.botId} botId={screen.botId} />;
+    case 'bot-run':
+      return (
+        <BotRunScreen
+          key={`${screen.runId ?? ''}:${screen.itemId ?? ''}`}
+          runId={screen.runId}
+          itemId={screen.itemId}
+        />
+      );
+    case 'bot-try':
+      return (
+        <BotTryScreen
+          key={screen.botId}
+          botId={screen.botId}
+          itemId={screen.itemId}
+        />
+      );
+    case 'bot-setup':
+      return <BotSetupScreen />;
     case 'sprint':
       return <SprintScreen />;
     case 'week':

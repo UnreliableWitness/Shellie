@@ -1,3 +1,4 @@
+import { noBotHandlers, type BotHandlers } from '../bots/botHandlers';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -310,6 +311,8 @@ import { throttleByKey } from './throttleByKey';
 export type Services = {
   /** The `dream:*` handlers and what `tasks:create` asks about a task from a dream (main); absent in most tests. */
   dreams?: DreamApi;
+  /** The `bot:*` channels; absent in tests that do not care: every call fails. */
+  bots?: BotHandlers;
   /** Each list `agents:opencodeModels` read (null when it could not): main shares it with dreams' model list. */
   opencodeModelsRead?: (models: string[] | null) => void;
   /** The brain's own Claude terminal (main); absent in most tests. */
@@ -3860,6 +3863,7 @@ export function createHandlers(s: Services): Handlers {
   return {
     ...brainHandlers,
     ...dreams.handlers,
+    ...(s.bots ?? noBotHandlers()),
     'dream:prTarget': async (repoId) => {
       const { availability } = await prTargetOf(repoId);
       return {

@@ -1,3 +1,4 @@
+import type { BotWait } from '../../shared/botView';
 import {
   botsOf,
   waitingForTick,
@@ -29,23 +30,7 @@ export const ITEM_SKIP_MS = 60 * 60_000;
 export const SETUP_BACKOFF_AFTER = 2;
 export const SETUP_BACKOFF_MS = 60 * 60_000;
 
-/** Why no bot starts now, in the order the reasons are checked. */
-export type BotWait =
-  | 'off'
-  | 'switched-off'
-  | 'paused'
-  | 'no-brain'
-  | 'no-bot'
-  | 'needs-tick'
-  | 'model-missing'
-  | 'limit'
-  | 'backing-off'
-  | 'agents-busy'
-  | 'battery'
-  | 'dream-running'
-  | 'running'
-  | 'nothing-new'
-  | 'error';
+export type { BotWait };
 
 export type BotFacts = {
   settings: BotsSettings;

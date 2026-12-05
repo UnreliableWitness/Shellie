@@ -1,0 +1,45 @@
+import { ChevronLeft16Regular } from '@fluentui/react-icons';
+import type { ReactNode } from 'react';
+import { PageHeader } from '../ui';
+import { useStore, type Screen } from '../../store';
+
+/** The way back from a bot page: to the Bots page, a bot, or the project. */
+export function BotBack({ to, label }: { to: Screen; label: string }) {
+  return (
+    <button
+      type="button"
+      className="btn btn-subtle btn-sm"
+      onClick={() => useStore.getState().go(to)}
+    >
+      <ChevronLeft16Regular aria-hidden="true" /> {label}
+    </button>
+  );
+}
+
+/** A bot page while its view loads, when it could not be loaded, or when no project is active. */
+export function BotsLoading(p: {
+  title: string;
+  failed: boolean;
+  retry: () => void;
+  before?: ReactNode;
+}) {
+  return (
+    <div className="page">
+      <PageHeader inline title={p.title} before={p.before} />
+      <div className="page-body">
+        {p.failed ? (
+          <>
+            <p role="alert">The project&rsquo;s bots could not be read.</p>
+            <div className="actions">
+              <button type="button" className="btn" onClick={p.retry}>
+                Try again
+              </button>
+            </div>
+          </>
+        ) : (
+          <p className="muted">Loading&hellip;</p>
+        )}
+      </div>
+    </div>
+  );
+}

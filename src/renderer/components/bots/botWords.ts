@@ -1,0 +1,338 @@
+import type { BotsView, BotTeam } from '../../../shared/botView';
+import { compact, hhmm, plural } from '../../format';
+
+/** What the person can do about a state; the screen that shows the line knows where each leads. */
+export type BotAction =
+  | 'new-brain'
+  | 'add'
+  | 'setup'
+  | 'test-model'
+  | 'change-limit'
+  | 'carry-on'
+  | 'share-brain'
+  | 'read-job'
+  | 'stop';
+
+/** `work`: this computer is working. `calm`: nothing to do. `warn`: it waits for the person. `bad`: it stopped. */
+export type BotLine = {
+  tone: 'work' | 'calm' | 'warn' | 'bad';
+  text: string;
+  sub?: string;
+  action?: { kind: BotAction; label: string; botId?: string };
+};
+
+const item = (id: number) => `#${id}`;
+/** "Anna's Shellie", or "A colleague's Shellie" when Azure DevOps does not say who. */
+export const shellieOf = (by: string | null): string =>
+  by ? `${by.split(' ')[0]}’s Shellie` : 'A colleague’s Shellie';
+
+/** Whether this computer takes work for the project when there is some. */
+export const takesWork = (v: BotsView): boolean =>
+  v.settings.enabled && !v.settings.paused && v.off === null;
+
+const others = (v: BotsView) => v.runners.filter((r) => !r.me);
+const names = (list: string[]): string =>
+  list.length <= 1
+    ? (list[0] ?? '')
+    : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`;
+
+/** How a limit reads: "500 000 tokens". */
+export const limitWords = (l: BotsView['usage']['limit']): string =>
+  l.kind === 'none'
+    ? 'no limit'
+    : l.kind === 'tokens'
+      ? `${l.perDay.toLocaleString('en-US').replaceAll(',', ' ')} tokens`
+      : `€ ${l.perDay.toFixed(2)}`;
+
+export const usageWords = (v: BotsView): string => {
+  const used = v.usage.tokens.toLocaleString('en-US').replaceAll(',', ' ');
+  return v.usage.limit.kind === 'tokens'
+    ? `${used} of ${limitWords(v.usage.limit)}`
+    : `${used} tokens`;
+};
+
+/** Why bots switched themselves off, as the sentence that follows "Switched off on this computer:". */
+function offLine(v: BotsView, reason: string): BotLine {
+  if (/another model answered/i.test(reason))
+    return {
+      tone: 'bad',
+      text: 'Switched off on this computer: another model answered.',
+      sub: 'The run was thrown away and nothing was posted.',
+      action: { kind: 'test-model', label: 'Test the model' },
+    };
+  if (/sign.?in|token|not allowed|unauthori|permission/i.test(reason))
+    return {
+      tone: 'warn',
+      text: `Your Azure DevOps sign-in may not comment in ${v.project}.`,
+      sub: 'Bots are paused on this computer. Nothing was lost.',
+      action: { kind: 'test-model', label: 'Try again' },
+    };
+  return {
+    tone: 'bad',
+    text: `Switched off on this computer: ${reason.charAt(0).toLowerCase()}${reason.slice(1).replace(/\.$/, '')}.`,
+    sub: 'Nothing was posted. Test the model to switch them on again.',
+    action: { kind: 'test-model', label: 'Test the model' },
+  };
+}
+
+/** The one line that says how the project's bots are doing on this computer now (board 7's words). */
+export function nowLine(v: BotsView, team: BotTeam | null): BotLine {
+  if (v.running) {
+    const r = v.running;
+    const name = v.bots.find((b) => b.bot.id === r.botId)?.bot.name ?? 'Triage';
+    const since = r.startedAt ? `since ${hhmm(r.startedAt)}` : undefined;
+    return {
+      tone: 'work',
+      text:
+        r.kind === 'try'
+          ? `Trying ${name} on ${item(r.itemId)}`
+          : `Triaging ${item(r.itemId)}`,
+      sub: r.step ?? since,
+      action: { kind: 'stop', label: 'Stop' },
+    };
+  }
+  if (!v.brain && v.brainOutdated)
+    return {
+      tone: 'warn',
+      text: 'The project’s brain needs a newer Shellie.',
+      sub: 'A colleague’s newer Shellie wrote it. Bots take no work here until this Shellie is updated.',
+    };
+  if (!v.brain && v.settings.enabled)
+    return {
+      tone: 'warn',
+      text: 'Bots are on here, but the project has no brain any more.',
+      sub: 'A bot’s job is a page in the brain. Nothing runs here until the project has one.',
+      action: { kind: 'new-brain', label: 'New brain' },
+    };
+  if (!v.brain)
+    return {
+      tone: 'calm',
+      text: 'A bot needs a brain.',
+      sub: 'A bot’s job is a page in the project’s brain, so your colleagues have the same bots.',
+      action: { kind: 'new-brain', label: 'New brain' },
+    };
+  if (v.bots.length === 0)
+    return {
+      tone: 'calm',
+      text: `${v.project} has no bots yet`,
+      sub: 'A bot does one job for the whole team, from the project’s brain.',
+      action: { kind: 'add', label: 'Add the Triage bot' },
+    };
+  const waiting =
+    team && team.waiting > 0 && team.claims.length === 0
+      ? `${plural(team.waiting, 'new item')} ${team.waiting === 1 ? 'waits' : 'wait'}.`
+      : null;
+  if (!v.settings.enabled)
+    return waiting && others(v).length === 0
+      ? {
+          tone: 'calm',
+          text: `No computer is taking work right now. ${waiting}`,
+          sub: 'The first Shellie that is switched on takes them, oldest first.',
+          action: { kind: 'setup', label: 'Let this computer run them' },
+        }
+      : {
+          tone: 'calm',
+          text: 'This computer does not run the project’s bots.',
+          sub:
+            others(v).length > 0
+              ? `They run on ${plural(others(v).length, 'other computer')}.`
+              : 'They run on a computer only after its owner switches them on.',
+          action: { kind: 'setup', label: 'Let this computer run them' },
+        };
+  if (v.off !== null) return offLine(v, v.off);
+  if (v.settings.paused)
+    return {
+      tone: 'calm',
+      text: 'Paused on this computer.',
+      sub:
+        others(v).length > 0
+          ? `The project’s bots still run on ${plural(others(v).length, 'other computer')}.`
+          : (waiting ?? 'No other computer takes work.'),
+      action: { kind: 'carry-on', label: 'Carry on' },
+    };
+  const tick = v.bots.find((b) => b.state === 'needs-tick');
+  if (tick)
+    return {
+      tone: 'warn',
+      text: `A new bot waits for your tick: ${tick.bot.name}.`,
+      sub: 'It runs on this computer only after you have read what it may do.',
+      action: { kind: 'read-job', label: 'Read its job', botId: tick.bot.id },
+    };
+  switch (v.wait) {
+    case 'model-missing':
+      return {
+        tone: 'warn',
+        text: 'The model is not tested, or OpenCode no longer has it.',
+        sub: 'Bots wait on this computer until a model is tested.',
+        action: { kind: 'test-model', label: 'Test the model' },
+      };
+    case 'limit':
+      return {
+        tone: 'warn',
+        text: 'Today’s limit is used on this computer.',
+        sub:
+          others(v).length > 0
+            ? `${names(others(v).map((r) => `${r.name.split(' ')[0]}’s`))} ${others(v).length === 1 ? 'computer carries' : 'computers carry'} on. Yours starts again at midnight.`
+            : 'It starts again at midnight.',
+        action: { kind: 'change-limit', label: 'Change the limit' },
+      };
+    case 'backing-off':
+    case 'error':
+      return {
+        tone: 'warn',
+        text: 'The last tries failed; this computer waits an hour.',
+        sub: 'It tries again by itself, and switches bots off here if it keeps failing.',
+      };
+    case 'agents-busy':
+      return {
+        tone: 'calm',
+        text: 'Waiting: one of your agents is working.',
+        sub: 'It takes work again by itself.',
+      };
+    case 'battery':
+      return {
+        tone: 'calm',
+        text: 'Waiting: this computer is on battery.',
+        sub: 'It takes work again by itself.',
+      };
+    case 'dream-running':
+      return {
+        tone: 'calm',
+        text: 'Waiting: a dream is running.',
+        sub: 'It takes work again by itself.',
+      };
+    default:
+  }
+  const claim = team?.claims[0];
+  if (claim)
+    return {
+      tone: 'calm',
+      text: `${shellieOf(claim.by)} is triaging ${item(claim.itemId)}`,
+      sub: `since ${hhmm(claim.since)} · nothing for you to do`,
+    };
+  if (v.brain && !v.brain.shared)
+    return {
+      tone: 'calm',
+      text: 'This brain is only on this computer, so only you run its bots.',
+      action: { kind: 'share-brain', label: 'Share the brain' },
+    };
+  if (others(v).length === 0)
+    return {
+      tone: 'calm',
+      text: 'Only this computer takes work.',
+      sub: 'When Shellie is closed here, new items wait.',
+    };
+  return {
+    tone: 'calm',
+    text: 'Nothing new to triage.',
+    sub: 'This computer looks every five minutes.',
+  };
+}
+
+/** What waits for the person: every line that needs them, most pressing first. Empty when nothing does. */
+export function waitingForYou(v: BotsView): BotLine[] {
+  const out: BotLine[] = [];
+  if (!v.settings.enabled) return out;
+  if (v.off !== null) out.push(offLine(v, v.off));
+  for (const b of v.bots.filter((x) => x.state === 'needs-tick'))
+    out.push({
+      tone: 'warn',
+      text: `A new bot waits for your tick: ${b.bot.name}.`,
+      sub: 'It runs on this computer only after you have read what it may do.',
+      action: { kind: 'read-job', label: 'Read its job', botId: b.bot.id },
+    });
+  if (v.off === null && v.wait === 'model-missing')
+    out.push({
+      tone: 'warn',
+      text: 'The model is not tested, or OpenCode no longer has it.',
+      action: { kind: 'test-model', label: 'Test the model' },
+    });
+  for (const b of v.broken)
+    out.push({
+      tone: 'warn',
+      text:
+        b.reason === 'newer-shellie'
+          ? `The bot “${b.id}” needs a newer Shellie.`
+          : `The bot page bots/${b.id}.md cannot be read.`,
+      sub:
+        b.reason === 'newer-shellie'
+          ? 'A colleague added it with a newer version. It runs on their computers.'
+          : 'It runs on no computer until the page is repaired in the brain.',
+    });
+  return out;
+}
+
+/** "This computer": when it takes work, in the words of the setup. */
+export function thisComputer(v: BotsView): { text: string; sub: string } {
+  if (!v.settings.enabled)
+    return { text: 'Does not take work', sub: 'bots are not switched on here' };
+  if (!v.brain)
+    return {
+      text: 'Takes no work',
+      sub: v.brainOutdated
+        ? 'the project’s brain needs a newer Shellie'
+        : 'the project has no brain',
+    };
+  if (v.settings.paused)
+    return { text: 'Paused', sub: 'takes no work until you carry on' };
+  const sub = [
+    v.settings.when === 'agents-idle'
+      ? 'never while one of your agents works'
+      : 'also while your agents work',
+    v.settings.mainsOnly ? 'only on mains power' : null,
+  ].filter(Boolean);
+  return { text: 'Takes work while Shellie is open', sub: sub.join(' · ') };
+}
+
+/** "The team": the computers that take work. */
+export function theTeam(v: BotsView): { text: string; sub: string } {
+  const n = v.runners.length;
+  if (n === 0)
+    return {
+      text: 'No computer takes work',
+      sub: 'nobody switched bots on yet',
+    };
+  const who = names([
+    ...(v.runners.some((r) => r.me) ? ['you'] : []),
+    ...others(v).map((r) => r.name.split(' ')[0]),
+  ]);
+  return {
+    text: `${plural(n, 'computer')} ${n === 1 ? 'takes' : 'take'} work`,
+    sub: who,
+  };
+}
+
+/** A bot's week on this computer: "5 items this week · 1 rated high risk". */
+export function weekWords(w: BotsView['bots'][number]['week']): string {
+  const n = w.posted + w.failed;
+  if (n === 0) return 'Nothing on this computer this week';
+  return [
+    `${plural(w.posted, 'item')} this week on this computer`,
+    w.highRisk > 0 ? `${w.highRisk} rated high risk` : null,
+    w.failed > 0 ? `${w.failed} failed` : null,
+    w.tokens > 0 ? `${compact(w.tokens)} tokens` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** How a run ended, for a row. */
+export function outcomeWords(r: {
+  outcome: BotsView['runs'][number]['outcome'];
+  reason: string | null;
+}): string {
+  switch (r.outcome) {
+    case 'running':
+      return 'Triaging…';
+    case 'posted':
+      return 'Posted';
+    case 'tried':
+      return 'Tried, nothing posted';
+    case 'lost-claim':
+      return 'Another computer was first';
+    case 'stopped':
+      return 'Stopped';
+    case 'failed':
+      return r.reason ?? 'Failed';
+  }
+}

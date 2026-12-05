@@ -1,6 +1,7 @@
 import { StartSettingsSchema } from '../../shared/types';
 import { defaultDreaming, defaultDreamingAll } from '../../shared/dreams';
 import { viewOf } from './dreamFixtures';
+import { botsOff } from './botFixtures';
 import type { TaskTime } from '../../shared/time';
 import type { TaskUsage } from '../../shared/usage';
 import type { Channels, Events, ShellieApi } from '../../shared/ipc';
@@ -50,6 +51,9 @@ export const noOverrides = {
 };
 
 const defaults: FakeHandlers = {
+  // A project without bots: the band on the project page asks on every mount.
+  'bot:get': () => botsOff({ brain: null, bots: [], runners: [] }),
+  'bot:team': () => ({ claims: [], triaged: [], waiting: 0 }),
   'brain:conflicts': () => ({ open: [], parked: [], settled: [], answers: [] }),
   'budget:get': (_vendor, monthOffset) => ({
     monthOffset,
