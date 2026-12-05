@@ -135,7 +135,8 @@ function fieldText(value: unknown): string {
   return String(value);
 }
 
-function workItemSection(
+/** A work item as markdown: headline fields, links, text fields, comments. Also what a bot reads of an item. */
+export function workItemSection(
   details: WorkItemDetails,
   fallbackUrl: string | null,
 ): string {

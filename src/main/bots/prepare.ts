@@ -1,0 +1,265 @@
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { workItemSection } from '../../shared/naming';
+import type { WorkItemDetails } from '../../shared/types';
+import { unattendedConfig } from '../dreams/dreamGit';
+import type { BotItem } from '../services/AdoClient';
+import type { GitClient } from '../services/GitClient';
+
+/**
+ * What a bot's agent gets to read for one work item, and where it may write:
+ *
+ *   <root>/work/item.md          the item, as a task's agent gets it
+ *   <root>/work/items.md         the project's recent items, one line each
+ *   <root>/work/brain/           index.md and wiki/**.md, copied
+ *   <root>/work/repos/<name>/    each repo at its fetched base branch (a detached worktree, kept between runs)
+ *   <root>/out/                  empty; the only place the agent may write (beside `work`, never inside it)
+ *
+ * The colleague's own checkouts are never moved: the repos are separate worktrees of them.
+ */
+export type RunFolder = {
+  work: string;
+  out: string;
+  /** The repos that are there, by folder name. */
+  repos: string[];
+  /** What the person should know: a repo that was left out or could not be fetched. */
+  notes: string[];
+  hasPage: (page: string) => boolean;
+  pageTitle: (page: string) => string;
+  /** The file's line count; null when it is not a file inside that repo. */
+  fileLines: (repo: string, file: string) => number | null;
+  hasItem: (id: number) => boolean;
+};
+
+type Git = Pick<GitClient, 'run' | 'fetch'>;
+
+/** Files bigger than this are not counted line by line; any line range is taken as it is. */
+const COUNT_MAX_BYTES = 5 * 1024 * 1024;
+
+const cfg = (config: string[]) => config.flatMap((c) => ['-c', c]);
+
+const sha = (git: Git, cwd: string, ref: string): Promise<string | null> =>
+  git.run(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).then(
+    (s) => s.trim() || null,
+    () => null,
+  );
+
+/** The commit of the repo's base branch: as fetched now, else as last fetched, else the local branch. */
+async function baseOf(
+  git: Git,
+  repoPath: string,
+  target: string,
+): Promise<{ sha: string; fetched: boolean } | null> {
+  const fetched = await git
+    .fetch(repoPath, `origin/${target}`, { unattended: true })
+    .then(
+      (ok) => ok !== false,
+      () => false,
+    );
+  const remote = await sha(git, repoPath, `refs/remotes/origin/${target}`);
+  if (remote && fetched) return { sha: remote, fetched: true };
+  const found =
+    remote ??
+    (await sha(git, repoPath, `refs/heads/${target}`)) ??
+    (await sha(git, repoPath, 'HEAD'));
+  return found ? { sha: found, fetched: false } : null;
+}
+
+async function placeRepo(
+  git: Git,
+  config: string[],
+  repoPath: string,
+  dir: string,
+  commit: string,
+): Promise<void> {
+  const reuse = async () => {
+    await git.run(dir, [...cfg(config), 'checkout', '-q', '--detach', commit]);
+    await git.run(dir, ['clean', '-fdxq']);
+  };
+  if (fs.existsSync(path.join(dir, '.git')))
+    try {
+      // Only a worktree of this very repo knows the commit.
+      await reuse();
+      return;
+    } catch {
+      /* a folder from another repo, or a broken one: made again below */
+    }
+  await fsp.rm(dir, { recursive: true, force: true });
+  await git.run(repoPath, ['worktree', 'prune']);
+  await git.run(repoPath, [
+    ...cfg(config),
+    'worktree',
+    'add',
+    '-q',
+    '--force',
+    '--detach',
+    dir,
+    commit,
+  ]);
+}
+
+async function copyMarkdown(from: string, to: string): Promise<void> {
+  const entries = await fsp
+    .readdir(from, { withFileTypes: true })
+    .catch(() => []);
+  for (const e of entries) {
+    const src = path.join(from, e.name);
+    const dest = path.join(to, e.name);
+    if (e.isDirectory()) await copyMarkdown(src, dest);
+    else if (e.isFile() && e.name.toLowerCase().endsWith('.md')) {
+      await fsp.mkdir(to, { recursive: true });
+      await fsp.copyFile(src, dest);
+    }
+  }
+}
+
+/** `rel` inside `base` as a real path, or null when it is not a plain relative path that stays inside. */
+function inside(base: string, rel: string): string | null {
+  if (!rel || path.isAbsolute(rel) || rel.includes('\0')) return null;
+  const file = path.resolve(base, rel);
+  try {
+    const real = fs.realpathSync.native(file);
+    const root = fs.realpathSync.native(base);
+    return real !== root && real.startsWith(root + path.sep) ? real : null;
+  } catch {
+    return null;
+  }
+}
+
+const cell = (s: string) => s.replace(/\s+/g, ' ').replaceAll('|', '/').trim();
+
+function titleOf(file: string, fallback: string): string {
+  try {
+    const text = fs.readFileSync(file, 'utf8').slice(0, 4000);
+    const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+    const title = front && /^title:\s*(.+)$/m.exec(front[1]);
+    if (title) return title[1].trim().replace(/^["']|["']$/g, '');
+    const heading = /^#\s+(.+)$/m.exec(text);
+    if (heading) return heading[1].trim();
+  } catch {
+    /* the name will do */
+  }
+  return fallback;
+}
+
+export async function prepareRun(
+  d: { git: Git; baseBranch: (repo: { path: string }) => Promise<string> },
+  o: {
+    /** `<userData>/bots/<connectionId>`. */
+    root: string;
+    item: WorkItemDetails;
+    itemId: number;
+    brainDir: string;
+    repos: { name: string; path: string }[];
+    recent: BotItem[];
+  },
+): Promise<RunFolder> {
+  const work = path.join(o.root, 'work');
+  const out = path.join(o.root, 'out');
+  const reposDir = path.join(work, 'repos');
+  const hooks = path.join(o.root, 'no-hooks');
+  const notes: string[] = [];
+
+  await fsp.rm(out, { recursive: true, force: true });
+  await fsp.mkdir(out, { recursive: true });
+  await fsp.mkdir(hooks, { recursive: true });
+  await fsp.mkdir(reposDir, { recursive: true });
+  // Everything in `work` but the repos is written fresh.
+  for (const name of await fsp.readdir(work))
+    if (name !== 'repos')
+      await fsp.rm(path.join(work, name), { recursive: true, force: true });
+
+  await fsp.writeFile(
+    path.join(work, 'item.md'),
+    `# Work item ${o.itemId}\n\n${workItemSection(o.item, o.item.url)}\n`,
+  );
+  await fsp.writeFile(
+    path.join(work, 'items.md'),
+    `# The project's recent work items\n\n${o.recent
+      .map(
+        (i) =>
+          `- #${i.id} · ${cell(i.type)} · ${cell(i.state)} · ${cell(i.title)}${i.tags.length > 0 ? ` · ${i.tags.map(cell).join(', ')}` : ''}`,
+      )
+      .join('\n')}\n`,
+  );
+
+  const brain = path.join(work, 'brain');
+  await fsp.mkdir(brain, { recursive: true });
+  await fsp
+    .copyFile(path.join(o.brainDir, 'index.md'), path.join(brain, 'index.md'))
+    .catch(() => undefined);
+  await copyMarkdown(path.join(o.brainDir, 'wiki'), path.join(brain, 'wiki'));
+
+  const config = unattendedConfig(hooks);
+  const placed: string[] = [];
+  const paths = new Map<string, string>();
+  for (const repo of o.repos) {
+    const base =
+      repo.name.replace(/[^\w.-]+/g, '-').replace(/^[.-]+/, '') || 'repo';
+    let name = base;
+    for (let n = 2; placed.includes(name); n += 1) name = `${base}-${n}`;
+    try {
+      const at = await baseOf(d.git, repo.path, await d.baseBranch(repo));
+      if (!at) throw new Error('no commit');
+      await placeRepo(
+        d.git,
+        config,
+        repo.path,
+        path.join(reposDir, name),
+        at.sha,
+      );
+      if (!at.fetched)
+        notes.push(`${repo.name} could not be fetched; read as it was`);
+      placed.push(name);
+      paths.set(name, repo.path);
+    } catch {
+      notes.push(`${repo.name} could not be read`);
+      await fsp.rm(path.join(reposDir, name), { recursive: true, force: true });
+    }
+  }
+  // A repo that left the project leaves the folder, and its repo forgets the worktree.
+  for (const name of await fsp.readdir(reposDir))
+    if (!placed.includes(name)) {
+      const dir = path.join(reposDir, name);
+      const owner = await d.git
+        .run(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+        .then(
+          (s) => path.dirname(s.trim()),
+          () => null,
+        );
+      await fsp.rm(dir, { recursive: true, force: true });
+      if (owner)
+        await d.git.run(owner, ['worktree', 'prune']).catch(() => undefined);
+    }
+
+  const itemIds = new Set(o.recent.map((i) => i.id));
+  const page = (p: string) => {
+    const real = p.toLowerCase().endsWith('.md') ? inside(brain, p) : null;
+    return real && fs.statSync(real).isFile() ? real : null;
+  };
+  return {
+    work,
+    out,
+    repos: placed,
+    notes,
+    hasPage: (p) => page(p) !== null,
+    pageTitle: (p) => {
+      const real = page(p);
+      const name = path.posix.basename(p, '.md');
+      return real ? titleOf(real, name) : name;
+    },
+    fileLines: (repo, file) => {
+      if (!placed.includes(repo)) return null;
+      const real = inside(path.join(reposDir, repo), file);
+      if (!real) return null;
+      const stat = fs.statSync(real);
+      if (!stat.isFile()) return null;
+      if (stat.size > COUNT_MAX_BYTES) return Number.MAX_SAFE_INTEGER;
+      const text = fs.readFileSync(real, 'utf8');
+      const lines = text.split('\n').length;
+      return text.endsWith('\n') ? lines - 1 : lines;
+    },
+    hasItem: (id) => itemIds.has(id),
+  };
+}

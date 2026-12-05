@@ -1,0 +1,207 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { WorkItemDetails } from '../../shared/types';
+import type { BotItem } from '../services/AdoClient';
+import { GitClient } from '../services/GitClient';
+import {
+  addOrigin,
+  cleanupTempRepos,
+  commitFile,
+  git,
+  makeRepo,
+} from '../test-helpers/gitRepo';
+import { prepareRun } from './prepare';
+
+const item: WorkItemDetails = {
+  fields: {
+    'System.Title': 'Export fails for files over 2 GB',
+    'System.WorkItemType': 'Issue',
+    'System.State': 'To Do',
+    'System.Description': 'It stops at midnight.',
+  },
+  url: 'https://ado.example/_workitems/edit/7',
+  links: [],
+  comments: [
+    {
+      author: 'Anna',
+      createdDate: '2026-12-05T09:00:00Z',
+      text: 'Seen twice.',
+      html: false,
+    },
+  ],
+};
+const recent: BotItem[] = [
+  {
+    id: 412,
+    rev: 3,
+    project: 'Shellie',
+    type: 'Issue',
+    title: 'Show progress | while an export runs',
+    state: 'Done',
+    tags: ['triaged', 'size-m'],
+    createdDate: '2026-12-01T08:00:00Z',
+    changedDate: '2026-12-02T08:00:00Z',
+    changedBy: 'Bram',
+  },
+];
+
+let repo: string;
+let brain: string;
+let root: string;
+const d = () => ({
+  git: new GitClient(),
+  baseBranch: async () => 'main',
+});
+const prep = (over: Partial<Parameters<typeof prepareRun>[1]> = {}) =>
+  prepareRun(d(), {
+    root,
+    item,
+    itemId: 7,
+    brainDir: brain,
+    repos: [{ name: 'fenix-export', path: repo }],
+    recent,
+    ...over,
+  });
+const read = (...p: string[]) => fs.readFileSync(path.join(...p), 'utf8');
+
+beforeEach(() => {
+  repo = makeRepo('fenix-export');
+  commitFile(repo, 'upload.ts', 'one\ntwo\nthree\n');
+  addOrigin(repo);
+  brain = makeRepo('brain');
+  fs.mkdirSync(path.join(brain, 'wiki', 'sub'), { recursive: true });
+  fs.mkdirSync(path.join(brain, 'brain'), { recursive: true });
+  fs.writeFileSync(path.join(brain, 'index.md'), '# Index\n');
+  fs.writeFileSync(
+    path.join(brain, 'wiki', 'exports.md'),
+    '---\ntitle: How exports are uploaded\n---\n\nOne destination.\n',
+  );
+  fs.writeFileSync(
+    path.join(brain, 'wiki', 'sub', 'plain.md'),
+    '# A heading\n',
+  );
+  fs.writeFileSync(path.join(brain, 'wiki', 'picture.png'), 'png');
+  fs.writeFileSync(path.join(brain, 'brain', 'state.json'), '{}');
+  root = path.join(path.dirname(repo), 'userdata', 'bots', 'c1');
+});
+afterEach(() => cleanupTempRepos());
+
+describe('preparing a run folder', () => {
+  it('lays out the item, the brain, the repos and the items', async () => {
+    const f = await prep();
+    expect(f.work).toBe(path.join(root, 'work'));
+    expect(f.out).toBe(path.join(root, 'out'));
+    expect(read(f.work, 'item.md')).toContain(
+      'Export fails for files over 2 GB',
+    );
+    expect(read(f.work, 'item.md')).toContain('Seen twice.');
+    expect(read(f.work, 'brain', 'wiki', 'exports.md')).toContain(
+      'One destination.',
+    );
+    expect(read(f.work, 'repos', 'fenix-export', 'upload.ts')).toBe(
+      'one\ntwo\nthree\n',
+    );
+    expect(read(f.work, 'items.md')).toContain(
+      '- #412 · Issue · Done · Show progress / while an export runs · triaged, size-m',
+    );
+    expect(f.notes).toEqual([]);
+    expect(f.repos).toEqual(['fenix-export']);
+  });
+  it('copies only markdown from the brain', async () => {
+    const f = await prep();
+    expect(fs.existsSync(path.join(f.work, 'brain', 'index.md'))).toBe(true);
+    expect(
+      fs.existsSync(path.join(f.work, 'brain', 'wiki', 'picture.png')),
+    ).toBe(false);
+    expect(fs.existsSync(path.join(f.work, 'brain', 'brain'))).toBe(false);
+  });
+  it('the repo is at origin, not at the local checkout', async () => {
+    const other = path.join(path.dirname(repo), 'other');
+    git(path.dirname(repo), 'clone', '-q', 'origin.git', 'other');
+    git(other, 'config', 'user.email', 't@t');
+    git(other, 'config', 'user.name', 't');
+    commitFile(other, 'pushed.ts', 'from a colleague\n');
+    git(other, 'push', '-q', 'origin', 'main');
+    fs.writeFileSync(path.join(repo, 'local-only.ts'), 'not committed');
+    const f = await prep();
+    const wt = path.join(f.work, 'repos', 'fenix-export');
+    expect(fs.existsSync(path.join(wt, 'pushed.ts'))).toBe(true);
+    expect(fs.existsSync(path.join(wt, 'local-only.ts'))).toBe(false);
+    // The colleague's own checkout was not moved.
+    expect(git(repo, 'status', '--porcelain').trim()).toBe('?? local-only.ts');
+    expect(fs.existsSync(path.join(repo, 'pushed.ts'))).toBe(false);
+  });
+  it('a second run reuses the worktree, sees new commits and starts clean', async () => {
+    const first = await prep();
+    const wt = path.join(first.work, 'repos', 'fenix-export');
+    fs.writeFileSync(path.join(wt, 'left-behind.txt'), 'x');
+    fs.writeFileSync(path.join(first.out, 'report.json'), '{}');
+    fs.writeFileSync(path.join(first.work, 'stale.md'), 'x');
+    commitFile(repo, 'second.ts', 'new\n');
+    git(repo, 'push', '-q', 'origin', 'main');
+    const f = await prep();
+    expect(fs.existsSync(path.join(wt, 'second.ts'))).toBe(true);
+    expect(fs.existsSync(path.join(wt, 'left-behind.txt'))).toBe(false);
+    expect(fs.readdirSync(f.out)).toEqual([]);
+    expect(fs.existsSync(path.join(f.work, 'stale.md'))).toBe(false);
+  });
+  it('a repo without origin is read at its local base branch, with a note', async () => {
+    const local = makeRepo('local');
+    commitFile(local, 'a.ts', 'a\n');
+    const f = await prep({ repos: [{ name: 'local', path: local }] });
+    expect(read(f.work, 'repos', 'local', 'a.ts')).toBe('a\n');
+    expect(f.notes).toEqual(['local could not be fetched; read as it was']);
+  });
+  it('a repo that is gone is left out with a note', async () => {
+    const f = await prep({
+      repos: [
+        { name: 'gone', path: path.join(path.dirname(repo), 'nowhere') },
+        { name: 'fenix-export', path: repo },
+      ],
+    });
+    expect(f.repos).toEqual(['fenix-export']);
+    expect(f.notes).toEqual(['gone could not be read']);
+    expect(fs.existsSync(path.join(f.work, 'repos', 'gone'))).toBe(false);
+  });
+  it('a repo no longer in the project leaves the folder', async () => {
+    await prep();
+    const f = await prep({ repos: [] });
+    expect(fs.existsSync(path.join(f.work, 'repos', 'fenix-export'))).toBe(
+      false,
+    );
+    expect(git(repo, 'worktree', 'list').trim().split('\n')).toHaveLength(1);
+  });
+  it('two repos with one name both get a folder', async () => {
+    const twin = makeRepo('twin');
+    const f = await prep({
+      repos: [
+        { name: 'api', path: repo },
+        { name: 'api', path: twin },
+      ],
+    });
+    expect(f.repos).toEqual(['api', 'api-2']);
+  });
+  it('answers what the check asks from the folder', async () => {
+    const f = await prep();
+    fs.symlinkSync(
+      '/etc/hosts',
+      path.join(f.work, 'repos', 'fenix-export', 'link.ts'),
+    );
+    expect(f.hasPage('wiki/exports.md')).toBe(true);
+    expect(f.hasPage('wiki/none.md')).toBe(false);
+    expect(f.hasPage('../item.md')).toBe(false);
+    expect(f.hasPage('wiki')).toBe(false);
+    expect(f.pageTitle('wiki/exports.md')).toBe('How exports are uploaded');
+    expect(f.pageTitle('wiki/sub/plain.md')).toBe('A heading');
+    expect(f.fileLines('fenix-export', 'upload.ts')).toBe(3);
+    expect(f.fileLines('fenix-export', 'none.ts')).toBeNull();
+    expect(f.fileLines('fenix-export', '../../item.md')).toBeNull();
+    expect(f.fileLines('fenix-export', '/etc/hosts')).toBeNull();
+    expect(f.fileLines('fenix-export', '.')).toBeNull();
+    expect(f.fileLines('fenix-export', 'link.ts')).toBeNull();
+    expect(f.fileLines('nope', 'upload.ts')).toBeNull();
+    expect(f.hasItem(412)).toBe(true);
+    expect(f.hasItem(999)).toBe(false);
+  });
+});
