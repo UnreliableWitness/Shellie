@@ -7,6 +7,7 @@ import { testPlatform } from '../test-helpers/shell';
 import {
   claudeBotCall,
   claudeBotFlags,
+  claudeBotSettings,
   claudeRunOf,
   usedOf,
 } from './claudeBot';
@@ -81,36 +82,35 @@ const call = (base: string, over: Record<string, unknown> = {}) =>
 
 describe('the flags of a Claude Code bot run', () => {
   it('only read and write tools, nothing asked, none of the person’s own settings', () => {
-    const f = claudeBotFlags('sonnet', work, out);
+    const f = claudeBotFlags('sonnet', out, path.join(root, 'claude-bot.json'));
     const after = (flag: string) => f[f.indexOf(flag) + 1];
     expect(after('--tools')).toBe('Read,Glob,Grep,Write');
     expect(after('--permission-mode')).toBe('dontAsk');
-    expect(after('--setting-sources')).toBe('');
+    expect(after('--setting-sources')).toBe('local');
     expect(after('--model')).toBe('sonnet');
+    expect(after('--settings')).toBe(path.join(root, 'claude-bot.json'));
     expect(f).toContain('--strict-mcp-config');
     expect(f).toContain('--disable-slash-commands');
+    // No argument is empty or holds a quote: both get lost in some Windows shells.
+    expect(f.every((a) => a !== '' && !a.includes('"'))).toBe(true);
     expect(f.join(' ')).not.toMatch(
       /Bash|WebFetch|WebSearch|Task|acceptEdits|bypass/,
     );
   });
 
-  it('may read the run folder and write only in out', () => {
-    const f = claudeBotFlags('sonnet', work, out);
+  it('may read the run’s folders and write only in out; no rule lets a search leave them', () => {
     const allow = (
-      JSON.parse(f[f.indexOf('--settings') + 1]) as {
-        permissions: { allow: string[] };
-      }
+      claudeBotSettings(work, out) as { permissions: { allow: string[] } }
     ).permissions.allow;
     const rule = (p: string) =>
       `/${p.replaceAll('\\', '/')}`.replace(/^\/(\w:)/, '//$1');
-    expect(allow).toContain(`Read(${rule(work)}/**)`);
-    expect(allow).toContain(`Edit(${rule(out)}/**)`);
-    expect(allow.filter((a) => a.startsWith('Edit('))).toEqual([
+    expect(allow).toEqual([
+      `Read(${rule(work)}/**)`,
+      `Read(${rule(out)}/**)`,
       `Edit(${rule(out)}/**)`,
     ]);
-    expect(
-      allow.some((a) => a.startsWith('Write') || a.startsWith('Bash')),
-    ).toBe(false);
+    // A rule that names only a tool allows it everywhere (a bare "Grep" printed a file outside, for real).
+    expect(allow.every((a) => /^\w+\(.+\)$/.test(a))).toBe(true);
   });
 });
 
@@ -131,6 +131,34 @@ describe('what a Claude Code run says', () => {
     const used = usedOf(r.byModel);
     expect(used.tokens).toBe(16_204);
     expect(used.eur).toBeGreaterThan(0);
+  });
+
+  it('a result that names no model is not a run to post', () => {
+    for (const modelUsage of [{}, undefined])
+      expect(claudeRunOf(lines(init, result({ modelUsage }))).failed).toBe(
+        'Claude Code did not say which model answered',
+      );
+  });
+
+  it('without a result line it counts the messages it printed, each once', () => {
+    const said = (id: string, output_tokens: number) => ({
+      type: 'assistant',
+      session_id: 's-1',
+      message: {
+        id,
+        model: 'claude-haiku-5-5',
+        usage: {
+          input_tokens: 10,
+          output_tokens,
+          cache_read_input_tokens: 100,
+        },
+      },
+    });
+    const r = claudeRunOf(
+      lines(init, said('m1', 5), said('m1', 40), said('m2', 7)) + '\r\n',
+    );
+    expect(r.failed).toBe('Claude Code stopped');
+    expect(usedOf(r.byModel).tokens).toBe(150 + 117);
   });
 
   it('no result line: it stopped', () => {
@@ -174,7 +202,11 @@ describe('a Claude Code bot call', () => {
     ) as { args: string[]; cwd: string; input: string };
     expect(fs.realpathSync.native(made.cwd)).toBe(work);
     expect(made.input).toBe('Triage it.');
-    expect(made.args).toEqual(claudeBotFlags('haiku', work, out));
+    const settingsFile = path.join(root, 'claude-bot.json');
+    expect(made.args).toEqual(claudeBotFlags('haiku', out, settingsFile));
+    expect(JSON.parse(fs.readFileSync(settingsFile, 'utf8'))).toEqual(
+      claudeBotSettings(work, out),
+    );
   });
 
   it('names a model that took part beside the chosen one', async () => {
@@ -192,6 +224,48 @@ describe('a Claude Code bot call', () => {
       ),
     );
     expect(r.others).toEqual(['claude-opus-5-5']);
+  });
+
+  it('says what it used once, when it ends well and when it does not', async () => {
+    const used: unknown[] = [];
+    const d = (base: string) => ({
+      platform: testPlatform(),
+      run: runWithInput,
+      base,
+      onUsed: (u: unknown) => used.push(u),
+    });
+    const o = {
+      model: 'haiku' as const,
+      work,
+      out,
+      prompt: 'x',
+      timeoutMs: 20_000,
+      signal: new AbortController().signal,
+    };
+    await claudeBotCall(d(fake(lines(init, result()))), o);
+    const half = {
+      type: 'assistant',
+      message: {
+        id: 'm1',
+        model: 'claude-haiku-5-5',
+        usage: { input_tokens: 10, output_tokens: 5 },
+      },
+    };
+    await expect(
+      claudeBotCall(d(fake(lines(init, half))), o),
+    ).rejects.toBeInstanceOf(BotCallFailed);
+    expect(used).toEqual([
+      { tokens: 16_204, eur: expect.any(Number) as number },
+      { tokens: 15, eur: expect.any(Number) as number },
+    ]);
+  });
+
+  it('refuses a run folder that holds Claude Code settings of its own', async () => {
+    fs.mkdirSync(path.join(work, '.claude'));
+    await expect(call(fake(lines(init, result())))).rejects.toEqual(
+      new BotCallFailed('The run folder holds Claude Code settings'),
+    );
+    expect(fs.existsSync(path.join(root, 'call.json'))).toBe(false);
   });
 
   it('a run without a result fails with a plain reason', async () => {

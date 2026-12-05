@@ -521,10 +521,21 @@ describe('a bot', () => {
   });
 });
 
+const agentsFound = (opencode: boolean) => {
+  const here = { found: true, version: '1', path: '/usr/local/bin/x' };
+  const gone = { found: false, version: null, path: null };
+  return {
+    checkedAt: '2026-12-05T10:00:00.000Z',
+    agents: { claude: here, copilot: gone, opencode: opencode ? here : gone },
+    shell: { label: 'zsh' },
+  };
+};
+
 describe('switching on', () => {
   const setup = (view: BotsView, extra: Extra = {}) =>
     open(view, botTeam(), {
       'agents:opencodeModels': () => [MODEL, 'opencode/other'],
+      'agents:detect': () => agentsFound(true),
       ...extra,
     });
 
@@ -654,7 +665,10 @@ describe('switching on', () => {
   });
 
   it('nothing chosen: starts on Claude Code when it is here, with its three models', async () => {
-    const api = setup(botsOff(), { 'bot:test': () => ({ ok: true }) });
+    const api = setup(botsOff(), {
+      'bot:test': () => ({ ok: true }),
+      'agents:detect': () => agentsFound(false),
+    });
     render(<BotSetupScreen />);
     const agent = await screen.findByRole('combobox', { name: 'Agent' });
     await waitFor(() => expect(agent).toHaveValue('claude'));
@@ -663,7 +677,7 @@ describe('switching on', () => {
     ).toBeVisible();
     expect(
       within(agent).getByRole('option', { name: 'OpenCode (not found)' }),
-    ).toBeVisible();
+    ).toBeDisabled();
     const model = screen.getByRole('combobox', { name: 'Model' });
     expect(
       within(model)

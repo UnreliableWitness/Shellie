@@ -35,33 +35,29 @@ export function botUsage(
 export function botLimit(deps: {
   reader: Reader;
   priceEur?: Price;
-  /**
-   * What the project's Claude Code runs used between two moments. OpenCode's use is read from OpenCode's own
-   * database; Claude Code's is what each run reported when it ended.
-   */
-  claudeUsed?: (
+  /** What the project's Claude Code runs used on a day, as each run reported it (OpenCode's use is read from its database). */
+  claudeDay?: (
     project: string,
-    since: number,
-    until: number,
+    day: string,
   ) => { tokens: number; eur: number | null };
   /** The project's limit; null when bots are not set up for it. */
   limit: (project: string) => DreamLimit | null;
   now: () => number;
 }) {
   const price = deps.priceEur ?? priceDreamEur;
-  const between = (project: string, since: number, until: number) => {
-    const o = botUsage(deps.reader, price, project, since, until);
-    const c = deps.claudeUsed?.(project, since, until);
-    return c
-      ? {
-          tokens: o.tokens + c.tokens,
-          eur: o.eur === null || c.eur === null ? null : o.eur + c.eur,
-        }
-      : o;
-  };
+  const between = (project: string, since: number, until: number) =>
+    botUsage(deps.reader, price, project, since, until);
   const usage = (project: string): DreamUsage => {
     const w = dayWindow(deps.now());
-    return { day: w.day, ...between(project, w.since, w.until) };
+    const o = between(project, w.since, w.until);
+    const c = deps.claudeDay?.(project, w.day);
+    return {
+      day: w.day,
+      tokens: o.tokens + (c?.tokens ?? 0),
+      // Euros nobody can count are unknown for the whole day, and a euro limit then leaves no room.
+      eur:
+        o.eur === null || (c && c.eur === null) ? null : o.eur + (c?.eur ?? 0),
+    };
   };
   return {
     usage,

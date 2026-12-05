@@ -17,6 +17,8 @@ export async function agentCall(
     sessionModels: (sessionId: string) => string[];
     /** Another command line than plain `claude` (a fake in tests). */
     claudeBase?: string;
+    /** What a Claude Code run used, said once when it ends, well or not. */
+    onClaudeUsed?: (used: { tokens: number; eur: number | null }) => void;
   },
   o: Parameters<typeof botCall>[1],
 ): Promise<{
@@ -33,6 +35,7 @@ export async function agentCall(
       platform: d.platform,
       run: d.run,
       ...(d.claudeBase ? { base: d.claudeBase } : {}),
+      ...(d.onClaudeUsed ? { onUsed: d.onClaudeUsed } : {}),
     },
     { ...o, model },
   );

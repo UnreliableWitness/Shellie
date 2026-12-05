@@ -16,6 +16,7 @@ import type { runWithInput } from '../services/prSummary';
 import type { Tracker } from '../trackers/Tracker';
 import type { BotStore } from './BotStore';
 import { botLimit } from './limit';
+import { dayWindow } from '../dreams/limit';
 import { agentCall } from './agentCall';
 import { listBots } from './pages';
 import { prepareRun } from './prepare';
@@ -97,19 +98,7 @@ export async function startBots(d: StartBotsDeps): Promise<
       const s = settingsOf(project);
       return s.enabled ? s.limit : null;
     },
-    claudeUsed: (project, since, until) => {
-      let tokens = 0;
-      let eur: number | null = 0;
-      for (const r of d.store.runs(project)) {
-        if (botAgentOf(r.model) !== 'claude') continue;
-        const at = Date.parse(r.startedAt);
-        if (!(at >= since && at < until)) continue;
-        tokens += r.tokens ?? 0;
-        // A run that ended without saying what it cost used nothing that is known.
-        if (r.tokens) eur = eur === null || r.eur === null ? null : eur + r.eur;
-      }
-      return { tokens, eur };
-    },
+    claudeDay: (project, day) => d.store.claudeUsedOn(project, day),
     now: Date.now,
   });
   const connection = (project: string) =>
@@ -152,19 +141,23 @@ export async function startBots(d: StartBotsDeps): Promise<
           },
         );
       },
-      call: async (o) => {
-        const r = await agentCall(
+      call: (o) =>
+        agentCall(
           {
             platform: d.platform,
             run: d.run,
             sessionModels: (id) => d.reader.sessionModels(id),
             ...(d.claudeBase ? { claudeBase: d.claudeBase } : {}),
+            // Whether the run ends well or not: what it used counts for the run and against the day.
+            onClaudeUsed: (used) => {
+              claudeUsed = used;
+              void d.store
+                .addClaudeUsed(project, dayWindow(Date.now()).day, used)
+                .catch(() => undefined);
+            },
           },
           { project, ...o },
-        );
-        claudeUsed = r.used;
-        return r;
-      },
+        ),
       // A Claude Code run says what it used when it ends; OpenCode's is read from its database by the minutes.
       usage: (since, until) =>
         claudeUsed ?? limit.between(project, since, until),

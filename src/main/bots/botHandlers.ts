@@ -1,8 +1,8 @@
 import {
   BOT_KINDS,
   botGrant,
-  botAgentOf,
   botsOf,
+  claudeModelOf,
   isBotModel,
   BotsSettingsSchema,
   type BotPage,
@@ -288,7 +288,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       // Claude's three families are all priced; a run of a model without a price counts as over a euro limit.
       euroLimitOffered:
         s.model !== null &&
-        (botAgentOf(s.model) === 'claude' || hasPrice(s.model)),
+        (claudeModelOf(s.model) !== null || hasPrice(s.model)),
       wait:
         d.bots()?.status(project).wait ?? (s.enabled ? 'nothing-new' : 'off'),
       off: d.store.setup(project).off,

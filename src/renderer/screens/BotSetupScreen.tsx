@@ -203,7 +203,14 @@ function Setup({
                     }}
                   >
                     {BOT_AGENTS.map((a) => (
-                      <option key={a} value={a}>
+                      <option
+                        key={a}
+                        value={a}
+                        // One that is not installed cannot be picked; the one in use stays shown.
+                        disabled={
+                          !!detected && !detected.agents[a].found && a !== agent
+                        }
+                      >
                         {BOT_AGENT_LABELS[a]}
                         {detected
                           ? detected.agents[a].found
