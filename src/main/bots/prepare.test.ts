@@ -118,7 +118,7 @@ describe('preparing a run folder', () => {
   });
   it('the repo is at origin, not at the local checkout', async () => {
     const other = path.join(path.dirname(repo), 'other');
-    git(path.dirname(repo), 'clone', '-q', 'origin.git', 'other');
+    git(path.dirname(repo), 'clone', '-q', '-b', 'main', 'origin.git', 'other');
     git(other, 'config', 'user.email', 't@t');
     git(other, 'config', 'user.name', 't');
     commitFile(other, 'pushed.ts', 'from a colleague\n');

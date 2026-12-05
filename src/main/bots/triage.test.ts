@@ -139,7 +139,12 @@ afterEach(async () => {
   fake = null;
   await server.close();
   cleanupTempRepos();
-  fs.rmSync(data, { recursive: true, force: true });
+  fs.rmSync(data, {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 200,
+  });
 });
 
 describe('one triage', () => {
