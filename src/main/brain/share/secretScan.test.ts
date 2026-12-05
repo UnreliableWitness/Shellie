@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitClient } from '../../services/GitClient';
+import { GIT_MISSING } from '../../services/gitBinary';
 import { treeSecretFiles, unsentSecretFile } from './secretScan';
 
 // real git, many subprocesses per test: slow under load and on the Windows runner
@@ -118,7 +119,7 @@ describe('unsentSecretFile', () => {
       unsentSecretFile(dir, `${base}..${tip}`, undefined, {
         git: path.join(dir, 'no-such-git'),
       }),
-    ).rejects.toThrow(/could not start/);
+    ).rejects.toThrow(GIT_MISSING);
     await expect(unsentSecretFile(dir, 'no-such-ref')).rejects.toThrow(
       /failed/,
     );
