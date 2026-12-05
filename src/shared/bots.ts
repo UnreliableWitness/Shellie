@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isBrainModel, isOpencodeModel, type BrainModel } from './brain';
 import { DreamLimitSchema, type DreamLimit } from './dreams';
 
 /** The title every bot session carries, so its usage is counted apart from tasks, brain jobs and dreams. */
@@ -124,6 +125,41 @@ export function parseBotPage(id: string, markdown: string): BotPageRead {
 
 export function renderBotPage(b: BotPage): string {
   return `---\nname: ${oneLine(b.name)}\nkind: ${b.kind}\nsince: ${b.since}\n---\n\n${b.job.trim()}\n`;
+}
+
+/**
+ * The agent and model a colleague's computer runs bots with, as one string in `BotsSettings.model`: an OpenCode
+ * `provider/model`, or `claude-code:<sonnet|opus|haiku>` for Claude Code. One string, so "tested" stays one comparison.
+ */
+export type BotAgent = 'claude' | 'opencode';
+export const BOT_AGENT_LABELS: Record<BotAgent, string> = {
+  claude: 'Claude Code',
+  opencode: 'OpenCode',
+};
+const CLAUDE_BOT = 'claude-code:';
+export const claudeBotModel = (model: BrainModel): string =>
+  `${CLAUDE_BOT}${model}`;
+/** The Claude Code model of a bot model string; null when it is an OpenCode one (or nothing valid). */
+export function claudeModelOf(model: string | null): BrainModel | null {
+  if (!model?.startsWith(CLAUDE_BOT)) return null;
+  const m = model.slice(CLAUDE_BOT.length);
+  return isBrainModel(m) ? m : null;
+}
+export const botAgentOf = (model: string | null): BotAgent =>
+  model?.startsWith(CLAUDE_BOT) ? 'claude' : 'opencode';
+/** A model a bot can run with: a Claude Code one or an OpenCode `provider/model`. */
+export const isBotModel = (model: string): boolean =>
+  model.startsWith(CLAUDE_BOT)
+    ? claudeModelOf(model) !== null
+    : isOpencodeModel(model);
+/** The model as a person reads it: "Claude Code · Sonnet", or OpenCode's own `provider/model`. */
+export function botModelLabel(model: string): string {
+  const c = claudeModelOf(model);
+  return c
+    ? `Claude Code · ${c[0].toUpperCase()}${c.slice(1)}`
+    : model.startsWith(CLAUDE_BOT)
+      ? 'Claude Code'
+      : model;
 }
 
 export const BotsSettingsSchema = z.object({

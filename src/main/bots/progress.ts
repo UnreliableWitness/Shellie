@@ -24,23 +24,45 @@ const where = (rel: string | null): 'brain' | 'code' | 'items' | null =>
           ? 'items'
           : null;
 
+type Line = {
+  type?: unknown;
+  /** OpenCode: one tool call a line. */
+  part?: { tool?: unknown; state?: { input?: Record<string, unknown> } };
+  /** Claude Code: a message whose content holds the tool calls. */
+  message?: { content?: unknown };
+};
+
+/** The tool call of a line, whichever agent printed it: the tool's name in lower case and what it was given. */
+function toolUseOf(
+  e: Line,
+): { tool: string; input: Record<string, unknown> } | null {
+  if (e.type === 'tool_use' && typeof e.part?.tool === 'string')
+    return { tool: e.part.tool, input: e.part.state?.input ?? {} };
+  if (e.type !== 'assistant' || !Array.isArray(e.message?.content)) return null;
+  const calls = (
+    e.message.content as { type?: unknown; name?: unknown; input?: unknown }[]
+  ).filter((c) => c?.type === 'tool_use' && typeof c.name === 'string');
+  const last = calls.at(-1);
+  return last
+    ? {
+        tool: (last.name as string).toLowerCase(),
+        input: (last.input ?? {}) as Record<string, unknown>,
+      }
+    : null;
+}
+
 export function stepOf(line: string): BotStep | null {
-  let e: {
-    type?: unknown;
-    part?: {
-      tool?: unknown;
-      state?: { input?: Record<string, unknown> };
-    };
-  };
+  let e: Line;
   try {
     e = JSON.parse(line) as typeof e;
   } catch {
     return null;
   }
-  if (e.type !== 'tool_use' || typeof e.part?.tool !== 'string') return null;
-  const input = e.part.state?.input ?? {};
-  const rel = inWork(input.filePath ?? input.path);
-  switch (e.part.tool) {
+  const used = toolUseOf(e);
+  if (!used) return null;
+  const { tool, input } = used;
+  const rel = inWork(input.filePath ?? input.file_path ?? input.path);
+  switch (tool) {
     case 'read': {
       if (rel === null) return null;
       if (rel === 'item.md')

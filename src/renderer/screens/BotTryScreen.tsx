@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { botModelLabel } from '../../shared/bots';
 import type { BotPick, BotRunView, BotsView } from '../../shared/botView';
 import { api } from '../api';
 import { BotAvatar } from '../components/bots/BotAvatar';
@@ -333,7 +334,7 @@ function Try({
                 <p className="muted small bot-where">
                   {[
                     `on #${r.itemId}`,
-                    r.model,
+                    botModelLabel(r.model),
                     r.tokens ? `${compact(r.tokens)} tokens` : null,
                     r.eur !== null ? eur(r.eur) : null,
                     took,

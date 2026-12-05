@@ -13,15 +13,16 @@ import { addOrigin, commitFile, makeRepo } from '../test-helpers/gitRepo';
 import { AzureDevOpsTracker } from '../trackers/AzureDevOpsTracker';
 import { BotStore } from './BotStore';
 import { botLimit } from './limit';
-import { botCall } from './opencodeBot';
+import { agentCall } from './agentCall';
 import { prepareRun } from './prepare';
 import { triageItem } from './triage';
 
 /**
- * One real Triage run: the real Azure DevOps test project, a real OpenCode model, the engine as the app runs it.
+ * One real Triage run: the real Azure DevOps test project, a real model, the engine as the app runs it.
  * Never part of the suite. On the owner's Mac (the token is read from the Keychain and never printed):
  *
  *   SHELLIE_REAL_BOT=opencode/big-pickle npx vitest run src/main/bots/realRun.test.ts
+ *   SHELLIE_REAL_BOT=claude-code:haiku npx vitest run src/main/bots/realRun.test.ts   (Claude Code)
  *
  * It creates one Issue, triages it, prints the comment and tags, and closes the item again (tag `bot-claim-check`).
  */
@@ -135,6 +136,7 @@ describe.skipIf(!MODEL)('a real Triage run', () => {
         job: BOT_KINDS.triage.defaultJob,
       };
       const lines: string[] = [];
+      let used: { tokens: number; eur: number | null } | null = null;
       let result;
       try {
         result = await triageItem(
@@ -151,16 +153,19 @@ describe.skipIf(!MODEL)('a real Triage run', () => {
                   ...o,
                 },
               ),
-            call: (o) =>
-              botCall(
+            call: async (o) => {
+              const r = await agentCall(
                 {
                   platform: createPlatform(),
                   run: runWithInput,
                   sessionModels: (sid) => reader.sessionModels(sid),
                 },
                 { project: 'real', ...o },
-              ),
-            usage: (a, b) => limit.between('real', a, b),
+              );
+              used = r.used;
+              return r;
+            },
+            usage: (a, b) => used ?? limit.between('real', a, b),
             workItemUrl: (n) => `${ORG}/${PROJECT}/_workitems/edit/${n}`,
             wait: async () => undefined,
             random: () => 0,
@@ -180,6 +185,16 @@ describe.skipIf(!MODEL)('a real Triage run', () => {
         const run = store.run('real', 'real-1');
         const after = await tracker.itemForBot(PROJECT, id);
         console.log(JSON.stringify(result));
+        // A passing run prints nothing through vitest: SHELLIE_REAL_BOT_OUT names a file for what it wrote.
+        if (process.env.SHELLIE_REAL_BOT_OUT)
+          fs.writeFileSync(
+            process.env.SHELLIE_REAL_BOT_OUT,
+            JSON.stringify(
+              { result, run, tags: after?.tags, events: lines.length },
+              null,
+              2,
+            ),
+          );
         console.log('--- comment ---\n' + (run?.comment ?? '(none)'));
         console.log('--- tags --- ' + JSON.stringify(after?.tags));
         console.log(

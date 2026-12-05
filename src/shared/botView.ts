@@ -94,6 +94,8 @@ export type BotsView = {
   /** The project has a brain, written by a newer Shellie than this one: `brain` is null and a new brain is no answer. */
   brainOutdated: boolean;
   settings: BotsSettings;
+  /** Whether Shellie has a price for the chosen model, so the limit can be in euros. */
+  euroLimitOffered: boolean;
   wait: BotWait;
   /** Why bots switched themselves off on this computer; null when they did not. */
   off: string | null;

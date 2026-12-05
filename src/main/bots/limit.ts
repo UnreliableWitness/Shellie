@@ -35,17 +35,33 @@ export function botUsage(
 export function botLimit(deps: {
   reader: Reader;
   priceEur?: Price;
+  /**
+   * What the project's Claude Code runs used between two moments. OpenCode's use is read from OpenCode's own
+   * database; Claude Code's is what each run reported when it ended.
+   */
+  claudeUsed?: (
+    project: string,
+    since: number,
+    until: number,
+  ) => { tokens: number; eur: number | null };
   /** The project's limit; null when bots are not set up for it. */
   limit: (project: string) => DreamLimit | null;
   now: () => number;
 }) {
   const price = deps.priceEur ?? priceDreamEur;
+  const between = (project: string, since: number, until: number) => {
+    const o = botUsage(deps.reader, price, project, since, until);
+    const c = deps.claudeUsed?.(project, since, until);
+    return c
+      ? {
+          tokens: o.tokens + c.tokens,
+          eur: o.eur === null || c.eur === null ? null : o.eur + c.eur,
+        }
+      : o;
+  };
   const usage = (project: string): DreamUsage => {
     const w = dayWindow(deps.now());
-    return {
-      day: w.day,
-      ...botUsage(deps.reader, price, project, w.since, w.until),
-    };
+    return { day: w.day, ...between(project, w.since, w.until) };
   };
   return {
     usage,
@@ -55,9 +71,7 @@ export function botLimit(deps: {
       return limit !== null && !overLimit(limit, usage(project));
     },
     /** What one run used: only one bot runs at a time, so the bot sessions of its minutes are its own. */
-    between(project: string, since: number, until: number) {
-      return botUsage(deps.reader, price, project, since, until);
-    },
+    between,
   };
 }
 export type BotLimitChecks = ReturnType<typeof botLimit>;

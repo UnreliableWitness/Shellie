@@ -1,5 +1,10 @@
 import path from 'node:path';
-import { botsOf, type BotsAll } from '../../shared/bots';
+import {
+  botAgentOf,
+  botsOf,
+  claudeModelOf,
+  type BotsAll,
+} from '../../shared/bots';
 import type { Connection, Repo } from '../../shared/types';
 import type { OpenCodeReader } from '../budget/openCode';
 import type { OpencodeModelList } from '../dreams/models';
@@ -11,7 +16,7 @@ import type { runWithInput } from '../services/prSummary';
 import type { Tracker } from '../trackers/Tracker';
 import type { BotStore } from './BotStore';
 import { botLimit } from './limit';
-import { botCall } from './opencodeBot';
+import { agentCall } from './agentCall';
 import { listBots } from './pages';
 import { prepareRun } from './prepare';
 import { startBotScheduler, type BotScheduler } from './scheduler';
@@ -52,7 +57,7 @@ export type StartBotsDeps = {
   store: BotStore;
   settings: { get(): { bots: BotsAll } };
   git: GitClient;
-  platform: Pick<Platform, 'opencodeCommand'>;
+  platform: Pick<Platform, 'opencodeCommand' | 'claudeCommand'>;
   run: typeof runWithInput;
   reader: Pick<OpenCodeReader, 'dreamTokens' | 'sessionModels'>;
   trackers: { tracker(connectionId: string): Tracker };
@@ -67,7 +72,9 @@ export type StartBotsDeps = {
   agentWorking: () => boolean;
   dreamRunning: () => boolean;
   changed: () => void;
-  /** A line of a run's output, as OpenCode prints it. */
+  /** Another command line than plain `claude` for a Claude Code run (a fake in tests). */
+  claudeBase?: string;
+  /** A line of a run's output, as the agent prints it. */
   onLine?: (project: string, runId: string, line: string) => void;
   every?: (ms: number, fn: () => Promise<void>) => () => void;
 };
@@ -89,6 +96,19 @@ export async function startBots(d: StartBotsDeps): Promise<
     limit: (project) => {
       const s = settingsOf(project);
       return s.enabled ? s.limit : null;
+    },
+    claudeUsed: (project, since, until) => {
+      let tokens = 0;
+      let eur: number | null = 0;
+      for (const r of d.store.runs(project)) {
+        if (botAgentOf(r.model) !== 'claude') continue;
+        const at = Date.parse(r.startedAt);
+        if (!(at >= since && at < until)) continue;
+        tokens += r.tokens ?? 0;
+        // A run that ended without saying what it cost used nothing that is known.
+        if (r.tokens) eur = eur === null || r.eur === null ? null : eur + r.eur;
+      }
+      return { tokens, eur };
     },
     now: Date.now,
   });
@@ -112,6 +132,7 @@ export async function startBots(d: StartBotsDeps): Promise<
     const t = tracker(project);
     if (!conn || !t)
       throw new Error('The Azure DevOps connection is not there');
+    let claudeUsed: { tokens: number; eur: number | null } | null = null;
     return {
       tracker: t,
       store: d.store,
@@ -131,16 +152,22 @@ export async function startBots(d: StartBotsDeps): Promise<
           },
         );
       },
-      call: (o) =>
-        botCall(
+      call: async (o) => {
+        const r = await agentCall(
           {
             platform: d.platform,
             run: d.run,
             sessionModels: (id) => d.reader.sessionModels(id),
+            ...(d.claudeBase ? { claudeBase: d.claudeBase } : {}),
           },
           { project, ...o },
-        ),
-      usage: (since, until) => limit.between(project, since, until),
+        );
+        claudeUsed = r.used;
+        return r;
+      },
+      // A Claude Code run says what it used when it ends; OpenCode's is read from its database by the minutes.
+      usage: (since, until) =>
+        claudeUsed ?? limit.between(project, since, until),
       workItemUrl: (id) =>
         `${conn.organizationUrl}/${encodeURIComponent(conn.project)}/_workitems/edit/${id}`,
       wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -171,6 +198,8 @@ export async function startBots(d: StartBotsDeps): Promise<
     listBots: (brainDir) => listBots(d.git, brainDir),
     tracker,
     modelKnown: (model) => {
+      // Claude Code's three are always there; whether Claude Code itself is shows when a run starts.
+      if (botAgentOf(model) === 'claude') return claudeModelOf(model) !== null;
       const list = d.models.known();
       // Not asked yet in this session: ask, and the next minute knows.
       if (list === null) void d.models.get().catch(() => null);

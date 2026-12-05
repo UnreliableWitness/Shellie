@@ -226,6 +226,35 @@ describe('the daily limit of bots', () => {
     expect(seen).toEqual(['Shellie bot c1:']);
     expect(l.hasRoom('c1')).toBe(true);
   });
+  it('adds what the Claude Code runs of the day reported', () => {
+    const windows: [number, number][] = [];
+    const l = botLimit({
+      reader: reader(1200),
+      limit: () => ({ kind: 'tokens', perDay: 5000 }),
+      now: () => at,
+      priceEur: () => 0.01,
+      claudeUsed: (_p, since, until) => {
+        windows.push([since, until]);
+        return { tokens: 3800, eur: 0.2 };
+      },
+    });
+    expect(l.usage('c1')).toMatchObject({ tokens: 5000 });
+    expect(l.usage('c1').eur).toBeCloseTo(0.21);
+    expect(l.hasRoom('c1')).toBe(false);
+    expect(windows[0][0]).toBeLessThanOrEqual(at);
+    expect(windows[0][1]).toBeGreaterThan(at);
+    // A Claude Code run without a known price leaves the day's euros unknown.
+    expect(
+      botLimit({
+        reader: reader(0),
+        limit: () => null,
+        now: () => at,
+        priceEur: () => 0,
+        claudeUsed: () => ({ tokens: 10, eur: null }),
+      }).usage('c1').eur,
+    ).toBeNull();
+  });
+
   it('has no room at the limit, or without settings', () => {
     const at5000 = botLimit({
       reader: reader(5000),

@@ -42,14 +42,86 @@ export function botArgs(model: string, project: string): string[] {
  * whole `timeoutMs` and the item took the blame.
  */
 export const QUIET_MS = 4 * 60_000;
-export const WENT_QUIET =
-  'OpenCode went quiet: the model may be unreachable or out of usage';
+export const wentQuietOf = (agent: string): string =>
+  `${agent} went quiet: the model may be unreachable or out of usage`;
+export const WENT_QUIET = wentQuietOf('OpenCode');
 
 /** A bot run that did not end well: `stopped` when it was told to stop, else a plain reason. */
 export class BotCallFailed extends Error {
   constructor(readonly reason: string) {
     super(reason);
   }
+}
+
+/**
+ * One agent process of a bot run, whichever agent: ended when told to stop, when it runs out of time, and when it
+ * says nothing for `quietMs`. Gives its output, or throws `BotCallFailed` (`stopped` when it was told to stop).
+ */
+export async function botProcess(
+  /** It MUST kill the process when `signal` aborts (`runWithInput` does). */
+  run: typeof runWithInput,
+  cmd: Parameters<typeof runWithInput>[0],
+  env: Record<string, string>,
+  agent: string,
+  o: {
+    work: string;
+    prompt: string;
+    timeoutMs: number;
+    quietMs?: number;
+    signal: AbortSignal;
+    onLine?: (line: string) => void;
+  },
+): Promise<string> {
+  // Told to stop, or quiet for too long: either ends the process.
+  const ending = new AbortController();
+  const stop = () => ending.abort();
+  o.signal.addEventListener('abort', stop, { once: true });
+  if (o.signal.aborted) stop();
+  let wentQuiet = false;
+  const quietMs = o.quietMs ?? QUIET_MS;
+  let quiet: ReturnType<typeof setTimeout> | undefined;
+  const heard = () => {
+    clearTimeout(quiet);
+    quiet = setTimeout(() => {
+      wentQuiet = true;
+      stop();
+    }, quietMs);
+  };
+  heard();
+  const running = run(
+    { ...cmd, env },
+    {
+      cwd: o.work,
+      input: o.prompt,
+      timeoutMs: o.timeoutMs,
+      env,
+      signal: ending.signal,
+      onLine: (line) => {
+        heard();
+        o.onLine?.(line);
+      },
+    },
+  );
+  let stdout: string;
+  try {
+    stdout = await abortable(running, ending.signal);
+  } catch (e) {
+    if (wentQuiet && !o.signal.aborted) {
+      await settledWithin(running, RUN_GRACE_MS);
+      throw new BotCallFailed(wentQuietOf(agent));
+    }
+    if (o.signal.aborted) {
+      // Give the process time to end before its folder is used again.
+      await settledWithin(running, RUN_GRACE_MS);
+      throw new BotCallFailed('stopped');
+    }
+    throw new BotCallFailed(runReason(e, o.timeoutMs));
+  } finally {
+    clearTimeout(quiet);
+    o.signal.removeEventListener('abort', stop);
+  }
+  if (o.signal.aborted) throw new BotCallFailed('stopped');
+  return stdout;
 }
 
 export async function botCall(
@@ -83,55 +155,7 @@ export async function botCall(
     dataDir: o.out,
     readOnlyWorktree: true,
   });
-  // Told to stop, or quiet for too long: either ends the process.
-  const ending = new AbortController();
-  const stop = () => ending.abort();
-  o.signal.addEventListener('abort', stop, { once: true });
-  if (o.signal.aborted) stop();
-  let wentQuiet = false;
-  const quietMs = o.quietMs ?? QUIET_MS;
-  let quiet: ReturnType<typeof setTimeout> | undefined;
-  const heard = () => {
-    clearTimeout(quiet);
-    quiet = setTimeout(() => {
-      wentQuiet = true;
-      stop();
-    }, quietMs);
-  };
-  heard();
-  const running = d.run(
-    { ...cmd, env },
-    {
-      cwd: o.work,
-      input: o.prompt,
-      timeoutMs: o.timeoutMs,
-      env,
-      signal: ending.signal,
-      onLine: (line) => {
-        heard();
-        o.onLine?.(line);
-      },
-    },
-  );
-  let stdout: string;
-  try {
-    stdout = await abortable(running, ending.signal);
-  } catch (e) {
-    if (wentQuiet && !o.signal.aborted) {
-      await settledWithin(running, RUN_GRACE_MS);
-      throw new BotCallFailed(WENT_QUIET);
-    }
-    if (o.signal.aborted) {
-      // Give the process time to end before its folder is used again.
-      await settledWithin(running, RUN_GRACE_MS);
-      throw new BotCallFailed('stopped');
-    }
-    throw new BotCallFailed(runReason(e, o.timeoutMs));
-  } finally {
-    clearTimeout(quiet);
-    o.signal.removeEventListener('abort', stop);
-  }
-  if (o.signal.aborted) throw new BotCallFailed('stopped');
+  const stdout = await botProcess(d.run, cmd, env, 'OpenCode', o);
   let sessionId: string | null;
   try {
     sessionId = sessionOf(stdout);

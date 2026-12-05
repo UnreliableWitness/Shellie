@@ -1,7 +1,9 @@
 import {
   BOT_KINDS,
   botGrant,
+  botAgentOf,
   botsOf,
+  isBotModel,
   BotsSettingsSchema,
   type BotPage,
   type BotsAll,
@@ -25,7 +27,6 @@ import {
   type BotsView,
   type BotTeam,
 } from '../../shared/botView';
-import { isOpencodeModel } from '../../shared/brain';
 import type { DreamUsage } from '../../shared/dreams';
 import type { Handlers } from '../../shared/ipc';
 import type { Connection } from '../../shared/types';
@@ -34,6 +35,7 @@ import type { GitClient } from '../services/GitClient';
 import type { Tracker } from '../trackers/Tracker';
 import type { BotRun, BotStore } from './BotStore';
 import { listBots, readRunners, saveBot, setRunner } from './pages';
+import { hasPrice } from '../dreams/limit';
 import { stepOf } from './progress';
 import type { Bots } from './startBots';
 
@@ -283,6 +285,10 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         : null,
       brainOutdated: !brain && (d.brainOutdated?.(project) ?? false),
       settings: s,
+      // Claude's three families are all priced; a run of a model without a price counts as over a euro limit.
+      euroLimitOffered:
+        s.model !== null &&
+        (botAgentOf(s.model) === 'claude' || hasPrice(s.model)),
       wait:
         d.bots()?.status(project).wait ?? (s.enabled ? 'nothing-new' : 'off'),
       off: d.store.setup(project).off,
@@ -405,10 +411,10 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
 
     'bot:test': async (project, model) => {
       connectionOf(project);
-      if (typeof model !== 'string' || !isOpencodeModel(model))
+      if (typeof model !== 'string' || !isBotModel(model))
         return {
           ok: false,
-          message: `${String(model)} is not available in OpenCode`,
+          message: `${String(model)} is not a model a bot can run with`,
         };
       const failure = await d.testModel(model, project);
       if (failure) return { ok: false, message: failure.message };
