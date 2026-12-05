@@ -61,6 +61,8 @@ import {
 import { onBrainGitIdle } from './main/brain/gitMutex';
 import { getInstallId } from './main/installId';
 import { startBrainScheduler } from './main/brain/scheduler';
+import { BotStore } from './main/bots/BotStore';
+import { botRunsFor, startBots, type Bots } from './main/bots/startBots';
 import { DreamStore } from './main/dreams/DreamStore';
 import type { DreamScheduler } from './main/dreams/scheduler';
 import {
@@ -484,6 +486,10 @@ let stopBrains: () => void = () => {};
 let dreams: DreamScheduler | null = null;
 /** Set on quit: the running dream's bounded wait (at most 3 s); the next launch's sweep removes what is left. */
 let dreamsQuit: Promise<void> | null = null;
+/** The bots of this computer, once started; null before (or when they could not start). */
+let bots: Bots | null = null;
+/** Set on quit while a bot runs: its stop and the release of its claim, waited for at most 3 s; the next launch releases what is left. */
+let botsQuit: Promise<void> | null = null;
 /** When the pulse last refreshed (set where the handlers are made). */
 let pulseLastRefreshAt: () => number | null = () => null;
 /** The pull requests of the tasks as the pulse last saw them (set where the handlers are made). */
@@ -777,6 +783,8 @@ async function boot(): Promise<void> {
     /** Every dream's worktree, data and hooks: the runner makes them here and the ledger knows them by it. */
     const dreamsDir = path.join(userData, 'dreams');
     const dreamStore = new DreamStore(userData);
+    /** What bots did on this computer; loaded when they start, read by the ledger to put a bot's cost on its work item. */
+    const botStore = new BotStore(userData);
     /** Secrets at rest (tokens, the cost server key) go through Electron's safeStorage. */
     const secretCrypto = safeCrypto(safeStorage);
     const connections = new ConnectionStore(
@@ -1239,6 +1247,8 @@ async function boot(): Promise<void> {
           })),
           // Dream worktrees: their usage is a dream's, never a task's or a brain's.
           dreamsDir,
+          // A bot's run folder: its usage is the bot's, on its work item, and stays on this computer.
+          botRunsFor(botStore, userData),
         ),
       isBillable: (taskId, sessionId) => usage.isBillable(taskId, sessionId),
       billableVersion: () => usage.billableVersion(),
@@ -1869,6 +1879,8 @@ async function boot(): Promise<void> {
     powerMonitor.on('lock-screen', () => tracker.suspend());
     powerMonitor.on('suspend', () => tracker.suspend());
     powerMonitor.on('suspend', () => dreams?.suspend());
+    // A sleeping computer gives its item back, so another colleague's computer can take it.
+    powerMonitor.on('suspend', () => bots?.suspend());
     powerMonitor.on('unlock-screen', () => tracker.resume());
     powerMonitor.on('resume', () => tracker.resume());
     stopTime = () => {
@@ -2036,6 +2048,47 @@ async function boot(): Promise<void> {
           dreams = s;
         },
         (err) => console.error('[dreams] the scheduler did not start', err),
+      );
+      // Bots: off for every project until a colleague switches them on, and then nothing runs while a dream does.
+      startBots({
+        userData,
+        store: botStore,
+        settings,
+        git,
+        platform,
+        run: (cmd, o) => ptyHost.run(cmd, o),
+        reader: openCodeSessions,
+        trackers: new TrackerRegistry(connections, timedFetch(telemetry)),
+        connections: () => connections.list(),
+        repos: () => repos.list(),
+        brainOf: (connectionId) => {
+          const b = taskBrainOf(brains, connectionId, null, (id) =>
+            connectionProject(connections, id),
+          );
+          return b && !shellieOutdated(b) ? { dir: b.path } : null;
+        },
+        configBase: async (p) =>
+          (
+            await loadEffectiveConfig(
+              p,
+              { repos: () => repos.list(), tasks: () => store.state.tasks },
+              { lenient: true },
+            )
+          ).base,
+        models: dreamModels,
+        onBattery: () => powerMonitor.isOnBatteryPower(),
+        agentWorking: () =>
+          taskAgentWorking(
+            store.state.tasks,
+            (id) => tabActivity.view(id)?.state ?? null,
+          ),
+        dreamRunning: () => (dreams?.runningDream() ?? null) !== null,
+        changed: () => broadcast('bot:changed', {}),
+      }).then(
+        (b) => {
+          bots = b;
+        },
+        (err) => console.error('[bots] the scheduler did not start', err),
       );
       void settleHooks
         .resume()
@@ -2339,6 +2392,9 @@ app.on('before-quit', (e) => {
   // A running dream is stopped as on suspend; will-quit waits for it, at most 3 s.
   dreamsQuit ??= dreams?.quit(3000) ?? null;
   dreams?.stop();
+  // A running bot is stopped and gives its item back; one that is not running just stops looking.
+  botsQuit ??= bots?.running() ? bots.quit() : null;
+  bots?.stop();
   stopTime();
   docsWatcher.stopAll();
   gitDirWatcher.stopAll();
@@ -2360,7 +2416,11 @@ app.on('will-quit', (e) => {
   const sendTelemetry = telemetry !== NoopTelemetry;
   if (
     quitHeld ||
-    (!sendTelemetry && timeWrites.size === 0 && !dreamsQuit && !terminalsQuit)
+    (!sendTelemetry &&
+      timeWrites.size === 0 &&
+      !dreamsQuit &&
+      !botsQuit &&
+      !terminalsQuit)
   )
     return;
   quitHeld = true;
@@ -2375,8 +2435,9 @@ app.on('will-quit', (e) => {
       ...timeWrites,
       ...(sendTelemetry ? [telemetry.flush()] : []),
       ...(dreamsQuit ? [dreamsQuit] : []),
+      ...(botsQuit ? [botsQuit] : []),
       ...(terminalsQuit ? [terminalsQuit] : []),
     ]),
-    sleep(dreamsQuit || terminalsQuit ? 3000 : 2000),
+    sleep(dreamsQuit || botsQuit || terminalsQuit ? 3000 : 2000),
   ]).finally(() => app.exit(0));
 });

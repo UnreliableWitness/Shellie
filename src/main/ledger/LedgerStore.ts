@@ -23,9 +23,11 @@ const canonical = (v: unknown): string =>
 
 /** How long sent marks may wait in memory before `sent.json` is written. */
 const SENT_WRITE_MS = 5000;
-/** Brain and dream records stay on this machine: only task, repo and unattributed records are invoiced. */
+/** Brain, dream and bot records stay on this machine: only task, repo and unattributed records are invoiced. */
 const isLocalOnly = (r: CostRecord | undefined): boolean =>
-  r?.attribution.level === 'brain' || r?.attribution.level === 'dream';
+  r?.attribution.level === 'brain' ||
+  r?.attribution.level === 'dream' ||
+  r?.attribution.level === 'bot';
 
 const hashOf = (r: CostRecord): string =>
   createHash('sha1').update(canonical(r)).digest('hex');

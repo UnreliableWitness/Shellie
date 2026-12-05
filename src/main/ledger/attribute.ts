@@ -51,6 +51,21 @@ export type AttributionContext = {
   dreamsDirs: string[];
   /** Repo id → repo name, for the repo id in a dream worktree's path. */
   dreamRepos: Map<string, string>;
+  /** Where bots run (`<botsDir>/<connectionId>/work`), as given and as its real path; empty when unknown. */
+  botsDirs: string[];
+  /** Connection id → where its bots' cost is shown. */
+  botProjects: Map<string, { organization: string; project: string }>;
+  botRunOf: BotRuns['runOf'];
+};
+
+/** The bots folder and the runs made in it. */
+export type BotRuns = {
+  dir: string;
+  /** The run of a session in a project (connection id); null when no run is known for it (yet). */
+  runOf: (
+    connectionId: string,
+    sessionId: string,
+  ) => { bot: string; itemId: number; itemTitle: string } | null;
 };
 
 const workItemNumber = (id: string | undefined): number | null => {
@@ -68,6 +83,8 @@ export function attributionContext(
   brains: BrainCtx[] = [],
   /** The folder of dream worktrees; usage inside it is a dream's, whatever else its path matches. */
   dreamsDir = '',
+  /** Where bots run; usage inside it is a bot's, whatever else its path matches. */
+  bots: BotRuns | null = null,
 ): AttributionContext {
   const repoById = new Map(repos.map((r) => [r.id, r]));
   const connById = new Map(connections.map((c) => [c.id, c]));
@@ -126,12 +143,14 @@ export function attributionContext(
   const bySession = new Map<string, TaskCtx>();
   for (const t of taskCtx) for (const s of t.sessions) bySession.set(s, t);
   const dreamsDirs = dreamsDir === '' ? [] : bothPaths(dreamsDir);
+  const botsDirs = bots ? bothPaths(bots.dir) : [];
   return {
     key: JSON.stringify([
       taskCtx,
       repoCtx,
       brains,
       dreamsDirs,
+      botsDirs,
       repos.map((r) => [r.id, r.name]),
     ]),
     tasks: taskCtx,
@@ -141,6 +160,14 @@ export function attributionContext(
     brains: new Map(brains.map((b) => [b.id, b])),
     dreamsDirs,
     dreamRepos: new Map(repos.map((r) => [r.id, r.name])),
+    botsDirs,
+    botProjects: new Map(
+      connections.map((c) => [
+        c.id,
+        { organization: c.organizationUrl, project: c.project },
+      ]),
+    ),
+    botRunOf: bots?.runOf ?? (() => null),
   };
 }
 
@@ -255,11 +282,33 @@ function dreamRepo(root: string, cwd: string, ctx: AttributionContext): string {
   return ctx.dreamRepos.get(id) ?? '';
 }
 
-/** A dream worktree, else a `brain:` task id, else task (see taskOf), else brain by folder, else repo by folder, else none. */
+/** A record made in the bots folder, as the bot's run on its work item; null when it ran elsewhere. */
+function botOf(r: BudgetRecord, ctx: AttributionContext): Attribution | null {
+  const cwd = r.cwd;
+  if (!cwd) return null;
+  const root = ctx.botsDirs.find((d) => isInside(d, cwd));
+  if (root === undefined) return null;
+  const connectionId =
+    path.relative(root, path.resolve(cwd)).split(/[\\/]/)[0] ?? '';
+  const where = ctx.botProjects.get(connectionId);
+  const run = ctx.botRunOf(connectionId, r.sessionId);
+  return {
+    level: 'bot',
+    organization: where?.organization ?? '',
+    project: where?.project ?? '',
+    bot: run?.bot ?? '',
+    workItemId: run?.itemId ?? null,
+    workItemTitle: run?.itemTitle ?? null,
+  };
+}
+
+/** A bot's run folder, else a dream worktree, else a `brain:` task id, else task (see taskOf), else brain by folder, else repo by folder, else none. */
 export function attribute(
   r: BudgetRecord,
   ctx: AttributionContext,
 ): Attribution {
+  const bot = botOf(r, ctx);
+  if (bot) return bot;
   const dreams = dreamRoot(r, ctx);
   if (dreams !== null)
     return { level: 'dream', repo: dreamRepo(dreams, r.cwd!, ctx) };
@@ -286,9 +335,14 @@ export function attribute(
   return { level: 'none' };
 }
 
-/** Whether `next` may replace the stored attribution `prev`: only a higher level, or a repo that got its connection. Task, brain and dream level are frozen. */
+/** Whether `next` may replace the stored attribution `prev`: only a higher level, or a repo that got its connection. Task, brain, dream and bot level are frozen. */
 export function raises(prev: Attribution, next: Attribution): boolean {
-  if (prev.level === 'task' || prev.level === 'brain' || prev.level === 'dream')
+  if (
+    prev.level === 'task' ||
+    prev.level === 'brain' ||
+    prev.level === 'dream' ||
+    prev.level === 'bot'
+  )
     return false;
   if (LEVEL_RANK[next.level] > LEVEL_RANK[prev.level]) return true;
   return (

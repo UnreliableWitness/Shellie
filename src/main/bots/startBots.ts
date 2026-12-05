@@ -1,0 +1,205 @@
+import path from 'node:path';
+import { botsOf, type BotsAll } from '../../shared/bots';
+import type { Connection, Repo } from '../../shared/types';
+import type { OpenCodeReader } from '../budget/openCode';
+import type { OpencodeModelList } from '../dreams/models';
+import type { BotRuns } from '../ledger/attribute';
+import type { Platform } from '../platform/Platform';
+import { targetBranch } from '../services/azureRepos';
+import type { GitClient } from '../services/GitClient';
+import type { runWithInput } from '../services/prSummary';
+import type { Tracker } from '../trackers/Tracker';
+import type { BotStore } from './BotStore';
+import { botLimit } from './limit';
+import { botCall } from './opencodeBot';
+import { listBots } from './pages';
+import { prepareRun } from './prepare';
+import { startBotScheduler, type BotScheduler } from './scheduler';
+import {
+  postTry,
+  releaseOwnClaims,
+  triageItem,
+  tryItem,
+  type TriageDeps,
+} from './triage';
+
+/** Where bots run: `<userData>/bots/<connectionId>/{work,out}`. The ledger knows a bot's usage by this folder. */
+export const botsDirOf = (userData: string): string =>
+  path.join(userData, 'bots');
+
+/** What the ledger asks about bot runs: the run of a session, else the project's run that is going now. */
+export function botRunsFor(store: BotStore, userData: string): BotRuns {
+  return {
+    dir: botsDirOf(userData),
+    runOf: (connectionId, sessionId) => {
+      const known = store.bySession(sessionId);
+      // Usage is read while the run goes, before its session is stored: one bot runs at a time, so it is that run's.
+      const run =
+        known?.project === connectionId
+          ? known.run
+          : known
+            ? null
+            : store.unfinished().find((u) => u.project === connectionId)?.run;
+      return run
+        ? { bot: run.botId, itemId: run.itemId, itemTitle: run.itemTitle }
+        : null;
+    },
+  };
+}
+
+export type StartBotsDeps = {
+  userData: string;
+  store: BotStore;
+  settings: { get(): { bots: BotsAll } };
+  git: GitClient;
+  platform: Pick<Platform, 'opencodeCommand'>;
+  run: typeof runWithInput;
+  reader: Pick<OpenCodeReader, 'dreamTokens' | 'sessionModels'>;
+  trackers: { tracker(connectionId: string): Tracker };
+  connections: () => Connection[];
+  repos: () => Repo[];
+  /** The project's brain; null when it has none this Shellie can use. */
+  brainOf: (connectionId: string) => { dir: string } | null;
+  /** The base branch a repo's config names. */
+  configBase: (repoPath: string) => Promise<string>;
+  models: Pick<OpencodeModelList, 'known' | 'get'>;
+  onBattery: () => boolean;
+  agentWorking: () => boolean;
+  dreamRunning: () => boolean;
+  changed: () => void;
+  every?: (ms: number, fn: () => Promise<void>) => () => void;
+};
+
+/**
+ * The bots of this computer, built from the app's services. Nothing runs, and nothing is asked of Azure DevOps,
+ * OpenCode or git, for a project whose bots the colleague has not switched on.
+ */
+export async function startBots(d: StartBotsDeps): Promise<
+  BotScheduler & {
+    postTry: (project: string, runId: string) => ReturnType<typeof postTry>;
+  }
+> {
+  await d.store.load();
+  const settingsOf = (project: string) =>
+    botsOf(d.settings.get().bots, project);
+  const limit = botLimit({
+    reader: d.reader,
+    limit: (project) => {
+      const s = settingsOf(project);
+      return s.enabled ? s.limit : null;
+    },
+    now: Date.now,
+  });
+  const connection = (project: string) =>
+    d.connections().find((c) => c.id === project) ?? null;
+  const tracker = (project: string) => {
+    try {
+      return d.trackers.tracker(project);
+    } catch {
+      return null;
+    }
+  };
+  const baseBranch = async (repo: { path: string }) =>
+    targetBranch(
+      await d.configBase(repo.path),
+      await d.git.remotes(repo.path).catch(() => []),
+    );
+  let n = 0;
+  const triageDeps = (project: string): TriageDeps => {
+    const conn = connection(project);
+    const t = tracker(project);
+    if (!conn || !t)
+      throw new Error('The Azure DevOps connection is not there');
+    return {
+      tracker: t,
+      store: d.store,
+      prepare: (o) => {
+        const brain = d.brainOf(project);
+        if (!brain) throw new Error('The project has no brain');
+        return prepareRun(
+          { git: d.git, baseBranch },
+          {
+            root: path.join(botsDirOf(d.userData), project),
+            brainDir: brain.dir,
+            repos: d
+              .repos()
+              .filter((r) => r.connectionId === project)
+              .map((r) => ({ name: r.name, path: r.path })),
+            ...o,
+          },
+        );
+      },
+      call: (o) =>
+        botCall(
+          {
+            platform: d.platform,
+            run: d.run,
+            sessionModels: (id) => d.reader.sessionModels(id),
+          },
+          { project, ...o },
+        ),
+      usage: (since, until) => limit.between(project, since, until),
+      workItemUrl: (id) =>
+        `${conn.organizationUrl}/${encodeURIComponent(conn.project)}/_workitems/edit/${id}`,
+      wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      random: Math.random,
+      now: Date.now,
+      newId: () => `${Date.now().toString(36)}-${(n += 1).toString(36)}`,
+    };
+  };
+
+  const scheduler = startBotScheduler({
+    settings: () => d.settings.get().bots,
+    store: d.store,
+    project: (project) => {
+      const conn = connection(project);
+      return conn
+        ? {
+            adoProject: conn.project,
+            brainDir: d.brainOf(project)?.dir ?? null,
+          }
+        : null;
+    },
+    listBots: (brainDir) => listBots(d.git, brainDir),
+    tracker,
+    modelKnown: (model) => {
+      const list = d.models.known();
+      // Not asked yet in this session: ask, and the next minute knows.
+      if (list === null) void d.models.get().catch(() => null);
+      return list?.includes(model) ?? false;
+    },
+    hasRoom: (project) => limit.hasRoom(project),
+    agentWorking: d.agentWorking,
+    onBattery: d.onBattery,
+    dreamRunning: d.dreamRunning,
+    triage: (job) => triageItem(triageDeps(job.project), job),
+    tryItem: (job) => tryItem(triageDeps(job.project), job),
+    releaseOwnClaims: (o) => releaseOwnClaims(triageDeps(o.project), o),
+    now: Date.now,
+    every:
+      d.every ??
+      ((ms, fn) => {
+        const timer = setInterval(() => void fn(), ms);
+        timer.unref();
+        return () => clearInterval(timer);
+      }),
+    changed: d.changed,
+  });
+  return {
+    ...scheduler,
+    postTry: (project, runId) => {
+      const conn = connection(project);
+      if (!conn)
+        return Promise.resolve({
+          ok: false as const,
+          reason: 'The Azure DevOps connection is not there',
+        });
+      return postTry(triageDeps(project), {
+        project,
+        adoProject: conn.project,
+        runId,
+      });
+    },
+  };
+}
+export type Bots = Awaited<ReturnType<typeof startBots>>;

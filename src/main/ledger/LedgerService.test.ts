@@ -82,6 +82,8 @@ function setup(
     versioned?: boolean;
     /** The dreams folder, as main passes it. */
     dreamsDir?: string;
+    /** The bots folder and its runs, as main passes them. */
+    bots?: Parameters<typeof attributionContext>[6];
   } = {},
 ) {
   const state = {
@@ -131,6 +133,7 @@ function setup(
         (id) => state.usageSessions[id] ?? [],
         state.brains,
         o.dreamsDir,
+        o.bots,
       ),
     isBillable: (taskId, sessionId) =>
       !state.notBillable.has(`${taskId}/${sessionId}`),
@@ -189,6 +192,34 @@ describe('LedgerService', () => {
     });
     expect(s.store.dirty(10)).toEqual([]);
     expect(s.store.dirtyCount()).toBe(0);
+  });
+  it('a bot record is not billable and never sent, on its work item', async () => {
+    const bots = path.join(await fs.realpath(dir), 'bots');
+    await fs.mkdir(path.join(bots, 'c1', 'work'), { recursive: true });
+    const s = setup({
+      openCode: [
+        [
+          rec({
+            id: 'oc:bot',
+            tool: 'opencode',
+            sessionId: 'ses_bot',
+            cwd: path.join(bots, 'c1', 'work'),
+          }),
+        ],
+      ],
+      bots: {
+        dir: bots,
+        runOf: () => ({ bot: 'triage', itemId: 7, itemTitle: 'Export fails' }),
+      },
+    });
+    await s.svc.pass();
+    const stored = s.store.get('oc:bot')!;
+    expect(stored.attribution).toMatchObject({ level: 'bot', workItemId: 7 });
+    expect(stored.billable).toBe(false);
+    expect(s.store.dirty(10)).toEqual([]);
+    // A later pass, with the run forgotten, leaves the record as it is.
+    await s.svc.pass();
+    expect(s.store.get('oc:bot')!.attribution).toEqual(stored.attribution);
   });
   it('counts a brain transcript record by cwd: brain level, not billable, not dirty', async () => {
     const s = setup({ claude: [[rec({ cwd: '/brains/shop/notes' })]] });
@@ -732,6 +763,7 @@ describe('LedgerService', () => {
     expect(name).toBe('ledger.records');
     expect(Object.keys(props).sort()).toEqual(
       [
+        'bot',
         'brain',
         'claudeCode',
         'copilotCli',

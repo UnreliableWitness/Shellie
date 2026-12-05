@@ -198,6 +198,7 @@ export class LedgerService {
     if (
       a.level === 'brain' ||
       a.level === 'dream' ||
+      a.level === 'bot' ||
       isBrainRecord(asBudget(r, i), ctx)
     )
       return false;
@@ -366,7 +367,8 @@ export class LedgerService {
         reattribute &&
         prev.attribution.level !== 'task' &&
         prev.attribution.level !== 'brain' &&
-        prev.attribution.level !== 'dream'
+        prev.attribution.level !== 'dream' &&
+        prev.attribution.level !== 'bot'
       ) {
         const a = attribute(asBudget(prev, input), ctx);
         if (raises(prev.attribution, a)) rec = { ...rec, attribution: a };
@@ -448,6 +450,7 @@ export class LedgerService {
       repo: 0,
       brain: 0,
       dream: 0,
+      bot: 0,
       none: 0,
     };
     for (const r of this.d.store.all()) {

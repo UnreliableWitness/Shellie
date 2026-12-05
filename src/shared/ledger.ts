@@ -29,6 +29,19 @@ export type Attribution =
       level: 'dream';
       repo: string;
     }
+  | {
+      /**
+       * A bot's run on a work item (unattended, on the colleague's own subscription): shown on the work item, never a
+       * task's, a brain's or a customer's cost, never sent. `bot` is '' and the item null for a run not known yet;
+       * the organization and project are '' when the connection is gone.
+       */
+      level: 'bot';
+      organization: string;
+      project: string;
+      bot: string;
+      workItemId: number | null;
+      workItemTitle: string | null;
+    }
   | { level: 'none' };
 
 /** One AI request: tokens, list-price cost and who/what it belongs to. */
@@ -50,11 +63,12 @@ export type CostRecord = BudgetTokens & {
   shellieVersion: string;
 };
 
-/** Attribution only goes up: none, repo, task (a brain and a dream rank with task). */
+/** Attribution only goes up: none, repo, task (a brain, a dream and a bot rank with task). */
 export const LEVEL_RANK = {
   none: 0,
   repo: 1,
   task: 2,
   brain: 2,
   dream: 2,
+  bot: 2,
 } as const;

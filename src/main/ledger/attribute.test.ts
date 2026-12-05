@@ -552,3 +552,100 @@ describe('dream records', () => {
     ).toBe(true);
   });
 });
+
+describe('bot records', () => {
+  const run = { bot: 'triage', itemId: 7, itemTitle: 'Export fails' };
+  const ctx = (
+    runOf: (connectionId: string, sessionId: string) => typeof run | null = (
+      c,
+      sid,
+    ) => (c === 'c1' && sid === 'ses_bot' ? run : null),
+  ) =>
+    attributionContext(
+      [task({ id: 't1', worktreePath: '/data/bots/c1/work/repos/web' })],
+      [repos[0]!, repo('r9', 'inside', '/data/bots/c1/work/repos/web', 'c2')],
+      connections,
+      () => [],
+      [],
+      '/data/dreams',
+      { dir: '/data/bots', runOf },
+    );
+  it("a record of a bot's session is the bot's, on its work item", () => {
+    const r = rec({
+      tool: 'opencode',
+      sessionId: 'ses_bot',
+      cwd: '/data/bots/c1/work',
+    });
+    expect(attribute(r, ctx())).toEqual({
+      level: 'bot',
+      organization: 'https://dev.azure.com/acme',
+      project: 'Shop',
+      bot: 'triage',
+      workItemId: 7,
+      workItemTitle: 'Export fails',
+    });
+  });
+  it('the bots folder wins over a task or repo that has a path inside it', () => {
+    const r = rec({
+      tool: 'opencode',
+      sessionId: 'ses_bot',
+      cwd: '/data/bots/c1/work/repos/web/src',
+    });
+    expect(attribute(r, ctx()).level).toBe('bot');
+  });
+  it('a run that is not known yet is still a bot record, without a work item', () => {
+    const r = rec({
+      tool: 'opencode',
+      sessionId: 'x',
+      cwd: '/data/bots/c1/work',
+    });
+    expect(attribute(r, ctx())).toEqual({
+      level: 'bot',
+      organization: 'https://dev.azure.com/acme',
+      project: 'Shop',
+      bot: '',
+      workItemId: null,
+      workItemTitle: null,
+    });
+    const gone = rec({ tool: 'opencode', cwd: '/data/bots/zz/work' });
+    expect(attribute(gone, ctx())).toMatchObject({
+      level: 'bot',
+      organization: '',
+      project: '',
+    });
+  });
+  it('a sibling folder is not a bot, and without a bots folder nothing is', () => {
+    expect(
+      attribute(rec({ tool: 'opencode', cwd: '/data/bots-old/c1/work' }), ctx())
+        .level,
+    ).toBe('none');
+    const plain = attributionContext([], repos, connections);
+    expect(
+      attribute(rec({ tool: 'opencode', cwd: '/data/bots/c1/work' }), plain)
+        .level,
+    ).toBe('none');
+  });
+  it('a bot record is never raised or re-attributed', () => {
+    const b = attribute(
+      rec({
+        tool: 'opencode',
+        sessionId: 'ses_bot',
+        cwd: '/data/bots/c1/work',
+      }),
+      ctx(),
+    );
+    expect(
+      raises(b, {
+        level: 'task',
+        taskId: 't1',
+        organization: 'o',
+        project: 'p',
+        workItemId: 1,
+        workItemTitle: null,
+        workItemType: null,
+        repo: 'web',
+      }),
+    ).toBe(false);
+    expect(raises({ level: 'none' }, b)).toBe(true);
+  });
+});
