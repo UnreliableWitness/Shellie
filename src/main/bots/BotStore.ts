@@ -1,0 +1,237 @@
+import path from 'node:path';
+import { z } from 'zod';
+import { BotReportSchema } from '../../shared/bots';
+import { JsonFileStore } from '../usage/JsonFileStore';
+
+/** How many runs a project keeps. */
+const KEEP = 200;
+/** Setup failures in a row after which bots switch themselves off for the project. */
+export const SETUP_OFF_AFTER = 5;
+
+const RunSchema = z.object({
+  id: z.string(),
+  botId: z.string(),
+  itemId: z.number().int(),
+  itemTitle: z.string(),
+  startedAt: z.string(),
+  endedAt: z.string().nullable(),
+  /**
+   * `posted`: the comment and tags are on the item. `tried`: a try, nothing posted. `lost-claim`: another computer
+   * was first. `stopped`: stopped by the person, a quit or sleep.
+   */
+  outcome: z.enum([
+    'running',
+    'posted',
+    'tried',
+    'failed',
+    'lost-claim',
+    'stopped',
+  ]),
+  /** Why it failed or stopped, in plain words. */
+  reason: z.string().nullable(),
+  /** The OpenCode session: how its cost is found, and how a ledger record is known as this run's. */
+  sessionId: z.string().nullable(),
+  model: z.string(),
+  tokens: z.number().nullable(),
+  eur: z.number().nullable(),
+  report: BotReportSchema.extend({ dropped: z.number().int() }).nullable(),
+  /** The comment as it was, or would be, posted. */
+  comment: z.string().nullable(),
+  /** What the person should know about this run, such as a repo that could not be fetched. */
+  notes: z.array(z.string()),
+  /** What the agent opened, as the progress steps named it. */
+  read: z.array(z.string()),
+  posted: z.boolean(),
+  /** "Was this right?" Kept on this computer only. */
+  feedback: z.object({ right: z.boolean(), note: z.string() }).nullable(),
+});
+export type BotRun = z.infer<typeof RunSchema>;
+
+const ProjectSchema = z.object({
+  runs: z.array(RunSchema).default([]),
+  /** Items that failed on this computer, by id. */
+  items: z
+    .record(
+      z.string(),
+      z.object({ count: z.number().int(), lastAt: z.string() }),
+    )
+    .default({}),
+  setup: z
+    .object({
+      failures: z.number().int(),
+      lastAt: z.string().nullable(),
+      off: z.string().nullable(),
+    })
+    .default({ failures: 0, lastAt: null, off: null }),
+  lastLook: z.number().nullable().default(null),
+});
+type Project = z.infer<typeof ProjectSchema>;
+const FileSchema = z.object({
+  version: z.literal(1),
+  projects: z.record(z.string(), ProjectSchema),
+});
+type BotFile = z.infer<typeof FileSchema>;
+
+/** What bots did on this computer, per project (`<dataDir>/bots.json`). Nothing here leaves the computer. */
+export class BotStore {
+  private readonly store: JsonFileStore<BotFile>;
+  private readonly listeners = new Set<() => void>();
+
+  constructor(
+    dataDir: string,
+    private readonly now: () => number = Date.now,
+  ) {
+    this.store = new JsonFileStore(
+      path.join(dataDir, 'bots.json'),
+      FileSchema,
+      () => ({ version: 1 as const, projects: {} }),
+    );
+  }
+
+  load(): Promise<{ recovered: boolean; backup?: string }> {
+    return this.store.load();
+  }
+
+  onChange(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private project(project: string): Project | undefined {
+    return this.store.value.projects[project];
+  }
+
+  private async write(
+    project: string,
+    mutate: (p: Project) => void,
+  ): Promise<void> {
+    await this.store.update((f) => {
+      f.projects[project] ??= ProjectSchema.parse({});
+      mutate(f.projects[project]);
+    });
+    for (const fn of this.listeners) fn();
+  }
+
+  private iso(): string {
+    return new Date(this.now()).toISOString();
+  }
+
+  /** Newest first. */
+  runs(project: string): BotRun[] {
+    return this.project(project)?.runs ?? [];
+  }
+
+  run(project: string, id: string): BotRun | null {
+    return this.runs(project).find((r) => r.id === id) ?? null;
+  }
+
+  start(project: string, run: BotRun): Promise<void> {
+    return this.write(project, (p) => {
+      p.runs = [run, ...p.runs].slice(0, KEEP);
+    });
+  }
+
+  finish(project: string, id: string, patch: Partial<BotRun>): Promise<void> {
+    return this.write(project, (p) => {
+      p.runs = p.runs.map((r) => (r.id === id ? { ...r, ...patch, id } : r));
+    });
+  }
+
+  setFeedback(
+    project: string,
+    id: string,
+    feedback: BotRun['feedback'],
+  ): Promise<void> {
+    return this.finish(project, id, { feedback });
+  }
+
+  itemFailures(
+    project: string,
+    itemId: number,
+  ): { count: number; lastAt: string } | null {
+    return this.project(project)?.items[String(itemId)] ?? null;
+  }
+
+  /** Counts one more failure of the item on this computer; the new count. */
+  async itemFailed(project: string, itemId: number): Promise<number> {
+    let count = 0;
+    await this.write(project, (p) => {
+      count = (p.items[String(itemId)]?.count ?? 0) + 1;
+      p.items[String(itemId)] = { count, lastAt: this.iso() };
+    });
+    return count;
+  }
+
+  clearItem(project: string, itemId: number): Promise<void> {
+    return this.write(project, (p) => {
+      delete p.items[String(itemId)];
+    });
+  }
+
+  /** The items that failed here less than `withinMs` ago: left alone for now. */
+  skippedItems(project: string, withinMs: number): number[] {
+    const since = this.now() - withinMs;
+    return Object.entries(this.project(project)?.items ?? {})
+      .filter(([, v]) => Date.parse(v.lastAt) > since)
+      .map(([id]) => Number(id));
+  }
+
+  setup(project: string): Project['setup'] {
+    return (
+      this.project(project)?.setup ?? { failures: 0, lastAt: null, off: null }
+    );
+  }
+
+  /** One more failure that is not an item's fault (model, sign-in, Azure DevOps); the fifth in a row switches bots off. */
+  setupFailed(project: string, reason: string): Promise<void> {
+    return this.write(project, (p) => {
+      const failures = p.setup.failures + 1;
+      p.setup = {
+        failures,
+        lastAt: this.iso(),
+        off: failures >= SETUP_OFF_AFTER ? reason : p.setup.off,
+      };
+    });
+  }
+
+  setupOk(project: string): Promise<void> {
+    const s = this.setup(project);
+    if (s.failures === 0 && s.lastAt === null) return Promise.resolve();
+    return this.write(project, (p) => {
+      p.setup = { failures: 0, lastAt: null, off: p.setup.off };
+    });
+  }
+
+  clearOff(project: string): Promise<void> {
+    return this.write(project, (p) => {
+      p.setup = { failures: 0, lastAt: null, off: null };
+    });
+  }
+
+  lastLook(project: string): number | null {
+    return this.project(project)?.lastLook ?? null;
+  }
+
+  looked(project: string): Promise<void> {
+    return this.write(project, (p) => {
+      p.lastLook = this.now();
+    });
+  }
+
+  bySession(sessionId: string): { project: string; run: BotRun } | null {
+    for (const [project, p] of Object.entries(this.store.value.projects)) {
+      const run = p.runs.find((r) => r.sessionId === sessionId);
+      if (run) return { project, run };
+    }
+    return null;
+  }
+
+  /** Runs still marked running: a quit or a crash left them so. */
+  unfinished(): { project: string; run: BotRun }[] {
+    return Object.entries(this.store.value.projects).flatMap(([project, p]) =>
+      p.runs
+        .filter((r) => r.outcome === 'running')
+        .map((run) => ({ project, run })),
+    );
+  }
+}

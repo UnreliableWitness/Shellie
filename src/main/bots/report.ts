@@ -23,7 +23,12 @@ const obj = (v: unknown): Record<string, unknown> | null =>
 const text = (v: unknown): string | null =>
   typeof v === 'string' && v.trim() !== '' ? v.trim() : null;
 const rows = (v: unknown): Record<string, unknown>[] =>
-  Array.isArray(v) ? v.flatMap((x) => obj(x) ?? []) : [];
+  Array.isArray(v)
+    ? v.flatMap((x) => {
+        const o = obj(x);
+        return o ? [o] : [];
+      })
+    : [];
 
 /**
  * Checks what the agent handed back, line by line, and never trusts it as a whole: a model that was talked into
