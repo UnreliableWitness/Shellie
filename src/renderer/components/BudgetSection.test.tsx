@@ -30,6 +30,7 @@ const base: AppSettings = {
   editor: { default: null, repos: {} },
   secrets: { productionMinutes: 60 },
   dreaming: defaultDreamingAll(),
+  bots: { projects: {} },
   onboarding: {
     dismissedAt: null,
     agentsCheckedAt: null,

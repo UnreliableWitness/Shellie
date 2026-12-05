@@ -5,7 +5,7 @@ import { oneLine, plural } from './text';
 /** The title every dream session carries, so the job and its sessions can be told apart from normal work. */
 export const DREAM_JOB_TITLE = 'Shellie dream';
 
-const DreamLimitSchema = z.discriminatedUnion('kind', [
+export const DreamLimitSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('tokens'), perDay: z.number().int().min(1) }),
   z.object({ kind: z.literal('eur'), perDay: z.number().positive() }),
   z.object({ kind: z.literal('none') }),

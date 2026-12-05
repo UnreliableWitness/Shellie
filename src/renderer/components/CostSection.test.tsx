@@ -46,6 +46,7 @@ const settings = {
   editor: { default: null, repos: {} },
   secrets: { productionMinutes: 60 },
   dreaming: defaultDreamingAll(),
+  bots: { projects: {} },
   onboarding: {
     dismissedAt: null,
     agentsCheckedAt: null,
@@ -139,6 +140,7 @@ describe('CostSection', () => {
       editor: { default: null, repos: {} },
       secrets: { productionMinutes: 60 },
       dreaming: defaultDreamingAll(),
+      bots: { projects: {} },
       onboarding: {
         dismissedAt: null,
         agentsCheckedAt: null,

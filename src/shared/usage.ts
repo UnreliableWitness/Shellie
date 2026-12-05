@@ -6,6 +6,7 @@ import { defaultTerminals, DefaultTerminalsSchema } from './terminals';
 import { PR_SUMMARY_MODELS } from './prDraft';
 import { THEMES } from './theme';
 import { defaultDreamingAll, DreamingAllSchema } from './dreams';
+import { BotsAllSchema, defaultBotsAll } from './bots';
 import { WorkHoursSchema } from './time';
 
 export type UsageTool = AgentTool;
@@ -165,6 +166,11 @@ export const AppSettingsSchema = z.object({
   dreaming: DreamingAllSchema.default(defaultDreamingAll()).catch(() =>
     defaultDreamingAll(),
   ),
+  /**
+   * Bots, per project: whether this computer runs them, on which model and limit, and what the person accepted.
+   * Written only through `SettingsStore.updateBots`. A block that does not parse loads as bots off.
+   */
+  bots: BotsAllSchema.catch(() => defaultBotsAll()),
 });
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
 /** What a quit does with the terminals still running. */

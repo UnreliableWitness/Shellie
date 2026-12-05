@@ -507,6 +507,7 @@ describe('SettingsScreen', () => {
       editor: { default: null, repos: {} },
       secrets: { productionMinutes: 60 },
       dreaming: defaultDreamingAll(),
+      bots: { projects: {} },
       onboarding: {
         dismissedAt: null,
         agentsCheckedAt: '2026-10-22T09:00:00.000Z',
@@ -569,6 +570,7 @@ describe('SettingsScreen', () => {
       editor: { default: null, repos: {} },
       secrets: { productionMinutes: 60 },
       dreaming: defaultDreamingAll(),
+      bots: { projects: {} },
       onboarding: {
         dismissedAt: null,
         agentsCheckedAt: '2026-10-22T09:00:00.000Z',
@@ -611,6 +613,7 @@ describe('SettingsScreen', () => {
       editor: { default: null, repos: {} },
       secrets: { productionMinutes: 60 },
       dreaming: defaultDreamingAll(),
+      bots: { projects: {} },
       onboarding: {
         dismissedAt: null,
         agentsCheckedAt: '2026-10-22T09:00:00.000Z',
@@ -674,6 +677,7 @@ describe('SettingsScreen', () => {
       editor: { default: null, repos: {} },
       secrets: { productionMinutes: 60 },
       dreaming: defaultDreamingAll(),
+      bots: { projects: {} },
       onboarding: {
         dismissedAt: null,
         agentsCheckedAt: '2026-10-22T09:00:00.000Z',

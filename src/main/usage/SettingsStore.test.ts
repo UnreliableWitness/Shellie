@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { defaultBots } from '../../shared/bots';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -141,6 +142,7 @@ describe('SettingsStore', () => {
       editor: { default: null, repos: {} },
       secrets: { productionMinutes: 60 },
       dreaming: defaultDreamingAll(),
+      bots: { projects: {} },
       onboarding: {
         dismissedAt: null,
         agentsCheckedAt: null,
@@ -181,6 +183,7 @@ describe('SettingsStore', () => {
       editor: { default: null, repos: {} },
       secrets: { productionMinutes: 60 },
       dreaming: defaultDreamingAll(),
+      bots: { projects: {} },
       onboarding: {
         dismissedAt: null,
         agentsCheckedAt: null,
@@ -328,6 +331,22 @@ describe('SettingsStore', () => {
       await Promise.all([first, second]);
       expect(s.get().receiverPort).toBe(4600);
       expect(p1(s).enabled).toBe(true);
+    });
+  });
+  it('update() cannot change bots; updateBotsOf writes one project', async () => {
+    const s = new SettingsStore(file());
+    await s.load();
+    await s.update((cur) => {
+      cur.bots.projects.c1 = { ...defaultBots(), enabled: true };
+      return { ...cur, bots: cur.bots };
+    });
+    expect(s.get().bots.projects).toEqual({});
+    await s.updateBotsOf('c1', (b) => ({ ...b, enabled: true }));
+    await s.updateBotsOf('c2', (b) => ({ ...b, paused: true }));
+    expect(s.get().bots.projects.c1.enabled).toBe(true);
+    expect(s.get().bots.projects.c2).toMatchObject({
+      enabled: false,
+      paused: true,
     });
   });
 });
