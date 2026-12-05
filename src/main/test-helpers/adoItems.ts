@@ -49,6 +49,16 @@ export function adoItems(
     },
   });
 
+  let conflicts = 0;
+  const conflict = (): Reply => ({
+    status: 409,
+    body: {
+      message:
+        'TF26071: This work item has been changed by someone else since you opened it.  You will need to refresh it and discard your changes.',
+      typeKey: 'WorkItemRevisionMismatchException',
+    },
+  });
+
   const intercept =
     (handler: (r: Recorded) => Reply) =>
     (r: Recorded): Reply => {
@@ -91,11 +101,31 @@ export function adoItems(
         value: unknown;
       }[];
       const test = ops.find((x) => x.op === 'test' && x.path === '/rev');
-      if (test && test.value !== item.rev) return moved(item, test.value);
+      if (test && test.value !== item.rev) {
+        // Seen on the real Azure DevOps (2026-12-05, 5 of 59 races): of two patches sent at the same moment with
+        // the same values, the second can be answered 200 as "nothing to change" although its revision test is
+        // stale. Here that is what always happens, so a claim that looks the same from two computers fails a test.
+        const nothing = ops.every(
+          (x) =>
+            x.op === 'test' ||
+            (x.path.startsWith('/fields/') &&
+              item.fields[x.path.slice('/fields/'.length)] === x.value),
+        );
+        if (nothing) return { body: raw(item) };
+        // The loser of a real race is told 409 TF26071 more often than 412 VS403351; a late patch always 412.
+        return (conflicts += 1) % 2 ? conflict() : moved(item, test.value);
+      }
       let changed = false;
       for (const x of ops)
-        if (x.op === 'add' && x.path.startsWith('/fields/')) {
+        if (
+          (x.op === 'add' || x.op === 'replace') &&
+          x.path.startsWith('/fields/')
+        ) {
           const name = x.path.slice('/fields/'.length);
+          // Seen on the real Azure DevOps (2026-12-05): `add` with empty tags answers 200 and changes nothing;
+          // `replace` with '' is what clears them.
+          if (x.op === 'add' && name === 'System.Tags' && x.value === '')
+            continue;
           if (item.fields[name] !== x.value) changed = true;
           item.fields[name] = x.value;
         }

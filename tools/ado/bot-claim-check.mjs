@@ -6,6 +6,7 @@
 //   F2 whether a comment moves the item's revision
 //   F3 whether WIQL can leave out items by tag
 //   F4 whether WIQL filters on creation time to the minute
+//   F5 how the last tag comes off: `add` with an empty value, or `replace`
 // Exits 0 only when F1 had exactly one winner.
 import { execFileSync } from 'node:child_process';
 
@@ -152,8 +153,20 @@ console.log(
   `F4 without timePrecision: ${JSON.stringify(await wiql(since(at(-60000))))}`,
 );
 
+// F5
+const c = await create(`Bot claim check ${stamp} (last tag)`, 'triaging');
+const emptied = await patch(c.id, tagsOps(c.rev, ''));
+const afterAdd = await read(c.id);
+const replaced = await patch(c.id, [
+  { op: 'test', path: '/rev', value: afterAdd.rev },
+  { op: 'replace', path: '/fields/System.Tags', value: '' },
+]);
+console.log(
+  `F5 add '' answered ${emptied.status}, tags then: ${JSON.stringify(afterAdd.fields['System.Tags'] ?? '')} (rev ${c.rev} -> ${afterAdd.rev}); replace '' answered ${replaced.status}, tags then: ${JSON.stringify((await read(c.id)).fields['System.Tags'] ?? '')}`,
+);
+
 // Leave nothing a bot would pick up.
-for (const id of [a.id, b.id]) {
+for (const id of [a.id, b.id, c.id]) {
   const item = await read(id);
   const r = await patch(id, [
     { op: 'add', path: '/fields/System.State', value: 'Done' },

@@ -124,10 +124,14 @@ describe('bot reads and writes', () => {
       { op: 'add', path: '/fields/System.Tags', value: 'a; triaging' },
     ]);
   });
-  it('clearing every tag sends an empty string', async () => {
+  it('clearing every tag replaces them: Azure DevOps ignores an add of nothing', async () => {
     server.route('PATCH', ITEM, { body: raw(7) });
     await client.updateWorkItemTags(7, 12, []);
-    expect(JSON.parse(patches().at(-1)!.body)[1].value).toBe('');
+    expect(JSON.parse(patches().at(-1)!.body)[1]).toEqual({
+      op: 'replace',
+      path: '/fields/System.Tags',
+      value: '',
+    });
   });
   it('another computer was first', async () => {
     server.route('PATCH', ITEM, MOVED);

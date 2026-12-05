@@ -114,6 +114,67 @@ describe('a bot call', () => {
 });
 
 describe('the prompt', () => {
+  it("a run that goes quiet is ended, and that is not the item's fault", async () => {
+    // What OpenCode does when the model is out of usage: no line, no exit (seen 2026-12-05).
+    fake = fakeOpencode([]);
+    let killed = false;
+    const quiet: typeof runWithInput = (_cmd, o) =>
+      new Promise((_resolve, reject) => {
+        o.onLine?.('{"type":"step_start"}');
+        o.signal?.addEventListener('abort', () => {
+          killed = true;
+          reject(new Error('stopped'));
+        });
+      });
+    const failed = await botCall(
+      { platform: fake!.platform, run: quiet, sessionModels: () => [MODEL] },
+      {
+        model: MODEL,
+        project: 'c1',
+        work,
+        out,
+        prompt: 'x',
+        timeoutMs: 30_000,
+        quietMs: 40,
+        signal: new AbortController().signal,
+      },
+    ).catch((e: unknown) => e);
+    expect(failed).toBeInstanceOf(BotCallFailed);
+    expect((failed as BotCallFailed).reason).toBe(
+      'OpenCode went quiet: the model may be unreachable or out of usage',
+    );
+    expect(killed).toBe(true);
+  });
+
+  it('a run that keeps talking is left alone', async () => {
+    fake = fakeOpencode([]);
+    const chatty: typeof runWithInput = (_cmd, o) =>
+      new Promise((resolve) => {
+        let n = 0;
+        const t = setInterval(() => {
+          o.onLine?.('{"type":"text"}');
+          if ((n += 1) === 8) {
+            clearInterval(t);
+            resolve('{"type":"step_start","sessionID":"ses_1"}\n');
+          }
+        }, 15);
+      });
+    const r = await botCall(
+      { platform: fake!.platform, run: chatty, sessionModels: () => [MODEL] },
+      {
+        model: MODEL,
+        project: 'c1',
+        work,
+        out,
+        prompt: 'x',
+        timeoutMs: 30_000,
+        quietMs: 60,
+        signal: new AbortController().signal,
+      },
+    );
+    expect(r.sessionId).toBe('ses_1');
+  });
+
   it('carries the job, the rules and where the report goes', () => {
     const p = triagePrompt({
       job: 'Rate it plainly.',

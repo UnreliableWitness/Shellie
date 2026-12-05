@@ -59,12 +59,29 @@ export function riskOf(tags: string[]): BotRisk | null {
   return valueOf(tags, 'risk-', ['low', 'medium', 'high']);
 }
 
-export function withClaim(tags: string[]): string[] {
-  return withTag(tags, BOT_TAGS.claim);
+/** The second tag of a claim, different for every claim: `triaging-3fa9c1`. */
+const CLAIM_MARK = /^triaging-[0-9a-f]{6}$/i;
+export const claimMark = (token: string): string =>
+  `${BOT_TAGS.claim}-${token}`;
+
+/**
+ * A claim is two tags: `triaging`, and a mark no other claim has. The mark is what makes the claim safe: of two
+ * computers that send the very same tags at the same moment, Azure DevOps was seen to accept both (the second as
+ * "nothing to change"); with a mark each, it refuses one.
+ */
+export function withClaim(tags: string[], token: string): string[] {
+  return [...withTag(withoutClaim(tags), BOT_TAGS.claim), claimMark(token)];
 }
 
 export function withoutClaim(tags: string[]): string[] {
-  return without(tags, BOT_TAGS.claim);
+  return without(tags, BOT_TAGS.claim).filter(
+    (t) => !CLAIM_MARK.test(t.trim()),
+  );
+}
+
+/** Whether the claim on these tags is the one made with `token`. */
+export function claimIs(tags: string[], token: string): boolean {
+  return hasTag(tags, BOT_TAGS.claim) && hasTag(tags, claimMark(token));
 }
 
 /** The tags of a triaged item. A size or risk that is already there was set by a person and stays. */

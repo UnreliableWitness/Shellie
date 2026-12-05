@@ -88,6 +88,7 @@ const deps = (): TriageDeps => {
     random: () => 0,
     now: () => Date.parse('2026-12-05T10:00:00Z') + (n += 1000),
     newId: () => `run-${(n += 1)}`,
+    claimToken: () => '00c1a1',
   };
 };
 const job = (over: object = {}) => ({
@@ -148,12 +149,39 @@ afterEach(async () => {
 });
 
 describe('one triage', () => {
+  it('the claim was answered "done" but is another computer\'s: nothing is run', async () => {
+    // What the real Azure DevOps was seen to do to two claims sent at the same moment.
+    let patched = false;
+    ado.nextReply((r) => r.method === 'PATCH' && (patched = true), {
+      body: {},
+    });
+    ado.before(
+      (r) => patched && r.method === 'GET',
+      () => ado.retag(7, 'triaging; triaging-beef00'),
+    );
+    const r = await triageItem(deps(), job());
+    expect(r).toEqual({ outcome: 'lost-claim', runId: null });
+    expect(ado.tags(7)).toEqual(['triaging', 'triaging-beef00']);
+    expect(ado.comments(7)).toEqual([]);
+  });
+
+  it('a claim left by a computer that is gone is taken off with its mark', async () => {
+    ado.retag(7, 'keep; triaging; triaging-beef00');
+    play({ report });
+    const r = await triageItem(
+      { ...deps(), now: () => Date.parse('2026-12-06T10:00:00Z') },
+      job({ takeOver: true }),
+    );
+    expect(r.outcome).toBe('posted');
+    expect(ado.tags(7)).toEqual(['keep', 'triaged', 'size-l', 'risk-medium']);
+  });
+
   it('triages an item: one comment, then triaged, size and risk', async () => {
     play({ sessionId: 'ses_1', report });
     const r = await triageItem(deps(), job());
     expect(r.outcome).toBe('posted');
     expect(writes()).toEqual([
-      'tags triaging',
+      'tags triaging; triaging-00c1a1',
       'comment',
       'tags triaged; size-l; risk-medium',
     ]);
@@ -409,7 +437,7 @@ describe('one triage', () => {
       }),
     ).toEqual({ ok: true });
     expect(writes()).toEqual([
-      'tags triaging',
+      'tags triaging; triaging-00c1a1',
       'comment',
       'tags triaged; size-l; risk-medium',
     ]);

@@ -818,7 +818,15 @@ export class AdoClient {
         `/_apis/wit/workitems/${id}?${API}`,
         [
           { op: 'test', path: '/rev', value: rev },
-          { op: 'add', path: '/fields/System.Tags', value: formatTags(tags) },
+          // No tags left: `add` with an empty value answers 200 and changes nothing (seen on the real Azure DevOps,
+          // 2026-12-05, where a released claim stayed on an item that had no other tag); `replace` clears them.
+          tags.length === 0
+            ? { op: 'replace', path: '/fields/System.Tags', value: '' }
+            : {
+                op: 'add',
+                path: '/fields/System.Tags',
+                value: formatTags(tags),
+              },
         ],
         { write: true },
         'application/json-patch+json',
@@ -826,11 +834,12 @@ export class AdoClient {
       return 'ok';
     } catch (e) {
       if (e instanceof AdoError && e.kind === 'not-found') return 'gone';
-      // VS403351 is the failed revision test; no other 412 means a lost claim.
+      // VS403351 is the failed revision test; no other 412 means a lost claim. The loser of two patches sent at
+      // the same moment is told 409 TF26071 instead (seen on the real Azure DevOps, 2026-12-05).
       if (
         e instanceof AdoError &&
-        e.status === 412 &&
-        e.message.includes('VS403351')
+        ((e.status === 412 && e.message.includes('VS403351')) ||
+          (e.status === 409 && e.message.includes('TF26071')))
       )
         return 'moved';
       throw e;

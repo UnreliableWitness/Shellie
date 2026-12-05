@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import {
   isTriageComment,
   renderComment,
@@ -6,6 +7,7 @@ import {
 import type { BotPage } from '../../shared/bots';
 import {
   BOT_TAGS,
+  claimIs,
   hasTag,
   withClaim,
   withFailed,
@@ -82,6 +84,8 @@ export type TriageDeps = {
   random: () => number;
   now: () => number;
   newId: () => string;
+  /** Six hex characters no other claim has; random when left out. */
+  claimToken?: () => string;
   /** Each line the agent prints, for the progress the screens show. */
   onLine?: (runId: string, line: string) => void;
 };
@@ -212,6 +216,31 @@ async function release(
   } catch {
     /* the claim is taken over when it is old enough */
   }
+}
+
+/**
+ * Puts this computer's claim on the item, behind its revision: the item's revision right after, or null when
+ * another computer (or a person) was first. The claim carries a mark of its own and is read back: an answer of
+ * "done" alone does not prove the claim is this computer's (see `withClaim`).
+ */
+async function claim(
+  d: Pick<TriageDeps, 'tracker' | 'claimToken'>,
+  o: { adoProject: string; itemId: number },
+  item: BotItem,
+): Promise<number | null> {
+  const token = d.claimToken?.() ?? randomBytes(3).toString('hex');
+  const claimed = await d.tracker.updateItemTags(
+    item.id,
+    item.rev,
+    withClaim(item.tags, token),
+  );
+  if (claimed !== 'ok') return null;
+  const mine = await d.tracker
+    .itemForBot(o.adoProject, o.itemId)
+    .catch(() => null);
+  // The read failed: the write was accepted, and that is all there is to go on.
+  if (!mine) return item.rev + 1;
+  return claimIs(mine.tags, token) ? mine.rev : null;
 }
 
 async function existingTriage(
@@ -360,17 +389,8 @@ export async function triageItem(
     item = await d.tracker.itemForBot(o.adoProject, o.itemId);
     if (!item || hasTag(item.tags, BOT_TAGS.claim)) return lost;
   }
-  const claimed = await d.tracker.updateItemTags(
-    item.id,
-    item.rev,
-    withClaim(item.tags),
-  );
-  if (claimed !== 'ok') return lost;
-  const mine = await d.tracker
-    .itemForBot(o.adoProject, o.itemId)
-    .catch(() => null);
-  const ownRev =
-    mine && hasTag(mine.tags, BOT_TAGS.claim) ? mine.rev : item.rev + 1;
+  const ownRev = await claim(d, target, item);
+  if (ownRev === null) return lost;
 
   const run: BotRun = { ...newRun(d, o, item), claimRev: ownRev };
   await d.store.start(o.project, run);
@@ -480,12 +500,7 @@ export async function postTry(
     return { ok: false, reason: 'The item was triaged in the meantime' };
   if (hasTag(item.tags, BOT_TAGS.claim))
     return { ok: false, reason: 'Another computer is triaging the item now' };
-  const claimed = await d.tracker.updateItemTags(
-    item.id,
-    item.rev,
-    withClaim(item.tags),
-  );
-  if (claimed !== 'ok')
+  if ((await claim(d, target, item)) === null)
     return { ok: false, reason: 'The item changed just now; try again' };
   try {
     const posted = await post(d, target, {
