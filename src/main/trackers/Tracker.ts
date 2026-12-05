@@ -30,4 +30,11 @@ export interface Tracker {
   policyEvaluations: AdoClient['policyEvaluations'];
   pullRequestStatuses: AdoClient['pullRequestStatuses'];
   pullRequestThreads: AdoClient['pullRequestThreads'];
+  addItemComment: AdoClient['addComment'];
+  itemComments: AdoClient['workItemComments'];
+  itemForBot: AdoClient['workItemForBot'];
+  updateItemTags: AdoClient['updateWorkItemTags'];
+  botCandidates: AdoClient['botCandidates'];
+  staleBotClaims: AdoClient['staleBotClaims'];
+  recentItems: AdoClient['recentWorkItems'];
 }
