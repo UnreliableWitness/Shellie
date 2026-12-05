@@ -122,12 +122,23 @@ export function adoItems(
           x.path.startsWith('/fields/')
         ) {
           const name = x.path.slice('/fields/'.length);
-          // Seen on the real Azure DevOps (2026-12-05): `add` with empty tags answers 200 and changes nothing;
-          // `replace` with '' is what clears them.
-          if (x.op === 'add' && name === 'System.Tags' && x.value === '')
-            continue;
-          if (item.fields[name] !== x.value) changed = true;
-          item.fields[name] = x.value;
+          // Seen on the real Azure DevOps (2026-12-05): `add` on the tags only ever adds. The tags that are there
+          // stay, so with an empty value nothing changes; `replace` is what takes a tag off.
+          let value = x.value;
+          if (x.op === 'add' && name === 'System.Tags') {
+            const have = String(item.fields[name] ?? '')
+              .split(';')
+              .map((t) => t.trim())
+              .filter(Boolean);
+            const lower = new Set(have.map((t) => t.toLowerCase()));
+            const more = String(x.value)
+              .split(';')
+              .map((t) => t.trim())
+              .filter((t) => t && !lower.has(t.toLowerCase()));
+            value = [...have, ...more].join('; ');
+          }
+          if (item.fields[name] !== value) changed = true;
+          item.fields[name] = value;
         }
       // Azure DevOps makes no new revision for a patch that changes nothing.
       if (changed) {
