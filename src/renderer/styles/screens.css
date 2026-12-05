@@ -618,11 +618,11 @@
   text-decoration: underline;
 }
 /* What a Triage bot said of the item. Quiet: only a risk that asks for care has colour. */
-.sprint-title {
+/* Only rows with chips change. A long title is cut to make room for them, but never below a few words: in a very narrow column the chips are cut instead. */
+.sprint-title:has(.sprint-tags) {
   overflow: hidden;
 }
-/* A long title is cut to make room for the chips, but never below a few words: in a very narrow column the chips are cut instead. */
-.sprint-title > .sprint-open {
+.sprint-title:has(.sprint-tags) > .sprint-open {
   flex: 0 1 auto;
   min-width: min(12ch, 100%);
 }

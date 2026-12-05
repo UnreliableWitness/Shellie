@@ -70,7 +70,7 @@ describe('bot reads and writes', () => {
     server.route('GET', ITEM, {
       body: raw(7, { 'System.Title': 'T', 'System.Tags': 'a; Triaging' }),
     });
-    expect(await client.workItemForBot(7)).toEqual({
+    expect(await client.workItemForBot('Shellie', 7)).toEqual({
       id: 7,
       rev: 12,
       project: 'Shellie',
@@ -85,11 +85,32 @@ describe('bot reads and writes', () => {
   });
   it('an item that is gone reads as null', async () => {
     server.route('GET', ITEM, { status: 404, body: {} });
-    expect(await client.workItemForBot(7)).toBeNull();
+    expect(await client.workItemForBot('Shellie', 7)).toBeNull();
+  });
+  it('an item that moved to another project reads as null', async () => {
+    server.route('GET', ITEM, {
+      body: raw(7, { 'System.TeamProject': 'Other' }),
+    });
+    expect(await client.workItemForBot('Shellie', 7)).toBeNull();
+  });
+  it('knows its project whatever the case it was typed in', async () => {
+    server.route('GET', ITEM, { body: raw(7) });
+    expect((await client.workItemForBot('shellie', 7))?.project).toBe(
+      'Shellie',
+    );
+  });
+  it('a 412 that is not the revision test is an error', async () => {
+    server.route('PATCH', ITEM, {
+      status: 412,
+      body: { message: 'Precondition failed for another reason.' },
+    });
+    await expect(
+      client.updateWorkItemTags(7, 1, ['triaging']),
+    ).rejects.toMatchObject({ kind: 'http', status: 412 });
   });
   it('an item without a revision reads as null', async () => {
     server.route('GET', ITEM, { body: { id: 7, fields: {} } });
-    expect(await client.workItemForBot(7)).toBeNull();
+    expect(await client.workItemForBot('Shellie', 7)).toBeNull();
   });
   it('writes tags behind a revision test', async () => {
     server.route('PATCH', ITEM, { body: raw(7) });
@@ -154,6 +175,38 @@ describe('what a Triage bot looks at', () => {
     expect(buildStaleClaimWiql(SINCE)).toBe(
       "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.State] NOT IN ('Closed', 'Removed', 'Done', 'Resolved') AND [System.CreatedDate] >= '2026-12-05T09:00:00.000Z' AND [System.Tags] CONTAINS 'triaging' ORDER BY [System.ChangedDate] ASC",
     );
+  });
+  it('leaves out the items a computer is skipping', () => {
+    expect(buildBotLookWiql(SINCE, [7, 9])).toContain(
+      ' AND [System.Id] NOT IN (7, 9) ORDER BY [System.CreatedDate] ASC',
+    );
+    expect(() => buildBotLookWiql(SINCE, [1.5])).toThrow();
+    expect(() => buildBotLookWiql(SINCE, [Number.NaN])).toThrow();
+  });
+  it('asks Azure DevOps for no more than it will read', async () => {
+    server.route('POST', WIQL, ids());
+    await client.botCandidates('Shellie', SINCE, [7]);
+    await client.staleBotClaims('Shellie', SINCE, '2026-12-05T09:30:00Z');
+    await client.recentWorkItems('Shellie', 500);
+    const posts = server.requests.filter((r) => r.method === 'POST');
+    expect(posts.map((r) => /\$top=(\d+)/.exec(r.path)?.[1])).toEqual([
+      '20',
+      '20',
+      '200',
+    ]);
+    expect(JSON.parse(posts[0].body).query).toBe(buildBotLookWiql(SINCE, [7]));
+  });
+  it('a project typed in another case still finds its items', async () => {
+    server.route('POST', `${ORG}/shellie/_apis/wit/wiql`, ids(7));
+    server.route('GET', BATCH, { body: { value: [raw(7)] } });
+    const items = await client.botCandidates('shellie', SINCE);
+    expect(items.map((i) => i.id)).toEqual([7]);
+  });
+  it('a mark that is not a date is an error, not an empty list', async () => {
+    server.route('POST', WIQL, ids(7));
+    await expect(
+      client.staleBotClaims('Shellie', SINCE, 'yesterday'),
+    ).rejects.toThrow();
   });
   it('rejects a since that is not a date', () => {
     expect(() => buildBotLookWiql("x' OR 1=1")).toThrow();

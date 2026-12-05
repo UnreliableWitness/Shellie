@@ -122,20 +122,39 @@ const NOT_CLOSED = `[System.State] NOT IN (${EXCLUDED_STATES.map(wiqlString).joi
 
 /** `since` as WIQL takes it with `timePrecision`; throws on anything that is not a date. */
 function wiqlTime(iso: string): string {
-  // Date.parse alone takes far too much for something that goes into a query.
+  return wiqlString(strictTime(iso).toISOString());
+}
+
+/** An ISO UTC time and nothing else; Date.parse alone takes far too much for something that goes into a query. */
+function strictTime(iso: string): Date {
   const at = new Date(
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(iso) ? iso : NaN,
   );
   if (Number.isNaN(at.getTime())) throw new Error(`Not a date: ${iso}`);
-  return wiqlString(at.toISOString());
+  return at;
 }
 
-/** New, open work items no bot has touched, oldest first. Tags match whole tags, whatever their case. */
-export function buildBotLookWiql(sinceIso: string): string {
+const sameProject = (a: string, b: string) =>
+  a.toLowerCase() === b.toLowerCase();
+
+/**
+ * New, open work items no bot has touched, oldest first. Tags match whole tags, whatever their case.
+ * `excludeIds` are items the asking computer is leaving alone for now, so they cannot fill the look and hide newer ones.
+ */
+export function buildBotLookWiql(
+  sinceIso: string,
+  excludeIds: number[] = [],
+): string {
+  if (!excludeIds.every((id) => Number.isSafeInteger(id) && id > 0))
+    throw new Error('Not work item ids');
+  const skipped =
+    excludeIds.length > 0
+      ? ` AND [System.Id] NOT IN (${excludeIds.join(', ')})`
+      : '';
   const untouched = [BOT_TAGS.done, BOT_TAGS.claim, BOT_TAGS.failed]
     .map((t) => `NOT [System.Tags] CONTAINS ${wiqlString(t)}`)
     .join(' AND ');
-  return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${NOT_CLOSED} AND [System.CreatedDate] >= ${wiqlTime(sinceIso)} AND ${untouched} ORDER BY [System.CreatedDate] ASC`;
+  return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${NOT_CLOSED} AND [System.CreatedDate] >= ${wiqlTime(sinceIso)} AND ${untouched}${skipped} ORDER BY [System.CreatedDate] ASC`;
 }
 
 /** Open work items a computer is working on, the longest untouched first. */
@@ -479,12 +498,17 @@ export class AdoClient {
   private async wiqlIds(
     project: string,
     query: string,
-    /** Dates in the query carry a time; Azure DevOps refuses one without this. */
-    timePrecision = false,
+    opts: {
+      /** Dates in the query carry a time; Azure DevOps refuses one without this. */
+      timePrecision?: boolean;
+      /** The most ids wanted. Without it Azure DevOps refuses a query that matches more than 20 000 items. */
+      top?: number;
+    } = {},
   ): Promise<number[]> {
+    const params = `${opts.timePrecision ? 'timePrecision=true&' : ''}${opts.top ? `$top=${opts.top}&` : ''}`;
     const result = await this.send<{ workItems?: { id: number }[] }>(
       'POST',
-      `/${encodeURIComponent(project)}/_apis/wit/wiql?${timePrecision ? 'timePrecision=true&' : ''}${API}`,
+      `/${encodeURIComponent(project)}/_apis/wit/wiql?${params}${API}`,
       { query },
     );
     return (result.workItems ?? []).map((w) => w.id);
@@ -763,14 +787,15 @@ export class AdoClient {
     );
   }
 
-  /** A work item as a bot needs it; null when it is gone or cannot be read as one. */
-  async workItemForBot(id: number): Promise<BotItem | null> {
+  /** A work item of the project as a bot needs it; null when it is gone, moved to another project, or cannot be read as one. */
+  async workItemForBot(project: string, id: number): Promise<BotItem | null> {
     try {
-      return botItem(
+      const item = botItem(
         await this.request<{ id?: unknown; rev?: unknown; fields?: Json }>(
           `/_apis/wit/workitems/${id}?fields=${BOT_FIELDS.join(',')}&${API}`,
         ),
       );
+      return item && sameProject(item.project, project) ? item : null;
     } catch (e) {
       if (e instanceof AdoError && e.kind === 'not-found') return null;
       throw e;
@@ -801,7 +826,13 @@ export class AdoClient {
       return 'ok';
     } catch (e) {
       if (e instanceof AdoError && e.kind === 'not-found') return 'gone';
-      if (e instanceof AdoError && e.status === 412) return 'moved';
+      // VS403351 is the failed revision test; no other 412 means a lost claim.
+      if (
+        e instanceof AdoError &&
+        e.status === 412 &&
+        e.message.includes('VS403351')
+      )
+        return 'moved';
       throw e;
     }
   }
@@ -815,13 +846,21 @@ export class AdoClient {
     }[];
     return raw.flatMap((w) => {
       const item = botItem(w);
-      return item && item.project === project ? [item] : [];
+      return item && sameProject(item.project, project) ? [item] : [];
     });
   }
 
   /** New, open items of the project created since `sinceIso` that no bot has touched: oldest first, at most 20. */
-  async botCandidates(project: string, sinceIso: string): Promise<BotItem[]> {
-    const ids = await this.wiqlIds(project, buildBotLookWiql(sinceIso), true);
+  async botCandidates(
+    project: string,
+    sinceIso: string,
+    excludeIds: number[] = [],
+  ): Promise<BotItem[]> {
+    const ids = await this.wiqlIds(
+      project,
+      buildBotLookWiql(sinceIso, excludeIds),
+      { timePrecision: true, top: BOT_LOOK },
+    );
     const items = await this.botItems(project, ids.slice(0, BOT_LOOK));
     // The query and the read are two moments; a tag may have landed in between.
     return items.filter(
@@ -838,12 +877,11 @@ export class AdoClient {
     sinceIso: string,
     olderThanIso: string,
   ): Promise<BotItem[]> {
-    const mark = new Date(olderThanIso).getTime();
-    const ids = await this.wiqlIds(
-      project,
-      buildStaleClaimWiql(sinceIso),
-      true,
-    );
+    const mark = strictTime(olderThanIso).getTime();
+    const ids = await this.wiqlIds(project, buildStaleClaimWiql(sinceIso), {
+      timePrecision: true,
+      top: BOT_LOOK,
+    });
     const items = await this.botItems(project, ids.slice(0, BOT_LOOK));
     return items.filter(
       (i) =>
@@ -854,14 +892,14 @@ export class AdoClient {
 
   /** The project's most recently changed work items, open or closed, newest first; at most 200. */
   async recentWorkItems(project: string, top: number): Promise<BotItem[]> {
+    const n = Math.max(0, Math.min(Math.floor(top), BATCH));
+    if (n === 0) return [];
     const ids = await this.wiqlIds(
       project,
       'SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project ORDER BY [System.ChangedDate] DESC',
+      { top: n },
     );
-    return this.botItems(
-      project,
-      ids.slice(0, Math.max(0, Math.min(top, BATCH))),
-    );
+    return this.botItems(project, ids.slice(0, n));
   }
 
   /** The newest 200 comments of a work item, oldest first; none when they cannot be read. */
