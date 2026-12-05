@@ -617,6 +617,29 @@
   color: var(--link);
   text-decoration: underline;
 }
+/* What a Triage bot said of the item. Quiet: only a risk that asks for care has colour. */
+.sprint-title {
+  overflow: hidden;
+}
+/* A long title is cut to make room for the chips, but never below a few words: in a very narrow column the chips are cut instead. */
+.sprint-title > .sprint-open {
+  flex: 0 1 auto;
+  min-width: min(12ch, 100%);
+}
+.sprint-tags {
+  display: flex;
+  gap: 8px;
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.sprint-tag.is-medium {
+  color: var(--warn);
+}
+.sprint-tag.is-high {
+  color: var(--red);
+}
 .sprint-num {
   text-align: right;
   padding-right: 24px;

@@ -192,6 +192,48 @@ const titles = (table: HTMLElement) =>
     .map((r) => r.textContent?.match(/^\D*(\d+)/)?.[1]);
 
 describe('Sprint page', () => {
+  describe('size and risk', () => {
+    const withTags = (tags: string[]) =>
+      fake({
+        'workItems:sprint': () => ({
+          iteration: sprint.iteration,
+          rows: [
+            {
+              item: item(1, 'Issue', 'Save address', { tags }),
+              depth: 0,
+              parentId: null,
+              hasChildren: false,
+            },
+          ],
+        }),
+      });
+    const row = async () =>
+      within(await grid())
+        .getAllByRole('row')
+        .slice(1)[0];
+
+    it('shows size and risk of a triaged item', async () => {
+      withTags(['Triaged', 'size-m', 'Risk-High']);
+      render(<Shell />);
+      const r = await row();
+      expect(within(r).getByText('size m')).toBeInTheDocument();
+      expect(within(r).getByText('risk high')).toHaveClass('is-high');
+    });
+    it('shows nothing for an item no bot rated', async () => {
+      withTags(['size-m']);
+      render(<Shell />);
+      const r = await row();
+      expect(within(r).queryByText('size m')).not.toBeInTheDocument();
+      expect(r.querySelector('.sprint-tags')).toBeNull();
+    });
+    it('shows only what is there', async () => {
+      withTags(['triaged', 'risk-low']);
+      render(<Shell />);
+      const r = await row();
+      expect(within(r).getByText('risk low')).toBeInTheDocument();
+      expect(within(r).queryByText(/^size /)).not.toBeInTheDocument();
+    });
+  });
   it('shows the sprint name, its dates and the rows in ADO order with nesting', async () => {
     fake();
     render(<Shell />);

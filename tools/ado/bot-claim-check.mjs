@@ -125,7 +125,9 @@ console.log(`F2 rev before the comment ${before}, after ${after}`);
 
 // F3
 const done = await patch(a.id, tagsOps(after, 'triaged; size-s; risk-low'));
-console.log(`Tags after the comment, with the rev read after it: ${done.status}`);
+console.log(
+  `Tags after the comment, with the rev read after it: ${done.status}`,
+);
 const b = await create(`Bot claim check ${stamp} (other)`, 'not-triaged-yet');
 const ids = `[System.Id] IN (${a.id}, ${b.id})`;
 console.log(
