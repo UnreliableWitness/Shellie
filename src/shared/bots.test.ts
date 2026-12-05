@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BOT_CREATURES,
   BOT_KINDS,
   BotReportSchema,
   BotsAllSchema,
@@ -151,5 +152,20 @@ describe('a report', () => {
       BotReportSchema.safeParse({ size: 'xl', risk: 'low', summary: 'x' })
         .success,
     ).toBe(false);
+  });
+});
+
+describe('the crew', () => {
+  it('every creature has its picture, and every kind names one', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    for (const c of BOT_CREATURES)
+      expect(
+        fs.existsSync(path.join(__dirname, '../../assets/bots', `${c}.png`)),
+        c,
+      ).toBe(true);
+    for (const k of Object.values(BOT_KINDS))
+      expect(BOT_CREATURES).toContain(k.creature);
+    expect(BOT_KINDS.triage.creature).toBe('octopus');
   });
 });
