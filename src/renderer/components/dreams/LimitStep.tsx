@@ -17,12 +17,15 @@ export function LimitStep({
   limit,
   euroLimitOffered,
   model,
+  stops = 'a running dream is stopped when it is reached',
   onLimit,
   onNoLimit,
 }: {
   limit: DreamLimit | null;
   euroLimitOffered: boolean;
   model: string | null;
+  /** What reaching the limit does, after "a day"; the dream's words unless given. */
+  stops?: string;
   onLimit: (l: DreamLimit) => void;
   /** "No limit" was picked: the screen asks for the second confirmation. */
   onNoLimit: () => void;
@@ -125,7 +128,7 @@ export function LimitStep({
         <span className="muted small">
           {unsaved('tokens')
             ? 'Not saved yet: type an amount and press Enter.'
-            : 'a day · a running dream is stopped when it is reached'}
+            : `a day · ${stops}`}
         </span>
       </div>
       <div className={`dream-limit-row${euroLimitOffered ? '' : ' dream-off'}`}>

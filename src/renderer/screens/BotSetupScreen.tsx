@@ -212,6 +212,7 @@ function Setup({
                 limit={s.limit}
                 euroLimitOffered={false}
                 model={s.model}
+                stops="bots take no new item after it is reached"
                 onLimit={(limit) => {
                   setConfirmNoLimit(false);
                   void save({ limit });

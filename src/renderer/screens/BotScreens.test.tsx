@@ -504,6 +504,10 @@ describe('switching on', () => {
     expect(
       screen.getByRole('button', { name: 'Try Triage first' }),
     ).toBeDisabled();
+    expect(
+      screen.getByText('a day · bots take no new item after it is reached'),
+    ).toBeVisible();
+    expect(screen.queryByText(/dream is stopped/)).toBeNull();
     for (const h of ['Model', 'Limit a day', 'When', 'In your name'])
       expect(screen.getByRole('heading', { name: h })).toBeVisible();
     expect(screen.getByText('Dries Hoebeke', { exact: false })).toBeVisible();
