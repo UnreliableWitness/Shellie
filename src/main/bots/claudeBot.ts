@@ -223,6 +223,8 @@ export async function claudeBotCall(
     base?: string;
     /** What the run used, said once when it ends, well or not. */
     onUsed?: (used: { tokens: number; eur: number | null }) => void;
+    /** What the run used so far, said with every message it prints. */
+    onUsing?: (used: { tokens: number; eur: number | null }) => void;
   },
   o: {
     model: BrainModel;
@@ -262,7 +264,10 @@ export async function claudeBotCall(
       onLine: (line) => {
         if (line.includes('"assistant"')) {
           const e = lineOf(line);
-          if (e) meter.add(e);
+          if (e) {
+            meter.add(e);
+            d.onUsing?.(usedOf(meter.byModel()));
+          }
         }
         o.onLine?.(line);
       },

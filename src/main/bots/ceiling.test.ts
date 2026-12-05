@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest';
+import { roomLeft, withCeiling } from './ceiling';
+import { BotCallFailed } from './opencodeBot';
+
+const day = (tokens: number, eur: number | null = 0) => ({
+  day: '2026-12-05',
+  tokens,
+  eur,
+});
+
+describe('what a run that starts now may still use', () => {
+  it('what is left of the day, in the limit’s own unit; nothing to hold to without a limit', () => {
+    expect(roomLeft({ kind: 'tokens', perDay: 500 }, day(120))).toEqual({
+      kind: 'tokens',
+      left: 380,
+    });
+    expect(roomLeft({ kind: 'tokens', perDay: 500 }, day(900))).toEqual({
+      kind: 'tokens',
+      left: 0,
+    });
+    expect(roomLeft({ kind: 'eur', perDay: 2 }, day(0, 0.5))).toEqual({
+      kind: 'eur',
+      left: 1.5,
+    });
+    // Euros nobody can count: a euro limit leaves no room.
+    expect(roomLeft({ kind: 'eur', perDay: 2 }, day(0, null))).toEqual({
+      kind: 'eur',
+      left: 0,
+    });
+    expect(roomLeft({ kind: 'none' }, day(1e9))).toBeNull();
+  });
+});
+
+describe('a run held to what is left of the day', () => {
+  const live = () => new AbortController().signal;
+  /** A run that goes on until it is told to stop. */
+  const endless = (signal: AbortSignal) =>
+    new Promise<string>((_resolve, reject) => {
+      signal.addEventListener('abort', () =>
+        reject(new BotCallFailed('stopped')),
+      );
+    });
+
+  it('does not start when nothing is left', async () => {
+    let started = false;
+    await expect(
+      withCeiling({
+        room: { kind: 'tokens', left: 0 },
+        signal: live(),
+        used: () => ({ tokens: 0, eur: 0 }),
+        run: async () => {
+          started = true;
+        },
+      }),
+    ).rejects.toEqual(new BotCallFailed('Today’s limit is used up'));
+    expect(started).toBe(false);
+  });
+
+  it('is stopped when it passes what was left, and says so', async () => {
+    let used = 0;
+    const going = withCeiling({
+      room: { kind: 'tokens', left: 300_000 },
+      signal: live(),
+      used: () => ({ tokens: (used += 200_000), eur: null }),
+      everyMs: 5,
+      run: endless,
+    });
+    await expect(going).rejects.toEqual(
+      new BotCallFailed(
+        'Stopped at today’s limit: 300 000 tokens were left for this run',
+      ),
+    );
+  });
+
+  it('a euro limit stops on euros, and cannot judge a use without a price', async () => {
+    let eur: number | null = null;
+    const going = withCeiling({
+      room: { kind: 'eur', left: 0.5 },
+      signal: live(),
+      used: () => ({ tokens: 9e9, eur }),
+      everyMs: 5,
+      run: endless,
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    eur = 0.6;
+    await expect(going).rejects.toEqual(
+      new BotCallFailed(
+        'Stopped at today’s limit: €0.50 was left for this run',
+      ),
+    );
+  });
+
+  it('a run under its room ends as it ends, and a stop by the person stays a stop', async () => {
+    expect(
+      await withCeiling({
+        room: { kind: 'tokens', left: 10 },
+        signal: live(),
+        used: () => ({ tokens: 1, eur: 0 }),
+        everyMs: 5,
+        run: async () => 'done',
+      }),
+    ).toBe('done');
+    const person = new AbortController();
+    const going = withCeiling({
+      room: { kind: 'tokens', left: 10 },
+      signal: person.signal,
+      used: () => ({ tokens: 1, eur: 0 }),
+      everyMs: 5,
+      run: endless,
+    });
+    person.abort();
+    await expect(going).rejects.toEqual(new BotCallFailed('stopped'));
+    // No limit: nothing is watched.
+    expect(
+      await withCeiling({
+        room: null,
+        signal: live(),
+        used: () => {
+          throw new Error('not asked');
+        },
+        run: async () => 'free',
+      }),
+    ).toBe('free');
+  });
+});

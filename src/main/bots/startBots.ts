@@ -17,6 +17,7 @@ import type { Tracker } from '../trackers/Tracker';
 import type { BotStore } from './BotStore';
 import { dayWindow } from '../dreams/limit';
 import { agentCall } from './agentCall';
+import { roomLeft, withCeiling } from './ceiling';
 import { botLimit } from './limit';
 import { BotCallFailed } from './opencodeBot';
 import { listBots } from './pages';
@@ -161,29 +162,43 @@ export async function startBots(d: StartBotsDeps): Promise<
           ].join('\n'),
         );
         try {
-          const r = await agentCall(
-            {
-              platform: d.platform,
-              run: d.run,
-              sessionModels: (id) => d.reader.sessionModels(id),
-              claudeBase: d.claudeBase,
-              // Whether the run ends well or not: what it used counts for the run and against the day.
-              onUsed: (used) => {
-                reportedUse = used;
-                void d.store
-                  .addReported(project, dayWindow(Date.now()).day, used)
-                  .catch(() => undefined);
-              },
-            },
-            {
-              project,
-              ...o,
-              onLine: (line) => {
-                logs.add(project, o.runId, line);
-                o.onLine?.(line);
-              },
-            },
-          );
+          const since = Date.now();
+          // What the agent says it used as it goes (Claude Code); else OpenCode's database, by the minutes.
+          let using: { tokens: number; eur: number | null } | null = null;
+          const r = await withCeiling({
+            // The limit as it is set, also for a try on a computer whose bots are not switched on.
+            room: roomLeft(settingsOf(project).limit, limit.usage(project)),
+            signal: o.signal,
+            used: () => using ?? limit.between(project, since, Date.now()),
+            run: (signal) =>
+              agentCall(
+                {
+                  platform: d.platform,
+                  run: d.run,
+                  sessionModels: (id) => d.reader.sessionModels(id),
+                  claudeBase: d.claudeBase,
+                  // Whether the run ends well or not: what it used counts for the run and against the day.
+                  onUsed: (used) => {
+                    reportedUse = used;
+                    void d.store
+                      .addReported(project, dayWindow(Date.now()).day, used)
+                      .catch(() => undefined);
+                  },
+                  onUsing: (used) => {
+                    using = used;
+                  },
+                },
+                {
+                  project,
+                  ...o,
+                  signal,
+                  onLine: (line) => {
+                    logs.add(project, o.runId, line);
+                    o.onLine?.(line);
+                  },
+                },
+              ),
+          });
           await logs.end(project, o.runId, { out: o.out });
           return r;
         } catch (e) {
