@@ -818,15 +818,14 @@ export class AdoClient {
         `/_apis/wit/workitems/${id}?${API}`,
         [
           { op: 'test', path: '/rev', value: rev },
-          // No tags left: `add` with an empty value answers 200 and changes nothing (seen on the real Azure DevOps,
-          // 2026-12-05, where a released claim stayed on an item that had no other tag); `replace` clears them.
-          tags.length === 0
-            ? { op: 'replace', path: '/fields/System.Tags', value: '' }
-            : {
-                op: 'add',
-                path: '/fields/System.Tags',
-                value: formatTags(tags),
-              },
+          // `replace`, never `add`: on the real Azure DevOps `add` only ever adds tags to the ones that are there
+          // (seen 2026-12-05: `keep; triaged` added over `keep; triaging` left `triaging` on, and an empty value
+          // changed nothing), so a claim never came off. `replace` also works on an item without tags.
+          {
+            op: 'replace',
+            path: '/fields/System.Tags',
+            value: formatTags(tags),
+          },
         ],
         { write: true },
         'application/json-patch+json',

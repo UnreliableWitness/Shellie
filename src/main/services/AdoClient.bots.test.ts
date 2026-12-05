@@ -121,7 +121,7 @@ describe('bot reads and writes', () => {
     expect(req.path).toBe(`${ITEM}?api-version=7.1`);
     expect(JSON.parse(req.body)).toEqual([
       { op: 'test', path: '/rev', value: 12 },
-      { op: 'add', path: '/fields/System.Tags', value: 'a; triaging' },
+      { op: 'replace', path: '/fields/System.Tags', value: 'a; triaging' },
     ]);
   });
   it('clearing every tag replaces them: Azure DevOps ignores an add of nothing', async () => {
