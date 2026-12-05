@@ -151,6 +151,7 @@ describe('DoneTaskPage', () => {
         assignedTo: null,
         url: task.workItem!.url!,
         project: null,
+        tags: [],
         originalEstimate: null,
         remainingWork: null,
         completedWork: null,

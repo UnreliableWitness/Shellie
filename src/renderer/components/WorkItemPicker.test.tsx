@@ -16,6 +16,7 @@ const item = (id: string, title: string, type = 'Issue'): WorkItemSummary => ({
   assignedTo: null,
   url: `https://dev.azure.com/unreliablewitness/Shellie/_workitems/edit/${id}`,
   project: 'Shellie',
+  tags: [],
 });
 
 beforeEach(() => useStore.setState({ notices: [] }));

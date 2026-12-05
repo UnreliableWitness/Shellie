@@ -45,6 +45,7 @@ const hi = (id: string, state = 'To Do'): HomeItem => ({
   assignedTo: 'Me',
   url: `https://x/${id}`,
   project: null,
+  tags: [],
   remainingWork: null,
   originalEstimate: null,
   completedWork: null,

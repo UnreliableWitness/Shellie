@@ -67,6 +67,7 @@ const item = (
   assignedTo: 'Dries Hoebeke',
   url: `https://dev.azure.com/unreliablewitness/Shellie/_workitems/edit/${id}`,
   project: 'Shellie',
+  tags: [],
   remainingWork: null,
   originalEstimate: null,
   completedWork: null,

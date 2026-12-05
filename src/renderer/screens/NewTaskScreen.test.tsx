@@ -554,6 +554,7 @@ describe('NewTaskScreen', () => {
           assignedTo: null,
           url: 'https://dev.azure.com/unreliablewitness/Shellie/_workitems/edit/12',
           project: null,
+          tags: [],
         },
       ],
       'tasks:create': () => ({ id: 't9' }) as never,
@@ -729,6 +730,7 @@ describe('NewTaskScreen', () => {
           assignedTo: null,
           url: 'https://dev.azure.com/o/p/_workitems/edit/12',
           project: null,
+          tags: [],
         },
       ],
     });

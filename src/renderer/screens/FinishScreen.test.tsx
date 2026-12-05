@@ -1276,6 +1276,7 @@ describe('FinishScreen pull request failure with unpushed commits', () => {
           assignedTo: null,
           url: 'u',
           project: null,
+          tags: [],
           originalEstimate: 5,
           remainingWork: 1,
           completedWork: 2,

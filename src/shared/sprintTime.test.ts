@@ -13,6 +13,7 @@ const item = (id: string, over: Partial<SprintItem> = {}): SprintItem => ({
   assignedTo: null,
   url: '',
   project: null,
+  tags: [],
   remainingWork: null,
   originalEstimate: null,
   completedWork: null,

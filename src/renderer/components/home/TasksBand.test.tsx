@@ -56,6 +56,7 @@ const snapshot: HomeSnapshot = {
               assignedTo: 'Me',
               url: 'u',
               project: null,
+              tags: [],
               remainingWork: null,
               originalEstimate: null,
               completedWork: null,
