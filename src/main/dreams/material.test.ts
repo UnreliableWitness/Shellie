@@ -2,12 +2,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { CODE_TOTAL_MAX, type TaskCode } from './taskCode';
+import { CODE_TOTAL_MAX, type TaskCode, type TaskMerge } from './taskCode';
 import { sessionDigest } from '../brain/sessionDigest';
 import type { TurnAt } from '../sessions/claudeTranscript';
 import {
   MAX_DREAM_TASKS,
   pickMaterial,
+  readMaterialCode,
   writeMaterial,
   type TaskSessions,
 } from './material';
@@ -29,7 +30,11 @@ const task = (id: string, sessions: TurnAt[][]): TaskSessions => ({
   createdAt: '2026-11-01T10:00:00.000Z',
   agents: ['claude'],
   sessions,
-  code: null,
+  merge: null,
+});
+const mergeAt = (sha: string): TaskMerge => ({
+  mergeSha: sha,
+  range: `${sha}^1..${sha}`,
 });
 const codeOf = (sha: string, diff = '+x\n'): TaskCode => ({
   mergeSha: sha,
@@ -92,7 +97,7 @@ describe('pickMaterial', () => {
 describe('pickMaterial with code', () => {
   const merged = (id: string, at: number, sha = 'm1'): TaskSessions => ({
     ...task(id, [[dev(at)]]),
-    code: codeOf(sha),
+    merge: mergeAt(sha),
   });
 
   it('picks a task merged since the last dream', () => {
@@ -134,7 +139,7 @@ describe('pickMaterial with code', () => {
 
   it('a brain-only dream does not advance the mark past turns the rules side has not read', () => {
     const m = pickMaterial(
-      [{ ...task('a', [[dev(900)]]), code: codeOf('m1') }, merged('b', 100)],
+      [{ ...task('a', [[dev(900)]]), merge: mergeAt('m1') }, merged('b', 100)],
       { a: 500, b: 500 },
       { ...BRAIN, catchUp: true },
     );
@@ -164,6 +169,48 @@ describe('pickMaterial with code', () => {
     );
     expect(unmerged.tasks.map((t) => t.taskId)).toEqual(['y', 'x']);
     expect(unmerged.mergedMarks).toEqual({});
+  });
+});
+
+describe('readMaterialCode', () => {
+  it('reads the code of the picked merged tasks only', async () => {
+    const all = Array.from({ length: 25 }, (_, i) => ({
+      ...task(`t${i}`, [[dev(1000 + i)]]),
+      merge: mergeAt(`m${i}`),
+    }));
+    const m = pickMaterial(all, {}, BRAIN);
+    expect(m.tasks.every((t) => t.code === null)).toBe(true);
+    const read: string[] = [];
+    await readMaterialCode(m, async (g) => {
+      read.push(g.mergeSha);
+      return codeOf(g.mergeSha);
+    });
+    expect(read).toHaveLength(MAX_DREAM_TASKS);
+    expect(read).not.toContain('m0');
+    expect(m.tasks[0].code?.mergeSha).toBe('m24');
+    expect(Object.keys(m.mergedMarks)).toHaveLength(MAX_DREAM_TASKS);
+  });
+
+  it('leaves a task whose code cannot be read without code, and its merge unmarked', async () => {
+    const m = pickMaterial(
+      [
+        { ...task('a', [[dev(900)]]), merge: mergeAt('ma') },
+        { ...task('b', [[dev(800)]]), merge: mergeAt('mb') },
+        task('c', [[dev(700)]]),
+      ],
+      {},
+      BRAIN,
+    );
+    await readMaterialCode(m, async (g) => {
+      if (g.mergeSha === 'ma') throw new Error('git failed');
+      return codeOf(g.mergeSha);
+    });
+    expect(m.tasks.map((t) => [t.taskId, t.code?.mergeSha ?? null])).toEqual([
+      ['a', null],
+      ['b', 'mb'],
+      ['c', null],
+    ]);
+    expect(m.mergedMarks).toEqual({ b: 'mb' });
   });
 });
 
@@ -199,8 +246,9 @@ describe('writeMaterial', () => {
   });
 
   it('writes a code file and names it in the index', async () => {
-    const withCode = { ...task('a', [[dev(1000)]]), code: codeOf('m1') };
+    const withCode = { ...task('a', [[dev(1000)]]), merge: mergeAt('m1') };
     const m = pickMaterial([withCode, task('b', [[dev(900)]])], {}, BRAIN);
+    await readMaterialCode(m, async (g) => codeOf(g.mergeSha));
     const files = await writeMaterial(dir, m, memory);
     expect(files).toContain('tasks/a.code.md');
     const body = fs.readFileSync(path.join(dir, 'tasks', 'a.code.md'), 'utf8');
@@ -215,9 +263,10 @@ describe('writeMaterial', () => {
     const big = `${'x'.repeat(99)}\n`.repeat(390);
     const tasks = Array.from({ length: 7 }, (_, i) => ({
       ...task(`t${i}`, [[dev(1000 - i)]]),
-      code: codeOf(`m${i}`, big),
+      merge: mergeAt(`m${i}`),
     }));
     const m = pickMaterial(tasks, {}, BRAIN);
+    await readMaterialCode(m, async (g) => codeOf(g.mergeSha, big));
     await writeMaterial(dir, m, memory);
     let total = 0;
     for (let i = 0; i < 7; i++) {

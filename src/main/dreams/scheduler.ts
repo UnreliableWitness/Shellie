@@ -31,7 +31,7 @@ import {
   type RunMaterial,
 } from './dreamTelemetry';
 import { pickMaterial, sessionCount, type TaskSessions } from './material';
-import type { TaskCode } from './taskCode';
+import type { TaskMerge } from './taskCode';
 import { nextDream, type ReadyInput, type Wait } from './ready';
 
 export const DREAM_TICK_MS = 60_000;
@@ -77,10 +77,11 @@ export type DreamSchedulerDeps = {
     keep?: (taskId: string) => Promise<boolean>,
   ) => Promise<TaskSessions[]>;
   /**
-   * What the task merged into the repo's PR target, or null. Asked only for repos whose brain tick is on and that
-   * have a brain; the dep itself looks at the task's pull request and branch before running git.
+   * Where the task merged into the repo's PR target, or null; not its code, which the runner reads for the tasks it
+   * picks. Asked only for repos whose brain tick is on and that have a brain; the dep itself looks at the task's pull
+   * request and branch before running git.
    */
-  codeOf?: (repoId: string, task: TaskSessions) => Promise<TaskCode | null>;
+  mergeOf?: (repoId: string, task: TaskSessions) => Promise<TaskMerge | null>;
   /** Whether the task may have merged code (its pull request completed or its branch is gone). */
   mayBeMerged?: (repoId: string, taskId: string) => Promise<boolean>;
   /** The id of the repo's project's brain, or null when it has none. */
@@ -124,13 +125,14 @@ type Known = {
 };
 
 /**
- * The repo's tasks for a dream that also reads its brain, each with its merged code. A catch-up (the first dream of a
- * brain) reads every task, covered or not; otherwise a task whose sessions did not change after its mark is read only
- * when it may have merged code no dream read yet. The scheduler and the runner pick from the same list.
+ * The repo's tasks for a dream that also reads its brain, each with where it merged (not its code: the runner reads
+ * that for the tasks it picks). A catch-up (the first dream of a brain) reads every task, covered or not; otherwise a
+ * task whose sessions did not change after its mark is read only when it may have merged code no dream read yet. The
+ * scheduler and the runner pick from the same list.
  */
 export async function brainSessions(
   d: Pick<DreamSchedulerDeps, 'sessionsOf' | 'mayBeMerged'> & {
-    codeOf: NonNullable<DreamSchedulerDeps['codeOf']>;
+    mergeOf: NonNullable<DreamSchedulerDeps['mergeOf']>;
   },
   repoId: string,
   state: Pick<DreamRepoState, 'covered' | 'merged'>,
@@ -146,7 +148,7 @@ export async function brainSessions(
   const tasks = keep
     ? await d.sessionsOf(repoId, state.covered, keep)
     : await d.sessionsOf(repoId, catchUp ? undefined : state.covered);
-  for (const t of tasks) t.code = await d.codeOf(repoId, t).catch(() => null);
+  for (const t of tasks) t.merge = await d.mergeOf(repoId, t).catch(() => null);
   return tasks;
 }
 
@@ -191,7 +193,7 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
       const covered = state.covered;
       const project = projectOf(repoId);
       const brain =
-        d.codeOf !== undefined &&
+        d.mergeOf !== undefined &&
         project !== null &&
         // A tick confirmed for another brain, or for none, is off.
         brainTicked(
@@ -201,7 +203,7 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
       const catchUp = brain && state.brainSince === null;
       const tasks = brain
         ? await brainSessions(
-            { ...d, codeOf: d.codeOf! },
+            { ...d, mergeOf: d.mergeOf! },
             repoId,
             state,
             catchUp,

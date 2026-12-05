@@ -15,7 +15,7 @@ import { pickMaterial } from './material';
 const NO_BRAIN = { merged: {}, brain: false, catchUp: false };
 import {
   changedTaskRepos,
-  dreamCodeOf,
+  dreamMergeOf,
   dreamSessionsOf,
   taskAgentWorking,
   toProjects,
@@ -366,7 +366,7 @@ describe('toProjects', () => {
   });
 });
 
-describe('dreamCodeOf', () => {
+describe('dreamMergeOf', () => {
   const base = (git: { run: unknown; branchExists: unknown }, t: Task) => ({
     tasks: () => [t],
     repos: () => [{ id: 'r1', path: '/nowhere' } as never],
@@ -379,7 +379,7 @@ describe('dreamCodeOf', () => {
   it('runs no git for a task whose pull request is not completed and whose branch is there', async () => {
     const run = vi.fn();
     const git = { run, branchExists: vi.fn(async () => true) };
-    expect(await dreamCodeOf(base(git, makeTask({})), 'r1', 't')).toBeNull();
+    expect(await dreamMergeOf(base(git, makeTask({})), 'r1', 't')).toBeNull();
     expect(run).not.toHaveBeenCalled();
   });
 
@@ -391,7 +391,7 @@ describe('dreamCodeOf', () => {
       branchExists: vi.fn(async () => false),
     };
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    expect(await dreamCodeOf(base(git, makeTask({})), 'r1', 't')).toBeNull();
+    expect(await dreamMergeOf(base(git, makeTask({})), 'r1', 't')).toBeNull();
     expect(JSON.stringify(log.mock.calls)).not.toContain('secret');
     log.mockRestore();
   });
