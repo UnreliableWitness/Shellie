@@ -233,7 +233,7 @@ describe('the daily limit of bots', () => {
       limit: () => ({ kind: 'tokens', perDay: 5000 }),
       now: () => at,
       priceEur: () => 0.01,
-      claudeDay: (_p, day) => {
+      reported: (_p, day) => {
         days.push(day);
         return { tokens: 3800, eur: 0.2 };
       },
@@ -251,7 +251,7 @@ describe('the daily limit of bots', () => {
         limit: () => null,
         now: () => at,
         priceEur: () => 0,
-        claudeDay: () => ({ tokens: 10, eur: null }),
+        reported: () => ({ tokens: 10, eur: null }),
       }).usage('c1').eur,
     ).toBeNull();
   });

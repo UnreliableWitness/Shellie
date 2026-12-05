@@ -15,9 +15,9 @@ import type { GitClient } from '../services/GitClient';
 import type { runWithInput } from '../services/prSummary';
 import type { Tracker } from '../trackers/Tracker';
 import type { BotStore } from './BotStore';
-import { botLimit } from './limit';
 import { dayWindow } from '../dreams/limit';
 import { agentCall } from './agentCall';
+import { botLimit } from './limit';
 import { listBots } from './pages';
 import { prepareRun } from './prepare';
 import { startBotScheduler, type BotScheduler } from './scheduler';
@@ -98,7 +98,7 @@ export async function startBots(d: StartBotsDeps): Promise<
       const s = settingsOf(project);
       return s.enabled ? s.limit : null;
     },
-    claudeDay: (project, day) => d.store.claudeUsedOn(project, day),
+    reported: (project, day) => d.store.reportedOn(project, day),
     now: Date.now,
   });
   const connection = (project: string) =>
@@ -121,7 +121,8 @@ export async function startBots(d: StartBotsDeps): Promise<
     const t = tracker(project);
     if (!conn || !t)
       throw new Error('The Azure DevOps connection is not there');
-    let claudeUsed: { tokens: number; eur: number | null } | null = null;
+    // One run's own report of what it used. These deps are made anew for every job, so it is never another run's.
+    let reportedUse: { tokens: number; eur: number | null } | null = null;
     return {
       tracker: t,
       store: d.store,
@@ -147,20 +148,20 @@ export async function startBots(d: StartBotsDeps): Promise<
             platform: d.platform,
             run: d.run,
             sessionModels: (id) => d.reader.sessionModels(id),
-            ...(d.claudeBase ? { claudeBase: d.claudeBase } : {}),
+            claudeBase: d.claudeBase,
             // Whether the run ends well or not: what it used counts for the run and against the day.
-            onClaudeUsed: (used) => {
-              claudeUsed = used;
+            onUsed: (used) => {
+              reportedUse = used;
               void d.store
-                .addClaudeUsed(project, dayWindow(Date.now()).day, used)
+                .addReported(project, dayWindow(Date.now()).day, used)
                 .catch(() => undefined);
             },
           },
           { project, ...o },
         ),
-      // A Claude Code run says what it used when it ends; OpenCode's is read from its database by the minutes.
+      // What the run reported itself (Claude Code does, when it ends); else OpenCode's database, by the minutes.
       usage: (since, until) =>
-        claudeUsed ?? limit.between(project, since, until),
+        reportedUse ?? limit.between(project, since, until),
       workItemUrl: (id) =>
         `${conn.organizationUrl}/${encodeURIComponent(conn.project)}/_workitems/edit/${id}`,
       wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

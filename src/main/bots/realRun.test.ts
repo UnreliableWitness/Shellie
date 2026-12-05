@@ -153,18 +153,18 @@ describe.skipIf(!MODEL)('a real Triage run', () => {
                   ...o,
                 },
               ),
-            call: async (o) => {
-              const r = await agentCall(
+            call: (o) =>
+              agentCall(
                 {
                   platform: createPlatform(),
                   run: runWithInput,
                   sessionModels: (sid) => reader.sessionModels(sid),
+                  onUsed: (u) => {
+                    used = u;
+                  },
                 },
                 { project: 'real', ...o },
-              );
-              used = r.used;
-              return r;
-            },
+              ),
             usage: (a, b) => used ?? limit.between('real', a, b),
             workItemUrl: (n) => `${ORG}/${PROJECT}/_workitems/edit/${n}`,
             wait: async () => undefined,

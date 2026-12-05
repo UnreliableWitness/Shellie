@@ -35,8 +35,8 @@ export function botUsage(
 export function botLimit(deps: {
   reader: Reader;
   priceEur?: Price;
-  /** What the project's Claude Code runs used on a day, as each run reported it (OpenCode's use is read from its database). */
-  claudeDay?: (
+  /** What the project's runs reported themselves on a day (Claude Code's do; OpenCode's use is read from its database). */
+  reported?: (
     project: string,
     day: string,
   ) => { tokens: number; eur: number | null };
@@ -50,7 +50,7 @@ export function botLimit(deps: {
   const usage = (project: string): DreamUsage => {
     const w = dayWindow(deps.now());
     const o = between(project, w.since, w.until);
-    const c = deps.claudeDay?.(project, w.day);
+    const c = deps.reported?.(project, w.day);
     return {
       day: w.day,
       tokens: o.tokens + (c?.tokens ?? 0),

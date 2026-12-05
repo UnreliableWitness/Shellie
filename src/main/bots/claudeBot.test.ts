@@ -66,9 +66,13 @@ setTimeout(()=>{process.stdout.write(fs.readFileSync(path.join(__dirname,'stdout
       : `'${s.replaceAll("'", "'\\''")}'`;
   return [process.execPath, script].map(q).join(' ');
 }
-const call = (base: string, over: Record<string, unknown> = {}) =>
+const call = (
+  base: string,
+  over: Record<string, unknown> = {},
+  onUsed?: (used: unknown) => void,
+) =>
   claudeBotCall(
-    { platform: testPlatform(), run: runWithInput, base },
+    { platform: testPlatform(), run: runWithInput, base, onUsed },
     {
       model: 'haiku',
       work,
@@ -99,16 +103,20 @@ describe('the flags of a Claude Code bot run', () => {
   });
 
   it('may read the run’s folders and write only in out; no rule lets a search leave them', () => {
-    const allow = (
-      claudeBotSettings(work, out) as { permissions: { allow: string[] } }
-    ).permissions.allow;
-    const rule = (p: string) =>
-      `/${p.replaceAll('\\', '/')}`.replace(/^\/(\w:)/, '//$1');
+    // Folders that are not there have no other real path: one rule each.
+    const { allow } = claudeBotSettings(
+      '/gone/work',
+      'C:\\gone\\out\\',
+    ).permissions;
     expect(allow).toEqual([
-      `Read(${rule(work)}/**)`,
-      `Read(${rule(out)}/**)`,
-      `Edit(${rule(out)}/**)`,
+      'Read(//gone/work/**)',
+      'Read(//C:/gone/out/**)',
+      'Edit(//C:/gone/out/**)',
     ]);
+    // A folder behind a link is also named by its real path, which is what a rule is matched against.
+    expect(
+      claudeBotSettings(work, out).permissions.allow.length,
+    ).toBeGreaterThanOrEqual(3);
     // A rule that names only a tool allows it everywhere (a bare "Grep" printed a file outside, for real).
     expect(allow.every((a) => /^\w+\(.+\)$/.test(a))).toBe(true);
   });
@@ -190,13 +198,9 @@ describe('what a Claude Code run says', () => {
 });
 
 describe('a Claude Code bot call', () => {
-  it('runs in the work folder with the prompt on stdin, and gives the session and the use', async () => {
+  it('runs in the work folder with the prompt on stdin, and gives the session', async () => {
     const r = await call(fake(lines(init, result())));
-    expect(r).toEqual({
-      sessionId: 's-1',
-      others: [],
-      used: { tokens: 16_204, eur: expect.any(Number) as number },
-    });
+    expect(r).toEqual({ sessionId: 's-1', others: [] });
     const made = JSON.parse(
       fs.readFileSync(path.join(root, 'call.json'), 'utf8'),
     ) as { args: string[]; cwd: string; input: string };
@@ -228,21 +232,8 @@ describe('a Claude Code bot call', () => {
 
   it('says what it used once, when it ends well and when it does not', async () => {
     const used: unknown[] = [];
-    const d = (base: string) => ({
-      platform: testPlatform(),
-      run: runWithInput,
-      base,
-      onUsed: (u: unknown) => used.push(u),
-    });
-    const o = {
-      model: 'haiku' as const,
-      work,
-      out,
-      prompt: 'x',
-      timeoutMs: 20_000,
-      signal: new AbortController().signal,
-    };
-    await claudeBotCall(d(fake(lines(init, result()))), o);
+    const onUsed = (u: unknown) => void used.push(u);
+    await call(fake(lines(init, result())), {}, onUsed);
     const half = {
       type: 'assistant',
       message: {
@@ -252,7 +243,7 @@ describe('a Claude Code bot call', () => {
       },
     };
     await expect(
-      claudeBotCall(d(fake(lines(init, half))), o),
+      call(fake(lines(init, half)), {}, onUsed),
     ).rejects.toBeInstanceOf(BotCallFailed);
     expect(used).toEqual([
       { tokens: 16_204, eur: expect.any(Number) as number },

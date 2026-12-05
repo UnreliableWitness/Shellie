@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { isBrainModel, isOpencodeModel, type BrainModel } from './brain';
+import {
+  BRAIN_AGENT_LABELS,
+  isBrainModel,
+  isOpencodeModel,
+  type BrainAgent,
+  type BrainModel,
+} from './brain';
 import { DreamLimitSchema, type DreamLimit } from './dreams';
 
 /** The title every bot session carries, so its usage is counted apart from tasks, brain jobs and dreams. */
@@ -131,15 +137,15 @@ export function renderBotPage(b: BotPage): string {
  * The agent and model a colleague's computer runs bots with, as one string in `BotsSettings.model`: an OpenCode
  * `provider/model`, or `claude-code:<sonnet|opus|haiku>` for Claude Code. One string, so "tested" stays one comparison.
  */
-export type BotAgent = 'claude' | 'opencode';
-export const BOT_AGENT_LABELS: Record<BotAgent, string> = {
-  claude: 'Claude Code',
-  opencode: 'OpenCode',
-};
+export type BotAgent = BrainAgent;
+export const BOT_AGENTS: BotAgent[] = ['claude', 'opencode'];
+export const BOT_AGENT_LABELS = BRAIN_AGENT_LABELS;
 const CLAUDE_BOT = 'claude-code:';
-export const claudeBotModel = (model: BrainModel): string =>
-  `${CLAUDE_BOT}${model}`;
-/** The Claude Code model of a bot model string; null when it is an OpenCode one (or nothing valid). */
+/** Claude Code's models as bot model strings, in the order a person is offered them. */
+export const CLAUDE_BOT_MODELS: string[] = (
+  ['sonnet', 'opus', 'haiku'] satisfies BrainModel[]
+).map((m) => `${CLAUDE_BOT}${m}`);
+/** Claude Code's model of a bot model string; null when it is an OpenCode one (or names no model Claude Code has). */
 export function claudeModelOf(model: string | null): BrainModel | null {
   if (!model?.startsWith(CLAUDE_BOT)) return null;
   const m = model.slice(CLAUDE_BOT.length);
@@ -149,18 +155,21 @@ export const botAgentOf = (model: string | null): BotAgent =>
   model?.startsWith(CLAUDE_BOT) ? 'claude' : 'opencode';
 /** A model a bot can run with: a Claude Code one or an OpenCode `provider/model`. */
 export const isBotModel = (model: string): boolean =>
-  model.startsWith(CLAUDE_BOT)
+  botAgentOf(model) === 'claude'
     ? claudeModelOf(model) !== null
     : isOpencodeModel(model);
-/** The model as a person reads it: "Claude Code · Sonnet", or OpenCode's own `provider/model`. */
-export function botModelLabel(model: string): string {
+/** The model without its agent: "Sonnet", or OpenCode's own `provider/model`. */
+export function botModelName(model: string): string {
   const c = claudeModelOf(model);
-  return c
-    ? `Claude Code · ${c[0].toUpperCase()}${c.slice(1)}`
-    : model.startsWith(CLAUDE_BOT)
-      ? 'Claude Code'
-      : model;
+  return c ? `${c[0].toUpperCase()}${c.slice(1)}` : model;
 }
+/** The model as a person reads it: "Claude Code · Sonnet", or OpenCode's own `provider/model`. */
+export const botModelLabel = (model: string): string =>
+  botAgentOf(model) === 'claude'
+    ? claudeModelOf(model)
+      ? `${BOT_AGENT_LABELS.claude} · ${botModelName(model)}`
+      : BOT_AGENT_LABELS.claude
+    : model;
 
 export const BotsSettingsSchema = z.object({
   /** Only `bot:switchOn` sets this, after the colleague's tick. */

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { BOT_SIGNATURE } from '../../shared/bots';
+import { BOT_SIGNATURE, botModelLabel } from '../../shared/bots';
 import { riskOf, sizeOf } from '../../shared/botTags';
-import { botModelLabel } from '../../shared/bots';
 import type { BotRunView, BotTeamRun } from '../../shared/botView';
 import { api } from '../api';
 import { ItemId, RiskTags } from '../components/bots/BotBits';

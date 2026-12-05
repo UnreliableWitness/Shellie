@@ -42,9 +42,8 @@ export function botArgs(model: string, project: string): string[] {
  * whole `timeoutMs` and the item took the blame.
  */
 export const QUIET_MS = 4 * 60_000;
-export const wentQuietOf = (agent: string): string =>
+const wentQuietOf = (agent: string): string =>
   `${agent} went quiet: the model may be unreachable or out of usage`;
-export const WENT_QUIET = wentQuietOf('OpenCode');
 
 /** A bot run that did not end well: `stopped` when it was told to stop, else a plain reason. */
 export class BotCallFailed extends Error {

@@ -4,17 +4,11 @@ import { BOT_AGENT_LABELS } from '../../shared/bots';
 import type { BrainModel } from '../../shared/brain';
 import { tokensOf, type BudgetTokens } from '../../shared/budget';
 import { priceDreamEur } from '../dreams/limit';
+import { folderPaths } from '../paths';
 import type { Platform } from '../platform/Platform';
 import type { runWithInput } from '../services/prSummary';
 import { BotCallFailed, botProcess } from './opencodeBot';
 
-/**
- * One Claude Code run of a bot, held to what an OpenCode run of a bot is held to: it reads the run's folder and writes
- * only in `out`. No shell, no web, no sub-agents, no MCP servers, no skills or commands, none of the person's own
- * settings, hooks or allowed tools. Seen for real on 2026-12-05 (Claude Code 2.1.337): a write in the work folder
- * and a read, a grep and a glob outside the run's folders were refused, and the shell and web tools were not there
- * to ask for.
- */
 const NAME = BOT_AGENT_LABELS.claude;
 
 /** A folder as a permission rule names it: absolute, so with a second slash in front. */
@@ -22,31 +16,25 @@ function rulePath(folder: string): string {
   const p = folder.replaceAll('\\', '/').replace(/\/+$/, '');
   return p.startsWith('/') ? `/${p}` : `//${p}`;
 }
-
-/** The folder as given and as its real path: a rule is matched against the real one. */
-function bothPaths(folder: string): string[] {
-  let real = folder;
-  try {
-    real = fs.realpathSync.native(folder);
-  } catch {
-    // Not there: the given path is all there is.
-  }
-  return real === folder ? [folder] : [folder, real];
-}
+/** A folder's rule paths, as given and as its real path: a rule is matched against the real one. */
+const rulePaths = (folder: string) => folderPaths(folder).map(rulePath);
 
 /**
  * What the run may do, as Claude Code's settings: read the run's two folders, write in `out`, nothing else. There
  * is no rule for Glob or Grep on purpose: a search inside the run's folders needs none, and a rule that names only
  * the tool lets it search the whole disk (seen for real, 2026-12-05: with `"Grep"` allowed it printed a file outside).
  */
-export function claudeBotSettings(work: string, out: string): unknown {
+export function claudeBotSettings(
+  work: string,
+  out: string,
+): { permissions: { allow: string[] } } {
+  const outs = rulePaths(out);
   return {
     permissions: {
       allow: [
-        ...bothPaths(work).map((p) => `Read(${rulePath(p)}/**)`),
-        ...bothPaths(out).map((p) => `Read(${rulePath(p)}/**)`),
+        ...[...rulePaths(work), ...outs].map((p) => `Read(${p}/**)`),
         // `Edit` is the rule that governs writing a file.
-        ...bothPaths(out).map((p) => `Edit(${rulePath(p)}/**)`),
+        ...outs.map((p) => `Edit(${p}/**)`),
       ],
     },
   };
@@ -116,6 +104,47 @@ const tokensFrom = (u: Record<string, unknown>): BudgetTokens => {
   };
 };
 
+const lineOf = (raw: string): Line | null => {
+  const text = raw.trim();
+  if (!text.startsWith('{')) return null;
+  try {
+    return JSON.parse(text) as Line;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * What the messages a run printed used, by model. A message is printed once per piece of its content, each time
+ * with its use so far: the last one counts.
+ */
+function messageMeter() {
+  const messages = new Map<string, { model: string; t: BudgetTokens }>();
+  return {
+    add(e: Line): void {
+      if (
+        e.type === 'assistant' &&
+        typeof e.message?.id === 'string' &&
+        typeof e.message.model === 'string' &&
+        e.message.usage
+      )
+        messages.set(e.message.id, {
+          model: e.message.model,
+          t: tokensFrom(e.message.usage),
+        });
+    },
+    byModel(): Record<string, BudgetTokens> {
+      const byModel: Record<string, BudgetTokens> = {};
+      for (const { model, t } of messages.values()) {
+        const sum = (byModel[model] ??= tokensFrom({}));
+        for (const k of Object.keys(t) as (keyof BudgetTokens)[])
+          sum[k] += t[k];
+      }
+      return byModel;
+    },
+  };
+}
+
 /**
  * What a run's output says: its session, what each model used, and why it failed if it did. The use is the result
  * line's; a run that never got to one (stopped, out of time) is counted from the messages it did print.
@@ -127,31 +156,15 @@ export function claudeRunOf(stdout: string): {
   failed: string | null;
 } {
   let sessionId: string | null = null;
-  let result: Record<string, BudgetTokens> | null = null;
-  // A message is printed once per piece of its content, each time with its use so far: the last one counts.
-  const messages = new Map<string, { model: string; t: BudgetTokens }>();
+  let result: Record<string, BudgetTokens> = {};
+  const meter = messageMeter();
   let failed: string | null = `${NAME} stopped`;
   for (const raw of stdout.split('\n')) {
-    const text = raw.trim();
-    if (!text.startsWith('{')) continue;
-    let e: Line;
-    try {
-      e = JSON.parse(text) as Line;
-    } catch {
-      continue;
-    }
+    const e = lineOf(raw);
+    if (!e) continue;
     if (typeof e.session_id === 'string' && e.session_id)
       sessionId = e.session_id;
-    if (
-      e.type === 'assistant' &&
-      typeof e.message?.id === 'string' &&
-      typeof e.message.model === 'string' &&
-      e.message.usage
-    )
-      messages.set(e.message.id, {
-        model: e.message.model,
-        t: tokensFrom(e.message.usage),
-      });
+    meter.add(e);
     if (e.type !== 'result') continue;
     result = {};
     for (const [model, u] of Object.entries(e.modelUsage ?? {}))
@@ -164,14 +177,11 @@ export function claudeRunOf(stdout: string): {
           ? `${NAME} did not say which model answered`
           : null;
   }
-  if (result && Object.keys(result).length > 0)
-    return { sessionId, byModel: result, failed };
-  const byModel: Record<string, BudgetTokens> = {};
-  for (const { model, t } of messages.values()) {
-    const sum = (byModel[model] ??= tokensFrom({}));
-    for (const k of Object.keys(t) as (keyof BudgetTokens)[]) sum[k] += t[k];
-  }
-  return { sessionId, byModel, failed };
+  return {
+    sessionId,
+    byModel: Object.keys(result).length > 0 ? result : meter.byModel(),
+    failed,
+  };
 }
 
 /** What the models of a run used together, priced as the ledger prices a record. */
@@ -189,6 +199,13 @@ export function usedOf(byModel: Record<string, BudgetTokens>): {
   return { tokens, eur };
 }
 
+/**
+ * One Claude Code run of a bot, held to what an OpenCode run of a bot is held to: it reads the run's folder and writes
+ * only in `out`. No shell, no web, no sub-agents, no MCP servers, no skills or commands, none of the person's own
+ * settings, hooks or allowed tools. Seen for real on 2026-12-05 (Claude Code 2.1.337): a write in the work folder
+ * and a read, a grep and a glob outside the run's folders were refused, and the shell and web tools were not there
+ * to ask for.
+ */
 export async function claudeBotCall(
   d: {
     platform: Pick<Platform, 'claudeCommand'>;
@@ -213,9 +230,9 @@ export async function claudeBotCall(
   sessionId: string | null;
   /** The models that took part beside the chosen one. */
   others: string[];
-  used: { tokens: number; eur: number | null };
 }> {
-  // The one settings source left on is the run folder's own: it must not hold any.
+  // The one settings source left on is the run folder's own, and it must not hold any. `prepareRun` empties the
+  // folder before a run, so this is for a folder something else made.
   if (fs.existsSync(path.join(o.work, '.claude')))
     throw new BotCallFailed('The run folder holds Claude Code settings');
   const settingsFile = path.join(path.dirname(o.out), 'claude-bot.json');
@@ -228,30 +245,31 @@ export async function claudeBotCall(
     claudeBotFlags(o.model, o.out, settingsFile),
     d.base,
   );
-  // Kept as it comes, so a run that is stopped or runs out of time still says what it used.
-  let seen = '';
+  // Counted as it comes, so a run that is stopped or runs out of time still says what it used.
+  const meter = messageMeter();
   let stdout: string;
   try {
     stdout = await botProcess(d.run, cmd, cmd.env ?? {}, NAME, {
       ...o,
       onLine: (line) => {
-        seen += `${line}\n`;
+        if (line.includes('"assistant"')) {
+          const e = lineOf(line);
+          if (e) meter.add(e);
+        }
         o.onLine?.(line);
       },
     });
   } catch (e) {
-    d.onUsed?.(usedOf(claudeRunOf(seen).byModel));
+    d.onUsed?.(usedOf(meter.byModel()));
     throw e;
   }
   const r = claudeRunOf(stdout);
-  const used = usedOf(r.byModel);
-  d.onUsed?.(used);
+  d.onUsed?.(usedOf(r.byModel));
   if (r.failed) throw new BotCallFailed(r.failed);
   return {
     sessionId: r.sessionId,
     // A model's full name carries its family: `claude-sonnet-5-5` is the chosen `sonnet`.
     others: Object.keys(r.byModel).filter((m) => !m.includes(o.model)),
-    used,
   };
 }
 
@@ -268,8 +286,9 @@ export async function testClaudeBot(
   const work = path.join(root, 'work');
   const out = path.join(root, 'out');
   try {
-    await fs.promises.mkdir(work, { recursive: true });
-    await fs.promises.mkdir(out, { recursive: true });
+    await Promise.all(
+      [work, out].map((dir) => fs.promises.mkdir(dir, { recursive: true })),
+    );
     const r = await claudeBotCall(d, {
       model,
       work,

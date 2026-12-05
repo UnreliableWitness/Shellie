@@ -17,7 +17,7 @@ Until now a bot could only run on OpenCode. Step 1 of "Let this computer run the
 ## Verified
 
 - **The lock, for real** (Claude Code 2.1.337, Haiku, 2026-12-05): the run read its work item, searched its own folder and wrote `out/report.json`; a write in the work folder and a read, a grep and a glob outside the run's folders were refused; it had no shell or web tool to ask for. Its result named one model.
-- **A real Triage run on Claude Code** against `unreliablewitness/Shellie` (`SHELLIE_REAL_BOT=claude-code:haiku npx vitest run src/main/bots/realRun.test.ts`, three times, the last with the lock as it is now): claimed, ran in about 20 seconds, posted the comment and the tags. 78 099 tokens, €0.0047, nothing dropped from the report. This is the first real model answer to the triage prompt. It also showed that the claim tags stayed on the item: fixed in `2026-12-05-bots-tags-replace.md`.
+- **A real Triage run on Claude Code** against `unreliablewitness/Shellie` (`SHELLIE_REAL_BOT=claude-code:haiku npx vitest run src/main/bots/realRun.test.ts`, five times, the last after the cleanup pass): claimed, ran in about 20 seconds, posted the comment and the tags. 78 099 tokens, €0.0047, nothing dropped from the report. This is the first real model answer to the triage prompt. It also showed that the claim tags stayed on the item: fixed in `2026-12-05-bots-tags-replace.md`.
 - `claudeBot.test.ts` (15 tests, a fake Claude Code as a real process: flags, result, another model, no result, quiet, stop), the limit with Claude Code runs, the step words, `bot:test` for both agents, the setup screen (Claude Code by default when it is installed, its three models, a tested choice, another agent is not a tested choice).
 - The new step looked at in a browser with the app's styles, light and dark.
 
@@ -34,9 +34,26 @@ A fresh review of the branch, before it was a pull request:
 
 Not changed, on purpose: a colleague whose Claude Code is set up with an API key or another provider runs bots on that, as every other Claude Code run in Shellie does. "On your Claude Code licence" means whatever their Claude Code bills.
 
+## Cleanup pass
+
+Four cleanup reviews (reuse, simplification, efficiency, right depth) after the pull request was opened:
+
+- The per-day count and the run's own report are named for what they are (`reported`, `onUsed`), not for Claude Code: OpenCode's use is pulled from its database, an agent that reports its own use pushes it. Only the runner says `claude`.
+- A run's use is counted from its messages as the lines arrive; the whole output is no longer kept a second time for the case that the run does not end.
+- The agent names and list come from the brain's (`BRAIN_AGENT_LABELS`), the default agent from `defaultBrainAgent`, the real-path pair from `folderPaths`; the screen's model derivation is two values instead of five.
+- Gone: the `used` a call returned beside saying it through `onUsed`, the unused `WENT_QUIET`, a label that was built and then stripped again.
+
+Left, on purpose:
+
+- One table per agent (run, test, model known, has a price) instead of the four places that ask which agent it is; with it, "Test" would go through the engine and count against the day. A change of its own.
+- The shared process code (`botProcess`, `BotCallFailed`) still lives in `opencodeBot.ts`; moving it touches imports outside this change.
+- The pricing loop "euros are unknown once one model has no price" exists three times (dreams, bots' database read, here), and the token mapping of a Claude Code usage block twice (the transcript reader, here).
+- The "which agents are on this computer" effect and the "(found)" option are copied from a brain's settings; a shared hook would touch five screens.
+
 ## Known gaps
 
 - **Windows.** The permission rules name absolute folders; their form for a Windows path (`//C:/…`) is a guess and has not run there. A wrong form refuses the report (the run fails with "no report"), it does not open anything up.
+- Not checked: whether a `CLAUDE.md` inside a checked-out repo of the run folder is loaded as instructions. The repos are the team's own, and the bot reads them anyway.
 - A user-data folder whose path holds `(`, `)`, `[` or `*` is not escaped in the rules; the run would fail with "no report".
 - A euro limit leaves no room on a day that also had OpenCode use without a price (a free model in the morning, Claude Code with a euro limit in the afternoon): it waits until the next day or until the limit is set in tokens.
 - **What the comment looks like.** The real answer was correct and every line pointed at something real, but it is five paragraphs. Whether that is "one comment, less is more" is the owner's to judge; the format is the engine's, not this change's.
