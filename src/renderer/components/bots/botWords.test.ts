@@ -210,6 +210,19 @@ describe('what waits for you', () => {
       waitingForYou(botsOff({ broken: [{ id: 'x', reason: 'unreadable' }] })),
     ).toEqual([]);
   });
+  it('an untested Claude Code model does not blame OpenCode', () => {
+    const v = botsView({ wait: 'model-missing' });
+    const lines = waitingForYou({
+      ...v,
+      settings: {
+        ...v.settings,
+        model: 'claude-code:sonnet',
+        testedModel: null,
+      },
+    });
+    expect(lines.map((l) => l.text)).toEqual(['The model is not tested.']);
+  });
+
   it('a switch-off, an untested model and pages that cannot be run', () => {
     const lines = waitingForYou(
       botsView({

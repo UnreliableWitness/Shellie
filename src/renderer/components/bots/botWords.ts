@@ -1,3 +1,4 @@
+import { botAgentOf } from '../../../shared/bots';
 import type { BotsView, BotTeam } from '../../../shared/botView';
 import { compact, hhmm, plural } from '../../format';
 
@@ -162,7 +163,7 @@ export function nowLine(v: BotsView, team: BotTeam | null): BotLine {
     case 'model-missing':
       return {
         tone: 'warn',
-        text: 'The model is not tested, or OpenCode no longer has it.',
+        text: notTested(v),
         sub: 'Bots wait on this computer until a model is tested.',
         action: { kind: 'test-model', label: 'Test the model' },
       };
@@ -244,7 +245,7 @@ export function waitingForYou(v: BotsView): BotLine[] {
   if (v.off === null && v.wait === 'model-missing')
     out.push({
       tone: 'warn',
-      text: 'The model is not tested, or OpenCode no longer has it.',
+      text: notTested(v),
       action: { kind: 'test-model', label: 'Test the model' },
     });
   for (const b of v.broken)
@@ -260,6 +261,13 @@ export function waitingForYou(v: BotsView): BotLine[] {
           : 'It runs on no computer until the page is repaired in the brain.',
     });
   return out;
+}
+
+/** Why the chosen model cannot be used: only OpenCode's list can lose one. */
+function notTested(v: BotsView): string {
+  return v.settings.model !== null && botAgentOf(v.settings.model) === 'claude'
+    ? 'The model is not tested.'
+    : 'The model is not tested, or OpenCode no longer has it.';
 }
 
 /** "This computer": when it takes work, in the words of the setup. */
