@@ -19,7 +19,14 @@ import {
 } from '../../test-helpers/gitRepo';
 import { BotStore } from '../BotStore';
 import { changedLines, inChange } from './diff';
-import { lookPrs, postPrTry, prItem, tryPr, type PrDeps } from './pr';
+import {
+  forgivePr,
+  lookPrs,
+  postPrTry,
+  prItem,
+  tryPr,
+  type PrDeps,
+} from './pr';
 import { preparePr } from './prepare';
 import { checkPrReport } from './report';
 
@@ -222,6 +229,10 @@ describe('the lines of a change', () => {
         '+++ b/a.ts',
         '@@ -1,3 +1,5 @@',
         ' x',
+        '+one',
+        '+two',
+        ' y',
+        ' z',
         '@@ -20 +22 @@ fn',
         '-y',
         '+z',
@@ -229,10 +240,14 @@ describe('the lines of a change', () => {
         '--- a/gone.ts',
         '+++ /dev/null',
         '@@ -1,2 +0,0 @@',
+        '-a',
+        '-b',
         'diff --git a/new file.ts b/new file.ts',
         '--- /dev/null',
         '+++ b/new file.ts',
         '@@ -0,0 +1,2 @@',
+        '+a',
+        '+b',
       ].join('\n'),
     );
     expect([...lines]).toEqual([
@@ -248,6 +263,26 @@ describe('the lines of a change', () => {
     expect(inChange(lines, 'a.ts', 5)).toBe(true);
     expect(inChange(lines, 'a.ts', 6)).toBe(false);
     expect(inChange(lines, 'gone.ts', 1)).toBe(false);
+  });
+});
+
+describe('a line of a file that looks like a header', () => {
+  it('names no file and opens no hunk', () => {
+    const lines = changedLines(
+      [
+        'diff --git a/notes.md b/notes.md',
+        '--- a/notes.md',
+        '+++ b/notes.md',
+        '@@ -1,2 +1,5 @@',
+        ' one',
+        '+++ b/src/secret.ts',
+        '+@@ -1,1 +17,5 @@',
+        '+diff --git a/x b/x',
+        ' two',
+        '\\ No newline at end of file',
+      ].join('\n'),
+    );
+    expect([...lines]).toEqual([['notes.md', [[1, 5]]]]);
   });
 });
 
@@ -366,10 +401,6 @@ describe('a run on a pull request', () => {
     expect(r.outcome).toBe('posted');
     expect(threads.map((t) => [t.file, t.text])).toEqual([
       [
-        null,
-        'The retry never ends.\n\n2 comments on lines of the change.\n\nPull request reviewer, by Shellie · ran on Ada’s computer · version 1',
-      ],
-      [
         'upload.ts',
         'This loops forever when send fails.\n\nPull request reviewer, by Shellie',
       ],
@@ -377,9 +408,13 @@ describe('a run on a pull request', () => {
         'upload.ts',
         'No wait between tries.\n\nPull request reviewer, by Shellie',
       ],
+      [
+        null,
+        'The retry never ends.\n\n2 comments on lines of the change.\n\nPull request reviewer, by Shellie · ran on Ada’s computer · version 1',
+      ],
     ]);
-    expect(threads[0].body).toMatchObject({ closed: true });
-    expect(threads[1].body).toMatchObject({
+    expect(threads[2].body).toMatchObject({ closed: true });
+    expect(threads[0].body).toMatchObject({
       closed: false,
       at: { file: 'upload.ts', line: 2, version: 1 },
     });
@@ -505,6 +540,105 @@ describe('a run on a pull request', () => {
     expect((await prItem(deps(), job())).outcome).toBe('stopped');
     expect(marks()).toEqual([]);
     expect(threads).toEqual([]);
+  });
+
+  it('a post that broke off halfway is finished by the next run, each comment once', async () => {
+    let calls = 0;
+    const breaking = deps('Ada');
+    const add = breaking.tracker.addPrThread;
+    breaking.tracker.addPrThread = async (...a) => {
+      if ((calls += 1) === 2) throw new Error('503');
+      return add(...a);
+    };
+    expect(await prItem(breaking, job())).toMatchObject({
+      outcome: 'failed',
+      kind: 'setup',
+    });
+    // One comment on a line is up; no summary, no mark, no claim.
+    expect(threads.map((t) => t.file)).toEqual(['upload.ts']);
+    expect(marks()).toEqual([]);
+    expect((await prItem(deps('Bo'), job())).outcome).toBe('posted');
+    expect(threads.map((t) => t.file)).toEqual([
+      'upload.ts',
+      'upload.ts',
+      null,
+    ]);
+    expect(new Set(threads.map((t) => t.text)).size).toBe(3);
+    expect(marks()).toEqual(['1:checked · Bo’s computer']);
+  });
+
+  it('a fetch this computer’s git refused is the setup’s fault, and marks nothing on the pull request', async () => {
+    versions = [{ ...versions[0], head: 'f'.repeat(40) }];
+    const d = deps('Ada', {
+      prepare: (o) =>
+        preparePr(
+          {
+            git: {
+              run: (...a) => new GitClient().run(...a),
+              fetch: async () => {
+                throw new Error('git fetch timed out after 30 s');
+              },
+            },
+          },
+          { root: path.join(data, 'Ada', 'pr'), brainDir: brain, ...o },
+        ),
+    });
+    expect(await prItem(d, job())).toMatchObject({
+      outcome: 'failed',
+      kind: 'setup',
+      reason: expect.stringContaining('could not be fetched'),
+    });
+    expect(marks()).toEqual([]);
+  });
+
+  it('a branch named like a git option is never handed to git', async () => {
+    const fetched: string[] = [];
+    prs = [pr({ source: '--upload-pack=x' })];
+    const d = deps('Ada', {
+      prepare: (o) =>
+        preparePr(
+          {
+            git: {
+              run: (...a) => new GitClient().run(...a),
+              fetch: async (_cwd, ref) => {
+                fetched.push(ref);
+                return true as never;
+              },
+            },
+          },
+          { root: path.join(data, 'Ada', 'pr'), brainDir: brain, ...o },
+        ),
+    });
+    await prItem(d, job());
+    expect(fetched).toEqual(['origin/main']);
+  });
+
+  it('a version left after three failures is given back', async () => {
+    versions = [{ ...versions[0], head: 'f'.repeat(40) }];
+    for (let i = 0; i < 3; i += 1) await prItem(deps(), job());
+    expect(store.skippedItems('c1', 3_600_000)).toEqual([prKey(9)]);
+    versions = [{ ...versions[0], head }];
+    const tried = await tryPr(deps(), job());
+    expect(
+      await postPrTry(deps(), {
+        project: 'c1',
+        adoProject: 'Shellie',
+        runId: tried.runId!,
+        bot: reviewer,
+      }),
+    ).toEqual({
+      ok: false,
+      reason:
+        'This version failed three times and is left alone; give it back on its run’s page first',
+    });
+    await forgivePr(deps(), {
+      adoProject: 'Shellie',
+      itemId: prKey(9),
+      botId: 'pr-reviewer',
+    });
+    expect(marks()).toEqual([]);
+    expect((await prItem(deps(), job())).outcome).toBe('posted');
+    expect(store.skippedItems('c1', 3_600_000)).toEqual([]);
   });
 
   it('a pull request that closed meanwhile is nobody’s', async () => {

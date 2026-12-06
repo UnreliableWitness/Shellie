@@ -38,6 +38,13 @@ const limited = { timeoutMs: 5 * 60_000 };
 export const NOT_FETCHED =
   'The pull request’s commits could not be fetched to this computer';
 
+/** This computer's git could not fetch (no sign-in, no network): not the pull request's fault. */
+export class FetchFailed extends Error {
+  constructor(why: string) {
+    super(`The pull request’s repository could not be fetched: ${why}`);
+  }
+}
+
 export async function preparePr(
   d: { git: Git },
   o: {
@@ -68,13 +75,25 @@ export async function preparePr(
       await fsp.rm(path.join(work, name), { recursive: true, force: true });
 
   // The colleague's clone learns the two branches; its own checkout is never moved.
-  for (const branch of [o.pr.source, o.pr.target])
+  let fetchFailed: string | null = null;
+  for (const branch of [o.pr.source, o.pr.target]) {
+    // A branch may be named like an option of git; such a name is never handed to it.
+    if (branch.startsWith('-')) continue;
     await d.git
       .fetch(o.repoPath, `origin/${branch}`, { unattended: true })
-      .catch(() => false);
+      .catch((e: unknown) => {
+        const why = e instanceof Error ? e.message : String(e);
+        // A branch that is gone is the pull request's matter; anything else is this computer's git.
+        if (!/has no branch|couldn't find remote ref/i.test(why))
+          fetchFailed = why;
+      });
+  }
   if (o.signal?.aborted) throw new Error('stopped');
   const head = o.version.head && (await sha(d.git, o.repoPath, o.version.head));
-  if (!head) throw new Error(NOT_FETCHED);
+  if (!head) {
+    if (fetchFailed !== null) throw new FetchFailed(fetchFailed);
+    throw new Error(NOT_FETCHED);
+  }
   const target = await sha(
     d.git,
     o.repoPath,
@@ -99,6 +118,9 @@ export async function preparePr(
         '--no-color',
         '--no-ext-diff',
         '--no-textconv',
+        // Whatever the colleague's git config says about prefixes, the headers read a/ and b/.
+        '--src-prefix=a/',
+        '--dst-prefix=b/',
         ...more,
         base,
         head,

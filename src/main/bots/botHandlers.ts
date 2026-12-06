@@ -1,6 +1,7 @@
 import { STALE_CLAIM_MS } from './triage';
 import { isPrKey, prKey } from '../../shared/botPr';
 import { PR_FAILURES, prState } from './pr/lock';
+import { forgivePr } from './pr/pr';
 import {
   blocksOf,
   botGrant,
@@ -120,6 +121,7 @@ export type BotHandlerDeps = {
     | 'openPullRequests'
     | 'pullRequestVersions'
     | 'prStatuses'
+    | 'deletePrStatus'
   > | null;
   /** The project's brain; null when it has none this Shellie can use. */
   brainOf: (
@@ -1349,8 +1351,13 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     'bot:retry': async (project, itemId, botId) => {
       const c = connectionOf(project);
       const t = trackerOf(project);
-      // A pull request has no tag to take off: this computer only forgets that it left it.
+      // A pull request has no tag to take off: the bot's failed marks come off its newest version.
       if (isPrKey(itemId)) {
+        if (typeof botId === 'string')
+          await forgivePr(
+            { tracker: t },
+            { adoProject: c.project, itemId, botId },
+          );
         await d.store.clearItem(project, itemId);
         d.changed();
         void d

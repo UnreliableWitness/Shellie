@@ -1,6 +1,8 @@
+import { linesOf } from '../../../shared/botCustom';
 import { randomBytes } from 'node:crypto';
 import { blocksOf, type BotPage, type BotRead } from '../../../shared/bots';
 import {
+  PR_GENRE,
   isPrSummary,
   prKey,
   prOfKey,
@@ -38,7 +40,7 @@ import {
   releasePr,
   type PrWhere,
 } from './lock';
-import { NOT_FETCHED, type PrFolder } from './prepare';
+import { FetchFailed, NOT_FETCHED, type PrFolder } from './prepare';
 import { prPrompt } from './prompt';
 import { checkPrReport, isPrReport } from './report';
 
@@ -147,7 +149,12 @@ export async function lookPrs(
 type Found = { pr: BotPr; version: BotPrVersion; where: PrWhere };
 
 async function find(
-  d: Pick<PrDeps, 'tracker'>,
+  d: {
+    tracker: Pick<
+      PrDeps['tracker'],
+      'openPullRequests' | 'pullRequestVersions'
+    >;
+  },
   o: Pick<TriageJob, 'adoProject' | 'itemId' | 'bot'>,
 ): Promise<Found | null> {
   const id = prOfKey(o.itemId);
@@ -215,6 +222,7 @@ async function work(
     // The branch moved, or the fetch did not get through: this version's fault, not the setup's.
     if (e instanceof Error && e.message === NOT_FETCHED)
       throw new ItemFailure(NOT_FETCHED);
+    if (e instanceof FetchFailed) throw new SetupFailure(e.message);
     throw e;
   }
   let said: unknown = null;
@@ -283,18 +291,37 @@ async function post(
   const threads = await d.tracker.prThreadTexts(adoProject, repoId, prId);
   if (threads.some((t) => isPrSummary(t.text, bot.name, f.version.id)))
     return false;
+  // The comments on lines first, the summary last: a post that broke off halfway has no summary yet, and the next
+  // run adds only the comments that are missing.
+  const there = new Set(
+    threads.map(
+      (t) => `${(t.file ?? '').replace(/^\/+/, '')}\n${same(t.text)}`,
+    ),
+  );
+  for (const x of made.findings) {
+    const content = renderPrFinding(x.says, bot.name);
+    if (there.has(`${x.file}\n${same(content)}`)) continue;
+    await d.tracker.addPrThread(adoProject, repoId, prId, {
+      content,
+      closed: false,
+      at: { file: x.file, line: x.line, version: f.version.id },
+    });
+  }
   await d.tracker.addPrThread(adoProject, repoId, prId, {
     content: made.summary,
     closed: true,
   });
-  for (const x of made.findings)
-    await d.tracker.addPrThread(adoProject, repoId, prId, {
-      content: renderPrFinding(x.says, bot.name),
-      closed: false,
-      at: { file: x.file, line: x.line, version: f.version.id },
-    });
   return true;
 }
+
+/** A thread's text as it compares, however Azure DevOps hands it back. */
+const same = (text: string): string => linesOf(text).join('\n');
+
+/** The mark goes on; once more when Azure DevOps did not take it, so a posted version is not read again. */
+const done = (d: PrDeps, f: Found, claimId: number): Promise<void> =>
+  donePr(d, f.where, claimId, d.person).catch(() =>
+    donePr(d, f.where, claimId, d.person),
+  );
 
 const newRun = (
   d: Pick<PrDeps, 'newId' | 'now'>,
@@ -355,14 +382,15 @@ export async function prItem(d: PrDeps, o: TriageJob): Promise<TriageResult> {
   );
   if (claimId === null) return { outcome: 'lost-claim', runId: null };
   const run = newRun(d, o, f);
-  await d.store.start(o.project, run);
   let posted = false;
   try {
+    await d.store.start(o.project, run);
     const made = await work(d, o, f, run.id);
     if (o.signal.aborted) throw new BotCallFailed('stopped');
     const mine = await post(d, f, o.bot, made);
     posted = true;
-    await donePr(d, f.where, claimId, d.person);
+    await done(d, f, claimId);
+    await d.store.clearItem(o.project, o.itemId);
     await end(d, o, run, {
       outcome: 'posted',
       posted: true,
@@ -398,6 +426,7 @@ export async function prItem(d: PrDeps, o: TriageJob): Promise<TriageResult> {
       return { outcome: 'failed', kind: 'setup', reason, runId: run.id };
     }
     // The version's own fault: noted on the pull request, so no computer tries it more than three times.
+    await d.store.itemFailed(o.project, o.itemId);
     await failedPr(d, f.where, claimId);
     await end(d, o, run, { outcome: 'failed', reason: e.message });
     return {
@@ -440,6 +469,32 @@ export async function tryPr(d: PrDeps, o: TriageJob): Promise<TriageResult> {
   }
 }
 
+/** Takes the bot's `failed` marks off the pull request's newest version, so it is read once more. */
+export async function forgivePr(
+  d: {
+    tracker: Pick<
+      PrDeps['tracker'],
+      | 'openPullRequests'
+      | 'pullRequestVersions'
+      | 'prStatuses'
+      | 'deletePrStatus'
+    >;
+  },
+  o: { adoProject: string; itemId: number; botId: string },
+): Promise<void> {
+  const f = await find(d, { ...o, bot: { id: o.botId } as BotPage });
+  if (!f) return;
+  const { adoProject, repoId, prId } = f.where;
+  for (const s of await d.tracker.prStatuses(adoProject, repoId, prId))
+    if (
+      s.genre === PR_GENRE &&
+      s.name === o.botId &&
+      s.version === f.version.id &&
+      s.description.startsWith('failed')
+    )
+      await d.tracker.deletePrStatus(adoProject, repoId, prId, s.id);
+}
+
 /** Posts what a try produced, when the pull request still has the version it read. */
 export async function postPrTry(
   d: PrDeps,
@@ -472,18 +527,25 @@ export async function postPrTry(
     f.where,
     { person: d.person, staleBefore: staleBefore(d) },
   );
-  if (claimId === null)
+  if (claimId === null) {
+    const state = await d.tracker
+      .prStatuses(f.where.adoProject, f.where.repoId, f.where.prId)
+      .then((x) => prState(x, f.where, staleBefore(d)))
+      .catch(() => null);
     return {
       ok: false,
       reason:
-        'This version was checked, or is being checked, by another computer',
+        state && !state.done && !state.claim
+          ? 'This version failed three times and is left alone; give it back on its run’s page first'
+          : 'This version was checked, or is being checked, by another computer',
     };
+  }
   try {
     await post(d, f, o.bot, {
       summary: run.comment,
       findings: run.pr.findings,
     });
-    await donePr(d, f.where, claimId, d.person);
+    await done(d, f, claimId);
     await d.store.finish(o.project, run.id, {
       outcome: 'posted',
       posted: true,

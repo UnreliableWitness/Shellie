@@ -970,7 +970,7 @@ describe('the Brain keeper on the screens', () => {
     // A pull request this computer left is given back without a word to Azure DevOps.
     await store.itemFailed(P, prKey(9));
     expect(store.skippedItems(P, 3_600_000)).toEqual([prKey(9)]);
-    await h()['bot:retry'](P, prKey(9), 'pr-reviewer');
+    await h({ tracker })['bot:retry'](P, prKey(9), 'pr-reviewer');
     expect(store.skippedItems(P, 3_600_000)).toEqual([]);
   });
 

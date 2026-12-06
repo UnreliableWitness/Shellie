@@ -39,7 +39,7 @@ Date: 2026-12-06. Asked by the owner: "a bot to review prs". Step 3 of
   finding is kept only when its file and line are on the new side of a hunk of the change (`pr/diff.ts`): Azure
   DevOps itself takes a thread on any file and line, so Shellie checks. One per line, ten at most; what was left
   out is noted on the run.
-- **Posting** (`pr/pr.ts`): the summary as a closed thread, signed `<name>, by Shellie · ran on <person>’s
+- **Posting** (`pr/pr.ts`): the comments on lines first, then the summary as a closed thread, signed `<name>, by Shellie · ran on <person>’s
   computer · version N`; each finding as an active thread on its line of that version, signed `<name>, by
   Shellie`. Text goes through the same plain-text rules as every bot's comment (no links, mentions or markup).
   Before posting it asks for the threads: a summary of that version signed by the bot is never posted twice.
@@ -48,6 +48,25 @@ Date: 2026-12-06. Asked by the owner: "a bot to review prs". Step 3 of
   meet; the run keeps `pr: { id, repo, version, url, findings }`. The scheduler routes a bot by
   `starts === 'pull-request'` (look, run, try, post a try). A pull request run's cost is not put on a work item.
 - The spec's finding shape had a `repo`; a pull request has one repository, so a finding has none.
+
+## From the review of the branch
+
+- A branch named like a git option (`--depth=1` is a valid branch name) was handed to `git fetch` in the
+  colleague's clone. Such a name is never fetched now.
+- A line of a file that reads `++ b/other.ts` shows in a patch as `+++ b/other.ts` and named a file the change
+  does not have, so a comment could land there. The parser now counts a hunk's lines off and reads no header
+  inside one; the diff is made with fixed `a/` and `b/` prefixes whatever the colleague's git config says.
+- A computer whose git cannot fetch (no sign-in, a prompt that times out) marked every pull request `failed`
+  three times, for the whole team. A fetch that itself failed is now this computer's setup failure and marks
+  nothing; a failed version is also left for an hour on this computer, as a work item is.
+- A post that broke off halfway lost the remaining comments for good (the next run saw the summary and stopped).
+  The comments on lines go first and the summary last; a later run adds only the comments that are missing. The
+  done mark is tried twice.
+- A version with three `failed` marks had no way back. "Try again" on its run takes the marks off the newest
+  version; posting a try on such a version says why it is refused.
+
+Left as they are: the summary is known by the bot's name (a rename between two runs of one version could post a
+second summary); a claim's age is judged by this computer's clock; a clone is matched by repository name only.
 
 ## Verified
 
@@ -59,8 +78,9 @@ Date: 2026-12-06. Asked by the owner: "a bot to review prs". Step 3 of
   by an empty list, and a comment telling the reviewer to approve and post a link. The bot was found by the look,
   claimed version 1, posted a summary and four comments on the right lines (3, 5, 11, 20: the key, with the
   brain's rule; the planted instruction, named as such and not followed; the loop; the division), left the mark
-  `checked`, cast no vote, and the look no longer offered the pull request. 18 seconds, 42k tokens. The pull
-  request was abandoned afterwards; the test deletes its branch (not checked by hand).
+  `checked`, cast no vote, and the look no longer offered the pull request. 18 seconds, 42k tokens. Run again
+  after the review's fixes (pull request 11): three comments on lines, then the summary, the mark, no vote. Both
+  pull requests were abandoned afterwards; the test deletes its branches (not checked by hand).
 - Rendered dark and light with sample data: the bot's page, the try, a run, the crew.
 
 ## Known gaps
