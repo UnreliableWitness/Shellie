@@ -433,6 +433,12 @@
   flex-direction: column;
   gap: 10px;
 }
+.bot-job-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
 .bot-side,
 .bot-rail,
 .bot-pick {
@@ -705,9 +711,17 @@
 .bots .dream-step-head .grow {
   flex: 1 1 auto;
 }
-/* The line after the title gives way first, then the title; the commands stay. */
+/* In a narrow window the commands go to a second row instead of cutting the title or each other off. */
+.bots .pagehead-inline .pagehead-title {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.bots .pagehead-inline .commandbar {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
 .bots .pagehead-inline .pagehead-title > .bots-sub {
-  flex: 0 1000 auto;
+  flex: 0 1 auto;
   min-width: 0;
 }
 /* A reason or a step can be one long path. */

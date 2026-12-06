@@ -28,11 +28,12 @@ import { wordDiff } from './wordDiff';
 /** How many asks show before "Earlier asks" opens the rest. */
 const SHOWN = 3;
 
+/** What an ask came to, first on its row: an answer that changed nothing must not read like a change. */
 const CAME = {
-  changed: 'changed',
-  answer: 'answer',
-  failed: 'could not finish',
-  stopped: 'stopped',
+  changed: 'Changed',
+  answer: 'Not changed',
+  failed: 'Could not finish',
+  stopped: 'Stopped',
 } as const;
 
 /** Whether the team changed the bot's page under a draft: the draft began on another bot than the page has now. */

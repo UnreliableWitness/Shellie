@@ -604,6 +604,13 @@ describe('a bot', () => {
     ).toBeVisible();
     const go = within(tick).getByRole('button', { name: 'Let it run here' });
     expect(go).toBeDisabled();
+    // It does not run here yet: nothing to switch off, and the tick is the one main thing.
+    expect(
+      screen.queryByRole('button', { name: 'Switch off here' }),
+    ).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Try it on an item' }),
+    ).not.toHaveClass('btn-primary');
     await userEvent.click(
       within(tick).getByRole('checkbox', {
         name: 'I have read what this bot may do in my name.',
@@ -755,6 +762,10 @@ describe('asking for a change to a bot', () => {
       bar.getByRole('button', { name: 'Try the draft on an item' }),
     );
     expect(went()).toEqual({ kind: 'bot-try', botId: 'triage', draft: true });
+    // One kind of try at a time: the header's goes while a draft is there.
+    expect(
+      screen.queryByRole('button', { name: 'Try it on an item' }),
+    ).toBeNull();
   });
 
   it('a new name shows as one, and a keeper’s draft has no try', async () => {
@@ -821,8 +832,10 @@ describe('asking for a change to a bot', () => {
       li.classList.contains('bot-ask-row'),
     );
     expect(rows).toHaveLength(3);
-    expect(within(rows[0]).getByText('changed · 12 s')).toBeVisible();
+    expect(within(rows[0]).getByText('Changed · 12 s')).toBeVisible();
     expect(within(rows[1]).getByText('It rates.')).toBeVisible();
+    // An answer that changed nothing does not read like a change.
+    expect(within(rows[1]).getByText(/^Not changed/)).toBeVisible();
     expect(within(rows[1]).queryByRole('button')).toBeNull();
     expect(within(rows[2]).getByText('Taken back · 12 s')).toBeVisible();
     await userEvent.click(
@@ -856,7 +869,7 @@ describe('asking for a change to a bot', () => {
     expect(screen.queryByText('One')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
     expect(
-      screen.getAllByText('changed · saved for the team · 12 s'),
+      screen.getAllByText('Changed · saved for the team · 12 s'),
     ).toHaveLength(3);
     await click('Earlier asks (1)');
     expect(screen.getByText('One')).toBeVisible();
