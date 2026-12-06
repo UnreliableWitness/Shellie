@@ -255,6 +255,41 @@ export type ItemPullRequest = {
   head: string | null;
 };
 
+/** An open pull request as a bot that starts on one sees it. */
+export type BotPr = {
+  id: number;
+  repo: string;
+  repoId: string;
+  title: string;
+  description: string;
+  author: string;
+  /** Branch names, without `refs/heads/`. */
+  source: string;
+  target: string;
+  isDraft: boolean;
+  createdAt: string;
+  url: string;
+};
+/** A pushed version of a pull request: the bot runs once per version. */
+export type BotPrVersion = {
+  id: number;
+  createdAt: string;
+  /** The source branch's tip, and where it left the target branch. */
+  head: string | null;
+  base: string | null;
+};
+/** A status on a pull request: what a bot's claim and its mark are kept in. */
+export type BotPrStatus = {
+  id: number;
+  genre: string;
+  name: string;
+  state: string;
+  description: string;
+  /** The version it was posted for; null when for none. */
+  version: number | null;
+  createdAt: string;
+};
+
 /** `vstfs:///Git/PullRequestId/<project id>%2f<repo id>%2f<id>`, as a work item's relation names a pull request. */
 const PR_LINK =
   /^vstfs:\/\/\/Git\/PullRequestId\/([^%/]+)%2f([^%/]+)%2f(\d+)$/i;
@@ -1523,6 +1558,223 @@ export class AdoClient {
     });
   }
 
+  /** The project's open pull requests that are not drafts, newest first, at most 100. */
+  async openPullRequests(project: string): Promise<BotPr[]> {
+    const data = await this.request<{ value?: Json[] }>(
+      `/${encodeURIComponent(project)}/_apis/git/pullrequests?searchCriteria.status=active&$top=100&${API}`,
+      {},
+      { code: true },
+    );
+    const branch = (v: unknown) => (str(v) ?? '').replace(/^refs\/heads\//, '');
+    return (data.value ?? []).flatMap((d) => {
+      const repo = (d.repository ?? {}) as Json;
+      const repoId = str(repo.id);
+      if (typeof d.pullRequestId !== 'number' || !repoId) return [];
+      if (d.isDraft === true) return [];
+      const name = str(repo.name) ?? repoId;
+      return [
+        {
+          id: d.pullRequestId,
+          repo: name,
+          repoId,
+          title: str(d.title) ?? '',
+          description: str(d.description) ?? '',
+          author: str((d.createdBy as Json | undefined)?.displayName) ?? '',
+          source: branch(d.sourceRefName),
+          target: branch(d.targetRefName),
+          isDraft: false,
+          createdAt: str(d.creationDate) ?? '',
+          url: prWebUrl(this.organizationUrl, project, name, d.pullRequestId),
+        },
+      ];
+    });
+  }
+
+  /** A pull request's pushed versions (iterations), oldest first. */
+  async pullRequestVersions(
+    project: string,
+    repositoryId: string,
+    prId: number,
+  ): Promise<BotPrVersion[]> {
+    const data = await this.request<{ value?: Json[] }>(
+      `${prPath(project, repositoryId)}/${prId}/iterations?${API}`,
+      {},
+      { code: true },
+    );
+    return (data.value ?? []).flatMap((i) =>
+      typeof i.id === 'number'
+        ? [
+            {
+              id: i.id,
+              createdAt: str(i.createdDate) ?? '',
+              head: commitOf(i.sourceRefCommit),
+              base: commitOf(i.commonRefCommit),
+            },
+          ]
+        : [],
+    );
+  }
+
+  /** The ids of the work items a pull request is linked to. */
+  async pullRequestWorkItems(
+    project: string,
+    repositoryId: string,
+    prId: number,
+  ): Promise<number[]> {
+    const data = await this.request<{ value?: Json[] }>(
+      `${prPath(project, repositoryId)}/${prId}/workitems?${API}`,
+      {},
+      { code: true },
+    );
+    return (data.value ?? [])
+      .map((w) => Number(w.id))
+      .filter((n) => Number.isInteger(n) && n > 0);
+  }
+
+  /** Every status on a pull request, with its id: ids only grow, which is what a bot's claim rests on. */
+  async botPrStatuses(
+    project: string,
+    repositoryId: string,
+    prId: number,
+  ): Promise<BotPrStatus[]> {
+    const data = await this.request<{ value?: Json[] }>(
+      `${prPath(project, repositoryId)}/${prId}/statuses?${API}`,
+      {},
+      { code: true },
+    );
+    return (data.value ?? []).flatMap((s) => {
+      const c = (s.context ?? {}) as Json;
+      return typeof s.id === 'number'
+        ? [
+            {
+              id: s.id,
+              genre: str(c.genre) ?? '',
+              name: str(c.name) ?? '',
+              state: str(s.state) ?? '',
+              description: str(s.description) ?? '',
+              version: typeof s.iterationId === 'number' ? s.iterationId : null,
+              createdAt: str(s.creationDate) ?? '',
+            },
+          ]
+        : [];
+    });
+  }
+
+  /** Posts a status on a version of a pull request; gives its id. */
+  async addPrStatus(
+    project: string,
+    repositoryId: string,
+    prId: number,
+    status: {
+      genre: string;
+      name: string;
+      state: 'pending' | 'succeeded' | 'notApplicable';
+      description: string;
+      version: number;
+    },
+  ): Promise<number> {
+    const data = await this.send<Json>(
+      'POST',
+      `${prPath(project, repositoryId)}/${prId}/statuses?${API}`,
+      {
+        state: status.state,
+        description: status.description,
+        context: { genre: status.genre, name: status.name },
+        iterationId: status.version,
+      },
+      { write: true, code: true },
+    );
+    if (typeof data.id !== 'number')
+      throw new Error('Azure DevOps gave the status no id');
+    return data.id;
+  }
+
+  async deletePrStatus(
+    project: string,
+    repositoryId: string,
+    prId: number,
+    statusId: number,
+  ): Promise<void> {
+    await this.request<unknown>(
+      `${prPath(project, repositoryId)}/${prId}/statuses/${statusId}?${API}`,
+      { method: 'DELETE' },
+      { write: true, code: true },
+    );
+  }
+
+  /** The first comment of every thread on a pull request that is not deleted, with the file it is on. */
+  async prThreadTexts(
+    project: string,
+    repositoryId: string,
+    prId: number,
+  ): Promise<{ id: number; text: string; file: string | null }[]> {
+    const data = await this.request<{ value?: Json[] }>(
+      `${prPath(project, repositoryId)}/${prId}/threads?${API}`,
+      {},
+      { code: true },
+    );
+    return (data.value ?? []).flatMap((t) => {
+      const first = (
+        Array.isArray(t.comments) ? (t.comments as Json[]) : []
+      )[0];
+      if (typeof t.id !== 'number' || t.isDeleted === true || !first) return [];
+      return [
+        {
+          id: t.id,
+          text: str(first.content) ?? '',
+          file: str((t.threadContext as Json | undefined)?.filePath),
+        },
+      ];
+    });
+  }
+
+  /**
+   * A comment thread on a pull request: on the pull request as a whole, or on a line of a file as a version has
+   * it. Azure DevOps takes a thread on any file and line, also ones the pull request does not have (seen
+   * 2026-12-06): what is passed here must have been checked against the change.
+   */
+  async addPrThread(
+    project: string,
+    repositoryId: string,
+    prId: number,
+    thread: {
+      content: string;
+      /** Closed: it says something and asks for nothing. Active otherwise. */
+      closed: boolean;
+      at?: { file: string; line: number; version: number };
+    },
+  ): Promise<number> {
+    const data = await this.send<Json>(
+      'POST',
+      `${prPath(project, repositoryId)}/${prId}/threads?${API}`,
+      {
+        comments: [
+          { parentCommentId: 0, content: thread.content, commentType: 1 },
+        ],
+        status: thread.closed ? 4 : 1,
+        ...(thread.at
+          ? {
+              threadContext: {
+                filePath: `/${thread.at.file.replace(/^\/+/, '')}`,
+                rightFileStart: { line: thread.at.line, offset: 1 },
+                rightFileEnd: { line: thread.at.line, offset: 1 },
+              },
+              pullRequestThreadContext: {
+                iterationContext: {
+                  firstComparingIteration: thread.at.version,
+                  secondComparingIteration: thread.at.version,
+                },
+              },
+            }
+          : {}),
+      },
+      { write: true, code: true },
+    );
+    if (typeof data.id !== 'number')
+      throw new Error('Azure DevOps gave the thread no id');
+    return data.id;
+  }
+
   async policyEvaluations(
     project: string,
     projectId: string,
@@ -1748,6 +2000,8 @@ export class AdoClient {
         res.status,
       );
     }
+    // A delete that worked says nothing.
+    if (res.status === 204) return undefined as T;
     try {
       return JSON.parse(text) as T;
     } catch {
