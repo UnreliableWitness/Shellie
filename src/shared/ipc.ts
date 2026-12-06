@@ -1131,6 +1131,15 @@ export type Channels = {
     args: [connectionId: string, runId: string];
     result: { ok: true } | { ok: false; reason: string };
   };
+  /** What the colleague does with a fix that waits on this computer. */
+  'bot:fix': {
+    args: [
+      connectionId: string,
+      runId: string,
+      what: 'push' | 'open' | 'discard',
+    ];
+    result: { ok: true } | { ok: false; reason: string };
+  };
   /** Throws a try away. */
   'bot:dropTry': { args: [connectionId: string, runId: string]; result: void };
   /** "Was this right?" Kept on this computer. */

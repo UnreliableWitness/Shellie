@@ -1,3 +1,11 @@
+import {
+  buildKey,
+  buildMark,
+  buildMarks,
+  FIX_LIMITS,
+  isBuildKey,
+  type FixResult,
+} from '../../shared/botFix';
 import { STALE_CLAIM_MS } from './triage';
 import { isPrKey, prKey } from '../../shared/botPr';
 import { PR_FAILURES, prState } from './pr/lock';
@@ -15,6 +23,7 @@ import {
   READY_BOTS,
   readyBot,
   BotsSettingsSchema,
+  type BotBlocks,
   type BotPage,
   type BotsAll,
   type BotsSettings,
@@ -122,6 +131,8 @@ export type BotHandlerDeps = {
     | 'pullRequestVersions'
     | 'prStatuses'
     | 'deletePrStatus'
+    | 'failedBuilds'
+    | 'refsUnder'
   > | null;
   /** The project's brain; null when it has none this Shellie can use. */
   brainOf: (
@@ -170,7 +181,10 @@ const rowOf = (r: BotRun): BotRunRow => ({
   custom: r.custom ?? null,
   draft: r.draft === true,
   pr: r.pr ?? null,
+  fix: r.fix ? withoutDiff(r.fix) : null,
 });
+
+const withoutDiff = ({ diff: _diff, ...fix }: FixResult) => fix;
 
 const detailOf = (r: BotRun, read: string[]): BotRunDetail => ({
   ...rowOf(r),
@@ -181,6 +195,7 @@ const detailOf = (r: BotRun, read: string[]): BotRunDetail => ({
   notes: r.notes,
   read: r.read.length > 0 ? r.read : read,
   posted: r.posted,
+  fixDiff: r.fix?.diff ?? null,
 });
 
 const stateOf = (s: BotsSettings, b: BotPage): BotCardState =>
@@ -585,6 +600,20 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
               ) && !broken.some((b) => b.id === r.id),
           ).map((r) => r.id)
         : [],
+      fixes: d.store
+        .runs(project)
+        .filter(
+          (r) =>
+            r.fix?.commit &&
+            (r.fix.state === 'waiting' || r.fix.state === 'stale'),
+        )
+        .map((r) => ({
+          ...(r.fix as FixResult),
+          runId: r.id,
+          botId: r.botId,
+          at: r.endedAt ?? r.startedAt,
+        }))
+        .reverse(),
       proposals,
       questions: file.questions
         .filter((q) => q.state === 'open')
@@ -610,10 +639,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     risk: riskOf(i.tags),
   });
 
-  /** The bot when it starts on a pull request (also one that is being made here); else null. */
-  const prBotOf = async (
+  /** The bot when it starts there (also one that is being made here); else null. */
+  const startBotOf = async (
     project: string,
     botId: unknown,
+    starts: BotBlocks['starts'],
   ): Promise<BotPage | null> => {
     if (typeof botId !== 'string') return null;
     const { bots, broken } = await pagesOf(project);
@@ -621,7 +651,55 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       botId === NEW_BOT
         ? await madeBot(project, bots, broken)
         : bots.find((b) => b.id === botId);
-    return bot && blocksOf(bot).starts === 'pull-request' ? bot : null;
+    return bot && blocksOf(bot).starts === starts ? bot : null;
+  };
+
+  /** The newest failed builds a failed-build bot can be tried on, each under its `buildKey`. */
+  const buildPicks = async (
+    c: Connection,
+    t: ReturnType<typeof trackerOf>,
+    bot: BotPage,
+    query: unknown,
+  ): Promise<BotPick[]> => {
+    const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
+    const number = /^(?:#|build ?)?(\d{1,9})$/.exec(q);
+    const words = q.split(/\s+/).filter(Boolean);
+    // A try is for seeing what the bot does: builds from before it was added count too.
+    const since = new Date(
+      d.now() - FIX_LIMITS.tryDays * 24 * 3_600_000,
+    ).toISOString();
+    const failed = (await t.failedBuilds(c.project, since)).filter((b) => {
+      const title = `${b.pipeline} ${b.number} ${b.branch}`.toLowerCase();
+      return number
+        ? b.id === Number(number[1])
+        : words.every((w) => title.includes(w));
+    });
+    const marks = new Map<string, string[]>();
+    const out: BotPick[] = [];
+    for (const b of failed.slice(0, 20)) {
+      if (!marks.has(b.repoId))
+        marks.set(
+          b.repoId,
+          await t
+            .refsUnder(c.project, b.repoId, buildMarks(bot.id))
+            .catch(() => []),
+        );
+      out.push({
+        id: buildKey(b.id),
+        title: `${b.pipeline} ${b.number} on ${b.branch}`,
+        type: b.repo,
+        state: marks
+          .get(b.repoId)
+          ?.includes(buildMark(bot.id, b.id).replace(/^refs\//, ''))
+          ? 'triaged'
+          : 'new',
+        changedAt: b.finishedAt,
+        by: null,
+        size: null,
+        risk: null,
+      });
+    }
+    return out;
   };
 
   /** The open pull requests a pull request bot can be tried on, each under its `prKey`. */
@@ -953,8 +1031,10 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     'bot:items': async (project, query, botId) => {
       const c = connectionOf(project);
       const t = trackerOf(project);
-      const prBot = await prBotOf(project, botId);
+      const prBot = await startBotOf(project, botId, 'pull-request');
       if (prBot) return prPicks(c, t, prBot, query);
+      const fixBot = await startBotOf(project, botId, 'failed-build');
+      if (fixBot) return buildPicks(c, t, fixBot, query);
       const tags = await tagsOfBot(project, botId);
       const pick = (i: BotItem) => pickOf(i, tags);
       const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
@@ -1332,7 +1412,21 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       return r;
     },
 
+    'bot:fix': async (project, runId, what) => {
+      connectionOf(project);
+      if (what !== 'push' && what !== 'open' && what !== 'discard')
+        throw new Error('Not something to do with a fix');
+      const r = await scheduler().fixAct(project, runId, what);
+      d.changed();
+      return r;
+    },
+
     'bot:dropTry': async (project, runId) => {
+      // A try's fix is a commit kept in the clone: it goes with the try.
+      const dropped = d.store.run(project, runId);
+      const fix = dropped?.outcome === 'tried' ? dropped.fix : undefined;
+      if (fix?.commit && (fix.state === 'waiting' || fix.state === 'stale'))
+        await scheduler().fixAct(project, runId, 'discard');
       await d.store.dropTry(project, runId);
       if (tried.get(project)?.runId === runId) tried.delete(project);
       d.changed();
@@ -1351,6 +1445,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     'bot:retry': async (project, itemId, botId) => {
       const c = connectionOf(project);
       const t = trackerOf(project);
+      // A build is tried once across computers; here it is only this computer that forgets it left it.
+      if (isBuildKey(itemId)) {
+        await d.store.clearItem(project, itemId);
+        d.changed();
+        return;
+      }
       // A pull request has no tag to take off: the bot's failed marks come off its newest version.
       if (isPrKey(itemId)) {
         if (typeof botId === 'string')
@@ -1429,6 +1529,7 @@ const BOT_CHANNELS = [
   'bot:log',
   'bot:teamRun',
   'bot:postTry',
+  'bot:fix',
   'bot:dropTry',
   'bot:feedback',
   'bot:retry',

@@ -1,3 +1,4 @@
+import { buildOfKey, isBuildKey } from '../../../shared/botFix';
 import { isPrKey, prOfKey, type PrFinding } from '../../../shared/botPr';
 import type { BotRisk, BotSize } from '../../../shared/botTags';
 import type { BotAction, BotLine } from './botWords';
@@ -60,7 +61,11 @@ export function BotStateLine({
 /** A work item's number, or a pull request's, in the code font, muted. */
 export const ItemId = ({ id }: { id: number }) => (
   <span className="bot-item-id">
-    {isPrKey(id) ? `PR ${prOfKey(id)}` : `#${id}`}
+    {isBuildKey(id)
+      ? `Build ${buildOfKey(id)}`
+      : isPrKey(id)
+        ? `PR ${prOfKey(id)}`
+        : `#${id}`}
   </span>
 );
 

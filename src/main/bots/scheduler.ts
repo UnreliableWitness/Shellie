@@ -130,6 +130,15 @@ export type BotSchedulerDeps = {
     bot: BotPage;
     skip: number[];
   }) => Promise<{ itemId: number; takeOver: boolean }[]>;
+  /** The same three for a bot that starts on a failed build. */
+  fix: (job: TriageJob) => Promise<TriageResult>;
+  tryFix: (job: TriageJob) => Promise<TriageResult>;
+  fixLook: (o: {
+    project: string;
+    adoProject: string;
+    bot: BotPage;
+    skip: number[];
+  }) => Promise<{ itemId: number; takeOver: boolean }[]>;
   releaseOwnClaims: (o: {
     project: string;
     adoProject: string;
@@ -146,6 +155,9 @@ type Queued = { itemId: number; takeOver: boolean; botId: string };
 /** Whether the bot starts on a pull request: its work is then pull requests, kept under `prKey`. */
 const onPr = (bot: Pick<BotPage, 'kind' | 'blocks'>): boolean =>
   blocksOf(bot).starts === 'pull-request';
+/** Whether it starts on a failed build: its work is builds, kept under `buildKey`. */
+const onBuild = (bot: Pick<BotPage, 'kind' | 'blocks'>): boolean =>
+  blocksOf(bot).starts === 'failed-build';
 
 export function startBotScheduler(d: BotSchedulerDeps) {
   const queues = new Map<string, Queued[]>();
@@ -262,6 +274,16 @@ export function startBotScheduler(d: BotSchedulerDeps) {
           queue.push(...found.map((q) => ({ ...q, botId: bot.id })));
           continue;
         }
+        if (onBuild(bot)) {
+          const found = await d.fixLook({
+            project,
+            adoProject: info.adoProject,
+            bot,
+            skip,
+          });
+          queue.push(...found.map((q) => ({ ...q, botId: bot.id })));
+          continue;
+        }
         if (onPr(bot)) {
           const found = await d.prLook({
             project,
@@ -333,9 +355,11 @@ export function startBotScheduler(d: BotSchedulerDeps) {
           ? d.keeper
           : onPr(bot)
             ? d.pr
-            : bot.kind === 'custom'
-              ? d.custom
-              : d.triage
+            : onBuild(bot)
+              ? d.fix
+              : bot.kind === 'custom'
+                ? d.custom
+                : d.triage
       )({
         project,
         adoProject: info.adoProject,
@@ -507,9 +531,11 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         return (
           onPr(tried)
             ? d.tryPr
-            : tried.kind === 'custom'
-              ? d.tryCustom
-              : d.tryItem
+            : onBuild(tried)
+              ? d.tryFix
+              : tried.kind === 'custom'
+                ? d.tryCustom
+                : d.tryItem
         )({
           project,
           adoProject: info.adoProject,

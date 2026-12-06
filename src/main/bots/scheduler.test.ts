@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { buildKey } from '../../shared/botFix';
 import { prKey } from '../../shared/botPr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -134,6 +135,8 @@ let closed: number[];
 let keeperJobs: TriageJob[];
 let customJobs: TriageJob[];
 let prJobs: TriageJob[];
+let fixJobs: TriageJob[];
+let failedBuilds: number[];
 let prLooks: { bot: string; skip: number[] }[];
 let openPrs: number[];
 let customNew: number[];
@@ -216,6 +219,16 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
       prJobs.push({ ...job, itemId: -job.itemId });
       return { outcome: 'tried', runId: 'ptry' };
     },
+    fix: async (job) => {
+      fixJobs.push(job);
+      return { outcome: 'posted', runId: 'f' };
+    },
+    tryFix: async (job) => {
+      fixJobs.push({ ...job, itemId: -job.itemId });
+      return { outcome: 'tried', runId: 'ftry' };
+    },
+    fixLook: async () =>
+      failedBuilds.map((itemId) => ({ itemId, takeOver: false })),
     prLook: async (o) => {
       prLooks.push({ bot: o.bot.id, skip: o.skip });
       return openPrs.map((itemId) => ({ itemId, takeOver: false }));
@@ -248,6 +261,8 @@ beforeEach(async () => {
   keeperJobs = [];
   customJobs = [];
   prJobs = [];
+  fixJobs = [];
+  failedBuilds = [];
   prLooks = [];
   openPrs = [];
   customNew = [];
@@ -814,6 +829,39 @@ describe('the bot scheduler', () => {
     expect(customJobs).toEqual([]);
     await s.tryItem('c1', 'pr-reviewer', prKey(4));
     expect(prJobs.at(-1)).toMatchObject({ itemId: -prKey(4) });
+  });
+
+  it('a bot that starts on a failed build looks for builds, and its run and try are its own', async () => {
+    const fixer: BotPage = {
+      id: 'ci-fixer',
+      name: 'CI fixer',
+      kind: 'custom',
+      since: '2026-12-02T00:00:00.000Z',
+      job: 'Fix.',
+      blocks: {
+        starts: 'failed-build',
+        reads: ['build-log', 'repos'],
+        writes: ['fix'],
+        tags: [],
+        creature: 'shrimp',
+      },
+    };
+    pages = [{ ok: true, bot: fixer }];
+    settings.c1 = on({ accepted: { 'ci-fixer': botGrant(fixer) } });
+    failedBuilds = [buildKey(31)];
+    const s = start();
+    await tick();
+    expect(asked).toEqual([]);
+    failedBuilds = [];
+    now += TICK_MS;
+    await tick();
+    expect(fixJobs.map((j) => [j.bot.id, j.itemId])).toEqual([
+      ['ci-fixer', buildKey(31)],
+    ]);
+    expect(customJobs).toEqual([]);
+    expect(prJobs).toEqual([]);
+    await s.tryItem('c1', 'ci-fixer', buildKey(40));
+    expect(fixJobs.at(-1)).toMatchObject({ itemId: -buildKey(40) });
   });
 
   it('a keeper nobody ticked here holds the triage bot too, and one switched off here is not looked for', async () => {
