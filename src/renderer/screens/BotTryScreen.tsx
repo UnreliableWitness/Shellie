@@ -31,9 +31,12 @@ export function pickNote(p: BotPick): string {
 export function BotTryScreen({
   botId,
   itemId,
+  draft = false,
 }: {
   botId: string;
   itemId?: number;
+  /** Try the bot's draft of this computer instead of its page. */
+  draft?: boolean;
 }) {
   const { view, failed, retry, project } = useBotsState();
   const back = <BotBack to={{ kind: 'bot', botId }} label="Bot" />;
@@ -69,6 +72,7 @@ export function BotTryScreen({
       card={card}
       first={itemId ?? null}
       back={back}
+      draft={draft}
     />
   );
 }
@@ -79,12 +83,14 @@ function Try({
   card,
   first,
   back,
+  draft,
 }: {
   view: BotsView;
   project: string;
   card: BotsView['bots'][number];
   first: number | null;
   back: React.ReactNode;
+  draft: boolean;
 }) {
   const go = useStore((s) => s.go);
   const { run, busy, error, act } = useBotActions(project);
@@ -153,7 +159,11 @@ function Try({
 
   const start = (id: number) => {
     setRefused(null);
-    void run(() => api().invoke('bot:try', project, card.bot.id, id));
+    void run(() =>
+      draft
+        ? api().invoke('bot:try', project, card.bot.id, id, true)
+        : api().invoke('bot:try', project, card.bot.id, id),
+    );
   };
   const post = async () => {
     if (!shown) return;
@@ -173,7 +183,7 @@ function Try({
     <div className="page bots">
       <PageHeader
         inline
-        title={`Try ${name} on an item`}
+        title={draft ? `Try your draft of ${name}` : `Try ${name} on an item`}
         before={
           <>
             {back}
@@ -183,9 +193,9 @@ function Try({
       />
       <div className="page-body bots-body">
         <p className="muted bot-intro">
-          It runs on this computer with the job as it is in your brain now,
-          changes you have not shared included. Nothing reaches Azure DevOps
-          unless you post it.
+          {draft
+            ? 'It runs on this computer with your draft of the job, not the team’s. Nothing reaches Azure DevOps: what a draft says cannot be posted.'
+            : 'It runs on this computer with the job as it is in your brain now, changes you have not shared included. Nothing reaches Azure DevOps unless you post it.'}
         </p>
         {!tested && (
           <p role="status" className="bot-need">
@@ -349,14 +359,16 @@ function Try({
                   </p>
                 )}
                 <div className="actions bot-try-actions">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={busy || !r.comment}
-                    onClick={() => void post()}
-                  >
-                    Post it to #{r.itemId}
-                  </button>
+                  {!r.draft && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy || !r.comment}
+                      onClick={() => void post()}
+                    >
+                      Post it to #{r.itemId}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn"
@@ -370,7 +382,7 @@ function Try({
                     className="btn"
                     onClick={() => go({ kind: 'bot', botId: card.bot.id })}
                   >
-                    Edit the job
+                    {r.draft ? 'Back to the draft' : 'Edit the job'}
                   </button>
                   <span className="grow" />
                   <button
@@ -385,8 +397,9 @@ function Try({
                   </button>
                 </div>
                 <p className="muted small">
-                  Posting it here counts as the triage of #{r.itemId}: the tags
-                  go on and no other computer takes the item.
+                  {r.draft
+                    ? 'This is what your draft would say. Save the draft for the team before the bot posts with it.'
+                    : `Posting it here counts as the triage of #${r.itemId}: the tags go on and no other computer takes the item.`}
                 </p>
               </>
             ) : (

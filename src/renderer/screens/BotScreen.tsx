@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { BOT_KINDS } from '../../shared/bots';
 import type { BotCard, BotsView } from '../../shared/botView';
 import { api } from '../api';
+import { BotAsk, draftIsStale, JobDiff } from '../components/bots/BotAsk';
 import { BotAvatar } from '../components/bots/BotAvatar';
 import { ItemId, RiskTags } from '../components/bots/BotBits';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
@@ -113,6 +114,7 @@ export function BotScreen({ botId }: { botId: string }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [ticked, setTicked] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
+  const jobText = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (draft !== null) field.current?.focus();
     // Only when editing starts.
@@ -143,6 +145,10 @@ export function BotScreen({ botId }: { botId: string }) {
   const runs = view.runs.filter((r) => r.botId === b.id).slice(0, 5);
   const w = card.week;
   const others = view.runners.filter((r) => !r.me).length;
+  // What the asks on this computer made of the bot, not saved for the team yet.
+  const drafted = card.draft?.text ?? null;
+  const asking = view.asking?.botId === b.id;
+  const page = { name: b.name, job: b.job };
   const save = async () => {
     if (draft === null) return;
     if (draft.trim() === '') return setError('The job cannot be empty');
@@ -182,7 +188,8 @@ export function BotScreen({ botId }: { botId: string }) {
                 Try it on an item
               </button>
             )}
-            {draft === null && (
+            {/* One way at a time: a draft is changed by asking, saved or discarded. */}
+            {draft === null && drafted === null && !asking && (
               <button
                 type="button"
                 className="btn"
@@ -298,10 +305,69 @@ export function BotScreen({ botId }: { botId: string }) {
         <div className="bot-cols">
           <article className="bot-job" aria-label="The job">
             <span className="bot-rail-label">
-              The job, as the team wrote it
+              {drafted
+                ? 'Your draft of the job, on this computer'
+                : 'The job, as the team wrote it'}
             </span>
-            {draft === null ? (
-              <div className="bot-job-text">
+            {drafted ? (
+              <>
+                <div ref={jobText}>
+                  <JobDiff page={page} draft={drafted} />
+                </div>
+                <div className="card bot-draft-bar" aria-label="Your draft">
+                  <span>
+                    Only you see this draft. The team&rsquo;s bot stays as it
+                    was until you save.
+                    {draftIsStale(card.draft?.asks ?? [], page) && (
+                      <span className="text-warn">
+                        {' '}
+                        The team changed this bot since you started: the marks
+                        show what saving would change now.
+                      </span>
+                    )}
+                  </span>
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy || asking}
+                      onClick={() =>
+                        void run(() =>
+                          api().invoke('bot:draftSave', project, b.id),
+                        )
+                      }
+                    >
+                      Save for the team
+                    </button>
+                    {b.kind === 'triage' && (
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={asking}
+                        onClick={() =>
+                          go({ kind: 'bot-try', botId: b.id, draft: true })
+                        }
+                      >
+                        Try the draft on an item
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy || asking}
+                      onClick={() =>
+                        void run(() =>
+                          api().invoke('bot:draftDrop', project, b.id),
+                        )
+                      }
+                    >
+                      Discard draft
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : draft === null ? (
+              <div className="bot-job-text" ref={jobText}>
                 {b.job.split(/\n{2,}/).map((p, i) => (
                   <p key={i}>{p}</p>
                 ))}
@@ -342,6 +408,14 @@ export function BotScreen({ botId }: { botId: string }) {
                   </button>
                 </div>
               </>
+            )}
+            {draft === null && (
+              <BotAsk
+                project={project}
+                view={view}
+                card={card}
+                scope={jobText}
+              />
             )}
           </article>
           <aside className="card bot-rail" aria-label="What it may do">

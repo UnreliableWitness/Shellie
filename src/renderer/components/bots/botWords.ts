@@ -396,6 +396,7 @@ export function keeperWeekWords(
 export function outcomeWords(r: {
   outcome: BotsView['runs'][number]['outcome'];
   reason: string | null;
+  draft?: boolean;
 }): string {
   switch (r.outcome) {
     case 'running':
@@ -403,7 +404,7 @@ export function outcomeWords(r: {
     case 'posted':
       return 'Posted';
     case 'tried':
-      return 'Tried, nothing posted';
+      return r.draft ? 'Tried with a draft' : 'Tried, nothing posted';
     case 'lost-claim':
       return 'Another computer was first';
     case 'stopped':
