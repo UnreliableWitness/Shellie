@@ -118,6 +118,9 @@ export function checkAskReply(
     return { ok: false, reason: 'The agent’s job is too long' };
   const name =
     str(r.name).replace(/\s+/g, ' ').slice(0, BOT_NAME_MAX).trim() || now.name;
+  // Only a bot that is being made has no name to keep.
+  if (name === '')
+    return { ok: false, reason: 'The agent gave the bot no name' };
   const note = (str(r.note) || str(r.answer)).slice(0, NOTE_MAX);
   let text: BotText = { name, job };
   if (now.blocks) {

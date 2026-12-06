@@ -15,6 +15,11 @@ import {
   blocksOf,
   botDoes,
   READY_BOTS,
+  newBotId,
+  starterBlocks,
+  NEW_BOT,
+  BOT_ID,
+  checkBlocks,
 } from './bots';
 import { AppSettingsSchema } from './usage';
 
@@ -381,5 +386,50 @@ describe('what changes between two sets of blocks', () => {
       { text: 'No longer sets the tag scope-out', more: false },
     ]);
     expect(blockChanges(before, { ...before, creature: 'crab' })).toEqual([]);
+  });
+});
+
+describe('a bot that is being made', () => {
+  it('gets an id from its name: short, plain, and no other bot’s', () => {
+    expect(newBotId('Scope guard', [])).toBe('scope-guard');
+    expect(newBotId('Scope guard', ['scope-guard'])).toBe('scope-guard-2');
+    expect(newBotId('Scope guard', ['scope-guard', 'scope-guard-2'])).toBe(
+      'scope-guard-3',
+    );
+    expect(newBotId('Pull request reviewer', [])).toBe('pull-request-reviewe');
+    expect(newBotId('Pull request reviewer', ['pull-request-reviewe'])).toBe(
+      'pull-request-revie-2',
+    );
+    expect(newBotId('Été: 3 règles!', [])).toBe('ete-3-regles');
+    expect(newBotId('42', [])).toBe('bot');
+    expect(newBotId('  ', ['bot'])).toBe('bot-2');
+    // Never another bot's mark: a name that begins or ends like one is turned.
+    expect(newBotId('Triage', [])).toBe('bot-triage');
+    expect(newBotId('Brain', [])).toBe('bot-brain');
+    expect(newBotId('Size police', [])).toBe('bot-size-police');
+    expect(newBotId('Late checked', [])).toBe('late-checked-bot');
+    for (const name of [
+      'Scope guard',
+      'Pull request reviewer',
+      '42',
+      'Brain',
+      'Triage',
+      'Late checked',
+      'Risk-checked',
+    ])
+      expect(checkBlocks(newBotId(name, []), starterBlocks([]))).toMatchObject({
+        ok: true,
+      });
+    expect(BOT_ID.test(NEW_BOT)).toBe(false);
+  });
+
+  it('starts as the least a bot can be, with a face no bot of the project has', () => {
+    expect(starterBlocks(['octopus', 'puffer'])).toEqual({
+      starts: 'new-work-item',
+      reads: ['work-items'],
+      writes: ['comment'],
+      tags: [],
+      creature: 'angler',
+    });
   });
 });

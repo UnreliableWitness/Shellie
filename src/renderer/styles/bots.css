@@ -935,3 +935,8 @@
   padding-left: 8px;
   border-left: 3px solid var(--warn);
 }
+
+/* Make a bot: before anything is drafted, one box and what a bot can be. */
+.bot-make {
+  max-width: 640px;
+}

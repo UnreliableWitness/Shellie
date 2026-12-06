@@ -188,3 +188,41 @@ describe('askBot', () => {
     ).toEqual({ ok: false, reason: 'Claude Code went quiet' });
   });
 });
+
+describe('the prompt that makes a bot', () => {
+  const made = askPrompt({
+    id: 'new-bot',
+    blocks: {
+      starts: 'new-work-item',
+      reads: ['work-items'],
+      writes: ['comment'],
+      tags: [],
+      creature: 'angler',
+    },
+    custom: true,
+    make: true,
+    taken: ['Triage', 'Scope "guard"'],
+    now: { name: '', job: '' },
+    ask: 'Find duplicates of new items.',
+    quote: null,
+    earlier: [],
+    runs: [],
+    out: '/o',
+    mark: 'm1',
+  });
+  it('says there is no bot yet, gives the menu, and the names that are taken', () => {
+    expect(made).toContain('You help a team make a new bot.');
+    expect(made).toContain('There is no bot yet.');
+    expect(made).toContain(
+      '- `starts`, exactly one: `new-work-item`, `closed-work-item`.',
+    );
+    expect(made).toContain('bots called "Triage", "Scope ”guard”"');
+    expect(made).toContain('make no bot and answer that a bot cannot do that');
+    expect(made).toContain('"starts": "new-work-item"');
+    expect(made).not.toContain('<job-m1>');
+    expect(made).not.toContain('Keep the rest of the job word for word');
+    expect(made).toContain(
+      '<ask-m1>\nFind duplicates of new items.\n</ask-m1>',
+    );
+  });
+});

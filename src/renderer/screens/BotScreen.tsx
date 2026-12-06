@@ -40,7 +40,7 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
   const keeper = bot.kind === 'keeper';
   const custom = bot.kind === 'custom';
   const done = custom
-    ? customTags(bot.id).done
+    ? customTags(card.asId ?? bot.id).done
     : keeper
       ? KEEPER_TAGS.done
       : BOT_TAGS.done;

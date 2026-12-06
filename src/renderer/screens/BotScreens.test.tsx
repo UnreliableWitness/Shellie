@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { botGrant, defaultBots } from '../../shared/bots';
+import { botGrant, defaultBots, NEW_BOT } from '../../shared/bots';
 import type { BotAskRow } from '../../shared/botAsk';
 import type { BotPick, BotsView, BotTeam } from '../../shared/botView';
 import { useStore } from '../store';
@@ -21,6 +21,7 @@ import {
 import { navMark } from '../components/bots/botWords';
 import { installFakeApi } from '../test-helpers/fakeApi';
 import { activateProject, PROJECT_ID } from '../test-helpers/project';
+import { BotMakeScreen } from './BotMakeScreen';
 import { BotRunScreen } from './BotRunScreen';
 import { BotScreen } from './BotScreen';
 import { BotSetupScreen } from './BotSetupScreen';
@@ -2322,5 +2323,162 @@ describe('a bot made of blocks', () => {
       screen.getByText(/^checked on .* · try it again without posting$/),
     ).toBeVisible();
     expect(callsOf(api.calls, 'bot:items').at(-1)).toEqual(['', 'scope-guard']);
+  });
+});
+
+describe('making a bot', () => {
+  const blank = () =>
+    guardCard({
+      bot: {
+        id: NEW_BOT,
+        kind: 'custom',
+        name: '',
+        job: '',
+        since: '2026-12-06T10:00:00.000Z',
+        blocks: {
+          starts: 'new-work-item',
+          reads: ['work-items'],
+          writes: ['comment'],
+          tags: [],
+          creature: 'angler',
+        },
+      },
+      creature: 'angler',
+      state: 'not-on',
+      changed: null,
+      draft: null,
+    });
+  const drafted = () => {
+    const text = {
+      name: 'Duplicate finder',
+      job: 'Look for an item that asks the same.',
+      blocks: {
+        starts: 'new-work-item' as const,
+        reads: ['work-items' as const],
+        writes: ['comment' as const, 'tags' as const],
+        tags: ['duplicate'],
+        creature: 'angler' as const,
+      },
+    };
+    const b = blank();
+    return {
+      ...b,
+      asId: 'duplicate-finder',
+      bot: { ...b.bot, ...text },
+      draft: { text, base: null, asks: [] },
+    };
+  };
+
+  it('the crew offers to make one, and shows a draft that waits', async () => {
+    useStore.setState({ screen: { kind: 'bots' } });
+    open(botsView({ making: blank() }));
+    const { unmount } = render(<BotsScreen />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Make a bot' }),
+    );
+    expect(useStore.getState().screen).toEqual({ kind: 'bot', botId: NEW_BOT });
+    unmount();
+    open(botsView({ making: drafted() }));
+    render(<BotsScreen />);
+    expect(await screen.findByText('Duplicate finder')).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Open your draft' }),
+    ).toBeVisible();
+  });
+
+  it('asks one thing first: what should it do?', async () => {
+    const asked: unknown[][] = [];
+    open(botsView({ making: blank() }), botTeam(), {
+      'bot:ask': (...a: unknown[]) => {
+        asked.push(a);
+      },
+    });
+    render(<BotMakeScreen />);
+    const box = await screen.findByRole('textbox', {
+      name: 'What should it do?',
+    });
+    expect(
+      screen.queryByRole('button', { name: 'Add to the crew' }),
+    ).toBeNull();
+    await userEvent.type(box, 'Find duplicates{Enter}');
+    await waitFor(() =>
+      expect(asked).toEqual([[PROJECT_ID, NEW_BOT, 'Find duplicates', null]]),
+    );
+  });
+
+  it('shows the drafted bot with what it may do, and adds it to the crew', async () => {
+    const added: unknown[][] = [];
+    open(botsView({ making: drafted() }), botTeam(), {
+      'bot:addMade': (...a: unknown[]) => {
+        added.push(a);
+        return 'duplicate-finder';
+      },
+    });
+    render(<BotMakeScreen />);
+    expect(
+      await screen.findByRole('heading', { name: 'Duplicate finder' }),
+    ).toBeVisible();
+    expect(screen.getByText('Not in the crew yet')).toBeVisible();
+    expect(
+      screen.getByText('Look for an item that asks the same.'),
+    ).toBeVisible();
+    const may = within(screen.getByLabelText('What it may do'));
+    expect(may.getByText('duplicate')).toBeVisible();
+    // Its mark is named after the id it will get.
+    expect(may.getAllByText('duplicate-finder-checked').length).toBeGreaterThan(
+      0,
+    );
+    expect(
+      screen.getByRole('textbox', { name: 'Ask for a change to this bot' }),
+    ).toBeVisible();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Try it on an item' }),
+    );
+    expect(useStore.getState().screen).toEqual({
+      kind: 'bot-try',
+      botId: NEW_BOT,
+      draft: true,
+    });
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Add to the crew' }),
+    );
+    await waitFor(() =>
+      expect(useStore.getState().screen).toEqual({
+        kind: 'bot',
+        botId: 'duplicate-finder',
+      }),
+    );
+    expect(added).toEqual([[PROJECT_ID]]);
+  });
+
+  it('the try screen tries the bot that is being made', async () => {
+    const tried: unknown[][] = [];
+    open(botsView({ making: drafted() }), botTeam(), {
+      'bot:items': () => [
+        {
+          id: 12,
+          title: 'Export twice',
+          type: 'Issue',
+          state: 'new',
+          changedAt: '2026-12-06T09:00:00.000Z',
+          by: null,
+          size: null,
+          risk: null,
+        },
+      ],
+      'bot:try': (...a: unknown[]) => {
+        tried.push(a);
+        return { queued: false };
+      },
+    });
+    render(<BotTryScreen botId={NEW_BOT} draft />);
+    expect(await screen.findByText('Export twice')).toBeVisible();
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Run Duplicate finder on #12',
+      }),
+    );
+    await waitFor(() => expect(tried.length).toBe(1));
+    expect(tried[0].slice(0, 3)).toEqual([PROJECT_ID, NEW_BOT, 12]);
   });
 });

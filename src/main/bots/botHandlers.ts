@@ -2,6 +2,9 @@ import {
   blocksOf,
   botGrant,
   checkBlocks,
+  NEW_BOT,
+  newBotId,
+  starterBlocks,
   botsOf,
   claudeModelOf,
   isBotModel,
@@ -216,6 +219,41 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       broken: pages.flatMap((p) =>
         p.ok ? [] : [{ id: p.id, reason: p.reason }],
       ),
+    };
+  };
+  /**
+   * The bot that is being made here, before anyone said what it should do: no name, no job, the least a bot can be.
+   * Its draft (kept under `NEW_BOT`) is laid over this as any draft is over a page.
+   */
+  const blankBot = (bots: BotPage[]): BotPage => ({
+    id: NEW_BOT,
+    kind: 'custom',
+    name: '',
+    job: '',
+    since: new Date(d.now()).toISOString(),
+    blocks: starterBlocks(bots.map((b) => blocksOf(b).creature)),
+  });
+  /** A bot of the project by id, or the one being made here. */
+  const botOf = (bots: BotPage[], botId: unknown): BotPage | undefined =>
+    botId === NEW_BOT ? blankBot(bots) : bots.find((b) => b.id === botId);
+  /** The bot being made as its draft has it, under the id it would get; null when nothing is drafted. */
+  const madeBot = async (
+    project: string,
+    bots: BotPage[],
+    broken: { id: string }[] = [],
+  ): Promise<BotPage | null> => {
+    const blank = blankBot(bots);
+    const text = fitted(await d.drafts.get(project, NEW_BOT), blank).text;
+    if (!text) return null;
+    return {
+      ...blank,
+      id: newBotId(
+        text.name,
+        [...bots, ...broken].map((b) => b.id),
+      ),
+      name: text.name,
+      job: text.job,
+      blocks: text.blocks ?? blank.blocks,
     };
   };
   const scheduler = (): Bots => {
@@ -458,6 +496,24 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       .all(project)
       .catch(() => ({}));
     const asking = asks.get(project);
+    // The bot that is being made here: a card like any bot's, so the same page parts show it.
+    const made = brain ? await madeBot(project, bots, broken) : null;
+    const making: BotsView['making'] = brain
+      ? {
+          ...(await cardOf(
+            project,
+            brain.dir,
+            s,
+            { ...(made ?? blankBot(bots)), id: NEW_BOT },
+            emptyKeeper(),
+            undefined,
+          )),
+          ...(made ? { asId: made.id } : {}),
+          state: 'not-on',
+          changed: null,
+          draft: fitted(drafts[NEW_BOT], blankBot(bots)) ?? null,
+        }
+      : null;
     return {
       asking: asking
         ? {
@@ -501,6 +557,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       usage: { tokens: d.usage(project).tokens, limit: s.limit },
       runs: d.store.runs(project).slice(0, RUNS_SHOWN).map(rowOf),
       signedInAs: c.user,
+      making,
       // A ready-made bot is offered until the project has it: by its id, and for the two kinds by their kind.
       addable: brain
         ? READY_BOTS.filter(
@@ -542,8 +599,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     botId: unknown,
   ): Promise<KindTags> => {
     if (typeof botId !== 'string') return BOT_TAGS;
-    const { bots } = await pagesOf(project);
-    const bot = bots.find((b) => b.id === botId);
+    const { bots, broken } = await pagesOf(project);
+    const bot =
+      botId === NEW_BOT
+        ? await madeBot(project, bots, broken)
+        : bots.find((b) => b.id === botId);
     return bot?.kind === 'custom'
       ? customTags(bot.id)
       : bot?.kind === 'keeper'
@@ -850,7 +910,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       await hold(project, async () => {
         const { brain, bots } = await pagesOf(project);
         if (!brain) throw new Error(BOT_REFUSALS.brain);
-        const bot = bots.find((b) => b.id === botId);
+        const bot = botOf(bots, botId);
         if (!bot) throw new Error(BOT_REFUSALS.gone);
         const b = scheduler();
         const draft = fitted(await d.drafts.get(project, botId), bot);
@@ -916,9 +976,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
                   root: path.join(d.botsDir, project, 'ask'),
                 },
                 {
-                  id: bot.id,
+                  // A bot that is being made has no id yet: its blocks are checked under one that any bot may have.
+                  id: bot.id === NEW_BOT ? 'new-bot' : bot.id,
                   blocks: now.blocks ?? blocksOf(bot),
                   custom: bot.kind === 'custom',
+                  make: bot.id === NEW_BOT && now.job === '',
+                  taken: bots.filter((o) => o.id !== bot.id).map((o) => o.name),
                   now,
                   ask,
                   quote,
@@ -1023,6 +1086,40 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       });
     },
 
+    'bot:addMade': async (project) => {
+      const c = connectionOf(project);
+      if (asks.get(project)?.botId === NEW_BOT)
+        throw new Error(BOT_REFUSALS.asking);
+      return hold(project, async () => {
+        const { brain, bots, broken } = await pagesOf(project);
+        if (!brain) throw new Error(BOT_REFUSALS.brain);
+        const bot = await madeBot(project, bots, broken);
+        if (!bot) throw new Error(BOT_REFUSALS.noDraft);
+        const name = bot.name.replace(/\s+/g, ' ').trim();
+        const job = bot.job.trim();
+        if (name === '' || job === '') throw new Error(BOT_REFUSALS.emptyJob);
+        if (job.length > JOB_MAX) throw new Error('The job is too long');
+        // A bot's comments are known by its name: two bots with one name would take each other's for their own.
+        if (bots.some((b) => b.name.toLowerCase() === name.toLowerCase()))
+          throw new Error(
+            `The crew already has a bot called ${name}. Ask for another name first.`,
+          );
+        // Checked once more, under the id it gets: this is the page every colleague's computer will run.
+        const checked = checkBlocks(bot.id, bot.blocks ?? {});
+        if (!checked.ok) throw new Error(checked.why);
+        await saveBot(writer(c), brain.dir, {
+          ...bot,
+          name,
+          job,
+          blocks: checked.blocks,
+        });
+        d.afterBrainCommit(brain.id);
+        await d.drafts.update(project, NEW_BOT, () => null);
+        d.changed();
+        return bot.id;
+      });
+    },
+
     'bot:draftDrop': (project, botId) =>
       changeDraft(project, botId, (cur) => {
         // The asks of the draft go with it; what led to the team's page stays as its history.
@@ -1037,15 +1134,23 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const s = settingsOf(project);
       if (!s.model || s.testedModel !== s.model)
         throw new Error(BOT_REFUSALS.model);
-      const { brain, bots } = await pagesOf(project);
+      const { brain, bots, broken } = await pagesOf(project);
       if (!brain) throw new Error(BOT_REFUSALS.brain);
-      const bot = bots.find((b) => b.id === botId);
-      if (!bot) throw new Error(BOT_REFUSALS.gone);
+      // A bot that is being made is tried as its draft, under the id it would get.
+      const made =
+        botId === NEW_BOT ? await madeBot(project, bots, broken) : undefined;
+      const bot = made ?? bots.find((b) => b.id === botId);
+      if (!bot)
+        throw new Error(
+          made === null ? BOT_REFUSALS.noDraft : BOT_REFUSALS.gone,
+        );
       if (tries.has(project))
         throw new Error('A try is already going or waiting');
-      const draft = withDraft
-        ? fitted(await d.drafts.get(project, botId), bot).text
-        : undefined;
+      const draft = made
+        ? textOf(made)
+        : withDraft
+          ? fitted(await d.drafts.get(project, botId), bot).text
+          : undefined;
       if (draft === null) throw new Error(BOT_REFUSALS.noDraft);
       // What runs is checked like a page, also when it is only this computer's draft.
       if (draft?.blocks) {
@@ -1058,7 +1163,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       tried.delete(project);
       d.changed();
       void b
-        .tryItem(project, botId, itemId, draft)
+        .tryItem(project, bot.id, itemId, draft, made ?? undefined)
         .then(
           (r) => ({
             runId: r.runId,
@@ -1213,6 +1318,7 @@ const BOT_CHANNELS = [
   'bot:askUndo',
   'bot:askRedo',
   'bot:draftSave',
+  'bot:addMade',
   'bot:draftDrop',
   'bot:stop',
   'bot:run',

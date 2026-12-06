@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { botModelLabel } from '../../shared/bots';
+import { botModelLabel, NEW_BOT } from '../../shared/bots';
 import type { BotPick, BotRunView, BotsView } from '../../shared/botView';
 import { api } from '../api';
 import { BotAvatar } from '../components/bots/BotAvatar';
@@ -52,7 +52,13 @@ export function BotTryScreen({
         before={back}
       />
     );
-  const card = view.bots.find((b) => b.bot.id === botId);
+  // A bot that is being made is tried as it is drafted.
+  const card =
+    botId === NEW_BOT
+      ? view.making?.draft?.text
+        ? view.making
+        : undefined
+      : view.bots.find((b) => b.bot.id === botId);
   if (!card)
     return (
       <div className="page">
@@ -99,7 +105,7 @@ function Try({
   const { run, busy, error, act } = useBotActions(project);
   const name = card.bot.name;
   const triage = card.bot.kind === 'triage';
-  const mark = customTags(card.bot.id).done;
+  const mark = customTags(card.asId ?? card.bot.id).done;
   const tested =
     view.settings.model !== null &&
     view.settings.testedModel === view.settings.model;

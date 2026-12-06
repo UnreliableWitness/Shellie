@@ -127,6 +127,49 @@ const TAKEN_TAG =
 /** `brain-checking` and its two sisters are the Brain keeper's: no custom bot is called `brain`. */
 const TAKEN_ID = /^(brain|triag.*)$/;
 
+/** The bot that is being made on a computer and is not in the brain yet: where its draft is kept. No page has this id. */
+export const NEW_BOT = '+new';
+
+/**
+ * The id a new bot gets from its name: lower-case letters, digits and dashes, short enough for its lock tags, and
+ * no other bot's. "Pull request reviewer" gives `pull-request-reviewe`; taken, it ends in `-2`.
+ */
+export function newBotId(name: string, taken: readonly string[]): string {
+  const cut = (id: string, max: number) => id.slice(0, max).replace(/-+$/, '');
+  const plain = name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^[^a-z]+/, '');
+  // A name that begins or ends like another bot's mark ("Triage helper", "Late checked") cannot be an id as it is.
+  const marked = (id: string) => TAKEN_TAG.test(id) || TAKEN_ID.test(id);
+  const slug =
+    [plain, `bot-${plain}`, `${plain}-bot`]
+      .map((id) => cut(id, CUSTOM_ID_MAX))
+      .find(
+        (id) => id !== '' && id !== 'bot-' && !marked(id) && !marked(`${id}-2`),
+      ) ?? 'bot';
+  if (!taken.includes(slug)) return slug;
+  for (let n = 2; n < 1000; n += 1) {
+    const end = `-${n}`;
+    const id = `${cut(slug, CUSTOM_ID_MAX - end.length)}${end}`;
+    if (!taken.includes(id) && !marked(id)) return id;
+  }
+  throw new Error('No id is free for this bot');
+}
+
+/** What a bot is before anyone said what it should do: the least a bot can be, with a face no bot of the project has. */
+export function starterBlocks(used: readonly BotCreature[]): BotBlocks {
+  return {
+    starts: 'new-work-item',
+    reads: ['work-items'],
+    writes: ['comment'],
+    tags: [],
+    creature: BOT_CREATURES.find((c) => !used.includes(c)) ?? BOT_CREATURES[0],
+  };
+}
+
 /** What a bot is made of: when it starts, what it may read and write, the tags it may set, and its face. */
 export type BotBlocks = {
   starts: BotStart;

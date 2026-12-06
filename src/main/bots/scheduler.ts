@@ -460,13 +460,15 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       botId: string,
       itemId: number,
       draft?: { name: string; job: string; blocks?: BotBlocks },
+      /** A bot that is not in the brain yet (it is being made here): tried as it is drafted. */
+      fresh?: BotPage,
     ): Promise<TriageResult> {
       while (busy) await chain;
       if (closed) throw new Error('Shellie is closing');
       busy = true;
       const run = (async () => {
         const { info, bots } = await pages(project);
-        const bot = bots.find((b) => b.id === botId);
+        const bot = fresh ?? bots.find((b) => b.id === botId);
         if (!info || !bot) throw new Error('That bot is not in the brain');
         // A try is a run without the post; a keeper has no such run yet.
         if (bot.kind === 'keeper')
