@@ -45,7 +45,10 @@ describe('checkAskReply', () => {
   });
 
   it('makes the name one short line', () => {
-    const r = checkAskReply({ name: `In\ntake ${'x'.repeat(80)}`, job: 'J' }, now);
+    const r = checkAskReply(
+      { name: `In\ntake ${'x'.repeat(80)}`, job: 'J' },
+      now,
+    );
     const name = r.ok && r.kind === 'changed' ? r.text.name : '';
     expect(name.startsWith('In take x')).toBe(true);
     expect(name.length).toBeLessThanOrEqual(60);
@@ -96,7 +99,9 @@ describe('undo and redo', () => {
 
   it('puts back the oldest change taken back', () => {
     expect(redoAt([row(), row()])).toBe(-1);
-    expect(redoAt([row(), row({ undone: true }), row({ undone: true })])).toBe(1);
+    expect(redoAt([row(), row({ undone: true }), row({ undone: true })])).toBe(
+      1,
+    );
     expect(redoAt([row({ undone: true }), row({ undone: true })])).toBe(0);
   });
 

@@ -44,6 +44,8 @@ export async function askBot(
     await fs.rm(dir, { recursive: true, force: true });
     await fs.mkdir(dir, { recursive: true });
   }
+  // Stopped before the agent started: there is nothing to end.
+  if (o.signal.aborted) return { ok: false, reason: 'stopped', stopped: true };
   let said: unknown = null;
   try {
     await d.call({

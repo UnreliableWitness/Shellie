@@ -1,3 +1,4 @@
+import type { BotDraft } from './botAsk';
 import type { KeeperProposal, KeeperQuestion } from './botKeeper';
 import type {
   BotCreature,
@@ -54,6 +55,11 @@ export type BotCard = {
     accepted: number;
     declined: number;
   };
+  /**
+   * What was asked about the bot on this computer, and the draft the asks left (`text`, null when the bot is as
+   * its page says). Null when nothing was ever asked.
+   */
+  draft: BotDraft | null;
 };
 
 /** What a Brain keeper's run came to. */
@@ -103,6 +109,8 @@ export type BotRunRow = {
   feedback: { right: boolean; note: string } | null;
   /** A Brain keeper's run: what it came to; null for another bot's, or while it runs. */
   keeper: KeeperResult | null;
+  /** A try with a draft of the bot: what it said is not the team's bot's, and it cannot be posted. */
+  draft: boolean;
 };
 
 /** One run with everything kept of it. Nothing of this leaves the computer. */
@@ -151,6 +159,15 @@ export type BotsView = {
   queuedTry: { itemId: number } | null;
   /** The last try that ended, until the next one starts. */
   tried: { itemId: number; runId: string | null; reason: string | null } | null;
+  /** The ask about a bot that is being worked on, or waits for the run that is going. */
+  asking: {
+    botId: string;
+    ask: string;
+    quote: string | null;
+    /** Epoch ms: when it was sent, or when the agent started on it. */
+    startedAt: number;
+    waits: boolean;
+  } | null;
   usage: { tokens: number; limit: BotLimit };
   /** This computer's runs, newest first, at most 50. */
   runs: BotRunRow[];
@@ -236,4 +253,6 @@ export const BOT_REFUSALS = {
   emptyJob: 'The job cannot be empty',
   gone: 'That bot is not in the brain',
   notStarted: 'Bots have not started yet; try again in a moment',
+  asking: 'An ask is already being worked on',
+  noDraft: 'There is no draft',
 } as const;

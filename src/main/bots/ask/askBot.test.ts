@@ -13,7 +13,12 @@ const about: AskAbout = {
   ask: 'Also name the customer',
   quote: 'Be brief.',
   earlier: [
-    { ask: 'Make it shorter', outcome: 'changed', note: 'Cut a line', undone: true },
+    {
+      ask: 'Make it shorter',
+      outcome: 'changed',
+      note: 'Cut a line',
+      undone: true,
+    },
   ],
   runs: [{ title: 'Login fails', outcome: 'posted a comment', said: 'Size S' }],
 };
@@ -23,19 +28,25 @@ describe('askPrompt', () => {
 
   it('holds the bot, the ask, what it is about, what was asked and what the bot did', () => {
     expect(prompt).toContain('Name: Triage');
-    expect(prompt).toContain('<job>\nRate every new item.\n\nBe brief.\n</job>');
+    expect(prompt).toContain(
+      '<job>\nRate every new item.\n\nBe brief.\n</job>',
+    );
     expect(prompt).toContain('<ask>\nAlso name the customer\n</ask>');
     expect(prompt).toContain('It is about this part of the job: "Be brief."');
     expect(prompt).toContain(
       '- Asked: "Make it shorter". It changed the bot, and the change was taken back: Cut a line',
     );
-    expect(prompt).toContain('- "Login fails": posted a comment. It said: Size S');
+    expect(prompt).toContain(
+      '- "Login fails": posted a comment. It said: Size S',
+    );
     expect(prompt).toContain(path.join('/tmp/out', 'report.json'));
   });
 
   it('names what the kind fixes', () => {
     expect(prompt).toContain('This bot starts when a work item is new.');
-    expect(prompt).toContain('It may write one comment on the work item, its own tags on the work item.');
+    expect(prompt).toContain(
+      'It may write one comment on the work item, its own tags on the work item.',
+    );
     const keeper = askPrompt({ ...about, kind: 'keeper', out: '/o' });
     expect(keeper).toContain('This bot starts when a work item is closed.');
     expect(keeper).toContain('one proposed change to a brain page');
@@ -63,16 +74,27 @@ describe('askBot', () => {
   const ask = (call: AskCall) =>
     askBot(
       { call, root },
-      { ...about, model: 'claude-code:haiku', signal: new AbortController().signal },
+      {
+        ...about,
+        model: 'claude-code:haiku',
+        signal: new AbortController().signal,
+      },
     );
-  const changed = { name: 'Triage', job: 'Rate it. Name the customer.', note: 'Added it' };
+  const changed = {
+    name: 'Triage',
+    job: 'Rate it. Name the customer.',
+    note: 'Added it',
+  };
 
   it('reads the report file the agent wrote', async () => {
     const r = await ask(async (o) => {
       expect(o.timeoutMs).toBe(ASK_TIMEOUT_MS);
       expect(o.prompt).toContain('Also name the customer');
       expect(await fs.readdir(o.work)).toEqual([]);
-      await fs.writeFile(path.join(o.out, 'report.json'), JSON.stringify(changed));
+      await fs.writeFile(
+        path.join(o.out, 'report.json'),
+        JSON.stringify(changed),
+      );
     });
     expect(r).toEqual({
       ok: true,
@@ -85,7 +107,10 @@ describe('askBot', () => {
   it('takes a reply said as text when no file was written', async () => {
     const r = await ask(async (o) => {
       o.onLine?.(
-        JSON.stringify({ type: 'text', part: { text: JSON.stringify({ answer: 'It rates.' }) } }),
+        JSON.stringify({
+          type: 'text',
+          part: { text: JSON.stringify({ answer: 'It rates.' }) },
+        }),
       );
     });
     expect(r).toEqual({ ok: true, kind: 'answer', note: 'It rates.' });
@@ -93,11 +118,32 @@ describe('askBot', () => {
 
   it('never reads an earlier ask’s reply', async () => {
     await fs.mkdir(path.join(root, 'out'), { recursive: true });
-    await fs.writeFile(path.join(root, 'out', 'report.json'), JSON.stringify(changed));
+    await fs.writeFile(
+      path.join(root, 'out', 'report.json'),
+      JSON.stringify(changed),
+    );
     expect(await ask(async () => undefined)).toEqual({
       ok: false,
       reason: 'The agent handed back nothing readable',
     });
+  });
+
+  it('starts no agent when it was stopped before', async () => {
+    const abort = new AbortController();
+    abort.abort();
+    let called = false;
+    expect(
+      await askBot(
+        {
+          call: async () => {
+            called = true;
+          },
+          root,
+        },
+        { ...about, model: 'claude-code:haiku', signal: abort.signal },
+      ),
+    ).toEqual({ ok: false, reason: 'stopped', stopped: true });
+    expect(called).toBe(false);
   });
 
   it('says when it was stopped, and why it failed', async () => {

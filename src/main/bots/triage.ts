@@ -107,6 +107,8 @@ export type TriageJob = {
   signal: AbortSignal;
   /** The item carries a claim nobody finished: take it over instead of leaving it. */
   takeOver?: boolean;
+  /** The bot's name and job are a draft of this computer, not the team's page: a try only, never posted. */
+  draft?: boolean;
 };
 
 export type TriageResult = {
@@ -143,10 +145,11 @@ type Claims = { tracker: Pick<Tracker, 'itemForBot' | 'updateItemTags'> };
 
 export function newRun(
   d: Pick<TriageDeps, 'newId' | 'now'>,
-  o: Pick<TriageJob, 'bot' | 'model'>,
+  o: Pick<TriageJob, 'bot' | 'model' | 'draft'>,
   item: BotItem,
 ): BotRun {
   return {
+    ...(o.draft ? { draft: true } : {}),
     id: d.newId(),
     botId: o.bot.id,
     kind: o.bot.kind,
@@ -525,6 +528,9 @@ export async function tryItem(
   }
 }
 
+export const DRAFT_NOT_POSTED =
+  'A try of a draft cannot be posted. Save the draft for the team first.';
+
 /** Posts what a try produced: it then counts as the item's triage. Fails plainly when the item was triaged meanwhile. */
 export async function postTry(
   d: TriageDeps,
@@ -533,6 +539,8 @@ export async function postTry(
   const run = d.store.run(o.project, o.runId);
   if (!run || run.outcome !== 'tried' || !run.report || !run.comment)
     return { ok: false, reason: 'There is nothing to post' };
+  // What a draft said is not what the team's bot would say.
+  if (run.draft) return { ok: false, reason: DRAFT_NOT_POSTED };
   const target = { adoProject: o.adoProject, itemId: run.itemId };
   const item = await d.tracker.itemForBot(o.adoProject, run.itemId);
   if (!item) return { ok: false, reason: 'The work item is gone' };

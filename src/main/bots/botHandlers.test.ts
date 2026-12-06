@@ -22,7 +22,10 @@ import { createBotHandlers, type BotHandlerDeps } from './botHandlers';
 import type { KeeperProposal } from '../../shared/botKeeper';
 import { noteRun, readKeeper } from './keeper/store';
 import { BotStore, type BotRun } from './BotStore';
+import { BotCallFailed } from './opencodeBot';
 import type { Bots } from './startBots';
+import type { AskCall } from './ask/askBot';
+import { createDraftStore } from './ask/draftStore';
 
 const MODEL = 'opencode/glm-5.3';
 const P = 'c1';
@@ -57,6 +60,13 @@ const fakeScheduler = () => {
     endTry: null as ((r: Awaited<ReturnType<Bots['tryItem']>>) => void) | null,
     posted: [] as string[],
     postAnswer: { ok: true } as Awaited<ReturnType<Bots['postTry']>>,
+    drafts: [] as ({ name: string; job: string } | undefined)[],
+    /** Whether something has the turn: an ask then waits until `turn` is called. */
+    busy: false,
+    turn: null as (() => void) | null,
+    /** What the ask's agent does: by default it writes nothing. */
+    askCall: (async () => undefined) as AskCall,
+    asked: [] as Parameters<AskCall>[0][],
   };
   const bots = {
     status: () => ({ wait: 'nothing-new' as const, broken: [] }),
@@ -68,7 +78,26 @@ const fakeScheduler = () => {
     lookNow: async (project: string) => {
       s.looked.push(project);
     },
-    tryItem: (project: string, botId: string, itemId: number) => {
+    busy: () => s.busy,
+    alone: async <T>(
+      _project: string,
+      _abort: AbortController,
+      fn: () => Promise<T>,
+    ) => {
+      if (s.busy) await new Promise<void>((resolve) => (s.turn = resolve));
+      return fn();
+    },
+    askCall: () => (o: Parameters<AskCall>[0]) => {
+      s.asked.push(o);
+      return s.askCall(o);
+    },
+    tryItem: (
+      project: string,
+      botId: string,
+      itemId: number,
+      draft?: { name: string; job: string },
+    ) => {
+      s.drafts.push(draft);
       s.tries.push({ project, botId, itemId });
       return new Promise<Awaited<ReturnType<Bots['tryItem']>>>((resolve) => {
         s.endTry = resolve;
@@ -97,6 +126,8 @@ const deps = (over: Partial<BotHandlerDeps> = {}): BotHandlerDeps => ({
     },
   },
   bots: () => scheduler.bots,
+  drafts: createDraftStore(path.join(data, 'bots')),
+  botsDir: path.join(data, 'bots'),
   git: new GitClient(),
   installId: 'install-me',
   connection: (id) => (id === P ? connection : null),
@@ -942,5 +973,280 @@ describe('the Brain keeper on the screens', () => {
       covered: 2,
       asked: 1,
     });
+  });
+});
+
+describe('asking for a change to a bot', () => {
+  const writes =
+    (reply: unknown): AskCall =>
+    async (o) => {
+      fs.writeFileSync(path.join(o.out, 'report.json'), JSON.stringify(reply));
+    };
+  const settled = async (a: ReturnType<typeof api>) => {
+    for (let i = 0; i < 200; i += 1) {
+      if ((await a.handlers['bot:get'](P)).asking === null) return;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    throw new Error('The ask did not end');
+  };
+  /** A project with Triage and a tested model, and what one ask leaves. */
+  const ready = async () => {
+    tested();
+    const a = api();
+    await a.handlers['bot:add'](P);
+    return a;
+  };
+  const ask = async (
+    a: ReturnType<typeof api>,
+    text: string,
+    reply: unknown,
+  ) => {
+    scheduler.s.askCall = writes(reply);
+    await a.handlers['bot:ask'](P, 'triage', text, null);
+    await settled(a);
+  };
+  const draftOf = async (a: ReturnType<typeof api>) =>
+    (await a.handlers['bot:get'](P)).bots[0].draft;
+
+  it('refuses without a tested model, a bot, a text, or while another ask is going', async () => {
+    await h()['bot:add'](P);
+    await expect(h()['bot:ask'](P, 'triage', 'Shorter', null)).rejects.toThrow(
+      BOT_REFUSALS.model,
+    );
+    tested();
+    const a = api();
+    await expect(a.handlers['bot:ask'](P, 'nope', 'x', null)).rejects.toThrow(
+      BOT_REFUSALS.gone,
+    );
+    await expect(
+      a.handlers['bot:ask'](P, 'triage', '  ', null),
+    ).rejects.toThrow('Type what should change first');
+    await expect(
+      a.handlers['bot:ask'](P, 'triage', 'x'.repeat(2001), null),
+    ).rejects.toThrow('The ask is too long');
+    let end!: () => void;
+    scheduler.s.askCall = () => new Promise<void>((r) => (end = r));
+    await a.handlers['bot:ask'](P, 'triage', 'Shorter', null);
+    await expect(
+      a.handlers['bot:ask'](P, 'triage', 'Again', null),
+    ).rejects.toThrow(BOT_REFUSALS.asking);
+    await expect(a.handlers['bot:askUndo'](P, 'triage')).rejects.toThrow(
+      BOT_REFUSALS.asking,
+    );
+    await expect(a.handlers['bot:draftSave'](P, 'triage')).rejects.toThrow(
+      BOT_REFUSALS.asking,
+    );
+    end();
+    await settled(a);
+  });
+
+  it('a change becomes a draft on this computer, and the brain keeps its page', async () => {
+    const a = await ready();
+    const was = page('triage');
+    let go!: () => void;
+    const held = new Promise<void>((r) => (go = r));
+    scheduler.s.askCall = async (o) => {
+      await held;
+      await writes({
+        job: 'Rate it. Name the customer.',
+        note: 'Added the customer.',
+      })(o);
+    };
+    await a.handlers['bot:ask'](
+      P,
+      'triage',
+      ' Name the customer ',
+      ' Say how big ',
+    );
+    expect((await a.handlers['bot:get'](P)).asking).toMatchObject({
+      botId: 'triage',
+      ask: 'Name the customer',
+      quote: 'Say how big',
+      waits: false,
+    });
+    go();
+    await settled(a);
+    const d = await draftOf(a);
+    expect(d?.text).toEqual({
+      name: 'Triage',
+      job: 'Rate it. Name the customer.',
+    });
+    expect(d?.asks).toMatchObject([
+      {
+        ask: 'Name the customer',
+        quote: 'Say how big',
+        outcome: 'changed',
+        note: 'Added the customer.',
+        after: { job: 'Rate it. Name the customer.' },
+      },
+    ]);
+    expect(page('triage')).toEqual(was);
+    expect(sent).toEqual(['b1']);
+    // The agent ran in the asks' own folder with the bot, the ask and what it is about.
+    const o = scheduler.s.asked[0];
+    expect(o.work).toBe(path.join(data, 'bots', P, 'ask', 'work'));
+    expect(o.model).toBe(MODEL);
+    expect(o.prompt).toContain('<ask>\nName the customer\n</ask>');
+    expect(o.prompt).toContain('"Say how big"');
+  });
+
+  it('the next ask is about the draft and is told what was asked before and what the bot did', async () => {
+    const a = await ready();
+    await store.start(P, run({ comment: 'Size M, risk high.' }));
+    await ask(a, 'Name the customer', { job: 'Draft one.', note: 'Did it.' });
+    await ask(a, 'Shorter', { job: 'Draft two.', note: 'Cut.' });
+    const prompt = scheduler.s.asked[1].prompt;
+    expect(prompt).toContain('<job>\nDraft one.\n</job>');
+    expect(prompt).toContain(
+      '- Asked: "Name the customer". It changed the bot: Did it.',
+    );
+    expect(prompt).toContain(
+      '- "Export fails": posted a comment. It said: Size M, risk high.',
+    );
+    const d = await draftOf(a);
+    expect(d?.asks[1].before).toEqual({ name: 'Triage', job: 'Draft one.' });
+    expect(d?.text?.job).toBe('Draft two.');
+  });
+
+  it('an answer and a failure change nothing and stay listed', async () => {
+    const a = await ready();
+    await ask(a, 'What does it do?', { answer: 'It rates items.' });
+    await ask(a, 'Break', { job: '' });
+    scheduler.s.askCall = async () => undefined;
+    await a.handlers['bot:ask'](P, 'triage', 'Nothing', null);
+    await settled(a);
+    const d = await draftOf(a);
+    expect(d?.text).toBeNull();
+    expect(d?.asks.map((r) => [r.outcome, r.note])).toEqual([
+      ['answer', 'It rates items.'],
+      ['failed', 'The agent handed back an empty job'],
+      ['failed', 'The agent handed back nothing readable'],
+    ]);
+  });
+
+  it('an ask waits for the run that is going, and can be stopped while it waits', async () => {
+    const a = await ready();
+    scheduler.s.busy = true;
+    scheduler.s.askCall = writes({ job: 'Never.' });
+    await a.handlers['bot:ask'](P, 'triage', 'Shorter', null);
+    expect((await a.handlers['bot:get'](P)).asking?.waits).toBe(true);
+    await a.handlers['bot:askStop'](P);
+    const v = await a.handlers['bot:get'](P);
+    expect(v.asking).toBeNull();
+    expect(v.bots[0].draft?.asks).toMatchObject([
+      { outcome: 'stopped', tookMs: null },
+    ]);
+    // Its turn comes later: nothing runs and nothing more is written.
+    scheduler.s.turn?.();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(scheduler.s.asked).toEqual([]);
+    expect((await draftOf(a))?.asks).toHaveLength(1);
+  });
+
+  it('stop ends the ask that is being worked on', async () => {
+    const a = await ready();
+    let started!: () => void;
+    const running = new Promise<void>((r) => (started = r));
+    scheduler.s.askCall = (o) =>
+      new Promise((_, reject) => {
+        started();
+        o.signal.addEventListener('abort', () =>
+          reject(new BotCallFailed('stopped')),
+        );
+      });
+    await a.handlers['bot:ask'](P, 'triage', 'Shorter', null);
+    await running;
+    await a.handlers['bot:askStop'](P);
+    await settled(a);
+    expect((await draftOf(a))?.asks).toMatchObject([{ outcome: 'stopped' }]);
+  });
+
+  it('undo takes changes back one by one and redo puts them back', async () => {
+    const a = await ready();
+    await ask(a, 'One', { job: 'Draft one.' });
+    await ask(a, 'Two', { job: 'Draft two.' });
+    await a.handlers['bot:askUndo'](P, 'triage');
+    expect((await draftOf(a))?.text?.job).toBe('Draft one.');
+    await a.handlers['bot:askUndo'](P, 'triage');
+    let d = await draftOf(a);
+    expect(d?.text).toBeNull();
+    expect(d?.asks.map((r) => r.undone)).toEqual([true, true]);
+    await a.handlers['bot:askRedo'](P, 'triage');
+    expect((await draftOf(a))?.text?.job).toBe('Draft one.');
+    await a.handlers['bot:askRedo'](P, 'triage');
+    d = await draftOf(a);
+    expect(d?.text?.job).toBe('Draft two.');
+    expect(d?.asks.map((r) => r.undone)).toEqual([undefined, undefined]);
+    // Nothing more to put back: it stays as it is.
+    await a.handlers['bot:askRedo'](P, 'triage');
+    expect((await draftOf(a))?.text?.job).toBe('Draft two.');
+  });
+
+  it('save for the team writes the page and ends the draft; its asks stay as history', async () => {
+    const a = await ready();
+    await ask(a, 'Rename', { name: 'Intake', job: 'Draft one.' });
+    sent = [];
+    await a.handlers['bot:draftSave'](P, 'triage');
+    expect(page('triage')).toMatchObject({
+      ok: true,
+      bot: { name: 'Intake', job: 'Draft one.', kind: 'triage' },
+    });
+    expect(sent).toEqual(['b1']);
+    const d = await draftOf(a);
+    expect(d?.text).toBeNull();
+    expect(d?.asks).toMatchObject([{ saved: true }]);
+    await a.handlers['bot:askUndo'](P, 'triage');
+    expect((await draftOf(a))?.text).toBeNull();
+    await expect(a.handlers['bot:draftSave'](P, 'triage')).rejects.toThrow(
+      BOT_REFUSALS.noDraft,
+    );
+  });
+
+  it('discard drops the draft and its asks, and keeps what was saved before', async () => {
+    const a = await ready();
+    await ask(a, 'One', { job: 'Draft one.' });
+    await a.handlers['bot:draftSave'](P, 'triage');
+    await ask(a, 'Two', { job: 'Draft two.' });
+    await a.handlers['bot:draftDrop'](P, 'triage');
+    const d = await draftOf(a);
+    expect(d?.text).toBeNull();
+    expect(d?.asks.map((r) => r.ask)).toEqual(['One']);
+    expect(page('triage')).toMatchObject({ bot: { job: 'Draft one.' } });
+  });
+
+  it('a page the team changed under a draft leaves the draft, and the view gives both', async () => {
+    const a = await ready();
+    await ask(a, 'One', { job: 'Draft one.' });
+    await a.handlers['bot:saveJob'](P, 'triage', 'The team wrote this.');
+    const card = (await a.handlers['bot:get'](P)).bots[0];
+    expect(card.bot.job).toBe('The team wrote this.');
+    expect(card.draft?.text?.job).toBe('Draft one.');
+    // A draft that says what the page now says is no draft.
+    await a.handlers['bot:saveJob'](P, 'triage', 'Draft one.');
+    expect((await draftOf(a))?.text).toBeNull();
+  });
+
+  it('a try can run the draft, and needs one to do so', async () => {
+    const a = await ready();
+    await expect(a.handlers['bot:try'](P, 'triage', 7, true)).rejects.toThrow(
+      BOT_REFUSALS.noDraft,
+    );
+    await ask(a, 'One', { job: 'Draft one.' });
+    await a.handlers['bot:try'](P, 'triage', 7, true);
+    expect(scheduler.s.drafts).toEqual([{ name: 'Triage', job: 'Draft one.' }]);
+    scheduler.s.endTry?.({ outcome: 'tried', runId: null });
+    await new Promise((r) => setTimeout(r, 0));
+    await a.handlers['bot:try'](P, 'triage', 7);
+    expect(scheduler.s.drafts[1]).toBeUndefined();
+  });
+
+  it('a run with a draft says so in its row', async () => {
+    await store.start(P, run({ id: 'd1', outcome: 'tried', draft: true }));
+    await store.start(P, run({ id: 'd2' }));
+    const rows = (await (await ready()).handlers['bot:get'](P)).runs;
+    expect(rows.map((r) => [r.id, r.draft])).toEqual([
+      ['d2', false],
+      ['d1', true],
+    ]);
   });
 });

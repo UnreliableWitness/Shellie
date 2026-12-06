@@ -470,6 +470,24 @@ describe('one triage', () => {
     expect(fake!.calls()).toHaveLength(1);
   });
 
+  it('a try of a draft is marked and never posted', async () => {
+    play({ report });
+    const tried = await tryItem(deps(), { ...job(), draft: true });
+    expect(store.run('c1', tried.runId!)?.draft).toBe(true);
+    expect(
+      await postTry(deps(), {
+        project: 'c1',
+        adoProject: 'Shellie',
+        runId: tried.runId!,
+      }),
+    ).toEqual({
+      ok: false,
+      reason:
+        'A try of a draft cannot be posted. Save the draft for the team first.',
+    });
+    expect(writes()).toEqual([]);
+  });
+
   it('posting a try for an item triaged meanwhile fails plainly', async () => {
     play({ report });
     const tried = await tryItem(deps(), job());

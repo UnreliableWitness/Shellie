@@ -19,6 +19,7 @@ export const botCard = (over: Partial<BotCard> = {}): BotCard => ({
     since: '2026-12-01T09:00:00.000Z',
     job: BOT_KINDS.triage.defaultJob,
   },
+  draft: null,
   creature: 'octopus',
   state: 'on',
   changed: { by: 'Anna Peeters', at: '2026-12-02T10:00:00.000Z' },
@@ -40,6 +41,7 @@ export const botRow = (over: Partial<BotRunRow> = {}): BotRunRow => ({
   risk: 'high',
   feedback: null,
   keeper: null,
+  draft: false,
   ...over,
 });
 
@@ -52,6 +54,7 @@ export const keeperCard = (over: Partial<BotCard> = {}): BotCard => ({
     since: '2026-12-03T09:00:00.000Z',
     job: BOT_KINDS.keeper.defaultJob,
   },
+  draft: null,
   creature: 'snail',
   state: 'on',
   changed: { by: 'Dries Hoebeke', at: '2026-12-03T09:00:00.000Z' },
@@ -168,6 +171,7 @@ export const botsView = (over: Partial<BotsView> = {}): BotsView => ({
   wait: 'nothing-new',
   off: null,
   broken: [],
+  asking: null,
   bots: [botCard()],
   runners: [
     { name: 'Dries Hoebeke', since: '2026-12-01T09:00:00.000Z', me: true },

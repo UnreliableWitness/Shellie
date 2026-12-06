@@ -17,6 +17,7 @@ import type { Tracker } from '../trackers/Tracker';
 import type { BotStore } from './BotStore';
 import { dayWindow } from '../dreams/limit';
 import { agentCall } from './agentCall';
+import type { AskCall } from './ask/askBot';
 import { roomLeft, withCeiling } from './ceiling';
 import { botLimit } from './limit';
 import { BotCallFailed } from './opencodeBot';
@@ -96,6 +97,11 @@ export async function startBots(d: StartBotsDeps): Promise<
     postTry: (project: string, runId: string) => ReturnType<typeof postTry>;
     /** What a run printed and wrote, as kept on this computer. */
     runLog: RunLogs['read'];
+    /**
+     * The agent call of an ask about a bot: a bot's locked-down call, without the day's ceiling (an ask is the
+     * person's own doing), its use counted as the bots'.
+     */
+    askCall: (project: string) => AskCall;
   }
 > {
   await d.store.load();
@@ -304,6 +310,21 @@ export async function startBots(d: StartBotsDeps): Promise<
   return {
     ...scheduler,
     runLog: (project, runId) => logs.read(project, runId),
+    askCall: (project) => (o) =>
+      agentCall(
+        {
+          platform: d.platform,
+          run: d.run,
+          sessionModels: (id) => d.reader.sessionModels(id),
+          claudeBase: d.claudeBase,
+          onUsed: (used) => {
+            void d.store
+              .addReported(project, dayWindow(Date.now()).day, used)
+              .catch(() => undefined);
+          },
+        },
+        { project, ...o },
+      ),
     postTry: (project, runId) => {
       const conn = connection(project);
       if (!conn)

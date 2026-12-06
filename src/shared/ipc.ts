@@ -1081,8 +1081,36 @@ export type Channels = {
   };
   /** Runs the bot on an item and posts nothing. It answers at once; the view tells how it goes. */
   'bot:try': {
-    args: [connectionId: string, botId: string, itemId: number];
+    args: [
+      connectionId: string,
+      botId: string,
+      itemId: number,
+      /** Run the bot's draft of this computer instead of its page. */
+      draft?: boolean,
+    ];
     result: { queued: boolean };
+  };
+  /** Asks the bots' agent for a change to a bot. It answers at once; the view tells how it goes. */
+  'bot:ask': {
+    args: [
+      connectionId: string,
+      botId: string,
+      ask: string,
+      quote: string | null,
+    ];
+    result: void;
+  };
+  'bot:askStop': { args: [connectionId: string]; result: void };
+  'bot:askUndo': { args: [connectionId: string, botId: string]; result: void };
+  'bot:askRedo': { args: [connectionId: string, botId: string]; result: void };
+  /** Writes the draft to the bot's page in the brain: the team has it from then on. */
+  'bot:draftSave': {
+    args: [connectionId: string, botId: string];
+    result: void;
+  };
+  'bot:draftDrop': {
+    args: [connectionId: string, botId: string];
+    result: void;
   };
   'bot:stop': { args: [connectionId: string]; result: void };
   'bot:run': {
