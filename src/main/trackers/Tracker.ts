@@ -40,4 +40,12 @@ export interface Tracker {
   staleKeeperClaims: AdoClient['staleKeeperClaims'];
   itemPullRequests: AdoClient['itemPullRequests'];
   recentItems: AdoClient['recentWorkItems'];
+  openPullRequests: AdoClient['openPullRequests'];
+  pullRequestVersions: AdoClient['pullRequestVersions'];
+  pullRequestWorkItems: AdoClient['pullRequestWorkItems'];
+  prStatuses: AdoClient['botPrStatuses'];
+  addPrStatus: AdoClient['addPrStatus'];
+  deletePrStatus: AdoClient['deletePrStatus'];
+  prThreadTexts: AdoClient['prThreadTexts'];
+  addPrThread: AdoClient['addPrThread'];
 }

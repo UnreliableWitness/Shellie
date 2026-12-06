@@ -121,6 +121,15 @@ export type BotSchedulerDeps = {
   custom: (job: TriageJob) => Promise<TriageResult>;
   tryCustom: (job: TriageJob) => Promise<TriageResult>;
   tryItem: (job: TriageJob) => Promise<TriageResult>;
+  /** One run of a bot that starts on a pull request, a try of one, and its look: the pull requests to run on. */
+  pr: (job: TriageJob) => Promise<TriageResult>;
+  tryPr: (job: TriageJob) => Promise<TriageResult>;
+  prLook: (o: {
+    project: string;
+    adoProject: string;
+    bot: BotPage;
+    skip: number[];
+  }) => Promise<{ itemId: number; takeOver: boolean }[]>;
   releaseOwnClaims: (o: {
     project: string;
     adoProject: string;
@@ -133,6 +142,10 @@ export type BotSchedulerDeps = {
 };
 
 type Queued = { itemId: number; takeOver: boolean; botId: string };
+
+/** Whether the bot starts on a pull request: its work is then pull requests, kept under `prKey`. */
+const onPr = (bot: Pick<BotPage, 'kind' | 'blocks'>): boolean =>
+  blocksOf(bot).starts === 'pull-request';
 
 export function startBotScheduler(d: BotSchedulerDeps) {
   const queues = new Map<string, Queued[]>();
@@ -249,6 +262,16 @@ export function startBotScheduler(d: BotSchedulerDeps) {
           queue.push(...found.map((q) => ({ ...q, botId: bot.id })));
           continue;
         }
+        if (onPr(bot)) {
+          const found = await d.prLook({
+            project,
+            adoProject: info.adoProject,
+            bot,
+            skip,
+          });
+          queue.push(...found.map((q) => ({ ...q, botId: bot.id })));
+          continue;
+        }
         // Triage's tags, or the bot's own; new items, or closed ones for a bot that starts there.
         const tags = bot.kind === 'custom' ? customTags(bot.id) : BOT_TAGS;
         const closed = blocksOf(bot).starts === 'closed-work-item';
@@ -308,9 +331,11 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       result = await (
         bot.kind === 'keeper'
           ? d.keeper
-          : bot.kind === 'custom'
-            ? d.custom
-            : d.triage
+          : onPr(bot)
+            ? d.pr
+            : bot.kind === 'custom'
+              ? d.custom
+              : d.triage
       )({
         project,
         adoProject: info.adoProject,
@@ -478,10 +503,17 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         const abort = new AbortController();
         current = { project, itemId, abort, isTry: true };
         d.changed();
-        return (bot.kind === 'custom' ? d.tryCustom : d.tryItem)({
+        const tried = draft ? { ...bot, ...draft } : bot;
+        return (
+          onPr(tried)
+            ? d.tryPr
+            : tried.kind === 'custom'
+              ? d.tryCustom
+              : d.tryItem
+        )({
           project,
           adoProject: info.adoProject,
-          bot: draft ? { ...bot, ...draft } : bot,
+          bot: tried,
           itemId,
           model,
           signal: abort.signal,

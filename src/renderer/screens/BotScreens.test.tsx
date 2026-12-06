@@ -4,11 +4,13 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { botGrant, defaultBots, NEW_BOT } from '../../shared/bots';
 import type { BotAskRow } from '../../shared/botAsk';
 import type { BotPick, BotsView, BotTeam } from '../../shared/botView';
+import { prKey } from '../../shared/botPr';
 import { useStore } from '../store';
 import {
   botCard,
   botRow,
   botRun,
+  reviewerCard,
   botsOff,
   botsView,
   botTeam,
@@ -2323,6 +2325,132 @@ describe('a bot made of blocks', () => {
       screen.getByText(/^checked on .* · try it again without posting$/),
     ).toBeVisible();
     expect(callsOf(api.calls, 'bot:items').at(-1)).toEqual(['', 'scope-guard']);
+  });
+});
+
+describe('a bot that starts on a pull request', () => {
+  const SUMMARY =
+    'The retry never ends.\n\n1 comment on lines of the change.\n\nPull request reviewer, by Shellie · ran on Dries’s computer · version 2';
+  const withReviewer = (over: Partial<BotsView> = {}) =>
+    botsView({ bots: [botCard(), reviewerCard()], addable: [], ...over });
+  const prRun = (over: Parameters<typeof botRun>[0] = {}) =>
+    botRun({
+      id: 'p1',
+      botId: 'pr-reviewer',
+      itemId: prKey(9),
+      itemTitle: 'Retry uploads',
+      size: null,
+      risk: null,
+      report: null,
+      custom: { nothing: false, tags: [] },
+      comment: SUMMARY,
+      pr: {
+        id: 9,
+        repo: 'api',
+        version: 2,
+        url: 'https://ado.example/pr/9',
+        findings: [
+          { file: 'src/upload.ts', line: 14, says: 'This loops forever.' },
+        ],
+      },
+      ...over,
+    });
+
+  it('says on its page what starts it, what it may write and that it never votes', async () => {
+    open(withReviewer(), botTeam());
+    render(<BotScreen botId="pr-reviewer" />);
+    expect(
+      await screen.findByText(
+        /A pull request in .* is opened or gets new commits/,
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText('Up to ten comments, each on a line of the change'),
+    ).toBeVisible();
+    expect(
+      screen.getByText('Approve, reject or vote on the pull request'),
+    ).toBeVisible();
+    expect(screen.queryByText(/pr-reviewer-checked/)).toBeNull();
+  });
+
+  it('is tried on a pull request, and what it would post shows the lines', async () => {
+    const picks: BotPick[] = [
+      {
+        id: prKey(9),
+        title: 'Retry uploads',
+        type: 'api',
+        state: 'new',
+        changedAt: '2026-12-05T09:00:00.000Z',
+        by: 'Anna Peeters',
+        size: null,
+        risk: null,
+      },
+    ];
+    open(
+      withReviewer({
+        tried: { itemId: prKey(9), runId: 'p1', reason: null },
+      }),
+      botTeam(),
+      {
+        'bot:items': () => picks,
+        'bot:run': () => ({
+          run: prRun({ outcome: 'tried', posted: false }),
+          bot: reviewerCard().bot,
+          itemUrl: 'https://ado.example/pr/9',
+        }),
+      },
+    );
+    render(<BotTryScreen botId="pr-reviewer" />);
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Try Pull request reviewer on a pull request',
+      }),
+    ).toBeVisible();
+    expect(
+      await screen.findByText('api · by Anna Peeters · not read'),
+    ).toBeVisible();
+    expect(screen.getByText('PR 9')).toBeVisible();
+    expect(
+      await screen.findByRole('button', {
+        name: 'Run Pull request reviewer on pull request 9',
+      }),
+    ).toBeVisible();
+    expect(await screen.findByText('src/upload.ts:14')).toBeVisible();
+    expect(screen.getByText('This loops forever.')).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Post it to pull request 9' }),
+    ).toBeEnabled();
+    expect(screen.queryByText('Tags it would add')).toBeNull();
+  });
+
+  it('a run reads as a summary and its comments on lines, with no tags', async () => {
+    open(withReviewer(), botTeam(), {
+      'bot:run': () => ({
+        run: prRun(),
+        bot: reviewerCard().bot,
+        itemUrl: 'https://ado.example/pr/9',
+      }),
+    });
+    render(<BotRunScreen runId="p1" />);
+    expect(await screen.findByText('src/upload.ts:14')).toBeVisible();
+    expect(
+      screen.getByText('And 1 comment on lines of version 2, below'),
+    ).toBeVisible();
+    expect(screen.queryByText('pr-reviewer-checked')).toBeNull();
+    expect(screen.queryByText('Tags added')).toBeNull();
+  });
+
+  it('in the list of runs says what it left', async () => {
+    open(
+      withReviewer({
+        runs: [prRun()],
+      }),
+      botTeam(),
+    );
+    render(<BotsScreen />);
+    expect(
+      await screen.findByText('A summary and 1 comment on lines'),
+    ).toBeVisible();
   });
 });
 

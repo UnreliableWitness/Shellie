@@ -21,7 +21,11 @@ export type BotKind = 'triage' | 'keeper' | 'custom';
 export type FixedKind = Exclude<BotKind, 'custom'>;
 
 /** The menu a bot is made from. A value that is not on it makes a page "made by a newer Shellie". */
-export const BOT_STARTS = ['new-work-item', 'closed-work-item'] as const;
+export const BOT_STARTS = [
+  'new-work-item',
+  'closed-work-item',
+  'pull-request',
+] as const;
 export type BotStart = (typeof BOT_STARTS)[number];
 export const BOT_READS = [
   'brain',
@@ -31,7 +35,7 @@ export const BOT_READS = [
 ] as const;
 export type BotRead = (typeof BOT_READS)[number];
 /** What a custom bot may write. (`proposal` and `question` are the Brain keeper's alone, for now.) */
-export const BOT_WRITES = ['comment', 'tags'] as const;
+export const BOT_WRITES = ['comment', 'tags', 'pr-comment'] as const;
 export type BotWrite = (typeof BOT_WRITES)[number] | 'proposal' | 'question';
 
 const TRIAGE_JOB = `Rate every new work item so the team can pick it up without reading everything first.
@@ -232,16 +236,18 @@ export function botGrant(
 const START_WORDS: Record<BotStart, string> = {
   'new-work-item': 'a new work item',
   'closed-work-item': 'a closed work item',
+  'pull-request': 'a pull request',
 };
 const READ_WORDS: Record<BotRead, string> = {
   brain: 'the brain',
   repos: 'the repositories',
   'work-items': 'work items',
-  'pull-requests': 'merged pull requests',
+  'pull-requests': 'pull requests',
 };
 const WRITE_WORDS: Record<BotWrite, string> = {
   comment: 'a comment on the work item',
   tags: 'tags on the work item',
+  'pr-comment': 'comments on the pull request',
   proposal: 'a proposal for the brain',
   question: 'a question for a person',
 };
@@ -345,11 +351,21 @@ export function checkBlocks(
   for (const w of writes)
     if (!(BOT_WRITES as readonly string[]).includes(w))
       return bad(`It writes something this Shellie does not know: ${w}`, true);
-  if (!reads.includes('work-items'))
-    return bad('A bot that starts on a work item reads work items');
-  if (reads.includes('pull-requests') && starts !== 'closed-work-item')
-    return bad('Pull requests are read for a closed work item only');
   if (writes.length === 0) return bad('It writes nothing');
+  if (starts === 'pull-request') {
+    // What it starts on is what it reads, and all it writes is said on that pull request.
+    if (!reads.includes('pull-requests'))
+      return bad('A bot that starts on a pull request reads pull requests');
+    if (writes.some((w) => w !== 'pr-comment'))
+      return bad('A bot that starts on a pull request writes on it only');
+  } else {
+    if (!reads.includes('work-items'))
+      return bad('A bot that starts on a work item reads work items');
+    if (reads.includes('pull-requests') && starts !== 'closed-work-item')
+      return bad('Pull requests are read for a closed work item only');
+    if (writes.includes('pr-comment'))
+      return bad('Only a bot that starts on a pull request writes on one');
+  }
   const lower = unique(tags.map((t) => t.toLowerCase()));
   if (writes.includes('tags')) {
     if (lower.length === 0) return bad('It writes tags and names none');
@@ -437,6 +453,16 @@ When it does not fit or is unclear, say what a person should decide before anyon
 
 If the brain says nothing about it, say so and tag it unclear. Write plainly and briefly. Do not guess: leave out what you cannot point at.`;
 
+const PR_REVIEWER_JOB = `Review a pull request the way a careful colleague would.
+
+Read what it says it does, and the work items it is linked to. Then read the change, and open the files around it before you judge a line.
+
+Look for what would hurt once it is merged: a mistake in the logic, a case nobody handled, something that breaks what was there, a secret or a debug leftover, a change the description does not mention. If the brain has a decision or a rule the change goes against, name the page.
+
+Put each such thing on the line it is about, in a sentence or two: what is wrong, and why it matters. Leave out taste, style and praise.
+
+In the summary say in a few plain sentences what the pull request does and what a person should look at first. If you found nothing, say so in one sentence. Do not guess: leave out what you cannot point at.`;
+
 /**
  * The bots a project can add with one click, in the order the crew offers them. Triage and the Brain keeper are
  * kinds of their own; the others are custom bots with blocks and a job a team can change afterwards.
@@ -478,6 +504,21 @@ export const READY_BOTS: readonly {
       creature: 'puffer',
     },
     does: 'Reads each new work item against what the brain says the project is and is not, and says whether it fits.',
+  },
+  {
+    id: 'pr-reviewer',
+    name: 'Pull request reviewer',
+    kind: 'custom',
+    job: PR_REVIEWER_JOB,
+    blocks: {
+      starts: 'pull-request',
+      reads: ['pull-requests', 'repos', 'brain', 'work-items'],
+      writes: ['pr-comment'],
+      tags: [],
+      // It picks a change over, piece by piece.
+      creature: 'crab',
+    },
+    does: 'Reads each pull request and the code around its change, and leaves a summary and comments on the lines a person should look at.',
   },
 ];
 export const readyBot = (id: string) => READY_BOTS.find((b) => b.id === id);

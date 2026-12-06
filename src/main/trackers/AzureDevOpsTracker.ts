@@ -65,4 +65,17 @@ export class AzureDevOpsTracker implements Tracker {
     this.client.itemPullRequests(...a);
   recentItems: Tracker['recentItems'] = (...a) =>
     this.client.recentWorkItems(...a);
+  openPullRequests: Tracker['openPullRequests'] = (...a) =>
+    this.client.openPullRequests(...a);
+  pullRequestVersions: Tracker['pullRequestVersions'] = (...a) =>
+    this.client.pullRequestVersions(...a);
+  pullRequestWorkItems: Tracker['pullRequestWorkItems'] = (...a) =>
+    this.client.pullRequestWorkItems(...a);
+  prStatuses: Tracker['prStatuses'] = (...a) => this.client.botPrStatuses(...a);
+  addPrStatus: Tracker['addPrStatus'] = (...a) => this.client.addPrStatus(...a);
+  deletePrStatus: Tracker['deletePrStatus'] = (...a) =>
+    this.client.deletePrStatus(...a);
+  prThreadTexts: Tracker['prThreadTexts'] = (...a) =>
+    this.client.prThreadTexts(...a);
+  addPrThread: Tracker['addPrThread'] = (...a) => this.client.addPrThread(...a);
 }

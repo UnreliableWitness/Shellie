@@ -193,7 +193,7 @@ describe('an ask about a bot made of blocks', () => {
     for (const over of [
       { writes: ['comment', 'fields'] },
       { tags: ['scope-in', 'triaged'] },
-      { starts: 'pull-request' },
+      { starts: 'failed-build' },
       { reads: ['brain'] },
       { writes: [] },
     ])

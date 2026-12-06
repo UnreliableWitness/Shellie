@@ -224,7 +224,7 @@ describe('a bot made of blocks', () => {
 
   it('a block this Shellie does not have needs a newer Shellie', () => {
     const newer: Record<string, string | null>[] = [
-      { starts: 'pull-request' },
+      { starts: 'failed-build' },
       { reads: 'brain, work-items, build-log' },
       { writes: 'comment, fields' },
       { creature: 'whale' },
@@ -379,7 +379,7 @@ describe('what changes between two sets of blocks', () => {
         text: 'Starts on a closed work item, no longer on a new work item',
         more: true,
       },
-      { text: 'May read merged pull requests', more: true },
+      { text: 'May read pull requests', more: true },
       { text: 'No longer reads the brain', more: false },
       { text: 'No longer writes tags on the work item', more: false },
       { text: 'May set the tag scope-late', more: true },
@@ -431,5 +431,50 @@ describe('a bot that is being made', () => {
       tags: [],
       creature: 'angler',
     });
+  });
+});
+
+describe('a bot that starts on a pull request', () => {
+  const pr = {
+    starts: 'pull-request',
+    reads: ['pull-requests', 'repos', 'brain', 'work-items'],
+    writes: ['pr-comment'],
+    creature: 'crab',
+  };
+  it('reads the pull request and writes on it, and nothing else', () => {
+    expect(checkBlocks('pr-reviewer', pr)).toMatchObject({
+      ok: true,
+      blocks: { starts: 'pull-request', writes: ['pr-comment'], tags: [] },
+    });
+    expect(
+      checkBlocks('pr-reviewer', { ...pr, reads: ['pull-requests'] }),
+    ).toMatchObject({ ok: true });
+    for (const [over, why] of [
+      [{ reads: ['repos'] }, 'reads pull requests'],
+      [{ writes: ['pr-comment', 'comment'] }, 'writes on it only'],
+      [{ writes: ['tags'], tags: ['x'] }, 'writes on it only'],
+      [{ tags: ['x'] }, 'names tags and does not write them'],
+    ] as const)
+      expect(checkBlocks('pr-reviewer', { ...pr, ...over })).toMatchObject({
+        ok: false,
+        newer: false,
+        why: expect.stringContaining(why),
+      });
+    expect(
+      checkBlocks('x', {
+        starts: 'new-work-item',
+        reads: ['work-items'],
+        writes: ['pr-comment'],
+        creature: 'crab',
+      }),
+    ).toMatchObject({ ok: false, why: expect.stringContaining('Only a bot') });
+  });
+  it('is its own tick', () => {
+    const blocks = checkBlocks('pr-reviewer', pr);
+    expect(
+      blocks.ok && botGrant({ kind: 'custom', blocks: blocks.blocks }),
+    ).toBe(
+      'custom:pull-request|brain,pull-requests,repos,work-items|pr-comment|',
+    );
   });
 });

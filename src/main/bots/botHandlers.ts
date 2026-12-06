@@ -1,3 +1,7 @@
+import { STALE_CLAIM_MS } from './triage';
+import { isPrKey, prKey } from '../../shared/botPr';
+import { PR_FAILURES, prState } from './pr/lock';
+import { forgivePr } from './pr/pr';
 import {
   blocksOf,
   botGrant,
@@ -114,6 +118,10 @@ export type BotHandlerDeps = {
     | 'itemForBot'
     | 'itemComments'
     | 'updateItemTags'
+    | 'openPullRequests'
+    | 'pullRequestVersions'
+    | 'prStatuses'
+    | 'deletePrStatus'
   > | null;
   /** The project's brain; null when it has none this Shellie can use. */
   brainOf: (
@@ -161,6 +169,7 @@ const rowOf = (r: BotRun): BotRunRow => ({
   keeper: r.keeper?.result ?? null,
   custom: r.custom ?? null,
   draft: r.draft === true,
+  pr: r.pr ?? null,
 });
 
 const detailOf = (r: BotRun, read: string[]): BotRunDetail => ({
@@ -601,6 +610,70 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     risk: riskOf(i.tags),
   });
 
+  /** The bot when it starts on a pull request (also one that is being made here); else null. */
+  const prBotOf = async (
+    project: string,
+    botId: unknown,
+  ): Promise<BotPage | null> => {
+    if (typeof botId !== 'string') return null;
+    const { bots, broken } = await pagesOf(project);
+    const bot =
+      botId === NEW_BOT
+        ? await madeBot(project, bots, broken)
+        : bots.find((b) => b.id === botId);
+    return bot && blocksOf(bot).starts === 'pull-request' ? bot : null;
+  };
+
+  /** The open pull requests a pull request bot can be tried on, each under its `prKey`. */
+  const prPicks = async (
+    c: Connection,
+    t: ReturnType<typeof trackerOf>,
+    bot: BotPage,
+    query: unknown,
+  ): Promise<BotPick[]> => {
+    const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
+    const number = /^(?:#|!|pr ?|pull request ?)?(\d{1,9})$/.exec(q);
+    const words = q.split(/\s+/).filter(Boolean);
+    const open = (await t.openPullRequests(c.project))
+      .filter((p) =>
+        number
+          ? p.id === Number(number[1])
+          : words.every((w) => p.title.toLowerCase().includes(w)),
+      )
+      .slice(0, 20);
+    const staleBefore = new Date(d.now() - STALE_CLAIM_MS).toISOString();
+    return Promise.all(
+      open.map(async (p) => {
+        const versions = await t
+          .pullRequestVersions(c.project, p.repoId, p.id)
+          .catch(() => []);
+        const version = Math.max(0, ...versions.map((v) => v.id));
+        const state = prState(
+          await t.prStatuses(c.project, p.repoId, p.id).catch(() => []),
+          { botId: bot.id, version },
+          staleBefore,
+        );
+        return {
+          id: prKey(p.id),
+          title: p.title,
+          type: p.repo,
+          state: state.done
+            ? ('triaged' as const)
+            : state.claim
+              ? ('claimed' as const)
+              : state.failures >= PR_FAILURES
+                ? ('left' as const)
+                : ('new' as const),
+          changedAt:
+            versions.find((v) => v.id === version)?.createdAt ?? p.createdAt,
+          by: p.author,
+          size: null,
+          risk: null,
+        };
+      }),
+    );
+  };
+
   /** The three tags of a bot of the project: its own for a bot made of blocks, Triage's otherwise. */
   const tagsOfBot = async (
     project: string,
@@ -880,6 +953,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     'bot:items': async (project, query, botId) => {
       const c = connectionOf(project);
       const t = trackerOf(project);
+      const prBot = await prBotOf(project, botId);
+      if (prBot) return prPicks(c, t, prBot, query);
       const tags = await tagsOfBot(project, botId);
       const pick = (i: BotItem) => pickOf(i, tags);
       const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
@@ -1216,7 +1291,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       return {
         run: detailOf(run, steps.get(run.id)?.read ?? []),
         bot: bots.find((b) => b.id === run.botId) ?? null,
-        itemUrl: urlOf(c, run.itemId),
+        itemUrl: run.pr ? run.pr.url : urlOf(c, run.itemId),
       };
     },
 
@@ -1276,6 +1351,21 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     'bot:retry': async (project, itemId, botId) => {
       const c = connectionOf(project);
       const t = trackerOf(project);
+      // A pull request has no tag to take off: the bot's failed marks come off its newest version.
+      if (isPrKey(itemId)) {
+        if (typeof botId === 'string')
+          await forgivePr(
+            { tracker: t },
+            { adoProject: c.project, itemId, botId },
+          );
+        await d.store.clearItem(project, itemId);
+        d.changed();
+        void d
+          .bots()
+          ?.lookNow(project)
+          .catch(() => undefined);
+        return;
+      }
       const tags = await tagsOfBot(project, botId);
       const item = await t.itemForBot(c.project, itemId);
       if (item && hasTag(item.tags, tags.failed)) {

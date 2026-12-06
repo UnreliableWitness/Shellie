@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { prKey } from '../../shared/botPr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   botGrant,
@@ -132,6 +133,9 @@ let released: string[];
 let closed: number[];
 let keeperJobs: TriageJob[];
 let customJobs: TriageJob[];
+let prJobs: TriageJob[];
+let prLooks: { bot: string; skip: number[] }[];
+let openPrs: number[];
 let customNew: number[];
 let customClosed: number[];
 let asked: string[];
@@ -204,6 +208,18 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
       customJobs.push({ ...job, itemId: -job.itemId });
       return { outcome: 'tried', runId: 'ctry' };
     },
+    pr: async (job) => {
+      prJobs.push(job);
+      return { outcome: 'posted', runId: 'p' };
+    },
+    tryPr: async (job) => {
+      prJobs.push({ ...job, itemId: -job.itemId });
+      return { outcome: 'tried', runId: 'ptry' };
+    },
+    prLook: async (o) => {
+      prLooks.push({ bot: o.bot.id, skip: o.skip });
+      return openPrs.map((itemId) => ({ itemId, takeOver: false }));
+    },
     tryItem: async (job) => {
       jobs.push({ ...job, itemId: -job.itemId });
       return { outcome: 'tried', runId: 'try' };
@@ -231,6 +247,9 @@ beforeEach(async () => {
   closed = [];
   keeperJobs = [];
   customJobs = [];
+  prJobs = [];
+  prLooks = [];
+  openPrs = [];
   customNew = [];
   customClosed = [];
   asked = [];
@@ -749,6 +768,52 @@ describe('the bot scheduler', () => {
       draft: true,
       bot: { name: 'Draft', kind: 'custom', blocks: guard.blocks },
     });
+  });
+
+  it('a bot that starts on a pull request looks for pull requests, and its run and try are its own', async () => {
+    const reviewer: BotPage = {
+      id: 'pr-reviewer',
+      name: 'Pull request reviewer',
+      kind: 'custom',
+      since: '2026-12-02T00:00:00.000Z',
+      job: 'Review.',
+      blocks: {
+        starts: 'pull-request',
+        reads: ['pull-requests', 'repos'],
+        writes: ['pr-comment'],
+        tags: [],
+        creature: 'crab',
+      },
+    };
+    pages = [
+      { ok: true, bot },
+      { ok: true, bot: reviewer },
+    ];
+    settings.c1 = on({
+      accepted: {
+        triage: botGrant('triage'),
+        'pr-reviewer': botGrant(reviewer),
+      },
+    });
+    candidates = [9];
+    openPrs = [prKey(9)];
+    const s = start();
+    await tick();
+    // No work item is looked for under the reviewer's name.
+    expect(asked).toEqual(['new triaged', 'stale new triaging']);
+    expect(prLooks).toEqual([{ bot: 'pr-reviewer', skip: [] }]);
+    candidates = [];
+    openPrs = [];
+    now += TICK_MS;
+    await tick();
+    // Work item 9 and pull request 9 are two things.
+    expect(jobs.map((j) => [j.bot.id, j.itemId])).toEqual([['triage', 9]]);
+    expect(prJobs.map((j) => [j.bot.id, j.itemId])).toEqual([
+      ['pr-reviewer', prKey(9)],
+    ]);
+    expect(customJobs).toEqual([]);
+    await s.tryItem('c1', 'pr-reviewer', prKey(4));
+    expect(prJobs.at(-1)).toMatchObject({ itemId: -prKey(4) });
   });
 
   it('a keeper nobody ticked here holds the triage bot too, and one switched off here is not looked for', async () => {

@@ -11,16 +11,21 @@ import { BOT_TAGS_MAX, type BotBlocks } from '../../../shared/bots';
 const STARTS = {
   'new-work-item': 'when a work item is new',
   'closed-work-item': 'when a work item is closed',
+  'pull-request':
+    'when a pull request is opened or gets new commits, once per pushed version',
 } as const;
 const READS = {
   brain: 'the team’s brain',
   repos: 'the project’s code',
   'work-items': 'the work item, its comments and other work items',
-  'pull-requests': 'the merged pull requests of the work item',
+  'pull-requests':
+    'pull requests (the one it starts on, or the merged ones of a closed work item)',
 } as const;
 const WRITES = {
   comment: 'one comment on the work item',
   tags: 'its own tags on the work item',
+  'pr-comment':
+    'one summary and up to ten comments on lines of the change, on the pull request',
   proposal: 'one proposed change to a brain page, for a person to accept',
   question: 'one question, for a person to answer',
 } as const;
@@ -105,15 +110,15 @@ ${
 
 ${
   o.make
-    ? 'A bot runs once on each work item, reads, and then writes. It cannot run commands, use the web, or change code. You choose its parts from this menu and from nothing else:'
+    ? 'A bot runs once on each thing it starts on, reads, and then writes. It cannot run commands, use the web, or change code. You choose its parts from this menu and from nothing else:'
     : `This bot starts ${STARTS[kind.starts]}. It may read ${kind.reads.map((r) => READS[r]).join(', ')}. It may write ${kind.writes.map((w) => WRITES[w]).join(', ')}.${kind.tags.length > 0 ? ` The tags it may set: ${kind.tags.join(', ')}.` : ''} It cannot run commands, use the web, or change code.
 
 These parts can change too, when the ask needs it, but only to what is on this menu:`
 }
 
-- \`starts\`, exactly one: \`new-work-item\`, \`closed-work-item\`.
-- \`reads\`: \`work-items\` (always), \`brain\`, \`repos\`, \`pull-requests\` (only when it starts on a closed work item).
-- \`writes\`, at least one: \`comment\`, \`tags\`.
+- \`starts\`, exactly one: \`new-work-item\`, \`closed-work-item\`, \`pull-request\` (a pull request that is open and not a draft, once per pushed version).
+- A bot that starts on a work item: \`reads\` has \`work-items\` (always) and may have \`brain\`, \`repos\`, and \`pull-requests\` (only when it starts on a closed work item: the merged ones). \`writes\` has at least one of \`comment\`, \`tags\`.
+- A bot that starts on a pull request: \`reads\` has \`pull-requests\` (always: the change itself) and may have \`repos\` (the code as the pull request has it), \`brain\`, and \`work-items\` (the items the pull request is linked to). \`writes\` is exactly \`pr-comment\`: one summary and up to ten comments on lines of the change. It has no tags and never votes.
 - \`tags\`: when it writes tags, the 1 to ${BOT_TAGS_MAX} tags it may set, each at most 30 lower-case letters, digits and dashes, starting with a letter or a digit. Never a tag that starts with triag, brain-check, size- or risk-, or ends in -checking, -checked or -check-failed.
 
 Give the bot no more than the ask needs: every colleague must agree again before a bot that may do more runs for them. If the ask needs something that is not on the menu, ${o.make ? 'make no bot' : 'change nothing'} and answer that a bot cannot do that.`

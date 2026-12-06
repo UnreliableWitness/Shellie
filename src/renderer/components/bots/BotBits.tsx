@@ -1,3 +1,4 @@
+import { isPrKey, prOfKey, type PrFinding } from '../../../shared/botPr';
 import type { BotRisk, BotSize } from '../../../shared/botTags';
 import type { BotAction, BotLine } from './botWords';
 
@@ -56,7 +57,26 @@ export function BotStateLine({
   );
 }
 
-/** A work item's number in the code font, muted. */
+/** A work item's number, or a pull request's, in the code font, muted. */
 export const ItemId = ({ id }: { id: number }) => (
-  <span className="bot-item-id">#{id}</span>
+  <span className="bot-item-id">
+    {isPrKey(id) ? `PR ${prOfKey(id)}` : `#${id}`}
+  </span>
 );
+
+/** The comments a pull request bot left, or would leave, on lines of the change. */
+export function PrFindings({ findings }: { findings: PrFinding[] }) {
+  if (findings.length === 0) return null;
+  return (
+    <ul className="bot-findings" aria-label="Comments on lines">
+      {findings.map((f) => (
+        <li key={`${f.file}:${f.line}`} className="card bot-finding">
+          <span className="bot-item-id">
+            {f.file}:{f.line}
+          </span>
+          <span>{f.says}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}

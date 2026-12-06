@@ -38,7 +38,7 @@ export type CustomResult = {
   tags: string[];
 };
 
-const said = (name: string) => plain(name, 80);
+export const said = (name: string) => plain(name, 80);
 
 /** The last line of every comment of a custom bot: whose bot it is, and whose computer ran it. */
 export const customSignature = (name: string, person: string): string =>
@@ -48,8 +48,11 @@ const code = (name: string): string | null =>
   /^[\w./ -]+$/.test(name) && !name.includes('//') ? `\`${name}\`` : null;
 
 /** The model's text as inert paragraphs, cut at the comment's length. */
-function paragraphs(text: string): string {
-  let left: number = CUSTOM_LIMITS.comment;
+export function paragraphs(
+  text: string,
+  max: number = CUSTOM_LIMITS.comment,
+): string {
+  let left = max;
   const out: string[] = [];
   for (const p of text.split(/\n\s*\n/)) {
     if (left <= 0) break;
@@ -92,7 +95,7 @@ export function renderCustomComment(
 }
 
 /** A line as it reads, whether Azure DevOps hands the comment back as markdown or as HTML. */
-const bare = (s: string) =>
+export const bare = (s: string) =>
   s
     .replace(/&amp;/g, '&')
     .replace(/&nbsp;/g, ' ')
@@ -100,7 +103,7 @@ const bare = (s: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 
-const linesOf = (comment: string): string[] =>
+export const linesOf = (comment: string): string[] =>
   comment
     .replace(/<[^>]*>/g, '\n')
     .split(/\r?\n/)

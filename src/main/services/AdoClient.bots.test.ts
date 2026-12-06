@@ -534,3 +534,192 @@ describe('the pull requests of a work item', () => {
     await expect(client.itemPullRequests('Shellie', 7)).rejects.toThrow();
   });
 });
+
+describe('pull requests for a bot', () => {
+  const PRS = `${ORG}/Shellie/_apis/git/pullrequests`;
+  const PR = `${ORG}/Shellie/_apis/git/repositories/r1/pullrequests/9`;
+
+  it('lists the open pull requests that are not drafts', async () => {
+    server.route('GET', PRS, {
+      body: {
+        value: [
+          {
+            pullRequestId: 9,
+            title: 'Retry uploads',
+            description: 'Three times.',
+            isDraft: false,
+            creationDate: '2026-12-06T10:00:00Z',
+            sourceRefName: 'refs/heads/feature/retry',
+            targetRefName: 'refs/heads/main',
+            createdBy: { displayName: 'Anna Peeters' },
+            repository: { id: 'r1', name: 'fenix export' },
+          },
+          {
+            pullRequestId: 10,
+            isDraft: true,
+            repository: { id: 'r1', name: 'fenix export' },
+          },
+          { pullRequestId: 11, repository: {} },
+        ],
+      },
+    });
+    expect(await client.openPullRequests('Shellie')).toEqual([
+      {
+        id: 9,
+        repo: 'fenix export',
+        repoId: 'r1',
+        title: 'Retry uploads',
+        description: 'Three times.',
+        author: 'Anna Peeters',
+        source: 'feature/retry',
+        target: 'main',
+        isDraft: false,
+        createdAt: '2026-12-06T10:00:00Z',
+        url: expect.stringContaining('/_git/fenix%20export/pullrequest/9'),
+      },
+    ]);
+    expect(server.requests.at(-1)?.path).toContain(
+      'searchCriteria.status=active',
+    );
+  });
+
+  it('reads the versions, the linked work items and the statuses with their ids', async () => {
+    server.route('GET', `${PR}/iterations`, {
+      body: {
+        value: [
+          {
+            id: 1,
+            createdDate: '2026-12-06T10:00:00Z',
+            sourceRefCommit: { commitId: 'a'.repeat(40) },
+            commonRefCommit: { commitId: 'b'.repeat(40) },
+          },
+          { id: 2, createdDate: '2026-12-06T11:00:00Z' },
+        ],
+      },
+    });
+    server.route('GET', `${PR}/workitems`, {
+      body: { value: [{ id: '12' }, { id: 'x' }] },
+    });
+    server.route('GET', `${PR}/statuses`, {
+      body: {
+        value: [
+          {
+            id: 4,
+            state: 'pending',
+            description: 'checking ab12cd',
+            context: { genre: 'shellie-bot', name: 'pr-reviewer' },
+            iterationId: 2,
+            creationDate: '2026-12-06T11:01:00Z',
+          },
+          { id: 5, state: 'succeeded', context: { name: 'build' } },
+        ],
+      },
+    });
+    expect(await client.pullRequestVersions('Shellie', 'r1', 9)).toEqual([
+      {
+        id: 1,
+        createdAt: '2026-12-06T10:00:00Z',
+        head: 'a'.repeat(40),
+        base: 'b'.repeat(40),
+      },
+      { id: 2, createdAt: '2026-12-06T11:00:00Z', head: null, base: null },
+    ]);
+    expect(await client.pullRequestWorkItems('Shellie', 'r1', 9)).toEqual([12]);
+    expect(await client.botPrStatuses('Shellie', 'r1', 9)).toEqual([
+      {
+        id: 4,
+        genre: 'shellie-bot',
+        name: 'pr-reviewer',
+        state: 'pending',
+        description: 'checking ab12cd',
+        version: 2,
+        createdAt: '2026-12-06T11:01:00Z',
+      },
+      {
+        id: 5,
+        genre: '',
+        name: 'build',
+        state: 'succeeded',
+        description: '',
+        version: null,
+        createdAt: '',
+      },
+    ]);
+  });
+
+  it('posts and takes away a status, and posts threads on the pull request and on a line', async () => {
+    server.route('POST', `${PR}/statuses`, { body: { id: 6 } });
+    server.route('DELETE', `${PR}/statuses/6`, { status: 204, raw: '' });
+    server.route('POST', `${PR}/threads`, { body: { id: 31 } });
+    expect(
+      await client.addPrStatus('Shellie', 'r1', 9, {
+        genre: 'shellie-bot',
+        name: 'pr-reviewer',
+        state: 'pending',
+        description: 'checking ab12cd',
+        version: 2,
+      }),
+    ).toBe(6);
+    expect(JSON.parse(server.requests.at(-1)!.body)).toEqual({
+      state: 'pending',
+      description: 'checking ab12cd',
+      context: { genre: 'shellie-bot', name: 'pr-reviewer' },
+      iterationId: 2,
+    });
+    await client.deletePrStatus('Shellie', 'r1', 9, 6);
+    expect(server.requests.at(-1)).toMatchObject({ method: 'DELETE' });
+    expect(
+      await client.addPrThread('Shellie', 'r1', 9, {
+        content: 'Summary',
+        closed: true,
+      }),
+    ).toBe(31);
+    expect(JSON.parse(server.requests.at(-1)!.body)).toEqual({
+      comments: [{ parentCommentId: 0, content: 'Summary', commentType: 1 }],
+      status: 4,
+    });
+    await client.addPrThread('Shellie', 'r1', 9, {
+      content: 'This retries forever.',
+      closed: false,
+      at: { file: 'src/upload.ts', line: 12, version: 2 },
+    });
+    expect(JSON.parse(server.requests.at(-1)!.body)).toMatchObject({
+      status: 1,
+      threadContext: {
+        filePath: '/src/upload.ts',
+        rightFileStart: { line: 12, offset: 1 },
+        rightFileEnd: { line: 12, offset: 1 },
+      },
+      pullRequestThreadContext: {
+        iterationContext: {
+          firstComparingIteration: 2,
+          secondComparingIteration: 2,
+        },
+      },
+    });
+  });
+
+  it('reads the first comment of each thread that is still there', async () => {
+    server.route('GET', `${PR}/threads`, {
+      body: {
+        value: [
+          {
+            id: 31,
+            comments: [{ content: 'Summary' }, { content: 'A reply' }],
+          },
+          {
+            id: 32,
+            threadContext: { filePath: '/src/upload.ts' },
+            comments: [{ content: 'On a line' }],
+          },
+          { id: 33, isDeleted: true, comments: [{ content: 'Gone' }] },
+          { id: 34, comments: [] },
+        ],
+      },
+    });
+    expect(await client.prThreadTexts('Shellie', 'r1', 9)).toEqual([
+      { id: 31, text: 'Summary', file: null },
+      { id: 32, text: 'On a line', file: '/src/upload.ts' },
+    ]);
+  });
+});

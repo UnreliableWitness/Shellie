@@ -49,9 +49,13 @@ const COUNT_MAX_BYTES = 5 * 1024 * 1024;
 /** A pull request's change is cut at this many characters: the agent reads the files for the rest. */
 export const PR_DIFF_MAX = 60_000;
 
-const cfg = (config: string[]) => config.flatMap((c) => ['-c', c]);
+export const cfg = (config: string[]) => config.flatMap((c) => ['-c', c]);
 
-const sha = (git: Git, cwd: string, ref: string): Promise<string | null> =>
+export const sha = (
+  git: Git,
+  cwd: string,
+  ref: string,
+): Promise<string | null> =>
   git.run(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).then(
     (s) => s.trim() || null,
     () => null,
@@ -78,7 +82,7 @@ async function baseOf(
   return found ? { sha: found, fetched: false } : null;
 }
 
-async function placeRepo(
+export async function placeRepo(
   git: Git,
   config: string[],
   repoPath: string,
@@ -119,7 +123,7 @@ async function placeRepo(
   );
 }
 
-async function copyMarkdown(from: string, to: string): Promise<void> {
+export async function copyMarkdown(from: string, to: string): Promise<void> {
   const entries = await fsp
     .readdir(from, { withFileTypes: true })
     .catch(() => []);
@@ -135,7 +139,7 @@ async function copyMarkdown(from: string, to: string): Promise<void> {
 }
 
 /** `rel` inside `base` as a real path, or null when it is not a plain relative path that stays inside. */
-function inside(base: string, rel: string): string | null {
+export function inside(base: string, rel: string): string | null {
   if (!rel || path.isAbsolute(rel) || rel.includes('\0')) return null;
   const file = path.resolve(base, rel);
   try {

@@ -1,3 +1,4 @@
+import { itemName, prSaid } from '../../shared/botPr';
 import { useMemo, useState } from 'react';
 import { blocksOf, botDoes, NEW_BOT, readyBot } from '../../shared/bots';
 import type { BotsView, BotTeam } from '../../shared/botView';
@@ -62,7 +63,12 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
         ? r.keeper
           ? KEEPER_SAID[r.keeper]
           : r.custom
-            ? customSaid(r.custom)
+            ? r.pr
+              ? prSaid({
+                  nothing: r.custom.nothing,
+                  findings: r.pr.findings.length,
+                })
+              : customSaid(r.custom)
             : null
         : outcomeWords({ ...r, triage: isTriage(r.botId) }),
     done: r.outcome === 'posted',
@@ -424,7 +430,7 @@ export function BotsScreen() {
                       {working && view.running ? (
                         <>
                           <span className="bot-pulse" aria-hidden="true" />
-                          Working on #{view.running.itemId}
+                          Working on {itemName(view.running.itemId)}
                         </>
                       ) : (
                         <span className="muted">

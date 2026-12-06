@@ -11,7 +11,7 @@ import type { OpenCodeReader } from '../budget/openCode';
 import type { OpencodeModelList } from '../dreams/models';
 import type { BotRuns } from '../ledger/attribute';
 import type { Platform } from '../platform/Platform';
-import { targetBranch } from '../services/azureRepos';
+import { parseAzureReposRemote, targetBranch } from '../services/azureRepos';
 import type { GitClient } from '../services/GitClient';
 import type { runWithInput } from '../services/prSummary';
 import type { Tracker } from '../trackers/Tracker';
@@ -31,6 +31,8 @@ import { BotCallFailed } from './opencodeBot';
 import { keeperItem, lookClosed, type KeeperDeps } from './keeper/keeper';
 import { noteRun, readKeeper } from './keeper/store';
 import { listBots } from './pages';
+import { lookPrs, postPrTry, prItem, tryPr, type PrDeps } from './pr/pr';
+import { preparePr } from './pr/prepare';
 import { prepareRun } from './prepare';
 import { createRunLogs, type RunLogs } from './runLog';
 import { startBotScheduler, type BotScheduler } from './scheduler';
@@ -60,7 +62,14 @@ export function botRunsFor(store: BotStore, userData: string): BotRuns {
             ? null
             : store.unfinished().find((u) => u.project === connectionId)?.run;
       return run
-        ? { bot: run.botId, itemId: run.itemId, itemTitle: run.itemTitle }
+        ? {
+            bot: run.botId,
+            // A run on a pull request is about no work item: its cost carries the pull request's title only.
+            itemId: run.pr ? null : run.itemId,
+            itemTitle: run.pr
+              ? `Pull request ${run.pr.id}: ${run.itemTitle}`
+              : run.itemTitle,
+          }
         : null;
     },
   };
@@ -314,6 +323,39 @@ export async function startBots(d: StartBotsDeps): Promise<
     };
   };
 
+  /** A pull request bot's run: Triage's agent call and clock, the pull request's own folder and lock. */
+  const prDeps = (project: string): PrDeps => {
+    const base = triageDeps(project);
+    const conn = connection(project);
+    const t = tracker(project);
+    if (!conn || !t)
+      throw new Error('The Azure DevOps connection is not there');
+    return {
+      ...base,
+      tracker: t,
+      clone: async (repo) => {
+        for (const r of d.repos().filter((x) => x.connectionId === project)) {
+          const ref = parseAzureReposRemote(
+            (await d.git.remoteUrl(r.path, 'origin').catch(() => null)) ?? '',
+          );
+          if (ref && ref.repo.toLowerCase() === repo.toLowerCase())
+            return r.path;
+        }
+        return null;
+      },
+      prepare: (o) =>
+        preparePr(
+          { git: d.git },
+          {
+            root: path.join(botsDirOf(d.userData), project, 'pr'),
+            brainDir: d.brainOf(project)?.dir ?? null,
+            ...o,
+          },
+        ),
+      person: conn.user ?? 'Shellie',
+    };
+  };
+
   const scheduler = startBotScheduler({
     settings: () => d.settings.get().bots,
     store: d.store,
@@ -346,6 +388,9 @@ export async function startBots(d: StartBotsDeps): Promise<
     custom: (job) => customItem(customDeps(job.project), job),
     tryCustom: (job) => tryCustom(customDeps(job.project), job),
     tryItem: (job) => tryItem(triageDeps(job.project), job),
+    pr: (job) => prItem(prDeps(job.project), job),
+    tryPr: (job) => tryPr(prDeps(job.project), job),
+    prLook: (o) => lookPrs(prDeps(o.project), o),
     releaseOwnClaims: (o) => releaseOwnClaims(triageDeps(o.project), o),
     now: Date.now,
     every:
@@ -385,17 +430,23 @@ export async function startBots(d: StartBotsDeps): Promise<
       const about = { project, adoProject: conn.project, runId };
       const run = d.store.run(project, runId);
       if (run?.kind !== 'custom') return postTry(triageDeps(project), about);
+      const onPr = run.pr !== undefined;
       // A custom bot's try is posted as the bot is now: under its name, with the tags it may still set.
       const brain = d.brainOf(project);
       return (brain ? listBots(d.git, brain.dir) : Promise.resolve([])).then(
         (pages) => {
           const page = pages.find((p) => p.ok && p.bot.id === run.botId);
-          return page?.ok && page.bot.kind === 'custom'
-            ? postCustomTry(customDeps(project), {
+          if (!page?.ok || page.bot.kind !== 'custom')
+            return {
+              ok: false as const,
+              reason: 'That bot is not in the brain',
+            };
+          return onPr
+            ? postPrTry(prDeps(project), { ...about, bot: page.bot })
+            : postCustomTry(customDeps(project), {
                 ...about,
                 bot: { ...page.bot, blocks: blocksOf(page.bot) },
-              })
-            : { ok: false as const, reason: 'That bot is not in the brain' };
+              });
         },
       );
     },
