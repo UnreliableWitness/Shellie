@@ -2434,6 +2434,30 @@ describe('a bot made of blocks', () => {
     ).toBeVisible();
   });
 
+  it('a try shows only the tags the bot chose', async () => {
+    open(
+      withGuard({ tried: { itemId: 431, runId: 'g1', reason: null } }),
+      botTeam(),
+      {
+        'bot:items': () => [],
+        'bot:run': () => ({
+          run: botRun({
+            ...guardRow({ outcome: 'tried' }),
+            report: null,
+            posted: false,
+            comment: 'Out of scope.',
+          }),
+          bot: guardCard().bot,
+          itemUrl: null,
+        }),
+      },
+    );
+    render(<BotTryScreen botId="scope-guard" />);
+    expect(await screen.findByText('Tags it would add')).toBeVisible();
+    expect(screen.getByText('scope-out', { selector: '.tag' })).toBeVisible();
+    expect(screen.queryByText('scope-guard-checked')).toBeNull();
+  });
+
   it('a try asks for the items by the bot’s own marks, and words them as checks', async () => {
     useStore.setState({ screen: { kind: 'bot-try', botId: 'scope-guard' } });
     const picks: BotPick[] = [

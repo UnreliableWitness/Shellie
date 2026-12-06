@@ -14,7 +14,6 @@ import {
 } from '../components/bots/BotBits';
 import { BotComment } from '../components/bots/BotComment';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
-import { customTags } from '../../shared/botTags';
 import { computerOf, nowLine } from '../components/bots/botWords';
 import { botError, useBotActions } from '../components/bots/useBotActions';
 import { useBotsState } from '../components/bots/useBots';
@@ -137,7 +136,6 @@ function Try({
     : onPr
       ? 'a pull request'
       : 'an item';
-  const mark = customTags(card.asId ?? card.bot.id).done;
   const tested =
     view.settings.model !== null &&
     view.settings.testedModel === view.settings.model;
@@ -494,7 +492,8 @@ function Try({
                         : 'Tags it would add'}
                     </span>
                     {r.pr ? null : r.custom ? (
-                      [mark, ...r.custom.tags].map((t) => (
+                      // The tags it chose; its own mark is how it never reads the item twice.
+                      r.custom.tags.map((t) => (
                         <span key={t} className="tag tag-muted">
                           {t}
                         </span>
