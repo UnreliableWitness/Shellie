@@ -11,6 +11,7 @@ import {
   BOT_CHIP,
   keeperWeekWords,
   nowLine,
+  customSaid,
   outcomeWords,
   shellieOf,
   theTeam,
@@ -47,23 +48,23 @@ type Row = {
 
 /** This computer's runs and what Azure DevOps shows of colleagues' computers, newest first, an item once. */
 export function runRows(v: BotsView, team: BotTeam | null): Row[] {
-  const isKeeper = (botId: string) =>
-    v.bots.find((b) => b.bot.id === botId)?.bot.kind === 'keeper';
+  const isTriage = (botId: string) =>
+    (v.bots.find((b) => b.bot.id === botId)?.bot.kind ?? 'triage') === 'triage';
   const mine: Row[] = v.runs.map((r) => ({
     key: `run:${r.id}`,
     at: r.endedAt ?? r.startedAt,
     itemId: r.itemId,
     title: r.itemTitle,
     ranOn: 'This computer',
-    // A keeper's run says what it came to; a Triage's that posted says it with its tags.
+    // A keeper's or a custom bot's run says what it came to; a Triage's that posted says it with its tags.
     said:
       r.outcome === 'posted'
         ? r.keeper
           ? KEEPER_SAID[r.keeper]
-          : null
-        : r.outcome === 'running' && isKeeper(r.botId)
-          ? 'Reading…'
-          : outcomeWords(r),
+          : r.custom
+            ? customSaid(r.custom)
+            : null
+        : outcomeWords({ ...r, triage: isTriage(r.botId) }),
     done: r.outcome === 'posted',
     failed: r.outcome === 'failed',
     size: r.size,
@@ -571,7 +572,12 @@ export function BotsScreen() {
                               disabled={busy}
                               onClick={() =>
                                 void run(() =>
-                                  api().invoke('bot:retry', project, r.itemId),
+                                  api().invoke(
+                                    'bot:retry',
+                                    project,
+                                    r.itemId,
+                                    r.botId ?? undefined,
+                                  ),
                                 )
                               }
                             >

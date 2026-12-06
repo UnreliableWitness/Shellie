@@ -1,3 +1,4 @@
+import type { CustomResult } from './botCustom';
 import type { BotDraft } from './botAsk';
 import type { KeeperProposal, KeeperQuestion } from './botKeeper';
 import type { BotCreature, BotLimit, BotPage, BotsSettings } from './bots';
@@ -103,6 +104,8 @@ export type BotRunRow = {
   feedback: { right: boolean; note: string } | null;
   /** A Brain keeper's run: what it came to; null for another bot's, or while it runs. */
   keeper: KeeperResult | null;
+  /** A run of a bot made of blocks: whether it had nothing to say, and the tags of its own it set; else null. */
+  custom: CustomResult | null;
   /** A try with a draft of the bot: what it said is not the team's bot's, and it cannot be posted. */
   draft: boolean;
 };

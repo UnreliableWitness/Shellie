@@ -6,6 +6,7 @@ import { BotAvatar } from '../components/bots/BotAvatar';
 import { BotStateLine, ItemId, RiskTags } from '../components/bots/BotBits';
 import { BotComment } from '../components/bots/BotComment';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
+import { customTags } from '../../shared/botTags';
 import { nowLine, shellieOf } from '../components/bots/botWords';
 import { botError, useBotActions } from '../components/bots/useBotActions';
 import { useBotsState } from '../components/bots/useBots';
@@ -13,17 +14,19 @@ import { PageHeader } from '../components/ui';
 import { compact, duration, eur, shortDate } from '../format';
 import { useStore } from '../store';
 
-/** What a pick says under its title. */
-export function pickNote(p: BotPick): string {
+/** What a pick says under its title: what the bot's own marks say was done with the item. */
+export function pickNote(p: BotPick, triage = true): string {
+  const doing = triage ? 'triaging' : 'checking';
+  const done = triage ? 'triaged' : 'checked';
   switch (p.state) {
     case 'claimed':
-      return `${shellieOf(p.by)} is triaging it now`;
+      return `${shellieOf(p.by)} is ${doing} it now`;
     case 'triaged':
-      return `triaged on ${shortDate(p.changedAt)}${p.risk ? ` · rated ${p.risk} risk` : ''} · try it again without posting`;
+      return `${done} on ${shortDate(p.changedAt)}${triage && p.risk ? ` · rated ${p.risk} risk` : ''} · try it again without posting`;
     case 'left':
       return 'left alone after two failures';
     case 'new':
-      return `${p.type} · not triaged`;
+      return `${p.type} · not ${done}`;
   }
 }
 
@@ -95,6 +98,8 @@ function Try({
   const go = useStore((s) => s.go);
   const { run, busy, error, act } = useBotActions(project);
   const name = card.bot.name;
+  const triage = card.bot.kind === 'triage';
+  const mark = customTags(card.bot.id).done;
   const tested =
     view.settings.model !== null &&
     view.settings.testedModel === view.settings.model;
@@ -109,7 +114,7 @@ function Try({
     const t = setTimeout(
       () => {
         api()
-          .invoke('bot:items', project, query)
+          .invoke('bot:items', project, query, card.bot.id)
           .then(
             (list) => {
               if (n !== asked.current) return;
@@ -256,7 +261,9 @@ function Try({
                         <span>
                           <ItemId id={i.id} /> {i.title}
                         </span>
-                        <span className="muted small">{pickNote(i)}</span>
+                        <span className="muted small">
+                          {pickNote(i, triage)}
+                        </span>
                       </span>
                     </label>
                   ))}
@@ -274,8 +281,9 @@ function Try({
               </button>
             </div>
             <p className="muted small">
-              An item that was triaged before is a good test after you change
-              the job. A try counts against today&rsquo;s limit.
+              An item that was {triage ? 'triaged' : 'checked'} before is a good
+              test after you change the job. A try counts against today&rsquo;s
+              limit.
             </p>
           </section>
 
@@ -307,8 +315,9 @@ function Try({
               </p>
             ) : r?.posted ? (
               <p role="status">
-                Posted to #{r.itemId}. It counts as the item&rsquo;s triage: the
-                tags are on and no other computer takes it.{' '}
+                Posted to #{r.itemId}. It counts as{' '}
+                {triage ? 'the item’s triage' : `${name}’s check of the item`}:
+                the tags are on and no other computer takes it.{' '}
                 {triedRun && (
                   <button
                     type="button"
@@ -330,15 +339,31 @@ function Try({
                   {r.comment ? (
                     <BotComment text={r.comment} />
                   ) : (
-                    <p className="muted">It wrote nothing.</p>
+                    <p className="muted">
+                      {r.custom?.nothing
+                        ? 'It has nothing to say about this item.'
+                        : r.custom
+                          ? 'It writes no comment.'
+                          : 'It wrote nothing.'}
+                    </p>
                   )}
                   <div className="bot-comment-foot">
                     <span className="muted small">Tags it would add</span>
-                    <span className="tag tag-muted">triaged</span>
-                    <RiskTags
-                      size={r.report?.size ?? null}
-                      risk={r.report?.risk ?? null}
-                    />
+                    {r.custom ? (
+                      [mark, ...r.custom.tags].map((t) => (
+                        <span key={t} className="tag tag-muted">
+                          {t}
+                        </span>
+                      ))
+                    ) : (
+                      <>
+                        <span className="tag tag-muted">triaged</span>
+                        <RiskTags
+                          size={r.report?.size ?? null}
+                          risk={r.report?.risk ?? null}
+                        />
+                      </>
+                    )}
                   </div>
                 </div>
                 <p className="muted small bot-where">
@@ -399,7 +424,7 @@ function Try({
                 <p className="muted small">
                   {r.draft
                     ? 'This is what your draft would say. Save the draft for the team before the bot posts with it.'
-                    : `Posting it here counts as the triage of #${r.itemId}: the tags go on and no other computer takes the item.`}
+                    : `Posting it here counts as ${triage ? 'the triage' : `${name}’s check`} of #${r.itemId}: the tags go on and no other computer takes the item.`}
                 </p>
               </>
             ) : (

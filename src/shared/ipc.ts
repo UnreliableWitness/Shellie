@@ -1077,7 +1077,8 @@ export type Channels = {
   };
   /** Work items to try a bot on: the recently changed ones, or those matching a number or words. */
   'bot:items': {
-    args: [connectionId: string, query: string];
+    /** `botId`: whose marks say what was done with an item; Triage's when left out. */
+    args: [connectionId: string, query: string, botId?: string];
     result: BotPick[];
   };
   /** Runs the bot on an item and posts nothing. It answers at once; the view tells how it goes. */
@@ -1135,8 +1136,11 @@ export type Channels = {
     args: [connectionId: string, runId: string, right: boolean, note: string];
     result: void;
   };
-  /** An item that failed or was left alone is given to the bots again. */
-  'bot:retry': { args: [connectionId: string, itemId: number]; result: void };
+  /** An item that failed or was left alone is given to the bot (Triage when left out) again. */
+  'bot:retry': {
+    args: [connectionId: string, itemId: number, botId?: string];
+    result: void;
+  };
   /**
    * Dreams of one project (`connectionId`): its settings, what the scheduler knows of it, its repos' records and
    * their journal. Every call about a setup takes the project; the ones about one repo's result take the repo.

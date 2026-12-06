@@ -887,6 +887,22 @@ describe('the Brain keeper on the screens', () => {
     );
   });
 
+  it('items to try, and an item given back, go by the marks of the bot that is asked about', async () => {
+    await h()['bot:add'](P, 'scope-guard');
+    ado.add(21, { 'System.Title': 'Checked by the guard' });
+    ado.retag(21, 'scope-guard-checked; scope-out');
+    ado.add(22, { 'System.Title': 'Left by the guard' });
+    ado.retag(22, 'triaged; scope-guard-check-failed');
+    const state = async (id: number, botId?: string) =>
+      (await h()['bot:items'](P, `#${id}`, botId))[0].state;
+    expect(await state(21, 'scope-guard')).toBe('triaged');
+    expect(await state(21)).toBe('new');
+    expect(await state(22, 'scope-guard')).toBe('left');
+    expect(await state(22)).toBe('triaged');
+    await h()['bot:retry'](P, 22, 'scope-guard');
+    expect(ado.tags(22)).toEqual(['triaged']);
+  });
+
   it('shows what waits, with the page’s title and whether it still fits', async () => {
     await note(proposal(), true);
     const v = await h()['bot:get'](P);

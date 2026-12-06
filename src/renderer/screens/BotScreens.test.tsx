@@ -16,6 +16,7 @@ import {
   keeperProposal,
   keeperQuestion,
   MODEL,
+  guardCard,
 } from '../test-helpers/botFixtures';
 import { navMark } from '../components/bots/botWords';
 import { installFakeApi } from '../test-helpers/fakeApi';
@@ -261,7 +262,7 @@ describe('the Bots page', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: 'Try again' }),
     );
-    expect(callsOf(api.calls, 'bot:retry')).toEqual([[413]]);
+    expect(callsOf(api.calls, 'bot:retry')).toEqual([[413, 'triage']]);
   });
 
   it('Azure DevOps cannot be asked: this computer’s runs and one quiet line', async () => {
@@ -1214,7 +1215,10 @@ describe('trying a bot', () => {
       'sftp',
     );
     await waitFor(() =>
-      expect(callsOf(api.calls, 'bot:items').at(-1)).toEqual(['sftp']),
+      expect(callsOf(api.calls, 'bot:items').at(-1)).toEqual([
+        'sftp',
+        'triage',
+      ]),
     );
   });
 
@@ -2020,5 +2024,229 @@ describe('the Brain keeper on the screens', () => {
     expect(
       await screen.findByText(/were written by a newer Shellie/),
     ).toBeVisible();
+  });
+});
+
+describe('a bot made of blocks', () => {
+  const GUARD_COMMENT =
+    'Out of scope: payments are the customer’s.\n\n**Rests on:**\n- Payments are not ours. (Scope)\n\n**Tagged:** `scope-out`\n\nScope guard, by Shellie · ran on Dries’s computer';
+  const withGuard = (over: Partial<BotsView> = {}) =>
+    botsView({
+      bots: [botCard(), guardCard()],
+      addable: ['keeper'],
+      ...over,
+    });
+  const guardRow = (over: Parameters<typeof botRow>[0] = {}) =>
+    botRow({
+      id: 'g1',
+      botId: 'scope-guard',
+      itemId: 431,
+      itemTitle: 'Take card payments',
+      size: null,
+      risk: null,
+      custom: { nothing: false, tags: ['scope-out'] },
+      ...over,
+    });
+
+  it('a ready-made bot the project does not have is offered in the crew, with what it does', async () => {
+    const api = open(
+      botsView({ addable: ['keeper', 'scope-guard'] }),
+      botTeam(),
+      { 'bot:add': () => undefined },
+    );
+    render(<BotsScreen />);
+    const crew = within(
+      await screen.findByRole('region', { name: 'The crew' }),
+    );
+    expect(crew.getAllByText('Not in the crew')).toHaveLength(2);
+    expect(crew.getByText(/says whether it fits/)).toBeVisible();
+    await click('Add Scope guard to the crew');
+    expect(callsOf(api.calls, 'bot:add')).toEqual([['scope-guard']]);
+  });
+
+  it('its card and rows say what it did in its own words', async () => {
+    open(
+      withGuard({
+        runs: [
+          guardRow(),
+          guardRow({
+            id: 'g2',
+            itemId: 432,
+            itemTitle: 'Fix a typo',
+            custom: { nothing: true, tags: [] },
+          }),
+          guardRow({
+            id: 'g3',
+            itemId: 433,
+            itemTitle: 'Reading',
+            outcome: 'running',
+            endedAt: null,
+            custom: null,
+          }),
+        ],
+      }),
+    );
+    render(<BotsScreen />);
+    const crew = within(
+      await screen.findByRole('region', { name: 'The crew' }),
+    );
+    expect(crew.getByText('Scope guard')).toBeVisible();
+    expect(crew.getByText(/says whether it fits/)).toBeVisible();
+    const runs = within(screen.getByRole('region', { name: 'Runs' }));
+    expect(runs.getByText('Tagged scope-out')).toBeVisible();
+    expect(runs.getByText('Nothing to say')).toBeVisible();
+    expect(runs.getByText('Reading…')).toBeVisible();
+  });
+
+  it('its page says what it may do from its own blocks, and it can be tried', async () => {
+    useStore.setState({ screen: { kind: 'bot', botId: 'scope-guard' } });
+    open(withGuard());
+    render(<BotScreen botId="scope-guard" />);
+    const may = within(
+      await screen.findByRole('complementary', { name: 'What it may do' }),
+    );
+    expect(
+      may.getByText(/A work item in Fenix Logistics is new/),
+    ).toBeVisible();
+    expect(
+      may.getByText('scope-guard-checked', {
+        selector: '.bot-rail-row:first-child .tag',
+      }),
+    ).toBeVisible();
+    expect(may.getByText('One comment on the work item')).toBeVisible();
+    for (const tag of ['scope-in', 'scope-out', 'scope-unclear'])
+      expect(may.getByText(tag)).toBeVisible();
+    expect(
+      may.queryByText(/code/i, { selector: '.bot-rail-row:nth-child(2) span' }),
+    ).toBeNull();
+    expect(may.getByText('Check an item it has checked before')).toBeVisible();
+    expect(may.getByText('3 items checked')).toBeVisible();
+    await click('Try it on an item');
+    expect(went()).toEqual({ kind: 'bot-try', botId: 'scope-guard' });
+  });
+
+  it('the setup says what each bot may read and write, and offers a try of one that can be tried', async () => {
+    useStore.setState({ screen: { kind: 'bot-setup' } });
+    open(
+      botsOff({
+        bots: [
+          keeperCard({ state: 'not-on' }),
+          guardCard({ state: 'not-on' }),
+          botCard({ state: 'not-on' }),
+        ],
+      }),
+    );
+    render(<BotSetupScreen />);
+    const panel = within(
+      await screen.findByRole('complementary', { name: 'What you switch on' }),
+    );
+    expect(panel.getByText('May read the brain and work items.')).toBeVisible();
+    expect(
+      panel.getByText(
+        'May write one comment and set its tags (scope-in, scope-out, scope-unclear) on a new work item.',
+      ),
+    ).toBeVisible();
+    expect(
+      panel.getByText(
+        'May keep one proposal or question in the brain, and set one tag on a closed work item.',
+      ),
+    ).toBeVisible();
+    expect(
+      panel.getByText(
+        'May write one comment and three tags on a new work item.',
+      ),
+    ).toBeVisible();
+    expect(
+      panel.getByRole('button', { name: 'Try Scope guard first' }),
+    ).toBeVisible();
+  });
+
+  it('a run of it shows the comment and the tags that went on', async () => {
+    installFakeApi({
+      'bot:run': () => ({
+        run: botRun({
+          ...guardRow(),
+          report: null,
+          comment: GUARD_COMMENT,
+        }),
+        bot: guardCard().bot,
+        itemUrl: 'https://dev.azure.com/acme/Fenix/_workitems/edit/431',
+      }),
+      'bot:log': () => ({
+        log: null,
+        truncated: false,
+        output: null,
+        outFiles: [],
+      }),
+    });
+    render(<BotRunScreen runId="g1" />);
+    const main = within(
+      await screen.findByRole('region', { name: 'The comment' }),
+    );
+    expect(main.getByText(/Out of scope: payments/)).toBeVisible();
+    expect(main.getByText('scope-guard-checked')).toBeVisible();
+    expect(main.getByText('scope-out', { selector: '.tag' })).toBeVisible();
+    expect(main.queryByText('triaged')).toBeNull();
+    expect(screen.getByText(/^Checked /)).toBeVisible();
+  });
+
+  it('a run with nothing to say says so, and which mark went on', async () => {
+    installFakeApi({
+      'bot:run': () => ({
+        run: botRun({
+          ...guardRow({ custom: { nothing: true, tags: [] } }),
+          report: null,
+          comment: null,
+        }),
+        bot: guardCard().bot,
+        itemUrl: 'https://dev.azure.com/acme/Fenix/_workitems/edit/431',
+      }),
+      'bot:log': () => ({
+        log: null,
+        truncated: false,
+        output: null,
+        outFiles: [],
+      }),
+    });
+    render(<BotRunScreen runId="g1" />);
+    expect(await screen.findByText('Nothing to say')).toBeVisible();
+    expect(
+      screen.getByText(
+        'No comment was written. The work item got scope-guard-checked and is not looked at again.',
+      ),
+    ).toBeVisible();
+  });
+
+  it('a try asks for the items by the bot’s own marks, and words them as checks', async () => {
+    useStore.setState({ screen: { kind: 'bot-try', botId: 'scope-guard' } });
+    const picks: BotPick[] = [
+      {
+        id: 431,
+        title: 'Take card payments',
+        type: 'Issue',
+        state: 'triaged',
+        changedAt: '2026-12-05T09:00:00.000Z',
+        by: 'Anna Peeters',
+        size: null,
+        risk: 'high',
+      },
+      {
+        id: 432,
+        title: 'Fix a typo',
+        type: 'Issue',
+        state: 'new',
+        changedAt: '2026-12-05T09:00:00.000Z',
+        by: 'Anna Peeters',
+        size: null,
+        risk: null,
+      },
+    ];
+    const api = open(withGuard(), botTeam(), { 'bot:items': () => picks });
+    render(<BotTryScreen botId="scope-guard" />);
+    expect(await screen.findByText('Issue · not checked')).toBeVisible();
+    expect(
+      screen.getByText(/^checked on .* · try it again without posting$/),
+    ).toBeVisible();
+    expect(callsOf(api.calls, 'bot:items').at(-1)).toEqual(['', 'scope-guard']);
   });
 });

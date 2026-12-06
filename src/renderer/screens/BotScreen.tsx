@@ -8,7 +8,7 @@ import { BotAvatar } from '../components/bots/BotAvatar';
 import { ItemId, RiskTags } from '../components/bots/BotBits';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
 import { KEEPER_SAID, KeeperWaiting } from '../components/bots/KeeperCards';
-import { outcomeWords } from '../components/bots/botWords';
+import { customSaid, outcomeWords } from '../components/bots/botWords';
 import { useBotActions } from '../components/bots/useBotActions';
 import { useBotsState } from '../components/bots/useBots';
 import { PageHeader } from '../components/ui';
@@ -204,7 +204,7 @@ export function BotScreen({ botId }: { botId: string }) {
         }
         commands={
           <>
-            {b.kind === 'triage' && (
+            {b.kind !== 'keeper' && (
               <button
                 type="button"
                 // With a draft the page's one main thing to do is to save it.
@@ -365,7 +365,7 @@ export function BotScreen({ botId }: { botId: string }) {
                     >
                       Save for the team
                     </button>
-                    {b.kind === 'triage' && (
+                    {b.kind !== 'keeper' && (
                       <button
                         type="button"
                         className="btn"
@@ -461,7 +461,9 @@ export function BotScreen({ botId }: { botId: string }) {
                 </span>
               ) : (
                 <span>
-                  {plural(w.posted, 'comment')} posted
+                  {b.kind === 'custom'
+                    ? `${plural(w.posted, 'item')} checked`
+                    : `${plural(w.posted, 'comment')} posted`}
                   {w.failed > 0 && ` · ${w.failed} failed`}
                   {w.highRisk > 0 && ` · ${w.highRisk} rated high risk`}
                 </span>
@@ -517,12 +519,12 @@ export function BotScreen({ botId }: { botId: string }) {
                   <span className="bot-said">
                     {r.outcome !== 'posted' ? (
                       <span className="muted">
-                        {r.outcome === 'running' && b.kind === 'keeper'
-                          ? 'Reading…'
-                          : outcomeWords(r)}
+                        {outcomeWords({ ...r, triage: b.kind === 'triage' })}
                       </span>
+                    ) : r.keeper ? (
+                      <span>{KEEPER_SAID[r.keeper]}</span>
                     ) : (
-                      r.keeper && <span>{KEEPER_SAID[r.keeper]}</span>
+                      r.custom && <span>{customSaid(r.custom)}</span>
                     )}
                     <RiskTags size={r.size} risk={r.risk} />
                   </span>

@@ -26,10 +26,13 @@ import {
 import { isTriageComment } from '../../shared/botComment';
 import {
   BOT_TAGS,
+  customTags,
   hasTag,
+  KEEPER_TAGS,
   riskOf,
   sizeOf,
-  withoutFailed,
+  tagOps,
+  type KindTags,
 } from '../../shared/botTags';
 import {
   BOT_REFUSALS,
@@ -152,6 +155,7 @@ const rowOf = (r: BotRun): BotRunRow => ({
   risk: r.report?.risk ?? null,
   feedback: r.feedback,
   keeper: r.keeper?.result ?? null,
+  custom: r.custom ?? null,
   draft: r.draft === true,
 });
 
@@ -491,15 +495,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     };
   };
 
-  const pickOf = (i: BotItem): BotPick => ({
+  const pickOf = (i: BotItem, tags: KindTags = BOT_TAGS): BotPick => ({
     id: i.id,
     title: i.title,
     type: i.type,
-    state: hasTag(i.tags, BOT_TAGS.claim)
+    state: hasTag(i.tags, tags.claim)
       ? 'claimed'
-      : hasTag(i.tags, BOT_TAGS.done)
+      : hasTag(i.tags, tags.done)
         ? 'triaged'
-        : hasTag(i.tags, BOT_TAGS.failed)
+        : hasTag(i.tags, tags.failed)
           ? 'left'
           : 'new',
     changedAt: i.changedDate,
@@ -507,6 +511,21 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     size: sizeOf(i.tags),
     risk: riskOf(i.tags),
   });
+
+  /** The three tags of a bot of the project: its own for a bot made of blocks, Triage's otherwise. */
+  const tagsOfBot = async (
+    project: string,
+    botId: unknown,
+  ): Promise<KindTags> => {
+    if (typeof botId !== 'string') return BOT_TAGS;
+    const { bots } = await pagesOf(project);
+    const bot = bots.find((b) => b.id === botId);
+    return bot?.kind === 'custom'
+      ? customTags(bot.id)
+      : bot?.kind === 'keeper'
+        ? KEEPER_TAGS
+        : BOT_TAGS;
+  };
 
   const handlers: BotHandlers = {
     'bot:get': getView,
@@ -764,9 +783,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       }));
     },
 
-    'bot:items': async (project, query) => {
+    'bot:items': async (project, query, botId) => {
       const c = connectionOf(project);
       const t = trackerOf(project);
+      const tags = await tagsOfBot(project, botId);
+      const pick = (i: BotItem) => pickOf(i, tags);
       const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
       const recent = await t.recentItems(c.project, RECENT);
       const number = /^#?(\d{1,9})$/.exec(q);
@@ -775,7 +796,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         const found =
           recent.find((i) => i.id === id) ??
           (await t.itemForBot(c.project, id).catch(() => null));
-        return found ? [pickOf(found)] : [];
+        return found ? [pick(found)] : [];
       }
       const words = q.split(/\s+/).filter(Boolean);
       return recent
@@ -784,7 +805,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           return words.every((w) => title.includes(w));
         })
         .slice(0, 30)
-        .map(pickOf);
+        .map(pick);
     },
 
     'bot:ask': async (project, botId, askText, quoteText) => {
@@ -1085,15 +1106,16 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       d.changed();
     },
 
-    'bot:retry': async (project, itemId) => {
+    'bot:retry': async (project, itemId, botId) => {
       const c = connectionOf(project);
       const t = trackerOf(project);
+      const tags = await tagsOfBot(project, botId);
       const item = await t.itemForBot(c.project, itemId);
-      if (item && hasTag(item.tags, BOT_TAGS.failed)) {
+      if (item && hasTag(item.tags, tags.failed)) {
         const r = await t.updateItemTags(
           item.id,
           item.rev,
-          withoutFailed(item.tags),
+          tagOps(tags).withoutFailed(item.tags),
         );
         if (r === 'moved')
           throw new Error('The item changed just now; try again');
