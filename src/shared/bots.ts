@@ -25,6 +25,7 @@ export const BOT_STARTS = [
   'new-work-item',
   'closed-work-item',
   'pull-request',
+  'failed-build',
 ] as const;
 export type BotStart = (typeof BOT_STARTS)[number];
 export const BOT_READS = [
@@ -32,10 +33,11 @@ export const BOT_READS = [
   'repos',
   'work-items',
   'pull-requests',
+  'build-log',
 ] as const;
 export type BotRead = (typeof BOT_READS)[number];
 /** What a custom bot may write. (`proposal` and `question` are the Brain keeper's alone, for now.) */
-export const BOT_WRITES = ['comment', 'tags', 'pr-comment'] as const;
+export const BOT_WRITES = ['comment', 'tags', 'pr-comment', 'fix'] as const;
 export type BotWrite = (typeof BOT_WRITES)[number] | 'proposal' | 'question';
 
 const TRIAGE_JOB = `Rate every new work item so the team can pick it up without reading everything first.
@@ -237,17 +239,20 @@ const START_WORDS: Record<BotStart, string> = {
   'new-work-item': 'a new work item',
   'closed-work-item': 'a closed work item',
   'pull-request': 'a pull request',
+  'failed-build': 'a failed build',
 };
 const READ_WORDS: Record<BotRead, string> = {
   brain: 'the brain',
   repos: 'the repositories',
   'work-items': 'work items',
   'pull-requests': 'pull requests',
+  'build-log': 'the log of the failed build',
 };
 const WRITE_WORDS: Record<BotWrite, string> = {
   comment: 'a comment on the work item',
   tags: 'tags on the work item',
   'pr-comment': 'comments on the pull request',
+  fix: 'a fix that waits for a person on the computer that made it',
   proposal: 'a proposal for the brain',
   question: 'a question for a person',
 };
@@ -352,7 +357,25 @@ export function checkBlocks(
     if (!(BOT_WRITES as readonly string[]).includes(w))
       return bad(`It writes something this Shellie does not know: ${w}`, true);
   if (writes.length === 0) return bad('It writes nothing');
-  if (starts === 'pull-request') {
+  if (starts === 'failed-build') {
+    // It reads why the build failed and the code it failed on, and all it makes is a fix a person decides on.
+    if (!reads.includes('build-log') || !reads.includes('repos'))
+      return bad(
+        'A bot that starts on a failed build reads its log and the code',
+      );
+    if (reads.some((r) => r === 'work-items' || r === 'pull-requests'))
+      return bad(
+        'A bot that starts on a failed build reads the log, the code and the brain only',
+      );
+    if (writes.length !== 1 || writes[0] !== 'fix')
+      return bad(
+        'A bot that starts on a failed build makes a fix and nothing else',
+      );
+  } else if (starts === 'pull-request') {
+    if (reads.includes('build-log'))
+      return bad('Only a bot that starts on a failed build reads its log');
+    if (writes.includes('fix'))
+      return bad('Only a bot that starts on a failed build makes a fix');
     // What it starts on is what it reads, and all it writes is said on that pull request.
     if (!reads.includes('pull-requests'))
       return bad('A bot that starts on a pull request reads pull requests');
@@ -365,6 +388,10 @@ export function checkBlocks(
       return bad('Pull requests are read for a closed work item only');
     if (writes.includes('pr-comment'))
       return bad('Only a bot that starts on a pull request writes on one');
+    if (reads.includes('build-log'))
+      return bad('Only a bot that starts on a failed build reads its log');
+    if (writes.includes('fix'))
+      return bad('Only a bot that starts on a failed build makes a fix');
   }
   const lower = unique(tags.map((t) => t.toLowerCase()));
   if (writes.includes('tags')) {
@@ -453,6 +480,16 @@ When it does not fit or is unclear, say what a person should decide before anyon
 
 If the brain says nothing about it, say so and tag it unclear. Write plainly and briefly. Do not guess: leave out what you cannot point at.`;
 
+const CI_FIXER_JOB = `When a build fails, find out why and fix it if the fix is in the code.
+
+Read the log of the step that failed, from the end. Find the first thing that went wrong, not the noise after it. Then open the files it names.
+
+Fix the cause with the smallest change: a test that is right and code that is wrong gets the code fixed; a test that was not updated for a change that was meant gets the test updated, and say which of the two it was.
+
+Leave it alone and say why when the build failed for something that is not in the code: a service that was down, a missing secret, a timeout, an agent out of disk. Leave it alone too when you would have to guess.
+
+Say in a few plain sentences what failed and what you changed, so a colleague can check it against the diff.`;
+
 const PR_REVIEWER_JOB = `Review a pull request the way a careful colleague would.
 
 Read what it says it does, and the work items it is linked to. Then read the change, and open the files around it before you judge a line.
@@ -504,6 +541,21 @@ export const READY_BOTS: readonly {
       creature: 'puffer',
     },
     does: 'Reads each new work item against what the brain says the project is and is not, and says whether it fits.',
+  },
+  {
+    id: 'ci-fixer',
+    name: 'CI fixer',
+    kind: 'custom',
+    job: CI_FIXER_JOB,
+    blocks: {
+      starts: 'failed-build',
+      reads: ['build-log', 'repos', 'brain'],
+      writes: ['fix'],
+      tags: [],
+      // Small, and it cleans up after the others.
+      creature: 'shrimp',
+    },
+    does: 'Reads why a build failed and the code it failed on, and makes a fix that waits for you to push or discard.',
   },
   {
     id: 'pr-reviewer',

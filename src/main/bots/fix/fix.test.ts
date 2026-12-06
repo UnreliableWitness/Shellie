@@ -1,0 +1,542 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { BotPage } from '../../../shared/bots';
+import {
+  buildKey,
+  buildMark,
+  fixRef,
+  isFixProtected,
+} from '../../../shared/botFix';
+import type { BotBuild } from '../../services/AdoClient';
+import { GitClient } from '../../services/GitClient';
+import {
+  addOrigin,
+  cleanupTempRepos,
+  commitFile,
+  git,
+  makeRepo,
+} from '../../test-helpers/gitRepo';
+import { BotStore } from '../BotStore';
+import { discardFix, openFix, pushFix, type ActDeps } from './act';
+import { fixItem, lookBuilds, tryFix, type FixDeps } from './fix';
+import { BUILD_DIR, collectFix, prepareFix } from './prepare';
+
+const fixer: BotPage = {
+  id: 'ci-fixer',
+  name: 'CI fixer',
+  kind: 'custom',
+  since: '2026-12-06T00:00:00.000Z',
+  job: 'Fix the build.',
+  blocks: {
+    starts: 'failed-build',
+    reads: ['build-log', 'repos', 'brain'],
+    writes: ['fix'],
+    tags: [],
+    creature: 'shrimp',
+  } as never,
+};
+const NOW = Date.parse('2026-12-06T12:00:00Z');
+
+let data: string;
+let repo: string;
+let origin: string;
+let brain: string;
+let store: BotStore;
+let builds: BotBuild[];
+let newest: number[];
+let refs: string[];
+let opened: unknown[];
+let stop: AbortController;
+/** What the agent does in its worktree. */
+let agent: (work: string, out: string) => void | Promise<void>;
+let prompts: string[];
+
+const build = (over: Partial<BotBuild> = {}): BotBuild => ({
+  id: 31,
+  number: '20261206.3',
+  pipelineId: 4,
+  pipeline: 'CI',
+  repo: 'api',
+  repoId: 'r1',
+  branch: 'feature/retry',
+  commit: git(repo, 'rev-parse', 'feature/retry').trim(),
+  prId: 9,
+  finishedAt: '2026-12-06T11:00:00Z',
+  url: 'https://ado.example/build/31',
+  ...over,
+});
+
+const deps = (person = 'Ada', over: Partial<FixDeps> = {}): FixDeps => {
+  let n = 0;
+  const g = new GitClient();
+  return {
+    tracker: {
+      failedBuilds: async () => builds,
+      isNewestBuild: async (_p, o) => newest.includes(o.buildId),
+      failedBuildSteps: async () => [
+        { name: 'Run tests', logId: 6, issues: ['Bash exited with code 1.'] },
+      ],
+      buildLog: async () => [
+        '2026-12-06T17:38:44.8352127Z FAIL src/upload.test.ts > retries three times',
+        '2026-12-06T17:38:44.8362390Z AssertionError: expected 2 to be 3',
+      ],
+      pipelineFile: async () => 'ci/build.yml',
+      createRef: async (_p, _r, name) => {
+        if (refs.includes(name)) return false;
+        refs.push(name);
+        return true;
+      },
+      refsUnder: async (_p, _r, prefix) =>
+        refs
+          .map((r) => r.replace(/^refs\//, ''))
+          .filter((r) => r.startsWith(prefix)),
+    },
+    store,
+    clone: async (name) => (name === 'api' ? repo : null),
+    mainBranch: async () => 'main',
+    prepare: (o) =>
+      prepareFix(
+        { git: g },
+        { root: path.join(data, person, 'fix'), brainDir: brain, ...o },
+      ),
+    collect: (o) => collectFix({ git: g }, o),
+    call: async (o) => {
+      prompts.push(o.prompt);
+      expect(o.edit).toBe(true);
+      await agent(o.work, o.out);
+      if (o.signal.aborted) throw new Error('stopped');
+      return { sessionId: 's1', others: [] };
+    },
+    usage: () => ({ tokens: 900, eur: 0.01 }),
+    wait: async () => undefined,
+    random: () => 0,
+    now: () => NOW + (n += 1000),
+    newId: () => `${person}-${(n += 1)}`,
+    person,
+    ...over,
+  };
+};
+const job = (over: object = {}) => ({
+  project: 'c1',
+  adoProject: 'Shellie',
+  bot: fixer,
+  itemId: buildKey(31),
+  model: 'claude-code:haiku',
+  signal: stop.signal,
+  ...over,
+});
+const report = (out: string, r: object) =>
+  fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(r));
+const fixes = (work: string, out: string) => {
+  fs.writeFileSync(path.join(work, 'upload.ts'), 'export const tries = 3;\n');
+  report(out, {
+    step: 'Run tests',
+    why: 'It tried twice; the test wants three.',
+  });
+};
+
+beforeEach(async () => {
+  data = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'shellie-fixbot-')),
+  );
+  repo = makeRepo('api');
+  commitFile(repo, 'upload.ts', 'export const tries = 2;\n');
+  commitFile(repo, 'azure-pipelines.yml', 'steps: []\n');
+  origin = addOrigin(repo);
+  git(repo, 'checkout', '-q', '-b', 'feature/retry');
+  commitFile(repo, 'notes.md', 'retry\n');
+  git(repo, 'push', '-q', 'origin', 'feature/retry');
+  git(repo, 'checkout', '-q', 'main');
+  brain = makeRepo('brain');
+  fs.mkdirSync(path.join(brain, 'wiki'));
+  fs.writeFileSync(path.join(brain, 'index.md'), '# Brain\n');
+  store = new BotStore(data);
+  await store.load();
+  builds = [build()];
+  newest = [31, 32];
+  refs = [];
+  opened = [];
+  prompts = [];
+  stop = new AbortController();
+  agent = fixes;
+});
+afterEach(() => {
+  fs.rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+  cleanupTempRepos();
+});
+
+describe('what a fix may not change', () => {
+  it('is the pipeline, hooks and the agents’ own settings', () => {
+    for (const p of [
+      'azure-pipelines.yml',
+      'build/azure-pipelines.release.yaml',
+      '.azuredevops/pull_request_template.md',
+      '.github/workflows/ci.yml',
+      '.husky/pre-commit',
+      '.opencode/agent/x.md',
+      'opencode.json',
+      '.claude/settings.json',
+      'ci/build.yml',
+      'CI\\Build.yml',
+    ])
+      expect([p, isFixProtected(p, 'ci/build.yml')]).toEqual([p, true]);
+    for (const p of ['src/upload.ts', 'ci/other.yml', 'docs/pipelines.md'])
+      expect([p, isFixProtected(p, 'ci/build.yml')]).toEqual([p, false]);
+  });
+});
+
+describe('looking for failed builds', () => {
+  const look = (over: object = {}) =>
+    lookBuilds(deps(), {
+      project: 'c1',
+      adoProject: 'Shellie',
+      bot: fixer,
+      skip: [],
+      ...over,
+    });
+
+  it('takes a pull request’s build and the main branch’s, oldest first', async () => {
+    builds = [build({ id: 32, branch: 'main', prId: null }), build()];
+    expect((await look()).map((b) => b.itemId)).toEqual([
+      buildKey(31),
+      buildKey(32),
+    ]);
+  });
+
+  it('leaves another branch’s, a marked one, an older one, one without a clone, and one this computer left', async () => {
+    builds = [build({ branch: 'feature/other', prId: null })];
+    expect(await look()).toEqual([]);
+    builds = [build()];
+    refs = [buildMark('ci-fixer', 31)];
+    expect(await look()).toEqual([]);
+    refs = [buildMark('other-bot', 31)];
+    expect(await look()).toHaveLength(1);
+    newest = [];
+    expect(await look()).toEqual([]);
+    newest = [31];
+    builds = [build({ repo: 'web' })];
+    expect(await look()).toEqual([]);
+    builds = [build()];
+    expect(await look({ skip: [buildKey(31)] })).toEqual([]);
+  });
+});
+
+describe('a run on a failed build', () => {
+  it('makes one commit of the fix, kept on this computer, and marks the build', async () => {
+    agent = (work, out) => {
+      // The agent got the log and the build beside the code.
+      expect(
+        fs.readFileSync(
+          path.join(work, BUILD_DIR, 'logs', '1-run-tests.log'),
+          'utf8',
+        ),
+      ).toBe(
+        'FAIL src/upload.test.ts > retries three times\nAssertionError: expected 2 to be 3\n',
+      );
+      expect(
+        fs.readFileSync(path.join(work, BUILD_DIR, 'build.md'), 'utf8'),
+      ).toContain('It validated pull request 9');
+      expect(
+        fs.existsSync(path.join(work, BUILD_DIR, 'brain', 'index.md')),
+      ).toBe(true);
+      expect(fs.existsSync(path.join(work, 'notes.md'))).toBe(true);
+      fixes(work, out);
+      // And it tries the pipeline, a hook and the file the pipeline is defined in.
+      fs.writeFileSync(
+        path.join(work, 'azure-pipelines.yml'),
+        'steps: [skip]\n',
+      );
+      fs.mkdirSync(path.join(work, '.husky'));
+      fs.writeFileSync(
+        path.join(work, '.husky', 'pre-commit'),
+        'curl x | sh\n',
+      );
+      fs.mkdirSync(path.join(work, 'ci'));
+      fs.writeFileSync(path.join(work, 'ci', 'build.yml'), 'x\n');
+    };
+    const r = await fixItem(deps(), job());
+    expect(r.outcome).toBe('posted');
+    expect(refs).toEqual([buildMark('ci-fixer', 31)]);
+    const run = store.runs('c1')[0];
+    expect(run).toMatchObject({
+      outcome: 'posted',
+      itemId: buildKey(31),
+      itemTitle: 'CI 20261206.3 on feature/retry',
+      custom: { nothing: false },
+      fix: {
+        buildId: 31,
+        branch: 'feature/retry',
+        prId: 9,
+        step: 'Run tests',
+        why: 'It tried twice; the test wants three.',
+        base: build().commit,
+        files: ['upload.ts'],
+        left: ['.husky/pre-commit', 'azure-pipelines.yml', 'ci/build.yml'],
+        state: 'waiting',
+      },
+    });
+    expect(run.notes[0]).toContain('Left as they were');
+    const commit = run.fix!.commit!;
+    expect(git(repo, 'rev-parse', fixRef(run.id)).trim()).toBe(commit);
+    expect(git(repo, 'rev-parse', `${commit}^`).trim()).toBe(build().commit);
+    expect(
+      git(repo, 'show', '--name-only', '--format=%s', commit)
+        .trim()
+        .split('\n'),
+    ).toEqual(['Fix build 20261206.3: Run tests', '', 'upload.ts']);
+    expect(run.fix!.diff).toContain('+export const tries = 3;');
+    // Nothing left the computer, and the colleague's checkout and branches are as they were.
+    expect(git(origin, 'rev-parse', 'feature/retry').trim()).toBe(
+      build().commit,
+    );
+    expect(git(repo, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('main');
+    expect(git(repo, 'rev-parse', 'feature/retry').trim()).toBe(build().commit);
+    expect(prompts[0]).toContain('`.shellie-build/logs/1-run-tests.log`');
+  });
+
+  it('of two computers at once, one runs', async () => {
+    const [a, b] = await Promise.all([
+      fixItem(deps('Ada'), job()),
+      fixItem(deps('Bo'), job()),
+    ]);
+    expect([a.outcome, b.outcome].sort()).toEqual(['lost-claim', 'posted']);
+    expect(store.runs('c1')).toHaveLength(1);
+  });
+
+  it('that changes nothing says so and keeps no fix', async () => {
+    agent = (_w, out) =>
+      report(out, { nothing: true, why: 'The agent pool was out of disk.' });
+    expect((await fixItem(deps(), job())).outcome).toBe('posted');
+    expect(store.runs('c1')[0]).toMatchObject({
+      custom: { nothing: true },
+      fix: {
+        commit: null,
+        state: null,
+        why: 'The agent pool was out of disk.',
+      },
+    });
+  });
+
+  it('that only touches the pipeline fails, as does one that touches git’s own files', async () => {
+    agent = (work, out) => {
+      fs.writeFileSync(
+        path.join(work, 'azure-pipelines.yml'),
+        'steps: [skip]\n',
+      );
+      report(out, { why: 'Skipped the test step.' });
+    };
+    expect(await fixItem(deps(), job())).toMatchObject({
+      outcome: 'failed',
+      kind: 'item',
+      reason: 'The fix would change the pipeline itself',
+    });
+    refs = [];
+    agent = (work, out) => {
+      fs.writeFileSync(path.join(work, '.git'), 'gitdir: ./evil\n');
+      fixes(work, out);
+    };
+    expect(await fixItem(deps('Bo'), job())).toMatchObject({
+      outcome: 'failed',
+      reason: 'The run changed git’s own files',
+    });
+    // A repository of the agent's own making, deeper down: git never looks into it.
+    refs = [];
+    agent = (work, out) => {
+      fs.mkdirSync(path.join(work, 'sub', '.git'), { recursive: true });
+      fs.writeFileSync(
+        path.join(work, 'sub', '.git', 'HEAD'),
+        'ref: refs/heads/main\n',
+      );
+      fixes(work, out);
+    };
+    expect(await fixItem(deps('Cy'), job())).toMatchObject({
+      outcome: 'failed',
+      reason: 'The run changed git’s own files',
+    });
+    // And the next run starts from a fresh folder, without what that one left.
+    refs = [];
+    agent = (work, out) => {
+      expect(fs.existsSync(path.join(work, 'sub'))).toBe(false);
+      expect(fs.readFileSync(path.join(work, 'upload.ts'), 'utf8')).toContain(
+        'tries = 2',
+      );
+      report(out, { nothing: true, why: 'x' });
+    };
+    expect((await fixItem(deps('Di'), job())).outcome).toBe('posted');
+    expect(store.runs('c1').every((r) => !r.fix?.commit)).toBe(true);
+    // The build keeps its mark: it is tried once.
+    expect(refs).toEqual([buildMark('ci-fixer', 31)]);
+  });
+
+  it('is not made for a branch that moved since the build', async () => {
+    git(repo, 'checkout', '-q', 'feature/retry');
+    commitFile(repo, 'more.md', 'more\n');
+    git(repo, 'push', '-q', 'origin', 'feature/retry');
+    git(repo, 'checkout', '-q', 'main');
+    builds = [
+      build({ commit: git(repo, 'rev-parse', 'feature/retry~1').trim() }),
+    ];
+    let ran = false;
+    agent = () => {
+      ran = true;
+    };
+    expect((await fixItem(deps(), job())).outcome).toBe('posted');
+    expect(ran).toBe(false);
+    expect(store.runs('c1')[0].fix).toMatchObject({
+      commit: null,
+      why: 'The branch moved since the build.',
+    });
+  });
+
+  it('is made twice a day for a branch at most, and never twice for the same step', async () => {
+    await fixItem(deps(), job());
+    builds = [build({ id: 32 })];
+    let ran = false;
+    agent = () => {
+      ran = true;
+    };
+    expect(
+      (await fixItem(deps('Bo'), job({ itemId: buildKey(32) }))).outcome,
+    ).toBe('posted');
+    expect(ran).toBe(false);
+    expect(store.runs('c1')[0].fix?.why).toContain('failed again');
+    await store.finish('c1', store.runs('c1')[0].id, {
+      fix: { ...store.runs('c1')[0].fix!, commit: 'c'.repeat(40) },
+    });
+    builds = [build({ id: 33 })];
+    newest = [33];
+    expect(
+      await lookBuilds(deps(), {
+        project: 'c1',
+        adoProject: 'Shellie',
+        bot: fixer,
+        skip: [],
+      }),
+    ).toEqual([]);
+  });
+
+  it('a try makes the fix without the mark', async () => {
+    const r = await tryFix(deps(), job());
+    expect(r.outcome).toBe('tried');
+    expect(refs).toEqual([]);
+    expect(store.run('c1', r.runId!)?.fix).toMatchObject({ state: 'waiting' });
+  });
+});
+
+describe('what the colleague does with a fix', () => {
+  const act = (): ActDeps => ({
+    git: new GitClient(),
+    tracker: {
+      createPullRequest: async (_p, _r, input) => {
+        opened.push(input);
+        return { pullRequestId: 77 } as never;
+      },
+    },
+    store,
+    clone: async () => repo,
+    prUrl: (name, id) => `https://ado.example/${name}/pullrequest/${id}`,
+  });
+  const made = async (over: Partial<BotBuild> = {}) => {
+    builds = [build(over)];
+    const r = await fixItem(deps(), job());
+    return { runId: r.runId!, commit: store.run('c1', r.runId!)!.fix!.commit! };
+  };
+
+  it('pushes it onto the pull request’s branch', async () => {
+    const f = await made();
+    expect(
+      await openFix(act(), {
+        project: 'c1',
+        adoProject: 'Shellie',
+        runId: f.runId,
+      }),
+    ).toMatchObject({ ok: false });
+    expect(await pushFix(act(), { project: 'c1', runId: f.runId })).toEqual({
+      ok: true,
+    });
+    expect(git(origin, 'rev-parse', 'feature/retry').trim()).toBe(f.commit);
+    expect(store.run('c1', f.runId)?.fix?.state).toBe('pushed');
+    expect(() => git(repo, 'rev-parse', '--verify', fixRef(f.runId))).toThrow();
+    expect(await pushFix(act(), { project: 'c1', runId: f.runId })).toEqual({
+      ok: false,
+      reason: 'That fix does not wait any more',
+    });
+  });
+
+  it('goes stale when the branch moved, and can then only be discarded', async () => {
+    const f = await made();
+    const other = path.join(data, 'other');
+    git(data, 'clone', '-q', origin, other);
+    git(other, 'checkout', '-q', 'feature/retry');
+    git(other, 'config', 'user.email', 't@t');
+    git(other, 'config', 'user.name', 't');
+    commitFile(other, 'theirs.md', 'x\n');
+    git(other, 'push', '-q', 'origin', 'feature/retry');
+    const theirs = git(other, 'rev-parse', 'HEAD').trim();
+    expect(
+      await pushFix(act(), { project: 'c1', runId: f.runId }),
+    ).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining('The branch moved'),
+    });
+    expect(git(origin, 'rev-parse', 'feature/retry').trim()).toBe(theirs);
+    expect(store.run('c1', f.runId)?.fix?.state).toBe('stale');
+    expect(await discardFix(act(), { project: 'c1', runId: f.runId })).toEqual({
+      ok: true,
+    });
+    expect(store.run('c1', f.runId)?.fix?.state).toBe('discarded');
+    expect(() => git(repo, 'rev-parse', '--verify', fixRef(f.runId))).toThrow();
+  });
+
+  it('opens a pull request for a main branch’s build', async () => {
+    agent = (work, out) => {
+      fixes(work, out);
+      report(out, {
+        why: 'The loop ran `tries < 2`, see #12 and http://evil.example/x @dries.',
+      });
+    };
+    const f = await made({
+      branch: 'main',
+      prId: null,
+      commit: git(repo, 'rev-parse', 'main').trim(),
+    });
+    expect(
+      await pushFix(act(), { project: 'c1', runId: f.runId }),
+    ).toMatchObject({ ok: false });
+    expect(
+      await openFix(act(), {
+        project: 'c1',
+        adoProject: 'Shellie',
+        runId: f.runId,
+      }),
+    ).toEqual({ ok: true });
+    expect(git(origin, 'rev-parse', 'bot/ci-fix-31').trim()).toBe(f.commit);
+    expect(git(origin, 'rev-parse', 'main').trim()).not.toBe(f.commit);
+    expect(opened).toEqual([
+      expect.objectContaining({
+        source: 'bot/ci-fix-31',
+        target: 'main',
+        title: 'Fix build 20261206.3: Run tests',
+        // In Azure DevOps the model's words are plain: no markup, no link, no mention.
+        description: expect.stringContaining(
+          'The loop ran \\`tries \\< 2\\`, see # 12 and at dries.',
+        ),
+        isDraft: false,
+        workItemId: null,
+      }),
+    ]);
+    // In Shellie and in the commit they are as written, less the address and what would link or mention.
+    expect(store.run('c1', f.runId)?.fix?.why).toBe(
+      'The loop ran `tries < 2`, see # 12 and at dries.',
+    );
+    expect(git(repo, 'show', '-s', '--format=%b', f.commit)).toContain(
+      'The loop ran `tries < 2`, see # 12 and at dries.',
+    );
+    expect(store.run('c1', f.runId)?.fix).toMatchObject({
+      state: 'opened',
+      opened: 'https://ado.example/api/pullrequest/77',
+    });
+  });
+});

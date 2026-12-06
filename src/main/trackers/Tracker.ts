@@ -48,4 +48,11 @@ export interface Tracker {
   deletePrStatus: AdoClient['deletePrStatus'];
   prThreadTexts: AdoClient['prThreadTexts'];
   addPrThread: AdoClient['addPrThread'];
+  failedBuilds: AdoClient['failedBuilds'];
+  isNewestBuild: AdoClient['isNewestBuild'];
+  failedBuildSteps: AdoClient['failedBuildSteps'];
+  buildLog: AdoClient['buildLog'];
+  pipelineFile: AdoClient['pipelineFile'];
+  createRef: AdoClient['createRef'];
+  refsUnder: AdoClient['refsUnder'];
 }

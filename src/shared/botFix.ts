@@ -1,0 +1,136 @@
+import { isProtectedPath } from './dreams';
+
+/**
+ * A bot that starts on a failed build makes a fix: an edit in a worktree that Shellie turns into one commit and
+ * keeps on the computer that ran it, for that colleague to push, open as a pull request, or discard.
+ */
+export const FIX_LIMITS = {
+  why: 800,
+  step: 120,
+  /** The end of each failed step's log that the agent gets, in lines and in characters over all steps. */
+  logLines: 400,
+  logChars: 60_000,
+  /** The diff kept with a fix for the card. */
+  diff: 60_000,
+  /** Fixes for one branch on one day. */
+  perBranchPerDay: 2,
+  /** How far back the builds to try a bot on go, in days. */
+  tryDays: 30,
+} as const;
+
+/** Builds are numbered from 1 like work items and pull requests: a build is kept two billion up. */
+const BUILD_KEY = 2_000_000_000;
+export const buildKey = (buildId: number): number => BUILD_KEY + buildId;
+export const isBuildKey = (n: number): boolean => n > BUILD_KEY;
+export const buildOfKey = (n: number): number => n - BUILD_KEY;
+
+/** The mark a bot leaves on a build it took: a git ref in the build's repository, made once. */
+export const buildMark = (botId: string, buildId: number): string =>
+  `refs/shellie/bots/${botId}/build-${buildId}`;
+export const buildMarks = (botId: string): string =>
+  `shellie/bots/${botId}/build-`;
+
+/** Where a fix's commit is kept reachable in the colleague's clone while it waits. */
+export const fixRef = (runId: string): string => `refs/shellie/fixes/${runId}`;
+/** The branch a fix for a main branch's build is pushed to. */
+export const fixBranch = (buildId: number): string => `bot/ci-fix-${buildId}`;
+
+export type FixState =
+  /** It waits for the colleague whose computer made it. */
+  | 'waiting'
+  | 'pushed'
+  | 'opened'
+  | 'discarded'
+  /** The branch moved, or a newer build passed: it can only be discarded. */
+  | 'stale';
+
+/** What a failed-build bot's run was about and came to, as the run keeps it. */
+export type FixResult = {
+  buildId: number;
+  buildNumber: string;
+  pipeline: string;
+  repo: string;
+  repoId: string;
+  /** The branch the fix goes to (a pull request's source branch), or is proposed for (a main branch). */
+  branch: string;
+  /** The pull request the build validated; null for a build of a branch. */
+  prId: number | null;
+  url: string;
+  /** The step that failed, as Azure Pipelines names it. */
+  step: string;
+  why: string;
+  /** The commit the build ran on, which the fix is made on. */
+  base: string;
+  /** The fix; null when the bot changed nothing. */
+  commit: string | null;
+  files: string[];
+  /** Files the agent changed that a bot may not: put back as they were. */
+  left: string[];
+  diff: string;
+  state: FixState | null;
+  /** The pull request that was opened for it. */
+  opened?: string;
+};
+
+const PIPELINE_DIRS = [
+  '.azuredevops',
+  '.github',
+  '.husky',
+  '.githooks',
+  '.claude',
+];
+
+/**
+ * Whether a repo-relative path is one a fix may not change: the pipeline's own definition (a fix that edits the
+ * check is no fix), hooks, and the agents' own configuration. `pipelineFile`: the file the failed pipeline is
+ * defined in, when Azure DevOps names one.
+ */
+export function isFixProtected(
+  path: string,
+  pipelineFile: string | null = null,
+): boolean {
+  const p = path.replaceAll('\\', '/').replace(/^\/+/, '').toLowerCase();
+  const segments = p.split('/');
+  const name = segments.at(-1) ?? '';
+  return (
+    isProtectedPath(p) ||
+    segments.some((s) => PIPELINE_DIRS.includes(s) || s === '.git') ||
+    /^azure-pipelines.*\.ya?ml$/.test(name) ||
+    (pipelineFile !== null &&
+      p ===
+        pipelineFile.replaceAll('\\', '/').replace(/^\/+/, '').toLowerCase())
+  );
+}
+
+/** What a fix run came to, in a few words. */
+export const fixSaid = (f: Pick<FixResult, 'commit' | 'state'>): string =>
+  f.commit === null
+    ? 'No fix'
+    : f.state === 'pushed'
+      ? 'Fix pushed'
+      : f.state === 'opened'
+        ? 'Fix opened as a pull request'
+        : f.state === 'discarded'
+          ? 'Fix discarded'
+          : f.state === 'stale'
+            ? 'Fix went stale'
+            : 'A fix waits for you';
+
+/**
+ * The model's words as they are shown in Shellie and written in a commit message: one line, no address, and
+ * nothing Azure DevOps would read as a work item, a pull request or a person. Not escaped: neither place reads
+ * markdown. What goes into a pull request's description is made plain there.
+ */
+export function fixText(text: string, max: number): string {
+  const flat = text
+    .replace(/\s+/g, ' ')
+    .replace(/[a-z][a-z0-9+.-]*:\/\/\S*/gi, '')
+    .replace(/mailto:\S*/gi, '')
+    .replace(/www\.\S*/gi, '')
+    .replace(/@/g, 'at ')
+    .replace(/#(?=\d)/g, '# ')
+    .replace(/!(?=\d)/g, '! ')
+    .replace(/ {2,}/g, ' ')
+    .trim();
+  return flat.length <= max ? flat : `${flat.slice(0, max - 1).trimEnd()}…`;
+}

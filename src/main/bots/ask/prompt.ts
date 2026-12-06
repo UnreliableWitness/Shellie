@@ -13,6 +13,8 @@ const STARTS = {
   'closed-work-item': 'when a work item is closed',
   'pull-request':
     'when a pull request is opened or gets new commits, once per pushed version',
+  'failed-build':
+    'when a build of a pull request or of a main branch fails, once per build',
 } as const;
 const READS = {
   brain: 'the team’s brain',
@@ -20,12 +22,14 @@ const READS = {
   'work-items': 'the work item, its comments and other work items',
   'pull-requests':
     'pull requests (the one it starts on, or the merged ones of a closed work item)',
+  'build-log': 'the log of the steps that failed',
 } as const;
 const WRITES = {
   comment: 'one comment on the work item',
   tags: 'its own tags on the work item',
   'pr-comment':
     'one summary and up to ten comments on lines of the change, on the pull request',
+  fix: 'a fix: a change to the code that waits on the colleague’s computer for them to push, open as a pull request, or discard',
   proposal: 'one proposed change to a brain page, for a person to accept',
   question: 'one question, for a person to answer',
 } as const;
@@ -116,9 +120,10 @@ ${
 These parts can change too, when the ask needs it, but only to what is on this menu:`
 }
 
-- \`starts\`, exactly one: \`new-work-item\`, \`closed-work-item\`, \`pull-request\` (a pull request that is open and not a draft, once per pushed version).
+- \`starts\`, exactly one: \`new-work-item\`, \`closed-work-item\`, \`pull-request\` (a pull request that is open and not a draft, once per pushed version), \`failed-build\` (a build of a pull request or of a repository's main branch that failed, once per build).
 - A bot that starts on a work item: \`reads\` has \`work-items\` (always) and may have \`brain\`, \`repos\`, and \`pull-requests\` (only when it starts on a closed work item: the merged ones). \`writes\` has at least one of \`comment\`, \`tags\`.
 - A bot that starts on a pull request: \`reads\` has \`pull-requests\` (always: the change itself) and may have \`repos\` (the code as the pull request has it), \`brain\`, and \`work-items\` (the items the pull request is linked to). \`writes\` is exactly \`pr-comment\`: one summary and up to ten comments on lines of the change. It has no tags and never votes.
+- A bot that starts on a failed build: \`reads\` has \`build-log\` and \`repos\` (always: why it failed, and the code it failed on) and may have \`brain\`. \`writes\` is exactly \`fix\`: it may edit the code in a copy of the repository, and Shellie keeps that as one commit for a person to push or discard. It is the only bot that changes code, and nothing of it leaves the computer unseen. It has no tags.
 - \`tags\`: when it writes tags, the 1 to ${BOT_TAGS_MAX} tags it may set, each at most 30 lower-case letters, digits and dashes, starting with a letter or a digit. Never a tag that starts with triag, brain-check, size- or risk-, or ends in -checking, -checked or -check-failed.
 
 Give the bot no more than the ask needs: every colleague must agree again before a bot that may do more runs for them. If the ask needs something that is not on the menu, ${o.make ? 'make no bot' : 'change nothing'} and answer that a bot cannot do that.`

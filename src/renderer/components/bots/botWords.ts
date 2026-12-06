@@ -107,6 +107,12 @@ export function navMark(
     };
   if (waitingForYou(v).length > 0)
     return { kind: 'wait', text: '', note: 'something waits for you' };
+  if (v.fixes.some((f) => f.state === 'waiting'))
+    return {
+      kind: 'wait',
+      text: '',
+      note: `${plural(v.fixes.length, 'fix', 'fixes')} for a failed build ${v.fixes.length === 1 ? 'waits' : 'wait'} for you`,
+    };
   // A proposal waits for any colleague, also one whose computer runs no bots.
   const asks = v.proposals.length + v.questions.length;
   if (asks > 0)
@@ -432,6 +438,7 @@ const READ_NAMES = {
   repos: 'the repositories',
   'work-items': 'work items',
   'pull-requests': 'merged pull requests',
+  'build-log': 'the failed build’s log',
 } as const;
 const listed = (names: string[]) =>
   names.length < 2
@@ -444,6 +451,12 @@ export function mayWords(bot: Pick<BotPage, 'kind' | 'blocks'>): {
   writes: string;
 } {
   const b = blocksOf(bot);
+  if (b.starts === 'failed-build')
+    return {
+      reads: `May read ${listed(b.reads.map((r) => (r === 'build-log' ? 'the failed build’s log' : r === 'repos' ? 'the code' : READ_NAMES[r])))}.`,
+      writes:
+        'May make a fix on this computer. Nothing is pushed until you say so.',
+    };
   if (b.starts === 'pull-request')
     return {
       reads: `May read ${listed(b.reads.map((r) => (r === 'pull-requests' ? 'the pull request' : READ_NAMES[r])))}.`,

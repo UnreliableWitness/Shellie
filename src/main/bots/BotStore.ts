@@ -77,6 +77,33 @@ const RunSchema = z.object({
       ),
     })
     .optional(),
+  /**
+   * A run on a failed build: the fix it made, which waits on this computer. `itemId` is then the build's number
+   * under `buildKey`.
+   */
+  fix: z
+    .object({
+      buildId: z.number().int(),
+      buildNumber: z.string(),
+      pipeline: z.string(),
+      repo: z.string(),
+      repoId: z.string(),
+      branch: z.string(),
+      prId: z.number().int().nullable(),
+      url: z.string(),
+      step: z.string(),
+      why: z.string(),
+      base: z.string(),
+      commit: z.string().nullable(),
+      files: z.array(z.string()),
+      left: z.array(z.string()),
+      diff: z.string(),
+      state: z
+        .enum(['waiting', 'pushed', 'opened', 'discarded', 'stale'])
+        .nullable(),
+      opened: z.string().optional(),
+    })
+    .optional(),
   /** The comment as it was, or would be, posted. */
   comment: z.string().nullable(),
   /** What the person should know about this run, such as a repo that could not be fetched. */

@@ -81,6 +81,8 @@ export type TriageDeps = {
     timeoutMs: number;
     signal: AbortSignal;
     onLine?: (line: string) => void;
+    /** `work` is a worktree the run may change (a fix). */
+    edit?: boolean;
   }) => Promise<{ sessionId: string | null; others: string[] }>;
   /** What the project's bot sessions used between two moments. */
   usage: (

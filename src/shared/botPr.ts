@@ -1,4 +1,5 @@
 import { plain } from './botComment';
+import { buildOfKey, isBuildKey } from './botFix';
 import { bare, linesOf, paragraphs, said } from './botCustom';
 
 /**
@@ -16,12 +17,16 @@ export const PR_GENRE = 'shellie-bot';
  */
 const PR_KEY = 1_000_000_000;
 export const prKey = (prId: number): number => PR_KEY + prId;
-export const isPrKey = (n: number): boolean => n > PR_KEY;
+export const isPrKey = (n: number): boolean => n > PR_KEY && n <= 2 * PR_KEY;
 export const prOfKey = (n: number): number => n - PR_KEY;
 
-/** What a run was about, in a sentence: `#12`, or `pull request 9`. */
+/** What a run was about, in a sentence: `#12`, `pull request 9` or `build 31`. */
 export const itemName = (n: number): string =>
-  isPrKey(n) ? `pull request ${prOfKey(n)}` : `#${n}`;
+  isBuildKey(n)
+    ? `build ${buildOfKey(n)}`
+    : isPrKey(n)
+      ? `pull request ${prOfKey(n)}`
+      : `#${n}`;
 
 /** What a pull request bot's run came to, in a few words. */
 export const prSaid = (r: { nothing: boolean; findings: number }): string =>

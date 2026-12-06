@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { botGrant, defaultBots, NEW_BOT } from '../../shared/bots';
 import type { BotAskRow } from '../../shared/botAsk';
 import type { BotPick, BotsView, BotTeam } from '../../shared/botView';
+import { buildKey } from '../../shared/botFix';
 import { prKey } from '../../shared/botPr';
 import { useStore } from '../store';
 import {
@@ -11,6 +12,10 @@ import {
   botRow,
   botRun,
   reviewerCard,
+  fixerCard,
+  fixCard,
+  botFix,
+  FIX_DIFF,
   botsOff,
   botsView,
   botTeam,
@@ -2451,6 +2456,194 @@ describe('a bot that starts on a pull request', () => {
     expect(
       await screen.findByText('A summary and 1 comment on lines'),
     ).toBeVisible();
+  });
+});
+
+describe('a bot that starts on a failed build', () => {
+  const withFixer = (over: Partial<BotsView> = {}) =>
+    botsView({ bots: [botCard(), fixerCard()], addable: [], ...over });
+  const { diff: _diff, ...fixRow } = botFix();
+  const fixRun = (over: Parameters<typeof botRun>[0] = {}) =>
+    botRun({
+      id: 'f1',
+      botId: 'ci-fixer',
+      itemId: buildKey(31),
+      itemTitle: 'CI 20261206.3 on feature/retry-uploads',
+      size: null,
+      risk: null,
+      report: null,
+      custom: { nothing: false, tags: [] },
+      comment: null,
+      fix: fixRow,
+      fixDiff: FIX_DIFF,
+      ...over,
+    });
+
+  it('says on its page what starts it, that the fix waits, and what it cannot do', async () => {
+    open(withFixer(), botTeam());
+    render(<BotScreen botId="ci-fixer" />);
+    expect(
+      await screen.findByText(
+        /A build of a pull request or of a main branch in .* fails/,
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        'Push, merge or open a pull request: you do, or you discard',
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText('Change the pipeline, hooks or an agent’s settings'),
+    ).toBeVisible();
+    expect(screen.queryByText(/ci-fixer-checked/)).toBeNull();
+  });
+
+  it('a fix waits for you with its reason and its change, and is pushed to the pull request’s branch', async () => {
+    const { calls } = open(
+      withFixer({ fixes: [fixCard()], runs: [fixRun()] }),
+      botTeam(),
+      { 'bot:fix': () => ({ ok: true }) },
+    );
+    render(<BotsScreen />);
+    const card = within(
+      await screen.findByRole('article', { name: 'Fix for build 20261206.3' }),
+    );
+    expect(card.getByText('Run tests')).toBeVisible();
+    expect(card.getByText(/the loop stopped after two tries/)).toBeVisible();
+    expect(card.getByText(/tries < 3/)).toHaveClass('fix-add');
+    expect(card.getByText(/tries < 2/)).toHaveClass('fix-del');
+    expect(card.getByText(/pull request 9/)).toBeVisible();
+    expect(card.getByText(/the next build is the proof/)).toBeVisible();
+    expect(screen.getByText('A fix waits for you')).toBeVisible();
+    await userEvent.click(
+      card.getByRole('button', { name: 'Push to feature/retry-uploads' }),
+    );
+    expect(callsOf(calls, 'bot:fix')).toEqual([['f1', 'push']]);
+  });
+
+  it('a main branch’s fix is opened as a pull request, a refusal is said, and a stale one can only go', async () => {
+    const { calls } = open(
+      withFixer({
+        fixes: [
+          fixCard({ prId: null, branch: 'main' }),
+          fixCard({
+            runId: 'f2',
+            buildNumber: '20261206.4',
+            state: 'stale',
+            left: ['azure-pipelines.yml'],
+          }),
+        ],
+      }),
+      botTeam(),
+      {
+        'bot:fix': () => ({ ok: false, reason: 'The push was refused' }),
+      },
+    );
+    render(<BotsScreen />);
+    const first = within(
+      await screen.findByRole('article', { name: 'Fix for build 20261206.3' }),
+    );
+    await userEvent.click(
+      first.getByRole('button', { name: 'Open a pull request' }),
+    );
+    expect(callsOf(calls, 'bot:fix')).toEqual([['f1', 'open']]);
+    expect(await first.findByRole('alert')).toHaveTextContent(
+      'The push was refused',
+    );
+    const stale = within(
+      screen.getByRole('article', { name: 'Fix for build 20261206.4' }),
+    );
+    expect(stale.getByText('Stale')).toBeVisible();
+    expect(stale.getByText('azure-pipelines.yml')).toBeVisible();
+    expect(stale.queryByRole('button', { name: /Push|Open/ })).toBeNull();
+    await userEvent.click(stale.getByRole('button', { name: 'Discard' }));
+    expect(callsOf(calls, 'bot:fix').at(-1)).toEqual(['f2', 'discard']);
+  });
+
+  it('is tried on a failed build, and the fix it made is where to go', async () => {
+    const picks: BotPick[] = [
+      {
+        id: buildKey(31),
+        title: 'CI 20261206.3 on feature/retry-uploads',
+        type: 'api',
+        state: 'new',
+        changedAt: '2026-12-06T11:00:00.000Z',
+        by: null,
+        size: null,
+        risk: null,
+      },
+    ];
+    open(
+      withFixer({
+        tried: { itemId: buildKey(31), runId: 'f1', reason: null },
+      }),
+      botTeam(),
+      {
+        'bot:items': () => picks,
+        'bot:run': () => ({
+          run: fixRun({ outcome: 'tried', posted: false }),
+          bot: fixerCard().bot,
+          itemUrl: 'https://ado.example/build/31',
+        }),
+      },
+    );
+    render(<BotTryScreen botId="ci-fixer" />);
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Try CI fixer on a failed build',
+      }),
+    ).toBeVisible();
+    expect(await screen.findByText('Build 31')).toBeVisible();
+    expect(
+      await screen.findByRole('button', {
+        name: 'Run CI fixer on build 31',
+      }),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole('button', { name: 'Go to the fix' }),
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Post it/ })).toBeNull();
+    expect(screen.getByLabelText('The change')).toBeVisible();
+  });
+
+  it('a run reads as the fix and what became of it; one without a fix says why', async () => {
+    open(withFixer(), botTeam(), {
+      'bot:run': () => ({
+        run: fixRun({ fix: { ...fixRow, state: 'pushed' } }),
+        bot: fixerCard().bot,
+        itemUrl: 'https://ado.example/build/31',
+      }),
+    });
+    const { unmount } = render(<BotRunScreen runId="f1" />);
+    expect(
+      await screen.findByText('You pushed it to feature/retry-uploads.'),
+    ).toBeVisible();
+    expect(screen.getByLabelText('The change')).toBeVisible();
+    unmount();
+    open(withFixer(), botTeam(), {
+      'bot:run': () => ({
+        run: fixRun({
+          fix: {
+            ...fixRow,
+            commit: null,
+            state: null,
+            files: [],
+            why: 'The agent pool was out of disk.',
+          },
+          fixDiff: '',
+        }),
+        bot: fixerCard().bot,
+        itemUrl: 'https://ado.example/build/31',
+      }),
+    });
+    render(<BotRunScreen runId="f1" />);
+    expect(
+      await screen.findByText('The agent pool was out of disk.'),
+    ).toBeVisible();
+    expect(
+      screen.getByText('No fix was made, and nothing was changed.'),
+    ).toBeVisible();
+    expect(screen.queryByLabelText('The change')).toBeNull();
   });
 });
 
