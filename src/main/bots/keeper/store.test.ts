@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { KeeperProposal } from '../../../shared/botKeeper';
+import { emptyKeeper, type KeeperProposal } from '../../../shared/botKeeper';
 import { GitClient } from '../../services/GitClient';
 import {
   cleanupTempRepos,
@@ -47,11 +47,7 @@ afterEach(() => cleanupTempRepos());
 
 describe('what a keeper run leaves in the brain', () => {
   it('notes the pull requests it read and stores its proposal, in a commit History does not show', async () => {
-    expect(await readKeeper(brain)).toEqual({
-      format: 1,
-      prs: {},
-      proposals: [],
-    });
+    expect(await readKeeper(brain)).toEqual(emptyKeeper());
     expect(
       await noteRun(d, brain, {
         itemId: 7,

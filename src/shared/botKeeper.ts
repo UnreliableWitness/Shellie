@@ -48,6 +48,21 @@ const ProposalSchema = z.object({
 });
 export type KeeperProposal = z.infer<typeof ProposalSchema>;
 
+/** A question a closed item raised and nothing readable answered. Kept with the proposals; answered by a person. */
+const QuestionSchema = z.object({
+  id: z.string(),
+  itemId: z.number().int(),
+  itemTitle: z.string(),
+  question: z.string(),
+  by: z.string(),
+  at: z.string(),
+  state: z.enum(['open', 'answered', 'dismissed']),
+  answered: z
+    .object({ by: z.string(), at: z.string(), answer: z.string().optional() })
+    .nullable(),
+});
+export type KeeperQuestion = z.infer<typeof QuestionSchema>;
+
 export const KeeperFileSchema = z.object({
   format: z.literal(1),
   /** Pull requests a run has read, by id: which item's run, and when. */
@@ -56,6 +71,7 @@ export const KeeperFileSchema = z.object({
     z.object({ item: z.number().int(), at: z.string() }),
   ),
   proposals: z.array(ProposalSchema),
+  questions: z.array(QuestionSchema).default([]),
 });
 export type KeeperFile = z.infer<typeof KeeperFileSchema>;
 
@@ -63,6 +79,7 @@ export const emptyKeeper = (): KeeperFile => ({
   format: 1,
   prs: {},
   proposals: [],
+  questions: [],
 });
 
 /** A side that is not a keeper file counts as empty. */
@@ -83,8 +100,22 @@ export function mergeKeeper(ours: KeeperFile, theirs: KeeperFile): KeeperFile {
       const have = prs[id];
       if (!have || !earlier(have.at, r.at)) prs[id] = r;
     }
-  const byId = new Map<string, KeeperProposal>();
-  for (const p of [...ours.proposals, ...theirs.proposals]) {
+  return {
+    format: 1,
+    prs: Object.fromEntries(
+      Object.entries(prs).sort(([a], [b]) => Number(a) - Number(b)),
+    ),
+    proposals: firstAnswers([...ours.proposals, ...theirs.proposals]),
+    questions: firstAnswers([...ours.questions, ...theirs.questions]),
+  };
+}
+
+/** One line per id: an answered one over an open one, the first answer of two. Oldest first. */
+function firstAnswers<
+  T extends { id: string; at: string; answered: { at: string } | null },
+>(all: T[]): T[] {
+  const byId = new Map<string, T>();
+  for (const p of all) {
     const have = byId.get(p.id);
     if (!have) byId.set(p.id, p);
     else if (!have.answered && p.answered) byId.set(p.id, p);
@@ -95,15 +126,9 @@ export function mergeKeeper(ours: KeeperFile, theirs: KeeperFile): KeeperFile {
     )
       byId.set(p.id, p);
   }
-  return {
-    format: 1,
-    prs: Object.fromEntries(
-      Object.entries(prs).sort(([a], [b]) => Number(a) - Number(b)),
-    ),
-    proposals: [...byId.values()].sort(
-      (a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id),
-    ),
-  };
+  return [...byId.values()].sort(
+    (a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id),
+  );
 }
 
 /** `mergeKeeper` for the brain's merge. */

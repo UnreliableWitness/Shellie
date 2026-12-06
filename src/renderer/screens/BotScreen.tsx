@@ -23,19 +23,29 @@ const READS = {
   brain: (v: BotsView) => `The ${v.brain?.name ?? 'project'} brain`,
   repos: () => 'The project’s repositories, as they are on their main branch',
   'work-items': () => 'The work item, its comments and other work items',
+  'pull-requests': () => 'The merged pull requests linked to the work item',
 } as const;
 
 /** What a kind of bot may and may not do, in the words the colleague ticks. */
 export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
   const kind = BOT_KINDS[card.bot.kind];
+  const keeper = card.bot.kind === 'keeper';
   return (
     <>
       <div className="bot-rail-row">
         <span className="bot-rail-label">Starts when</span>
-        <span>
-          A work item in {view.project} is new and has no{' '}
-          <span className="tag tag-muted">triaged</span> tag.
-        </span>
+        {keeper ? (
+          <span>
+            A work item in {view.project} is closed, has a merged pull request
+            or a real discussion, and has no{' '}
+            <span className="tag tag-muted">brain-checked</span> tag.
+          </span>
+        ) : (
+          <span>
+            A work item in {view.project} is new and has no{' '}
+            <span className="tag tag-muted">triaged</span> tag.
+          </span>
+        )}
       </div>
       <div className="bot-rail-row">
         <span className="bot-rail-label">May read</span>
@@ -45,18 +55,40 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
       </div>
       <div className="bot-rail-row">
         <span className="bot-rail-label">May write</span>
-        <span>One comment on the work item</span>
-        <span>
-          Three tags: <span className="tag tag-muted">triaged</span>{' '}
-          <span className="tag tag-muted">size-…</span>{' '}
-          <span className="tag tag-muted">risk-…</span>
-        </span>
+        {keeper ? (
+          <>
+            <span>
+              One proposal or one question, kept in the brain for a person to
+              answer
+            </span>
+            <span>
+              One tag: <span className="tag tag-muted">brain-checked</span>
+            </span>
+          </>
+        ) : (
+          <>
+            <span>One comment on the work item</span>
+            <span>
+              Three tags: <span className="tag tag-muted">triaged</span>{' '}
+              <span className="tag tag-muted">size-…</span>{' '}
+              <span className="tag tag-muted">risk-…</span>
+            </span>
+          </>
+        )}
       </div>
       <div className="bot-rail-row">
         <span className="bot-rail-label">Cannot</span>
-        <span>Change code, fields, state or who it is assigned to</span>
+        <span>
+          {keeper
+            ? 'Change the brain itself, code, fields, state or comments'
+            : 'Change code, fields, state or who it is assigned to'}
+        </span>
         <span>Run commands or use the web</span>
-        <span>Touch an item it has triaged before</span>
+        <span>
+          {keeper
+            ? 'Check an item it has checked before'
+            : 'Touch an item it has triaged before'}
+        </span>
       </div>
       <div className="bot-rail-row">
         <span className="bot-rail-label">Posts as</span>

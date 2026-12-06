@@ -13,7 +13,7 @@ export const BOT_JOB_TITLE = 'Shellie bot';
 /** The last line of a triage comment; also how Shellie knows a comment as a bot's. */
 export const BOT_SIGNATURE = 'Triage, by Shellie';
 
-export type BotKind = 'triage';
+export type BotKind = 'triage' | 'keeper';
 
 const TRIAGE_JOB = `Rate every new work item so the team can pick it up without reading everything first.
 
@@ -30,6 +30,16 @@ Say which other work items are close to it, and why.
 Say what is missing before someone can start. If nothing is missing, say "nothing".
 
 Write plainly and briefly. Do not guess: leave out what you cannot point at.`;
+
+const KEEPER_JOB = `When a work item is closed, see whether the brain should learn something from it.
+
+Read what was asked, what was said in the comments and what the merged pull requests changed. Work out what was decided or learned: a rule, a promise to the customer, a way of working, a reason something was not done.
+
+Find the brain pages about that area and compare. If the brain already says it, there is nothing to do. If a page says something that is no longer true, or misses something a colleague would need next time, propose one change to that one place.
+
+If the item raises a question nobody answered and the brain cannot answer either, ask that one question.
+
+Propose little: one passage, in the page's own words and tone. Do not guess: leave out what you cannot point at.`;
 
 /**
  * The crew: a little worker from the sea per kind of bot, drawn once (`assets/ART.md`). A kind names one; the ones
@@ -55,9 +65,9 @@ export const BOT_KINDS: Record<
   BotKind,
   {
     name: string;
-    trigger: 'new-work-item';
-    reads: readonly ('brain' | 'repos' | 'work-items')[];
-    writes: readonly ('comment' | 'tags')[];
+    trigger: 'new-work-item' | 'closed-work-item';
+    reads: readonly ('brain' | 'repos' | 'work-items' | 'pull-requests')[];
+    writes: readonly ('comment' | 'tags' | 'proposal' | 'question')[];
     defaultJob: string;
     /** The sea creature that is this kind's face (`assets/bots/<name>.png`). */
     creature: BotCreature;
@@ -71,6 +81,15 @@ export const BOT_KINDS: Record<
     defaultJob: TRIAGE_JOB,
     // Many arms, a tag in each.
     creature: 'octopus',
+  },
+  keeper: {
+    name: 'Brain keeper',
+    trigger: 'closed-work-item',
+    reads: ['brain', 'repos', 'work-items', 'pull-requests'],
+    writes: ['proposal', 'question', 'tags'],
+    defaultJob: KEEPER_JOB,
+    // Slow and careful, and it leaves a trail.
+    creature: 'snail',
   },
 };
 
