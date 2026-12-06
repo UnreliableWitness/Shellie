@@ -10,6 +10,13 @@ export const BOT_TAGS = {
   failed: 'triage-failed',
 } as const;
 
+/** The Brain keeper's tags on a closed work item: the same three roles as Triage's, under names of its own. */
+export const KEEPER_TAGS = {
+  claim: 'brain-checking',
+  done: 'brain-checked',
+  failed: 'brain-check-failed',
+} as const;
+
 export type BotSize = 's' | 'm' | 'l';
 export type BotRisk = 'low' | 'medium' | 'high';
 

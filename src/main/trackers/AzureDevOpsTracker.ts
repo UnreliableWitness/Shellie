@@ -57,6 +57,12 @@ export class AzureDevOpsTracker implements Tracker {
     this.client.botCandidates(...a);
   staleBotClaims: Tracker['staleBotClaims'] = (...a) =>
     this.client.staleBotClaims(...a);
+  keeperCandidates: Tracker['keeperCandidates'] = (...a) =>
+    this.client.keeperCandidates(...a);
+  staleKeeperClaims: Tracker['staleKeeperClaims'] = (...a) =>
+    this.client.staleKeeperClaims(...a);
+  itemPullRequests: Tracker['itemPullRequests'] = (...a) =>
+    this.client.itemPullRequests(...a);
   recentItems: Tracker['recentItems'] = (...a) =>
     this.client.recentWorkItems(...a);
 }

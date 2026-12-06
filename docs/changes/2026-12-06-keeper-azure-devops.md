@@ -26,3 +26,26 @@ From `tools/ado/keeper-facts-check.mjs` and `tools/ado/keeper-pr-facts-check.mjs
 
 The second script removes nothing: it left the branches `keeper-facts-base-mxbj3mnc` and
 `keeper-facts-head-mxbj3mnc`, the Issue 194 and the completed pull request 8 (a pull request cannot be deleted).
+
+## What this pull request adds
+
+- `KEEPER_TAGS` (`brain-checking`, `brain-checked`, `brain-check-failed`) in `src/shared/botTags.ts`.
+- `BotItem.closedDate`, read from `Microsoft.VSTS.Common.ClosedDate`.
+- `AdoClient.keeperCandidates` and `staleKeeperClaims` (through `Tracker`): closed since a time, without the keeper's
+  tags, oldest closed first, at most 20. Closed is "has a closing time"; no state name is asked for. No Triage tag
+  is part of the query.
+- `AdoClient.itemPullRequests`: an item's linked pull requests, each once, with `merged` and the two commits its
+  change lies between. One that is gone is left out; any other failed read throws.
+- Nothing uses these yet: the engine comes in K2.
+
+## Verified
+
+- `AdoClient.bots.test.ts` and `AzureDevOpsTracker.test.ts` against the stand-in server; typecheck, lint.
+- On the real Azure DevOps: the facts above, and that a pull request is read by project id and repository id as
+  `itemPullRequests` does. The new calls themselves were not run against it.
+
+## Not known
+
+- Whether a reopened item loses its `ClosedDate` (if it keeps it, an item reopened and never tagged would be taken
+  while open; K2's run checks the item again before it claims).
+- The "real discussion" count is taken from `itemComments` in K2, not here.

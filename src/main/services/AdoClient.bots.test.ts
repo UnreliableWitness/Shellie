@@ -3,6 +3,8 @@ import { startAdoServer, type AdoServer } from '../test-helpers/adoServer';
 import {
   AdoClient,
   buildBotLookWiql,
+  buildKeeperLookWiql,
+  buildStaleKeeperClaimWiql,
   buildStaleClaimWiql,
   WRITE_DENIED,
 } from './AdoClient';
@@ -81,6 +83,7 @@ describe('bot reads and writes', () => {
       createdDate: '2026-12-05T08:00:00Z',
       changedDate: '2026-12-05T09:00:00Z',
       changedBy: 'Anna',
+      closedDate: null,
     });
   });
   it('an item that is gone reads as null', async () => {
@@ -340,5 +343,176 @@ describe('what a Triage bot looks at', () => {
       body: {},
     });
     expect(await client.workItemComments('Shellie', 7)).toEqual([]);
+  });
+});
+
+describe('the Brain keeper’s look', () => {
+  const closed = (id: number, at: string, fields: object = {}) =>
+    raw(id, {
+      'System.State': 'Done',
+      'Microsoft.VSTS.Common.ClosedDate': at,
+      ...fields,
+    });
+
+  it('asks for items closed since, without the keeper’s tags, oldest closed first', () => {
+    const q = buildKeeperLookWiql(SINCE, [3, 4]);
+    expect(q).toContain(
+      "[Microsoft.VSTS.Common.ClosedDate] >= '2026-12-05T09:00:00.000Z'",
+    );
+    for (const tag of ['brain-checked', 'brain-checking', 'brain-check-failed'])
+      expect(q).toContain(`NOT [System.Tags] CONTAINS '${tag}'`);
+    expect(q).toContain('[System.Id] NOT IN (3, 4)');
+    expect(q).toMatch(/ORDER BY \[Microsoft\.VSTS\.Common\.ClosedDate\] ASC$/);
+    // Closed is what has a closing time: no state name is asked for (Basic says Done, Agile Closed).
+    expect(q).not.toContain('System.State');
+    // Nothing of Triage decides what the keeper takes.
+    expect(q).not.toMatch(/triag/i);
+    expect(() => buildKeeperLookWiql('yesterday')).toThrow();
+    expect(() => buildKeeperLookWiql(SINCE, [0])).toThrow();
+  });
+
+  it('gives the closed items with their closing time, and leaves out one tagged since the query', async () => {
+    server.route('POST', WIQL, ids(7, 8, 9));
+    server.route('GET', BATCH, {
+      body: {
+        value: [
+          closed(7, '2026-12-05T10:00:00Z', { 'System.Tags': 'triaged' }),
+          closed(8, '2026-12-05T11:00:00Z', {
+            'System.Tags': 'Brain-Checking; brain-checking-00c1a1',
+          }),
+          closed(9, '2026-12-05T12:00:00Z', {
+            'System.TeamProject': 'Other',
+          }),
+        ],
+      },
+    });
+    const found = await client.keeperCandidates('Shellie', SINCE);
+    expect(found.map((i) => [i.id, i.closedDate])).toEqual([
+      [7, '2026-12-05T10:00:00Z'],
+    ]);
+    const asked = server.requests.find((r) => r.method === 'POST')!;
+    expect(asked.path).toContain('timePrecision=true');
+    expect(asked.path).toContain('$top=20');
+  });
+
+  it('an open item has no closing time', async () => {
+    server.route('GET', ITEM, { body: raw(7) });
+    expect((await client.workItemForBot('Shellie', 7))?.closedDate).toBeNull();
+  });
+
+  it('finds the keeper’s claims nobody finished', async () => {
+    expect(buildStaleKeeperClaimWiql(SINCE)).toContain(
+      "[System.Tags] CONTAINS 'brain-checking'",
+    );
+    server.route('POST', WIQL, ids(7, 8));
+    server.route('GET', BATCH, {
+      body: {
+        value: [
+          closed(7, '2026-12-05T10:00:00Z', {
+            'System.Tags': 'brain-checking; brain-checking-00c1a1',
+            'System.ChangedDate': '2026-12-05T10:00:00Z',
+          }),
+          closed(8, '2026-12-05T10:00:00Z', {
+            'System.Tags': 'brain-checking; brain-checking-00c1a2',
+            'System.ChangedDate': '2026-12-05T11:30:00Z',
+          }),
+        ],
+      },
+    });
+    const stale = await client.staleKeeperClaims(
+      'Shellie',
+      SINCE,
+      '2026-12-05T11:00:00Z',
+    );
+    expect(stale.map((i) => i.id)).toEqual([7]);
+  });
+});
+
+describe('the pull requests of a work item', () => {
+  // The ids and the shape of the relation as the real Azure DevOps gave them, 2026-12-06.
+  const P = '3df5cb38-6eb8-4ea4-8152-551cfbcfa763';
+  const R = '278bb66d-4ee5-4c16-bf8f-b585f91fff70';
+  const link = (id: number) => ({
+    rel: 'ArtifactLink',
+    attributes: { name: 'Pull Request' },
+    url: `vstfs:///Git/PullRequestId/${P}%2f${R}%2f${id}`,
+  });
+  const pr = (id: number, over: object = {}) => ({
+    pullRequestId: id,
+    title: `PR ${id}`,
+    description: 'What it does.',
+    status: 'completed',
+    closedDate: '2026-12-06T07:37:21.2436881Z',
+    repository: { id: R, name: 'api' },
+    lastMergeTargetCommit: { commitId: 'a'.repeat(40) },
+    lastMergeCommit: { commitId: 'b'.repeat(40) },
+    ...over,
+  });
+  const PRS = `${ORG}/${P}/_apis/git/repositories/${R}/pullrequests/`;
+
+  it('gives each linked pull request once, merged or not, with the commits its change lies between', async () => {
+    server.route('GET', ITEM, {
+      body: {
+        ...raw(7),
+        relations: [
+          {
+            rel: 'ArtifactLink',
+            attributes: { name: 'Fixed in Commit' },
+            url: `vstfs:///Git/Commit/${P}%2f${R}%2fabc`,
+          },
+          link(8),
+          link(8),
+          { ...link(9), url: link(9).url.replaceAll('%2f', '%2F') },
+          link(10),
+          link(11),
+          { rel: 'System.LinkTypes.Hierarchy-Reverse', url: 'https://x/1' },
+        ],
+      },
+    });
+    server.route('GET', `${PRS}8`, { body: pr(8) });
+    server.route('GET', `${PRS}9`, {
+      body: pr(9, { status: 'abandoned', lastMergeCommit: undefined }),
+    });
+    server.route('GET', `${PRS}10`, {
+      body: pr(10, { status: 'active', closedDate: undefined }),
+    });
+    server.route('GET', `${PRS}11`, { status: 404, body: {} });
+    const found = await client.itemPullRequests('Shellie', 7);
+    expect(found).toEqual([
+      {
+        id: 8,
+        repo: 'api',
+        repoId: R,
+        title: 'PR 8',
+        description: 'What it does.',
+        merged: true,
+        closedDate: '2026-12-06T07:37:21.2436881Z',
+        base: 'a'.repeat(40),
+        head: 'b'.repeat(40),
+      },
+      expect.objectContaining({ id: 9, merged: false, head: null }),
+      expect.objectContaining({ id: 10, merged: false, closedDate: null }),
+    ]);
+    expect(
+      server.requests.find((r) => r.path.includes('/workitems/7'))!.path,
+    ).toContain('$expand=relations');
+  });
+
+  it('an item without relations has none, and one of another project is not read', async () => {
+    server.route('GET', ITEM, { body: raw(7) });
+    expect(await client.itemPullRequests('Shellie', 7)).toEqual([]);
+    server.route('GET', ITEM, {
+      body: {
+        ...raw(7, { 'System.TeamProject': 'Other' }),
+        relations: [link(8)],
+      },
+    });
+    expect(await client.itemPullRequests('Shellie', 7)).toEqual([]);
+  });
+
+  it('a pull request that cannot be read for another reason is not passed over', async () => {
+    server.route('GET', ITEM, { body: { ...raw(7), relations: [link(8)] } });
+    server.route('GET', `${PRS}8`, { status: 500, body: {} });
+    await expect(client.itemPullRequests('Shellie', 7)).rejects.toThrow();
   });
 });

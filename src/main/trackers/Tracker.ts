@@ -36,5 +36,8 @@ export interface Tracker {
   updateItemTags: AdoClient['updateWorkItemTags'];
   botCandidates: AdoClient['botCandidates'];
   staleBotClaims: AdoClient['staleBotClaims'];
+  keeperCandidates: AdoClient['keeperCandidates'];
+  staleKeeperClaims: AdoClient['staleKeeperClaims'];
+  itemPullRequests: AdoClient['itemPullRequests'];
   recentItems: AdoClient['recentWorkItems'];
 }

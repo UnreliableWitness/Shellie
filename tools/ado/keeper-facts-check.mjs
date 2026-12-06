@@ -30,7 +30,11 @@ const V = 'api-version=7.1';
 const call = async (path, init = {}) => {
   const res = await fetch(`${orgUrl}${path}`, {
     ...init,
-    headers: { authorization: auth, accept: 'application/json', ...init.headers },
+    headers: {
+      authorization: auth,
+      accept: 'application/json',
+      ...init.headers,
+    },
   });
   let text = await res.text();
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
@@ -56,13 +60,14 @@ const wiql = (query, extra = '') =>
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ query }),
   });
-const say = (k, v) => console.log(`${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
+const say = (k, v) =>
+  console.log(`${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
 
 const TYPE = 'Issue';
-const states = await ok(
-  `/${p}/_apis/wit/workitemtypes/${TYPE}/states?${V}`,
-);
-const closed = states.value.filter((s) => s.category === 'Completed').map((s) => s.name);
+const states = await ok(`/${p}/_apis/wit/workitemtypes/${TYPE}/states?${V}`);
+const closed = states.value
+  .filter((s) => s.category === 'Completed')
+  .map((s) => s.name);
 say('K1 states', states.value.map((s) => `${s.name}=${s.category}`).join(', '));
 if (closed.length === 0) throw new Error('No Completed state');
 
@@ -93,24 +98,40 @@ try {
     `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.Id] = ${id} AND ${cond}`;
   for (const [name, cond] of [
     ['since a minute ago', `[Microsoft.VSTS.Common.ClosedDate] >= '${before}'`],
-    ['since a minute from now', `[Microsoft.VSTS.Common.ClosedDate] >= '${after}'`],
+    [
+      'since a minute from now',
+      `[Microsoft.VSTS.Common.ClosedDate] >= '${after}'`,
+    ],
   ]) {
     const r = await wiql(q(cond), '&timePrecision=true');
-    say(`K3 ClosedDate ${name}`, r.status === 200 ? r.body.workItems.map((w) => w.id) : `${r.status} ${JSON.stringify(r.body).slice(0, 160)}`);
+    say(
+      `K3 ClosedDate ${name}`,
+      r.status === 200
+        ? r.body.workItems.map((w) => w.id)
+        : `${r.status} ${JSON.stringify(r.body).slice(0, 160)}`,
+    );
   }
   const ordered = await wiql(
     `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [Microsoft.VSTS.Common.ClosedDate] >= '${before}' ORDER BY [Microsoft.VSTS.Common.ClosedDate] ASC`,
     '&timePrecision=true&$top=5',
   );
   say('K3 order by ClosedDate', ordered.status);
-  const cat = await wiql(q(`[System.State] IN (${closed.map((s) => `'${s}'`).join(', ')})`));
-  say('K3 state in closed names', cat.status === 200 ? cat.body.workItems.map((w) => w.id) : cat.status);
+  const cat = await wiql(
+    q(`[System.State] IN (${closed.map((s) => `'${s}'`).join(', ')})`),
+  );
+  say(
+    'K3 state in closed names',
+    cat.status === 200 ? cat.body.workItems.map((w) => w.id) : cat.status,
+  );
   for (const [name, cond] of [
     ['a tag it has', `NOT [System.Tags] CONTAINS 'keeper-facts-check'`],
     ['a tag it has not', `NOT [System.Tags] CONTAINS 'brain-checked'`],
   ]) {
     const r = await wiql(q(cond));
-    say(`K4 leaving out ${name}`, r.status === 200 ? r.body.workItems.map((w) => w.id) : r.status);
+    say(
+      `K4 leaving out ${name}`,
+      r.status === 200 ? r.body.workItems.map((w) => w.id) : r.status,
+    );
   }
   say('K6 relations of the new item', item.relations ?? null);
 } finally {
@@ -118,7 +139,10 @@ try {
 }
 
 const repos = await ok(`/${p}/_apis/git/repositories?${V}`);
-say('K5 repos', repos.value.map((r) => r.name));
+say(
+  'K5 repos',
+  repos.value.map((r) => r.name),
+);
 let seen = false;
 for (const repo of repos.value) {
   const prs = await ok(
@@ -138,13 +162,22 @@ for (const repo of repos.value) {
     const items = await ok(
       `/${p}/_apis/git/repositories/${repo.id}/pullRequests/${pr.pullRequestId}/workitems?${V}`,
     );
-    say(`K6 items of pull request ${pr.pullRequestId}`, items.value.map((w) => w.id));
+    say(
+      `K6 items of pull request ${pr.pullRequestId}`,
+      items.value.map((w) => w.id),
+    );
     const first = items.value[0];
     if (first) {
-      const linked = await ok(`/_apis/wit/workitems/${first.id}?$expand=relations&${V}`);
+      const linked = await ok(
+        `/_apis/wit/workitems/${first.id}?$expand=relations&${V}`,
+      );
       say(
         `K6 relations on item ${first.id}`,
-        (linked.relations ?? []).map((r) => ({ rel: r.rel, name: r.attributes?.name, url: r.url })),
+        (linked.relations ?? []).map((r) => ({
+          rel: r.rel,
+          name: r.attributes?.name,
+          url: r.url,
+        })),
       );
     }
   }

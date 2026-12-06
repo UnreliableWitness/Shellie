@@ -59,9 +59,7 @@ const stamp = Date.now().toString(36);
 const base = `refs/heads/keeper-facts-base-${stamp}`;
 const head = `refs/heads/keeper-facts-head-${stamp}`;
 const tip = (
-  await ok(
-    `${api}/refs?filter=${repo.defaultBranch.replace('refs/', '')}&${V}`,
-  )
+  await ok(`${api}/refs?filter=${repo.defaultBranch.replace('refs/', '')}&${V}`)
 ).value[0].objectId;
 
 const item = await ok(
