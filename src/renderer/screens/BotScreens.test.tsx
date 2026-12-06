@@ -273,6 +273,27 @@ describe('the Bots page', () => {
     expect(callsOf(api.calls, 'bot:retry')).toEqual([[413, 'triage']]);
   });
 
+  it('a failed build has no Try again: the build stays marked, a try is the way', async () => {
+    open(
+      botsView({
+        bots: [fixerCard()],
+        runs: [
+          botRow({
+            outcome: 'failed',
+            reason: 'The bot handed back no report',
+            itemId: buildKey(31),
+            botId: 'ci-fixer',
+          }),
+        ],
+      }),
+    );
+    render(<BotsScreen />);
+    expect(
+      await screen.findByText('The bot handed back no report'),
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
   it('Azure DevOps cannot be asked: this computer’s runs and one quiet line', async () => {
     open(botsView(), new Error('offline'));
     render(<BotsScreen />);

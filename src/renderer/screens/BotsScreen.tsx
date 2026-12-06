@@ -1,4 +1,4 @@
-import { fixSaid } from '../../shared/botFix';
+import { fixSaid, isBuildKey } from '../../shared/botFix';
 import { FixesWaiting } from '../components/bots/FixCards';
 import { itemName, prSaid } from '../../shared/botPr';
 import { useMemo, useState } from 'react';
@@ -81,7 +81,8 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
     risk: r.risk,
     tokens: r.tokens,
     open: r.outcome === 'running' ? null : { kind: 'bot-run', runId: r.id },
-    retry: r.outcome === 'failed',
+    // A build stays marked whatever this computer forgets, so Try again would do nothing: a try is the way.
+    retry: r.outcome === 'failed' && !isBuildKey(r.itemId),
     botId: r.botId,
     running: r.outcome === 'running',
   }));
