@@ -65,6 +65,8 @@ export type BotRuns = {
   runOf: (
     connectionId: string,
     sessionId: string,
+    /** The request was made in the project's `ask` folder: an ask or a model test, never a run's. */
+    ask?: boolean,
   ) => { bot: string; itemId: number | null; itemTitle: string } | null;
 };
 
@@ -288,10 +290,11 @@ function botOf(r: BudgetRecord, ctx: AttributionContext): Attribution | null {
   if (!cwd) return null;
   const root = ctx.botsDirs.find((d) => isInside(d, cwd));
   if (root === undefined) return null;
-  const connectionId =
-    path.relative(root, path.resolve(cwd)).split(/[\\/]/)[0] ?? '';
+  const [connectionId = '', folder = ''] = path
+    .relative(root, path.resolve(cwd))
+    .split(/[\\/]/);
   const where = ctx.botProjects.get(connectionId);
-  const run = ctx.botRunOf(connectionId, r.sessionId);
+  const run = ctx.botRunOf(connectionId, r.sessionId, folder === 'ask');
   return {
     level: 'bot',
     organization: where?.organization ?? '',

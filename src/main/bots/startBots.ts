@@ -62,13 +62,13 @@ export const botsDirOf = (userData: string): string =>
 export function botRunsFor(store: BotStore, userData: string): BotRuns {
   return {
     dir: botsDirOf(userData),
-    runOf: (connectionId, sessionId) => {
+    runOf: (connectionId, sessionId, ask = false) => {
       const known = store.bySession(sessionId);
       // Usage is read while the run goes, before its session is stored: one bot runs at a time, so it is that run's.
       const run =
         known?.project === connectionId
           ? known.run
-          : known
+          : known || ask
             ? null
             : store.unfinished().find((u) => u.project === connectionId)?.run;
       return run

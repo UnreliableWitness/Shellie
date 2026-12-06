@@ -20,6 +20,7 @@ import { botError, useBotActions } from '../components/bots/useBotActions';
 import { useBotsState } from '../components/bots/useBots';
 import { LimitStep } from '../components/dreams/LimitStep';
 import { PageHeader } from '../components/ui';
+import { eur, plural } from '../format';
 import { useStore } from '../store';
 
 function Step({
@@ -276,6 +277,9 @@ function Setup({
               <p className="muted small">
                 Every run is one call with this model, on your{' '}
                 {BOT_AGENT_LABELS[agent]} licence.
+                {tested &&
+                  view.modelCost &&
+                  ` Runs with this model cost about ${eur(view.modelCost.eur)} on this computer so far (${plural(view.modelCost.runs, 'run')}).`}
               </p>
             </Step>
             <Step n={2} title="Limit a day">
@@ -368,8 +372,9 @@ function Setup({
                 from a bot, and which: &ldquo;Triage, by Shellie&rdquo;.
               </p>
               <p className="muted small">
-                What a run costs is kept on this computer, with the work item it
-                was for. It is not invoiced and not sent anywhere.
+                What a run costs is kept with the work item it was for, and
+                counts as that work item&rsquo;s AI cost in Shellie&rsquo;s cost
+                report.
               </p>
             </Step>
           </div>

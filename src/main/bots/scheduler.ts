@@ -59,10 +59,13 @@ export function nextStep(f: BotFacts): { run: BotPage[] } | { wait: BotWait } {
   if (f.setup.off !== null) return { wait: 'switched-off' };
   if (s.paused) return { wait: 'paused' };
   if (!f.hasBrain) return { wait: 'no-brain' };
-  const mine = f.bots.filter((b) => !s.off.includes(b.id));
-  if (mine.length === 0) return { wait: 'no-bot' };
-  // A bot the colleague has not ticked yet holds the others too: what runs here is what they agreed to, as a whole.
-  if (waitingForTick(s, f.bots).length > 0) return { wait: 'needs-tick' };
+  const on = f.bots.filter((b) => !s.off.includes(b.id));
+  if (on.length === 0) return { wait: 'no-bot' };
+  // A bot the colleague has not ticked yet (new, may write more, or reaches back further) never runs here; the
+  // others carry on (owner, 2026-12-07). With none ticked, as at the first switch-on, nothing runs.
+  const waiting = new Set(waitingForTick(s, on).map((b) => b.id));
+  const mine = on.filter((b) => !waiting.has(b.id));
+  if (mine.length === 0) return { wait: 'needs-tick' };
   if (!s.model || s.testedModel !== s.model || !f.modelKnown)
     return { wait: 'model-missing' };
   if (!f.hasRoom) return { wait: 'limit' };

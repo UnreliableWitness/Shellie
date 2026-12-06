@@ -289,7 +289,12 @@ export const botsView = (over: Partial<BotsView> = {}): BotsView => ({
   running: null,
   queuedTry: null,
   tried: null,
-  usage: { tokens: 41_200, limit: { kind: 'tokens', perDay: 500_000 } },
+  usage: {
+    tokens: 41_200,
+    eur: 0.15,
+    limit: { kind: 'tokens', perDay: 500_000 },
+  },
+  modelCost: null,
   runs: [botRow()],
   signedInAs: 'Dries Hoebeke',
   addable: ['keeper'],
@@ -307,7 +312,7 @@ export const botsOff = (over: Partial<BotsView> = {}): BotsView =>
     wait: 'off',
     bots: [botCard({ state: 'not-on' })],
     runs: [],
-    usage: { tokens: 0, limit: { kind: 'tokens', perDay: 500_000 } },
+    usage: { tokens: 0, eur: 0, limit: { kind: 'tokens', perDay: 500_000 } },
     ...over,
   });
 

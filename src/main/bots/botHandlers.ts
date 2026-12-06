@@ -209,6 +209,24 @@ const stateOf = (s: BotsSettings, b: BotPage): BotCardState =>
         ? 'needs-tick'
         : 'on';
 
+/** Runs a model's average is told from: fewer say too little. */
+export const MODEL_COST_RUNS = 3;
+
+/** What a run with this model cost on this computer so far, on average; null with fewer priced runs than three. */
+export function modelCost(
+  runs: Pick<BotRun, 'model' | 'eur' | 'outcome'>[],
+  model: string,
+): { runs: number; eur: number } | null {
+  const priced = runs.filter(
+    (r) => r.model === model && r.outcome !== 'running' && r.eur !== null,
+  );
+  if (priced.length < MODEL_COST_RUNS) return null;
+  return {
+    runs: priced.length,
+    eur: priced.reduce((n, r) => n + r.eur!, 0) / priced.length,
+  };
+}
+
 export function createBotHandlers(d: BotHandlerDeps): BotApi {
   const settingsOf = (project: string) =>
     botsOf(d.settings.get().bots, project);
@@ -596,7 +614,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       queuedTry:
         asked && !(running?.kind === 'try') ? { itemId: asked.itemId } : null,
       tried: tried.get(project) ?? null,
-      usage: { tokens: d.usage(project).tokens, limit: s.limit },
+      usage: {
+        tokens: d.usage(project).tokens,
+        eur: d.usage(project).eur,
+        limit: s.limit,
+      },
+      modelCost: s.model ? modelCost(d.store.allRuns(), s.model) : null,
       runs: d.store.runs(project).slice(0, RUNS_SHOWN).map(rowOf),
       signedInAs: c.user,
       making,

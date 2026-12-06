@@ -426,6 +426,13 @@ const estimatesOf = (f: Json) => ({
 const repoPath = (project: string, repositoryId: string) =>
   `/${encodeURIComponent(project)}/_apis/git/repositories/${encodeURIComponent(repositoryId)}`;
 
+/** The line (new side) a thread on a pull request is on; null for a thread on the whole pull request. */
+const lineOf = (context: unknown): number | null => {
+  const start = (context as Json | undefined)?.rightFileStart as
+    | Json
+    | undefined;
+  return typeof start?.line === 'number' ? start.line : null;
+};
 const prPath = (project: string, repositoryId: string) =>
   `/${encodeURIComponent(project)}/_apis/git/repositories/${encodeURIComponent(repositoryId)}/pullrequests`;
 
@@ -1971,7 +1978,9 @@ export class AdoClient {
     project: string,
     repositoryId: string,
     prId: number,
-  ): Promise<{ id: number; text: string; file: string | null }[]> {
+  ): Promise<
+    { id: number; text: string; file: string | null; line: number | null }[]
+  > {
     const data = await this.request<{ value?: Json[] }>(
       `${prPath(project, repositoryId)}/${prId}/threads?${API}`,
       {},
@@ -1987,6 +1996,7 @@ export class AdoClient {
           id: t.id,
           text: str(first.content) ?? '',
           file: str((t.threadContext as Json | undefined)?.filePath),
+          line: lineOf(t.threadContext),
         },
       ];
     });

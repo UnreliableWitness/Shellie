@@ -6,7 +6,24 @@ import { bare, linesOf, paragraphs, said } from './botCustom';
  * What a bot that starts on a pull request hands back, and what Shellie writes on the pull request from it. As
  * with every bot, the model's words go in as plain text only, in a colleague's name.
  */
-export const PR_LIMITS = { summary: 1500, says: 600, findings: 10 } as const;
+export const PR_LIMITS = {
+  summary: 1500,
+  says: 600,
+  /** Comments on lines at the first review of a pull request, and at a later one ("Since version N"). */
+  findings: 10,
+  followUpFindings: 3,
+  /** A later review's summary: a sentence or two. */
+  followUpSummary: 400,
+  /**
+   * How long a pull request must be quiet (no newer push) before the bot reads its newest version: before the first
+   * review, the second, and the third and later. Nobody likes a bot that comments on every push.
+   */
+  quietMs: [10 * 60_000, 30 * 60_000, 2 * 60 * 60_000],
+} as const;
+
+/** How long the newest version must be quiet, after `reviews` reviews of the pull request by this bot. */
+export const prQuietMs = (reviews: number): number =>
+  PR_LIMITS.quietMs[Math.min(reviews, PR_LIMITS.quietMs.length - 1)];
 
 /** The statuses a bot keeps on a pull request (its claim, its mark) carry this genre and the bot's id as name. */
 export const PR_GENRE = 'shellie-bot';
@@ -76,10 +93,24 @@ export const prSignature = (
 
 export function renderPrSummary(
   r: { summary: string; findings: number },
-  o: { name: string; person: string; version: number },
+  o: {
+    name: string;
+    person: string;
+    version: number;
+    /** The version the bot read last time: the summary then says only what is new since. */
+    since?: number;
+  },
 ): string {
+  const since = `Since version ${o.since}:`;
   return [
-    paragraphs(r.summary, PR_LIMITS.summary),
+    o.since === undefined
+      ? paragraphs(r.summary, PR_LIMITS.summary)
+      : paragraphs(
+          r.summary.trim().toLowerCase().startsWith(since.toLowerCase())
+            ? r.summary.trim()
+            : `${since} ${r.summary.trim()}`,
+          PR_LIMITS.followUpSummary,
+        ),
     ...(r.findings > 0
       ? [
           `${r.findings} ${r.findings === 1 ? 'comment' : 'comments'} on lines of the change.`,
@@ -92,6 +123,10 @@ export function renderPrSummary(
 /** A comment on a line: what the bot says, and whose bot says it. */
 export const renderPrFinding = (says: string, name: string): string =>
   `${paragraphs(says, PR_LIMITS.says)}\n\n${said(name)}, by Shellie`;
+
+/** Whether a thread's first comment is one of this bot's comments on a line. */
+export const isPrFinding = (comment: string, name: string): boolean =>
+  (linesOf(comment).at(-1) ?? '') === `${bare(said(name))}, by Shellie`;
 
 /** Whether a thread's first comment is this bot's summary of that version, whoever's computer ran it. */
 export function isPrSummary(

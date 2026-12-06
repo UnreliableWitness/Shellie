@@ -1,3 +1,4 @@
+import { botCostSending } from '../ledger/serverRecord';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CostRecord } from '../../shared/ledger';
 import { CostSender } from './CostSender';
@@ -84,6 +85,13 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe('CostSender', () => {
+  // Bot cost is held back from the server for now; these tests are of the sending itself.
+  beforeEach(() => {
+    botCostSending.on = true;
+  });
+  afterEach(() => {
+    botCostSending.on = false;
+  });
   it('never sends a dream record, even when the ledger lists it as dirty', async () => {
     const t = make(['cc:1']);
     const dream = rec('oc:dream', '2026-10-01T00:00:05Z', {
@@ -100,7 +108,7 @@ describe('CostSender', () => {
     t.sender.stop();
   });
 
-  it('a bot record is not sent to the cost server', async () => {
+  it('a bot record is sent in the server’s words and marked sent as the ledger holds it', async () => {
     const t = make(['cc:1']);
     const bot = rec('oc:bot', '2026-10-01T00:00:05Z', {
       level: 'bot',
@@ -110,13 +118,29 @@ describe('CostSender', () => {
       workItemId: 7,
       workItemTitle: 'x',
     });
+    const gone = rec('oc:gone', '2026-10-01T00:00:06Z', {
+      level: 'bot',
+      organization: '',
+      project: '',
+      bot: 'triage',
+      workItemId: 8,
+      workItemTitle: 'y',
+    });
     t.ledger.dirty.mockImplementation((limit: number) =>
-      [rec('cc:1'), bot].slice(0, limit),
+      [rec('cc:1'), bot, gone].slice(0, limit),
     );
     t.sender.start();
     await vi.advanceTimersByTimeAsync(30_000);
-    const ids = t.send.mock.calls.flatMap((c) => c[1].map((r) => r.id));
-    expect(ids).toEqual(['cc:1']);
+    const sentRecords = t.send.mock.calls.flatMap((c) => c[1]);
+    expect(sentRecords.map((r) => r.id)).toEqual(['cc:1', 'oc:bot']);
+    expect(sentRecords[1]!.attribution).toMatchObject({
+      level: 'task',
+      taskId: 'bot:triage:7',
+      workItemId: 7,
+    });
+    const marked = t.ledger.markSent.mock.calls.flatMap((c) => c[0]);
+    expect(marked.map((r) => r.id)).toEqual(['cc:1', 'oc:bot']);
+    expect(marked[1]).toBe(bot);
     t.sender.stop();
   });
 

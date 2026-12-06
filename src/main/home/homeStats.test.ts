@@ -314,6 +314,28 @@ describe('cost from the ledger', () => {
     ]);
   });
 
+  it('a bot’s run adds to the AI cost and its project, not to the tasks counted', () => {
+    const bot = rec({
+      costEur: 4,
+      attribution: {
+        level: 'bot',
+        organization: 'https://dev.azure.com/x',
+        project: 'P',
+        bot: 'triage',
+        workItemId: 7,
+        workItemTitle: 'x',
+      },
+    });
+    const s = homeStats(
+      input({ tasks: [], ledger: [rec({}), bot], connectionOf: () => 'c1' }),
+    );
+    expect(s.costEur).toBe(6);
+    expect(s.costByConnection).toEqual([
+      { connectionId: 'c1', costEur: 6, tasks: 1 },
+    ]);
+    expect(ledgerEurByTask([bot], ['t1'])).toEqual({});
+  });
+
   it('the task chips: each task’s billable cost, in a range when asked', () => {
     expect(ledgerEurByTask(ledger, ['t1', 't2'])).toEqual({ t1: 55 });
     expect(

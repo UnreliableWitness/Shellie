@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { CostRecord } from '../../shared/ledger';
 import { tick } from '../async';
 import { monthFiles, writeAtomic } from '../fsRetry';
+import { serverRecord } from './serverRecord';
 
 /** `YYYY-MM` (UTC) of an ISO timestamp, or of now when it has no usable month. */
 const monthOf = (iso: string): string => {
@@ -23,11 +24,9 @@ const canonical = (v: unknown): string =>
 
 /** How long sent marks may wait in memory before `sent.json` is written. */
 const SENT_WRITE_MS = 5000;
-/** Brain, dream and bot records stay on this machine: only task, repo and unattributed records are invoiced. */
+/** Brain and dream records stay on this machine, and a bot record the server cannot be told about yet (see serverRecord). */
 const isLocalOnly = (r: CostRecord | undefined): boolean =>
-  r?.attribution.level === 'brain' ||
-  r?.attribution.level === 'dream' ||
-  r?.attribution.level === 'bot';
+  r !== undefined && serverRecord(r) === null;
 
 const hashOf = (r: CostRecord): string =>
   createHash('sha1').update(canonical(r)).digest('hex');

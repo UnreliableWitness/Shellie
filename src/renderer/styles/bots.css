@@ -199,6 +199,77 @@
   padding: 14px 16px;
 }
 
+/* Waiting for you: a row per thing; Show opens its card in place. */
+.bot-wait-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bot-wait {
+  padding: 0;
+}
+.bot-wait-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 14px;
+}
+.bot-wait-row > .btn {
+  flex: none;
+}
+.bot-wait-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 0 12px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.bot-wait.is-warn .bot-wait-dot {
+  background: var(--warn);
+}
+.bot-wait.is-bad .bot-wait-dot {
+  background: var(--red);
+}
+.bot-wait-words {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bot-wait-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-wait-open {
+  border-top: 1px solid var(--line);
+}
+.keeper-card.is-in-row {
+  padding: 12px 14px 14px 58px;
+}
+
+/* A Bots page with nothing to count yet: what bots are, and the way on. */
+.bots-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 20px 22px;
+}
+.bots-empty p {
+  margin: 0;
+}
+.bots-empty-what {
+  max-width: 62ch;
+  font-size: 15px;
+}
+
 /* The crew: a card a bot, as many as the project has. */
 .bot-crew {
   display: grid;

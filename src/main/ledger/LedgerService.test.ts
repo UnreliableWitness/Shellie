@@ -1,3 +1,4 @@
+import { botCostSending } from './serverRecord';
 import { priceBook } from '../pricing/priceBook';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
@@ -162,6 +163,13 @@ function setup(
 afterEach(() => priceBook.set({ own: [], usdToEur: 0.92 }));
 
 describe('LedgerService', () => {
+  // Bot cost is held back from the server for now; these tests are of the sending itself.
+  beforeEach(() => {
+    botCostSending.on = true;
+  });
+  afterEach(() => {
+    botCostSending.on = false;
+  });
   it('never sends a dream record: the setup test call and a dream under a symlinked user data folder', async () => {
     const real = path.join(await fs.realpath(dir), 'real');
     await fs.mkdir(path.join(real, 'dreams'), { recursive: true });
@@ -193,7 +201,7 @@ describe('LedgerService', () => {
     expect(s.store.dirty(10)).toEqual([]);
     expect(s.store.dirtyCount()).toBe(0);
   });
-  it('a bot record is not billable and never sent, on its work item', async () => {
+  it('a bot record is billable and sent, on its work item', async () => {
     const bots = path.join(await fs.realpath(dir), 'bots');
     await fs.mkdir(path.join(bots, 'c1', 'work'), { recursive: true });
     const s = setup({
@@ -215,11 +223,68 @@ describe('LedgerService', () => {
     await s.svc.pass();
     const stored = s.store.get('oc:bot')!;
     expect(stored.attribution).toMatchObject({ level: 'bot', workItemId: 7 });
-    expect(stored.billable).toBe(false);
-    expect(s.store.dirty(10)).toEqual([]);
+    expect(stored.billable).toBe(true);
+    expect(s.store.dirty(10).map((r) => r.id)).toEqual(['oc:bot']);
     // A later pass, with the run forgotten, leaves the record as it is.
     await s.svc.pass();
     expect(s.store.get('oc:bot')!.attribution).toEqual(stored.attribution);
+  });
+  it('an ask about a bot or a model test is the team’s own: asked for as the ask folder’s, and not billable', async () => {
+    const bots = path.join(await fs.realpath(dir), 'bots');
+    await fs.mkdir(path.join(bots, 'c1', 'ask', 'work'), { recursive: true });
+    const asked: (boolean | undefined)[] = [];
+    const s = setup({
+      openCode: [
+        [
+          rec({
+            id: 'oc:ask',
+            tool: 'opencode',
+            sessionId: 'ses_ask',
+            cwd: path.join(bots, 'c1', 'ask', 'work'),
+          }),
+        ],
+      ],
+      bots: {
+        dir: bots,
+        runOf: (_c: string, _s: string, ask?: boolean) => {
+          asked.push(ask);
+          return null;
+        },
+      },
+    });
+    await s.svc.pass();
+    expect(asked).toContain(true);
+    expect(s.store.get('oc:ask')).toMatchObject({
+      billable: false,
+      attribution: { level: 'bot', bot: '' },
+    });
+  });
+  it('a bot record kept as not billable before becomes billable at the first pass after an update', async () => {
+    const bots = path.join(await fs.realpath(dir), 'bots');
+    await fs.mkdir(path.join(bots, 'c1', 'work'), { recursive: true });
+    const run = {
+      dir: bots,
+      runOf: () => ({ bot: 'triage', itemId: 7, itemTitle: 'Export fails' }),
+    };
+    const s = setup({
+      openCode: [
+        [
+          rec({
+            id: 'oc:bot',
+            tool: 'opencode',
+            sessionId: 'ses_bot',
+            cwd: path.join(bots, 'c1', 'work'),
+          }),
+        ],
+      ],
+      bots: run,
+    });
+    await s.svc.pass();
+    await s.store.upsert([{ ...s.store.get('oc:bot')!, billable: false }]);
+    // The app starts again: a new service over the same ledger, readers with nothing new.
+    const again = setup({ bots: run });
+    await again.svc.pass();
+    expect(again.store.get('oc:bot')!.billable).toBe(true);
   });
   it('counts a brain transcript record by cwd: brain level, not billable, not dirty', async () => {
     const s = setup({ claude: [[rec({ cwd: '/brains/shop/notes' })]] });

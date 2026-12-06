@@ -22,7 +22,7 @@ export const KEEPER_SAID: Record<KeeperResult, string> = {
   duplicate: 'Already proposed',
 };
 
-const pageName = (page: string) => page.replace(/^wiki\//, '');
+export const pageName = (page: string) => page.replace(/^wiki\//, '');
 
 function Evidence({ e }: { e: KeeperEvidence }) {
   if (e.kind === 'pr') return <li>Pull request {e.id}</li>;
@@ -57,9 +57,12 @@ type Mode = 'read' | 'edit' | 'decline';
 export function ProposalCard({
   project,
   p,
+  inRow = false,
 }: {
   project: string;
   p: KeeperProposalView;
+  /** Opened from its row on the Bots page, which already shows the keeper and the page. */
+  inRow?: boolean;
 }) {
   const [mode, setMode] = useState<Mode>('read');
   const [after, setAfter] = useState(p.after);
@@ -91,19 +94,24 @@ export function ProposalCard({
     a: { accept: true; after?: string } | { accept: false; reason?: string },
   ) => api().invoke('bot:proposal', project, p.id, a);
   return (
-    <article className="card keeper-card" aria-label={`Proposal for ${p.page}`}>
+    <article
+      className={inRow ? 'keeper-card is-in-row' : 'card keeper-card'}
+      aria-label={`Proposal for ${p.page}`}
+    >
       <header className="keeper-head">
-        <BotAvatar creature="snail" size={32} />
+        {!inRow && <BotAvatar creature="snail" size={32} />}
         <div className="keeper-head-words">
-          <strong>
-            {isNew ? 'A new page' : 'A change to'}{' '}
-            <span className="keeper-page">
-              {p.pageTitle ?? pageName(p.page)}
-            </span>
-            {p.section && p.section !== p.pageTitle && (
-              <span className="muted"> › {p.section}</span>
-            )}
-          </strong>
+          {!inRow && (
+            <strong>
+              {isNew ? 'A new page' : 'A change to'}{' '}
+              <span className="keeper-page">
+                {p.pageTitle ?? pageName(p.page)}
+              </span>
+              {p.section && p.section !== p.pageTitle && (
+                <span className="muted"> › {p.section}</span>
+              )}
+            </strong>
+          )}
           <span className="muted small">
             <span className="mono">{p.page}</span>
             {' · from '}
@@ -256,9 +264,12 @@ export function ProposalCard({
 export function QuestionCard({
   project,
   q,
+  inRow = false,
 }: {
   project: string;
   q: KeeperQuestionView;
+  /** Opened from its row on the Bots page, which already shows the keeper. */
+  inRow?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
@@ -278,9 +289,12 @@ export function QuestionCard({
     }
   };
   return (
-    <article className="card keeper-card" aria-label="A question">
+    <article
+      className={inRow ? 'keeper-card is-in-row' : 'card keeper-card'}
+      aria-label="A question"
+    >
       <header className="keeper-head">
-        <BotAvatar creature="snail" size={32} />
+        {!inRow && <BotAvatar creature="snail" size={32} />}
         <div className="keeper-head-words">
           <strong>{q.question}</strong>
           <span className="muted small">

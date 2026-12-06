@@ -127,6 +127,8 @@ describe('starting bots', () => {
     await store.start('c1', run);
     const told = { bot: 'triage', itemId: 7, itemTitle: 'Export fails' };
     expect(runs.runOf('c1', 'ses_1')).toEqual(told);
+    // What was asked in the project's ask folder meanwhile is never the running run's.
+    expect(runs.runOf('c1', 'ses_ask', true)).toBeNull();
     expect(runs.runOf('c2', 'ses_1')).toBeNull();
     await store.finish('c1', 'r1', { outcome: 'posted', sessionId: 'ses_1' });
     expect(runs.runOf('c1', 'ses_1')).toEqual(told);

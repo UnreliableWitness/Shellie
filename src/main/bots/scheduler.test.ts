@@ -90,6 +90,35 @@ describe('whether a bot may start', () => {
   it.each(cases)('waits: %s', (wait, over) => {
     expect(nextStep(facts(over))).toEqual({ wait });
   });
+  it('only the bot that waits for a tick waits; the others run', () => {
+    const keeper: BotPage = { ...bot, id: 'keeper', kind: 'keeper' };
+    expect(nextStep(facts({ bots: [bot, keeper] }))).toEqual({ run: [bot] });
+    expect(
+      nextStep(
+        facts({
+          bots: [bot, keeper],
+          settings: on({
+            accepted: { triage: 'triage:comment', keeper: botGrant('keeper') },
+          }),
+        }),
+      ),
+    ).toEqual({ run: [keeper] });
+    // A since moved earlier than the one accepted waits too.
+    expect(
+      nextStep(
+        facts({
+          bots: [{ ...bot, since: '2020-01-01T00:00:00.000Z' }, keeper],
+          settings: on({
+            accepted: {
+              triage: botGrant('triage'),
+              keeper: botGrant('keeper'),
+            },
+            acceptedSince: { triage: bot.since },
+          }),
+        }),
+      ),
+    ).toEqual({ run: [keeper] });
+  });
   it('the earlier reason wins', () => {
     expect(
       nextStep(facts({ settings: on({ paused: true }), onBattery: true })),
@@ -1006,22 +1035,39 @@ describe('the bot scheduler', () => {
     expect(s.status('c1').wait).toBe('needs-tick');
     expect(jobs).toHaveLength(1);
   });
-  it('a keeper nobody ticked here holds the triage bot too, and one switched off here is not looked for', async () => {
+  it('a keeper nobody ticked here is never looked for nor run; the triage bot carries on', async () => {
     const keeper: BotPage = { ...bot, id: 'keeper', kind: 'keeper' };
     pages = [
       { ok: true, bot },
       { ok: true, bot: keeper },
     ];
+    candidates = [7, 8];
+    closed = [3];
+    const s = start();
+    await tick();
+    expect(s.status('c1').wait).not.toBe('needs-tick');
+    expect(jobs.map((j) => j.itemId)).toEqual([7]);
+    now += TICK_MS;
+    await tick();
+    expect(keeperLooks).toEqual([]);
+    expect(keeperJobs).toEqual([]);
+    expect(jobs.map((j) => j.itemId)).toEqual([7, 8]);
+  });
+  it('with no bot ticked at all nothing runs, as at the first switch-on', async () => {
+    const keeper: BotPage = { ...bot, id: 'keeper', kind: 'keeper' };
+    pages = [
+      { ok: true, bot },
+      { ok: true, bot: keeper },
+    ];
+    settings.c1 = on({ accepted: {} });
     candidates = [7];
     closed = [3];
     const s = start();
     await tick();
     expect(s.status('c1').wait).toBe('needs-tick');
-    settings.c1 = on({ off: ['keeper'] });
-    now += TICK_MS;
-    await tick();
+    expect(looks).toEqual([]);
     expect(keeperLooks).toEqual([]);
-    expect(jobs.map((j) => j.itemId)).toEqual([7]);
+    expect(jobs).toEqual([]);
   });
 
   it('an item waiting for a bot that was switched off since the look is dropped', async () => {

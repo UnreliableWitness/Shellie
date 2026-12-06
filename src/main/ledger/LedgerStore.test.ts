@@ -1,3 +1,4 @@
+import { botCostSending } from './serverRecord';
 import { existsSync, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -43,6 +44,13 @@ const lines = async (f: string) =>
     .filter((l) => l.trim());
 
 describe('LedgerStore', () => {
+  // Bot cost is held back from the server for now; these tests are of the sending itself.
+  beforeEach(() => {
+    botCostSending.on = true;
+  });
+  afterEach(() => {
+    botCostSending.on = false;
+  });
   it('keeps the latest version per id across reloads', async () => {
     const s = new LedgerStore(dir);
     await s.load();
@@ -111,23 +119,33 @@ describe('LedgerStore', () => {
     expect(s.dirtyCount()).toBe(1);
   });
 
-  it('a bot record stays out of the dirty set', async () => {
+  it('a bot record is in the dirty set; one the server cannot be told about yet is not', async () => {
     const s = new LedgerStore(dir);
     await s.load();
-    const bot = rec('oc:b', {
-      attribution: {
-        level: 'bot',
-        organization: 'o',
-        project: 'p',
-        bot: 'triage',
-        workItemId: 7,
-        workItemTitle: 'x',
-      },
-      billable: false,
-    });
-    await s.upsert([bot, rec('cc:a')]);
-    expect(s.dirty(500).map((r) => r.id)).toEqual(['cc:a']);
-    expect(s.dirtyCount()).toBe(1);
+    const bot = (id: string, organization: string, name: string) =>
+      rec(id, {
+        attribution: {
+          level: 'bot',
+          organization,
+          project: 'p',
+          bot: name,
+          workItemId: 7,
+          workItemTitle: 'x',
+        },
+      });
+    await s.upsert([
+      bot('oc:b', 'o', 'triage'),
+      bot('oc:gone', '', 'triage'),
+      bot('oc:unknown', 'o', ''),
+      rec('cc:a'),
+    ]);
+    expect(
+      s
+        .dirty(500)
+        .map((r) => r.id)
+        .sort(),
+    ).toEqual(['cc:a', 'oc:b']);
+    expect(s.dirtyCount()).toBe(2);
   });
 
   it('keeps sent state across reloads', async () => {

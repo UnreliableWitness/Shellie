@@ -2,7 +2,7 @@ import { itemName } from '../../../shared/botPr';
 import { blocksOf, botAgentOf, type BotPage } from '../../../shared/bots';
 import type { CustomResult } from '../../../shared/botCustom';
 import type { BotsView, BotTeam } from '../../../shared/botView';
-import { compact, hhmm, plural } from '../../format';
+import { compact, eur, hhmm, plural } from '../../format';
 
 /** What the person can do about a state; the screen that shows the line knows where each leads. */
 export type BotAction =
@@ -50,12 +50,23 @@ export const limitWords = (l: BotsView['usage']['limit']): string =>
       ? `${l.perDay.toLocaleString('en-US').replaceAll(',', ' ')} tokens`
       : `€ ${l.perDay.toFixed(2)}`;
 
+/** Today's use: "41 200 of 500 000 tokens · €0.15". Euros only when every model used has a price. */
 export const usageWords = (v: BotsView): string => {
   const used = v.usage.tokens.toLocaleString('en-US').replaceAll(',', ' ');
-  return v.usage.limit.kind === 'tokens'
-    ? `${used} of ${limitWords(v.usage.limit)}`
-    : `${used} tokens`;
+  const tokens =
+    v.usage.limit.kind === 'tokens'
+      ? `${used} of ${limitWords(v.usage.limit)}`
+      : `${used} tokens`;
+  return v.usage.eur === null ? tokens : `${tokens} · ${eur(v.usage.eur)}`;
 };
+
+/** A week's tokens and, when known, euros: "31k tokens · €0.12"; null when nothing ran. */
+export const weekCost = (w: BotsView['bots'][number]['week']): string | null =>
+  w.tokens > 0
+    ? [`${compact(w.tokens)} tokens`, w.eur !== null ? eur(w.eur) : null]
+        .filter(Boolean)
+        .join(' · ')
+    : null;
 
 /** Why bots switched themselves off, as the sentence that follows "Switched off on this computer:". */
 function offLine(v: BotsView, reason: string): BotLine {
@@ -80,6 +91,10 @@ function offLine(v: BotsView, reason: string): BotLine {
     action: { kind: 'test-model', label: 'Test the model' },
   };
 }
+
+/** What bots are, in the one sentence a page with nothing to count yet says. */
+export const BOTS_DO =
+  'Bots read new work items, pull requests or failed builds and leave a comment or a fix, on your computer, in your name.';
 
 /** How one bot stands on this computer, as its chip says it. */
 export const BOT_CHIP = {
@@ -132,8 +147,38 @@ export function navMark(
   return null;
 }
 
+/** A bot that waits for the person's tick; the others keep running meanwhile. */
+function tickLine(v: BotsView, b: BotsView['bots'][number]): BotLine {
+  const running = v.bots.some((x) => x.state === 'on');
+  return {
+    tone: 'warn',
+    text: `${b.bot.name} waits for your tick.`,
+    sub: running
+      ? 'It runs here after you read what it may do. The other bots keep running.'
+      : 'It runs on this computer only after you have read what it may do.',
+    action: { kind: 'read-job', label: 'Read its job', botId: b.bot.id },
+  };
+}
+
+/**
+ * The strip at the top of the Bots page: how the bots are doing now, without repeating what waits for the person
+ * (that is listed under "Waiting for you"). Null when, beside that list, it would say nothing of its own.
+ */
+export function stripLine(v: BotsView, team: BotTeam | null): BotLine | null {
+  const waits = waitingForYou(v);
+  if (waits.length === 0) return nowLine(v, team);
+  if (v.wait === 'needs-tick') return null;
+  const line = nowLine(v, team, { besideWaiting: true });
+  return waits.some((w) => w.text === line.text) ? null : line;
+}
+
 /** The one line that says how the project's bots are doing on this computer now (board 7's words). */
-export function nowLine(v: BotsView, team: BotTeam | null): BotLine {
+export function nowLine(
+  v: BotsView,
+  team: BotTeam | null,
+  /** `besideWaiting`: the bots waiting for a tick are said elsewhere; say how the others are doing. */
+  o: { besideWaiting?: boolean } = {},
+): BotLine {
   if (v.running) {
     const r = v.running;
     const bot = v.bots.find((b) => b.bot.id === r.botId)?.bot;
@@ -211,13 +256,7 @@ export function nowLine(v: BotsView, team: BotTeam | null): BotLine {
       action: { kind: 'carry-on', label: 'Carry on' },
     };
   const tick = v.bots.find((b) => b.state === 'needs-tick');
-  if (tick)
-    return {
-      tone: 'warn',
-      text: `A new bot waits for your tick: ${tick.bot.name}.`,
-      sub: 'It runs on this computer only after you have read what it may do.',
-      action: { kind: 'read-job', label: 'Read its job', botId: tick.bot.id },
-    };
+  if (tick && !o.besideWaiting) return tickLine(v, tick);
   switch (v.wait) {
     case 'model-missing':
       return {
@@ -298,12 +337,7 @@ export function waitingForYou(v: BotsView): BotLine[] {
   if (!v.settings.enabled) return out;
   if (v.off !== null) out.push(offLine(v, v.off));
   for (const b of v.bots.filter((x) => x.state === 'needs-tick'))
-    out.push({
-      tone: 'warn',
-      text: `A new bot waits for your tick: ${b.bot.name}.`,
-      sub: 'It runs on this computer only after you have read what it may do.',
-      action: { kind: 'read-job', label: 'Read its job', botId: b.bot.id },
-    });
+    out.push(tickLine(v, b));
   if (v.off === null && v.wait === 'model-missing')
     out.push({
       tone: 'warn',
@@ -372,6 +406,16 @@ export function theTeam(v: BotsView): { text: string; sub: string } {
   };
 }
 
+/** The try's button, in what the bot starts on. */
+export function tryLabel(bot: Pick<BotPage, 'kind' | 'blocks'>): string {
+  const starts = blocksOf(bot).starts;
+  return starts === 'pull-request'
+    ? 'Try it on a pull request'
+    : starts === 'failed-build'
+      ? 'Try it on a failed build'
+      : 'Try it on an item';
+}
+
 /** What a bot did with `n` things, in its own noun: "3 pull requests read". The card and the bot's page share it. */
 export function weekDone(
   bot: Pick<BotPage, 'kind' | 'blocks'>,
@@ -397,7 +441,7 @@ export function weekWords(
     `${weekDone(bot, w.posted)} this week on this computer`,
     w.highRisk > 0 ? `${w.highRisk} rated high risk` : null,
     w.failed > 0 ? `${w.failed} failed` : null,
-    w.tokens > 0 ? `${compact(w.tokens)} tokens` : null,
+    weekCost(w),
   ]
     .filter(Boolean)
     .join(' · ');
@@ -481,7 +525,7 @@ export function mayWords(bot: Pick<BotPage, 'kind' | 'blocks'>): {
     return {
       reads: `May read ${listed(b.reads.map((r) => (r === 'pull-requests' ? 'the pull request' : READ_NAMES[r])))}.`,
       writes:
-        'May write one summary and up to ten comments on lines of a pull request. It never votes.',
+        'May write one summary and up to ten comments on lines of a pull request; on a later version only what is new, three at most. It never votes.',
     };
   const on = `on a ${b.starts === 'new-work-item' ? 'new' : 'closed'} work item`;
   const comment = b.writes.includes('comment');

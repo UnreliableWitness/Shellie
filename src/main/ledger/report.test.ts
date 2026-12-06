@@ -181,4 +181,37 @@ describe('costReport', () => {
       lines.some((l) => l.includes('claude-fable-5-2') && l.endsWith(',,yes')),
     ).toBe(true);
   });
+  it('a bot’s run counts on its work item beside the tasks, not as a task; one with no work item is not linked', () => {
+    const bot = (workItemId: number | null): Attribution => ({
+      level: 'bot',
+      organization: 'https://dev.azure.com/acme',
+      project: 'Shop',
+      bot: 'triage',
+      workItemId,
+      workItemTitle: workItemId === null ? null : 'Token refresh',
+    });
+    const q = { ...nov, groupBy: 'customer' as const, billableOnly: true };
+    const rep = costReport(
+      [
+        r(task('t1', 'acme', 'Shop', 412, 'Token refresh'), 10),
+        r(bot(412), 2),
+        r(bot(null), 1),
+      ],
+      q,
+      names,
+    );
+    const item = rep.rows[0].children[0].children[0];
+    expect([item.label, item.costEur, item.tasks]).toEqual([
+      '412 Token refresh',
+      12,
+      1,
+    ]);
+    expect(item.children.map((x) => [x.label, x.costEur])).toEqual([
+      ['Token refresh', 10],
+      ['Bot: Triage', 2],
+    ]);
+    expect(rep.totals).toMatchObject({ billableEur: 13, notLinkedEur: 1 });
+    const lines = requestsCsv([r(bot(412), 2)], q, names).split('\n');
+    expect(lines[1]).toContain(',acme,Shop,412,Token refresh,Bot: Triage,');
+  });
 });

@@ -11,11 +11,13 @@ import {
   limitWords,
   navMark,
   nowLine,
+  stripLine,
   outcomeWords,
   placeLine,
   shellieOf,
   theTeam,
   thisComputer,
+  tryLabel,
   usageWords,
   waitingForYou,
   weekWords,
@@ -154,15 +156,49 @@ describe('how the bots are doing now, in the words of the boards', () => {
     });
   });
   it('a bot waits for the tick', () => {
-    const v = botsView({ bots: [botCard({ state: 'needs-tick' })] });
+    const v = botsView({
+      wait: 'needs-tick',
+      bots: [botCard({ state: 'needs-tick' })],
+    });
     const line = {
       tone: 'warn',
-      text: 'A new bot waits for your tick: Triage.',
+      text: 'Triage waits for your tick.',
       sub: 'It runs on this computer only after you have read what it may do.',
       action: { kind: 'read-job', label: 'Read its job', botId: 'triage' },
     };
     expect(nowLine(v, null)).toEqual(line);
     expect(waitingForYou(v)).toEqual([line]);
+    // The strip does not say it again; nothing else runs, so it says nothing.
+    expect(stripLine(v, null)).toBeNull();
+  });
+  it('only the changed bot waits: the others keep running, and the strip says how they do', () => {
+    const v = botsView({
+      bots: [
+        botCard(),
+        botCard({
+          state: 'needs-tick',
+          bot: { ...botCard().bot, id: 'keeper', name: 'Brain keeper' },
+        }),
+      ],
+    });
+    expect(waitingForYou(v)).toEqual([
+      expect.objectContaining({
+        text: 'Brain keeper waits for your tick.',
+        sub: 'It runs here after you read what it may do. The other bots keep running.',
+      }),
+    ]);
+    expect(stripLine(v, null)?.text).not.toContain('tick');
+    expect(stripLine(v, null)).toEqual(
+      nowLine(v, null, { besideWaiting: true }),
+    );
+  });
+  it('the strip is the now line when nothing waits, and gone when it would repeat the first wait', () => {
+    expect(stripLine(botsView(), null)).toEqual(nowLine(botsView(), null));
+    const off = botsView({
+      off: 'Another model answered than the one you chose',
+    });
+    expect(stripLine(off, null)).toBeNull();
+    expect(stripLine(botsView({ wait: 'model-missing' }), null)).toBeNull();
   });
   it('waiting for an agent, mains power or a dream', () => {
     expect(nowLine(botsView({ wait: 'agents-busy' }), null)).toEqual({
@@ -273,11 +309,18 @@ describe('the facts', () => {
     ).toEqual({ text: '1 computer takes work', sub: 'Anna' });
   });
   it('usage, limit, a week and an outcome', () => {
-    expect(usageWords(botsView())).toBe('41 200 of 500 000 tokens');
+    expect(usageWords(botsView())).toBe('41 200 of 500 000 tokens · €0.15');
+    // A model without a price: the tokens only, never a made-up amount.
+    expect(
+      usageWords(botsView({ usage: { ...botsView().usage, eur: null } })),
+    ).toBe('41 200 of 500 000 tokens');
     expect(limitWords({ kind: 'none' })).toBe('no limit');
     expect(limitWords({ kind: 'eur', perDay: 2 })).toBe('€ 2.00');
     expect(weekWords(botCard().week, botCard().bot)).toBe(
-      '5 items triaged this week on this computer · 1 rated high risk · 31k tokens',
+      '5 items triaged this week on this computer · 1 rated high risk · 31k tokens · €0.12',
+    );
+    expect(weekWords({ ...botCard().week, eur: null }, botCard().bot)).toMatch(
+      /31k tokens$/,
     );
     // The card says what the bot's page says: a pull request bot reads pull requests, a fixer failed builds.
     expect(weekWords(reviewerCard().week, reviewerCard().bot)).toMatch(
@@ -335,5 +378,13 @@ describe('the Bots line in the left bar', () => {
     });
     // A project without bots has nothing to be off.
     expect(navMark(botsOff({ bots: [] }))).toBeNull();
+  });
+});
+
+describe('words a pull request or a build bot needs', () => {
+  it('the try’s button says what the bot starts on', () => {
+    expect(tryLabel(botCard().bot)).toBe('Try it on an item');
+    expect(tryLabel(reviewerCard().bot)).toBe('Try it on a pull request');
+    expect(tryLabel(fixerCard().bot)).toBe('Try it on a failed build');
   });
 });
