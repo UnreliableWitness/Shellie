@@ -495,8 +495,23 @@ describe('the bot scheduler', () => {
     results = [new Error('boom')];
     start();
     await tick();
-    now += 60_000;
+    now += LOOK_MS;
     await tick();
+    expect(jobs.map((j) => j.itemId)).toEqual([7, 8]);
+  });
+  it('a run that throws before it starts leaves the item an hour, and the next look does not forgive it', async () => {
+    candidates = [7, 8];
+    results = [
+      new Error('Azure DevOps refused the tag (400)'),
+      { outcome: 'failed', kind: 'item', reason: 'x', runId: 'r' },
+    ];
+    start();
+    await tick();
+    expect(store.setup('c1').failures).toBe(1);
+    now += LOOK_MS;
+    await tick();
+    expect(store.setup('c1').failures).toBe(1);
+    expect(looks.at(-1)?.exclude).toEqual([7]);
     expect(jobs.map((j) => j.itemId)).toEqual([7, 8]);
   });
   it('releases its own claims once, before the first look', async () => {

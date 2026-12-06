@@ -386,6 +386,15 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         signal: abort.signal,
         takeOver: next.takeOver,
       });
+    } catch (e) {
+      // Thrown before the run could end itself (a claim or a mark the server refused): a setup failure on this
+      // item. It is left for an hour, and only a run that posts takes the failure back, not the next look.
+      result = {
+        outcome: 'failed',
+        kind: 'setup',
+        reason: reason(e),
+        runId: null,
+      };
     } finally {
       current = null;
     }
@@ -416,7 +425,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       try {
         if (await turn(project, botsOf(all, project))) return;
       } catch (e) {
-        // A look or a run that threw: counted like any setup failure, and the timer goes on.
+        // A look that threw (a run's error is the run's, above): counted like any setup failure, and the timer goes on.
         lookFailed.add(project);
         await d.store.setupFailed(project, reason(e)).catch(() => undefined);
         setStatus(project, {
