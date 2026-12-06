@@ -290,6 +290,33 @@ export type BotPrStatus = {
   createdAt: string;
 };
 
+/** A build that failed, as a bot that starts on one needs it. */
+export type BotBuild = {
+  id: number;
+  /** The build's own name, as Azure Pipelines shows it (`20261206.3`). */
+  number: string;
+  pipelineId: number;
+  pipeline: string;
+  repo: string;
+  repoId: string;
+  /** The branch it built, without `refs/heads/`; for a pull request's build the pull request's source branch. */
+  branch: string;
+  /** The commit it built; for a pull request's build the tip of the source branch it merged, not the merge. */
+  commit: string;
+  /** The pull request it validated; null for a build of a branch. */
+  prId: number | null;
+  finishedAt: string;
+  url: string;
+};
+/** A step of a build that failed. */
+export type BotBuildStep = {
+  name: string;
+  /** Null when the step left no log. */
+  logId: number | null;
+  /** What Azure Pipelines itself says went wrong. */
+  issues: string[];
+};
+
 /** `vstfs:///Git/PullRequestId/<project id>%2f<repo id>%2f<id>`, as a work item's relation names a pull request. */
 const PR_LINK =
   /^vstfs:\/\/\/Git\/PullRequestId\/([^%/]+)%2f([^%/]+)%2f(\d+)$/i;
@@ -303,6 +330,9 @@ export const WRITE_DENIED =
 
 export const CODE_READ_DENIED =
   'The token cannot read repositories or pull requests (needs Code: Read & write)';
+
+export const BUILD_READ_DENIED =
+  'The token cannot read builds (needs Build: Read)';
 
 export const CODE_WRITE_DENIED =
   'The token cannot create pull requests (needs Code: Read & write)';
@@ -392,6 +422,9 @@ const estimatesOf = (f: Json) => ({
   remainingWork: hoursOf(f[REMAINING_WORK]),
   completedWork: hoursOf(f[COMPLETED_WORK]),
 });
+
+const repoPath = (project: string, repositoryId: string) =>
+  `/${encodeURIComponent(project)}/_apis/git/repositories/${encodeURIComponent(repositoryId)}`;
 
 const prPath = (project: string, repositoryId: string) =>
   `/${encodeURIComponent(project)}/_apis/git/repositories/${encodeURIComponent(repositoryId)}/pullrequests`;
@@ -1702,6 +1735,154 @@ export class AdoClient {
     );
   }
 
+  /**
+   * The project's builds that failed and finished after `since`, newest first, at most 50: those of a pull request
+   * (its source branch and tip, as the build's trigger names them) and those of a branch.
+   */
+  async failedBuilds(project: string, since: string): Promise<BotBuild[]> {
+    const data = await this.request<{ value?: Json[] }>(
+      `/${encodeURIComponent(project)}/_apis/build/builds?resultFilter=failed&statusFilter=completed&minTime=${encodeURIComponent(since)}&queryOrder=finishTimeDescending&$top=50&${API}`,
+      {},
+      { build: true },
+    );
+    const branch = (v: unknown) => (str(v) ?? '').replace(/^refs\/heads\//, '');
+    return (data.value ?? []).flatMap((b) => {
+      const repo = (b.repository ?? {}) as Json;
+      const def = (b.definition ?? {}) as Json;
+      const repoId = str(repo.id);
+      if (typeof b.id !== 'number' || typeof def.id !== 'number' || !repoId)
+        return [];
+      // Only Azure Repos: a build of a repository elsewhere has no clone Shellie can match.
+      if (str(repo.type) !== 'TfsGit') return [];
+      const trigger = (b.triggerInfo ?? {}) as Json;
+      const prNumber = Number(str(trigger['pr.number']) ?? '');
+      const pr = /^refs\/pull\/\d+\/merge$/.test(str(b.sourceBranch) ?? '');
+      const source = pr
+        ? branch(trigger['pr.sourceBranch'])
+        : branch(b.sourceBranch);
+      const commit = pr ? str(trigger['pr.sourceSha']) : str(b.sourceVersion);
+      if (!source || !commit || (pr && !Number.isInteger(prNumber))) return [];
+      // A tag's build, or another ref's: there is no branch to put a fix on.
+      if (source.startsWith('refs/')) return [];
+      return [
+        {
+          id: b.id,
+          number: str(b.buildNumber) ?? String(b.id),
+          pipelineId: def.id,
+          pipeline: str(def.name) ?? '',
+          repo: str(repo.name) ?? repoId,
+          repoId,
+          branch: source,
+          commit,
+          prId: pr ? prNumber : null,
+          finishedAt: str(b.finishTime) ?? '',
+          url:
+            str(
+              ((b._links as Json | undefined)?.web as Json | undefined)?.href,
+            ) ??
+            `${this.organizationUrl}/${encodeURIComponent(project)}/_build/results?buildId=${b.id}`,
+        },
+      ];
+    });
+  }
+
+  /** Whether the newest finished build of a pipeline on a branch (or of a pull request) is `buildId`. */
+  async isNewestBuild(
+    project: string,
+    o: { pipelineId: number; ref: string; buildId: number },
+  ): Promise<boolean> {
+    const data = await this.request<{ value?: Json[] }>(
+      `/${encodeURIComponent(project)}/_apis/build/builds?definitions=${o.pipelineId}&branchName=${encodeURIComponent(o.ref)}&statusFilter=completed&queryOrder=finishTimeDescending&$top=1&${API}`,
+      {},
+      { build: true },
+    );
+    return data.value?.[0]?.id === o.buildId;
+  }
+
+  /** The steps of a build that failed, in the order they ran. */
+  async failedBuildSteps(
+    project: string,
+    buildId: number,
+  ): Promise<BotBuildStep[]> {
+    const data = await this.request<{ records?: Json[] }>(
+      `/${encodeURIComponent(project)}/_apis/build/builds/${buildId}/timeline?${API}`,
+      {},
+      { build: true },
+    );
+    return (data.records ?? [])
+      .filter((r) => r.type === 'Task' && r.result === 'failed')
+      .sort((a, b) => Number(a.order ?? 0) - Number(b.order ?? 0))
+      .map((r) => ({
+        name: str(r.name) ?? 'A step',
+        logId:
+          typeof (r.log as Json | undefined)?.id === 'number'
+            ? ((r.log as Json).id as number)
+            : null,
+        issues: (Array.isArray(r.issues) ? (r.issues as Json[]) : []).flatMap(
+          (i) => (str(i.message) ? [str(i.message) as string] : []),
+        ),
+      }));
+  }
+
+  /** A step's log, a line each, as Azure Pipelines kept it. */
+  async buildLog(
+    project: string,
+    buildId: number,
+    logId: number,
+  ): Promise<string[]> {
+    const data = await this.request<{ value?: unknown[] }>(
+      `/${encodeURIComponent(project)}/_apis/build/builds/${buildId}/logs/${logId}?${API}`,
+      {},
+      { build: true },
+    );
+    return (data.value ?? []).filter((l): l is string => typeof l === 'string');
+  }
+
+  /**
+   * Makes a git ref that must not be there yet, at `commit`. True when this call made it; false when it was there.
+   * Of several at once exactly one is answered true (`tools/ado/build-claim-check.mjs`, 2026-12-06).
+   */
+  async createRef(
+    project: string,
+    repositoryId: string,
+    name: string,
+    commit: string,
+  ): Promise<boolean> {
+    const data = await this.request<{ value?: Json[] }>(
+      `${repoPath(project, repositoryId)}/refs?${API}`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify([
+          { name, oldObjectId: '0'.repeat(40), newObjectId: commit },
+        ]),
+      },
+      { write: true, code: true },
+    );
+    const status = str(data.value?.[0]?.updateStatus);
+    if (status === 'succeeded') return true;
+    if (status === 'staleOldObjectId') return false;
+    throw new Error(
+      `Azure DevOps did not make the mark (${status ?? 'no answer'})`,
+    );
+  }
+
+  /** The names of the refs under a prefix (`shellie/bots/ci-fixer/`, without `refs/`), each without `refs/`. */
+  async refsUnder(
+    project: string,
+    repositoryId: string,
+    prefix: string,
+  ): Promise<string[]> {
+    const data = await this.request<{ value?: Json[] }>(
+      `${repoPath(project, repositoryId)}/refs?filter=${encodeURIComponent(prefix)}&${API}`,
+      {},
+      { code: true },
+    );
+    return (data.value ?? []).flatMap((r) =>
+      str(r.name) ? [(str(r.name) as string).replace(/^refs\//, '')] : [],
+    );
+  }
+
   /** The first comment of every thread on a pull request that is not deleted, with the file it is on. */
   async prThreadTexts(
     project: string,
@@ -1921,7 +2102,12 @@ export class AdoClient {
   private async request<T>(
     path: string,
     init: RequestInit = {},
-    opts: { write?: boolean; code?: boolean; retried?: boolean } = {},
+    opts: {
+      write?: boolean;
+      code?: boolean;
+      build?: boolean;
+      retried?: boolean;
+    } = {},
   ): Promise<T> {
     const url = `${this.organizationUrl}${path}`;
     const authorization = await this.authHeader();
@@ -1960,12 +2146,15 @@ export class AdoClient {
       throw new AdoError(
         'unauthorized',
         path,
-        (res.status === 401 || res.status === 403) && (opts.code || opts.write)
-          ? opts.code
-            ? opts.write
-              ? CODE_WRITE_DENIED
-              : CODE_READ_DENIED
-            : WRITE_DENIED
+        (res.status === 401 || res.status === 403) &&
+          (opts.code || opts.write || opts.build)
+          ? opts.build
+            ? BUILD_READ_DENIED
+            : opts.code
+              ? opts.write
+                ? CODE_WRITE_DENIED
+                : CODE_READ_DENIED
+              : WRITE_DENIED
           : 'Azure DevOps rejected the token (check that it is valid and has Work Items read scope)',
         res.status,
       );

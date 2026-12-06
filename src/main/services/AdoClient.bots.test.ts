@@ -3,6 +3,7 @@ import { customTags } from '../../shared/botTags';
 import { startAdoServer, type AdoServer } from '../test-helpers/adoServer';
 import {
   AdoClient,
+  BUILD_READ_DENIED,
   buildBotLookWiql,
   buildKeeperLookWiql,
   buildStaleKeeperClaimWiql,
@@ -720,6 +721,153 @@ describe('pull requests for a bot', () => {
     expect(await client.prThreadTexts('Shellie', 'r1', 9)).toEqual([
       { id: 31, text: 'Summary', file: null },
       { id: 32, text: 'On a line', file: '/src/upload.ts' },
+    ]);
+  });
+});
+
+describe('what a bot that starts on a failed build asks', () => {
+  const BUILDS = `${ORG}/Shellie/_apis/build/builds`;
+  const REFS = `${ORG}/Shellie/_apis/git/repositories/r1/refs`;
+  const build = (over: Record<string, unknown> = {}) => ({
+    id: 31,
+    buildNumber: '20261206.3',
+    result: 'failed',
+    finishTime: '2026-12-06T17:38:50Z',
+    sourceBranch: 'refs/heads/main',
+    sourceVersion: 'a'.repeat(40),
+    definition: { id: 4, name: 'CI' },
+    repository: { id: 'r1', name: 'api', type: 'TfsGit' },
+    _links: { web: { href: 'https://ado.example/build/31' } },
+    ...over,
+  });
+
+  it('lists failed builds of branches and of pull requests, and leaves the others', async () => {
+    server.route('GET', BUILDS, {
+      body: {
+        value: [
+          build(),
+          build({
+            id: 32,
+            sourceBranch: 'refs/pull/9/merge',
+            sourceVersion: 'c'.repeat(40),
+            triggerInfo: {
+              'pr.number': '9',
+              'pr.sourceBranch': 'refs/heads/feature/retry',
+              'pr.sourceSha': 'b'.repeat(40),
+            },
+          }),
+          // A tag's build, a pull request's without what names it, and one of a repository on GitHub.
+          build({ id: 33, sourceBranch: 'refs/tags/v1' }),
+          build({ id: 34, sourceBranch: 'refs/pull/10/merge' }),
+          build({ id: 35, repository: { id: 'x', name: 'x', type: 'GitHub' } }),
+        ],
+      },
+    });
+    expect(await client.failedBuilds('Shellie', SINCE)).toEqual([
+      {
+        id: 31,
+        number: '20261206.3',
+        pipelineId: 4,
+        pipeline: 'CI',
+        repo: 'api',
+        repoId: 'r1',
+        branch: 'main',
+        commit: 'a'.repeat(40),
+        prId: null,
+        finishedAt: '2026-12-06T17:38:50Z',
+        url: 'https://ado.example/build/31',
+      },
+      expect.objectContaining({
+        id: 32,
+        branch: 'feature/retry',
+        commit: 'b'.repeat(40),
+        prId: 9,
+      }),
+    ]);
+    const asked = server.requests.at(-1)?.path ?? '';
+    expect(asked).toContain('resultFilter=failed');
+    expect(asked).toContain(`minTime=${encodeURIComponent(SINCE)}`);
+  });
+
+  it('says whether a build is the newest of its pipeline on its branch', async () => {
+    server.route('GET', BUILDS, { body: { value: [{ id: 40 }] } });
+    const about = { pipelineId: 4, ref: 'refs/heads/main' };
+    expect(
+      await client.isNewestBuild('Shellie', { ...about, buildId: 40 }),
+    ).toBe(true);
+    expect(
+      await client.isNewestBuild('Shellie', { ...about, buildId: 31 }),
+    ).toBe(false);
+    expect(server.requests.at(-1)?.path).toContain(
+      'definitions=4&branchName=refs%2Fheads%2Fmain',
+    );
+  });
+
+  it('reads the failed steps in order, and a step’s log', async () => {
+    server.route('GET', `${BUILDS}/31/timeline`, {
+      body: {
+        records: [
+          { type: 'Job', name: 'Job', result: 'failed', order: 1 },
+          {
+            type: 'Task',
+            name: 'Run tests',
+            result: 'failed',
+            order: 4,
+            log: { id: 6 },
+            issues: [{ type: 'error', message: 'Bash exited with code 1.' }],
+          },
+          { type: 'Task', name: 'Lint', result: 'failed', order: 3 },
+          { type: 'Task', name: 'Checkout', result: 'succeeded', order: 2 },
+        ],
+      },
+    });
+    server.route('GET', `${BUILDS}/31/logs/6`, {
+      body: { count: 2, value: ['one', 'two'] },
+    });
+    expect(await client.failedBuildSteps('Shellie', 31)).toEqual([
+      { name: 'Lint', logId: null, issues: [] },
+      { name: 'Run tests', logId: 6, issues: ['Bash exited with code 1.'] },
+    ]);
+    expect(await client.buildLog('Shellie', 31, 6)).toEqual(['one', 'two']);
+  });
+
+  it('a token without Build (read) is told so', async () => {
+    server.route('GET', BUILDS, { status: 403, body: {} });
+    await expect(client.failedBuilds('Shellie', SINCE)).rejects.toThrow(
+      BUILD_READ_DENIED,
+    );
+  });
+
+  it('makes a mark as a ref that must not be there, and lists the marks', async () => {
+    let answer = 'succeeded';
+    server.route('POST', REFS, () => ({
+      body: { value: [{ updateStatus: answer }] },
+    }));
+    const name = 'refs/shellie/bots/ci-fixer/build-31';
+    expect(await client.createRef('Shellie', 'r1', name, 'a'.repeat(40))).toBe(
+      true,
+    );
+    expect(JSON.parse(server.requests.at(-1)?.body ?? '')).toEqual([
+      { name, oldObjectId: '0'.repeat(40), newObjectId: 'a'.repeat(40) },
+    ]);
+    answer = 'staleOldObjectId';
+    expect(await client.createRef('Shellie', 'r1', name, 'a'.repeat(40))).toBe(
+      false,
+    );
+    answer = 'forcePushRequired';
+    await expect(
+      client.createRef('Shellie', 'r1', name, 'a'.repeat(40)),
+    ).rejects.toThrow('did not make the mark');
+    server.route('GET', REFS, {
+      body: {
+        value: [{ name }, { name: 'refs/shellie/bots/ci-fixer/build-32' }],
+      },
+    });
+    expect(
+      await client.refsUnder('Shellie', 'r1', 'shellie/bots/ci-fixer/'),
+    ).toEqual([
+      'shellie/bots/ci-fixer/build-31',
+      'shellie/bots/ci-fixer/build-32',
     ]);
   });
 });

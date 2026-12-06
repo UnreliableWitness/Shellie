@@ -78,4 +78,13 @@ export class AzureDevOpsTracker implements Tracker {
   prThreadTexts: Tracker['prThreadTexts'] = (...a) =>
     this.client.prThreadTexts(...a);
   addPrThread: Tracker['addPrThread'] = (...a) => this.client.addPrThread(...a);
+  failedBuilds: Tracker['failedBuilds'] = (...a) =>
+    this.client.failedBuilds(...a);
+  isNewestBuild: Tracker['isNewestBuild'] = (...a) =>
+    this.client.isNewestBuild(...a);
+  failedBuildSteps: Tracker['failedBuildSteps'] = (...a) =>
+    this.client.failedBuildSteps(...a);
+  buildLog: Tracker['buildLog'] = (...a) => this.client.buildLog(...a);
+  createRef: Tracker['createRef'] = (...a) => this.client.createRef(...a);
+  refsUnder: Tracker['refsUnder'] = (...a) => this.client.refsUnder(...a);
 }
