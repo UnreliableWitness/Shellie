@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   botGrant,
   defaultBots,
@@ -458,8 +458,12 @@ describe('the bot scheduler', () => {
               ),
           ),
       ];
+      const before = jobs.length;
       const running = tick();
-      await new Promise((r) => setTimeout(r, 20));
+      // Until the run has really started: on a slow machine a fixed wait ended before it, and nothing was aborted.
+      await vi.waitFor(() => expect(jobs).toHaveLength(before + 1), {
+        timeout: 15_000,
+      });
       await s[how]();
       await running;
       expect(jobs.at(-1)!.signal.aborted).toBe(true);
