@@ -20,6 +20,8 @@ import { agentCall } from './agentCall';
 import { roomLeft, withCeiling } from './ceiling';
 import { botLimit } from './limit';
 import { BotCallFailed } from './opencodeBot';
+import { keeperItem, lookClosed, type KeeperDeps } from './keeper/keeper';
+import { noteRun, readKeeper } from './keeper/store';
 import { listBots } from './pages';
 import { prepareRun } from './prepare';
 import { createRunLogs, type RunLogs } from './runLog';
@@ -58,6 +60,8 @@ export function botRunsFor(store: BotStore, userData: string): BotRuns {
 
 export type StartBotsDeps = {
   userData: string;
+  /** This computer, as its commits in a brain name it. */
+  installId: string;
   store: BotStore;
   settings: { get(): { bots: BotsAll } };
   git: GitClient;
@@ -230,6 +234,32 @@ export async function startBots(d: StartBotsDeps): Promise<
     };
   };
 
+  /** A keeper's run rests on Triage's: the same agent call, usage and clock, with the brain's keeper file beside it. */
+  const keeperDeps = (project: string): KeeperDeps => {
+    const base = triageDeps(project);
+    const brain = d.brainOf(project);
+    const conn = connection(project);
+    const t = tracker(project);
+    if (!brain || !conn || !t) throw new Error('The project has no brain');
+    const person = conn.user ?? 'Shellie';
+    return {
+      ...base,
+      tracker: t,
+      // The same folder as Triage's; what a keeper adds (the pull requests) is passed through to it.
+      prepare: base.prepare,
+      brain: {
+        read: () => readKeeper(brain.dir),
+        note: (o) =>
+          noteRun(
+            { git: d.git, person: { installId: d.installId, name: person } },
+            brain.dir,
+            o,
+          ),
+      },
+      person,
+    };
+  };
+
   const scheduler = startBotScheduler({
     settings: () => d.settings.get().bots,
     store: d.store,
@@ -257,6 +287,8 @@ export async function startBots(d: StartBotsDeps): Promise<
     onBattery: d.onBattery,
     dreamRunning: d.dreamRunning,
     triage: (job) => triageItem(triageDeps(job.project), job),
+    keeper: (job) => keeperItem(keeperDeps(job.project), job),
+    keeperLook: (o) => lookClosed(keeperDeps(o.project), o),
     tryItem: (job) => tryItem(triageDeps(job.project), job),
     releaseOwnClaims: (o) => releaseOwnClaims(triageDeps(o.project), o),
     now: Date.now,

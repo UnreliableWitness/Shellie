@@ -2113,6 +2113,7 @@ async function boot(): Promise<void> {
       // Bots: off for every project until a colleague switches them on, and then nothing runs while a dream does.
       startBots({
         userData,
+        installId: installIdHere,
         store: botStore,
         settings,
         git,
