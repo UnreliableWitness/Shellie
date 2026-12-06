@@ -905,7 +905,7 @@ describe('the Brain keeper on the screens', () => {
         name: 'Pull request reviewer',
         blocks: {
           starts: 'pull-request',
-          reads: ['pull-requests', 'repos', 'brain'],
+          reads: ['pull-requests', 'repos', 'brain', 'work-items'],
           writes: ['pr-comment'],
           tags: [],
           creature: 'crab',

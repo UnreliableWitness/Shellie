@@ -455,7 +455,7 @@ If the brain says nothing about it, say so and tag it unclear. Write plainly and
 
 const PR_REVIEWER_JOB = `Review a pull request the way a careful colleague would.
 
-Read what it says it does. Then read the change, and open the files around it before you judge a line.
+Read what it says it does, and the work items it is linked to. Then read the change, and open the files around it before you judge a line.
 
 Look for what would hurt once it is merged: a mistake in the logic, a case nobody handled, something that breaks what was there, a secret or a debug leftover, a change the description does not mention. If the brain has a decision or a rule the change goes against, name the page.
 
@@ -512,7 +512,7 @@ export const READY_BOTS: readonly {
     job: PR_REVIEWER_JOB,
     blocks: {
       starts: 'pull-request',
-      reads: ['pull-requests', 'repos', 'brain'],
+      reads: ['pull-requests', 'repos', 'brain', 'work-items'],
       writes: ['pr-comment'],
       tags: [],
       // It picks a change over, piece by piece.
