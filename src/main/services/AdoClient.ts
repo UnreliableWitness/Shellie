@@ -12,7 +12,13 @@ import type {
 import { errorMessage } from '../../shared/errors';
 import { sleep } from '../async';
 import { prWebUrl } from './azureRepos';
-import { BOT_TAGS, formatTags, hasTag, parseTags } from '../../shared/botTags';
+import {
+  BOT_TAGS,
+  formatTags,
+  hasTag,
+  KEEPER_TAGS,
+  parseTags,
+} from '../../shared/botTags';
 
 type AdoErrorKind =
   | 'unauthorized'
@@ -104,6 +110,8 @@ export type BotItem = {
   createdDate: string;
   changedDate: string;
   changedBy: string | null;
+  /** When the item was closed; null while it is open. */
+  closedDate: string | null;
 };
 
 const BOT_FIELDS = [
@@ -115,6 +123,7 @@ const BOT_FIELDS = [
   'System.CreatedDate',
   'System.ChangedDate',
   'System.ChangedBy',
+  'Microsoft.VSTS.Common.ClosedDate',
 ];
 /** How many items a bot looks at in one go. */
 const BOT_LOOK = 20;
@@ -182,8 +191,68 @@ function botItem(w: {
     createdDate: String(f['System.CreatedDate'] ?? ''),
     changedDate: String(f['System.ChangedDate'] ?? ''),
     changedBy: typeof name === 'string' && name ? name : null,
+    closedDate:
+      typeof f['Microsoft.VSTS.Common.ClosedDate'] === 'string'
+        ? f['Microsoft.VSTS.Common.ClosedDate']
+        : null,
   };
 }
+
+const CLOSED_DATE = '[Microsoft.VSTS.Common.ClosedDate]';
+const idsLeftOut = (excludeIds: number[]): string => {
+  if (!excludeIds.every((id) => Number.isSafeInteger(id) && id > 0))
+    throw new Error('Not work item ids');
+  return excludeIds.length > 0
+    ? ` AND [System.Id] NOT IN (${excludeIds.join(', ')})`
+    : '';
+};
+
+/**
+ * Work items closed since `sinceIso` that the Brain keeper has not touched, oldest closed first. "Closed" is what
+ * has a closing time: the state's name differs by process (Basic says Done), the field does not (seen 2026-12-06,
+ * `tools/ado/keeper-facts-check.mjs`).
+ */
+export function buildKeeperLookWiql(
+  sinceIso: string,
+  excludeIds: number[] = [],
+): string {
+  const untouched = [KEEPER_TAGS.done, KEEPER_TAGS.claim, KEEPER_TAGS.failed]
+    .map((t) => `NOT [System.Tags] CONTAINS ${wiqlString(t)}`)
+    .join(' AND ');
+  return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${CLOSED_DATE} >= ${wiqlTime(sinceIso)} AND ${untouched}${idsLeftOut(excludeIds)} ORDER BY ${CLOSED_DATE} ASC`;
+}
+
+/** Closed work items a computer's keeper is working on, the longest untouched first. */
+export function buildStaleKeeperClaimWiql(sinceIso: string): string {
+  return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${CLOSED_DATE} >= ${wiqlTime(sinceIso)} AND [System.Tags] CONTAINS ${wiqlString(KEEPER_TAGS.claim)} ORDER BY [System.ChangedDate] ASC`;
+}
+
+/** A pull request linked to a work item, as the Brain keeper needs it. */
+export type ItemPullRequest = {
+  id: number;
+  /** The repository's name, and its id. */
+  repo: string;
+  repoId: string;
+  title: string;
+  description: string;
+  /** Completed: its change is in the target branch. An abandoned or open one is not evidence of anything. */
+  merged: boolean;
+  closedDate: string | null;
+  /**
+   * The target branch as it was before the merge, and the commit the merge made on it: what the pull request
+   * changed is the difference between the two, and both stay on the target branch after the source branch is gone.
+   */
+  base: string | null;
+  head: string | null;
+};
+
+/** `vstfs:///Git/PullRequestId/<project id>%2f<repo id>%2f<id>`, as a work item's relation names a pull request. */
+const PR_LINK =
+  /^vstfs:\/\/\/Git\/PullRequestId\/([^%/]+)%2f([^%/]+)%2f(\d+)$/i;
+const commitOf = (v: unknown): string | null => {
+  const id = (v as { commitId?: unknown } | undefined)?.commitId;
+  return typeof id === 'string' && /^[0-9a-f]{40}$/i.test(id) ? id : null;
+};
 
 export const WRITE_DENIED =
   'The token cannot write work items (needs Work Items: Read & write)';
@@ -896,6 +965,108 @@ export class AdoClient {
         hasTag(i.tags, BOT_TAGS.claim) &&
         new Date(i.changedDate).getTime() < mark,
     );
+  }
+
+  /** Closed items of the project the Brain keeper has not touched, closed since `sinceIso`: oldest closed first, at most 20. */
+  async keeperCandidates(
+    project: string,
+    sinceIso: string,
+    excludeIds: number[] = [],
+  ): Promise<BotItem[]> {
+    const ids = await this.wiqlIds(
+      project,
+      buildKeeperLookWiql(sinceIso, excludeIds),
+      { timePrecision: true, top: BOT_LOOK },
+    );
+    const items = await this.botItems(project, ids.slice(0, BOT_LOOK));
+    // The query and the read are two moments; a tag may have landed in between.
+    return items.filter(
+      (i) =>
+        i.closedDate !== null &&
+        !hasTag(i.tags, KEEPER_TAGS.done) &&
+        !hasTag(i.tags, KEEPER_TAGS.claim) &&
+        !hasTag(i.tags, KEEPER_TAGS.failed),
+    );
+  }
+
+  /** Closed items a computer's keeper claimed and has not touched since `olderThanIso`; at most 20. */
+  async staleKeeperClaims(
+    project: string,
+    sinceIso: string,
+    olderThanIso: string,
+  ): Promise<BotItem[]> {
+    const mark = strictTime(olderThanIso).getTime();
+    const ids = await this.wiqlIds(
+      project,
+      buildStaleKeeperClaimWiql(sinceIso),
+      { timePrecision: true, top: BOT_LOOK },
+    );
+    const items = await this.botItems(project, ids.slice(0, BOT_LOOK));
+    return items.filter(
+      (i) =>
+        hasTag(i.tags, KEEPER_TAGS.claim) &&
+        new Date(i.changedDate).getTime() < mark,
+    );
+  }
+
+  /**
+   * The pull requests linked to a work item, each once, in the order of the item's links. One that is gone is left
+   * out; any other failure throws, so "could not read" is never taken for "has none".
+   */
+  async itemPullRequests(
+    project: string,
+    id: number,
+  ): Promise<ItemPullRequest[]> {
+    let item: {
+      fields?: Json;
+      relations?: { rel?: unknown; url?: unknown }[];
+    };
+    try {
+      item = await this.request(
+        `/_apis/wit/workitems/${id}?$expand=relations&${API}`,
+      );
+    } catch (e) {
+      if (e instanceof AdoError && e.kind === 'not-found') return [];
+      throw e;
+    }
+    if (
+      !sameProject(String(item.fields?.['System.TeamProject'] ?? ''), project)
+    )
+      return [];
+    const seen = new Set<string>();
+    const out: ItemPullRequest[] = [];
+    for (const r of item.relations ?? []) {
+      const m = PR_LINK.exec(typeof r.url === 'string' ? r.url : '');
+      if (r.rel !== 'ArtifactLink' || !m) continue;
+      const [, projectId, repoId, prId] = m;
+      const key = `${repoId.toLowerCase()}/${prId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      let pr: Json;
+      try {
+        pr = await this.request<Json>(
+          `${prPath(projectId, repoId)}/${prId}?${API}`,
+          {},
+          { code: true },
+        );
+      } catch (e) {
+        if (e instanceof AdoError && e.kind === 'not-found') continue;
+        throw e;
+      }
+      const repo = pr.repository as { name?: unknown } | undefined;
+      out.push({
+        id: Number(prId),
+        repo: typeof repo?.name === 'string' ? repo.name : '',
+        repoId,
+        title: typeof pr.title === 'string' ? pr.title : '',
+        description: typeof pr.description === 'string' ? pr.description : '',
+        merged: pr.status === 'completed',
+        closedDate: typeof pr.closedDate === 'string' ? pr.closedDate : null,
+        base: commitOf(pr.lastMergeTargetCommit),
+        head: pr.status === 'completed' ? commitOf(pr.lastMergeCommit) : null,
+      });
+    }
+    return out;
   }
 
   /** The project's most recently changed work items, open or closed, newest first; at most 200. */

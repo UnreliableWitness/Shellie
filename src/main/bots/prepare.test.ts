@@ -43,6 +43,7 @@ const recent: BotItem[] = [
     createdDate: '2026-12-01T08:00:00Z',
     changedDate: '2026-12-02T08:00:00Z',
     changedBy: 'Bram',
+    closedDate: null,
   },
 ];
 

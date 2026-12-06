@@ -30,6 +30,8 @@ const table: [keyof Tracker, keyof AdoClient, unknown[]][] = [
   ['itemForBot', 'workItemForBot', ['P', 7]],
   ['updateItemTags', 'updateWorkItemTags', [7, 12, ['a']]],
   ['botCandidates', 'botCandidates', ['P', '2026-12-05T09:00:00Z']],
+  ['keeperCandidates', 'keeperCandidates', ['P', '2026-12-05T09:00:00Z']],
+  ['itemPullRequests', 'itemPullRequests', ['P', 7]],
   [
     'staleBotClaims',
     'staleBotClaims',
