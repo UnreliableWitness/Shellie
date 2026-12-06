@@ -419,6 +419,13 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     return by && at ? { by, at: new Date(at).toISOString() } : null;
   };
 
+  const lookFailedOf = (project: string, botId: string) => {
+    const why = d
+      .bots()
+      ?.status(project)
+      .lookFailed?.find((f) => f.id === botId)?.reason;
+    return why ? { lookFailed: why } : {};
+  };
   const cardOf = async (
     project: string,
     dir: string,
@@ -454,6 +461,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         : null,
       creature: blocksOf(bot).creature,
       state: stateOf(s, bot),
+      ...lookFailedOf(project, bot.id),
       changed: await lastChange(dir, bot.id),
       week: {
         posted: posted.length,

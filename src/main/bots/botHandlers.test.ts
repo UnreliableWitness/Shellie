@@ -364,6 +364,17 @@ describe('switching on', () => {
     expect(s.accepted).toEqual({ triage: botGrant('triage') });
     expect((await h()['bot:get'](P)).bots[0].state).toBe('on');
   });
+  it('a bot whose own look failed carries why on its card', async () => {
+    await h()['bot:add'](P);
+    (scheduler.bots as { status: unknown }).status = () => ({
+      wait: 'nothing-new',
+      broken: [],
+      lookFailed: [{ id: 'triage', reason: 'needs Build: Read' }],
+    });
+    expect((await h()['bot:get'](P)).bots[0].lookFailed).toBe(
+      'needs Build: Read',
+    );
+  });
   it('switches off: not enabled, off the list, a run of this project stopped', async () => {
     await h()['bot:add'](P);
     tested();

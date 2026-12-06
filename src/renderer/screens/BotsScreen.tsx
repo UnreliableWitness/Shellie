@@ -440,6 +440,10 @@ export function BotsScreen() {
                           <span className="bot-pulse" aria-hidden="true" />
                           Working on {itemName(view.running.itemId)}
                         </>
+                      ) : b.lookFailed && b.state === 'on' ? (
+                        <span className="text-warn">
+                          Cannot look for work: {b.lookFailed}
+                        </span>
                       ) : (
                         <span className="muted">
                           {b.keeper

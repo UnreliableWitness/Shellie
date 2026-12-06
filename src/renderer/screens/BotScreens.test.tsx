@@ -527,6 +527,25 @@ describe('a bot', () => {
     expect(callsOf(again.calls, 'bot:botOff')).toEqual([['triage', false]]);
   });
 
+  it('a bot that cannot look for work says why, on its page and its card', async () => {
+    const view = botsView({
+      bots: [botCard({ lookFailed: 'needs Build: Read' })],
+    });
+    open(view);
+    const { unmount } = render(<BotScreen botId="triage" />);
+    expect(
+      await screen.findByText(
+        'It cannot look for work on this computer: needs Build: Read. The other bots carry on.',
+      ),
+    ).toBeVisible();
+    unmount();
+    open(view);
+    render(<BotsScreen />);
+    expect(
+      await screen.findByText('Cannot look for work: needs Build: Read'),
+    ).toBeVisible();
+  });
+
   it('a bot that waits for the tick runs here only after it', async () => {
     const api = open(
       botsView({ bots: [botCard({ state: 'needs-tick' })] }),

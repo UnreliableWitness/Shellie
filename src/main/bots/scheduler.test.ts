@@ -864,6 +864,62 @@ describe('the bot scheduler', () => {
     expect(fixJobs.at(-1)).toMatchObject({ itemId: -buildKey(40) });
   });
 
+  it('one bot whose look fails waits with its reason; the others carry on and nothing is counted', async () => {
+    const fixer: BotPage = {
+      id: 'ci-fixer',
+      name: 'CI fixer',
+      kind: 'custom',
+      since: '2026-12-02T00:00:00.000Z',
+      job: 'Fix.',
+      blocks: {
+        starts: 'failed-build',
+        reads: ['build-log', 'repos'],
+        writes: ['fix'],
+        tags: [],
+        creature: 'shrimp',
+      },
+    };
+    pages = [
+      { ok: true, bot: fixer },
+      { ok: true, bot },
+    ];
+    settings.c1 = on({
+      accepted: { triage: botGrant('triage'), 'ci-fixer': botGrant(fixer) },
+    });
+    candidates = [7, 8];
+    let denied = true;
+    const s = start({
+      fixLook: async () => {
+        if (denied)
+          throw new Error('The token cannot read builds (needs Build: Read)');
+        return [{ itemId: buildKey(31), takeOver: false }];
+      },
+    });
+    await tick();
+    now += TICK_MS;
+    await tick();
+    expect(jobs.map((j) => j.itemId)).toEqual([7, 8]);
+    expect(store.setup('c1').failures).toBe(0);
+    expect(s.status('c1').lookFailed).toEqual([
+      {
+        id: 'ci-fixer',
+        reason: 'The token cannot read builds (needs Build: Read)',
+      },
+    ]);
+    denied = false;
+    candidates = [];
+    now += LOOK_MS;
+    await tick();
+    expect(s.status('c1').lookFailed).toEqual([]);
+    expect(fixJobs.map((j) => j.itemId)).toEqual([buildKey(31)]);
+  });
+  it('when every bot’s look fails, it counts as before', async () => {
+    lookFails = new Error('offline');
+    const s = start();
+    await tick();
+    expect(store.setup('c1').failures).toBe(1);
+    expect(s.status('c1').wait).toBe('error');
+  });
   it('a keeper nobody ticked here holds the triage bot too, and one switched off here is not looked for', async () => {
     const keeper: BotPage = { ...bot, id: 'keeper', kind: 'keeper' };
     pages = [

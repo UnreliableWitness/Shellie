@@ -389,6 +389,12 @@ export function BotScreen({ botId }: { botId: string }) {
             ? 'runs on no computer yet'
             : `runs on ${plural(view.runners.length, 'computer')}`}
         </p>
+        {card.lookFailed && card.state === 'on' && (
+          <p className="text-warn small">
+            It cannot look for work on this computer: {card.lookFailed}. The
+            other bots carry on.
+          </p>
+        )}
         {error && (
           <p role="alert" className="text-red">
             {error}
