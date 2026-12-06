@@ -359,7 +359,7 @@ describe('the Bots page', () => {
       ),
     ).toBeVisible();
     expect(
-      within(waits).getByText('A new bot waits for your tick: Triage.'),
+      within(waits).getByText('Triage waits for your tick.'),
     ).toBeVisible();
     await userEvent.click(
       within(waits).getByRole('button', { name: 'Read its job' }),
@@ -581,6 +581,25 @@ describe('a bot', () => {
     render(<BotsScreen />);
     expect(
       await screen.findByText('Cannot look for work: needs Build: Read'),
+    ).toBeVisible();
+  });
+
+  it('a changed bot waits for its tick while the others keep running', async () => {
+    open(
+      botsView({
+        bots: [
+          botCard(),
+          botCard({
+            state: 'needs-tick',
+            bot: { ...botCard().bot, id: 'keeper', name: 'Brain keeper' },
+          }),
+        ],
+      }),
+    );
+    render(<BotScreen botId="keeper" />);
+    const tick = await screen.findByRole('region', { name: 'Your tick' });
+    expect(
+      within(tick).getByText(/The other bots keep running meanwhile\./),
     ).toBeVisible();
   });
 

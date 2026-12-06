@@ -11,6 +11,7 @@ import {
   limitWords,
   navMark,
   nowLine,
+  stripLine,
   outcomeWords,
   placeLine,
   shellieOf,
@@ -154,15 +155,49 @@ describe('how the bots are doing now, in the words of the boards', () => {
     });
   });
   it('a bot waits for the tick', () => {
-    const v = botsView({ bots: [botCard({ state: 'needs-tick' })] });
+    const v = botsView({
+      wait: 'needs-tick',
+      bots: [botCard({ state: 'needs-tick' })],
+    });
     const line = {
       tone: 'warn',
-      text: 'A new bot waits for your tick: Triage.',
+      text: 'Triage waits for your tick.',
       sub: 'It runs on this computer only after you have read what it may do.',
       action: { kind: 'read-job', label: 'Read its job', botId: 'triage' },
     };
     expect(nowLine(v, null)).toEqual(line);
     expect(waitingForYou(v)).toEqual([line]);
+    // The strip does not say it again; nothing else runs, so it says nothing.
+    expect(stripLine(v, null)).toBeNull();
+  });
+  it('only the changed bot waits: the others keep running, and the strip says how they do', () => {
+    const v = botsView({
+      bots: [
+        botCard(),
+        botCard({
+          state: 'needs-tick',
+          bot: { ...botCard().bot, id: 'keeper', name: 'Brain keeper' },
+        }),
+      ],
+    });
+    expect(waitingForYou(v)).toEqual([
+      expect.objectContaining({
+        text: 'Brain keeper waits for your tick.',
+        sub: 'It runs here after you read what it may do. The other bots keep running.',
+      }),
+    ]);
+    expect(stripLine(v, null)?.text).not.toContain('tick');
+    expect(stripLine(v, null)).toEqual(
+      nowLine(v, null, { besideWaiting: true }),
+    );
+  });
+  it('the strip is the now line when nothing waits, and gone when it would repeat the first wait', () => {
+    expect(stripLine(botsView(), null)).toEqual(nowLine(botsView(), null));
+    const off = botsView({
+      off: 'Another model answered than the one you chose',
+    });
+    expect(stripLine(off, null)).toBeNull();
+    expect(stripLine(botsView({ wait: 'model-missing' }), null)).toBeNull();
   });
   it('waiting for an agent, mains power or a dream', () => {
     expect(nowLine(botsView({ wait: 'agents-busy' }), null)).toEqual({

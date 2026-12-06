@@ -132,8 +132,38 @@ export function navMark(
   return null;
 }
 
+/** A bot that waits for the person's tick; the others keep running meanwhile. */
+function tickLine(v: BotsView, b: BotsView['bots'][number]): BotLine {
+  const running = v.bots.some((x) => x.state === 'on');
+  return {
+    tone: 'warn',
+    text: `${b.bot.name} waits for your tick.`,
+    sub: running
+      ? 'It runs here after you read what it may do. The other bots keep running.'
+      : 'It runs on this computer only after you have read what it may do.',
+    action: { kind: 'read-job', label: 'Read its job', botId: b.bot.id },
+  };
+}
+
+/**
+ * The strip at the top of the Bots page: how the bots are doing now, without repeating what waits for the person
+ * (that is listed under "Waiting for you"). Null when, beside that list, it would say nothing of its own.
+ */
+export function stripLine(v: BotsView, team: BotTeam | null): BotLine | null {
+  const waits = waitingForYou(v);
+  if (waits.length === 0) return nowLine(v, team);
+  if (v.wait === 'needs-tick') return null;
+  const line = nowLine(v, team, { besideWaiting: true });
+  return waits.some((w) => w.text === line.text) ? null : line;
+}
+
 /** The one line that says how the project's bots are doing on this computer now (board 7's words). */
-export function nowLine(v: BotsView, team: BotTeam | null): BotLine {
+export function nowLine(
+  v: BotsView,
+  team: BotTeam | null,
+  /** `besideWaiting`: the bots waiting for a tick are said elsewhere; say how the others are doing. */
+  o: { besideWaiting?: boolean } = {},
+): BotLine {
   if (v.running) {
     const r = v.running;
     const bot = v.bots.find((b) => b.bot.id === r.botId)?.bot;
@@ -211,13 +241,7 @@ export function nowLine(v: BotsView, team: BotTeam | null): BotLine {
       action: { kind: 'carry-on', label: 'Carry on' },
     };
   const tick = v.bots.find((b) => b.state === 'needs-tick');
-  if (tick)
-    return {
-      tone: 'warn',
-      text: `A new bot waits for your tick: ${tick.bot.name}.`,
-      sub: 'It runs on this computer only after you have read what it may do.',
-      action: { kind: 'read-job', label: 'Read its job', botId: tick.bot.id },
-    };
+  if (tick && !o.besideWaiting) return tickLine(v, tick);
   switch (v.wait) {
     case 'model-missing':
       return {
@@ -298,12 +322,7 @@ export function waitingForYou(v: BotsView): BotLine[] {
   if (!v.settings.enabled) return out;
   if (v.off !== null) out.push(offLine(v, v.off));
   for (const b of v.bots.filter((x) => x.state === 'needs-tick'))
-    out.push({
-      tone: 'warn',
-      text: `A new bot waits for your tick: ${b.bot.name}.`,
-      sub: 'It runs on this computer only after you have read what it may do.',
-      action: { kind: 'read-job', label: 'Read its job', botId: b.bot.id },
-    });
+    out.push(tickLine(v, b));
   if (v.off === null && v.wait === 'model-missing')
     out.push({
       tone: 'warn',

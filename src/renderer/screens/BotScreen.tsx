@@ -414,6 +414,9 @@ export function BotScreen({ botId }: { botId: string }) {
                     : 'A colleague added it, or it may now write more or reach back to older work.'}{' '}
                   On this computer it runs only after you have read what it may
                   do (May read, May write, Cannot).
+                  {view.bots.some(
+                    (x) => x.bot.id !== b.id && x.state === 'on',
+                  ) && ' The other bots keep running meanwhile.'}
                 </span>
                 <label className="checkbox">
                   <input
