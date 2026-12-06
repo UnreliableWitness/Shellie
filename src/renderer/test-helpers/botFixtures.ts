@@ -195,6 +195,7 @@ export const botsView = (over: Partial<BotsView> = {}): BotsView => ({
   off: null,
   broken: [],
   asking: null,
+  making: null,
   bots: [botCard()],
   runners: [
     { name: 'Dries Hoebeke', since: '2026-12-01T09:00:00.000Z', me: true },

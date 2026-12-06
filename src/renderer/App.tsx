@@ -28,7 +28,9 @@ import { SecretsImportScreen } from './screens/SecretsImportScreen';
 import { SecretsScreen } from './screens/SecretsScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { BotRunScreen } from './screens/BotRunScreen';
+import { BotMakeScreen } from './screens/BotMakeScreen';
 import { BotScreen } from './screens/BotScreen';
+import { NEW_BOT } from '../shared/bots';
 import { BotSetupScreen } from './screens/BotSetupScreen';
 import { BotsScreen } from './screens/BotsScreen';
 import { BotTryScreen } from './screens/BotTryScreen';
@@ -68,7 +70,11 @@ function Page() {
     case 'bots':
       return <BotsScreen />;
     case 'bot':
-      return <BotScreen key={screen.botId} botId={screen.botId} />;
+      return screen.botId === NEW_BOT ? (
+        <BotMakeScreen />
+      ) : (
+        <BotScreen key={screen.botId} botId={screen.botId} />
+      );
     case 'bot-run':
       return (
         <BotRunScreen

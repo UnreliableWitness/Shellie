@@ -1110,6 +1110,8 @@ export type Channels = {
     args: [connectionId: string, botId: string];
     result: void;
   };
+  /** Writes the bot that was made here (the draft under `NEW_BOT`) to the brain as a new bot; gives its id. */
+  'bot:addMade': { args: [connectionId: string]; result: string };
   'bot:draftDrop': {
     args: [connectionId: string, botId: string];
     result: void;

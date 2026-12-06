@@ -169,12 +169,15 @@ export function BotAsk({
   view,
   card,
   scope,
+  label = 'Ask for a change to this bot',
 }: {
   project: string;
   view: BotsView;
   card: BotCard;
   /** Where text can be selected for an ask to be about: the job. */
   scope: RefObject<HTMLElement | null>;
+  /** What the box asks, when it is not a change to a bot that is there. */
+  label?: string;
 }) {
   const bot = card.bot;
   const key = `bot:${project}:${bot.id}`;
@@ -319,7 +322,7 @@ export function BotAsk({
         </p>
       )}
       <AskComposer
-        label="Ask for a change to this bot"
+        label={label}
         hint={ASK_HINT}
         value={draft.text}
         onChange={(text) => setDraft(key, (d) => ({ ...d, text }))}

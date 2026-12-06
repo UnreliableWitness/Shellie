@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { blocksOf, botDoes, readyBot } from '../../shared/bots';
+import { blocksOf, botDoes, NEW_BOT, readyBot } from '../../shared/bots';
 import type { BotsView, BotTeam } from '../../shared/botView';
 import type { BotRisk, BotSize } from '../../shared/botTags';
 import { api } from '../api';
@@ -477,6 +477,47 @@ export function BotsScreen() {
                     </div>
                   );
                 })}
+              {view.bots.length > 0 && view.making && (
+                <div className="card bot-card bot-card-add">
+                  <span className="bot-card-top">
+                    {view.making.draft?.text && (
+                      <span className={`bot-face is-${view.making.creature}`}>
+                        <BotAvatar
+                          creature={view.making.creature}
+                          size={64}
+                          dim
+                        />
+                      </span>
+                    )}
+                    <span className="bot-card-words">
+                      <span className="bot-card-name">
+                        {view.making.draft?.text
+                          ? view.making.bot.name
+                          : 'Make a bot'}
+                        {view.making.draft?.text && (
+                          <span className="tag tag-muted">Your draft</span>
+                        )}
+                      </span>
+                      <span className="muted small">
+                        {view.making.draft?.text
+                          ? 'A bot you are making. Only you see it until you add it to the crew.'
+                          : 'Say what it should do; Shellie drafts the bot for you to try and add.'}
+                      </span>
+                    </span>
+                  </span>
+                  <span className="bot-card-foot small">
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => go({ kind: 'bot', botId: NEW_BOT })}
+                    >
+                      {view.making.draft?.text
+                        ? 'Open your draft'
+                        : 'Make a bot'}
+                    </button>
+                  </span>
+                </div>
+              )}
             </div>
           </section>
         )}

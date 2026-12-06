@@ -227,3 +227,48 @@ describe('an ask about a bot made of blocks', () => {
     expect(sameText(now, { name: now.name, job: now.job })).toBe(false);
   });
 });
+
+describe('the reply that makes a bot', () => {
+  const blank = {
+    name: '',
+    job: '',
+    blocks: {
+      starts: 'new-work-item' as const,
+      reads: ['work-items' as const],
+      writes: ['comment' as const],
+      tags: [],
+      creature: 'angler' as const,
+    },
+  };
+  it('is a whole bot, with the face it was given', () => {
+    expect(
+      checkAskReply(
+        {
+          name: 'Duplicate finder',
+          job: 'Look for an item that asks the same.',
+          reads: ['work-items'],
+          writes: ['comment', 'tags'],
+          tags: ['duplicate'],
+          note: 'It looks for doubles.',
+        },
+        blank,
+        'new-bot',
+      ),
+    ).toMatchObject({
+      kind: 'changed',
+      text: {
+        name: 'Duplicate finder',
+        blocks: {
+          writes: ['comment', 'tags'],
+          tags: ['duplicate'],
+          creature: 'angler',
+        },
+      },
+    });
+  });
+  it('is refused without a name', () => {
+    expect(
+      checkAskReply({ job: 'Look for doubles.' }, blank, 'new-bot'),
+    ).toEqual({ ok: false, reason: 'The agent gave the bot no name' });
+  });
+});

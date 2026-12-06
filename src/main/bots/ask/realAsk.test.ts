@@ -2,7 +2,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { blocksOf, BOT_KINDS, readyBot } from '../../../shared/bots';
+import {
+  blocksOf,
+  BOT_KINDS,
+  checkBlocks,
+  newBotId,
+  readyBot,
+  starterBlocks,
+} from '../../../shared/bots';
 import { OpenCodeReader, openCodeDbPath } from '../../budget/openCode';
 import { createPlatform } from '../../platform';
 import { runWithInput } from '../../services/prSummary';
@@ -48,6 +55,67 @@ describe.skipIf(!MODEL)('a real ask about a bot', () => {
         signal: new AbortController().signal,
       },
     );
+
+  it('makes a whole bot from one ask, and no bot for what a bot cannot do', async () => {
+    const blank = {
+      name: '',
+      job: '',
+      blocks: starterBlocks(['octopus', 'puffer']),
+    };
+    const make = (text: string) =>
+      askBot(
+        {
+          root,
+          call: (o) =>
+            agentCall(
+              {
+                platform: createPlatform(),
+                run: runWithInput,
+                sessionModels: (sid) => reader.sessionModels(sid),
+              },
+              { project: 'real', ...o },
+            ),
+        },
+        {
+          id: 'new-bot',
+          blocks: blank.blocks,
+          custom: true,
+          make: true,
+          taken: ['Triage', 'Scope guard'],
+          now: blank,
+          ask: text,
+          quote: null,
+          earlier: [],
+          runs: [],
+          model: MODEL,
+          signal: new AbortController().signal,
+        },
+      );
+    const r = await make(
+      'Check every new work item against what the brain says the project does not do. When it asks for something we do not do, tag it not-ours and say in a comment which brain page says so. Otherwise say nothing.',
+    );
+    console.log(JSON.stringify(r, null, 2));
+    expect(r).toMatchObject({ ok: true, kind: 'changed' });
+    if (r.ok && r.kind === 'changed') {
+      const id = newBotId(r.text.name, ['triage', 'scope-guard']);
+      expect(checkBlocks(id, r.text.blocks ?? {})).toMatchObject({ ok: true });
+      expect(r.text.blocks?.starts).toBe('new-work-item');
+      expect(r.text.blocks?.reads).toContain('brain');
+      expect(r.text.blocks?.tags).toContain('not-ours');
+      expect(['Triage', 'Scope guard']).not.toContain(r.text.name);
+      // The made bot, for a real run of it (custom/realRun.test.ts, SHELLIE_REAL_BOT_PAGE).
+      if (process.env.SHELLIE_REAL_BOT_OUT)
+        fs.writeFileSync(
+          process.env.SHELLIE_REAL_BOT_OUT,
+          JSON.stringify({ id, ...r.text }, null, 2),
+        );
+    }
+    const no = await make(
+      'A bot that merges every pull request as soon as its build is green.',
+    );
+    console.log(JSON.stringify(no, null, 2));
+    expect(no.ok && no.kind === 'changed').toBe(false);
+  }, 720_000);
 
   it('changes what a bot made of blocks is made of, only as far as the ask needs, and never past the menu', async () => {
     const ready = readyBot('scope-guard')!;

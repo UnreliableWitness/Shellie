@@ -6,8 +6,10 @@ import {
   botGrant,
   botsOf,
   defaultBotsAll,
+  NEW_BOT,
   parseBotPage,
   renderBotPage,
+  type BotPage,
   type BotsAll,
   type BotsSettings,
 } from '../../shared/bots';
@@ -63,6 +65,7 @@ const fakeScheduler = () => {
     posted: [] as string[],
     postAnswer: { ok: true } as Awaited<ReturnType<Bots['postTry']>>,
     drafts: [] as ({ name: string; job: string } | undefined)[],
+    fresh: [] as (BotPage | undefined)[],
     /** Whether something has the turn: an ask then waits until `turn` is called. */
     busy: false,
     turn: null as (() => void) | null,
@@ -98,8 +101,10 @@ const fakeScheduler = () => {
       botId: string,
       itemId: number,
       draft?: { name: string; job: string },
+      fresh?: BotPage,
     ) => {
       s.drafts.push(draft);
+      s.fresh.push(fresh);
       s.tries.push({ project, botId, itemId });
       return new Promise<Awaited<ReturnType<Bots['tryItem']>>>((resolve) => {
         s.endTry = resolve;
@@ -1519,5 +1524,200 @@ describe('asking for a change to a bot', () => {
       ['d2', false],
       ['d1', true],
     ]);
+  });
+});
+
+describe('making a bot by asking', () => {
+  const REPLY = {
+    name: 'Duplicate finder',
+    job: 'Look for an item that asks the same. Say which, or say nothing.',
+    reads: ['work-items'],
+    writes: ['comment', 'tags'],
+    tags: ['duplicate'],
+    note: 'It looks for doubles among the work items.',
+  };
+  const settled = async (a: ReturnType<typeof api>) => {
+    for (let i = 0; i < 200; i += 1) {
+      if ((await a.handlers['bot:get'](P)).asking === null) return;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    throw new Error('The ask did not end');
+  };
+  const made = async (
+    reply: unknown = REPLY,
+    again?: ReturnType<typeof api>,
+  ) => {
+    if (!again) tested();
+    const a = again ?? api();
+    if (!again) await a.handlers['bot:add'](P);
+    scheduler.s.askCall = async (o) => {
+      fs.writeFileSync(path.join(o.out, 'report.json'), JSON.stringify(reply));
+    };
+    await a.handlers['bot:ask'](P, NEW_BOT, 'Find duplicates', null);
+    await settled(a);
+    return a;
+  };
+
+  it('offers a blank bot with a face nobody has, and drafts the whole bot from one ask', async () => {
+    tested();
+    const a = api();
+    await a.handlers['bot:add'](P);
+    const blank = (await a.handlers['bot:get'](P)).making;
+    expect(blank).toMatchObject({
+      bot: { id: NEW_BOT, kind: 'custom', name: '', job: '' },
+      creature: 'puffer',
+      draft: null,
+    });
+    const b = await made(REPLY, a);
+    expect(scheduler.s.asked.at(-1)?.prompt).toContain(
+      'You help a team make a new bot.',
+    );
+    expect(scheduler.s.asked.at(-1)?.prompt).toContain('bots called "Triage"');
+    const v = await b.handlers['bot:get'](P);
+    expect(v.making).toMatchObject({
+      asId: 'duplicate-finder',
+      state: 'not-on',
+      bot: {
+        id: NEW_BOT,
+        name: 'Duplicate finder',
+        blocks: {
+          starts: 'new-work-item',
+          reads: ['work-items'],
+          writes: ['comment', 'tags'],
+          tags: ['duplicate'],
+          creature: 'puffer',
+        },
+      },
+      draft: { text: { name: 'Duplicate finder' } },
+    });
+    // Nothing of it is in the brain, and the crew is as it was.
+    expect(v.bots.map((c) => c.bot.id)).toEqual(['triage']);
+    expect(() => page('duplicate-finder')).toThrow();
+  });
+
+  it('a second ask refines the draft, and Undo of the first ask leaves no bot', async () => {
+    const a = await made();
+    scheduler.s.askCall = async (o) => {
+      fs.writeFileSync(
+        path.join(o.out, 'report.json'),
+        JSON.stringify({ ...REPLY, name: 'Double finder', note: 'Renamed.' }),
+      );
+    };
+    await a.handlers['bot:ask'](P, NEW_BOT, 'Call it Double finder', null);
+    await settled(a);
+    const prompt = scheduler.s.asked.at(-1)?.prompt ?? '';
+    expect(prompt).toContain('You help a team change one of their bots.');
+    expect(prompt).toContain('Name: Duplicate finder');
+    expect((await a.handlers['bot:get'](P)).making).toMatchObject({
+      asId: 'double-finder',
+      bot: { name: 'Double finder' },
+    });
+    await a.handlers['bot:askUndo'](P, NEW_BOT);
+    await a.handlers['bot:askUndo'](P, NEW_BOT);
+    expect((await a.handlers['bot:get'](P)).making).toMatchObject({
+      bot: { name: '' },
+      draft: { text: null },
+    });
+  });
+
+  it('adds it to the crew under an id from its name, for every colleague to tick', async () => {
+    const a = await made();
+    await expect(a.handlers['bot:addMade'](P)).resolves.toBe(
+      'duplicate-finder',
+    );
+    expect(page('duplicate-finder')).toMatchObject({
+      ok: true,
+      bot: {
+        id: 'duplicate-finder',
+        kind: 'custom',
+        name: 'Duplicate finder',
+        job: REPLY.job,
+        blocks: { tags: ['duplicate'], creature: 'puffer' },
+      },
+    });
+    const v = await a.handlers['bot:get'](P);
+    expect(v.bots.map((c) => c.bot.id).sort()).toEqual([
+      'duplicate-finder',
+      'triage',
+    ]);
+    expect(v.making).toMatchObject({ bot: { name: '' }, draft: null });
+    await expect(a.handlers['bot:addMade'](P)).rejects.toThrow(
+      BOT_REFUSALS.noDraft,
+    );
+  });
+
+  it('refuses a name the crew has, and gives a second bot of a like name its own id', async () => {
+    const a = await made({ ...REPLY, name: 'triage' });
+    await expect(a.handlers['bot:addMade'](P)).rejects.toThrow(
+      'The crew already has a bot called triage. Ask for another name first.',
+    );
+    await a.handlers['bot:draftDrop'](P, NEW_BOT);
+    const b = await made({ ...REPLY, name: 'Scope guard!' }, a);
+    await b.handlers['bot:add'](P, 'scope-guard');
+    await expect(b.handlers['bot:addMade'](P)).resolves.toBe('scope-guard-2');
+  });
+
+  it('a change by asking cannot give a bot another bot’s name either', async () => {
+    const a = await made();
+    await a.handlers['bot:addMade'](P);
+    scheduler.s.askCall = async (o) => {
+      fs.writeFileSync(
+        path.join(o.out, 'report.json'),
+        JSON.stringify({ ...REPLY, name: ' TRIAGE ', note: 'Renamed.' }),
+      );
+    };
+    await a.handlers['bot:ask'](P, 'duplicate-finder', 'Call it Triage', null);
+    await settled(a);
+    await expect(
+      a.handlers['bot:draftSave'](P, 'duplicate-finder'),
+    ).rejects.toThrow('The crew already has a bot called TRIAGE');
+  });
+
+  it('takes another face when the crew took its own meanwhile, and a run of a bot without a page is nobody’s to retry', async () => {
+    const a = await made();
+    // Scope guard has the face the draft was given.
+    await a.handlers['bot:add'](P, 'scope-guard');
+    await a.handlers['bot:addMade'](P);
+    const p = page('duplicate-finder');
+    expect(p.ok && p.bot.blocks?.creature).not.toBe('puffer');
+    expect(p.ok && p.bot.blocks?.creature).toBe('angler');
+    await expect(a.handlers['bot:retry'](P, 12, 'never-added')).rejects.toThrow(
+      BOT_REFUSALS.gone,
+    );
+  });
+
+  it('is tried as it is drafted, under the id it would get', async () => {
+    const a = await made();
+    await a.handlers['bot:try'](P, NEW_BOT, 12, true);
+    expect(scheduler.s.tries.at(-1)).toMatchObject({
+      botId: 'duplicate-finder',
+      itemId: 12,
+    });
+    expect(scheduler.s.fresh.at(-1)).toMatchObject({
+      id: 'duplicate-finder',
+      kind: 'custom',
+      name: 'Duplicate finder',
+      blocks: { tags: ['duplicate'] },
+    });
+    expect(
+      (await a.handlers['bot:get'](P)).queuedTry ?? { itemId: 12 },
+    ).toEqual({
+      itemId: 12,
+    });
+  });
+
+  it('cannot be tried or added before anything is drafted, nor saved as a change', async () => {
+    tested();
+    const a = api();
+    await a.handlers['bot:add'](P);
+    await expect(a.handlers['bot:try'](P, NEW_BOT, 12, true)).rejects.toThrow(
+      BOT_REFUSALS.noDraft,
+    );
+    await expect(a.handlers['bot:addMade'](P)).rejects.toThrow(
+      BOT_REFUSALS.noDraft,
+    );
+    await expect(a.handlers['bot:draftSave'](P, NEW_BOT)).rejects.toThrow(
+      BOT_REFUSALS.gone,
+    );
   });
 });

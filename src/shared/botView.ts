@@ -28,6 +28,8 @@ export type BotCardState = 'on' | 'off-here' | 'needs-tick' | 'not-on';
 
 export type BotCard = {
   bot: BotPage;
+  /** Of the bot that is being made (`bot.id` is `NEW_BOT`): the id it would get, which names its marks. */
+  asId?: string;
   creature: BotCreature;
   state: BotCardState;
   /** Who last changed the bot's page in the brain, and when. */
@@ -170,6 +172,11 @@ export type BotsView = {
   runs: BotRunRow[];
   /** Whose name a comment from this computer carries. */
   signedInAs: string | null;
+  /**
+   * The bot that is being made on this computer (`NEW_BOT`): as its draft has it, under the id it would get, or
+   * blank when nothing is drafted (`draft.text` null). Null when the project has no brain.
+   */
+  making: BotCard | null;
   /** The ready-made bots (`READY_BOTS`) the project does not have yet, by id. */
   addable: string[];
   /** What the Brain keeper proposes and asks, still open, oldest first. Any colleague may answer. */
