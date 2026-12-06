@@ -91,9 +91,17 @@ describe('a bot call', () => {
     expect(config.permission.task).toBe('deny');
     const edit = config.permission.edit as Record<string, string>;
     expect(edit['*']).toBe('deny');
-    expect(Object.entries(edit).filter(([, v]) => v === 'allow')).toHaveLength(
-      1,
+    // The run folder is no git folder, so OpenCode names the report by its path from the disk's root: that form is
+    // allowed beside the one from the run folder, and nothing but the out folder is.
+    const allowed = Object.entries(edit)
+      .filter(([, v]) => v === 'allow')
+      .map(([k]) => k);
+    const realOut = fs.realpathSync(out).replace(/\\/g, '/');
+    expect(allowed).toContain('../out/**');
+    expect(allowed).toContain(
+      `${realOut.replace(/^[A-Za-z]:/, '').replace(/^\/+/, '')}/**`,
     );
+    expect(allowed.every((k) => k.endsWith('out/**'))).toBe(true);
     expect(made.input).toContain('Rate it.');
   });
   it('tells when another model answered', async () => {

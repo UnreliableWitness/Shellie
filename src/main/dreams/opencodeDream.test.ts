@@ -17,6 +17,7 @@ const config = (
     dataDir?: string;
     brainWorktree?: string;
     readOnlyWorktree?: boolean;
+    plainFolder?: boolean;
     brainPagesOnly?: boolean;
   } = {},
 ) =>
@@ -426,6 +427,39 @@ describe('dreamEnv', () => {
       ['C:/Users/me/AppData/Shellie/dreams/d1/data/**'],
       'allow',
     );
+  });
+
+  it('a plain folder, not a git one: the data folder is allowed by its path from the disk root too', () => {
+    const mac = config({
+      worktree: '/u/Shellie/bots/c1/work',
+      dataDir: '/u/Shellie/bots/c1/out',
+      readOnlyWorktree: true,
+      plainFolder: true,
+    }).permission;
+    // What OpenCode asked about on 2026-12-06: the path without its leading slash.
+    expect(decide(mac, 'edit', 'u/Shellie/bots/c1/out/report.json')).toBe(
+      'allow',
+    );
+    expect(decide(mac, 'edit', 'u/Shellie/bots/c1/work/item.md')).toBe('deny');
+    expect(decide(mac, 'edit', 'u/Shellie/bots/c1/outside.json')).toBe('deny');
+    const win = config({
+      worktree: 'C:\\Users\\me\\AppData\\Shellie\\bots\\c1\\work',
+      dataDir: 'C:\\Users\\me\\AppData\\Shellie\\bots\\c1\\out',
+      readOnlyWorktree: true,
+      plainFolder: true,
+    }).permission;
+    // On the run's drive without the drive, on another drive with it.
+    for (const form of [
+      'Users/me/AppData/Shellie/bots/c1/out/**',
+      'C:/Users/me/AppData/Shellie/bots/c1/out/**',
+    ])
+      expect(win.edit).toHaveProperty([form], 'allow');
+    // A git worktree (a dream's check run) gets no such rule.
+    const dream = config({ readOnlyWorktree: true }).permission.edit as Record<
+      string,
+      string
+    >;
+    expect(Object.values(dream).filter((v) => v === 'allow')).toHaveLength(1);
   });
 
   it('refuses a data folder that is, holds or sits inside the worktree', () => {

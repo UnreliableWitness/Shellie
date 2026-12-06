@@ -100,8 +100,21 @@ function dreamPermission(
   readOnlyWorktree: boolean,
   brainWorktree?: string,
   brainPagesOnly = false,
+  /** The data folder as a plain folder's run sees it; see `plainFolder`. */
+  fromRoot: string[] = [],
 ) {
   const rel = (to: string) => slashes(pathFor(worktree).relative(worktree, to));
+  // The path from the disk's root, as `path.relative('/', file)` gives it: without the leading slash, and on Windows
+  // without the drive when the file is on the run's drive, with it when it is on another.
+  const rootRules = Object.fromEntries(
+    fromRoot.flatMap((dir) => {
+      const whole = slashes(dir).replace(/\/+$/, '');
+      return [
+        whole.replace(/^[A-Za-z]:/, '').replace(/^\/+/, ''),
+        whole.replace(/^\/+/, ''),
+      ].map((p) => [`${p}/**`, 'allow']);
+    }),
+  );
   const data = rel(dataDir);
   const abs = (dir: string) => `${slashes(dir).replace(/\/+$/, '')}/**`;
   // Every path in the worktree, then back out: a path above the worktree or on another drive. None for the check run
@@ -130,6 +143,7 @@ function dreamPermission(
       '*': 'deny',
       ...worktreeRules,
       [`${data}/**`]: 'allow',
+      ...rootRules,
       ...brainRules,
       // Last, so they win everywhere: OpenCode's own config and hook folders, at the root and at any depth.
       ...Object.fromEntries(
@@ -144,6 +158,7 @@ function dreamPermission(
     external_directory: {
       '*': 'deny',
       [abs(dataDir)]: 'allow',
+      ...Object.fromEntries(fromRoot.map((dir) => [abs(dir), 'allow'])),
       // Read by every run; written (its `wiki/` only) by the edit rules above.
       ...(brainWorktree ? { [abs(brainWorktree)]: 'allow' } : {}),
     },
@@ -214,6 +229,12 @@ export function dreamEnv(
     dataDir: string;
     /** The check run: edits only in the data folder (its report), none in the worktree or the brain worktree. */
     readOnlyWorktree?: boolean;
+    /**
+     * The worktree is a plain folder, not a git one (a bot's run folder). OpenCode then takes the disk's root as the
+     * worktree, and names a file in an edit rule by its path from there, so the data folder is allowed in that form
+     * too. Without it every write of the report was refused (seen 2026-12-06, OpenCode 1.19.3).
+     */
+    plainFolder?: boolean;
     /** The brain's worktree of the dream, beside the worktree: read, and its `wiki/` written. */
     brainWorktree?: string;
     /**
@@ -247,6 +268,8 @@ export function dreamEnv(
     o.readOnlyWorktree === true,
     brainWorktree,
     o.brainPagesOnly === true,
+    // As given too: OpenCode names the file as the model typed it, and the model reads the folder from the prompt.
+    o.plainFolder === true ? [dataDir, o.dataDir] : [],
   );
   return {
     ...base,

@@ -78,6 +78,6 @@ Write one JSON file and nothing else: the report file ${path.join(o.out, 'report
 { "result": "question", "question": "The one question." }
 \`\`\`
 
-\`lines\` is optional. When the file is written you are done.
+\`lines\` is optional. When the file is written you are done. If writing the file is refused, do not try other places or other ways: say the same JSON as your whole last message, and you are done.
 `;
 }

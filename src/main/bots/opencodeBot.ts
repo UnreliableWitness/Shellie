@@ -160,6 +160,7 @@ export async function botCall(
     worktree: o.work,
     dataDir: o.out,
     readOnlyWorktree: true,
+    plainFolder: true,
   });
   const stdout = await botProcess(d.run, cmd, env, 'OpenCode', o);
   let sessionId: string | null;
