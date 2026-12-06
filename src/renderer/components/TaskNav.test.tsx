@@ -15,6 +15,7 @@ import { allCommands } from '../commands/registry';
 import { useStore } from '../store';
 import { listedBrain } from '../test-helpers/brainFixture';
 import { withResults } from '../test-helpers/dreamFixtures';
+import { botsView } from '../test-helpers/botFixtures';
 import { installFakeApi } from '../test-helpers/fakeApi';
 import { readingBrain, readingRead } from '../test-helpers/readingFixture';
 import { type PrPulse, type PulseSnapshot } from '../../shared/pulse';
@@ -265,7 +266,7 @@ describe('the quiet nav', () => {
     }) as never;
   const forYou = () => screen.queryByRole('group', { name: 'For you' });
 
-  it('shows the palette field, Home, the tasks and New task, and of the places only Sprint, the brain and Settings', async () => {
+  it('shows the palette field, Home, the tasks and New task, and of the places only Sprint, the brain, Bots and Settings', async () => {
     installFakeApi({ 'brain:list': () => [listedBrain()] });
     useStore.setState({ connections: [conn('c1', 'Shellie')], reading: [] });
     render(<TaskNav />);
@@ -282,6 +283,41 @@ describe('the quiet nav', () => {
     for (const name of ['Week', 'Project', 'Dreams'])
       expect(screen.queryByRole('button', { name })).toBeNull();
     expect(within(forYou()!).queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('has a Bots line below the brain that says when a bot is working here', async () => {
+    installFakeApi({
+      'brain:list': () => [listedBrain()],
+      'bot:get': () =>
+        botsView({
+          running: {
+            runId: 'r2',
+            botId: 'triage',
+            itemId: 418,
+            itemTitle: 'Export fails',
+            startedAt: new Date().toISOString(),
+            kind: 'run',
+            step: null,
+          },
+        }),
+    });
+    useStore.setState({
+      connections: [conn('c1', 'Shellie')],
+      connectionId: 'c1',
+      reading: [],
+    });
+    render(<TaskNav />);
+    const line = await screen.findByRole('button', {
+      name: 'Bots, working on #418',
+    });
+    expect(within(line).getByText('Working')).toBeInTheDocument();
+    const brain = await screen.findByRole('button', { name: 'Acme' });
+    expect(
+      brain.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await userEvent.click(line);
+    expect(useStore.getState().screen).toEqual({ kind: 'bots' });
+    expect(line).toHaveAttribute('aria-current', 'page');
   });
 
   it('shows the project switcher only with a second project', () => {

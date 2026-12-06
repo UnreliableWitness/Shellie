@@ -7,6 +7,7 @@ import {
 } from '../../test-helpers/botFixtures';
 import {
   limitWords,
+  navMark,
   nowLine,
   outcomeWords,
   placeLine,
@@ -300,5 +301,27 @@ describe('the bots in a line of Home’s places', () => {
     expect(placeLine(botsView({ off: 'Another model answered' }))).toBe(
       'Switched off here',
     );
+  });
+});
+
+describe('the Bots line in the left bar', () => {
+  it('says working, waits for you, or off here; nothing when all is quiet', () => {
+    expect(navMark(null)).toBeNull();
+    expect(navMark(botsView())).toBeNull();
+    expect(navMark(botsView({ running }))).toEqual({
+      kind: 'work',
+      text: 'Working',
+      note: 'working on #418',
+    });
+    expect(
+      navMark(botsView({ bots: [botCard({ state: 'needs-tick' })] })),
+    ).toEqual({ kind: 'wait', text: '', note: 'something waits for you' });
+    expect(navMark(botsOff())).toEqual({
+      kind: 'off',
+      text: 'Off here',
+      note: 'off on this computer',
+    });
+    // A project without bots has nothing to be off.
+    expect(navMark(botsOff({ bots: [] }))).toBeNull();
   });
 });

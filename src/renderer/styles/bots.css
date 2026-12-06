@@ -102,29 +102,95 @@
   margin-top: 10px;
 }
 
-/* In a narrow place (a fact tile) the words keep a readable width and the action goes under them. */
-.bot-fact .bot-line {
-  flex-wrap: wrap;
+/* The Bots page, top: how things stand now, then three tiles. */
+.bots-now {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
-.bot-fact .bot-line-words {
-  flex-basis: 12em;
+.bot-strip {
+  padding: 12px 16px;
 }
-
-/* The four facts on the Bots page. */
-.bot-facts {
+.bot-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
 }
-.bot-fact {
+.bot-stat {
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 16px;
   min-width: 0;
-  border-right: 1px solid var(--line);
 }
-.bot-fact:last-child {
-  border-right: 0;
+.bot-stat-big {
+  font-size: 17px;
+  font-weight: 600;
+}
+.bot-stat-here {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.bot-meter {
+  display: block;
+  height: 6px;
+  margin: 4px 0;
+  border-radius: 3px;
+  background: var(--bg-selected);
+  overflow: hidden;
+}
+.bot-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--series-1);
+}
+.bot-meter.is-full > span {
+  background: var(--warn);
+}
+.bot-week {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.bot-days {
+  flex: 1;
+  display: flex;
+  gap: 5px;
+  min-width: 0;
+}
+.bot-day {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+.bot-day-bars {
+  height: 42px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 2px;
+}
+.bot-day-bars > span {
+  border-radius: 2px;
+  background: var(--series-1);
+}
+.bot-day-bars > .is-failed {
+  background: var(--warn);
+}
+.bot-day-bars > .is-none {
+  background: var(--bg-selected);
+}
+.bot-day-name {
+  font-size: 10px;
+  color: var(--muted);
+  text-align: center;
 }
 .bot-waits {
   display: flex;
@@ -133,16 +199,72 @@
   padding: 14px 16px;
 }
 
-/* A bot on the Bots page. */
+/* The crew: a card a bot, as many as the project has. */
+.bot-crew {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 16px;
+}
 .bot-card {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 16px 20px;
-  padding: 16px;
+  flex-direction: column;
+  padding: 0;
+  border: 0;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  min-width: 0;
+}
+.bot-card:hover {
+  background: var(--btn-hover);
+}
+.bot-card.is-working {
+  outline: 1px solid var(--green);
+  outline-offset: -1px;
+}
+.bot-card-top {
+  display: flex;
+  gap: 14px;
+  padding: 16px 16px 12px;
+}
+/* The creature on a soft round ground in the kind's own colour. */
+.bot-face {
+  flex: none;
+  align-self: flex-start;
+  display: flex;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 50% 40%,
+    color-mix(in srgb, var(--face, var(--series-1)) 26%, transparent),
+    color-mix(in srgb, var(--face, var(--series-1)) 6%, transparent) 72%
+  );
+}
+.bot-face .bot-avatar {
+  background: none;
+}
+.bot-face.is-puffer {
+  --face: var(--series-4);
+}
+.bot-face.is-angler {
+  --face: var(--series-7);
+}
+.bot-face.is-jelly {
+  --face: var(--series-5);
+}
+.bot-face.is-snail {
+  --face: var(--series-3);
+}
+.bot-face.is-crab {
+  --face: var(--series-2);
+}
+.bot-face.is-shrimp {
+  --face: var(--series-8);
+}
+.bot-face.is-seahorse {
+  --face: var(--series-6);
 }
 .bot-card-words {
-  flex: 3 1 320px;
+  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -150,13 +272,84 @@
 }
 .bot-card-name {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 4px 10px;
   font-weight: 600;
   font-size: 15px;
 }
-.bot-card-week {
-  flex: 1 1 170px;
+.bot-card-name .tag {
+  font-weight: 400;
+}
+.bot-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding: 9px 16px;
+  border-top: 1px solid var(--line);
+}
+.bot-pulse {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+  animation: bot-pulse 1.6s ease-in-out infinite;
+}
+@keyframes bot-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* Which runs the list shows. */
+.bot-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.bot-filter {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 13px;
+  background: none;
+  color: var(--text);
+  font-size: 12px;
+}
+.bot-filter:hover {
+  background: var(--bg-hover);
+}
+.bot-filter[aria-pressed='true'] {
+  border-color: transparent;
+  background: var(--bg-selected);
+  font-weight: 600;
+}
+/* How a run ended: a ring that is green when posted, amber when failed, grey otherwise, pulsing while it runs. */
+.bot-mark {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 10px;
+  border-radius: 50%;
+  background: var(--muted);
+  vertical-align: middle;
+}
+.bot-mark.is-posted {
+  background: var(--green);
+}
+.bot-mark.is-failed {
+  background: var(--warn);
+}
+.bot-mark.is-running {
+  background: var(--green);
+  animation: bot-pulse 1.6s ease-in-out infinite;
+}
+.bot-run-item .bot-avatar {
+  margin-right: 8px;
+  vertical-align: middle;
 }
 
 /* Runs. */

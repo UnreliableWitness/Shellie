@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import type { BotRisk, BotSize } from '../../../shared/botTags';
 import type { BotAction, BotLine } from './botWords';
 
@@ -53,25 +52,6 @@ export function BotStateLine({
           {a.label}
         </button>
       )}
-    </div>
-  );
-}
-
-/** A labelled fact: small label, the fact, a muted line under it. */
-export function BotFact({
-  label,
-  children,
-  sub,
-}: {
-  label: string;
-  children: ReactNode;
-  sub?: ReactNode;
-}) {
-  return (
-    <div className="bot-fact">
-      <span className="muted small">{label}</span>
-      <span>{children}</span>
-      {sub && <span className="muted small">{sub}</span>}
     </div>
   );
 }

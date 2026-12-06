@@ -18,7 +18,7 @@ import { activateProject, PROJECT_ID } from '../test-helpers/project';
 import { BotRunScreen } from './BotRunScreen';
 import { BotScreen } from './BotScreen';
 import { BotSetupScreen } from './BotSetupScreen';
-import { BotsScreen } from './BotsScreen';
+import { BotsScreen, weekDays } from './BotsScreen';
 import { BotTryScreen } from './BotTryScreen';
 import { BotsBand } from './project/BotsBand';
 
@@ -198,7 +198,19 @@ describe('the Bots page', () => {
     expect(
       await within(now).findByText('Anna’s Shellie is triaging #418'),
     ).toBeVisible();
-    expect(screen.getByText('Nothing waits for you.')).toBeVisible();
+    expect(
+      screen.queryByRole('region', { name: 'Waiting for you' }),
+    ).toBeNull();
+    // The crew: a card a bot, which opens the bot.
+    const crew = screen.getByRole('region', { name: 'The crew' });
+    expect(within(crew).getByText('On here')).toBeVisible();
+    // Failed and This computer can be picked; one bot needs no chip of its own.
+    const show = screen.getByRole('group', { name: 'Show' });
+    expect(
+      within(show)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['All', 'Failed', 'This computer']);
 
     const rows = within(screen.getByRole('table')).getAllByRole('row').slice(1);
     expect(
@@ -219,8 +231,17 @@ describe('the Bots page', () => {
 
     await userEvent.click(within(rows[3]).getByRole('button'));
     expect(went()).toEqual({ kind: 'bot-run', itemId: 415 });
+    expect(within(rows[2]).getByRole('img', { name: 'Failed' })).toBeVisible();
+    expect(within(rows[3]).getByRole('img', { name: 'Posted' })).toBeVisible();
     await userEvent.click(within(rows[1]).getByRole('button'));
     expect(went()).toEqual({ kind: 'bot-run', runId: 'r1' });
+
+    await userEvent.click(within(show).getByRole('button', { name: 'Failed' }));
+    expect(
+      within(screen.getByRole('table')).getAllByRole('row').slice(1),
+    ).toHaveLength(1);
+    await userEvent.click(within(crew).getByRole('button', { name: /Triage/ }));
+    expect(went()).toEqual({ kind: 'bot', botId: 'triage' });
   });
 
   it('gives a failed item to the bots again', async () => {
@@ -359,6 +380,11 @@ describe('the Bots page', () => {
     render(<BotsScreen />);
     expect(await screen.findByText('Triaging #418')).toBeVisible();
     expect(screen.getByText('since 09:41')).toBeVisible();
+    const card = within(
+      screen.getByRole('region', { name: 'The crew' }),
+    ).getByRole('button', { name: /Triage/ });
+    expect(within(card).getByText('Working')).toBeVisible();
+    expect(within(card).getByText('Working on #418')).toBeVisible();
     act(() =>
       api.emit('bot:progress', {
         project: P,
@@ -1330,5 +1356,40 @@ describe('one run', () => {
         'No comment that ends with “Triage, by Shellie”.',
       ),
     ).toBeVisible();
+  });
+});
+
+describe('the week on the Bots page', () => {
+  it('counts posted and failed runs a day for seven days, today last; tries are left out', () => {
+    const now = new Date(2026, 11, 6, 12);
+    const on = (day: number) => new Date(2026, 11, day, 9).toISOString();
+    const week = weekDays(
+      [
+        botRow({ startedAt: on(6) }),
+        botRow({ startedAt: on(6), outcome: 'failed' }),
+        botRow({ startedAt: on(4), outcome: 'tried' }),
+        botRow({ startedAt: on(30 - 31), outcome: 'posted' }),
+        botRow({ startedAt: on(1) }),
+      ],
+      now,
+    );
+    expect(week.map((d) => d.day)).toEqual([
+      'Mon',
+      'Tue',
+      'Wed',
+      'Thu',
+      'Fri',
+      'Sat',
+      'Sun',
+    ]);
+    expect(week.map((d) => [d.posted, d.failed])).toEqual([
+      [0, 0],
+      [1, 0],
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [1, 1],
+    ]);
   });
 });

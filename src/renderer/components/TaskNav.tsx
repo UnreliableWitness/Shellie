@@ -2,6 +2,7 @@ import {
   Add16Regular,
   Add20Regular,
   ArrowSprint20Regular,
+  Bot20Regular,
   Brain20Regular,
   CheckmarkCircle12Filled,
   CheckmarkCircle16Regular,
@@ -60,6 +61,8 @@ import { clampNavWidth, NAV_WIDTH } from '../uiPrefs';
 import { DreamNavStatus } from './dreams/DreamNavStatus';
 import { waitingCount } from './dreams/dreamWords';
 import { useDreamsState } from './dreams/useDreams';
+import { navMark } from './bots/botWords';
+import { useBots } from './bots/useBots';
 import { usePlaceCommands } from './PlaceCommands';
 import { railTag } from './railTag';
 import { useNarrowWindow } from '../hooks/useNarrowWindow';
@@ -445,6 +448,7 @@ function NavItem({
   dot = false,
   note,
   oneLine = false,
+  trail,
   onClick,
 }: {
   icon: ReactNode;
@@ -457,6 +461,8 @@ function NavItem({
   note?: string;
   /** The label is cut to one line: its whole text shows on hover. */
   oneLine?: boolean;
+  /** A few words at the item's right edge, in place of the dot; `note` says them to a screen reader. */
+  trail?: ReactNode;
   onClick: () => void;
 }) {
   const named = note ? `${label}, ${note}` : label;
@@ -475,8 +481,41 @@ function NavItem({
           {label}
         </span>
       )}
-      {(dot || note) && <span className="navitem-dot" aria-hidden="true" />}
+      {trail && !rail ? (
+        <span className="navitem-trail" aria-hidden="true">
+          {trail}
+        </span>
+      ) : (
+        (dot || note) && <span className="navitem-dot" aria-hidden="true" />
+      )}
     </button>
+  );
+}
+
+/** The project's bots: one line below the brain, which says when a bot works here or something waits for you. */
+function BotsItem({ rail }: { rail: boolean }) {
+  const go = useStore((s) => s.go);
+  const kind = useStore((s) => s.screen.kind);
+  const mark = navMark(useBots());
+  return (
+    <NavItem
+      icon={<Bot20Regular aria-hidden="true" />}
+      label="Bots"
+      rail={rail}
+      current={kind === 'bots' || kind.startsWith('bot-') || kind === 'bot'}
+      note={mark?.note}
+      trail={
+        mark?.kind === 'work' ? (
+          <span className="navitem-work">
+            <span className="bot-pulse" />
+            {mark.text}
+          </span>
+        ) : mark?.kind === 'off' ? (
+          mark.text
+        ) : undefined
+      }
+      onClick={() => go({ kind: 'bots' })}
+    />
   );
 }
 
@@ -759,6 +798,7 @@ export function TaskNav() {
           onClick={() => go({ kind: 'brain', brainId: b.id })}
         />
       ))}
+      {connections.length > 0 && <BotsItem rail={rail} />}
       {/* The list and, over its foot, the For you block: one box, so the block takes no height from the list. */}
       <div className="leftnav-main">
         <div className="leftnav-scroll">

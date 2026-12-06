@@ -1,16 +1,13 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import type { BotKind } from '../../shared/bots';
 import type { BotsView, BotTeam } from '../../shared/botView';
 import type { BotRisk, BotSize } from '../../shared/botTags';
 import { api } from '../api';
 import { BotAvatar } from '../components/bots/BotAvatar';
-import {
-  BotFact,
-  BotStateLine,
-  ItemId,
-  RiskTags,
-} from '../components/bots/BotBits';
+import { BotStateLine, ItemId, RiskTags } from '../components/bots/BotBits';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
 import {
+  BOT_CHIP,
   nowLine,
   outcomeWords,
   shellieOf,
@@ -23,15 +20,8 @@ import {
 import { useBotActions } from '../components/bots/useBotActions';
 import { useBotsState, useBotTeam } from '../components/bots/useBots';
 import { PageHeader } from '../components/ui';
-import { compact, dateTime } from '../format';
+import { compact, dateTime, plural } from '../format';
 import { useStore, type Screen } from '../store';
-
-const CHIP = {
-  on: 'On here',
-  'off-here': 'Off here',
-  'needs-tick': 'Waits for your tick',
-  'not-on': 'Not on here',
-} as const;
 
 type Row = {
   key: string;
@@ -46,6 +36,9 @@ type Row = {
   tokens: number | null;
   open: Screen | null;
   retry: boolean;
+  /** The bot that ran; null for a colleague's computer, where Azure DevOps does not say which. */
+  botId: string | null;
+  running: boolean;
 };
 
 /** This computer's runs and what Azure DevOps shows of colleagues' computers, newest first, an item once. */
@@ -63,6 +56,8 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
     tokens: r.tokens,
     open: r.outcome === 'running' ? null : { kind: 'bot-run', runId: r.id },
     retry: r.outcome === 'failed',
+    botId: r.botId,
+    running: r.outcome === 'running',
   }));
   const posted = new Set(
     v.runs.filter((r) => r.outcome === 'posted').map((r) => r.itemId),
@@ -81,6 +76,8 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
       tokens: null,
       open: null,
       retry: false,
+      botId: null,
+      running: true,
     })),
     ...(team?.triaged ?? [])
       .filter((t) => !posted.has(t.itemId))
@@ -97,9 +94,75 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
         tokens: null,
         open: { kind: 'bot-run', itemId: t.itemId } as Screen,
         retry: false,
+        botId: null,
+        running: false,
       })),
   ];
   return [...mine, ...theirs].sort((a, b) => b.at.localeCompare(a.at));
+}
+
+/** What each kind of bot does, in one line on its card. */
+const KIND_DOES: Record<BotKind, string> = {
+  triage:
+    'Reads each new work item against the brain and the code, and says what it found in one comment.',
+};
+
+const DAY_MS = 24 * 60 * 60_000;
+const dayKey = (d: Date): string =>
+  `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+
+/** This computer's runs of the last seven days, a day each, oldest first; tries and stopped runs are left out. */
+export function weekDays(
+  runs: BotsView['runs'],
+  now: Date,
+): { key: string; day: string; posted: number; failed: number }[] {
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(now.getTime() - (6 - i) * DAY_MS);
+    return {
+      key: dayKey(d),
+      day: d.toLocaleDateString('en-US', { weekday: 'short' }),
+      posted: 0,
+      failed: 0,
+    };
+  });
+  for (const r of runs) {
+    const day = days.find((d) => d.key === dayKey(new Date(r.startedAt)));
+    if (!day) continue;
+    if (r.outcome === 'posted') day.posted += 1;
+    else if (r.outcome === 'failed') day.failed += 1;
+  }
+  return days;
+}
+
+const BAR_PX = 36;
+/** A bar's height: the busiest day fills the tile, a day with nothing keeps a hairline. */
+const barPx = (n: number, top: number): number =>
+  n === 0 ? 2 : Math.max(4, Math.round((n / Math.max(top, 1)) * BAR_PX));
+
+/** "1 bot · working", "3 bots · 1 waits for your tick". */
+function crewLine(v: BotsView): string {
+  const ticks = v.bots.filter((b) => b.state === 'needs-tick').length;
+  return [
+    plural(v.bots.length, 'bot'),
+    v.running?.kind === 'run' ? 'one is working' : null,
+    ticks > 0
+      ? `${ticks} ${ticks === 1 ? 'waits' : 'wait'} for your tick`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** How a run ended, as a mark before its row. */
+function RunMark({ row }: { row: Row }) {
+  const [cls, label] = row.failed
+    ? ['is-failed', 'Failed']
+    : row.running
+      ? ['is-running', 'Running']
+      : row.said
+        ? ['is-other', 'Not posted']
+        : ['is-posted', 'Posted'];
+  return <span className={`bot-mark ${cls}`} role="img" aria-label={label} />;
 }
 
 /** Bots: the project's bots, on this computer and across the team (board 1). */
@@ -111,6 +174,11 @@ export function BotsScreen() {
   );
   const { act, run, busy, error } = useBotActions(project);
   const rows = useMemo(() => (view ? runRows(view, team) : []), [view, team]);
+  const [show, setShow] = useState('all');
+  const week = useMemo(
+    () => weekDays(view?.runs ?? [], new Date()),
+    [view?.runs],
+  );
   const back = <BotBack to={{ kind: 'project' }} label="Project" />;
   if (project === null || view === null)
     return (
@@ -121,6 +189,37 @@ export function BotsScreen() {
   const waits = waitingForYou(view);
   const here = thisComputer(view);
   const crew = theTeam(view);
+  const weekRuns = week.reduce((n, d) => n + d.posted + d.failed, 0);
+  const weekFailed = week.reduce((n, d) => n + d.failed, 0);
+  const weekTop = Math.max(...week.map((d) => d.posted + d.failed));
+  const limit = view.usage.limit;
+  const meter =
+    limit.kind === 'tokens' && limit.perDay > 0
+      ? view.usage.tokens / limit.perDay
+      : null;
+  const creatureOf = (botId: string | null) =>
+    (view.bots.find((b) => b.bot.id === botId) ?? view.bots[0])?.creature;
+  // One chip per bot only when there is more than one; "Failed" only when something did.
+  const filters = [
+    { id: 'all', label: 'All' },
+    ...(view.bots.length > 1
+      ? view.bots.map((b) => ({ id: `bot:${b.bot.id}`, label: b.bot.name }))
+      : []),
+    ...(rows.some((r) => r.failed) ? [{ id: 'failed', label: 'Failed' }] : []),
+    ...(rows.some((r) => r.ranOn !== 'This computer')
+      ? [{ id: 'here', label: 'This computer' }]
+      : []),
+  ];
+  const picked = filters.some((f) => f.id === show) ? show : 'all';
+  const shown = rows.filter((r) =>
+    picked === 'all'
+      ? true
+      : picked === 'failed'
+        ? r.failed
+        : picked === 'here'
+          ? r.ranOn === 'This computer'
+          : r.botId === picked.slice(4),
+  );
   return (
     <div className="page bots">
       <PageHeader
@@ -173,30 +272,78 @@ export function BotsScreen() {
             {error}
           </p>
         )}
-        <section className="card bot-facts" aria-label="Now">
-          <BotFact label="This computer" sub={here.sub}>
-            {here.text}
-          </BotFact>
-          <BotFact
-            label="Today, here"
-            sub="the bots’ own limit · dreaming has its own"
-          >
-            {usageWords(view)}
-          </BotFact>
-          <BotFact label="The team" sub={crew.sub}>
-            {crew.text}
-          </BotFact>
-          <div className="bot-fact">
-            <span className="muted small">Now</span>
+        <section aria-label="Now" className="bots-now">
+          <div className="card bot-strip">
             <BotStateLine line={now} onAction={act} busy={busy} />
+          </div>
+          <div className="bot-tiles">
+            <div className="card bot-stat">
+              <span className="muted small">Today, on this computer</span>
+              <span className="bot-stat-big">{usageWords(view)}</span>
+              {meter !== null && (
+                <span
+                  className={`bot-meter${meter >= 1 ? ' is-full' : ''}`}
+                  aria-hidden="true"
+                >
+                  <span style={{ width: `${Math.min(1, meter) * 100}%` }} />
+                </span>
+              )}
+              <span className="muted small">
+                the bots&rsquo; own limit · dreaming has its own
+              </span>
+              <span className="bot-stat-here">
+                <span className="muted small">This computer</span>
+                <span>{here.text}</span>
+                <span className="muted small">{here.sub}</span>
+              </span>
+            </div>
+            <div className="card bot-stat">
+              <span className="muted small">This week, on this computer</span>
+              <div className="bot-week">
+                <span className="bot-stat-big">{plural(weekRuns, 'run')}</span>
+                <span
+                  className="bot-days"
+                  role="img"
+                  aria-label={`Runs a day: ${week.map((d) => `${d.day} ${d.posted + d.failed}`).join(', ')}`}
+                >
+                  {week.map((d) => (
+                    <span key={d.key} className="bot-day">
+                      <span className="bot-day-bars">
+                        {d.failed > 0 && (
+                          <span
+                            className="is-failed"
+                            style={{ height: barPx(d.failed, weekTop) }}
+                          />
+                        )}
+                        <span
+                          className={d.posted > 0 ? undefined : 'is-none'}
+                          style={{ height: barPx(d.posted, weekTop) }}
+                        />
+                      </span>
+                      <span className="bot-day-name">{d.day}</span>
+                    </span>
+                  ))}
+                </span>
+              </div>
+              <span className="muted small">
+                {weekFailed > 0
+                  ? `${weekFailed} failed`
+                  : weekRuns > 0
+                    ? 'none failed'
+                    : 'nothing ran here this week'}
+              </span>
+            </div>
+            <div className="card bot-stat">
+              <span className="muted small">The team</span>
+              <span className="bot-stat-big">{crew.text}</span>
+              <span className="muted small">{crew.sub}</span>
+            </div>
           </div>
         </section>
 
-        <section aria-label="Waiting for you" className="bots-section">
-          <h2 className="home-band-title">Waiting for you</h2>
-          {waits.length === 0 ? (
-            <p className="muted">Nothing waits for you.</p>
-          ) : (
+        {waits.length > 0 && (
+          <section aria-label="Waiting for you" className="bots-section">
+            <h2 className="home-band-title">Waiting for you</h2>
             <div className="card bot-waits">
               {waits.map((w) => (
                 <BotStateLine
@@ -207,55 +354,63 @@ export function BotsScreen() {
                 />
               ))}
             </div>
-          )}
-        </section>
+          </section>
+        )}
 
-        <section aria-label="Bots" className="bots-section">
-          <h2 className="home-band-title">Bots</h2>
-          {view.bots.length === 0 ? (
-            <div className="card bot-waits">
-              <BotStateLine line={now} onAction={act} busy={busy} />
+        {view.bots.length > 0 && (
+          <section aria-label="The crew" className="bots-section">
+            <div className="home-band-head">
+              <h2 className="home-band-title">The crew</h2>
+              <span className="muted small">{crewLine(view)}</span>
             </div>
-          ) : (
-            view.bots.map((b) => (
-              <div key={b.bot.id} className="card bot-card">
-                <BotAvatar
-                  creature={b.creature}
-                  size={64}
-                  dim={b.state !== 'on'}
-                />
-                <div className="bot-card-words">
-                  <span className="bot-card-name">
-                    {b.bot.name}
-                    <span
-                      className={`tag ${b.state === 'on' ? 'tag-green' : b.state === 'needs-tick' ? 'tag-warn' : 'tag-muted'}`}
-                    >
-                      {CHIP[b.state]}
+            <div className="bot-crew">
+              {view.bots.map((b) => {
+                const working = view.running?.botId === b.bot.id;
+                return (
+                  <button
+                    key={b.bot.id}
+                    type="button"
+                    className={`card bot-card${working ? ' is-working' : ''}`}
+                    onClick={() => go({ kind: 'bot', botId: b.bot.id })}
+                  >
+                    <span className="bot-card-top">
+                      <span className={`bot-face is-${b.creature}`}>
+                        <BotAvatar
+                          creature={b.creature}
+                          size={64}
+                          dim={b.state !== 'on'}
+                        />
+                      </span>
+                      <span className="bot-card-words">
+                        <span className="bot-card-name">
+                          {b.bot.name}
+                          <span
+                            className={`tag ${working || b.state === 'on' ? 'tag-green' : b.state === 'needs-tick' ? 'tag-warn' : 'tag-muted'}`}
+                          >
+                            {working ? 'Working' : BOT_CHIP[b.state]}
+                          </span>
+                        </span>
+                        <span className="muted small">
+                          {KIND_DOES[b.bot.kind]}
+                        </span>
+                      </span>
                     </span>
-                  </span>
-                  <span>
-                    Reads each new work item against the brain and the code, and
-                    says what it found in one comment.
-                  </span>
-                  <span className="muted small">
-                    Starts when a work item is new · writes one comment and
-                    three tags · changes nothing else
-                  </span>
-                </div>
-                <span className="muted small bot-card-week">
-                  {weekWords(b.week)}
-                </span>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => go({ kind: 'bot', botId: b.bot.id })}
-                >
-                  Open
-                </button>
-              </div>
-            ))
-          )}
-        </section>
+                    <span className="bot-card-foot small">
+                      {working && view.running ? (
+                        <>
+                          <span className="bot-pulse" aria-hidden="true" />
+                          Working on #{view.running.itemId}
+                        </>
+                      ) : (
+                        <span className="muted">{weekWords(b.week)}</span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {(view.bots.length > 0 || view.runs.length > 0) && (
           <section aria-label="Runs" className="bots-section">
@@ -271,9 +426,26 @@ export function BotsScreen() {
                 did. These are this computer&rsquo;s runs.
               </p>
             )}
-            {rows.length === 0 ? (
+            {filters.length > 2 && (
+              <div className="bot-filters" role="group" aria-label="Show">
+                {filters.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    className="bot-filter"
+                    aria-pressed={picked === f.id}
+                    onClick={() => setShow(f.id)}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {shown.length === 0 ? (
               <p className="muted">
-                No runs yet. A bot starts when a work item is new.
+                {rows.length === 0
+                  ? 'No runs yet. A bot starts when a work item is new.'
+                  : 'No runs like that.'}
               </p>
             ) : (
               <table className="card bot-runs">
@@ -289,10 +461,17 @@ export function BotsScreen() {
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((r) => (
+                  {shown.map((r) => (
                     <tr key={r.key}>
                       <td className="muted small">{dateTime(r.at)}</td>
                       <td className="bot-run-item">
+                        <RunMark row={r} />
+                        {creatureOf(r.botId) && (
+                          <BotAvatar
+                            creature={creatureOf(r.botId)!}
+                            size={24}
+                          />
+                        )}
                         {r.open ? (
                           <button
                             type="button"

@@ -92,6 +92,24 @@ export function placeLine(v: BotsView): string {
   return first ? BOT_CHIP[first.state] : 'None yet';
 }
 
+/** What the Bots line in the left bar shows beside its name; null when all is quiet. `note` finishes "Bots, …". */
+export function navMark(
+  v: BotsView | null,
+): { kind: 'work' | 'wait' | 'off'; text: string; note: string } | null {
+  if (!v) return null;
+  if (v.running)
+    return {
+      kind: 'work',
+      text: 'Working',
+      note: `working on ${item(v.running.itemId)}`,
+    };
+  if (waitingForYou(v).length > 0)
+    return { kind: 'wait', text: '', note: 'something waits for you' };
+  if (v.bots.length > 0 && !v.settings.enabled)
+    return { kind: 'off', text: 'Off here', note: 'off on this computer' };
+  return null;
+}
+
 /** The one line that says how the project's bots are doing on this computer now (board 7's words). */
 export function nowLine(v: BotsView, team: BotTeam | null): BotLine {
   if (v.running) {
