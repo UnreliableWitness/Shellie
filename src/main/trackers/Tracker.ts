@@ -52,6 +52,7 @@ export interface Tracker {
   isNewestBuild: AdoClient['isNewestBuild'];
   failedBuildSteps: AdoClient['failedBuildSteps'];
   buildLog: AdoClient['buildLog'];
+  pipelineFile: AdoClient['pipelineFile'];
   createRef: AdoClient['createRef'];
   refsUnder: AdoClient['refsUnder'];
 }

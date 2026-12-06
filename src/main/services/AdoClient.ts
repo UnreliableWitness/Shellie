@@ -1799,6 +1799,19 @@ export class AdoClient {
     return data.value?.[0]?.id === o.buildId;
   }
 
+  /** The file a pipeline is defined in, as its repository has it; null when Azure DevOps names none. */
+  async pipelineFile(
+    project: string,
+    pipelineId: number,
+  ): Promise<string | null> {
+    const data = await this.request<{ process?: Json }>(
+      `/${encodeURIComponent(project)}/_apis/build/definitions/${pipelineId}?${API}`,
+      {},
+      { build: true },
+    );
+    return str(data.process?.yamlFilename) ?? null;
+  }
+
   /** The steps of a build that failed, in the order they ran. */
   async failedBuildSteps(
     project: string,

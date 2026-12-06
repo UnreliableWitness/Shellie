@@ -85,6 +85,8 @@ export class AzureDevOpsTracker implements Tracker {
   failedBuildSteps: Tracker['failedBuildSteps'] = (...a) =>
     this.client.failedBuildSteps(...a);
   buildLog: Tracker['buildLog'] = (...a) => this.client.buildLog(...a);
+  pipelineFile: Tracker['pipelineFile'] = (...a) =>
+    this.client.pipelineFile(...a);
   createRef: Tracker['createRef'] = (...a) => this.client.createRef(...a);
   refsUnder: Tracker['refsUnder'] = (...a) => this.client.refsUnder(...a);
 }
