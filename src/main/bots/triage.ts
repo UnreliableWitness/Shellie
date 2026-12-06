@@ -23,7 +23,12 @@ import type { BotRun, BotStore } from './BotStore';
 import { BotCallFailed } from './opencodeBot';
 import type { RunFolder } from './prepare';
 import { triagePrompt } from './prompt';
-import { checkReport, readReport, type CheckedReport } from './report';
+import {
+  checkReport,
+  readReport,
+  reportSaid,
+  type CheckedReport,
+} from './report';
 
 /**
  * One triage of one work item, from claim to tags. Azure DevOps is the only thing the colleagues' computers share,
@@ -281,6 +286,8 @@ async function work(
     recent,
     signal: o.signal,
   });
+  /** The last report the agent said instead of wrote; only used when it wrote no file. */
+  let said: unknown = null;
   const called = await d.call({
     runId,
     model: o.model,
@@ -293,11 +300,15 @@ async function work(
     }),
     timeoutMs: RUN_TIMEOUT_MS,
     signal: o.signal,
-    ...(d.onLine ? { onLine: (line: string) => d.onLine?.(runId, line) } : {}),
+    onLine: (line: string) => {
+      said = reportSaid(line) ?? said;
+      d.onLine?.(runId, line);
+    },
   });
   await d.store.finish(o.project, runId, { sessionId: called.sessionId });
   if (called.others.length > 0) throw new SetupFailure(WRONG_MODEL);
-  const report = checkReport(await readReport(folder.out), {
+  const written = await readReport(folder.out);
+  const report = checkReport(written ?? said, {
     itemId: o.itemId,
     hasPage: folder.hasPage,
     fileLines: folder.fileLines,
@@ -306,6 +317,8 @@ async function work(
   if ('failed' in report)
     throw new ItemFailure(`The bot handed back ${report.failed}`);
   const notes = [...folder.notes];
+  if (written === null)
+    notes.push('The bot said its report instead of writing the file');
   if (report.dropped > 0)
     notes.push(
       `${report.dropped} ${report.dropped === 1 ? 'line was' : 'lines were'} left out: they pointed at something that is not there`,

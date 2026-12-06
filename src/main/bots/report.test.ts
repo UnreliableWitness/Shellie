@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { checkReport, readReport } from './report';
+import { checkReport, readReport, reportSaid } from './report';
 
 const world = {
   itemId: 7,
@@ -120,5 +120,43 @@ describe('reading the report file', () => {
     await fs.writeFile(path.join(dir, 'report.json'), '{"size":"s"}');
     expect(await readReport(dir)).toEqual({ size: 's' });
     await fs.rm(dir, { recursive: true, force: true });
+  });
+});
+
+describe('a report said instead of written', () => {
+  const report = { size: 'm', risk: 'low', summary: 'A "quoted" thing.' };
+  const fenced = `Here it is:\n\n\`\`\`json\n${JSON.stringify(report, null, 2)}\n\`\`\``;
+  const opencode = (text: string) =>
+    JSON.stringify({
+      type: 'text',
+      sessionID: 's',
+      part: { type: 'text', text },
+    });
+  const claude = (text: string) =>
+    JSON.stringify({
+      type: 'assistant',
+      message: { content: [{ type: 'tool_use' }, { type: 'text', text }] },
+    });
+
+  it('is found in the text OpenCode or Claude Code printed, fenced or bare', () => {
+    expect(reportSaid(opencode(fenced))).toEqual(report);
+    expect(reportSaid(claude(fenced))).toEqual(report);
+    expect(reportSaid(opencode(JSON.stringify(report)))).toEqual(report);
+    expect(
+      reportSaid(JSON.stringify({ type: 'result', result: fenced })),
+    ).toEqual(report);
+  });
+
+  it('is nothing for other lines, other text and other JSON', () => {
+    for (const line of [
+      'not json',
+      opencode('I will read the brain first.'),
+      opencode('```json\n{"size":\n```'),
+      opencode('```json\n{"files":["a"]}\n```'),
+      opencode('```json\n[1,2]\n```'),
+      JSON.stringify({ type: 'tool_use', part: { text: fenced } }),
+      JSON.stringify({ type: 'step_finish', part: { tokens: { total: 1 } } }),
+    ])
+      expect(reportSaid(line)).toBeNull();
   });
 });

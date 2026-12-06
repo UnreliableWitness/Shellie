@@ -123,3 +123,47 @@ export async function readReport(outDir: string): Promise<unknown> {
     return null;
   }
 }
+
+/** The text of one line an agent printed: OpenCode's text parts, Claude Code's messages and its result. */
+function saidIn(line: string): string[] {
+  let l: Record<string, unknown> | null;
+  try {
+    l = obj(JSON.parse(line));
+  } catch {
+    return [];
+  }
+  if (!l) return [];
+  if (l.type === 'text') return [text(obj(l.part)?.text) ?? ''];
+  if (l.type === 'result') return [text(l.result) ?? ''];
+  if (l.type !== 'assistant') return [];
+  const content = obj(l.message)?.content;
+  return rows(content).map((c) =>
+    c.type === 'text' ? (text(c.text) ?? '') : '',
+  );
+}
+
+/**
+ * The report when a printed line holds it as text: some models say the report in their last message and never write
+ * the file (seen 2026-12-06 with a GLM model on OpenCode). It is checked like a written one, so it earns no more trust.
+ * Null when the line holds no object with a size and a risk.
+ */
+export function reportSaid(line: string): unknown {
+  for (const said of saidIn(line)) {
+    const fenced = /```(?:json)?\s*\n([\s\S]*?)```/.exec(said)?.[1];
+    const from = said.indexOf('{');
+    const to = said.lastIndexOf('}');
+    for (const candidate of [
+      fenced,
+      from >= 0 && to > from ? said.slice(from, to + 1) : undefined,
+    ]) {
+      if (!candidate) continue;
+      try {
+        const r = obj(JSON.parse(candidate));
+        if (r && 'size' in r && 'risk' in r) return r;
+      } catch {
+        // Not JSON: the next candidate.
+      }
+    }
+  }
+  return null;
+}
