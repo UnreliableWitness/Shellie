@@ -1,0 +1,108 @@
+import { z } from 'zod';
+
+/** The longest ask `bot:ask` takes, and the longest quote sent with one. */
+export const BOT_ASK_MAX = 2000;
+export const BOT_QUOTE_MAX = 400;
+export const BOT_NAME_MAX = 60;
+/** Azure DevOps cuts a comment far above this; a job text has no need of more. */
+export const BOT_JOB_MAX = 20_000;
+/** How many asks are kept per bot on a computer. */
+export const BOT_ASKS_KEPT = 20;
+
+const TextSchema = z.object({ name: z.string(), job: z.string() });
+/** What an ask can change of a bot. */
+export type BotText = z.infer<typeof TextSchema>;
+
+const AskRowSchema = z.object({
+  id: z.string(),
+  /** ISO UTC. */
+  at: z.string(),
+  ask: z.string(),
+  quote: z.string().nullable(),
+  outcome: z.enum(['changed', 'answer', 'failed', 'stopped']),
+  /** The agent's note or answer; a failure's reason. */
+  note: z.string(),
+  /** The bot before and after this ask. Only when `changed`. */
+  before: TextSchema.optional(),
+  after: TextSchema.optional(),
+  /** Taken back with Undo. */
+  undone: z.boolean().optional(),
+  /** Part of a draft that was saved for the team: it cannot be taken back any more. */
+  saved: z.boolean().optional(),
+  tookMs: z.number().nullable(),
+});
+/** One ask a colleague made about a bot on its page (`bot:ask`) and what came of it. */
+export type BotAskRow = z.infer<typeof AskRowSchema>;
+
+export const BotDraftSchema = z.object({
+  /** The bot as the asks left it, not saved for the team yet; null when there is no draft, only what was asked. */
+  text: TextSchema.nullable(),
+  asks: z.array(AskRowSchema),
+});
+/** A bot's draft on this computer: nothing of it is in the brain until it is saved for the team. */
+export type BotDraft = z.infer<typeof BotDraftSchema>;
+export const noDraft = (): BotDraft => ({ text: null, asks: [] });
+
+export const sameText = (a: BotText, b: BotText): boolean =>
+  a.name === b.name && a.job === b.job;
+
+export type AskReply =
+  | { ok: true; kind: 'changed'; text: BotText; note: string }
+  | { ok: true; kind: 'answer'; note: string }
+  | { ok: false; reason: string };
+
+const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+const NOTE_MAX = 2000;
+
+/** Whether an object an agent said is an ask's reply, and not something else it happened to print. */
+export const isAskReply = (r: Record<string, unknown>): boolean =>
+  typeof r.job === 'string' || typeof r.answer === 'string';
+
+/**
+ * What an ask's agent handed back, checked: a whole new name and job, or an answer. Nothing of it is trusted
+ * beyond being text: the limits are Shellie's, and a reply that changes nothing is an answer (there is nothing
+ * to take back).
+ */
+export function checkAskReply(raw: unknown, now: BotText): AskReply {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
+    return { ok: false, reason: 'The agent handed back nothing readable' };
+  const r = raw as Record<string, unknown>;
+  if (typeof r.job !== 'string') {
+    const answer = str(r.answer);
+    return answer
+      ? { ok: true, kind: 'answer', note: answer.slice(0, NOTE_MAX) }
+      : { ok: false, reason: 'The agent handed back nothing readable' };
+  }
+  const job = r.job.replaceAll('\r\n', '\n').trim();
+  if (job === '')
+    return { ok: false, reason: 'The agent handed back an empty job' };
+  if (job.length > BOT_JOB_MAX)
+    return { ok: false, reason: 'The agent’s job is too long' };
+  const name =
+    str(r.name).replace(/\s+/g, ' ').slice(0, BOT_NAME_MAX).trim() || now.name;
+  const note = (str(r.note) || str(r.answer)).slice(0, NOTE_MAX);
+  const text = { name, job };
+  if (sameText(text, now))
+    return { ok: true, kind: 'answer', note: note || 'Nothing was changed.' };
+  return { ok: true, kind: 'changed', text, note };
+}
+
+const stands = (a: BotAskRow) => a.outcome === 'changed' && !a.undone;
+
+/** The change Undo takes back: the newest that stands and is not saved for the team; -1 when there is none. */
+export const undoAt = (asks: BotAskRow[]): number => {
+  const at = asks.findLastIndex(stands);
+  return at !== -1 && !asks[at].saved && asks[at].before ? at : -1;
+};
+
+/**
+ * The change Redo puts back: the oldest that was taken back after the newest change that stands; -1 when there is
+ * none. Once the bot is changed again, what was taken back before can no longer be put back.
+ */
+export const redoAt = (asks: BotAskRow[]): number => {
+  const from = asks.findLastIndex(stands) + 1;
+  const at = asks.findIndex(
+    (a, i) => i >= from && a.outcome === 'changed' && !!a.undone && !a.saved,
+  );
+  return at !== -1 && asks[at].after ? at : -1;
+};
