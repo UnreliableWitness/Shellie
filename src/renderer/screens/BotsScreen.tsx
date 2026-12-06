@@ -255,8 +255,12 @@ export function BotsScreen() {
         before={back}
         after={
           <span className="muted small bots-sub">
-            {view.project} · kept in the project&rsquo;s brain, so your
-            colleagues have the same bots
+            {view.project} ·{' '}
+            {view.brain
+              ? 'kept in the project’s brain, so your colleagues have the same bots'
+              : view.brainOutdated
+                ? 'its brain needs a newer Shellie'
+                : 'bots are kept in a project’s brain, and this one has none yet'}
           </span>
         }
         commands={
@@ -453,7 +457,7 @@ export function BotsScreen() {
                         <span className="muted">
                           {b.keeper
                             ? keeperWeekWords(b.keeper)
-                            : weekWords(b.week)}
+                            : weekWords(b.week, b.bot)}
                         </span>
                       )}
                     </span>

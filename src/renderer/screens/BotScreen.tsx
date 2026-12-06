@@ -13,6 +13,7 @@ import { KEEPER_SAID, KeeperWaiting } from '../components/bots/KeeperCards';
 import {
   BOT_CHIP,
   customSaid,
+  weekDone,
   outcomeWords,
 } from '../components/bots/botWords';
 import { useBotActions } from '../components/bots/useBotActions';
@@ -38,6 +39,14 @@ const PR_READS = {
 
 const Tag = ({ children }: { children: string }) => (
   <span className="tag tag-muted">{children}</span>
+);
+
+/** The tag a bot sets so it never reads an item twice: what it is for, and its name, quietly, for whoever looks for it. */
+const ReadMark = ({ done }: { done: string }) => (
+  <span>
+    A tag so it never reads the same item twice{' '}
+    <span className="muted small mono">({done})</span>
+  </span>
 );
 
 /** What a bot may and may not do, in the words the colleague ticks: read from its blocks, whichever bot it is. */
@@ -78,7 +87,7 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
             A fix: a change to the code in a copy of the repository, kept as one
             commit on the computer that ran it
           </span>
-          <span>Its own mark on the build</span>
+          <span>A mark on the build, so no computer fixes it twice</span>
         </div>
         <div className="bot-rail-row">
           <span className="bot-rail-label">Cannot</span>
@@ -125,7 +134,7 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
           <span className="bot-rail-label">May write</span>
           <span>One summary on the pull request</span>
           <span>Up to ten comments, each on a line of the change</span>
-          <span>Its own mark on the version it read</span>
+          <span>A mark on the version, so it never reads it twice</span>
         </div>
         <div className="bot-rail-row">
           <span className="bot-rail-label">Cannot</span>
@@ -151,13 +160,11 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
       <div className="bot-rail-row">
         <span className="bot-rail-label">Starts when</span>
         <span>
-          A work item in {view.project} is{' '}
           {blocks.starts === 'new-work-item'
-            ? 'new'
+            ? `A new work item in ${view.project} this bot has not read yet.`
             : keeper
-              ? 'closed, has a merged pull request or a real discussion,'
-              : 'closed'}{' '}
-          and has no <Tag>{done}</Tag> tag.
+              ? `A closed work item in ${view.project} with a merged pull request or a real discussion, that this bot has not read yet.`
+              : `A closed work item in ${view.project} this bot has not read yet.`}
         </span>
       </div>
       <div className="bot-rail-row">
@@ -174,9 +181,7 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
               One proposal or one question, kept in the brain for a person to
               answer
             </span>
-            <span>
-              One tag: <Tag>{done}</Tag>
-            </span>
+            <ReadMark done={done} />
           </>
         ) : custom ? (
           <>
@@ -189,9 +194,7 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
                 ))}
               </span>
             )}
-            <span>
-              Its own mark: <Tag>{done}</Tag>
-            </span>
+            <ReadMark done={done} />
           </>
         ) : (
           <>
@@ -404,8 +407,8 @@ export function BotScreen({ botId }: { botId: string }) {
               {others > 0
                 ? `It runs on ${plural(others, 'other computer')} already.`
                 : 'A colleague added it, or it may now write more or reach back to older work.'}{' '}
-              On this computer it runs only after you have read what it may do,
-              to the right.
+              On this computer it runs only after you have read what it may do
+              (May read, May write, Cannot).
             </span>
             <label className="checkbox">
               <input
@@ -576,13 +579,7 @@ export function BotScreen({ botId }: { botId: string }) {
                 </span>
               ) : (
                 <span>
-                  {b.kind === 'custom'
-                    ? blocksOf(b).starts === 'pull-request'
-                      ? `${plural(w.posted, 'pull request')} read`
-                      : blocksOf(b).starts === 'failed-build'
-                        ? `${plural(w.posted, 'failed build')} read`
-                        : `${plural(w.posted, 'item')} checked`
-                    : `${plural(w.posted, 'comment')} posted`}
+                  {weekDone(b, w.posted)}
                   {w.failed > 0 && ` · ${w.failed} failed`}
                   {w.highRisk > 0 && ` · ${w.highRisk} rated high risk`}
                 </span>

@@ -372,12 +372,29 @@ export function theTeam(v: BotsView): { text: string; sub: string } {
   };
 }
 
-/** A bot's week on this computer: "5 items this week · 1 rated high risk". */
-export function weekWords(w: BotsView['bots'][number]['week']): string {
+/** What a bot did with `n` things, in its own noun: "3 pull requests read". The card and the bot's page share it. */
+export function weekDone(
+  bot: Pick<BotPage, 'kind' | 'blocks'>,
+  n: number,
+): string {
+  if (bot.kind !== 'custom') return `${plural(n, 'item')} triaged`;
+  const starts = blocksOf(bot).starts;
+  return starts === 'pull-request'
+    ? `${plural(n, 'pull request')} read`
+    : starts === 'failed-build'
+      ? `${plural(n, 'failed build')} read`
+      : `${plural(n, 'item')} checked`;
+}
+
+/** A bot's week on this computer: "5 items triaged this week on this computer · 1 rated high risk". */
+export function weekWords(
+  w: BotsView['bots'][number]['week'],
+  bot: Pick<BotPage, 'kind' | 'blocks'>,
+): string {
   const n = w.posted + w.failed;
   if (n === 0) return 'Nothing on this computer this week';
   return [
-    `${plural(w.posted, 'item')} this week on this computer`,
+    `${weekDone(bot, w.posted)} this week on this computer`,
     w.highRisk > 0 ? `${w.highRisk} rated high risk` : null,
     w.failed > 0 ? `${w.failed} failed` : null,
     w.tokens > 0 ? `${compact(w.tokens)} tokens` : null,

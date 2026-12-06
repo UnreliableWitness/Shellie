@@ -57,7 +57,7 @@ export function BotsBand({ connection }: { connection: Connection }) {
                 <span className="muted small">
                   Looks at each new work item and says what it found
                 </span>
-                <span className="muted small">{weekWords(b.week)}</span>
+                <span className="muted small">{weekWords(b.week, b.bot)}</span>
                 <span className="project-links">
                   <button
                     type="button"

@@ -125,7 +125,7 @@ describe('the Bots band on the project page', () => {
     expect(await screen.findByText('On here')).toBeVisible();
     expect(
       screen.getByText(
-        '5 items this week on this computer · 1 rated high risk · 31k tokens',
+        '5 items triaged this week on this computer · 1 rated high risk · 31k tokens',
       ),
     ).toBeVisible();
     expect(
@@ -382,6 +382,10 @@ describe('the Bots page', () => {
     expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(
       2,
     );
+    expect(screen.queryByText(/kept in the project’s brain/)).toBeNull();
+    expect(
+      screen.getByText(/and this one has none yet/, { selector: '.bots-sub' }),
+    ).toBeVisible();
   });
 
   it('a brain from a newer Shellie: says to update, and offers no new brain', async () => {
@@ -484,7 +488,7 @@ describe('a bot', () => {
     ])
       expect(within(rail).getByText(words)).toBeVisible();
     expect(
-      within(rail).getByText('5 comments posted · 1 rated high risk'),
+      within(rail).getByText('5 items triaged · 1 rated high risk'),
     ).toBeVisible();
   });
 
@@ -591,6 +595,12 @@ describe('a bot', () => {
     expect(within(tick).getByText('Triage waits for your tick.')).toBeVisible();
     expect(
       within(tick).getByText(/It runs on 2 other computers already\./),
+    ).toBeVisible();
+    // The rail is not always to the right: in a small window it is below.
+    expect(
+      within(tick).getByText(
+        /what it may do \(May read, May write, Cannot\)\./,
+      ),
     ).toBeVisible();
     const go = within(tick).getByRole('button', { name: 'Let it run here' });
     expect(go).toBeDisabled();
@@ -2113,7 +2123,9 @@ describe('the Brain keeper on the screens', () => {
     const may = within(
       screen.getByRole('complementary', { name: 'What it may do' }),
     );
-    expect(may.getByText(/is closed, has a merged pull request/)).toBeVisible();
+    expect(
+      may.getByText(/A closed work item .* with a merged pull request/),
+    ).toBeVisible();
     expect(may.getByText(/One proposal or one question/)).toBeVisible();
     expect(
       may.getByText('The merged pull requests linked to the work item'),
@@ -2222,14 +2234,16 @@ describe('a bot made of blocks', () => {
     const may = within(
       await screen.findByRole('complementary', { name: 'What it may do' }),
     );
+    // What starts it, in words: its own tag is not the reason a person reads.
     expect(
-      may.getByText(/A work item in Fenix Logistics is new/),
+      may.getByText(
+        'A new work item in Fenix Logistics this bot has not read yet.',
+      ),
     ).toBeVisible();
     expect(
-      may.getByText('scope-guard-checked', {
-        selector: '.bot-rail-row:first-child .tag',
-      }),
+      may.getByText(/A tag so it never reads the same item twice/),
     ).toBeVisible();
+    expect(may.getByText('(scope-guard-checked)')).toHaveClass('muted');
     expect(may.getByText('One comment on the work item')).toBeVisible();
     for (const tag of ['scope-in', 'scope-out', 'scope-unclear'])
       expect(may.getByText(tag)).toBeVisible();
@@ -2871,9 +2885,7 @@ describe('making a bot', () => {
     const may = within(screen.getByLabelText('What it may do'));
     expect(may.getByText('duplicate')).toBeVisible();
     // Its mark is named after the id it will get.
-    expect(may.getAllByText('duplicate-finder-checked').length).toBeGreaterThan(
-      0,
-    );
+    expect(may.getByText('(duplicate-finder-checked)')).toBeVisible();
     expect(
       screen.getByRole('textbox', { name: 'Ask for a change to this bot' }),
     ).toBeVisible();
