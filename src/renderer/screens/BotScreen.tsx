@@ -92,8 +92,14 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
         </span>
       </div>
       <div className="bot-rail-row">
-        <span className="bot-rail-label">Posts as</span>
-        <span>Whoever&rsquo;s computer ran it, and the comment says so</span>
+        <span className="bot-rail-label">
+          {keeper ? 'Proposes as' : 'Posts as'}
+        </span>
+        <span>
+          {keeper
+            ? 'Whoever’s computer ran it; the proposal names them, and the tag is set in their name'
+            : 'Whoever’s computer ran it, and the comment says so'}
+        </span>
       </div>
     </>
   );

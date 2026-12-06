@@ -270,7 +270,10 @@ export function nowLine(v: BotsView, team: BotTeam | null): BotLine {
     };
   return {
     tone: 'calm',
-    text: 'Nothing new to triage.',
+    // "To triage" only while Triage is the whole crew.
+    text: v.bots.some((b) => b.bot.kind !== 'triage')
+      ? 'Nothing new for the bots.'
+      : 'Nothing new to triage.',
     sub: 'This computer looks every five minutes.',
   };
 }

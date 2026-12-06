@@ -24,6 +24,20 @@ describe('what changed between two passages', () => {
     ).toBe(true);
   });
 
+  it('a rewritten stretch reads as one going and one coming, not word by word', () => {
+    expect(
+      wordDiff(
+        'Reordering copies every line of the past order into a new one.',
+        'Reordering copies only the lines that can still be ordered into a new one.',
+      ),
+    ).toEqual([
+      { text: 'Reordering copies ', kind: 'same' },
+      { text: 'every line of the past order', kind: 'gone' },
+      { text: 'only the lines that can still be ordered', kind: 'new' },
+      { text: ' into a new one.', kind: 'same' },
+    ]);
+  });
+
   it('gives back both passages exactly, whatever the spacing', () => {
     const before = 'One  two\n\nthree four.';
     const after = 'One two\nfive   four. Six';

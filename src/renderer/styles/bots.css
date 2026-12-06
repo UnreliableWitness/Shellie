@@ -783,6 +783,9 @@
   border-bottom: 1px solid var(--green);
   border-radius: 2px;
 }
+.keeper-diff del + ins {
+  margin-left: 4px;
+}
 .keeper-evidence {
   margin: 0;
   padding-left: 18px;
@@ -805,14 +808,16 @@
   flex-wrap: wrap;
 }
 .keeper-note {
-  margin-left: 4px;
+  order: -1;
+  margin-right: auto;
 }
-.bot-card-add {
+.card.bot-card-add {
   cursor: default;
-  border-style: dashed;
+  border: 1px dashed var(--line-strong);
+  box-shadow: none;
   background: transparent;
 }
-.bot-card-add:hover {
+.card.bot-card-add:hover {
   background: transparent;
 }
 .bot-card-add .bot-card-foot {
