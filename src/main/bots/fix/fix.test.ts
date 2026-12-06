@@ -342,6 +342,8 @@ describe('a run on a failed build', () => {
     });
     refs = [];
     agent = (work, out) => {
+      // Replaced, not written over: on Windows git hides the file, and a hidden file cannot be opened to write.
+      fs.rmSync(path.join(work, '.git'), { force: true });
       fs.writeFileSync(path.join(work, '.git'), 'gitdir: ./evil\n');
       fixes(work, out);
     };
