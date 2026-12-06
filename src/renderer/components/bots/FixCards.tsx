@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { FIX_UNTESTED, fixStays } from '../../../shared/botFix';
 import type { BotFixCard, BotsView } from '../../../shared/botView';
 import { api } from '../../api';
 import { shortDate } from '../../format';
@@ -133,7 +134,7 @@ function FixCard({
         <span className="muted small keeper-note">
           {stale
             ? 'The branch moved since this fix was made.'
-            : 'Nothing was run: the next build is the proof. It is only on this computer until you say so.'}
+            : `${FIX_UNTESTED} ${fixStays(onPr)}`}
         </span>
         <button
           type="button"

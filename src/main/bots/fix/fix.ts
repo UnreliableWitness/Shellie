@@ -335,7 +335,7 @@ async function work(
       runId,
       base: b.commit,
       subject: `Fix build ${b.number}: ${step}`,
-      body: `${why}\n\nMade by ${fixText(o.bot.name, 80)}, a Shellie bot, from the log of build ${b.number}. Nothing was run: the next build is the proof.`,
+      body: `${why}\n\nMade by ${fixText(o.bot.name, 80)}, a Shellie bot, from the log of build ${b.number}. Shellie did not build or test this fix; the next build will.`,
       pipelineFile,
     });
   } catch (e) {

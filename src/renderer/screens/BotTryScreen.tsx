@@ -1,4 +1,4 @@
-import { fixSaid } from '../../shared/botFix';
+import { FIX_UNTESTED, fixSaid } from '../../shared/botFix';
 import { FixBody } from '../components/bots/FixCards';
 import { isPrKey, itemName } from '../../shared/botPr';
 import { useEffect, useRef, useState } from 'react';
@@ -439,7 +439,7 @@ function Try({
                 </div>
                 <p className="muted small">
                   {r.fix.commit
-                    ? 'The fix waits for you on the Bots page: push it, open it as a pull request, or discard it. Nothing was run and nothing left this computer.'
+                    ? `The fix waits for you on the Bots page: push it, open it as a pull request, or discard it. ${FIX_UNTESTED}`
                     : 'Nothing was changed.'}
                 </p>
               </>

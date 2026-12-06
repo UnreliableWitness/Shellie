@@ -1,11 +1,11 @@
-import { fixSaid, isBuildKey } from '../../shared/botFix';
+import { FIX_UNTESTED, fixSaid, isBuildKey } from '../../shared/botFix';
 import { FixBody } from '../components/bots/FixCards';
 import { useEffect, useRef, useState } from 'react';
-import { BOT_SIGNATURE, botModelLabel } from '../../shared/bots';
-import { customTags } from '../../shared/botTags';
+import { BOT_SIGNATURE, blocksOf, botModelLabel } from '../../shared/bots';
 import { riskOf, sizeOf } from '../../shared/botTags';
 import type { BotRunLog, BotRunView, BotTeamRun } from '../../shared/botView';
 import { api } from '../api';
+import { BotAvatar } from '../components/bots/BotAvatar';
 import { ItemId, PrFindings, RiskTags } from '../components/bots/BotBits';
 import { BotComment } from '../components/bots/BotComment';
 import { BotBack } from '../components/bots/BotsLoading';
@@ -64,7 +64,7 @@ function RunLog({
           <p className="muted small">
             {log.log === null
               ? 'Nothing was kept of this run: it ran before Shellie kept run logs.'
-              : `It wrote no report.json. Its out folder holds ${log.outFiles.join(', ') || 'nothing'}.`}
+              : `The bot finished without a result.${log.outFiles.length > 0 ? ` It left ${log.outFiles.join(', ')}.` : ''}`}
           </p>
         ) : (
           <>
@@ -95,12 +95,19 @@ function RunLog({
               {copied ? 'Copied' : 'Copy'}
             </button>
           </span>
-          <pre className="bot-log-text is-long">{log.log}</pre>
+          <pre className="bot-log-text is-long">{printed(log.log)}</pre>
         </section>
       )}
     </details>
   );
 }
+
+/** What the run printed, without the lines that hold only an empty `{}`: they say nothing to a person. */
+const printed = (log: string): string =>
+  log
+    .split('\n')
+    .filter((l) => l.trim() !== '{}')
+    .join('\n');
 
 function useLoaded<T>(
   load: () => Promise<T>,
@@ -203,6 +210,7 @@ function OwnRun({
   runId: string;
   back: React.ReactNode;
 }) {
+  const [retried, setRetried] = useState(false);
   const [s, reload] = useLoaded<BotRunView | null>(
     () => api().invoke('bot:run', project, runId),
     `${project}:${runId}`,
@@ -217,17 +225,23 @@ function OwnRun({
         </div>
       </div>
     );
-  const { run, itemUrl } = s.value;
+  const { run, itemUrl, bot } = s.value;
   const rep = run.report;
   const custom = run.custom;
   const pr = run.pr;
   const fix = run.fix;
-  // A custom bot's own mark, beside the tags it chose.
-  const mark = customTags(run.botId).done;
   const took = run.endedAt ? duration(run.startedAt, run.endedAt) : null;
+  // One verb per kind of bot: what it did with the thing it ran on.
+  const did = fix
+    ? 'Read the build'
+    : pr
+      ? 'Reviewed'
+      : custom || run.keeper
+        ? 'Checked'
+        : 'Triaged';
   const facts = [
     run.outcome === 'posted'
-      ? `${custom ? 'Checked' : 'Triaged'} ${dateTime(run.endedAt ?? run.startedAt)} on this computer`
+      ? `${did} ${dateTime(run.endedAt ?? run.startedAt)} on this computer`
       : `${outcomeWords({ ...run, triage: !custom && !run.keeper })} · ${dateTime(run.startedAt)} on this computer`,
     botModelLabel(run.model),
     run.tokens ? `${compact(run.tokens)} tokens` : null,
@@ -240,11 +254,49 @@ function OwnRun({
         inline
         title={
           <>
+            {bot ? `${bot.name} · ` : ''}
             <ItemId id={run.itemId} /> {run.itemTitle}
           </>
         }
-        before={back}
-        commands={openItem(itemUrl)}
+        before={
+          <>
+            {back}
+            {bot && <BotAvatar creature={blocksOf(bot).creature} size={32} />}
+          </>
+        }
+        commands={
+          <>
+            {run.outcome === 'failed' &&
+              (isBuildKey(run.itemId) ? (
+                bot && (
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() =>
+                      useStore.getState().go({ kind: 'bot-try', botId: bot.id })
+                    }
+                  >
+                    Try it on a failed build
+                  </button>
+                )
+              ) : (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={retried}
+                  onClick={() => {
+                    setRetried(true);
+                    void api()
+                      .invoke('bot:retry', project, run.itemId, run.botId)
+                      .catch(() => setRetried(false));
+                  }}
+                >
+                  {retried ? 'Given to the bots again' : 'Try again'}
+                </button>
+              ))}
+            {openItem(itemUrl)}
+          </>
+        }
       />
       <div className="page-body bots-body">
         <p className="muted small bot-where">{facts.join(' · ')}</p>
@@ -269,7 +321,7 @@ function OwnRun({
                   <FixBody fix={fix} diff={run.fixDiff ?? ''} />
                   <span className="muted small">
                     {fix.state === 'waiting'
-                      ? 'It waits for you on the Bots page: push it, open it as a pull request, or discard it. Nothing was run and nothing left this computer.'
+                      ? `It waits for you on the Bots page: push it, open it as a pull request, or discard it. ${FIX_UNTESTED}`
                       : fix.state === 'stale'
                         ? 'The branch moved since this fix was made. It can only be discarded, on the Bots page.'
                         : fix.state === 'pushed'
@@ -302,7 +354,7 @@ function OwnRun({
                           : 'Tags it would add'}
                     </span>
                     {pr ? null : custom ? (
-                      [mark, ...custom.tags].map((t) => (
+                      custom.tags.map((t) => (
                         <span key={t} className="tag tag-muted">
                           {t}
                         </span>
@@ -338,8 +390,8 @@ function OwnRun({
                 <strong>{customSaid(custom)}</strong>
                 <span className="muted">
                   {run.posted
-                    ? `No comment was written. The work item got ${[mark, ...custom.tags].join(', ')} and is not looked at again.`
-                    : `Nothing was posted. It would add ${[mark, ...custom.tags].join(', ')}.`}
+                    ? `No comment was written.${custom.tags.length > 0 ? ` The work item got ${custom.tags.join(', ')}.` : ''} It is not looked at again.`
+                    : `Nothing was posted.${custom.tags.length > 0 ? ` It would add ${custom.tags.join(', ')}.` : ''}`}
                 </span>
               </div>
             ) : run.keeper && run.outcome === 'posted' ? (
@@ -347,8 +399,8 @@ function OwnRun({
                 <strong>{KEEPER_SAID[run.keeper]}</strong>
                 <span className="muted">
                   {run.keeper === 'proposal' || run.keeper === 'question'
-                    ? 'It waits for an answer on the Bots page. Nothing was written to the work item but the tag brain-checked.'
-                    : 'Nothing was proposed. The work item got the tag brain-checked and is not looked at again.'}
+                    ? 'It waits for you on the Bots page. Nothing was written to the work item but a tag, so it is not read twice.'
+                    : 'Nothing was proposed. The work item got a tag, so it is not read again.'}
                 </span>
               </div>
             ) : (
@@ -386,77 +438,87 @@ function OwnRun({
               />
             )}
           </section>
-          <aside className="bot-side">
-            <section className="card bot-rail" aria-label="What it rests on">
-              <div className="bot-rail-row">
-                <span className="bot-rail-label">What it rests on</span>
-                {rep ? (
-                  <span className="small text-green">
-                    Every line of the comment points at something Shellie could
-                    open.
-                    {rep.dropped > 0 &&
-                      ` ${plural(rep.dropped, 'claim')} it could not open ${rep.dropped === 1 ? 'was' : 'were'} left out.`}
-                  </span>
-                ) : custom ? (
-                  <span className="muted small">
-                    {fix
-                      ? 'The log of the failed step and the code. Nothing was run: the change is all there is to check.'
-                      : custom.nothing
-                        ? 'It had nothing to say.'
-                        : pr
-                          ? 'Every comment is on a line the change has; Shellie left out the others.'
-                          : 'What it points at is in the comment: only pages, files and work items Shellie could open are kept there.'}
-                  </span>
-                ) : (
-                  <span className="muted small">Nothing was kept.</span>
-                )}
-              </div>
-              {rep?.brain.map((b) => (
-                <div key={`b:${b.page}`} className="bot-rail-row">
-                  <span>{b.page}</span>
-                  <span className="muted small">Brain page</span>
-                </div>
-              ))}
-              {rep?.code.map((c) => (
-                <div key={`c:${c.repo}/${c.file}`} className="bot-rail-row">
-                  <span className="mono small">
-                    {c.repo}/{c.file}
-                  </span>
-                  <span className="muted small">
-                    Code
-                    {c.lines ? ` · lines ${c.lines[0]} to ${c.lines[1]}` : ''}
-                  </span>
-                </div>
-              ))}
-              {rep?.closeTo.map((c) => (
-                <div key={`i:${c.id}`} className="bot-rail-row">
-                  <span>
-                    <ItemId id={c.id} />
-                  </span>
-                  <span className="muted small">Work item</span>
-                </div>
-              ))}
-            </section>
-            {run.read.length > 0 && (
-              <section className="card bot-rail" aria-label="What it opened">
-                <div className="bot-rail-row">
-                  <span className="bot-rail-label">
-                    What it opened ({run.read.length})
-                  </span>
-                  {run.read.slice(0, 12).map((r) => (
-                    <span key={r} className="mono small bot-read">
-                      {r.replace(/^repos\//, '')}
-                    </span>
+          {/* A failed run rests on nothing: the side shows only what it opened, when it opened anything. */}
+          {(run.outcome !== 'failed' || run.read.length > 0) && (
+            <aside className="bot-side">
+              {run.outcome !== 'failed' && (
+                <section
+                  className="card bot-rail"
+                  aria-label="What it rests on"
+                >
+                  <div className="bot-rail-row">
+                    <span className="bot-rail-label">What it rests on</span>
+                    {rep ? (
+                      <span className="small text-green">
+                        Every line of the comment points at something Shellie
+                        could open.
+                        {rep.dropped > 0 &&
+                          ` ${plural(rep.dropped, 'claim')} it could not open ${rep.dropped === 1 ? 'was' : 'were'} left out.`}
+                      </span>
+                    ) : custom ? (
+                      <span className="muted small">
+                        {fix
+                          ? 'The log of the failed step and the code. Shellie did not build or test this fix; the next build will.'
+                          : custom.nothing
+                            ? 'It had nothing to say.'
+                            : pr
+                              ? 'Every comment is on a line the change has; Shellie left out the others.'
+                              : 'What it points at is in the comment: only pages, files and work items Shellie could open are kept there.'}
+                      </span>
+                    ) : (
+                      <span className="muted small">Nothing was kept.</span>
+                    )}
+                  </div>
+                  {rep?.brain.map((b) => (
+                    <div key={`b:${b.page}`} className="bot-rail-row">
+                      <span>{b.page}</span>
+                      <span className="muted small">Brain page</span>
+                    </div>
                   ))}
-                  {run.read.length > 12 && (
-                    <span className="muted small">
-                      and {run.read.length - 12} more
+                  {rep?.code.map((c) => (
+                    <div key={`c:${c.repo}/${c.file}`} className="bot-rail-row">
+                      <span className="mono small">
+                        {c.repo}/{c.file}
+                      </span>
+                      <span className="muted small">
+                        Code
+                        {c.lines
+                          ? ` · lines ${c.lines[0]} to ${c.lines[1]}`
+                          : ''}
+                      </span>
+                    </div>
+                  ))}
+                  {rep?.closeTo.map((c) => (
+                    <div key={`i:${c.id}`} className="bot-rail-row">
+                      <span>
+                        <ItemId id={c.id} />
+                      </span>
+                      <span className="muted small">Work item</span>
+                    </div>
+                  ))}
+                </section>
+              )}
+              {run.read.length > 0 && (
+                <section className="card bot-rail" aria-label="What it opened">
+                  <div className="bot-rail-row">
+                    <span className="bot-rail-label">
+                      What it opened ({run.read.length})
                     </span>
-                  )}
-                </div>
-              </section>
-            )}
-          </aside>
+                    {run.read.slice(0, 12).map((r) => (
+                      <span key={r} className="mono small bot-read">
+                        {r.replace(/^repos\//, '')}
+                      </span>
+                    ))}
+                    {run.read.length > 12 && (
+                      <span className="muted small">
+                        and {run.read.length - 12} more
+                      </span>
+                    )}
+                  </div>
+                </section>
+              )}
+            </aside>
+          )}
         </div>
       </div>
     </div>

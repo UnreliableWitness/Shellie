@@ -1532,7 +1532,7 @@ describe('one run', () => {
   it('a run without a comment shows its log open: what the bot wrote and what the run printed', async () => {
     own(failed(), {
       'bot:log': () => ({
-        log: 'model: opencode/x\n--- the prompt\nTriage it.\n{"type":"error"}\n--- ended: OpenCode stopped',
+        log: 'model: opencode/x\n--- the prompt\nTriage it.\n{"type":"error"}\n{}\n--- ended: OpenCode stopped',
         truncated: true,
         output: null,
         outFiles: ['notes.txt'],
@@ -1545,12 +1545,14 @@ describe('one run', () => {
     expect(wrote).toBeVisible();
     expect(
       within(wrote).getByText(
-        'It wrote no report.json. Its out folder holds notes.txt.',
+        'The bot finished without a result. It left notes.txt.',
       ),
     ).toBeVisible();
     const printed = screen.getByRole('region', {
       name: 'What the run printed',
     });
+    // A line that is only `{}` says nothing to a person.
+    expect(printed.textContent).not.toContain('\n{}\n');
     expect(
       within(printed).getByText(
         'What the run printed (the end of a longer log)',
@@ -1615,7 +1617,7 @@ describe('one run', () => {
     render(<BotRunScreen runId="r1" />);
     expect(
       await screen.findByRole('heading', {
-        name: '#417 Rotate the storage keys without downtime',
+        name: 'Triage · #417 Rotate the storage keys without downtime',
       }),
     ).toBeVisible();
     const comment = screen.getByRole('region', { name: 'The comment' });
@@ -1651,7 +1653,7 @@ describe('one run', () => {
     render(<BotRunScreen runId="r1" />);
     expect(
       await screen.findByRole('heading', {
-        name: '#417 Rotate the storage keys without downtime',
+        name: 'Triage · #417 Rotate the storage keys without downtime',
       }),
     ).toBeVisible();
   });
@@ -1715,8 +1717,8 @@ describe('one run', () => {
     );
   });
 
-  it('a failed run: its reason, no comment card and no feedback', async () => {
-    own(
+  it('a failed run: its reason, which bot, Try again, no comment card, no feedback and no empty side', async () => {
+    const api = own(
       botRun({
         outcome: 'failed',
         reason: 'The bot handed back no report',
@@ -1725,6 +1727,7 @@ describe('one run', () => {
         posted: false,
         read: [],
       }),
+      { 'bot:retry': () => undefined },
     );
     render(<BotRunScreen runId="r1" />);
     expect(
@@ -1733,12 +1736,51 @@ describe('one run', () => {
       }),
     ).toBeVisible();
     expect(
+      screen.getByRole('heading', {
+        name: 'Triage · #417 Rotate the storage keys without downtime',
+      }),
+    ).toBeVisible();
+    expect(
       screen.getByText(/Nothing was posted\. The item is tried once more/),
     ).toBeVisible();
     expect(
       screen.queryByRole('region', { name: 'Was this right?' }),
     ).toBeNull();
-    expect(screen.getByText('Nothing was kept.')).toBeVisible();
+    expect(
+      screen.queryByRole('region', { name: 'What it rests on' }),
+    ).toBeNull();
+    await click('Try again');
+    expect(callsOf(api.calls, 'bot:retry')).toEqual([[417, 'triage']]);
+    expect(
+      await screen.findByRole('button', { name: 'Given to the bots again' }),
+    ).toBeDisabled();
+  });
+
+  it('a Brain keeper’s run says it checked, not triaged', async () => {
+    installFakeApi({
+      'bot:run': () => ({
+        run: botRun({
+          botId: 'keeper',
+          keeper: 'proposal',
+          report: null,
+          comment: null,
+        }),
+        bot: keeperCard().bot,
+        itemUrl: null,
+      }),
+      'bot:log': () => ({
+        log: null,
+        truncated: false,
+        output: null,
+        outFiles: [],
+      }),
+    });
+    render(<BotRunScreen runId="r1" />);
+    expect(await screen.findByText(/^Checked /)).toBeVisible();
+    expect(screen.queryByText(/^Triaged /)).toBeNull();
+    expect(
+      screen.getByRole('heading', { name: /^Brain keeper · #417/ }),
+    ).toBeVisible();
   });
 
   it('a run that is not kept any more', async () => {
@@ -2325,13 +2367,14 @@ describe('a bot made of blocks', () => {
       await screen.findByRole('region', { name: 'The comment' }),
     );
     expect(main.getByText(/Out of scope: payments/)).toBeVisible();
-    expect(main.getByText('scope-guard-checked')).toBeVisible();
+    // Only the tags the bot chose: its own mark is how it never reads an item twice, not something it said.
+    expect(main.queryByText('scope-guard-checked')).toBeNull();
     expect(main.getByText('scope-out', { selector: '.tag' })).toBeVisible();
     expect(main.queryByText('triaged')).toBeNull();
     expect(screen.getByText(/^Checked /)).toBeVisible();
   });
 
-  it('a run with nothing to say says so, and which mark went on', async () => {
+  it('a run with nothing to say says so, and that it is not looked at again', async () => {
     installFakeApi({
       'bot:run': () => ({
         run: botRun({
@@ -2352,9 +2395,7 @@ describe('a bot made of blocks', () => {
     render(<BotRunScreen runId="g1" />);
     expect(await screen.findByText('Nothing to say')).toBeVisible();
     expect(
-      screen.getByText(
-        'No comment was written. The work item got scope-guard-checked and is not looked at again.',
-      ),
+      screen.getByText('No comment was written. It is not looked at again.'),
     ).toBeVisible();
   });
 
@@ -2572,7 +2613,11 @@ describe('a bot that starts on a failed build', () => {
     expect(card.getByText(/tries < 3/)).toHaveClass('fix-add');
     expect(card.getByText(/tries < 2/)).toHaveClass('fix-del');
     expect(card.getByText(/pull request 9/)).toBeVisible();
-    expect(card.getByText(/the next build is the proof/)).toBeVisible();
+    expect(
+      card.getByText(
+        'Shellie did not build or test this fix; the next build will. It stays on this computer until you push it.',
+      ),
+    ).toBeVisible();
     expect(screen.getByText('A fix waits for you')).toBeVisible();
     await userEvent.click(
       card.getByRole('button', { name: 'Push to feature/retry-uploads' }),
@@ -2677,6 +2722,7 @@ describe('a bot that starts on a failed build', () => {
     expect(
       await screen.findByText('You pushed it to feature/retry-uploads.'),
     ).toBeVisible();
+    expect(screen.getByText(/^Read the build /)).toBeVisible();
     expect(screen.getByLabelText('The change')).toBeVisible();
     unmount();
     open(withFixer(), botTeam(), {
