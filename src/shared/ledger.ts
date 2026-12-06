@@ -31,9 +31,10 @@ export type Attribution =
     }
   | {
       /**
-       * A bot's run on a work item (unattended, on the colleague's own subscription): shown on the work item, never a
-       * task's, a brain's or a customer's cost, never sent. `bot` is '' and the item null for a run not known yet;
-       * the organization and project are '' when the connection is gone.
+       * A bot's run (unattended, on the colleague's own subscription): billable, like a task's AI cost, and sent to a
+       * connected cost server as the server knows it (`serverRecord`: on its work item, or as the project's overhead
+       * for a pull request or a build). `bot` is '' and the item null for a run not known yet; the organization and
+       * project are '' when the connection is gone (neither is sent).
        */
       level: 'bot';
       organization: string;

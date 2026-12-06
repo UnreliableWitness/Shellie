@@ -5,12 +5,14 @@ import type {
   CostReportQuery,
   CostReportRow,
 } from '../../shared/costReport';
+import { readyBot } from '../../shared/bots';
 import { csvField } from '../../shared/csv';
 
-/** Names the report shows for task and brain ids. */
+/** Names the report shows for task, brain and bot ids (a bot not named here shows its ready-made name or its id). */
 export type ReportNames = {
   tasks: Record<string, string>;
   brains: Record<string, string>;
+  bots?: Record<string, string>;
 };
 
 const LEVELS: CostGroupBy[] = ['customer', 'project', 'workItem', 'task'];
@@ -19,7 +21,13 @@ const LEVELS: CostGroupBy[] = ['customer', 'project', 'workItem', 'task'];
 const customerName = (organization: string): string =>
   organization.replace(/\/+$/, '').split('/').pop() || organization;
 
-/** A record's place at each level, or null for one not linked to a customer (none, repo, dream). */
+/** The work item a record is on (a task's, or a bot's run on one), else null. */
+const workItemOf = (a: CostRecord['attribution']) =>
+  (a.level === 'task' || a.level === 'bot') && a.workItemId !== null
+    ? { id: a.workItemId, title: a.workItemTitle }
+    : null;
+
+/** A record's place at each level, or null for one not linked to a customer (none, repo, dream, a bot's run with no work item or connection). */
 function pathOf(
   r: CostRecord,
   names: ReportNames,
@@ -49,6 +57,21 @@ function pathOf(
           names.tasks[a.taskId] ??
           `${a.workItemTitle ?? 'A task'} (removed task)`,
       },
+    };
+  }
+  if (a.level === 'bot' && a.organization !== '' && a.workItemId !== null) {
+    // A bot's run counts on its work item, beside the tasks on it (bot cost is billable, owner 2026-12-07).
+    const label = `Bot: ${names.bots?.[a.bot] ?? readyBot(a.bot)?.name ?? (a.bot || 'a bot')}`;
+    return {
+      customer: { key: a.organization, label: customerName(a.organization) },
+      project: { key: `${a.organization}\u0000${a.project}`, label: a.project },
+      workItem: {
+        key: `${a.organization}\u0000${a.project}\u0000${a.workItemId}`,
+        label: [a.workItemId, a.workItemTitle]
+          .filter((x) => x !== null)
+          .join(' '),
+      },
+      task: { key: `bot:${a.bot}`, label },
     };
   }
   if (a.level === 'brain') {
@@ -274,8 +297,8 @@ export function requestsCsv(
         r.at,
         p?.customer.label ?? '',
         p?.project.label ?? '',
-        a.level === 'task' && a.workItemId !== null ? a.workItemId : '',
-        a.level === 'task' ? (a.workItemTitle ?? '') : '',
+        workItemOf(a)?.id ?? '',
+        workItemOf(a)?.title ?? '',
         p?.task.label ?? '',
         r.tool,
         r.model,

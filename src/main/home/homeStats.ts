@@ -119,8 +119,9 @@ export function homeStats(d: HomeStatsInput): HomeStats {
   let tasksFinished = 0;
   let prsOpened = 0;
 
+  /** Billable cost on a connection; a bot's run (no task) adds to the cost and not to the tasks counted. */
   const add = (
-    taskId: string,
+    taskId: string | null,
     connectionId: string | null,
     tool: UsageTool,
     eur: number,
@@ -128,7 +129,7 @@ export function homeStats(d: HomeStatsInput): HomeStats {
     costByTool[tool] += eur;
     byConnection.set(connectionId, (byConnection.get(connectionId) ?? 0) + eur);
     const counted = tasksByConnection.get(connectionId) ?? new Set();
-    counted.add(taskId);
+    if (taskId !== null) counted.add(taskId);
     tasksByConnection.set(connectionId, counted);
   };
   // Each task's connection, worked out once for this call.
@@ -150,7 +151,19 @@ export function homeStats(d: HomeStatsInput): HomeStats {
       return id;
     };
     for (const r of d.ledger) {
-      if (!taskCost(r) || r.at < lo || r.at >= hi) continue;
+      if (r.at < lo || r.at >= hi) continue;
+      const a = r.attribution;
+      // A bot's run is billable AI cost on this computer too (owner, 2026-12-07).
+      if (a.level === 'bot' && r.billable && r.costEur !== null) {
+        add(
+          null,
+          a.organization ? connectionOf(a.organization, a.project) : null,
+          r.tool as UsageTool,
+          r.costEur,
+        );
+        continue;
+      }
+      if (!taskCost(r)) continue;
       const taskId = r.attribution.taskId;
       add(
         taskId,

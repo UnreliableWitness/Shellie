@@ -193,7 +193,7 @@ describe('LedgerService', () => {
     expect(s.store.dirty(10)).toEqual([]);
     expect(s.store.dirtyCount()).toBe(0);
   });
-  it('a bot record is not billable and never sent, on its work item', async () => {
+  it('a bot record is billable and sent, on its work item', async () => {
     const bots = path.join(await fs.realpath(dir), 'bots');
     await fs.mkdir(path.join(bots, 'c1', 'work'), { recursive: true });
     const s = setup({
@@ -215,11 +215,38 @@ describe('LedgerService', () => {
     await s.svc.pass();
     const stored = s.store.get('oc:bot')!;
     expect(stored.attribution).toMatchObject({ level: 'bot', workItemId: 7 });
-    expect(stored.billable).toBe(false);
-    expect(s.store.dirty(10)).toEqual([]);
+    expect(stored.billable).toBe(true);
+    expect(s.store.dirty(10).map((r) => r.id)).toEqual(['oc:bot']);
     // A later pass, with the run forgotten, leaves the record as it is.
     await s.svc.pass();
     expect(s.store.get('oc:bot')!.attribution).toEqual(stored.attribution);
+  });
+  it('a bot record kept as not billable before becomes billable at the first pass after an update', async () => {
+    const bots = path.join(await fs.realpath(dir), 'bots');
+    await fs.mkdir(path.join(bots, 'c1', 'work'), { recursive: true });
+    const run = {
+      dir: bots,
+      runOf: () => ({ bot: 'triage', itemId: 7, itemTitle: 'Export fails' }),
+    };
+    const s = setup({
+      openCode: [
+        [
+          rec({
+            id: 'oc:bot',
+            tool: 'opencode',
+            sessionId: 'ses_bot',
+            cwd: path.join(bots, 'c1', 'work'),
+          }),
+        ],
+      ],
+      bots: run,
+    });
+    await s.svc.pass();
+    await s.store.upsert([{ ...s.store.get('oc:bot')!, billable: false }]);
+    // The app starts again: a new service over the same ledger, readers with nothing new.
+    const again = setup({ bots: run });
+    await again.svc.pass();
+    expect(again.store.get('oc:bot')!.billable).toBe(true);
   });
   it('counts a brain transcript record by cwd: brain level, not billable, not dirty', async () => {
     const s = setup({ claude: [[rec({ cwd: '/brains/shop/notes' })]] });

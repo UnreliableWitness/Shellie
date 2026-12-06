@@ -111,23 +111,33 @@ describe('LedgerStore', () => {
     expect(s.dirtyCount()).toBe(1);
   });
 
-  it('a bot record stays out of the dirty set', async () => {
+  it('a bot record is in the dirty set; one the server cannot be told about yet is not', async () => {
     const s = new LedgerStore(dir);
     await s.load();
-    const bot = rec('oc:b', {
-      attribution: {
-        level: 'bot',
-        organization: 'o',
-        project: 'p',
-        bot: 'triage',
-        workItemId: 7,
-        workItemTitle: 'x',
-      },
-      billable: false,
-    });
-    await s.upsert([bot, rec('cc:a')]);
-    expect(s.dirty(500).map((r) => r.id)).toEqual(['cc:a']);
-    expect(s.dirtyCount()).toBe(1);
+    const bot = (id: string, organization: string, name: string) =>
+      rec(id, {
+        attribution: {
+          level: 'bot',
+          organization,
+          project: 'p',
+          bot: name,
+          workItemId: 7,
+          workItemTitle: 'x',
+        },
+      });
+    await s.upsert([
+      bot('oc:b', 'o', 'triage'),
+      bot('oc:gone', '', 'triage'),
+      bot('oc:unknown', 'o', ''),
+      rec('cc:a'),
+    ]);
+    expect(
+      s
+        .dirty(500)
+        .map((r) => r.id)
+        .sort(),
+    ).toEqual(['cc:a', 'oc:b']);
+    expect(s.dirtyCount()).toBe(2);
   });
 
   it('keeps sent state across reloads', async () => {

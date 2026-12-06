@@ -6,6 +6,7 @@ import {
   hello as helloImpl,
   sendRecords as sendImpl,
 } from './client';
+import { serverRecord } from '../ledger/serverRecord';
 import type { CostServerConnection } from './CostServerStore';
 
 const BATCH = 500;
@@ -239,16 +240,20 @@ export class CostSender {
       await this.hello();
     }
     if (this.blockedOn || gen !== this.gen) return;
-    const send = this.d.send ?? sendImpl;
+    const post = this.d.send ?? sendImpl;
+    // The server gets each record in its own words (a bot's run as a work item's cost); the ledger marks what it holds.
+    const send: typeof sendImpl = (conn, rs) =>
+      post(
+        conn,
+        rs.map((r) => serverRecord(r)!),
+      );
     const skipped = new Set<string>();
     let failure: CostServerError | null = null;
     // Listed once per pass: each listing filters and sorts the whole ledger, so one per batch made a full
     // resend quadratic. A record that changes meanwhile stays dirty (its new hash differs) for the next pass.
     const pending = this.d.ledger
       .dirty(Number.MAX_SAFE_INTEGER)
-      .filter(
-        (r) => r.attribution.level !== 'dream' && r.attribution.level !== 'bot',
-      );
+      .filter((r) => serverRecord(r) !== null);
     let at = 0;
     try {
       for (;;) {

@@ -368,8 +368,9 @@ function Setup({
                 from a bot, and which: &ldquo;Triage, by Shellie&rdquo;.
               </p>
               <p className="muted small">
-                What a run costs is kept on this computer, with the work item it
-                was for. It is not invoiced and not sent anywhere.
+                What a run costs is kept with the work item it was for, and
+                counts as that work item&rsquo;s AI cost. If you connected a
+                cost server, it is sent there like your own.
               </p>
             </Step>
           </div>
