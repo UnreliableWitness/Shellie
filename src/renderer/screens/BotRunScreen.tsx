@@ -6,6 +6,7 @@ import { api } from '../api';
 import { ItemId, RiskTags } from '../components/bots/BotBits';
 import { BotComment } from '../components/bots/BotComment';
 import { BotBack } from '../components/bots/BotsLoading';
+import { KEEPER_SAID } from '../components/bots/KeeperCards';
 import { outcomeWords, shellieOf } from '../components/bots/botWords';
 import { botError } from '../components/bots/useBotActions';
 import { PageHeader } from '../components/ui';
@@ -261,6 +262,15 @@ function OwnRun({
                   </div>
                 </div>
               </>
+            ) : run.keeper && run.outcome === 'posted' ? (
+              <div className="card bot-failed" role="status">
+                <strong>{KEEPER_SAID[run.keeper]}</strong>
+                <span className="muted">
+                  {run.keeper === 'proposal' || run.keeper === 'question'
+                    ? 'It waits for an answer on the Bots page. Nothing was written to the work item but the tag brain-checked.'
+                    : 'Nothing was proposed. The work item got the tag brain-checked and is not looked at again.'}
+                </span>
+              </div>
             ) : (
               <div className="card bot-failed" role="status">
                 <strong>{outcomeWords(run)}</strong>

@@ -1,13 +1,15 @@
 import { useMemo, useState } from 'react';
-import type { BotKind } from '../../shared/bots';
+import { BOT_KINDS, type BotKind } from '../../shared/bots';
 import type { BotsView, BotTeam } from '../../shared/botView';
 import type { BotRisk, BotSize } from '../../shared/botTags';
 import { api } from '../api';
 import { BotAvatar } from '../components/bots/BotAvatar';
 import { BotStateLine, ItemId, RiskTags } from '../components/bots/BotBits';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
+import { KEEPER_SAID, KeeperWaiting } from '../components/bots/KeeperCards';
 import {
   BOT_CHIP,
+  keeperWeekWords,
   nowLine,
   outcomeWords,
   shellieOf,
@@ -39,17 +41,30 @@ type Row = {
   /** The bot that ran; null for a colleague's computer, where Azure DevOps does not say which. */
   botId: string | null;
   running: boolean;
+  /** It ended as it should: what it says is a result, not a reason it did not post. */
+  done: boolean;
 };
 
 /** This computer's runs and what Azure DevOps shows of colleagues' computers, newest first, an item once. */
 export function runRows(v: BotsView, team: BotTeam | null): Row[] {
+  const isKeeper = (botId: string) =>
+    v.bots.find((b) => b.bot.id === botId)?.bot.kind === 'keeper';
   const mine: Row[] = v.runs.map((r) => ({
     key: `run:${r.id}`,
     at: r.endedAt ?? r.startedAt,
     itemId: r.itemId,
     title: r.itemTitle,
     ranOn: 'This computer',
-    said: r.outcome === 'posted' ? null : outcomeWords(r),
+    // A keeper's run says what it came to; a Triage's that posted says it with its tags.
+    said:
+      r.outcome === 'posted'
+        ? r.keeper
+          ? KEEPER_SAID[r.keeper]
+          : null
+        : r.outcome === 'running' && isKeeper(r.botId)
+          ? 'Reading…'
+          : outcomeWords(r),
+    done: r.outcome === 'posted',
     failed: r.outcome === 'failed',
     size: r.size,
     risk: r.risk,
@@ -78,6 +93,7 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
       retry: false,
       botId: null,
       running: true,
+      done: false,
     })),
     ...(team?.triaged ?? [])
       .filter((t) => !posted.has(t.itemId))
@@ -96,6 +112,7 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
         retry: false,
         botId: null,
         running: false,
+        done: true,
       })),
   ];
   return [...mine, ...theirs].sort((a, b) => b.at.localeCompare(a.at));
@@ -161,9 +178,9 @@ function RunMark({ row }: { row: Row }) {
     ? ['is-failed', 'Failed']
     : row.running
       ? ['is-running', 'Running']
-      : row.said
+      : row.said && !row.done
         ? ['is-other', 'Not posted']
-        : ['is-posted', 'Posted'];
+        : ['is-posted', row.said ? 'Done' : 'Posted'];
   return <span className={`bot-mark ${cls}`} role="img" aria-label={label} />;
 }
 
@@ -189,6 +206,7 @@ export function BotsScreen() {
   const s = view.settings;
   const now = nowLine(view, team);
   const waits = waitingForYou(view);
+  const asks = view.proposals.length + view.questions.length;
   const here = thisComputer(view);
   const crew = theTeam(view);
   const weekRuns = week.reduce((n, d) => n + d.posted + d.failed, 0);
@@ -343,23 +361,34 @@ export function BotsScreen() {
           </div>
         </section>
 
-        {waits.length > 0 && (
+        {(waits.length > 0 || asks > 0 || view.keeperUnreadable) && (
           <section aria-label="Waiting for you" className="bots-section">
-            <h2 className="home-band-title">Waiting for you</h2>
-            <div className="card bot-waits">
-              {waits.map((w) => (
-                <BotStateLine
-                  key={w.text}
-                  line={w}
-                  onAction={act}
-                  busy={busy}
-                />
-              ))}
+            <div className="home-band-head">
+              <h2 className="home-band-title">Waiting for you</h2>
+              {asks > 0 && (
+                <span className="muted small">
+                  {asks === 1 ? 'one' : asks} from the Brain keeper · any
+                  colleague may answer, the first answer counts
+                </span>
+              )}
             </div>
+            {waits.length > 0 && (
+              <div className="card bot-waits">
+                {waits.map((w) => (
+                  <BotStateLine
+                    key={w.text}
+                    line={w}
+                    onAction={act}
+                    busy={busy}
+                  />
+                ))}
+              </div>
+            )}
+            <KeeperWaiting project={project} view={view} />
           </section>
         )}
 
-        {view.bots.length > 0 && (
+        {(view.bots.length > 0 || view.addable.length > 0) && (
           <section aria-label="The crew" className="bots-section">
             <div className="home-band-head">
               <h2 className="home-band-title">The crew</h2>
@@ -404,12 +433,55 @@ export function BotsScreen() {
                           Working on #{view.running.itemId}
                         </>
                       ) : (
-                        <span className="muted">{weekWords(b.week)}</span>
+                        <span className="muted">
+                          {b.keeper
+                            ? keeperWeekWords(b.keeper)
+                            : weekWords(b.week)}
+                        </span>
                       )}
                     </span>
                   </button>
                 );
               })}
+              {view.bots.length > 0 &&
+                view.addable.map((kind) => (
+                  <div key={kind} className="card bot-card bot-card-add">
+                    <span className="bot-card-top">
+                      <span
+                        className={`bot-face is-${BOT_KINDS[kind].creature}`}
+                      >
+                        <BotAvatar
+                          creature={BOT_KINDS[kind].creature}
+                          size={64}
+                          dim
+                        />
+                      </span>
+                      <span className="bot-card-words">
+                        <span className="bot-card-name">
+                          {BOT_KINDS[kind].name}
+                          <span className="tag tag-muted">Not in the crew</span>
+                        </span>
+                        <span className="muted small">{KIND_DOES[kind]}</span>
+                      </span>
+                    </span>
+                    <span className="bot-card-foot small">
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={busy}
+                        onClick={() =>
+                          void run(() => api().invoke('bot:add', project, kind))
+                        }
+                      >
+                        Add {BOT_KINDS[kind].name} to the crew
+                      </button>
+                      <span className="muted">
+                        For every colleague; each ticks before it runs on their
+                        computer.
+                      </span>
+                    </span>
+                  </div>
+                ))}
             </div>
           </section>
         )}
@@ -446,7 +518,7 @@ export function BotsScreen() {
             {shown.length === 0 ? (
               <p className="muted">
                 {rows.length === 0
-                  ? 'No runs yet. A bot starts when a work item is new.'
+                  ? 'No runs yet. A bot starts when a work item is new, or closed.'
                   : 'No runs like that.'}
               </p>
             ) : (
@@ -492,7 +564,11 @@ export function BotsScreen() {
                       <td>
                         <span className="bot-said">
                           {r.said && (
-                            <span className={r.failed ? 'text-warn' : 'muted'}>
+                            <span
+                              className={
+                                r.failed ? 'text-warn' : r.done ? '' : 'muted'
+                              }
+                            >
                               {r.said}
                             </span>
                           )}

@@ -724,3 +724,100 @@
 .bot-log-text.is-long {
   max-height: 520px;
 }
+
+/* The Brain keeper: what it proposes and asks, waiting for a person. */
+.keeper-waiting {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.bot-waits + .keeper-waiting {
+  margin-top: 12px;
+}
+.keeper-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+}
+.keeper-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.keeper-head-words {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.keeper-head-words a {
+  color: inherit;
+}
+.keeper-page {
+  color: var(--link);
+}
+.keeper-why {
+  margin: 0;
+}
+.keeper-diff {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-hover);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  max-height: 320px;
+  overflow: auto;
+}
+.keeper-diff del {
+  color: var(--muted);
+  background: var(--red-bg);
+  text-decoration-color: var(--red);
+  border-radius: 2px;
+}
+.keeper-diff ins {
+  background: var(--green-bg);
+  text-decoration: none;
+  border-bottom: 1px solid var(--green);
+  border-radius: 2px;
+}
+.keeper-evidence {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--text);
+}
+.keeper-quote {
+  font-style: italic;
+}
+.keeper-edit {
+  width: 100%;
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+.keeper-card .actions {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.keeper-note {
+  margin-left: 4px;
+}
+.bot-card-add {
+  cursor: default;
+  border-style: dashed;
+  background: transparent;
+}
+.bot-card-add:hover {
+  background: transparent;
+}
+.bot-card-add .bot-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}

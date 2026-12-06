@@ -34,6 +34,7 @@ const entries = new Map<string, Entry>();
 /** The one `bot:changed` listener, while any project has a consumer. */
 let off: (() => void) | null = null;
 let offStep: (() => void) | null = null;
+let offBrain: (() => void) | null = null;
 
 const entryOf = (project: string): Entry => {
   let e = entries.get(project);
@@ -94,6 +95,14 @@ const subscribeTo =
         x.timer = setTimeout(() => load(id), DEBOUNCE_MS);
       }
     });
+    // A sync can bring a colleague's proposals and answers: the brain changed, so the view may have.
+    offBrain ??= api().on('brain:changed', () => {
+      for (const [id, x] of entries) {
+        if (x.subs.size === 0) continue;
+        clearTimeout(x.timer);
+        x.timer = setTimeout(() => load(id), DEBOUNCE_MS);
+      }
+    });
     offStep ??= api().on('bot:progress', (p) => {
       const x = entries.get(p.project);
       const now = x?.state.view?.running;
@@ -118,6 +127,8 @@ const subscribeTo =
         off = null;
         offStep?.();
         offStep = null;
+        offBrain?.();
+        offBrain = null;
       }
     };
   };

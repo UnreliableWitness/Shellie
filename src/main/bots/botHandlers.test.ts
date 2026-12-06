@@ -19,6 +19,8 @@ import { startAdoServer, type AdoServer } from '../test-helpers/adoServer';
 import { cleanupTempRepos, git, makeRepo } from '../test-helpers/gitRepo';
 import { AzureDevOpsTracker } from '../trackers/AzureDevOpsTracker';
 import { createBotHandlers, type BotHandlerDeps } from './botHandlers';
+import type { KeeperProposal } from '../../shared/botKeeper';
+import { noteRun, readKeeper } from './keeper/store';
 import { BotStore, type BotRun } from './BotStore';
 import type { Bots } from './startBots';
 
@@ -736,5 +738,209 @@ describe('what Azure DevOps knows', () => {
     expect(ado.tags(10)).toEqual([]);
     expect(store.itemFailures(P, 10)).toBeNull();
     expect(scheduler.s.looked).toEqual([P]);
+  });
+});
+
+describe('the Brain keeper on the screens', () => {
+  const PAGE = '# Orders\n\n## Reordering\n\nReordering copies every line.\n';
+  const writer = {
+    git: new GitClient(),
+    person: { installId: 'other', name: 'Anna Peeters' },
+  };
+  const proposal = (over: Partial<KeeperProposal> = {}): KeeperProposal => ({
+    id: 'p1',
+    itemId: 7,
+    itemTitle: 'Reorder',
+    prs: [8],
+    page: 'wiki/orders.md',
+    section: 'Reordering',
+    before: 'copies every line',
+    after: 'copies only orderable lines',
+    why: 'Decided in the item.',
+    evidence: [{ kind: 'pr', id: 8 }],
+    by: 'Anna Peeters',
+    at: '2026-12-05T09:00:00.000Z',
+    state: 'open',
+    answered: null,
+    ...over,
+  });
+  const note = (p: KeeperProposal | null, question = false) =>
+    noteRun(writer, brain!, {
+      itemId: 7,
+      prs: [8],
+      at: '2026-12-05T09:00:00.000Z',
+      proposal: p,
+      question: question
+        ? {
+            id: 'q1',
+            itemId: 9,
+            itemTitle: 'Quotes',
+            question: 'Do quotes keep their prices?',
+            by: 'Anna Peeters',
+            at: '2026-12-05T09:30:00.000Z',
+            state: 'open',
+            answered: null,
+          }
+        : null,
+    });
+  const pageNow = () =>
+    fs.readFileSync(path.join(brain!, 'wiki', 'orders.md'), 'utf8');
+  beforeEach(() => {
+    fs.mkdirSync(path.join(brain!, 'wiki'), { recursive: true });
+    fs.mkdirSync(path.join(brain!, 'brain'), { recursive: true });
+    fs.writeFileSync(path.join(brain!, 'wiki', 'orders.md'), PAGE);
+    git(brain!, 'add', '-A');
+    git(brain!, 'commit', '-q', '-m', 'page');
+  });
+
+  it('adds a bot of a kind, once, and says which kinds are still to add', async () => {
+    expect((await h()['bot:get'](P)).addable).toEqual(['triage', 'keeper']);
+    await h()['bot:add'](P, 'keeper');
+    expect(page('keeper')).toMatchObject({
+      ok: true,
+      bot: { id: 'keeper', kind: 'keeper', name: 'Brain keeper' },
+    });
+    await expect(h()['bot:add'](P, 'keeper')).rejects.toThrow(
+      BOT_REFUSALS.exists,
+    );
+    await expect(h()['bot:add'](P, 'nope' as never)).rejects.toThrow(
+      BOT_REFUSALS.kind,
+    );
+    const v = await h()['bot:get'](P);
+    expect(v.addable).toEqual(['triage']);
+    expect(v.bots[0].keeper).toEqual({
+      checked: 0,
+      proposed: 0,
+      covered: 0,
+      asked: 0,
+      accepted: 0,
+      declined: 0,
+    });
+  });
+
+  it('shows what waits, with the page’s title and whether it still fits', async () => {
+    await note(proposal(), true);
+    const v = await h()['bot:get'](P);
+    expect(v.proposals).toMatchObject([
+      {
+        id: 'p1',
+        pageTitle: 'Orders',
+        fits: true,
+        itemUrl: expect.stringContaining('/_workitems/edit/7'),
+      },
+    ]);
+    expect(v.questions).toMatchObject([
+      { id: 'q1', itemUrl: expect.stringContaining('/_workitems/edit/9') },
+    ]);
+    expect(v.keeperUnreadable).toBe(false);
+    fs.writeFileSync(path.join(brain!, 'wiki', 'orders.md'), '# Orders\n');
+    expect((await h()['bot:get'](P)).proposals[0].fits).toBe(false);
+  });
+
+  it('accepting changes the page in the colleague’s name and sends the brain on', async () => {
+    await note(proposal());
+    expect(await h()['bot:proposal'](P, 'p1', { accept: true })).toBe('ok');
+    expect(pageNow()).toContain('copies only orderable lines');
+    expect(git(brain!, 'log', '-1', '--format=%an|%s').trim()).toBe(
+      'Dries Hoebeke|Brain: bot keeper, wiki/orders.md from #7',
+    );
+    expect(sent).toEqual(['b1']);
+    expect((await h()['bot:get'](P)).proposals).toEqual([]);
+    expect(await h()['bot:proposal'](P, 'p1', { accept: false })).toBe(
+      'answered',
+    );
+    expect(sent).toEqual(['b1']);
+  });
+
+  it('accepts as edited, declines with a reason, and counts the team’s answers', async () => {
+    await note(proposal());
+    await note(proposal({ id: 'p2', section: 'Other', itemId: 8, prs: [] }));
+    await h()['bot:add'](P, 'keeper');
+    expect(
+      await h()['bot:proposal'](P, 'p1', {
+        accept: true,
+        after: 'copies what can still be ordered',
+      }),
+    ).toBe('ok');
+    expect(pageNow()).toContain('Reordering copies what can still be ordered.');
+    // The page moved on under the second one.
+    expect(await h()['bot:proposal'](P, 'p2', { accept: true })).toBe('stale');
+    expect(
+      await h()['bot:proposal'](P, 'p2', {
+        accept: false,
+        reason: 'Out of date.',
+      }),
+    ).toBe('ok');
+    const file = await readKeeper(brain!);
+    expect(file.proposals.map((p) => [p.state, p.answered?.reason])).toEqual([
+      ['accepted', undefined],
+      ['declined', 'Out of date.'],
+    ]);
+    expect((await h()['bot:get'](P)).bots[0].keeper).toMatchObject({
+      accepted: 1,
+      declined: 1,
+    });
+  });
+
+  it('a question is answered or set aside, once', async () => {
+    await note(null, true);
+    expect(
+      await h()['bot:question'](P, 'q1', { answer: ' They do, for 30 days. ' }),
+    ).toBe('ok');
+    expect((await readKeeper(brain!)).questions[0]).toMatchObject({
+      state: 'answered',
+      answered: { by: 'Dries Hoebeke', answer: 'They do, for 30 days.' },
+    });
+    expect(await h()['bot:question'](P, 'q1', { dismiss: true })).toBe(
+      'answered',
+    );
+    expect((await h()['bot:get'](P)).questions).toEqual([]);
+  });
+
+  it('a keeper file from a newer Shellie is shown as nothing, and said so', async () => {
+    fs.writeFileSync(
+      path.join(brain!, 'brain', 'keeper.json'),
+      '{"format":2,"proposals":[{}]}',
+    );
+    const v = await h()['bot:get'](P);
+    expect(v.keeperUnreadable).toBe(true);
+    expect(v.proposals).toEqual([]);
+    await expect(
+      h()['bot:proposal'](P, 'p1', { accept: true }),
+    ).rejects.toThrow('cannot be read');
+  });
+
+  it('a keeper’s run row says what it came to, and its week is counted', async () => {
+    await h()['bot:add'](P, 'keeper');
+    for (const [id, result] of [
+      ['k1', 'proposal'],
+      ['k2', 'nothing'],
+      ['k3', 'skipped'],
+      ['k4', 'question'],
+    ] as const)
+      await store.start(
+        P,
+        run({
+          id,
+          botId: 'keeper',
+          kind: 'keeper',
+          outcome: 'posted',
+          report: null,
+          keeper: { result, ref: null },
+        }),
+      );
+    const v = await h()['bot:get'](P);
+    expect(v.runs.map((r) => r.keeper).sort()).toEqual([
+      'nothing',
+      'proposal',
+      'question',
+      'skipped',
+    ]);
+    expect(v.bots[0].keeper).toMatchObject({
+      checked: 4,
+      proposed: 1,
+      covered: 2,
+      asked: 1,
+    });
   });
 });

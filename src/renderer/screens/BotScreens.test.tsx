@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { defaultBots } from '../../shared/bots';
+import { botGrant, defaultBots } from '../../shared/bots';
 import type { BotPick, BotsView, BotTeam } from '../../shared/botView';
 import { useStore } from '../store';
 import {
@@ -11,8 +11,12 @@ import {
   botsOff,
   botsView,
   botTeam,
+  keeperCard,
+  keeperProposal,
+  keeperQuestion,
   MODEL,
 } from '../test-helpers/botFixtures';
+import { navMark } from '../components/bots/botWords';
 import { installFakeApi } from '../test-helpers/fakeApi';
 import { activateProject, PROJECT_ID } from '../test-helpers/project';
 import { BotRunScreen } from './BotRunScreen';
@@ -1391,5 +1395,258 @@ describe('the week on the Bots page', () => {
       [0, 0],
       [1, 1],
     ]);
+  });
+});
+
+describe('the Brain keeper on the screens', () => {
+  const withKeeper = (over: Partial<BotsView> = {}) =>
+    botsView({
+      bots: [botCard(), keeperCard()],
+      addable: [],
+      settings: {
+        ...botsView().settings,
+        accepted: { triage: botGrant('triage'), keeper: botGrant('keeper') },
+      },
+      ...over,
+    });
+
+  it('a proposal waits with what would change, why and what it rests on', async () => {
+    open(withKeeper({ proposals: [keeperProposal()], questions: [] }));
+    render(<BotsScreen />);
+    const card = await screen.findByRole('article', {
+      name: 'Proposal for wiki/orders.md',
+    });
+    const c = within(card);
+    expect(c.getByText('Orders')).toBeVisible();
+    expect(c.getByText('› Reordering')).toBeVisible();
+    expect(c.getByText(/Decided on the customer call/)).toBeVisible();
+    const diff = c.getByLabelText('What would change');
+    expect(diff.querySelector('del')?.textContent).toContain('every');
+    expect(diff.querySelector('ins')?.textContent).toContain('only');
+    const rests = within(c.getByRole('list', { name: 'What it rests on' }));
+    expect(rests.getByText(/We agreed: only lines/)).toBeVisible();
+    expect(rests.getByText('Tom Maes, on the work item')).toBeVisible();
+    expect(rests.getByText('Pull request 318')).toBeVisible();
+    expect(rests.getByText('shop/src/reorder.ts')).toBeVisible();
+    expect(
+      c.getByRole('link', { name: '#402 Reorder a past order' }),
+    ).toHaveAttribute('href', expect.stringContaining('/edit/402'));
+    expect(
+      within(screen.getByRole('region', { name: 'Waiting for you' })).getByText(
+        /one from the Brain keeper/,
+      ),
+    ).toBeVisible();
+  });
+
+  it('accept, accept as edited, and decline with a reason', async () => {
+    const api = open(withKeeper({ proposals: [keeperProposal()] }), botTeam(), {
+      'bot:proposal': () => 'ok',
+    });
+    render(<BotsScreen />);
+    await screen.findByRole('article', { name: /Proposal/ });
+    await click('Accept');
+    await click('Edit first');
+    const field = screen.getByLabelText(/The passage as it will be/);
+    await userEvent.clear(field);
+    await userEvent.type(field, 'Only orderable lines.');
+    await click('Accept as edited');
+    // In the app the card goes once the answer is in; here the fake keeps it.
+    await click('Cancel');
+    await click('Decline');
+    await userEvent.type(screen.getByLabelText(/Why not/), 'Not decided yet.');
+    await click('Decline it');
+    expect(callsOf(api.calls, 'bot:proposal')).toEqual([
+      ['p1', { accept: true }],
+      ['p1', { accept: true, after: 'Only orderable lines.' }],
+      ['p1', { accept: false, reason: 'Not decided yet.' }],
+    ]);
+  });
+
+  it('a proposal the page moved away from can only be declined', async () => {
+    open(withKeeper({ proposals: [keeperProposal({ fits: false })] }));
+    render(<BotsScreen />);
+    expect(
+      await screen.findByText(/The page changed since this was proposed/),
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Edit first' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Decline' })).toBeEnabled();
+  });
+
+  it('an accept that comes back stale, or answered by a colleague, says so', async () => {
+    let answer: 'stale' | 'answered' = 'stale';
+    open(withKeeper({ proposals: [keeperProposal()] }), botTeam(), {
+      'bot:proposal': () => answer,
+    });
+    render(<BotsScreen />);
+    await screen.findByRole('article', { name: /Proposal/ });
+    await click('Accept');
+    expect(
+      await screen.findByText(/The page changed since this was proposed/),
+    ).toBeVisible();
+    answer = 'answered';
+    await click('Decline');
+    await click('Decline it');
+    expect(
+      await screen.findByText('A colleague answered it first.'),
+    ).toBeVisible();
+  });
+
+  it('a new page is shown as new', async () => {
+    open(
+      withKeeper({
+        proposals: [
+          keeperProposal({
+            before: '',
+            after: '# Reorder\n\nHow it works.',
+            page: 'wiki/reorder.md',
+            pageTitle: null,
+            section: null,
+          }),
+        ],
+      }),
+    );
+    render(<BotsScreen />);
+    const card = await screen.findByRole('article', { name: /Proposal/ });
+    expect(within(card).getByText(/A new page/)).toBeVisible();
+    expect(within(card).getByText('reorder.md')).toBeVisible();
+    expect(card.querySelector('del')).toBeNull();
+  });
+
+  it('a question is answered, or set aside', async () => {
+    const api = open(withKeeper({ questions: [keeperQuestion()] }), botTeam(), {
+      'bot:question': () => 'ok',
+    });
+    render(<BotsScreen />);
+    const card = await screen.findByRole('article', { name: 'A question' });
+    expect(
+      within(card).getByText(/Does a quote that was never ordered/),
+    ).toBeVisible();
+    await click('Answer');
+    await userEvent.type(
+      screen.getByLabelText(/Your answer is kept/),
+      'For 30 days.',
+    );
+    await click('Save the answer');
+    await click('Cancel');
+    await click('Not a question for us');
+    expect(callsOf(api.calls, 'bot:question')).toEqual([
+      ['q1', { answer: 'For 30 days.' }],
+      ['q1', { dismiss: true }],
+    ]);
+  });
+
+  it('proposals show on a computer that runs no bots, and mark the left bar', async () => {
+    const view = botsOff({
+      bots: [botCard({ state: 'not-on' }), keeperCard({ state: 'not-on' })],
+      proposals: [keeperProposal()],
+    });
+    open(view);
+    render(<BotsScreen />);
+    expect(
+      await screen.findByRole('article', { name: /Proposal/ }),
+    ).toBeVisible();
+    expect(navMark(view)).toEqual({
+      kind: 'wait',
+      text: '',
+      note: '1 proposal for the brain waits for an answer',
+    });
+    expect(navMark(botsOff())?.kind).toBe('off');
+  });
+
+  it('a kind the project does not have is offered in the crew, and added for everyone', async () => {
+    const api = open(botsView(), botTeam(), { 'bot:add': () => undefined });
+    render(<BotsScreen />);
+    const crew = within(
+      await screen.findByRole('region', { name: 'The crew' }),
+    );
+    expect(crew.getByText('Not in the crew')).toBeVisible();
+    expect(
+      crew.getByText(/proposes what the brain should learn/),
+    ).toBeVisible();
+    await click('Add Brain keeper to the crew');
+    expect(callsOf(api.calls, 'bot:add')).toEqual([['keeper']]);
+  });
+
+  it('the keeper’s card and rows say what it did in its own words', async () => {
+    open(
+      withKeeper({
+        runs: [
+          botRow({
+            id: 'k1',
+            botId: 'keeper',
+            itemId: 402,
+            itemTitle: 'Reorder a past order',
+            size: null,
+            risk: null,
+            keeper: 'proposal',
+          }),
+          botRow({
+            id: 'k2',
+            botId: 'keeper',
+            itemId: 390,
+            itemTitle: 'Fix a typo',
+            size: null,
+            risk: null,
+            keeper: 'nothing',
+          }),
+          botRow({ id: 't1' }),
+        ],
+      }),
+    );
+    render(<BotsScreen />);
+    const crew = within(
+      await screen.findByRole('region', { name: 'The crew' }),
+    );
+    expect(
+      crew.getByText(
+        '7 closed items this week on this computer · 2 proposed · 1 asked · 4 already in the brain · 3 accepted, 1 declined so far',
+      ),
+    ).toBeVisible();
+    expect(crew.queryByText('Not in the crew')).toBeNull();
+    const runs = within(screen.getByRole('region', { name: 'Runs' }));
+    expect(runs.getByText('Proposed a change to the brain')).toBeVisible();
+    expect(runs.getByText('The brain already has it')).toBeVisible();
+    expect(runs.getAllByRole('img', { name: 'Done' })).toHaveLength(2);
+    expect(runs.getAllByRole('img', { name: 'Posted' })).toHaveLength(1);
+  });
+
+  it('the keeper’s own page: what it may do, its proposals, and no try', async () => {
+    useStore.setState({ screen: { kind: 'bot', botId: 'keeper' } });
+    open(withKeeper({ proposals: [keeperProposal()] }));
+    render(<BotScreen botId="keeper" />);
+    expect(
+      await screen.findByRole('heading', { name: 'Brain keeper' }),
+    ).toBeVisible();
+    const may = within(
+      screen.getByRole('complementary', { name: 'What it may do' }),
+    );
+    expect(may.getByText(/is closed, has a merged pull request/)).toBeVisible();
+    expect(may.getByText(/One proposal or one question/)).toBeVisible();
+    expect(
+      may.getByText('The merged pull requests linked to the work item'),
+    ).toBeVisible();
+    expect(
+      may.getByText(
+        '7 closed items checked · 2 proposed · 1 asked · 4 already in the brain',
+      ),
+    ).toBeVisible();
+    expect(may.getByText('3 accepted · 1 declined')).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: 'Try it on an item' }),
+    ).toBeNull();
+    expect(
+      within(
+        screen.getByRole('region', { name: 'Waiting for an answer' }),
+      ).getByRole('article', { name: /Proposal/ }),
+    ).toBeVisible();
+  });
+
+  it('a keeper file from a newer Shellie is said, not hidden', async () => {
+    open(withKeeper({ keeperUnreadable: true }));
+    render(<BotsScreen />);
+    expect(
+      await screen.findByText(/were written by a newer Shellie/),
+    ).toBeVisible();
   });
 });
