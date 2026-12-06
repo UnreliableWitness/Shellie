@@ -92,6 +92,10 @@ function offLine(v: BotsView, reason: string): BotLine {
   };
 }
 
+/** What bots are, in the one sentence a page with nothing to count yet says. */
+export const BOTS_DO =
+  'Bots read new work items, pull requests or failed builds and leave a comment or a fix, on your computer, in your name.';
+
 /** How one bot stands on this computer, as its chip says it. */
 export const BOT_CHIP = {
   on: 'On here',
@@ -400,6 +404,16 @@ export function theTeam(v: BotsView): { text: string; sub: string } {
     text: `${plural(n, 'computer')} ${n === 1 ? 'takes' : 'take'} work`,
     sub: who,
   };
+}
+
+/** The try's button, in what the bot starts on. */
+export function tryLabel(bot: Pick<BotPage, 'kind' | 'blocks'>): string {
+  const starts = blocksOf(bot).starts;
+  return starts === 'pull-request'
+    ? 'Try it on a pull request'
+    : starts === 'failed-build'
+      ? 'Try it on a failed build'
+      : 'Try it on an item';
 }
 
 /** What a bot did with `n` things, in its own noun: "3 pull requests read". The card and the bot's page share it. */

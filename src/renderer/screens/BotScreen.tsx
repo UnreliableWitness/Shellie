@@ -15,6 +15,7 @@ import {
   customSaid,
   weekDone,
   outcomeWords,
+  tryLabel,
 } from '../components/bots/botWords';
 import { useBotActions } from '../components/bots/useBotActions';
 import { useBotsState } from '../components/bots/useBots';
@@ -329,11 +330,7 @@ export function BotScreen({ botId }: { botId: string }) {
                 }
                 onClick={() => go({ kind: 'bot-try', botId: b.id })}
               >
-                {blocksOf(b).starts === 'pull-request'
-                  ? 'Try it on a pull request'
-                  : blocksOf(b).starts === 'failed-build'
-                    ? 'Try it on a failed build'
-                    : 'Try it on an item'}
+                {tryLabel(b)}
               </button>
             )}
             {/* One way at a time: a draft is changed by asking, saved or discarded. */}

@@ -1,4 +1,4 @@
-import { FIX_UNTESTED, fixSaid } from '../../shared/botFix';
+import { FIX_UNTESTED, fixSaid, isBuildKey } from '../../shared/botFix';
 import { FixBody } from '../components/bots/FixCards';
 import { isPrKey, itemName } from '../../shared/botPr';
 import { useEffect, useRef, useState } from 'react';
@@ -33,6 +33,18 @@ export function pickNote(p: BotPick, triage = true): string {
         return `${p.type} · left alone after three failures`;
       case 'new':
         return `${p.type} · by ${p.by ?? 'someone'} · not read`;
+    }
+  // A failed build is read, as its run's page says.
+  if (isBuildKey(p.id))
+    switch (p.state) {
+      case 'claimed':
+        return `${computerOf(p.by)} is reading it now`;
+      case 'triaged':
+        return `read on ${shortDate(p.changedAt)} · try it again without posting`;
+      case 'left':
+        return 'left alone after two failures';
+      case 'new':
+        return `${p.type} · not read`;
     }
   const doing = triage ? 'triaging' : 'checking';
   const done = triage ? 'triaged' : 'checked';

@@ -1,5 +1,4 @@
 import { fixSaid, isBuildKey } from '../../shared/botFix';
-import { FixesWaiting } from '../components/bots/FixCards';
 import { itemName, prSaid } from '../../shared/botPr';
 import { useMemo, useState } from 'react';
 import { blocksOf, botDoes, NEW_BOT, readyBot } from '../../shared/bots';
@@ -9,11 +8,18 @@ import { api } from '../api';
 import { BotAvatar } from '../components/bots/BotAvatar';
 import { BotStateLine, ItemId, RiskTags } from '../components/bots/BotBits';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
-import { KEEPER_SAID, KeeperWaiting } from '../components/bots/KeeperCards';
+import { KEEPER_SAID } from '../components/bots/KeeperCards';
+import {
+  WaitingList,
+  waitingCount,
+  waitingItems,
+} from '../components/bots/WaitingList';
 import {
   BOT_CHIP,
+  BOTS_DO,
   keeperWeekWords,
   nowLine,
+  stripLine,
   customSaid,
   outcomeWords,
   computerOf,
@@ -166,8 +172,9 @@ const BAR_PX = 36;
 const barPx = (n: number, top: number): number =>
   n === 0 ? 2 : Math.max(4, Math.round((n / Math.max(top, 1)) * BAR_PX));
 
-/** "1 bot · working", "3 bots · 1 waits for your tick". */
+/** "1 bot · working", "3 bots · 1 waits for your tick"; nothing while the crew is only offers. */
 function crewLine(v: BotsView): string {
+  if (v.bots.length === 0) return '';
   const ticks = v.bots.filter((b) => b.state === 'needs-tick').length;
   return [
     plural(v.bots.length, 'bot'),
@@ -212,9 +219,21 @@ export function BotsScreen() {
       <BotsLoading title="Bots" failed={failed} retry={retry} before={back} />
     );
   const s = view.settings;
-  const now = nowLine(view, team);
   const waits = waitingForYou(view);
+  const now = stripLine(view, team);
   const asks = view.proposals.length + view.questions.length;
+  const waiting = waitingItems(project, view, waits);
+  // Nothing to count yet (no brain, no bot, or bots not on here and nothing ran): one sentence and the way on.
+  const empty =
+    view.running === null &&
+    view.runs.length === 0 &&
+    (view.brain === null
+      ? !view.brainOutdated && !s.enabled
+      : view.bots.length === 0 || !s.enabled);
+  const emptyLine = empty ? nowLine(view, team) : null;
+  // No bot yet, but the crew offers some: the offers are the way on.
+  const offersOnly =
+    view.brain !== null && view.bots.length === 0 && view.addable.length > 0;
   const here = thisComputer(view);
   const crew = theTeam(view);
   const weekRuns = week.reduce((n, d) => n + d.posted + d.failed, 0);
@@ -286,7 +305,8 @@ export function BotsScreen() {
               </button>
             </>
           ) : (
-            view.bots.length > 0 && (
+            view.bots.length > 0 &&
+            !empty && (
               <button
                 type="button"
                 className="btn btn-primary"
@@ -304,103 +324,121 @@ export function BotsScreen() {
             {error}
           </p>
         )}
-        <section aria-label="Now" className="bots-now">
-          <div className="card bot-strip">
-            <BotStateLine line={now} onAction={act} busy={busy} />
-          </div>
-          <div className="bot-tiles">
-            <div className="card bot-stat">
-              <span className="muted small">Today, on this computer</span>
-              <span className="bot-stat-big">{usageWords(view)}</span>
-              {meter !== null && (
-                <span
-                  className={`bot-meter${meter >= 1 ? ' is-full' : ''}`}
-                  aria-hidden="true"
-                >
-                  <span style={{ width: `${Math.min(1, meter) * 100}%` }} />
+        {emptyLine && (
+          <section aria-label="Now" className="card bots-empty">
+            <p className="bots-empty-what">{BOTS_DO}</p>
+            {/* Bots not on here: where they run instead. */}
+            {view.bots.length > 0 && emptyLine.sub && (
+              <p className="muted small">{emptyLine.sub}</p>
+            )}
+            {offersOnly ? (
+              <p className="muted small">
+                Add a ready-made bot from the crew, or make your own.
+              </p>
+            ) : (
+              emptyLine.action && (
+                <div className="actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={busy}
+                    onClick={() =>
+                      act(emptyLine.action!.kind, emptyLine.action!.botId)
+                    }
+                  >
+                    {emptyLine.action.label}
+                  </button>
+                </div>
+              )
+            )}
+          </section>
+        )}
+        {!empty && (
+          <section aria-label="Now" className="bots-now">
+            {now && (
+              <div className="card bot-strip">
+                <BotStateLine line={now} onAction={act} busy={busy} />
+              </div>
+            )}
+            <div className="bot-tiles">
+              <div className="card bot-stat">
+                <span className="muted small">Today, on this computer</span>
+                <span className="bot-stat-big">{usageWords(view)}</span>
+                {meter !== null && (
+                  <span
+                    className={`bot-meter${meter >= 1 ? ' is-full' : ''}`}
+                    aria-hidden="true"
+                  >
+                    <span style={{ width: `${Math.min(1, meter) * 100}%` }} />
+                  </span>
+                )}
+                <span className="muted small">
+                  the bots&rsquo; own limit · dreaming has its own
                 </span>
-              )}
-              <span className="muted small">
-                the bots&rsquo; own limit · dreaming has its own
-              </span>
-              <span className="bot-stat-here">
-                <span className="muted small">This computer</span>
-                <span>{here.text}</span>
-                <span className="muted small">{here.sub}</span>
-              </span>
-            </div>
-            <div className="card bot-stat">
-              <span className="muted small">This week, on this computer</span>
-              <div className="bot-week">
-                <span className="bot-stat-big">{plural(weekRuns, 'run')}</span>
-                <span
-                  className="bot-days"
-                  role="img"
-                  aria-label={`Runs a day: ${week.map((d) => `${d.day} ${d.posted + d.failed}`).join(', ')}`}
-                >
-                  {week.map((d) => (
-                    <span key={d.key} className="bot-day">
-                      <span className="bot-day-bars">
-                        {d.failed > 0 && (
-                          <span
-                            className="is-failed"
-                            style={{ height: barPx(d.failed, weekTop) }}
-                          />
-                        )}
-                        <span
-                          className={d.posted > 0 ? undefined : 'is-none'}
-                          style={{ height: barPx(d.posted, weekTop) }}
-                        />
-                      </span>
-                      <span className="bot-day-name">{d.day}</span>
-                    </span>
-                  ))}
+                <span className="bot-stat-here">
+                  <span className="muted small">This computer</span>
+                  <span>{here.text}</span>
+                  <span className="muted small">{here.sub}</span>
                 </span>
               </div>
-              <span className="muted small">
-                {weekFailed > 0
-                  ? `${weekFailed} failed`
-                  : weekRuns > 0
-                    ? 'none failed'
-                    : 'nothing ran here this week'}
-              </span>
+              <div className="card bot-stat">
+                <span className="muted small">This week, on this computer</span>
+                <div className="bot-week">
+                  <span className="bot-stat-big">
+                    {plural(weekRuns, 'run')}
+                  </span>
+                  <span
+                    className="bot-days"
+                    role="img"
+                    aria-label={`Runs a day: ${week.map((d) => `${d.day} ${d.posted + d.failed}`).join(', ')}`}
+                  >
+                    {week.map((d) => (
+                      <span key={d.key} className="bot-day">
+                        <span className="bot-day-bars">
+                          {d.failed > 0 && (
+                            <span
+                              className="is-failed"
+                              style={{ height: barPx(d.failed, weekTop) }}
+                            />
+                          )}
+                          <span
+                            className={d.posted > 0 ? undefined : 'is-none'}
+                            style={{ height: barPx(d.posted, weekTop) }}
+                          />
+                        </span>
+                        <span className="bot-day-name">{d.day}</span>
+                      </span>
+                    ))}
+                  </span>
+                </div>
+                <span className="muted small">
+                  {weekFailed > 0
+                    ? `${weekFailed} failed`
+                    : weekRuns > 0
+                      ? 'none failed'
+                      : 'nothing ran here this week'}
+                </span>
+              </div>
+              <div className="card bot-stat">
+                <span className="muted small">The team</span>
+                <span className="bot-stat-big">{crew.text}</span>
+                <span className="muted small">{crew.sub}</span>
+              </div>
             </div>
-            <div className="card bot-stat">
-              <span className="muted small">The team</span>
-              <span className="bot-stat-big">{crew.text}</span>
-              <span className="muted small">{crew.sub}</span>
-            </div>
-          </div>
-        </section>
+          </section>
+        )}
 
-        {(waits.length > 0 ||
-          asks > 0 ||
-          view.fixes.length > 0 ||
-          view.keeperUnreadable) && (
+        {waiting.length > 0 && (
           <section aria-label="Waiting for you" className="bots-section">
             <div className="home-band-head">
               <h2 className="home-band-title">Waiting for you</h2>
-              {asks > 0 && (
-                <span className="muted small">
-                  {asks === 1 ? 'one' : asks} from the Brain keeper · any
-                  colleague may answer, the first answer counts
-                </span>
-              )}
+              <span className="muted small">
+                {waitingCount(waiting.length)}
+                {asks > 0 &&
+                  ' · any colleague may answer the Brain keeper, the first answer counts'}
+              </span>
             </div>
-            {waits.length > 0 && (
-              <div className="card bot-waits">
-                {waits.map((w) => (
-                  <BotStateLine
-                    key={w.text}
-                    line={w}
-                    onAction={act}
-                    busy={busy}
-                  />
-                ))}
-              </div>
-            )}
-            <FixesWaiting project={project} view={view} />
-            <KeeperWaiting project={project} view={view} />
+            <WaitingList items={waiting} onAction={act} busy={busy} />
           </section>
         )}
 
@@ -454,7 +492,8 @@ export function BotsScreen() {
                         <span className="text-warn">
                           Cannot look for work: {b.lookFailed}
                         </span>
-                      ) : (
+                      ) : b.state === 'not-on' &&
+                        b.week.posted + b.week.failed === 0 ? null : (
                         <span className="muted">
                           {b.keeper
                             ? [keeperWeekWords(b.keeper), weekCost(b.week)]
@@ -467,47 +506,44 @@ export function BotsScreen() {
                   </button>
                 );
               })}
-              {view.bots.length > 0 &&
-                view.addable.map((id) => {
-                  const ready = readyBot(id);
-                  if (!ready) return null;
-                  const creature = blocksOf(ready).creature;
-                  return (
-                    <div key={id} className="card bot-card bot-card-add">
-                      <span className="bot-card-top">
-                        <span className={`bot-face is-${creature}`}>
-                          <BotAvatar creature={creature} size={64} dim />
-                        </span>
-                        <span className="bot-card-words">
-                          <span className="bot-card-name">
-                            {ready.name}
-                            <span className="tag tag-muted">
-                              Not in the crew
-                            </span>
-                          </span>
-                          <span className="muted small">{ready.does}</span>
-                        </span>
+              {view.addable.map((id) => {
+                const ready = readyBot(id);
+                if (!ready) return null;
+                const creature = blocksOf(ready).creature;
+                return (
+                  <div key={id} className="card bot-card bot-card-add">
+                    <span className="bot-card-top">
+                      <span className={`bot-face is-${creature}`}>
+                        <BotAvatar creature={creature} size={64} dim />
                       </span>
-                      <span className="bot-card-foot small">
-                        <button
-                          type="button"
-                          className="btn"
-                          disabled={busy}
-                          onClick={() =>
-                            void run(() => api().invoke('bot:add', project, id))
-                          }
-                        >
-                          Add {ready.name} to the crew
-                        </button>
-                        <span className="muted">
-                          For every colleague; each ticks before it runs on
-                          their computer.
+                      <span className="bot-card-words">
+                        <span className="bot-card-name">
+                          {ready.name}
+                          <span className="tag tag-muted">Not in the crew</span>
                         </span>
+                        <span className="muted small">{ready.does}</span>
                       </span>
-                    </div>
-                  );
-                })}
-              {view.bots.length > 0 && view.making && (
+                    </span>
+                    <span className="bot-card-foot small">
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={busy}
+                        onClick={() =>
+                          void run(() => api().invoke('bot:add', project, id))
+                        }
+                      >
+                        Add {ready.name} to the crew
+                      </button>
+                      <span className="muted">
+                        For every colleague; each ticks before it runs on their
+                        computer.
+                      </span>
+                    </span>
+                  </div>
+                );
+              })}
+              {view.making && (
                 <div className="card bot-card bot-card-add">
                   <span className="bot-card-top">
                     {view.making.draft?.text && (
@@ -552,7 +588,7 @@ export function BotsScreen() {
           </section>
         )}
 
-        {(view.bots.length > 0 || view.runs.length > 0) && (
+        {!empty && (view.bots.length > 0 || view.runs.length > 0) && (
           <section aria-label="Runs" className="bots-section">
             <div className="home-band-head">
               <h2 className="home-band-title">Runs</h2>
@@ -584,7 +620,7 @@ export function BotsScreen() {
             {shown.length === 0 ? (
               <p className="muted">
                 {rows.length === 0
-                  ? 'No runs yet. A bot starts when a work item is new, or closed.'
+                  ? 'No runs yet. A bot starts on a new or closed work item, a pull request or a failed build.'
                   : 'No runs like that.'}
               </p>
             ) : (
@@ -592,7 +628,7 @@ export function BotsScreen() {
                 <thead>
                   <tr>
                     <th scope="col">When</th>
-                    <th scope="col">Work item</th>
+                    <th scope="col">What it read</th>
                     <th scope="col">Ran on</th>
                     <th scope="col">What it said</th>
                     <th scope="col" className="num">

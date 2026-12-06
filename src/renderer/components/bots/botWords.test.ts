@@ -17,6 +17,7 @@ import {
   shellieOf,
   theTeam,
   thisComputer,
+  tryLabel,
   usageWords,
   waitingForYou,
   weekWords,
@@ -377,5 +378,13 @@ describe('the Bots line in the left bar', () => {
     });
     // A project without bots has nothing to be off.
     expect(navMark(botsOff({ bots: [] }))).toBeNull();
+  });
+});
+
+describe('words a pull request or a build bot needs', () => {
+  it('the try’s button says what the bot starts on', () => {
+    expect(tryLabel(botCard().bot)).toBe('Try it on an item');
+    expect(tryLabel(reviewerCard().bot)).toBe('Try it on a pull request');
+    expect(tryLabel(fixerCard().bot)).toBe('Try it on a failed build');
   });
 });

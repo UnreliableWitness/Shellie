@@ -4,6 +4,7 @@ import { api } from '../api';
 import { BotAsk } from '../components/bots/BotAsk';
 import { BotAvatar } from '../components/bots/BotAvatar';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
+import { tryLabel } from '../components/bots/botWords';
 import { useBotActions } from '../components/bots/useBotActions';
 import { useBotsState } from '../components/bots/useBots';
 import { PageHeader } from '../components/ui';
@@ -105,7 +106,7 @@ export function BotMakeScreen() {
                       go({ kind: 'bot-try', botId: NEW_BOT, draft: true })
                     }
                   >
-                    Try it on an item
+                    {tryLabel(card.bot)}
                   </button>
                   <button
                     type="button"
