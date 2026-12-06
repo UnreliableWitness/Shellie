@@ -150,6 +150,7 @@ let flags: {
   dream: boolean;
 };
 let lookFails: Error | null;
+let runOrder: string[];
 let noted: { project: string; since: Record<string, string> }[];
 let tick: () => Promise<void>;
 let tickMs: number;
@@ -192,6 +193,7 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
     dreamRunning: () => flags.dream,
     triage: async (job) => {
       jobs.push(job);
+      runOrder.push(`${job.bot.id} ${job.itemId}`);
       const r = results.shift() ?? { outcome: 'posted', runId: 'r' };
       if (r instanceof Error) throw r;
       return typeof r === 'function' ? r() : r;
@@ -206,6 +208,7 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
     },
     custom: async (job) => {
       customJobs.push(job);
+      runOrder.push(`${job.bot.id} ${job.itemId}`);
       return { outcome: 'posted', runId: 'c' };
     },
     tryCustom: async (job) => {
@@ -287,6 +290,7 @@ beforeEach(async () => {
   flags = { room: true, working: false, battery: false, dream: false };
   lookFails = null;
   noted = [];
+  runOrder = [];
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -798,8 +802,8 @@ describe('the bot scheduler', () => {
     expect(jobs.map((j) => [j.bot.id, j.itemId])).toEqual([['triage', 7]]);
     expect(customJobs.map((j) => [j.bot.id, j.itemId])).toEqual([
       ['scope-guard', 7],
-      ['scope-guard', 8],
       ['closer', 3],
+      ['scope-guard', 8],
     ]);
     await s.tryItem('c1', 'scope-guard', 9, { name: 'Draft', job: 'Other.' });
     expect(customJobs.at(-1)).toMatchObject({
@@ -943,6 +947,49 @@ describe('the bot scheduler', () => {
     await tick();
     expect(store.setup('c1').failures).toBe(1);
     expect(s.status('c1').wait).toBe('error');
+  });
+  it('bots take turns in the line: the first bot’s many items do not starve the next bot', async () => {
+    const guard: BotPage = {
+      id: 'scope-guard',
+      name: 'Scope guard',
+      kind: 'custom',
+      since: '2026-12-02T00:00:00.000Z',
+      job: 'Guard.',
+      blocks: {
+        starts: 'new-work-item',
+        reads: ['work-items'],
+        writes: ['comment'],
+        tags: [],
+        creature: 'puffer',
+      },
+    };
+    pages = [
+      { ok: true, bot },
+      { ok: true, bot: guard },
+    ];
+    settings.c1 = on({
+      accepted: { triage: botGrant('triage'), 'scope-guard': botGrant(guard) },
+    });
+    candidates = [7, 8, 9];
+    customNew = [17, 18];
+    start();
+    for (let i = 0; i < 5; i += 1) {
+      await tick();
+      now += TICK_MS;
+    }
+    expect(runOrder).toEqual([
+      'triage 7',
+      'scope-guard 17',
+      'triage 8',
+      'scope-guard 18',
+      'triage 9',
+    ]);
+    // The next look starts the line with the other bot.
+    candidates = [10];
+    customNew = [19];
+    now += LOOK_MS;
+    await tick();
+    expect(runOrder.at(-1)).toBe('scope-guard 19');
   });
   it('records the since of a bot accepted before it was kept, once; one moved earlier waits for a tick', async () => {
     candidates = [7];

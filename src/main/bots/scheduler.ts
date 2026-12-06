@@ -165,6 +165,14 @@ const onPr = (bot: Pick<BotPage, 'kind' | 'blocks'>): boolean =>
 const onBuild = (bot: Pick<BotPage, 'kind' | 'blocks'>): boolean =>
   blocksOf(bot).starts === 'failed-build';
 
+/** One item of each list in turn: [[a1, a2], [b1]] gives a1, b1, a2. */
+export function interleave<T>(lists: T[][]): T[] {
+  const out: T[] = [];
+  for (let i = 0; lists.some((l) => i < l.length); i += 1)
+    for (const l of lists) if (i < l.length) out.push(l[i]);
+  return out;
+}
+
 export function startBotScheduler(d: BotSchedulerDeps) {
   const queues = new Map<string, Queued[]>();
   const statuses = new Map<string, Status>();
@@ -176,6 +184,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
   const stopped = new Map<string, number>();
   /** Projects whose last look failed: the next look that works takes that failure back. */
   const lookFailed = new Set<string>();
+  /** Per project, how many looks it had: which bot's items go first in the next one. */
+  const lookTurns = new Map<string, number>();
   /** Per project, the bots whose own last look failed, and why. */
   const botLooks = new Map<string, Map<string, string>>();
   const setLookFailures = (project: string, now: Map<string, string>) => {
@@ -356,7 +366,11 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       }
       if (lists.length === 0 && firstError !== null) throw firstError;
       setLookFailures(project, failedLooks);
-      queue = lists.flat();
+      // Bots take turns in the line, one item each, and the bot that goes first moves on with every look: a bot
+      // with many items, or one late in the brain's order, never keeps the others waiting.
+      const first = (lookTurns.get(project) ?? 0) % Math.max(lists.length, 1);
+      lookTurns.set(project, (lookTurns.get(project) ?? 0) + 1);
+      queue = interleave([...lists.slice(first), ...lists.slice(0, first)]);
       await d.store.looked(project);
       // A look that failed once (a laptop waking before its network) is over with the next one that works;
       // only failures in a row may hold the project back.
