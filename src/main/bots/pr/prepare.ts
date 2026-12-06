@@ -14,6 +14,7 @@ import { changedLines, inChange } from './diff';
  *
  *   <root>/work/pull-request.md   title, author, branches, description, the linked work items
  *   <root>/work/change.diff       what the version changes, against where it left the target branch
+ *   <root>/work/since.diff        on a later review: what changed since the version the bot read last
  *   <root>/work/repos/<name>/     the repository at the version's commit (when the bot reads the code)
  *   <root>/work/brain/            index.md and wiki/**.md (when the bot reads the brain)
  *   <root>/work/items/<id>.md     the linked work items (when the bot reads work items)
@@ -28,6 +29,8 @@ export type PrFolder = {
   notes: string[];
   /** The change was cut for the agent; every line of it still counts for a comment. */
   cut: boolean;
+  /** The version `since.diff` starts at; null when there is none (a first review, or its commit is not here). */
+  since: number | null;
   inChange: (file: string, line: number) => boolean;
 };
 
@@ -58,6 +61,8 @@ export async function preparePr(
     reads: readonly BotRead[];
     /** The work items the pull request is linked to. */
     items: { id: number; details: WorkItemDetails }[];
+    /** The version the bot read last, and its head: what changed since goes in `since.diff`. */
+    since?: { version: number; head: string | null } | null;
     signal?: AbortSignal;
   },
 ): Promise<PrFolder> {
@@ -140,6 +145,40 @@ export async function preparePr(
     }`,
   );
 
+  // A later review: what changed since the version read last. A head that is gone (a force push) leaves the whole change.
+  let since: number | null = null;
+  const before = o.since?.head && (await sha(d.git, o.repoPath, o.since.head));
+  if (o.since && before) {
+    const moved = await d.git
+      .run(
+        o.repoPath,
+        [
+          '-c',
+          'core.quotePath=false',
+          'diff',
+          '--no-color',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--src-prefix=a/',
+          '--dst-prefix=b/',
+          '--patch',
+          before,
+          head,
+        ],
+        limited,
+      )
+      .catch(() => null);
+    if (moved !== null) {
+      await fsp.writeFile(
+        path.join(work, 'since.diff'),
+        moved.length > PR_DIFF_MAX
+          ? `${moved.slice(0, PR_DIFF_MAX)}\n[cut here: what changed is longer]\n`
+          : moved,
+      );
+      since = o.since.version;
+    }
+  }
+
   const one = (s: string) => s.replace(/\s+/g, ' ').trim();
   const items = o.reads.includes('work-items') ? o.items : [];
   await fsp.writeFile(
@@ -213,6 +252,7 @@ ${
     items: items.map((i) => i.id),
     notes,
     cut,
+    since,
     inChange: (file, line) => inChange(lines, file, line),
   };
 }

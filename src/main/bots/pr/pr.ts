@@ -3,8 +3,11 @@ import { randomBytes } from 'node:crypto';
 import { blocksOf, type BotPage, type BotRead } from '../../../shared/bots';
 import {
   PR_GENRE,
+  PR_LIMITS,
+  isPrFinding,
   isPrSummary,
   prKey,
+  prQuietMs,
   prOfKey,
   renderPrFinding,
   renderPrSummary,
@@ -38,6 +41,7 @@ import {
   isFree,
   prState,
   releasePr,
+  reviewedVersions,
   type PrWhere,
 } from './lock';
 import { FetchFailed, NOT_FETCHED, type PrFolder } from './prepare';
@@ -48,12 +52,15 @@ import { checkPrReport, isPrReport } from './report';
  * A run of a bot that starts on a pull request: once per pushed version, across computers.
  *
  *   look     the project's open pull requests that are not drafts, in a repository this computer has a clone of,
- *            whose newest version came after the bot's `since` and carries neither the bot's mark nor a claim
+ *            whose newest version came after the bot's `since` and carries neither the bot's mark nor a claim, and
+ *            has been quiet (no newer push) for 10 minutes before the first review, 30 before the second, two
+ *            hours before any later one (`PR_LIMITS.quietMs`)
  *   claim    a status on that version (`lock.ts`)
  *   run      a read-only agent in a folder with the change, and what else the bot may read
  *   check    a comment on a line is kept only when the change has that line
- *   post     one summary thread, then a thread per line; a summary of that version that is already there is not
- *            posted twice
+ *   post     a thread per line, then the summary; a summary of that version that is already there is not
+ *            posted twice. A later review ("Since version N") posts only what this bot has not said on the pull
+ *            request, three comments at most, and nothing at all when nothing is new
  *   done     the bot's mark on the version
  *
  * `itemId` in a job, in the line of work and in what this computer leaves alone is the pull request's number
@@ -93,6 +100,7 @@ export type PrDeps = Pick<
     repoPath: string;
     reads: readonly BotRead[];
     items: { id: number; details: WorkItemDetails }[];
+    since: { version: number; head: string | null } | null;
     signal: AbortSignal;
   }) => Promise<PrFolder>;
   /** The colleague whose computer this is, as the summary names them. */
@@ -136,23 +144,41 @@ export async function lookPrs(
     // Opened, or pushed to, after the bot's date.
     if (!version || !(Date.parse(version.createdAt) >= Date.parse(o.bot.since)))
       continue;
-    const state = prState(
-      await d.tracker.prStatuses(o.adoProject, pr.repoId, pr.id),
-      { botId: o.bot.id, version: version.id },
-      staleBefore(d),
-    );
-    if (isFree(state)) out.push({ itemId: prKey(pr.id), takeOver: false });
+    const statuses = await d.tracker.prStatuses(o.adoProject, pr.repoId, pr.id);
+    const w = { botId: o.bot.id, version: version.id };
+    if (!isQuiet(version, reviewedVersions(statuses, w).length, d.now()))
+      continue;
+    if (isFree(prState(statuses, w, staleBefore(d))))
+      out.push({ itemId: prKey(pr.id), takeOver: false });
   }
   return out;
 }
 
-type Found = { pr: BotPr; version: BotPrVersion; where: PrWhere };
+/** Whether the version has been the newest long enough, after `reviews` reviews by this bot, to be read now. */
+export const isQuiet = (
+  version: Pick<BotPrVersion, 'createdAt'>,
+  reviews: number,
+  now: number,
+): boolean => {
+  const at = Date.parse(version.createdAt);
+  // A version without a readable time is read: better late than never, and the lock still holds.
+  return Number.isNaN(at) || now - at >= prQuietMs(reviews);
+};
+
+type Found = {
+  pr: BotPr;
+  version: BotPrVersion;
+  where: PrWhere;
+  /** How many earlier versions the bot already reviewed (its marks), and the newest of them. */
+  reviews: number;
+  last: BotPrVersion | null;
+};
 
 async function find(
   d: {
     tracker: Pick<
       PrDeps['tracker'],
-      'openPullRequests' | 'pullRequestVersions'
+      'openPullRequests' | 'pullRequestVersions' | 'prStatuses'
     >;
   },
   o: Pick<TriageJob, 'adoProject' | 'itemId' | 'bot'>,
@@ -162,21 +188,71 @@ async function find(
     (p) => p.id === id,
   );
   if (!pr) return null;
-  const version = latest(
-    await d.tracker.pullRequestVersions(o.adoProject, pr.repoId, pr.id),
+  const versions = await d.tracker.pullRequestVersions(
+    o.adoProject,
+    pr.repoId,
+    pr.id,
   );
+  const version = latest(versions);
   if (!version) return null;
+  const where = {
+    adoProject: o.adoProject,
+    repoId: pr.repoId,
+    prId: pr.id,
+    version: version.id,
+    botId: o.bot.id,
+  };
+  const reviewed = reviewedVersions(
+    await d.tracker.prStatuses(o.adoProject, pr.repoId, pr.id),
+    where,
+  );
+  const lastId = reviewed.at(-1);
   return {
     pr,
     version,
-    where: {
-      adoProject: o.adoProject,
-      repoId: pr.repoId,
-      prId: pr.id,
-      version: version.id,
-      botId: o.bot.id,
-    },
+    where,
+    reviews: reviewed.length,
+    last:
+      lastId === undefined
+        ? null
+        : (versions.find((v) => v.id === lastId) ?? {
+            id: lastId,
+            createdAt: '',
+            head: null,
+            base: null,
+          }),
   };
+}
+
+/** A thread of the pull request as the bot compares what it would say with what is there. */
+type Thread = { text: string; file: string | null; line: number | null };
+const norm = (text: string): string => linesOf(text).join(' ').toLowerCase();
+const fileOf = (t: Thread) => (t.file ?? '').replace(/^\/+/, '');
+
+/**
+ * The findings this bot has not said on the pull request yet. Said: a thread with the same text on that file, or one
+ * of this bot's threads on the same file and line, or on the same file with the same text once spaces and case are
+ * set aside.
+ */
+export function newFindings(
+  findings: PrFinding[],
+  threads: Thread[],
+  name: string,
+): PrFinding[] {
+  const mine = threads.filter((t) => isPrFinding(t.text, name));
+  return findings.filter((x) => {
+    const content = renderPrFinding(x.says, name);
+    return !(
+      threads.some(
+        (t) => fileOf(t) === x.file && same(t.text) === same(content),
+      ) ||
+      mine.some(
+        (t) =>
+          fileOf(t) === x.file &&
+          (t.line === x.line || norm(t.text) === norm(content)),
+      )
+    );
+  });
 }
 
 type Made = {
@@ -208,6 +284,7 @@ async function work(
       const details = await d.tracker.itemDetails(id).catch(() => null);
       if (details) items.push({ id, details });
     }
+  const followUp = f.last !== null;
   let folder: PrFolder;
   try {
     folder = await d.prepare({
@@ -216,6 +293,7 @@ async function work(
       repoPath,
       reads: blocks.reads,
       items,
+      since: f.last && { version: f.last.id, head: f.last.head },
       signal: o.signal,
     });
   } catch (e) {
@@ -239,6 +317,10 @@ async function work(
       repo: folder.repo,
       items: folder.items,
       cut: folder.cut,
+      followUp: f.last && {
+        version: f.last.id,
+        diff: folder.since !== null,
+      },
     }),
     timeoutMs: RUN_TIMEOUT_MS,
     signal: o.signal,
@@ -263,14 +345,43 @@ async function work(
     notes.push(
       `${report.dropped} ${report.dropped === 1 ? 'comment was' : 'comments were'} left out: on a line the change does not have, or more than a bot may leave`,
     );
-  const findings = report.nothing ? [] : report.findings;
+  let findings = report.nothing ? [] : report.findings;
+  if (followUp && !report.nothing) {
+    // A later review says only what is new: what this bot said before on the pull request is left out, then three at most.
+    const fresh = newFindings(
+      findings,
+      await d.tracker.prThreadTexts(o.adoProject, f.pr.repoId, f.pr.id),
+      o.bot.name,
+    );
+    const kept = fresh.slice(0, PR_LIMITS.followUpFindings);
+    const before = findings.length - fresh.length;
+    if (before > 0)
+      notes.push(
+        `${before} ${before === 1 ? 'comment was' : 'comments were'} left out: said before on this pull request`,
+      );
+    if (fresh.length > kept.length)
+      notes.push(
+        `${fresh.length - kept.length} more left out: a later review leaves ${PR_LIMITS.followUpFindings} comments at most`,
+      );
+    findings = kept;
+    if (kept.length === 0)
+      notes.push(
+        `Nothing new since version ${f.last!.id}: nothing was posted, the version was only marked`,
+      );
+  }
+  const quiet = report.nothing || (followUp && findings.length === 0);
   return {
     report,
-    summary: report.nothing
+    summary: quiet
       ? null
       : renderPrSummary(
           { summary: report.summary, findings: findings.length },
-          { name: o.bot.name, person: d.person, version: f.version.id },
+          {
+            name: o.bot.name,
+            person: d.person,
+            version: f.version.id,
+            ...(f.last ? { since: f.last.id } : {}),
+          },
         ),
     findings,
     sessionId: called.sessionId,
@@ -293,14 +404,8 @@ async function post(
     return false;
   // The comments on lines first, the summary last: a post that broke off halfway has no summary yet, and the next
   // run adds only the comments that are missing.
-  const there = new Set(
-    threads.map(
-      (t) => `${(t.file ?? '').replace(/^\/+/, '')}\n${same(t.text)}`,
-    ),
-  );
-  for (const x of made.findings) {
+  for (const x of newFindings(made.findings, threads, bot.name)) {
     const content = renderPrFinding(x.says, bot.name);
-    if (there.has(`${x.file}\n${same(content)}`)) continue;
     await d.tracker.addPrThread(adoProject, repoId, prId, {
       content,
       closed: false,
@@ -359,7 +464,7 @@ const newRun = (
 
 const resultOf = (f: Found, made: Made) => ({
   comment: made.summary,
-  custom: { nothing: made.report.nothing, tags: [] },
+  custom: { nothing: made.summary === null, tags: [] },
   pr: {
     id: f.pr.id,
     repo: f.pr.repo,
@@ -375,6 +480,9 @@ export async function prItem(d: PrDeps, o: TriageJob): Promise<TriageResult> {
   if (o.signal.aborted) return { outcome: 'stopped', runId: null };
   const f = await find(d, o);
   if (!f) return { outcome: 'lost-claim', runId: null };
+  // Pushed to since the look: the new version waits for its own quiet time.
+  if (!isQuiet(f.version, f.reviews, d.now()))
+    return { outcome: 'lost-claim', runId: null };
   const claimId = await claimPr(
     { tracker: d.tracker, token: token(d) },
     f.where,

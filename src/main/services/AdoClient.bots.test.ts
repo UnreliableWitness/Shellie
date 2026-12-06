@@ -710,7 +710,10 @@ describe('pull requests for a bot', () => {
           },
           {
             id: 32,
-            threadContext: { filePath: '/src/upload.ts' },
+            threadContext: {
+              filePath: '/src/upload.ts',
+              rightFileStart: { line: 12, offset: 1 },
+            },
             comments: [{ content: 'On a line' }],
           },
           { id: 33, isDeleted: true, comments: [{ content: 'Gone' }] },
@@ -719,8 +722,8 @@ describe('pull requests for a bot', () => {
       },
     });
     expect(await client.prThreadTexts('Shellie', 'r1', 9)).toEqual([
-      { id: 31, text: 'Summary', file: null },
-      { id: 32, text: 'On a line', file: '/src/upload.ts' },
+      { id: 31, text: 'Summary', file: null, line: null },
+      { id: 32, text: 'On a line', file: '/src/upload.ts', line: 12 },
     ]);
   });
 });

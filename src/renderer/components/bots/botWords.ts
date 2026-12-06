@@ -500,7 +500,7 @@ export function mayWords(bot: Pick<BotPage, 'kind' | 'blocks'>): {
     return {
       reads: `May read ${listed(b.reads.map((r) => (r === 'pull-requests' ? 'the pull request' : READ_NAMES[r])))}.`,
       writes:
-        'May write one summary and up to ten comments on lines of a pull request. It never votes.',
+        'May write one summary and up to ten comments on lines of a pull request; on a later version only what is new, three at most. It never votes.',
     };
   const on = `on a ${b.starts === 'new-work-item' ? 'new' : 'closed'} work item`;
   const comment = b.writes.includes('comment');

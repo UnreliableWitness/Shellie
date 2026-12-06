@@ -2553,6 +2553,13 @@ describe('a bot that starts on a pull request', () => {
     expect(
       screen.getByText('Approve, reject or vote on the pull request'),
     ).toBeVisible();
+    // It waits for a quiet pull request, and a later version gets only what is new.
+    expect(
+      screen.getByText(/It waits until nobody pushed for 10 minutes/),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/On a later version, only what is new/),
+    ).toBeVisible();
     expect(screen.queryByText(/pr-reviewer-checked/)).toBeNull();
   });
 

@@ -60,6 +60,27 @@ export function prState(
   };
 }
 
+/**
+ * The versions before `version` that carry the bot's mark, newest last: the reviews it already did of the pull
+ * request, as Azure DevOps holds them, so every computer counts the same.
+ */
+export function reviewedVersions(
+  statuses: BotPrStatus[],
+  w: Pick<PrWhere, 'botId' | 'version'>,
+): number[] {
+  const done = new Set<number>();
+  for (const s of statuses)
+    if (
+      s.genre === PR_GENRE &&
+      s.name === w.botId &&
+      s.version !== null &&
+      s.version < w.version &&
+      s.description.startsWith('checked')
+    )
+      done.add(s.version);
+  return [...done].sort((a, b) => a - b);
+}
+
 const read = (d: { tracker: PrLockTracker }, w: PrWhere) =>
   d.tracker.prStatuses(w.adoProject, w.repoId, w.prId);
 

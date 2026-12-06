@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { BotPage } from '../../../shared/bots';
-import { PR_GENRE, prKey } from '../../../shared/botPr';
+import { PR_GENRE, prKey, renderPrFinding } from '../../../shared/botPr';
 import type {
   BotPr,
   BotPrStatus,
@@ -22,6 +22,7 @@ import { changedLines, inChange } from './diff';
 import {
   forgivePr,
   lookPrs,
+  newFindings,
   postPrTry,
   prItem,
   tryPr,
@@ -54,7 +55,13 @@ let head: string;
 let prs: BotPr[];
 let versions: BotPrVersion[];
 let statuses: BotPrStatus[];
-let threads: { id: number; text: string; file: string | null; body: unknown }[];
+let threads: {
+  id: number;
+  text: string;
+  file: string | null;
+  line?: number | null;
+  body: unknown;
+}[];
 let nextId: number;
 let said: unknown;
 let prompts: string[];
@@ -108,13 +115,19 @@ const deps = (person = 'Ada', over: Partial<PrDeps> = {}): PrDeps => {
         statuses = statuses.filter((s) => s.id !== statusId);
       },
       prThreadTexts: async () =>
-        threads.map((t) => ({ id: t.id, text: t.text, file: t.file })),
+        threads.map((t) => ({
+          id: t.id,
+          text: t.text,
+          file: t.file,
+          line: t.line ?? null,
+        })),
       addPrThread: async (_p, _r, _id, t) => {
         const id = (nextId += 1);
         threads.push({
           id,
           text: t.content,
           file: t.at?.file ?? null,
+          line: t.at?.line ?? null,
           body: t,
         });
         return id;
@@ -708,5 +721,241 @@ describe('a try on a pull request', () => {
       }),
     ).toMatchObject({ ok: false });
     expect(threads).toEqual([]);
+  });
+});
+
+describe('a quiet pull request, and a growing wait', () => {
+  const look = () =>
+    lookPrs(deps(), { adoProject: 'Shellie', bot: reviewer, skip: [] });
+  const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
+  const checked = (version: number) => ({
+    id: (nextId += 1),
+    genre: PR_GENRE,
+    name: 'pr-reviewer',
+    state: 'succeeded',
+    description: 'checked · Bo’s computer',
+    version,
+    createdAt: ago(300),
+  });
+
+  it('is not read before it has been quiet ten minutes', async () => {
+    versions = [{ ...versions[0], createdAt: ago(5) }];
+    expect(await look()).toEqual([]);
+    expect((await prItem(deps(), job())).outcome).toBe('lost-claim');
+    expect(threads).toEqual([]);
+    expect(marks()).toEqual([]);
+    versions = [{ ...versions[0], createdAt: ago(11) }];
+    expect(await look()).toHaveLength(1);
+  });
+
+  it('waits thirty minutes after one review, two hours after two or more', async () => {
+    statuses = [checked(1)];
+    versions = [{ ...versions[0], id: 2, createdAt: ago(20) }];
+    expect(await look()).toEqual([]);
+    versions = [{ ...versions[0], id: 2, createdAt: ago(31) }];
+    expect(await look()).toHaveLength(1);
+    statuses = [checked(1), checked(2)];
+    versions = [{ ...versions[0], id: 3, createdAt: ago(90) }];
+    expect(await look()).toEqual([]);
+    statuses = [checked(1), checked(2), checked(2)];
+    versions = [{ ...versions[0], id: 3, createdAt: ago(121) }];
+    expect(await look()).toHaveLength(1);
+  });
+
+  it('a try reads at once, quiet or not', async () => {
+    versions = [{ ...versions[0], createdAt: ago(1) }];
+    expect((await tryPr(deps(), job())).outcome).toBe('tried');
+  });
+});
+
+describe('a later review of a pull request', () => {
+  const name = reviewer.name;
+  let first: string;
+  /** Version 1 was read and commented on; version 2 adds a counter. */
+  beforeEach(() => {
+    first = head;
+    git(repo, 'checkout', '-q', 'feature/retry');
+    commitFile(
+      repo,
+      'upload.ts',
+      [
+        'export function upload() {',
+        '  let tries = 0;',
+        '  while (true) {',
+        '    if (send()) return;',
+        '    tries += 1;',
+        '    log(tries);',
+        '  }',
+        '}',
+        '',
+      ].join('\n'),
+      'count',
+    );
+    git(repo, 'push', '-q', 'origin', 'feature/retry');
+    head = git(repo, 'rev-parse', 'HEAD').trim();
+    git(repo, 'checkout', '-q', 'main');
+    versions = [
+      { id: 1, createdAt: '2026-12-06T09:00:00Z', head: first, base: null },
+      { id: 2, createdAt: '2026-12-06T11:00:00Z', head, base: null },
+    ];
+    statuses = [
+      {
+        id: (nextId += 1),
+        genre: PR_GENRE,
+        name: 'pr-reviewer',
+        state: 'succeeded',
+        description: 'checked · Bo’s computer',
+        version: 1,
+        createdAt: '2026-12-06T09:20:00Z',
+      },
+    ];
+    threads = [
+      {
+        id: (nextId += 1),
+        text: renderPrFinding('This loops forever when send fails.', name),
+        file: '/upload.ts',
+        line: 3,
+        body: null,
+      },
+      {
+        id: (nextId += 1),
+        text: renderPrFinding('No wait between tries.', name),
+        file: '/upload.ts',
+        line: 4,
+        body: null,
+      },
+    ];
+  });
+
+  it('with nothing new posts nothing, not even a summary, and marks the version', async () => {
+    said = {
+      summary: 'Still loops.',
+      findings: [
+        // On a line it commented on before, in other words.
+        { file: 'upload.ts', line: 3, says: 'The loop still never ends.' },
+        // The same words, another line, other spaces and case.
+        { file: 'upload.ts', line: 5, says: 'no wait  between tries.' },
+      ],
+    };
+    expect((await prItem(deps(), job())).outcome).toBe('posted');
+    expect(threads).toHaveLength(2);
+    expect(marks()).toEqual([
+      '1:checked · Bo’s computer',
+      '2:checked · Ada’s computer',
+    ]);
+    const run = store.runs('c1')[0];
+    expect(run).toMatchObject({ comment: null, custom: { nothing: true } });
+    expect(run.notes).toContain(
+      'Nothing new since version 1: nothing was posted, the version was only marked',
+    );
+    // It was told what it read last, and given what changed since.
+    expect(prompts[0]).toContain('You read version 1');
+    expect(prompts[0]).toContain('`since.diff`');
+    const since = fs.readFileSync(
+      path.join(data, 'Ada', 'pr', 'work', 'since.diff'),
+      'utf8',
+    );
+    expect(since).toContain('+    log(tries);');
+    expect(since).not.toContain('+  while (true) {');
+  });
+
+  it('posts at most three new comments and a summary that says since which version', async () => {
+    said = {
+      summary: 'The counter is never read.',
+      findings: [2, 5, 6, 7].map((line) => ({
+        file: 'upload.ts',
+        line,
+        says: `New thing on line ${line}.`,
+      })),
+    };
+    expect((await prItem(deps(), job())).outcome).toBe('posted');
+    const added = threads.slice(2);
+    expect(added.map((t) => t.line)).toEqual([2, 5, 6, null]);
+    expect(added.at(-1)!.text).toMatch(
+      /^Since version 1: The counter is never read\.\n\n3 comments on lines of the change\./,
+    );
+    expect(added[0].body).toMatchObject({ closed: false });
+    expect(store.runs('c1')[0].notes).toContain(
+      '1 more left out: a later review leaves 3 comments at most',
+    );
+  });
+
+  it('an earlier head that is not here leaves the whole change, with the same rules', async () => {
+    versions = [{ ...versions[0], head: 'e'.repeat(40) }, versions[1]];
+    said = {
+      summary: 'Again.',
+      findings: [{ file: 'upload.ts', line: 3, says: 'Loops.' }],
+    };
+    expect((await prItem(deps(), job())).outcome).toBe('posted');
+    expect(threads).toHaveLength(2);
+    expect(prompts[0]).toContain('You read version 1');
+    expect(prompts[0]).not.toContain('`since.diff`');
+    expect(
+      fs.existsSync(path.join(data, 'Ada', 'pr', 'work', 'since.diff')),
+    ).toBe(false);
+  });
+
+  it('of two computers at once, one reads it', async () => {
+    said = {
+      summary: 'New.',
+      findings: [{ file: 'upload.ts', line: 6, says: 'Logs every try.' }],
+    };
+    const [a, b] = await Promise.all([
+      prItem(deps('Ada'), job()),
+      prItem(deps('Bo'), job()),
+    ]);
+    expect([a.outcome, b.outcome].sort()).toEqual(['lost-claim', 'posted']);
+    expect(threads).toHaveLength(4);
+    expect(marks().filter((m) => m.startsWith('2:'))).toHaveLength(1);
+  });
+
+  it('a try shows what a real run would post', async () => {
+    said = {
+      summary: 'Some.',
+      findings: [
+        { file: 'upload.ts', line: 3, says: 'Loops.' },
+        { file: 'upload.ts', line: 6, says: 'Logs every try.' },
+      ],
+    };
+    const r = await tryPr(deps(), job());
+    expect(store.run('c1', r.runId!)).toMatchObject({
+      outcome: 'tried',
+      comment: expect.stringMatching(/^Since version 1: Some\./),
+      pr: { findings: [{ line: 6 }] },
+    });
+    expect(threads).toHaveLength(2);
+  });
+});
+
+describe('what the bot said before', () => {
+  const name = reviewer.name;
+  const t = (file: string, line: number | null, says: string, by = name) => ({
+    text: renderPrFinding(says, by),
+    file: `/${file}`,
+    line,
+  });
+  it('a finding on the same file and line, or with the same words, is said; on another file or by another bot it is new', () => {
+    const f = (file: string, line: number, says: string) => ({
+      file,
+      line,
+      says,
+    });
+    expect(
+      newFindings(
+        [
+          f('a.ts', 3, 'Something else entirely.'),
+          f('a.ts', 9, '  the  KEY is hard-coded. '),
+          f('b.ts', 9, 'The key is hard-coded.'),
+          f('a.ts', 20, 'Divides by zero.'),
+          f('a.ts', 30, 'A new thing.'),
+        ],
+        [
+          t('a.ts', 3, 'Loops forever.'),
+          t('a.ts', 12, 'The key is hard-coded.'),
+          t('a.ts', 20, 'Divides by zero.', 'Scope guard'),
+        ],
+        name,
+      ).map((x) => `${x.file}:${x.line}`),
+    ).toEqual(['b.ts:9', 'a.ts:20', 'a.ts:30']);
   });
 });

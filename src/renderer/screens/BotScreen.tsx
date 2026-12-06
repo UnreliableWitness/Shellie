@@ -123,6 +123,10 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
             A pull request in {view.project} is opened or gets new commits, is
             not a draft, and this bot has not read that version.
           </span>
+          <span className="muted small">
+            It waits until nobody pushed for 10 minutes; after a review, 30
+            minutes, then 2 hours.
+          </span>
         </div>
         <div className="bot-rail-row">
           <span className="bot-rail-label">May read</span>
@@ -134,6 +138,10 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
           <span className="bot-rail-label">May write</span>
           <span>One summary on the pull request</span>
           <span>Up to ten comments, each on a line of the change</span>
+          <span>
+            On a later version, only what is new: up to three comments and a
+            short summary, or nothing
+          </span>
           <span>A mark on the version, so it never reads it twice</span>
         </div>
         <div className="bot-rail-row">
@@ -141,7 +149,7 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
           <span>Approve, reject or vote on the pull request</span>
           <span>Change code, push, merge or complete it</span>
           <span>Run commands or use the web</span>
-          <span>Read a version twice</span>
+          <span>Read a version twice, or say the same thing again</span>
         </div>
         <div className="bot-rail-row">
           <span className="bot-rail-label">Posts as</span>
