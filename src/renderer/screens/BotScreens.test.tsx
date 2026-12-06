@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { botGrant, defaultBots } from '../../shared/bots';
+import type { BotAskRow } from '../../shared/botAsk';
 import type { BotPick, BotsView, BotTeam } from '../../shared/botView';
 import { useStore } from '../store';
 import {
@@ -418,9 +419,15 @@ describe('a bot', () => {
       await screen.findByRole('heading', { name: 'Triage' }),
     ).toBeVisible();
     expect(screen.getByText('On, on this computer')).toBeVisible();
-    expect(screen.getByText('Rate it.')).toBeVisible();
-    // Markup in a job is text.
-    expect(screen.getByText('<b>Plainly</b>.')).toBeVisible();
+    // The job as it is written: its blank line kept, and markup in it is text.
+    expect(screen.getByRole('article', { name: 'The job' })).toHaveTextContent(
+      'Rate it. <b>Plainly</b>.',
+    );
+    expect(
+      screen.getByText(
+        (_, el) => el?.textContent === 'Rate it.\n\n<b>Plainly</b>.',
+      ),
+    ).toBeVisible();
     expect(screen.getByText(/last changed by Anna/)).toBeVisible();
     expect(screen.getByText(/runs on 3 computers/)).toBeVisible();
     const rail = screen.getByRole('complementary', { name: 'What it may do' });
@@ -460,7 +467,11 @@ describe('a bot', () => {
         ['triage', 'Rate every item. Be brief.'],
       ]),
     );
-    expect(screen.queryByRole('textbox')).toBeNull();
+    // The field is gone; the box to ask for a change is back in its place.
+    expect(screen.queryByRole('button', { name: 'Save the job' })).toBeNull();
+    expect(screen.getByRole('textbox')).toHaveAccessibleName(
+      'Ask for a change to this bot',
+    );
   });
 
   it('a refused save keeps what was typed', async () => {
@@ -560,6 +571,327 @@ const agentsFound = (opencode: boolean) => {
     shell: { label: 'zsh' },
   };
 };
+
+describe('asking for a change to a bot', () => {
+  // What was typed in a box is kept across pages: not across tests.
+  beforeEach(() => useStore.setState({ askDrafts: {} }));
+  const JOB = 'Rate every new item.\n\nBe brief.';
+  const card = (over: Parameters<typeof botCard>[0] = {}) =>
+    botCard({ bot: { ...botCard().bot, job: JOB }, ...over });
+  const asked = (over: Partial<BotAskRow> = {}): BotAskRow => ({
+    id: 'a1',
+    at: at(9, 0),
+    ask: 'Name the customer',
+    quote: null,
+    outcome: 'changed',
+    note: 'Added a line about the customer.',
+    before: { name: 'Triage', job: JOB },
+    after: { name: 'Triage', job: `${JOB}\n\nName the customer.` },
+    tookMs: 12_000,
+    ...over,
+  });
+  const PAGE = { name: 'Triage', job: JOB };
+  const drafted = (
+    asks: BotAskRow[] = [asked()],
+    text = asks.at(-1)?.after,
+    base = PAGE,
+  ) =>
+    botsView({
+      bots: [
+        card({
+          draft: { text: text ?? null, base: text ? base : null, asks },
+        }),
+      ],
+    });
+  const none = { 'bot:ask': () => undefined } satisfies Extra;
+  const box = () =>
+    screen.getByRole('textbox', { name: 'Ask for a change to this bot' });
+
+  it('a bot nobody asked about: the job, the box, and no draft', async () => {
+    const api = open(botsView({ bots: [card()] }), botTeam(), none);
+    render(<BotScreen botId="triage" />);
+    await userEvent.type(
+      await screen.findByRole('textbox'),
+      'Name the customer{Enter}',
+    );
+    await waitFor(() =>
+      expect(callsOf(api.calls, 'bot:ask')).toEqual([
+        ['triage', 'Name the customer', null],
+      ]),
+    );
+    expect(box()).toHaveValue('');
+    expect(screen.queryByLabelText('Your draft')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Edit the job' })).toBeVisible();
+  });
+
+  it('a refusal stays on the page with what was typed', async () => {
+    open(botsView({ bots: [card()] }), botTeam(), {
+      'bot:ask': () => {
+        throw new Error('An ask is already being worked on');
+      },
+    });
+    render(<BotScreen botId="triage" />);
+    await userEvent.type(await screen.findByRole('textbox'), 'Shorter{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'An ask is already being worked on',
+    );
+    expect(box()).toHaveValue('Shorter');
+  });
+
+  it('without a tested model the box is off and leads to the setup', async () => {
+    open(
+      botsView({
+        bots: [card()],
+        settings: { ...botsView().settings, testedModel: null },
+      }),
+    );
+    render(<BotScreen botId="triage" />);
+    expect(await screen.findByRole('textbox')).toBeDisabled();
+    expect(
+      screen.getByText('An ask needs a tested model for the bots'),
+    ).toBeVisible();
+    await click('Test a model');
+    expect(went()).toEqual({ kind: 'bot-setup' });
+  });
+
+  it('a draft shows over the job as what would change, with the ways out', async () => {
+    const api = open(drafted(), botTeam(), {
+      'bot:draftSave': () => undefined,
+      'bot:draftDrop': () => undefined,
+    });
+    render(<BotScreen botId="triage" />);
+    const diff = await screen.findByLabelText('The draft');
+    expect(diff.querySelector('ins')).toHaveTextContent('Name the customer.');
+    expect(diff.querySelector('del')).toBeNull();
+    expect(diff).toHaveTextContent('Rate every new item.');
+    expect(
+      screen.getByText('Your draft of the job, on this computer'),
+    ).toBeVisible();
+    // A draft is changed by asking, not by hand beside it.
+    expect(screen.queryByRole('button', { name: 'Edit the job' })).toBeNull();
+    const bar = within(screen.getByLabelText('Your draft'));
+    expect(bar.queryByText(/The team changed this bot/)).toBeNull();
+    await userEvent.click(
+      bar.getByRole('button', { name: 'Save for the team' }),
+    );
+    await userEvent.click(bar.getByRole('button', { name: 'Discard draft' }));
+    expect(callsOf(api.calls, 'bot:draftSave')).toEqual([['triage']]);
+    expect(callsOf(api.calls, 'bot:draftDrop')).toEqual([['triage']]);
+    await userEvent.click(
+      bar.getByRole('button', { name: 'Try the draft on an item' }),
+    );
+    expect(went()).toEqual({ kind: 'bot-try', botId: 'triage', draft: true });
+  });
+
+  it('a new name shows as one, and a keeper’s draft has no try', async () => {
+    const k = keeperCard();
+    open(
+      botsView({
+        bots: [
+          {
+            ...k,
+            draft: {
+              text: { name: 'Librarian', job: k.bot.job },
+              base: { name: k.bot.name, job: k.bot.job },
+              asks: [
+                asked({
+                  before: { name: k.bot.name, job: k.bot.job },
+                  after: { name: 'Librarian', job: k.bot.job },
+                }),
+              ],
+            },
+          },
+        ],
+      }),
+    );
+    render(<BotScreen botId="keeper" />);
+    const name = (await screen.findByText('Name:')).parentElement!;
+    expect(name.querySelector('del')).toHaveTextContent('Brain keeper');
+    expect(name.querySelector('ins')).toHaveTextContent('Librarian');
+    expect(
+      screen.queryByRole('button', { name: 'Try the draft on an item' }),
+    ).toBeNull();
+  });
+
+  it('says when the team changed the bot under the draft', async () => {
+    // The draft began on another text than the page has now; the rows kept say nothing about it.
+    open(drafted([asked()], asked().after, { name: 'Triage', job: 'Older.' }));
+    render(<BotScreen botId="triage" />);
+    expect(
+      await screen.findByText(/The team changed this bot since you started/),
+    ).toBeVisible();
+  });
+
+  it('lists what was asked, with Undo on the newest change and Redo on what was taken back', async () => {
+    const api = open(
+      drafted(
+        [
+          asked({ id: 'a1', ask: 'One' }),
+          asked({
+            id: 'a2',
+            ask: 'What does it do?',
+            outcome: 'answer',
+            note: 'It rates.',
+            before: undefined,
+            after: undefined,
+          }),
+          asked({ id: 'a3', ask: 'Three', undone: true }),
+        ],
+        asked().after,
+      ),
+      botTeam(),
+      { 'bot:askUndo': () => undefined, 'bot:askRedo': () => undefined },
+    );
+    render(<BotScreen botId="triage" />);
+    const rows = (await screen.findAllByRole('listitem')).filter((li) =>
+      li.classList.contains('bot-ask-row'),
+    );
+    expect(rows).toHaveLength(3);
+    expect(within(rows[0]).getByText('changed · 12 s')).toBeVisible();
+    expect(within(rows[1]).getByText('It rates.')).toBeVisible();
+    expect(within(rows[1]).queryByRole('button')).toBeNull();
+    expect(within(rows[2]).getByText('Taken back · 12 s')).toBeVisible();
+    await userEvent.click(
+      within(rows[0]).getByRole('button', { name: 'Undo' }),
+    );
+    await userEvent.click(
+      within(rows[2]).getByRole('button', { name: 'Redo' }),
+    );
+    expect(callsOf(api.calls, 'bot:askUndo')).toEqual([['triage']]);
+    expect(callsOf(api.calls, 'bot:askRedo')).toEqual([['triage']]);
+  });
+
+  it('keeps earlier asks folded and what was saved for the team without Undo', async () => {
+    open(
+      botsView({
+        bots: [
+          card({
+            draft: {
+              text: null,
+              base: null,
+              asks: ['One', 'Two', 'Three', 'Four'].map((ask, i) =>
+                asked({ id: `a${i}`, ask, saved: true }),
+              ),
+            },
+          }),
+        ],
+      }),
+    );
+    render(<BotScreen botId="triage" />);
+    expect(await screen.findByText('Four')).toBeVisible();
+    expect(screen.queryByText('One')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    expect(
+      screen.getAllByText('changed · saved for the team · 12 s'),
+    ).toHaveLength(3);
+    await click('Earlier asks (1)');
+    expect(screen.getByText('One')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Edit the job' })).toBeVisible();
+  });
+
+  it('an ask being worked on can be stopped, and nothing else can be done to the draft', async () => {
+    const api = open(
+      {
+        ...drafted(),
+        asking: {
+          botId: 'triage',
+          ask: 'Shorter',
+          quote: null,
+          startedAt: Date.now() - 5000,
+          waits: false,
+        },
+      },
+      botTeam(),
+      { 'bot:askStop': () => undefined },
+    );
+    render(<BotScreen botId="triage" />);
+    expect(await screen.findByText('Shorter')).toBeVisible();
+    expect(screen.getByRole('status')).toHaveTextContent('Working');
+    expect(
+      screen.getByRole('button', { name: 'Save for the team' }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: 'Discard draft' }),
+    ).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    expect(screen.getByText('This one is being worked on')).toBeVisible();
+    await click('Stop');
+    expect(callsOf(api.calls, 'bot:askStop')).toEqual([[]]);
+  });
+
+  it('an ask that waits for a run says so, and another bot’s ask closes the box', async () => {
+    const asking = {
+      botId: 'triage',
+      ask: 'Shorter',
+      quote: null,
+      startedAt: Date.now(),
+      waits: true,
+    };
+    open(botsView({ bots: [card(), keeperCard()], asking }));
+    const { unmount } = render(<BotScreen botId="triage" />);
+    expect(
+      await screen.findByText('Waits for the run that is going'),
+    ).toBeVisible();
+    unmount();
+    render(<BotScreen botId="keeper" />);
+    expect(await screen.findByRole('textbox')).toBeDisabled();
+    expect(screen.getByText('Another bot is being changed now')).toBeVisible();
+  });
+
+  it('an ask that failed or was stopped is offered again', async () => {
+    const api = open(
+      drafted(
+        [
+          asked({
+            id: 'f',
+            ask: 'Shorter',
+            quote: 'Be brief.',
+            outcome: 'failed',
+            note: 'Claude Code went quiet',
+            before: undefined,
+            after: undefined,
+          }),
+        ],
+        undefined,
+      ),
+      botTeam(),
+      none,
+    );
+    const { unmount } = render(<BotScreen botId="triage" />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not finish. Claude Code went quiet',
+    );
+    // What is being typed for the next ask is left alone by the retry.
+    await userEvent.type(box(), 'Another thing');
+    await click('Try again');
+    await waitFor(() =>
+      expect(callsOf(api.calls, 'bot:ask')).toEqual([
+        ['triage', 'Shorter', 'Be brief.'],
+      ]),
+    );
+    expect(box()).toHaveValue('Another thing');
+    unmount();
+    open(
+      drafted(
+        [
+          asked({
+            outcome: 'stopped',
+            note: '',
+            tookMs: null,
+            before: undefined,
+            after: undefined,
+          }),
+        ],
+        undefined,
+      ),
+    );
+    render(<BotScreen botId="triage" />);
+    expect(
+      await screen.findByText('Stopped. Nothing was changed.'),
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Ask again' })).toBeVisible();
+  });
+});
 
 describe('switching on', () => {
   const setup = (view: BotsView, extra: Extra = {}) =>
@@ -956,6 +1288,46 @@ describe('trying a bot', () => {
       }),
       ...extra,
     });
+
+  it('a try of a draft runs the draft and can never be posted', async () => {
+    const api = tried({
+      'bot:try': () => ({ queued: false }),
+      'bot:run': () => ({
+        run: botRun({
+          id: 't1',
+          itemId: 419,
+          outcome: 'tried',
+          posted: false,
+          draft: true,
+        }),
+        bot: botCard().bot,
+        itemUrl: null,
+      }),
+    });
+    render(<BotTryScreen botId="triage" draft />);
+    expect(
+      await screen.findByRole('heading', { name: 'Try your draft of Triage' }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/what a draft says cannot be posted/),
+    ).toBeVisible();
+    const out = await screen.findByRole('region', {
+      name: 'What it would post',
+    });
+    expect(await within(out).findByText('Size M, risk high.')).toBeVisible();
+    expect(within(out).queryByRole('button', { name: /Post it/ })).toBeNull();
+    expect(
+      within(out).getByText(/Save the draft for the team before/),
+    ).toBeVisible();
+    await userEvent.click(
+      within(out).getByRole('button', { name: 'Run again' }),
+    );
+    expect(callsOf(api.calls, 'bot:try')).toEqual([['triage', 419, true]]);
+    await userEvent.click(
+      within(out).getByRole('button', { name: 'Back to the draft' }),
+    );
+    expect(went()).toEqual({ kind: 'bot', botId: 'triage' });
+  });
 
   it('what it would post: the comment, the tags, and nothing posted', async () => {
     let posted = false;

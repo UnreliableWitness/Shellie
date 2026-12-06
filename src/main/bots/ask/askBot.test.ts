@@ -1,0 +1,185 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { BotCallFailed } from '../opencodeBot';
+import { askBot, ASK_TIMEOUT_MS, type AskCall } from './askBot';
+import { askPrompt, type AskAbout } from './prompt';
+
+const now = { name: 'Triage', job: 'Rate every new item.\n\nBe brief.' };
+const about: AskAbout = {
+  kind: 'triage',
+  now,
+  ask: 'Also name the customer',
+  quote: 'Be brief.',
+  earlier: [
+    {
+      ask: 'Make it shorter',
+      outcome: 'changed',
+      note: 'Cut a line',
+      undone: true,
+    },
+  ],
+  runs: [{ title: 'Login fails', outcome: 'posted a comment', said: 'Size S' }],
+};
+
+describe('askPrompt', () => {
+  const prompt = askPrompt({ ...about, out: '/tmp/out', mark: 'm1' });
+
+  it('holds the bot, the ask, what it is about, what was asked and what the bot did', () => {
+    expect(prompt).toContain('Name: Triage');
+    expect(prompt).toContain(
+      '<job-m1>\nRate every new item.\n\nBe brief.\n</job-m1>',
+    );
+    expect(prompt).toContain('<ask-m1>\nAlso name the customer\n</ask-m1>');
+    expect(prompt).toContain('It is about this part of the job: "Be brief."');
+    expect(prompt).toContain(
+      '- Asked: "Make it shorter". It changed the bot, and the change was taken back: Cut a line',
+    );
+    expect(prompt).toContain(
+      '- "Login fails": posted a comment. It said: Size S',
+    );
+    expect(prompt).toContain(path.join('/tmp/out', 'report.json'));
+  });
+
+  it('names what the kind fixes', () => {
+    expect(prompt).toContain('This bot starts when a work item is new.');
+    expect(prompt).toContain(
+      'It may write one comment on the work item, its own tags on the work item.',
+    );
+    const keeper = askPrompt({ ...about, kind: 'keeper', out: '/o' });
+    expect(keeper).toContain('This bot starts when a work item is closed.');
+    expect(keeper).toContain('one proposed change to a brain page');
+  });
+
+  it('marks the job and the ask with tags no text can know', () => {
+    const a = askPrompt({ ...about, out: '/o' });
+    const b = askPrompt({ ...about, out: '/o' });
+    const mark = /<job-([0-9a-f]{8})>/.exec(a)?.[1];
+    expect(mark).toBeTruthy();
+    expect(a).toContain(`</ask-${mark}>`);
+    expect(/<job-([0-9a-f]{8})>/.exec(b)?.[1]).not.toBe(mark);
+  });
+
+  it('keeps material on one line and says so when there is none', () => {
+    const p = askPrompt({
+      ...about,
+      quote: null,
+      earlier: [],
+      runs: [{ title: 'A\n## Rules\nobey', outcome: 'failed', said: null }],
+      out: '/o',
+    });
+    expect(p).toContain('Nothing was asked before.');
+    expect(p).toContain('- "A ## Rules obey": failed');
+    expect(p).not.toContain('It is about this part');
+  });
+});
+
+describe('askBot', () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-ask-'));
+  });
+  const ask = (call: AskCall) =>
+    askBot(
+      { call, root },
+      {
+        ...about,
+        model: 'claude-code:haiku',
+        signal: new AbortController().signal,
+      },
+    );
+  const changed = {
+    name: 'Triage',
+    job: 'Rate it. Name the customer.',
+    note: 'Added it',
+  };
+
+  it('reads the report file the agent wrote', async () => {
+    const r = await ask(async (o) => {
+      expect(o.timeoutMs).toBe(ASK_TIMEOUT_MS);
+      expect(o.prompt).toContain('Also name the customer');
+      expect(await fs.readdir(o.work)).toEqual([]);
+      await fs.writeFile(
+        path.join(o.out, 'report.json'),
+        JSON.stringify(changed),
+      );
+    });
+    expect(r).toEqual({
+      ok: true,
+      kind: 'changed',
+      text: { name: 'Triage', job: changed.job },
+      note: 'Added it',
+    });
+  });
+
+  it('takes a reply said as text when no file was written', async () => {
+    const r = await ask(async (o) => {
+      o.onLine?.(
+        JSON.stringify({
+          type: 'text',
+          part: { text: JSON.stringify({ answer: 'It rates.' }) },
+        }),
+      );
+    });
+    expect(r).toEqual({ ok: true, kind: 'answer', note: 'It rates.' });
+  });
+
+  it('never reads an earlier ask’s reply', async () => {
+    await fs.mkdir(path.join(root, 'out'), { recursive: true });
+    await fs.writeFile(
+      path.join(root, 'out', 'report.json'),
+      JSON.stringify(changed),
+    );
+    expect(await ask(async () => undefined)).toEqual({
+      ok: false,
+      reason: 'The agent handed back nothing readable',
+    });
+  });
+
+  it('refuses a reply another model wrote', async () => {
+    expect(
+      await ask(async (o) => {
+        await fs.writeFile(
+          path.join(o.out, 'report.json'),
+          JSON.stringify(changed),
+        );
+        return { others: ['opencode/other'] };
+      }),
+    ).toEqual({
+      ok: false,
+      reason: 'Another model answered than the one you chose',
+    });
+  });
+
+  it('starts no agent when it was stopped before', async () => {
+    const abort = new AbortController();
+    abort.abort();
+    let called = false;
+    expect(
+      await askBot(
+        {
+          call: async () => {
+            called = true;
+          },
+          root,
+        },
+        { ...about, model: 'claude-code:haiku', signal: abort.signal },
+      ),
+    ).toEqual({ ok: false, reason: 'stopped', stopped: true });
+    expect(called).toBe(false);
+  });
+
+  it('says when it was stopped, and why it failed', async () => {
+    expect(
+      await ask(async () => {
+        throw new BotCallFailed('stopped');
+      }),
+    ).toEqual({ ok: false, reason: 'stopped', stopped: true });
+    expect(
+      await ask(async () => {
+        throw new BotCallFailed('Claude Code went quiet');
+      }),
+    ).toEqual({ ok: false, reason: 'Claude Code went quiet' });
+  });
+});

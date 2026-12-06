@@ -443,9 +443,6 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.bot-job-text p {
-  margin: 0 0 12px;
-}
 .bot-job-field {
   height: auto;
   padding: 10px 12px;
@@ -825,4 +822,87 @@
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+/* A draft over the job: what saving would take out and put in. */
+.bot-job-diff del {
+  color: var(--muted);
+  background: var(--red-bg);
+  text-decoration-color: var(--red);
+  border-radius: 2px;
+}
+.bot-job-diff ins,
+.bot-draft-name ins {
+  background: var(--green-bg);
+  text-decoration: none;
+  border-bottom: 1px solid var(--green);
+  border-radius: 2px;
+}
+.bot-job-diff del + ins {
+  margin-left: 4px;
+}
+.bot-draft-name {
+  margin: 0;
+}
+.bot-draft-name del {
+  color: var(--muted);
+}
+.bot-draft-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 68ch;
+  padding: 12px 14px;
+}
+.bot-draft-bar .actions {
+  margin: 0;
+}
+/* Ask for a change: what was asked, then the box, under the job and as wide as it reads. */
+.bot-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 68ch;
+  margin-top: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.bot-ask p {
+  margin: 0;
+}
+.bot-ask-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bot-ask-row,
+.bot-ask-now {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.bot-ask-asked {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.bot-ask-text {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+.bot-ask-note {
+  white-space: pre-wrap;
+}
+.bot-ask-row.is-undone .bot-ask-text,
+.bot-ask-row.is-undone .bot-ask-note {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.bot-ask-earlier {
+  align-self: flex-start;
 }

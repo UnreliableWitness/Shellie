@@ -138,6 +138,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     itemId: number;
     abort: AbortController;
     isTry: boolean;
+    /** An ask about a bot holds the turn: no item is being worked on. */
+    isAsk?: boolean;
   } | null = null;
   let busy = false;
   let closed = false;
@@ -356,7 +358,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       itemId: number;
       runId: string | null;
     } | null {
-      if (!current) return null;
+      if (!current || current.isAsk) return null;
       const { project, itemId } = current;
       const run = d.store
         .unfinished()
@@ -385,13 +387,50 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       abortRun();
       await chain;
     },
-    /** Runs the bot on any item without posting; waits for a run that is going. */
+    /** Whether a run, a try or an ask has the turn now. */
+    busy(): boolean {
+      return busy;
+    },
+    /**
+     * Gives `fn` the turn runs and tries take: it waits for what is going, and nothing else starts until it is done.
+     * For an ask about a bot, which is the bots' agent at work without an item. `abort` is the caller's: sleep and
+     * quit abort it as they abort a run.
+     */
+    async alone<T>(
+      project: string,
+      abort: AbortController,
+      fn: () => Promise<T>,
+    ): Promise<T> {
+      while (busy) await chain;
+      // Shellie is closing: the ask's turn comes, and it must start nothing.
+      if (closed) abort.abort();
+      busy = true;
+      current = { project, itemId: 0, abort, isTry: true, isAsk: true };
+      const run = fn();
+      chain = run
+        .then(
+          () => undefined,
+          () => undefined,
+        )
+        .finally(() => {
+          current = null;
+          busy = false;
+          d.changed();
+        });
+      return run;
+    },
+    /**
+     * Runs the bot on any item without posting; waits for a run that is going. With `draft` the bot runs with that
+     * name and job instead of its page's: a draft is tried before the team gets it.
+     */
     async tryItem(
       project: string,
       botId: string,
       itemId: number,
+      draft?: { name: string; job: string },
     ): Promise<TriageResult> {
       while (busy) await chain;
+      if (closed) throw new Error('Shellie is closing');
       busy = true;
       const run = (async () => {
         const { info, bots } = await pages(project);
@@ -408,10 +447,11 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         return d.tryItem({
           project,
           adoProject: info.adoProject,
-          bot,
+          bot: draft ? { ...bot, ...draft } : bot,
           itemId,
           model,
           signal: abort.signal,
+          ...(draft ? { draft: true } : {}),
         });
       })();
       chain = run

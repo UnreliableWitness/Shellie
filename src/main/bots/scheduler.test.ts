@@ -503,6 +503,82 @@ describe('the bot scheduler', () => {
     expect(await tried).toEqual({ outcome: 'tried', runId: 'try' });
     expect(jobs.map((j) => j.itemId)).toEqual([7, -9]);
   });
+  it('a try with a draft runs the bot with the draft’s name and job', async () => {
+    const s = start();
+    await s.tryItem('c1', 'triage', 9, { name: 'Intake', job: 'A draft' });
+    expect(jobs[0]).toMatchObject({
+      itemId: -9,
+      draft: true,
+      bot: { id: 'triage', name: 'Intake', job: 'A draft' },
+    });
+    await s.tryItem('c1', 'triage', 9);
+    expect(jobs[1].draft).toBeUndefined();
+    expect(jobs[1].bot.job).toBe(bot.job);
+  });
+  it('an ask waits for the running run and holds the next one', async () => {
+    candidates = [7];
+    let done!: (r: TriageResult) => void;
+    results = [() => new Promise<TriageResult>((resolve) => (done = resolve))];
+    const s = start();
+    const first = tick();
+    await new Promise((r) => setTimeout(r, 20));
+    let asked = false;
+    let end!: () => void;
+    const ask = s.alone('c1', new AbortController(), () => {
+      asked = true;
+      return new Promise<string>((resolve) => (end = () => resolve('said')));
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(asked).toBe(false);
+    done({ outcome: 'posted', runId: 'r' });
+    await first;
+    await new Promise((r) => setTimeout(r, 20));
+    expect(asked).toBe(true);
+    // An ask is nobody's item: nothing shows as running, and no run starts beside it.
+    expect(s.running()).toBeNull();
+    expect(s.busy()).toBe(true);
+    candidates = [8];
+    void s.lookNow('c1');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(jobs.map((j) => j.itemId)).toEqual([7]);
+    end();
+    expect(await ask).toBe('said');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(s.busy()).toBe(false);
+  });
+  it('an ask or a try that waited through a quit starts nothing', async () => {
+    candidates = [7];
+    let done!: (r: TriageResult) => void;
+    results = [() => new Promise<TriageResult>((resolve) => (done = resolve))];
+    const s = start();
+    void tick();
+    await new Promise((r) => setTimeout(r, 20));
+    const abort = new AbortController();
+    const ask = s.alone('c1', abort, async () => abort.signal.aborted);
+    const tried = s.tryItem('c1', 'triage', 9);
+    tried.catch(() => undefined);
+    const quit = s.quit();
+    done({ outcome: 'stopped', runId: 'r' });
+    await quit;
+    expect(await ask).toBe(true);
+    await expect(tried).rejects.toThrow('Shellie is closing');
+    expect(jobs.map((j) => j.itemId)).toEqual([7]);
+  });
+  it('sleep stops an ask as it stops a run', async () => {
+    const s = start();
+    const abort = new AbortController();
+    const ask = s.alone(
+      'c1',
+      abort,
+      () =>
+        new Promise<string>((resolve) =>
+          abort.signal.addEventListener('abort', () => resolve('stopped')),
+        ),
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    s.suspend();
+    expect(await ask).toBe('stopped');
+  });
   it('a try needs a bot that is there and a model', async () => {
     const s = start();
     await expect(s.tryItem('c1', 'nope', 9)).rejects.toThrow(

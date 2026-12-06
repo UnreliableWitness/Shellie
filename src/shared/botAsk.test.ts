@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BOT_JOB_MAX,
+  checkAskReply,
+  isAskReply,
+  redoAt,
+  spend,
+  undoAt,
+  type BotAskRow,
+} from './botAsk';
+
+const now = { name: 'Triage', job: 'Rate every new item.' };
+
+describe('checkAskReply', () => {
+  it('takes a whole new name and job', () => {
+    expect(
+      checkAskReply(
+        { name: ' Intake ', job: ' New job\r\nline two ', note: 'Shorter' },
+        now,
+      ),
+    ).toEqual({
+      ok: true,
+      kind: 'changed',
+      text: { name: 'Intake', job: 'New job\nline two' },
+      note: 'Shorter',
+    });
+  });
+
+  it('keeps the name when none is given', () => {
+    const r = checkAskReply({ job: 'New job' }, now);
+    expect(r.ok && r.kind === 'changed' && r.text.name).toBe('Triage');
+  });
+
+  it('takes an answer', () => {
+    expect(checkAskReply({ answer: 'It rates items.' }, now)).toEqual({
+      ok: true,
+      kind: 'answer',
+      note: 'It rates items.',
+    });
+  });
+
+  it('reads a reply that changes nothing as an answer', () => {
+    expect(checkAskReply({ ...now, note: 'It already says so.' }, now)).toEqual(
+      { ok: true, kind: 'answer', note: 'It already says so.' },
+    );
+  });
+
+  it('makes the name one short line', () => {
+    const r = checkAskReply(
+      { name: `In\ntake ${'x'.repeat(80)}`, job: 'J' },
+      now,
+    );
+    const name = r.ok && r.kind === 'changed' ? r.text.name : '';
+    expect(name.startsWith('In take x')).toBe(true);
+    expect(name.length).toBeLessThanOrEqual(60);
+  });
+
+  it('refuses an empty job, one too long and anything unreadable', () => {
+    expect(checkAskReply({ job: '  ' }, now)).toEqual({
+      ok: false,
+      reason: 'The agent handed back an empty job',
+    });
+    expect(checkAskReply({ job: 'x'.repeat(BOT_JOB_MAX + 1) }, now)).toEqual({
+      ok: false,
+      reason: 'The agent’s job is too long',
+    });
+    for (const raw of [null, 'text', ['a'], {}, { answer: ' ' }])
+      expect(checkAskReply(raw, now)).toEqual({
+        ok: false,
+        reason: 'The agent handed back nothing readable',
+      });
+  });
+});
+
+it('knows a reply from other objects', () => {
+  expect(isAskReply({ job: 'x' })).toBe(true);
+  expect(isAskReply({ answer: 'x' })).toBe(true);
+  expect(isAskReply({ size: 's', risk: 'low' })).toBe(false);
+});
+
+describe('undo and redo', () => {
+  const row = (o: Partial<BotAskRow> = {}): BotAskRow => ({
+    id: 'a',
+    at: '2026-12-06T10:00:00.000Z',
+    ask: 'Change it',
+    quote: null,
+    outcome: 'changed',
+    note: '',
+    before: now,
+    after: { ...now, job: 'Other' },
+    tookMs: 1000,
+    ...o,
+  });
+
+  it('takes back the newest change that stands', () => {
+    expect(undoAt([])).toBe(-1);
+    expect(undoAt([row(), row(), row({ outcome: 'answer' })])).toBe(1);
+    expect(undoAt([row(), row({ undone: true })])).toBe(0);
+  });
+
+  it('puts back the oldest change taken back', () => {
+    expect(redoAt([row(), row()])).toBe(-1);
+    expect(redoAt([row(), row({ undone: true }), row({ undone: true })])).toBe(
+      1,
+    );
+    expect(redoAt([row({ undone: true }), row({ undone: true })])).toBe(0);
+  });
+
+  it('cannot put back what was taken back before a later change', () => {
+    expect(redoAt([row({ undone: true }), row()])).toBe(-1);
+  });
+
+  it('cannot put back what a newer change left behind, also once that change is taken back', () => {
+    // B was taken back, then C was made from A: taking C back must not offer B again.
+    const asks = spend([row({ id: 'a' }), row({ id: 'b', undone: true })]);
+    const later = [...asks, row({ id: 'c', undone: true })];
+    expect(redoAt(later)).toBe(2);
+    expect(later[1].spent).toBe(true);
+  });
+
+  it('leaves what was saved for the team alone', () => {
+    expect(undoAt([row({ saved: true })])).toBe(-1);
+    expect(undoAt([row({ saved: true }), row()])).toBe(1);
+    expect(redoAt([row({ saved: true, undone: true })])).toBe(-1);
+  });
+});

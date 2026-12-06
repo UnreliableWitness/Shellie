@@ -80,9 +80,10 @@ function Page() {
     case 'bot-try':
       return (
         <BotTryScreen
-          key={screen.botId}
+          key={`${screen.botId}:${screen.draft ? 'draft' : 'page'}`}
           botId={screen.botId}
           itemId={screen.itemId}
+          draft={screen.draft}
         />
       );
     case 'bot-setup':

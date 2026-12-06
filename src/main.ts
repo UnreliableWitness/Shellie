@@ -70,6 +70,7 @@ import {
   type Bots,
 } from './main/bots/startBots';
 import { createBotHandlers } from './main/bots/botHandlers';
+import { createDraftStore } from './main/bots/ask/draftStore';
 import { botLimit } from './main/bots/limit';
 import { botsOf, claudeModelOf } from './shared/bots';
 import { DreamStore } from './main/dreams/DreamStore';
@@ -1577,6 +1578,8 @@ async function boot(): Promise<void> {
       store: botStore,
       settings,
       bots: () => bots,
+      drafts: createDraftStore(botsDirOf(userData)),
+      botsDir: botsDirOf(userData),
       git,
       installId: installIdHere,
       connection: (id) => connections.list().find((c) => c.id === id) ?? null,
