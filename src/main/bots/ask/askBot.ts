@@ -83,5 +83,5 @@ export async function askBot(
   // As for a run: what another model wrote is not what the person chose to trust.
   if (called && called.others.length > 0)
     return { ok: false, reason: WRONG_MODEL };
-  return checkAskReply((await readReport(out)) ?? said, o.now);
+  return checkAskReply((await readReport(out)) ?? said, o.now, o.id);
 }

@@ -3,6 +3,7 @@ import {
   blocksOf,
   botsOf,
   waitingForTick,
+  type BotBlocks,
   type BotPage,
   type BotPageRead,
   type BotsAll,
@@ -458,7 +459,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       project: string,
       botId: string,
       itemId: number,
-      draft?: { name: string; job: string },
+      draft?: { name: string; job: string; blocks?: BotBlocks },
     ): Promise<TriageResult> {
       while (busy) await chain;
       if (closed) throw new Error('Shellie is closing');

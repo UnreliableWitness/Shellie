@@ -11,6 +11,7 @@ import {
   renderBotPage,
   waitingForTick,
   type BotPage,
+  blockChanges,
   blocksOf,
   botDoes,
   READY_BOTS,
@@ -347,5 +348,38 @@ describe('a bot made of blocks', () => {
     expect(
       botDoes({ id: 'mine', kind: 'custom', job: 'Do one thing. Then more.' }),
     ).toBe('Do one thing.');
+  });
+});
+
+describe('what changes between two sets of blocks', () => {
+  const before = {
+    starts: 'new-work-item' as const,
+    reads: ['brain' as const, 'work-items' as const],
+    writes: ['comment' as const, 'tags' as const],
+    tags: ['scope-in', 'scope-out'],
+    creature: 'puffer' as const,
+  };
+  it('says each change plainly, and which give the bot more', () => {
+    expect(
+      blockChanges(before, {
+        ...before,
+        starts: 'closed-work-item',
+        reads: ['work-items', 'pull-requests'],
+        writes: ['comment'],
+        tags: ['scope-in', 'scope-late'],
+        creature: 'crab',
+      }),
+    ).toEqual([
+      {
+        text: 'Starts on a closed work item, no longer on a new work item',
+        more: true,
+      },
+      { text: 'May read merged pull requests', more: true },
+      { text: 'No longer reads the brain', more: false },
+      { text: 'No longer writes tags on the work item', more: false },
+      { text: 'May set the tag scope-late', more: true },
+      { text: 'No longer sets the tag scope-out', more: false },
+    ]);
+    expect(blockChanges(before, { ...before, creature: 'crab' })).toEqual([]);
   });
 });

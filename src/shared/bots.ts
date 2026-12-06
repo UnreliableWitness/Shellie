@@ -186,6 +186,69 @@ export function botGrant(
   return `custom:${b.starts}|${sorted(b.reads)}|${sorted(b.writes)}|${sorted(b.tags)}`;
 }
 
+const START_WORDS: Record<BotStart, string> = {
+  'new-work-item': 'a new work item',
+  'closed-work-item': 'a closed work item',
+};
+const READ_WORDS: Record<BotRead, string> = {
+  brain: 'the brain',
+  repos: 'the repositories',
+  'work-items': 'work items',
+  'pull-requests': 'merged pull requests',
+};
+const WRITE_WORDS: Record<BotWrite, string> = {
+  comment: 'a comment on the work item',
+  tags: 'tags on the work item',
+  proposal: 'a proposal for the brain',
+  question: 'a question for a person',
+};
+
+/**
+ * What changes between two sets of blocks, a plain line each. `more`: the bot may do something it could not
+ * before (start elsewhere, read or write more, set another tag), which every colleague ticks for again.
+ */
+export function blockChanges(
+  before: BotBlocks,
+  after: BotBlocks,
+): { text: string; more: boolean }[] {
+  const out: { text: string; more: boolean }[] = [];
+  if (before.starts !== after.starts)
+    out.push({
+      text: `Starts on ${START_WORDS[after.starts]}, no longer on ${START_WORDS[before.starts]}`,
+      more: true,
+    });
+  const lists = <T extends string>(
+    a: readonly T[],
+    b: readonly T[],
+    gained: (x: T) => string,
+    lost: (x: T) => string,
+  ) => {
+    for (const x of b)
+      if (!a.includes(x)) out.push({ text: gained(x), more: true });
+    for (const x of a)
+      if (!b.includes(x)) out.push({ text: lost(x), more: false });
+  };
+  lists(
+    before.reads,
+    after.reads,
+    (r) => `May read ${READ_WORDS[r]}`,
+    (r) => `No longer reads ${READ_WORDS[r]}`,
+  );
+  lists(
+    before.writes,
+    after.writes,
+    (w) => `May write ${WRITE_WORDS[w]}`,
+    (w) => `No longer writes ${WRITE_WORDS[w]}`,
+  );
+  lists(
+    before.tags,
+    after.tags,
+    (t) => `May set the tag ${t}`,
+    (t) => `No longer sets the tag ${t}`,
+  );
+  return out;
+}
+
 const listOf = (v: unknown): string[] | null =>
   typeof v === 'string'
     ? v

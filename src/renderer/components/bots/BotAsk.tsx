@@ -3,10 +3,12 @@ import {
   BOT_ASK_MAX,
   BOT_QUOTE_MAX,
   redoAt,
+  sameText,
   undoAt,
   type BotAskRow,
   type BotText,
 } from '../../../shared/botAsk';
+import { blockChanges } from '../../../shared/bots';
 import type { BotCard, BotsView } from '../../../shared/botView';
 import { api } from '../../api';
 import { NO_ASK_DRAFT, useStore } from '../../store';
@@ -33,13 +35,46 @@ const CAME = {
   stopped: 'stopped',
 } as const;
 
-/** Whether the team changed the bot's page under a draft: the draft began on another text than the page has now. */
+/** Whether the team changed the bot's page under a draft: the draft began on another bot than the page has now. */
 export function draftIsStale(
   draft: { base: BotText | null } | null,
   page: BotText,
 ): boolean {
   const base = draft?.base ?? null;
-  return base !== null && (base.name !== page.name || base.job !== page.job);
+  return base !== null && !sameText(base, page);
+}
+
+/** What a draft changes of what the bot is made of: a plain line each, and whether colleagues tick again. */
+export function BlockChanges({
+  page,
+  draft,
+}: {
+  page: BotText;
+  draft: BotText;
+}) {
+  if (!page.blocks || !draft.blocks) return null;
+  const changes = blockChanges(page.blocks, draft.blocks);
+  if (changes.length === 0) return null;
+  const more = changes.some((c) => c.more);
+  return (
+    <div
+      className="bot-block-changes"
+      aria-label="What the draft changes of the bot"
+    >
+      <ul>
+        {changes.map((c) => (
+          <li key={c.text} className={c.more ? 'is-more' : undefined}>
+            {c.text}
+          </li>
+        ))}
+      </ul>
+      {/* What a colleague ticked is the bot as it was: any change to these parts asks for the tick again. */}
+      <p className={more ? 'bot-block-more small' : 'muted small'}>
+        {more ? 'This gives the bot more. ' : ''}Every colleague ticks again
+        before it runs for them.
+      </p>
+    </div>
+  );
 }
 
 /** A bot's job with a draft over it: what saving would take out and put in, word by word. */
@@ -52,6 +87,7 @@ export function JobDiff({ page, draft }: { page: BotText; draft: BotText }) {
           <ins>{draft.name}</ins>
         </p>
       )}
+      <BlockChanges page={page} draft={draft} />
       <div className="bot-job-text bot-job-diff" aria-label="The draft">
         {wordDiff(page.job, draft.job).map((part, i) =>
           part.kind === 'same' ? (
