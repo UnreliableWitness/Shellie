@@ -1,3 +1,4 @@
+import { buildKey, buildMark } from '../../shared/botFix';
 import { prKey } from '../../shared/botPr';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -977,6 +978,104 @@ describe('the Brain keeper on the screens', () => {
     await store.itemFailed(P, prKey(9));
     expect(store.skippedItems(P, 3_600_000)).toEqual([prKey(9)]);
     await h({ tracker })['bot:retry'](P, prKey(9), 'pr-reviewer');
+    expect(store.skippedItems(P, 3_600_000)).toEqual([]);
+  });
+
+  it('a failed-build bot is tried on failed builds, its fix waits in the view, and the colleague decides', async () => {
+    set({ enabled: true });
+    await h()['bot:add'](P, 'ci-fixer');
+    const real = deps().tracker(P)!;
+    const failed = (id: number, branch: string) => ({
+      id,
+      number: `20261206.${id}`,
+      pipelineId: 4,
+      pipeline: 'CI',
+      repo: 'api',
+      repoId: 'r1',
+      branch,
+      commit: 'a'.repeat(40),
+      prId: null,
+      finishedAt: '2026-12-06T11:00:00Z',
+      url: `https://ado.example/build/${id}`,
+    });
+    const tracker = () =>
+      Object.assign(Object.create(real) as typeof real, {
+        failedBuilds: async () => [failed(31, 'main'), failed(32, 'feature/x')],
+        refsUnder: async () => [
+          buildMark('ci-fixer', 31).replace(/^refs\//, ''),
+        ],
+      });
+    const items = h({ tracker })['bot:items'];
+    expect(await items(P, '', 'ci-fixer')).toEqual([
+      expect.objectContaining({
+        id: buildKey(31),
+        title: 'CI 20261206.31 on main',
+        type: 'api',
+        state: 'triaged',
+      }),
+      expect.objectContaining({ id: buildKey(32), state: 'new' }),
+    ]);
+    expect((await items(P, 'feature', 'ci-fixer')).map((i) => i.id)).toEqual([
+      buildKey(32),
+    ]);
+    expect((await items(P, 'build 31', 'ci-fixer')).map((i) => i.id)).toEqual([
+      buildKey(31),
+    ]);
+
+    const fix = {
+      buildId: 31,
+      buildNumber: '20261206.31',
+      pipeline: 'CI',
+      repo: 'api',
+      repoId: 'r1',
+      branch: 'main',
+      prId: null,
+      url: 'https://ado.example/build/31',
+      step: 'Run tests',
+      why: 'It tried twice.',
+      base: 'a'.repeat(40),
+      commit: 'b'.repeat(40),
+      files: ['upload.ts'],
+      left: [],
+      diff: '+x',
+      state: 'waiting' as const,
+    };
+    const made = run({
+      id: 'fx',
+      kind: 'custom',
+      botId: 'ci-fixer',
+      itemId: buildKey(31),
+      itemTitle: 'CI 20261206.31 on main',
+      comment: null,
+      fix,
+    } as never);
+    await store.start(P, made);
+    const acts: string[] = [];
+    Object.assign(scheduler.bots, {
+      fixAct: async (_p: string, runId: string, what: string) => {
+        acts.push(`${what} ${runId}`);
+        return { ok: true };
+      },
+    });
+    const v = await h()['bot:get'](P);
+    expect(v.fixes).toEqual([
+      expect.objectContaining({ runId: 'fx', botId: 'ci-fixer', diff: '+x' }),
+    ]);
+    // A row of the list carries the fix without its diff; the run's page has it.
+    expect(v.runs[0].fix).toMatchObject({ step: 'Run tests' });
+    expect(v.runs[0].fix).not.toHaveProperty('diff');
+    expect((await h()['bot:run'](P, 'fx'))?.run.fixDiff).toBe('+x');
+    expect(await h()['bot:fix'](P, 'fx', 'open')).toEqual({ ok: true });
+    await expect(h()['bot:fix'](P, 'fx', 'merge' as never)).rejects.toThrow(
+      'Not something to do with a fix',
+    );
+    expect(acts).toEqual(['open fx']);
+    // A fix that was decided on waits no more.
+    await store.finish(P, 'fx', { fix: { ...fix, state: 'pushed' } });
+    expect((await h()['bot:get'](P)).fixes).toEqual([]);
+    // A build this computer left is forgotten here, without a word to Azure DevOps.
+    await store.itemFailed(P, buildKey(32));
+    await h()['bot:retry'](P, buildKey(32), 'ci-fixer');
     expect(store.skippedItems(P, 3_600_000)).toEqual([]);
   });
 

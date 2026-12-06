@@ -1,3 +1,5 @@
+import { fixSaid } from '../../shared/botFix';
+import { FixBody } from '../components/bots/FixCards';
 import { isPrKey, itemName } from '../../shared/botPr';
 import { useEffect, useRef, useState } from 'react';
 import { blocksOf, botModelLabel, NEW_BOT } from '../../shared/bots';
@@ -123,7 +125,13 @@ function Try({
   const name = card.bot.name;
   const triage = card.bot.kind === 'triage';
   const onPr = blocksOf(card.bot).starts === 'pull-request';
-  const thing = onPr ? 'pull request' : 'item';
+  const onBuild = blocksOf(card.bot).starts === 'failed-build';
+  const thing = onBuild ? 'failed build' : onPr ? 'pull request' : 'item';
+  const aThing = onBuild
+    ? 'a failed build'
+    : onPr
+      ? 'a pull request'
+      : 'an item';
   const mark = customTags(card.asId ?? card.bot.id).done;
   const tested =
     view.settings.model !== null &&
@@ -213,11 +221,7 @@ function Try({
     <div className="page bots">
       <PageHeader
         inline
-        title={
-          draft
-            ? `Try your draft of ${name}`
-            : `Try ${name} on ${onPr ? 'a pull request' : 'an item'}`
-        }
+        title={draft ? `Try your draft of ${name}` : `Try ${name} on ${aThing}`}
         before={
           <>
             {back}
@@ -244,16 +248,12 @@ function Try({
           </p>
         )}
         <div className="bot-cols">
-          <section
-            className="bot-pick"
-            aria-label={`Pick ${onPr ? 'a pull request' : 'an item'}`}
-          >
-            <h2 className="home-band-title">
-              Pick {onPr ? 'a pull request' : 'an item'}
-            </h2>
+          <section className="bot-pick" aria-label={`Pick ${aThing}`}>
+            <h2 className="home-band-title">Pick {aThing}</h2>
             <div className="card bot-pick-card">
               <label htmlFor="bot-find" className="visually-hidden">
-                Find a {onPr ? 'pull request' : 'work item'}
+                Find a{' '}
+                {onBuild ? 'failed build' : onPr ? 'pull request' : 'work item'}
               </label>
               <input
                 id="bot-find"
@@ -271,14 +271,22 @@ function Try({
                 </p>
               ) : items.length === 0 ? (
                 <p className="muted small bot-pick-note">
-                  {onPr
-                    ? 'No open pull request matches.'
-                    : 'No work item matches.'}
+                  {onBuild
+                    ? 'No failed build of the last 30 days matches.'
+                    : onPr
+                      ? 'No open pull request matches.'
+                      : 'No work item matches.'}
                 </p>
               ) : (
                 <div
                   role="radiogroup"
-                  aria-label={onPr ? 'Pull requests' : 'Work items'}
+                  aria-label={
+                    onBuild
+                      ? 'Failed builds'
+                      : onPr
+                        ? 'Pull requests'
+                        : 'Work items'
+                  }
                   className="bot-picks"
                 >
                   {items.map((i) => (
@@ -319,9 +327,11 @@ function Try({
               </button>
             </div>
             <p className="muted small">
-              {onPr
-                ? 'A pull request it read before is a good test after you change the job.'
-                : `An item that was ${triage ? 'triaged' : 'checked'} before is a good test after you change the job.`}{' '}
+              {onBuild
+                ? 'A try makes a fix that waits for you like any other; the build keeps no mark.'
+                : onPr
+                  ? 'A pull request it read before is a good test after you change the job.'
+                  : `An item that was ${triage ? 'triaged' : 'checked'} before is a good test after you change the job.`}{' '}
               A try counts against today&rsquo;s limit.
             </p>
           </section>
@@ -375,6 +385,64 @@ function Try({
                 </strong>
                 <span>{tried.reason}</span>
               </div>
+            ) : r?.fix ? (
+              <>
+                <div className="card keeper-card">
+                  <strong>
+                    {r.fix.commit ? (
+                      <>
+                        A fix for{' '}
+                        <span className="keeper-page">{r.fix.step}</span>
+                      </>
+                    ) : (
+                      fixSaid(r.fix)
+                    )}
+                  </strong>
+                  <FixBody fix={r.fix} diff={r.fixDiff ?? ''} />
+                </div>
+                <p className="muted small bot-where">
+                  {[
+                    `on ${itemName(r.itemId)}`,
+                    botModelLabel(r.model),
+                    r.tokens ? `${compact(r.tokens)} tokens` : null,
+                    r.eur !== null ? eur(r.eur) : null,
+                    took,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+                <div className="actions bot-try-actions">
+                  {r.fix.commit && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => go({ kind: 'bots' })}
+                    >
+                      Go to the fix
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={busy}
+                    onClick={() => start(r.itemId)}
+                  >
+                    Run again
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => go({ kind: 'bot', botId: card.bot.id })}
+                  >
+                    {r.draft ? 'Back to the draft' : 'Edit the job'}
+                  </button>
+                </div>
+                <p className="muted small">
+                  {r.fix.commit
+                    ? 'The fix waits for you on the Bots page: push it, open it as a pull request, or discard it. Nothing was run and nothing left this computer.'
+                    : 'Nothing was changed.'}
+                </p>
+              </>
             ) : r ? (
               <>
                 <div className="card bot-comment-card">
@@ -480,8 +548,10 @@ function Try({
               </>
             ) : (
               <p className="muted">
-                Pick {onPr ? 'a pull request' : 'an item'} and run {name} on it.
-                What it would say shows here.
+                Pick {aThing} and run {name} on it.{' '}
+                {onBuild
+                  ? 'The fix it makes shows here.'
+                  : 'What it would say shows here.'}
               </p>
             )}
           </section>

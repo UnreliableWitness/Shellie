@@ -107,6 +107,12 @@ export function navMark(
     };
   if (waitingForYou(v).length > 0)
     return { kind: 'wait', text: '', note: 'something waits for you' };
+  if (v.fixes.some((f) => f.state === 'waiting'))
+    return {
+      kind: 'wait',
+      text: '',
+      note: `${plural(v.fixes.length, 'fix', 'fixes')} for a failed build ${v.fixes.length === 1 ? 'waits' : 'wait'} for you`,
+    };
   // A proposal waits for any colleague, also one whose computer runs no bots.
   const asks = v.proposals.length + v.questions.length;
   if (asks > 0)

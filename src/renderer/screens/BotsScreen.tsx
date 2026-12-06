@@ -1,3 +1,5 @@
+import { fixSaid } from '../../shared/botFix';
+import { FixesWaiting } from '../components/bots/FixCards';
 import { itemName, prSaid } from '../../shared/botPr';
 import { useMemo, useState } from 'react';
 import { blocksOf, botDoes, NEW_BOT, readyBot } from '../../shared/bots';
@@ -63,12 +65,14 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
         ? r.keeper
           ? KEEPER_SAID[r.keeper]
           : r.custom
-            ? r.pr
-              ? prSaid({
-                  nothing: r.custom.nothing,
-                  findings: r.pr.findings.length,
-                })
-              : customSaid(r.custom)
+            ? r.fix
+              ? fixSaid(r.fix)
+              : r.pr
+                ? prSaid({
+                    nothing: r.custom.nothing,
+                    findings: r.pr.findings.length,
+                  })
+                : customSaid(r.custom)
             : null
         : outcomeWords({ ...r, triage: isTriage(r.botId) }),
     done: r.outcome === 'posted',
@@ -363,7 +367,10 @@ export function BotsScreen() {
           </div>
         </section>
 
-        {(waits.length > 0 || asks > 0 || view.keeperUnreadable) && (
+        {(waits.length > 0 ||
+          asks > 0 ||
+          view.fixes.length > 0 ||
+          view.keeperUnreadable) && (
           <section aria-label="Waiting for you" className="bots-section">
             <div className="home-band-head">
               <h2 className="home-band-title">Waiting for you</h2>
@@ -386,6 +393,7 @@ export function BotsScreen() {
                 ))}
               </div>
             )}
+            <FixesWaiting project={project} view={view} />
             <KeeperWaiting project={project} view={view} />
           </section>
         )}

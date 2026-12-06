@@ -1,3 +1,5 @@
+import { fixSaid, isBuildKey } from '../../shared/botFix';
+import { FixBody } from '../components/bots/FixCards';
 import { useEffect, useRef, useState } from 'react';
 import { BOT_SIGNATURE, botModelLabel } from '../../shared/bots';
 import { customTags } from '../../shared/botTags';
@@ -219,6 +221,7 @@ function OwnRun({
   const rep = run.report;
   const custom = run.custom;
   const pr = run.pr;
+  const fix = run.fix;
   // A custom bot's own mark, beside the tags it chose.
   const mark = customTags(run.botId).done;
   const took = run.endedAt ? duration(run.startedAt, run.endedAt) : null;
@@ -247,7 +250,39 @@ function OwnRun({
         <p className="muted small bot-where">{facts.join(' · ')}</p>
         <div className="bot-cols">
           <section className="bot-main" aria-label="The comment">
-            {run.comment ? (
+            {fix && (run.outcome === 'posted' || run.outcome === 'tried') ? (
+              <>
+                <span className="bot-rail-label">
+                  {fix.commit ? 'The fix it made' : 'No fix'}
+                </span>
+                <div className="card keeper-card">
+                  <strong>
+                    {fix.commit ? (
+                      <>
+                        A fix for{' '}
+                        <span className="keeper-page">{fix.step}</span>
+                      </>
+                    ) : (
+                      fixSaid(fix)
+                    )}
+                  </strong>
+                  <FixBody fix={fix} diff={run.fixDiff ?? ''} />
+                  <span className="muted small">
+                    {fix.state === 'waiting'
+                      ? 'It waits for you on the Bots page: push it, open it as a pull request, or discard it. Nothing was run and nothing left this computer.'
+                      : fix.state === 'stale'
+                        ? 'The branch moved since this fix was made. It can only be discarded, on the Bots page.'
+                        : fix.state === 'pushed'
+                          ? `You pushed it to ${fix.branch}.`
+                          : fix.state === 'opened'
+                            ? 'You opened it as a pull request.'
+                            : fix.state === 'discarded'
+                              ? 'You discarded it.'
+                              : 'No fix was made, and nothing was changed.'}
+                  </span>
+                </div>
+              </>
+            ) : run.comment ? (
               <>
                 <span className="bot-rail-label">
                   {run.posted
@@ -321,9 +356,11 @@ function OwnRun({
                 <strong>{outcomeWords(run)}</strong>
                 <span className="muted">
                   {run.outcome === 'failed'
-                    ? pr
-                      ? 'Nothing was posted. A version is tried three times at most, then left alone.'
-                      : 'Nothing was posted. The item is tried once more, then left alone.'
+                    ? fix || isBuildKey(run.itemId)
+                      ? 'No fix was kept. A build is tried once.'
+                      : pr
+                        ? 'Nothing was posted. A version is tried three times at most, then left alone.'
+                        : 'Nothing was posted. The item is tried once more, then left alone.'
                     : 'Nothing was posted.'}
                 </span>
               </div>
