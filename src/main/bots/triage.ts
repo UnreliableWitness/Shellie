@@ -7,7 +7,9 @@ import {
 import type { BotPage } from '../../shared/bots';
 import {
   BOT_TAGS,
+  customTags,
   hasTag,
+  tagOps,
   withTriage,
   KEEPER_OPS,
   TRIAGE_OPS,
@@ -48,7 +50,7 @@ export const RUN_TIMEOUT_MS = 10 * 60_000;
 export const STALE_CLAIM_MS = 30 * 60_000;
 /** Failures of one item on this computer after which it is left alone. */
 export const ITEM_FAILURES = 2;
-const RECENT_ITEMS = 200;
+export const RECENT_ITEMS = 200;
 
 export type TriageDeps = {
   tracker: Pick<
@@ -141,7 +143,9 @@ export function setupReason(e: unknown): string | null {
 const iso = (ms: number) => new Date(ms).toISOString();
 
 /** The tracker calls a claim needs. */
-type Claims = { tracker: Pick<Tracker, 'itemForBot' | 'updateItemTags'> };
+export type Claims = {
+  tracker: Pick<Tracker, 'itemForBot' | 'updateItemTags'>;
+};
 
 export function newRun(
   d: Pick<TriageDeps, 'newId' | 'now'>,
@@ -241,7 +245,7 @@ export async function release(
  * another computer (or a person) was first. The claim carries a mark of its own and is read back: an answer of
  * "done" alone does not prove the claim is this computer's (see `withClaim`).
  */
-async function claim(
+export async function claim(
   d: Claims & Pick<TriageDeps, 'claimToken'>,
   o: { adoProject: string; itemId: number },
   item: BotItem,
@@ -582,7 +586,11 @@ export async function releaseOwnClaims(
         { adoProject: o.adoProject, itemId: run.itemId },
         false,
         run.claimRev,
-        run.kind === 'keeper' ? KEEPER_OPS : TRIAGE_OPS,
+        run.kind === 'keeper'
+          ? KEEPER_OPS
+          : run.kind === 'custom'
+            ? tagOps(customTags(run.botId))
+            : TRIAGE_OPS,
       );
     await d.store.finish(project, run.id, {
       outcome: 'stopped',

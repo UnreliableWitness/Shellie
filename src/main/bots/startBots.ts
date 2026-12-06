@@ -1,5 +1,6 @@
 import path from 'node:path';
 import {
+  blocksOf,
   botAgentOf,
   botsOf,
   claudeModelOf,
@@ -20,6 +21,12 @@ import { agentCall } from './agentCall';
 import type { AskCall } from './ask/askBot';
 import { roomLeft, withCeiling } from './ceiling';
 import { botLimit } from './limit';
+import {
+  customItem,
+  postCustomTry,
+  tryCustom,
+  type CustomDeps,
+} from './custom/custom';
 import { BotCallFailed } from './opencodeBot';
 import { keeperItem, lookClosed, type KeeperDeps } from './keeper/keeper';
 import { noteRun, readKeeper } from './keeper/store';
@@ -266,6 +273,47 @@ export async function startBots(d: StartBotsDeps): Promise<
     };
   };
 
+  /**
+   * A custom bot's run rests on Triage's too. Its folder holds what its blocks let it read: a bot that reads no code
+   * works in a folder of its own, so the repos Triage and the keeper keep are neither shown to it nor torn down.
+   */
+  const customDeps = (project: string): CustomDeps => {
+    const base = triageDeps(project);
+    const conn = connection(project);
+    const t = tracker(project);
+    if (!conn || !t)
+      throw new Error('The Azure DevOps connection is not there');
+    return {
+      ...base,
+      tracker: t,
+      prepare: ({ reads, ...o }) => {
+        const brain = d.brainOf(project);
+        if (!brain) throw new Error('The project has no brain');
+        const code = reads.includes('repos');
+        return prepareRun(
+          { git: d.git, baseBranch },
+          {
+            root: path.join(
+              botsDirOf(d.userData),
+              project,
+              ...(code ? [] : ['plain']),
+            ),
+            brainDir: brain.dir,
+            noBrain: !reads.includes('brain'),
+            repos: code
+              ? d
+                  .repos()
+                  .filter((r) => r.connectionId === project)
+                  .map((r) => ({ name: r.name, path: r.path }))
+              : [],
+            ...o,
+          },
+        );
+      },
+      person: conn.user ?? 'Shellie',
+    };
+  };
+
   const scheduler = startBotScheduler({
     settings: () => d.settings.get().bots,
     store: d.store,
@@ -295,6 +343,8 @@ export async function startBots(d: StartBotsDeps): Promise<
     triage: (job) => triageItem(triageDeps(job.project), job),
     keeper: (job) => keeperItem(keeperDeps(job.project), job),
     keeperLook: (o) => lookClosed(keeperDeps(o.project), o),
+    custom: (job) => customItem(customDeps(job.project), job),
+    tryCustom: (job) => tryCustom(customDeps(job.project), job),
     tryItem: (job) => tryItem(triageDeps(job.project), job),
     releaseOwnClaims: (o) => releaseOwnClaims(triageDeps(o.project), o),
     now: Date.now,
@@ -332,11 +382,22 @@ export async function startBots(d: StartBotsDeps): Promise<
           ok: false as const,
           reason: 'The Azure DevOps connection is not there',
         });
-      return postTry(triageDeps(project), {
-        project,
-        adoProject: conn.project,
-        runId,
-      });
+      const about = { project, adoProject: conn.project, runId };
+      const run = d.store.run(project, runId);
+      if (run?.kind !== 'custom') return postTry(triageDeps(project), about);
+      // A custom bot's try is posted as the bot is now: under its name, with the tags it may still set.
+      const brain = d.brainOf(project);
+      return (brain ? listBots(d.git, brain.dir) : Promise.resolve([])).then(
+        (pages) => {
+          const page = pages.find((p) => p.ok && p.bot.id === run.botId);
+          return page?.ok && page.bot.kind === 'custom'
+            ? postCustomTry(customDeps(project), {
+                ...about,
+                bot: { ...page.bot, blocks: blocksOf(page.bot) },
+              })
+            : { ok: false as const, reason: 'That bot is not in the brain' };
+        },
+      );
     },
   };
 }

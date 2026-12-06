@@ -131,6 +131,10 @@ let results: (TriageResult | Error | (() => Promise<TriageResult>))[];
 let released: string[];
 let closed: number[];
 let keeperJobs: TriageJob[];
+let customJobs: TriageJob[];
+let customNew: number[];
+let customClosed: number[];
+let asked: string[];
 let keeperLooks: { since: string; skip: number[]; staleBefore: string }[];
 let flags: {
   room: boolean;
@@ -150,14 +154,27 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
     project: () => ({ adoProject: 'Shellie', brainDir: '/brain' }),
     listBots: async () => pages,
     tracker: () => ({
-      botCandidates: async (_p, since, exclude = []) => {
+      botCandidates: async (_p, since, exclude = [], tags) => {
         if (lookFails) throw lookFails;
         looks.push({ since, exclude });
-        return candidates.filter((c) => !exclude.includes(c)).map(item);
+        asked.push(`new ${tags?.done}`);
+        // Each bot sees the items its own tags are not on: the fake's candidates are Triage's.
+        return (tags?.done === 'triaged' ? candidates : customNew)
+          .filter((c) => !exclude.includes(c))
+          .map(item);
       },
-      staleBotClaims: async (_p, _since, older) => {
+      staleBotClaims: async (_p, _since, older, tags) => {
         staleAsked.push(older);
-        return stale.map(item);
+        asked.push(`stale new ${tags?.claim}`);
+        return tags?.claim === 'triaging' ? stale.map(item) : [];
+      },
+      keeperCandidates: async (_p, _since, _exclude, tags) => {
+        asked.push(`closed ${tags?.done}`);
+        return customClosed.map(item);
+      },
+      staleKeeperClaims: async (_p, _since, _older, tags) => {
+        asked.push(`stale closed ${tags?.claim}`);
+        return [];
       },
     }),
     modelKnown: () => true,
@@ -178,6 +195,14 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
     keeperLook: async (o) => {
       keeperLooks.push(o);
       return closed.map((itemId) => ({ itemId, takeOver: false }));
+    },
+    custom: async (job) => {
+      customJobs.push(job);
+      return { outcome: 'posted', runId: 'c' };
+    },
+    tryCustom: async (job) => {
+      customJobs.push({ ...job, itemId: -job.itemId });
+      return { outcome: 'tried', runId: 'ctry' };
     },
     tryItem: async (job) => {
       jobs.push({ ...job, itemId: -job.itemId });
@@ -205,6 +230,10 @@ beforeEach(async () => {
   pages = [{ ok: true, bot }];
   closed = [];
   keeperJobs = [];
+  customJobs = [];
+  customNew = [];
+  customClosed = [];
+  asked = [];
   keeperLooks = [];
   candidates = [];
   stale = [];
@@ -653,6 +682,73 @@ describe('the bot scheduler', () => {
       ['keeper', 3],
     ]);
     expect(jobs).toHaveLength(1);
+  });
+
+  it('a bot made of blocks looks with its own tags, where it starts, and its run and try are its own', async () => {
+    const guard: BotPage = {
+      id: 'scope-guard',
+      name: 'Scope guard',
+      kind: 'custom',
+      since: '2026-12-02T00:00:00.000Z',
+      job: 'Guard.',
+      blocks: {
+        starts: 'new-work-item',
+        reads: ['brain', 'work-items'],
+        writes: ['comment', 'tags'],
+        tags: ['scope-in'],
+        creature: 'puffer',
+      },
+    };
+    const closer: BotPage = {
+      ...guard,
+      id: 'closer',
+      blocks: { ...guard.blocks!, starts: 'closed-work-item' },
+    };
+    pages = [
+      { ok: true, bot },
+      { ok: true, bot: guard },
+      { ok: true, bot: closer },
+    ];
+    settings.c1 = on({
+      accepted: {
+        triage: botGrant('triage'),
+        'scope-guard': botGrant(guard),
+        closer: botGrant(closer),
+      },
+    });
+    candidates = [7];
+    customNew = [7, 8];
+    customClosed = [3];
+    const s = start();
+    await tick();
+    expect(asked).toEqual([
+      'new triaged',
+      'stale new triaging',
+      'new scope-guard-checked',
+      'stale new scope-guard-checking',
+      'closed closer-checked',
+      'stale closed closer-checking',
+    ]);
+    candidates = [];
+    customNew = [];
+    customClosed = [];
+    for (let i = 0; i < 3; i += 1) {
+      now += TICK_MS;
+      await tick();
+    }
+    // The same item is each bot's own work: Triage's run of 7, and the guard's.
+    expect(jobs.map((j) => [j.bot.id, j.itemId])).toEqual([['triage', 7]]);
+    expect(customJobs.map((j) => [j.bot.id, j.itemId])).toEqual([
+      ['scope-guard', 7],
+      ['scope-guard', 8],
+      ['closer', 3],
+    ]);
+    await s.tryItem('c1', 'scope-guard', 9, { name: 'Draft', job: 'Other.' });
+    expect(customJobs.at(-1)).toMatchObject({
+      itemId: -9,
+      draft: true,
+      bot: { name: 'Draft', kind: 'custom', blocks: guard.blocks },
+    });
   });
 
   it('a keeper nobody ticked here holds the triage bot too, and one switched off here is not looked for', async () => {

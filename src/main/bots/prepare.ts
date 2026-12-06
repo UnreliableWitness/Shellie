@@ -215,6 +215,8 @@ export async function prepareRun(
     recent: BotItem[];
     /** A Brain keeper's run: the merged pull requests to lay beside the item. */
     prs?: ItemPullRequest[];
+    /** A bot that may not read the brain: the folder gets none. */
+    noBrain?: boolean;
     /** Sleep, quit or Stop: no further repo is placed. */
     signal?: AbortSignal;
   },
@@ -250,10 +252,12 @@ export async function prepareRun(
 
   const brain = path.join(work, 'brain');
   await fsp.mkdir(brain, { recursive: true });
-  await fsp
-    .copyFile(path.join(o.brainDir, 'index.md'), path.join(brain, 'index.md'))
-    .catch(() => undefined);
-  await copyMarkdown(path.join(o.brainDir, 'wiki'), path.join(brain, 'wiki'));
+  if (!o.noBrain) {
+    await fsp
+      .copyFile(path.join(o.brainDir, 'index.md'), path.join(brain, 'index.md'))
+      .catch(() => undefined);
+    await copyMarkdown(path.join(o.brainDir, 'wiki'), path.join(brain, 'wiki'));
+  }
 
   // A link committed in a repo could point anywhere on this disk, and the agent would follow it: with
   // core.symlinks off git writes it as a small file holding the link's text.

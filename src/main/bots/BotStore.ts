@@ -54,6 +54,10 @@ const RunSchema = z.object({
       ref: z.string().nullable(),
     })
     .optional(),
+  /** What a run of a bot made of blocks came to: nothing to say, or the tags of its own it set (or would set). */
+  custom: z
+    .object({ nothing: z.boolean(), tags: z.array(z.string()) })
+    .optional(),
   /** The comment as it was, or would be, posted. */
   comment: z.string().nullable(),
   /** What the person should know about this run, such as a repo that could not be fetched. */
