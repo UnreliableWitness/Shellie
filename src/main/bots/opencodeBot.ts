@@ -147,6 +147,8 @@ export async function botCall(
     timeoutMs: number;
     /** How long the run may say nothing; `QUIET_MS` when left out. */
     quietMs?: number;
+    /** `work` is a git worktree the run may change, as a dream's is. */
+    edit?: boolean;
     signal: AbortSignal;
     onLine?: (line: string) => void;
   },
@@ -159,8 +161,8 @@ export async function botCall(
     model: o.model,
     worktree: o.work,
     dataDir: o.out,
-    readOnlyWorktree: true,
-    plainFolder: true,
+    readOnlyWorktree: o.edit !== true,
+    plainFolder: o.edit !== true,
   });
   const stdout = await botProcess(d.run, cmd, env, 'OpenCode', o);
   let sessionId: string | null;

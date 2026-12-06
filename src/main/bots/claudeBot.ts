@@ -35,15 +35,27 @@ const rulePaths = (folder: string) => folderPaths(folder).flatMap(rulePath);
 export function claudeBotSettings(
   work: string,
   out: string,
-): { permissions: { allow: string[] } } {
+  /** The run may change the files in `work` too (a fix in a worktree): all but git's own and Claude Code's. */
+  edit = false,
+): { permissions: { allow: string[]; deny?: string[] } } {
   const outs = rulePaths(out);
+  const works = rulePaths(work);
   return {
     permissions: {
       allow: [
-        ...[...rulePaths(work), ...outs].map((p) => `Read(${p}/**)`),
+        ...[...works, ...outs].map((p) => `Read(${p}/**)`),
         // `Edit` is the rule that governs writing a file.
         ...outs.map((p) => `Edit(${p}/**)`),
+        ...(edit ? works.map((p) => `Edit(${p}/**)`) : []),
       ],
+      ...(edit
+        ? {
+            // A worktree's `.git` says where its repository is, and `.claude` what Claude Code may do.
+            deny: works.flatMap((p) =>
+              ['.git', '.git/**', '.claude/**'].map((f) => `Edit(${p}/${f})`),
+            ),
+          }
+        : {}),
     },
   };
 }
@@ -53,6 +65,7 @@ export function claudeBotFlags(
   model: BrainModel,
   out: string,
   settingsFile: string,
+  edit = false,
 ): string[] {
   return [
     '-p',
@@ -66,7 +79,7 @@ export function claudeBotFlags(
     'dontAsk',
     // The only tools there are: no Bash, no web, no sub-agents.
     '--tools',
-    'Read,Glob,Grep,Write',
+    edit ? 'Read,Glob,Grep,Write,Edit' : 'Read,Glob,Grep,Write',
     '--strict-mcp-config',
     '--disable-slash-commands',
     // None of the person's own settings, hooks or allow rules, and not the project's: only `.claude/settings.local.json`
@@ -235,6 +248,8 @@ export async function claudeBotCall(
     quietMs?: number;
     signal: AbortSignal;
     onLine?: (line: string) => void;
+    /** `work` is a worktree the run may change. */
+    edit?: boolean;
   },
 ): Promise<{
   sessionId: string | null;
@@ -243,16 +258,24 @@ export async function claudeBotCall(
 }> {
   // The one settings source left on is the run folder's own, and it must not hold any. `prepareRun` empties the
   // folder before a run, so this is for a folder something else made.
-  if (fs.existsSync(path.join(o.work, '.claude')))
+  // A repository may have a `.claude` folder of its own; the one file the run would read from it is the local
+  // settings, which no checkout holds unless it was committed.
+  if (
+    fs.existsSync(
+      o.edit
+        ? path.join(o.work, '.claude', 'settings.local.json')
+        : path.join(o.work, '.claude'),
+    )
+  )
     throw new BotCallFailed('The run folder holds Claude Code settings');
   const settingsFile = path.join(path.dirname(o.out), 'claude-bot.json');
   await fs.promises.writeFile(
     settingsFile,
-    JSON.stringify(claudeBotSettings(o.work, o.out)),
+    JSON.stringify(claudeBotSettings(o.work, o.out, o.edit === true)),
   );
   const cmd = d.platform.claudeCommand(
     null,
-    claudeBotFlags(o.model, o.out, settingsFile),
+    claudeBotFlags(o.model, o.out, settingsFile, o.edit === true),
     d.base,
   );
   // Counted as it comes, so a run that is stopped or runs out of time still says what it used.

@@ -102,6 +102,27 @@ describe('the flags of a Claude Code bot run', () => {
     );
   });
 
+  it('a run that may edit its worktree gets the Edit tool there, never git’s own files or Claude Code’s', () => {
+    const p = claudeBotSettings('/gone/work', '/gone/out', true).permissions;
+    expect(p.allow).toEqual([
+      'Read(//gone/work/**)',
+      'Read(//gone/out/**)',
+      'Edit(//gone/out/**)',
+      'Edit(//gone/work/**)',
+    ]);
+    expect(p.deny).toEqual([
+      'Edit(//gone/work/.git)',
+      'Edit(//gone/work/.git/**)',
+      'Edit(//gone/work/.claude/**)',
+    ]);
+    expect(claudeBotSettings('/gone/work', '/gone/out').permissions.deny).toBe(
+      undefined,
+    );
+    const f = claudeBotFlags('haiku', '/o', '/s.json', true);
+    expect(f[f.indexOf('--tools') + 1]).toBe('Read,Glob,Grep,Write,Edit');
+    expect(f.join(' ')).not.toMatch(/Bash|WebFetch|WebSearch|Task/);
+  });
+
   it('may read the run’s folders and write only in out; no rule lets a search leave them', () => {
     // Folders that are not there have no other real path: one rule each.
     const { allow } = claudeBotSettings('/gone/work', '/gone/out/').permissions;
