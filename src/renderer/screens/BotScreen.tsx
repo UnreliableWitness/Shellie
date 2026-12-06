@@ -264,7 +264,9 @@ export function BotScreen({ botId }: { botId: string }) {
                 className={drafted ? 'btn' : 'btn btn-primary'}
                 onClick={() => go({ kind: 'bot-try', botId: b.id })}
               >
-                Try it on an item
+                {blocksOf(b).starts === 'pull-request'
+                  ? 'Try it on a pull request'
+                  : 'Try it on an item'}
               </button>
             )}
             {/* One way at a time: a draft is changed by asking, saved or discarded. */}
@@ -515,7 +517,9 @@ export function BotScreen({ botId }: { botId: string }) {
               ) : (
                 <span>
                   {b.kind === 'custom'
-                    ? `${plural(w.posted, 'item')} checked`
+                    ? blocksOf(b).starts === 'pull-request'
+                      ? `${plural(w.posted, 'pull request')} read`
+                      : `${plural(w.posted, 'item')} checked`
                     : `${plural(w.posted, 'comment')} posted`}
                   {w.failed > 0 && ` · ${w.failed} failed`}
                   {w.highRisk > 0 && ` · ${w.highRisk} rated high risk`}

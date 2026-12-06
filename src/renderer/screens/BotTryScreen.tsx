@@ -473,12 +473,15 @@ function Try({
                 <p className="muted small">
                   {r.draft
                     ? 'This is what your draft would say. Save the draft for the team before the bot posts with it.'
-                    : `Posting it here counts as ${triage ? 'the triage' : `${name}’s check`} of #${r.itemId}: the tags go on and no other computer takes the item.`}
+                    : onPr
+                      ? `Posting it here counts as ${name}’s reading of this version of ${itemName(r.itemId)}: no other computer takes it.`
+                      : `Posting it here counts as ${triage ? 'the triage' : `${name}’s check`} of #${r.itemId}: the tags go on and no other computer takes the item.`}
                 </p>
               </>
             ) : (
               <p className="muted">
-                Pick an item and run {name} on it. What it would say shows here.
+                Pick {onPr ? 'a pull request' : 'an item'} and run {name} on it.
+                What it would say shows here.
               </p>
             )}
           </section>
