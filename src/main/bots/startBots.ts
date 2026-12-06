@@ -1,4 +1,6 @@
 import path from 'node:path';
+import { isBuildKey } from '../../shared/botFix';
+import { isPrKey } from '../../shared/botPr';
 import {
   blocksOf,
   botAgentOf,
@@ -72,8 +74,11 @@ export function botRunsFor(store: BotStore, userData: string): BotRuns {
       return run
         ? {
             bot: run.botId,
-            // A run on a pull request is about no work item: its cost carries the pull request's title only.
-            itemId: run.pr ? null : run.itemId,
+            // A run on a pull request or a failed build is about no work item: its cost carries the title only.
+            itemId:
+              run.pr || run.fix || isPrKey(run.itemId) || isBuildKey(run.itemId)
+                ? null
+                : run.itemId,
             itemTitle: run.pr
               ? `Pull request ${run.pr.id}: ${run.itemTitle}`
               : run.itemTitle,
