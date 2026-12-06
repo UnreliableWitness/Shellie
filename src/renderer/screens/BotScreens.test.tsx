@@ -2884,6 +2884,19 @@ describe('making a bot', () => {
     );
   });
 
+  it('starts from an example if you like, and the button says what it does', async () => {
+    open(botsView({ making: blank() }));
+    render(<BotMakeScreen />);
+    const box = await screen.findByRole('textbox', {
+      name: 'What should it do?',
+    });
+    expect(screen.getByRole('group', { name: 'For example' })).toBeVisible();
+    await click('Flag items without acceptance criteria');
+    expect(box).toHaveValue('Flag items without acceptance criteria');
+    expect(screen.queryByRole('group', { name: 'For example' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Draft it' })).toBeEnabled();
+  });
+
   it('shows the drafted bot with what it may do, and adds it to the crew', async () => {
     const added: unknown[][] = [];
     open(botsView({ making: drafted() }), botTeam(), {

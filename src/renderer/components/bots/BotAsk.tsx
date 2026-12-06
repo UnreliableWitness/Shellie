@@ -171,6 +171,8 @@ export function BotAsk({
   card,
   scope,
   label = 'Ask for a change to this bot',
+  sendLabel,
+  examples = [],
 }: {
   project: string;
   view: BotsView;
@@ -179,6 +181,10 @@ export function BotAsk({
   scope: RefObject<HTMLElement | null>;
   /** What the box asks, when it is not a change to a bot that is there. */
   label?: string;
+  /** The send button's word. */
+  sendLabel?: string;
+  /** Asks to start from: each fills the box, while it is empty and nothing was asked. */
+  examples?: string[];
 }) {
   const bot = card.bot;
   const key = `bot:${project}:${bot.id}`;
@@ -322,8 +328,26 @@ export function BotAsk({
           {error}
         </p>
       )}
+      {examples.length > 0 &&
+        rows.length === 0 &&
+        !mine &&
+        draft.text === '' && (
+          <div className="bot-filters" role="group" aria-label="For example">
+            {examples.map((x) => (
+              <button
+                key={x}
+                type="button"
+                className="bot-filter"
+                onClick={() => setDraft(key, (d) => ({ ...d, text: x }))}
+              >
+                {x}
+              </button>
+            ))}
+          </div>
+        )}
       <AskComposer
         label={label}
+        sendLabel={sendLabel}
         hint={ASK_HINT}
         value={draft.text}
         onChange={(text) => setDraft(key, (d) => ({ ...d, text }))}
