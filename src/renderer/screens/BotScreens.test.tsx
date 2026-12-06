@@ -2161,6 +2161,75 @@ describe('a bot made of blocks', () => {
     ).toBeVisible();
   });
 
+  it('a draft that changes what the bot is made of says so, and what gives it more', async () => {
+    useStore.setState({ screen: { kind: 'bot', botId: 'scope-guard' } });
+    const card = guardCard();
+    const blocks = card.bot.blocks!;
+    const text = (over: Partial<typeof blocks>) => ({
+      name: card.bot.name,
+      job: card.bot.job,
+      blocks: { ...blocks, ...over },
+    });
+    open(
+      withGuard({
+        bots: [
+          botCard(),
+          guardCard({
+            draft: {
+              text: text({
+                reads: ['brain', 'work-items', 'repos'],
+                tags: ['scope-in', 'scope-out'],
+              }),
+              base: text({}),
+              asks: [],
+            },
+          }),
+        ],
+      }),
+    );
+    render(<BotScreen botId="scope-guard" />);
+    const changes = within(
+      await screen.findByLabelText('What the draft changes of the bot'),
+    );
+    expect(changes.getByText('May read the repositories')).toHaveClass(
+      'is-more',
+    );
+    expect(
+      changes.getByText('No longer sets the tag scope-unclear'),
+    ).not.toHaveClass('is-more');
+    expect(
+      changes.getByText(/Every colleague ticks again before it runs/),
+    ).toBeVisible();
+  });
+
+  it('a draft that only takes away says nothing of ticking again', async () => {
+    useStore.setState({ screen: { kind: 'bot', botId: 'scope-guard' } });
+    const card = guardCard();
+    const text = (tags: string[]) => ({
+      name: card.bot.name,
+      job: card.bot.job,
+      blocks: { ...card.bot.blocks!, tags },
+    });
+    open(
+      withGuard({
+        bots: [
+          guardCard({
+            draft: {
+              text: text(['scope-in', 'scope-out']),
+              base: text(card.bot.blocks!.tags),
+              asks: [],
+            },
+          }),
+        ],
+      }),
+    );
+    render(<BotScreen botId="scope-guard" />);
+    expect(
+      await screen.findByText('No longer sets the tag scope-unclear'),
+    ).toBeVisible();
+    expect(screen.queryByText(/ticks again/)).toBeNull();
+  });
+
   it('a run of it shows the comment and the tags that went on', async () => {
     installFakeApi({
       'bot:run': () => ({

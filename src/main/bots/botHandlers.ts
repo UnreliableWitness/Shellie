@@ -1,6 +1,7 @@
 import {
   blocksOf,
   botGrant,
+  checkBlocks,
   botsOf,
   claudeModelOf,
   isBotModel,
@@ -241,7 +242,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
   };
   const asks = new Map<string, Asking>();
   let askN = 0;
-  const textOf = (b: BotPage): BotText => ({ name: b.name, job: b.job });
+  const textOf = (b: BotPage): BotText => ({
+    name: b.name,
+    job: b.job,
+    // A bot made of blocks is drafted with them: an ask may change what it is made of.
+    ...(b.kind === 'custom' ? { blocks: blocksOf(b) } : {}),
+  });
   /** A bot's last runs as an ask is told them: what the item was, how it went, what the bot said. */
   const runsFor = (project: string, botId: string) =>
     d.store
@@ -892,7 +898,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
                   root: path.join(d.botsDir, project, 'ask'),
                 },
                 {
-                  blocks: blocksOf(bot),
+                  id: bot.id,
+                  blocks: now.blocks ?? blocksOf(bot),
+                  custom: bot.kind === 'custom',
                   now,
                   ask,
                   quote,
@@ -969,7 +977,19 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         const job = text.job.trim();
         if (name === '' || job === '') throw new Error(BOT_REFUSALS.emptyJob);
         if (job.length > JOB_MAX) throw new Error('The job is too long');
-        await saveBot(writer(c), brain.dir, { ...bot, name, job });
+        // The draft's blocks are checked once more: this is the page every colleague's computer will run.
+        let blocks = bot.blocks;
+        if (bot.kind === 'custom' && text.blocks) {
+          const checked = checkBlocks(bot.id, text.blocks);
+          if (!checked.ok) throw new Error(checked.why);
+          blocks = checked.blocks;
+        }
+        await saveBot(writer(c), brain.dir, {
+          ...bot,
+          name,
+          job,
+          ...(blocks ? { blocks } : {}),
+        });
         d.afterBrainCommit(brain.id);
         // What the team has cannot be taken back from here.
         await d.drafts.update(project, botId, (cur) => ({

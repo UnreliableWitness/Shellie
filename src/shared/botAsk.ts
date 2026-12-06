@@ -1,4 +1,13 @@
 import { z } from 'zod';
+import {
+  BOT_CREATURES,
+  BOT_READS,
+  BOT_STARTS,
+  BOT_WRITES,
+  botGrant,
+  checkBlocks,
+  type BotBlocks,
+} from './bots';
 
 /** The longest ask `bot:ask` takes, and the longest quote sent with one. */
 export const BOT_ASK_MAX = 2000;
@@ -9,7 +18,19 @@ export const BOT_JOB_MAX = 20_000;
 /** How many asks are kept per bot on a computer. */
 export const BOT_ASKS_KEPT = 20;
 
-const TextSchema = z.object({ name: z.string(), job: z.string() });
+const BlocksSchema = z.object({
+  starts: z.enum(BOT_STARTS),
+  reads: z.array(z.enum(BOT_READS)),
+  writes: z.array(z.enum([...BOT_WRITES, 'proposal', 'question'])),
+  tags: z.array(z.string()),
+  creature: z.enum(BOT_CREATURES),
+});
+const TextSchema = z.object({
+  name: z.string(),
+  job: z.string(),
+  /** What the bot is made of: there for a bot made of blocks, whose asks may change it. */
+  blocks: BlocksSchema.optional(),
+});
 /** What an ask can change of a bot. */
 export type BotText = z.infer<typeof TextSchema>;
 
@@ -50,8 +71,10 @@ export const BotDraftSchema = z.object({
 export type BotDraft = z.infer<typeof BotDraftSchema>;
 export const noDraft = (): BotDraft => ({ text: null, base: null, asks: [] });
 
+const made = (b: BotBlocks | undefined): string =>
+  b ? `${botGrant({ kind: 'custom', blocks: b })}|${b.creature}` : '';
 export const sameText = (a: BotText, b: BotText): boolean =>
-  a.name === b.name && a.job === b.job;
+  a.name === b.name && a.job === b.job && made(a.blocks) === made(b.blocks);
 
 export type AskReply =
   | { ok: true; kind: 'changed'; text: BotText; note: string }
@@ -65,12 +88,20 @@ const NOTE_MAX = 2000;
 export const isAskReply = (r: Record<string, unknown>): boolean =>
   typeof r.job === 'string' || typeof r.answer === 'string';
 
+export const UNRUNNABLE = 'The agent made a bot Shellie cannot run';
+
 /**
- * What an ask's agent handed back, checked: a whole new name and job, or an answer. Nothing of it is trusted
+ * What an ask's agent handed back, checked: a whole new name and job (and, for a bot made of blocks, its blocks),
+ * or an answer. Nothing of it is trusted
  * beyond being text: the limits are Shellie's, and a reply that changes nothing is an answer (there is nothing
  * to take back).
  */
-export function checkAskReply(raw: unknown, now: BotText): AskReply {
+export function checkAskReply(
+  raw: unknown,
+  now: BotText,
+  /** The bot's id: what its blocks are checked under, when it is made of blocks. */
+  id = '',
+): AskReply {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
     return { ok: false, reason: 'The agent handed back nothing readable' };
   const r = raw as Record<string, unknown>;
@@ -88,7 +119,21 @@ export function checkAskReply(raw: unknown, now: BotText): AskReply {
   const name =
     str(r.name).replace(/\s+/g, ' ').slice(0, BOT_NAME_MAX).trim() || now.name;
   const note = (str(r.note) || str(r.answer)).slice(0, NOTE_MAX);
-  const text = { name, job };
+  let text: BotText = { name, job };
+  if (now.blocks) {
+    // A part the agent left out stays as it is. What it names goes through the menu's rules like any page.
+    const b = now.blocks;
+    const checked = checkBlocks(id, {
+      starts: r.starts ?? b.starts,
+      reads: r.reads ?? b.reads,
+      writes: r.writes ?? b.writes,
+      tags: r.tags ?? b.tags,
+      creature: r.creature ?? b.creature,
+    });
+    if (!checked.ok)
+      return { ok: false, reason: `${UNRUNNABLE}: ${checked.why}` };
+    text = { ...text, blocks: checked.blocks };
+  }
   if (sameText(text, now))
     return { ok: true, kind: 'answer', note: note || 'Nothing was changed.' };
   return { ok: true, kind: 'changed', text, note };

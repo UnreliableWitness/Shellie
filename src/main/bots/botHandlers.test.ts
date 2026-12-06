@@ -1100,6 +1100,80 @@ describe('asking for a change to a bot', () => {
     await settled(a);
   });
 
+  it('an ask may change what a bot made of blocks is made of; saved, every colleague ticks again', async () => {
+    tested();
+    const a = api();
+    await a.handlers['bot:add'](P, 'scope-guard');
+    await a.handlers['bot:accept'](P, 'scope-guard', true);
+    const guard = async () =>
+      (await a.handlers['bot:get'](P)).bots.find(
+        (b) => b.bot.id === 'scope-guard',
+      )!;
+    expect((await guard()).state).not.toBe('needs-tick');
+    let prompt = '';
+    scheduler.s.askCall = async (o) => {
+      prompt = o.prompt;
+      await writes({
+        name: 'Scope guard',
+        job: 'Guard the scope. Read the code too.',
+        reads: ['brain', 'work-items', 'repos'],
+        tags: ['scope-in', 'scope-out', 'scope-unclear', 'scope-later'],
+        note: 'It reads the code and can tag for later.',
+      })(o);
+    };
+    await a.handlers['bot:ask'](P, 'scope-guard', 'Read the code too', null);
+    await settled(a);
+    expect(prompt).toContain('## What it is made of');
+    expect(prompt).toContain('"starts": "new-work-item"');
+    const card = await guard();
+    expect(card.draft?.text?.blocks).toMatchObject({
+      reads: ['brain', 'work-items', 'repos'],
+      tags: ['scope-in', 'scope-out', 'scope-unclear', 'scope-later'],
+    });
+    // Nothing of it is the team's yet.
+    expect(card.bot.blocks?.reads).toEqual(['brain', 'work-items']);
+    expect(card.state).not.toBe('needs-tick');
+
+    await a.handlers['bot:draftSave'](P, 'scope-guard');
+    const saved = page('scope-guard');
+    expect(saved).toMatchObject({
+      ok: true,
+      bot: {
+        job: 'Guard the scope. Read the code too.',
+        blocks: {
+          reads: ['brain', 'work-items', 'repos'],
+          tags: ['scope-in', 'scope-out', 'scope-unclear', 'scope-later'],
+          creature: 'puffer',
+        },
+      },
+    });
+    // What was ticked is no longer what the bot may do.
+    const ticked = (await a.handlers['bot:get'](P)).settings.accepted[
+      'scope-guard'
+    ];
+    expect(saved.ok && ticked !== botGrant(saved.bot)).toBe(true);
+    expect(saved.ok && ticked === botGrant(card.bot)).toBe(true);
+  });
+
+  it('an ask that would make a bot Shellie cannot run fails, and leaves no draft', async () => {
+    tested();
+    const a = api();
+    await a.handlers['bot:add'](P, 'scope-guard');
+    scheduler.s.askCall = writes({
+      job: 'Close what is out of scope.',
+      writes: ['comment', 'tags', 'state'],
+      tags: ['triaged'],
+    });
+    await a.handlers['bot:ask'](P, 'scope-guard', 'Close them', null);
+    await settled(a);
+    const card = (await a.handlers['bot:get'](P)).bots[0];
+    expect(card.draft?.text).toBeNull();
+    expect(card.draft?.asks.at(-1)).toMatchObject({
+      outcome: 'failed',
+      note: expect.stringContaining('The agent made a bot Shellie cannot run'),
+    });
+  });
+
   it('a change becomes a draft on this computer, and the brain keeps its page', async () => {
     const a = await ready();
     const was = page('triage');

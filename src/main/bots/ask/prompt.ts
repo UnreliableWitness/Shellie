@@ -6,7 +6,7 @@ import {
   type BotAskRow,
   type BotText,
 } from '../../../shared/botAsk';
-import type { BotBlocks } from '../../../shared/bots';
+import { BOT_TAGS_MAX, type BotBlocks } from '../../../shared/bots';
 
 const STARTS = {
   'new-work-item': 'when a work item is new',
@@ -37,8 +37,12 @@ const line = (s: string, max: number) =>
   s.replace(/\s+/g, ' ').replaceAll('"', '”').trim().slice(0, max);
 
 export type AskAbout = {
-  /** What the bot is fixed to, as an ask cannot change it. */
+  /** The bot's id; what its blocks are checked under. */
+  id?: string;
+  /** What the bot is made of. For Triage and the Brain keeper it is fixed; an ask cannot change it. */
   blocks: BotBlocks;
+  /** A bot made of blocks: the ask may change them too. */
+  custom?: boolean;
   /** The bot as it is now: the draft when there is one, else the page. */
   now: BotText;
   ask: string;
@@ -81,13 +85,28 @@ export function askPrompt(
           )
           .join('\n')
       : 'It has not run on this computer yet.';
-  return `You help a team change one of their bots. A bot is a small worker that runs by itself on a colleague's computer; its job is a text in the team's own words. A colleague asks you for a change to this bot. You rewrite its name and job, or you answer their question.
+  return `You help a team change one of their bots. A bot is a small worker that runs by itself on a colleague's computer; its job is a text in the team's own words. A colleague asks you for a change to this bot. You rewrite ${o.custom ? 'the bot' : 'its name and job'}, or you answer their question.
 
-## What is fixed
+${
+  o.custom
+    ? `## What it is made of
+
+This bot starts ${STARTS[kind.starts]}. It may read ${kind.reads.map((r) => READS[r]).join(', ')}. It may write ${kind.writes.map((w) => WRITES[w]).join(', ')}.${kind.tags.length > 0 ? ` The tags it may set: ${kind.tags.join(', ')}.` : ''} It cannot run commands, use the web, or change code.
+
+These parts can change too, when the ask needs it, but only to what is on this menu:
+
+- \`starts\`, exactly one: \`new-work-item\`, \`closed-work-item\`.
+- \`reads\`: \`work-items\` (always), \`brain\`, \`repos\`, \`pull-requests\` (only when it starts on a closed work item).
+- \`writes\`, at least one: \`comment\`, \`tags\`.
+- \`tags\`: when it writes tags, the 1 to ${BOT_TAGS_MAX} tags it may set, in lower-case letters, digits and dashes. Never a tag that starts with triag, brain-check, size- or risk-, or ends in -checking, -checked or -check-failed.
+
+Give the bot no more than the ask needs: every colleague must agree again before a bot that may do more runs for them. If the ask needs something that is not on the menu, change nothing and answer that a bot cannot do that.`
+    : `## What is fixed
 
 This bot starts ${STARTS[kind.starts]}. It may read ${kind.reads.map((r) => READS[r]).join(', ')}. It may write ${kind.writes.map((w) => WRITES[w]).join(', ')}. It cannot run commands, use the web, or change code.
 
-These cannot be changed here. If the ask needs them changed, change nothing and answer that this bot's start, reads and writes are fixed and only its name and job can change.
+These cannot be changed here. If the ask needs them changed, change nothing and answer that this bot's start, reads and writes are fixed and only its name and job can change; a new bot can be made for that.`
+}
 
 ## The bot as it is now
 
@@ -129,10 +148,14 @@ ${o.ask.trim()}
 
 Write one JSON file and nothing else: the report file ${path.join(o.out, 'report.json')}.
 
-For a change, the whole name and job as they should be, and a note of one or two plain sentences on what you changed:
+For a change, the whole name and job as they should be${o.custom ? ', what it is made of,' : ''} and a note of one or two plain sentences on what you changed:
 
 \`\`\`json
-{ "name": "…", "job": "…", "note": "…" }
+${
+  o.custom
+    ? `{ "name": "…", "job": "…", "starts": "${kind.starts}", "reads": ${JSON.stringify(kind.reads)}, "writes": ${JSON.stringify(kind.writes)}, "tags": ${JSON.stringify(kind.tags)}, "note": "…" }`
+    : '{ "name": "…", "job": "…", "note": "…" }'
+}
 \`\`\`
 
 For an answer, or when you change nothing:

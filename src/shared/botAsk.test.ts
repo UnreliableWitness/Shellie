@@ -7,6 +7,8 @@ import {
   spend,
   undoAt,
   type BotAskRow,
+  sameText,
+  UNRUNNABLE,
 } from './botAsk';
 
 const now = { name: 'Triage', job: 'Rate every new item.' };
@@ -122,5 +124,94 @@ describe('undo and redo', () => {
     expect(undoAt([row({ saved: true })])).toBe(-1);
     expect(undoAt([row({ saved: true }), row()])).toBe(1);
     expect(redoAt([row({ saved: true, undone: true })])).toBe(-1);
+  });
+});
+
+describe('an ask about a bot made of blocks', () => {
+  const blocks = {
+    starts: 'new-work-item' as const,
+    reads: ['brain' as const, 'work-items' as const],
+    writes: ['comment' as const, 'tags' as const],
+    tags: ['scope-in', 'scope-out'],
+    creature: 'puffer' as const,
+  };
+  const now = { name: 'Scope guard', job: 'Guard.', blocks };
+
+  it('may change what the bot is made of, within the menu', () => {
+    const r = checkAskReply(
+      {
+        name: 'Scope guard',
+        job: 'Guard.',
+        reads: ['work-items', 'brain', 'repos'],
+        tags: ['scope-in', 'scope-out', 'scope-unclear'],
+        note: 'It reads the code too.',
+      },
+      now,
+      'scope-guard',
+    );
+    expect(r).toMatchObject({
+      ok: true,
+      kind: 'changed',
+      text: {
+        blocks: {
+          starts: 'new-work-item',
+          reads: ['work-items', 'brain', 'repos'],
+          writes: ['comment', 'tags'],
+          tags: ['scope-in', 'scope-out', 'scope-unclear'],
+          creature: 'puffer',
+        },
+      },
+    });
+  });
+
+  it('a reply that leaves the blocks out keeps them, and the same bot in another order is no change', () => {
+    expect(
+      checkAskReply({ job: 'Guard well.' }, now, 'scope-guard'),
+    ).toMatchObject({ kind: 'changed', text: { job: 'Guard well.', blocks } });
+    expect(
+      checkAskReply(
+        { job: 'Guard.', reads: ['work-items', 'brain'], note: 'Same.' },
+        now,
+        'scope-guard',
+      ),
+    ).toMatchObject({ ok: true, kind: 'answer' });
+  });
+
+  it('refuses a bot Shellie cannot run, whatever the agent was talked into', () => {
+    for (const over of [
+      { writes: ['comment', 'fields'] },
+      { tags: ['scope-in', 'triaged'] },
+      { starts: 'pull-request' },
+      { reads: ['brain'] },
+      { writes: [] },
+    ])
+      expect(
+        checkAskReply({ job: 'Guard.', ...over }, now, 'scope-guard'),
+      ).toMatchObject({
+        ok: false,
+        reason: expect.stringContaining(UNRUNNABLE),
+      });
+  });
+
+  it('Triage and the keeper stay what they are: blocks in a reply are not taken', () => {
+    const r = checkAskReply(
+      { job: 'Rate it.', writes: ['comment', 'tags', 'fields'] },
+      { name: 'Triage', job: 'Rate.' },
+    );
+    expect(r).toMatchObject({ ok: true, kind: 'changed' });
+    if (r.ok && r.kind === 'changed') expect(r.text.blocks).toBeUndefined();
+  });
+
+  it('two drafts differ when what the bot is made of differs', () => {
+    expect(
+      sameText(now, { ...now, blocks: { ...blocks, tags: ['scope-in'] } }),
+    ).toBe(false);
+    expect(
+      sameText(now, {
+        ...now,
+        blocks: { ...blocks, reads: ['work-items', 'brain'] },
+      }),
+    ).toBe(true);
+    expect(sameText(now, { name: now.name, job: now.job })).toBe(false);
   });
 });

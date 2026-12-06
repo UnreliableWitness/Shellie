@@ -173,7 +173,11 @@ export function BotScreen({ botId }: { botId: string }) {
   // What the asks on this computer made of the bot, not saved for the team yet.
   const drafted = card.draft?.text ?? null;
   const asking = view.asking?.botId === b.id;
-  const page = { name: b.name, job: b.job };
+  const page = {
+    name: b.name,
+    job: b.job,
+    ...(b.kind === 'custom' ? { blocks: blocksOf(b) } : {}),
+  };
   const save = async () => {
     if (draft === null) return;
     if (draft.trim() === '') return setError('The job cannot be empty');
