@@ -1921,6 +1921,35 @@ export class AdoClient {
     );
   }
 
+  /**
+   * Deletes a ref, but only while it still points at `commit` (what this computer wrote): Azure DevOps checks the
+   * old value as it does for a create. False when the ref holds something else or is gone.
+   */
+  async deleteRef(
+    project: string,
+    repositoryId: string,
+    name: string,
+    commit: string,
+  ): Promise<boolean> {
+    const data = await this.request<{ value?: Json[] }>(
+      `${repoPath(project, repositoryId)}/refs?${API}`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify([
+          { name, oldObjectId: commit, newObjectId: '0'.repeat(40) },
+        ]),
+      },
+      { write: true, code: true },
+    );
+    const status = str(data.value?.[0]?.updateStatus);
+    if (status === 'succeeded') return true;
+    if (status === 'staleOldObjectId') return false;
+    throw new Error(
+      `Azure DevOps did not take the mark back (${status ?? 'no answer'})`,
+    );
+  }
+
   /** The names of the refs under a prefix (`shellie/bots/ci-fixer/`, without `refs/`), each without `refs/`. */
   async refsUnder(
     project: string,

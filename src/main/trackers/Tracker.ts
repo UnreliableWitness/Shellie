@@ -54,5 +54,6 @@ export interface Tracker {
   buildLog: AdoClient['buildLog'];
   pipelineFile: AdoClient['pipelineFile'];
   createRef: AdoClient['createRef'];
+  deleteRef: AdoClient['deleteRef'];
   refsUnder: AdoClient['refsUnder'];
 }
