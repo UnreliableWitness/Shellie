@@ -48,7 +48,7 @@ const task = (id: string, at = NOW - 60_000): TaskSessions => ({
   createdAt: '2026-11-19T10:00:00.000Z',
   agents: ['claude'],
   sessions: [[{ who: 'Developer', text: 'use the helper', at }]],
-  code: null,
+  merge: null,
 });
 
 const dreaming = (over: Partial<DreamingSettings> = {}): DreamingSettings => ({
@@ -258,17 +258,12 @@ describe('the dream scheduler', () => {
     );
     await store.markCovered(REPO.id, { t1: NOW });
     await store.setBrainSince(REPO.id, '2026-11-30T10:00:00.000Z');
-    const code = {
-      mergeSha: 'm1',
-      commits: [],
-      stat: '',
-      diff: '',
-    };
-    const codeOf = vi.fn(async () => code);
+    // Only where it merged is asked: the scheduler has no way to read a diff.
+    const mergeOf = vi.fn(async () => ({ mergeSha: 'm1', range: 'm0..m1' }));
     deps.sessionsOf = vi.fn(async () => [task('t1')]);
-    start({ codeOf, brainIdOf: () => 'b1' });
+    start({ mergeOf, brainIdOf: () => 'b1' });
     await tick();
-    expect(codeOf).toHaveBeenCalledWith(
+    expect(mergeOf).toHaveBeenCalledWith(
       REPO.id,
       expect.objectContaining({ taskId: 't1' }),
     );
@@ -290,16 +285,11 @@ describe('the dream scheduler', () => {
       );
       await store.markCovered(REPO.id, { t1: NOW });
       await store.setBrainSince(REPO.id, '2026-11-30T10:00:00.000Z');
-      const codeOf = vi.fn(async () => ({
-        mergeSha: 'm1',
-        commits: [],
-        stat: '',
-        diff: '',
-      }));
+      const mergeOf = vi.fn(async () => ({ mergeSha: 'm1', range: 'm0..m1' }));
       deps.sessionsOf = vi.fn(async () => [task('t1')]);
-      start({ codeOf, brainIdOf: () => 'b1' });
+      start({ mergeOf, brainIdOf: () => 'b1' });
       await tick();
-      expect(codeOf).not.toHaveBeenCalled();
+      expect(mergeOf).not.toHaveBeenCalled();
       expect(fake.calls).toHaveLength(0);
     },
   );
@@ -359,7 +349,7 @@ describe('the dream scheduler', () => {
       );
     const unchanged = await real(REPO.id, { t1: NOW });
     expect(unchanged).toEqual([]);
-    const code = { mergeSha: 'm1', commits: [], stat: '', diff: '' };
+    const merge = { mergeSha: 'm1', range: 'm0..m1' };
     start({
       sessionsOf: async (repoId, covered, keep) => {
         const out = await real(repoId, covered, keep);
@@ -368,7 +358,7 @@ describe('the dream scheduler', () => {
           sessions: [[{ who: 'Developer' as const, text: 'x', at: 1 }]],
         }));
       },
-      codeOf: async () => code,
+      mergeOf: async () => merge,
       brainIdOf: () => 'b1',
       mayBeMerged: async () => true,
     });
@@ -1406,12 +1396,7 @@ describe('sweep', () => {
 });
 
 describe('brainSessions', () => {
-  const code = {
-    mergeSha: 'f'.repeat(40),
-    commits: [],
-    stat: '',
-    diff: '',
-  };
+  const merge = { mergeSha: 'f'.repeat(40), range: `e..${'f'.repeat(40)}` };
   const t = (id: string): TaskSessions => ({
     taskId: id,
     label: id,
@@ -1419,15 +1404,18 @@ describe('brainSessions', () => {
     createdAt: '2026-11-19T10:00:00.000Z',
     agents: ['opencode'],
     sessions: [],
-    code: null,
+    merge: null,
   });
 
-  it('reads every task in a catch-up, each with its merged code', async () => {
-    const sessionsOf = vi.fn(async () => [t('a'), t('b')]);
+  it('reads every task in a catch-up, each with where it merged and no code', async () => {
+    const sessionsOf = vi.fn(async () => [t('a'), t('b'), t('c')]);
     const tasks = await brainSessions(
       {
         sessionsOf,
-        codeOf: async (_r, x) => (x.taskId === 'a' ? code : null),
+        mergeOf: async (_r, x) => {
+          if (x.taskId === 'c') throw new Error('git failed');
+          return x.taskId === 'a' ? merge : null;
+        },
         mayBeMerged: async () => true,
       },
       'r1',
@@ -1435,10 +1423,12 @@ describe('brainSessions', () => {
       true,
     );
     expect(sessionsOf).toHaveBeenCalledWith('r1', undefined);
-    expect(tasks.map((x) => [x.taskId, x.code])).toEqual([
-      ['a', code],
+    expect(tasks.map((x) => [x.taskId, x.merge])).toEqual([
+      ['a', merge],
       ['b', null],
+      ['c', null],
     ]);
+    expect(tasks.some((x) => 'code' in x)).toBe(false);
   });
 
   it('otherwise keeps a covered task only when it may have a merge no dream read', async () => {
@@ -1456,7 +1446,7 @@ describe('brainSessions', () => {
     await brainSessions(
       {
         sessionsOf,
-        codeOf: async () => null,
+        mergeOf: async () => null,
         mayBeMerged: async (_r, id) => id !== 'gone',
       },
       'r1',
