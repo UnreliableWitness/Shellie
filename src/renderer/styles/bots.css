@@ -906,3 +906,14 @@
 .bot-ask-earlier {
   align-self: flex-start;
 }
+
+/* A tag in the rail is one word: it moves to the next line whole. */
+.bot-rail-row .tag {
+  white-space: nowrap;
+}
+.bot-rail-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}

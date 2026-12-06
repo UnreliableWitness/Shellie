@@ -341,6 +341,12 @@ function OwnRun({
                     {rep.dropped > 0 &&
                       ` ${plural(rep.dropped, 'claim')} it could not open ${rep.dropped === 1 ? 'was' : 'were'} left out.`}
                   </span>
+                ) : custom ? (
+                  <span className="muted small">
+                    {custom.nothing
+                      ? 'It had nothing to say.'
+                      : 'What it points at is in the comment: only pages, files and work items Shellie could open are kept there.'}
+                  </span>
                 ) : (
                   <span className="muted small">Nothing was kept.</span>
                 )}
