@@ -1657,6 +1657,35 @@ describe('making a bot by asking', () => {
     await expect(b.handlers['bot:addMade'](P)).resolves.toBe('scope-guard-2');
   });
 
+  it('a change by asking cannot give a bot another bot’s name either', async () => {
+    const a = await made();
+    await a.handlers['bot:addMade'](P);
+    scheduler.s.askCall = async (o) => {
+      fs.writeFileSync(
+        path.join(o.out, 'report.json'),
+        JSON.stringify({ ...REPLY, name: ' TRIAGE ', note: 'Renamed.' }),
+      );
+    };
+    await a.handlers['bot:ask'](P, 'duplicate-finder', 'Call it Triage', null);
+    await settled(a);
+    await expect(
+      a.handlers['bot:draftSave'](P, 'duplicate-finder'),
+    ).rejects.toThrow('The crew already has a bot called TRIAGE');
+  });
+
+  it('takes another face when the crew took its own meanwhile, and a run of a bot without a page is nobody’s to retry', async () => {
+    const a = await made();
+    // Scope guard has the face the draft was given.
+    await a.handlers['bot:add'](P, 'scope-guard');
+    await a.handlers['bot:addMade'](P);
+    const p = page('duplicate-finder');
+    expect(p.ok && p.bot.blocks?.creature).not.toBe('puffer');
+    expect(p.ok && p.bot.blocks?.creature).toBe('angler');
+    await expect(a.handlers['bot:retry'](P, 12, 'never-added')).rejects.toThrow(
+      BOT_REFUSALS.gone,
+    );
+  });
+
   it('is tried as it is drafted, under the id it would get', async () => {
     const a = await made();
     await a.handlers['bot:try'](P, NEW_BOT, 12, true);

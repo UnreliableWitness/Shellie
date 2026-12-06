@@ -233,6 +233,14 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     since: new Date(d.now()).toISOString(),
     blocks: starterBlocks(bots.map((b) => blocksOf(b).creature)),
   });
+  /** A custom bot's comment is known by the bot's name: two bots with one name would take each other's for their own. */
+  const nameFree = (bots: BotPage[], id: string, name: string): void => {
+    const plain = (n: string) => n.replace(/\s+/g, ' ').trim().toLowerCase();
+    if (bots.some((b) => b.id !== id && plain(b.name) === plain(name)))
+      throw new Error(
+        `The crew already has a bot called ${name}. Ask for another name first.`,
+      );
+  };
   /** A bot of the project by id, or the one being made here. */
   const botOf = (bots: BotPage[], botId: unknown): BotPage | undefined =>
     botId === NEW_BOT ? blankBot(bots) : bots.find((b) => b.id === botId);
@@ -604,9 +612,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       botId === NEW_BOT
         ? await madeBot(project, bots, broken)
         : bots.find((b) => b.id === botId);
-    return bot?.kind === 'custom'
+    // A run of a bot that has no page (a try of a bot that was being made) is nobody's to act on as Triage.
+    if (!bot) throw new Error(BOT_REFUSALS.gone);
+    return bot.kind === 'custom'
       ? customTags(bot.id)
-      : bot?.kind === 'keeper'
+      : bot.kind === 'keeper'
         ? KEEPER_TAGS
         : BOT_TAGS;
   };
@@ -1058,6 +1068,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         const job = text.job.trim();
         if (name === '' || job === '') throw new Error(BOT_REFUSALS.emptyJob);
         if (job.length > JOB_MAX) throw new Error('The job is too long');
+        nameFree(bots, bot.id, name);
         let blocks = bot.blocks;
         // A draft that left the blocks as it found them changes none: what a colleague made of them since stays.
         const untouched =
@@ -1100,12 +1111,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         if (name === '' || job === '') throw new Error(BOT_REFUSALS.emptyJob);
         if (job.length > JOB_MAX) throw new Error('The job is too long');
         // A bot's comments are known by its name: two bots with one name would take each other's for their own.
-        if (bots.some((b) => b.name.toLowerCase() === name.toLowerCase()))
-          throw new Error(
-            `The crew already has a bot called ${name}. Ask for another name first.`,
-          );
+        nameFree(bots, bot.id, name);
+        // The face was picked when the first ask was made: the crew may have taken it since.
+        const faces = bots.map((b) => blocksOf(b).creature);
+        const drafted = bot.blocks ?? starterBlocks(faces);
+        const blocks = faces.includes(drafted.creature)
+          ? { ...drafted, creature: starterBlocks(faces).creature }
+          : drafted;
         // Checked once more, under the id it gets: this is the page every colleague's computer will run.
-        const checked = checkBlocks(bot.id, bot.blocks ?? {});
+        const checked = checkBlocks(bot.id, blocks);
         if (!checked.ok) throw new Error(checked.why);
         await saveBot(writer(c), brain.dir, {
           ...bot,

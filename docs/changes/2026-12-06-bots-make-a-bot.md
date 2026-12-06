@@ -31,6 +31,15 @@ made of blocks (`2026-12-06-bots-from-blocks.md`) and on asks that change them (
   guard" `scope-guard-2`), the blocks are checked once more under it, and a name the crew already has is refused
   ("Ask for another name first"), because a custom bot's comment is known by its name.
 
+## From the review of the branch
+
+- "Try again" on a failed try of a bot that was being made went to Triage (a run whose bot has no page fell back
+  to Triage's tags). Such a run is now refused: "That bot is not in the brain".
+- A bot could still be renamed to another bot's name by asking: saving a draft now refuses a name the crew has,
+  as adding does.
+- The face picked at the first ask could be taken by the time the bot was added: adding picks a free one then.
+- The names the crew has were glued to the `Name:` line of the prompt; they are a paragraph of their own.
+
 ## Verified
 
 - `npm run typecheck`, `npm run lint`, `npm test`.
@@ -56,5 +65,9 @@ made of blocks (`2026-12-06-bots-from-blocks.md`) and on asks that change them (
 - One bot is made at a time per project and computer.
 - The name is checked against the crew when the bot is added, not at each ask (the agent is told the names).
 - An ask cannot choose the face.
+- Two computers that each add a bot with the same id before their brains meet: one page replaces the other.
+- While a made bot is tried, the line at the top and the run list call it by another bot's name and face; the
+  try screen's hints speak of "the team's" job.
+- A follow-up ask is not told what the tries of the bot being made did.
 - A try of a bot that is being made stays in the run list under the id it would have got, also when the bot is
   discarded or renamed.

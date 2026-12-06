@@ -91,7 +91,7 @@ export function askPrompt(
       : 'It has not run on this computer yet.';
   const taken =
     o.taken && o.taken.length > 0
-      ? ` The project already has bots called ${o.taken.map((n) => `"${line(n, BOT_NAME_MAX)}"`).join(', ')}: never give this bot one of those names.`
+      ? `\n\nThe project already has bots called ${o.taken.map((n) => `"${line(n, BOT_NAME_MAX)}"`).join(', ')}: never give this bot one of those names.`
       : '';
   return `${
     o.make
