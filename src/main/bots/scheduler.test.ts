@@ -546,6 +546,24 @@ describe('the bot scheduler', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(s.busy()).toBe(false);
   });
+  it('an ask or a try that waited through a quit starts nothing', async () => {
+    candidates = [7];
+    let done!: (r: TriageResult) => void;
+    results = [() => new Promise<TriageResult>((resolve) => (done = resolve))];
+    const s = start();
+    void tick();
+    await new Promise((r) => setTimeout(r, 20));
+    const abort = new AbortController();
+    const ask = s.alone('c1', abort, async () => abort.signal.aborted);
+    const tried = s.tryItem('c1', 'triage', 9);
+    tried.catch(() => undefined);
+    const quit = s.quit();
+    done({ outcome: 'stopped', runId: 'r' });
+    await quit;
+    expect(await ask).toBe(true);
+    await expect(tried).rejects.toThrow('Shellie is closing');
+    expect(jobs.map((j) => j.itemId)).toEqual([7]);
+  });
   it('sleep stops an ask as it stops a run', async () => {
     const s = start();
     const abort = new AbortController();

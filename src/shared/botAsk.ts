@@ -29,6 +29,8 @@ const AskRowSchema = z.object({
   undone: z.boolean().optional(),
   /** Part of a draft that was saved for the team: it cannot be taken back any more. */
   saved: z.boolean().optional(),
+  /** Taken back, and the bot was changed again since: it can no longer be put back. */
+  spent: z.boolean().optional(),
   tookMs: z.number().nullable(),
 });
 /** One ask a colleague made about a bot on its page (`bot:ask`) and what came of it. */
@@ -37,11 +39,16 @@ export type BotAskRow = z.infer<typeof AskRowSchema>;
 export const BotDraftSchema = z.object({
   /** The bot as the asks left it, not saved for the team yet; null when there is no draft, only what was asked. */
   text: TextSchema.nullable(),
+  /**
+   * The bot's page as it was when the draft began. The asks kept are only the newest, so this, not the oldest
+   * row, is what tells that the team changed the page since, and that taking a change back ends the draft.
+   */
+  base: TextSchema.nullable().default(null),
   asks: z.array(AskRowSchema),
 });
 /** A bot's draft on this computer: nothing of it is in the brain until it is saved for the team. */
 export type BotDraft = z.infer<typeof BotDraftSchema>;
-export const noDraft = (): BotDraft => ({ text: null, asks: [] });
+export const noDraft = (): BotDraft => ({ text: null, base: null, asks: [] });
 
 export const sameText = (a: BotText, b: BotText): boolean =>
   a.name === b.name && a.job === b.job;
@@ -95,6 +102,10 @@ export const undoAt = (asks: BotAskRow[]): number => {
   return at !== -1 && !asks[at].saved && asks[at].before ? at : -1;
 };
 
+/** What was taken back can no longer be put back: the bot was changed again, on another text than it stood on. */
+export const spend = (asks: BotAskRow[]): BotAskRow[] =>
+  asks.map((a) => (a.undone && !a.spent ? { ...a, spent: true } : a));
+
 /**
  * The change Redo puts back: the oldest that was taken back after the newest change that stands; -1 when there is
  * none. Once the bot is changed again, what was taken back before can no longer be put back.
@@ -102,7 +113,12 @@ export const undoAt = (asks: BotAskRow[]): number => {
 export const redoAt = (asks: BotAskRow[]): number => {
   const from = asks.findLastIndex(stands) + 1;
   const at = asks.findIndex(
-    (a, i) => i >= from && a.outcome === 'changed' && !!a.undone && !a.saved,
+    (a, i) =>
+      i >= from &&
+      a.outcome === 'changed' &&
+      !!a.undone &&
+      !a.saved &&
+      !a.spent,
   );
   return at !== -1 && asks[at].after ? at : -1;
 };

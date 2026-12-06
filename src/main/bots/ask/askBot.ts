@@ -7,6 +7,7 @@ import {
 } from '../../../shared/botAsk';
 import { BotCallFailed } from '../opencodeBot';
 import { readReport, reportSaid } from '../report';
+import { WRONG_MODEL } from '../triage';
 import { askPrompt, type AskAbout } from './prompt';
 
 /** How long an ask may take: it reads nothing but its prompt. */
@@ -21,7 +22,7 @@ export type AskCall = (o: {
   timeoutMs: number;
   signal: AbortSignal;
   onLine?: (line: string) => void;
-}) => Promise<unknown>;
+}) => Promise<{ others: string[] } | void>;
 
 export type AskEnd = AskReply | { ok: false; reason: string; stopped: true };
 
@@ -41,14 +42,21 @@ export async function askBot(
   const out = path.join(d.root, 'out');
   // Nothing of an earlier ask may pass for this one's reply.
   for (const dir of [work, out]) {
-    await fs.rm(dir, { recursive: true, force: true });
+    // An agent that was just ended may still hold a file for a moment (Windows).
+    await fs.rm(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 200,
+    });
     await fs.mkdir(dir, { recursive: true });
   }
   // Stopped before the agent started: there is nothing to end.
   if (o.signal.aborted) return { ok: false, reason: 'stopped', stopped: true };
   let said: unknown = null;
+  let called: { others: string[] } | void;
   try {
-    await d.call({
+    called = await d.call({
       work,
       out,
       prompt: askPrompt({ ...o, out }),
@@ -72,5 +80,8 @@ export async function askBot(
             : String(e),
     };
   }
+  // As for a run: what another model wrote is not what the person chose to trust.
+  if (called && called.others.length > 0)
+    return { ok: false, reason: WRONG_MODEL };
   return checkAskReply((await readReport(out)) ?? said, o.now);
 }

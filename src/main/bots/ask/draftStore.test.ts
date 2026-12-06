@@ -23,7 +23,11 @@ describe('the draft store', () => {
 
   it('gives no draft for a bot nobody asked about', async () => {
     const s = createDraftStore(dir);
-    expect(await s.get('p1', 'triage')).toEqual({ text: null, asks: [] });
+    expect(await s.get('p1', 'triage')).toEqual({
+      text: null,
+      base: null,
+      asks: [],
+    });
     expect(await s.all('p1')).toEqual({});
   });
 
@@ -31,12 +35,25 @@ describe('the draft store', () => {
     const text = { name: 'Triage', job: 'New job' };
     await createDraftStore(dir).update('p1', 'triage', (d) => ({
       text,
+      base: null,
       asks: [...d.asks, row('a')],
     }));
     const s = createDraftStore(dir);
-    expect(await s.get('p1', 'triage')).toEqual({ text, asks: [row('a')] });
-    expect(await s.get('p1', 'keeper')).toEqual({ text: null, asks: [] });
-    expect(await s.get('p2', 'triage')).toEqual({ text: null, asks: [] });
+    expect(await s.get('p1', 'triage')).toEqual({
+      text,
+      base: null,
+      asks: [row('a')],
+    });
+    expect(await s.get('p1', 'keeper')).toEqual({
+      text: null,
+      base: null,
+      asks: [],
+    });
+    expect(await s.get('p2', 'triage')).toEqual({
+      text: null,
+      base: null,
+      asks: [],
+    });
   });
 
   it('lands two changes made at once', async () => {
@@ -56,14 +73,22 @@ describe('the draft store', () => {
   it('keeps the newest twenty asks', async () => {
     const s = createDraftStore(dir);
     const asks = Array.from({ length: 25 }, (_, i) => row(String(i)));
-    const kept = await s.update('p1', 'triage', () => ({ text: null, asks }));
+    const kept = await s.update('p1', 'triage', () => ({
+      text: null,
+      base: null,
+      asks,
+    }));
     expect(kept?.asks).toHaveLength(20);
     expect(kept?.asks[0].id).toBe('5');
   });
 
   it('takes an entry away', async () => {
     const s = createDraftStore(dir);
-    await s.update('p1', 'triage', () => ({ text: null, asks: [row('a')] }));
+    await s.update('p1', 'triage', () => ({
+      text: null,
+      base: null,
+      asks: [row('a')],
+    }));
     expect(await s.update('p1', 'triage', () => null)).toBeNull();
     expect(await s.all('p1')).toEqual({});
   });
@@ -73,7 +98,11 @@ describe('the draft store', () => {
     await fs.writeFile(path.join(dir, 'p1', 'drafts.json'), '{ not json');
     const s = createDraftStore(dir);
     expect(await s.all('p1')).toEqual({});
-    await s.update('p1', 'triage', () => ({ text: null, asks: [row('a')] }));
+    await s.update('p1', 'triage', () => ({
+      text: null,
+      base: null,
+      asks: [row('a')],
+    }));
     expect((await s.get('p1', 'triage')).asks).toHaveLength(1);
   });
 });

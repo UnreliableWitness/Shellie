@@ -4,6 +4,7 @@ import {
   checkAskReply,
   isAskReply,
   redoAt,
+  spend,
   undoAt,
   type BotAskRow,
 } from './botAsk';
@@ -107,6 +108,14 @@ describe('undo and redo', () => {
 
   it('cannot put back what was taken back before a later change', () => {
     expect(redoAt([row({ undone: true }), row()])).toBe(-1);
+  });
+
+  it('cannot put back what a newer change left behind, also once that change is taken back', () => {
+    // B was taken back, then C was made from A: taking C back must not offer B again.
+    const asks = spend([row({ id: 'a' }), row({ id: 'b', undone: true })]);
+    const later = [...asks, row({ id: 'c', undone: true })];
+    expect(redoAt(later)).toBe(2);
+    expect(later[1].spent).toBe(true);
   });
 
   it('leaves what was saved for the team alone', () => {

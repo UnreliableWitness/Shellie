@@ -16,6 +16,7 @@ import {
   BOT_QUOTE_MAX,
   redoAt,
   sameText,
+  spend,
   undoAt,
   type BotAskRow,
   type BotDraft,
@@ -254,17 +255,33 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
               : `${r.outcome}${r.reason ? ` (${r.reason})` : ''}`,
         said: r.comment,
       }));
+  /**
+   * Projects whose drafts are being decided right now: an ask that is starting, or a save on its way to the brain.
+   * Nothing else may change a draft meanwhile, or it would land on a text that is no longer the one shown.
+   */
+  const held = new Set<string>();
+  const hold = async <T>(project: string, fn: () => Promise<T>): Promise<T> => {
+    if (held.has(project)) throw new Error(BOT_REFUSALS.asking);
+    held.add(project);
+    try {
+      return await fn();
+    } finally {
+      held.delete(project);
+    }
+  };
   /** Changes a bot's draft, unless an ask about that bot is going: its result would land on something else. */
   const changeDraft = async (
     project: string,
     botId: string,
     fn: Parameters<DraftStore['update']>[2],
-  ) => {
+  ): Promise<void> => {
     connectionOf(project);
     if (asks.get(project)?.botId === botId)
       throw new Error(BOT_REFUSALS.asking);
-    await d.drafts.update(project, botId, fn);
-    d.changed();
+    return hold(project, async () => {
+      await d.drafts.update(project, botId, fn);
+      d.changed();
+    });
   };
   const standing = (a: BotAskRow) =>
     a.outcome === 'changed' && !a.undone && !a.saved;
@@ -332,6 +349,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
               draft.text && !sameText(draft.text, textOf(bot))
                 ? draft.text
                 : null,
+            base: draft.base,
             asks: draft.asks,
           }
         : null,
@@ -609,6 +627,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       if (text.length > JOB_MAX) throw new Error('The job is too long');
       await saveBot(writer(c), brain.dir, { ...bot, job: text });
       d.afterBrainCommit(brain.id);
+      // Written by hand: whatever draft text was left (one that said what the page said) must not come back over it.
+      await d.drafts
+        .update(project, botId, (cur) =>
+          cur.asks.length > 0 ? { ...cur, text: null, base: null } : null,
+        )
+        .catch(() => undefined);
       d.changed();
     },
 
@@ -760,10 +784,6 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const model = s.model;
       if (!model || s.testedModel !== model)
         throw new Error(BOT_REFUSALS.model);
-      const { brain, bots } = await pagesOf(project);
-      if (!brain) throw new Error(BOT_REFUSALS.brain);
-      const bot = bots.find((b) => b.id === botId);
-      if (!bot) throw new Error(BOT_REFUSALS.gone);
       const ask = typeof askText === 'string' ? askText.trim() : '';
       if (ask === '') throw new Error('Type what should change first');
       if (ask.length > BOT_ASK_MAX) throw new Error('The ask is too long');
@@ -772,77 +792,95 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           ? quoteText.trim().slice(0, BOT_QUOTE_MAX)
           : '') || null;
       if (asks.has(project)) throw new Error(BOT_REFUSALS.asking);
-      const b = scheduler();
-      const draft = await d.drafts.get(project, botId);
-      // The ask is about the bot as the person sees it: their draft when there is one.
-      const now = draft.text ?? textOf(bot);
-      const abort = new AbortController();
-      const state: Asking = {
-        botId,
-        ask,
-        quote,
-        startedAt: d.now(),
-        waits: b.busy(),
-        abort,
-        end: async (end) => {
-          // Stopped while it waited: the turn that comes later has nothing left to say.
-          if (asks.get(project) !== state) return;
-          asks.delete(project);
-          const stopped = 'stopped' in end;
-          const row: BotAskRow = {
-            id: `${d.now().toString(36)}-${(askN += 1).toString(36)}`,
-            at: new Date(d.now()).toISOString(),
-            ask,
-            quote,
-            outcome: end.ok ? end.kind : stopped ? 'stopped' : 'failed',
-            note: end.ok ? end.note : stopped ? '' : end.reason,
-            ...(end.ok && end.kind === 'changed'
-              ? { before: now, after: end.text }
-              : {}),
-            tookMs: state.waits ? null : Math.max(0, d.now() - state.startedAt),
-          };
-          await d.drafts
-            .update(project, botId, (cur) => ({
-              text: end.ok && end.kind === 'changed' ? end.text : cur.text,
-              asks: [...cur.asks, row],
-            }))
-            .catch(() => undefined);
-          d.changed();
-        },
-      };
-      asks.set(project, state);
-      d.changed();
-      void b
-        .alone(project, abort, async () => {
-          if (abort.signal.aborted) return;
-          state.waits = false;
-          state.startedAt = d.now();
-          d.changed();
-          await state.end(
-            await askBot(
-              {
-                call: b.askCall(project),
-                root: path.join(d.botsDir, project, 'ask'),
-              },
-              {
-                kind: bot.kind,
-                now,
-                ask,
-                quote,
-                earlier: draft.asks,
-                runs: runsFor(project, botId),
-                model,
-                signal: abort.signal,
-              },
-            ),
+      // Held from here to the moment the ask has its place: a second ask, an Undo or a save cannot slip in between.
+      await hold(project, async () => {
+        const { brain, bots } = await pagesOf(project);
+        if (!brain) throw new Error(BOT_REFUSALS.brain);
+        const bot = bots.find((b) => b.id === botId);
+        if (!bot) throw new Error(BOT_REFUSALS.gone);
+        const b = scheduler();
+        const draft = await d.drafts.get(project, botId);
+        const page = textOf(bot);
+        // The ask is about the bot as the person sees it: their draft when there is one.
+        const now = draft.text ?? page;
+        const abort = new AbortController();
+        const state: Asking = {
+          botId,
+          ask,
+          quote,
+          startedAt: d.now(),
+          waits: b.busy(),
+          abort,
+          end: async (end) => {
+            // Stopped while it waited: the turn that comes later has nothing left to say.
+            if (asks.get(project) !== state) return;
+            asks.delete(project);
+            const stopped = 'stopped' in end;
+            const changed = end.ok && end.kind === 'changed' ? end.text : null;
+            const row: BotAskRow = {
+              id: `${d.now().toString(36)}-${(askN += 1).toString(36)}`,
+              at: new Date(d.now()).toISOString(),
+              ask,
+              quote,
+              outcome: end.ok ? end.kind : stopped ? 'stopped' : 'failed',
+              note: end.ok ? end.note : stopped ? '' : end.reason,
+              ...(changed ? { before: now, after: changed } : {}),
+              tookMs: state.waits
+                ? null
+                : Math.max(0, d.now() - state.startedAt),
+            };
+            await d.drafts
+              .update(project, botId, (cur) => {
+                if (!changed) return { ...cur, asks: [...cur.asks, row] };
+                // The draft begins on the page as it was when the ask was made.
+                const base = cur.text ? cur.base : page;
+                // Asked back to what the page says: there is no draft any more.
+                const back = base !== null && sameText(changed, base);
+                return {
+                  text: back ? null : changed,
+                  base: back ? null : base,
+                  // What was taken back before stood on another text than this change leaves.
+                  asks: [...spend(cur.asks), row],
+                };
+              })
+              .catch(() => undefined);
+            d.changed();
+          },
+        };
+        asks.set(project, state);
+        d.changed();
+        void b
+          .alone(project, abort, async () => {
+            if (abort.signal.aborted) return;
+            state.waits = false;
+            state.startedAt = d.now();
+            d.changed();
+            await state.end(
+              await askBot(
+                {
+                  call: b.askCall(project),
+                  root: path.join(d.botsDir, project, 'ask'),
+                },
+                {
+                  kind: bot.kind,
+                  now,
+                  ask,
+                  quote,
+                  earlier: draft.asks,
+                  runs: runsFor(project, botId),
+                  model,
+                  signal: abort.signal,
+                },
+              ),
+            );
+          })
+          .catch((e: unknown) =>
+            state.end({
+              ok: false,
+              reason: e instanceof Error ? e.message : String(e),
+            }),
           );
-        })
-        .catch((e: unknown) =>
-          state.end({
-            ok: false,
-            reason: e instanceof Error ? e.message : String(e),
-          }),
-        );
+      });
     },
 
     'bot:askStop': async (project) => {
@@ -857,22 +895,26 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       changeDraft(project, botId, (cur) => {
         const at = undoAt(cur.asks);
         if (at === -1) return cur;
-        const asked = cur.asks.map((a, i) =>
-          i === at ? { ...a, undone: true } : a,
-        );
-        // Nothing of the draft stands any more: the bot is as its page says, whatever that is by now.
+        const before = cur.asks[at].before ?? null;
+        // Back on the page the draft began on: there is no draft any more.
+        const back =
+          before === null || (cur.base !== null && sameText(before, cur.base));
         return {
-          text: asked.some(standing) ? (cur.asks[at].before ?? null) : null,
-          asks: asked,
+          text: back ? null : before,
+          base: back ? null : cur.base,
+          asks: cur.asks.map((a, i) => (i === at ? { ...a, undone: true } : a)),
         };
       }),
 
     'bot:askRedo': (project, botId) =>
       changeDraft(project, botId, (cur) => {
         const at = redoAt(cur.asks);
-        if (at === -1) return cur;
+        const row = cur.asks[at];
+        if (at === -1 || !row.after) return cur;
         return {
-          text: cur.asks[at].after ?? cur.text,
+          text: row.after,
+          // The draft begins again on what this change was made from.
+          base: cur.text ? cur.base : (row.before ?? null),
           asks: cur.asks.map((a, i) => {
             if (i !== at) return a;
             const { undone: _, ...rest } = a;
@@ -885,31 +927,37 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const c = connectionOf(project);
       if (asks.get(project)?.botId === botId)
         throw new Error(BOT_REFUSALS.asking);
-      const { brain, bots } = await pagesOf(project);
-      if (!brain) throw new Error(BOT_REFUSALS.brain);
-      const bot = bots.find((b) => b.id === botId);
-      if (!bot) throw new Error(BOT_REFUSALS.gone);
-      const text = (await d.drafts.get(project, botId)).text;
-      if (!text) throw new Error(BOT_REFUSALS.noDraft);
-      const name = text.name.replace(/\s+/g, ' ').trim();
-      const job = text.job.trim();
-      if (name === '' || job === '') throw new Error(BOT_REFUSALS.emptyJob);
-      if (job.length > JOB_MAX) throw new Error('The job is too long');
-      await saveBot(writer(c), brain.dir, { ...bot, name, job });
-      d.afterBrainCommit(brain.id);
-      // What the team has cannot be taken back from here.
-      await d.drafts.update(project, botId, (cur) => ({
-        text: null,
-        asks: cur.asks.map((a) => ({ ...a, saved: true })),
-      }));
-      d.changed();
+      // Held until the rows are marked: an Undo that lands while the page is written would be lost on the team.
+      await hold(project, async () => {
+        const { brain, bots } = await pagesOf(project);
+        if (!brain) throw new Error(BOT_REFUSALS.brain);
+        const bot = bots.find((b) => b.id === botId);
+        if (!bot) throw new Error(BOT_REFUSALS.gone);
+        const text = (await d.drafts.get(project, botId)).text;
+        if (!text) throw new Error(BOT_REFUSALS.noDraft);
+        const name = text.name.replace(/\s+/g, ' ').trim();
+        const job = text.job.trim();
+        if (name === '' || job === '') throw new Error(BOT_REFUSALS.emptyJob);
+        if (job.length > JOB_MAX) throw new Error('The job is too long');
+        await saveBot(writer(c), brain.dir, { ...bot, name, job });
+        d.afterBrainCommit(brain.id);
+        // What the team has cannot be taken back from here.
+        await d.drafts.update(project, botId, (cur) => ({
+          text: null,
+          base: null,
+          asks: cur.asks.map((a) => ({ ...a, saved: true })),
+        }));
+        d.changed();
+      });
     },
 
     'bot:draftDrop': (project, botId) =>
       changeDraft(project, botId, (cur) => {
         // The asks of the draft go with it; what led to the team's page stays as its history.
         const asked = cur.asks.filter((a) => a.saved);
-        return asked.length > 0 ? { text: null, asks: asked } : null;
+        return asked.length > 0
+          ? { text: null, base: null, asks: asked }
+          : null;
       }),
 
     'bot:try': async (project, botId, itemId, withDraft) => {

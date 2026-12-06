@@ -53,6 +53,21 @@ pull request reviewer, the CI fixer) are not in this change.
 - A draft equal to the page is no draft; taking back the last change that stands puts the bot back on its page.
 - No telemetry event yet (bots have none; it was left of the first bots work).
 
+## From the review of the branch
+
+A fresh reviewer read the whole branch before it merged; what it found is fixed, each with a test:
+
+- Redo offered a change that an in-between change had left behind. What was taken back is now marked spent as
+  soon as the bot is changed again.
+- Only the newest twenty asks are kept, so the oldest row could not say where a draft began. The draft now keeps
+  the page it began on (`base`): that is what tells the team changed the bot since, and when Undo ends the draft.
+- A reply written by another model than the one chosen is refused, as for a run.
+- An ask back to what the page says ends the draft, and a job saved by hand clears any draft text left.
+- Two asks at once, or an Undo while a save is on its way to the brain, are refused (`held`).
+- An ask or a try that waited through a quit starts nothing.
+- "Try again" no longer empties what is being typed.
+- The job and the ask sit between tags with a random mark per call, so a job text cannot close its own block.
+
 ## Verified
 
 - `npm run typecheck`, `npm run lint`; the bots, ask and screen tests (handlers with real temporary git brains and

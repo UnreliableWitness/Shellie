@@ -7,6 +7,7 @@ import {
   botsOf,
   defaultBotsAll,
   parseBotPage,
+  renderBotPage,
   type BotsAll,
   type BotsSettings,
 } from '../../shared/bots';
@@ -1007,6 +1008,11 @@ describe('asking for a change to a bot', () => {
   };
   const draftOf = async (a: ReturnType<typeof api>) =>
     (await a.handlers['bot:get'](P)).bots[0].draft;
+  const textOfPage = () => {
+    const p = page('triage');
+    if (!p.ok) throw new Error('No page');
+    return { name: p.bot.name, job: p.bot.job };
+  };
 
   it('refuses without a tested model, a bot, a text, or while another ask is going', async () => {
     await h()['bot:add'](P);
@@ -1036,6 +1042,7 @@ describe('asking for a change to a bot', () => {
     await expect(a.handlers['bot:draftSave'](P, 'triage')).rejects.toThrow(
       BOT_REFUSALS.asking,
     );
+    await vi.waitFor(() => expect(end).toBeDefined());
     end();
     await settled(a);
   });
@@ -1086,7 +1093,7 @@ describe('asking for a change to a bot', () => {
     const o = scheduler.s.asked[0];
     expect(o.work).toBe(path.join(data, 'bots', P, 'ask', 'work'));
     expect(o.model).toBe(MODEL);
-    expect(o.prompt).toContain('<ask>\nName the customer\n</ask>');
+    expect(o.prompt).toMatch(/<ask-\w+>\nName the customer\n<\/ask-\w+>/);
     expect(o.prompt).toContain('"Say how big"');
   });
 
@@ -1096,7 +1103,7 @@ describe('asking for a change to a bot', () => {
     await ask(a, 'Name the customer', { job: 'Draft one.', note: 'Did it.' });
     await ask(a, 'Shorter', { job: 'Draft two.', note: 'Cut.' });
     const prompt = scheduler.s.asked[1].prompt;
-    expect(prompt).toContain('<job>\nDraft one.\n</job>');
+    expect(prompt).toMatch(/<job-\w+>\nDraft one\.\n<\/job-\w+>/);
     expect(prompt).toContain(
       '- Asked: "Name the customer". It changed the bot: Did it.',
     );
@@ -1182,6 +1189,88 @@ describe('asking for a change to a bot', () => {
     expect((await draftOf(a))?.text?.job).toBe('Draft two.');
   });
 
+  it('a change made after an undo ends what was taken back, for good', async () => {
+    const a = await ready();
+    await ask(a, 'One', { job: 'Draft one.' });
+    await ask(a, 'Two', { job: 'Draft two.' });
+    await a.handlers['bot:askUndo'](P, 'triage');
+    // Made from "Draft one.": "Two" stood on it too, and can never come back over this.
+    await ask(a, 'Three', { job: 'Draft three.' });
+    await a.handlers['bot:askUndo'](P, 'triage');
+    expect((await draftOf(a))?.text?.job).toBe('Draft one.');
+    await a.handlers['bot:askRedo'](P, 'triage');
+    const d = await draftOf(a);
+    expect(d?.text?.job).toBe('Draft three.');
+    expect(d?.asks.map((r) => [r.ask, r.undone, r.spent])).toEqual([
+      ['One', undefined, undefined],
+      ['Two', true, true],
+      ['Three', undefined, undefined],
+    ]);
+  });
+
+  it('undo keeps the draft when the asks it began with are no longer kept', async () => {
+    const a = await ready();
+    const first = { name: 'Triage', job: 'Draft 0.' };
+    await ask(a, 'Ask 0', { job: first.job });
+    // Twenty more asks: the first change is no longer among the rows.
+    for (let i = 1; i <= 20; i += 1)
+      await ask(a, `Ask ${i}`, { answer: `Answer ${i}` });
+    await ask(a, 'Last', { job: 'Draft last.' });
+    let d = await draftOf(a);
+    expect(d?.asks).toHaveLength(20);
+    expect(d?.asks.some((r) => r.ask === 'Ask 0')).toBe(false);
+    expect(d?.base).toEqual(textOfPage());
+    await a.handlers['bot:askUndo'](P, 'triage');
+    d = await draftOf(a);
+    // The first change still stands: the draft is not dropped with the newest.
+    expect(d?.text).toEqual(first);
+    expect(d?.base).toEqual(textOfPage());
+  }, 30_000);
+
+  it('an ask back to what the page says ends the draft, and a job saved by hand stays', async () => {
+    const a = await ready();
+    const was = textOfPage();
+    await ask(a, 'One', { job: 'Draft one.' });
+    await ask(a, 'Back', { job: was.job });
+    expect(await draftOf(a)).toMatchObject({ text: null, base: null });
+    await a.handlers['bot:saveJob'](P, 'triage', 'Written by hand.');
+    expect((await draftOf(a))?.text).toBeNull();
+    // A draft left hidden (it said what the page said) does not come back over what was written by hand.
+    await ask(a, 'Two', { job: 'Draft two.' });
+    await a.handlers['bot:saveJob'](P, 'triage', 'Draft two.');
+    await a.handlers['bot:saveJob'](P, 'triage', 'By hand again.');
+    expect((await draftOf(a))?.text).toBeNull();
+  });
+
+  it('two asks at once: one is taken, the other refused', async () => {
+    const a = await ready();
+    let end!: () => void;
+    scheduler.s.askCall = () => new Promise<void>((r) => (end = r));
+    const both = await Promise.allSettled([
+      a.handlers['bot:ask'](P, 'triage', 'One', null),
+      a.handlers['bot:ask'](P, 'triage', 'Two', null),
+    ]);
+    expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect((await a.handlers['bot:get'](P)).asking?.ask).toBe('One');
+    await vi.waitFor(() => expect(end).toBeDefined());
+    end();
+    await settled(a);
+    expect(scheduler.s.asked).toHaveLength(1);
+  });
+
+  it('nothing changes a draft while it is being saved for the team', async () => {
+    const a = await ready();
+    await ask(a, 'One', { job: 'Draft one.' });
+    const saving = a.handlers['bot:draftSave'](P, 'triage');
+    await expect(a.handlers['bot:askUndo'](P, 'triage')).rejects.toThrow(
+      BOT_REFUSALS.asking,
+    );
+    await saving;
+    expect(page('triage')).toMatchObject({ bot: { job: 'Draft one.' } });
+    const rows = (await draftOf(a))?.asks ?? [];
+    expect(rows.map((r) => [r.saved, r.undone])).toEqual([[true, undefined]]);
+  });
+
   it('save for the team writes the page and ends the draft; its asks stay as history', async () => {
     const a = await ready();
     await ask(a, 'Rename', { name: 'Intake', job: 'Draft one.' });
@@ -1216,13 +1305,26 @@ describe('asking for a change to a bot', () => {
 
   it('a page the team changed under a draft leaves the draft, and the view gives both', async () => {
     const a = await ready();
+    const was = textOfPage();
     await ask(a, 'One', { job: 'Draft one.' });
-    await a.handlers['bot:saveJob'](P, 'triage', 'The team wrote this.');
+    // A colleague's change arrives with the brain.
+    const team = (job: string) => {
+      const p = page('triage');
+      if (!p.ok) throw new Error('No page');
+      fs.writeFileSync(
+        path.join(brain!, 'bots', 'triage.md'),
+        renderBotPage({ ...p.bot, job }),
+      );
+      git(brain!, 'commit', '-qam', 'A colleague changed the bot');
+    };
+    team('The team wrote this.');
     const card = (await a.handlers['bot:get'](P)).bots[0];
     expect(card.bot.job).toBe('The team wrote this.');
     expect(card.draft?.text?.job).toBe('Draft one.');
+    // What the draft began on is kept, so the page can say the team changed the bot since.
+    expect(card.draft?.base).toEqual(was);
     // A draft that says what the page now says is no draft.
-    await a.handlers['bot:saveJob'](P, 'triage', 'Draft one.');
+    team('Draft one.');
     expect((await draftOf(a))?.text).toBeNull();
   });
 

@@ -402,6 +402,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       fn: () => Promise<T>,
     ): Promise<T> {
       while (busy) await chain;
+      // Shellie is closing: the ask's turn comes, and it must start nothing.
+      if (closed) abort.abort();
       busy = true;
       current = { project, itemId: 0, abort, isTry: true, isAsk: true };
       const run = fn();
@@ -428,6 +430,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       draft?: { name: string; job: string },
     ): Promise<TriageResult> {
       while (busy) await chain;
+      if (closed) throw new Error('Shellie is closing');
       busy = true;
       const run = (async () => {
         const { info, bots } = await pages(project);

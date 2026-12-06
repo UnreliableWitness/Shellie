@@ -33,18 +33,13 @@ const CAME = {
   stopped: 'stopped',
 } as const;
 
-/**
- * Whether the team changed the bot's page under a draft: the draft's first change that still stands was made from
- * another text than the page has now.
- */
-export function draftIsStale(asks: BotAskRow[], page: BotText): boolean {
-  const first = asks.find(
-    (a) => a.outcome === 'changed' && !a.undone && !a.saved,
-  );
-  return (
-    !!first?.before &&
-    (first.before.name !== page.name || first.before.job !== page.job)
-  );
+/** Whether the team changed the bot's page under a draft: the draft began on another text than the page has now. */
+export function draftIsStale(
+  draft: { base: BotText | null } | null,
+  page: BotText,
+): boolean {
+  const base = draft?.base ?? null;
+  return base !== null && (base.name !== page.name || base.job !== page.job);
 }
 
 /** A bot's job with a draft over it: what saving would take out and put in, word by word. */
@@ -176,13 +171,14 @@ export function BotAsk({
   const rows = ended ? asks.slice(0, -1) : asks;
   const shown = all ? rows : rows.slice(-SHOWN);
 
-  const send = async (text: string, quote: string | null) => {
+  const send = async (text: string, quote: string | null, typed = false) => {
     if (sending) return;
     setSending(true);
     setError(null);
     try {
       await api().invoke('bot:ask', project, bot.id, text, quote);
-      setDraft(key, () => NO_ASK_DRAFT);
+      // An ask sent again leaves what is being typed alone.
+      if (typed) setDraft(key, () => NO_ASK_DRAFT);
     } catch (e) {
       setError(botError(e));
     } finally {
@@ -291,7 +287,7 @@ export function BotAsk({
         hint={ASK_HINT}
         value={draft.text}
         onChange={(text) => setDraft(key, (d) => ({ ...d, text }))}
-        onSend={() => void send(draft.text, draft.quote)}
+        onSend={() => void send(draft.text, draft.quote, true)}
         quote={draft.quote}
         onQuoteRemove={() => setDraft(key, (d) => ({ ...d, quote: null }))}
         maxLength={BOT_ASK_MAX}

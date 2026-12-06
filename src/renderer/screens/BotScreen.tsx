@@ -319,7 +319,7 @@ export function BotScreen({ botId }: { botId: string }) {
                   <span>
                     Only you see this draft. The team&rsquo;s bot stays as it
                     was until you save.
-                    {draftIsStale(card.draft?.asks ?? [], page) && (
+                    {draftIsStale(card.draft, page) && (
                       <span className="text-warn">
                         {' '}
                         The team changed this bot since you started: the marks

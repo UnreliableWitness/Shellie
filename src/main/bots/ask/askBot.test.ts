@@ -24,14 +24,14 @@ const about: AskAbout = {
 };
 
 describe('askPrompt', () => {
-  const prompt = askPrompt({ ...about, out: '/tmp/out' });
+  const prompt = askPrompt({ ...about, out: '/tmp/out', mark: 'm1' });
 
   it('holds the bot, the ask, what it is about, what was asked and what the bot did', () => {
     expect(prompt).toContain('Name: Triage');
     expect(prompt).toContain(
-      '<job>\nRate every new item.\n\nBe brief.\n</job>',
+      '<job-m1>\nRate every new item.\n\nBe brief.\n</job-m1>',
     );
-    expect(prompt).toContain('<ask>\nAlso name the customer\n</ask>');
+    expect(prompt).toContain('<ask-m1>\nAlso name the customer\n</ask-m1>');
     expect(prompt).toContain('It is about this part of the job: "Be brief."');
     expect(prompt).toContain(
       '- Asked: "Make it shorter". It changed the bot, and the change was taken back: Cut a line',
@@ -50,6 +50,15 @@ describe('askPrompt', () => {
     const keeper = askPrompt({ ...about, kind: 'keeper', out: '/o' });
     expect(keeper).toContain('This bot starts when a work item is closed.');
     expect(keeper).toContain('one proposed change to a brain page');
+  });
+
+  it('marks the job and the ask with tags no text can know', () => {
+    const a = askPrompt({ ...about, out: '/o' });
+    const b = askPrompt({ ...about, out: '/o' });
+    const mark = /<job-([0-9a-f]{8})>/.exec(a)?.[1];
+    expect(mark).toBeTruthy();
+    expect(a).toContain(`</ask-${mark}>`);
+    expect(/<job-([0-9a-f]{8})>/.exec(b)?.[1]).not.toBe(mark);
   });
 
   it('keeps material on one line and says so when there is none', () => {
@@ -125,6 +134,21 @@ describe('askBot', () => {
     expect(await ask(async () => undefined)).toEqual({
       ok: false,
       reason: 'The agent handed back nothing readable',
+    });
+  });
+
+  it('refuses a reply another model wrote', async () => {
+    expect(
+      await ask(async (o) => {
+        await fs.writeFile(
+          path.join(o.out, 'report.json'),
+          JSON.stringify(changed),
+        );
+        return { others: ['opencode/other'] };
+      }),
+    ).toEqual({
+      ok: false,
+      reason: 'Another model answered than the one you chose',
     });
   });
 

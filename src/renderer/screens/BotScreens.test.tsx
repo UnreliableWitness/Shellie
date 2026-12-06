@@ -590,8 +590,19 @@ describe('asking for a change to a bot', () => {
     tookMs: 12_000,
     ...over,
   });
-  const drafted = (asks: BotAskRow[] = [asked()], text = asks.at(-1)?.after) =>
-    botsView({ bots: [card({ draft: { text: text ?? null, asks } })] });
+  const PAGE = { name: 'Triage', job: JOB };
+  const drafted = (
+    asks: BotAskRow[] = [asked()],
+    text = asks.at(-1)?.after,
+    base = PAGE,
+  ) =>
+    botsView({
+      bots: [
+        card({
+          draft: { text: text ?? null, base: text ? base : null, asks },
+        }),
+      ],
+    });
   const none = { 'bot:ask': () => undefined } satisfies Extra;
   const box = () =>
     screen.getByRole('textbox', { name: 'Ask for a change to this bot' });
@@ -681,6 +692,7 @@ describe('asking for a change to a bot', () => {
             ...k,
             draft: {
               text: { name: 'Librarian', job: k.bot.job },
+              base: { name: k.bot.name, job: k.bot.job },
               asks: [
                 asked({
                   before: { name: k.bot.name, job: k.bot.job },
@@ -702,9 +714,8 @@ describe('asking for a change to a bot', () => {
   });
 
   it('says when the team changed the bot under the draft', async () => {
-    open(
-      drafted([asked({ before: { name: 'Triage', job: 'An older job.' } })]),
-    );
+    // The draft began on another text than the page has now; the rows kept say nothing about it.
+    open(drafted([asked()], asked().after, { name: 'Triage', job: 'Older.' }));
     render(<BotScreen botId="triage" />);
     expect(
       await screen.findByText(/The team changed this bot since you started/),
@@ -757,6 +768,7 @@ describe('asking for a change to a bot', () => {
           card({
             draft: {
               text: null,
+              base: null,
               asks: ['One', 'Two', 'Three', 'Four'].map((ask, i) =>
                 asked({ id: `a${i}`, ask, saved: true }),
               ),
@@ -849,12 +861,15 @@ describe('asking for a change to a bot', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Could not finish. Claude Code went quiet',
     );
+    // What is being typed for the next ask is left alone by the retry.
+    await userEvent.type(box(), 'Another thing');
     await click('Try again');
     await waitFor(() =>
       expect(callsOf(api.calls, 'bot:ask')).toEqual([
         ['triage', 'Shorter', 'Be brief.'],
       ]),
     );
+    expect(box()).toHaveValue('Another thing');
     unmount();
     open(
       drafted(
