@@ -352,7 +352,15 @@ ${diff}
     hasPage: (p) => page(p) !== null,
     pageText: (p) => {
       const real = page(p);
-      return real ? fs.readFileSync(real, 'utf8') : null;
+      // Under exactly that name: on macOS and Windows another case opens the same file, and a change stored for
+      // `wiki/Auth.md` could never be committed to `wiki/auth.md`.
+      const exact =
+        real !== null &&
+        path
+          .relative(fs.realpathSync.native(brain), real)
+          .split(path.sep)
+          .join('/') === p;
+      return exact ? fs.readFileSync(real, 'utf8') : null;
     },
     prs,
     pageTitle: (p) => {

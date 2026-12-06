@@ -123,6 +123,8 @@ describe('what the keeper hands back, checked', () => {
     );
     expect(failed({ after: '  ' })).toBe('a proposal that changes nothing');
     expect(failed({ after: 'x'.repeat(4001) })).toBe('too long a change');
+    // The whole page as `before` would replace the page.
+    expect(failed({ before: 'y'.repeat(2001) })).toBe('too long a change');
     expect(failed({ why: '' })).toBe('no short reason');
     expect(failed({ why: 'y'.repeat(301) })).toBe('no short reason');
   });

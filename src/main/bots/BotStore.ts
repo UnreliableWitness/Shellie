@@ -93,6 +93,8 @@ const ProjectSchema = z.object({
     .object({
       mark: z.string().nullable(),
       passed: z.record(z.string(), z.string()),
+      /** The bot's date the mark was made under: moved earlier, everything is looked at again. */
+      since: z.string().optional(),
     })
     .default({ mark: null, passed: {} }),
   /**

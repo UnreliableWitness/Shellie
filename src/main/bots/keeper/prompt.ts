@@ -49,7 +49,7 @@ You can read and search. You cannot run anything, reach the web, or change these
 - For a new page: \`before\` is empty and \`after\` is the whole page, starting with a heading.
 - Every proposal needs evidence that is really there: words quoted exactly from the work item or a comment, a pull request you were given, or a file you opened.
 - Only when the item raises something nobody answered and nothing you can read answers it: ask that one question instead.
-- Be brief: \`why\` at most ${KEEPER_LIMITS.why} characters, \`after\` at most ${KEEPER_LIMITS.after}, a question at most ${KEEPER_LIMITS.question}.
+- Be brief: \`why\` at most ${KEEPER_LIMITS.why} characters, \`before\` at most ${KEEPER_LIMITS.before}, \`after\` at most ${KEEPER_LIMITS.after}, a quote at most ${KEEPER_LIMITS.quote}, a question at most ${KEEPER_LIMITS.question}.
 
 ## What you hand back
 

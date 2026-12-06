@@ -131,9 +131,19 @@ function firstAnswers<
   );
 }
 
-/** `mergeKeeper` for the brain's merge. */
-export const mergeKeeperJson = (ours: unknown, theirs: unknown): KeeperFile =>
-  mergeKeeper(keeperOf(ours), keeperOf(theirs));
+/**
+ * `mergeKeeper` for the brain's merge. A side this Shellie cannot read (a newer Shellie wrote it) is never thrown
+ * away for an empty file: it is taken whole, the colleague's side first.
+ */
+export function mergeKeeperJson(ours: unknown, theirs: unknown): unknown {
+  const a = KeeperFileSchema.safeParse(ours);
+  const b = KeeperFileSchema.safeParse(theirs);
+  if (a.success && b.success) return mergeKeeper(a.data, b.data);
+  const there = (v: unknown) => typeof v === 'object' && v !== null;
+  if (!b.success && there(theirs)) return theirs;
+  if (!a.success && there(ours)) return ours;
+  return mergeKeeper(keeperOf(ours), keeperOf(theirs));
+}
 
 const sameText = (a: string | null, b: string | null) =>
   (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase();

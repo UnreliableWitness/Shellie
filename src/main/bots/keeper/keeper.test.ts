@@ -494,6 +494,7 @@ describe('which closed items the keeper takes', () => {
     for (const id of [20, 21, 23]) expect(ado.tags(id)).toEqual([]);
     // 22 waits for its run: the mark stays at 21, and 23 is remembered by id.
     expect(store.keeperPassed('c1')).toEqual({
+      since: bot.since,
       mark: '2026-12-02T10:00:50Z',
       passed: {
         '20': '2026-12-02T10:00:10Z',
@@ -511,6 +512,7 @@ describe('which closed items the keeper takes', () => {
   it('once nothing waits, the mark moves on and what is remembered shrinks', async () => {
     await look();
     expect(store.keeperPassed('c1')).toEqual({
+      since: bot.since,
       mark: '2026-12-04T10:00:00Z',
       passed: { '23': '2026-12-04T10:00:00Z' },
     });
@@ -550,6 +552,16 @@ describe('which closed items the keeper takes', () => {
       '22',
       '23',
     ]);
+  });
+
+  it('the bot’s date moved back: everything is looked at again', async () => {
+    await look();
+    expect(store.keeperPassed('c1').since).toBe(bot.since);
+    await look({ since: '2026-11-01T00:00:00.000Z' });
+    expect(asked[1]).toEqual({
+      since: '2026-11-01T00:00:00.000Z',
+      exclude: [],
+    });
   });
 
   it('never looks before the bot’s own date', async () => {

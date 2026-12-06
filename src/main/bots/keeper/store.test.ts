@@ -9,7 +9,8 @@ import {
   git as rawGit,
   makeRepo,
 } from '../../test-helpers/gitRepo';
-import { answerProposal, noteRun, readKeeper } from './store';
+import { withBrainGit } from '../../brain/gitMutex';
+import { answerProposal, KeeperUnreadable, noteRun, readKeeper } from './store';
 
 const d = { git: new GitClient(), person: { installId: 'i1', name: 'Anna' } };
 const PAGE = '# Orders\n\n## Reordering\n\nReordering copies every line.\n';
@@ -100,6 +101,82 @@ describe('what a keeper run leaves in the brain', () => {
   });
 });
 
+describe('the keeper file and what else happens in the brain', () => {
+  it('a file this Shellie cannot read is never written over', async () => {
+    commitFile(
+      brain,
+      'brain/keeper.json',
+      '{"format":2,"prs":{},"proposals":[{"new":true}]}',
+    );
+    await expect(readKeeper(brain)).rejects.toBeInstanceOf(KeeperUnreadable);
+    await expect(
+      noteRun(d, brain, { itemId: 7, prs: [8], at: AT, proposal: proposal() }),
+    ).rejects.toBeInstanceOf(KeeperUnreadable);
+    expect(
+      fs.readFileSync(path.join(brain, 'brain/keeper.json'), 'utf8'),
+    ).toContain('"new":true');
+  });
+
+  it('an answer a sync brought while the note waited is kept', async () => {
+    await noteRun(d, brain, {
+      itemId: 7,
+      prs: [8],
+      at: AT,
+      proposal: proposal(),
+    });
+    // A sync is in the brain's queue ahead of the note, and brings a colleague's answer.
+    const sync = withBrainGit(brain, async () => {
+      await new Promise((r) => setTimeout(r, 50));
+      const file = JSON.parse(
+        fs.readFileSync(path.join(brain, 'brain/keeper.json'), 'utf8'),
+      );
+      file.proposals[0].state = 'declined';
+      file.proposals[0].answered = { by: 'Bram', at: AT };
+      commitFile(brain, 'brain/keeper.json', JSON.stringify(file));
+    });
+    const note = noteRun(d, brain, {
+      itemId: 9,
+      prs: [10],
+      at: AT,
+      proposal: null,
+    });
+    await Promise.all([sync, note]);
+    const file = await readKeeper(brain);
+    expect(file.proposals[0].state).toBe('declined');
+    expect(Object.keys(file.prs)).toEqual(['8', '10']);
+  });
+
+  it('a commit that fails leaves the folder as it was', async () => {
+    await noteRun(d, brain, {
+      itemId: 7,
+      prs: [8],
+      at: AT,
+      proposal: proposal(),
+    });
+    const before = fs.readFileSync(
+      path.join(brain, 'brain/keeper.json'),
+      'utf8',
+    );
+    const failing = {
+      ...d,
+      git: {
+        run: (cwd: string, args: string[]) =>
+          args.includes('commit')
+            ? Promise.reject(new Error('no commit today'))
+            : d.git.run(cwd, args),
+      } as typeof d.git,
+    };
+    await expect(
+      answerProposal(failing, brain, { id: 'p1', accept: true, at: AT }),
+    ).rejects.toThrow('no commit today');
+    expect(page()).toBe(PAGE);
+    expect(fs.readFileSync(path.join(brain, 'brain/keeper.json'), 'utf8')).toBe(
+      before,
+    );
+    expect(rawGit(brain, 'status', '--porcelain').trim()).toBe('');
+  });
+});
+
 describe('answering a proposal', () => {
   beforeEach(async () => {
     await noteRun(d, brain, {
@@ -172,6 +249,54 @@ describe('answering a proposal', () => {
     expect(
       await answerProposal(d, brain, { id: 'nope', accept: true, at: AT }),
     ).toBe('answered');
+  });
+
+  it('does not follow a link in the brain, or a page under another case of its name', async () => {
+    const outside = path.join(path.dirname(brain), 'outside');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'orders.md'), PAGE);
+    fs.symlinkSync(outside, path.join(brain, 'wiki', 'linked'));
+    const file = await readKeeper(brain);
+    file.proposals[0].page = 'wiki/linked/orders.md';
+    commitFile(brain, 'brain/keeper.json', JSON.stringify(file));
+    expect(
+      await answerProposal(d, brain, { id: 'p1', accept: true, at: AT }),
+    ).toBe('stale');
+    expect(fs.readFileSync(path.join(outside, 'orders.md'), 'utf8')).toBe(PAGE);
+    file.proposals[0].page = 'wiki/Orders.md';
+    commitFile(brain, 'brain/keeper.json', JSON.stringify(file));
+    expect(
+      await answerProposal(d, brain, { id: 'p1', accept: true, at: AT }),
+    ).toBe('stale');
+    expect(page()).toBe(PAGE);
+  });
+
+  it('a change longer than a keeper may make is not applied, wherever the file came from', async () => {
+    expect(
+      await answerProposal(d, brain, {
+        id: 'p1',
+        accept: true,
+        at: AT,
+        after: 'x'.repeat(4001),
+      }),
+    ).toBe('stale');
+    expect(page()).toBe(PAGE);
+  });
+
+  it('a new page in a new folder is written', async () => {
+    const file = await readKeeper(brain);
+    Object.assign(file.proposals[0], {
+      page: 'wiki/how/reorder.md',
+      before: '',
+      after: '# Reorder',
+    });
+    commitFile(brain, 'brain/keeper.json', JSON.stringify(file));
+    expect(
+      await answerProposal(d, brain, { id: 'p1', accept: true, at: AT }),
+    ).toBe('ok');
+    expect(
+      fs.readFileSync(path.join(brain, 'wiki/how/reorder.md'), 'utf8'),
+    ).toBe('# Reorder\n');
   });
 
   it('never writes outside the wiki, whatever the file says', async () => {

@@ -77,16 +77,23 @@ describe('what the keeper keeps in the brain, merged', () => {
     ).toEqual([yes]);
   });
 
-  it('keeps proposals of both sides, oldest first, and takes anything else for empty', () => {
+  it('keeps proposals of both sides, oldest first, and never swaps a file it cannot read for an empty one', () => {
     const a = proposal({ id: 'a', at: '2026-12-06T12:00:00Z' });
     const b = proposal({ id: 'b', at: '2026-12-06T11:00:00Z' });
     expect(
-      mergeKeeperJson(
-        { format: 1, prs: {}, proposals: [a] },
-        { format: 1, prs: {}, proposals: [b] },
+      (
+        mergeKeeperJson(
+          { format: 1, prs: {}, proposals: [a] },
+          { format: 1, prs: {}, proposals: [b] },
+        ) as KeeperFile
       ).proposals.map((p) => p.id),
     ).toEqual(['b', 'a']);
     expect(mergeKeeperJson('<<<<<<<', null)).toEqual(emptyKeeper());
+    // A newer Shellie's file is kept whole, whichever side it is on.
+    const newer = { format: 2, prs: {}, proposals: [a], more: true };
+    const mine = { format: 1, prs: {}, proposals: [b], questions: [] };
+    expect(mergeKeeperJson(mine, newer)).toBe(newer);
+    expect(mergeKeeperJson(newer, mine)).toBe(newer);
     expect(keeperOf({ format: 2 })).toEqual(emptyKeeper());
   });
 });

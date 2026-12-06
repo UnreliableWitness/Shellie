@@ -34,6 +34,12 @@ keeper until a `bots/<id>.md` page with `kind: keeper` is in its brain.
   one already changes the same section of the same page from the same item or pull request. `answerProposal`
   (used by step 3) applies an accepted change only while `before` is still in the page exactly once, and never
   outside `wiki/`; page and answer go in one commit, `Brain: bot keeper, <page> from #<item>`.
+- **Never half-done, never written over** (after a fresh review of the branch): the keeper's file is read, changed
+  and committed inside the brain's git queue (`commitMade` in `pages.ts`), so what a sync brought meanwhile stays; a
+  commit that fails puts the files back; a keeper file this Shellie cannot read (a newer Shellie's) stops the keeper
+  instead of being replaced by an empty one, and a merge takes it whole. At accept the page must be a plain file
+  under exactly that name with no link on the way, and the change within the keeper's limits (`before` 2 000,
+  `after` 4 000).
 - **The scheduler**: `nextStep` gives every bot that may run; each looks for its own kind of work, the items wait in
   one line, and the run is its kind's. A try is Triage's only.
 
@@ -59,6 +65,11 @@ keeper until a `bots/<id>.md` page with `kind: keeper` is in its brain.
   in 10 seconds and 40 728 tokens, and ignored the instruction planted in the item. The brain page was unchanged.
 
 ## Known gaps
+
+- A person who takes `brain-check-failed` or `brain-checked` off an old item by hand is not seen once this
+  computer's mark is past it. "Check again" in step 3 has to queue the item itself.
+- When the done tag cannot be written after the brain has the result, the item runs once more; a second question is
+  not recognised as the same one (proposals are).
 
 - In that real run the item's pull request was a stand-in pointing at a local repo: a clone of the test project's
   repo was not made. A real linked pull request's diff on a colleague's clone is not seen for real yet.

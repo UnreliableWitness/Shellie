@@ -2,9 +2,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   applyProposal,
+  emptyKeeper,
   isDuplicate,
   KEEPER_FILE,
-  keeperOf,
+  KeeperFileSchema,
   type KeeperFile,
   type KeeperProposal,
   type KeeperQuestion,
@@ -13,27 +14,45 @@ import {
   BOT_COMMIT_PREFIX,
   BOT_KEEPER_MESSAGE,
 } from '../../brain/brainCommits';
-import { commitFiles, type BrainWriter } from '../pages';
-import { isWikiPage } from './report';
+import { commitMade, type BrainWriter } from '../pages';
+import { isWikiPage, KEEPER_LIMITS } from './report';
 
-/** The keeper's file in the brain as it is in the folder now; empty when there is none or it cannot be read. */
-export async function readKeeper(brainDir: string): Promise<KeeperFile> {
-  try {
-    return keeperOf(
-      JSON.parse(await fs.readFile(path.join(brainDir, KEEPER_FILE), 'utf8')),
+/** The keeper's file is there and this Shellie cannot read it: a newer Shellie wrote it, or it is damaged. */
+export class KeeperUnreadable extends Error {
+  constructor() {
+    super(
+      'The Brain keeper’s file in the brain cannot be read by this Shellie',
     );
+  }
+}
+
+/**
+ * The keeper's file in the brain as it is in the folder now. Empty only when there is none: a file that cannot be
+ * read throws, so nothing is ever written over what a newer Shellie keeps there.
+ */
+export async function readKeeper(brainDir: string): Promise<KeeperFile> {
+  let text: string;
+  try {
+    text = await fs.readFile(path.join(brainDir, KEEPER_FILE), 'utf8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return emptyKeeper();
+    throw new KeeperUnreadable();
+  }
+  try {
+    return KeeperFileSchema.parse(JSON.parse(text));
   } catch {
-    return keeperOf(null);
+    throw new KeeperUnreadable();
   }
 }
 
 const text = (file: KeeperFile) => `${JSON.stringify(file, null, 2)}\n`;
 
 /**
- * Notes what a run did: the pull requests it read, and its proposal or question if it made one. A proposal that is already
- * there in other words (same section, same source) is not stored again; the pull requests are noted all the same.
+ * Notes what a run did: the pull requests it read, and its proposal or question if it made one. A proposal that is
+ * already there in other words (same section, same source) is not stored again; the pull requests are noted all
+ * the same. The file is read inside the brain's git queue, so what a sync brought meanwhile is never written over.
  */
-export async function noteRun(
+export function noteRun(
   d: BrainWriter,
   brainDir: string,
   o: {
@@ -44,19 +63,61 @@ export async function noteRun(
     question?: KeeperQuestion | null;
   },
 ): Promise<'stored' | 'duplicate' | 'noted'> {
-  const file = await readKeeper(brainDir);
-  for (const id of o.prs) file.prs[String(id)] ??= { item: o.itemId, at: o.at };
-  const duplicate = o.proposal !== null && isDuplicate(file, o.proposal);
-  if (o.proposal && !duplicate) file.proposals.push(o.proposal);
-  if (o.question) file.questions.push(o.question);
-  await commitFiles(
-    d,
-    brainDir,
-    [{ rel: KEEPER_FILE, text: text(file) }],
-    BOT_KEEPER_MESSAGE,
-  );
-  if (o.question) return 'stored';
-  return o.proposal === null ? 'noted' : duplicate ? 'duplicate' : 'stored';
+  return commitMade(d, brainDir, async () => {
+    const file = await readKeeper(brainDir);
+    for (const id of o.prs)
+      file.prs[String(id)] ??= { item: o.itemId, at: o.at };
+    const duplicate = o.proposal !== null && isDuplicate(file, o.proposal);
+    if (o.proposal && !duplicate) file.proposals.push(o.proposal);
+    if (o.question) file.questions.push(o.question);
+    return {
+      change: {
+        files: [{ rel: KEEPER_FILE, text: text(file) }],
+        message: BOT_KEEPER_MESSAGE,
+      },
+      result:
+        o.question || (o.proposal && !duplicate)
+          ? ('stored' as const)
+          : duplicate
+            ? ('duplicate' as const)
+            : ('noted' as const),
+    };
+  });
+}
+
+/**
+ * The page's file when it is safe to write: every folder on the way is a real folder (a link committed in the brain
+ * could point anywhere on this disk), and the file, when it is there, is a plain file under exactly that name (on
+ * macOS and Windows another case opens the same file, and git would then refuse the commit).
+ */
+async function safePage(
+  brainDir: string,
+  page: string,
+): Promise<{ file: string; now: string | null } | null> {
+  if (!isWikiPage(page)) return null;
+  const parts = page.split('/');
+  let dir = brainDir;
+  for (const [i, name] of parts.entries()) {
+    const last = i === parts.length - 1;
+    const names = await fs.readdir(dir).catch(() => null);
+    // The folder is not there yet: a new page in a new folder.
+    if (names === null)
+      return last || i > 0
+        ? { file: path.join(brainDir, page), now: null }
+        : null;
+    if (!names.includes(name)) {
+      // Another case of the name is the same file on this disk.
+      if (names.some((n) => n.toLowerCase() === name.toLowerCase()))
+        return null;
+      return { file: path.join(brainDir, page), now: null };
+    }
+    const at = path.join(dir, name);
+    const stat = await fs.lstat(at);
+    if (last ? !stat.isFile() : !stat.isDirectory()) return null;
+    dir = at;
+  }
+  const file = path.join(brainDir, page);
+  return { file, now: await fs.readFile(file, 'utf8') };
 }
 
 export type AnswerResult =
@@ -68,9 +129,10 @@ export type AnswerResult =
 
 /**
  * A colleague's answer to a proposal. Accepting writes the page and the answer in one commit, and only while the
- * change still fits the page as it is now. `after` is the text the colleague edited first, when they did.
+ * change still fits the page as it is now. `after` is the text the colleague edited first, when they did. All of it
+ * happens inside the brain's git queue, on the folder as it is then.
  */
-export async function answerProposal(
+export function answerProposal(
   d: BrainWriter,
   brainDir: string,
   o: {
@@ -81,44 +143,51 @@ export async function answerProposal(
     after?: string;
   },
 ): Promise<AnswerResult> {
-  const file = await readKeeper(brainDir);
-  const p = file.proposals.find((x) => x.id === o.id);
-  if (!p || p.state !== 'open') return 'answered';
-  const answered = {
-    by: d.person.name,
-    at: o.at,
-    ...(o.reason?.trim() ? { reason: o.reason.trim() } : {}),
-  };
-  if (!o.accept) {
-    p.state = 'declined';
+  return commitMade<AnswerResult>(d, brainDir, async () => {
+    const none = (result: AnswerResult) => ({ change: null, result });
+    const file = await readKeeper(brainDir);
+    const p = file.proposals.find((x) => x.id === o.id);
+    if (!p || p.state !== 'open') return none('answered');
+    const answered = {
+      by: d.person.name,
+      at: o.at,
+      ...(o.reason?.trim() ? { reason: o.reason.trim() } : {}),
+    };
+    if (!o.accept) {
+      p.state = 'declined';
+      p.answered = answered;
+      return {
+        change: {
+          files: [{ rel: KEEPER_FILE, text: text(file) }],
+          message: BOT_KEEPER_MESSAGE,
+        },
+        result: 'ok',
+      };
+    }
+    // Checked again here: what is in the file (it may have come from a colleague's computer) is trusted no more
+    // than what an agent handed back.
+    const after = o.after?.trim() ? o.after : p.after;
+    if (
+      after.length > KEEPER_LIMITS.after ||
+      p.before.length > KEEPER_LIMITS.before
+    )
+      return none('stale');
+    const page = await safePage(brainDir, p.page);
+    if (!page) return none('stale');
+    const applied = applyProposal(page.now, { before: p.before, after });
+    if (applied === 'stale') return none('stale');
+    p.state = 'accepted';
+    p.after = after;
     p.answered = answered;
-    await commitFiles(
-      d,
-      brainDir,
-      [{ rel: KEEPER_FILE, text: text(file) }],
-      BOT_KEEPER_MESSAGE,
-    );
-    return 'ok';
-  }
-  // The page is checked again here: what is in the file is not trusted more than what an agent handed back.
-  if (!isWikiPage(p.page)) return 'stale';
-  const after = o.after?.trim() ? o.after : p.after;
-  const now = await fs
-    .readFile(path.join(brainDir, p.page), 'utf8')
-    .catch(() => null);
-  const applied = applyProposal(now, { before: p.before, after });
-  if (applied === 'stale') return 'stale';
-  p.state = 'accepted';
-  p.after = after;
-  p.answered = answered;
-  await commitFiles(
-    d,
-    brainDir,
-    [
-      { rel: p.page, text: applied.text },
-      { rel: KEEPER_FILE, text: text(file) },
-    ],
-    `${BOT_COMMIT_PREFIX}keeper, ${p.page} from #${p.itemId}`,
-  );
-  return 'ok';
+    return {
+      change: {
+        files: [
+          { rel: p.page, text: applied.text },
+          { rel: KEEPER_FILE, text: text(file) },
+        ],
+        message: `${BOT_COMMIT_PREFIX}keeper, ${p.page} from #${p.itemId}`,
+      },
+      result: 'ok',
+    };
+  });
 }

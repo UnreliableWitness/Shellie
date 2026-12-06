@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { isTriageComment } from '../../../shared/botComment';
 import type { KeeperFile } from '../../../shared/botKeeper';
 import { KEEPER_OPS } from '../../../shared/botTags';
 import type { WorkItemDetails } from '../../../shared/types';
@@ -136,7 +137,12 @@ export async function lookClosed(
     staleBefore: string;
   },
 ): Promise<{ itemId: number; takeOver: boolean }[]> {
-  const kept = d.store.keeperPassed(o.project);
+  const stored = d.store.keeperPassed(o.project);
+  // The team moved the bot's date back: what was passed under the later date says nothing about the earlier items.
+  const kept: { mark: string | null; passed: Record<string, string> } =
+    stored.since !== undefined && Date.parse(o.since) < Date.parse(stored.since)
+      ? { mark: null, passed: {} }
+      : stored;
   const since =
     kept.mark !== null && Date.parse(kept.mark) > Date.parse(o.since)
       ? kept.mark
@@ -173,10 +179,15 @@ export async function lookClosed(
     ),
   );
   if (
-    mark !== kept.mark ||
-    Object.keys(left).length !== Object.keys(kept.passed).length
+    mark !== stored.mark ||
+    stored.since !== o.since ||
+    Object.keys(left).length !== Object.keys(stored.passed).length
   )
-    await d.store.setKeeperPassed(o.project, { mark, passed: left });
+    await d.store.setKeeperPassed(o.project, {
+      mark,
+      passed: left,
+      since: o.since,
+    });
   const stale = await d.tracker.staleKeeperClaims(
     o.adoProject,
     o.since,
@@ -226,6 +237,10 @@ async function work(
     prs: found.prs,
     signal: o.signal,
   });
+  // Read before the agent starts: what it could do to the folder never becomes evidence.
+  const asRead = await fs
+    .readFile(path.join(folder.work, 'item.md'), 'utf8')
+    .catch(() => '');
   let said: unknown = null;
   const called = await d.call({
     runId: run.id,
@@ -248,16 +263,16 @@ async function work(
   await d.store.finish(o.project, run.id, { sessionId: called.sessionId });
   if (called.others.length > 0) throw new SetupFailure(WRONG_MODEL);
   const written = await readReport(folder.out);
-  const asRead = await fs
-    .readFile(path.join(folder.work, 'item.md'), 'utf8')
-    .catch(() => '');
   const report = checkKeeperReport(written ?? said, {
     page: folder.pageText,
     prs: folder.prs,
     fileLines: folder.fileLines,
     // A quote is looked for in the comments first, so it can carry who said it, then in the item as the agent read it.
     item: [
-      ...comments.map((c) => ({ by: c.author, text: c.text })),
+      // A bot's comment is posted in a person's name: its words are not that person's.
+      ...comments
+        .filter((c) => !isTriageComment(c.text))
+        .map((c) => ({ by: c.author, text: c.text })),
       { by: null, text: asRead },
     ],
   });

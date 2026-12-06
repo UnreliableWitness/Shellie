@@ -1,7 +1,13 @@
 import { occurrences, type KeeperEvidence } from '../../../shared/botKeeper';
 
 /** How long the parts of a proposal may be. A keeper changes a passage, not a page. */
-export const KEEPER_LIMITS = { after: 4000, why: 300, question: 300 } as const;
+export const KEEPER_LIMITS = {
+  before: 2000,
+  after: 4000,
+  why: 300,
+  question: 300,
+  quote: 400,
+} as const;
 
 /** What a keeper run found, after every line of it was checked against what the run could really read. */
 export type CheckedKeeperReport =
@@ -84,7 +90,8 @@ function evidenceOf(raw: unknown, world: KeeperWorld): KeeperEvidence | null {
   if (e.kind === 'item') {
     // The words must really be in the item: a quote the model made up is no evidence.
     const quote = str(e.quote).trim();
-    if (squash(quote).length < 12) return null;
+    if (squash(quote).length < 12 || quote.length > KEEPER_LIMITS.quote)
+      return null;
     const said = world.item.find((c) => squash(c.text).includes(squash(quote)));
     return said ? { kind: 'item', by: said.by, quote } : null;
   }
@@ -118,7 +125,11 @@ export function checkKeeperReport(
   const why = str(r.why).replace(/\s+/g, ' ').trim();
   if (after.trim() === '' || after === before)
     return { failed: 'a proposal that changes nothing' };
-  if (after.length > KEEPER_LIMITS.after)
+  // A long `before` would be a page replaced as a whole: a keeper changes a passage.
+  if (
+    after.length > KEEPER_LIMITS.after ||
+    before.length > KEEPER_LIMITS.before
+  )
     return { failed: 'too long a change' };
   if (!why || why.length > KEEPER_LIMITS.why)
     return { failed: 'no short reason' };
@@ -145,6 +156,6 @@ export function checkKeeperReport(
     after,
     why,
     evidence: evidence.slice(0, 5),
-    dropped: given.length - Math.min(evidence.length, 5),
+    dropped: given.length - evidence.length,
   };
 }
