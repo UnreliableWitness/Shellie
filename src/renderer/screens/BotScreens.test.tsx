@@ -2647,6 +2647,11 @@ describe('a bot that starts on a failed build', () => {
     expect(card.getByText(/the loop stopped after two tries/)).toBeVisible();
     expect(card.getByText(/tries < 3/)).toHaveClass('fix-add');
     expect(card.getByText(/tries < 2/)).toHaveClass('fix-del');
+    // The file's name and the hunks: git's own header lines say nothing to a person.
+    expect(
+      card.getByText('src/upload.ts', { selector: '.fix-file' }),
+    ).toBeVisible();
+    expect(card.queryByText(/^diff --git|^index |^\+\+\+ b\//)).toBeNull();
     expect(card.getByText(/pull request 9/)).toBeVisible();
     expect(
       card.getByText(

@@ -1011,6 +1011,10 @@
 .fix-hunk {
   color: var(--muted);
 }
+.fix-file {
+  font-weight: 600;
+  color: var(--text);
+}
 .fix-files {
   margin: 0;
   display: flex;

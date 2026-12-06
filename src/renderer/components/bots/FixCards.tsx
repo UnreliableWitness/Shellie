@@ -6,32 +6,42 @@ import { shortDate } from '../../format';
 import { BotAvatar } from './BotAvatar';
 import { botError } from './useBotActions';
 
-/** A fix's diff as git wrote it: added lines and removed lines in their colours, nothing else of it styled. */
+/**
+ * A fix's diff for a person: each file's name, then its hunks, added and removed lines in their colours. Git's own
+ * header lines (`diff --git`, `index`, `---`, `+++`, modes) are left out.
+ */
 export function FixDiff({ diff }: { diff: string }) {
   if (diff.trim() === '') return null;
+  const lines: { text: string; cls?: string }[] = [];
+  // Between a file's `diff --git` line and its first hunk, every line is git's header.
+  let header = false;
+  for (const line of diff.replace(/\n+$/, '').split('\n')) {
+    const file = /^diff --git a\/.* b\/(.*)$/.exec(line);
+    if (file) {
+      header = true;
+      lines.push({ text: file[1], cls: 'fix-file' });
+    } else if (line.startsWith('@@')) {
+      header = false;
+      lines.push({ text: line, cls: 'fix-hunk' });
+    } else if (!header)
+      lines.push({
+        text: line,
+        cls: line.startsWith('+')
+          ? 'fix-add'
+          : line.startsWith('-')
+            ? 'fix-del'
+            : undefined,
+      });
+  }
   return (
     <pre className="fix-diff" aria-label="The change">
-      {diff
-        .replace(/\n+$/, '')
-        .split('\n')
-        .map((line, i) => (
-          <span
-            // The lines of one diff never move.
-            key={i}
-            className={
-              line.startsWith('+') && !line.startsWith('+++')
-                ? 'fix-add'
-                : line.startsWith('-') && !line.startsWith('---')
-                  ? 'fix-del'
-                  : line.startsWith('@@') || line.startsWith('diff --git')
-                    ? 'fix-hunk'
-                    : undefined
-            }
-          >
-            {line}
-            {'\n'}
-          </span>
-        ))}
+      {lines.map((l, i) => (
+        // The lines of one diff never move.
+        <span key={i} className={l.cls}>
+          {l.text}
+          {'\n'}
+        </span>
+      ))}
     </pre>
   );
 }
