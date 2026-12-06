@@ -432,6 +432,7 @@ const READ_NAMES = {
   repos: 'the repositories',
   'work-items': 'work items',
   'pull-requests': 'merged pull requests',
+  'build-log': 'the failed build’s log',
 } as const;
 const listed = (names: string[]) =>
   names.length < 2
@@ -444,6 +445,12 @@ export function mayWords(bot: Pick<BotPage, 'kind' | 'blocks'>): {
   writes: string;
 } {
   const b = blocksOf(bot);
+  if (b.starts === 'failed-build')
+    return {
+      reads: `May read ${listed(b.reads.map((r) => (r === 'build-log' ? 'the failed build’s log' : r === 'repos' ? 'the code' : READ_NAMES[r])))}.`,
+      writes:
+        'May make a fix on this computer. Nothing is pushed until you say so.',
+    };
   if (b.starts === 'pull-request')
     return {
       reads: `May read ${listed(b.reads.map((r) => (r === 'pull-requests' ? 'the pull request' : READ_NAMES[r])))}.`,

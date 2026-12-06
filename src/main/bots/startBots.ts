@@ -11,7 +11,11 @@ import type { OpenCodeReader } from '../budget/openCode';
 import type { OpencodeModelList } from '../dreams/models';
 import type { BotRuns } from '../ledger/attribute';
 import type { Platform } from '../platform/Platform';
-import { parseAzureReposRemote, targetBranch } from '../services/azureRepos';
+import {
+  parseAzureReposRemote,
+  prWebUrl,
+  targetBranch,
+} from '../services/azureRepos';
 import type { GitClient } from '../services/GitClient';
 import type { runWithInput } from '../services/prSummary';
 import type { Tracker } from '../trackers/Tracker';
@@ -33,6 +37,9 @@ import { noteRun, readKeeper } from './keeper/store';
 import { listBots } from './pages';
 import { lookPrs, postPrTry, prItem, tryPr, type PrDeps } from './pr/pr';
 import { preparePr } from './pr/prepare';
+import { discardFix, openFix, pushFix, type Acted } from './fix/act';
+import { fixItem, lookBuilds, tryFix, type FixDeps } from './fix/fix';
+import { collectFix, prepareFix } from './fix/prepare';
 import { prepareRun } from './prepare';
 import { createRunLogs, type RunLogs } from './runLog';
 import { startBotScheduler, type BotScheduler } from './scheduler';
@@ -111,6 +118,12 @@ export type StartBotsDeps = {
 export async function startBots(d: StartBotsDeps): Promise<
   BotScheduler & {
     postTry: (project: string, runId: string) => ReturnType<typeof postTry>;
+    /** What the colleague does with a fix that waits here: push it, open it as a pull request, or discard it. */
+    fixAct: (
+      project: string,
+      runId: string,
+      what: 'push' | 'open' | 'discard',
+    ) => Promise<Acted>;
     /** What a run printed and wrote, as kept on this computer. */
     runLog: RunLogs['read'];
     /**
@@ -323,6 +336,44 @@ export async function startBots(d: StartBotsDeps): Promise<
     };
   };
 
+  /** The colleague's clone of a repository of the project, by the name Azure DevOps has for it. */
+  const cloneOf = (project: string) => async (repo: string) => {
+    for (const r of d.repos().filter((x) => x.connectionId === project)) {
+      const ref = parseAzureReposRemote(
+        (await d.git.remoteUrl(r.path, 'origin').catch(() => null)) ?? '',
+      );
+      if (ref && ref.repo.toLowerCase() === repo.toLowerCase()) return r.path;
+    }
+    return null;
+  };
+
+  /** A failed-build bot's run: Triage's agent call and clock, a worktree the agent may edit, the build's mark. */
+  const fixDeps = (project: string): FixDeps => {
+    const base = triageDeps(project);
+    const conn = connection(project);
+    const t = tracker(project);
+    if (!conn || !t)
+      throw new Error('The Azure DevOps connection is not there');
+    return {
+      ...base,
+      tracker: t,
+      clone: cloneOf(project),
+      mainBranch: async (repoPath) =>
+        (await baseBranch({ path: repoPath })).replace(/^origin\//, ''),
+      prepare: (o) =>
+        prepareFix(
+          { git: d.git },
+          {
+            root: path.join(botsDirOf(d.userData), project, 'fix'),
+            brainDir: d.brainOf(project)?.dir ?? null,
+            ...o,
+          },
+        ),
+      collect: (o) => collectFix({ git: d.git }, o),
+      person: conn.user ?? 'Shellie',
+    };
+  };
+
   /** A pull request bot's run: Triage's agent call and clock, the pull request's own folder and lock. */
   const prDeps = (project: string): PrDeps => {
     const base = triageDeps(project);
@@ -333,16 +384,7 @@ export async function startBots(d: StartBotsDeps): Promise<
     return {
       ...base,
       tracker: t,
-      clone: async (repo) => {
-        for (const r of d.repos().filter((x) => x.connectionId === project)) {
-          const ref = parseAzureReposRemote(
-            (await d.git.remoteUrl(r.path, 'origin').catch(() => null)) ?? '',
-          );
-          if (ref && ref.repo.toLowerCase() === repo.toLowerCase())
-            return r.path;
-        }
-        return null;
-      },
+      clone: cloneOf(project),
       prepare: (o) =>
         preparePr(
           { git: d.git },
@@ -391,6 +433,9 @@ export async function startBots(d: StartBotsDeps): Promise<
     pr: (job) => prItem(prDeps(job.project), job),
     tryPr: (job) => tryPr(prDeps(job.project), job),
     prLook: (o) => lookPrs(prDeps(o.project), o),
+    fix: (job) => fixItem(fixDeps(job.project), job),
+    tryFix: (job) => tryFix(fixDeps(job.project), job),
+    fixLook: (o) => lookBuilds(fixDeps(o.project), o),
     releaseOwnClaims: (o) => releaseOwnClaims(triageDeps(o.project), o),
     now: Date.now,
     every:
@@ -420,6 +465,29 @@ export async function startBots(d: StartBotsDeps): Promise<
         },
         { project, ...o },
       ),
+    fixAct: async (project, runId, what) => {
+      const conn = connection(project);
+      const t = tracker(project);
+      if (!conn || !t)
+        return {
+          ok: false as const,
+          reason: 'The Azure DevOps connection is not there',
+        };
+      const act = {
+        git: d.git,
+        tracker: t,
+        store: d.store,
+        clone: cloneOf(project),
+        prUrl: (repo: string, id: number) =>
+          prWebUrl(conn.organizationUrl, conn.project, repo, id),
+      };
+      const about = { project, adoProject: conn.project, runId };
+      return what === 'push'
+        ? pushFix(act, about)
+        : what === 'open'
+          ? openFix(act, about)
+          : discardFix(act, about);
+    },
     postTry: (project, runId) => {
       const conn = connection(project);
       if (!conn)

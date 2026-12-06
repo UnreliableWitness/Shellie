@@ -44,6 +44,7 @@ export const botRow = (over: Partial<BotRunRow> = {}): BotRunRow => ({
   custom: null,
   draft: false,
   pr: null,
+  fix: null,
   ...over,
 });
 
@@ -195,6 +196,7 @@ export const botRun = (over: Partial<BotRunDetail> = {}): BotRunDetail => ({
   notes: [],
   read: ['brain/wiki/retry.md', 'repos/fenix-export/src/storage/keys.ts'],
   posted: true,
+  fixDiff: null,
   ...over,
 });
 
@@ -230,6 +232,7 @@ export const botsView = (over: Partial<BotsView> = {}): BotsView => ({
   signedInAs: 'Dries Hoebeke',
   addable: ['keeper'],
   proposals: [],
+  fixes: [],
   questions: [],
   keeperUnreadable: false,
   ...over,

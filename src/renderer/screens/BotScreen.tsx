@@ -28,6 +28,7 @@ const READS = {
   repos: () => 'The project’s repositories, as they are on their main branch',
   'work-items': () => 'The work item, its comments and other work items',
   'pull-requests': () => 'The merged pull requests linked to the work item',
+  'build-log': () => 'The log of the steps that failed',
 } as const;
 
 const PR_READS = {
@@ -53,6 +54,59 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
       ? KEEPER_TAGS.done
       : BOT_TAGS.done;
   const comments = blocks.writes.includes('comment');
+  if (blocks.starts === 'failed-build')
+    return (
+      <>
+        <div className="bot-rail-row">
+          <span className="bot-rail-label">Starts when</span>
+          <span>
+            A build of a pull request or of a main branch in {view.project}{' '}
+            fails, and no newer build of it is there.
+          </span>
+        </div>
+        <div className="bot-rail-row">
+          <span className="bot-rail-label">May read</span>
+          {blocks.reads.map((r) => (
+            <span key={r}>
+              {r === 'repos'
+                ? 'The repository, at the commit the build ran on'
+                : READS[r](view)}
+            </span>
+          ))}
+        </div>
+        <div className="bot-rail-row">
+          <span className="bot-rail-label">May write</span>
+          <span>
+            A fix: a change to the code in a copy of the repository, kept as one
+            commit on the computer that ran it
+          </span>
+          <span>Its own mark on the build</span>
+        </div>
+        <div className="bot-rail-row">
+          <span className="bot-rail-label">Cannot</span>
+          <span>
+            Push, merge or open a pull request: you do, or you discard
+          </span>
+          <span>Change the pipeline, hooks or an agent’s settings</span>
+          <span>Run commands, tests or the build, or use the web</span>
+          <span>Fix a build twice, or a branch more than twice a day</span>
+        </div>
+        <div className="bot-rail-row">
+          <span className="bot-rail-label">The fix waits</span>
+          <span>
+            On the computer that made it, for that colleague only. Code never
+            goes into the brain.
+          </span>
+        </div>
+        <div className="bot-rail-row">
+          <span className="bot-rail-label">Runs where</span>
+          <span>
+            On a computer that has the build’s repository in Shellie, with a
+            token that can read builds (Build: Read)
+          </span>
+        </div>
+      </>
+    );
   if (blocks.starts === 'pull-request')
     return (
       <>

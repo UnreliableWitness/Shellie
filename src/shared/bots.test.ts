@@ -224,8 +224,8 @@ describe('a bot made of blocks', () => {
 
   it('a block this Shellie does not have needs a newer Shellie', () => {
     const newer: Record<string, string | null>[] = [
-      { starts: 'failed-build' },
-      { reads: 'brain, work-items, build-log' },
+      { starts: 'deploy' },
+      { reads: 'brain, work-items, wiki' },
       { writes: 'comment, fields' },
       { creature: 'whale' },
     ];
@@ -235,6 +235,74 @@ describe('a bot made of blocks', () => {
         id: 'scope-guard',
         reason: 'newer-shellie',
       });
+  });
+
+  it('a bot that starts on a failed build reads the log and the code, and makes a fix and nothing else', () => {
+    const ok = (raw: object) =>
+      checkBlocks('ci-fixer', { creature: 'shrimp', ...raw });
+    expect(
+      ok({
+        starts: 'failed-build',
+        reads: ['build-log', 'repos', 'brain'],
+        writes: ['fix'],
+      }),
+    ).toMatchObject({ ok: true, blocks: { starts: 'failed-build', tags: [] } });
+    for (const raw of [
+      { starts: 'failed-build', reads: ['build-log'], writes: ['fix'] },
+      { starts: 'failed-build', reads: ['repos'], writes: ['fix'] },
+      {
+        starts: 'failed-build',
+        reads: ['build-log', 'repos', 'work-items'],
+        writes: ['fix'],
+      },
+      {
+        starts: 'failed-build',
+        reads: ['build-log', 'repos'],
+        writes: ['fix', 'comment'],
+      },
+      {
+        starts: 'failed-build',
+        reads: ['build-log', 'repos'],
+        writes: ['pr-comment'],
+      },
+      {
+        starts: 'new-work-item',
+        reads: ['work-items', 'repos'],
+        writes: ['fix'],
+      },
+      {
+        starts: 'new-work-item',
+        reads: ['work-items', 'build-log'],
+        writes: ['comment'],
+      },
+      {
+        starts: 'pull-request',
+        reads: ['pull-requests', 'repos'],
+        writes: ['fix'],
+      },
+      {
+        starts: 'pull-request',
+        reads: ['pull-requests', 'build-log'],
+        writes: ['pr-comment'],
+      },
+    ])
+      expect([raw, ok(raw)]).toEqual([
+        raw,
+        expect.objectContaining({ ok: false, newer: false }),
+      ]);
+    // A bot that may now change code is one every colleague ticks again.
+    expect(
+      botGrant({
+        kind: 'custom',
+        blocks: {
+          starts: 'failed-build',
+          reads: ['build-log', 'repos'],
+          writes: ['fix'],
+          tags: [],
+          creature: 'shrimp',
+        },
+      }),
+    ).toBe('custom:failed-build|build-log,repos|fix|');
   });
 
   it('a page that breaks a rule is never run', () => {

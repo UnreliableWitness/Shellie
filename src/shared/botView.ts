@@ -1,3 +1,4 @@
+import type { FixResult } from './botFix';
 import type { PrResult } from './botPr';
 import type { CustomResult } from './botCustom';
 import type { BotDraft } from './botAsk';
@@ -113,10 +114,14 @@ export type BotRunRow = {
   draft: boolean;
   /** A run on a pull request (`itemId` is then its number under `prKey`); else null. */
   pr: PrResult | null;
+  /** A run on a failed build (`itemId` is then its number under `buildKey`): the fix, without its diff; else null. */
+  fix: Omit<FixResult, 'diff'> | null;
 };
 
 /** One run with everything kept of it. Nothing of this leaves the computer. */
 export type BotRunDetail = BotRunRow & {
+  /** The fix's diff, cut. */
+  fixDiff: string | null;
   model: string;
   eur: number | null;
   report: (BotReport & { dropped: number }) | null;
@@ -185,6 +190,8 @@ export type BotsView = {
   /** What the Brain keeper proposes and asks, still open, oldest first. Any colleague may answer. */
   proposals: KeeperProposalView[];
   questions: KeeperQuestionView[];
+  /** The fixes that wait on this computer (or went stale here), oldest first. Only this colleague sees them. */
+  fixes: BotFixCard[];
   /** The keeper's file in the brain was written by a newer Shellie: this one shows and runs no keeper work. */
   keeperUnreadable: boolean;
 };
@@ -236,6 +243,14 @@ export type BotTeamRun = {
 };
 
 /** A work item to try a bot on. */
+/** A fix a failed-build bot made on this computer, as its card shows it. */
+export type BotFixCard = FixResult & {
+  runId: string;
+  botId: string;
+  /** When the run ended (ISO). */
+  at: string;
+};
+
 export type BotPick = {
   id: number;
   title: string;

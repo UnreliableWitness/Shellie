@@ -837,6 +837,7 @@ describe('the Brain keeper on the screens', () => {
       'triage',
       'keeper',
       'scope-guard',
+      'ci-fixer',
       'pr-reviewer',
     ]);
     await h()['bot:add'](P, 'keeper');
@@ -851,7 +852,12 @@ describe('the Brain keeper on the screens', () => {
       BOT_REFUSALS.kind,
     );
     const v = await h()['bot:get'](P);
-    expect(v.addable).toEqual(['triage', 'scope-guard', 'pr-reviewer']);
+    expect(v.addable).toEqual([
+      'triage',
+      'scope-guard',
+      'ci-fixer',
+      'pr-reviewer',
+    ]);
     expect(v.bots[0].keeper).toEqual({
       checked: 0,
       proposed: 0,
@@ -882,7 +888,7 @@ describe('the Brain keeper on the screens', () => {
       },
     });
     let v = await h()['bot:get'](P);
-    expect(v.addable).toEqual(['triage', 'keeper', 'pr-reviewer']);
+    expect(v.addable).toEqual(['triage', 'keeper', 'ci-fixer', 'pr-reviewer']);
     expect(v.bots[0]).toMatchObject({
       creature: 'puffer',
       state: 'needs-tick',
