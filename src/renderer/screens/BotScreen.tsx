@@ -1,3 +1,4 @@
+import { fixSaid } from '../../shared/botFix';
 import { prSaid } from '../../shared/botPr';
 import { useEffect, useRef, useState } from 'react';
 import { blocksOf } from '../../shared/bots';
@@ -320,7 +321,9 @@ export function BotScreen({ botId }: { botId: string }) {
               >
                 {blocksOf(b).starts === 'pull-request'
                   ? 'Try it on a pull request'
-                  : 'Try it on an item'}
+                  : blocksOf(b).starts === 'failed-build'
+                    ? 'Try it on a failed build'
+                    : 'Try it on an item'}
               </button>
             )}
             {/* One way at a time: a draft is changed by asking, saved or discarded. */}
@@ -573,7 +576,9 @@ export function BotScreen({ botId }: { botId: string }) {
                   {b.kind === 'custom'
                     ? blocksOf(b).starts === 'pull-request'
                       ? `${plural(w.posted, 'pull request')} read`
-                      : `${plural(w.posted, 'item')} checked`
+                      : blocksOf(b).starts === 'failed-build'
+                        ? `${plural(w.posted, 'failed build')} read`
+                        : `${plural(w.posted, 'item')} checked`
                     : `${plural(w.posted, 'comment')} posted`}
                   {w.failed > 0 && ` · ${w.failed} failed`}
                   {w.highRisk > 0 && ` · ${w.highRisk} rated high risk`}
@@ -637,12 +642,14 @@ export function BotScreen({ botId }: { botId: string }) {
                     ) : (
                       r.custom && (
                         <span>
-                          {r.pr
-                            ? prSaid({
-                                nothing: r.custom.nothing,
-                                findings: r.pr.findings.length,
-                              })
-                            : customSaid(r.custom)}
+                          {r.fix
+                            ? fixSaid(r.fix)
+                            : r.pr
+                              ? prSaid({
+                                  nothing: r.custom.nothing,
+                                  findings: r.pr.findings.length,
+                                })
+                              : customSaid(r.custom)}
                         </span>
                       )
                     )}

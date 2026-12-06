@@ -399,11 +399,13 @@ function OwnRun({
                   </span>
                 ) : custom ? (
                   <span className="muted small">
-                    {custom.nothing
-                      ? 'It had nothing to say.'
-                      : pr
-                        ? 'Every comment is on a line the change has; Shellie left out the others.'
-                        : 'What it points at is in the comment: only pages, files and work items Shellie could open are kept there.'}
+                    {fix
+                      ? 'The log of the failed step and the code. Nothing was run: the change is all there is to check.'
+                      : custom.nothing
+                        ? 'It had nothing to say.'
+                        : pr
+                          ? 'Every comment is on a line the change has; Shellie left out the others.'
+                          : 'What it points at is in the comment: only pages, files and work items Shellie could open are kept there.'}
                   </span>
                 ) : (
                   <span className="muted small">Nothing was kept.</span>

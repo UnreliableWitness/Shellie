@@ -2,6 +2,7 @@ import {
   buildKey,
   buildMark,
   buildMarks,
+  FIX_LIMITS,
   isBuildKey,
   type FixResult,
 } from '../../shared/botFix';
@@ -664,7 +665,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const number = /^(?:#|build ?)?(\d{1,9})$/.exec(q);
     const words = q.split(/\s+/).filter(Boolean);
     // A try is for seeing what the bot does: builds from before it was added count too.
-    const since = new Date(d.now() - 30 * 24 * 3_600_000).toISOString();
+    const since = new Date(
+      d.now() - FIX_LIMITS.tryDays * 24 * 3_600_000,
+    ).toISOString();
     const failed = (await t.failedBuilds(c.project, since)).filter((b) => {
       const title = `${b.pipeline} ${b.number} ${b.branch}`.toLowerCase();
       return number

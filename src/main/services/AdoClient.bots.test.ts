@@ -750,19 +750,30 @@ describe('what a bot that starts on a failed build asks', () => {
             id: 32,
             sourceBranch: 'refs/pull/9/merge',
             sourceVersion: 'c'.repeat(40),
-            triggerInfo: {
-              'pr.number': '9',
-              'pr.sourceBranch': 'refs/heads/feature/retry',
-              'pr.sourceSha': 'b'.repeat(40),
-            },
+            triggerInfo: { 'pr.number': '9' },
           }),
-          // A tag's build, a pull request's without what names it, and one of a repository on GitHub.
+          // A tag's build, a build of a pull request that is over, an older one of the same branch, and one of a
+          // repository on GitHub.
           build({ id: 33, sourceBranch: 'refs/tags/v1' }),
           build({ id: 34, sourceBranch: 'refs/pull/10/merge' }),
+          build({ id: 30 }),
           build({ id: 35, repository: { id: 'x', name: 'x', type: 'GitHub' } }),
         ],
       },
     });
+    // As Azure DevOps has it (seen 2026-12-06): the build names the pull request's number and the merge it ran on.
+    const PRS = `${ORG}/Shellie/_apis/git/repositories/r1/pullrequests`;
+    server.route('GET', `${PRS}/9`, {
+      body: { status: 'active', sourceRefName: 'refs/heads/feature/retry' },
+    });
+    server.route('GET', `${PRS}/10`, {
+      body: { status: 'completed', sourceRefName: 'refs/heads/done' },
+    });
+    server.route(
+      'GET',
+      `${ORG}/Shellie/_apis/git/repositories/r1/commits/${'c'.repeat(40)}`,
+      { body: { parents: ['d'.repeat(40), 'b'.repeat(40)] } },
+    );
     expect(await client.failedBuilds('Shellie', SINCE)).toEqual([
       {
         id: 31,
@@ -784,7 +795,8 @@ describe('what a bot that starts on a failed build asks', () => {
         prId: 9,
       }),
     ]);
-    const asked = server.requests.at(-1)?.path ?? '';
+    const asked =
+      server.requests.find((r) => r.path.includes('/build/builds'))?.path ?? '';
     expect(asked).toContain('resultFilter=failed');
     expect(asked).toContain(`minTime=${encodeURIComponent(SINCE)}`);
   });

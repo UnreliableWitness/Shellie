@@ -1,6 +1,8 @@
 import { BOT_KINDS, botGrant, defaultBots, readyBot } from '../../shared/bots';
+import type { FixResult } from '../../shared/botFix';
 import type {
   BotCard,
+  BotFixCard,
   BotRunDetail,
   BotRunRow,
   BotsView,
@@ -163,6 +165,66 @@ export const reviewerCard = (over: Partial<BotCard> = {}): BotCard => {
     ...over,
   };
 };
+
+export const fixerCard = (over: Partial<BotCard> = {}): BotCard => {
+  const ready = readyBot('ci-fixer');
+  if (!ready?.blocks) throw new Error('The CI fixer is not ready-made');
+  return {
+    ...guardCard(),
+    bot: {
+      id: ready.id,
+      name: ready.name,
+      kind: 'custom',
+      since: '2026-12-06T09:00:00.000Z',
+      job: ready.job,
+      blocks: ready.blocks,
+    },
+    creature: ready.blocks.creature,
+    ...over,
+  };
+};
+
+export const FIX_DIFF = `diff --git a/src/upload.ts b/src/upload.ts
+index 3b1f2aa..9c0d4e1 100644
+--- a/src/upload.ts
++++ b/src/upload.ts
+@@ -11,7 +11,7 @@ export async function uploadWithRetry(
+   upload: Upload,
+ ): Promise<void> {
+-  for (let tries = 0; tries < 2; tries += 1) {
++  for (let tries = 0; tries < 3; tries += 1) {
+     if (await send(upload)) return;
+   }
+   throw new Error('upload failed');
+`;
+
+export const botFix = (over: Partial<FixResult> = {}): FixResult => ({
+  buildId: 31,
+  buildNumber: '20261206.3',
+  pipeline: 'CI',
+  repo: 'api',
+  repoId: 'r1',
+  branch: 'feature/retry-uploads',
+  prId: 9,
+  url: 'https://ado.example/build/31',
+  step: 'Run tests',
+  why: 'The test "retries three times" failed: the loop stopped after two tries. The brain says a customer was promised three, so the code was wrong and the test right. The loop now runs three times.',
+  base: 'a'.repeat(40),
+  commit: 'b'.repeat(40),
+  files: ['src/upload.ts'],
+  left: [],
+  diff: FIX_DIFF,
+  state: 'waiting',
+  ...over,
+});
+
+export const fixCard = (over: Partial<BotFixCard> = {}): BotFixCard => ({
+  ...botFix(),
+  runId: 'f1',
+  botId: 'ci-fixer',
+  at: '2026-12-06T11:04:00.000Z',
+  ...over,
+});
 
 export const botRun = (over: Partial<BotRunDetail> = {}): BotRunDetail => ({
   ...botRow(),

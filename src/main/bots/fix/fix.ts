@@ -6,8 +6,8 @@ import {
   buildOfKey,
   FIX_LIMITS,
   type FixResult,
+  fixText,
 } from '../../../shared/botFix';
-import { plain } from '../../../shared/botComment';
 import type { BotBuild } from '../../services/AdoClient';
 import type { Tracker } from '../../trackers/Tracker';
 import type { BotRun } from '../BotStore';
@@ -89,6 +89,7 @@ export type FixDeps = Pick<
   person: string;
 };
 
+const DAY_MS = 24 * 3_600_000;
 const iso = (ms: number) => new Date(ms).toISOString();
 const sameDay = (a: string, ms: number) =>
   a.slice(0, 10) === iso(ms).slice(0, 10);
@@ -173,13 +174,22 @@ export async function lookBuilds(
   return out;
 }
 
+/** A build by its key. A try may be on one from before the bot was added: the window is the try list's. */
 const find = async (
-  d: Pick<FixDeps, 'tracker'>,
+  d: Pick<FixDeps, 'tracker' | 'now'>,
   o: Pick<TriageJob, 'adoProject' | 'itemId' | 'bot'>,
 ): Promise<BotBuild | null> =>
-  (await d.tracker.failedBuilds(o.adoProject, o.bot.since)).find(
-    (b) => b.id === buildOfKey(o.itemId),
-  ) ?? null;
+  (
+    await d.tracker.failedBuilds(
+      o.adoProject,
+      iso(
+        Math.min(
+          Date.parse(o.bot.since),
+          d.now() - FIX_LIMITS.tryDays * DAY_MS,
+        ),
+      ),
+    )
+  ).find((b) => b.id === buildOfKey(o.itemId)) ?? null;
 
 const obj = (v: unknown): Record<string, unknown> | null =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -300,12 +310,12 @@ async function work(
   const report = obj(written ?? said);
   const why =
     report && typeof report.why === 'string'
-      ? plain(report.why, FIX_LIMITS.why)
+      ? fixText(report.why, FIX_LIMITS.why)
       : '';
   if (!report || why === '')
     throw new ItemFailure('The bot handed back no report');
   const named = typeof report.step === 'string' ? report.step.trim() : '';
-  const step = plain(
+  const step = fixText(
     steps.find((s) => s.name === named)?.name ?? steps[0].name,
     FIX_LIMITS.step,
   );
@@ -320,7 +330,7 @@ async function work(
       runId,
       base: b.commit,
       subject: `Fix build ${b.number}: ${step}`,
-      body: `${why}\n\nMade by ${plain(o.bot.name, 80)}, a Shellie bot, from the log of build ${b.number}. Nothing was run: the next build is the proof.`,
+      body: `${why}\n\nMade by ${fixText(o.bot.name, 80)}, a Shellie bot, from the log of build ${b.number}. Nothing was run: the next build is the proof.`,
       pipelineFile,
     });
   } catch (e) {

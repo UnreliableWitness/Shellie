@@ -101,7 +101,11 @@ export async function prepareFix(
     o.repoPath,
     `refs/remotes/origin/${o.build.branch}`,
   );
-  if (tip !== head) throw new Error(BRANCH_MOVED);
+  if (tip !== head) {
+    // What this clone knows of the branch may be old: without a fetch it cannot say the branch moved.
+    if (fetchFailed !== null) throw new FetchFailed(fetchFailed);
+    throw new Error(BRANCH_MOVED);
+  }
 
   // A link committed in a repo could point anywhere on this disk: with core.symlinks off git writes it as a file.
   const config = [...unattendedConfig(hooks), 'core.symlinks=false'];

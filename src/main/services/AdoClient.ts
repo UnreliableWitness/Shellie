@@ -1746,44 +1746,84 @@ export class AdoClient {
       { build: true },
     );
     const branch = (v: unknown) => (str(v) ?? '').replace(/^refs\/heads\//, '');
-    return (data.value ?? []).flatMap((b) => {
+    const out: BotBuild[] = [];
+    // An older failed build of the same pipeline on the same branch is never the one to fix.
+    const seen = new Set<string>();
+    for (const b of data.value ?? []) {
       const repo = (b.repository ?? {}) as Json;
       const def = (b.definition ?? {}) as Json;
       const repoId = str(repo.id);
+      const ref = str(b.sourceBranch) ?? '';
+      const built = str(b.sourceVersion);
       if (typeof b.id !== 'number' || typeof def.id !== 'number' || !repoId)
-        return [];
+        continue;
       // Only Azure Repos: a build of a repository elsewhere has no clone Shellie can match.
-      if (str(repo.type) !== 'TfsGit') return [];
-      const trigger = (b.triggerInfo ?? {}) as Json;
-      const prNumber = Number(str(trigger['pr.number']) ?? '');
-      const pr = /^refs\/pull\/\d+\/merge$/.test(str(b.sourceBranch) ?? '');
-      const source = pr
-        ? branch(trigger['pr.sourceBranch'])
-        : branch(b.sourceBranch);
-      const commit = pr ? str(trigger['pr.sourceSha']) : str(b.sourceVersion);
-      if (!source || !commit || (pr && !Number.isInteger(prNumber))) return [];
+      if (str(repo.type) !== 'TfsGit' || !built) continue;
+      if (seen.has(`${def.id} ${ref}`)) continue;
+      seen.add(`${def.id} ${ref}`);
+      const pr = /^refs\/pull\/(\d+)\/merge$/.exec(ref);
+      // A pull request's build ran on a merge Azure DevOps made: the branch and its commit are the pull request's.
+      const from = pr
+        ? await this.prBuildSource(project, repoId, Number(pr[1]), built)
+        : { branch: branch(ref), commit: built };
       // A tag's build, or another ref's: there is no branch to put a fix on.
-      if (source.startsWith('refs/')) return [];
-      return [
-        {
-          id: b.id,
-          number: str(b.buildNumber) ?? String(b.id),
-          pipelineId: def.id,
-          pipeline: str(def.name) ?? '',
-          repo: str(repo.name) ?? repoId,
-          repoId,
-          branch: source,
-          commit,
-          prId: pr ? prNumber : null,
-          finishedAt: str(b.finishTime) ?? '',
-          url:
-            str(
-              ((b._links as Json | undefined)?.web as Json | undefined)?.href,
-            ) ??
-            `${this.organizationUrl}/${encodeURIComponent(project)}/_build/results?buildId=${b.id}`,
-        },
-      ];
-    });
+      if (!from || !from.branch || from.branch.startsWith('refs/')) continue;
+      out.push({
+        id: b.id,
+        number: str(b.buildNumber) ?? String(b.id),
+        pipelineId: def.id,
+        pipeline: str(def.name) ?? '',
+        repo: str(repo.name) ?? repoId,
+        repoId,
+        branch: from.branch,
+        commit: from.commit,
+        prId: pr ? Number(pr[1]) : null,
+        finishedAt: str(b.finishTime) ?? '',
+        url:
+          str(
+            ((b._links as Json | undefined)?.web as Json | undefined)?.href,
+          ) ??
+          `${this.organizationUrl}/${encodeURIComponent(project)}/_build/results?buildId=${b.id}`,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * The branch of an open pull request and the commit of it a build ran on: the second parent of the merge the
+   * build checked out. Null when the pull request is over, or either cannot be read.
+   */
+  private async prBuildSource(
+    project: string,
+    repoId: string,
+    prId: number,
+    merge: string,
+  ): Promise<{ branch: string; commit: string } | null> {
+    try {
+      const base = `${repoPath(project, repoId)}`;
+      const pr = await this.request<Json>(
+        `${base}/pullrequests/${prId}?${API}`,
+        {},
+        { code: true },
+      );
+      if (str(pr.status) !== 'active') return null;
+      const made = await this.request<{ parents?: unknown }>(
+        `${base}/commits/${encodeURIComponent(merge)}?${API}`,
+        {},
+        { code: true },
+      );
+      const parents = Array.isArray(made.parents) ? made.parents : [];
+      const commit = str(parents[1]);
+      const source = (str(pr.sourceRefName) ?? '').replace(
+        /^refs\/heads\//,
+        '',
+      );
+      return commit && parents.length === 2 && source
+        ? { branch: source, commit }
+        : null;
+    } catch {
+      return null;
+    }
   }
 
   /** Whether the newest finished build of a pipeline on a branch (or of a pull request) is `buildId`. */

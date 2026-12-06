@@ -1,4 +1,10 @@
-import { fixBranch, fixRef, type FixResult } from '../../../shared/botFix';
+import { plain } from '../../../shared/botComment';
+import {
+  FIX_LIMITS,
+  fixBranch,
+  fixRef,
+  type FixResult,
+} from '../../../shared/botFix';
 import type { GitClient } from '../../services/GitClient';
 import type { Tracker } from '../../trackers/Tracker';
 import type { BotStore } from '../BotStore';
@@ -121,7 +127,7 @@ export async function openFix(
       source: branch,
       target: fix.branch,
       title: `Fix build ${fix.buildNumber}: ${fix.step}`,
-      description: `${fix.why}\n\nMade by a Shellie bot from the log of build ${fix.buildNumber} (${fix.pipeline}). Nothing was run: this pull request’s build is the proof.`,
+      description: `${plain(fix.why, FIX_LIMITS.why * 2)}\n\nMade by a Shellie bot from the log of build ${fix.buildNumber} (${fix.pipeline}). Nothing was run: this pull request’s build is the proof.`,
       workItemId: null,
       isDraft: false,
     });

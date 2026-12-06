@@ -14,6 +14,8 @@ export const FIX_LIMITS = {
   diff: 60_000,
   /** Fixes for one branch on one day. */
   perBranchPerDay: 2,
+  /** How far back the builds to try a bot on go, in days. */
+  tryDays: 30,
 } as const;
 
 /** Builds are numbered from 1 like work items and pull requests: a build is kept two billion up. */
@@ -113,3 +115,22 @@ export const fixSaid = (f: Pick<FixResult, 'commit' | 'state'>): string =>
           : f.state === 'stale'
             ? 'Fix went stale'
             : 'A fix waits for you';
+
+/**
+ * The model's words as they are shown in Shellie and written in a commit message: one line, no address, and
+ * nothing Azure DevOps would read as a work item, a pull request or a person. Not escaped: neither place reads
+ * markdown. What goes into a pull request's description is made plain there.
+ */
+export function fixText(text: string, max: number): string {
+  const flat = text
+    .replace(/\s+/g, ' ')
+    .replace(/[a-z][a-z0-9+.-]*:\/\/\S*/gi, '')
+    .replace(/mailto:\S*/gi, '')
+    .replace(/www\.\S*/gi, '')
+    .replace(/@/g, 'at ')
+    .replace(/#(?=\d)/g, '# ')
+    .replace(/!(?=\d)/g, '! ')
+    .replace(/ {2,}/g, ' ')
+    .trim();
+  return flat.length <= max ? flat : `${flat.slice(0, max - 1).trimEnd()}…`;
+}

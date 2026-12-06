@@ -467,6 +467,12 @@ describe('what the colleague does with a fix', () => {
   });
 
   it('opens a pull request for a main branch’s build', async () => {
+    agent = (work, out) => {
+      fixes(work, out);
+      report(out, {
+        why: 'The loop ran `tries < 2`, see #12 and http://evil.example/x @dries.',
+      });
+    };
     const f = await made({
       branch: 'main',
       prId: null,
@@ -489,10 +495,21 @@ describe('what the colleague does with a fix', () => {
         source: 'bot/ci-fix-31',
         target: 'main',
         title: 'Fix build 20261206.3: Run tests',
+        // In Azure DevOps the model's words are plain: no markup, no link, no mention.
+        description: expect.stringContaining(
+          'The loop ran \\`tries \\< 2\\`, see # 12 and at dries.',
+        ),
         isDraft: false,
         workItemId: null,
       }),
     ]);
+    // In Shellie and in the commit they are as written, less the address and what would link or mention.
+    expect(store.run('c1', f.runId)?.fix?.why).toBe(
+      'The loop ran `tries < 2`, see # 12 and at dries.',
+    );
+    expect(git(repo, 'show', '-s', '--format=%b', f.commit)).toContain(
+      'The loop ran `tries < 2`, see # 12 and at dries.',
+    );
     expect(store.run('c1', f.runId)?.fix).toMatchObject({
       state: 'opened',
       opened: 'https://ado.example/api/pullrequest/77',

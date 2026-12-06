@@ -10,24 +10,27 @@ export function FixDiff({ diff }: { diff: string }) {
   if (diff.trim() === '') return null;
   return (
     <pre className="fix-diff" aria-label="The change">
-      {diff.split('\n').map((line, i) => (
-        <span
-          // The lines of one diff never move.
-          key={i}
-          className={
-            line.startsWith('+') && !line.startsWith('+++')
-              ? 'fix-add'
-              : line.startsWith('-') && !line.startsWith('---')
-                ? 'fix-del'
-                : line.startsWith('@@') || line.startsWith('diff --git')
-                  ? 'fix-hunk'
-                  : undefined
-          }
-        >
-          {line}
-          {'\n'}
-        </span>
-      ))}
+      {diff
+        .replace(/\n+$/, '')
+        .split('\n')
+        .map((line, i) => (
+          <span
+            // The lines of one diff never move.
+            key={i}
+            className={
+              line.startsWith('+') && !line.startsWith('+++')
+                ? 'fix-add'
+                : line.startsWith('-') && !line.startsWith('---')
+                  ? 'fix-del'
+                  : line.startsWith('@@') || line.startsWith('diff --git')
+                    ? 'fix-hunk'
+                    : undefined
+            }
+          >
+            {line}
+            {'\n'}
+          </span>
+        ))}
     </pre>
   );
 }
