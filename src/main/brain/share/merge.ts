@@ -32,6 +32,7 @@ import {
   mergeState,
 } from './jsonMerge';
 
+import { KEEPER_FILE, mergeKeeperJson } from '../../../shared/botKeeper';
 import { mergeRunnersJson } from '../../bots/pages';
 
 type MergeResult = { merged: boolean; rerun: JobRef[]; notes: string[] };
@@ -173,6 +174,7 @@ const JSON_RULES: Record<string, JsonRule> = {
   'brain/shared.json': ({ ours, theirs }) =>
     mergeShared(SharedFactsSchema.parse(ours), SharedFactsSchema.parse(theirs)),
   'brain/bots.json': ({ ours, theirs }) => mergeRunnersJson(ours, theirs),
+  [KEEPER_FILE]: ({ ours, theirs }) => mergeKeeperJson(ours, theirs),
   'brain/members.json': ({ base, ours, theirs }) =>
     mergeMembers(
       MembersSchema.parse(ours),

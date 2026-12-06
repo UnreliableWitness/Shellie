@@ -31,6 +31,7 @@ const RunnersSchema = z.object({
 export type BotRunners = z.infer<typeof RunnersSchema>;
 const noRunners = (): BotRunners => ({ format: 1, runners: [] });
 
+export type BrainWriter = Writer;
 type Writer = {
   git: GitClient;
   person: { installId: string; name: string };
@@ -68,26 +69,28 @@ export async function listBots(
   );
 }
 
-/** Writes `rel` and commits it alone, as the person; no commit when nothing changed. Inside the brain's git queue. */
-async function commitFile(
+/** Writes the files and commits them alone, in one commit, as the person; no commit when nothing changed. Inside the brain's git queue. */
+export async function commitFiles(
   d: Writer,
   brainDir: string,
-  rel: string,
-  text: string,
+  files: { rel: string; text: string }[],
   message: string,
 ): Promise<void> {
   await withBrainGit(brainDir, async () => {
-    const file = path.join(brainDir, rel);
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    await fs.writeFile(file, text, 'utf8');
-    await d.git.run(brainDir, [...LITERAL, 'add', '--', rel]);
+    const rels = files.map((f) => f.rel);
+    for (const f of files) {
+      const file = path.join(brainDir, f.rel);
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(file, f.text, 'utf8');
+    }
+    await d.git.run(brainDir, [...LITERAL, 'add', '--', ...rels]);
     const staged = await d.git.run(brainDir, [
       ...LITERAL,
       'diff',
       '--cached',
       '--name-only',
       '--',
-      rel,
+      ...rels,
     ]);
     if (staged.trim() === '') return;
     await setCommitIdentity(d.git, brainDir, d.person.installId, d.person.name);
@@ -98,10 +101,17 @@ async function commitFile(
       '-m',
       message,
       '--',
-      rel,
+      ...rels,
     ]);
   });
 }
+const commitFile = (
+  d: Writer,
+  brainDir: string,
+  rel: string,
+  text: string,
+  message: string,
+): Promise<void> => commitFiles(d, brainDir, [{ rel, text }], message);
 
 export async function saveBot(
   d: Writer,
