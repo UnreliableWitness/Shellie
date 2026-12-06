@@ -39,7 +39,7 @@ import type {
   DreamView,
   DreamWait,
 } from './dreams';
-import type { BotsSettings } from './bots';
+import type { BotKind, BotsSettings } from './bots';
 import type {
   BotPick,
   BotRunLog,
@@ -47,6 +47,8 @@ import type {
   BotSaved,
   BotsView,
   BotTeam,
+  KeeperAnswer,
+  KeeperQuestionAnswer,
   BotTeamRun,
 } from './botView';
 import type {
@@ -1026,8 +1028,18 @@ export type Channels = {
   'bot:get': { args: [connectionId: string]; result: BotsView };
   /** What every computer's bots did, from Azure DevOps; fails when Azure DevOps cannot be asked. */
   'bot:team': { args: [connectionId: string]; result: BotTeam };
-  /** Adds the Triage bot to the project's brain with Shellie's job text. */
-  'bot:add': { args: [connectionId: string]; result: void };
+  /** Adds a bot of a kind (Triage when left out) to the project's brain with Shellie's job text. */
+  'bot:add': { args: [connectionId: string, kind?: BotKind]; result: void };
+  /** A colleague's answer to a Brain keeper's proposal: accepting changes the brain page. */
+  'bot:proposal': {
+    args: [connectionId: string, id: string, answer: KeeperAnswer];
+    result: 'ok' | 'answered' | 'stale';
+  };
+  /** An answer to a Brain keeper's question, or setting it aside. */
+  'bot:question': {
+    args: [connectionId: string, id: string, answer: KeeperQuestionAnswer];
+    result: 'ok' | 'answered';
+  };
   'bot:saveJob': {
     args: [connectionId: string, botId: string, job: string];
     result: void;

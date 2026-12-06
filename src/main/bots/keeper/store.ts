@@ -90,7 +90,7 @@ export function noteRun(
  * could point anywhere on this disk), and the file, when it is there, is a plain file under exactly that name (on
  * macOS and Windows another case opens the same file, and git would then refuse the commit).
  */
-async function safePage(
+export async function safePage(
   brainDir: string,
   page: string,
 ): Promise<{ file: string; now: string | null } | null> {
@@ -118,6 +118,33 @@ async function safePage(
   }
   const file = path.join(brainDir, page);
   return { file, now: await fs.readFile(file, 'utf8') };
+}
+
+/** A colleague answers a question, or sets it aside. The first answer stands. */
+export function answerQuestion(
+  d: BrainWriter,
+  brainDir: string,
+  o: { id: string; at: string; answer: string | null },
+): Promise<'ok' | 'answered'> {
+  return commitMade<'ok' | 'answered'>(d, brainDir, async () => {
+    const file = await readKeeper(brainDir);
+    const q = file.questions.find((x) => x.id === o.id);
+    if (!q || q.state !== 'open') return { change: null, result: 'answered' };
+    const answer = o.answer?.trim() ?? '';
+    q.state = answer ? 'answered' : 'dismissed';
+    q.answered = {
+      by: d.person.name,
+      at: o.at,
+      ...(answer ? { answer } : {}),
+    };
+    return {
+      change: {
+        files: [{ rel: KEEPER_FILE, text: text(file) }],
+        message: BOT_KEEPER_MESSAGE,
+      },
+      result: 'ok',
+    };
+  });
 }
 
 export type AnswerResult =

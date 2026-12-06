@@ -5,6 +5,8 @@ import type {
   BotRunRow,
   BotsView,
   BotTeam,
+  KeeperProposalView,
+  KeeperQuestionView,
 } from '../../shared/botView';
 
 export const MODEL = 'opencode/glm-5.3';
@@ -37,6 +39,81 @@ export const botRow = (over: Partial<BotRunRow> = {}): BotRunRow => ({
   size: 'm',
   risk: 'high',
   feedback: null,
+  keeper: null,
+  ...over,
+});
+
+/** The Brain keeper, a week in: it checked seven closed items here and proposed two changes. */
+export const keeperCard = (over: Partial<BotCard> = {}): BotCard => ({
+  bot: {
+    id: 'keeper',
+    name: 'Brain keeper',
+    kind: 'keeper',
+    since: '2026-12-03T09:00:00.000Z',
+    job: BOT_KINDS.keeper.defaultJob,
+  },
+  creature: 'snail',
+  state: 'on',
+  changed: { by: 'Dries Hoebeke', at: '2026-12-03T09:00:00.000Z' },
+  week: { posted: 7, failed: 0, highRisk: 0, tokens: 212_000, eur: 0.4 },
+  keeper: {
+    checked: 7,
+    proposed: 2,
+    covered: 4,
+    asked: 1,
+    accepted: 3,
+    declined: 1,
+  },
+  ...over,
+});
+
+export const keeperProposal = (
+  over: Partial<KeeperProposalView> = {},
+): KeeperProposalView => ({
+  id: 'p1',
+  itemId: 402,
+  itemTitle: 'Reorder a past order',
+  prs: [318],
+  page: 'wiki/orders.md',
+  pageTitle: 'Orders',
+  section: 'Reordering',
+  before:
+    'A customer can order a past order again. Reordering copies every line of the past order into a new one.',
+  after:
+    'A customer can order a past order again. Reordering copies only the lines that can still be ordered into a new one. Lines of discontinued products are left out, and the customer sees which ones before confirming.',
+  why: 'Decided on the customer call of 3 December and built in pull request 318; the page still says every line is copied.',
+  evidence: [
+    {
+      kind: 'item',
+      by: 'Tom Maes',
+      quote:
+        'We agreed: only lines that are still orderable are copied, and we show what was left out.',
+    },
+    { kind: 'pr', id: 318 },
+    { kind: 'file', repo: 'shop', file: 'src/reorder.ts', lines: [4, 7] },
+  ],
+  by: 'Anna Peeters',
+  at: '2026-12-05T14:20:00.000Z',
+  state: 'open',
+  answered: null,
+  itemUrl: 'https://dev.azure.com/fenix/Fenix/_workitems/edit/402',
+  fits: true,
+  ...over,
+});
+
+export const keeperQuestion = (
+  over: Partial<KeeperQuestionView> = {},
+): KeeperQuestionView => ({
+  id: 'q1',
+  itemId: 396,
+  itemTitle: 'Invoices for quotes that were never ordered',
+  question:
+    'Does a quote that was never ordered keep its prices when the price list changes?',
+  by: 'Bram Claes',
+  at: '2026-12-04T11:05:00.000Z',
+  state: 'open',
+  answered: null,
+  itemUrl: 'https://dev.azure.com/fenix/Fenix/_workitems/edit/396',
   ...over,
 });
 
@@ -103,6 +180,10 @@ export const botsView = (over: Partial<BotsView> = {}): BotsView => ({
   usage: { tokens: 41_200, limit: { kind: 'tokens', perDay: 500_000 } },
   runs: [botRow()],
   signedInAs: 'Dries Hoebeke',
+  addable: ['keeper'],
+  proposals: [],
+  questions: [],
+  keeperUnreadable: false,
   ...over,
 });
 

@@ -5,6 +5,7 @@ import {
   claudeModelOf,
   isBotModel,
   BotsSettingsSchema,
+  type BotKind,
   type BotPage,
   type BotsAll,
   type BotsSettings,
@@ -27,6 +28,11 @@ import {
   type BotsView,
   type BotTeam,
 } from '../../shared/botView';
+import {
+  applyProposal,
+  emptyKeeper,
+  type KeeperFile,
+} from '../../shared/botKeeper';
 import type { DreamUsage } from '../../shared/dreams';
 import type { Handlers } from '../../shared/ipc';
 import type { Connection } from '../../shared/types';
@@ -34,6 +40,12 @@ import type { BotItem } from '../services/AdoClient';
 import type { GitClient } from '../services/GitClient';
 import type { Tracker } from '../trackers/Tracker';
 import type { BotRun, BotStore } from './BotStore';
+import {
+  answerProposal,
+  answerQuestion,
+  readKeeper,
+  safePage,
+} from './keeper/store';
 import { listBots, readRunners, saveBot, setRunner } from './pages';
 import { hasPrice } from '../dreams/limit';
 import { stepOf } from './progress';
@@ -118,6 +130,7 @@ const rowOf = (r: BotRun): BotRunRow => ({
   size: r.report?.size ?? null,
   risk: r.report?.risk ?? null,
   feedback: r.feedback,
+  keeper: r.keeper?.result ?? null,
 });
 
 const detailOf = (r: BotRun, read: string[]): BotRunDetail => ({
@@ -230,12 +243,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     dir: string,
     s: BotsSettings,
     bot: BotPage,
+    keeper: KeeperFile,
   ): Promise<BotCard> => {
     const since = d.now() - WEEK_MS;
     const mine = d.store
       .runs(project)
       .filter((r) => r.botId === bot.id && Date.parse(r.startedAt) >= since);
     const posted = mine.filter((r) => r.outcome === 'posted');
+    const came = (...to: string[]) =>
+      posted.filter((r) => r.keeper && to.includes(r.keeper.result)).length;
     const eur = mine.reduce<number | null>(
       (sum, r) => (r.eur === null ? sum : (sum ?? 0) + r.eur),
       null,
@@ -252,6 +268,20 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         tokens: mine.reduce((sum, r) => sum + (r.tokens ?? 0), 0),
         eur,
       },
+      ...(bot.kind === 'keeper'
+        ? {
+            keeper: {
+              checked: posted.length,
+              proposed: came('proposal'),
+              covered: came('nothing', 'skipped', 'duplicate'),
+              asked: came('question'),
+              accepted: keeper.proposals.filter((p) => p.state === 'accepted')
+                .length,
+              declined: keeper.proposals.filter((p) => p.state === 'declined')
+                .length,
+            },
+          }
+        : {}),
     };
   };
 
@@ -276,6 +306,28 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const s = settingsOf(project);
     const { brain, bots, broken } = await pagesOf(project);
     const runners = brain ? (await readRunners(brain.dir)).runners : [];
+    // A keeper file a newer Shellie wrote is shown as nothing, and said so.
+    const keeper = brain
+      ? await readKeeper(brain.dir).catch(() => null)
+      : emptyKeeper();
+    const file = keeper ?? emptyKeeper();
+    const proposals = brain
+      ? await Promise.all(
+          file.proposals
+            .filter((p) => p.state === 'open')
+            .map(async (p) => {
+              const page = await safePage(brain.dir, p.page).catch(() => null);
+              return {
+                ...p,
+                pageTitle:
+                  (page?.now && /^#\s+(.+)$/m.exec(page.now)?.[1].trim()) ||
+                  null,
+                itemUrl: urlOf(c, p.itemId),
+                fits: page !== null && applyProposal(page.now, p) !== 'stale',
+              };
+            }),
+        )
+      : [];
     const running = runningOf(project);
     const asked = tries.get(project);
     return {
@@ -294,7 +346,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       off: d.store.setup(project).off,
       broken,
       bots: brain
-        ? await Promise.all(bots.map((b) => cardOf(project, brain.dir, s, b)))
+        ? await Promise.all(
+            bots.map((b) => cardOf(project, brain.dir, s, b, file)),
+          )
         : [],
       runners: runners.map((r) => ({
         name: r.name,
@@ -308,6 +362,18 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       usage: { tokens: d.usage(project).tokens, limit: s.limit },
       runs: d.store.runs(project).slice(0, RUNS_SHOWN).map(rowOf),
       signedInAs: c.user,
+      addable: brain
+        ? (Object.keys(BOT_KINDS) as BotKind[]).filter(
+            (k) =>
+              !bots.some((b) => b.kind === k) &&
+              !broken.some((b) => b.id === k),
+          )
+        : [],
+      proposals,
+      questions: file.questions
+        .filter((q) => q.state === 'open')
+        .map((q) => ({ ...q, itemUrl: urlOf(c, q.itemId) })),
+      keeperUnreadable: keeper === null,
     };
   };
 
@@ -375,24 +441,69 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       };
     },
 
-    'bot:add': async (project) => {
+    'bot:add': async (project, kind = 'triage') => {
       const c = connectionOf(project);
+      if (typeof kind !== 'string' || !Object.hasOwn(BOT_KINDS, kind))
+        throw new Error(BOT_REFUSALS.kind);
       const { brain, bots, broken } = await pagesOf(project);
       if (!brain) throw new Error(BOT_REFUSALS.brain);
+      // One bot per kind, under the kind's own name as its id.
       if (
-        bots.some((b) => b.kind === 'triage') ||
-        broken.some((b) => b.id === 'triage')
+        bots.some((b) => b.kind === kind || b.id === kind) ||
+        broken.some((b) => b.id === kind)
       )
         throw new Error(BOT_REFUSALS.exists);
       await saveBot(writer(c), brain.dir, {
-        id: 'triage',
-        name: BOT_KINDS.triage.name,
-        kind: 'triage',
+        id: kind,
+        name: BOT_KINDS[kind].name,
+        kind,
         since: new Date(d.now()).toISOString(),
-        job: BOT_KINDS.triage.defaultJob,
+        job: BOT_KINDS[kind].defaultJob,
       });
       d.afterBrainCommit(brain.id);
       d.changed();
+    },
+
+    'bot:proposal': async (project, id, answer) => {
+      const c = connectionOf(project);
+      const brain = d.brainOf(project);
+      if (!brain) throw new Error(BOT_REFUSALS.brain);
+      const a = (answer ?? {}) as {
+        accept?: unknown;
+        after?: unknown;
+        reason?: unknown;
+      };
+      const result = await answerProposal(writer(c), brain.dir, {
+        id: String(id),
+        accept: a.accept === true,
+        at: new Date(d.now()).toISOString(),
+        ...(typeof a.after === 'string' ? { after: a.after } : {}),
+        ...(typeof a.reason === 'string'
+          ? { reason: a.reason.slice(0, 300) }
+          : {}),
+      });
+      // The answer, and an accepted page, go to the colleagues with the brain's next sync.
+      if (result === 'ok') d.afterBrainCommit(brain.id);
+      d.changed();
+      return result;
+    },
+
+    'bot:question': async (project, id, answer) => {
+      const c = connectionOf(project);
+      const brain = d.brainOf(project);
+      if (!brain) throw new Error(BOT_REFUSALS.brain);
+      const said =
+        answer && 'answer' in answer && typeof answer.answer === 'string'
+          ? answer.answer.slice(0, 2000)
+          : null;
+      const result = await answerQuestion(writer(c), brain.dir, {
+        id: String(id),
+        at: new Date(d.now()).toISOString(),
+        answer: said,
+      });
+      if (result === 'ok') d.afterBrainCommit(brain.id);
+      d.changed();
+      return result;
     },
 
     'bot:saveJob': async (project, botId, job) => {
@@ -704,6 +815,8 @@ const BOT_CHANNELS = [
   'bot:get',
   'bot:team',
   'bot:add',
+  'bot:proposal',
+  'bot:question',
   'bot:saveJob',
   'bot:test',
   'bot:save',

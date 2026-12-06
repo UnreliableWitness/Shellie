@@ -5,6 +5,7 @@ import { api } from '../api';
 import { BotAvatar } from '../components/bots/BotAvatar';
 import { ItemId, RiskTags } from '../components/bots/BotBits';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
+import { KEEPER_SAID, KeeperWaiting } from '../components/bots/KeeperCards';
 import { outcomeWords } from '../components/bots/botWords';
 import { useBotActions } from '../components/bots/useBotActions';
 import { useBotsState } from '../components/bots/useBots';
@@ -91,8 +92,14 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
         </span>
       </div>
       <div className="bot-rail-row">
-        <span className="bot-rail-label">Posts as</span>
-        <span>Whoever&rsquo;s computer ran it, and the comment says so</span>
+        <span className="bot-rail-label">
+          {keeper ? 'Proposes as' : 'Posts as'}
+        </span>
+        <span>
+          {keeper
+            ? 'Whoever’s computer ran it; the proposal names them, and the tag is set in their name'
+            : 'Whoever’s computer ran it, and the comment says so'}
+        </span>
       </div>
     </>
   );
@@ -166,13 +173,15 @@ export function BotScreen({ botId }: { botId: string }) {
         }
         commands={
           <>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => go({ kind: 'bot-try', botId: b.id })}
-            >
-              Try it on an item
-            </button>
+            {b.kind === 'triage' && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => go({ kind: 'bot-try', botId: b.id })}
+              >
+                Try it on an item
+              </button>
+            )}
             {draft === null && (
               <button
                 type="button"
@@ -341,11 +350,23 @@ export function BotScreen({ botId }: { botId: string }) {
               <span className="bot-rail-label">
                 This week, on this computer
               </span>
-              <span>
-                {plural(w.posted, 'comment')} posted
-                {w.failed > 0 && ` · ${w.failed} failed`}
-                {w.highRisk > 0 && ` · ${w.highRisk} rated high risk`}
-              </span>
+              {card.keeper ? (
+                <span>
+                  {plural(card.keeper.checked, 'closed item')} checked
+                  {card.keeper.proposed > 0 &&
+                    ` · ${card.keeper.proposed} proposed`}
+                  {card.keeper.asked > 0 && ` · ${card.keeper.asked} asked`}
+                  {card.keeper.covered > 0 &&
+                    ` · ${card.keeper.covered} already in the brain`}
+                  {w.failed > 0 && ` · ${w.failed} failed`}
+                </span>
+              ) : (
+                <span>
+                  {plural(w.posted, 'comment')} posted
+                  {w.failed > 0 && ` · ${w.failed} failed`}
+                  {w.highRisk > 0 && ` · ${w.highRisk} rated high risk`}
+                </span>
+              )}
               {w.tokens > 0 && (
                 <span className="muted small">
                   {compact(w.tokens)} tokens
@@ -353,8 +374,29 @@ export function BotScreen({ botId }: { botId: string }) {
                 </span>
               )}
             </div>
+            {card.keeper && card.keeper.accepted + card.keeper.declined > 0 && (
+              <div className="bot-rail-row">
+                <span className="bot-rail-label">The team&rsquo;s answers</span>
+                <span>
+                  {card.keeper.accepted} accepted · {card.keeper.declined}{' '}
+                  declined
+                </span>
+              </div>
+            )}
           </aside>
         </div>
+        {b.kind === 'keeper' &&
+          (view.proposals.length > 0 ||
+            view.questions.length > 0 ||
+            view.keeperUnreadable) && (
+            <section
+              aria-label="Waiting for an answer"
+              className="bots-section"
+            >
+              <h2 className="home-band-title">Waiting for an answer</h2>
+              <KeeperWaiting project={project} view={view} />
+            </section>
+          )}
         <section aria-label="Latest" className="bots-section">
           <h2 className="home-band-title">Latest on this computer</h2>
           {runs.length === 0 ? (
@@ -374,8 +416,14 @@ export function BotScreen({ botId }: { botId: string }) {
                     <ItemId id={r.itemId} /> {r.itemTitle}
                   </span>
                   <span className="bot-said">
-                    {r.outcome !== 'posted' && (
-                      <span className="muted">{outcomeWords(r)}</span>
+                    {r.outcome !== 'posted' ? (
+                      <span className="muted">
+                        {r.outcome === 'running' && b.kind === 'keeper'
+                          ? 'Reading…'
+                          : outcomeWords(r)}
+                      </span>
+                    ) : (
+                      r.keeper && <span>{KEEPER_SAID[r.keeper]}</span>
                     )}
                     <RiskTags size={r.size} risk={r.risk} />
                   </span>

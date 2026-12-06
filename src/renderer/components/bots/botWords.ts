@@ -105,6 +105,17 @@ export function navMark(
     };
   if (waitingForYou(v).length > 0)
     return { kind: 'wait', text: '', note: 'something waits for you' };
+  // A proposal waits for any colleague, also one whose computer runs no bots.
+  const asks = v.proposals.length + v.questions.length;
+  if (asks > 0)
+    return {
+      kind: 'wait',
+      text: '',
+      note:
+        v.questions.length === 0
+          ? `${plural(asks, 'proposal')} for the brain ${asks === 1 ? 'waits' : 'wait'} for an answer`
+          : `${asks} from the Brain keeper wait for an answer`,
+    };
   if (v.bots.length > 0 && !v.settings.enabled)
     return { kind: 'off', text: 'Off here', note: 'off on this computer' };
   return null;
@@ -259,7 +270,10 @@ export function nowLine(v: BotsView, team: BotTeam | null): BotLine {
     };
   return {
     tone: 'calm',
-    text: 'Nothing new to triage.',
+    // "To triage" only while Triage is the whole crew.
+    text: v.bots.some((b) => b.bot.kind !== 'triage')
+      ? 'Nothing new for the bots.'
+      : 'Nothing new to triage.',
     sub: 'This computer looks every five minutes.',
   };
 }
@@ -353,6 +367,26 @@ export function weekWords(w: BotsView['bots'][number]['week']): string {
     w.highRisk > 0 ? `${w.highRisk} rated high risk` : null,
     w.failed > 0 ? `${w.failed} failed` : null,
     w.tokens > 0 ? `${compact(w.tokens)} tokens` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** A Brain keeper's week on its card: what it checked here, and what the team answered so far. */
+export function keeperWeekWords(
+  k: NonNullable<BotsView['bots'][number]['keeper']>,
+): string {
+  const answers =
+    k.accepted + k.declined > 0
+      ? `${k.accepted} accepted, ${k.declined} declined so far`
+      : null;
+  if (k.checked === 0) return answers ?? 'Nothing on this computer this week';
+  return [
+    `${plural(k.checked, 'closed item')} this week on this computer`,
+    k.proposed > 0 ? `${k.proposed} proposed` : null,
+    k.asked > 0 ? `${k.asked} asked` : null,
+    k.covered > 0 ? `${k.covered} already in the brain` : null,
+    answers,
   ]
     .filter(Boolean)
     .join(' · ');

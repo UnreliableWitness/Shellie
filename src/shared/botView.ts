@@ -1,4 +1,11 @@
-import type { BotCreature, BotLimit, BotPage, BotsSettings } from './bots';
+import type { KeeperProposal, KeeperQuestion } from './botKeeper';
+import type {
+  BotCreature,
+  BotKind,
+  BotLimit,
+  BotPage,
+  BotsSettings,
+} from './bots';
 import type { BotReport } from './bots';
 import type { BotRisk, BotSize } from './botTags';
 
@@ -37,7 +44,40 @@ export type BotCard = {
     tokens: number;
     eur: number | null;
   };
+  /** A Brain keeper's numbers: the week on this computer, and the team's answers as the brain has them. */
+  keeper?: {
+    checked: number;
+    proposed: number;
+    /** Items the brain already covered, or that had nothing left to read. */
+    covered: number;
+    asked: number;
+    accepted: number;
+    declined: number;
+  };
 };
+
+/** What a Brain keeper's run came to. */
+export type KeeperResult =
+  | 'skipped'
+  | 'nothing'
+  | 'proposal'
+  | 'question'
+  | 'duplicate';
+
+/** A proposal that waits for an answer, with what the card needs beside it. */
+export type KeeperProposalView = KeeperProposal & {
+  pageTitle: string | null;
+  itemUrl: string;
+  /** Whether the change still fits the page as it is now; when not, it can only be declined. */
+  fits: boolean;
+};
+export type KeeperQuestionView = KeeperQuestion & { itemUrl: string };
+
+/** A colleague's answer to a proposal or a question. */
+export type KeeperAnswer =
+  | { accept: true; after?: string }
+  | { accept: false; reason?: string };
+export type KeeperQuestionAnswer = { answer: string } | { dismiss: true };
 
 export type BotOutcome =
   | 'running'
@@ -61,6 +101,8 @@ export type BotRunRow = {
   size: BotSize | null;
   risk: BotRisk | null;
   feedback: { right: boolean; note: string } | null;
+  /** A Brain keeper's run: what it came to; null for another bot's, or while it runs. */
+  keeper: KeeperResult | null;
 };
 
 /** One run with everything kept of it. Nothing of this leaves the computer. */
@@ -114,6 +156,13 @@ export type BotsView = {
   runs: BotRunRow[];
   /** Whose name a comment from this computer carries. */
   signedInAs: string | null;
+  /** The kinds of bot the project does not have yet. */
+  addable: BotKind[];
+  /** What the Brain keeper proposes and asks, still open, oldest first. Any colleague may answer. */
+  proposals: KeeperProposalView[];
+  questions: KeeperQuestionView[];
+  /** The keeper's file in the brain was written by a newer Shellie: this one shows and runs no keeper work. */
+  keeperUnreadable: boolean;
 };
 
 /** What Azure DevOps shows of every computer's bot work (`bot:team`). */
@@ -182,7 +231,8 @@ export const BOT_REFUSALS = {
   model: 'Test the model first',
   brain: 'This project has no brain yet',
   none: 'The project has no bots yet',
-  exists: 'The project already has a Triage bot',
+  exists: 'The project already has that bot',
+  kind: 'That is not a bot this Shellie knows',
   emptyJob: 'The job cannot be empty',
   gone: 'That bot is not in the brain',
   notStarted: 'Bots have not started yet; try again in a moment',
