@@ -1,0 +1,161 @@
+import { z } from 'zod';
+
+/**
+ * What the Brain keeper keeps in the brain (`brain/keeper.json`), so every colleague's Shellie has it: the pull
+ * requests a run has read (one reading each, whichever computer), and its proposals with their answers. One file
+ * with one merge rule: two computers that write it at once never lose each other's lines.
+ */
+export const KEEPER_FILE = 'brain/keeper.json';
+
+const EvidenceSchema = z.discriminatedUnion('kind', [
+  /** The work item itself, or a comment on it: who said it and the words. */
+  z.object({
+    kind: z.literal('item'),
+    by: z.string().nullable(),
+    quote: z.string(),
+  }),
+  z.object({ kind: z.literal('pr'), id: z.number().int() }),
+  z.object({
+    kind: z.literal('file'),
+    repo: z.string(),
+    file: z.string(),
+    lines: z.tuple([z.number().int(), z.number().int()]).optional(),
+  }),
+]);
+export type KeeperEvidence = z.infer<typeof EvidenceSchema>;
+
+const ProposalSchema = z.object({
+  id: z.string(),
+  /** The closed work item it came from, and the pull requests that run read. */
+  itemId: z.number().int(),
+  itemTitle: z.string(),
+  prs: z.array(z.number().int()),
+  /** The brain page, `wiki/<file>.md`; `before` empty means the page is new. */
+  page: z.string(),
+  /** The heading the change is under, as the page has it; null for a new page or text before the first heading. */
+  section: z.string().nullable(),
+  before: z.string(),
+  after: z.string(),
+  why: z.string(),
+  evidence: z.array(EvidenceSchema),
+  /** Whose computer ran the keeper, and when. */
+  by: z.string(),
+  at: z.string(),
+  state: z.enum(['open', 'accepted', 'declined']),
+  answered: z
+    .object({ by: z.string(), at: z.string(), reason: z.string().optional() })
+    .nullable(),
+});
+export type KeeperProposal = z.infer<typeof ProposalSchema>;
+
+export const KeeperFileSchema = z.object({
+  format: z.literal(1),
+  /** Pull requests a run has read, by id: which item's run, and when. */
+  prs: z.record(
+    z.string(),
+    z.object({ item: z.number().int(), at: z.string() }),
+  ),
+  proposals: z.array(ProposalSchema),
+});
+export type KeeperFile = z.infer<typeof KeeperFileSchema>;
+
+export const emptyKeeper = (): KeeperFile => ({
+  format: 1,
+  prs: {},
+  proposals: [],
+});
+
+/** A side that is not a keeper file counts as empty. */
+export const keeperOf = (v: unknown): KeeperFile =>
+  KeeperFileSchema.safeParse(v).data ?? emptyKeeper();
+
+const earlier = (a: string, b: string) => Date.parse(a) <= Date.parse(b);
+
+/**
+ * Both sides' lines. A pull request read on both sides keeps the earlier reading. A proposal answered on one side
+ * is answered; answered on both, the first answer stands (so of two colleagues who answer at once, one wins and
+ * both computers agree which). Sorted, so two computers write the same file.
+ */
+export function mergeKeeper(ours: KeeperFile, theirs: KeeperFile): KeeperFile {
+  const prs: KeeperFile['prs'] = {};
+  for (const side of [ours, theirs])
+    for (const [id, r] of Object.entries(side.prs)) {
+      const have = prs[id];
+      if (!have || !earlier(have.at, r.at)) prs[id] = r;
+    }
+  const byId = new Map<string, KeeperProposal>();
+  for (const p of [...ours.proposals, ...theirs.proposals]) {
+    const have = byId.get(p.id);
+    if (!have) byId.set(p.id, p);
+    else if (!have.answered && p.answered) byId.set(p.id, p);
+    else if (
+      have.answered &&
+      p.answered &&
+      !earlier(have.answered.at, p.answered.at)
+    )
+      byId.set(p.id, p);
+  }
+  return {
+    format: 1,
+    prs: Object.fromEntries(
+      Object.entries(prs).sort(([a], [b]) => Number(a) - Number(b)),
+    ),
+    proposals: [...byId.values()].sort(
+      (a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id),
+    ),
+  };
+}
+
+/** `mergeKeeper` for the brain's merge. */
+export const mergeKeeperJson = (ours: unknown, theirs: unknown): KeeperFile =>
+  mergeKeeper(keeperOf(ours), keeperOf(theirs));
+
+const sameText = (a: string | null, b: string | null) =>
+  (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase();
+
+/**
+ * Whether an open proposal already changes the same section of the same page from the same source (the item, or a
+ * pull request both runs read). The safety net behind the claim and the record, which sync with a delay.
+ */
+export function isDuplicate(
+  file: KeeperFile,
+  p: Pick<KeeperProposal, 'page' | 'section' | 'itemId' | 'prs'>,
+): boolean {
+  return file.proposals.some(
+    (x) =>
+      x.state === 'open' &&
+      sameText(x.page, p.page) &&
+      sameText(x.section, p.section) &&
+      (x.itemId === p.itemId || x.prs.some((id) => p.prs.includes(id))),
+  );
+}
+
+/** How often `needle` occurs in `text`. */
+export function occurrences(text: string, needle: string): number {
+  if (needle === '') return 0;
+  let n = 0;
+  for (
+    let at = text.indexOf(needle);
+    at >= 0;
+    at = text.indexOf(needle, at + needle.length)
+  )
+    n += 1;
+  return n;
+}
+
+/**
+ * The page with the proposal applied; `stale` when it no longer fits: the page changed since the run (`before` is
+ * not there exactly once), or a page the proposal meant to add is there now. Never applied blindly.
+ */
+export function applyProposal(
+  /** The page as it is now; null when it does not exist. */
+  page: string | null,
+  p: Pick<KeeperProposal, 'before' | 'after'>,
+): { text: string } | 'stale' {
+  if (p.before === '')
+    return page === null
+      ? { text: p.after.endsWith('\n') ? p.after : `${p.after}\n` }
+      : 'stale';
+  if (page === null || occurrences(page, p.before) !== 1) return 'stale';
+  return { text: page.replace(p.before, () => p.after) };
+}
