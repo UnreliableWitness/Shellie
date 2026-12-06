@@ -14,6 +14,7 @@ import { api } from '../api';
 import { defaultBrainAgent } from '../brainAgent';
 import { BotAvatar } from '../components/bots/BotAvatar';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
+import { mayWords } from '../components/bots/botWords';
 import { botError, useBotActions } from '../components/bots/useBotActions';
 import { useBotsState } from '../components/bots/useBots';
 import { LimitStep } from '../components/dreams/LimitStep';
@@ -155,6 +156,8 @@ function Setup({
       }),
     );
   const mine = view.bots.filter((b) => b.state !== 'off-here');
+  // A keeper has no try yet.
+  const tryable = mine.find((b) => b.bot.kind !== 'keeper');
   const name = view.signedInAs ?? 'you';
   const ready = tested && view.brain !== null && mine.length > 0;
   const missing = !view.brain
@@ -361,7 +364,7 @@ function Setup({
               <p>
                 What a bot posts from this computer is posted as{' '}
                 <strong>{name}</strong> in Azure DevOps. The comment says it is
-                from a bot: &ldquo;Triage, by Shellie&rdquo;.
+                from a bot, and which: &ldquo;Triage, by Shellie&rdquo;.
               </p>
               <p className="muted small">
                 What a run costs is kept on this computer, with the work item it
@@ -379,12 +382,8 @@ function Setup({
                 <BotAvatar creature={b.creature} size={40} />
                 <div className="bot-panel-words">
                   <strong>{b.bot.name}</strong>
-                  <span>
-                    May read the brain, the repositories and work items.
-                  </span>
-                  <span>
-                    May write one comment and three tags on a new work item.
-                  </span>
+                  <span>{mayWords(b.bot).reads}</span>
+                  <span>{mayWords(b.bot).writes}</span>
                   <button
                     type="button"
                     className="link"
@@ -451,16 +450,16 @@ function Setup({
                   >
                     Switch on
                   </button>
-                  {mine[0] && (
+                  {tryable && (
                     <button
                       type="button"
                       className="btn"
                       disabled={!tested}
                       onClick={() =>
-                        go({ kind: 'bot-try', botId: mine[0].bot.id })
+                        go({ kind: 'bot-try', botId: tryable.bot.id })
                       }
                     >
-                      Try {mine[0].bot.name} first
+                      Try {tryable.bot.name} first
                     </button>
                   )}
                 </div>

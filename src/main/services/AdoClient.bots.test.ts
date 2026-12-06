@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { customTags } from '../../shared/botTags';
 import { startAdoServer, type AdoServer } from '../test-helpers/adoServer';
 import {
   AdoClient,
@@ -181,6 +182,23 @@ describe('what a Triage bot looks at', () => {
   it('asks for claims', () => {
     expect(buildStaleClaimWiql(SINCE)).toBe(
       "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.State] NOT IN ('Closed', 'Removed', 'Done', 'Resolved') AND [System.CreatedDate] >= '2026-12-05T09:00:00.000Z' AND [System.Tags] CONTAINS 'triaging' ORDER BY [System.ChangedDate] ASC",
+    );
+  });
+  it('asks with the tags of the bot that looks', () => {
+    const tags = customTags('scope-guard');
+    expect(buildBotLookWiql(SINCE, [], tags)).toContain(
+      "AND NOT [System.Tags] CONTAINS 'scope-guard-checked' AND NOT [System.Tags] CONTAINS 'scope-guard-checking' AND NOT [System.Tags] CONTAINS 'scope-guard-check-failed' ORDER BY",
+    );
+    expect(buildBotLookWiql(SINCE, [], tags)).not.toContain('triag');
+    expect(buildStaleClaimWiql(SINCE, tags)).toContain(
+      "[System.Tags] CONTAINS 'scope-guard-checking' ORDER BY",
+    );
+    expect(buildKeeperLookWiql(SINCE, [], tags)).toContain(
+      "NOT [System.Tags] CONTAINS 'scope-guard-checked'",
+    );
+    expect(buildKeeperLookWiql(SINCE, [], tags)).not.toContain('brain-check');
+    expect(buildStaleKeeperClaimWiql(SINCE, tags)).toContain(
+      "[System.Tags] CONTAINS 'scope-guard-checking' ORDER BY",
     );
   });
   it('leaves out the items a computer is skipping', () => {

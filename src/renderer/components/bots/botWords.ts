@@ -1,4 +1,5 @@
-import { botAgentOf } from '../../../shared/bots';
+import { blocksOf, botAgentOf, type BotPage } from '../../../shared/bots';
+import type { CustomResult } from '../../../shared/botCustom';
 import type { BotsView, BotTeam } from '../../../shared/botView';
 import { compact, hhmm, plural } from '../../format';
 
@@ -125,14 +126,17 @@ export function navMark(
 export function nowLine(v: BotsView, team: BotTeam | null): BotLine {
   if (v.running) {
     const r = v.running;
-    const name = v.bots.find((b) => b.bot.id === r.botId)?.bot.name ?? 'Triage';
+    const bot = v.bots.find((b) => b.bot.id === r.botId)?.bot;
+    const name = bot?.name ?? 'Triage';
     const since = r.startedAt ? `since ${hhmm(r.startedAt)}` : undefined;
     return {
       tone: 'work',
       text:
         r.kind === 'try'
           ? `Trying ${name} on ${item(r.itemId)}`
-          : `Triaging ${item(r.itemId)}`,
+          : bot?.kind === 'custom'
+            ? `${name} is reading ${item(r.itemId)}`
+            : `Triaging ${item(r.itemId)}`,
       sub: r.step ?? since,
       action: { kind: 'stop', label: 'Stop' },
     };
@@ -393,14 +397,22 @@ export function keeperWeekWords(
 }
 
 /** How a run ended, for a row. */
+/** What a posted run of a bot made of blocks came to, in a few words. */
+export function customSaid(c: CustomResult): string {
+  if (c.nothing) return 'Nothing to say';
+  return c.tags.length > 0 ? `Tagged ${c.tags.join(', ')}` : 'Commented';
+}
+
 export function outcomeWords(r: {
   outcome: BotsView['runs'][number]['outcome'];
   reason: string | null;
   draft?: boolean;
+  /** The bot is Triage; any other bot reads. */
+  triage?: boolean;
 }): string {
   switch (r.outcome) {
     case 'running':
-      return 'Triaging…';
+      return r.triage === false ? 'Reading…' : 'Triaging…';
     case 'posted':
       return 'Posted';
     case 'tried':
@@ -412,4 +424,39 @@ export function outcomeWords(r: {
     case 'failed':
       return r.reason ?? 'Failed';
   }
+}
+
+const READ_NAMES = {
+  brain: 'the brain',
+  repos: 'the repositories',
+  'work-items': 'work items',
+  'pull-requests': 'merged pull requests',
+} as const;
+const listed = (names: string[]) =>
+  names.length < 2
+    ? names.join('')
+    : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+
+/** What a bot may read and write, a sentence each, for the list a colleague ticks. */
+export function mayWords(bot: Pick<BotPage, 'kind' | 'blocks'>): {
+  reads: string;
+  writes: string;
+} {
+  const b = blocksOf(bot);
+  const on = `on a ${b.starts === 'new-work-item' ? 'new' : 'closed'} work item`;
+  const comment = b.writes.includes('comment');
+  const tags = `its tags (${b.tags.join(', ')})`;
+  return {
+    reads: `May read ${listed(b.reads.map((r) => READ_NAMES[r]))}.`,
+    writes:
+      bot.kind === 'keeper'
+        ? `May keep one proposal or question in the brain, and set one tag ${on}.`
+        : bot.kind === 'triage'
+          ? `May write one comment and three tags ${on}.`
+          : comment && b.tags.length > 0
+            ? `May write one comment and set ${tags} ${on}.`
+            : comment
+              ? `May write one comment ${on}.`
+              : `May set ${tags} ${on}.`,
+  };
 }

@@ -1,12 +1,7 @@
+import type { CustomResult } from './botCustom';
 import type { BotDraft } from './botAsk';
 import type { KeeperProposal, KeeperQuestion } from './botKeeper';
-import type {
-  BotCreature,
-  BotKind,
-  BotLimit,
-  BotPage,
-  BotsSettings,
-} from './bots';
+import type { BotCreature, BotLimit, BotPage, BotsSettings } from './bots';
 import type { BotReport } from './bots';
 import type { BotRisk, BotSize } from './botTags';
 
@@ -109,6 +104,8 @@ export type BotRunRow = {
   feedback: { right: boolean; note: string } | null;
   /** A Brain keeper's run: what it came to; null for another bot's, or while it runs. */
   keeper: KeeperResult | null;
+  /** A run of a bot made of blocks: whether it had nothing to say, and the tags of its own it set; else null. */
+  custom: CustomResult | null;
   /** A try with a draft of the bot: what it said is not the team's bot's, and it cannot be posted. */
   draft: boolean;
 };
@@ -173,8 +170,8 @@ export type BotsView = {
   runs: BotRunRow[];
   /** Whose name a comment from this computer carries. */
   signedInAs: string | null;
-  /** The kinds of bot the project does not have yet. */
-  addable: BotKind[];
+  /** The ready-made bots (`READY_BOTS`) the project does not have yet, by id. */
+  addable: string[];
   /** What the Brain keeper proposes and asks, still open, oldest first. Any colleague may answer. */
   proposals: KeeperProposalView[];
   questions: KeeperQuestionView[];

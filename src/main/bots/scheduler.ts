@@ -1,5 +1,6 @@
 import type { BotWait } from '../../shared/botView';
 import {
+  blocksOf,
   botsOf,
   waitingForTick,
   type BotPage,
@@ -7,6 +8,7 @@ import {
   type BotsAll,
   type BotsSettings,
 } from '../../shared/bots';
+import { BOT_TAGS, customTags } from '../../shared/botTags';
 import type { Tracker } from '../trackers/Tracker';
 import type { BotStore } from './BotStore';
 
@@ -92,7 +94,13 @@ export type BotSchedulerDeps = {
   listBots: (brainDir: string) => Promise<BotPageRead[]>;
   tracker: (
     connectionId: string,
-  ) => Pick<Tracker, 'botCandidates' | 'staleBotClaims'> | null;
+  ) => Pick<
+    Tracker,
+    | 'botCandidates'
+    | 'staleBotClaims'
+    | 'keeperCandidates'
+    | 'staleKeeperClaims'
+  > | null;
   modelKnown: (model: string) => boolean;
   hasRoom: (connectionId: string) => boolean;
   agentWorking: () => boolean;
@@ -108,6 +116,9 @@ export type BotSchedulerDeps = {
     skip: number[];
     staleBefore: string;
   }) => Promise<{ itemId: number; takeOver: boolean }[]>;
+  /** One run of a bot made of blocks, and a try of one. */
+  custom: (job: TriageJob) => Promise<TriageResult>;
+  tryCustom: (job: TriageJob) => Promise<TriageResult>;
   tryItem: (job: TriageJob) => Promise<TriageResult>;
   releaseOwnClaims: (o: {
     project: string;
@@ -237,16 +248,30 @@ export function startBotScheduler(d: BotSchedulerDeps) {
           queue.push(...found.map((q) => ({ ...q, botId: bot.id })));
           continue;
         }
-        const fresh = await tracker.botCandidates(
-          info.adoProject,
-          bot.since,
-          skip,
-        );
-        const stale = await tracker.staleBotClaims(
-          info.adoProject,
-          bot.since,
-          staleBefore,
-        );
+        // Triage's tags, or the bot's own; new items, or closed ones for a bot that starts there.
+        const tags = bot.kind === 'custom' ? customTags(bot.id) : BOT_TAGS;
+        const closed = blocksOf(bot).starts === 'closed-work-item';
+        const fresh = closed
+          ? await tracker.keeperCandidates(
+              info.adoProject,
+              bot.since,
+              skip,
+              tags,
+            )
+          : await tracker.botCandidates(info.adoProject, bot.since, skip, tags);
+        const stale = closed
+          ? await tracker.staleKeeperClaims(
+              info.adoProject,
+              bot.since,
+              staleBefore,
+              tags,
+            )
+          : await tracker.staleBotClaims(
+              info.adoProject,
+              bot.since,
+              staleBefore,
+              tags,
+            );
         queue.push(
           ...fresh.map((i) => ({
             itemId: i.id,
@@ -279,7 +304,13 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     setStatus(project, { wait: 'running', broken });
     let result: TriageResult;
     try {
-      result = await (bot.kind === 'keeper' ? d.keeper : d.triage)({
+      result = await (
+        bot.kind === 'keeper'
+          ? d.keeper
+          : bot.kind === 'custom'
+            ? d.custom
+            : d.triage
+      )({
         project,
         adoProject: info.adoProject,
         bot,
@@ -436,15 +467,15 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         const { info, bots } = await pages(project);
         const bot = bots.find((b) => b.id === botId);
         if (!info || !bot) throw new Error('That bot is not in the brain');
-        // A try is a Triage's run without the post; a keeper has no such run yet.
-        if (bot.kind !== 'triage')
+        // A try is a run without the post; a keeper has no such run yet.
+        if (bot.kind === 'keeper')
           throw new Error('This bot cannot be tried on an item yet');
         const model = botsOf(d.settings(), project).model;
         if (!model) throw new Error('Choose a model first');
         const abort = new AbortController();
         current = { project, itemId, abort, isTry: true };
         d.changed();
-        return d.tryItem({
+        return (bot.kind === 'custom' ? d.tryCustom : d.tryItem)({
           project,
           adoProject: info.adoProject,
           bot: draft ? { ...bot, ...draft } : bot,

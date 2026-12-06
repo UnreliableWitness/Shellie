@@ -1,4 +1,4 @@
-import { BOT_KINDS, botGrant, defaultBots } from '../../shared/bots';
+import { BOT_KINDS, botGrant, defaultBots, readyBot } from '../../shared/bots';
 import type {
   BotCard,
   BotRunDetail,
@@ -41,6 +41,7 @@ export const botRow = (over: Partial<BotRunRow> = {}): BotRunRow => ({
   risk: 'high',
   feedback: null,
   keeper: null,
+  custom: null,
   draft: false,
   ...over,
 });
@@ -69,6 +70,28 @@ export const keeperCard = (over: Partial<BotCard> = {}): BotCard => ({
   },
   ...over,
 });
+
+/** Scope guard, the first bot made of blocks: added from the ready-made ones, ticked here. */
+export const guardCard = (over: Partial<BotCard> = {}): BotCard => {
+  const ready = readyBot('scope-guard');
+  if (!ready?.blocks) throw new Error('Scope guard is not ready-made');
+  return {
+    bot: {
+      id: ready.id,
+      name: ready.name,
+      kind: 'custom',
+      since: '2026-12-06T09:00:00.000Z',
+      job: ready.job,
+      blocks: ready.blocks,
+    },
+    draft: null,
+    creature: ready.blocks.creature,
+    state: 'on',
+    changed: { by: 'Dries Hoebeke', at: '2026-12-06T09:00:00.000Z' },
+    week: { posted: 3, failed: 0, highRisk: 0, tokens: 52_000, eur: 0.1 },
+    ...over,
+  };
+};
 
 export const keeperProposal = (
   over: Partial<KeeperProposalView> = {},

@@ -1,11 +1,12 @@
 import {
-  BOT_KINDS,
+  blocksOf,
   botGrant,
   botsOf,
   claudeModelOf,
   isBotModel,
+  READY_BOTS,
+  readyBot,
   BotsSettingsSchema,
-  type BotKind,
   type BotPage,
   type BotsAll,
   type BotsSettings,
@@ -25,10 +26,13 @@ import {
 import { isTriageComment } from '../../shared/botComment';
 import {
   BOT_TAGS,
+  customTags,
   hasTag,
+  KEEPER_TAGS,
   riskOf,
   sizeOf,
-  withoutFailed,
+  tagOps,
+  type KindTags,
 } from '../../shared/botTags';
 import {
   BOT_REFUSALS,
@@ -151,6 +155,7 @@ const rowOf = (r: BotRun): BotRunRow => ({
   risk: r.report?.risk ?? null,
   feedback: r.feedback,
   keeper: r.keeper?.result ?? null,
+  custom: r.custom ?? null,
   draft: r.draft === true,
 });
 
@@ -170,7 +175,7 @@ const stateOf = (s: BotsSettings, b: BotPage): BotCardState =>
     ? 'not-on'
     : s.off.includes(b.id)
       ? 'off-here'
-      : s.accepted[b.id] !== botGrant(b.kind)
+      : s.accepted[b.id] !== botGrant(b)
         ? 'needs-tick'
         : 'on';
 
@@ -353,7 +358,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
             asks: draft.asks,
           }
         : null,
-      creature: BOT_KINDS[bot.kind].creature,
+      creature: blocksOf(bot).creature,
       state: stateOf(s, bot),
       changed: await lastChange(dir, bot.id),
       week: {
@@ -472,12 +477,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       usage: { tokens: d.usage(project).tokens, limit: s.limit },
       runs: d.store.runs(project).slice(0, RUNS_SHOWN).map(rowOf),
       signedInAs: c.user,
+      // A ready-made bot is offered until the project has it: by its id, and for the two kinds by their kind.
       addable: brain
-        ? (Object.keys(BOT_KINDS) as BotKind[]).filter(
-            (k) =>
-              !bots.some((b) => b.kind === k) &&
-              !broken.some((b) => b.id === k),
-          )
+        ? READY_BOTS.filter(
+            (r) =>
+              !bots.some(
+                (b) =>
+                  b.id === r.id || (r.kind !== 'custom' && b.kind === r.kind),
+              ) && !broken.some((b) => b.id === r.id),
+          ).map((r) => r.id)
         : [],
       proposals,
       questions: file.questions
@@ -487,15 +495,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     };
   };
 
-  const pickOf = (i: BotItem): BotPick => ({
+  const pickOf = (i: BotItem, tags: KindTags = BOT_TAGS): BotPick => ({
     id: i.id,
     title: i.title,
     type: i.type,
-    state: hasTag(i.tags, BOT_TAGS.claim)
+    state: hasTag(i.tags, tags.claim)
       ? 'claimed'
-      : hasTag(i.tags, BOT_TAGS.done)
+      : hasTag(i.tags, tags.done)
         ? 'triaged'
-        : hasTag(i.tags, BOT_TAGS.failed)
+        : hasTag(i.tags, tags.failed)
           ? 'left'
           : 'new',
     changedAt: i.changedDate,
@@ -503,6 +511,21 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     size: sizeOf(i.tags),
     risk: riskOf(i.tags),
   });
+
+  /** The three tags of a bot of the project: its own for a bot made of blocks, Triage's otherwise. */
+  const tagsOfBot = async (
+    project: string,
+    botId: unknown,
+  ): Promise<KindTags> => {
+    if (typeof botId !== 'string') return BOT_TAGS;
+    const { bots } = await pagesOf(project);
+    const bot = bots.find((b) => b.id === botId);
+    return bot?.kind === 'custom'
+      ? customTags(bot.id)
+      : bot?.kind === 'keeper'
+        ? KEEPER_TAGS
+        : BOT_TAGS;
+  };
 
   const handlers: BotHandlers = {
     'bot:get': getView,
@@ -551,24 +574,29 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       };
     },
 
-    'bot:add': async (project, kind = 'triage') => {
+    'bot:add': async (project, which = 'triage') => {
       const c = connectionOf(project);
-      if (typeof kind !== 'string' || !Object.hasOwn(BOT_KINDS, kind))
-        throw new Error(BOT_REFUSALS.kind);
+      const ready = typeof which === 'string' ? readyBot(which) : undefined;
+      if (!ready) throw new Error(BOT_REFUSALS.kind);
       const { brain, bots, broken } = await pagesOf(project);
       if (!brain) throw new Error(BOT_REFUSALS.brain);
-      // One bot per kind, under the kind's own name as its id.
+      // One of each: under its own id, and for Triage and the Brain keeper one per kind.
       if (
-        bots.some((b) => b.kind === kind || b.id === kind) ||
-        broken.some((b) => b.id === kind)
+        bots.some(
+          (b) =>
+            b.id === ready.id ||
+            (ready.kind !== 'custom' && b.kind === ready.kind),
+        ) ||
+        broken.some((b) => b.id === ready.id)
       )
         throw new Error(BOT_REFUSALS.exists);
       await saveBot(writer(c), brain.dir, {
-        id: kind,
-        name: BOT_KINDS[kind].name,
-        kind,
+        id: ready.id,
+        name: ready.name,
+        kind: ready.kind,
         since: new Date(d.now()).toISOString(),
-        job: BOT_KINDS[kind].defaultJob,
+        job: ready.job,
+        ...(ready.blocks ? { blocks: ready.blocks } : {}),
       });
       d.afterBrainCommit(brain.id);
       d.changed();
@@ -692,7 +720,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           ...Object.fromEntries(
             bots
               .filter((b) => !s.off.includes(b.id))
-              .map((b) => [b.id, botGrant(b.kind)]),
+              .map((b) => [b.id, botGrant(b)]),
           ),
         },
       }));
@@ -711,7 +739,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       if (!bot) throw new Error(BOT_REFUSALS.gone);
       return update(project, (s) => ({
         ...s,
-        accepted: { ...s.accepted, [bot.id]: botGrant(bot.kind) },
+        accepted: { ...s.accepted, [bot.id]: botGrant(bot) },
       }));
     },
 
@@ -755,9 +783,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       }));
     },
 
-    'bot:items': async (project, query) => {
+    'bot:items': async (project, query, botId) => {
       const c = connectionOf(project);
       const t = trackerOf(project);
+      const tags = await tagsOfBot(project, botId);
+      const pick = (i: BotItem) => pickOf(i, tags);
       const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
       const recent = await t.recentItems(c.project, RECENT);
       const number = /^#?(\d{1,9})$/.exec(q);
@@ -766,7 +796,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         const found =
           recent.find((i) => i.id === id) ??
           (await t.itemForBot(c.project, id).catch(() => null));
-        return found ? [pickOf(found)] : [];
+        return found ? [pick(found)] : [];
       }
       const words = q.split(/\s+/).filter(Boolean);
       return recent
@@ -775,7 +805,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           return words.every((w) => title.includes(w));
         })
         .slice(0, 30)
-        .map(pickOf);
+        .map(pick);
     },
 
     'bot:ask': async (project, botId, askText, quoteText) => {
@@ -862,7 +892,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
                   root: path.join(d.botsDir, project, 'ask'),
                 },
                 {
-                  kind: bot.kind,
+                  blocks: blocksOf(bot),
                   now,
                   ask,
                   quote,
@@ -1076,15 +1106,16 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       d.changed();
     },
 
-    'bot:retry': async (project, itemId) => {
+    'bot:retry': async (project, itemId, botId) => {
       const c = connectionOf(project);
       const t = trackerOf(project);
+      const tags = await tagsOfBot(project, botId);
       const item = await t.itemForBot(c.project, itemId);
-      if (item && hasTag(item.tags, BOT_TAGS.failed)) {
+      if (item && hasTag(item.tags, tags.failed)) {
         const r = await t.updateItemTags(
           item.id,
           item.rev,
-          withoutFailed(item.tags),
+          tagOps(tags).withoutFailed(item.tags),
         );
         if (r === 'moved')
           throw new Error('The item changed just now; try again');

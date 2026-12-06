@@ -2,13 +2,14 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { blocksOf } from '../../../shared/bots';
 import { BotCallFailed } from '../opencodeBot';
 import { askBot, ASK_TIMEOUT_MS, type AskCall } from './askBot';
 import { askPrompt, type AskAbout } from './prompt';
 
 const now = { name: 'Triage', job: 'Rate every new item.\n\nBe brief.' };
 const about: AskAbout = {
-  kind: 'triage',
+  blocks: blocksOf({ kind: 'triage' }),
   now,
   ask: 'Also name the customer',
   quote: 'Be brief.',
@@ -47,7 +48,11 @@ describe('askPrompt', () => {
     expect(prompt).toContain(
       'It may write one comment on the work item, its own tags on the work item.',
     );
-    const keeper = askPrompt({ ...about, kind: 'keeper', out: '/o' });
+    const keeper = askPrompt({
+      ...about,
+      blocks: blocksOf({ kind: 'keeper' }),
+      out: '/o',
+    });
     expect(keeper).toContain('This bot starts when a work item is closed.');
     expect(keeper).toContain('one proposed change to a brain page');
   });

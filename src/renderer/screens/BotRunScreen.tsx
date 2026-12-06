@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { BOT_SIGNATURE, botModelLabel } from '../../shared/bots';
+import { customTags } from '../../shared/botTags';
 import { riskOf, sizeOf } from '../../shared/botTags';
 import type { BotRunLog, BotRunView, BotTeamRun } from '../../shared/botView';
 import { api } from '../api';
@@ -7,7 +8,11 @@ import { ItemId, RiskTags } from '../components/bots/BotBits';
 import { BotComment } from '../components/bots/BotComment';
 import { BotBack } from '../components/bots/BotsLoading';
 import { KEEPER_SAID } from '../components/bots/KeeperCards';
-import { outcomeWords, shellieOf } from '../components/bots/botWords';
+import {
+  customSaid,
+  outcomeWords,
+  shellieOf,
+} from '../components/bots/botWords';
 import { botError } from '../components/bots/useBotActions';
 import { PageHeader } from '../components/ui';
 import { compact, dateTime, duration, eur, plural } from '../format';
@@ -212,11 +217,14 @@ function OwnRun({
     );
   const { run, itemUrl } = s.value;
   const rep = run.report;
+  const custom = run.custom;
+  // A custom bot's own mark, beside the tags it chose.
+  const mark = customTags(run.botId).done;
   const took = run.endedAt ? duration(run.startedAt, run.endedAt) : null;
   const facts = [
     run.outcome === 'posted'
-      ? `Triaged ${dateTime(run.endedAt ?? run.startedAt)} on this computer`
-      : `${outcomeWords(run)} · ${dateTime(run.startedAt)} on this computer`,
+      ? `${custom ? 'Checked' : 'Triaged'} ${dateTime(run.endedAt ?? run.startedAt)} on this computer`
+      : `${outcomeWords({ ...run, triage: !custom && !run.keeper })} · ${dateTime(run.startedAt)} on this computer`,
     botModelLabel(run.model),
     run.tokens ? `${compact(run.tokens)} tokens` : null,
     run.eur !== null ? eur(run.eur) : null,
@@ -251,17 +259,37 @@ function OwnRun({
                     <span className="muted small">
                       {run.posted ? 'Tags added' : 'Tags it would add'}
                     </span>
-                    <span className="tag tag-muted">triaged</span>
-                    <RiskTags
-                      size={rep?.size ?? null}
-                      risk={rep?.risk ?? null}
-                    />
+                    {custom ? (
+                      [mark, ...custom.tags].map((t) => (
+                        <span key={t} className="tag tag-muted">
+                          {t}
+                        </span>
+                      ))
+                    ) : (
+                      <>
+                        <span className="tag tag-muted">triaged</span>
+                        <RiskTags
+                          size={rep?.size ?? null}
+                          risk={rep?.risk ?? null}
+                        />
+                      </>
+                    )}
                     {!run.posted && (
                       <span className="tag tag-muted">Nothing was posted</span>
                     )}
                   </div>
                 </div>
               </>
+            ) : custom &&
+              (run.outcome === 'posted' || run.outcome === 'tried') ? (
+              <div className="card bot-failed" role="status">
+                <strong>{customSaid(custom)}</strong>
+                <span className="muted">
+                  {run.posted
+                    ? `No comment was written. The work item got ${[mark, ...custom.tags].join(', ')} and is not looked at again.`
+                    : `Nothing was posted. It would add ${[mark, ...custom.tags].join(', ')}.`}
+                </span>
+              </div>
             ) : run.keeper && run.outcome === 'posted' ? (
               <div className="card bot-failed" role="status">
                 <strong>{KEEPER_SAID[run.keeper]}</strong>
@@ -312,6 +340,12 @@ function OwnRun({
                     open.
                     {rep.dropped > 0 &&
                       ` ${plural(rep.dropped, 'claim')} it could not open ${rep.dropped === 1 ? 'was' : 'were'} left out.`}
+                  </span>
+                ) : custom ? (
+                  <span className="muted small">
+                    {custom.nothing
+                      ? 'It had nothing to say.'
+                      : 'What it points at is in the comment: only pages, files and work items Shellie could open are kept there.'}
                   </span>
                 ) : (
                   <span className="muted small">Nothing was kept.</span>

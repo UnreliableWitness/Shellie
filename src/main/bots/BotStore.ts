@@ -12,7 +12,7 @@ const RunSchema = z.object({
   id: z.string(),
   botId: z.string(),
   /** The bot's kind; a run from before kinds were kept is a Triage's. */
-  kind: z.enum(['triage', 'keeper']).optional(),
+  kind: z.enum(['triage', 'keeper', 'custom']).optional(),
   itemId: z.number().int(),
   itemTitle: z.string(),
   startedAt: z.string(),
@@ -53,6 +53,10 @@ const RunSchema = z.object({
       /** The proposal or question in the brain's keeper file. */
       ref: z.string().nullable(),
     })
+    .optional(),
+  /** What a run of a bot made of blocks came to: nothing to say, or the tags of its own it set (or would set). */
+  custom: z
+    .object({ nothing: z.boolean(), tags: z.array(z.string()) })
     .optional(),
   /** The comment as it was, or would be, posted. */
   comment: z.string().nullable(),
