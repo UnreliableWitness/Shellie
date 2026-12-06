@@ -217,12 +217,13 @@ describe('a bot made of blocks', () => {
   });
 
   it('a block this Shellie does not have needs a newer Shellie', () => {
-    for (const over of [
+    const newer: Record<string, string | null>[] = [
       { starts: 'pull-request' },
       { reads: 'brain, work-items, build-log' },
       { writes: 'comment, fields' },
       { creature: 'whale' },
-    ])
+    ];
+    for (const over of newer)
       expect(read(over)).toEqual({
         ok: false,
         id: 'scope-guard',
@@ -231,7 +232,7 @@ describe('a bot made of blocks', () => {
   });
 
   it('a page that breaks a rule is never run', () => {
-    for (const over of [
+    const broken: Record<string, string | null>[] = [
       { starts: null },
       { reads: 'brain' },
       { writes: '' },
@@ -241,7 +242,8 @@ describe('a bot made of blocks', () => {
       { creature: null },
       { tags: 'Scope In' },
       { tags: Array.from({ length: 13 }, (_, i) => `t${i}`).join(', ') },
-    ])
+    ];
+    for (const over of broken)
       expect(read(over)).toMatchObject({ ok: false, reason: 'unreadable' });
     expect(read({}, 'a-bot-with-a-very-long-id')).toMatchObject({
       ok: false,
@@ -296,7 +298,8 @@ describe('a bot made of blocks', () => {
       'custom:new-work-item|brain,work-items|comment,tags|scope-in,scope-out',
     );
     const blocks = b.blocks!;
-    expect(botGrant({ ...b, name: 'Other', job: 'Other.' })).toBe(grant);
+    const renamed: BotPage = { ...b, name: 'Other', job: 'Other.' };
+    expect(botGrant(renamed)).toBe(grant);
     expect(botGrant({ ...b, blocks: { ...blocks, creature: 'crab' } })).toBe(
       grant,
     );
