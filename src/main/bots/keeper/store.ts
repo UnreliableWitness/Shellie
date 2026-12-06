@@ -7,6 +7,7 @@ import {
   keeperOf,
   type KeeperFile,
   type KeeperProposal,
+  type KeeperQuestion,
 } from '../../../shared/botKeeper';
 import {
   BOT_COMMIT_PREFIX,
@@ -29,7 +30,7 @@ export async function readKeeper(brainDir: string): Promise<KeeperFile> {
 const text = (file: KeeperFile) => `${JSON.stringify(file, null, 2)}\n`;
 
 /**
- * Notes what a run did: the pull requests it read, and its proposal if it made one. A proposal that is already
+ * Notes what a run did: the pull requests it read, and its proposal or question if it made one. A proposal that is already
  * there in other words (same section, same source) is not stored again; the pull requests are noted all the same.
  */
 export async function noteRun(
@@ -40,18 +41,21 @@ export async function noteRun(
     prs: number[];
     at: string;
     proposal: KeeperProposal | null;
+    question?: KeeperQuestion | null;
   },
 ): Promise<'stored' | 'duplicate' | 'noted'> {
   const file = await readKeeper(brainDir);
   for (const id of o.prs) file.prs[String(id)] ??= { item: o.itemId, at: o.at };
   const duplicate = o.proposal !== null && isDuplicate(file, o.proposal);
   if (o.proposal && !duplicate) file.proposals.push(o.proposal);
+  if (o.question) file.questions.push(o.question);
   await commitFiles(
     d,
     brainDir,
     [{ rel: KEEPER_FILE, text: text(file) }],
     BOT_KEEPER_MESSAGE,
   );
+  if (o.question) return 'stored';
   return o.proposal === null ? 'noted' : duplicate ? 'duplicate' : 'stored';
 }
 

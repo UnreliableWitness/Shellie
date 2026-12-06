@@ -86,6 +86,16 @@ const ProjectSchema = z.object({
     .default({ failures: 0, lastAt: null, off: null }),
   lastLook: z.number().nullable().default(null),
   /**
+   * The closed items the Brain keeper looked at here and left alone, untouched: everything closed before `mark`,
+   * and the items in `passed` (id to closed date) from `mark` on.
+   */
+  keeper: z
+    .object({
+      mark: z.string().nullable(),
+      passed: z.record(z.string(), z.string()),
+    })
+    .default({ mark: null, passed: {} }),
+  /**
    * What the project's runs reported themselves on one day (Claude Code's do), counted as each run ends. Apart from the runs, which keep
    * only the newest and lose a try that is thrown away. (OpenCode's use is read from OpenCode's own database.)
    */
@@ -143,6 +153,16 @@ export class BotStore {
       mutate(f.projects[project]);
     });
     for (const fn of this.listeners) fn();
+  }
+
+  keeperPassed(project: string): Project['keeper'] {
+    return this.project(project)?.keeper ?? { mark: null, passed: {} };
+  }
+
+  setKeeperPassed(project: string, keeper: Project['keeper']): Promise<void> {
+    return this.write(project, (p) => {
+      p.keeper = keeper;
+    });
   }
 
   private iso(): string {

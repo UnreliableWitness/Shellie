@@ -141,6 +141,12 @@ describe('a report said instead of written', () => {
   it('is found in the text OpenCode or Claude Code printed, fenced or bare', () => {
     expect(reportSaid(opencode(fenced))).toEqual(report);
     expect(reportSaid(claude(fenced))).toEqual(report);
+    // Another kind's report is known by what that kind says it holds.
+    const nothing = '{"result":"nothing"}';
+    expect(reportSaid(opencode(nothing))).toBeNull();
+    expect(reportSaid(opencode(nothing), (r) => 'result' in r)).toEqual({
+      result: 'nothing',
+    });
     expect(reportSaid(opencode(JSON.stringify(report)))).toEqual(report);
     expect(
       reportSaid(JSON.stringify({ type: 'result', result: fenced })),

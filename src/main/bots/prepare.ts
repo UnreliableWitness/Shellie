@@ -4,7 +4,7 @@ import path from 'node:path';
 import { workItemSection } from '../../shared/naming';
 import type { WorkItemDetails } from '../../shared/types';
 import { unattendedConfig } from '../dreams/dreamGit';
-import type { BotItem } from '../services/AdoClient';
+import type { BotItem, ItemPullRequest } from '../services/AdoClient';
 import type { GitClient } from '../services/GitClient';
 
 /**
@@ -13,6 +13,7 @@ import type { GitClient } from '../services/GitClient';
  *   <root>/work/item.md          the item, as a task's agent gets it
  *   <root>/work/items.md         the project's recent items, one line each
  *   <root>/work/brain/           index.md and wiki/**.md, copied
+ *   <root>/work/prs/<id>.md      a Brain keeper's run only: each merged pull request with what it changed
  *   <root>/work/repos/<name>/    each repo at its fetched base branch (a detached worktree, kept between runs)
  *   <root>/out/                  empty; the only place the agent may write (beside `work`, never inside it)
  *
@@ -26,6 +27,10 @@ export type RunFolder = {
   /** What the person should know: a repo that was left out or could not be fetched. */
   notes: string[];
   hasPage: (page: string) => boolean;
+  /** A brain page's text as the agent got it; null when there is no such page. */
+  pageText: (page: string) => string | null;
+  /** The pull requests whose file is there. */
+  prs: number[];
   pageTitle: (page: string) => string;
   /** The file's line count; null when it is not a file inside that repo. */
   fileLines: (repo: string, file: string) => number | null;
@@ -40,6 +45,9 @@ const limited = { timeoutMs: GIT_TIMEOUT_MS };
 
 /** Files bigger than this are not counted line by line; any line range is taken as it is. */
 const COUNT_MAX_BYTES = 5 * 1024 * 1024;
+
+/** A pull request's change is cut at this many characters: the agent reads the files for the rest. */
+export const PR_DIFF_MAX = 60_000;
 
 const cfg = (config: string[]) => config.flatMap((c) => ['-c', c]);
 
@@ -155,6 +163,46 @@ function titleOf(file: string, fallback: string): string {
   return fallback;
 }
 
+/**
+ * What a merged pull request changed, from whichever of the project's repos has both commits; null when none has
+ * (the repo is not on this computer, or the commits were not fetched).
+ */
+async function prDiff(
+  git: Git,
+  repoPaths: string[],
+  pr: ItemPullRequest,
+): Promise<string | null> {
+  if (!pr.base || !pr.head) return null;
+  for (const repo of repoPaths) {
+    if (!(await sha(git, repo, pr.base)) || !(await sha(git, repo, pr.head)))
+      continue;
+    const diff = await git
+      .run(
+        repo,
+        [
+          'diff',
+          '--no-color',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--stat-width=120',
+          '--stat',
+          '--patch',
+          pr.base,
+          pr.head,
+        ],
+        limited,
+      )
+      .catch(() => null);
+    if (diff === null) continue;
+    // A fence of four backticks holds the diff: a longer run in it would end the fence early.
+    const safe = diff.replaceAll('````', '` ` ` `');
+    return safe.length > PR_DIFF_MAX
+      ? `${safe.slice(0, PR_DIFF_MAX)}\n[cut here: the change is longer; read the files in repos/ for the rest]`
+      : safe.trimEnd();
+  }
+  return null;
+}
+
 export async function prepareRun(
   d: { git: Git; baseBranch: (repo: { path: string }) => Promise<string> },
   o: {
@@ -165,6 +213,8 @@ export async function prepareRun(
     brainDir: string;
     repos: { name: string; path: string }[];
     recent: BotItem[];
+    /** A Brain keeper's run: the merged pull requests to lay beside the item. */
+    prs?: ItemPullRequest[];
     /** Sleep, quit or Stop: no further repo is placed. */
     signal?: AbortSignal;
   },
@@ -253,6 +303,42 @@ export async function prepareRun(
         await d.git.run(owner, ['worktree', 'prune']).catch(() => undefined);
     }
 
+  const prs: number[] = [];
+  if (o.prs && o.prs.length > 0) {
+    const dir = path.join(work, 'prs');
+    await fsp.mkdir(dir, { recursive: true });
+    for (const pr of o.prs) {
+      if (o.signal?.aborted) throw new Error('stopped');
+      const diff = await prDiff(d.git, [...paths.values()], pr);
+      if (diff === null)
+        notes.push(
+          `What pull request ${pr.id} changed could not be read on this computer`,
+        );
+      await fsp.writeFile(
+        path.join(dir, `${pr.id}.md`),
+        `# Pull request ${pr.id}: ${cell(pr.title)}
+
+Repository: ${cell(pr.repo)}
+
+## Description
+
+${pr.description.trim() || '(none)'}
+
+## What it changed
+
+${
+  diff === null
+    ? 'The change could not be read here. Go by the title, the description and the code as it is now.'
+    : `\`\`\`\`diff
+${diff}
+\`\`\`\``
+}
+`,
+      );
+      prs.push(pr.id);
+    }
+  }
+
   const itemIds = new Set(o.recent.map((i) => i.id));
   const page = (p: string) => {
     const real = p.toLowerCase().endsWith('.md') ? inside(brain, p) : null;
@@ -264,6 +350,11 @@ export async function prepareRun(
     repos: placed,
     notes,
     hasPage: (p) => page(p) !== null,
+    pageText: (p) => {
+      const real = page(p);
+      return real ? fs.readFileSync(real, 'utf8') : null;
+    },
+    prs,
     pageTitle: (p) => {
       const real = page(p);
       const name = path.posix.basename(p, '.md');

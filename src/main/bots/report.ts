@@ -145,9 +145,13 @@ function saidIn(line: string): string[] {
 /**
  * The report when a printed line holds it as text: some models say the report in their last message and never write
  * the file (seen 2026-12-06 with a GLM model on OpenCode). It is checked like a written one, so it earns no more trust.
- * Null when the line holds no object with a size and a risk.
+ * Null when the line holds no object that `is` a report (Triage's: one with a size and a risk).
  */
-export function reportSaid(line: string): unknown {
+export function reportSaid(
+  line: string,
+  is: (r: Record<string, unknown>) => boolean = (r) =>
+    'size' in r && 'risk' in r,
+): unknown {
   for (const said of saidIn(line)) {
     const fenced = /```(?:json)?\s*\n([\s\S]*?)```/.exec(said)?.[1];
     const from = said.indexOf('{');
@@ -159,7 +163,7 @@ export function reportSaid(line: string): unknown {
       if (!candidate) continue;
       try {
         const r = obj(JSON.parse(candidate));
-        if (r && 'size' in r && 'risk' in r) return r;
+        if (r && is(r)) return r;
       } catch {
         // Not JSON: the next candidate.
       }
