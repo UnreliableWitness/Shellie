@@ -140,9 +140,9 @@ export function BotMakeScreen() {
               crew until you add it.
             </p>
             <p className="muted small">
-              A bot starts on a new or a closed work item, reads the brain, the
-              code and work items, and writes one comment or its own tags. It
-              cannot change code, fields or state.
+              A bot starts on a work item, a pull request or a failed build. It
+              writes a comment, its own tags, or a fix that waits for you, and
+              never changes fields or state.
             </p>
             <BotAsk
               project={project}
@@ -150,6 +150,12 @@ export function BotMakeScreen() {
               card={card}
               scope={jobText}
               label="What should it do?"
+              sendLabel="Draft it"
+              examples={[
+                'Find duplicates of open items',
+                'Flag items without acceptance criteria',
+                'Review pull requests for missing tests',
+              ]}
             />
           </div>
         )}

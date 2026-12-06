@@ -28,6 +28,9 @@ const item = itemName;
 /** "Anna's Shellie", or "A colleague's Shellie" when Azure DevOps does not say who. */
 export const shellieOf = (by: string | null): string =>
   by ? `${by.split(' ')[0]}’s Shellie` : 'A colleague’s Shellie';
+/** Whose computer did something: one name for it on every bot screen. */
+export const computerOf = (by: string | null): string =>
+  by ? `${by.split(' ')[0]}’s computer` : 'A colleague’s computer';
 
 /** Whether this computer takes work for the project when there is some. */
 export const takesWork = (v: BotsView): boolean =>
@@ -103,7 +106,7 @@ export function navMark(
     return {
       kind: 'work',
       text: 'Working',
-      note: `working on ${item(v.running.itemId)}`,
+      note: `working on ${item(v.running.itemId, v.running.itemTitle)}`,
     };
   if (waitingForYou(v).length > 0)
     return { kind: 'wait', text: '', note: 'something waits for you' };
@@ -140,9 +143,9 @@ export function nowLine(v: BotsView, team: BotTeam | null): BotLine {
       tone: 'work',
       text:
         r.kind === 'try'
-          ? `Trying ${name} on ${item(r.itemId)}`
+          ? `Trying ${name} on ${item(r.itemId, r.itemTitle)}`
           : bot?.kind === 'custom'
-            ? `${name} is reading ${item(r.itemId)}`
+            ? `${name} is reading ${item(r.itemId, r.itemTitle)}`
             : `Triaging ${item(r.itemId)}`,
       sub: r.step ?? since,
       action: { kind: 'stop', label: 'Stop' },
@@ -264,7 +267,7 @@ export function nowLine(v: BotsView, team: BotTeam | null): BotLine {
   if (claim)
     return {
       tone: 'calm',
-      text: `${shellieOf(claim.by)} is triaging ${item(claim.itemId)}`,
+      text: `${computerOf(claim.by)} is triaging ${item(claim.itemId)}`,
       sub: `since ${hhmm(claim.since)} · nothing for you to do`,
     };
   if (v.brain && !v.brain.shared)
@@ -369,12 +372,29 @@ export function theTeam(v: BotsView): { text: string; sub: string } {
   };
 }
 
-/** A bot's week on this computer: "5 items this week · 1 rated high risk". */
-export function weekWords(w: BotsView['bots'][number]['week']): string {
+/** What a bot did with `n` things, in its own noun: "3 pull requests read". The card and the bot's page share it. */
+export function weekDone(
+  bot: Pick<BotPage, 'kind' | 'blocks'>,
+  n: number,
+): string {
+  if (bot.kind !== 'custom') return `${plural(n, 'item')} triaged`;
+  const starts = blocksOf(bot).starts;
+  return starts === 'pull-request'
+    ? `${plural(n, 'pull request')} read`
+    : starts === 'failed-build'
+      ? `${plural(n, 'failed build')} read`
+      : `${plural(n, 'item')} checked`;
+}
+
+/** A bot's week on this computer: "5 items triaged this week on this computer · 1 rated high risk". */
+export function weekWords(
+  w: BotsView['bots'][number]['week'],
+  bot: Pick<BotPage, 'kind' | 'blocks'>,
+): string {
   const n = w.posted + w.failed;
   if (n === 0) return 'Nothing on this computer this week';
   return [
-    `${plural(w.posted, 'item')} this week on this computer`,
+    `${weekDone(bot, w.posted)} this week on this computer`,
     w.highRisk > 0 ? `${w.highRisk} rated high risk` : null,
     w.failed > 0 ? `${w.failed} failed` : null,
     w.tokens > 0 ? `${compact(w.tokens)} tokens` : null,

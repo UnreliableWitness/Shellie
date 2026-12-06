@@ -10,6 +10,7 @@ import {
   parseBotPage,
   renderBotPage,
   waitingForTick,
+  botSeen,
   type BotPage,
   blockChanges,
   blocksOf,
@@ -112,6 +113,7 @@ describe('bot settings', () => {
       when: 'agents-idle',
       mainsOnly: true,
       accepted: {},
+      acceptedSince: {},
     });
     expect(botsOf({ projects: {} }, 'c1')).toEqual(defaultBots());
   });
@@ -135,6 +137,27 @@ describe('bot settings', () => {
   it('a bot whose grant changed waits again', () => {
     const s = { ...defaultBots(), accepted: { triage: 'triage:comment' } };
     expect(waitingForTick(s, [bot])).toEqual([bot]);
+  });
+  it('a since moved earlier than the one accepted waits again; a later one, or none recorded yet, does not', () => {
+    const s = {
+      ...defaultBots(),
+      accepted: { triage: botGrant('triage') },
+      acceptedSince: { triage: bot.since },
+    };
+    expect(
+      waitingForTick(s, [{ ...bot, since: '2020-01-01T00:00:00.000Z' }]),
+    ).toHaveLength(1);
+    expect(
+      waitingForTick(s, [{ ...bot, since: '2027-01-01T00:00:00.000Z' }]),
+    ).toEqual([]);
+    expect(
+      waitingForTick({ ...s, acceptedSince: {} }, [
+        { ...bot, since: '2020-01-01T00:00:00.000Z' },
+      ]),
+    ).toEqual([]);
+    expect(botSeen(bot)).not.toBe(
+      botSeen({ ...bot, since: '2020-01-01T00:00:00.000Z' }),
+    );
   });
   it('a bot switched off here does not wait', () => {
     expect(

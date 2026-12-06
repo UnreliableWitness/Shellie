@@ -340,12 +340,32 @@
 .bot-mark.is-posted {
   background: var(--green);
 }
+/* Not by colour alone: a failed run is a diamond, one that posted nothing is a hollow ring. */
 .bot-mark.is-failed {
   background: var(--warn);
+  border-radius: 1px;
+  transform: rotate(45deg) scale(0.85);
+}
+.bot-mark.is-other {
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--muted);
 }
 .bot-mark.is-running {
   background: var(--green);
   animation: bot-pulse 1.6s ease-in-out infinite;
+}
+
+/* Keyboard focus: a clear ring on what the bot pages make clickable, cards and chips included. */
+.bot-card:focus-visible,
+.bot-filter:focus-visible,
+.bot-run-open:focus-visible,
+.bots .link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.bot-pick-row:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .bot-run-item .bot-avatar {
   margin-right: 8px;
@@ -380,17 +400,32 @@
 .bot-run-item {
   max-width: 0;
   width: 40%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.bot-run-line {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.bot-run-line > .bot-mark,
+.bot-run-line > .bot-avatar {
+  flex: none;
 }
 .bot-run-open {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
   color: var(--text);
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   text-align: left;
+}
+.bot-run-open .bot-item-id {
+  flex: none;
+}
+.bot-run-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .bot-said {
   display: inline-flex;
@@ -417,6 +452,12 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.bot-job-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
 }
 .bot-side,
 .bot-rail,
@@ -690,9 +731,17 @@
 .bots .dream-step-head .grow {
   flex: 1 1 auto;
 }
-/* The line after the title gives way first, then the title; the commands stay. */
+/* In a narrow window the commands go to a second row instead of cutting the title or each other off. */
+.bots .pagehead-inline .pagehead-title {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.bots .pagehead-inline .commandbar {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
 .bots .pagehead-inline .pagehead-title > .bots-sub {
-  flex: 0 1000 auto;
+  flex: 0 1 auto;
   min-width: 0;
 }
 /* A reason or a step can be one long path. */
@@ -981,6 +1030,10 @@
 }
 .fix-hunk {
   color: var(--muted);
+}
+.fix-file {
+  font-weight: 600;
+  color: var(--text);
 }
 .fix-files {
   margin: 0;

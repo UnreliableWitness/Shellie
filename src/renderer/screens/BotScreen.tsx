@@ -1,7 +1,7 @@
 import { fixSaid } from '../../shared/botFix';
 import { prSaid } from '../../shared/botPr';
 import { useEffect, useRef, useState } from 'react';
-import { blocksOf } from '../../shared/bots';
+import { blocksOf, botSeen } from '../../shared/bots';
 import { BOT_TAGS, customTags, KEEPER_TAGS } from '../../shared/botTags';
 import type { BotCard, BotsView } from '../../shared/botView';
 import { api } from '../api';
@@ -10,19 +10,17 @@ import { BotAvatar } from '../components/bots/BotAvatar';
 import { ItemId, RiskTags } from '../components/bots/BotBits';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
 import { KEEPER_SAID, KeeperWaiting } from '../components/bots/KeeperCards';
-import { customSaid, outcomeWords } from '../components/bots/botWords';
+import {
+  BOT_CHIP,
+  customSaid,
+  weekDone,
+  outcomeWords,
+} from '../components/bots/botWords';
 import { useBotActions } from '../components/bots/useBotActions';
 import { useBotsState } from '../components/bots/useBots';
 import { PageHeader } from '../components/ui';
 import { compact, dateTime, eur, plural, shortDate } from '../format';
 import { useStore } from '../store';
-
-const CHIP = {
-  on: 'On, on this computer',
-  'off-here': 'Switched off on this computer',
-  'needs-tick': 'Waits for your tick',
-  'not-on': 'Not on this computer',
-} as const;
 
 const READS = {
   brain: (v: BotsView) => `The ${v.brain?.name ?? 'project'} brain`,
@@ -41,6 +39,14 @@ const PR_READS = {
 
 const Tag = ({ children }: { children: string }) => (
   <span className="tag tag-muted">{children}</span>
+);
+
+/** The tag a bot sets so it never reads an item twice: what it is for, and its name, quietly, for whoever looks for it. */
+const ReadMark = ({ done }: { done: string }) => (
+  <span>
+    A tag so it never reads the same item twice{' '}
+    <span className="muted small mono">({done})</span>
+  </span>
 );
 
 /** What a bot may and may not do, in the words the colleague ticks: read from its blocks, whichever bot it is. */
@@ -81,7 +87,7 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
             A fix: a change to the code in a copy of the repository, kept as one
             commit on the computer that ran it
           </span>
-          <span>Its own mark on the build</span>
+          <span>A mark on the build, so no computer fixes it twice</span>
         </div>
         <div className="bot-rail-row">
           <span className="bot-rail-label">Cannot</span>
@@ -128,7 +134,7 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
           <span className="bot-rail-label">May write</span>
           <span>One summary on the pull request</span>
           <span>Up to ten comments, each on a line of the change</span>
-          <span>Its own mark on the version it read</span>
+          <span>A mark on the version, so it never reads it twice</span>
         </div>
         <div className="bot-rail-row">
           <span className="bot-rail-label">Cannot</span>
@@ -154,13 +160,11 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
       <div className="bot-rail-row">
         <span className="bot-rail-label">Starts when</span>
         <span>
-          A work item in {view.project} is{' '}
           {blocks.starts === 'new-work-item'
-            ? 'new'
+            ? `A new work item in ${view.project} this bot has not read yet.`
             : keeper
-              ? 'closed, has a merged pull request or a real discussion,'
-              : 'closed'}{' '}
-          and has no <Tag>{done}</Tag> tag.
+              ? `A closed work item in ${view.project} with a merged pull request or a real discussion, that this bot has not read yet.`
+              : `A closed work item in ${view.project} this bot has not read yet.`}
         </span>
       </div>
       <div className="bot-rail-row">
@@ -177,9 +181,7 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
               One proposal or one question, kept in the brain for a person to
               answer
             </span>
-            <span>
-              One tag: <Tag>{done}</Tag>
-            </span>
+            <ReadMark done={done} />
           </>
         ) : custom ? (
           <>
@@ -192,9 +194,7 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
                 ))}
               </span>
             )}
-            <span>
-              Its own mark: <Tag>{done}</Tag>
-            </span>
+            <ReadMark done={done} />
           </>
         ) : (
           <>
@@ -307,16 +307,18 @@ export function BotScreen({ botId }: { botId: string }) {
           <span
             className={`tag ${card.state === 'on' ? 'tag-green' : card.state === 'needs-tick' ? 'tag-warn' : 'tag-muted'}`}
           >
-            {CHIP[card.state]}
+            {BOT_CHIP[card.state]}
           </span>
         }
         commands={
           <>
-            {b.kind !== 'keeper' && (
+            {/* A draft has its own try; the tick is the one main thing while it waits. */}
+            {b.kind !== 'keeper' && drafted === null && (
               <button
                 type="button"
-                // With a draft the page's one main thing to do is to save it.
-                className={drafted ? 'btn' : 'btn btn-primary'}
+                className={
+                  card.state === 'needs-tick' ? 'btn' : 'btn btn-primary'
+                }
                 onClick={() => go({ kind: 'bot-try', botId: b.id })}
               >
                 {blocksOf(b).starts === 'pull-request'
@@ -357,7 +359,7 @@ export function BotScreen({ botId }: { botId: string }) {
               >
                 Switch on here
               </button>
-            ) : (
+            ) : card.state === 'on' ? (
               <button
                 type="button"
                 className="btn"
@@ -370,7 +372,7 @@ export function BotScreen({ botId }: { botId: string }) {
               >
                 Switch off here
               </button>
-            )}
+            ) : null}
           </>
         }
       />
@@ -389,172 +391,181 @@ export function BotScreen({ botId }: { botId: string }) {
             ? 'runs on no computer yet'
             : `runs on ${plural(view.runners.length, 'computer')}`}
         </p>
+        {card.lookFailed && card.state === 'on' && (
+          <p className="text-warn small">
+            It cannot look for work on this computer: {card.lookFailed}. The
+            other bots carry on.
+          </p>
+        )}
         {error && (
           <p role="alert" className="text-red">
             {error}
           </p>
         )}
-        {card.state === 'needs-tick' && (
-          <section className="card bot-tick" aria-label="Your tick">
-            <strong>{b.name} waits for your tick.</strong>
-            <span>
-              {others > 0
-                ? `It runs on ${plural(others, 'other computer')} already.`
-                : 'A colleague added it, or it may now write more than before.'}{' '}
-              On this computer it runs only after you have read what it may do,
-              to the right.
-            </span>
-            <label className="checkbox">
-              <input
-                type="checkbox"
-                checked={ticked}
-                onChange={(e) => setTicked(e.target.checked)}
-              />
-              <span>I have read what this bot may do in my name.</span>
-            </label>
-            <div className="actions">
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={!ticked || busy}
-                onClick={() =>
-                  void run(() =>
-                    api().invoke('bot:accept', project, b.id, true),
-                  )
-                }
-              >
-                Let it run here
-              </button>
-              <button
-                type="button"
-                className="btn"
-                disabled={busy}
-                onClick={() =>
-                  void run(() =>
-                    api().invoke('bot:botOff', project, b.id, true),
-                  )
-                }
-              >
-                Not on this computer
-              </button>
-            </div>
-          </section>
-        )}
         <div className="bot-cols">
-          <article className="bot-job" aria-label="The job">
-            <span className="bot-rail-label">
-              {drafted
-                ? 'Your draft of the job, on this computer'
-                : 'The job, as the team wrote it'}
-            </span>
-            {drafted ? (
-              <>
-                <div ref={jobText}>
-                  <JobDiff page={page} draft={drafted} />
-                </div>
-                <div className="card bot-draft-bar" aria-label="Your draft">
-                  <span>
-                    Only you see this draft. The team&rsquo;s bot stays as it
-                    was until you save.
-                    {draftIsStale(card.draft, page) && (
-                      <span className="text-warn">
-                        {' '}
-                        The team changed this bot since you started: the marks
-                        show what saving would change now.
-                      </span>
-                    )}
-                  </span>
-                  <div className="actions">
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={busy || asking}
-                      onClick={() =>
-                        void run(() =>
-                          api().invoke('bot:draftSave', project, b.id),
-                        )
-                      }
-                    >
-                      Save for the team
-                    </button>
-                    {b.kind !== 'keeper' && (
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={asking}
-                        onClick={() =>
-                          go({ kind: 'bot-try', botId: b.id, draft: true })
-                        }
-                      >
-                        Try the draft on an item
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn"
-                      disabled={busy || asking}
-                      onClick={() =>
-                        void run(() =>
-                          api().invoke('bot:draftDrop', project, b.id),
-                        )
-                      }
-                    >
-                      Discard draft
-                    </button>
-                  </div>
-                </div>
-              </>
-            ) : draft === null ? (
-              // As it is written, blank lines and all: a draft shows over the very same lines.
-              <div className="bot-job-text" ref={jobText}>
-                {b.job}
-              </div>
-            ) : (
-              <>
-                <label htmlFor="bot-job" className="muted small">
-                  Plain words. Your colleagues&rsquo; computers follow it as
-                  soon as their brain has it; nobody needs to tick again.
+          {/* The tick heads the job's column, so what it may do stays at the top of its own. */}
+          <div className="bot-job">
+            {card.state === 'needs-tick' && (
+              <section className="card bot-tick" aria-label="Your tick">
+                <strong>{b.name} waits for your tick.</strong>
+                <span>
+                  {others > 0
+                    ? `It runs on ${plural(others, 'other computer')} already.`
+                    : 'A colleague added it, or it may now write more or reach back to older work.'}{' '}
+                  On this computer it runs only after you have read what it may
+                  do (May read, May write, Cannot).
+                </span>
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={ticked}
+                    onChange={(e) => setTicked(e.target.checked)}
+                  />
+                  <span>I have read what this bot may do in my name.</span>
                 </label>
-                <textarea
-                  id="bot-job"
-                  ref={field}
-                  className="field bot-job-field"
-                  rows={16}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                />
                 <div className="actions">
                   <button
                     type="button"
                     className="btn btn-primary"
-                    disabled={busy || draft.trim() === b.job.trim()}
-                    onClick={() => void save()}
+                    disabled={!ticked || busy}
+                    onClick={() =>
+                      void run(() =>
+                        api().invoke('bot:accept', project, b.id, botSeen(b)),
+                      )
+                    }
                   >
-                    Save the job
+                    Let it run here
                   </button>
                   <button
                     type="button"
                     className="btn"
                     disabled={busy}
-                    onClick={() => {
-                      setDraft(null);
-                      setError(null);
-                    }}
+                    onClick={() =>
+                      void run(() =>
+                        api().invoke('bot:botOff', project, b.id, true),
+                      )
+                    }
                   >
-                    Cancel
+                    Not on this computer
                   </button>
                 </div>
-              </>
+              </section>
             )}
-            {draft === null && (
-              <BotAsk
-                project={project}
-                view={view}
-                card={card}
-                scope={jobText}
-              />
-            )}
-          </article>
+            <article className="bot-job-body" aria-label="The job">
+              <span className="bot-rail-label">
+                {drafted
+                  ? 'Your draft of the job, on this computer'
+                  : 'The job, as the team wrote it'}
+              </span>
+              {drafted ? (
+                <>
+                  <div ref={jobText}>
+                    <JobDiff page={page} draft={drafted} />
+                  </div>
+                  <div className="card bot-draft-bar" aria-label="Your draft">
+                    <span>
+                      Only you see this draft. The team&rsquo;s bot stays as it
+                      was until you save.
+                      {draftIsStale(card.draft, page) && (
+                        <span className="text-warn">
+                          {' '}
+                          The team changed this bot since you started: the marks
+                          show what saving would change now.
+                        </span>
+                      )}
+                    </span>
+                    <div className="actions">
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={busy || asking}
+                        onClick={() =>
+                          void run(() =>
+                            api().invoke('bot:draftSave', project, b.id),
+                          )
+                        }
+                      >
+                        Save for the team
+                      </button>
+                      {b.kind !== 'keeper' && (
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={asking}
+                          onClick={() =>
+                            go({ kind: 'bot-try', botId: b.id, draft: true })
+                          }
+                        >
+                          Try the draft on an item
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={busy || asking}
+                        onClick={() =>
+                          void run(() =>
+                            api().invoke('bot:draftDrop', project, b.id),
+                          )
+                        }
+                      >
+                        Discard draft
+                      </button>
+                    </div>
+                  </div>
+                </>
+              ) : draft === null ? (
+                // As it is written, blank lines and all: a draft shows over the very same lines.
+                <div className="bot-job-text" ref={jobText}>
+                  {b.job}
+                </div>
+              ) : (
+                <>
+                  <label htmlFor="bot-job" className="muted small">
+                    Plain words. Your colleagues&rsquo; computers follow it as
+                    soon as their brain has it; nobody needs to tick again.
+                  </label>
+                  <textarea
+                    id="bot-job"
+                    ref={field}
+                    className="field bot-job-field"
+                    rows={16}
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                  />
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy || draft.trim() === b.job.trim()}
+                      onClick={() => void save()}
+                    >
+                      Save the job
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy}
+                      onClick={() => {
+                        setDraft(null);
+                        setError(null);
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </>
+              )}
+              {draft === null && (
+                <BotAsk
+                  project={project}
+                  view={view}
+                  card={card}
+                  scope={jobText}
+                />
+              )}
+            </article>
+          </div>
           <aside className="card bot-rail" aria-label="What it may do">
             <BotMay view={view} card={card} />
             <div className="bot-rail-row">
@@ -573,13 +584,7 @@ export function BotScreen({ botId }: { botId: string }) {
                 </span>
               ) : (
                 <span>
-                  {b.kind === 'custom'
-                    ? blocksOf(b).starts === 'pull-request'
-                      ? `${plural(w.posted, 'pull request')} read`
-                      : blocksOf(b).starts === 'failed-build'
-                        ? `${plural(w.posted, 'failed build')} read`
-                        : `${plural(w.posted, 'item')} checked`
-                    : `${plural(w.posted, 'comment')} posted`}
+                  {weekDone(b, w.posted)}
                   {w.failed > 0 && ` · ${w.failed} failed`}
                   {w.highRisk > 0 && ` · ${w.highRisk} rated high risk`}
                 </span>
@@ -606,11 +611,8 @@ export function BotScreen({ botId }: { botId: string }) {
           (view.proposals.length > 0 ||
             view.questions.length > 0 ||
             view.keeperUnreadable) && (
-            <section
-              aria-label="Waiting for an answer"
-              className="bots-section"
-            >
-              <h2 className="home-band-title">Waiting for an answer</h2>
+            <section aria-label="Waiting for you" className="bots-section">
+              <h2 className="home-band-title">Waiting for you</h2>
               <KeeperWaiting project={project} view={view} />
             </section>
           )}

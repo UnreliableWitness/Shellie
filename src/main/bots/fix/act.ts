@@ -129,7 +129,7 @@ export async function openFix(
         source: branch,
         target: fix.branch,
         title: `Fix build ${fix.buildNumber}: ${fix.step}`,
-        description: `${plain(fix.why, FIX_LIMITS.why * 2)}\n\nMade by a Shellie bot from the log of build ${fix.buildNumber} (${fix.pipeline}). Nothing was run: this pull request’s build is the proof.`,
+        description: `${plain(fix.why, FIX_LIMITS.why * 2)}\n\nMade by a Shellie bot from the log of build ${fix.buildNumber} (${fix.pipeline}). Shellie did not build or test this fix; this pull request’s build will.`,
         workItemId: null,
         isDraft: false,
       });

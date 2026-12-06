@@ -879,6 +879,18 @@ describe('what a bot that starts on a failed build asks', () => {
     await expect(
       client.createRef('Shellie', 'r1', name, 'a'.repeat(40)),
     ).rejects.toThrow('did not make the mark');
+    // Taken back only while it still holds what this computer wrote.
+    answer = 'succeeded';
+    expect(await client.deleteRef('Shellie', 'r1', name, 'a'.repeat(40))).toBe(
+      true,
+    );
+    expect(JSON.parse(server.requests.at(-1)?.body ?? '')).toEqual([
+      { name, oldObjectId: 'a'.repeat(40), newObjectId: '0'.repeat(40) },
+    ]);
+    answer = 'staleOldObjectId';
+    expect(await client.deleteRef('Shellie', 'r1', name, 'a'.repeat(40))).toBe(
+      false,
+    );
     server.route('GET', REFS, {
       body: {
         value: [{ name }, { name: 'refs/shellie/bots/ci-fixer/build-32' }],

@@ -235,6 +235,14 @@ export function botGrant(
   return `custom:${b.starts}|${sorted(b.reads)}|${sorted(b.writes)}|${sorted(b.tags)}`;
 }
 
+/**
+ * What a colleague's tick is given for one bot, as the page they read showed it: the screen sends it back, and
+ * only a bot that still matches it is accepted. A bot that changed between reading and ticking keeps waiting.
+ */
+export const botSeen = (
+  bot: Pick<BotPage, 'kind' | 'blocks' | 'since'>,
+): string => `${botGrant(bot)} from ${bot.since}`;
+
 const START_WORDS: Record<BotStart, string> = {
   'new-work-item': 'a new work item',
   'closed-work-item': 'a closed work item',
@@ -639,6 +647,12 @@ export const BotsSettingsSchema = z.object({
   mainsOnly: z.boolean().default(true),
   /** Bot id to the grant (`botGrant`) the colleague accepted for it. */
   accepted: z.record(z.string(), z.string()).default({}),
+  /**
+   * Bot id to the `since` the colleague accepted with it (ISO). A bot whose page later reaches back further waits for
+   * a tick again; a later `since` does not. Kept apart from `accepted` so a grant from before it stays valid: one
+   * accepted before this was kept is recorded as it is at the next look (`unrecordedSince`).
+   */
+  acceptedSince: z.record(z.string(), z.string()).default({}),
 });
 export type BotsSettings = z.infer<typeof BotsSettingsSchema>;
 export type BotLimit = DreamLimit;
@@ -653,10 +667,37 @@ export const defaultBotsAll = (): BotsAll => ({ projects: {} });
 export const botsOf = (all: BotsAll, connectionId: string): BotsSettings =>
   all.projects[connectionId] ?? defaultBots();
 
-/** The bots that wait for the colleague's tick before this computer runs them: new ones, and ones that may write more than was accepted. */
+/** Whether the bot's page now reaches back to older work than the colleague accepted. */
+const reachesBack = (s: BotsSettings, b: BotPage): boolean => {
+  const was = s.acceptedSince[b.id];
+  return was !== undefined && Date.parse(b.since) < Date.parse(was);
+};
+
+/**
+ * The bots that wait for the colleague's tick before this computer runs them: new ones, ones that may write more
+ * than was accepted, and ones whose `since` moved earlier than the one accepted.
+ */
 export function waitingForTick(s: BotsSettings, bots: BotPage[]): BotPage[] {
   return bots.filter(
-    (b) => !s.off.includes(b.id) && s.accepted[b.id] !== botGrant(b),
+    (b) =>
+      !s.off.includes(b.id) &&
+      (s.accepted[b.id] !== botGrant(b) || reachesBack(s, b)),
+  );
+}
+
+/** Accepted bots whose `since` was never recorded (accepted before Shellie kept it): their `since` as it is now. */
+export function unrecordedSince(
+  s: BotsSettings,
+  bots: BotPage[],
+): Record<string, string> {
+  return Object.fromEntries(
+    bots
+      .filter(
+        (b) =>
+          s.accepted[b.id] === botGrant(b) &&
+          s.acceptedSince[b.id] === undefined,
+      )
+      .map((b) => [b.id, b.since]),
   );
 }
 

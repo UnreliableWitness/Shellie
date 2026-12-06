@@ -13,6 +13,7 @@ import { forgivePr } from './pr/pr';
 import {
   blocksOf,
   botGrant,
+  botSeen,
   checkBlocks,
   NEW_BOT,
   newBotId,
@@ -23,6 +24,7 @@ import {
   READY_BOTS,
   readyBot,
   BotsSettingsSchema,
+  waitingForTick,
   type BotBlocks,
   type BotPage,
   type BotsAll,
@@ -203,7 +205,7 @@ const stateOf = (s: BotsSettings, b: BotPage): BotCardState =>
     ? 'not-on'
     : s.off.includes(b.id)
       ? 'off-here'
-      : s.accepted[b.id] !== botGrant(b)
+      : waitingForTick(s, [b]).length > 0
         ? 'needs-tick'
         : 'on';
 
@@ -419,6 +421,13 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     return by && at ? { by, at: new Date(at).toISOString() } : null;
   };
 
+  const lookFailedOf = (project: string, botId: string) => {
+    const why = d
+      .bots()
+      ?.status(project)
+      .lookFailed?.find((f) => f.id === botId)?.reason;
+    return why ? { lookFailed: why } : {};
+  };
   const cardOf = async (
     project: string,
     dir: string,
@@ -454,6 +463,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         : null,
       creature: blocksOf(bot).creature,
       state: stateOf(s, bot),
+      ...lookFailedOf(project, bot.id),
       changed: await lastChange(dir, bot.id),
       week: {
         posted: posted.length,
@@ -938,9 +948,10 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       }));
     },
 
-    'bot:switchOn': async (project, acknowledged) => {
+    'bot:switchOn': async (project, seen) => {
       const c = connectionOf(project);
-      if (acknowledged !== true) throw new Error(BOT_REFUSALS.tick);
+      if (typeof seen !== 'object' || seen === null || Array.isArray(seen))
+        throw new Error(BOT_REFUSALS.tick);
       const { brain, bots } = await pagesOf(project);
       if (!brain) throw new Error(BOT_REFUSALS.brain);
       if (bots.length === 0) throw new Error(BOT_REFUSALS.none);
@@ -955,18 +966,22 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       );
       d.afterBrainCommit(brain.id);
       await d.store.clearOff(project);
+      // What the colleague read on the page they ticked: every bot that is not switched off here, as it was shown.
+      // One that changed since (a brain sync between reading and ticking) keeps waiting for its own tick.
+      const ticked = bots.filter(
+        (b) => !cur.off.includes(b.id) && seen[b.id] === botSeen(b),
+      );
       const next = await update(project, (s) => ({
         ...s,
         enabled: true,
         paused: false,
-        // What the colleague read on the page they ticked: every bot that is not switched off here.
         accepted: {
           ...s.accepted,
-          ...Object.fromEntries(
-            bots
-              .filter((b) => !s.off.includes(b.id))
-              .map((b) => [b.id, botGrant(b)]),
-          ),
+          ...Object.fromEntries(ticked.map((b) => [b.id, botGrant(b)])),
+        },
+        acceptedSince: {
+          ...s.acceptedSince,
+          ...Object.fromEntries(ticked.map((b) => [b.id, b.since])),
         },
       }));
       void d
@@ -976,15 +991,17 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       return next;
     },
 
-    'bot:accept': async (project, botId, acknowledged) => {
+    'bot:accept': async (project, botId, seen) => {
       connectionOf(project);
-      if (acknowledged !== true) throw new Error(BOT_REFUSALS.tick);
+      if (typeof seen !== 'string') throw new Error(BOT_REFUSALS.tick);
       const { bots } = await pagesOf(project);
       const bot = bots.find((b) => b.id === botId);
       if (!bot) throw new Error(BOT_REFUSALS.gone);
+      if (seen !== botSeen(bot)) throw new Error(BOT_REFUSALS.changed);
       return update(project, (s) => ({
         ...s,
         accepted: { ...s.accepted, [bot.id]: botGrant(bot) },
+        acceptedSince: { ...s.acceptedSince, [bot.id]: bot.since },
       }));
     },
 

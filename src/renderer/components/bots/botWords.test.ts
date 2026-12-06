@@ -4,6 +4,8 @@ import {
   botsOff,
   botsView,
   botTeam,
+  fixerCard,
+  reviewerCard,
 } from '../../test-helpers/botFixtures';
 import {
   limitWords,
@@ -56,7 +58,7 @@ describe('how the bots are doing now, in the words of the boards', () => {
     });
     expect(nowLine(botsView(), team)).toEqual({
       tone: 'calm',
-      text: 'Anna’s Shellie is triaging #418',
+      text: 'Anna’s computer is triaging #418',
       sub: 'since 09:41 · nothing for you to do',
     });
     expect(shellieOf(null)).toBe('A colleague’s Shellie');
@@ -274,11 +276,21 @@ describe('the facts', () => {
     expect(usageWords(botsView())).toBe('41 200 of 500 000 tokens');
     expect(limitWords({ kind: 'none' })).toBe('no limit');
     expect(limitWords({ kind: 'eur', perDay: 2 })).toBe('€ 2.00');
-    expect(weekWords(botCard().week)).toBe(
-      '5 items this week on this computer · 1 rated high risk · 31k tokens',
+    expect(weekWords(botCard().week, botCard().bot)).toBe(
+      '5 items triaged this week on this computer · 1 rated high risk · 31k tokens',
+    );
+    // The card says what the bot's page says: a pull request bot reads pull requests, a fixer failed builds.
+    expect(weekWords(reviewerCard().week, reviewerCard().bot)).toMatch(
+      /^3 pull requests read this week/,
+    );
+    expect(weekWords(fixerCard().week, fixerCard().bot)).toMatch(
+      /^3 failed builds read this week/,
     );
     expect(
-      weekWords({ posted: 0, failed: 0, highRisk: 0, tokens: 0, eur: null }),
+      weekWords(
+        { posted: 0, failed: 0, highRisk: 0, tokens: 0, eur: null },
+        botCard().bot,
+      ),
     ).toBe('Nothing on this computer this week');
     expect(outcomeWords({ outcome: 'failed', reason: 'No report' })).toBe(
       'No report',

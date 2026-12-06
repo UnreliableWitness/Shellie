@@ -2,6 +2,7 @@ import type { BotWait } from '../../shared/botView';
 import {
   blocksOf,
   botsOf,
+  unrecordedSince,
   waitingForTick,
   type BotBlocks,
   type BotPage,
@@ -83,7 +84,10 @@ export type BotStatus = {
   wait: BotWait;
   /** Bot pages that cannot be run, and why. */
   broken: { id: string; reason: 'unreadable' | 'newer-shellie' }[];
+  /** Bots whose own last look failed (a token without Build read), and why; the others still run. */
+  lookFailed: { id: string; reason: string }[];
 };
+type Status = Omit<BotStatus, 'lookFailed'>;
 
 export type BotSchedulerDeps = {
   settings: () => BotsAll;
@@ -148,6 +152,8 @@ export type BotSchedulerDeps = {
   every: (ms: number, fn: () => Promise<void>) => () => void;
   /** Something the screens show changed. */
   changed: () => void;
+  /** Records, per bot, the `since` the colleague accepted (`BotsSettings.acceptedSince`). */
+  noteSince: (project: string, since: Record<string, string>) => Promise<void>;
 };
 
 type Queued = { itemId: number; takeOver: boolean; botId: string };
@@ -159,9 +165,17 @@ const onPr = (bot: Pick<BotPage, 'kind' | 'blocks'>): boolean =>
 const onBuild = (bot: Pick<BotPage, 'kind' | 'blocks'>): boolean =>
   blocksOf(bot).starts === 'failed-build';
 
+/** One item of each list in turn: [[a1, a2], [b1]] gives a1, b1, a2. */
+export function interleave<T>(lists: T[][]): T[] {
+  const out: T[] = [];
+  for (let i = 0; lists.some((l) => i < l.length); i += 1)
+    for (const l of lists) if (i < l.length) out.push(l[i]);
+  return out;
+}
+
 export function startBotScheduler(d: BotSchedulerDeps) {
   const queues = new Map<string, Queued[]>();
-  const statuses = new Map<string, BotStatus>();
+  const statuses = new Map<string, Status>();
   const released = new Set<string>();
   const lookAsked = new Set<string>();
   /** When a project last had a run, in this session: projects take turns. */
@@ -170,6 +184,19 @@ export function startBotScheduler(d: BotSchedulerDeps) {
   const stopped = new Map<string, number>();
   /** Projects whose last look failed: the next look that works takes that failure back. */
   const lookFailed = new Set<string>();
+  /** Per project, how many looks it had: which bot's items go first in the next one. */
+  const lookTurns = new Map<string, number>();
+  /** Per project, the bots whose own last look failed, and why. */
+  const botLooks = new Map<string, Map<string, string>>();
+  const setLookFailures = (project: string, now: Map<string, string>) => {
+    const was = botLooks.get(project) ?? new Map<string, string>();
+    botLooks.set(project, now);
+    if (
+      was.size !== now.size ||
+      [...now].some(([id, why]) => was.get(id) !== why)
+    )
+      d.changed();
+  };
   let current: {
     project: string;
     itemId: number;
@@ -182,7 +209,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
   let closed = false;
   let chain: Promise<void> = Promise.resolve();
 
-  const setStatus = (project: string, status: BotStatus) => {
+  const setStatus = (project: string, status: Status) => {
     const was = statuses.get(project);
     statuses.set(project, status);
     if (was?.wait !== status.wait || was.broken.length !== status.broken.length)
@@ -217,12 +244,67 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     };
   }
 
+  /** What one bot finds to do: new work first, then claims other computers left. */
+  async function lookFor(
+    project: string,
+    bot: BotPage,
+    adoProject: string,
+    tracker: NonNullable<ReturnType<BotSchedulerDeps['tracker']>>,
+    skip: number[],
+    staleBefore: string,
+  ): Promise<Queued[]> {
+    const mine = (found: { itemId: number; takeOver: boolean }[]) =>
+      found.map((q) => ({ ...q, botId: bot.id }));
+    if (bot.kind === 'keeper')
+      return mine(
+        await d.keeperLook({
+          project,
+          adoProject,
+          since: bot.since,
+          skip,
+          staleBefore,
+        }),
+      );
+    if (onBuild(bot))
+      return mine(await d.fixLook({ project, adoProject, bot, skip }));
+    if (onPr(bot))
+      return mine(await d.prLook({ project, adoProject, bot, skip }));
+    // Triage's tags, or the bot's own; new items, or closed ones for a bot that starts there.
+    const tags = bot.kind === 'custom' ? customTags(bot.id) : BOT_TAGS;
+    const closed = blocksOf(bot).starts === 'closed-work-item';
+    const fresh = closed
+      ? await tracker.keeperCandidates(adoProject, bot.since, skip, tags)
+      : await tracker.botCandidates(adoProject, bot.since, skip, tags);
+    const stale = closed
+      ? await tracker.staleKeeperClaims(
+          adoProject,
+          bot.since,
+          staleBefore,
+          tags,
+        )
+      : await tracker.staleBotClaims(adoProject, bot.since, staleBefore, tags);
+    return [
+      ...fresh.map((i) => ({ itemId: i.id, takeOver: false, botId: bot.id })),
+      ...stale
+        .filter((i) => !skip.includes(i.id))
+        .map((i) => ({ itemId: i.id, takeOver: true, botId: bot.id })),
+    ];
+  }
+
   /** One project's turn; true when it ran an item. */
-  async function turn(project: string, s: BotsSettings): Promise<boolean> {
+  async function turn(project: string, read: BotsSettings): Promise<boolean> {
     const { info, bots, broken } = await pages(project);
     if (!info) {
       setStatus(project, { wait: 'off', broken: [] });
       return false;
+    }
+    // A bot accepted before Shellie kept the since it was accepted with: its since as it is now, recorded once and
+    // without a tick. From then on a since moved earlier waits for one.
+    let s = read;
+    const unrecorded = s.enabled ? unrecordedSince(s, bots) : {};
+    if (Object.keys(unrecorded).length > 0) {
+      await d.noteSince(project, unrecorded);
+      s = { ...s, acceptedSince: { ...s.acceptedSince, ...unrecorded } };
     }
     const step = nextStep({
       settings: s,
@@ -260,75 +342,35 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         ]),
       ];
       const staleBefore = new Date(now - STALE_CLAIM_MS).toISOString();
-      queue = [];
-      // Each bot looks for its own kind of work; the items wait in one line, the first bot's first.
+      // Each bot looks for its own kind of work. A look that fails is that bot's: it waits with its reason and the
+      // others carry on. Only when every look fails (no network) is it the project's failure.
+      const lists: Queued[][] = [];
+      const failedLooks = new Map<string, string>();
+      let firstError: unknown = null;
       for (const bot of step.run) {
-        if (bot.kind === 'keeper') {
-          const found = await d.keeperLook({
-            project,
-            adoProject: info.adoProject,
-            since: bot.since,
-            skip,
-            staleBefore,
-          });
-          queue.push(...found.map((q) => ({ ...q, botId: bot.id })));
-          continue;
-        }
-        if (onBuild(bot)) {
-          const found = await d.fixLook({
-            project,
-            adoProject: info.adoProject,
-            bot,
-            skip,
-          });
-          queue.push(...found.map((q) => ({ ...q, botId: bot.id })));
-          continue;
-        }
-        if (onPr(bot)) {
-          const found = await d.prLook({
-            project,
-            adoProject: info.adoProject,
-            bot,
-            skip,
-          });
-          queue.push(...found.map((q) => ({ ...q, botId: bot.id })));
-          continue;
-        }
-        // Triage's tags, or the bot's own; new items, or closed ones for a bot that starts there.
-        const tags = bot.kind === 'custom' ? customTags(bot.id) : BOT_TAGS;
-        const closed = blocksOf(bot).starts === 'closed-work-item';
-        const fresh = closed
-          ? await tracker.keeperCandidates(
+        try {
+          lists.push(
+            await lookFor(
+              project,
+              bot,
               info.adoProject,
-              bot.since,
+              tracker,
               skip,
-              tags,
-            )
-          : await tracker.botCandidates(info.adoProject, bot.since, skip, tags);
-        const stale = closed
-          ? await tracker.staleKeeperClaims(
-              info.adoProject,
-              bot.since,
               staleBefore,
-              tags,
-            )
-          : await tracker.staleBotClaims(
-              info.adoProject,
-              bot.since,
-              staleBefore,
-              tags,
-            );
-        queue.push(
-          ...fresh.map((i) => ({
-            itemId: i.id,
-            takeOver: false,
-            botId: bot.id,
-          })),
-          ...stale
-            .filter((i) => !skip.includes(i.id))
-            .map((i) => ({ itemId: i.id, takeOver: true, botId: bot.id })),
-        );
+            ),
+          );
+        } catch (e) {
+          failedLooks.set(bot.id, reason(e));
+          firstError ??= e;
+        }
       }
+      if (lists.length === 0 && firstError !== null) throw firstError;
+      setLookFailures(project, failedLooks);
+      // Bots take turns in the line, one item each, and the bot that goes first moves on with every look: a bot
+      // with many items, or one late in the brain's order, never keeps the others waiting.
+      const first = (lookTurns.get(project) ?? 0) % Math.max(lists.length, 1);
+      lookTurns.set(project, (lookTurns.get(project) ?? 0) + 1);
+      queue = interleave([...lists.slice(first), ...lists.slice(0, first)]);
       await d.store.looked(project);
       // A look that failed once (a laptop waking before its network) is over with the next one that works;
       // only failures in a row may hold the project back.
@@ -369,6 +411,15 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         signal: abort.signal,
         takeOver: next.takeOver,
       });
+    } catch (e) {
+      // Thrown before the run could end itself (a claim or a mark the server refused): a setup failure on this
+      // item. It is left for an hour, and only a run that posts takes the failure back, not the next look.
+      result = {
+        outcome: 'failed',
+        kind: 'setup',
+        reason: reason(e),
+        runId: null,
+      };
     } finally {
       current = null;
     }
@@ -399,7 +450,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       try {
         if (await turn(project, botsOf(all, project))) return;
       } catch (e) {
-        // A look or a run that threw: counted like any setup failure, and the timer goes on.
+        // A look that threw (a run's error is the run's, above): counted like any setup failure, and the timer goes on.
         lookFailed.add(project);
         await d.store.setupFailed(project, reason(e)).catch(() => undefined);
         setStatus(project, {
@@ -431,8 +482,14 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     },
     status(project: string): BotStatus {
       if (!botsOf(d.settings(), project).enabled)
-        return { wait: 'off', broken: [] };
-      return statuses.get(project) ?? { wait: 'nothing-new', broken: [] };
+        return { wait: 'off', broken: [], lookFailed: [] };
+      return {
+        ...(statuses.get(project) ?? { wait: 'nothing-new', broken: [] }),
+        lookFailed: [...(botLooks.get(project) ?? [])].map(([id, reason]) => ({
+          id,
+          reason,
+        })),
+      };
     },
     running(): {
       project: string;

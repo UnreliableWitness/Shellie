@@ -64,6 +64,7 @@ export type FixDeps = Pick<
     | 'buildLog'
     | 'pipelineFile'
     | 'createRef'
+    | 'deleteRef'
     | 'refsUnder'
   >;
   /** The colleague's clone of a repository of the project, by its Azure DevOps name; null when there is none. */
@@ -334,7 +335,7 @@ async function work(
       runId,
       base: b.commit,
       subject: `Fix build ${b.number}: ${step}`,
-      body: `${why}\n\nMade by ${fixText(o.bot.name, 80)}, a Shellie bot, from the log of build ${b.number}. Nothing was run: the next build is the proof.`,
+      body: `${why}\n\nMade by ${fixText(o.bot.name, 80)}, a Shellie bot, from the log of build ${b.number}. Shellie did not build or test this fix; the next build will.`,
       pipelineFile,
     });
   } catch (e) {
@@ -453,6 +454,12 @@ export async function fixItem(d: FixDeps, o: TriageJob): Promise<TriageResult> {
     const r = await failure(d, o, run, e);
     if (r.outcome === 'failed' && r.kind === 'item')
       await d.store.itemFailed(o.project, o.itemId);
+    // Stopped, asleep, the limit, no clone, no agent: this computer's reasons, not the build's. The mark goes back
+    // (only while it still holds what this computer wrote) so a computer, this one later or another, can fix it.
+    else
+      await d.tracker
+        .deleteRef(o.adoProject, b.repoId, buildMark(o.bot.id, b.id), b.commit)
+        .catch(() => false);
     return r;
   }
 }

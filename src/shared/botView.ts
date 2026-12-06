@@ -34,6 +34,8 @@ export type BotCard = {
   asId?: string;
   creature: BotCreature;
   state: BotCardState;
+  /** Why its last look for work on this computer failed (a token without Build read); the other bots still run. */
+  lookFailed?: string;
   /** Who last changed the bot's page in the brain, and when. */
   changed: { by: string; at: string } | null;
   /** The last seven days on this computer. */
@@ -277,4 +279,5 @@ export const BOT_REFUSALS = {
   notStarted: 'Bots have not started yet; try again in a moment',
   asking: 'An ask is already being worked on',
   noDraft: 'There is no draft',
+  changed: 'The bot changed since you read it. Read it again and tick.',
 } as const;

@@ -150,6 +150,8 @@ let flags: {
   dream: boolean;
 };
 let lookFails: Error | null;
+let runOrder: string[];
+let noted: { project: string; since: Record<string, string> }[];
 let tick: () => Promise<void>;
 let tickMs: number;
 
@@ -191,6 +193,7 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
     dreamRunning: () => flags.dream,
     triage: async (job) => {
       jobs.push(job);
+      runOrder.push(`${job.bot.id} ${job.itemId}`);
       const r = results.shift() ?? { outcome: 'posted', runId: 'r' };
       if (r instanceof Error) throw r;
       return typeof r === 'function' ? r() : r;
@@ -205,6 +208,7 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
     },
     custom: async (job) => {
       customJobs.push(job);
+      runOrder.push(`${job.bot.id} ${job.itemId}`);
       return { outcome: 'posted', runId: 'c' };
     },
     tryCustom: async (job) => {
@@ -247,6 +251,13 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
       return () => undefined;
     },
     changed: () => undefined,
+    noteSince: async (project, since) => {
+      noted.push({ project, since });
+      settings[project] = {
+        ...settings[project],
+        acceptedSince: { ...settings[project].acceptedSince, ...since },
+      };
+    },
     ...over,
   });
 
@@ -278,6 +289,8 @@ beforeEach(async () => {
   released = [];
   flags = { room: true, working: false, battery: false, dream: false };
   lookFails = null;
+  noted = [];
+  runOrder = [];
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -495,8 +508,23 @@ describe('the bot scheduler', () => {
     results = [new Error('boom')];
     start();
     await tick();
-    now += 60_000;
+    now += LOOK_MS;
     await tick();
+    expect(jobs.map((j) => j.itemId)).toEqual([7, 8]);
+  });
+  it('a run that throws before it starts leaves the item an hour, and the next look does not forgive it', async () => {
+    candidates = [7, 8];
+    results = [
+      new Error('Azure DevOps refused the tag (400)'),
+      { outcome: 'failed', kind: 'item', reason: 'x', runId: 'r' },
+    ];
+    start();
+    await tick();
+    expect(store.setup('c1').failures).toBe(1);
+    now += LOOK_MS;
+    await tick();
+    expect(store.setup('c1').failures).toBe(1);
+    expect(looks.at(-1)?.exclude).toEqual([7]);
     expect(jobs.map((j) => j.itemId)).toEqual([7, 8]);
   });
   it('releases its own claims once, before the first look', async () => {
@@ -774,8 +802,8 @@ describe('the bot scheduler', () => {
     expect(jobs.map((j) => [j.bot.id, j.itemId])).toEqual([['triage', 7]]);
     expect(customJobs.map((j) => [j.bot.id, j.itemId])).toEqual([
       ['scope-guard', 7],
-      ['scope-guard', 8],
       ['closer', 3],
+      ['scope-guard', 8],
     ]);
     await s.tryItem('c1', 'scope-guard', 9, { name: 'Draft', job: 'Other.' });
     expect(customJobs.at(-1)).toMatchObject({
@@ -864,6 +892,120 @@ describe('the bot scheduler', () => {
     expect(fixJobs.at(-1)).toMatchObject({ itemId: -buildKey(40) });
   });
 
+  it('one bot whose look fails waits with its reason; the others carry on and nothing is counted', async () => {
+    const fixer: BotPage = {
+      id: 'ci-fixer',
+      name: 'CI fixer',
+      kind: 'custom',
+      since: '2026-12-02T00:00:00.000Z',
+      job: 'Fix.',
+      blocks: {
+        starts: 'failed-build',
+        reads: ['build-log', 'repos'],
+        writes: ['fix'],
+        tags: [],
+        creature: 'shrimp',
+      },
+    };
+    pages = [
+      { ok: true, bot: fixer },
+      { ok: true, bot },
+    ];
+    settings.c1 = on({
+      accepted: { triage: botGrant('triage'), 'ci-fixer': botGrant(fixer) },
+    });
+    candidates = [7, 8];
+    let denied = true;
+    const s = start({
+      fixLook: async () => {
+        if (denied)
+          throw new Error('The token cannot read builds (needs Build: Read)');
+        return [{ itemId: buildKey(31), takeOver: false }];
+      },
+    });
+    await tick();
+    now += TICK_MS;
+    await tick();
+    expect(jobs.map((j) => j.itemId)).toEqual([7, 8]);
+    expect(store.setup('c1').failures).toBe(0);
+    expect(s.status('c1').lookFailed).toEqual([
+      {
+        id: 'ci-fixer',
+        reason: 'The token cannot read builds (needs Build: Read)',
+      },
+    ]);
+    denied = false;
+    candidates = [];
+    now += LOOK_MS;
+    await tick();
+    expect(s.status('c1').lookFailed).toEqual([]);
+    expect(fixJobs.map((j) => j.itemId)).toEqual([buildKey(31)]);
+  });
+  it('when every bot’s look fails, it counts as before', async () => {
+    lookFails = new Error('offline');
+    const s = start();
+    await tick();
+    expect(store.setup('c1').failures).toBe(1);
+    expect(s.status('c1').wait).toBe('error');
+  });
+  it('bots take turns in the line: the first bot’s many items do not starve the next bot', async () => {
+    const guard: BotPage = {
+      id: 'scope-guard',
+      name: 'Scope guard',
+      kind: 'custom',
+      since: '2026-12-02T00:00:00.000Z',
+      job: 'Guard.',
+      blocks: {
+        starts: 'new-work-item',
+        reads: ['work-items'],
+        writes: ['comment'],
+        tags: [],
+        creature: 'puffer',
+      },
+    };
+    pages = [
+      { ok: true, bot },
+      { ok: true, bot: guard },
+    ];
+    settings.c1 = on({
+      accepted: { triage: botGrant('triage'), 'scope-guard': botGrant(guard) },
+    });
+    candidates = [7, 8, 9];
+    customNew = [17, 18];
+    start();
+    for (let i = 0; i < 5; i += 1) {
+      await tick();
+      now += TICK_MS;
+    }
+    expect(runOrder).toEqual([
+      'triage 7',
+      'scope-guard 17',
+      'triage 8',
+      'scope-guard 18',
+      'triage 9',
+    ]);
+    // The next look starts the line with the other bot.
+    candidates = [10];
+    customNew = [19];
+    now += LOOK_MS;
+    await tick();
+    expect(runOrder.at(-1)).toBe('scope-guard 19');
+  });
+  it('records the since of a bot accepted before it was kept, once; one moved earlier waits for a tick', async () => {
+    candidates = [7];
+    const s = start();
+    await tick();
+    expect(noted).toEqual([{ project: 'c1', since: { triage: bot.since } }]);
+    expect(jobs).toHaveLength(1);
+    now += TICK_MS;
+    await tick();
+    expect(noted).toHaveLength(1);
+    pages = [{ ok: true, bot: { ...bot, since: '2020-01-01T00:00:00.000Z' } }];
+    now += LOOK_MS;
+    await tick();
+    expect(s.status('c1').wait).toBe('needs-tick');
+    expect(jobs).toHaveLength(1);
+  });
   it('a keeper nobody ticked here holds the triage bot too, and one switched off here is not looked for', async () => {
     const keeper: BotPage = { ...bot, id: 'keeper', kind: 'keeper' };
     pages = [

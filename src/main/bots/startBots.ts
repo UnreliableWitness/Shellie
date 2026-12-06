@@ -1,10 +1,13 @@
 import path from 'node:path';
+import { isBuildKey } from '../../shared/botFix';
+import { isPrKey } from '../../shared/botPr';
 import {
   blocksOf,
   botAgentOf,
   botsOf,
   claudeModelOf,
   type BotsAll,
+  type BotsSettings,
 } from '../../shared/bots';
 import type { Connection, Repo } from '../../shared/types';
 import type { OpenCodeReader } from '../budget/openCode';
@@ -71,8 +74,11 @@ export function botRunsFor(store: BotStore, userData: string): BotRuns {
       return run
         ? {
             bot: run.botId,
-            // A run on a pull request is about no work item: its cost carries the pull request's title only.
-            itemId: run.pr ? null : run.itemId,
+            // A run on a pull request or a failed build is about no work item: its cost carries the title only.
+            itemId:
+              run.pr || run.fix || isPrKey(run.itemId) || isBuildKey(run.itemId)
+                ? null
+                : run.itemId,
             itemTitle: run.pr
               ? `Pull request ${run.pr.id}: ${run.itemTitle}`
               : run.itemTitle,
@@ -87,7 +93,13 @@ export type StartBotsDeps = {
   /** This computer, as its commits in a brain name it. */
   installId: string;
   store: BotStore;
-  settings: { get(): { bots: BotsAll } };
+  settings: {
+    get(): { bots: BotsAll };
+    updateBotsOf(
+      connectionId: string,
+      fn: (current: BotsSettings) => BotsSettings,
+    ): Promise<unknown>;
+  };
   git: GitClient;
   platform: Pick<Platform, 'opencodeCommand' | 'claudeCommand'>;
   run: typeof runWithInput;
@@ -400,6 +412,12 @@ export async function startBots(d: StartBotsDeps): Promise<
 
   const scheduler = startBotScheduler({
     settings: () => d.settings.get().bots,
+    noteSince: async (project, since) => {
+      await d.settings.updateBotsOf(project, (s) => ({
+        ...s,
+        acceptedSince: { ...since, ...s.acceptedSince },
+      }));
+    },
     store: d.store,
     project: (project) => {
       const conn = connection(project);

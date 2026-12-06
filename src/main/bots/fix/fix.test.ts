@@ -47,6 +47,7 @@ let store: BotStore;
 let builds: BotBuild[];
 let newest: number[];
 let refs: string[];
+let deleted: { name: string; commit: string }[];
 let opened: unknown[];
 let stop: AbortController;
 /** What the agent does in its worktree. */
@@ -86,6 +87,12 @@ const deps = (person = 'Ada', over: Partial<FixDeps> = {}): FixDeps => {
       createRef: async (_p, _r, name) => {
         if (refs.includes(name)) return false;
         refs.push(name);
+        return true;
+      },
+      deleteRef: async (_p, _r, name, commit) => {
+        deleted.push({ name, commit });
+        if (!refs.includes(name)) return false;
+        refs = refs.filter((r) => r !== name);
         return true;
       },
       refsUnder: async (_p, _r, prefix) =>
@@ -157,6 +164,7 @@ beforeEach(async () => {
   builds = [build()];
   newest = [31, 32];
   refs = [];
+  deleted = [];
   opened = [];
   prompts = [];
   stop = new AbortController();
@@ -451,6 +459,26 @@ describe('a run on a failed build', () => {
         skip: [],
       }),
     ).toEqual([]);
+  });
+
+  it('gives the mark back when it stops or this computer cannot run it; the build’s own failure keeps it', async () => {
+    const mark = buildMark('ci-fixer', 31);
+    agent = () => stop.abort();
+    expect((await fixItem(deps(), job())).outcome).toBe('stopped');
+    expect(deleted).toEqual([{ name: mark, commit: build().commit }]);
+    expect(refs).toEqual([]);
+    stop = new AbortController();
+    expect(
+      await fixItem(deps('Ada', { clone: async () => null }), job()),
+    ).toMatchObject({ outcome: 'failed', kind: 'setup' });
+    expect(refs).toEqual([]);
+    agent = () => undefined;
+    expect(await fixItem(deps(), job())).toMatchObject({
+      outcome: 'failed',
+      kind: 'item',
+    });
+    expect(refs).toEqual([mark]);
+    expect(deleted).toHaveLength(2);
   });
 
   it('a try makes the fix without the mark', async () => {

@@ -231,6 +231,7 @@ describe('two computers, one Azure DevOps', () => {
           return () => undefined;
         },
         changed: () => undefined,
+        noteSince: async () => undefined,
       });
       return { ...c, tick: () => tick() };
     };

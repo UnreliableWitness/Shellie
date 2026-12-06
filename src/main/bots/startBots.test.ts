@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { botGrant, defaultBots, type BotsAll } from '../../shared/bots';
 import { BotStore } from './BotStore';
+import { buildKey } from '../../shared/botFix';
 import { botRunsFor, botsDirOf, startBots } from './startBots';
 
 let dir: string;
@@ -17,7 +18,7 @@ const start = () =>
     userData: dir,
     installId: 'i1',
     store,
-    settings: { get: () => ({ bots }) },
+    settings: { get: () => ({ bots }), updateBotsOf: async () => undefined },
     git: {
       run: async () => {
         asked.push('git');
@@ -130,5 +131,14 @@ describe('starting bots', () => {
     await store.finish('c1', 'r1', { outcome: 'posted', sessionId: 'ses_1' });
     expect(runs.runOf('c1', 'ses_1')).toEqual(told);
     expect(runs.runOf('c1', 'ses_other')).toBeNull();
+    // A run on a failed build is about no work item: its key is not put in the ledger as one.
+    await store.start('c1', {
+      ...run,
+      id: 'r2',
+      itemId: buildKey(31),
+      itemTitle: 'CI 20261206.3',
+    });
+    await store.finish('c1', 'r2', { outcome: 'posted', sessionId: 'ses_2' });
+    expect(runs.runOf('c1', 'ses_2')?.itemId).toBeNull();
   });
 });

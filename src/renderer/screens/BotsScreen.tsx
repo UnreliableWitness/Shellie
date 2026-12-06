@@ -1,4 +1,4 @@
-import { fixSaid } from '../../shared/botFix';
+import { fixSaid, isBuildKey } from '../../shared/botFix';
 import { FixesWaiting } from '../components/bots/FixCards';
 import { itemName, prSaid } from '../../shared/botPr';
 import { useMemo, useState } from 'react';
@@ -16,7 +16,7 @@ import {
   nowLine,
   customSaid,
   outcomeWords,
-  shellieOf,
+  computerOf,
   theTeam,
   thisComputer,
   usageWords,
@@ -81,7 +81,8 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
     risk: r.risk,
     tokens: r.tokens,
     open: r.outcome === 'running' ? null : { kind: 'bot-run', runId: r.id },
-    retry: r.outcome === 'failed',
+    // A build stays marked whatever this computer forgets, so Try again would do nothing: a try is the way.
+    retry: r.outcome === 'failed' && !isBuildKey(r.itemId),
     botId: r.botId,
     running: r.outcome === 'running',
   }));
@@ -97,7 +98,7 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
       at: c.since,
       itemId: c.itemId,
       title: c.title,
-      ranOn: shellieOf(c.by).replace('Shellie', 'computer'),
+      ranOn: computerOf(c.by),
       said: 'Triaging…',
       failed: false,
       size: null,
@@ -116,7 +117,7 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
         at: t.at,
         itemId: t.itemId,
         title: t.title,
-        ranOn: shellieOf(t.by).replace('Shellie', 'computer'),
+        ranOn: computerOf(t.by),
         said: null,
         failed: false,
         size: t.size,
@@ -254,8 +255,12 @@ export function BotsScreen() {
         before={back}
         after={
           <span className="muted small bots-sub">
-            {view.project} · kept in the project&rsquo;s brain, so your
-            colleagues have the same bots
+            {view.project} ·{' '}
+            {view.brain
+              ? 'kept in the project’s brain, so your colleagues have the same bots'
+              : view.brainOutdated
+                ? 'its brain needs a newer Shellie'
+                : 'bots are kept in a project’s brain, and this one has none yet'}
           </span>
         }
         commands={
@@ -438,13 +443,21 @@ export function BotsScreen() {
                       {working && view.running ? (
                         <>
                           <span className="bot-pulse" aria-hidden="true" />
-                          Working on {itemName(view.running.itemId)}
+                          Working on{' '}
+                          {itemName(
+                            view.running.itemId,
+                            view.running.itemTitle,
+                          )}
                         </>
+                      ) : b.lookFailed && b.state === 'on' ? (
+                        <span className="text-warn">
+                          Cannot look for work: {b.lookFailed}
+                        </span>
                       ) : (
                         <span className="muted">
                           {b.keeper
                             ? keeperWeekWords(b.keeper)
-                            : weekWords(b.week)}
+                            : weekWords(b.week, b.bot)}
                         </span>
                       )}
                     </span>
@@ -589,26 +602,32 @@ export function BotsScreen() {
                     <tr key={r.key}>
                       <td className="muted small">{dateTime(r.at)}</td>
                       <td className="bot-run-item">
-                        <RunMark row={r} />
-                        {creatureOf(r.botId) && (
-                          <BotAvatar
-                            creature={creatureOf(r.botId)!}
-                            size={24}
-                          />
-                        )}
-                        {r.open ? (
-                          <button
-                            type="button"
-                            className="link bot-run-open"
-                            onClick={() => r.open && go(r.open)}
-                          >
-                            <ItemId id={r.itemId} /> {r.title}
-                          </button>
-                        ) : (
-                          <span>
-                            <ItemId id={r.itemId} /> {r.title}
-                          </span>
-                        )}
+                        {/* Only the title is cut when the cell is narrow: the mark, the bot and the number stay. */}
+                        <span className="bot-run-line">
+                          <RunMark row={r} />
+                          {creatureOf(r.botId) && (
+                            <BotAvatar
+                              creature={creatureOf(r.botId)!}
+                              size={24}
+                            />
+                          )}
+                          {r.open ? (
+                            <button
+                              type="button"
+                              className="link bot-run-open"
+                              title={r.title}
+                              onClick={() => r.open && go(r.open)}
+                            >
+                              <ItemId id={r.itemId} />
+                              <span className="bot-run-title">{r.title}</span>
+                            </button>
+                          ) : (
+                            <span className="bot-run-open" title={r.title}>
+                              <ItemId id={r.itemId} />
+                              <span className="bot-run-title">{r.title}</span>
+                            </span>
+                          )}
+                        </span>
                       </td>
                       <td className="muted">{r.ranOn}</td>
                       <td>

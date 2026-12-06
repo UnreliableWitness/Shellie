@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   botGrant,
+  botSeen,
   botsOf,
   defaultBotsAll,
   NEW_BOT,
@@ -161,6 +162,16 @@ const set = (s: Partial<BotsSettings>) => {
 const tested = () => set({ model: MODEL, testedModel: MODEL });
 const page = (id: string) =>
   parseBotPage(id, git(brain!, 'show', `HEAD:bots/${id}.md`));
+/** What the page a colleague ticks shows of a bot, as the screen sends it back. */
+const seen = (id: string) => {
+  const p = page(id);
+  if (!p.ok) throw new Error(`bots/${id}.md cannot be read`);
+  return botSeen(p.bot);
+};
+const seenAll = async () =>
+  Object.fromEntries(
+    (await h()['bot:get'](P)).bots.map((b) => [b.bot.id, botSeen(b.bot)]),
+  );
 const run = (over: Partial<BotRun>): BotRun => ({
   id: 'r1',
   botId: 'triage',
@@ -272,17 +283,18 @@ describe('adding a bot and its job', () => {
 
 describe('switching on', () => {
   it('needs the tick, a brain, a bot and a tested model, in that order', async () => {
-    const on = (ack: boolean) => h()['bot:switchOn'](P, ack);
-    await expect(on(false)).rejects.toThrow(BOT_REFUSALS.tick);
-    await expect(on(true)).rejects.toThrow(BOT_REFUSALS.none);
+    const on = (ticked: unknown) =>
+      h()['bot:switchOn'](P, ticked as Record<string, string>);
+    await expect(on(true)).rejects.toThrow(BOT_REFUSALS.tick);
+    await expect(on({})).rejects.toThrow(BOT_REFUSALS.none);
     await h()['bot:add'](P);
-    await expect(on(true)).rejects.toThrow(BOT_REFUSALS.model);
+    await expect(on({})).rejects.toThrow(BOT_REFUSALS.model);
     set({ model: MODEL, testedModel: 'opencode/other' });
-    await expect(on(true)).rejects.toThrow(BOT_REFUSALS.model);
+    await expect(on({})).rejects.toThrow(BOT_REFUSALS.model);
     expect(botsOf(all, P).enabled).toBe(false);
     const saved = brain;
     brain = null;
-    await expect(on(true)).rejects.toThrow(BOT_REFUSALS.brain);
+    await expect(on({})).rejects.toThrow(BOT_REFUSALS.brain);
     brain = saved;
     expect(botsOf(all, P).enabled).toBe(false);
   });
@@ -291,7 +303,7 @@ describe('switching on', () => {
     tested();
     set({ paused: true });
     await store.switchOff(P, 'another model answered');
-    const s = await h()['bot:switchOn'](P, true);
+    const s = await h()['bot:switchOn'](P, await seenAll());
     expect(s).toMatchObject({
       enabled: true,
       paused: false,
@@ -319,7 +331,7 @@ describe('switching on', () => {
     await h()['bot:add'](P);
     tested();
     set({ off: ['triage'] });
-    const s = await h()['bot:switchOn'](P, true);
+    const s = await h()['bot:switchOn'](P, await seenAll());
     expect(s.accepted).toEqual({});
   });
   it('saving the setup never switches on, picks a model or accepts', async () => {
@@ -354,20 +366,70 @@ describe('switching on', () => {
     tested();
     set({ enabled: true });
     expect((await h()['bot:get'](P)).bots[0].state).toBe('needs-tick');
-    await expect(h()['bot:accept'](P, 'triage', false)).rejects.toThrow(
+    await expect(h()['bot:accept'](P, 'triage', true as never)).rejects.toThrow(
       BOT_REFUSALS.tick,
     );
-    await expect(h()['bot:accept'](P, 'nope', true)).rejects.toThrow(
+    await expect(h()['bot:accept'](P, 'nope', 'x')).rejects.toThrow(
       BOT_REFUSALS.gone,
     );
-    const s = await h()['bot:accept'](P, 'triage', true);
+    const s = await h()['bot:accept'](P, 'triage', seen('triage'));
     expect(s.accepted).toEqual({ triage: botGrant('triage') });
+    expect(s.acceptedSince).toEqual({ triage: '2026-12-05T10:00:00.000Z' });
     expect((await h()['bot:get'](P)).bots[0].state).toBe('on');
+    // Someone moves since back to 2020: every colleague would work through the backlog in their name. Not unseen.
+    const p = page('triage');
+    if (!p.ok) throw new Error('unreadable');
+    await saveBot(
+      { git: new GitClient(), person: { installId: 'x', name: 'Anna' } },
+      brain!,
+      { ...p.bot, since: '2020-01-01T00:00:00.000Z' },
+    );
+    expect((await h()['bot:get'](P)).bots[0].state).toBe('needs-tick');
+  });
+  it('a bot whose own look failed carries why on its card', async () => {
+    await h()['bot:add'](P);
+    (scheduler.bots as { status: unknown }).status = () => ({
+      wait: 'nothing-new',
+      broken: [],
+      lookFailed: [{ id: 'triage', reason: 'needs Build: Read' }],
+    });
+    expect((await h()['bot:get'](P)).bots[0].lookFailed).toBe(
+      'needs Build: Read',
+    );
+  });
+  it('a tick is for the bots as the page showed them: one that changed since keeps waiting', async () => {
+    await h()['bot:add'](P);
+    await h()['bot:add'](P, 'scope-guard');
+    tested();
+    const shown = await seenAll();
+    // A brain sync between reading and ticking gives the guard another tag.
+    const p = page('scope-guard');
+    if (!p.ok) throw new Error('unreadable');
+    await saveBot(
+      { git: new GitClient(), person: { installId: 'x', name: 'Anna' } },
+      brain!,
+      { ...p.bot, blocks: { ...p.bot.blocks!, tags: ['scope-wide'] } },
+    );
+    const s = await h()['bot:switchOn'](P, shown);
+    expect(s.enabled).toBe(true);
+    expect(Object.keys(s.accepted)).toEqual(['triage']);
+    const v = await h()['bot:get'](P);
+    expect(v.bots.find((b) => b.bot.id === 'scope-guard')?.state).toBe(
+      'needs-tick',
+    );
+    await expect(
+      h()['bot:accept'](P, 'scope-guard', shown['scope-guard']),
+    ).rejects.toThrow(BOT_REFUSALS.changed);
+    await h()['bot:accept'](P, 'scope-guard', seen('scope-guard'));
+    expect(
+      (await h()['bot:get'](P)).bots.find((b) => b.bot.id === 'scope-guard')
+        ?.state,
+    ).toBe('on');
   });
   it('switches off: not enabled, off the list, a run of this project stopped', async () => {
     await h()['bot:add'](P);
     tested();
-    await h()['bot:switchOn'](P, true);
+    await h()['bot:switchOn'](P, await seenAll());
     scheduler.s.now = { project: P, itemId: 7, runId: null };
     const s = await h()['bot:switchOff'](P);
     expect(s.enabled).toBe(false);
@@ -894,7 +956,7 @@ describe('the Brain keeper on the screens', () => {
       creature: 'puffer',
       state: 'needs-tick',
     });
-    await h()['bot:accept'](P, 'scope-guard', true);
+    await h()['bot:accept'](P, 'scope-guard', seen('scope-guard'));
     v = await h()['bot:get'](P);
     expect(v.bots[0].state).toBe('on');
     expect(v.settings.accepted['scope-guard']).toBe(
@@ -1300,7 +1362,7 @@ describe('asking for a change to a bot', () => {
     tested();
     const a = api();
     await a.handlers['bot:add'](P, 'scope-guard');
-    await a.handlers['bot:accept'](P, 'scope-guard', true);
+    await a.handlers['bot:accept'](P, 'scope-guard', seen('scope-guard'));
     const guard = async () =>
       (await a.handlers['bot:get'](P)).bots.find(
         (b) => b.bot.id === 'scope-guard',

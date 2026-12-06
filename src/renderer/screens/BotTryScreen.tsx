@@ -1,4 +1,4 @@
-import { fixSaid } from '../../shared/botFix';
+import { FIX_UNTESTED, fixSaid } from '../../shared/botFix';
 import { FixBody } from '../components/bots/FixCards';
 import { isPrKey, itemName } from '../../shared/botPr';
 import { useEffect, useRef, useState } from 'react';
@@ -14,8 +14,7 @@ import {
 } from '../components/bots/BotBits';
 import { BotComment } from '../components/bots/BotComment';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
-import { customTags } from '../../shared/botTags';
-import { nowLine, shellieOf } from '../components/bots/botWords';
+import { computerOf, nowLine } from '../components/bots/botWords';
 import { botError, useBotActions } from '../components/bots/useBotActions';
 import { useBotsState } from '../components/bots/useBots';
 import { PageHeader } from '../components/ui';
@@ -39,7 +38,7 @@ export function pickNote(p: BotPick, triage = true): string {
   const done = triage ? 'triaged' : 'checked';
   switch (p.state) {
     case 'claimed':
-      return `${shellieOf(p.by)} is ${doing} it now`;
+      return `${computerOf(p.by)} is ${doing} it now`;
     case 'triaged':
       return `${done} on ${shortDate(p.changedAt)}${triage && p.risk ? ` · rated ${p.risk} risk` : ''} · try it again without posting`;
     case 'left':
@@ -61,7 +60,12 @@ export function BotTryScreen({
   draft?: boolean;
 }) {
   const { view, failed, retry, project } = useBotsState();
-  const back = <BotBack to={{ kind: 'bot', botId }} label="Bot" />;
+  // Back to the bot, by its name once it is known.
+  const backName =
+    (botId === NEW_BOT
+      ? view?.making?.draft?.text?.name
+      : view?.bots.find((b) => b.bot.id === botId)?.bot.name) || 'Bot';
+  const back = <BotBack to={{ kind: 'bot', botId }} label={backName} />;
   if (project === null || view === null)
     return (
       <BotsLoading
@@ -132,7 +136,6 @@ function Try({
     : onPr
       ? 'a pull request'
       : 'an item';
-  const mark = customTags(card.asId ?? card.bot.id).done;
   const tested =
     view.settings.model !== null &&
     view.settings.testedModel === view.settings.model;
@@ -215,6 +218,15 @@ function Try({
   };
   const going = mine !== null || view.queuedTry !== null;
   const r = shown?.run ?? null;
+  // In a small window the result shows below the list: bring it into view when a new one comes.
+  const result = useRef<HTMLElement>(null);
+  const resultId = r?.id ?? null;
+  useEffect(() => {
+    if (resultId === null) return;
+    const el = result.current;
+    if (el && el.getBoundingClientRect().top > window.innerHeight)
+      el.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  }, [resultId]);
   const took = r?.endedAt ? duration(r.startedAt, r.endedAt) : null;
 
   return (
@@ -233,7 +245,7 @@ function Try({
         <p className="muted bot-intro">
           {draft
             ? 'It runs on this computer with your draft of the job, not the team’s. Nothing reaches Azure DevOps: what a draft says cannot be posted.'
-            : 'It runs on this computer with the job as it is in your brain now, changes you have not shared included. Nothing reaches Azure DevOps unless you post it.'}
+            : `It runs on this computer with the job as it is in your brain now, changes you have not shared included. ${onBuild ? 'Nothing reaches Azure DevOps until you push the fix or open a pull request.' : 'Nothing reaches Azure DevOps unless you post it.'}`}
         </p>
         {!tested && (
           <p role="status" className="bot-need">
@@ -317,13 +329,14 @@ function Try({
             <div className="actions">
               <button
                 type="button"
-                className="btn btn-primary"
+                // Once a result is there, what to do with it is the main thing; another run is not.
+                className={r ? 'btn' : 'btn btn-primary'}
                 disabled={picked === null || !tested || going || busy}
                 onClick={() => picked !== null && start(picked)}
               >
                 {picked === null
                   ? `Run ${name}`
-                  : `Run ${name} on ${itemName(picked)}`}
+                  : `Run ${name} on ${itemName(picked, items?.find((i) => i.id === picked)?.title)}`}
               </button>
             </div>
             <p className="muted small">
@@ -336,10 +349,16 @@ function Try({
             </p>
           </section>
 
-          <section className="bot-main" aria-label="What it would post">
+          <section
+            className="bot-main"
+            aria-label={onBuild ? 'The fix it made' : 'What it would post'}
+            ref={result}
+          >
             <div className="home-band-head">
-              <h2 className="home-band-title">What it would post</h2>
-              {r && !r.posted && (
+              <h2 className="home-band-title">
+                {onBuild ? 'The fix it made' : 'What it would post'}
+              </h2>
+              {r && !r.posted && !onBuild && (
                 <span className="tag tag-muted">Nothing was posted</span>
               )}
             </div>
@@ -359,12 +378,14 @@ function Try({
             ) : view.queuedTry ? (
               <p role="status" className="muted">
                 Starts when the run on{' '}
-                {view.running ? itemName(view.running.itemId) : 'another item'}{' '}
+                {view.running
+                  ? itemName(view.running.itemId, view.running.itemTitle)
+                  : 'another item'}{' '}
                 ends.
               </p>
             ) : r?.posted ? (
               <p role="status">
-                Posted to {itemName(r.itemId)}.{' '}
+                Posted to {itemName(r.itemId, r.itemTitle)}.{' '}
                 {onPr
                   ? `It counts as ${name}’s reading of this version: no other computer takes it.`
                   : `It counts as ${triage ? 'the item’s triage' : `${name}’s check of the item`}: the tags are on and no other computer takes it.`}{' '}
@@ -381,7 +402,12 @@ function Try({
             ) : tried?.reason ? (
               <div className="card bot-failed" role="alert">
                 <strong>
-                  The try on {itemName(tried.itemId)} did not finish.
+                  The try on{' '}
+                  {itemName(
+                    tried.itemId,
+                    items?.find((i) => i.id === tried.itemId)?.title,
+                  )}{' '}
+                  did not finish.
                 </strong>
                 <span>{tried.reason}</span>
               </div>
@@ -402,7 +428,7 @@ function Try({
                 </div>
                 <p className="muted small bot-where">
                   {[
-                    `on ${itemName(r.itemId)}`,
+                    `on ${itemName(r.itemId, r.itemTitle)}`,
                     botModelLabel(r.model),
                     r.tokens ? `${compact(r.tokens)} tokens` : null,
                     r.eur !== null ? eur(r.eur) : null,
@@ -439,7 +465,7 @@ function Try({
                 </div>
                 <p className="muted small">
                   {r.fix.commit
-                    ? 'The fix waits for you on the Bots page: push it, open it as a pull request, or discard it. Nothing was run and nothing left this computer.'
+                    ? `The fix waits for you on the Bots page: push it, open it as a pull request, or discard it. ${FIX_UNTESTED}`
                     : 'Nothing was changed.'}
                 </p>
               </>
@@ -466,7 +492,8 @@ function Try({
                         : 'Tags it would add'}
                     </span>
                     {r.pr ? null : r.custom ? (
-                      [mark, ...r.custom.tags].map((t) => (
+                      // The tags it chose; its own mark is how it never reads the item twice.
+                      r.custom.tags.map((t) => (
                         <span key={t} className="tag tag-muted">
                           {t}
                         </span>
@@ -485,7 +512,7 @@ function Try({
                 {r.pr && <PrFindings findings={r.pr.findings} />}
                 <p className="muted small bot-where">
                   {[
-                    `on ${itemName(r.itemId)}`,
+                    `on ${itemName(r.itemId, r.itemTitle)}`,
                     botModelLabel(r.model),
                     r.tokens ? `${compact(r.tokens)} tokens` : null,
                     r.eur !== null ? eur(r.eur) : null,
@@ -508,7 +535,7 @@ function Try({
                       disabled={busy || !r.comment}
                       onClick={() => void post()}
                     >
-                      Post it to {itemName(r.itemId)}
+                      Post it to {itemName(r.itemId, r.itemTitle)}
                     </button>
                   )}
                   <button
@@ -535,7 +562,7 @@ function Try({
                       void run(() => api().invoke('bot:dropTry', project, r.id))
                     }
                   >
-                    Throw away
+                    Discard
                   </button>
                 </div>
                 <p className="muted small">
