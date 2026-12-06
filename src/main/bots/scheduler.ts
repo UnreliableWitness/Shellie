@@ -48,7 +48,8 @@ export type BotFacts = {
   now: number;
 };
 
-export function nextStep(f: BotFacts): { run: BotPage } | { wait: BotWait } {
+/** The bots that may run now, in the brain's order; or why none may. */
+export function nextStep(f: BotFacts): { run: BotPage[] } | { wait: BotWait } {
   const s = f.settings;
   if (!s.enabled) return { wait: 'off' };
   if (f.setup.off !== null) return { wait: 'switched-off' };
@@ -72,7 +73,7 @@ export function nextStep(f: BotFacts): { run: BotPage } | { wait: BotWait } {
   if (s.mainsOnly && f.onBattery) return { wait: 'battery' };
   if (f.dreamRunning) return { wait: 'dream-running' };
   if (f.botRunning) return { wait: 'running' };
-  return { run: mine[0] };
+  return { run: mine };
 }
 
 export type BotStatus = {
@@ -98,6 +99,15 @@ export type BotSchedulerDeps = {
   onBattery: () => boolean;
   dreamRunning: () => boolean;
   triage: (job: TriageJob) => Promise<TriageResult>;
+  /** One Brain keeper run, and its look: the closed items worth one. */
+  keeper: (job: TriageJob) => Promise<TriageResult>;
+  keeperLook: (o: {
+    project: string;
+    adoProject: string;
+    since: string;
+    skip: number[];
+    staleBefore: string;
+  }) => Promise<{ itemId: number; takeOver: boolean }[]>;
   tryItem: (job: TriageJob) => Promise<TriageResult>;
   releaseOwnClaims: (o: {
     project: string;
@@ -110,7 +120,7 @@ export type BotSchedulerDeps = {
   changed: () => void;
 };
 
-type Queued = { itemId: number; takeOver: boolean };
+type Queued = { itemId: number; takeOver: boolean; botId: string };
 
 export function startBotScheduler(d: BotSchedulerDeps) {
   const queues = new Map<string, Queued[]>();
@@ -192,7 +202,6 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       setStatus(project, { wait: step.wait, broken });
       return false;
     }
-    const bot = step.run;
     const tracker = d.tracker(project);
     if (!tracker) throw new Error('The Azure DevOps connection is not there');
     if (!released.has(project)) {
@@ -211,30 +220,54 @@ export function startBotScheduler(d: BotSchedulerDeps) {
           ...stoppedItems(project),
         ]),
       ];
-      const fresh = await tracker.botCandidates(
-        info.adoProject,
-        bot.since,
-        skip,
-      );
-      const stale = await tracker.staleBotClaims(
-        info.adoProject,
-        bot.since,
-        new Date(now - STALE_CLAIM_MS).toISOString(),
-      );
-      queue = [
-        ...fresh.map((i) => ({ itemId: i.id, takeOver: false })),
-        ...stale
-          .filter((i) => !skip.includes(i.id))
-          .map((i) => ({ itemId: i.id, takeOver: true })),
-      ];
+      const staleBefore = new Date(now - STALE_CLAIM_MS).toISOString();
+      queue = [];
+      // Each bot looks for its own kind of work; the items wait in one line, the first bot's first.
+      for (const bot of step.run) {
+        if (bot.kind === 'keeper') {
+          const found = await d.keeperLook({
+            project,
+            adoProject: info.adoProject,
+            since: bot.since,
+            skip,
+            staleBefore,
+          });
+          queue.push(...found.map((q) => ({ ...q, botId: bot.id })));
+          continue;
+        }
+        const fresh = await tracker.botCandidates(
+          info.adoProject,
+          bot.since,
+          skip,
+        );
+        const stale = await tracker.staleBotClaims(
+          info.adoProject,
+          bot.since,
+          staleBefore,
+        );
+        queue.push(
+          ...fresh.map((i) => ({
+            itemId: i.id,
+            takeOver: false,
+            botId: bot.id,
+          })),
+          ...stale
+            .filter((i) => !skip.includes(i.id))
+            .map((i) => ({ itemId: i.id, takeOver: true, botId: bot.id })),
+        );
+      }
       await d.store.looked(project);
       // A look that failed once (a laptop waking before its network) is over with the next one that works;
       // only failures in a row may hold the project back.
       if (lookFailed.delete(project)) await d.store.setupOk(project);
     }
+    // An item of a bot that left the brain, or was switched off here, since the look is dropped.
+    while (queue.length > 0 && !step.run.some((b) => b.id === queue[0].botId))
+      queue.shift();
     const next = queue.shift();
     queues.set(project, queue);
-    if (!next) {
+    const bot = step.run.find((b) => b.id === next?.botId);
+    if (!next || !bot) {
       setStatus(project, { wait: 'nothing-new', broken });
       return false;
     }
@@ -244,7 +277,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     setStatus(project, { wait: 'running', broken });
     let result: TriageResult;
     try {
-      result = await d.triage({
+      result = await (bot.kind === 'keeper' ? d.keeper : d.triage)({
         project,
         adoProject: info.adoProject,
         bot,
@@ -364,6 +397,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         const { info, bots } = await pages(project);
         const bot = bots.find((b) => b.id === botId);
         if (!info || !bot) throw new Error('That bot is not in the brain');
+        // A try is a Triage's run without the post; a keeper has no such run yet.
+        if (bot.kind !== 'triage')
+          throw new Error('This bot cannot be tried on an item yet');
         const model = botsOf(d.settings(), project).model;
         if (!model) throw new Error('Choose a model first');
         const abort = new AbortController();

@@ -26,6 +26,8 @@ export const SQUASH_MESSAGE = 'Brain: changes since the last send';
 export const BOT_COMMIT_PREFIX = 'Brain: bot ';
 /** A computer started or stopped taking bot work (`brain/bots.json`). Housekeeping: not shown in History. */
 export const BOT_RUNNERS_MESSAGE = 'Brain: bot runners';
+/** The Brain keeper noted a pull request it read, a proposal or an answer (`brain/keeper.json`). Housekeeping: not shown in History. */
+export const BOT_KEEPER_MESSAGE = 'Brain: bot keeper record';
 
 /** A job named by its commit subject: its kind, source, and a write's target or a settle's conflict id (`target`). */
 export type JobRef = {

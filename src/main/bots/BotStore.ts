@@ -11,6 +11,8 @@ export const SETUP_OFF_AFTER = 5;
 const RunSchema = z.object({
   id: z.string(),
   botId: z.string(),
+  /** The bot's kind; a run from before kinds were kept is a Triage's. */
+  kind: z.enum(['triage', 'keeper']).optional(),
   itemId: z.number().int(),
   itemTitle: z.string(),
   startedAt: z.string(),
@@ -35,6 +37,23 @@ const RunSchema = z.object({
   tokens: z.number().nullable(),
   eur: z.number().nullable(),
   report: BotReportSchema.extend({ dropped: z.number().int() }).nullable(),
+  /**
+   * What a Brain keeper's run came to: `skipped` when the item had nothing left to read (no model ran), `duplicate`
+   * when its proposal was already there in other words.
+   */
+  keeper: z
+    .object({
+      result: z.enum([
+        'skipped',
+        'nothing',
+        'proposal',
+        'question',
+        'duplicate',
+      ]),
+      /** The proposal or question in the brain's keeper file. */
+      ref: z.string().nullable(),
+    })
+    .optional(),
   /** The comment as it was, or would be, posted. */
   comment: z.string().nullable(),
   /** What the person should know about this run, such as a repo that could not be fetched. */
@@ -66,6 +85,18 @@ const ProjectSchema = z.object({
     })
     .default({ failures: 0, lastAt: null, off: null }),
   lastLook: z.number().nullable().default(null),
+  /**
+   * The closed items the Brain keeper looked at here and left alone, untouched: everything closed before `mark`,
+   * and the items in `passed` (id to closed date) from `mark` on.
+   */
+  keeper: z
+    .object({
+      mark: z.string().nullable(),
+      passed: z.record(z.string(), z.string()),
+      /** The bot's date the mark was made under: moved earlier, everything is looked at again. */
+      since: z.string().optional(),
+    })
+    .default({ mark: null, passed: {} }),
   /**
    * What the project's runs reported themselves on one day (Claude Code's do), counted as each run ends. Apart from the runs, which keep
    * only the newest and lose a try that is thrown away. (OpenCode's use is read from OpenCode's own database.)
@@ -124,6 +155,16 @@ export class BotStore {
       mutate(f.projects[project]);
     });
     for (const fn of this.listeners) fn();
+  }
+
+  keeperPassed(project: string): Project['keeper'] {
+    return this.project(project)?.keeper ?? { mark: null, passed: {} };
+  }
+
+  setKeeperPassed(project: string, keeper: Project['keeper']): Promise<void> {
+    return this.write(project, (p) => {
+      p.keeper = keeper;
+    });
   }
 
   private iso(): string {

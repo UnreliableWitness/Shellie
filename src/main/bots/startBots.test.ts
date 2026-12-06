@@ -15,6 +15,7 @@ let tick: () => Promise<void>;
 const start = () =>
   startBots({
     userData: dir,
+    installId: 'i1',
     store,
     settings: { get: () => ({ bots }) },
     git: {

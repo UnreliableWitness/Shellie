@@ -66,30 +66,45 @@ export function riskOf(tags: string[]): BotRisk | null {
   return valueOf(tags, 'risk-', ['low', 'medium', 'high']);
 }
 
-/** The second tag of a claim, different for every claim: `triaging-3fa9c1`. */
-const CLAIM_MARK = /^triaging-[0-9a-f]{6}$/i;
-export const claimMark = (token: string): string =>
-  `${BOT_TAGS.claim}-${token}`;
+export type KindTags = { claim: string; done: string; failed: string };
+
+const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
- * A claim is two tags: `triaging`, and a mark no other claim has. The mark is what makes the claim safe: of two
+ * A kind's claim, done and failed tags, and what is done with them. A claim is two tags: the kind's claim tag
+ * (`triaging`), and a mark no other claim has (`triaging-3fa9c1`). The mark is what makes the claim safe: of two
  * computers that send the very same tags at the same moment, Azure DevOps was seen to accept both (the second as
  * "nothing to change"); with a mark each, it refuses one.
  */
-export function withClaim(tags: string[], token: string): string[] {
-  return [...withTag(withoutClaim(tags), BOT_TAGS.claim), claimMark(token)];
+export function tagOps(t: KindTags) {
+  const mark = new RegExp(`^${escaped(t.claim)}-[0-9a-f]{6}$`, 'i');
+  const claimMark = (token: string) => `${t.claim}-${token}`;
+  const withoutClaim = (tags: string[]) =>
+    without(tags, t.claim).filter((x) => !mark.test(x.trim()));
+  const withoutFailed = (tags: string[]) => without(tags, t.failed);
+  return {
+    tags: t,
+    claimMark,
+    withClaim: (tags: string[], token: string) => [
+      ...withTag(withoutClaim(tags), t.claim),
+      claimMark(token),
+    ],
+    withoutClaim,
+    /** Whether the claim on these tags is the one made with `token`. */
+    claimIs: (tags: string[], token: string) =>
+      hasTag(tags, t.claim) && hasTag(tags, claimMark(token)),
+    withFailed: (tags: string[]) => withTag(withoutClaim(tags), t.failed),
+    withoutFailed,
+    /** Finished: the claim and any failure come off, the done tag goes on. */
+    withDone: (tags: string[]) =>
+      withTag(withoutFailed(withoutClaim(tags)), t.done),
+  };
 }
+export type TagOps = ReturnType<typeof tagOps>;
+export const TRIAGE_OPS = tagOps(BOT_TAGS);
+export const KEEPER_OPS = tagOps(KEEPER_TAGS);
 
-export function withoutClaim(tags: string[]): string[] {
-  return without(tags, BOT_TAGS.claim).filter(
-    (t) => !CLAIM_MARK.test(t.trim()),
-  );
-}
-
-/** Whether the claim on these tags is the one made with `token`. */
-export function claimIs(tags: string[], token: string): boolean {
-  return hasTag(tags, BOT_TAGS.claim) && hasTag(tags, claimMark(token));
-}
+export const { claimMark, withClaim, withoutClaim, claimIs } = TRIAGE_OPS;
 
 /** The tags of a triaged item. A size or risk that is already there was set by a person and stays. */
 export function withTriage(
@@ -102,10 +117,4 @@ export function withTriage(
   return out;
 }
 
-export function withFailed(tags: string[]): string[] {
-  return withTag(withoutClaim(tags), BOT_TAGS.failed);
-}
-
-export function withoutFailed(tags: string[]): string[] {
-  return without(tags, BOT_TAGS.failed);
-}
+export const { withFailed, withoutFailed } = TRIAGE_OPS;

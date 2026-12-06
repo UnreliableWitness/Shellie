@@ -11,7 +11,7 @@ import {
   git,
   makeRepo,
 } from '../test-helpers/gitRepo';
-import { prepareRun } from './prepare';
+import { PR_DIFF_MAX, prepareRun } from './prepare';
 
 const item: WorkItemDetails = {
   fields: {
@@ -241,6 +241,78 @@ describe('preparing a run folder', () => {
     const stop = new AbortController();
     stop.abort();
     await expect(prep({ signal: stop.signal })).rejects.toThrow('stopped');
+  });
+  it('lays a merged pull request beside the item, with what it changed', async () => {
+    const base = git(repo, 'rev-parse', 'HEAD').trim();
+    commitFile(repo, 'upload.ts', 'one\ntwo\nthree\nfour ```` five\n');
+    const head = git(repo, 'rev-parse', 'HEAD').trim();
+    git(repo, 'push', '-q', 'origin', 'main');
+    const pr = {
+      id: 8,
+      repo: 'fenix | export',
+      repoId: 'r1',
+      title: 'Upload in\nparts',
+      description: 'Splits the upload.',
+      merged: true,
+      closedDate: '2026-12-06T07:00:00Z',
+      base,
+      head,
+    };
+    const f = await prep({
+      prs: [
+        pr,
+        { ...pr, id: 9, base: 'f'.repeat(40) },
+        { ...pr, id: 10, head: null },
+      ],
+    });
+    const text = read(f.work, 'prs', '8.md');
+    expect(text).toContain('# Pull request 8: Upload in parts');
+    expect(text).toContain('Repository: fenix / export');
+    expect(text).toContain('Splits the upload.');
+    expect(text).toContain('+four ` ` ` ` five');
+    expect(text).toContain('upload.ts | 1 +');
+    expect(read(f.work, 'prs', '9.md')).toContain(
+      'The change could not be read here.',
+    );
+    expect(f.prs).toEqual([8, 9, 10]);
+    expect(f.notes).toEqual([
+      'What pull request 9 changed could not be read on this computer',
+      'What pull request 10 changed could not be read on this computer',
+    ]);
+    // The next run of another item starts without them.
+    const again = await prep();
+    expect(again.prs).toEqual([]);
+    expect(fs.existsSync(path.join(again.work, 'prs'))).toBe(false);
+  });
+  it('cuts a long change and says so', async () => {
+    const base = git(repo, 'rev-parse', 'HEAD').trim();
+    commitFile(repo, 'big.txt', `${'x'.repeat(99)}\n`.repeat(1000));
+    const head = git(repo, 'rev-parse', 'HEAD').trim();
+    const f = await prep({
+      prs: [
+        {
+          id: 8,
+          repo: 'fenix-export',
+          repoId: 'r1',
+          title: 'Big',
+          description: '',
+          merged: true,
+          closedDate: null,
+          base,
+          head,
+        },
+      ],
+    });
+    const text = read(f.work, 'prs', '8.md');
+    expect(text.length).toBeLessThan(PR_DIFF_MAX + 500);
+    expect(text).toContain('[cut here: the change is longer');
+    expect(text).toContain('(none)');
+  });
+  it('gives a brain page as the agent got it', async () => {
+    const f = await prep();
+    expect(f.pageText('wiki/exports.md')).toContain('One destination.');
+    expect(f.pageText('wiki/none.md')).toBeNull();
+    expect(f.pageText('../item.md')).toBeNull();
   });
   it('answers what the check asks from the folder', async () => {
     const f = await prep();

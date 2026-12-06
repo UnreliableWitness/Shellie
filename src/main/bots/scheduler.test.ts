@@ -55,7 +55,7 @@ const facts = (over: Partial<BotFacts> = {}): BotFacts => ({
 
 describe('whether a bot may start', () => {
   it('runs when nothing is in the way', () => {
-    expect(nextStep(facts())).toEqual({ run: bot });
+    expect(nextStep(facts())).toEqual({ run: [bot] });
   });
   const cases: [string, Partial<BotFacts>][] = [
     ['off', { settings: on({ enabled: false }) }],
@@ -102,18 +102,18 @@ describe('whether a bot may start', () => {
           onBattery: true,
         }),
       ),
-    ).toEqual({ run: bot });
+    ).toEqual({ run: [bot] });
   });
   it('one failure, or two an hour ago, do not hold it back', () => {
     const lastAt = new Date(0).toISOString();
     expect(
       nextStep(facts({ setup: { failures: 1, lastAt, off: null }, now: 1 })),
-    ).toEqual({ run: bot });
+    ).toEqual({ run: [bot] });
     expect(
       nextStep(
         facts({ setup: { failures: 2, lastAt, off: null }, now: 60 * 60_000 }),
       ),
-    ).toEqual({ run: bot });
+    ).toEqual({ run: [bot] });
   });
 });
 
@@ -129,6 +129,9 @@ let staleAsked: string[];
 let jobs: TriageJob[];
 let results: (TriageResult | Error | (() => Promise<TriageResult>))[];
 let released: string[];
+let closed: number[];
+let keeperJobs: TriageJob[];
+let keeperLooks: { since: string; skip: number[]; staleBefore: string }[];
 let flags: {
   room: boolean;
   working: boolean;
@@ -168,6 +171,14 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
       if (r instanceof Error) throw r;
       return typeof r === 'function' ? r() : r;
     },
+    keeper: async (job) => {
+      keeperJobs.push(job);
+      return { outcome: 'posted', runId: 'k' };
+    },
+    keeperLook: async (o) => {
+      keeperLooks.push(o);
+      return closed.map((itemId) => ({ itemId, takeOver: false }));
+    },
     tryItem: async (job) => {
       jobs.push({ ...job, itemId: -job.itemId });
       return { outcome: 'tried', runId: 'try' };
@@ -192,6 +203,9 @@ beforeEach(async () => {
   await store.load();
   settings = { c1: on() };
   pages = [{ ok: true, bot }];
+  closed = [];
+  keeperJobs = [];
+  keeperLooks = [];
   candidates = [];
   stale = [];
   looks = [];
@@ -527,6 +541,82 @@ describe('the bot scheduler', () => {
       { id: 'broken', reason: 'unreadable' },
     ]);
   });
+  it('each bot looks for its own kind of work, and its run is its kind’s', async () => {
+    const keeper: BotPage = {
+      id: 'keeper',
+      name: 'Brain keeper',
+      kind: 'keeper',
+      since: '2026-12-02T00:00:00.000Z',
+      job: 'Keep it.',
+    };
+    pages = [
+      { ok: true, bot },
+      { ok: true, bot: keeper },
+    ];
+    settings.c1 = on({
+      accepted: { triage: botGrant('triage'), keeper: botGrant('keeper') },
+    });
+    candidates = [7];
+    closed = [3];
+    start();
+    await tick();
+    expect(keeperLooks).toMatchObject([
+      {
+        since: keeper.since,
+        skip: [],
+        staleBefore: '2026-12-05T09:30:00.000Z',
+      },
+    ]);
+    expect(jobs.map((j) => [j.bot.id, j.itemId])).toEqual([['triage', 7]]);
+    expect(keeperJobs).toEqual([]);
+    candidates = [];
+    closed = [];
+    now += TICK_MS;
+    await tick();
+    expect(keeperJobs.map((j) => [j.bot.id, j.itemId])).toEqual([
+      ['keeper', 3],
+    ]);
+    expect(jobs).toHaveLength(1);
+  });
+
+  it('a keeper nobody ticked here holds the triage bot too, and one switched off here is not looked for', async () => {
+    const keeper: BotPage = { ...bot, id: 'keeper', kind: 'keeper' };
+    pages = [
+      { ok: true, bot },
+      { ok: true, bot: keeper },
+    ];
+    candidates = [7];
+    closed = [3];
+    const s = start();
+    await tick();
+    expect(s.status('c1').wait).toBe('needs-tick');
+    settings.c1 = on({ off: ['keeper'] });
+    now += TICK_MS;
+    await tick();
+    expect(keeperLooks).toEqual([]);
+    expect(jobs.map((j) => j.itemId)).toEqual([7]);
+  });
+
+  it('an item waiting for a bot that was switched off since the look is dropped', async () => {
+    const keeper: BotPage = { ...bot, id: 'keeper', kind: 'keeper' };
+    pages = [
+      { ok: true, bot },
+      { ok: true, bot: keeper },
+    ];
+    settings.c1 = on({
+      accepted: { triage: botGrant('triage'), keeper: botGrant('keeper') },
+    });
+    candidates = [7];
+    closed = [3];
+    start();
+    await tick();
+    settings.c1 = on({ off: ['keeper'] });
+    candidates = [];
+    now += TICK_MS;
+    await tick();
+    expect(keeperJobs).toEqual([]);
+  });
+
   it('projects take turns: the one that ran longest ago goes first', async () => {
     settings = { c1: on(), c2: on() };
     candidates = [7, 8, 9];

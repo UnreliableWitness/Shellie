@@ -31,6 +31,7 @@ const RunnersSchema = z.object({
 export type BotRunners = z.infer<typeof RunnersSchema>;
 const noRunners = (): BotRunners => ({ format: 1, runners: [] });
 
+export type BrainWriter = Writer;
 type Writer = {
   git: GitClient;
   person: { installId: string; name: string };
@@ -68,40 +69,94 @@ export async function listBots(
   );
 }
 
-/** Writes `rel` and commits it alone, as the person; no commit when nothing changed. Inside the brain's git queue. */
-async function commitFile(
+type Change = { files: { rel: string; text: string }[]; message: string };
+
+/**
+ * Inside the brain's git queue: asks `make` what to write (so it reads the folder as it is then, after any sync that
+ * was waiting), writes the files and commits them alone, in one commit, as the person. No commit when `make` gives
+ * null or nothing changed. When the commit fails the files are put back as they were, so nothing half-done stays.
+ */
+export async function commitMade<T>(
+  d: Writer,
+  brainDir: string,
+  make: () => Promise<{ change: Change | null; result: T }>,
+): Promise<T> {
+  return withBrainGit(brainDir, async () => {
+    const { change, result } = await make();
+    if (!change) return result;
+    const rels = change.files.map((f) => f.rel);
+    const was = new Map<string, string | null>();
+    for (const rel of rels)
+      was.set(
+        rel,
+        await fs.readFile(path.join(brainDir, rel), 'utf8').catch(() => null),
+      );
+    try {
+      for (const f of change.files) {
+        const file = path.join(brainDir, f.rel);
+        await fs.mkdir(path.dirname(file), { recursive: true });
+        await fs.writeFile(file, f.text, 'utf8');
+      }
+      await d.git.run(brainDir, [...LITERAL, 'add', '--', ...rels]);
+      const staged = await d.git.run(brainDir, [
+        ...LITERAL,
+        'diff',
+        '--cached',
+        '--name-only',
+        '--',
+        ...rels,
+      ]);
+      if (staged.trim() === '') return result;
+      await setCommitIdentity(
+        d.git,
+        brainDir,
+        d.person.installId,
+        d.person.name,
+      );
+      await d.git.run(brainDir, [
+        ...LITERAL,
+        'commit',
+        '-q',
+        '-m',
+        change.message,
+        '--',
+        ...rels,
+      ]);
+      return result;
+    } catch (e) {
+      for (const [rel, text] of was) {
+        const file = path.join(brainDir, rel);
+        if (text === null)
+          await fs.rm(file, { force: true }).catch(() => undefined);
+        else await fs.writeFile(file, text, 'utf8').catch(() => undefined);
+      }
+      await d.git
+        .run(brainDir, [...LITERAL, 'reset', '-q', '--', ...rels])
+        .catch(() => undefined);
+      throw e;
+    }
+  });
+}
+
+/** Writes the files and commits them alone, in one commit, as the person; no commit when nothing changed. */
+export function commitFiles(
+  d: Writer,
+  brainDir: string,
+  files: { rel: string; text: string }[],
+  message: string,
+): Promise<void> {
+  return commitMade(d, brainDir, async () => ({
+    change: { files, message },
+    result: undefined,
+  }));
+}
+const commitFile = (
   d: Writer,
   brainDir: string,
   rel: string,
   text: string,
   message: string,
-): Promise<void> {
-  await withBrainGit(brainDir, async () => {
-    const file = path.join(brainDir, rel);
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    await fs.writeFile(file, text, 'utf8');
-    await d.git.run(brainDir, [...LITERAL, 'add', '--', rel]);
-    const staged = await d.git.run(brainDir, [
-      ...LITERAL,
-      'diff',
-      '--cached',
-      '--name-only',
-      '--',
-      rel,
-    ]);
-    if (staged.trim() === '') return;
-    await setCommitIdentity(d.git, brainDir, d.person.installId, d.person.name);
-    await d.git.run(brainDir, [
-      ...LITERAL,
-      'commit',
-      '-q',
-      '-m',
-      message,
-      '--',
-      rel,
-    ]);
-  });
-}
+): Promise<void> => commitFiles(d, brainDir, [{ rel, text }], message);
 
 export async function saveBot(
   d: Writer,

@@ -105,6 +105,8 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
 const KIND_DOES: Record<BotKind, string> = {
   triage:
     'Reads each new work item against the brain and the code, and says what it found in one comment.',
+  keeper:
+    'Reads each closed work item and its pull requests, and proposes what the brain should learn from it.',
 };
 
 const DAY_MS = 24 * 60 * 60_000;
