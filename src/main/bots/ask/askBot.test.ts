@@ -214,7 +214,7 @@ describe('the prompt that makes a bot', () => {
     expect(made).toContain('You help a team make a new bot.');
     expect(made).toContain('There is no bot yet.');
     expect(made).toContain(
-      '- `starts`, exactly one: `new-work-item`, `closed-work-item`.',
+      '- `starts`, exactly one: `new-work-item`, `closed-work-item`, `pull-request`',
     );
     expect(made).toContain('bots called "Triage", "Scope ”guard”"');
     expect(made).toContain('make no bot and answer that a bot cannot do that');

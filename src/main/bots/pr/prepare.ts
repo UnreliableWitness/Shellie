@@ -1,0 +1,196 @@
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import type { BotRead } from '../../../shared/bots';
+import { workItemSection } from '../../../shared/naming';
+import type { WorkItemDetails } from '../../../shared/types';
+import { unattendedConfig } from '../../dreams/dreamGit';
+import type { BotPr, BotPrVersion } from '../../services/AdoClient';
+import type { GitClient } from '../../services/GitClient';
+import { copyMarkdown, PR_DIFF_MAX, placeRepo, sha } from '../prepare';
+import { changedLines, inChange } from './diff';
+
+/**
+ * What a pull request bot's agent gets to read, and where it may write:
+ *
+ *   <root>/work/pull-request.md   title, author, branches, description, the linked work items
+ *   <root>/work/change.diff       what the version changes, against where it left the target branch
+ *   <root>/work/repos/<name>/     the repository at the version's commit (when the bot reads the code)
+ *   <root>/work/brain/            index.md and wiki/**.md (when the bot reads the brain)
+ *   <root>/work/items/<id>.md     the linked work items (when the bot reads work items)
+ *   <root>/out/                   empty; the only place the agent may write
+ */
+export type PrFolder = {
+  work: string;
+  out: string;
+  /** The folder the repository is in; null when the bot reads no code. */
+  repo: string | null;
+  items: number[];
+  notes: string[];
+  /** The change was cut for the agent; every line of it still counts for a comment. */
+  cut: boolean;
+  inChange: (file: string, line: number) => boolean;
+};
+
+type Git = Pick<GitClient, 'run' | 'fetch'>;
+const limited = { timeoutMs: 5 * 60_000 };
+
+/** The version's commits are not in the colleague's clone, also after a fetch. */
+export const NOT_FETCHED =
+  'The pull request’s commits could not be fetched to this computer';
+
+export async function preparePr(
+  d: { git: Git },
+  o: {
+    /** `<userData>/bots/<connectionId>/pr`. */
+    root: string;
+    pr: BotPr;
+    version: BotPrVersion;
+    /** The colleague's clone of the pull request's repository. */
+    repoPath: string;
+    brainDir: string | null;
+    reads: readonly BotRead[];
+    /** The work items the pull request is linked to. */
+    items: { id: number; details: WorkItemDetails }[];
+    signal?: AbortSignal;
+  },
+): Promise<PrFolder> {
+  const work = path.join(o.root, 'work');
+  const out = path.join(o.root, 'out');
+  const reposDir = path.join(work, 'repos');
+  const hooks = path.join(o.root, 'no-hooks');
+  const notes: string[] = [];
+  await fsp.rm(out, { recursive: true, force: true });
+  await fsp.mkdir(out, { recursive: true });
+  await fsp.mkdir(hooks, { recursive: true });
+  await fsp.mkdir(reposDir, { recursive: true });
+  for (const name of await fsp.readdir(work))
+    if (name !== 'repos')
+      await fsp.rm(path.join(work, name), { recursive: true, force: true });
+
+  // The colleague's clone learns the two branches; its own checkout is never moved.
+  for (const branch of [o.pr.source, o.pr.target])
+    await d.git
+      .fetch(o.repoPath, `origin/${branch}`, { unattended: true })
+      .catch(() => false);
+  if (o.signal?.aborted) throw new Error('stopped');
+  const head = o.version.head && (await sha(d.git, o.repoPath, o.version.head));
+  if (!head) throw new Error(NOT_FETCHED);
+  const target = await sha(
+    d.git,
+    o.repoPath,
+    `refs/remotes/origin/${o.pr.target}`,
+  );
+  const base =
+    (target &&
+      (await d.git.run(o.repoPath, ['merge-base', head, target], limited).then(
+        (s) => s.trim() || null,
+        () => null,
+      ))) ??
+    (o.version.base && (await sha(d.git, o.repoPath, o.version.base)));
+  if (!base) throw new Error(NOT_FETCHED);
+
+  const diff = (...more: string[]) =>
+    d.git.run(
+      o.repoPath,
+      [
+        '-c',
+        'core.quotePath=false',
+        'diff',
+        '--no-color',
+        '--no-ext-diff',
+        '--no-textconv',
+        ...more,
+        base,
+        head,
+      ],
+      limited,
+    );
+  const patch = await diff('--patch');
+  const stat = await diff('--stat', '--stat-width=120');
+  const lines = changedLines(patch);
+  const cut = patch.length > PR_DIFF_MAX;
+  await fsp.writeFile(
+    path.join(work, 'change.diff'),
+    `${stat.trimEnd()}\n\n${
+      cut
+        ? `${patch.slice(0, PR_DIFF_MAX)}\n[cut here: the change is longer${o.reads.includes('repos') ? '; read the files in repos/ for the rest' : ''}]\n`
+        : patch
+    }`,
+  );
+
+  const one = (s: string) => s.replace(/\s+/g, ' ').trim();
+  const items = o.reads.includes('work-items') ? o.items : [];
+  await fsp.writeFile(
+    path.join(work, 'pull-request.md'),
+    `# Pull request ${o.pr.id}: ${one(o.pr.title)}
+
+Repository: ${one(o.pr.repo)}
+Opened by: ${one(o.pr.author) || '(unknown)'}
+From branch \`${one(o.pr.source)}\` into \`${one(o.pr.target)}\`
+Version ${o.version.id} of the pull request
+
+## Description
+
+${o.pr.description.trim() || '(none)'}
+${
+  items.length > 0
+    ? `\n## Linked work items\n\n${items.map((i) => `- #${i.id}: \`items/${i.id}.md\``).join('\n')}\n`
+    : ''
+}`,
+  );
+  if (items.length > 0) {
+    await fsp.mkdir(path.join(work, 'items'), { recursive: true });
+    for (const i of items)
+      await fsp.writeFile(
+        path.join(work, 'items', `${i.id}.md`),
+        `# Work item ${i.id}\n\n${workItemSection(i.details, i.details.url)}\n`,
+      );
+  }
+
+  if (o.reads.includes('brain') && o.brainDir) {
+    const brain = path.join(work, 'brain');
+    await fsp.mkdir(brain, { recursive: true });
+    await fsp
+      .copyFile(path.join(o.brainDir, 'index.md'), path.join(brain, 'index.md'))
+      .catch(() => undefined);
+    await copyMarkdown(path.join(o.brainDir, 'wiki'), path.join(brain, 'wiki'));
+  }
+
+  let repo: string | null = null;
+  const name =
+    o.pr.repo.replace(/[^\w.-]+/g, '-').replace(/^[.-]+/, '') || 'repo';
+  // Another pull request's repository leaves the folder, and its repo forgets the worktree.
+  for (const old of await fsp.readdir(reposDir))
+    if (old !== name || !o.reads.includes('repos'))
+      await fsp.rm(path.join(reposDir, old), { recursive: true, force: true });
+  await d.git.run(o.repoPath, ['worktree', 'prune'], limited).catch(() => '');
+  if (o.reads.includes('repos')) {
+    if (o.signal?.aborted) throw new Error('stopped');
+    // A link committed in a repo could point anywhere on this disk: with core.symlinks off git writes it as a file.
+    const config = [...unattendedConfig(hooks), 'core.symlinks=false'];
+    try {
+      await placeRepo(
+        d.git,
+        config,
+        o.repoPath,
+        path.join(reposDir, name),
+        head,
+      );
+      repo = name;
+    } catch {
+      notes.push(
+        `${o.pr.repo} could not be laid down; only the change was read`,
+      );
+      await fsp.rm(path.join(reposDir, name), { recursive: true, force: true });
+    }
+  }
+  return {
+    work,
+    out,
+    repo,
+    items: items.map((i) => i.id),
+    notes,
+    cut,
+    inChange: (file, line) => inChange(lines, file, line),
+  };
+}

@@ -65,7 +65,7 @@ export type BotRuns = {
   runOf: (
     connectionId: string,
     sessionId: string,
-  ) => { bot: string; itemId: number; itemTitle: string } | null;
+  ) => { bot: string; itemId: number | null; itemTitle: string } | null;
 };
 
 const workItemNumber = (id: string | undefined): number | null => {

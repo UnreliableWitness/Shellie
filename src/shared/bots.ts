@@ -21,7 +21,11 @@ export type BotKind = 'triage' | 'keeper' | 'custom';
 export type FixedKind = Exclude<BotKind, 'custom'>;
 
 /** The menu a bot is made from. A value that is not on it makes a page "made by a newer Shellie". */
-export const BOT_STARTS = ['new-work-item', 'closed-work-item'] as const;
+export const BOT_STARTS = [
+  'new-work-item',
+  'closed-work-item',
+  'pull-request',
+] as const;
 export type BotStart = (typeof BOT_STARTS)[number];
 export const BOT_READS = [
   'brain',
@@ -31,7 +35,7 @@ export const BOT_READS = [
 ] as const;
 export type BotRead = (typeof BOT_READS)[number];
 /** What a custom bot may write. (`proposal` and `question` are the Brain keeper's alone, for now.) */
-export const BOT_WRITES = ['comment', 'tags'] as const;
+export const BOT_WRITES = ['comment', 'tags', 'pr-comment'] as const;
 export type BotWrite = (typeof BOT_WRITES)[number] | 'proposal' | 'question';
 
 const TRIAGE_JOB = `Rate every new work item so the team can pick it up without reading everything first.
@@ -232,16 +236,18 @@ export function botGrant(
 const START_WORDS: Record<BotStart, string> = {
   'new-work-item': 'a new work item',
   'closed-work-item': 'a closed work item',
+  'pull-request': 'a pull request',
 };
 const READ_WORDS: Record<BotRead, string> = {
   brain: 'the brain',
   repos: 'the repositories',
   'work-items': 'work items',
-  'pull-requests': 'merged pull requests',
+  'pull-requests': 'pull requests',
 };
 const WRITE_WORDS: Record<BotWrite, string> = {
   comment: 'a comment on the work item',
   tags: 'tags on the work item',
+  'pr-comment': 'comments on the pull request',
   proposal: 'a proposal for the brain',
   question: 'a question for a person',
 };
@@ -345,11 +351,21 @@ export function checkBlocks(
   for (const w of writes)
     if (!(BOT_WRITES as readonly string[]).includes(w))
       return bad(`It writes something this Shellie does not know: ${w}`, true);
-  if (!reads.includes('work-items'))
-    return bad('A bot that starts on a work item reads work items');
-  if (reads.includes('pull-requests') && starts !== 'closed-work-item')
-    return bad('Pull requests are read for a closed work item only');
   if (writes.length === 0) return bad('It writes nothing');
+  if (starts === 'pull-request') {
+    // What it starts on is what it reads, and all it writes is said on that pull request.
+    if (!reads.includes('pull-requests'))
+      return bad('A bot that starts on a pull request reads pull requests');
+    if (writes.some((w) => w !== 'pr-comment'))
+      return bad('A bot that starts on a pull request writes on it only');
+  } else {
+    if (!reads.includes('work-items'))
+      return bad('A bot that starts on a work item reads work items');
+    if (reads.includes('pull-requests') && starts !== 'closed-work-item')
+      return bad('Pull requests are read for a closed work item only');
+    if (writes.includes('pr-comment'))
+      return bad('Only a bot that starts on a pull request writes on one');
+  }
   const lower = unique(tags.map((t) => t.toLowerCase()));
   if (writes.includes('tags')) {
     if (lower.length === 0) return bad('It writes tags and names none');

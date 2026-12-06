@@ -58,6 +58,25 @@ const RunSchema = z.object({
   custom: z
     .object({ nothing: z.boolean(), tags: z.array(z.string()) })
     .optional(),
+  /**
+   * A run on a pull request: which one and which pushed version, and the comments on lines it left (or would
+   * leave). `itemId` is then the pull request's number under `prKey`, `comment` the summary.
+   */
+  pr: z
+    .object({
+      id: z.number().int(),
+      repo: z.string(),
+      version: z.number().int(),
+      url: z.string(),
+      findings: z.array(
+        z.object({
+          file: z.string(),
+          line: z.number().int(),
+          says: z.string(),
+        }),
+      ),
+    })
+    .optional(),
   /** The comment as it was, or would be, posted. */
   comment: z.string().nullable(),
   /** What the person should know about this run, such as a repo that could not be fetched. */
