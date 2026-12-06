@@ -165,3 +165,28 @@ The owner: "pr reviewer, put a delayed backoff or similar to prevent over commen
 - The test call's own cost is not shown in the setup.
 - A proposal row offers no Accept: it opens first.
 - Home's AI cost tile now includes bot runs; its tooltip does not say which part is bots.
+
+## From the review of the branch (this overrides what is said above where the two differ)
+
+- **Bot cost is not sent to the cost server yet.** The two shapes a bot record is sent in were never shown to the
+  real server. A server that refuses them would leave every connected colleague with a standing error and a retry
+  of every bot record on each pass. So `serverRecord` holds every bot record back behind one switch,
+  `botCostSending` in `src/main/ledger/serverRecord.ts`, which is **off**. Bot cost is billable in Shellie itself
+  (the cost report, Home). **To do, by the owner:** check that the cost server takes a `task` record with
+  `taskId: 'bot:<bot>:<work item>'`, `repo: ''` and `workItemType: null`, and a `repo` record with `repo: ''`; then
+  set the switch on. The records kept until then are sent at the next pass, also runs from before this update.
+  The setup's sentence says only what is true now: the cost counts as the work item's AI cost in Shellie's report.
+- An ask about a bot and a model test (a bot record with no run) are not billable: they are the team's own, and
+  never a work item's.
+- A request made in a project's `ask` folder is never taken for the run that happens to be going: it could have put
+  an ask's cost on another bot's work item.
+- The thing that opened by itself in "Waiting for you" stays open when a second thing arrives, so what a person
+  was typing is kept. When the thing a person opened is gone, the list is as if nothing was chosen.
+
+Left, for the owner:
+
+- A try of a bot, also of a draft that is still being made, is billable like a run. Whether a customer should pay
+  for a colleague trying a bot is the owner's call.
+- A follow-up finding is dropped when an earlier comment of the bot sits on the same file and line number, even
+  after the code moved. It errs toward saying less.
+- While colleagues are still on an older Shellie, their reviewer reads every push as before.

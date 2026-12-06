@@ -1,3 +1,4 @@
+import { botCostSending } from './serverRecord';
 import { priceBook } from '../pricing/priceBook';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
@@ -162,6 +163,13 @@ function setup(
 afterEach(() => priceBook.set({ own: [], usdToEur: 0.92 }));
 
 describe('LedgerService', () => {
+  // Bot cost is held back from the server for now; these tests are of the sending itself.
+  beforeEach(() => {
+    botCostSending.on = true;
+  });
+  afterEach(() => {
+    botCostSending.on = false;
+  });
   it('never sends a dream record: the setup test call and a dream under a symlinked user data folder', async () => {
     const real = path.join(await fs.realpath(dir), 'real');
     await fs.mkdir(path.join(real, 'dreams'), { recursive: true });
@@ -220,6 +228,36 @@ describe('LedgerService', () => {
     // A later pass, with the run forgotten, leaves the record as it is.
     await s.svc.pass();
     expect(s.store.get('oc:bot')!.attribution).toEqual(stored.attribution);
+  });
+  it('an ask about a bot or a model test is the team’s own: asked for as the ask folder’s, and not billable', async () => {
+    const bots = path.join(await fs.realpath(dir), 'bots');
+    await fs.mkdir(path.join(bots, 'c1', 'ask', 'work'), { recursive: true });
+    const asked: (boolean | undefined)[] = [];
+    const s = setup({
+      openCode: [
+        [
+          rec({
+            id: 'oc:ask',
+            tool: 'opencode',
+            sessionId: 'ses_ask',
+            cwd: path.join(bots, 'c1', 'ask', 'work'),
+          }),
+        ],
+      ],
+      bots: {
+        dir: bots,
+        runOf: (_c: string, _s: string, ask?: boolean) => {
+          asked.push(ask);
+          return null;
+        },
+      },
+    });
+    await s.svc.pass();
+    expect(asked).toContain(true);
+    expect(s.store.get('oc:ask')).toMatchObject({
+      billable: false,
+      attribution: { level: 'bot', bot: '' },
+    });
   });
   it('a bot record kept as not billable before becomes billable at the first pass after an update', async () => {
     const bots = path.join(await fs.realpath(dir), 'bots');

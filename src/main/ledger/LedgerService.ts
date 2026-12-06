@@ -196,7 +196,8 @@ export class LedgerService {
   ) {
     const a = r.attribution;
     // A bot's run is billable, like a task's AI cost: it is work on the customer's items (owner, 2026-12-07).
-    if (a.level === 'bot') return true;
+    // Not what an ask about a bot or a model test cost: that is the team's own, with no run and no work item.
+    if (a.level === 'bot') return a.bot !== '';
     if (
       a.level === 'brain' ||
       a.level === 'dream' ||

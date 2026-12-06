@@ -1,3 +1,4 @@
+import { botCostSending } from './serverRecord';
 import { existsSync, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -43,6 +44,13 @@ const lines = async (f: string) =>
     .filter((l) => l.trim());
 
 describe('LedgerStore', () => {
+  // Bot cost is held back from the server for now; these tests are of the sending itself.
+  beforeEach(() => {
+    botCostSending.on = true;
+  });
+  afterEach(() => {
+    botCostSending.on = false;
+  });
   it('keeps the latest version per id across reloads', async () => {
     const s = new LedgerStore(dir);
     await s.load();

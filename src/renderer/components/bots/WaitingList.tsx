@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode, useEffect } from 'react';
 import type { BotCreature } from '../../../shared/bots';
 import type { BotsView } from '../../../shared/botView';
 import { plural } from '../../format';
@@ -110,6 +110,18 @@ export function WaitingList({
       : items.length === 1 && items[0].card
         ? items[0].key
         : null;
+  // What opened by itself stays the open one when a second thing arrives: a person may be typing in it. And a
+  // choice for a thing that is gone is no choice.
+  const keys = items.map((w) => w.key).join('\n');
+  useEffect(() => {
+    setChosen((was) =>
+      was === undefined
+        ? (open ?? undefined)
+        : was !== null && !keys.split('\n').includes(was)
+          ? undefined
+          : was,
+    );
+  }, [keys, open]);
   return (
     <ul className="bot-wait-list">
       {items.map((w, i) => {

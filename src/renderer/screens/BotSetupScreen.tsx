@@ -373,8 +373,8 @@ function Setup({
               </p>
               <p className="muted small">
                 What a run costs is kept with the work item it was for, and
-                counts as that work item&rsquo;s AI cost. If you connected a
-                cost server, it is sent there like your own.
+                counts as that work item&rsquo;s AI cost in Shellie&rsquo;s cost
+                report.
               </p>
             </Step>
           </div>

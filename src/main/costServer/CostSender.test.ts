@@ -1,3 +1,4 @@
+import { botCostSending } from '../ledger/serverRecord';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CostRecord } from '../../shared/ledger';
 import { CostSender } from './CostSender';
@@ -84,6 +85,13 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe('CostSender', () => {
+  // Bot cost is held back from the server for now; these tests are of the sending itself.
+  beforeEach(() => {
+    botCostSending.on = true;
+  });
+  afterEach(() => {
+    botCostSending.on = false;
+  });
   it('never sends a dream record, even when the ledger lists it as dirty', async () => {
     const t = make(['cc:1']);
     const dream = rec('oc:dream', '2026-10-01T00:00:05Z', {

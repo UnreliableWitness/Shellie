@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { botCostSending } from './serverRecord';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Attribution, CostRecord } from '../../shared/ledger';
 import { serverRecord } from './serverRecord';
 
@@ -16,6 +17,13 @@ const bot = (o: Partial<Extract<Attribution, { level: 'bot' }>> = {}) =>
   });
 
 describe('serverRecord', () => {
+  // Bot cost is held back from the server for now; these tests are of the sending itself.
+  beforeEach(() => {
+    botCostSending.on = true;
+  });
+  afterEach(() => {
+    botCostSending.on = false;
+  });
   it('a bot run on a work item is sent as that work item’s cost', () => {
     expect(serverRecord(bot())).toEqual({
       ...bot(),
@@ -57,5 +65,23 @@ describe('serverRecord', () => {
     ).toBeNull();
     const none = rec({ level: 'none' });
     expect(serverRecord(none)).toBe(none);
+  });
+
+  it('holds every bot record back while the switch is off, and sends the rest', () => {
+    botCostSending.on = false;
+    const bot = {
+      id: 'oc:9',
+      attribution: {
+        level: 'bot',
+        organization: 'https://dev.azure.com/acme',
+        project: 'Fenix',
+        bot: 'triage',
+        workItemId: 7,
+        workItemTitle: 'Export fails',
+      },
+    } as never;
+    expect(serverRecord(bot)).toBeNull();
+    const task = { id: 'cc:1', attribution: { level: 'none' } } as never;
+    expect(serverRecord(task)).toBe(task);
   });
 });
