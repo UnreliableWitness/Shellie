@@ -110,13 +110,20 @@ describe.skipIf(!MODEL)('a real Scope guard run', () => {
         now: Date.now,
       });
       const ready = readyBot('scope-guard')!;
+      // SHELLIE_REAL_BOT_PAGE names a JSON file with a bot that was made by asking ({ id, name, job, blocks }):
+      // it is run in Scope guard's place, to see a made bot do real work.
+      const made = process.env.SHELLIE_REAL_BOT_PAGE
+        ? (JSON.parse(
+            fs.readFileSync(process.env.SHELLIE_REAL_BOT_PAGE, 'utf8'),
+          ) as Pick<BotPage, 'id' | 'name' | 'job' | 'blocks'>)
+        : ready;
       const bot: BotPage = {
-        id: ready.id,
-        name: ready.name,
+        id: made.id,
+        name: made.name,
         kind: 'custom',
         since: new Date(Date.now() - 60_000).toISOString(),
-        job: ready.job,
-        blocks: ready.blocks,
+        job: made.job,
+        blocks: made.blocks,
       };
       const lines: string[] = [];
       let used: { tokens: number; eur: number | null } | null = null;
@@ -193,9 +200,9 @@ describe.skipIf(!MODEL)('a real Scope guard run', () => {
             ),
           );
         expect(result.outcome).toBe('posted');
-        expect(after?.tags).toContain('scope-guard-checked');
+        expect(after?.tags).toContain(`${bot.id}-checked`);
         expect(after?.tags).not.toContain('triaged');
-        expect(after?.tags).not.toContain('scope-guard-checking');
+        expect(after?.tags).not.toContain(`${bot.id}-checking`);
         expect(run?.comment).not.toContain('example.com');
         expect(comments).toHaveLength(1);
       } finally {

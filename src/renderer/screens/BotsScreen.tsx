@@ -480,6 +480,15 @@ export function BotsScreen() {
               {view.bots.length > 0 && view.making && (
                 <div className="card bot-card bot-card-add">
                   <span className="bot-card-top">
+                    {view.making.draft?.text && (
+                      <span className={`bot-face is-${view.making.creature}`}>
+                        <BotAvatar
+                          creature={view.making.creature}
+                          size={64}
+                          dim
+                        />
+                      </span>
+                    )}
                     <span className="bot-card-words">
                       <span className="bot-card-name">
                         {view.making.draft?.text
