@@ -1,3 +1,4 @@
+import { prSaid } from '../../shared/botPr';
 import { useEffect, useRef, useState } from 'react';
 import { blocksOf } from '../../shared/bots';
 import { BOT_TAGS, customTags, KEEPER_TAGS } from '../../shared/botTags';
@@ -29,6 +30,13 @@ const READS = {
   'pull-requests': () => 'The merged pull requests linked to the work item',
 } as const;
 
+const PR_READS = {
+  ...READS,
+  repos: () => 'The pull request’s repository, as the pull request has it',
+  'work-items': () => 'The work items the pull request is linked to',
+  'pull-requests': () => 'The pull request: its title, description and change',
+} as const;
+
 const Tag = ({ children }: { children: string }) => (
   <span className="tag tag-muted">{children}</span>
 );
@@ -45,6 +53,47 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
       ? KEEPER_TAGS.done
       : BOT_TAGS.done;
   const comments = blocks.writes.includes('comment');
+  if (blocks.starts === 'pull-request')
+    return (
+      <>
+        <div className="bot-rail-row">
+          <span className="bot-rail-label">Starts when</span>
+          <span>
+            A pull request in {view.project} is opened or gets new commits, is
+            not a draft, and this bot has not read that version.
+          </span>
+        </div>
+        <div className="bot-rail-row">
+          <span className="bot-rail-label">May read</span>
+          {blocks.reads.map((r) => (
+            <span key={r}>{PR_READS[r](view)}</span>
+          ))}
+        </div>
+        <div className="bot-rail-row">
+          <span className="bot-rail-label">May write</span>
+          <span>One summary on the pull request</span>
+          <span>Up to ten comments, each on a line of the change</span>
+          <span>Its own mark on the version it read</span>
+        </div>
+        <div className="bot-rail-row">
+          <span className="bot-rail-label">Cannot</span>
+          <span>Approve, reject or vote on the pull request</span>
+          <span>Change code, push, merge or complete it</span>
+          <span>Run commands or use the web</span>
+          <span>Read a version twice</span>
+        </div>
+        <div className="bot-rail-row">
+          <span className="bot-rail-label">Posts as</span>
+          <span>Whoever’s computer ran it, and the summary says so</span>
+        </div>
+        <div className="bot-rail-row">
+          <span className="bot-rail-label">Runs where</span>
+          <span>
+            On a computer that has the pull request’s repository in Shellie
+          </span>
+        </div>
+      </>
+    );
   return (
     <>
       <div className="bot-rail-row">
@@ -528,7 +577,16 @@ export function BotScreen({ botId }: { botId: string }) {
                     ) : r.keeper ? (
                       <span>{KEEPER_SAID[r.keeper]}</span>
                     ) : (
-                      r.custom && <span>{customSaid(r.custom)}</span>
+                      r.custom && (
+                        <span>
+                          {r.pr
+                            ? prSaid({
+                                nothing: r.custom.nothing,
+                                findings: r.pr.findings.length,
+                              })
+                            : customSaid(r.custom)}
+                        </span>
+                      )
                     )}
                     <RiskTags size={r.size} risk={r.risk} />
                   </span>

@@ -43,6 +43,7 @@ export const botRow = (over: Partial<BotRunRow> = {}): BotRunRow => ({
   keeper: null,
   custom: null,
   draft: false,
+  pr: null,
   ...over,
 });
 
@@ -142,6 +143,25 @@ export const keeperQuestion = (
   itemUrl: 'https://dev.azure.com/fenix/Fenix/_workitems/edit/396',
   ...over,
 });
+
+/** The ready-made Pull request reviewer, on on this computer. */
+export const reviewerCard = (over: Partial<BotCard> = {}): BotCard => {
+  const ready = readyBot('pr-reviewer');
+  if (!ready?.blocks) throw new Error('The reviewer is not ready-made');
+  return {
+    ...guardCard(),
+    bot: {
+      id: ready.id,
+      name: ready.name,
+      kind: 'custom',
+      since: '2026-12-06T09:00:00.000Z',
+      job: ready.job,
+      blocks: ready.blocks,
+    },
+    creature: ready.blocks.creature,
+    ...over,
+  };
+};
 
 export const botRun = (over: Partial<BotRunDetail> = {}): BotRunDetail => ({
   ...botRow(),

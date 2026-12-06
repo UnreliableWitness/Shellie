@@ -1,3 +1,4 @@
+import { itemName } from '../../../shared/botPr';
 import { blocksOf, botAgentOf, type BotPage } from '../../../shared/bots';
 import type { CustomResult } from '../../../shared/botCustom';
 import type { BotsView, BotTeam } from '../../../shared/botView';
@@ -23,7 +24,7 @@ export type BotLine = {
   action?: { kind: BotAction; label: string; botId?: string };
 };
 
-const item = (id: number) => `#${id}`;
+const item = itemName;
 /** "Anna's Shellie", or "A colleague's Shellie" when Azure DevOps does not say who. */
 export const shellieOf = (by: string | null): string =>
   by ? `${by.split(' ')[0]}’s Shellie` : 'A colleague’s Shellie';
@@ -443,6 +444,12 @@ export function mayWords(bot: Pick<BotPage, 'kind' | 'blocks'>): {
   writes: string;
 } {
   const b = blocksOf(bot);
+  if (b.starts === 'pull-request')
+    return {
+      reads: `May read ${listed(b.reads.map((r) => (r === 'pull-requests' ? 'the pull request' : READ_NAMES[r])))}.`,
+      writes:
+        'May write one summary and up to ten comments on lines of a pull request. It never votes.',
+    };
   const on = `on a ${b.starts === 'new-work-item' ? 'new' : 'closed'} work item`;
   const comment = b.writes.includes('comment');
   const tags = `its tags (${b.tags.join(', ')})`;

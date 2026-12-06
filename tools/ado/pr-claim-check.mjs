@@ -199,7 +199,13 @@ try {
   const thread = await call(
     `${PR}/threads?${API}`,
     json('POST', {
-      comments: [{ parentCommentId: 0, content: 'bot-pr-claim-check: a line', commentType: 1 }],
+      comments: [
+        {
+          parentCommentId: 0,
+          content: 'bot-pr-claim-check: a line',
+          commentType: 1,
+        },
+      ],
       status: 1,
       threadContext: {
         filePath: `/bot-pr-claim-check/${mark}-2.txt`,
@@ -207,7 +213,10 @@ try {
         rightFileEnd: { line: 2, offset: 1 },
       },
       pullRequestThreadContext: {
-        iterationContext: { firstComparingIteration: 1, secondComparingIteration: after },
+        iterationContext: {
+          firstComparingIteration: 1,
+          secondComparingIteration: after,
+        },
         changeTrackingId: 0,
       },
     }),
@@ -219,7 +228,13 @@ try {
   const off = await call(
     `${PR}/threads?${API}`,
     json('POST', {
-      comments: [{ parentCommentId: 0, content: 'bot-pr-claim-check: no such file', commentType: 1 }],
+      comments: [
+        {
+          parentCommentId: 0,
+          content: 'bot-pr-claim-check: no such file',
+          commentType: 1,
+        },
+      ],
       status: 1,
       threadContext: {
         filePath: '/no/such/file.txt',

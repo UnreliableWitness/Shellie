@@ -453,6 +453,16 @@ When it does not fit or is unclear, say what a person should decide before anyon
 
 If the brain says nothing about it, say so and tag it unclear. Write plainly and briefly. Do not guess: leave out what you cannot point at.`;
 
+const PR_REVIEWER_JOB = `Review a pull request the way a careful colleague would.
+
+Read what it says it does. Then read the change, and open the files around it before you judge a line.
+
+Look for what would hurt once it is merged: a mistake in the logic, a case nobody handled, something that breaks what was there, a secret or a debug leftover, a change the description does not mention. If the brain has a decision or a rule the change goes against, name the page.
+
+Put each such thing on the line it is about, in a sentence or two: what is wrong, and why it matters. Leave out taste, style and praise.
+
+In the summary say in a few plain sentences what the pull request does and what a person should look at first. If you found nothing, say so in one sentence. Do not guess: leave out what you cannot point at.`;
+
 /**
  * The bots a project can add with one click, in the order the crew offers them. Triage and the Brain keeper are
  * kinds of their own; the others are custom bots with blocks and a job a team can change afterwards.
@@ -494,6 +504,21 @@ export const READY_BOTS: readonly {
       creature: 'puffer',
     },
     does: 'Reads each new work item against what the brain says the project is and is not, and says whether it fits.',
+  },
+  {
+    id: 'pr-reviewer',
+    name: 'Pull request reviewer',
+    kind: 'custom',
+    job: PR_REVIEWER_JOB,
+    blocks: {
+      starts: 'pull-request',
+      reads: ['pull-requests', 'repos', 'brain'],
+      writes: ['pr-comment'],
+      tags: [],
+      // It picks a change over, piece by piece.
+      creature: 'crab',
+    },
+    does: 'Reads each pull request and the code around its change, and leaves a summary and comments on the lines a person should look at.',
   },
 ];
 export const readyBot = (id: string) => READY_BOTS.find((b) => b.id === id);

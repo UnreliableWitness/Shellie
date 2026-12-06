@@ -4,7 +4,7 @@ import { customTags } from '../../shared/botTags';
 import { riskOf, sizeOf } from '../../shared/botTags';
 import type { BotRunLog, BotRunView, BotTeamRun } from '../../shared/botView';
 import { api } from '../api';
-import { ItemId, RiskTags } from '../components/bots/BotBits';
+import { ItemId, PrFindings, RiskTags } from '../components/bots/BotBits';
 import { BotComment } from '../components/bots/BotComment';
 import { BotBack } from '../components/bots/BotsLoading';
 import { KEEPER_SAID } from '../components/bots/KeeperCards';
@@ -218,6 +218,7 @@ function OwnRun({
   const { run, itemUrl } = s.value;
   const rep = run.report;
   const custom = run.custom;
+  const pr = run.pr;
   // A custom bot's own mark, beside the tags it chose.
   const mark = customTags(run.botId).done;
   const took = run.endedAt ? duration(run.startedAt, run.endedAt) : null;
@@ -257,9 +258,15 @@ function OwnRun({
                   <BotComment text={run.comment} />
                   <div className="bot-comment-foot">
                     <span className="muted small">
-                      {run.posted ? 'Tags added' : 'Tags it would add'}
+                      {pr
+                        ? pr.findings.length > 0
+                          ? `And ${plural(pr.findings.length, 'comment')} on lines of version ${pr.version}, below`
+                          : `No comments on lines · version ${pr.version}`
+                        : run.posted
+                          ? 'Tags added'
+                          : 'Tags it would add'}
                     </span>
-                    {custom ? (
+                    {pr ? null : custom ? (
                       [mark, ...custom.tags].map((t) => (
                         <span key={t} className="tag tag-muted">
                           {t}
@@ -279,7 +286,17 @@ function OwnRun({
                     )}
                   </div>
                 </div>
+                {pr && <PrFindings findings={pr.findings} />}
               </>
+            ) : pr && (run.outcome === 'posted' || run.outcome === 'tried') ? (
+              <div className="card bot-failed" role="status">
+                <strong>Nothing to say</strong>
+                <span className="muted">
+                  {run.posted
+                    ? `Nothing was written. Version ${pr.version} of the pull request has the bot’s mark and is not read again.`
+                    : 'Nothing was posted.'}
+                </span>
+              </div>
             ) : custom &&
               (run.outcome === 'posted' || run.outcome === 'tried') ? (
               <div className="card bot-failed" role="status">
@@ -304,7 +321,9 @@ function OwnRun({
                 <strong>{outcomeWords(run)}</strong>
                 <span className="muted">
                   {run.outcome === 'failed'
-                    ? 'Nothing was posted. The item is tried once more, then left alone.'
+                    ? pr
+                      ? 'Nothing was posted. A version is tried three times at most, then left alone.'
+                      : 'Nothing was posted. The item is tried once more, then left alone.'
                     : 'Nothing was posted.'}
                 </span>
               </div>
@@ -345,7 +364,9 @@ function OwnRun({
                   <span className="muted small">
                     {custom.nothing
                       ? 'It had nothing to say.'
-                      : 'What it points at is in the comment: only pages, files and work items Shellie could open are kept there.'}
+                      : pr
+                        ? 'Every comment is on a line the change has; Shellie left out the others.'
+                        : 'What it points at is in the comment: only pages, files and work items Shellie could open are kept there.'}
                   </span>
                 ) : (
                   <span className="muted small">Nothing was kept.</span>

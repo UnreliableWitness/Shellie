@@ -1,3 +1,4 @@
+import type { PrResult } from './botPr';
 import type { CustomResult } from './botCustom';
 import type { BotDraft } from './botAsk';
 import type { KeeperProposal, KeeperQuestion } from './botKeeper';
@@ -110,6 +111,8 @@ export type BotRunRow = {
   custom: CustomResult | null;
   /** A try with a draft of the bot: what it said is not the team's bot's, and it cannot be posted. */
   draft: boolean;
+  /** A run on a pull request (`itemId` is then its number under `prKey`); else null. */
+  pr: PrResult | null;
 };
 
 /** One run with everything kept of it. Nothing of this leaves the computer. */

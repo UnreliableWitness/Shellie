@@ -1,3 +1,4 @@
+import { prKey } from '../../shared/botPr';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -836,6 +837,7 @@ describe('the Brain keeper on the screens', () => {
       'triage',
       'keeper',
       'scope-guard',
+      'pr-reviewer',
     ]);
     await h()['bot:add'](P, 'keeper');
     expect(page('keeper')).toMatchObject({
@@ -849,7 +851,7 @@ describe('the Brain keeper on the screens', () => {
       BOT_REFUSALS.kind,
     );
     const v = await h()['bot:get'](P);
-    expect(v.addable).toEqual(['triage', 'scope-guard']);
+    expect(v.addable).toEqual(['triage', 'scope-guard', 'pr-reviewer']);
     expect(v.bots[0].keeper).toEqual({
       checked: 0,
       proposed: 0,
@@ -880,7 +882,7 @@ describe('the Brain keeper on the screens', () => {
       },
     });
     let v = await h()['bot:get'](P);
-    expect(v.addable).toEqual(['triage', 'keeper']);
+    expect(v.addable).toEqual(['triage', 'keeper', 'pr-reviewer']);
     expect(v.bots[0]).toMatchObject({
       creature: 'puffer',
       state: 'needs-tick',
@@ -891,6 +893,85 @@ describe('the Brain keeper on the screens', () => {
     expect(v.settings.accepted['scope-guard']).toBe(
       'custom:new-work-item|brain,work-items|comment,tags|scope-in,scope-out,scope-unclear',
     );
+  });
+
+  it('the pull request reviewer is tried on open pull requests, each under its own key', async () => {
+    set({ enabled: true });
+    await h()['bot:add'](P, 'pr-reviewer');
+    expect(page('pr-reviewer')).toMatchObject({
+      ok: true,
+      bot: {
+        kind: 'custom',
+        name: 'Pull request reviewer',
+        blocks: {
+          starts: 'pull-request',
+          reads: ['pull-requests', 'repos', 'brain'],
+          writes: ['pr-comment'],
+          tags: [],
+          creature: 'crab',
+        },
+      },
+    });
+    const real = deps().tracker(P)!;
+    const pr = (id: number, title: string) => ({
+      id,
+      repo: 'api',
+      repoId: 'r1',
+      title,
+      description: '',
+      author: 'Anna Peeters',
+      source: 'f',
+      target: 'main',
+      isDraft: false,
+      createdAt: '2026-12-05T08:00:00Z',
+      url: `https://ado.example/pr/${id}`,
+    });
+    const status = (description: string, version: number) => ({
+      id: version,
+      genre: 'shellie-bot',
+      name: 'pr-reviewer',
+      state: 'succeeded',
+      description,
+      version,
+      createdAt: new Date(NOW).toISOString(),
+    });
+    const tracker = () =>
+      Object.assign(Object.create(real) as typeof real, {
+        openPullRequests: async () => [
+          pr(9, 'Retry uploads'),
+          pr(10, 'Fix typo'),
+        ],
+        pullRequestVersions: async () => [
+          { id: 1, createdAt: '2026-12-05T08:00:00Z', head: 'a', base: null },
+          { id: 2, createdAt: '2026-12-05T09:00:00Z', head: 'b', base: null },
+        ],
+        prStatuses: async (_p: string, _r: string, id: number) =>
+          // 9: the newest version was read. 10: only an earlier one.
+          [status('checked · Bo’s computer', id === 9 ? 2 : 1)],
+      });
+    const items = h({ tracker })['bot:items'];
+    expect(await items(P, '', 'pr-reviewer')).toEqual([
+      expect.objectContaining({
+        id: prKey(9),
+        title: 'Retry uploads',
+        type: 'api',
+        state: 'triaged',
+        by: 'Anna Peeters',
+        changedAt: '2026-12-05T09:00:00Z',
+      }),
+      expect.objectContaining({ id: prKey(10), state: 'new' }),
+    ]);
+    expect((await items(P, 'typo', 'pr-reviewer')).map((i) => i.id)).toEqual([
+      prKey(10),
+    ]);
+    expect((await items(P, '#9', 'pr-reviewer')).map((i) => i.id)).toEqual([
+      prKey(9),
+    ]);
+    // A pull request this computer left is given back without a word to Azure DevOps.
+    await store.itemFailed(P, prKey(9));
+    expect(store.skippedItems(P, 3_600_000)).toEqual([prKey(9)]);
+    await h()['bot:retry'](P, prKey(9), 'pr-reviewer');
+    expect(store.skippedItems(P, 3_600_000)).toEqual([]);
   });
 
   it('items to try, and an item given back, go by the marks of the bot that is asked about', async () => {

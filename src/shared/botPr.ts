@@ -19,6 +19,18 @@ export const prKey = (prId: number): number => PR_KEY + prId;
 export const isPrKey = (n: number): boolean => n > PR_KEY;
 export const prOfKey = (n: number): number => n - PR_KEY;
 
+/** What a run was about, in a sentence: `#12`, or `pull request 9`. */
+export const itemName = (n: number): string =>
+  isPrKey(n) ? `pull request ${prOfKey(n)}` : `#${n}`;
+
+/** What a pull request bot's run came to, in a few words. */
+export const prSaid = (r: { nothing: boolean; findings: number }): string =>
+  r.nothing
+    ? 'Nothing to say'
+    : r.findings === 0
+      ? 'A summary'
+      : `A summary and ${r.findings} ${r.findings === 1 ? 'comment' : 'comments'} on lines`;
+
 /** Something the bot says about one line of the change. */
 export type PrFinding = { file: string; line: number; says: string };
 
