@@ -1,0 +1,578 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { BotPage } from '../../../shared/bots';
+import { PR_GENRE, prKey } from '../../../shared/botPr';
+import type {
+  BotPr,
+  BotPrStatus,
+  BotPrVersion,
+} from '../../services/AdoClient';
+import { GitClient } from '../../services/GitClient';
+import {
+  addOrigin,
+  cleanupTempRepos,
+  commitFile,
+  git,
+  makeRepo,
+} from '../../test-helpers/gitRepo';
+import { BotStore } from '../BotStore';
+import { changedLines, inChange } from './diff';
+import { lookPrs, postPrTry, prItem, tryPr, type PrDeps } from './pr';
+import { preparePr } from './prepare';
+import { checkPrReport } from './report';
+
+const reviewer: BotPage = {
+  id: 'pr-reviewer',
+  name: 'Pull request reviewer',
+  kind: 'custom',
+  since: '2026-12-06T00:00:00.000Z',
+  job: 'Look for mistakes.',
+  blocks: {
+    starts: 'pull-request',
+    reads: ['pull-requests', 'repos', 'brain', 'work-items'],
+    writes: ['pr-comment'],
+    tags: [],
+    creature: 'crab',
+  },
+};
+const NOW = Date.parse('2026-12-06T12:00:00Z');
+
+let data: string;
+let repo: string;
+let brain: string;
+let store: BotStore;
+let head: string;
+let prs: BotPr[];
+let versions: BotPrVersion[];
+let statuses: BotPrStatus[];
+let threads: { id: number; text: string; file: string | null; body: unknown }[];
+let nextId: number;
+let said: unknown;
+let prompts: string[];
+let stop: AbortController;
+/** Runs when the agent is called: a moment in the middle of a run. */
+let during: () => void | Promise<void>;
+
+const pr = (over: Partial<BotPr> = {}): BotPr => ({
+  id: 9,
+  repo: 'api',
+  repoId: 'r1',
+  title: 'Retry uploads',
+  description: 'Retries three times.',
+  author: 'Anna Peeters',
+  source: 'feature/retry',
+  target: 'main',
+  isDraft: false,
+  createdAt: '2026-12-06T10:00:00Z',
+  url: 'https://ado.example/pr/9',
+  ...over,
+});
+
+const deps = (person = 'Ada', over: Partial<PrDeps> = {}): PrDeps => {
+  let n = 0;
+  return {
+    tracker: {
+      openPullRequests: async () => prs,
+      pullRequestVersions: async () => versions,
+      pullRequestWorkItems: async () => [12],
+      itemDetails: async (id) => ({
+        url: `https://ado.example/items/${id}`,
+        fields: { 'System.Title': 'Uploads fail sometimes' },
+        links: [],
+        comments: [],
+      }),
+      prStatuses: async () => statuses.map((s) => ({ ...s })),
+      addPrStatus: async (_p, _r, _id, s) => {
+        const id = (nextId += 1);
+        statuses.push({
+          id,
+          genre: s.genre,
+          name: s.name,
+          state: s.state,
+          description: s.description,
+          version: s.version,
+          createdAt: new Date(NOW).toISOString(),
+        });
+        return id;
+      },
+      deletePrStatus: async (_p, _r, _id, statusId) => {
+        statuses = statuses.filter((s) => s.id !== statusId);
+      },
+      prThreadTexts: async () =>
+        threads.map((t) => ({ id: t.id, text: t.text, file: t.file })),
+      addPrThread: async (_p, _r, _id, t) => {
+        const id = (nextId += 1);
+        threads.push({
+          id,
+          text: t.content,
+          file: t.at?.file ?? null,
+          body: t,
+        });
+        return id;
+      },
+    },
+    store,
+    clone: async (name) => (name === 'api' ? repo : null),
+    prepare: (o) =>
+      preparePr(
+        { git: new GitClient() },
+        { root: path.join(data, person, 'pr'), brainDir: brain, ...o },
+      ),
+    call: async (o) => {
+      prompts.push(o.prompt);
+      await during();
+      if (o.signal.aborted) throw new Error('stopped');
+      fs.writeFileSync(path.join(o.out, 'report.json'), JSON.stringify(said));
+      return { sessionId: 's1', others: [] };
+    },
+    usage: () => ({ tokens: 900, eur: 0.01 }),
+    wait: async () => undefined,
+    random: () => 0,
+    now: () => NOW + (n += 1000),
+    newId: () => `${person}-${(n += 1)}`,
+    claimToken: () => 'ab12cd',
+    person,
+    ...over,
+  };
+};
+const job = (over: object = {}) => ({
+  project: 'c1',
+  adoProject: 'Shellie',
+  bot: reviewer,
+  itemId: prKey(9),
+  model: 'claude-code:haiku',
+  signal: stop.signal,
+  ...over,
+});
+const marks = () =>
+  statuses
+    .filter((s) => s.genre === PR_GENRE)
+    .map((s) => `${s.version}:${s.description}`);
+
+beforeEach(async () => {
+  data = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'shellie-prbot-')),
+  );
+  repo = makeRepo('api');
+  commitFile(
+    repo,
+    'upload.ts',
+    ['export function upload() {', '  return send();', '}', ''].join('\n'),
+  );
+  addOrigin(repo);
+  git(repo, 'checkout', '-q', '-b', 'feature/retry');
+  commitFile(
+    repo,
+    'upload.ts',
+    [
+      'export function upload() {',
+      '  while (true) {',
+      '    if (send()) return;',
+      '  }',
+      '}',
+      '',
+    ].join('\n'),
+    'retry',
+  );
+  git(repo, 'push', '-q', 'origin', 'feature/retry');
+  head = git(repo, 'rev-parse', 'HEAD').trim();
+  // The colleague is on main: their checkout is never moved.
+  git(repo, 'checkout', '-q', 'main');
+  brain = makeRepo('brain');
+  fs.mkdirSync(path.join(brain, 'wiki'));
+  fs.writeFileSync(path.join(brain, 'index.md'), '# Brain\n');
+  fs.writeFileSync(path.join(brain, 'wiki', 'retry.md'), '# Retry\n\nThree.\n');
+  store = new BotStore(data);
+  await store.load();
+  prs = [pr()];
+  versions = [{ id: 1, createdAt: '2026-12-06T10:00:00Z', head, base: null }];
+  statuses = [];
+  threads = [];
+  nextId = 0;
+  prompts = [];
+  stop = new AbortController();
+  during = () => undefined;
+  said = {
+    summary: 'The retry never ends.',
+    findings: [
+      {
+        file: 'upload.ts',
+        line: 2,
+        says: 'This loops forever when send fails.',
+      },
+      { file: 'repos/api/upload.ts', line: 3, says: 'No wait between tries.' },
+      { file: 'upload.ts', line: 400, says: 'Not a line of the change.' },
+      { file: 'README.md', line: 1, says: 'Not a file of the change.' },
+    ],
+  };
+});
+afterEach(() => {
+  fs.rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+  cleanupTempRepos();
+});
+
+describe('the lines of a change', () => {
+  it('are the new side of every hunk', () => {
+    const lines = changedLines(
+      [
+        'diff --git a/a.ts b/a.ts',
+        '--- a/a.ts',
+        '+++ b/a.ts',
+        '@@ -1,3 +1,5 @@',
+        ' x',
+        '@@ -20 +22 @@ fn',
+        '-y',
+        '+z',
+        'diff --git a/gone.ts b/gone.ts',
+        '--- a/gone.ts',
+        '+++ /dev/null',
+        '@@ -1,2 +0,0 @@',
+        'diff --git a/new file.ts b/new file.ts',
+        '--- /dev/null',
+        '+++ b/new file.ts',
+        '@@ -0,0 +1,2 @@',
+      ].join('\n'),
+    );
+    expect([...lines]).toEqual([
+      [
+        'a.ts',
+        [
+          [1, 5],
+          [22, 22],
+        ],
+      ],
+      ['new file.ts', [[1, 2]]],
+    ]);
+    expect(inChange(lines, 'a.ts', 5)).toBe(true);
+    expect(inChange(lines, 'a.ts', 6)).toBe(false);
+    expect(inChange(lines, 'gone.ts', 1)).toBe(false);
+  });
+});
+
+describe('a pull request bot’s report', () => {
+  const world = {
+    inChange: (f: string, l: number) => f === 'a.ts' && l < 5,
+    repo: 'api',
+  };
+  it('keeps what is on the change, once, and at most ten', () => {
+    expect(checkPrReport({ nothing: true }, world)).toEqual({ nothing: true });
+    expect(checkPrReport({ findings: [] }, world)).toEqual({
+      failed: 'no summary',
+    });
+    expect(checkPrReport('x', world)).toEqual({ failed: 'no report' });
+    const r = checkPrReport(
+      {
+        summary: ' Fine. ',
+        findings: [
+          { file: '/a.ts', line: 1, says: 'One.' },
+          { file: 'a.ts', line: 1, says: 'Again.' },
+          { file: 'repos\\api\\a.ts', line: 2, says: 'Two.' },
+          { file: 'a.ts', line: 9, says: 'Off.' },
+          { file: 'a.ts', line: 1.5, says: 'Half.' },
+          { file: 'a.ts', line: 3 },
+          'x',
+        ],
+      },
+      world,
+    );
+    expect(r).toEqual({
+      nothing: false,
+      summary: 'Fine.',
+      findings: [
+        { file: 'a.ts', line: 1, says: 'One.' },
+        { file: 'a.ts', line: 2, says: 'Two.' },
+      ],
+      dropped: 5,
+    });
+    const many = checkPrReport(
+      {
+        summary: 'Many.',
+        findings: Array.from({ length: 14 }, () => ({
+          file: 'a.ts',
+          line: 1,
+          says: 'x',
+        })).map((f, i) => ({
+          ...f,
+          line: (i % 4) + 1,
+          file: i < 4 ? 'a.ts' : 'a.ts',
+        })),
+      },
+      world,
+    );
+    expect('findings' in many && many.findings.length).toBe(4);
+  });
+});
+
+describe('looking for pull requests', () => {
+  const look = (over: object = {}) =>
+    lookPrs(deps(), {
+      adoProject: 'Shellie',
+      bot: reviewer,
+      skip: [],
+      ...over,
+    });
+  const status = (description: string, over: Partial<BotPrStatus> = {}) => ({
+    id: (nextId += 1),
+    genre: PR_GENRE,
+    name: 'pr-reviewer',
+    state: 'pending',
+    description,
+    version: 1,
+    createdAt: new Date(NOW).toISOString(),
+    ...over,
+  });
+
+  it('takes an open pull request whose newest version is the bot’s to read', async () => {
+    expect(await look()).toEqual([{ itemId: prKey(9), takeOver: false }]);
+  });
+
+  it('leaves what is done, held, failed too often, older than the bot, or in a repository this computer has not', async () => {
+    statuses = [status('checked · Bo’s computer', { state: 'succeeded' })];
+    expect(await look()).toEqual([]);
+    statuses = [status('checking 123456 · Bo’s computer')];
+    expect(await look()).toEqual([]);
+    // A claim nobody finished in half an hour is nobody's.
+    statuses = [
+      status('checking 123456 · Bo’s computer', {
+        createdAt: new Date(NOW - 31 * 60_000).toISOString(),
+      }),
+    ];
+    expect(await look()).toHaveLength(1);
+    statuses = [status('failed'), status('failed'), status('failed')];
+    expect(await look()).toEqual([]);
+    statuses = [status('failed'), status('failed')];
+    expect(await look()).toHaveLength(1);
+    // Another bot's mark, and this bot's mark on an earlier version, say nothing.
+    statuses = [
+      status('checked', { name: 'other-bot' }),
+      status('checked', { version: 0 }),
+    ];
+    expect(await look()).toHaveLength(1);
+    statuses = [];
+    expect(await look({ skip: [prKey(9)] })).toEqual([]);
+    versions = [{ ...versions[0], createdAt: '2026-12-05T10:00:00Z' }];
+    expect(await look()).toEqual([]);
+    versions = [{ ...versions[0], createdAt: '2026-12-06T10:00:00Z' }];
+    prs = [pr({ repo: 'web' })];
+    expect(await look()).toEqual([]);
+  });
+});
+
+describe('a run on a pull request', () => {
+  it('posts a summary and a comment per line of the change, and marks the version', async () => {
+    const r = await prItem(deps(), job());
+    expect(r.outcome).toBe('posted');
+    expect(threads.map((t) => [t.file, t.text])).toEqual([
+      [
+        null,
+        'The retry never ends.\n\n2 comments on lines of the change.\n\nPull request reviewer, by Shellie · ran on Ada’s computer · version 1',
+      ],
+      [
+        'upload.ts',
+        'This loops forever when send fails.\n\nPull request reviewer, by Shellie',
+      ],
+      [
+        'upload.ts',
+        'No wait between tries.\n\nPull request reviewer, by Shellie',
+      ],
+    ]);
+    expect(threads[0].body).toMatchObject({ closed: true });
+    expect(threads[1].body).toMatchObject({
+      closed: false,
+      at: { file: 'upload.ts', line: 2, version: 1 },
+    });
+    expect(marks()).toEqual(['1:checked · Ada’s computer']);
+    const run = store.runs('c1')[0];
+    expect(run).toMatchObject({
+      outcome: 'posted',
+      posted: true,
+      botId: 'pr-reviewer',
+      itemId: prKey(9),
+      itemTitle: 'Retry uploads',
+      tokens: 900,
+      custom: { nothing: false, tags: [] },
+      pr: {
+        id: 9,
+        repo: 'api',
+        version: 1,
+        findings: [{ line: 2 }, { line: 3 }],
+      },
+    });
+    expect(run.notes).toEqual([
+      '2 comments were left out: on a line the change does not have, or more than a bot may leave',
+    ]);
+    // The agent got the change, the code as the pull request has it, the brain and the linked item.
+    const work = path.join(data, 'Ada', 'pr', 'work');
+    expect(fs.readFileSync(path.join(work, 'change.diff'), 'utf8')).toContain(
+      '+  while (true) {',
+    );
+    expect(
+      fs.readFileSync(path.join(work, 'repos', 'api', 'upload.ts'), 'utf8'),
+    ).toContain('while (true)');
+    expect(fs.existsSync(path.join(work, 'brain', 'wiki', 'retry.md'))).toBe(
+      true,
+    );
+    expect(
+      fs.readFileSync(path.join(work, 'items', '12.md'), 'utf8'),
+    ).toContain('Uploads fail sometimes');
+    expect(
+      fs.readFileSync(path.join(work, 'pull-request.md'), 'utf8'),
+    ).toContain('From branch `feature/retry` into `main`');
+    expect(prompts[0]).toContain('`repos/api`');
+    expect(prompts[0]).toContain('`items/12.md`');
+    // The colleague's own checkout stayed where it was.
+    expect(git(repo, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('main');
+  });
+
+  it('gives a bot only what it reads', async () => {
+    const plain = {
+      ...reviewer,
+      blocks: { ...reviewer.blocks!, reads: ['pull-requests' as const] },
+    };
+    await prItem(deps(), job({ bot: plain }));
+    const work = path.join(data, 'Ada', 'pr', 'work');
+    expect(fs.readdirSync(work).sort()).toEqual([
+      'change.diff',
+      'pull-request.md',
+      'repos',
+    ]);
+    expect(fs.readdirSync(path.join(work, 'repos'))).toEqual([]);
+    expect(prompts[0]).not.toContain('brain/');
+    expect(prompts[0]).not.toContain('repos/');
+  });
+
+  it('of two computers at once, one posts', async () => {
+    const [a, b] = await Promise.all([
+      prItem(deps('Ada'), job()),
+      prItem(deps('Bo'), job()),
+    ]);
+    expect([a.outcome, b.outcome].sort()).toEqual(['lost-claim', 'posted']);
+    expect(threads).toHaveLength(3);
+    expect(marks()).toHaveLength(1);
+  });
+
+  it('with nothing to say posts nothing and marks the version', async () => {
+    said = { nothing: true };
+    expect((await prItem(deps(), job())).outcome).toBe('posted');
+    expect(threads).toEqual([]);
+    expect(marks()).toEqual(['1:checked · Ada’s computer']);
+    expect(store.runs('c1')[0]).toMatchObject({
+      comment: null,
+      custom: { nothing: true },
+    });
+  });
+
+  it('posts no second summary of a version', async () => {
+    during = () => {
+      threads.push({
+        id: 99,
+        text: 'Earlier.\n\nPull request reviewer, by Shellie · ran on Bo’s computer · version 1',
+        file: null,
+        body: null,
+      });
+    };
+    expect((await prItem(deps(), job())).outcome).toBe('posted');
+    expect(threads).toHaveLength(1);
+    expect(marks()).toEqual(['1:checked · Ada’s computer']);
+    expect(store.runs('c1')[0].notes.at(-1)).toContain('already there');
+  });
+
+  it('a version whose commits cannot be fetched fails as the version’s own, three times at most', async () => {
+    versions = [{ ...versions[0], head: 'f'.repeat(40) }];
+    for (let i = 0; i < 3; i += 1) {
+      const r = await prItem(deps(), job());
+      expect(r).toMatchObject({ outcome: 'failed', kind: 'item' });
+    }
+    expect(marks()).toEqual(['1:failed', '1:failed', '1:failed']);
+    expect((await prItem(deps(), job())).outcome).toBe('lost-claim');
+    expect(
+      await lookPrs(deps(), { adoProject: 'Shellie', bot: reviewer, skip: [] }),
+    ).toEqual([]);
+  });
+
+  it('a report that is none fails the same way; a stop gives the claim back', async () => {
+    said = { findings: [] };
+    expect(await prItem(deps(), job())).toMatchObject({
+      outcome: 'failed',
+      kind: 'item',
+      reason: 'The bot handed back no summary',
+    });
+    expect(marks()).toEqual(['1:failed']);
+    statuses = [];
+    during = () => stop.abort();
+    expect((await prItem(deps(), job())).outcome).toBe('stopped');
+    expect(marks()).toEqual([]);
+    expect(threads).toEqual([]);
+  });
+
+  it('a pull request that closed meanwhile is nobody’s', async () => {
+    prs = [];
+    expect(await prItem(deps(), job())).toEqual({
+      outcome: 'lost-claim',
+      runId: null,
+    });
+  });
+});
+
+describe('a try on a pull request', () => {
+  it('posts nothing, and can be posted while the version stands', async () => {
+    const d = deps();
+    const r = await tryPr(d, job());
+    expect(r.outcome).toBe('tried');
+    expect(threads).toEqual([]);
+    expect(marks()).toEqual([]);
+    const run = store.run('c1', r.runId!)!;
+    expect(run).toMatchObject({
+      outcome: 'tried',
+      posted: false,
+      comment: expect.stringContaining('The retry never ends.'),
+      pr: { id: 9, version: 1 },
+    });
+    const about = {
+      project: 'c1',
+      adoProject: 'Shellie',
+      runId: run.id,
+      bot: reviewer,
+    };
+    expect(await postPrTry(d, about)).toEqual({ ok: true });
+    expect(threads).toHaveLength(3);
+    expect(marks()).toEqual(['1:checked · Ada’s computer']);
+    expect(store.run('c1', run.id)).toMatchObject({
+      outcome: 'posted',
+      posted: true,
+    });
+    expect(await postPrTry(d, about)).toEqual({
+      ok: false,
+      reason: 'There is nothing to post',
+    });
+  });
+
+  it('is not posted after new commits, nor when it was a draft’s', async () => {
+    const d = deps();
+    const r = await tryPr(d, job());
+    versions = [...versions, { ...versions[0], id: 2 }];
+    expect(
+      await postPrTry(d, {
+        project: 'c1',
+        adoProject: 'Shellie',
+        runId: r.runId!,
+        bot: reviewer,
+      }),
+    ).toEqual({
+      ok: false,
+      reason: 'The pull request got new commits since this try; try it again',
+    });
+    const draft = await tryPr(d, job({ draft: true }));
+    expect(
+      await postPrTry(d, {
+        project: 'c1',
+        adoProject: 'Shellie',
+        runId: draft.runId!,
+        bot: reviewer,
+      }),
+    ).toMatchObject({ ok: false });
+    expect(threads).toEqual([]);
+  });
+});
