@@ -1,7 +1,7 @@
 import { fixSaid } from '../../shared/botFix';
 import { prSaid } from '../../shared/botPr';
 import { useEffect, useRef, useState } from 'react';
-import { blocksOf } from '../../shared/bots';
+import { blocksOf, botSeen } from '../../shared/bots';
 import { BOT_TAGS, customTags, KEEPER_TAGS } from '../../shared/botTags';
 import type { BotCard, BotsView } from '../../shared/botView';
 import { api } from '../api';
@@ -425,7 +425,7 @@ export function BotScreen({ botId }: { botId: string }) {
                 disabled={!ticked || busy}
                 onClick={() =>
                   void run(() =>
-                    api().invoke('bot:accept', project, b.id, true),
+                    api().invoke('bot:accept', project, b.id, botSeen(b)),
                   )
                 }
               >

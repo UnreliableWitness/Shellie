@@ -6,6 +6,7 @@ import {
   botAgentOf,
   botModelLabel,
   botModelName,
+  botSeen,
   CLAUDE_BOT_MODELS,
   type BotAgent,
 } from '../../shared/bots';
@@ -442,7 +443,14 @@ function Setup({
                     onClick={async () => {
                       if (
                         await run(() =>
-                          api().invoke('bot:switchOn', project, true),
+                          api().invoke(
+                            'bot:switchOn',
+                            project,
+                            // The bots as this page shows them: one that changes before the click keeps waiting.
+                            Object.fromEntries(
+                              mine.map((b) => [b.bot.id, botSeen(b.bot)]),
+                            ),
+                          ),
                         )
                       )
                         go({ kind: 'bots' });

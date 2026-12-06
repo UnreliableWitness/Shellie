@@ -1055,14 +1055,17 @@ export type Channels = {
     args: [connectionId: string, next: BotSaved];
     result: BotsSettings;
   };
-  /** The only way this computer starts running a project's bots: with a tested model and the colleague's tick. */
+  /**
+   * The only way this computer starts running a project's bots: with a tested model and the colleague's tick. `seen`
+   * is `botSeen` of every bot the page showed; a bot that no longer matches is not accepted and keeps waiting.
+   */
   'bot:switchOn': {
-    args: [connectionId: string, acknowledged: boolean];
+    args: [connectionId: string, seen: Record<string, string>];
     result: BotsSettings;
   };
-  /** The tick for a bot that is new, or that may write more than was agreed. */
+  /** The tick for a bot that is new, or that may write more than was agreed: `seen` is `botSeen` as the page showed it. */
   'bot:accept': {
-    args: [connectionId: string, botId: string, acknowledged: boolean];
+    args: [connectionId: string, botId: string, seen: string];
     result: BotsSettings;
   };
   'bot:switchOff': { args: [connectionId: string]; result: BotsSettings };

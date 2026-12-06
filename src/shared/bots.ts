@@ -235,6 +235,13 @@ export function botGrant(
   return `custom:${b.starts}|${sorted(b.reads)}|${sorted(b.writes)}|${sorted(b.tags)}`;
 }
 
+/**
+ * What a colleague's tick is given for one bot, as the page they read showed it: the screen sends it back, and
+ * only a bot that still matches it is accepted. A bot that changed between reading and ticking keeps waiting.
+ */
+export const botSeen = (bot: Pick<BotPage, 'kind' | 'blocks'>): string =>
+  botGrant(bot);
+
 const START_WORDS: Record<BotStart, string> = {
   'new-work-item': 'a new work item',
   'closed-work-item': 'a closed work item',

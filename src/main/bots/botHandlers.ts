@@ -13,6 +13,7 @@ import { forgivePr } from './pr/pr';
 import {
   blocksOf,
   botGrant,
+  botSeen,
   checkBlocks,
   NEW_BOT,
   newBotId,
@@ -946,9 +947,10 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       }));
     },
 
-    'bot:switchOn': async (project, acknowledged) => {
+    'bot:switchOn': async (project, seen) => {
       const c = connectionOf(project);
-      if (acknowledged !== true) throw new Error(BOT_REFUSALS.tick);
+      if (typeof seen !== 'object' || seen === null || Array.isArray(seen))
+        throw new Error(BOT_REFUSALS.tick);
       const { brain, bots } = await pagesOf(project);
       if (!brain) throw new Error(BOT_REFUSALS.brain);
       if (bots.length === 0) throw new Error(BOT_REFUSALS.none);
@@ -967,12 +969,13 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         ...s,
         enabled: true,
         paused: false,
-        // What the colleague read on the page they ticked: every bot that is not switched off here.
+        // What the colleague read on the page they ticked: every bot that is not switched off here, as it was shown.
+        // One that changed since (a brain sync between reading and ticking) keeps waiting for its own tick.
         accepted: {
           ...s.accepted,
           ...Object.fromEntries(
             bots
-              .filter((b) => !s.off.includes(b.id))
+              .filter((b) => !s.off.includes(b.id) && seen[b.id] === botSeen(b))
               .map((b) => [b.id, botGrant(b)]),
           ),
         },
@@ -984,12 +987,13 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       return next;
     },
 
-    'bot:accept': async (project, botId, acknowledged) => {
+    'bot:accept': async (project, botId, seen) => {
       connectionOf(project);
-      if (acknowledged !== true) throw new Error(BOT_REFUSALS.tick);
+      if (typeof seen !== 'string') throw new Error(BOT_REFUSALS.tick);
       const { bots } = await pagesOf(project);
       const bot = bots.find((b) => b.id === botId);
       if (!bot) throw new Error(BOT_REFUSALS.gone);
+      if (seen !== botSeen(bot)) throw new Error(BOT_REFUSALS.changed);
       return update(project, (s) => ({
         ...s,
         accepted: { ...s.accepted, [bot.id]: botGrant(bot) },

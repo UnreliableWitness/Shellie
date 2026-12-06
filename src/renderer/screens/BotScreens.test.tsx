@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { botGrant, defaultBots, NEW_BOT } from '../../shared/bots';
+import { botGrant, botSeen, defaultBots, NEW_BOT } from '../../shared/bots';
 import type { BotAskRow } from '../../shared/botAsk';
 import type { BotPick, BotsView, BotTeam } from '../../shared/botView';
 import { buildKey } from '../../shared/botFix';
@@ -566,7 +566,9 @@ describe('a bot', () => {
       }),
     );
     await userEvent.click(go);
-    expect(callsOf(api.calls, 'bot:accept')).toEqual([['triage', true]]);
+    expect(callsOf(api.calls, 'bot:accept')).toEqual([
+      ['triage', botSeen(botCard().bot)],
+    ]);
   });
 
   it('a brain this Shellie cannot use: the bot page says that, not that the bot is gone', async () => {
@@ -986,7 +988,9 @@ describe('switching on', () => {
     expect(on).toBeEnabled();
     await userEvent.click(on);
     await waitFor(() => expect(went()).toEqual({ kind: 'bots' }));
-    expect(callsOf(api.calls, 'bot:switchOn')).toEqual([[true]]);
+    expect(callsOf(api.calls, 'bot:switchOn')).toEqual([
+      [{ triage: botSeen(botCard().bot) }],
+    ]);
   });
 
   it('the keyboard alone gets from the tick to Switch on', async () => {
@@ -1006,7 +1010,9 @@ describe('switching on', () => {
     expect(screen.getByRole('button', { name: 'Switch on' })).toHaveFocus();
     await userEvent.keyboard('{Enter}');
     await waitFor(() =>
-      expect(callsOf(api.calls, 'bot:switchOn')).toEqual([[true]]),
+      expect(callsOf(api.calls, 'bot:switchOn')).toEqual([
+        [{ triage: botSeen(botCard().bot) }],
+      ]),
     );
   });
 
