@@ -2,7 +2,6 @@ import { blocksOf, type BotBlocks, type BotRead } from '../../../shared/bots';
 import {
   isCustomComment,
   renderCustomComment,
-  tagsOfCustomComment,
   type CustomReport,
   type CustomResult,
 } from '../../../shared/botCustom';
@@ -191,7 +190,7 @@ const withChecked = (ops: TagOps, tags: string[], own: string[]) => [
 async function post(
   d: CustomDeps,
   o: Target,
-  bot: { name: string; ops: TagOps; allowed: readonly string[] },
+  bot: { name: string; ops: TagOps },
   made: { comment: string | null; tags: string[] },
   /** Told once this computer's comment is on the item. */
   commented: () => void = () => undefined,
@@ -203,9 +202,8 @@ async function post(
     await d.tracker.addItemComment(o.adoProject, o.itemId, made.comment);
     commented();
   }
-  // The tags follow the comment that is on the item, whoever's it is.
-  const tags =
-    there === null ? made.tags : tagsOfCustomComment(there, bot.allowed);
+  // The tags are this run's own: a comment that is there says nothing Shellie acts on, whoever signed it.
+  const tags = made.tags;
   await writeTags(d, o, (now) => withChecked(bot.ops, now, tags));
   return { comment: there ?? made.comment, tags };
 }
@@ -216,7 +214,7 @@ export async function customItem(
 ): Promise<TriageResult> {
   const blocks = blocksOf(o.bot);
   const ops = customOps(o.bot.id);
-  const posting = { name: o.bot.name, ops, allowed: blocks.tags };
+  const posting = { name: o.bot.name, ops };
   const taken = await takeItem(d, o, ops);
   if (taken === 'stopped') return { outcome: 'stopped', runId: null };
   if (taken === null) return { outcome: 'lost-claim', runId: null };
@@ -227,22 +225,6 @@ export async function customItem(
   await d.store.start(o.project, run);
   let commented = false;
   try {
-    const there = blocks.writes.includes('comment')
-      ? await existingComment(d, target, o.bot.name)
-      : null;
-    if (there !== null) {
-      const tags = tagsOfCustomComment(there, blocks.tags);
-      await writeTags(d, target, (now) => withChecked(ops, now, tags));
-      await end(d, o, run, {
-        outcome: 'posted',
-        posted: true,
-        comment: there,
-        custom: { nothing: false, tags },
-        notes: ['The comment was already there; only the tags were finished'],
-      });
-      await d.store.clearItem(o.project, o.itemId);
-      return { outcome: 'posted', runId: run.id };
-    }
     const made = await work(d, o, blocks, run.id);
     if (o.signal.aborted) throw new BotCallFailed('stopped');
     const posted = await post(d, target, posting, made, () => {
@@ -254,7 +236,13 @@ export async function customItem(
       comment: posted.comment,
       custom: { nothing: made.report.nothing, tags: posted.tags },
       sessionId: made.sessionId,
-      notes: made.notes,
+      notes:
+        made.comment !== null && !commented
+          ? [
+              ...made.notes,
+              'A comment signed as this bot was already there; no second one was posted',
+            ]
+          : made.notes,
     });
     await d.store.clearItem(o.project, o.itemId);
     return { outcome: 'posted', runId: run.id };
@@ -336,6 +324,15 @@ export async function postCustomTry(
     return { ok: false, reason: 'There is nothing to post' };
   // What a draft said is not what the team's bot would say.
   if (run.draft) return { ok: false, reason: DRAFT_NOT_POSTED };
+  // The try says what the bot was then: a page that lost the comment or one of these tags since makes it stale.
+  if (
+    (run.comment !== null && !o.bot.blocks.writes.includes('comment')) ||
+    run.custom.tags.some((t) => !o.bot.blocks.tags.includes(t))
+  )
+    return {
+      ok: false,
+      reason: 'The bot changed since this try; try it again',
+    };
   const ops = customOps(o.bot.id);
   const target = { adoProject: o.adoProject, itemId: run.itemId };
   const item = await d.tracker.itemForBot(o.adoProject, run.itemId);
@@ -350,12 +347,8 @@ export async function postCustomTry(
     const posted = await post(
       d,
       target,
-      { name: o.bot.name, ops, allowed: o.bot.blocks.tags },
-      {
-        comment: run.comment,
-        // The page may have lost a tag since the try.
-        tags: run.custom.tags.filter((t) => o.bot.blocks.tags.includes(t)),
-      },
+      { name: o.bot.name, ops },
+      { comment: run.comment, tags: run.custom.tags },
     );
     await d.store.finish(o.project, run.id, {
       outcome: 'posted',

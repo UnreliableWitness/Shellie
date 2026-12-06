@@ -126,14 +126,17 @@ export function navMark(
 export function nowLine(v: BotsView, team: BotTeam | null): BotLine {
   if (v.running) {
     const r = v.running;
-    const name = v.bots.find((b) => b.bot.id === r.botId)?.bot.name ?? 'Triage';
+    const bot = v.bots.find((b) => b.bot.id === r.botId)?.bot;
+    const name = bot?.name ?? 'Triage';
     const since = r.startedAt ? `since ${hhmm(r.startedAt)}` : undefined;
     return {
       tone: 'work',
       text:
         r.kind === 'try'
           ? `Trying ${name} on ${item(r.itemId)}`
-          : `Triaging ${item(r.itemId)}`,
+          : bot?.kind === 'custom'
+            ? `${name} is reading ${item(r.itemId)}`
+            : `Triaging ${item(r.itemId)}`,
       sub: r.step ?? since,
       action: { kind: 'stop', label: 'Stop' },
     };

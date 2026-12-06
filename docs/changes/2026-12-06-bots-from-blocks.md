@@ -49,13 +49,30 @@ changing a bot's blocks by asking are 2b; a custom bot that proposes to the brai
   `{ "nothing": true }`. A point at something the run could not read is left out, as is a tag that is not the bot's;
   a part the bot may not write is ignored whatever the model made of it. At most five points and three tags.
 - The comment goes up first, then the tags in one write. When the tag write fails, the next computer that takes the
-  item finds the bot's comment (by its signature), reads the tags from its "Tagged:" line and only finishes them.
+  item runs the bot again, sets the tags of its own run and posts no second comment (the bot's comment is known by
+  its signature). A comment decides nothing: anyone can write one that ends like the bot's.
 - A bot that reads no code works in a folder of its own (`<userData>/bots/<project>/plain`), so it is not shown the
   repositories Triage keeps, and they are not taken down and placed again between runs.
 - `scheduler.ts`: each bot looks with its own tags, among new or closed items as its start says; a custom bot's run
   and try go to the custom engine. `releaseOwnClaims` gives back a custom bot's claim after a quit.
 - A run keeps `custom: { nothing, tags }`; the screens word it ("Tagged scope-out", "Nothing to say") and show the
   tags that went on.
+
+## From the review of the branch
+
+A fresh reviewer read the branch; what it found and what was done:
+
+- A custom bot with the id `brain` would have had the Brain keeper's three tags as its locks. An id whose locks are
+  another bot's (`brain`, `triag…`, or one that is itself a mark) is now a page no Shellie runs.
+- A comment signed as the bot, with a "Tagged:" line, made the next computer set those tags without running the
+  bot. The tags are now always the run's own; the comment only keeps a second one from being posted.
+- A model's paragraph that began with `#`, `-`, `1.` or `---` was a heading, list or rule in Azure DevOps: those
+  marks are made plain at the start of a line.
+- A try is no longer posted once the page lost the comment or a tag the try used.
+- Words: the line at the top says "<name> is reading #N" for a custom bot; a colleague's triage of an item stays in
+  the run list when only Scope guard ran on it here.
+- Left: the run page's title while loading is still "Triage"; a comment from a computer whose connection has no
+  user name is signed "ran on Shellie's computer".
 
 ## Verified
 
@@ -78,8 +95,9 @@ changing a bot's blocks by asking are 2b; a custom bot that proposes to the brai
 - "The team" on the Bots page (what colleagues' computers did, what waits) still shows Triage's work only.
 - An item that failed for one bot is left alone for an hour by every bot of the project on this computer, and its
   failure count is shared: the record is kept per item, not per item and bot.
-- A custom bot's comment is known again by the bot's name. Renamed between a comment and its tags (the one case the
-  comment is looked for), the next computer would comment once more.
+- A custom bot's comment is known again by the bot's name. Renamed between a comment and its tags, the next computer
+  would comment once more; and a person who signs a comment as the bot keeps the bot's own comment off that item
+  (its tags still go on). Two custom bots with one name would take each other's comment for their own.
 - A custom bot on closed items takes every closed item after its `since`; nothing sifts them as the keeper's are.
 - The run page's "What it rests on" card lists nothing for a custom bot: its points are in the comment.
 - No way yet to make a custom bot other than adding Scope guard or writing a page by hand (2b).

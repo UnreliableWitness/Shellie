@@ -251,6 +251,12 @@ describe('a bot made of blocks', () => {
     });
   });
 
+  it('cannot have an id whose locks would be another bot’s', () => {
+    for (const id of ['brain', 'triage', 'x-checking', 'size-s'])
+      expect(read({}, id)).toMatchObject({ ok: false, reason: 'unreadable' });
+    expect(read({}, 'brainy')).toMatchObject({ ok: true });
+  });
+
   it('cannot be given a tag that is a bot’s own mark', () => {
     for (const tag of [
       'triaged',

@@ -53,7 +53,10 @@ function paragraphs(text: string): string {
   const out: string[] = [];
   for (const p of text.split(/\n\s*\n/)) {
     if (left <= 0) break;
-    const line = plain(p, left);
+    // At the start of a line markdown reads a heading, a list, a quote or a rule: those marks are made plain too.
+    const line = plain(p, left)
+      .replace(/^([#>+=-])/, '\\$1')
+      .replace(/^(\d+)([.)])/, '$1\\$2');
     if (line === '') continue;
     out.push(line);
     left -= line.length;
@@ -81,7 +84,6 @@ export function renderCustomComment(
   return [
     paragraphs(r.comment),
     ...(points.length > 0 ? [`**Rests on:**\n${points.join('\n')}`] : []),
-    // Also how a computer that finds this comment without its tags knows which to finish.
     ...(r.tags.length > 0
       ? [`**Tagged:** ${r.tags.map((t) => `\`${t}\``).join(', ')}`]
       : []),
@@ -112,21 +114,4 @@ export function isCustomComment(comment: string, name: string): boolean {
       .at(-1)
       ?.startsWith(`${bare(said(name))}, by Shellie · ran on `) ?? false
   );
-}
-
-/** The tags a bot's own comment says it set, of the ones the bot may set. */
-export function tagsOfCustomComment(
-  comment: string,
-  allowed: readonly string[],
-): string[] {
-  const lines = linesOf(comment).slice(0, -1);
-  const at = lines.findLastIndex((l) => l.startsWith('Tagged:'));
-  if (at < 0) return [];
-  const named = lines
-    .slice(at)
-    .join(' ')
-    .slice('Tagged:'.length)
-    .toLowerCase()
-    .split(/[^a-z0-9-]+/);
-  return allowed.filter((t) => named.includes(t));
 }

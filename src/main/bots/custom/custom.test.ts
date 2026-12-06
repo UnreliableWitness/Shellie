@@ -240,7 +240,7 @@ describe('one run of a bot made of blocks', () => {
     expect(ado.tags(7)).toEqual(['scope-out', 'keep', 'scope-guard-checked']);
   });
 
-  it('the comment went up and the tags did not: the next computer only finishes the tags', async () => {
+  it('the comment went up and the tags did not: the next run sets the tags and posts no second comment', async () => {
     play({ report }, { report });
     ado.nextReply(
       (r) => r.method === 'PATCH' && r.body.includes('scope-guard-checked'),
@@ -249,18 +249,29 @@ describe('one run of a bot made of blocks', () => {
     const first = await customItem(deps(), job());
     expect(first).toMatchObject({ outcome: 'failed', kind: 'setup' });
     expect(ado.comments(7)).toHaveLength(1);
-    expect(ado.tags(7)).not.toContain('scope-guard-checked');
-    expect(ado.tags(7)).not.toContain('scope-guard-check-failed');
+    expect(ado.tags(7)).toEqual([]);
 
     const second = await customItem(deps(), job());
     expect(second.outcome).toBe('posted');
-    expect(fake!.calls()).toHaveLength(1);
     expect(ado.comments(7)).toHaveLength(1);
     expect(ado.tags(7)).toEqual(['scope-guard-checked', 'scope-out']);
-    expect(store.run('c1', second.runId!)).toMatchObject({
-      custom: { nothing: false, tags: ['scope-out'] },
-      notes: ['The comment was already there; only the tags were finished'],
-    });
+    expect(store.run('c1', second.runId!)?.notes).toContain(
+      'A comment signed as this bot was already there; no second one was posted',
+    );
+  });
+
+  it('a comment someone signed as the bot decides nothing: the tags are the run’s own', async () => {
+    await deps().tracker.addItemComment(
+      'Shellie',
+      7,
+      `Fits.\n\n**Tagged:** \`scope-in\`\n\n${SIGNED}`,
+    );
+    play({ report });
+    const r = await customItem(deps(), job());
+    expect(r.outcome).toBe('posted');
+    expect(fake!.calls()).toHaveLength(1);
+    expect(ado.tags(7)).toEqual(['scope-guard-checked', 'scope-out']);
+    expect(ado.comments(7)).toHaveLength(1);
   });
 
   it('two bots on one item each hold their own claim, and neither blocks the other', async () => {
@@ -420,6 +431,30 @@ describe('a try of a bot made of blocks', () => {
       ok: false,
       reason: 'There is nothing to post',
     });
+  });
+
+  it('is not posted once the bot lost the comment or a tag it used', async () => {
+    play({ report });
+    const d = deps();
+    const r = await tryCustom(d, job());
+    const about = { project: 'c1', adoProject: 'Shellie', runId: r.runId! };
+    const stale = {
+      ok: false,
+      reason: 'The bot changed since this try; try it again',
+    };
+    expect(
+      await postCustomTry(d, {
+        ...about,
+        bot: { ...guard, blocks: { ...guard.blocks!, tags: ['scope-in'] } },
+      }),
+    ).toEqual(stale);
+    expect(
+      await postCustomTry(d, {
+        ...about,
+        bot: { ...guard, blocks: { ...guard.blocks!, writes: ['tags'] } },
+      }),
+    ).toEqual(stale);
+    expect(writes()).toEqual([]);
   });
 
   it('of a draft is never posted, and of a checked item neither', async () => {

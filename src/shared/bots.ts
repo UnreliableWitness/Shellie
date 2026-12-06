@@ -124,6 +124,9 @@ const BOT_TAG = /^[a-z0-9][a-z0-9-]{0,29}$/;
 const TAKEN_TAG =
   /^(triag.*|brain-check.*|size-.*|risk-.*|.*-checking(-[0-9a-f]{6})?|.*-checked|.*-check-failed)$/;
 
+/** `brain-checking` and its two sisters are the Brain keeper's: no custom bot is called `brain`. */
+const TAKEN_ID = /^(brain|triag.*)$/;
+
 /** What a bot is made of: when it starts, what it may read and write, the tags it may set, and its face. */
 export type BotBlocks = {
   starts: BotStart;
@@ -216,6 +219,9 @@ export function checkBlocks(
     why,
   });
   if (id.length > CUSTOM_ID_MAX) return bad('The bot’s id is too long');
+  // Its locks are named after its id: an id whose locks would be Triage's or the Brain keeper's is no bot's to have.
+  if (TAKEN_TAG.test(id) || TAKEN_ID.test(id))
+    return bad('The bot’s id is another bot’s mark');
   const starts = typeof raw.starts === 'string' ? raw.starts.trim() : '';
   if (starts === '') return bad('It does not say when it starts');
   if (!(BOT_STARTS as readonly string[]).includes(starts))

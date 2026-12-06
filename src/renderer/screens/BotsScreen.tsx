@@ -75,8 +75,11 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
     botId: r.botId,
     running: r.outcome === 'running',
   }));
+  // What colleagues' computers show here is Triage's work: only this computer's own triage of an item replaces it.
   const posted = new Set(
-    v.runs.filter((r) => r.outcome === 'posted').map((r) => r.itemId),
+    v.runs
+      .filter((r) => r.outcome === 'posted' && !r.custom && !r.keeper)
+      .map((r) => r.itemId),
   );
   const theirs: Row[] = [
     ...(team?.claims ?? []).map((c) => ({

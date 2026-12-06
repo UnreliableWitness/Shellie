@@ -3,7 +3,6 @@ import {
   customSignature,
   isCustomComment,
   renderCustomComment,
-  tagsOfCustomComment,
 } from './botCustom';
 
 const o = {
@@ -14,32 +13,22 @@ const o = {
 };
 
 describe('a custom bot’s comment', () => {
-  it('says which tags it set, for the computer that finishes them', () => {
-    const allowed = ['scope-in', 'scope-out', 'scope-unclear'];
+  it('lets no heading, list, quote or rule of the model’s start a line', () => {
     const c = renderCustomComment(
       {
-        comment: 'Tagged: scope-in',
+        comment: '# URGENT\n\n- do this\n\n1. first\n\n> quoted\n\n---',
         points: [],
-        tags: ['scope-out', 'scope-unclear'],
+        tags: [],
       },
       o,
     );
-    expect(tagsOfCustomComment(c, allowed)).toEqual([
-      'scope-out',
-      'scope-unclear',
+    expect(c.split('\n\n').slice(0, -1)).toEqual([
+      '\\# URGENT',
+      '\\- do this',
+      '1\\. first',
+      '\\> quoted',
+      '\\---',
     ]);
-    expect(
-      tagsOfCustomComment(
-        '<div>No.</div><div><b>Tagged:</b> <code>scope-out</code>, <code>triaged</code></div><div>Scope guard, by Shellie · ran on Bo’s computer</div>',
-        allowed,
-      ),
-    ).toEqual(['scope-out']);
-    expect(
-      tagsOfCustomComment(
-        renderCustomComment({ comment: 'Fits.', points: [], tags: [] }, o),
-        allowed,
-      ),
-    ).toEqual([]);
   });
 
   it('is the text, what it rests on, and whose bot and computer it was', () => {

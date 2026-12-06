@@ -364,7 +364,7 @@ function Setup({
               <p>
                 What a bot posts from this computer is posted as{' '}
                 <strong>{name}</strong> in Azure DevOps. The comment says it is
-                from a bot: &ldquo;Triage, by Shellie&rdquo;.
+                from a bot, and which: &ldquo;Triage, by Shellie&rdquo;.
               </p>
               <p className="muted small">
                 What a run costs is kept on this computer, with the work item it
