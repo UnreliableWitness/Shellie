@@ -317,6 +317,28 @@ describe('one triage', () => {
     expect(store.itemFailures('c1', 7)?.count).toBe(1);
   });
 
+  it('a report said in the last message instead of written is taken, and the run says so', async () => {
+    const d = deps();
+    const said = (text: string) =>
+      JSON.stringify({ type: 'text', part: { type: 'text', text } });
+    d.call = async (o) => {
+      o.onLine?.(
+        said(
+          '```json\n{"size":"s","risk":"low","summary":"An early draft."}\n```',
+        ),
+      );
+      o.onLine?.(said(`Done:\n\`\`\`json\n${JSON.stringify(report)}\n\`\`\``));
+      o.onLine?.(said('That is my report.'));
+      return { sessionId: 's-1', others: [] };
+    };
+    const r = await triageItem(d, job());
+    expect(r.outcome).toBe('posted');
+    expect(ado.tags(7)).toEqual(['triaged', 'size-l', 'risk-medium']);
+    expect(store.run('c1', r.runId!)?.notes).toContain(
+      'The bot said its report instead of writing the file',
+    );
+  });
+
   it('the second failure leaves triage-failed and no claim', async () => {
     play({ report: null }, { report: 'not json' });
     await triageItem(deps(), job());
