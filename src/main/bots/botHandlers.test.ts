@@ -374,7 +374,17 @@ describe('switching on', () => {
     );
     const s = await h()['bot:accept'](P, 'triage', seen('triage'));
     expect(s.accepted).toEqual({ triage: botGrant('triage') });
+    expect(s.acceptedSince).toEqual({ triage: '2026-12-05T10:00:00.000Z' });
     expect((await h()['bot:get'](P)).bots[0].state).toBe('on');
+    // Someone moves since back to 2020: every colleague would work through the backlog in their name. Not unseen.
+    const p = page('triage');
+    if (!p.ok) throw new Error('unreadable');
+    await saveBot(
+      { git: new GitClient(), person: { installId: 'x', name: 'Anna' } },
+      brain!,
+      { ...p.bot, since: '2020-01-01T00:00:00.000Z' },
+    );
+    expect((await h()['bot:get'](P)).bots[0].state).toBe('needs-tick');
   });
   it('a bot whose own look failed carries why on its card', async () => {
     await h()['bot:add'](P);

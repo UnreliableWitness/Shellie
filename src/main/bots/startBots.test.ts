@@ -17,7 +17,7 @@ const start = () =>
     userData: dir,
     installId: 'i1',
     store,
-    settings: { get: () => ({ bots }) },
+    settings: { get: () => ({ bots }), updateBotsOf: async () => undefined },
     git: {
       run: async () => {
         asked.push('git');

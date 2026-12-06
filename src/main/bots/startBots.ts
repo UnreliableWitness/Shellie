@@ -5,6 +5,7 @@ import {
   botsOf,
   claudeModelOf,
   type BotsAll,
+  type BotsSettings,
 } from '../../shared/bots';
 import type { Connection, Repo } from '../../shared/types';
 import type { OpenCodeReader } from '../budget/openCode';
@@ -87,7 +88,13 @@ export type StartBotsDeps = {
   /** This computer, as its commits in a brain name it. */
   installId: string;
   store: BotStore;
-  settings: { get(): { bots: BotsAll } };
+  settings: {
+    get(): { bots: BotsAll };
+    updateBotsOf(
+      connectionId: string,
+      fn: (current: BotsSettings) => BotsSettings,
+    ): Promise<unknown>;
+  };
   git: GitClient;
   platform: Pick<Platform, 'opencodeCommand' | 'claudeCommand'>;
   run: typeof runWithInput;
@@ -400,6 +407,12 @@ export async function startBots(d: StartBotsDeps): Promise<
 
   const scheduler = startBotScheduler({
     settings: () => d.settings.get().bots,
+    noteSince: async (project, since) => {
+      await d.settings.updateBotsOf(project, (s) => ({
+        ...s,
+        acceptedSince: { ...since, ...s.acceptedSince },
+      }));
+    },
     store: d.store,
     project: (project) => {
       const conn = connection(project);

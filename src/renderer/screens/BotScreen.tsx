@@ -406,7 +406,7 @@ export function BotScreen({ botId }: { botId: string }) {
             <span>
               {others > 0
                 ? `It runs on ${plural(others, 'other computer')} already.`
-                : 'A colleague added it, or it may now write more than before.'}{' '}
+                : 'A colleague added it, or it may now write more or reach back to older work.'}{' '}
               On this computer it runs only after you have read what it may do,
               to the right.
             </span>

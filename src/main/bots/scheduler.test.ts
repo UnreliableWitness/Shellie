@@ -150,6 +150,7 @@ let flags: {
   dream: boolean;
 };
 let lookFails: Error | null;
+let noted: { project: string; since: Record<string, string> }[];
 let tick: () => Promise<void>;
 let tickMs: number;
 
@@ -247,6 +248,13 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
       return () => undefined;
     },
     changed: () => undefined,
+    noteSince: async (project, since) => {
+      noted.push({ project, since });
+      settings[project] = {
+        ...settings[project],
+        acceptedSince: { ...settings[project].acceptedSince, ...since },
+      };
+    },
     ...over,
   });
 
@@ -278,6 +286,7 @@ beforeEach(async () => {
   released = [];
   flags = { room: true, working: false, battery: false, dream: false };
   lookFails = null;
+  noted = [];
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -934,6 +943,21 @@ describe('the bot scheduler', () => {
     await tick();
     expect(store.setup('c1').failures).toBe(1);
     expect(s.status('c1').wait).toBe('error');
+  });
+  it('records the since of a bot accepted before it was kept, once; one moved earlier waits for a tick', async () => {
+    candidates = [7];
+    const s = start();
+    await tick();
+    expect(noted).toEqual([{ project: 'c1', since: { triage: bot.since } }]);
+    expect(jobs).toHaveLength(1);
+    now += TICK_MS;
+    await tick();
+    expect(noted).toHaveLength(1);
+    pages = [{ ok: true, bot: { ...bot, since: '2020-01-01T00:00:00.000Z' } }];
+    now += LOOK_MS;
+    await tick();
+    expect(s.status('c1').wait).toBe('needs-tick');
+    expect(jobs).toHaveLength(1);
   });
   it('a keeper nobody ticked here holds the triage bot too, and one switched off here is not looked for', async () => {
     const keeper: BotPage = { ...bot, id: 'keeper', kind: 'keeper' };

@@ -24,6 +24,7 @@ import {
   READY_BOTS,
   readyBot,
   BotsSettingsSchema,
+  waitingForTick,
   type BotBlocks,
   type BotPage,
   type BotsAll,
@@ -204,7 +205,7 @@ const stateOf = (s: BotsSettings, b: BotPage): BotCardState =>
     ? 'not-on'
     : s.off.includes(b.id)
       ? 'off-here'
-      : s.accepted[b.id] !== botGrant(b)
+      : waitingForTick(s, [b]).length > 0
         ? 'needs-tick'
         : 'on';
 
@@ -965,19 +966,22 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       );
       d.afterBrainCommit(brain.id);
       await d.store.clearOff(project);
+      // What the colleague read on the page they ticked: every bot that is not switched off here, as it was shown.
+      // One that changed since (a brain sync between reading and ticking) keeps waiting for its own tick.
+      const ticked = bots.filter(
+        (b) => !cur.off.includes(b.id) && seen[b.id] === botSeen(b),
+      );
       const next = await update(project, (s) => ({
         ...s,
         enabled: true,
         paused: false,
-        // What the colleague read on the page they ticked: every bot that is not switched off here, as it was shown.
-        // One that changed since (a brain sync between reading and ticking) keeps waiting for its own tick.
         accepted: {
           ...s.accepted,
-          ...Object.fromEntries(
-            bots
-              .filter((b) => !s.off.includes(b.id) && seen[b.id] === botSeen(b))
-              .map((b) => [b.id, botGrant(b)]),
-          ),
+          ...Object.fromEntries(ticked.map((b) => [b.id, botGrant(b)])),
+        },
+        acceptedSince: {
+          ...s.acceptedSince,
+          ...Object.fromEntries(ticked.map((b) => [b.id, b.since])),
         },
       }));
       void d
@@ -997,6 +1001,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       return update(project, (s) => ({
         ...s,
         accepted: { ...s.accepted, [bot.id]: botGrant(bot) },
+        acceptedSince: { ...s.acceptedSince, [bot.id]: bot.since },
       }));
     },
 

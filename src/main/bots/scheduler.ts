@@ -2,6 +2,7 @@ import type { BotWait } from '../../shared/botView';
 import {
   blocksOf,
   botsOf,
+  unrecordedSince,
   waitingForTick,
   type BotBlocks,
   type BotPage,
@@ -151,6 +152,8 @@ export type BotSchedulerDeps = {
   every: (ms: number, fn: () => Promise<void>) => () => void;
   /** Something the screens show changed. */
   changed: () => void;
+  /** Records, per bot, the `since` the colleague accepted (`BotsSettings.acceptedSince`). */
+  noteSince: (project: string, since: Record<string, string>) => Promise<void>;
 };
 
 type Queued = { itemId: number; takeOver: boolean; botId: string };
@@ -279,11 +282,19 @@ export function startBotScheduler(d: BotSchedulerDeps) {
   }
 
   /** One project's turn; true when it ran an item. */
-  async function turn(project: string, s: BotsSettings): Promise<boolean> {
+  async function turn(project: string, read: BotsSettings): Promise<boolean> {
     const { info, bots, broken } = await pages(project);
     if (!info) {
       setStatus(project, { wait: 'off', broken: [] });
       return false;
+    }
+    // A bot accepted before Shellie kept the since it was accepted with: its since as it is now, recorded once and
+    // without a tick. From then on a since moved earlier waits for one.
+    let s = read;
+    const unrecorded = s.enabled ? unrecordedSince(s, bots) : {};
+    if (Object.keys(unrecorded).length > 0) {
+      await d.noteSince(project, unrecorded);
+      s = { ...s, acceptedSince: { ...s.acceptedSince, ...unrecorded } };
     }
     const step = nextStep({
       settings: s,
