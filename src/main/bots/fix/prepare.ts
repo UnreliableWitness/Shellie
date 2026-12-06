@@ -172,7 +172,10 @@ ${o.steps
 
 /** The agent pointed the worktree at another repository: nothing of it is trusted, and git is not run in it. */
 export const GIT_TOUCHED = 'The run changed git’s own files';
-export const ONLY_PIPELINE = 'The fix would change the pipeline itself';
+export const ONLY_PIPELINE =
+  'All it changed are files a bot may not change: the pipeline, hooks or an agent’s settings';
+/** A fix a person cannot read in full on its card is not one they can decide on. */
+export const TOO_LARGE = 'The fix is too large to show in full';
 
 export type Collected = {
   /** Null when nothing was changed. */
@@ -273,15 +276,13 @@ export async function collectFix(
     ],
     limited,
   );
-  return {
-    commit,
-    files,
-    left,
-    diff:
-      diff.length > FIX_LIMITS.diff
-        ? `${diff.slice(0, FIX_LIMITS.diff)}\n[cut here: the fix is longer]\n`
-        : diff,
-  };
+  if (diff.length > FIX_LIMITS.diff) {
+    await d.git
+      .run(o.repoPath, ['update-ref', '-d', fixRef(o.runId)])
+      .catch(() => undefined);
+    throw new Error(TOO_LARGE);
+  }
+  return { commit, files, left, diff };
 }
 
 /** Whether anything below the worktree's root is named `.git`. Links are not followed. */

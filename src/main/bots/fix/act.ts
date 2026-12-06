@@ -123,14 +123,32 @@ export async function openFix(
       'origin',
       `${fix.commit}:refs/heads/${branch}`,
     );
-    const pr = await d.tracker.createPullRequest(o.adoProject, fix.repoId, {
-      source: branch,
-      target: fix.branch,
-      title: `Fix build ${fix.buildNumber}: ${fix.step}`,
-      description: `${plain(fix.why, FIX_LIMITS.why * 2)}\n\nMade by a Shellie bot from the log of build ${fix.buildNumber} (${fix.pipeline}). Nothing was run: this pull request’s build is the proof.`,
-      workItemId: null,
-      isDraft: false,
-    });
+    let pr: { pullRequestId: number };
+    try {
+      pr = await d.tracker.createPullRequest(o.adoProject, fix.repoId, {
+        source: branch,
+        target: fix.branch,
+        title: `Fix build ${fix.buildNumber}: ${fix.step}`,
+        description: `${plain(fix.why, FIX_LIMITS.why * 2)}\n\nMade by a Shellie bot from the log of build ${fix.buildNumber} (${fix.pipeline}). Nothing was run: this pull request’s build is the proof.`,
+        workItemId: null,
+        isDraft: false,
+      });
+    } catch (e) {
+      // The branch went out and the pull request did not: the branch is taken back, so the card stays true.
+      const back = await d.git
+        .push(r.repoPath, 'origin', `:refs/heads/${branch}`)
+        .then(
+          () => true,
+          () => false,
+        );
+      const why = e instanceof Error ? e.message : String(e);
+      return {
+        ok: false,
+        reason: back
+          ? why
+          : `${why}. The branch ${branch} was pushed and could not be taken back: delete it in Azure DevOps.`,
+      };
+    }
     await set(d, o.project, o.runId, fix, {
       state: 'opened',
       opened: d.prUrl(fix.repo, pr.pullRequestId),

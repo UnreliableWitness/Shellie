@@ -1806,7 +1806,8 @@ export class AdoClient {
         {},
         { code: true },
       );
-      if (str(pr.status) !== 'active') return null;
+      // A fork's branch is not in this repository: there is nowhere here to put a fix.
+      if (str(pr.status) !== 'active' || pr.forkSource) return null;
       const made = await this.request<{ parents?: unknown }>(
         `${base}/commits/${encodeURIComponent(merge)}?${API}`,
         {},

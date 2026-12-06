@@ -47,9 +47,8 @@ nothing a bot changed leaves the computer unseen. Step 4 of
 - **Collecting** (`collectFix`). The worktree's `.git` file must be as it was (else the run fails). `.shellie-build`
   is removed. Paths a fix may not change are put back and listed as "Left as they were": the file the pipeline is
   defined in, `azure-pipelines*.yml`, `.azuredevops/`, `.github/`, `.husky/`, `.claude/`, `.opencode/`,
-  `opencode.json` (`isFixProtected`). If that was all the agent changed, the run fails: "The fix would change the
-  pipeline itself". What remains is committed on top of the build's commit and kept as
-  `refs/shellie/fixes/<run>` in the colleague's clone; the run keeps the diff (cut at 60 000 characters).
+  `opencode.json` (`isFixProtected`). If that was all the agent changed, the run fails and says so. What remains is committed on top of the build's commit and kept as
+  `refs/shellie/fixes/<run>` in the colleague's clone; the run keeps the diff (a fix whose diff is over 60 000 characters is not kept).
 - **Acting** (`fix/act.ts`, channel `bot:fix`). Push: fetch, check the branch is still at the fix's base, then a
   plain `git push <commit>:refs/heads/<branch>` (git refuses it if the branch moved in between). Open: push to
   `bot/ci-fix-<build>` and create a pull request to the build's branch, not a draft, no work item. Discard: delete
@@ -109,14 +108,22 @@ Fixed:
 - The work folder was reused: edits of a run that failed could become the next run's fix, and a nested repository
   survived `git clean`. The folder is now made new for every run.
 
-**Open, to fix before this merges** (the pull request stays a draft):
+- A diff longer than the card can show (60 000 characters) was cut while Push and Open stayed enabled. Such a fix
+  is not kept now: the run fails with "The fix is too large to show in full".
+- Any folder named `hooks` counted as protected, so a fix in `src/hooks/` was put back with an untrue reason. Only
+  a `hooks` folder inside a dot folder (`.apm/hooks/`) is protected now, and the reason names all three kinds of
+  file.
+- Open: when the branch was pushed and creating the pull request failed, the branch stayed on the server while the
+  card said the fix was only local. The branch is taken back; if that fails too, the reason says to delete it.
+- Throwing a try away discarded the fix of any run; now only of a try.
+- When the pipeline's file could not be looked up, its protection was dropped silently. The run fails instead.
+- A pull request from a fork was claimed and then failed. Its builds are left.
 
-- The card's diff is cut at 60 000 characters while Push and Open stay enabled: a fix too large to show must not
-  be pushable.
-- Any folder named `hooks` counts as protected (`src/hooks/` in a React repo), with an untrue reason.
-- Open: when the push works and creating the pull request fails, the branch stays on the server while the card
-  says the fix is only local.
-- `bot:dropTry` discards the fix of a run that is not a try.
-- When the pipeline's file cannot be looked up, its protection is dropped silently.
-- A pull request from a fork is claimed and then fails.
-- Unconfirmed: whether Claude Code reads a `CLAUDE.local.md` or nested `CLAUDE.md` a pull request commits.
+Left:
+
+- Not confirmed either way: whether Claude Code reads a `CLAUDE.md` a pull request commits when the agent opens
+  files beside it. Such text could steer the agent as the log can; it has no shell, and what it changes is on the
+  card.
+- Templates and scripts a pipeline calls (a `package.json` test script) can be edited by a fix. They show in the
+  diff.
+- Between the check and the push a branch could be rewound to an ancestor; the push then puts the fix on it.

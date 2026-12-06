@@ -1070,6 +1070,10 @@ describe('the Brain keeper on the screens', () => {
       'Not something to do with a fix',
     );
     expect(acts).toEqual(['open fx']);
+    // Only a try's fix goes with the try: this run is none.
+    await h()['bot:dropTry'](P, 'fx');
+    expect(acts).toEqual(['open fx']);
+    expect(store.run(P, 'fx')?.fix?.state).toBe('waiting');
     // A fix that was decided on waits no more.
     await store.finish(P, 'fx', { fix: { ...fix, state: 'pushed' } });
     expect((await h()['bot:get'](P)).fixes).toEqual([]);

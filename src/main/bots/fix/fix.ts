@@ -30,6 +30,7 @@ import {
   BRANCH_MOVED,
   GIT_TOUCHED,
   ONLY_PIPELINE,
+  TOO_LARGE,
   type Collected,
   type FixFolder,
   type FixStep,
@@ -319,9 +320,12 @@ async function work(
     steps.find((s) => s.name === named)?.name ?? steps[0].name,
     FIX_LIMITS.step,
   );
+  // Without it Shellie cannot tell whether the fix edits the check itself.
   const pipelineFile = await d.tracker
     .pipelineFile(o.adoProject, b.pipelineId)
-    .catch(() => null);
+    .catch(() => {
+      throw new ItemFailure('The pipeline’s own file could not be looked up');
+    });
   let got: Collected;
   try {
     got = await d.collect({
@@ -336,7 +340,9 @@ async function work(
   } catch (e) {
     if (
       e instanceof Error &&
-      (e.message === GIT_TOUCHED || e.message === ONLY_PIPELINE)
+      (e.message === GIT_TOUCHED ||
+        e.message === ONLY_PIPELINE ||
+        e.message === TOO_LARGE)
     )
       throw new ItemFailure(e.message);
     throw e;

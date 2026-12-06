@@ -1,5 +1,3 @@
-import { isProtectedPath } from './dreams';
-
 /**
  * A bot that starts on a failed build makes a fix: an edit in a worktree that Shellie turns into one commit and
  * keeps on the computer that ran it, for that colleague to push, open as a pull request, or discard.
@@ -72,6 +70,7 @@ export type FixResult = {
   opened?: string;
 };
 
+const AGENT_FILES = ['opencode.json', 'opencode.jsonc', '.opencode'];
 const PIPELINE_DIRS = [
   '.azuredevops',
   '.github',
@@ -93,8 +92,14 @@ export function isFixProtected(
   const segments = p.split('/');
   const name = segments.at(-1) ?? '';
   return (
-    isProtectedPath(p) ||
-    segments.some((s) => PIPELINE_DIRS.includes(s) || s === '.git') ||
+    segments.some(
+      (s, i) =>
+        PIPELINE_DIRS.includes(s) ||
+        AGENT_FILES.includes(s) ||
+        s === '.git' ||
+        // Hook scripts of a tool (`.apm/hooks/`): a `hooks` folder in a dot folder. `src/hooks/` is code.
+        (s === 'hooks' && segments.slice(0, i).some((x) => x.startsWith('.'))),
+    ) ||
     /^azure-pipelines.*\.ya?ml$/.test(name) ||
     (pipelineFile !== null &&
       p ===

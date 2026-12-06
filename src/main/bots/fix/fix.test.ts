@@ -178,11 +178,18 @@ describe('what a fix may not change', () => {
       '.opencode/agent/x.md',
       'opencode.json',
       '.claude/settings.json',
+      '.apm/hooks/after.sh',
+      'sub/.git/config',
       'ci/build.yml',
       'CI\\Build.yml',
     ])
       expect([p, isFixProtected(p, 'ci/build.yml')]).toEqual([p, true]);
-    for (const p of ['src/upload.ts', 'ci/other.yml', 'docs/pipelines.md'])
+    for (const p of [
+      'src/upload.ts',
+      'ci/other.yml',
+      'docs/pipelines.md',
+      'src/hooks/useUpload.ts',
+    ])
       expect([p, isFixProtected(p, 'ci/build.yml')]).toEqual([p, false]);
   });
 });
@@ -330,7 +337,8 @@ describe('a run on a failed build', () => {
     expect(await fixItem(deps(), job())).toMatchObject({
       outcome: 'failed',
       kind: 'item',
-      reason: 'The fix would change the pipeline itself',
+      reason:
+        'All it changed are files a bot may not change: the pipeline, hooks or an agent’s settings',
     });
     refs = [];
     agent = (work, out) => {
@@ -368,6 +376,32 @@ describe('a run on a failed build', () => {
     expect(store.runs('c1').every((r) => !r.fix?.commit)).toBe(true);
     // The build keeps its mark: it is tried once.
     expect(refs).toEqual([buildMark('ci-fixer', 31)]);
+  });
+
+  it('too large to show in full is not kept, and one whose pipeline file cannot be looked up is not made', async () => {
+    agent = (work, out) => {
+      fs.writeFileSync(path.join(work, 'big.txt'), 'x'.repeat(70_000));
+      fixes(work, out);
+    };
+    const r = await fixItem(deps(), job());
+    expect(r).toMatchObject({
+      outcome: 'failed',
+      reason: 'The fix is too large to show in full',
+    });
+    expect(() =>
+      git(repo, 'rev-parse', '--verify', fixRef(r.runId!)),
+    ).toThrow();
+    refs = [];
+    agent = fixes;
+    const d = deps('Bo');
+    d.tracker.pipelineFile = async () => {
+      throw new Error('503');
+    };
+    expect(await fixItem(d, job())).toMatchObject({
+      outcome: 'failed',
+      reason: 'The pipeline’s own file could not be looked up',
+    });
+    expect(store.runs('c1').every((x) => !x.fix?.commit)).toBe(true);
   });
 
   it('is not made for a branch that moved since the build', async () => {
@@ -488,6 +522,29 @@ describe('what the colleague does with a fix', () => {
     });
     expect(store.run('c1', f.runId)?.fix?.state).toBe('discarded');
     expect(() => git(repo, 'rev-parse', '--verify', fixRef(f.runId))).toThrow();
+  });
+
+  it('takes its branch back when the pull request cannot be opened, and still waits', async () => {
+    const f = await made({
+      branch: 'main',
+      prId: null,
+      commit: git(repo, 'rev-parse', 'main').trim(),
+    });
+    const a = act();
+    a.tracker.createPullRequest = async () => {
+      throw new Error('Azure DevOps said no');
+    };
+    expect(
+      await openFix(a, {
+        project: 'c1',
+        adoProject: 'Shellie',
+        runId: f.runId,
+      }),
+    ).toEqual({ ok: false, reason: 'Azure DevOps said no' });
+    expect(() =>
+      git(origin, 'rev-parse', '--verify', 'refs/heads/bot/ci-fix-31'),
+    ).toThrow();
+    expect(store.run('c1', f.runId)?.fix?.state).toBe('waiting');
   });
 
   it('opens a pull request for a main branch’s build', async () => {

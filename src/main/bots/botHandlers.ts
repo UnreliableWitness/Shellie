@@ -1423,7 +1423,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
 
     'bot:dropTry': async (project, runId) => {
       // A try's fix is a commit kept in the clone: it goes with the try.
-      const fix = d.store.run(project, runId)?.fix;
+      const dropped = d.store.run(project, runId);
+      const fix = dropped?.outcome === 'tried' ? dropped.fix : undefined;
       if (fix?.commit && (fix.state === 'waiting' || fix.state === 'stale'))
         await scheduler().fixAct(project, runId, 'discard');
       await d.store.dropTry(project, runId);

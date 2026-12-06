@@ -757,6 +757,7 @@ describe('what a bot that starts on a failed build asks', () => {
           build({ id: 33, sourceBranch: 'refs/tags/v1' }),
           build({ id: 34, sourceBranch: 'refs/pull/10/merge' }),
           build({ id: 30 }),
+          build({ id: 36, sourceBranch: 'refs/pull/11/merge' }),
           build({ id: 35, repository: { id: 'x', name: 'x', type: 'GitHub' } }),
         ],
       },
@@ -765,6 +766,14 @@ describe('what a bot that starts on a failed build asks', () => {
     const PRS = `${ORG}/Shellie/_apis/git/repositories/r1/pullrequests`;
     server.route('GET', `${PRS}/9`, {
       body: { status: 'active', sourceRefName: 'refs/heads/feature/retry' },
+    });
+    // A pull request from a fork: its branch is not in this repository.
+    server.route('GET', `${PRS}/11`, {
+      body: {
+        status: 'active',
+        sourceRefName: 'refs/heads/theirs',
+        forkSource: { repository: { id: 'f1' } },
+      },
     });
     server.route('GET', `${PRS}/10`, {
       body: { status: 'completed', sourceRefName: 'refs/heads/done' },
