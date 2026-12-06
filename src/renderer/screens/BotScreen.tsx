@@ -182,7 +182,8 @@ export function BotScreen({ botId }: { botId: string }) {
             {b.kind === 'triage' && (
               <button
                 type="button"
-                className="btn btn-primary"
+                // With a draft the page's one main thing to do is to save it.
+                className={drafted ? 'btn' : 'btn btn-primary'}
                 onClick={() => go({ kind: 'bot-try', botId: b.id })}
               >
                 Try it on an item
@@ -367,10 +368,9 @@ export function BotScreen({ botId }: { botId: string }) {
                 </div>
               </>
             ) : draft === null ? (
+              // As it is written, blank lines and all: a draft shows over the very same lines.
               <div className="bot-job-text" ref={jobText}>
-                {b.job.split(/\n{2,}/).map((p, i) => (
-                  <p key={i}>{p}</p>
-                ))}
+                {b.job}
               </div>
             ) : (
               <>

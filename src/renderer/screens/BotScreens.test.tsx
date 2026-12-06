@@ -419,9 +419,15 @@ describe('a bot', () => {
       await screen.findByRole('heading', { name: 'Triage' }),
     ).toBeVisible();
     expect(screen.getByText('On, on this computer')).toBeVisible();
-    expect(screen.getByText('Rate it.')).toBeVisible();
-    // Markup in a job is text.
-    expect(screen.getByText('<b>Plainly</b>.')).toBeVisible();
+    // The job as it is written: its blank line kept, and markup in it is text.
+    expect(screen.getByRole('article', { name: 'The job' })).toHaveTextContent(
+      'Rate it. <b>Plainly</b>.',
+    );
+    expect(
+      screen.getByText(
+        (_, el) => el?.textContent === 'Rate it.\n\n<b>Plainly</b>.',
+      ),
+    ).toBeVisible();
     expect(screen.getByText(/last changed by Anna/)).toBeVisible();
     expect(screen.getByText(/runs on 3 computers/)).toBeVisible();
     const rail = screen.getByRole('complementary', { name: 'What it may do' });
