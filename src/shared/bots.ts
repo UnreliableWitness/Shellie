@@ -13,7 +13,26 @@ export const BOT_JOB_TITLE = 'Shellie bot';
 /** The last line of a triage comment; also how Shellie knows a comment as a bot's. */
 export const BOT_SIGNATURE = 'Triage, by Shellie';
 
-export type BotKind = 'triage' | 'keeper';
+/**
+ * `triage` and `keeper` are the two bots Shellie brought itself: what they start on, read and write is fixed here.
+ * `custom` is a bot whose page names its own blocks from the menu below.
+ */
+export type BotKind = 'triage' | 'keeper' | 'custom';
+export type FixedKind = Exclude<BotKind, 'custom'>;
+
+/** The menu a bot is made from. A value that is not on it makes a page "made by a newer Shellie". */
+export const BOT_STARTS = ['new-work-item', 'closed-work-item'] as const;
+export type BotStart = (typeof BOT_STARTS)[number];
+export const BOT_READS = [
+  'brain',
+  'repos',
+  'work-items',
+  'pull-requests',
+] as const;
+export type BotRead = (typeof BOT_READS)[number];
+/** What a custom bot may write. (`proposal` and `question` are the Brain keeper's alone, for now.) */
+export const BOT_WRITES = ['comment', 'tags'] as const;
+export type BotWrite = (typeof BOT_WRITES)[number] | 'proposal' | 'question';
 
 const TRIAGE_JOB = `Rate every new work item so the team can pick it up without reading everything first.
 
@@ -62,12 +81,12 @@ export type BotCreature = (typeof BOT_CREATURES)[number];
  * may write: a colleague can reword a job, but cannot give a bot more reach by editing a page.
  */
 export const BOT_KINDS: Record<
-  BotKind,
+  FixedKind,
   {
     name: string;
-    trigger: 'new-work-item' | 'closed-work-item';
-    reads: readonly ('brain' | 'repos' | 'work-items' | 'pull-requests')[];
-    writes: readonly ('comment' | 'tags' | 'proposal' | 'question')[];
+    trigger: BotStart;
+    reads: readonly BotRead[];
+    writes: readonly BotWrite[];
     defaultJob: string;
     /** The sea creature that is this kind's face (`assets/bots/<name>.png`). */
     creature: BotCreature;
@@ -93,12 +112,27 @@ export const BOT_KINDS: Record<
   },
 };
 
-/** What a colleague accepts when they let a bot run in their name: it changes when the kind or what it may write does, not when the job text does. */
-export function botGrant(kind: BotKind): string {
-  return `${kind}:${BOT_KINDS[kind].writes.join(',')}`;
-}
-
 export const BOT_ID = /^[a-z][a-z0-9-]{0,39}$/;
+/** A custom bot's id is in its lock tags (`<id>-checking`), so it stays short enough to read there. */
+export const CUSTOM_ID_MAX = 20;
+export const BOT_TAGS_MAX = 12;
+const BOT_TAG = /^[a-z0-9][a-z0-9-]{0,29}$/;
+/**
+ * Tags no bot may be given as its own: the locks of any bot (`…-checking`, its mark, `…-checked`,
+ * `…-check-failed`), and what Triage and the Brain keeper write.
+ */
+const TAKEN_TAG =
+  /^(triag.*|brain-check.*|size-.*|risk-.*|.*-checking(-[0-9a-f]{6})?|.*-checked|.*-check-failed)$/;
+
+/** What a bot is made of: when it starts, what it may read and write, the tags it may set, and its face. */
+export type BotBlocks = {
+  starts: BotStart;
+  reads: BotRead[];
+  writes: BotWrite[];
+  /** The tags the bot may put on a work item, when it writes tags. */
+  tags: string[];
+  creature: BotCreature;
+};
 
 /** A bot as its page in the brain (`bots/<id>.md`) defines it. */
 export type BotPage = {
@@ -109,10 +143,125 @@ export type BotPage = {
   since: string;
   /** The job, in the team's own words. */
   job: string;
+  /** The bot's own blocks: there exactly when the kind is `custom`. */
+  blocks?: BotBlocks;
 };
 export type BotPageRead =
   | { ok: true; bot: BotPage }
   | { ok: false; id: string; reason: 'unreadable' | 'newer-shellie' };
+
+/** A bot's blocks, whichever kind it is: its page's, or what Shellie fixed for Triage and the Brain keeper. */
+export function blocksOf(bot: Pick<BotPage, 'kind' | 'blocks'>): BotBlocks {
+  if (bot.kind === 'custom') {
+    if (!bot.blocks) throw new Error('A custom bot without blocks');
+    return bot.blocks;
+  }
+  const k = BOT_KINDS[bot.kind];
+  return {
+    starts: k.trigger,
+    reads: [...k.reads],
+    writes: [...k.writes],
+    tags: [],
+    creature: k.creature,
+  };
+}
+
+const sorted = (list: readonly string[]) => [...list].sort().join(',');
+
+/**
+ * What a colleague accepts when they let a bot run in their name. It changes when the bot starts on something else
+ * or may read, write or tag more or other things; never when its name, job or face does. Triage's and the Brain
+ * keeper's are the texts they always were, so nobody ticks again for them.
+ */
+export function botGrant(
+  of: FixedKind | Pick<BotPage, 'kind' | 'blocks'>,
+): string {
+  const bot = typeof of === 'string' ? { kind: of } : of;
+  if (bot.kind !== 'custom')
+    return `${bot.kind}:${BOT_KINDS[bot.kind].writes.join(',')}`;
+  const b = blocksOf(bot);
+  return `custom:${b.starts}|${sorted(b.reads)}|${sorted(b.writes)}|${sorted(b.tags)}`;
+}
+
+const listOf = (v: unknown): string[] | null =>
+  typeof v === 'string'
+    ? v
+        .split(',')
+        .map((x) => x.trim())
+        .filter((x) => x !== '')
+    : Array.isArray(v) && v.every((x) => typeof x === 'string')
+      ? v.map((x) => x.trim()).filter((x) => x !== '')
+      : null;
+const unique = (list: string[]) => [...new Set(list)];
+
+/**
+ * A custom bot's blocks, checked against the menu and its rules. `newer`: a value this Shellie does not have on its
+ * menu (a later one may); otherwise the page breaks a rule and no Shellie runs it.
+ */
+export function checkBlocks(
+  id: string,
+  raw: {
+    starts?: unknown;
+    reads?: unknown;
+    writes?: unknown;
+    tags?: unknown;
+    creature?: unknown;
+  },
+):
+  | { ok: true; blocks: BotBlocks }
+  | { ok: false; newer: boolean; why: string } {
+  const bad = (why: string, newer = false) => ({
+    ok: false as const,
+    newer,
+    why,
+  });
+  if (id.length > CUSTOM_ID_MAX) return bad('The bot’s id is too long');
+  const starts = typeof raw.starts === 'string' ? raw.starts.trim() : '';
+  if (starts === '') return bad('It does not say when it starts');
+  if (!(BOT_STARTS as readonly string[]).includes(starts))
+    return bad(
+      `It starts on something this Shellie does not know: ${starts}`,
+      true,
+    );
+  const reads = listOf(raw.reads);
+  const writes = listOf(raw.writes);
+  const tags = listOf(raw.tags ?? '');
+  if (!reads || !writes || !tags) return bad('Its blocks cannot be read');
+  for (const r of reads)
+    if (!(BOT_READS as readonly string[]).includes(r))
+      return bad(`It reads something this Shellie does not know: ${r}`, true);
+  for (const w of writes)
+    if (!(BOT_WRITES as readonly string[]).includes(w))
+      return bad(`It writes something this Shellie does not know: ${w}`, true);
+  if (!reads.includes('work-items'))
+    return bad('A bot that starts on a work item reads work items');
+  if (reads.includes('pull-requests') && starts !== 'closed-work-item')
+    return bad('Pull requests are read for a closed work item only');
+  if (writes.length === 0) return bad('It writes nothing');
+  const lower = unique(tags.map((t) => t.toLowerCase()));
+  if (writes.includes('tags')) {
+    if (lower.length === 0) return bad('It writes tags and names none');
+    if (lower.length > BOT_TAGS_MAX) return bad('It names too many tags');
+  } else if (lower.length > 0)
+    return bad('It names tags and does not write them');
+  for (const t of lower) {
+    if (!BOT_TAG.test(t)) return bad(`Not a tag a bot can set: ${t}`);
+    if (TAKEN_TAG.test(t)) return bad(`A tag that is a bot’s own mark: ${t}`);
+  }
+  const creature = typeof raw.creature === 'string' ? raw.creature.trim() : '';
+  if (!(BOT_CREATURES as readonly string[]).includes(creature))
+    return bad('It has no face this Shellie knows', creature !== '');
+  return {
+    ok: true,
+    blocks: {
+      starts: starts as BotStart,
+      reads: unique(reads) as BotRead[],
+      writes: unique(writes) as BotWrite[],
+      tags: lower,
+      creature: creature as BotCreature,
+    },
+  };
+}
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -134,22 +283,104 @@ export function parseBotPage(id: string, markdown: string): BotPageRead {
   if (!head.name || !head.kind || !job || !ISO_TIME.test(since)) return bad;
   const at = new Date(since);
   if (Number.isNaN(at.getTime())) return bad;
+  const page = { id, name: head.name, since: at.toISOString(), job };
+  if (head.kind === 'custom') {
+    const checked = checkBlocks(id, head);
+    return checked.ok
+      ? { ok: true, bot: { ...page, kind: 'custom', blocks: checked.blocks } }
+      : {
+          ok: false,
+          id,
+          reason: checked.newer ? 'newer-shellie' : 'unreadable',
+        };
+  }
   if (!Object.hasOwn(BOT_KINDS, head.kind))
     return { ok: false, id, reason: 'newer-shellie' };
-  return {
-    ok: true,
-    bot: {
-      id,
-      name: head.name,
-      kind: head.kind as BotKind,
-      since: at.toISOString(),
-      job,
-    },
-  };
+  return { ok: true, bot: { ...page, kind: head.kind as FixedKind } };
 }
 
 export function renderBotPage(b: BotPage): string {
-  return `---\nname: ${oneLine(b.name)}\nkind: ${b.kind}\nsince: ${b.since}\n---\n\n${b.job.trim()}\n`;
+  const blocks =
+    b.kind === 'custom' && b.blocks
+      ? [
+          `starts: ${b.blocks.starts}`,
+          `reads: ${b.blocks.reads.join(', ')}`,
+          `writes: ${b.blocks.writes.join(', ')}`,
+          ...(b.blocks.tags.length > 0
+            ? [`tags: ${b.blocks.tags.join(', ')}`]
+            : []),
+          `creature: ${b.blocks.creature}`,
+        ]
+      : [];
+  return `---\n${[`name: ${oneLine(b.name)}`, `kind: ${b.kind}`, `since: ${b.since}`, ...blocks].join('\n')}\n---\n\n${b.job.trim()}\n`;
+}
+
+const SCOPE_GUARD_JOB = `See whether a new work item fits what the project is.
+
+Read what is asked. Then read what the brain says the project is and is not: its scope, what the customer was promised, what was decided and why.
+
+Say plainly whether the item fits: in scope, out of scope, or unclear. Name the brain page you rest that on, and what it says.
+
+When it does not fit or is unclear, say what a person should decide before anyone starts.
+
+If the brain says nothing about it, say so and tag it unclear. Write plainly and briefly. Do not guess: leave out what you cannot point at.`;
+
+/**
+ * The bots a project can add with one click, in the order the crew offers them. Triage and the Brain keeper are
+ * kinds of their own; the others are custom bots with blocks and a job a team can change afterwards.
+ */
+export const READY_BOTS: readonly {
+  id: string;
+  name: string;
+  kind: BotKind;
+  job: string;
+  blocks?: BotBlocks;
+  /** What it does, in a line, for the card that offers it. */
+  does: string;
+}[] = [
+  {
+    id: 'triage',
+    name: BOT_KINDS.triage.name,
+    kind: 'triage',
+    job: TRIAGE_JOB,
+    does: 'Reads each new work item against the brain and the code, and says what it found in one comment.',
+  },
+  {
+    id: 'keeper',
+    name: BOT_KINDS.keeper.name,
+    kind: 'keeper',
+    job: KEEPER_JOB,
+    does: 'Reads each closed work item and its pull requests, and proposes what the brain should learn from it.',
+  },
+  {
+    id: 'scope-guard',
+    name: 'Scope guard',
+    kind: 'custom',
+    job: SCOPE_GUARD_JOB,
+    blocks: {
+      starts: 'new-work-item',
+      reads: ['brain', 'work-items'],
+      writes: ['comment', 'tags'],
+      tags: ['scope-in', 'scope-out', 'scope-unclear'],
+      // It swells up when something does not fit.
+      creature: 'puffer',
+    },
+    does: 'Reads each new work item against what the brain says the project is and is not, and says whether it fits.',
+  },
+];
+export const readyBot = (id: string) => READY_BOTS.find((b) => b.id === id);
+
+/** What a bot does, in a line for its card: a ready-made bot's own line, else how its job begins. */
+export function botDoes(bot: Pick<BotPage, 'id' | 'kind' | 'job'>): string {
+  const ready = READY_BOTS.find((r) =>
+    bot.kind === 'custom'
+      ? r.id === bot.id && r.kind === 'custom'
+      : r.kind === bot.kind,
+  );
+  if (ready) return ready.does;
+  const first = /^[\s\S]*?[.!?](?=\s|$)/.exec(bot.job.trim())?.[0] ?? bot.job;
+  const line = first.replace(/\s+/g, ' ').trim();
+  return line.length > 160 ? `${line.slice(0, 159)}…` : line;
 }
 
 /**
@@ -220,7 +451,7 @@ export const botsOf = (all: BotsAll, connectionId: string): BotsSettings =>
 /** The bots that wait for the colleague's tick before this computer runs them: new ones, and ones that may write more than was accepted. */
 export function waitingForTick(s: BotsSettings, bots: BotPage[]): BotPage[] {
   return bots.filter(
-    (b) => !s.off.includes(b.id) && s.accepted[b.id] !== botGrant(b.kind),
+    (b) => !s.off.includes(b.id) && s.accepted[b.id] !== botGrant(b),
   );
 }
 

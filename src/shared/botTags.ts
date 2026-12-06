@@ -68,6 +68,13 @@ export function riskOf(tags: string[]): BotRisk | null {
 
 export type KindTags = { claim: string; done: string; failed: string };
 
+/** A custom bot's three tags, named after the bot: `scope-guard-checking`, `-checked`, `-check-failed`. */
+export const customTags = (id: string): KindTags => ({
+  claim: `${id}-checking`,
+  done: `${id}-checked`,
+  failed: `${id}-check-failed`,
+});
+
 const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**

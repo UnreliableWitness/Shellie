@@ -826,7 +826,11 @@ describe('the Brain keeper on the screens', () => {
   });
 
   it('adds a bot of a kind, once, and says which kinds are still to add', async () => {
-    expect((await h()['bot:get'](P)).addable).toEqual(['triage', 'keeper']);
+    expect((await h()['bot:get'](P)).addable).toEqual([
+      'triage',
+      'keeper',
+      'scope-guard',
+    ]);
     await h()['bot:add'](P, 'keeper');
     expect(page('keeper')).toMatchObject({
       ok: true,
@@ -839,7 +843,7 @@ describe('the Brain keeper on the screens', () => {
       BOT_REFUSALS.kind,
     );
     const v = await h()['bot:get'](P);
-    expect(v.addable).toEqual(['triage']);
+    expect(v.addable).toEqual(['triage', 'scope-guard']);
     expect(v.bots[0].keeper).toEqual({
       checked: 0,
       proposed: 0,
@@ -848,6 +852,39 @@ describe('the Brain keeper on the screens', () => {
       accepted: 0,
       declined: 0,
     });
+  });
+
+  it('adds a ready-made bot with its own blocks, which the colleague ticks like any bot', async () => {
+    set({ enabled: true });
+    await h()['bot:add'](P, 'scope-guard');
+    const read = page('scope-guard');
+    expect(read).toMatchObject({
+      ok: true,
+      bot: {
+        id: 'scope-guard',
+        kind: 'custom',
+        name: 'Scope guard',
+        blocks: {
+          starts: 'new-work-item',
+          reads: ['brain', 'work-items'],
+          writes: ['comment', 'tags'],
+          tags: ['scope-in', 'scope-out', 'scope-unclear'],
+          creature: 'puffer',
+        },
+      },
+    });
+    let v = await h()['bot:get'](P);
+    expect(v.addable).toEqual(['triage', 'keeper']);
+    expect(v.bots[0]).toMatchObject({
+      creature: 'puffer',
+      state: 'needs-tick',
+    });
+    await h()['bot:accept'](P, 'scope-guard', true);
+    v = await h()['bot:get'](P);
+    expect(v.bots[0].state).toBe('on');
+    expect(v.settings.accepted['scope-guard']).toBe(
+      'custom:new-work-item|brain,work-items|comment,tags|scope-in,scope-out,scope-unclear',
+    );
   });
 
   it('shows what waits, with the page’s title and whether it still fits', async () => {

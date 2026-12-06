@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { BOT_KINDS, type BotKind } from '../../shared/bots';
+import { blocksOf, botDoes, readyBot } from '../../shared/bots';
 import type { BotsView, BotTeam } from '../../shared/botView';
 import type { BotRisk, BotSize } from '../../shared/botTags';
 import { api } from '../api';
@@ -117,14 +117,6 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
   ];
   return [...mine, ...theirs].sort((a, b) => b.at.localeCompare(a.at));
 }
-
-/** What each kind of bot does, in one line on its card. */
-const KIND_DOES: Record<BotKind, string> = {
-  triage:
-    'Reads each new work item against the brain and the code, and says what it found in one comment.',
-  keeper:
-    'Reads each closed work item and its pull requests, and proposes what the brain should learn from it.',
-};
 
 const DAY_MS = 24 * 60 * 60_000;
 const dayKey = (d: Date): string =>
@@ -421,9 +413,7 @@ export function BotsScreen() {
                             {working ? 'Working' : BOT_CHIP[b.state]}
                           </span>
                         </span>
-                        <span className="muted small">
-                          {KIND_DOES[b.bot.kind]}
-                        </span>
+                        <span className="muted small">{botDoes(b.bot)}</span>
                       </span>
                     </span>
                     <span className="bot-card-foot small">
@@ -444,44 +434,45 @@ export function BotsScreen() {
                 );
               })}
               {view.bots.length > 0 &&
-                view.addable.map((kind) => (
-                  <div key={kind} className="card bot-card bot-card-add">
-                    <span className="bot-card-top">
-                      <span
-                        className={`bot-face is-${BOT_KINDS[kind].creature}`}
-                      >
-                        <BotAvatar
-                          creature={BOT_KINDS[kind].creature}
-                          size={64}
-                          dim
-                        />
-                      </span>
-                      <span className="bot-card-words">
-                        <span className="bot-card-name">
-                          {BOT_KINDS[kind].name}
-                          <span className="tag tag-muted">Not in the crew</span>
+                view.addable.map((id) => {
+                  const ready = readyBot(id);
+                  if (!ready) return null;
+                  const creature = blocksOf(ready).creature;
+                  return (
+                    <div key={id} className="card bot-card bot-card-add">
+                      <span className="bot-card-top">
+                        <span className={`bot-face is-${creature}`}>
+                          <BotAvatar creature={creature} size={64} dim />
                         </span>
-                        <span className="muted small">{KIND_DOES[kind]}</span>
+                        <span className="bot-card-words">
+                          <span className="bot-card-name">
+                            {ready.name}
+                            <span className="tag tag-muted">
+                              Not in the crew
+                            </span>
+                          </span>
+                          <span className="muted small">{ready.does}</span>
+                        </span>
                       </span>
-                    </span>
-                    <span className="bot-card-foot small">
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={busy}
-                        onClick={() =>
-                          void run(() => api().invoke('bot:add', project, kind))
-                        }
-                      >
-                        Add {BOT_KINDS[kind].name} to the crew
-                      </button>
-                      <span className="muted">
-                        For every colleague; each ticks before it runs on their
-                        computer.
+                      <span className="bot-card-foot small">
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={busy}
+                          onClick={() =>
+                            void run(() => api().invoke('bot:add', project, id))
+                          }
+                        >
+                          Add {ready.name} to the crew
+                        </button>
+                        <span className="muted">
+                          For every colleague; each ticks before it runs on
+                          their computer.
+                        </span>
                       </span>
-                    </span>
-                  </div>
-                ))}
+                    </div>
+                  );
+                })}
             </div>
           </section>
         )}

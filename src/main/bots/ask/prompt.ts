@@ -6,7 +6,7 @@ import {
   type BotAskRow,
   type BotText,
 } from '../../../shared/botAsk';
-import { BOT_KINDS, type BotKind } from '../../../shared/bots';
+import type { BotBlocks } from '../../../shared/bots';
 
 const STARTS = {
   'new-work-item': 'when a work item is new',
@@ -37,7 +37,8 @@ const line = (s: string, max: number) =>
   s.replace(/\s+/g, ' ').replaceAll('"', '”').trim().slice(0, max);
 
 export type AskAbout = {
-  kind: BotKind;
+  /** What the bot is fixed to, as an ask cannot change it. */
+  blocks: BotBlocks;
   /** The bot as it is now: the draft when there is one, else the page. */
   now: BotText;
   ask: string;
@@ -60,7 +61,7 @@ export function askPrompt(
     mark?: string;
   },
 ): string {
-  const kind = BOT_KINDS[o.kind];
+  const kind = o.blocks;
   const mark = o.mark ?? randomBytes(4).toString('hex');
   const earlier =
     o.earlier.length > 0
@@ -84,7 +85,7 @@ export function askPrompt(
 
 ## What is fixed
 
-This bot starts ${STARTS[kind.trigger]}. It may read ${kind.reads.map((r) => READS[r]).join(', ')}. It may write ${kind.writes.map((w) => WRITES[w]).join(', ')}. It cannot run commands, use the web, or change code.
+This bot starts ${STARTS[kind.starts]}. It may read ${kind.reads.map((r) => READS[r]).join(', ')}. It may write ${kind.writes.map((w) => WRITES[w]).join(', ')}. It cannot run commands, use the web, or change code.
 
 These cannot be changed here. If the ask needs them changed, change nothing and answer that this bot's start, reads and writes are fixed and only its name and job can change.
 

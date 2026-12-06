@@ -39,7 +39,7 @@ import type {
   DreamView,
   DreamWait,
 } from './dreams';
-import type { BotKind, BotsSettings } from './bots';
+import type { BotsSettings } from './bots';
 import type {
   BotPick,
   BotRunLog,
@@ -1029,7 +1029,8 @@ export type Channels = {
   /** What every computer's bots did, from Azure DevOps; fails when Azure DevOps cannot be asked. */
   'bot:team': { args: [connectionId: string]; result: BotTeam };
   /** Adds a bot of a kind (Triage when left out) to the project's brain with Shellie's job text. */
-  'bot:add': { args: [connectionId: string, kind?: BotKind]; result: void };
+  /** Adds a ready-made bot (`READY_BOTS`) to the project's brain, by its id. */
+  'bot:add': { args: [connectionId: string, ready?: string]; result: void };
   /** A colleague's answer to a Brain keeper's proposal: accepting changes the brain page. */
   'bot:proposal': {
     args: [connectionId: string, id: string, answer: KeeperAnswer];

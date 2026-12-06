@@ -12,7 +12,7 @@ const RunSchema = z.object({
   id: z.string(),
   botId: z.string(),
   /** The bot's kind; a run from before kinds were kept is a Triage's. */
-  kind: z.enum(['triage', 'keeper']).optional(),
+  kind: z.enum(['triage', 'keeper', 'custom']).optional(),
   itemId: z.number().int(),
   itemTitle: z.string(),
   startedAt: z.string(),

@@ -11,6 +11,9 @@ import {
   renderBotPage,
   waitingForTick,
   type BotPage,
+  blocksOf,
+  botDoes,
+  READY_BOTS,
 } from './bots';
 import { AppSettingsSchema } from './usage';
 
@@ -167,5 +170,173 @@ describe('the crew', () => {
     for (const k of Object.values(BOT_KINDS))
       expect(BOT_CREATURES).toContain(k.creature);
     expect(BOT_KINDS.triage.creature).toBe('octopus');
+  });
+});
+
+describe('a bot made of blocks', () => {
+  const head = (over: Record<string, string | null> = {}) => {
+    const keys: Record<string, string | null> = {
+      name: 'Scope guard',
+      kind: 'custom',
+      since: '2026-12-06T09:00:00Z',
+      starts: 'new-work-item',
+      reads: 'brain, work-items',
+      writes: 'comment, tags',
+      tags: 'scope-in, scope-out',
+      creature: 'puffer',
+      ...over,
+    };
+    return `---\n${Object.entries(keys)
+      .filter(([, v]) => v !== null)
+      .map(([k, v]) => `${k}: ${v}`)
+      .join('\n')}\n---\n\nGuard the scope.\n`;
+  };
+  const read = (over: Record<string, string | null> = {}, id = 'scope-guard') =>
+    parseBotPage(id, head(over));
+
+  it('parses its blocks and round-trips', () => {
+    const r = read();
+    expect(r).toEqual({
+      ok: true,
+      bot: {
+        id: 'scope-guard',
+        name: 'Scope guard',
+        kind: 'custom',
+        since: '2026-12-06T09:00:00.000Z',
+        job: 'Guard the scope.',
+        blocks: {
+          starts: 'new-work-item',
+          reads: ['brain', 'work-items'],
+          writes: ['comment', 'tags'],
+          tags: ['scope-in', 'scope-out'],
+          creature: 'puffer',
+        },
+      },
+    });
+    if (r.ok) expect(parseBotPage(r.bot.id, renderBotPage(r.bot))).toEqual(r);
+  });
+
+  it('a block this Shellie does not have needs a newer Shellie', () => {
+    for (const over of [
+      { starts: 'pull-request' },
+      { reads: 'brain, work-items, build-log' },
+      { writes: 'comment, fields' },
+      { creature: 'whale' },
+    ])
+      expect(read(over)).toEqual({
+        ok: false,
+        id: 'scope-guard',
+        reason: 'newer-shellie',
+      });
+  });
+
+  it('a page that breaks a rule is never run', () => {
+    for (const over of [
+      { starts: null },
+      { reads: 'brain' },
+      { writes: '' },
+      { writes: 'tags', tags: null },
+      { writes: 'comment' },
+      { reads: 'brain, work-items, pull-requests' },
+      { creature: null },
+      { tags: 'Scope In' },
+      { tags: Array.from({ length: 13 }, (_, i) => `t${i}`).join(', ') },
+    ])
+      expect(read(over)).toMatchObject({ ok: false, reason: 'unreadable' });
+    expect(read({}, 'a-bot-with-a-very-long-id')).toMatchObject({
+      ok: false,
+      reason: 'unreadable',
+    });
+  });
+
+  it('cannot be given a tag that is a bot’s own mark', () => {
+    for (const tag of [
+      'triaged',
+      'triaging-00c1a1',
+      'triage-failed',
+      'brain-checked',
+      'size-l',
+      'risk-high',
+      'other-bot-checking',
+      'other-bot-checking-3fa9c1',
+      'other-bot-checked',
+      'scope-guard-check-failed',
+    ])
+      expect(read({ tags: `scope-in, ${tag}` })).toMatchObject({
+        ok: false,
+        reason: 'unreadable',
+      });
+  });
+
+  it('reads pull requests for a closed item, and tags as written in any case', () => {
+    expect(
+      read({
+        starts: 'closed-work-item',
+        reads: 'work-items, pull-requests',
+        tags: 'Scope-In, scope-in',
+      }),
+    ).toMatchObject({
+      ok: true,
+      bot: {
+        blocks: {
+          starts: 'closed-work-item',
+          reads: ['work-items', 'pull-requests'],
+          tags: ['scope-in'],
+        },
+      },
+    });
+  });
+
+  it('the tick changes with what it may do, never with its name, job or face', () => {
+    const r = read();
+    if (!r.ok) throw new Error('unreadable');
+    const b = r.bot;
+    const grant = botGrant(b);
+    expect(grant).toBe(
+      'custom:new-work-item|brain,work-items|comment,tags|scope-in,scope-out',
+    );
+    const blocks = b.blocks!;
+    expect(botGrant({ ...b, name: 'Other', job: 'Other.' })).toBe(grant);
+    expect(botGrant({ ...b, blocks: { ...blocks, creature: 'crab' } })).toBe(
+      grant,
+    );
+    expect(
+      botGrant({ ...b, blocks: { ...blocks, reads: ['work-items', 'brain'] } }),
+    ).toBe(grant);
+    for (const other of [
+      { ...blocks, starts: 'closed-work-item' as const },
+      { ...blocks, reads: [...blocks.reads, 'repos' as const] },
+      { ...blocks, writes: ['comment' as const] },
+      { ...blocks, tags: [...blocks.tags, 'scope-unclear'] },
+    ])
+      expect(botGrant({ ...b, blocks: other })).not.toBe(grant);
+  });
+
+  it('Triage and the Brain keeper keep the tick they had', () => {
+    expect(botGrant('triage')).toBe('triage:comment,tags');
+    expect(botGrant({ kind: 'keeper' })).toBe('keeper:proposal,question,tags');
+    expect(blocksOf({ kind: 'triage' })).toMatchObject({
+      starts: 'new-work-item',
+      creature: 'octopus',
+      tags: [],
+    });
+  });
+
+  it('every ready-made bot is a page this Shellie reads', () => {
+    for (const r of READY_BOTS) {
+      const page = renderBotPage({
+        id: r.id,
+        name: r.name,
+        kind: r.kind,
+        since: '2026-12-06T09:00:00.000Z',
+        job: r.job,
+        ...(r.blocks ? { blocks: r.blocks } : {}),
+      });
+      expect(parseBotPage(r.id, page)).toMatchObject({ ok: true });
+      expect(botDoes({ id: r.id, kind: r.kind, job: r.job })).toBe(r.does);
+    }
+    expect(
+      botDoes({ id: 'mine', kind: 'custom', job: 'Do one thing. Then more.' }),
+    ).toBe('Do one thing.');
   });
 });

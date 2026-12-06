@@ -1,11 +1,12 @@
 import {
-  BOT_KINDS,
+  blocksOf,
   botGrant,
   botsOf,
   claudeModelOf,
   isBotModel,
+  READY_BOTS,
+  readyBot,
   BotsSettingsSchema,
-  type BotKind,
   type BotPage,
   type BotsAll,
   type BotsSettings,
@@ -170,7 +171,7 @@ const stateOf = (s: BotsSettings, b: BotPage): BotCardState =>
     ? 'not-on'
     : s.off.includes(b.id)
       ? 'off-here'
-      : s.accepted[b.id] !== botGrant(b.kind)
+      : s.accepted[b.id] !== botGrant(b)
         ? 'needs-tick'
         : 'on';
 
@@ -353,7 +354,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
             asks: draft.asks,
           }
         : null,
-      creature: BOT_KINDS[bot.kind].creature,
+      creature: blocksOf(bot).creature,
       state: stateOf(s, bot),
       changed: await lastChange(dir, bot.id),
       week: {
@@ -472,12 +473,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       usage: { tokens: d.usage(project).tokens, limit: s.limit },
       runs: d.store.runs(project).slice(0, RUNS_SHOWN).map(rowOf),
       signedInAs: c.user,
+      // A ready-made bot is offered until the project has it: by its id, and for the two kinds by their kind.
       addable: brain
-        ? (Object.keys(BOT_KINDS) as BotKind[]).filter(
-            (k) =>
-              !bots.some((b) => b.kind === k) &&
-              !broken.some((b) => b.id === k),
-          )
+        ? READY_BOTS.filter(
+            (r) =>
+              !bots.some(
+                (b) =>
+                  b.id === r.id || (r.kind !== 'custom' && b.kind === r.kind),
+              ) && !broken.some((b) => b.id === r.id),
+          ).map((r) => r.id)
         : [],
       proposals,
       questions: file.questions
@@ -551,24 +555,29 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       };
     },
 
-    'bot:add': async (project, kind = 'triage') => {
+    'bot:add': async (project, which = 'triage') => {
       const c = connectionOf(project);
-      if (typeof kind !== 'string' || !Object.hasOwn(BOT_KINDS, kind))
-        throw new Error(BOT_REFUSALS.kind);
+      const ready = typeof which === 'string' ? readyBot(which) : undefined;
+      if (!ready) throw new Error(BOT_REFUSALS.kind);
       const { brain, bots, broken } = await pagesOf(project);
       if (!brain) throw new Error(BOT_REFUSALS.brain);
-      // One bot per kind, under the kind's own name as its id.
+      // One of each: under its own id, and for Triage and the Brain keeper one per kind.
       if (
-        bots.some((b) => b.kind === kind || b.id === kind) ||
-        broken.some((b) => b.id === kind)
+        bots.some(
+          (b) =>
+            b.id === ready.id ||
+            (ready.kind !== 'custom' && b.kind === ready.kind),
+        ) ||
+        broken.some((b) => b.id === ready.id)
       )
         throw new Error(BOT_REFUSALS.exists);
       await saveBot(writer(c), brain.dir, {
-        id: kind,
-        name: BOT_KINDS[kind].name,
-        kind,
+        id: ready.id,
+        name: ready.name,
+        kind: ready.kind,
         since: new Date(d.now()).toISOString(),
-        job: BOT_KINDS[kind].defaultJob,
+        job: ready.job,
+        ...(ready.blocks ? { blocks: ready.blocks } : {}),
       });
       d.afterBrainCommit(brain.id);
       d.changed();
@@ -692,7 +701,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           ...Object.fromEntries(
             bots
               .filter((b) => !s.off.includes(b.id))
-              .map((b) => [b.id, botGrant(b.kind)]),
+              .map((b) => [b.id, botGrant(b)]),
           ),
         },
       }));
@@ -711,7 +720,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       if (!bot) throw new Error(BOT_REFUSALS.gone);
       return update(project, (s) => ({
         ...s,
-        accepted: { ...s.accepted, [bot.id]: botGrant(bot.kind) },
+        accepted: { ...s.accepted, [bot.id]: botGrant(bot) },
       }));
     },
 
@@ -862,7 +871,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
                   root: path.join(d.botsDir, project, 'ask'),
                 },
                 {
-                  kind: bot.kind,
+                  blocks: blocksOf(bot),
                   now,
                   ask,
                   quote,

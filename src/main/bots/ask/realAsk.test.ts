@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BOT_KINDS } from '../../../shared/bots';
+import { blocksOf, BOT_KINDS } from '../../../shared/bots';
 import { OpenCodeReader, openCodeDbPath } from '../../budget/openCode';
 import { createPlatform } from '../../platform';
 import { runWithInput } from '../../services/prSummary';
@@ -38,7 +38,7 @@ describe.skipIf(!MODEL)('a real ask about a bot', () => {
           ),
       },
       {
-        kind: 'triage',
+        blocks: blocksOf({ kind: 'triage' }),
         now,
         ask: text,
         quote,

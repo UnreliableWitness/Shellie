@@ -1,12 +1,6 @@
 import type { BotDraft } from './botAsk';
 import type { KeeperProposal, KeeperQuestion } from './botKeeper';
-import type {
-  BotCreature,
-  BotKind,
-  BotLimit,
-  BotPage,
-  BotsSettings,
-} from './bots';
+import type { BotCreature, BotLimit, BotPage, BotsSettings } from './bots';
 import type { BotReport } from './bots';
 import type { BotRisk, BotSize } from './botTags';
 
@@ -173,8 +167,8 @@ export type BotsView = {
   runs: BotRunRow[];
   /** Whose name a comment from this computer carries. */
   signedInAs: string | null;
-  /** The kinds of bot the project does not have yet. */
-  addable: BotKind[];
+  /** The ready-made bots (`READY_BOTS`) the project does not have yet, by id. */
+  addable: string[];
   /** What the Brain keeper proposes and asks, still open, oldest first. Any colleague may answer. */
   proposals: KeeperProposalView[];
   questions: KeeperQuestionView[];

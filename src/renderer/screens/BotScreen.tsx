@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { BOT_KINDS } from '../../shared/bots';
+import { blocksOf } from '../../shared/bots';
+import { BOT_TAGS, customTags, KEEPER_TAGS } from '../../shared/botTags';
 import type { BotCard, BotsView } from '../../shared/botView';
 import { api } from '../api';
 import { BotAsk, draftIsStale, JobDiff } from '../components/bots/BotAsk';
@@ -28,30 +29,39 @@ const READS = {
   'pull-requests': () => 'The merged pull requests linked to the work item',
 } as const;
 
-/** What a kind of bot may and may not do, in the words the colleague ticks. */
+const Tag = ({ children }: { children: string }) => (
+  <span className="tag tag-muted">{children}</span>
+);
+
+/** What a bot may and may not do, in the words the colleague ticks: read from its blocks, whichever bot it is. */
 export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
-  const kind = BOT_KINDS[card.bot.kind];
-  const keeper = card.bot.kind === 'keeper';
+  const bot = card.bot;
+  const blocks = blocksOf(bot);
+  const keeper = bot.kind === 'keeper';
+  const custom = bot.kind === 'custom';
+  const done = custom
+    ? customTags(bot.id).done
+    : keeper
+      ? KEEPER_TAGS.done
+      : BOT_TAGS.done;
+  const comments = blocks.writes.includes('comment');
   return (
     <>
       <div className="bot-rail-row">
         <span className="bot-rail-label">Starts when</span>
-        {keeper ? (
-          <span>
-            A work item in {view.project} is closed, has a merged pull request
-            or a real discussion, and has no{' '}
-            <span className="tag tag-muted">brain-checked</span> tag.
-          </span>
-        ) : (
-          <span>
-            A work item in {view.project} is new and has no{' '}
-            <span className="tag tag-muted">triaged</span> tag.
-          </span>
-        )}
+        <span>
+          A work item in {view.project} is{' '}
+          {blocks.starts === 'new-work-item'
+            ? 'new'
+            : keeper
+              ? 'closed, has a merged pull request or a real discussion,'
+              : 'closed'}{' '}
+          and has no <Tag>{done}</Tag> tag.
+        </span>
       </div>
       <div className="bot-rail-row">
         <span className="bot-rail-label">May read</span>
-        {kind.reads.map((r) => (
+        {blocks.reads.map((r) => (
           <span key={r}>{READS[r](view)}</span>
         ))}
       </div>
@@ -64,16 +74,29 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
               answer
             </span>
             <span>
-              One tag: <span className="tag tag-muted">brain-checked</span>
+              One tag: <Tag>{done}</Tag>
+            </span>
+          </>
+        ) : custom ? (
+          <>
+            {comments && <span>One comment on the work item</span>}
+            {blocks.tags.length > 0 && (
+              <span className="bot-rail-tags">
+                {blocks.tags.length === 1 ? 'Its tag:' : 'Its tags:'}{' '}
+                {blocks.tags.map((t) => (
+                  <Tag key={t}>{t}</Tag>
+                ))}
+              </span>
+            )}
+            <span>
+              Its own mark: <Tag>{done}</Tag>
             </span>
           </>
         ) : (
           <>
             <span>One comment on the work item</span>
             <span>
-              Three tags: <span className="tag tag-muted">triaged</span>{' '}
-              <span className="tag tag-muted">size-…</span>{' '}
-              <span className="tag tag-muted">risk-…</span>
+              Three tags: <Tag>{done}</Tag> <Tag>size-…</Tag> <Tag>risk-…</Tag>
             </span>
           </>
         )}
@@ -87,19 +110,21 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
         </span>
         <span>Run commands or use the web</span>
         <span>
-          {keeper
+          {keeper || custom
             ? 'Check an item it has checked before'
             : 'Touch an item it has triaged before'}
         </span>
       </div>
       <div className="bot-rail-row">
         <span className="bot-rail-label">
-          {keeper ? 'Proposes as' : 'Posts as'}
+          {keeper ? 'Proposes as' : comments ? 'Posts as' : 'Tags as'}
         </span>
         <span>
           {keeper
             ? 'Whoever’s computer ran it; the proposal names them, and the tag is set in their name'
-            : 'Whoever’s computer ran it, and the comment says so'}
+            : comments
+              ? 'Whoever’s computer ran it, and the comment says so'
+              : 'Whoever’s computer ran it: the tags are set in their name'}
         </span>
       </div>
     </>
