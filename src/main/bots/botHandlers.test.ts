@@ -23,6 +23,7 @@ import { createBotHandlers, type BotHandlerDeps } from './botHandlers';
 import type { KeeperProposal } from '../../shared/botKeeper';
 import { noteRun, readKeeper } from './keeper/store';
 import { BotStore, type BotRun } from './BotStore';
+import { saveBot } from './pages';
 import { BotCallFailed } from './opencodeBot';
 import type { Bots } from './startBots';
 import type { AskCall } from './ask/askBot';
@@ -1153,6 +1154,47 @@ describe('asking for a change to a bot', () => {
     ];
     expect(saved.ok && ticked !== botGrant(saved.bot)).toBe(true);
     expect(saved.ok && ticked === botGrant(card.bot)).toBe(true);
+  });
+
+  it('a draft from before drafts had blocks is the page’s bot, and a wording draft keeps what a colleague made of the blocks', async () => {
+    tested();
+    await h()['bot:add'](P, 'scope-guard');
+    const was = page('scope-guard');
+    if (!was.ok) throw new Error('No page');
+    const old = { name: was.bot.name, job: was.bot.job };
+    await createDraftStore(path.join(data, 'bots')).update(
+      P,
+      'scope-guard',
+      () => ({
+        text: { ...old, job: 'Guard the scope well.' },
+        base: old,
+        asks: [],
+      }),
+    );
+    const a = api();
+    const card = (await a.handlers['bot:get'](P)).bots[0];
+    expect(card.draft?.text?.blocks).toEqual(was.bot.blocks);
+    expect(card.draft?.base?.blocks).toEqual(was.bot.blocks);
+    // A colleague takes a tag away meanwhile.
+    await saveBot(
+      {
+        git: new GitClient(),
+        person: { installId: 'other', name: 'Anna Peeters' },
+      },
+      brain!,
+      {
+        ...was.bot,
+        blocks: { ...was.bot.blocks!, tags: ['scope-in', 'scope-out'] },
+      },
+    );
+    await a.handlers['bot:draftSave'](P, 'scope-guard');
+    expect(page('scope-guard')).toMatchObject({
+      ok: true,
+      bot: {
+        job: 'Guard the scope well.',
+        blocks: { tags: ['scope-in', 'scope-out'] },
+      },
+    });
   });
 
   it('an ask that would make a bot Shellie cannot run fails, and leaves no draft', async () => {

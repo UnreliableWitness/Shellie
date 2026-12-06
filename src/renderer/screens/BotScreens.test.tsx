@@ -2198,11 +2198,13 @@ describe('a bot made of blocks', () => {
       changes.getByText('No longer sets the tag scope-unclear'),
     ).not.toHaveClass('is-more');
     expect(
-      changes.getByText(/Every colleague ticks again before it runs/),
-    ).toBeVisible();
+      changes.getByText(
+        'This gives the bot more. Every colleague ticks again before it runs for them.',
+      ),
+    ).toHaveClass('bot-block-more');
   });
 
-  it('a draft that only takes away says nothing of ticking again', async () => {
+  it('a draft that only takes away asks for the tick too, without the warning', async () => {
     useStore.setState({ screen: { kind: 'bot', botId: 'scope-guard' } });
     const card = guardCard();
     const text = (tags: string[]) => ({
@@ -2227,7 +2229,10 @@ describe('a bot made of blocks', () => {
     expect(
       await screen.findByText('No longer sets the tag scope-unclear'),
     ).toBeVisible();
-    expect(screen.queryByText(/ticks again/)).toBeNull();
+    expect(
+      screen.getByText('Every colleague ticks again before it runs for them.'),
+    ).not.toHaveClass('bot-block-more');
+    expect(screen.queryByText(/gives the bot more/)).toBeNull();
   });
 
   it('a run of it shows the comment and the tags that went on', async () => {

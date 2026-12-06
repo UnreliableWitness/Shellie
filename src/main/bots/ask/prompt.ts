@@ -98,7 +98,7 @@ These parts can change too, when the ask needs it, but only to what is on this m
 - \`starts\`, exactly one: \`new-work-item\`, \`closed-work-item\`.
 - \`reads\`: \`work-items\` (always), \`brain\`, \`repos\`, \`pull-requests\` (only when it starts on a closed work item).
 - \`writes\`, at least one: \`comment\`, \`tags\`.
-- \`tags\`: when it writes tags, the 1 to ${BOT_TAGS_MAX} tags it may set, in lower-case letters, digits and dashes. Never a tag that starts with triag, brain-check, size- or risk-, or ends in -checking, -checked or -check-failed.
+- \`tags\`: when it writes tags, the 1 to ${BOT_TAGS_MAX} tags it may set, each at most 30 lower-case letters, digits and dashes, starting with a letter or a digit. Never a tag that starts with triag, brain-check, size- or risk-, or ends in -checking, -checked or -check-failed.
 
 Give the bot no more than the ask needs: every colleague must agree again before a bot that may do more runs for them. If the ask needs something that is not on the menu, change nothing and answer that a bot cannot do that.`
     : `## What is fixed

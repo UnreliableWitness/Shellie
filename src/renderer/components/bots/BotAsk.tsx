@@ -68,12 +68,11 @@ export function BlockChanges({
           </li>
         ))}
       </ul>
-      {more && (
-        <p className="bot-block-more small">
-          This gives the bot more. Every colleague ticks again before it runs
-          for them.
-        </p>
-      )}
+      {/* What a colleague ticked is the bot as it was: any change to these parts asks for the tick again. */}
+      <p className={more ? 'bot-block-more small' : 'muted small'}>
+        {more ? 'This gives the bot more. ' : ''}Every colleague ticks again
+        before it runs for them.
+      </p>
     </div>
   );
 }

@@ -177,6 +177,18 @@ describe('an ask about a bot made of blocks', () => {
     ).toMatchObject({ ok: true, kind: 'answer' });
   });
 
+  it('a bot that stops writing tags has none, and its face is not an ask’s to change', () => {
+    expect(
+      checkAskReply({ job: 'Guard.', writes: ['comment'] }, now, 'scope-guard'),
+    ).toMatchObject({
+      kind: 'changed',
+      text: { blocks: { writes: ['comment'], tags: [] } },
+    });
+    expect(
+      checkAskReply({ job: 'Guard.', creature: 'crab' }, now, 'scope-guard'),
+    ).toMatchObject({ ok: true, kind: 'answer' });
+  });
+
   it('refuses a bot Shellie cannot run, whatever the agent was talked into', () => {
     for (const over of [
       { writes: ['comment', 'fields'] },

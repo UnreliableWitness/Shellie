@@ -123,12 +123,16 @@ export function checkAskReply(
   if (now.blocks) {
     // A part the agent left out stays as it is. What it names goes through the menu's rules like any page.
     const b = now.blocks;
+    const writes = r.writes ?? b.writes;
+    const tagging = Array.isArray(writes) && writes.includes('tags');
     const checked = checkBlocks(id, {
       starts: r.starts ?? b.starts,
       reads: r.reads ?? b.reads,
       writes: r.writes ?? b.writes,
-      tags: r.tags ?? b.tags,
-      creature: r.creature ?? b.creature,
+      // A bot that stops writing tags has none, said or not.
+      tags: r.tags ?? (tagging ? b.tags : []),
+      // The face is not an ask's to change.
+      creature: b.creature,
     });
     if (!checked.ok)
       return { ok: false, reason: `${UNRUNNABLE}: ${checked.why}` };

@@ -242,6 +242,23 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
   };
   const asks = new Map<string, Asking>();
   let askN = 0;
+  /**
+   * A draft as it holds for the bot's page now: of a bot made of blocks every text has blocks (a draft from before
+   * drafts carried them gets the page's), and of Triage or the Brain keeper none has.
+   */
+  const fitted = <T extends BotDraft | undefined>(
+    draft: T,
+    bot: BotPage,
+  ): T => {
+    if (!draft) return draft;
+    const fit = (t: BotText | null): BotText | null =>
+      t === null
+        ? null
+        : bot.kind === 'custom'
+          ? { ...t, blocks: t.blocks ?? blocksOf(bot) }
+          : { name: t.name, job: t.job };
+    return { ...draft, text: fit(draft.text), base: fit(draft.base) };
+  };
   const textOf = (b: BotPage): BotText => ({
     name: b.name,
     job: b.job,
@@ -351,6 +368,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       (sum, r) => (r.eur === null ? sum : (sum ?? 0) + r.eur),
       null,
     );
+    draft = fitted(draft, bot);
     return {
       bot,
       draft: draft
@@ -835,7 +853,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         const bot = bots.find((b) => b.id === botId);
         if (!bot) throw new Error(BOT_REFUSALS.gone);
         const b = scheduler();
-        const draft = await d.drafts.get(project, botId);
+        const draft = fitted(await d.drafts.get(project, botId), bot);
         const page = textOf(bot);
         // The ask is about the bot as the person sees it: their draft when there is one.
         const now = draft.text ?? page;
@@ -971,18 +989,22 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         if (!brain) throw new Error(BOT_REFUSALS.brain);
         const bot = bots.find((b) => b.id === botId);
         if (!bot) throw new Error(BOT_REFUSALS.gone);
-        const text = (await d.drafts.get(project, botId)).text;
+        const { text, base } = fitted(await d.drafts.get(project, botId), bot);
         if (!text) throw new Error(BOT_REFUSALS.noDraft);
         const name = text.name.replace(/\s+/g, ' ').trim();
         const job = text.job.trim();
         if (name === '' || job === '') throw new Error(BOT_REFUSALS.emptyJob);
         if (job.length > JOB_MAX) throw new Error('The job is too long');
-        // The draft's blocks are checked once more: this is the page every colleague's computer will run.
         let blocks = bot.blocks;
-        if (bot.kind === 'custom' && text.blocks) {
+        // A draft that left the blocks as it found them changes none: what a colleague made of them since stays.
+        const untouched =
+          base !== null &&
+          sameText({ ...text, ...base, blocks: text.blocks }, base);
+        if (bot.kind === 'custom' && text.blocks && !untouched) {
+          // Checked once more: this is the page every colleague's computer will run.
           const checked = checkBlocks(bot.id, text.blocks);
           if (!checked.ok) throw new Error(checked.why);
-          blocks = checked.blocks;
+          blocks = { ...checked.blocks, creature: blocksOf(bot).creature };
         }
         await saveBot(writer(c), brain.dir, {
           ...bot,
@@ -1017,13 +1039,19 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         throw new Error(BOT_REFUSALS.model);
       const { brain, bots } = await pagesOf(project);
       if (!brain) throw new Error(BOT_REFUSALS.brain);
-      if (!bots.some((b) => b.id === botId)) throw new Error(BOT_REFUSALS.gone);
+      const bot = bots.find((b) => b.id === botId);
+      if (!bot) throw new Error(BOT_REFUSALS.gone);
       if (tries.has(project))
         throw new Error('A try is already going or waiting');
       const draft = withDraft
-        ? (await d.drafts.get(project, botId)).text
+        ? fitted(await d.drafts.get(project, botId), bot).text
         : undefined;
       if (draft === null) throw new Error(BOT_REFUSALS.noDraft);
+      // What runs is checked like a page, also when it is only this computer's draft.
+      if (draft?.blocks) {
+        const checked = checkBlocks(bot.id, draft.blocks);
+        if (!checked.ok) throw new Error(checked.why);
+      }
       const b = scheduler();
       const queued = b.running() !== null;
       tries.set(project, { itemId, botId });
