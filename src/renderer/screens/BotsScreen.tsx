@@ -21,6 +21,7 @@ import {
   thisComputer,
   usageWords,
   waitingForYou,
+  weekCost,
   weekWords,
 } from '../components/bots/botWords';
 import { useBotActions } from '../components/bots/useBotActions';
@@ -456,7 +457,9 @@ export function BotsScreen() {
                       ) : (
                         <span className="muted">
                           {b.keeper
-                            ? keeperWeekWords(b.keeper)
+                            ? [keeperWeekWords(b.keeper), weekCost(b.week)]
+                                .filter(Boolean)
+                                .join(' · ')
                             : weekWords(b.week, b.bot)}
                         </span>
                       )}

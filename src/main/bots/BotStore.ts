@@ -377,6 +377,11 @@ export class BotStore {
     return null;
   }
 
+  /** Every project's runs on this computer. */
+  allRuns(): BotRun[] {
+    return Object.values(this.store.value.projects).flatMap((p) => p.runs);
+  }
+
   /** Runs still marked running: a quit or a crash left them so. */
   unfinished(): { project: string; run: BotRun }[] {
     return Object.entries(this.store.value.projects).flatMap(([project, p]) =>

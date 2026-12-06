@@ -2,7 +2,7 @@ import { itemName } from '../../../shared/botPr';
 import { blocksOf, botAgentOf, type BotPage } from '../../../shared/bots';
 import type { CustomResult } from '../../../shared/botCustom';
 import type { BotsView, BotTeam } from '../../../shared/botView';
-import { compact, hhmm, plural } from '../../format';
+import { compact, eur, hhmm, plural } from '../../format';
 
 /** What the person can do about a state; the screen that shows the line knows where each leads. */
 export type BotAction =
@@ -50,12 +50,23 @@ export const limitWords = (l: BotsView['usage']['limit']): string =>
       ? `${l.perDay.toLocaleString('en-US').replaceAll(',', ' ')} tokens`
       : `€ ${l.perDay.toFixed(2)}`;
 
+/** Today's use: "41 200 of 500 000 tokens · €0.15". Euros only when every model used has a price. */
 export const usageWords = (v: BotsView): string => {
   const used = v.usage.tokens.toLocaleString('en-US').replaceAll(',', ' ');
-  return v.usage.limit.kind === 'tokens'
-    ? `${used} of ${limitWords(v.usage.limit)}`
-    : `${used} tokens`;
+  const tokens =
+    v.usage.limit.kind === 'tokens'
+      ? `${used} of ${limitWords(v.usage.limit)}`
+      : `${used} tokens`;
+  return v.usage.eur === null ? tokens : `${tokens} · ${eur(v.usage.eur)}`;
 };
+
+/** A week's tokens and, when known, euros: "31k tokens · €0.12"; null when nothing ran. */
+export const weekCost = (w: BotsView['bots'][number]['week']): string | null =>
+  w.tokens > 0
+    ? [`${compact(w.tokens)} tokens`, w.eur !== null ? eur(w.eur) : null]
+        .filter(Boolean)
+        .join(' · ')
+    : null;
 
 /** Why bots switched themselves off, as the sentence that follows "Switched off on this computer:". */
 function offLine(v: BotsView, reason: string): BotLine {
@@ -416,7 +427,7 @@ export function weekWords(
     `${weekDone(bot, w.posted)} this week on this computer`,
     w.highRisk > 0 ? `${w.highRisk} rated high risk` : null,
     w.failed > 0 ? `${w.failed} failed` : null,
-    w.tokens > 0 ? `${compact(w.tokens)} tokens` : null,
+    weekCost(w),
   ]
     .filter(Boolean)
     .join(' · ');

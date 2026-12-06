@@ -177,7 +177,10 @@ export type BotsView = {
     startedAt: number;
     waits: boolean;
   } | null;
-  usage: { tokens: number; limit: BotLimit };
+  /** Today's use on this computer; `eur` null when a model that was used has no price. */
+  usage: { tokens: number; eur: number | null; limit: BotLimit };
+  /** What a run with the chosen model cost on this computer so far, on average; null with fewer than three priced runs. */
+  modelCost: { runs: number; eur: number } | null;
   /** This computer's runs, newest first, at most 50. */
   runs: BotRunRow[];
   /** Whose name a comment from this computer carries. */

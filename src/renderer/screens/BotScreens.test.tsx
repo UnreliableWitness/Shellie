@@ -125,7 +125,7 @@ describe('the Bots band on the project page', () => {
     expect(await screen.findByText('On here')).toBeVisible();
     expect(
       screen.getByText(
-        '5 items triaged this week on this computer · 1 rated high risk · 31k tokens',
+        '5 items triaged this week on this computer · 1 rated high risk · 31k tokens · €0.12',
       ),
     ).toBeVisible();
     expect(
@@ -206,7 +206,9 @@ describe('the Bots page', () => {
     expect(
       within(now).getByText('Takes work while Shellie is open'),
     ).toBeVisible();
-    expect(within(now).getByText('41 200 of 500 000 tokens')).toBeVisible();
+    expect(
+      within(now).getByText('41 200 of 500 000 tokens · €0.15'),
+    ).toBeVisible();
     expect(within(now).getByText('3 computers take work')).toBeVisible();
     expect(within(now).getByText('you, Anna and Bram')).toBeVisible();
     expect(
@@ -1043,6 +1045,31 @@ describe('switching on', () => {
     expect(await screen.findByRole('status')).toHaveTextContent(
       `${MODEL} answered.`,
     );
+  });
+
+  it('says nothing of euros before a model is chosen, and what runs with it cost once tested', async () => {
+    setup(botsOff());
+    render(<BotSetupScreen />);
+    await screen.findByRole('heading', { name: 'Limit a day' });
+    expect(screen.queryByRole('radio', { name: 'Euros' })).toBeNull();
+    expect(screen.queryByText(/Not available/)).toBeNull();
+    expect(screen.queryByText(/cost about/)).toBeNull();
+  });
+
+  it('a tested model with three or more priced runs here says what a run cost on average', async () => {
+    setup(
+      botsOff({
+        settings: { ...defaultBots(), model: MODEL, testedModel: MODEL },
+        modelCost: { runs: 4, eur: 0.034 },
+      }),
+    );
+    render(<BotSetupScreen />);
+    expect(
+      await screen.findByText(
+        /Runs with this model cost about €0\.03 on this computer so far \(4 runs\)\./,
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole('radio', { name: 'Euros' })).toBeDisabled();
   });
 
   it('tested and ticked: switches on and goes to the Bots page', async () => {
@@ -2134,7 +2161,7 @@ describe('the Brain keeper on the screens', () => {
     );
     expect(
       crew.getByText(
-        '7 closed items this week on this computer · 2 proposed · 1 asked · 4 already in the brain · 3 accepted, 1 declined so far',
+        '7 closed items this week on this computer · 2 proposed · 1 asked · 4 already in the brain · 3 accepted, 1 declined so far · 212k tokens · €0.40',
       ),
     ).toBeVisible();
     expect(crew.queryByText('Not in the crew')).toBeNull();

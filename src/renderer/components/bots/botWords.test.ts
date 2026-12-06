@@ -308,11 +308,18 @@ describe('the facts', () => {
     ).toEqual({ text: '1 computer takes work', sub: 'Anna' });
   });
   it('usage, limit, a week and an outcome', () => {
-    expect(usageWords(botsView())).toBe('41 200 of 500 000 tokens');
+    expect(usageWords(botsView())).toBe('41 200 of 500 000 tokens · €0.15');
+    // A model without a price: the tokens only, never a made-up amount.
+    expect(
+      usageWords(botsView({ usage: { ...botsView().usage, eur: null } })),
+    ).toBe('41 200 of 500 000 tokens');
     expect(limitWords({ kind: 'none' })).toBe('no limit');
     expect(limitWords({ kind: 'eur', perDay: 2 })).toBe('€ 2.00');
     expect(weekWords(botCard().week, botCard().bot)).toBe(
-      '5 items triaged this week on this computer · 1 rated high risk · 31k tokens',
+      '5 items triaged this week on this computer · 1 rated high risk · 31k tokens · €0.12',
+    );
+    expect(weekWords({ ...botCard().week, eur: null }, botCard().bot)).toMatch(
+      /31k tokens$/,
     );
     // The card says what the bot's page says: a pull request bot reads pull requests, a fixer failed builds.
     expect(weekWords(reviewerCard().week, reviewerCard().bot)).toMatch(

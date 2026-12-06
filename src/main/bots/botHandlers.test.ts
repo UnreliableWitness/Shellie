@@ -24,7 +24,11 @@ import { adoItems, type AdoItems } from '../test-helpers/adoItems';
 import { startAdoServer, type AdoServer } from '../test-helpers/adoServer';
 import { cleanupTempRepos, git, makeRepo } from '../test-helpers/gitRepo';
 import { AzureDevOpsTracker } from '../trackers/AzureDevOpsTracker';
-import { createBotHandlers, type BotHandlerDeps } from './botHandlers';
+import {
+  createBotHandlers,
+  modelCost,
+  type BotHandlerDeps,
+} from './botHandlers';
 import type { KeeperProposal } from '../../shared/botKeeper';
 import { noteRun, readKeeper } from './keeper/store';
 import { BotStore, type BotRun } from './BotStore';
@@ -508,6 +512,25 @@ describe('the model test', () => {
   });
 });
 
+describe('what a run with a model cost here', () => {
+  const run = (model: string, eur: number | null, outcome = 'posted') =>
+    ({ model, eur, outcome }) as Pick<BotRun, 'model' | 'eur' | 'outcome'>;
+  it('the average of three or more priced runs with that model; nothing with fewer', () => {
+    const runs = [
+      run('m', 0.02),
+      run('m', 0.04),
+      run('other', 1),
+      run('m', null),
+      run('m', 0.5, 'running'),
+    ];
+    expect(modelCost(runs, 'm')).toBeNull();
+    expect(modelCost([...runs, run('m', 0.06, 'tried')], 'm')).toEqual({
+      runs: 3,
+      eur: expect.closeTo(0.04, 6),
+    });
+  });
+});
+
 describe('the view', () => {
   it('a project without a brain, and one without bots', async () => {
     brain = null;
@@ -517,7 +540,11 @@ describe('the view', () => {
       bots: [],
       wait: 'nothing-new',
       signedInAs: 'Dries Hoebeke',
-      usage: { tokens: 41_200, limit: { kind: 'tokens', perDay: 500_000 } },
+      usage: {
+        tokens: 41_200,
+        eur: 0.1,
+        limit: { kind: 'tokens', perDay: 500_000 },
+      },
     });
     brain = makeRepo('brain2');
     expect(await h()['bot:get'](P)).toMatchObject({
