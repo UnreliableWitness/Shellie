@@ -113,6 +113,8 @@ describe('the flags of a Claude Code bot run', () => {
     expect(p.deny).toEqual([
       'Edit(//gone/work/.git)',
       'Edit(//gone/work/.git/**)',
+      'Edit(//gone/work/**/.git)',
+      'Edit(//gone/work/**/.git/**)',
       'Edit(//gone/work/.claude/**)',
     ]);
     expect(claudeBotSettings('/gone/work', '/gone/out').permissions.deny).toBe(

@@ -52,7 +52,9 @@ export function claudeBotSettings(
         ? {
             // A worktree's `.git` says where its repository is, and `.claude` what Claude Code may do.
             deny: works.flatMap((p) =>
-              ['.git', '.git/**', '.claude/**'].map((f) => `Edit(${p}/${f})`),
+              ['.git', '.git/**', '**/.git', '**/.git/**', '.claude/**'].map(
+                (f) => `Edit(${p}/${f})`,
+              ),
             ),
           }
         : {}),

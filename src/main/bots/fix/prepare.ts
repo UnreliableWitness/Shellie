@@ -109,6 +109,9 @@ export async function prepareFix(
 
   // A link committed in a repo could point anywhere on this disk: with core.symlinks off git writes it as a file.
   const config = [...unattendedConfig(hooks), 'core.symlinks=false'];
+  // Never a folder an earlier run edited: what it left would be this run's fix, or a trap for git.
+  await fsp.rm(work, { recursive: true, force: true });
+  await d.git.run(o.repoPath, ['worktree', 'prune']).catch(() => undefined);
   await placeRepo(d.git, config, o.repoPath, work, head);
   const gitFile = await fsp.readFile(path.join(work, '.git'), 'utf8');
 
@@ -205,6 +208,12 @@ export async function collectFix(
     await fsp.rm(work, { recursive: true, force: true });
     throw new Error(GIT_TOUCHED);
   }
+  // A folder named `.git` deeper down would be a repository of the agent's making, with its own config: git must
+  // never look into one. Checked before any git call here.
+  if (await nestedGit(work)) {
+    await fsp.rm(work, { recursive: true, force: true });
+    throw new Error(GIT_TOUCHED);
+  }
   await fsp.rm(path.join(work, BUILD_DIR), { recursive: true, force: true });
   const changed = await changedPaths(d.git, work, config);
   const left = changed.filter((p) => isFixProtected(p, o.pipelineFile));
@@ -273,6 +282,22 @@ export async function collectFix(
         ? `${diff.slice(0, FIX_LIMITS.diff)}\n[cut here: the fix is longer]\n`
         : diff,
   };
+}
+
+/** Whether anything below the worktree's root is named `.git`. Links are not followed. */
+async function nestedGit(root: string): Promise<boolean> {
+  const todo = [root];
+  while (todo.length > 0) {
+    const dir = todo.pop() as string;
+    for (const e of await fsp.readdir(dir, { withFileTypes: true })) {
+      if (e.name.toLowerCase() === '.git') {
+        if (dir !== root) return true;
+        continue;
+      }
+      if (e.isDirectory()) todo.push(path.join(dir, e.name));
+    }
+  }
+  return false;
 }
 
 export const fixFolderExists = (root: string): boolean =>

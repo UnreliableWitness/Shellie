@@ -341,6 +341,30 @@ describe('a run on a failed build', () => {
       outcome: 'failed',
       reason: 'The run changed git’s own files',
     });
+    // A repository of the agent's own making, deeper down: git never looks into it.
+    refs = [];
+    agent = (work, out) => {
+      fs.mkdirSync(path.join(work, 'sub', '.git'), { recursive: true });
+      fs.writeFileSync(
+        path.join(work, 'sub', '.git', 'HEAD'),
+        'ref: refs/heads/main\n',
+      );
+      fixes(work, out);
+    };
+    expect(await fixItem(deps('Cy'), job())).toMatchObject({
+      outcome: 'failed',
+      reason: 'The run changed git’s own files',
+    });
+    // And the next run starts from a fresh folder, without what that one left.
+    refs = [];
+    agent = (work, out) => {
+      expect(fs.existsSync(path.join(work, 'sub'))).toBe(false);
+      expect(fs.readFileSync(path.join(work, 'upload.ts'), 'utf8')).toContain(
+        'tries = 2',
+      );
+      report(out, { nothing: true, why: 'x' });
+    };
+    expect((await fixItem(deps('Di'), job())).outcome).toBe('posted');
     expect(store.runs('c1').every((r) => !r.fix?.commit)).toBe(true);
     // The build keeps its mark: it is tried once.
     expect(refs).toEqual([buildMark('ci-fixer', 31)]);

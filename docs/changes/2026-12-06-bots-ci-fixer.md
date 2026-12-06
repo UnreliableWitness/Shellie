@@ -98,3 +98,25 @@ nothing a bot changed leaves the computer unseen. Step 4 of
 - GitHub-hosted repositories and GitHub Actions are not covered: Azure Pipelines on Azure Repos only.
 - The agent cannot run the tests it fixes. That is the point of the choice ("nothing leaves unseen", no code of a
   pull request runs on a colleague's computer), and it means a fix can be wrong: the next build says.
+
+## From the review of the branch
+
+Fixed:
+
+- A folder named `.git` written deeper in the worktree (with a gitlink in the pull request's commit) made git run a
+  command from that folder's config when Shellie asked for the status. Any `.git` below the root now fails the run
+  before git is asked anything, and Claude Code is denied writing one.
+- The work folder was reused: edits of a run that failed could become the next run's fix, and a nested repository
+  survived `git clean`. The folder is now made new for every run.
+
+**Open, to fix before this merges** (the pull request stays a draft):
+
+- The card's diff is cut at 60 000 characters while Push and Open stay enabled: a fix too large to show must not
+  be pushable.
+- Any folder named `hooks` counts as protected (`src/hooks/` in a React repo), with an untrue reason.
+- Open: when the push works and creating the pull request fails, the branch stays on the server while the card
+  says the fix is only local.
+- `bot:dropTry` discards the fix of a run that is not a try.
+- When the pipeline's file cannot be looked up, its protection is dropped silently.
+- A pull request from a fork is claimed and then fails.
+- Unconfirmed: whether Claude Code reads a `CLAUDE.local.md` or nested `CLAUDE.md` a pull request commits.
