@@ -13,7 +13,7 @@ import { KEEPER_SAID } from '../components/bots/KeeperCards';
 import {
   customSaid,
   outcomeWords,
-  shellieOf,
+  computerOf,
 } from '../components/bots/botWords';
 import { botError } from '../components/bots/useBotActions';
 import { PageHeader } from '../components/ui';
@@ -656,7 +656,7 @@ function TeamRun({
       <div className="page-body bots-body">
         <p className="muted small bot-where">
           {t.at
-            ? `Triaged ${dateTime(t.at)} on ${shellieOf(t.by).replace('Shellie', 'computer')}`
+            ? `Triaged ${dateTime(t.at)} on ${computerOf(t.by)}`
             : 'Triaged on a colleague’s computer'}
           {' · '}what Azure DevOps has; the run itself is kept on that computer
         </p>

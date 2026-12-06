@@ -129,7 +129,7 @@ describe('the Bots band on the project page', () => {
       ),
     ).toBeVisible();
     expect(
-      await screen.findByText('Anna’s Shellie is triaging #418'),
+      await screen.findByText('Anna’s computer is triaging #418'),
     ).toBeVisible();
     await click('Try it');
     expect(went()).toEqual({ kind: 'bot-try', botId: 'triage' });
@@ -210,7 +210,7 @@ describe('the Bots page', () => {
     expect(within(now).getByText('3 computers take work')).toBeVisible();
     expect(within(now).getByText('you, Anna and Bram')).toBeVisible();
     expect(
-      await within(now).findByText('Anna’s Shellie is triaging #418'),
+      await within(now).findByText('Anna’s computer is triaging #418'),
     ).toBeVisible();
     expect(
       screen.queryByRole('region', { name: 'Waiting for you' }),
@@ -461,7 +461,7 @@ describe('a bot', () => {
     expect(
       await screen.findByRole('heading', { name: 'Triage' }),
     ).toBeVisible();
-    expect(screen.getByText('On, on this computer')).toBeVisible();
+    expect(screen.getByText('On here')).toBeVisible();
     // The job as it is written: its blank line kept, and markup in it is text.
     expect(screen.getByRole('article', { name: 'The job' })).toHaveTextContent(
       'Rate it. <b>Plainly</b>.',
@@ -1259,7 +1259,7 @@ describe('trying a bot', () => {
     expect(radios[1]).toBeDisabled();
     expect(within(list).getByText('Issue · not triaged')).toBeVisible();
     expect(
-      within(list).getByText('Anna’s Shellie is triaging it now'),
+      within(list).getByText('Anna’s computer is triaging it now'),
     ).toBeVisible();
     expect(
       within(list).getByText(
@@ -1467,7 +1467,7 @@ describe('trying a bot', () => {
     ).toBeVisible();
   });
 
-  it('runs again, and throws away', async () => {
+  it('runs again, and discards; with a result, Run is no longer the main button', async () => {
     const api = tried({
       'bot:try': () => ({ queued: false }),
       'bot:dropTry': () => undefined,
@@ -1477,7 +1477,14 @@ describe('trying a bot', () => {
       await screen.findByRole('button', { name: 'Run again' }),
     );
     expect(callsOf(api.calls, 'bot:try')).toEqual([['triage', 419]]);
-    await click('Throw away');
+    expect(screen.getByRole('button', { name: /^Run Triage on/ })).toHaveClass(
+      'btn',
+    );
+    expect(
+      screen.getByRole('button', { name: /^Run Triage on/ }),
+    ).not.toHaveClass('btn-primary');
+    expect(screen.getByRole('button', { name: 'Triage' })).toBeVisible();
+    await click('Discard');
     expect(callsOf(api.calls, 'bot:dropTry')).toEqual([['t1']]);
   });
 
@@ -2121,9 +2128,10 @@ describe('the Brain keeper on the screens', () => {
       screen.queryByRole('button', { name: 'Try it on an item' }),
     ).toBeNull();
     expect(
-      within(
-        screen.getByRole('region', { name: 'Waiting for an answer' }),
-      ).getByRole('article', { name: /Proposal/ }),
+      within(screen.getByRole('region', { name: 'Waiting for you' })).getByRole(
+        'article',
+        { name: /Proposal/ },
+      ),
     ).toBeVisible();
   });
 
@@ -2697,12 +2705,24 @@ describe('a bot that starts on a failed build', () => {
         name: 'Try CI fixer on a failed build',
       }),
     ).toBeVisible();
-    expect(await screen.findByText('Build 31')).toBeVisible();
+    // A build is named as people know it in Azure DevOps: its pipeline and number, not its id.
     expect(
       await screen.findByRole('button', {
-        name: 'Run CI fixer on build 31',
+        name: 'Run CI fixer on CI 20261206.3',
       }),
     ).toBeVisible();
+    expect(screen.queryByText(/Build 31|build 31/)).toBeNull();
+    expect(
+      screen.getByRole('heading', { name: 'The fix it made' }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        /Nothing reaches Azure DevOps until you push the fix or open a pull request\./,
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText('What it would post')).toBeNull();
+    expect(screen.queryByText('Nothing was posted')).toBeNull();
+    expect(screen.getByRole('button', { name: 'CI fixer' })).toBeVisible();
     expect(
       await screen.findByRole('button', { name: 'Go to the fix' }),
     ).toBeVisible();

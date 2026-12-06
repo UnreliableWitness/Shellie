@@ -20,13 +20,18 @@ export const prKey = (prId: number): number => PR_KEY + prId;
 export const isPrKey = (n: number): boolean => n > PR_KEY && n <= 2 * PR_KEY;
 export const prOfKey = (n: number): number => n - PR_KEY;
 
-/** What a run was about, in a sentence: `#12`, `pull request 9` or `build 31`. */
-export const itemName = (n: number): string =>
-  isBuildKey(n)
-    ? `build ${buildOfKey(n)}`
-    : isPrKey(n)
-      ? `pull request ${prOfKey(n)}`
-      : `#${n}`;
+/**
+ * What a run was about, in a sentence: `#12`, `pull request 9`, or a build as people see it in Azure DevOps: its
+ * pipeline and number (`CI 20261206.3`), read from its title (`CI 20261206.3 on main`); `build 31` without one.
+ */
+export const itemName = (n: number, title?: string | null): string => {
+  if (isBuildKey(n)) {
+    // A branch has no spaces: the last " on " ends the pipeline's name and number.
+    const at = title ? title.lastIndexOf(' on ') : -1;
+    return title && at > 0 ? title.slice(0, at) : `build ${buildOfKey(n)}`;
+  }
+  return isPrKey(n) ? `pull request ${prOfKey(n)}` : `#${n}`;
+};
 
 /** What a pull request bot's run came to, in a few words. */
 export const prSaid = (r: { nothing: boolean; findings: number }): string =>

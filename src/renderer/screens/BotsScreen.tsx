@@ -16,7 +16,7 @@ import {
   nowLine,
   customSaid,
   outcomeWords,
-  shellieOf,
+  computerOf,
   theTeam,
   thisComputer,
   usageWords,
@@ -98,7 +98,7 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
       at: c.since,
       itemId: c.itemId,
       title: c.title,
-      ranOn: shellieOf(c.by).replace('Shellie', 'computer'),
+      ranOn: computerOf(c.by),
       said: 'Triaging…',
       failed: false,
       size: null,
@@ -117,7 +117,7 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
         at: t.at,
         itemId: t.itemId,
         title: t.title,
-        ranOn: shellieOf(t.by).replace('Shellie', 'computer'),
+        ranOn: computerOf(t.by),
         said: null,
         failed: false,
         size: t.size,
@@ -439,7 +439,11 @@ export function BotsScreen() {
                       {working && view.running ? (
                         <>
                           <span className="bot-pulse" aria-hidden="true" />
-                          Working on {itemName(view.running.itemId)}
+                          Working on{' '}
+                          {itemName(
+                            view.running.itemId,
+                            view.running.itemTitle,
+                          )}
                         </>
                       ) : b.lookFailed && b.state === 'on' ? (
                         <span className="text-warn">

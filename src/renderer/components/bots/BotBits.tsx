@@ -1,4 +1,4 @@
-import { buildOfKey, isBuildKey } from '../../../shared/botFix';
+import { isBuildKey } from '../../../shared/botFix';
 import { isPrKey, prOfKey, type PrFinding } from '../../../shared/botPr';
 import type { BotRisk, BotSize } from '../../../shared/botTags';
 import type { BotAction, BotLine } from './botWords';
@@ -59,13 +59,13 @@ export function BotStateLine({
 }
 
 /** A work item's number, or a pull request's, in the code font, muted. */
+/**
+ * A work item's or a pull request's number before its title. A build's own id is Azure DevOps' internal one: people
+ * know a build by its pipeline and number, which its title has, so only the word shows.
+ */
 export const ItemId = ({ id }: { id: number }) => (
   <span className="bot-item-id">
-    {isBuildKey(id)
-      ? `Build ${buildOfKey(id)}`
-      : isPrKey(id)
-        ? `PR ${prOfKey(id)}`
-        : `#${id}`}
+    {isBuildKey(id) ? 'Build' : isPrKey(id) ? `PR ${prOfKey(id)}` : `#${id}`}
   </span>
 );
 

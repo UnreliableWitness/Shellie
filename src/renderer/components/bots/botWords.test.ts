@@ -56,7 +56,7 @@ describe('how the bots are doing now, in the words of the boards', () => {
     });
     expect(nowLine(botsView(), team)).toEqual({
       tone: 'calm',
-      text: 'Anna’s Shellie is triaging #418',
+      text: 'Anna’s computer is triaging #418',
       sub: 'since 09:41 · nothing for you to do',
     });
     expect(shellieOf(null)).toBe('A colleague’s Shellie');

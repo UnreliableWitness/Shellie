@@ -28,6 +28,9 @@ const item = itemName;
 /** "Anna's Shellie", or "A colleague's Shellie" when Azure DevOps does not say who. */
 export const shellieOf = (by: string | null): string =>
   by ? `${by.split(' ')[0]}’s Shellie` : 'A colleague’s Shellie';
+/** Whose computer did something: one name for it on every bot screen. */
+export const computerOf = (by: string | null): string =>
+  by ? `${by.split(' ')[0]}’s computer` : 'A colleague’s computer';
 
 /** Whether this computer takes work for the project when there is some. */
 export const takesWork = (v: BotsView): boolean =>
@@ -103,7 +106,7 @@ export function navMark(
     return {
       kind: 'work',
       text: 'Working',
-      note: `working on ${item(v.running.itemId)}`,
+      note: `working on ${item(v.running.itemId, v.running.itemTitle)}`,
     };
   if (waitingForYou(v).length > 0)
     return { kind: 'wait', text: '', note: 'something waits for you' };
@@ -140,9 +143,9 @@ export function nowLine(v: BotsView, team: BotTeam | null): BotLine {
       tone: 'work',
       text:
         r.kind === 'try'
-          ? `Trying ${name} on ${item(r.itemId)}`
+          ? `Trying ${name} on ${item(r.itemId, r.itemTitle)}`
           : bot?.kind === 'custom'
-            ? `${name} is reading ${item(r.itemId)}`
+            ? `${name} is reading ${item(r.itemId, r.itemTitle)}`
             : `Triaging ${item(r.itemId)}`,
       sub: r.step ?? since,
       action: { kind: 'stop', label: 'Stop' },
@@ -264,7 +267,7 @@ export function nowLine(v: BotsView, team: BotTeam | null): BotLine {
   if (claim)
     return {
       tone: 'calm',
-      text: `${shellieOf(claim.by)} is triaging ${item(claim.itemId)}`,
+      text: `${computerOf(claim.by)} is triaging ${item(claim.itemId)}`,
       sub: `since ${hhmm(claim.since)} · nothing for you to do`,
     };
   if (v.brain && !v.brain.shared)

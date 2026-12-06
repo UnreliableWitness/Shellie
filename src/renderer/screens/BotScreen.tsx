@@ -10,19 +10,16 @@ import { BotAvatar } from '../components/bots/BotAvatar';
 import { ItemId, RiskTags } from '../components/bots/BotBits';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
 import { KEEPER_SAID, KeeperWaiting } from '../components/bots/KeeperCards';
-import { customSaid, outcomeWords } from '../components/bots/botWords';
+import {
+  BOT_CHIP,
+  customSaid,
+  outcomeWords,
+} from '../components/bots/botWords';
 import { useBotActions } from '../components/bots/useBotActions';
 import { useBotsState } from '../components/bots/useBots';
 import { PageHeader } from '../components/ui';
 import { compact, dateTime, eur, plural, shortDate } from '../format';
 import { useStore } from '../store';
-
-const CHIP = {
-  on: 'On, on this computer',
-  'off-here': 'Switched off on this computer',
-  'needs-tick': 'Waits for your tick',
-  'not-on': 'Not on this computer',
-} as const;
 
 const READS = {
   brain: (v: BotsView) => `The ${v.brain?.name ?? 'project'} brain`,
@@ -307,7 +304,7 @@ export function BotScreen({ botId }: { botId: string }) {
           <span
             className={`tag ${card.state === 'on' ? 'tag-green' : card.state === 'needs-tick' ? 'tag-warn' : 'tag-muted'}`}
           >
-            {CHIP[card.state]}
+            {BOT_CHIP[card.state]}
           </span>
         }
         commands={
@@ -612,11 +609,8 @@ export function BotScreen({ botId }: { botId: string }) {
           (view.proposals.length > 0 ||
             view.questions.length > 0 ||
             view.keeperUnreadable) && (
-            <section
-              aria-label="Waiting for an answer"
-              className="bots-section"
-            >
-              <h2 className="home-band-title">Waiting for an answer</h2>
+            <section aria-label="Waiting for you" className="bots-section">
+              <h2 className="home-band-title">Waiting for you</h2>
               <KeeperWaiting project={project} view={view} />
             </section>
           )}
