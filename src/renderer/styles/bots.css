@@ -380,17 +380,32 @@
 .bot-run-item {
   max-width: 0;
   width: 40%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.bot-run-line {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.bot-run-line > .bot-mark,
+.bot-run-line > .bot-avatar {
+  flex: none;
 }
 .bot-run-open {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
   color: var(--text);
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   text-align: left;
+}
+.bot-run-open .bot-item-id {
+  flex: none;
+}
+.bot-run-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .bot-said {
   display: inline-flex;

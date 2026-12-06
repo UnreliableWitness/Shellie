@@ -273,6 +273,19 @@ describe('the Bots page', () => {
     expect(callsOf(api.calls, 'bot:retry')).toEqual([[413, 'triage']]);
   });
 
+  it('a long title is cut on its own; the number beside it stays whole', async () => {
+    const long =
+      'Rotate the storage keys without downtime for every customer in the west region';
+    open(botsView({ runs: [botRow({ itemId: 388, itemTitle: long })] }));
+    render(<BotsScreen />);
+    const title = await screen.findByText(long);
+    expect(title).toHaveClass('bot-run-title');
+    expect(title.closest('button')).toHaveAttribute('title', long);
+    expect(within(title.closest('button')!).getByText('#388')).not.toHaveClass(
+      'bot-run-title',
+    );
+  });
+
   it('a failed build has no Try again: the build stays marked, a try is the way', async () => {
     open(
       botsView({

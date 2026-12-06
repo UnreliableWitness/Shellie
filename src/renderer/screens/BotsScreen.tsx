@@ -594,26 +594,32 @@ export function BotsScreen() {
                     <tr key={r.key}>
                       <td className="muted small">{dateTime(r.at)}</td>
                       <td className="bot-run-item">
-                        <RunMark row={r} />
-                        {creatureOf(r.botId) && (
-                          <BotAvatar
-                            creature={creatureOf(r.botId)!}
-                            size={24}
-                          />
-                        )}
-                        {r.open ? (
-                          <button
-                            type="button"
-                            className="link bot-run-open"
-                            onClick={() => r.open && go(r.open)}
-                          >
-                            <ItemId id={r.itemId} /> {r.title}
-                          </button>
-                        ) : (
-                          <span>
-                            <ItemId id={r.itemId} /> {r.title}
-                          </span>
-                        )}
+                        {/* Only the title is cut when the cell is narrow: the mark, the bot and the number stay. */}
+                        <span className="bot-run-line">
+                          <RunMark row={r} />
+                          {creatureOf(r.botId) && (
+                            <BotAvatar
+                              creature={creatureOf(r.botId)!}
+                              size={24}
+                            />
+                          )}
+                          {r.open ? (
+                            <button
+                              type="button"
+                              className="link bot-run-open"
+                              title={r.title}
+                              onClick={() => r.open && go(r.open)}
+                            >
+                              <ItemId id={r.itemId} />
+                              <span className="bot-run-title">{r.title}</span>
+                            </button>
+                          ) : (
+                            <span className="bot-run-open" title={r.title}>
+                              <ItemId id={r.itemId} />
+                              <span className="bot-run-title">{r.title}</span>
+                            </span>
+                          )}
+                        </span>
                       </td>
                       <td className="muted">{r.ranOn}</td>
                       <td>
