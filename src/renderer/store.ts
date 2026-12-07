@@ -182,6 +182,8 @@ export type Screen =
   | { kind: 'bot-try'; botId: string; itemId?: number; draft?: boolean }
   /** "Let this computer run the project's bots": setting up and switching on. */
   | { kind: 'bot-setup' }
+  /** What the bots did on every computer this week, from Azure DevOps. */
+  | { kind: 'bot-team' }
   | { kind: 'sprint' }
   /** Every task's time in one week, across projects (for timesheets). */
   | { kind: 'week' }

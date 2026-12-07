@@ -340,6 +340,50 @@ describe('a try, and posting it', () => {
     });
   });
 
+  it('a shadow run is a try on what a run would take: kept to `due`, marked, its failure has a kind, and it can be posted', async () => {
+    // Not due (the reviewer's quiet period): no run at all, as for a real run.
+    expect(
+      await tryBot(deps(), toy({ due: () => false }), job({ shadow: true })),
+    ).toEqual({ outcome: 'lost-claim', runId: null });
+    expect(
+      await tryBot(deps(), toy(), job({ shadow: true, itemId: 8 })),
+    ).toEqual({ outcome: 'lost-claim', runId: null });
+    expect(store.runs('c1')).toEqual([]);
+    steps = [];
+    const r = await tryBot(
+      deps(),
+      toy({ due: () => true }),
+      job({ shadow: true }),
+    );
+    expect(r).toEqual({ outcome: 'tried', runId: 'run-1' });
+    // Nothing claimed, nothing posted.
+    expect(steps).toEqual(['find', 'prepare (run running)', 'call', 'decide']);
+    expect(store.run('c1', r.runId!)).toMatchObject({
+      outcome: 'tried',
+      shadow: true,
+      comment: 'Hello',
+    });
+    agent = {};
+    expect(await tryBot(deps(), toy(), job({ shadow: true }))).toEqual({
+      outcome: 'failed',
+      kind: 'item',
+      reason: 'The bot handed back no report',
+      runId: 'run-1',
+    });
+    // What it would have said is posted with the try's own step.
+    agent = { says: 'Hello' };
+    const kept = await tryBot(deps(), toy(), job({ shadow: true }));
+    steps = [];
+    expect(
+      await postTried(deps(), toy(), {
+        project: 'c1',
+        adoProject: 'Shellie',
+        runId: kept.runId!,
+      }),
+    ).toEqual({ ok: true });
+    expect(steps).toEqual(['find', 'claim to post', 'post Hello', 'done']);
+  });
+
   it('posting a try claims to post, posts, and the run is posted', async () => {
     const { runId } = await tryBot(deps(), toy(), job());
     steps = [];

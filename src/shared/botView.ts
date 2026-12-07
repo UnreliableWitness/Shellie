@@ -11,11 +11,13 @@ import type { BotRisk, BotSize } from './botTags';
 export type BotWait =
   | 'off'
   | 'switched-off'
+  | 'team-paused'
   | 'paused'
   | 'no-brain'
   | 'no-bot'
   | 'needs-tick'
   | 'model-missing'
+  | 'computer-limit'
   | 'limit'
   | 'backing-off'
   | 'agents-busy'
@@ -38,6 +40,8 @@ export type BotCard = {
   lookFailed?: string;
   /** Who last changed the bot's page in the brain, and when. */
   changed: { by: string; at: string } | null;
+  /** How many runs it did in shadow on this computer (as far as runs are kept); 0 for a live bot that never was. */
+  shadowRuns: number;
   /** The last seven days on this computer. */
   week: {
     posted: number;
@@ -114,6 +118,8 @@ export type BotRunRow = {
   custom: CustomResult | null;
   /** A try with a draft of the bot: what it said is not the team's bot's, and it cannot be posted. */
   draft: boolean;
+  /** A run of the bot in shadow: on real work, nothing posted unless a person posted it. */
+  shadow: boolean;
   /** A run on a pull request (`itemId` is then its number under `prKey`); else null. */
   pr: PrResult | null;
   /** A run on a failed build (`itemId` is then its number under `buildKey`): the fix, without its diff; else null. */
@@ -158,6 +164,17 @@ export type BotsView = {
   wait: BotWait;
   /** Why bots switched themselves off on this computer; null when they did not. */
   off: string | null;
+  /**
+   * A colleague paused the bots for the whole team: who (empty when the brain's file cannot be read by this Shellie),
+   * when (ISO, empty when not known) and why, in a line. Null when the team's bots are not paused.
+   */
+  teamPause: {
+    by: string;
+    at: string;
+    reason: string | null;
+    /** This computer paused them. */
+    me: boolean;
+  } | null;
   /** Bot pages that cannot be run. */
   broken: { id: string; reason: 'unreadable' | 'newer-shellie' }[];
   bots: BotCard[];
@@ -179,6 +196,8 @@ export type BotsView = {
   } | null;
   /** Today's use on this computer; `eur` null when a model that was used has no price. */
   usage: { tokens: number; eur: number | null; limit: BotLimit };
+  /** Today's bot tokens on this computer over all projects, and this computer's limit for all of them. */
+  computer: { tokens: number; perDay: number };
   /** What a run with the chosen model cost on this computer so far, on average; null with fewer than three priced runs. */
   modelCost: { runs: number; eur: number } | null;
   /** This computer's runs, newest first, at most 50. */
@@ -216,6 +235,31 @@ export type BotTeam = {
   }[];
   /** New items no computer has taken for half an hour. */
   waiting: number;
+};
+
+/** One thing a bot did on any computer, as Azure DevOps holds it (`bot:teamWeek`). */
+export type BotTeamDid = {
+  /** ISO: when Azure DevOps says it happened. */
+  at: string;
+  /** The bot, by its id in the brain; null when Azure DevOps does not say which. */
+  botId: string | null;
+  kind: 'reviewed' | 'build-read' | 'fix-opened' | 'item-checked';
+  /** What it was about, in a few words: "pull request 12, version 3: Retry uploads", "CI 20261206.3". */
+  what: string;
+  /** Whose name Azure DevOps holds for it (the status's words, the mark's creator); null when it holds none. */
+  by: string | null;
+  /** Where to open it in the browser. */
+  url: string | null;
+};
+
+/** What the bots did on every computer in the last seven days, read from Azure DevOps on demand. */
+export type BotTeamWeek = {
+  /** Newest first. */
+  did: BotTeamDid[];
+  /** Parts that could not be read, in plain words ("failed builds"); the rest is shown. */
+  unread: string[];
+  /** ISO: when it was read (it is kept for a few minutes). */
+  readAt: string;
 };
 
 /** What a run printed and wrote, as kept on this computer (`bot:log`). */
@@ -265,6 +309,8 @@ export type BotPick = {
   by: string | null;
   size: BotSize | null;
   risk: BotRisk | null;
+  /** A failed build a real run would leave alone: a pull request's, not by a member of the project's team. */
+  notTeam?: boolean;
 };
 
 export type BotSaved = Pick<BotsSettings, 'limit' | 'when' | 'mainsOnly'>;

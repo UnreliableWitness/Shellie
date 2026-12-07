@@ -25,6 +25,7 @@ export const botCard = (over: Partial<BotCard> = {}): BotCard => ({
   creature: 'octopus',
   state: 'on',
   changed: { by: 'Anna Peeters', at: '2026-12-02T10:00:00.000Z' },
+  shadowRuns: 0,
   week: { posted: 5, failed: 0, highRisk: 1, tokens: 31_000, eur: 0.12 },
   ...over,
 });
@@ -45,6 +46,7 @@ export const botRow = (over: Partial<BotRunRow> = {}): BotRunRow => ({
   keeper: null,
   custom: null,
   draft: false,
+  shadow: false,
   pr: null,
   fix: null,
   ...over,
@@ -63,6 +65,7 @@ export const keeperCard = (over: Partial<BotCard> = {}): BotCard => ({
   creature: 'snail',
   state: 'on',
   changed: { by: 'Dries Hoebeke', at: '2026-12-03T09:00:00.000Z' },
+  shadowRuns: 0,
   week: { posted: 7, failed: 0, highRisk: 0, tokens: 212_000, eur: 0.4 },
   keeper: {
     checked: 7,
@@ -92,6 +95,7 @@ export const guardCard = (over: Partial<BotCard> = {}): BotCard => {
     creature: ready.blocks.creature,
     state: 'on',
     changed: { by: 'Dries Hoebeke', at: '2026-12-06T09:00:00.000Z' },
+    shadowRuns: 0,
     week: { posted: 3, failed: 0, highRisk: 0, tokens: 52_000, eur: 0.1 },
     ...over,
   };
@@ -277,6 +281,7 @@ export const botsView = (over: Partial<BotsView> = {}): BotsView => ({
   },
   wait: 'nothing-new',
   off: null,
+  teamPause: null,
   broken: [],
   asking: null,
   making: null,
@@ -294,6 +299,7 @@ export const botsView = (over: Partial<BotsView> = {}): BotsView => ({
     eur: 0.15,
     limit: { kind: 'tokens', perDay: 500_000 },
   },
+  computer: { tokens: 60_000, perDay: 1_000_000 },
   modelCost: null,
   runs: [botRow()],
   signedInAs: 'Dries Hoebeke',

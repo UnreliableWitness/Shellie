@@ -1,7 +1,8 @@
 import { FIX_UNTESTED, fixSaid, isBuildKey } from '../../shared/botFix';
-import { FixBody } from '../components/bots/FixCards';
+import { FixBody, FixCard } from '../components/bots/FixCards';
 import { useEffect, useRef, useState } from 'react';
 import { BOT_SIGNATURE, blocksOf, botModelLabel } from '../../shared/bots';
+import { itemName } from '../../shared/botPr';
 import { riskOf, sizeOf } from '../../shared/botTags';
 import type { BotRunLog, BotRunView, BotTeamRun } from '../../shared/botView';
 import { api } from '../api';
@@ -211,6 +212,8 @@ function OwnRun({
   back: React.ReactNode;
 }) {
   const [retried, setRetried] = useState(false);
+  const [posting, setPosting] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
   const [s, reload] = useLoaded<BotRunView | null>(
     () => api().invoke('bot:run', project, runId),
     `${project}:${runId}`,
@@ -231,6 +234,34 @@ function OwnRun({
   const pr = run.pr;
   const fix = run.fix;
   const took = run.endedAt ? duration(run.startedAt, run.endedAt) : null;
+  // A try or a shadow run that would have said something can still be posted, with the try's own step.
+  const postable =
+    run.outcome === 'tried' &&
+    !run.draft &&
+    !fix &&
+    !run.keeper &&
+    run.comment !== null;
+  const postIt = async () => {
+    if (posting) return;
+    setPosting(true);
+    setRefused(null);
+    try {
+      const r = await api().invoke('bot:postTry', project, run.id);
+      if (!r.ok) setRefused(r.reason);
+      else reload();
+    } catch (e) {
+      setRefused(botError(e));
+    } finally {
+      setPosting(false);
+    }
+  };
+  // A fix made in shadow is not on the Bots page's waiting list: it is decided on here.
+  const shadowFix =
+    run.shadow &&
+    fix?.commit &&
+    (fix.state === 'waiting' || fix.state === 'stale')
+      ? fix
+      : null;
   // One verb per kind of bot: what it did with the thing it ran on.
   const did = fix
     ? 'Read the build'
@@ -302,7 +333,26 @@ function OwnRun({
         <p className="muted small bot-where">{facts.join(' · ')}</p>
         <div className="bot-cols">
           <section className="bot-main" aria-label="The comment">
-            {fix && (run.outcome === 'posted' || run.outcome === 'tried') ? (
+            {shadowFix ? (
+              <>
+                <span className="bot-rail-label">
+                  The fix it made, in shadow
+                </span>
+                <FixCard
+                  project={project}
+                  fix={{
+                    ...shadowFix,
+                    diff: run.fixDiff ?? '',
+                    runId: run.id,
+                    botId: run.botId,
+                    at: run.endedAt ?? run.startedAt,
+                  }}
+                  creature={bot ? blocksOf(bot).creature : 'shrimp'}
+                  name={bot?.name ?? 'A bot'}
+                  onActed={reload}
+                />
+              </>
+            ) : fix && (run.outcome === 'posted' || run.outcome === 'tried') ? (
               <>
                 <span className="bot-rail-label">
                   {fix.commit ? 'The fix it made' : 'No fix'}
@@ -339,21 +389,25 @@ function OwnRun({
                 <span className="bot-rail-label">
                   {run.posted
                     ? 'The comment, as your colleagues see it'
-                    : 'What it would have posted'}
+                    : run.keeper
+                      ? 'What it would have proposed'
+                      : 'What it would have posted'}
                 </span>
                 <div className="card bot-comment-card">
                   <BotComment text={run.comment} />
                   <div className="bot-comment-foot">
                     <span className="muted small">
-                      {pr
-                        ? pr.findings.length > 0
-                          ? `And ${plural(pr.findings.length, 'comment')} on lines of version ${pr.version}, below`
-                          : `No comments on lines · version ${pr.version}`
-                        : run.posted
-                          ? 'Tags added'
-                          : 'Tags it would add'}
+                      {run.keeper
+                        ? 'In shadow nothing goes to the brain'
+                        : pr
+                          ? pr.findings.length > 0
+                            ? `And ${plural(pr.findings.length, 'comment')} on lines of version ${pr.version}, below`
+                            : `No comments on lines · version ${pr.version}`
+                          : run.posted
+                            ? 'Tags added'
+                            : 'Tags it would add'}
                     </span>
-                    {pr ? null : custom ? (
+                    {pr || run.keeper ? null : custom ? (
                       custom.tags.map((t) => (
                         <span key={t} className="tag tag-muted">
                           {t}
@@ -374,6 +428,28 @@ function OwnRun({
                   </div>
                 </div>
                 {pr && <PrFindings findings={pr.findings} />}
+                {postable && (
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={posting}
+                      onClick={() => void postIt()}
+                    >
+                      Post it to {itemName(run.itemId, run.itemTitle)}
+                    </button>
+                    <span className="muted small">
+                      {run.shadow
+                        ? 'The bot is in shadow, so it posted nothing. Post it if it is right.'
+                        : 'A try posts nothing until you say so.'}
+                    </span>
+                  </div>
+                )}
+                {refused && (
+                  <p role="alert" className="text-red small">
+                    {refused}
+                  </p>
+                )}
               </>
             ) : pr && (run.outcome === 'posted' || run.outcome === 'tried') ? (
               <div className="card bot-failed" role="status">

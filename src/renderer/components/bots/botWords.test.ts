@@ -8,6 +8,8 @@ import {
   reviewerCard,
 } from '../../test-helpers/botFixtures';
 import {
+  COMPUTER_LIMIT_LINE,
+  computerNearer,
   limitWords,
   navMark,
   nowLine,
@@ -386,5 +388,49 @@ describe('words a pull request or a build bot needs', () => {
     expect(tryLabel(botCard().bot)).toBe('Try it on an item');
     expect(tryLabel(reviewerCard().bot)).toBe('Try it on a pull request');
     expect(tryLabel(fixerCard().bot)).toBe('Try it on a failed build');
+  });
+});
+
+describe('this computer’s limit for all projects', () => {
+  it('the strip says every bot here stopped for the day, with the way to change it', () => {
+    const line = nowLine(botsView({ wait: 'computer-limit' }), botTeam());
+    expect(line).toMatchObject({
+      tone: 'warn',
+      text: 'This computer reached its daily limit for all projects. The bots start again tomorrow.',
+      action: { kind: 'change-limit' },
+    });
+    expect(line.text).toBe(COMPUTER_LIMIT_LINE);
+  });
+
+  it('the Today tile names it only when it is the nearer one', () => {
+    // 41 200 of 500 000 here (8%), 120 400 of 1 000 000 on the computer (12%).
+    expect(
+      computerNearer(
+        botsView({ computer: { tokens: 120_400, perDay: 1_000_000 } }),
+      ),
+    ).toEqual({
+      text: 'all projects on this computer: 120 400 of 1 000 000 tokens',
+      share: 0.1204,
+    });
+    // 6% on the computer: the project's own is the nearer one.
+    expect(computerNearer(botsView())).toBeNull();
+    // A euro limit and nothing used on the computer yet: no "0 of …" line.
+    expect(
+      computerNearer(
+        botsView({
+          usage: { tokens: 0, eur: 0, limit: { kind: 'eur', perDay: 2 } },
+          computer: { tokens: 0, perDay: 1_000_000 },
+        }),
+      ),
+    ).toBeNull();
+    // A project without a limit: the computer's is the only one.
+    expect(
+      computerNearer(
+        botsView({
+          usage: { tokens: 1, eur: 0, limit: { kind: 'none' } },
+          computer: { tokens: 10, perDay: 1_000_000 },
+        }),
+      ),
+    ).not.toBeNull();
   });
 });

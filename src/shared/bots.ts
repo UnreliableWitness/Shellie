@@ -118,6 +118,15 @@ export const BOT_KINDS: Record<
   },
 };
 
+/**
+ * A bot in shadow takes no lock in Azure DevOps (it writes nothing there), so every computer would run the same
+ * work: on one computer it runs at most this many times a day, and never twice on the same target.
+ */
+export const SHADOW_PER_DAY = 5;
+/** How a page says its bot is in shadow: this as its `kind`, its real kind under `SHADOW_OF`. */
+export const SHADOW_KIND = 'shadow';
+export const SHADOW_OF = 'shadow-of';
+
 export const BOT_ID = /^[a-z][a-z0-9-]{0,39}$/;
 /** A custom bot's id is in its lock tags (`<id>-checking`), so it stays short enough to read there. */
 export const CUSTOM_ID_MAX = 20;
@@ -197,6 +206,11 @@ export type BotPage = {
   job: string;
   /** The bot's own blocks: there exactly when the kind is `custom`. */
   blocks?: BotBlocks;
+  /**
+   * In shadow: it runs on real work as usual and posts nothing; each run is kept as a try a person can read and
+   * post. On the page so the whole team agrees; left out, the bot is live.
+   */
+  shadow?: boolean;
 };
 export type BotPageRead =
   | { ok: true; bot: BotPage }
@@ -446,8 +460,19 @@ export function parseBotPage(id: string, markdown: string): BotPageRead {
   if (!head.name || !head.kind || !job || !ISO_TIME.test(since)) return bad;
   const at = new Date(since);
   if (Number.isNaN(at.getTime())) return bad;
-  const page = { id, name: head.name, since: at.toISOString(), job };
-  if (head.kind === 'custom') {
+  // A bot in shadow is written as `kind: shadow` with its real kind beside it, so a Shellie from before shadow
+  // calls the page newer than itself and neither runs it live nor writes it back without the shadow.
+  const shadow = head.kind === SHADOW_KIND;
+  const kind = shadow ? (head[SHADOW_OF] ?? '') : head.kind;
+  if (shadow && (kind === '' || kind === SHADOW_KIND)) return bad;
+  const page = {
+    id,
+    name: head.name,
+    since: at.toISOString(),
+    job,
+    ...(shadow ? { shadow: true } : {}),
+  };
+  if (kind === 'custom') {
     const checked = checkBlocks(id, head);
     return checked.ok
       ? { ok: true, bot: { ...page, kind: 'custom', blocks: checked.blocks } }
@@ -457,9 +482,9 @@ export function parseBotPage(id: string, markdown: string): BotPageRead {
           reason: checked.newer ? 'newer-shellie' : 'unreadable',
         };
   }
-  if (!Object.hasOwn(BOT_KINDS, head.kind))
+  if (!Object.hasOwn(BOT_KINDS, kind))
     return { ok: false, id, reason: 'newer-shellie' };
-  return { ok: true, bot: { ...page, kind: head.kind as FixedKind } };
+  return { ok: true, bot: { ...page, kind: kind as FixedKind } };
 }
 
 export function renderBotPage(b: BotPage): string {
@@ -475,7 +500,11 @@ export function renderBotPage(b: BotPage): string {
           `creature: ${b.blocks.creature}`,
         ]
       : [];
-  return `---\n${[`name: ${oneLine(b.name)}`, `kind: ${b.kind}`, `since: ${b.since}`, ...blocks].join('\n')}\n---\n\n${b.job.trim()}\n`;
+  // Live: the plain form every Shellie reads. In shadow: a kind older Shellies do not know, the real one beside it.
+  const kind = b.shadow
+    ? [`kind: ${SHADOW_KIND}`, `${SHADOW_OF}: ${b.kind}`]
+    : [`kind: ${b.kind}`];
+  return `---\n${[`name: ${oneLine(b.name)}`, ...kind, `since: ${b.since}`, ...blocks].join('\n')}\n---\n\n${b.job.trim()}\n`;
 }
 
 const SCOPE_GUARD_JOB = `See whether a new work item fits what the project is.
@@ -657,13 +686,26 @@ export const BotsSettingsSchema = z.object({
 export type BotsSettings = z.infer<typeof BotsSettingsSchema>;
 export type BotLimit = DreamLimit;
 
+/**
+ * The daily token limit of this computer over every project's bots, on top of each project's own (owner,
+ * 2026-12-07): when it is reached every bot here stops for the day, in every project.
+ */
+export const COMPUTER_LIMIT_DEFAULT = 1_000_000;
+
 export const BotsAllSchema = z
-  .object({ projects: z.record(z.string(), BotsSettingsSchema).default({}) })
+  .object({
+    projects: z.record(z.string(), BotsSettingsSchema).default({}),
+    /** Tokens a day for all projects' bots on this computer together; left out, `COMPUTER_LIMIT_DEFAULT`. */
+    computerLimit: z.number().int().positive().optional(),
+  })
   .default({ projects: {} });
 export type BotsAll = z.infer<typeof BotsAllSchema>;
 
 export const defaultBots = (): BotsSettings => BotsSettingsSchema.parse({});
 export const defaultBotsAll = (): BotsAll => ({ projects: {} });
+/** This computer's limit for all projects; a settings block from before it was kept has the default. */
+export const computerLimitOf = (all: Partial<BotsAll>): number =>
+  all.computerLimit ?? COMPUTER_LIMIT_DEFAULT;
 export const botsOf = (all: BotsAll, connectionId: string): BotsSettings =>
   all.projects[connectionId] ?? defaultBots();
 

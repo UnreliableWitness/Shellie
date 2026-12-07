@@ -50,6 +50,7 @@ import type {
   KeeperAnswer,
   KeeperQuestionAnswer,
   BotTeamRun,
+  BotTeamWeek,
 } from './botView';
 import type {
   Environment,
@@ -1028,6 +1029,11 @@ export type Channels = {
   'bot:get': { args: [connectionId: string]; result: BotsView };
   /** What every computer's bots did, from Azure DevOps; fails when Azure DevOps cannot be asked. */
   'bot:team': { args: [connectionId: string]; result: BotTeam };
+  /**
+   * What the bots did on every computer in the last seven days, read from Azure DevOps when a person opens the view
+   * (a bounded number of requests, kept for five minutes); fails when none of it can be read.
+   */
+  'bot:teamWeek': { args: [connectionId: string]; result: BotTeamWeek };
   /** Adds a bot of a kind (Triage when left out) to the project's brain with Shellie's job text. */
   /** Adds a ready-made bot (`READY_BOTS`) to the project's brain, by its id. */
   'bot:add': { args: [connectionId: string, ready?: string]; result: void };
@@ -1068,10 +1074,28 @@ export type Channels = {
     args: [connectionId: string, botId: string, seen: string];
     result: BotsSettings;
   };
+  /** This computer's daily token limit for all projects' bots together; gives it back as saved. */
+  'bot:computerLimit': { args: [perDay: number]; result: number };
   'bot:switchOff': { args: [connectionId: string]; result: BotsSettings };
   'bot:pause': {
     args: [connectionId: string, paused: boolean];
     result: BotsSettings;
+  };
+  /**
+   * Pauses the project's bots for the whole team, with an optional one-line reason, or resumes them for everyone
+   * (null): a commit to the brain, which its sync takes to every colleague. Tries by a person still work.
+   */
+  'bot:teamPause': {
+    args: [connectionId: string, pause: { reason: string | null } | null];
+    result: void;
+  };
+  /**
+   * Puts a bot in shadow (it runs and posts nothing) or makes it live, for the whole team: a change to its page in
+   * the brain like any bot edit. No colleague ticks again for it.
+   */
+  'bot:shadow': {
+    args: [connectionId: string, botId: string, shadow: boolean];
+    result: void;
   };
   /** "Switch off here" for one bot, and on again. */
   'bot:botOff': {

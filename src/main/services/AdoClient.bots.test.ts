@@ -768,7 +768,11 @@ describe('what a bot that starts on a failed build asks', () => {
     // As Azure DevOps has it (seen 2026-12-06): the build names the pull request's number and the merge it ran on.
     const PRS = `${ORG}/Shellie/_apis/git/repositories/r1/pullrequests`;
     server.route('GET', `${PRS}/9`, {
-      body: { status: 'active', sourceRefName: 'refs/heads/feature/retry' },
+      body: {
+        status: 'active',
+        sourceRefName: 'refs/heads/feature/retry',
+        createdBy: { id: 'id-of-ada', displayName: 'Ada' },
+      },
     });
     // A pull request from a fork: its branch is not in this repository.
     server.route('GET', `${PRS}/11`, {
@@ -797,6 +801,7 @@ describe('what a bot that starts on a failed build asks', () => {
         branch: 'main',
         commit: 'a'.repeat(40),
         prId: null,
+        prAuthorId: null,
         finishedAt: '2026-12-06T17:38:50Z',
         url: 'https://ado.example/build/31',
       },
@@ -805,12 +810,44 @@ describe('what a bot that starts on a failed build asks', () => {
         branch: 'feature/retry',
         commit: 'b'.repeat(40),
         prId: 9,
+        prAuthorId: 'id-of-ada',
       }),
     ]);
     const asked =
       server.requests.find((r) => r.path.includes('/build/builds'))?.path ?? '';
     expect(asked).toContain('resultFilter=failed');
     expect(asked).toContain(`minTime=${encodeURIComponent(SINCE)}`);
+  });
+
+  it('reads the members of every team of the project, by identity id', async () => {
+    const TEAMS = `${ORG}/_apis/projects/Shellie/teams`;
+    server.route('GET', TEAMS, {
+      body: {
+        value: [
+          { id: 't1', name: 'Shellie Team' },
+          { id: 't2', name: 'Ops' },
+        ],
+      },
+    });
+    server.route('GET', `${TEAMS}/t1/members`, {
+      body: {
+        value: [
+          { identity: { id: 'id-of-ada', displayName: 'Ada' } },
+          { identity: { id: 'id-of-bo', displayName: 'Bo' } },
+        ],
+      },
+    });
+    server.route('GET', `${TEAMS}/t2/members`, {
+      body: { value: [{ identity: { id: 'id-of-bo', displayName: 'Bo' } }] },
+    });
+    expect((await client.teamMemberIds('Shellie')).sort()).toEqual([
+      'id-of-ada',
+      'id-of-bo',
+    ]);
+    // One request for the teams and one per team: bounded.
+    expect(
+      server.requests.filter((r) => r.path.includes('/teams')),
+    ).toHaveLength(3);
   });
 
   it('says whether a build is the newest of its pipeline on its branch', async () => {
@@ -905,5 +942,103 @@ describe('what a bot that starts on a failed build asks', () => {
       'shellie/bots/ci-fixer/build-31',
       'shellie/bots/ci-fixer/build-32',
     ]);
+  });
+});
+
+describe('what the team view asks', () => {
+  const PRS = `${ORG}/Shellie/_apis/git/pullrequests`;
+  it('pull requests closed this week, checked here too against an older server', async () => {
+    server.route('GET', PRS, {
+      body: {
+        value: [
+          {
+            pullRequestId: 9,
+            status: 'completed',
+            closedDate: '2026-12-06T10:00:00Z',
+            creationDate: '2026-12-01T10:00:00Z',
+            title: 'Retry',
+            createdBy: { displayName: 'Bram' },
+            sourceRefName: 'refs/heads/bot/ci-fix-31',
+            targetRefName: 'refs/heads/main',
+            repository: { id: 'r1', name: 'api' },
+          },
+          {
+            pullRequestId: 3,
+            status: 'abandoned',
+            closedDate: '2026-11-01T10:00:00Z',
+            repository: { id: 'r1', name: 'api' },
+          },
+        ],
+      },
+    });
+    const closed = await client.closedPullRequests('Shellie', SINCE);
+    expect(closed.map((p) => [p.id, p.source, p.closedAt])).toEqual([
+      [9, 'bot/ci-fix-31', '2026-12-06T10:00:00Z'],
+    ]);
+    const asked = server.requests.at(-1)?.path ?? '';
+    expect(asked).toContain('searchCriteria.queryTimeRangeType=closed');
+    expect(asked).toContain(
+      `searchCriteria.minTime=${encodeURIComponent(SINCE)}`,
+    );
+  });
+
+  it('marks with who made them, builds by id, and the items the bots marked in one query', async () => {
+    server.route('GET', `${ORG}/Shellie/_apis/git/repositories/r1/refs`, {
+      body: {
+        value: [
+          {
+            name: 'refs/shellie/bots/ci-fixer/build-31',
+            creator: { displayName: 'Dries', id: 'x' },
+          },
+          { name: 'refs/shellie/bots/ci-fixer/build-32' },
+        ],
+      },
+    });
+    expect(
+      await client.refsWithCreator('Shellie', 'r1', 'shellie/bots/'),
+    ).toEqual([
+      { name: 'shellie/bots/ci-fixer/build-31', creator: 'Dries' },
+      { name: 'shellie/bots/ci-fixer/build-32', creator: null },
+    ]);
+    server.route('GET', `${ORG}/Shellie/_apis/build/builds`, {
+      body: {
+        value: [
+          {
+            id: 31,
+            buildNumber: '20261206.3',
+            definition: { name: 'CI' },
+            finishTime: '2026-12-06T17:38:50Z',
+            _links: { web: { href: 'https://ado.example/build/31' } },
+          },
+        ],
+      },
+    });
+    expect(await client.buildsByIds('Shellie', [31, 32])).toEqual([
+      {
+        id: 31,
+        number: '20261206.3',
+        pipeline: 'CI',
+        finishedAt: '2026-12-06T17:38:50Z',
+        url: 'https://ado.example/build/31',
+      },
+    ]);
+    expect(server.requests.at(-1)?.path).toContain('buildIds=31,32');
+    server.route('POST', WIQL, ids(7));
+    server.route('GET', BATCH, {
+      body: { value: [raw(7, { 'System.Tags': 'triaged; size-m' })] },
+    });
+    const items = await client.markedItems(
+      'Shellie',
+      ['triaged', 'brain-checked'],
+      SINCE,
+    );
+    expect(items.map((i) => i.id)).toEqual([7]);
+    const query = JSON.parse(
+      server.requests.find((r) => r.method === 'POST')?.body ?? '{}',
+    ).query as string;
+    expect(query).toContain(
+      "([System.Tags] CONTAINS 'triaged' OR [System.Tags] CONTAINS 'brain-checked')",
+    );
+    expect(query).toContain('[System.ChangedDate] >= ');
   });
 });

@@ -11,6 +11,7 @@ import type { RunFolder } from '../prepare';
 import {
   ItemFailure,
   runBot,
+  tryBot,
   type BotJob,
   type BotPath,
   type BotResult,
@@ -197,9 +198,24 @@ type Made = {
   notes: string[];
 };
 
+/** What a keeper in shadow would have proposed or asked, for the person who reads its run. Never in the brain. */
+export function shadowWords(report: NonNullable<Made['report']>): string {
+  if (report.result === 'nothing')
+    return 'The brain already says what this work item decided. Nothing to propose.';
+  if (report.result === 'question')
+    return `**A question for a person**\n\n${report.question}`;
+  return [
+    `**A change to ${report.page}${report.section ? `, ${report.section}` : ''}**`,
+    report.after,
+    `Why: ${report.why}`,
+  ].join('\n\n');
+}
+
 function keeperPath(
   d: KeeperDeps,
   adoProject: string,
+  /** A shadow run keeps what it would have proposed on the run; a real one keeps it in the brain. */
+  shadow = false,
 ): BotPath<BotItem, Folder, Made> {
   const at = (item: BotItem) => ({ adoProject, itemId: item.id });
   return {
@@ -269,7 +285,11 @@ function keeperPath(
             : [],
       };
     },
-    record: () => ({}),
+    // What it came to, before the post says where it went (a duplicate, the proposal's id).
+    record: (made) => ({
+      keeper: { result: made.report?.result ?? 'skipped', ref: null },
+      ...(shadow && made.report ? { comment: shadowWords(made.report) } : {}),
+    }),
     // The pull requests read and the proposal or question go into the brain's keeper file, then `brain-checked` on
     // the item, whatever the result: one check per item.
     async post(item, made, wrote) {
@@ -343,3 +363,7 @@ async function note(
 
 export const keeperItem = (d: KeeperDeps, o: BotJob): Promise<BotResult> =>
   runBot(d, keeperPath(d, o.adoProject), o);
+
+/** A keeper in shadow: it reads the closed item as a run would and proposes nothing to the brain. */
+export const shadowKeeper = (d: KeeperDeps, o: BotJob): Promise<BotResult> =>
+  tryBot(d, keeperPath(d, o.adoProject, true), { ...o, shadow: true });

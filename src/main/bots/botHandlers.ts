@@ -10,6 +10,7 @@ import { STALE_CLAIM_MS } from './run/itemLock';
 import { isPrKey, prKey } from '../../shared/botPr';
 import { PR_FAILURES, prState } from './pr/lock';
 import { forgivePr } from './pr/pr';
+import { notTheTeams } from './fix/fix';
 import {
   blocksOf,
   botGrant,
@@ -20,6 +21,7 @@ import {
   starterBlocks,
   botsOf,
   claudeModelOf,
+  computerLimitOf,
   isBotModel,
   READY_BOTS,
   readyBot,
@@ -62,6 +64,7 @@ import {
   type BotRunRow,
   type BotsView,
   type BotTeam,
+  type BotTeamWeek,
 } from '../../shared/botView';
 import {
   applyProposal,
@@ -85,6 +88,8 @@ import {
 import { askBot, type AskEnd } from './ask/askBot';
 import type { DraftStore } from './ask/draftStore';
 import { listBots, readRunners, saveBot, setRunner } from './pages';
+import { readTeamPause, setTeamPause } from './teamPause';
+import { readTeamWeek, TEAM_WEEK_KEEP_MS } from './teamWeek';
 import { hasPrice } from '../dreams/limit';
 import { stepOf } from './progress';
 import type { Bots } from './startBots';
@@ -135,6 +140,11 @@ export type BotHandlerDeps = {
     | 'deletePrStatus'
     | 'failedBuilds'
     | 'refsUnder'
+    | 'closedPullRequests'
+    | 'repositories'
+    | 'refsWithCreator'
+    | 'buildsByIds'
+    | 'markedItems'
   > | null;
   /** The project's brain; null when it has none this Shellie can use. */
   brainOf: (
@@ -144,6 +154,12 @@ export type BotHandlerDeps = {
   brainOutdated?: (connectionId: string) => boolean;
   /** Today's bot usage of the project on this computer. */
   usage: (connectionId: string) => DreamUsage;
+  /** Today's bot tokens on this computer over all projects. */
+  computerTokens?: () => number;
+  /** The identity ids of the project's team members (cached); throws when they cannot be read. */
+  teamMembers?: (connectionId: string) => Promise<Set<string>>;
+  /** Only `bot:computerLimit` writes this computer's limit for all projects. */
+  saveComputerLimit?: (perDay: number) => Promise<unknown>;
   /** One small call with the model, as dreams test theirs: null when the model alone answered. */
   testModel: (
     model: string,
@@ -182,6 +198,7 @@ const rowOf = (r: BotRun): BotRunRow => ({
   keeper: r.keeper?.result ?? null,
   custom: r.custom ?? null,
   draft: r.draft === true,
+  shadow: r.shadow === true,
   pr: r.pr ?? null,
   fix: r.fix ? withoutDiff(r.fix) : null,
 });
@@ -313,6 +330,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     if (!b) throw new Error(BOT_REFUSALS.notStarted);
     return b;
   };
+
+  /** What the bots did on every computer this week, per project, kept for a few minutes (`bot:teamWeek`). */
+  const weeks = new Map<string, BotTeamWeek>();
 
   /** Tries asked for here: the scheduler runs them like any run, so this is how a try is told from a run. */
   const tries = new Map<string, { itemId: number; botId: string }>();
@@ -481,6 +501,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         : null,
       creature: blocksOf(bot).creature,
       state: stateOf(s, bot),
+      shadowRuns: d.store
+        .runs(project)
+        .filter((r) => r.botId === bot.id && r.shadow === true).length,
       ...lookFailedOf(project, bot.id),
       changed: await lastChange(dir, bot.id),
       week: {
@@ -528,6 +551,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const s = settingsOf(project);
     const { brain, bots, broken } = await pagesOf(project);
     const runners = brain ? (await readRunners(brain.dir)).runners : [];
+    const paused = brain ? await readTeamPause(d.git, brain.dir) : null;
     // A keeper file a newer Shellie wrote is shown as nothing, and said so.
     const keeper = brain
       ? await readKeeper(brain.dir).catch(() => null)
@@ -597,6 +621,14 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       wait:
         d.bots()?.status(project).wait ?? (s.enabled ? 'nothing-new' : 'off'),
       off: d.store.setup(project).off,
+      teamPause: paused
+        ? {
+            by: paused.by,
+            at: paused.at,
+            reason: paused.reason,
+            me: paused.installId !== '' && paused.installId === d.installId,
+          }
+        : null,
       broken,
       bots: brain
         ? await Promise.all(
@@ -619,6 +651,10 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         eur: d.usage(project).eur,
         limit: s.limit,
       },
+      computer: {
+        tokens: d.computerTokens?.() ?? 0,
+        perDay: computerLimitOf(d.settings.get().bots),
+      },
       modelCost: s.model ? modelCost(d.store.allRuns(), s.model) : null,
       runs: d.store.runs(project).slice(0, RUNS_SHOWN).map(rowOf),
       signedInAs: c.user,
@@ -638,6 +674,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         .filter(
           (r) =>
             r.fix?.commit &&
+            // A shadow run's fix stays on its own run page: the waiting list is for what a live bot made.
+            r.shadow !== true &&
             (r.fix.state === 'waiting' || r.fix.state === 'stale'),
         )
         .map((r) => ({
@@ -709,7 +747,14 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     });
     const marks = new Map<string, string[]>();
     const out: BotPick[] = [];
-    for (const b of failed.slice(0, 20)) {
+    const shown = failed.slice(0, 20);
+    // A try works on any build; the list says which a real run would leave alone.
+    const team = shown.some((b) => b.prId !== null)
+      ? await (d.teamMembers?.(c.id) ?? Promise.reject(new Error())).catch(
+          () => null,
+        )
+      : null;
+    for (const b of shown) {
       if (!marks.has(b.repoId))
         marks.set(
           b.repoId,
@@ -730,6 +775,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         by: null,
         size: null,
         risk: null,
+        ...(notTheTeams(b, team) ? { notTeam: true } : {}),
       });
     }
     return out;
@@ -852,6 +898,22 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       };
     },
 
+    'bot:teamWeek': async (project) => {
+      const c = connectionOf(project);
+      const kept = weeks.get(project);
+      if (kept && d.now() - Date.parse(kept.readAt) < TEAM_WEEK_KEEP_MS)
+        return kept;
+      const { bots } = await pagesOf(project);
+      const week = await readTeamWeek(trackerOf(project), {
+        adoProject: c.project,
+        bots,
+        now: d.now(),
+        itemUrl: (id) => urlOf(c, id),
+      });
+      weeks.set(project, week);
+      return week;
+    },
+
     'bot:add': async (project, which = 'triage') => {
       const c = connectionOf(project);
       const ready = typeof which === 'string' ? readyBot(which) : undefined;
@@ -868,6 +930,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         broken.some((b) => b.id === ready.id)
       )
         throw new Error(BOT_REFUSALS.exists);
+      // A bot new to the crew starts in shadow: it posts nothing until someone says Go live.
       await saveBot(writer(c), brain.dir, {
         id: ready.id,
         name: ready.name,
@@ -875,6 +938,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         since: new Date(d.now()).toISOString(),
         job: ready.job,
         ...(ready.blocks ? { blocks: ready.blocks } : {}),
+        shadow: true,
       });
       d.afterBrainCommit(brain.id);
       d.changed();
@@ -971,6 +1035,20 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       }));
     },
 
+    'bot:computerLimit': async (perDay) => {
+      if (
+        typeof perDay !== 'number' ||
+        !Number.isSafeInteger(perDay) ||
+        perDay <= 0
+      )
+        throw new Error('Use a whole number of tokens above zero');
+      if (!d.saveComputerLimit)
+        throw new Error('This computer’s limit cannot be saved here');
+      await d.saveComputerLimit(perDay);
+      d.changed();
+      return computerLimitOf(d.settings.get().bots);
+    },
+
     'bot:switchOn': async (project, seen) => {
       const c = connectionOf(project);
       if (typeof seen !== 'object' || seen === null || Array.isArray(seen))
@@ -1055,6 +1133,42 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     'bot:pause': async (project, paused) => {
       connectionOf(project);
       return update(project, (s) => ({ ...s, paused: paused === true }));
+    },
+
+    'bot:teamPause': async (project, pause) => {
+      const c = connectionOf(project);
+      const brain = d.brainOf(project);
+      if (!brain) throw new Error(BOT_REFUSALS.brain);
+      const reason =
+        pause && typeof pause.reason === 'string' ? pause.reason : null;
+      await setTeamPause(
+        writer(c),
+        brain.dir,
+        pause ? { at: new Date(d.now()).toISOString(), reason } : null,
+      );
+      // A shared brain sends the commit by itself once its git writes are quiet; colleagues have it at their next pull.
+      d.afterBrainCommit(brain.id);
+      // This computer's own run stops now; a try by the person goes on.
+      if (pause && runningOf(project)?.kind === 'run')
+        await d.bots()?.stopRun();
+      d.changed();
+    },
+
+    'bot:shadow': async (project, botId, shadow) => {
+      const c = connectionOf(project);
+      const { brain, bots } = await pagesOf(project);
+      if (!brain) throw new Error(BOT_REFUSALS.brain);
+      const bot = bots.find((b) => b.id === botId);
+      if (!bot) throw new Error(BOT_REFUSALS.gone);
+      const { shadow: _was, ...live } = bot;
+      // Nothing it may do changes (`botGrant` leaves shadow out), so nobody ticks again.
+      await saveBot(
+        writer(c),
+        brain.dir,
+        shadow === true ? { ...live, shadow: true } : live,
+      );
+      d.afterBrainCommit(brain.id);
+      d.changed();
     },
 
     'bot:botOff': async (project, botId, off) => {
@@ -1321,6 +1435,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           name,
           job,
           blocks: checked.blocks,
+          // Made here, new to the crew: it starts in shadow like a ready-made one.
+          shadow: true,
         });
         d.afterBrainCommit(brain.id);
         await d.drafts.update(project, NEW_BOT, () => null);
@@ -1544,16 +1660,20 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
 const BOT_CHANNELS = [
   'bot:get',
   'bot:team',
+  'bot:teamWeek',
   'bot:add',
   'bot:proposal',
   'bot:question',
   'bot:saveJob',
   'bot:test',
   'bot:save',
+  'bot:computerLimit',
   'bot:switchOn',
   'bot:accept',
   'bot:switchOff',
   'bot:pause',
+  'bot:teamPause',
+  'bot:shadow',
   'bot:botOff',
   'bot:items',
   'bot:try',

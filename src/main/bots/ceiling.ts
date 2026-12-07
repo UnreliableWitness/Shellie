@@ -21,6 +21,10 @@ const leftWords = (r: Room): string =>
     ? `${Math.round(r.left).toLocaleString('en-US').replaceAll(',', ' ')} tokens were left`
     : `€${r.left.toFixed(2)} was left`;
 
+/** Why a run did not start: this computer's limit for all projects is reached. */
+export const COMPUTER_USED_UP =
+  'This computer’s daily limit for all projects is used up';
+
 /** How often a run's use is looked at while it goes. */
 const EVERY_MS = 10_000;
 
@@ -31,6 +35,8 @@ const EVERY_MS = 10_000;
  */
 export async function withCeiling<T>(o: {
   room: Room | null;
+  /** What is left of this computer's limit for all projects (tokens); the run stops at whichever comes first. */
+  computer?: Room | null;
   /** The person's stop, a quit, sleep. */
   signal: AbortSignal;
   /** What the run used so far. */
@@ -39,9 +45,19 @@ export async function withCeiling<T>(o: {
   run: (signal: AbortSignal) => Promise<T>;
 }): Promise<T> {
   const room = o.room;
-  if (room === null) return o.run(o.signal);
-  if (room.left <= 0) throw new BotCallFailed('Today’s limit is used up');
+  const computer = o.computer ?? null;
+  if (room === null && computer === null) return o.run(o.signal);
+  if (computer && computer.left <= 0) throw new BotCallFailed(COMPUTER_USED_UP);
+  if (room && room.left <= 0)
+    throw new BotCallFailed('Today’s limit is used up');
   const over = new AbortController();
+  /** The limit that stopped the run. */
+  let hit = null as 'project' | 'computer' | null;
+  const reached = (r: Room, u: { tokens: number; eur: number | null }) => {
+    // A use without a price cannot be judged in euros while it goes; it is when the run ends.
+    const spent = r.kind === 'tokens' ? u.tokens : u.eur;
+    return spent !== null && spent >= r.left;
+  };
   const timer = setInterval(() => {
     let u: { tokens: number; eur: number | null };
     try {
@@ -49,16 +65,22 @@ export async function withCeiling<T>(o: {
     } catch {
       return;
     }
-    // A use without a price cannot be judged in euros while it goes; it is when the run ends.
-    const spent = room.kind === 'tokens' ? u.tokens : u.eur;
-    if (spent !== null && spent >= room.left) over.abort();
+    hit =
+      computer && reached(computer, u)
+        ? 'computer'
+        : room && reached(room, u)
+          ? 'project'
+          : null;
+    if (hit) over.abort();
   }, o.everyMs ?? EVERY_MS);
   try {
     return await o.run(AbortSignal.any([o.signal, over.signal]));
   } catch (e) {
     if (over.signal.aborted && !o.signal.aborted)
       throw new BotCallFailed(
-        `Stopped at today’s limit: ${leftWords(room)} for this run`,
+        hit === 'computer' && computer
+          ? `Stopped at this computer’s daily limit for all projects: ${leftWords(computer)} for this run`
+          : `Stopped at today’s limit: ${room ? leftWords(room) : ''} for this run`,
       );
     throw e;
   } finally {

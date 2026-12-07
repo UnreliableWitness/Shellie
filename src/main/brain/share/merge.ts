@@ -34,6 +34,7 @@ import {
 
 import { KEEPER_FILE, mergeKeeperJson } from '../../../shared/botKeeper';
 import { mergeRunnersJson } from '../../bots/pages';
+import { mergeTeamPauseJson, TEAM_PAUSE_FILE } from '../../bots/teamPause';
 
 type MergeResult = { merged: boolean; rerun: JobRef[]; notes: string[] };
 
@@ -174,6 +175,8 @@ const JSON_RULES: Record<string, JsonRule> = {
   'brain/shared.json': ({ ours, theirs }) =>
     mergeShared(SharedFactsSchema.parse(ours), SharedFactsSchema.parse(theirs)),
   'brain/bots.json': ({ ours, theirs }) => mergeRunnersJson(ours, theirs),
+  // A pause for the whole team wins over a resume made at the same time.
+  [TEAM_PAUSE_FILE]: ({ ours, theirs }) => mergeTeamPauseJson(ours, theirs),
   [KEEPER_FILE]: ({ ours, theirs }) => mergeKeeperJson(ours, theirs),
   'brain/members.json': ({ base, ours, theirs }) =>
     mergeMembers(

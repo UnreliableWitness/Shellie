@@ -14,6 +14,7 @@ export type BotAction =
   | 'carry-on'
   | 'share-brain'
   | 'read-job'
+  | 'resume-team'
   | 'stop';
 
 /** `work`: this computer is working. `calm`: nothing to do. `warn`: it waits for the person. `bad`: it stopped. */
@@ -25,6 +26,33 @@ export type BotLine = {
 };
 
 const item = itemName;
+
+/** When something happened, as a person says it: "today 14:02", "yesterday 9:10", "4 Dec, 14:02". */
+export function whenWords(iso: string, now: Date = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const day = (x: Date) => x.toDateString();
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (day(d) === day(now)) return `today ${hhmm(d)}`;
+  if (day(d) === day(yesterday)) return `yesterday ${hhmm(d)}`;
+  return `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${hhmm(d)}`;
+}
+
+/**
+ * The team's pause, as the strip says it: "Paused for the whole team by Anna, today 14:02." and the reason after
+ * it. A pause file this Shellie cannot read names nobody.
+ */
+export function teamPauseLine(p: NonNullable<BotsView['teamPause']>): BotLine {
+  const who = p.me ? 'you' : p.by ? p.by.split(' ')[0] : 'a colleague';
+  const when = p.at ? whenWords(p.at) : '';
+  return {
+    tone: 'warn',
+    text: `Paused for the whole team by ${who}${when ? `, ${when}` : ''}.${p.reason ? ` ${p.reason}` : ''}`,
+    sub: 'No bot runs on any computer until someone resumes them. A try still works.',
+    action: { kind: 'resume-team', label: 'Resume for everyone' },
+  };
+}
 /** "Anna's Shellie", or "A colleague's Shellie" when Azure DevOps does not say who. */
 export const shellieOf = (by: string | null): string =>
   by ? `${by.split(' ')[0]}’s Shellie` : 'A colleague’s Shellie';
@@ -34,7 +62,10 @@ export const computerOf = (by: string | null): string =>
 
 /** Whether this computer takes work for the project when there is some. */
 export const takesWork = (v: BotsView): boolean =>
-  v.settings.enabled && !v.settings.paused && v.off === null;
+  v.settings.enabled &&
+  !v.settings.paused &&
+  v.off === null &&
+  v.teamPause === null;
 
 const others = (v: BotsView) => v.runners.filter((r) => !r.me);
 const names = (list: string[]): string =>
@@ -49,6 +80,41 @@ export const limitWords = (l: BotsView['usage']['limit']): string =>
     : l.kind === 'tokens'
       ? `${l.perDay.toLocaleString('en-US').replaceAll(',', ' ')} tokens`
       : `€ ${l.perDay.toFixed(2)}`;
+
+/** What the strip says when this computer's limit for all projects is reached. */
+export const COMPUTER_LIMIT_LINE =
+  'This computer reached its daily limit for all projects. The bots start again tomorrow.';
+
+const spaced = (n: number) => n.toLocaleString('en-US').replaceAll(',', ' ');
+
+/** How much of a day's limit is used, 0 to 1 and more; null when it cannot be told (no limit, or euros not known). */
+const usedShare = (v: BotsView): number | null => {
+  const l = v.usage.limit;
+  if (l.kind === 'none' || l.perDay <= 0) return null;
+  if (l.kind === 'tokens') return v.usage.tokens / l.perDay;
+  return v.usage.eur === null ? null : v.usage.eur / l.perDay;
+};
+
+/**
+ * This computer's limit for all projects, when it is nearer than the project's own (more of it is used): "all
+ * projects on this computer: 940 000 of 1 000 000 tokens", with how much of it is used. Null when the project's is
+ * the nearer one.
+ */
+export function computerNearer(
+  v: BotsView,
+): { text: string; share: number } | null {
+  const c = v.computer;
+  if (!c || c.perDay <= 0) return null;
+  const share = c.tokens / c.perDay;
+  // Nothing used on the computer yet: it is nearer than nothing, and "0 of …" says nothing.
+  if (share === 0) return null;
+  const own = usedShare(v);
+  if (own !== null && own >= share) return null;
+  return {
+    text: `all projects on this computer: ${spaced(c.tokens)} of ${spaced(c.perDay)} tokens`,
+    share,
+  };
+}
 
 /** Today's use: "41 200 of 500 000 tokens · €0.15". Euros only when every model used has a price. */
 export const usageWords = (v: BotsView): string => {
@@ -92,6 +158,16 @@ function offLine(v: BotsView, reason: string): BotLine {
   };
 }
 
+/** What shadow means, in the two lines a bot's page has room for. */
+export const SHADOW_SAYS =
+  'It runs on real work and posts nothing. Each run is kept as a try you can read, and post if it is right.';
+
+/** A bot in shadow's runs on this computer, for its card and its page: "3 runs in shadow on this computer". */
+export const shadowRunsWords = (n: number): string =>
+  n === 0
+    ? 'No run in shadow on this computer yet'
+    : `${plural(n, 'run')} in shadow on this computer`;
+
 /** What bots are, in the one sentence a page with nothing to count yet says. */
 export const BOTS_DO =
   'Bots read new work items, pull requests or failed builds and leave a comment or a fix, on your computer, in your name.';
@@ -107,6 +183,7 @@ export const BOT_CHIP = {
 /** The project's bots in the few words a row of Home's places has room for. */
 export function placeLine(v: BotsView): string {
   if (v.running) return nowLine(v, null).text;
+  if (v.teamPause) return 'Paused for the whole team';
   if (v.off) return 'Switched off here';
   const first = v.bots[0];
   return first ? BOT_CHIP[first.state] : 'None yet';
@@ -223,6 +300,8 @@ export function nowLine(
       sub: 'A bot does one job for the whole team, from the project’s brain.',
       action: { kind: 'add', label: 'Add the Triage bot' },
     };
+  // The team's brake is for every colleague, also one whose computer runs no bots.
+  if (v.teamPause) return teamPauseLine(v.teamPause);
   const waiting =
     team && team.waiting > 0 && team.claims.length === 0
       ? `${plural(team.waiting, 'new item')} ${team.waiting === 1 ? 'waits' : 'wait'}.`
@@ -264,6 +343,12 @@ export function nowLine(
         text: notTested(v),
         sub: 'Bots wait on this computer until a model is tested.',
         action: { kind: 'test-model', label: 'Test the model' },
+      };
+    case 'computer-limit':
+      return {
+        tone: 'warn',
+        text: COMPUTER_LIMIT_LINE,
+        action: { kind: 'change-limit', label: 'Change the limit' },
       };
     case 'limit':
       return {
@@ -377,6 +462,11 @@ export function thisComputer(v: BotsView): { text: string; sub: string } {
         ? 'the project’s brain needs a newer Shellie'
         : 'the project has no brain',
     };
+  if (v.teamPause)
+    return {
+      text: 'Paused for the whole team',
+      sub: 'takes no work until someone resumes',
+    };
   if (v.settings.paused)
     return { text: 'Paused', sub: 'takes no work until you carry on' };
   const sub = [
@@ -478,6 +568,8 @@ export function outcomeWords(r: {
   outcome: BotsView['runs'][number]['outcome'];
   reason: string | null;
   draft?: boolean;
+  /** A run of the bot in shadow. */
+  shadow?: boolean;
   /** The bot is Triage; any other bot reads. */
   triage?: boolean;
 }): string {
@@ -487,7 +579,11 @@ export function outcomeWords(r: {
     case 'posted':
       return 'Posted';
     case 'tried':
-      return r.draft ? 'Tried with a draft' : 'Tried, nothing posted';
+      return r.draft
+        ? 'Tried with a draft'
+        : r.shadow
+          ? 'In shadow, nothing posted'
+          : 'Tried, nothing posted';
     case 'lost-claim':
       return 'Another computer was first';
     case 'stopped':

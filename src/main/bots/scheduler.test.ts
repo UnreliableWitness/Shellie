@@ -63,6 +63,9 @@ describe('whether a bot may start', () => {
     ['off', { settings: on({ enabled: false }) }],
     ['switched-off', { setup: { failures: 5, lastAt: null, off: 'why' } }],
     ['paused', { settings: on({ paused: true }) }],
+    // A pause for the whole team holds whatever this computer's own pause says.
+    ['team-paused', { teamPaused: true }],
+    ['team-paused', { teamPaused: true, settings: on({ paused: true }) }],
     ['no-brain', { hasBrain: false }],
     ['no-bot', { bots: [] }],
     ['no-bot', { settings: on({ off: ['triage'] }) }],
@@ -75,6 +78,9 @@ describe('whether a bot may start', () => {
     ['model-missing', { settings: on({ testedModel: 'other/x' }) }],
     ['model-missing', { modelKnown: false }],
     ['limit', { hasRoom: false }],
+    // The computer's limit for all projects goes before the project's own.
+    ['computer-limit', { computerHasRoom: false }],
+    ['computer-limit', { computerHasRoom: false, hasRoom: false }],
     [
       'backing-off',
       {
@@ -174,6 +180,8 @@ let asked: string[];
 let keeperLooks: { since: string; skip: number[]; staleBefore: string }[];
 let flags: {
   room: boolean;
+  computerRoom: boolean;
+  teamPaused: boolean;
   working: boolean;
   battery: boolean;
   dream: boolean;
@@ -217,6 +225,8 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
     }),
     modelKnown: () => true,
     hasRoom: () => flags.room,
+    computerHasRoom: () => flags.computerRoom,
+    teamPaused: async () => flags.teamPaused,
     agentWorking: () => flags.working,
     onBattery: () => flags.battery,
     dreamRunning: () => flags.dream,
@@ -316,12 +326,115 @@ beforeEach(async () => {
   jobs = [];
   results = [];
   released = [];
-  flags = { room: true, working: false, battery: false, dream: false };
+  flags = {
+    room: true,
+    computerRoom: true,
+    teamPaused: false,
+    working: false,
+    battery: false,
+    dream: false,
+  };
   lookFails = null;
   noted = [];
   runOrder = [];
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+describe('a bot in shadow', () => {
+  /** What the driver keeps of a shadow run: a try, marked. */
+  const kept = async (job: TriageJob) => {
+    await store.start(job.project, {
+      id: `s${job.itemId}-${now}`,
+      botId: job.bot.id,
+      kind: job.bot.kind,
+      itemId: job.itemId,
+      itemTitle: 'x',
+      startedAt: new Date(now).toISOString(),
+      endedAt: new Date(now).toISOString(),
+      outcome: 'tried',
+      reason: null,
+      sessionId: null,
+      model: MODEL,
+      tokens: null,
+      eur: null,
+      report: null,
+      comment: null,
+      notes: [],
+      read: [],
+      posted: false,
+      feedback: null,
+      shadow: true,
+    });
+  };
+  const shadowJobs: TriageJob[] = [];
+  const shadowStart = () =>
+    start({
+      tryItem: async (job) => {
+        shadowJobs.push(job);
+        await kept(job);
+        return { outcome: 'tried', runId: 'try' };
+      },
+    });
+  beforeEach(() => {
+    shadowJobs.length = 0;
+    pages = [{ ok: true, bot: { ...bot, shadow: true } }];
+  });
+
+  it('runs as its try, marked as shadow, with no claim to take over', async () => {
+    candidates = [7];
+    shadowStart();
+    await tick();
+    expect(jobs).toEqual([]);
+    expect(shadowJobs).toHaveLength(1);
+    expect(shadowJobs[0]).toMatchObject({ itemId: 7, shadow: true });
+    expect(shadowJobs[0].takeOver).toBeUndefined();
+  });
+
+  it('never runs twice on the same target here, and at most five times a day', async () => {
+    candidates = [1, 2, 3, 4, 5, 6, 7];
+    shadowStart();
+    for (let i = 0; i < 9; i += 1) {
+      now += LOOK_MS;
+      await tick();
+    }
+    expect(shadowJobs.map((j) => j.itemId)).toEqual([1, 2, 3, 4, 5]);
+    // What it ran on is left out of its own look; with five done today it does not look at all.
+    expect(looks).toHaveLength(5);
+    expect(looks.at(-1)?.exclude).toEqual(expect.arrayContaining([1, 2, 3, 4]));
+    // A new day: the two it has not read yet, and never one it read.
+    now += 24 * 60 * 60_000;
+    for (let i = 0; i < 4; i += 1) {
+      now += LOOK_MS;
+      await tick();
+    }
+    expect(shadowJobs.map((j) => j.itemId)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  });
+
+  it('a Brain keeper in shadow runs as its own shadow run', async () => {
+    const keeperBot = {
+      ...bot,
+      id: 'keeper',
+      name: 'Brain keeper',
+      kind: 'keeper' as const,
+      shadow: true,
+    };
+    pages = [{ ok: true, bot: keeperBot }];
+    settings = {
+      c1: on({ accepted: { keeper: botGrant('keeper') } }),
+    };
+    closed = [9];
+    const shadowKeeperJobs: TriageJob[] = [];
+    start({
+      shadowKeeper: async (job) => {
+        shadowKeeperJobs.push(job);
+        return { outcome: 'tried', runId: 'k' };
+      },
+    });
+    await tick();
+    expect(keeperJobs).toEqual([]);
+    expect(shadowKeeperJobs).toMatchObject([{ itemId: 9, shadow: true }]);
+  });
+});
 
 describe('the bot scheduler', () => {
   it('ticks every 60 s and looks at most every 5 min', async () => {
@@ -373,6 +486,16 @@ describe('the bot scheduler', () => {
       ],
       ['battery', () => (flags.battery = true), () => (flags.battery = false)],
       ['limit', () => (flags.room = false), () => (flags.room = true)],
+      [
+        'computer-limit',
+        () => (flags.computerRoom = false),
+        () => (flags.computerRoom = true),
+      ],
+      [
+        'team-paused',
+        () => (flags.teamPaused = true),
+        () => (flags.teamPaused = false),
+      ],
       [
         'paused',
         () => (settings.c1 = on({ paused: true })),
@@ -672,7 +795,8 @@ describe('the bot scheduler', () => {
     results = [() => new Promise<TriageResult>((resolve) => (done = resolve))];
     const s = start();
     void tick();
-    await new Promise((r) => setTimeout(r, 20));
+    // Until the run has really started: a fixed wait was too short on a loaded machine.
+    await vi.waitFor(() => expect(done).toBeTypeOf('function'), 5000);
     const abort = new AbortController();
     const ask = s.alone('c1', abort, async () => abort.signal.aborted);
     const tried = s.tryItem('c1', 'triage', 9);
@@ -969,6 +1093,36 @@ describe('the bot scheduler', () => {
     await tick();
     expect(s.status('c1').lookFailed).toEqual([]);
     expect(fixJobs.map((j) => j.itemId)).toEqual([buildKey(31)]);
+  });
+  it('a look that left pull request builds alone (the team cannot be read) says why, and runs what it found', async () => {
+    const fixer: BotPage = {
+      id: 'ci-fixer',
+      name: 'CI fixer',
+      kind: 'custom',
+      since: '2026-12-02T00:00:00.000Z',
+      job: 'Fix.',
+      blocks: {
+        starts: 'failed-build',
+        reads: ['build-log', 'repos'],
+        writes: ['fix'],
+        tags: [],
+        creature: 'shrimp',
+      },
+    };
+    pages = [{ ok: true, bot: fixer }];
+    settings.c1 = on({ accepted: { 'ci-fixer': botGrant(fixer) } });
+    const s = start({
+      fixLook: async () => ({
+        found: [{ itemId: buildKey(32), takeOver: false }],
+        note: 'the team’s members could not be read',
+      }),
+    });
+    await tick();
+    expect(fixJobs.map((j) => j.itemId)).toEqual([buildKey(32)]);
+    expect(s.status('c1').lookFailed).toEqual([
+      { id: 'ci-fixer', reason: 'the team’s members could not be read' },
+    ]);
+    expect(store.setup('c1').failures).toBe(0);
   });
   it('when every bot’s look fails, it counts as before', async () => {
     lookFails = new Error('offline');

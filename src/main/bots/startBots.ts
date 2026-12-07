@@ -6,6 +6,7 @@ import {
   botAgentOf,
   botsOf,
   claudeModelOf,
+  computerLimitOf,
   type BotsAll,
   type BotsSettings,
 } from '../../shared/bots';
@@ -35,9 +36,15 @@ import {
   type CustomDeps,
 } from './custom/custom';
 import { BotCallFailed } from './opencodeBot';
-import { keeperItem, lookClosed, type KeeperDeps } from './keeper/keeper';
+import {
+  keeperItem,
+  lookClosed,
+  shadowKeeper,
+  type KeeperDeps,
+} from './keeper/keeper';
 import { noteRun, readKeeper } from './keeper/store';
 import { listBots } from './pages';
+import { readTeamPause } from './teamPause';
 import { lookPrs, postPrTry, prItem, tryPr, type PrDeps } from './pr/pr';
 import { preparePr } from './pr/prepare';
 import { discardFix, openFix, pushFix, type Acted } from './fix/act';
@@ -120,6 +127,8 @@ export type StartBotsDeps = {
   claudeBase?: string;
   /** A line of a run's output, as the agent prints it. */
   onLine?: (project: string, runId: string, line: string) => void;
+  /** The identity ids of the project's team members (cached); throws when they cannot be read. */
+  teamMembers?: (connectionId: string) => Promise<Set<string>>;
   every?: (ms: number, fn: () => Promise<void>) => () => void;
 };
 
@@ -155,6 +164,10 @@ export async function startBots(d: StartBotsDeps): Promise<
       return s.enabled ? s.limit : null;
     },
     reported: (project, day) => d.store.reportedOn(project, day),
+    computer: {
+      projects: () => Object.keys(d.settings.get().bots.projects),
+      perDay: () => computerLimitOf(d.settings.get().bots),
+    },
     now: Date.now,
   });
   const logs = createRunLogs(botsDirOf(d.userData));
@@ -219,6 +232,14 @@ export async function startBots(d: StartBotsDeps): Promise<
           const r = await withCeiling({
             // The limit as it is set, also for a try on a computer whose bots are not switched on.
             room: roomLeft(settingsOf(project).limit, limit.usage(project)),
+            // And this computer's limit for all projects, which every run and try is held to as well.
+            computer: (() => {
+              const c = limit.computerUsage();
+              return {
+                kind: 'tokens' as const,
+                left: Math.max(0, c.perDay - c.tokens),
+              };
+            })(),
             signal: o.signal,
             used: () => using ?? limit.between(project, since, Date.now()),
             run: (signal) =>
@@ -383,6 +404,11 @@ export async function startBots(d: StartBotsDeps): Promise<
         ),
       collect: (o) => collectFix({ git: d.git }, o),
       person: conn.user ?? 'Shellie',
+      // Not wired: no pull request's build is taken, as when the list cannot be read.
+      members: () =>
+        d.teamMembers
+          ? d.teamMembers(project)
+          : Promise.reject(new Error('The team’s members are not read here')),
     };
   };
 
@@ -429,6 +455,8 @@ export async function startBots(d: StartBotsDeps): Promise<
         : null;
     },
     listBots: (brainDir) => listBots(d.git, brainDir),
+    teamPaused: async (brainDir) =>
+      (await readTeamPause(d.git, brainDir)) !== null,
     tracker,
     modelKnown: (model) => {
       // Claude Code's three are always there; whether Claude Code itself is shows when a run starts.
@@ -439,11 +467,13 @@ export async function startBots(d: StartBotsDeps): Promise<
       return list?.includes(model) ?? false;
     },
     hasRoom: (project) => limit.hasRoom(project),
+    computerHasRoom: () => limit.computerHasRoom(),
     agentWorking: d.agentWorking,
     onBattery: d.onBattery,
     dreamRunning: d.dreamRunning,
     triage: (job) => triageItem(triageDeps(job.project), job),
     keeper: (job) => keeperItem(keeperDeps(job.project), job),
+    shadowKeeper: (job) => shadowKeeper(keeperDeps(job.project), job),
     keeperLook: (o) => lookClosed(keeperDeps(o.project), o),
     custom: (job) => customItem(customDeps(job.project), job),
     tryCustom: (job) => tryCustom(customDeps(job.project), job),

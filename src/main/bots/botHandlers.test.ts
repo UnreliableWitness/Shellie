@@ -465,6 +465,185 @@ describe('switching on', () => {
   });
 });
 
+describe('what the team’s bots did this week', () => {
+  it('is read from Azure DevOps when asked, and kept for five minutes', async () => {
+    await h()['bot:add'](P);
+    let reads = 0;
+    const real = deps().tracker(P)!;
+    const tracker = () =>
+      Object.assign(Object.create(real) as typeof real, {
+        openPullRequests: async () => [],
+        closedPullRequests: async () => [],
+        markedItems: async () => {
+          reads += 1;
+          return [];
+        },
+      });
+    let now = NOW;
+    const handlers = h({ tracker, now: () => now });
+    expect(await handlers['bot:teamWeek'](P)).toEqual({
+      did: [],
+      unread: [],
+      readAt: new Date(NOW).toISOString(),
+    });
+    now += 4 * 60_000;
+    await handlers['bot:teamWeek'](P);
+    expect(reads).toBe(1);
+    now += 2 * 60_000;
+    await handlers['bot:teamWeek'](P);
+    expect(reads).toBe(2);
+  });
+});
+
+describe('shadow', () => {
+  it('a bot new to the crew starts in shadow; Go live and back are page changes nobody ticks again for', async () => {
+    set({ enabled: true, accepted: { 'scope-guard': 'x' } });
+    await h()['bot:add'](P, 'scope-guard');
+    const added = page('scope-guard');
+    expect(added).toMatchObject({ ok: true, bot: { shadow: true } });
+    // The colleague ticks it once, in shadow.
+    if (!added.ok) throw new Error('unreadable');
+    set({
+      accepted: { 'scope-guard': botGrant(added.bot) },
+      acceptedSince: { 'scope-guard': added.bot.since },
+    });
+    expect((await h()['bot:get'](P)).bots[0].state).toBe('on');
+    sent = [];
+    await h()['bot:shadow'](P, 'scope-guard', false);
+    expect(page('scope-guard')).toEqual({
+      ok: true,
+      bot: expect.not.objectContaining({ shadow: true }),
+    });
+    expect(git(brain!, 'log', '-1', '--format=%s').trim()).toBe(
+      'Brain: bot scope-guard',
+    );
+    expect(sent).toEqual(['b1']);
+    // Live now, and still on here: no tick asked again.
+    expect((await h()['bot:get'](P)).bots[0].state).toBe('on');
+    await h()['bot:shadow'](P, 'scope-guard', true);
+    expect(page('scope-guard')).toMatchObject({
+      ok: true,
+      bot: { shadow: true },
+    });
+    await expect(h()['bot:shadow'](P, 'gone', false)).rejects.toThrow(
+      'That bot is not in the brain',
+    );
+  });
+
+  it('shadow runs are counted on the card and marked in the runs; a shadow fix stays off the waiting list', async () => {
+    await h()['bot:add'](P, 'ci-fixer');
+    const fix = {
+      buildId: 31,
+      buildNumber: '20261206.31',
+      pipeline: 'CI',
+      repo: 'api',
+      repoId: 'r1',
+      branch: 'main',
+      prId: null,
+      url: 'https://ado.example/build/31',
+      step: 'Run tests',
+      why: 'It tried twice.',
+      base: 'a'.repeat(40),
+      commit: 'b'.repeat(40),
+      files: ['upload.ts'],
+      left: [],
+      diff: '+x',
+      state: 'waiting' as const,
+    };
+    await store.start(
+      P,
+      run({
+        id: 'sh',
+        kind: 'custom',
+        botId: 'ci-fixer',
+        itemId: buildKey(31),
+        itemTitle: 'CI 20261206.31 on main',
+        outcome: 'tried',
+        comment: null,
+        shadow: true,
+        fix,
+      } as never),
+    );
+    const v = await h()['bot:get'](P);
+    expect(v.bots.find((b) => b.bot.id === 'ci-fixer')?.shadowRuns).toBe(1);
+    expect(v.runs[0]).toMatchObject({ id: 'sh', shadow: true });
+    expect(v.fixes).toEqual([]);
+  });
+});
+
+describe('the pause for the whole team', () => {
+  it('a colleague pauses with a reason: the brain has it, the view says who, and this computer’s run stops', async () => {
+    set({ enabled: true, accepted: { triage: botGrant('triage') } });
+    await h()['bot:add'](P);
+    sent = [];
+    scheduler.s.now = { project: P, itemId: 12, runId: null };
+    await h()['bot:teamPause'](P, { reason: 'The reviewer posts twice' });
+    expect(sent).toEqual(['b1']);
+    expect(scheduler.s.stopped).toBe(1);
+    expect(git(brain!, 'log', '-1', '--format=%s').trim()).toBe(
+      'Brain: bot pause for the whole team',
+    );
+    expect((await h()['bot:get'](P)).teamPause).toEqual({
+      by: 'Dries Hoebeke',
+      at: new Date(NOW).toISOString(),
+      reason: 'The reviewer posts twice',
+      me: true,
+    });
+    // Another computer reads the same pause as someone else's.
+    expect(
+      (await h({ installId: 'install-anna' })['bot:get'](P)).teamPause?.me,
+    ).toBe(false);
+    await h()['bot:teamPause'](P, null);
+    expect((await h()['bot:get'](P)).teamPause).toBeNull();
+    expect(sent).toEqual(['b1', 'b1']);
+  });
+
+  it('a try by the person goes on, and a project without a brain cannot be paused', async () => {
+    set({ enabled: true, accepted: { triage: botGrant('triage') } });
+    await h()['bot:add'](P);
+    const handlers = h();
+    scheduler.s.now = { project: P, itemId: 12, runId: null };
+    // The try was asked here: the view calls it a try.
+    scheduler.s.endTry = null;
+    tested();
+    await handlers['bot:try'](P, 'triage', 12);
+    await handlers['bot:teamPause'](P, { reason: null });
+    expect(scheduler.s.stopped).toBe(0);
+    brain = null;
+    await expect(h()['bot:teamPause'](P, null)).rejects.toThrow(
+      'This project has no brain yet',
+    );
+  });
+});
+
+describe('this computer’s limit for all projects', () => {
+  it('is in the view with today’s use over every project, and saved for the computer, not a project', async () => {
+    let saved: number[] = [];
+    const handlers = h({
+      computerTokens: () => 640_000,
+      saveComputerLimit: async (perDay) => {
+        saved.push(perDay);
+        all = { ...all, computerLimit: perDay };
+      },
+    });
+    expect((await handlers['bot:get'](P)).computer).toEqual({
+      tokens: 640_000,
+      perDay: 1_000_000,
+    });
+    expect(await handlers['bot:computerLimit'](2_000_000)).toBe(2_000_000);
+    expect(saved).toEqual([2_000_000]);
+    expect((await handlers['bot:get'](P)).computer.perDay).toBe(2_000_000);
+    // A project's own settings are left as they were.
+    expect(botsOf(all, P).limit).toEqual({ kind: 'tokens', perDay: 500_000 });
+    saved = [];
+    for (const bad of [0, -5, 1.5, Number.NaN, '9' as unknown as number])
+      await expect(handlers['bot:computerLimit'](bad)).rejects.toThrow(
+        'Use a whole number of tokens above zero',
+      );
+    expect(saved).toEqual([]);
+  });
+});
+
 describe('the model test', () => {
   it('saves the model as chosen and tested, and clears a switch-off', async () => {
     await store.switchOff(P, 'another model answered');
@@ -1083,18 +1262,27 @@ describe('the Brain keeper on the screens', () => {
       repoId: 'r1',
       branch,
       commit: 'a'.repeat(40),
-      prId: null,
+      prId: null as number | null,
+      prAuthorId: null as string | null,
       finishedAt: '2026-12-06T11:00:00Z',
       url: `https://ado.example/build/${id}`,
     });
     const tracker = () =>
       Object.assign(Object.create(real) as typeof real, {
-        failedBuilds: async () => [failed(31, 'main'), failed(32, 'feature/x')],
+        failedBuilds: async () => [
+          failed(31, 'main'),
+          failed(32, 'feature/x'),
+          // A pull request by someone outside the team: a try may take it, a real run would not.
+          { ...failed(33, 'theirs'), prId: 12, prAuthorId: 'id-of-stranger' },
+        ],
         refsUnder: async () => [
           buildMark('ci-fixer', 31).replace(/^refs\//, ''),
         ],
       });
-    const items = h({ tracker })['bot:items'];
+    const items = h({
+      tracker,
+      teamMembers: async () => new Set(['id-of-ada']),
+    })['bot:items'];
     expect(await items(P, '', 'ci-fixer')).toEqual([
       expect.objectContaining({
         id: buildKey(31),
@@ -1103,7 +1291,9 @@ describe('the Brain keeper on the screens', () => {
         state: 'triaged',
       }),
       expect.objectContaining({ id: buildKey(32), state: 'new' }),
+      expect.objectContaining({ id: buildKey(33), notTeam: true }),
     ]);
+    expect((await items(P, '', 'ci-fixer'))[1]).not.toHaveProperty('notTeam');
     expect((await items(P, 'feature', 'ci-fixer')).map((i) => i.id)).toEqual([
       buildKey(32),
     ]);

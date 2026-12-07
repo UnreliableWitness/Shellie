@@ -296,6 +296,7 @@ describe.skipIf(!MODEL)('a real CI fixer run', () => {
           newId: () => 'real-fix-1',
           onLine: (_id, line) => lines.push(line),
           person: 'the owner',
+          members: async () => new Set(await tracker.teamMemberIds(PROJECT)),
         };
         const about = { project: 'real', adoProject: PROJECT, bot, skip: [] };
         const all = await tracker.failedBuilds(PROJECT, since);
@@ -316,7 +317,7 @@ describe.skipIf(!MODEL)('a real CI fixer run', () => {
               2,
             ),
           );
-        expect(found.map((f) => f.itemId)).toContain(buildKey(first.id));
+        expect(found.found.map((f) => f.itemId)).toContain(buildKey(first.id));
         marks.push(buildMark(bot.id, first.id));
         const result = await fixItem(deps, {
           project: 'real',
@@ -363,7 +364,9 @@ describe.skipIf(!MODEL)('a real CI fixer run', () => {
         expect(result.outcome).toBe('posted');
         expect(run?.fix).toMatchObject({ state: 'waiting', base: head });
         // The build is done for every computer, and nothing left this one.
-        expect(again.map((f) => f.itemId)).not.toContain(buildKey(first.id));
+        expect(again.found.map((f) => f.itemId)).not.toContain(
+          buildKey(first.id),
+        );
         expect(remoteBefore).toBe(head);
 
         // The colleague's git signs in by itself; this temp clone's does not, so the push gets the token as the

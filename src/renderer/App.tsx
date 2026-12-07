@@ -32,6 +32,7 @@ import { BotMakeScreen } from './screens/BotMakeScreen';
 import { BotScreen } from './screens/BotScreen';
 import { NEW_BOT } from '../shared/bots';
 import { BotSetupScreen } from './screens/BotSetupScreen';
+import { BotTeamWeekScreen } from './screens/BotTeamWeekScreen';
 import { BotsScreen } from './screens/BotsScreen';
 import { BotTryScreen } from './screens/BotTryScreen';
 import { HomeScreen } from './screens/HomeScreen';
@@ -94,6 +95,8 @@ function Page() {
       );
     case 'bot-setup':
       return <BotSetupScreen />;
+    case 'bot-team':
+      return <BotTeamWeekScreen />;
     case 'sprint':
       return <SprintScreen />;
     case 'week':

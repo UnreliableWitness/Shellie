@@ -12,6 +12,8 @@ import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
 import { KEEPER_SAID, KeeperWaiting } from '../components/bots/KeeperCards';
 import {
   BOT_CHIP,
+  SHADOW_SAYS,
+  shadowRunsWords,
   customSaid,
   weekDone,
   outcomeWords,
@@ -68,8 +70,9 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
         <div className="bot-rail-row">
           <span className="bot-rail-label">Starts when</span>
           <span>
-            A build of a pull request or of a main branch in {view.project}{' '}
-            fails, and no newer build of it is there.
+            A build of a main branch in {view.project}, or of a pull request by
+            a member of the project&rsquo;s team, fails, and no newer build of
+            it is there.
           </span>
         </div>
         <div className="bot-rail-row">
@@ -98,6 +101,10 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
           <span>Change the pipeline, hooks or an agent’s settings</span>
           <span>Run commands, tests or the build, or use the web</span>
           <span>Fix a build twice, or a branch more than twice a day</span>
+          <span>
+            Act on a pull request by someone outside the project&rsquo;s team in
+            Azure DevOps: its author controls the code and the log
+          </span>
         </div>
         <div className="bot-rail-row">
           <span className="bot-rail-label">The fix waits</span>
@@ -110,7 +117,8 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
           <span className="bot-rail-label">Runs where</span>
           <span>
             On a computer that has the build’s repository in Shellie, with a
-            token that can read builds (Build: Read)
+            token that can read builds and the project&rsquo;s teams (Build:
+            Read, Project and Team: Read)
           </span>
         </div>
       </>
@@ -251,6 +259,8 @@ export function BotScreen({ botId }: { botId: string }) {
   const { run, busy, error, setError } = useBotActions(project);
   const [draft, setDraft] = useState<string | null>(null);
   const [ticked, setTicked] = useState(false);
+  /** "Go live" asks once more: it makes the bot post for the whole team. */
+  const [goingLive, setGoingLive] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const jobText = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -313,11 +323,14 @@ export function BotScreen({ botId }: { botId: string }) {
           </>
         }
         after={
-          <span
-            className={`tag ${card.state === 'on' ? 'tag-green' : card.state === 'needs-tick' ? 'tag-warn' : 'tag-muted'}`}
-          >
-            {BOT_CHIP[card.state]}
-          </span>
+          <>
+            <span
+              className={`tag ${card.state === 'on' ? 'tag-green' : card.state === 'needs-tick' ? 'tag-warn' : 'tag-muted'}`}
+            >
+              {BOT_CHIP[card.state]}
+            </span>
+            {b.shadow && <span className="tag tag-muted">In shadow</span>}
+          </>
         }
         commands={
           <>
@@ -419,6 +432,8 @@ export function BotScreen({ botId }: { botId: string }) {
                     : 'A colleague added it, or it may now write more or reach back to older work.'}{' '}
                   On this computer it runs only after you have read what it may
                   do (May read, May write, Cannot).
+                  {b.shadow &&
+                    ' It is in shadow: it posts nothing until someone says Go live.'}
                   {view.bots.some(
                     (x) => x.bot.id !== b.id && x.state === 'on',
                   ) && ' The other bots keep running meanwhile.'}
@@ -576,6 +591,80 @@ export function BotScreen({ botId }: { botId: string }) {
           </div>
           <aside className="card bot-rail" aria-label="What it may do">
             <BotMay view={view} card={card} />
+            {/* Shadow or live is the team's, on the bot's page: one place to change it, either way. */}
+            <div className="bot-rail-row" aria-label="Shadow">
+              <span className="bot-rail-label">
+                {b.shadow ? 'In shadow' : 'Live'}
+              </span>
+              {b.shadow ? (
+                <>
+                  <span>{SHADOW_SAYS}</span>
+                  <span className="muted small">
+                    {shadowRunsWords(card.shadowRuns)}
+                  </span>
+                  {goingLive ? (
+                    <span
+                      className="bot-confirm"
+                      role="group"
+                      aria-label="Go live for the whole team"
+                    >
+                      <span>Go live for the whole team?</span>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={busy}
+                        onClick={() =>
+                          void run(() =>
+                            api().invoke('bot:shadow', project, b.id, false),
+                          ).then(() => setGoingLive(false))
+                        }
+                      >
+                        Go live
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => setGoingLive(false)}
+                      >
+                        Cancel
+                      </button>
+                    </span>
+                  ) : (
+                    <span>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => setGoingLive(true)}
+                      >
+                        Go live
+                      </button>
+                    </span>
+                  )}
+                  <span className="muted small">
+                    For the whole team: it then posts what it finds. Nobody
+                    ticks again.
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span>It posts what it finds.</span>
+                  <span>
+                    <button
+                      type="button"
+                      className="link"
+                      disabled={busy}
+                      onClick={() =>
+                        void run(() =>
+                          api().invoke('bot:shadow', project, b.id, true),
+                        )
+                      }
+                    >
+                      Put it back in shadow
+                    </button>
+                  </span>
+                </>
+              )}
+            </div>
             <div className="bot-rail-row">
               <span className="bot-rail-label">
                 This week, on this computer

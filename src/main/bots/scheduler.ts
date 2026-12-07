@@ -10,6 +10,7 @@ import {
   type BotsAll,
   type BotsSettings,
 } from '../../shared/bots';
+import { SHADOW_PER_DAY } from '../../shared/bots';
 import { BOT_TAGS, customTags } from '../../shared/botTags';
 import type { Tracker } from '../trackers/Tracker';
 import type { BotStore } from './BotStore';
@@ -34,12 +35,16 @@ export type { BotWait };
 export type BotFacts = {
   settings: BotsSettings;
   setup: { failures: number; lastAt: string | null; off: string | null };
+  /** A colleague paused the bots for the whole team (the brain's pause file). */
+  teamPaused?: boolean;
   hasBrain: boolean;
   /** The bot pages of the brain that could be read. */
   bots: BotPage[];
   /** OpenCode still lists the chosen model. */
   modelKnown: boolean;
   hasRoom: boolean;
+  /** This computer's limit for all projects is not reached (true when left out). */
+  computerHasRoom?: boolean;
   agentWorking: boolean;
   onBattery: boolean;
   dreamRunning: boolean;
@@ -52,6 +57,8 @@ export function nextStep(f: BotFacts): { run: BotPage[] } | { wait: BotWait } {
   const s = f.settings;
   if (!s.enabled) return { wait: 'off' };
   if (f.setup.off !== null) return { wait: 'switched-off' };
+  // The team's brake, from this computer's copy of the brain: no bot starts on any computer that has it.
+  if (f.teamPaused) return { wait: 'team-paused' };
   if (s.paused) return { wait: 'paused' };
   if (!f.hasBrain) return { wait: 'no-brain' };
   const on = f.bots.filter((b) => !s.off.includes(b.id));
@@ -63,6 +70,8 @@ export function nextStep(f: BotFacts): { run: BotPage[] } | { wait: BotWait } {
   if (mine.length === 0) return { wait: 'needs-tick' };
   if (!s.model || s.testedModel !== s.model || !f.modelKnown)
     return { wait: 'model-missing' };
+  // The computer's limit over all projects stops every bot here, whatever the project's own limit says.
+  if (f.computerHasRoom === false) return { wait: 'computer-limit' };
   if (!f.hasRoom) return { wait: 'limit' };
   if (
     f.setup.failures >= SETUP_BACKOFF_AFTER &&
@@ -95,6 +104,8 @@ export type BotSchedulerDeps = {
     connectionId: string,
   ) => { adoProject: string; brainDir: string | null } | null;
   listBots: (brainDir: string) => Promise<BotPageRead[]>;
+  /** Whether the brain holds a pause for the whole team. */
+  teamPaused?: (brainDir: string) => Promise<boolean>;
   tracker: (
     connectionId: string,
   ) => Pick<
@@ -106,12 +117,16 @@ export type BotSchedulerDeps = {
   > | null;
   modelKnown: (model: string) => boolean;
   hasRoom: (connectionId: string) => boolean;
+  /** This computer's limit for all projects is not reached yet. */
+  computerHasRoom?: () => boolean;
   agentWorking: () => boolean;
   onBattery: () => boolean;
   dreamRunning: () => boolean;
   triage: (job: BotJob) => Promise<BotResult>;
   /** One Brain keeper run, and its look: the closed items worth one. */
   keeper: (job: BotJob) => Promise<BotResult>;
+  /** A Brain keeper's run in shadow: proposes nothing. Other bots in shadow run as their try. */
+  shadowKeeper?: (job: BotJob) => Promise<BotResult>;
   keeperLook: (o: {
     project: string;
     adoProject: string;
@@ -135,12 +150,16 @@ export type BotSchedulerDeps = {
   /** The same three for a bot that starts on a failed build. */
   fix: (job: BotJob) => Promise<BotResult>;
   tryFix: (job: BotJob) => Promise<BotResult>;
+  /** The failed builds to run on; with `note` when it left some alone for a reason worth saying (fail closed). */
   fixLook: (o: {
     project: string;
     adoProject: string;
     bot: BotPage;
     skip: number[];
-  }) => Promise<{ itemId: number; takeOver: boolean }[]>;
+  }) => Promise<
+    | { itemId: number; takeOver: boolean }[]
+    | { found: { itemId: number; takeOver: boolean }[]; note?: string }
+  >;
   releaseOwnClaims: (o: {
     project: string;
     adoProject: string;
@@ -155,6 +174,33 @@ export type BotSchedulerDeps = {
 };
 
 type Queued = { itemId: number; takeOver: boolean; botId: string };
+
+/** Local midnight before `now`: a shadow bot's runs are counted per day as the person lives it. */
+const dayStart = (now: number): number => {
+  const d = new Date(now);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+
+/**
+ * What a bot in shadow already did on this computer: the targets it ran on (never run twice here, as no claim in
+ * Azure DevOps keeps another run off them) and how many runs it had today.
+ */
+export function shadowDone(
+  store: Pick<BotStore, 'runs'>,
+  project: string,
+  botId: string,
+  now: number,
+): { targets: number[]; today: number } {
+  const mine = store
+    .runs(project)
+    .filter((r) => r.shadow === true && r.botId === botId);
+  const from = dayStart(now);
+  return {
+    targets: [...new Set(mine.map((r) => r.itemId))],
+    today: mine.filter((r) => Date.parse(r.startedAt) >= from).length,
+  };
+}
 
 /** Whether the bot starts on a pull request: its work is then pull requests, kept under `prKey`. */
 const onPr = (bot: Pick<BotPage, 'kind' | 'blocks'>): boolean =>
@@ -250,6 +296,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     tracker: NonNullable<ReturnType<BotSchedulerDeps['tracker']>>,
     skip: number[],
     staleBefore: string,
+    /** Why the look left some of the bot's work alone, shown with the bot like a look that failed. */
+    note: (why: string) => void = () => undefined,
   ): Promise<Queued[]> {
     const mine = (found: { itemId: number; takeOver: boolean }[]) =>
       found.map((q) => ({ ...q, botId: bot.id }));
@@ -263,8 +311,12 @@ export function startBotScheduler(d: BotSchedulerDeps) {
           staleBefore,
         }),
       );
-    if (onBuild(bot))
-      return mine(await d.fixLook({ project, adoProject, bot, skip }));
+    if (onBuild(bot)) {
+      const looked = await d.fixLook({ project, adoProject, bot, skip });
+      if (Array.isArray(looked)) return mine(looked);
+      if (looked.note) note(looked.note);
+      return mine(looked.found);
+    }
     if (onPr(bot))
       return mine(await d.prLook({ project, adoProject, bot, skip }));
     // Triage's tags, or the bot's own; new items, or closed ones for a bot that starts there.
@@ -307,10 +359,15 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     const step = nextStep({
       settings: s,
       setup: d.store.setup(project),
+      teamPaused:
+        info.brainDir !== null && d.teamPaused
+          ? await d.teamPaused(info.brainDir)
+          : false,
       hasBrain: info.brainDir !== null,
       bots,
       modelKnown: s.model !== null && d.modelKnown(s.model),
       hasRoom: d.hasRoom(project),
+      computerHasRoom: d.computerHasRoom?.() ?? true,
       agentWorking: d.agentWorking(),
       onBattery: d.onBattery(),
       dreamRunning: d.dreamRunning(),
@@ -346,6 +403,11 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       const failedLooks = new Map<string, string>();
       let firstError: unknown = null;
       for (const bot of step.run) {
+        // A bot in shadow looks only while it has runs left today, and never at what it ran on here.
+        const shadow = bot.shadow
+          ? shadowDone(d.store, project, bot.id, now)
+          : null;
+        if (shadow && shadow.today >= SHADOW_PER_DAY) continue;
         try {
           lists.push(
             await lookFor(
@@ -353,8 +415,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
               bot,
               info.adoProject,
               tracker,
-              skip,
+              shadow ? [...new Set([...skip, ...shadow.targets])] : skip,
               staleBefore,
+              (why) => failedLooks.set(bot.id, why),
             ),
           );
         } catch (e) {
@@ -374,9 +437,16 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       // only failures in a row may hold the project back.
       if (lookFailed.delete(project)) await d.store.setupOk(project);
     }
-    // An item of a bot that left the brain, or was switched off here, since the look is dropped.
-    while (queue.length > 0 && !step.run.some((b) => b.id === queue[0].botId))
-      queue.shift();
+    // An item of a bot that left the brain, or was switched off here, since the look is dropped; so is one of a bot
+    // in shadow that ran on it since, or has no runs left today.
+    const blocked = (q: Queued): boolean => {
+      const b = step.run.find((x) => x.id === q.botId);
+      if (!b) return true;
+      if (!b.shadow) return false;
+      const done = shadowDone(d.store, project, b.id, now);
+      return done.today >= SHADOW_PER_DAY || done.targets.includes(q.itemId);
+    };
+    while (queue.length > 0 && blocked(queue[0])) queue.shift();
     const next = queue.shift();
     queues.set(project, queue);
     const bot = step.run.find((b) => b.id === next?.botId);
@@ -390,8 +460,19 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     setStatus(project, { wait: 'running', broken });
     let result: BotResult;
     try {
-      result = await (
-        bot.kind === 'keeper'
+      // A bot in shadow runs as its try: no claim, nothing written to Azure DevOps or the brain.
+      const shadowRun = bot.shadow === true;
+      const run = shadowRun
+        ? bot.kind === 'keeper'
+          ? d.shadowKeeper
+          : onPr(bot)
+            ? d.tryPr
+            : onBuild(bot)
+              ? d.tryFix
+              : bot.kind === 'custom'
+                ? d.tryCustom
+                : d.tryItem
+        : bot.kind === 'keeper'
           ? d.keeper
           : onPr(bot)
             ? d.pr
@@ -399,15 +480,16 @@ export function startBotScheduler(d: BotSchedulerDeps) {
               ? d.fix
               : bot.kind === 'custom'
                 ? d.custom
-                : d.triage
-      )({
+                : d.triage;
+      if (!run) throw new Error('This bot cannot run in shadow here');
+      result = await run({
         project,
         adoProject: info.adoProject,
         bot,
         itemId: next.itemId,
         model: s.model as string,
         signal: abort.signal,
-        takeOver: next.takeOver,
+        ...(shadowRun ? { shadow: true } : { takeOver: next.takeOver }),
       });
     } catch (e) {
       // Thrown before the run could end itself (a claim or a mark the server refused): a setup failure on this
@@ -421,7 +503,11 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     } finally {
       current = null;
     }
-    if (result.outcome === 'posted') await d.store.setupOk(project);
+    if (
+      result.outcome === 'posted' ||
+      (bot.shadow === true && result.outcome === 'tried')
+    )
+      await d.store.setupOk(project);
     if (result.outcome === 'failed' && result.kind === 'setup') {
       // What is wrong is not the item: the others would fail the same way.
       queues.set(project, []);

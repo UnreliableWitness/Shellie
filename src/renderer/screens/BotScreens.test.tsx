@@ -3,7 +3,12 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { botGrant, botSeen, defaultBots, NEW_BOT } from '../../shared/bots';
 import type { BotAskRow } from '../../shared/botAsk';
-import type { BotPick, BotsView, BotTeam } from '../../shared/botView';
+import type {
+  BotPick,
+  BotsView,
+  BotTeam,
+  BotTeamWeek,
+} from '../../shared/botView';
 import { buildKey } from '../../shared/botFix';
 import { prKey } from '../../shared/botPr';
 import { useStore } from '../store';
@@ -34,6 +39,7 @@ import { BotScreen } from './BotScreen';
 import { BotSetupScreen } from './BotSetupScreen';
 import { BotsScreen, weekDays } from './BotsScreen';
 import { BotTryScreen, pickNote } from './BotTryScreen';
+import { BotTeamWeekScreen } from './BotTeamWeekScreen';
 import { BotsBand } from './project/BotsBand';
 
 const P = PROJECT_ID;
@@ -321,6 +327,147 @@ describe('the Bots page', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('at this computer’s limit for all projects: one line in the strip, and the tile shows both limits', async () => {
+    open(
+      botsView({
+        wait: 'computer-limit',
+        computer: { tokens: 1_004_000, perDay: 1_000_000 },
+      }),
+    );
+    render(<BotsScreen />);
+    expect(
+      await screen.findByText(
+        'This computer reached its daily limit for all projects. The bots start again tomorrow.',
+      ),
+    ).toBeVisible();
+    expect(screen.getByText('41 200 of 500 000 tokens · €0.15')).toBeVisible();
+    expect(
+      screen.getByText(
+        'all projects on this computer: 1 004 000 of 1 000 000 tokens',
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Change the limit' }),
+    ).toBeVisible();
+  });
+
+  it('pauses for the whole team, quietly beside the pause here, with a reason in a line', async () => {
+    const api = open(botsView(), botTeam(), {
+      'bot:teamPause': () => undefined,
+    });
+    render(<BotsScreen />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Pause for the whole team…' }),
+    );
+    const why = screen.getByRole('textbox', {
+      name: 'Why, in a line, if you like. Your colleagues see it.',
+    });
+    await userEvent.type(why, 'The reviewer posts twice');
+    await click('Pause for everyone');
+    expect(callsOf(api.calls, 'bot:teamPause')).toEqual([
+      [{ reason: 'The reviewer posts twice' }],
+    ]);
+    // It sits in the This computer tile, not the header; Escape closes the reason.
+    const header = screen.getByRole('button', {
+      name: 'Change setup',
+    }).parentElement!;
+    expect(
+      within(header).queryByRole('button', {
+        name: 'Pause for the whole team…',
+      }),
+    ).toBeNull();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Pause for the whole team…' }),
+    );
+    expect(
+      screen.getByRole('textbox', { name: /Why, in a line/ }),
+    ).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    expect(
+      screen.queryByRole('region', { name: 'Pause for the whole team' }),
+    ).toBeNull();
+  });
+
+  it('paused for the whole team: who, when and why, and anyone may resume for everyone', async () => {
+    const at = new Date();
+    at.setHours(14, 2, 0, 0);
+    const api = open(
+      botsView({
+        wait: 'team-paused',
+        teamPause: {
+          by: 'Anna Peeters',
+          at: at.toISOString(),
+          reason: 'The reviewer posts twice.',
+          me: false,
+        },
+      }),
+      botTeam(),
+      { 'bot:teamPause': () => undefined },
+    );
+    render(<BotsScreen />);
+    expect(
+      await screen.findByText(
+        'Paused for the whole team by Anna, today 14:02. The reviewer posts twice.',
+      ),
+    ).toBeVisible();
+    expect(screen.getByText('Paused for the whole team')).toBeVisible();
+    // No second way to pause while paused.
+    expect(screen.queryByText('Pause for the whole team…')).toBeNull();
+    await click('Resume for everyone');
+    expect(callsOf(api.calls, 'bot:teamPause')).toEqual([[null]]);
+  });
+
+  it('paused for the whole team on a computer that runs no bots: still said, still resumable', async () => {
+    open(
+      botsOff({
+        teamPause: { by: '', at: '', reason: null, me: false },
+      }),
+    );
+    render(<BotsScreen />);
+    expect(
+      await screen.findByText('Paused for the whole team by a colleague.'),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Resume for everyone' }),
+    ).toBeVisible();
+  });
+
+  it('a bot in shadow: a quiet tag on its card, its shadow runs, and runs marked as such', async () => {
+    open(
+      botsView({
+        bots: [
+          botCard(),
+          guardCard({
+            bot: { ...guardCard().bot, shadow: true },
+            shadowRuns: 2,
+          }),
+        ],
+        runs: [
+          botRow({
+            id: 'sh1',
+            botId: 'scope-guard',
+            outcome: 'tried',
+            shadow: true,
+            size: null,
+            risk: null,
+          }),
+        ],
+      }),
+    );
+    render(<BotsScreen />);
+    const crew = await screen.findByRole('region', { name: 'The crew' });
+    expect(within(crew).getByText('In shadow')).toBeVisible();
+    expect(
+      within(crew).getByText('2 runs in shadow on this computer'),
+    ).toBeVisible();
+    const runs = screen.getByRole('region', { name: 'Runs' });
+    expect(within(runs).getByText('In shadow, nothing posted')).toBeVisible();
+    // Nothing of it waits for anyone.
+    expect(
+      screen.queryByRole('region', { name: 'Waiting for you' }),
+    ).toBeNull();
+  });
+
   it('pauses and carries on', async () => {
     const api = open(botsView(), botTeam(), {
       'bot:pause': () => defaultBots(),
@@ -539,6 +686,58 @@ describe('a bot', () => {
     expect(
       within(rail).getByText('5 items triaged · 1 rated high risk'),
     ).toBeVisible();
+  });
+
+  it('in shadow: what that means, its runs here, and Go live for the whole team', async () => {
+    const shadowCard = guardCard({
+      bot: { ...guardCard().bot, shadow: true },
+      shadowRuns: 3,
+    });
+    const api = open(botsView({ bots: [shadowCard] }), botTeam(), {
+      'bot:shadow': () => undefined,
+    });
+    render(<BotScreen botId="scope-guard" />);
+    const rail = await screen.findByRole('complementary', {
+      name: 'What it may do',
+    });
+    expect(
+      within(rail).getByText(
+        'It runs on real work and posts nothing. Each run is kept as a try you can read, and post if it is right.',
+      ),
+    ).toBeVisible();
+    expect(
+      within(rail).getByText('3 runs in shadow on this computer'),
+    ).toBeVisible();
+    expect(screen.getAllByText('In shadow').length).toBeGreaterThan(0);
+    // Two steps: it makes the bot post for everyone.
+    await click('Go live');
+    expect(callsOf(api.calls, 'bot:shadow')).toEqual([]);
+    const ask = screen.getByRole('group', {
+      name: 'Go live for the whole team',
+    });
+    expect(within(ask).getByText('Go live for the whole team?')).toBeVisible();
+    await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    expect(
+      screen.queryByRole('group', { name: 'Go live for the whole team' }),
+    ).toBeNull();
+    await click('Go live');
+    await userEvent.click(
+      within(
+        screen.getByRole('group', { name: 'Go live for the whole team' }),
+      ).getByRole('button', { name: 'Go live' }),
+    );
+    expect(callsOf(api.calls, 'bot:shadow')).toEqual([['scope-guard', false]]);
+  });
+
+  it('a live bot can be put back in shadow from the same place, quietly', async () => {
+    const api = open(botsView({ bots: [guardCard()] }), botTeam(), {
+      'bot:shadow': () => undefined,
+    });
+    render(<BotScreen botId="scope-guard" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Put it back in shadow' }),
+    );
+    expect(callsOf(api.calls, 'bot:shadow')).toEqual([['scope-guard', true]]);
   });
 
   it('edits the job: saved as typed, an empty one refused here', async () => {
@@ -1302,6 +1501,25 @@ describe('switching on', () => {
     ]);
   });
 
+  it('the limit for all projects sits under the project’s own, and is saved for the computer', async () => {
+    const api = setup(botsView(), { 'bot:computerLimit': () => 2_000_000 });
+    render(<BotSetupScreen />);
+    const field = await screen.findByRole('textbox', {
+      name: 'Tokens a day for all projects',
+    });
+    expect(field).toHaveValue('1 000 000');
+    await userEvent.clear(field);
+    await userEvent.type(field, '2000000{Enter}');
+    expect(api.calls.filter((c) => c.channel === 'bot:computerLimit')).toEqual([
+      { channel: 'bot:computerLimit', args: [2_000_000] },
+    ]);
+    await userEvent.clear(field);
+    await userEvent.type(field, 'lots{Enter}');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Use whole numbers, grouped by three digits if at all: 1 000 000.',
+    );
+  });
+
   it('already on: no tick, and a way to switch off', async () => {
     const api = setup(botsView(), { 'bot:switchOff': () => defaultBots() });
     render(<BotSetupScreen />);
@@ -1685,6 +1903,52 @@ describe('one run', () => {
       within(printed).getByText(/--- ended: OpenCode stopped/),
     ).toBeVisible();
     expect(within(printed).getByRole('button', { name: 'Copy' })).toBeVisible();
+  });
+
+  it('a run in shadow says so, and what it would have posted can be posted from its page', async () => {
+    const api = own(botRun({ outcome: 'tried', shadow: true, posted: false }), {
+      'bot:log': () => ({
+        log: 'x',
+        truncated: false,
+        output: null,
+        outFiles: [],
+      }),
+      'bot:postTry': () => ({ ok: true }),
+    });
+    render(<BotRunScreen runId="r1" />);
+    expect(await screen.findByText(/In shadow, nothing posted/)).toBeVisible();
+    expect(screen.getByText('What it would have posted')).toBeVisible();
+    await click('Post it to #417');
+    expect(callsOf(api.calls, 'bot:postTry')).toEqual([['r1']]);
+  });
+
+  it('a fix made in shadow is decided on its own page, not the waiting list', async () => {
+    const api = own(
+      botRun({
+        outcome: 'tried',
+        shadow: true,
+        posted: false,
+        comment: null,
+        report: null,
+        custom: { nothing: false, tags: [] },
+        fix: botFix(),
+        fixDiff: FIX_DIFF,
+      } as never),
+      {
+        'bot:log': () => ({
+          log: 'x',
+          truncated: false,
+          output: null,
+          outFiles: [],
+        }),
+        'bot:fix': () => ({ ok: true }),
+      },
+    );
+    render(<BotRunScreen runId="r1" />);
+    expect(await screen.findByText('The fix it made, in shadow')).toBeVisible();
+    await click('Push to feature/retry-uploads');
+    expect(callsOf(api.calls, 'bot:fix')).toEqual([['r1', 'push']]);
+    expect(screen.queryByRole('button', { name: /Post it to/ })).toBeNull();
   });
 
   it('shows the report as the bot wrote it, valid or not', async () => {
@@ -2592,6 +2856,15 @@ describe('a bot made of blocks', () => {
     expect(
       pickNote({ ...picks[1], id: buildKey(31), type: 'api' }, false),
     ).toBe('api · not read');
+    // A try may take any build; the list says when a real run would not.
+    expect(
+      pickNote(
+        { ...picks[1], id: buildKey(33), type: 'api', notTeam: true },
+        false,
+      ),
+    ).toBe(
+      'api · not read · a real run would skip it: not by a member of the team',
+    );
     expect(
       screen.getByText(/^checked on .* · try it again without posting$/),
     ).toBeVisible();
@@ -2757,7 +3030,12 @@ describe('a bot that starts on a failed build', () => {
     render(<BotScreen botId="ci-fixer" />);
     expect(
       await screen.findByText(
-        /A build of a pull request or of a main branch in .* fails/,
+        /A build of a main branch in .*, or of a pull request by a member of the project’s team, fails/,
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        /Act on a pull request by someone outside the project’s team in Azure DevOps/,
       ),
     ).toBeVisible();
     expect(
@@ -3135,5 +3413,106 @@ describe('making a bot', () => {
     );
     await waitFor(() => expect(tried.length).toBe(1));
     expect(tried[0].slice(0, 3)).toEqual([PROJECT_ID, NEW_BOT, 12]);
+  });
+});
+
+describe('the team this week', () => {
+  const week = (did: BotTeamWeek['did'], unread: string[] = []) => ({
+    did,
+    unread,
+    readAt: '2026-12-07T12:00:00.000Z',
+  });
+
+  it('opens from the team tile', async () => {
+    open(botsView());
+    render(<BotsScreen />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'The team this week' }),
+    );
+    expect(went()).toEqual({ kind: 'bot-team' });
+  });
+
+  it('a list of what the bots did on every computer, with whose computer and a way to open each', async () => {
+    const api = open(
+      botsView({ bots: [botCard(), reviewerCard(), fixerCard()] }),
+      botTeam(),
+      {
+        'bot:teamWeek': () =>
+          week(
+            [
+              {
+                at: '2026-12-06T10:00:00.000Z',
+                botId: 'pr-reviewer',
+                kind: 'reviewed',
+                what: 'pull request 12, version 2: Retry uploads',
+                by: 'Anna Peeters',
+                url: 'https://ado.example/pr/12',
+              },
+              {
+                at: '2026-12-05T10:00:00.000Z',
+                botId: 'ci-fixer',
+                kind: 'build-read',
+                what: 'CI 20261206.3',
+                by: null,
+                url: 'https://ado.example/build/31',
+              },
+              {
+                at: '2026-12-04T10:00:00.000Z',
+                botId: 'triage',
+                kind: 'item-checked',
+                what: '#412: Reorder a past order',
+                by: null,
+                url: null,
+              },
+            ],
+            ['failed builds'],
+          ),
+        'shell:openExternal': () => undefined,
+      },
+    );
+    render(<BotTeamWeekScreen />);
+    expect(
+      await screen.findByText('Read pull request 12, version 2: Retry uploads'),
+    ).toBeVisible();
+    expect(screen.getByText('Anna’s computer')).toBeVisible();
+    expect(
+      screen.getByText('Read the failed build CI 20261206.3'),
+    ).toBeVisible();
+    expect(
+      screen.getByText('Triaged #412: Reorder a past order'),
+    ).toBeVisible();
+    expect(screen.getByText(/Could not read: failed builds\./)).toBeVisible();
+    await userEvent.click(screen.getAllByRole('button', { name: 'Open' })[0]);
+    expect(api.calls.filter((c) => c.channel === 'shell:openExternal')).toEqual(
+      [{ channel: 'shell:openExternal', args: ['https://ado.example/pr/12'] }],
+    );
+    // Asked once, when the page opened.
+    expect(callsOf(api.calls, 'bot:teamWeek')).toEqual([[]]);
+  });
+
+  it('nothing this week, and Azure DevOps that cannot be asked', async () => {
+    open(botsView(), botTeam(), { 'bot:teamWeek': () => week([]) });
+    const first = render(<BotTeamWeekScreen />);
+    expect(
+      await screen.findByText('The bots did nothing in the last week.'),
+    ).toBeVisible();
+    first.unmount();
+    let fail = true;
+    open(botsView(), botTeam(), {
+      'bot:teamWeek': () => {
+        if (fail)
+          throw new Error('Azure DevOps could not be asked what the bots did');
+        return week([]);
+      },
+    });
+    render(<BotTeamWeekScreen />);
+    expect(
+      await screen.findByText('Could not ask Azure DevOps what the bots did.'),
+    ).toBeVisible();
+    fail = false;
+    await click('Try again');
+    expect(
+      await screen.findByText('The bots did nothing in the last week.'),
+    ).toBeVisible();
   });
 });

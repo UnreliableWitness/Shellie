@@ -17,6 +17,7 @@ import {
 import {
   BOT_CHIP,
   BOTS_DO,
+  computerNearer,
   keeperWeekWords,
   nowLine,
   stripLine,
@@ -27,6 +28,7 @@ import {
   thisComputer,
   usageWords,
   waitingForYou,
+  shadowRunsWords,
   weekCost,
   weekWords,
 } from '../components/bots/botWords';
@@ -209,6 +211,8 @@ export function BotsScreen() {
   const { act, run, busy, error } = useBotActions(project);
   const rows = useMemo(() => (view ? runRows(view, team) : []), [view, team]);
   const [show, setShow] = useState('all');
+  /** The reason being typed for a pause of the whole team; null while that is not asked. */
+  const [pausing, setPausing] = useState<string | null>(null);
   const week = useMemo(
     () => weekDays(view?.runs ?? [], new Date()),
     [view?.runs],
@@ -219,6 +223,12 @@ export function BotsScreen() {
       <BotsLoading title="Bots" failed={failed} retry={retry} before={back} />
     );
   const s = view.settings;
+  const pauseTeam = async () => {
+    if (pausing === null) return;
+    const reason = pausing.trim() || null;
+    if (await run(() => api().invoke('bot:teamPause', project, { reason })))
+      setPausing(null);
+  };
   const waits = waitingForYou(view);
   const now = stripLine(view, team);
   const asks = view.proposals.length + view.questions.length;
@@ -227,10 +237,17 @@ export function BotsScreen() {
   const empty =
     view.running === null &&
     view.runs.length === 0 &&
+    // A pause for the whole team is said to every colleague, with the way to resume.
+    view.teamPause === null &&
     (view.brain === null
       ? !view.brainOutdated && !s.enabled
       : view.bots.length === 0 || !s.enabled);
   const emptyLine = empty ? nowLine(view, team) : null;
+  const canPauseTeam =
+    !empty &&
+    view.brain !== null &&
+    view.bots.length > 0 &&
+    view.teamPause === null;
   // No bot yet, but the crew offers some: the offers are the way on.
   const offersOnly =
     view.brain !== null && view.bots.length === 0 && view.addable.length > 0;
@@ -240,8 +257,11 @@ export function BotsScreen() {
   const weekFailed = week.reduce((n, d) => n + d.failed, 0);
   const weekTop = Math.max(...week.map((d) => d.posted + d.failed));
   const limit = view.usage.limit;
-  const meter =
-    limit.kind === 'tokens' && limit.perDay > 0
+  // This computer's limit for all projects, when it is the nearer one: the tile shows both, the meter that one.
+  const nearer = computerNearer(view);
+  const meter = nearer
+    ? nearer.share
+    : limit.kind === 'tokens' && limit.perDay > 0
       ? view.usage.tokens / limit.perDay
       : null;
   const creatureOf = (botId: string | null) =>
@@ -284,38 +304,42 @@ export function BotsScreen() {
           </span>
         }
         commands={
-          s.enabled ? (
-            <>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => go({ kind: 'bot-setup' })}
-              >
-                Change setup
-              </button>
-              <button
-                type="button"
-                className="btn"
-                disabled={busy}
-                onClick={() =>
-                  void run(() => api().invoke('bot:pause', project, !s.paused))
-                }
-              >
-                {s.paused ? 'Carry on' : 'Pause on this computer'}
-              </button>
-            </>
-          ) : (
-            view.bots.length > 0 &&
-            !empty && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => go({ kind: 'bot-setup' })}
-              >
-                Let this computer run them
-              </button>
-            )
-          )
+          <>
+            {s.enabled ? (
+              <>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => go({ kind: 'bot-setup' })}
+                >
+                  Change setup
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(() =>
+                      api().invoke('bot:pause', project, !s.paused),
+                    )
+                  }
+                >
+                  {s.paused ? 'Carry on' : 'Pause on this computer'}
+                </button>
+              </>
+            ) : (
+              view.bots.length > 0 &&
+              !empty && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => go({ kind: 'bot-setup' })}
+                >
+                  Let this computer run them
+                </button>
+              )
+            )}
+          </>
         }
       />
       <div className="page-body bots-body">
@@ -373,12 +397,77 @@ export function BotsScreen() {
                   </span>
                 )}
                 <span className="muted small">
-                  the bots&rsquo; own limit · dreaming has its own
+                  {nearer
+                    ? nearer.text
+                    : 'the bots’ own limit · dreaming has its own'}
                 </span>
                 <span className="bot-stat-here">
                   <span className="muted small">This computer</span>
                   <span>{here.text}</span>
                   <span className="muted small">{here.sub}</span>
+                  {/* The quieter second choice: any colleague may stop the bots on every computer. */}
+                  {canPauseTeam && pausing === null && (
+                    <button
+                      type="button"
+                      className="link bot-stat-link"
+                      onClick={() => setPausing('')}
+                    >
+                      Pause for the whole team&hellip;
+                    </button>
+                  )}
+                  {pausing !== null && canPauseTeam && (
+                    <section
+                      aria-label="Pause for the whole team"
+                      className="bot-team-pause"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setPausing(null);
+                        }
+                      }}
+                    >
+                      <label htmlFor="bot-team-reason">
+                        Why, in a line, if you like. Your colleagues see it.
+                      </label>
+                      <input
+                        id="bot-team-reason"
+                        // oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by the person, to type the reason
+                        autoFocus
+                        className="field"
+                        maxLength={200}
+                        value={pausing}
+                        onChange={(e) => setPausing(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void pauseTeam();
+                          }
+                        }}
+                      />
+                      <span className="muted small">
+                        No bot runs on any computer until someone resumes them.
+                        A colleague&rsquo;s computer stops when its brain next
+                        syncs, within about 15 minutes. Tries still work.
+                      </span>
+                      <div className="actions">
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          disabled={busy}
+                          onClick={() => void pauseTeam()}
+                        >
+                          Pause for everyone
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => setPausing(null)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </section>
+                  )}
                 </span>
               </div>
               <div className="card bot-stat">
@@ -423,6 +512,17 @@ export function BotsScreen() {
                 <span className="muted small">The team</span>
                 <span className="bot-stat-big">{crew.text}</span>
                 <span className="muted small">{crew.sub}</span>
+                {view.bots.length > 0 && (
+                  <span className="bot-stat-here">
+                    <button
+                      type="button"
+                      className="link bot-stat-link"
+                      onClick={() => go({ kind: 'bot-team' })}
+                    >
+                      The team this week
+                    </button>
+                  </span>
+                )}
               </div>
             </div>
           </section>
@@ -474,6 +574,9 @@ export function BotsScreen() {
                           >
                             {working ? 'Working' : BOT_CHIP[b.state]}
                           </span>
+                          {b.bot.shadow && (
+                            <span className="tag tag-muted">In shadow</span>
+                          )}
                         </span>
                         <span className="muted small">{botDoes(b.bot)}</span>
                       </span>
@@ -491,6 +594,10 @@ export function BotsScreen() {
                       ) : b.lookFailed && b.state === 'on' ? (
                         <span className="text-warn">
                           Cannot look for work: {b.lookFailed}
+                        </span>
+                      ) : b.bot.shadow ? (
+                        <span className="muted">
+                          {shadowRunsWords(b.shadowRuns)}
                         </span>
                       ) : b.state === 'not-on' &&
                         b.week.posted + b.week.failed === 0 ? null : (
@@ -537,7 +644,7 @@ export function BotsScreen() {
                       </button>
                       <span className="muted">
                         For every colleague; each ticks before it runs on their
-                        computer.
+                        computer. It starts in shadow, posting nothing.
                       </span>
                     </span>
                   </div>

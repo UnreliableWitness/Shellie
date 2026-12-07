@@ -70,9 +70,10 @@ import {
   type Bots,
 } from './main/bots/startBots';
 import { createBotHandlers } from './main/bots/botHandlers';
+import { memberCache } from './main/bots/fix/team';
 import { createDraftStore } from './main/bots/ask/draftStore';
 import { botLimit } from './main/bots/limit';
-import { botsOf, claudeModelOf } from './shared/bots';
+import { botsOf, claudeModelOf, computerLimitOf } from './shared/bots';
 import { DreamStore } from './main/dreams/DreamStore';
 import type { DreamScheduler } from './main/dreams/scheduler';
 import {
@@ -1569,11 +1570,26 @@ async function boot(): Promise<void> {
       event: (name, props) => telemetry.event(name, props),
     });
     const botTrackers = new TrackerRegistry(connections, timedFetch(telemetry));
-    const botUsage = botLimit({
+    // The project's team members, for the failed-build bots: read at most once an hour, shared by looks and tries.
+    const botMemberCache = memberCache(Date.now);
+    const botTeamMembers = (connectionId: string) =>
+      botMemberCache(connectionId, async () => {
+        const conn = connections.list().find((c) => c.id === connectionId);
+        if (!conn) throw new Error('The project is not in Shellie any more');
+        return botTrackers.tracker(connectionId).teamMemberIds(conn.project);
+      });
+    const botUse = botLimit({
       reader: openCodeSessions,
       limit: (project) => botsOf(settings.get().bots, project).limit,
+      // What Claude Code runs reported themselves: without it the page showed none of their use.
+      reported: (project, day) => botStore.reportedOn(project, day),
+      computer: {
+        projects: () => Object.keys(settings.get().bots.projects),
+        perDay: () => computerLimitOf(settings.get().bots),
+      },
       now: Date.now,
-    }).usage;
+    });
+    const botUsage = botUse.usage;
     const botApi = createBotHandlers({
       store: botStore,
       settings,
@@ -1605,6 +1621,10 @@ async function boot(): Promise<void> {
         return !!b && shellieOutdated(b);
       },
       usage: botUsage,
+      computerTokens: () => botUse.computerUsage().tokens,
+      teamMembers: botTeamMembers,
+      saveComputerLimit: (perDay) =>
+        settings.updateBots((all) => ({ ...all, computerLimit: perDay })),
       testModel: (model, project) => {
         const claude = claudeModelOf(model);
         return claude
@@ -2124,6 +2144,7 @@ async function boot(): Promise<void> {
         run: (cmd, o) => ptyHost.run(cmd, o),
         reader: openCodeSessions,
         trackers: botTrackers,
+        teamMembers: botTeamMembers,
         onLine: (project, runId, line) => botApi.line(project, runId, line),
         connections: () => connections.list(),
         repos: () => repos.list(),

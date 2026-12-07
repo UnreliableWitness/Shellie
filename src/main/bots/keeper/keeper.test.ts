@@ -28,6 +28,7 @@ import { prepareRun } from '../prepare';
 import { releaseOwnClaims } from '../triage';
 import {
   keeperItem,
+  shadowKeeper,
   lookClosed,
   NOTHING_LEFT,
   type KeeperDeps,
@@ -275,6 +276,28 @@ describe('one keeper run', () => {
         'utf8',
       ),
     ).toContain('+only orderable');
+  });
+
+  it('in shadow: it reads the item as a run would, and proposes nothing to the brain or Azure DevOps', async () => {
+    play({ report: proposal });
+    const brainHead = rawGit(brain, 'rev-parse', 'HEAD').trim();
+    const r = await shadowKeeper(deps(), job());
+    expect(r.outcome).toBe('tried');
+    // No claim, no tag, no comment; the brain has no new commit and no proposal.
+    expect(ado.tags(7)).toEqual([]);
+    expect(ado.comments(7)).toHaveLength(1);
+    expect(rawGit(brain, 'rev-parse', 'HEAD').trim()).toBe(brainHead);
+    expect((await readKeeper(brain)).proposals).toEqual([]);
+    // What it would have proposed is kept on the run, for a person to read.
+    const run = lastRun();
+    expect(run).toMatchObject({
+      outcome: 'tried',
+      shadow: true,
+      posted: false,
+      keeper: { result: 'proposal', ref: null },
+    });
+    expect(run.comment).toContain('**A change to wiki/orders.md, Reordering**');
+    expect(run.comment).toContain(proposal.after);
   });
 
   it('nothing to learn: the pull request is noted as read and the item is checked', async () => {

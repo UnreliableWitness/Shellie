@@ -56,4 +56,10 @@ export interface Tracker {
   createRef: AdoClient['createRef'];
   deleteRef: AdoClient['deleteRef'];
   refsUnder: AdoClient['refsUnder'];
+  teamMemberIds: AdoClient['teamMemberIds'];
+  closedPullRequests: AdoClient['closedPullRequests'];
+  repositories: AdoClient['repositories'];
+  refsWithCreator: AdoClient['refsWithCreator'];
+  buildsByIds: AdoClient['buildsByIds'];
+  markedItems: AdoClient['markedItems'];
 }

@@ -113,6 +113,8 @@ const RunSchema = z.object({
   posted: z.boolean(),
   /** A try with a draft of the bot, not the team's page: it is never posted. */
   draft: z.boolean().optional(),
+  /** A run of a bot in shadow: on real work, found by its look, posting nothing (outcome `tried`). */
+  shadow: z.boolean().optional(),
   /** The item's revision right after this computer's claim: a claim on another revision is no longer this run's. */
   claimRev: z.number().int().optional(),
   /** "Was this right?" Kept on this computer only. */

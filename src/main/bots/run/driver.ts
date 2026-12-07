@@ -68,6 +68,11 @@ export type BotJob = {
   takeOver?: boolean;
   /** The bot's name and job are a draft of this computer, not the team's page: a try only, never posted. */
   draft?: boolean;
+  /**
+   * The bot is in shadow: the scheduler found the target as for a run, and it runs as a try (no claim, nothing
+   * written to Azure DevOps or the brain), kept as a try a person can read and post.
+   */
+  shadow?: boolean;
 };
 
 export type BotResult = {
@@ -201,11 +206,12 @@ export function failure(
 
 export function newRun(
   d: Pick<RunDeps, 'newId' | 'now'>,
-  o: Pick<BotJob, 'bot' | 'model' | 'draft' | 'itemId'>,
+  o: Pick<BotJob, 'bot' | 'model' | 'draft' | 'itemId' | 'shadow'>,
   about: { title: string; record?: Partial<BotRun> },
 ): BotRun {
   return {
     ...(o.draft ? { draft: true } : {}),
+    ...(o.shadow ? { shadow: true } : {}),
     id: d.newId(),
     botId: o.bot.id,
     kind: o.bot.kind,
@@ -359,13 +365,21 @@ export async function runBot<T, F extends Folder, M extends Made>(
   }
 }
 
-/** Runs the bot on any target and posts nothing: what it would post, kept as a run with outcome `tried`. */
+/**
+ * Runs the bot on any target and posts nothing: what it would post, kept as a run with outcome `tried`. A shadow
+ * run (`job.shadow`) is one too, on a target the scheduler found: it keeps to what a real run waits for (`due`, the
+ * reviewer's quiet period), and a target that is gone or not due is no run at all.
+ */
 export async function tryBot<T, F extends Folder, M extends Made>(
   d: RunDeps,
   path: BotPath<T, F, M>,
   job: BotJob,
 ): Promise<BotResult> {
+  if (job.shadow && job.signal.aborted)
+    return { outcome: 'stopped', runId: null };
   const target = await path.find(job);
+  if (job.shadow && (!target || (path.due && !path.due(target))))
+    return { outcome: 'lost-claim', runId: null };
   if (!target) return { outcome: 'failed', reason: path.gone, runId: null };
   const run = newRun(d, job, path.about(target));
   try {
@@ -381,7 +395,13 @@ export async function tryBot<T, F extends Folder, M extends Made>(
   } catch (e) {
     const f = failure(job.signal, e, false);
     await end(d, job, run, { outcome: f.outcome, reason: f.reason });
-    return { outcome: f.outcome, reason: f.reason, runId: run.id };
+    // A person's try carries no kind; a shadow run's does, so the scheduler backs off from a setup that fails.
+    return {
+      outcome: f.outcome,
+      reason: f.reason,
+      runId: run.id,
+      ...(job.shadow && f.outcome === 'failed' ? { kind: f.kind } : {}),
+    };
   }
 }
 
