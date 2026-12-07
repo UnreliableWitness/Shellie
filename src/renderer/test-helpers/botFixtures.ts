@@ -277,6 +277,7 @@ export const botsView = (over: Partial<BotsView> = {}): BotsView => ({
   },
   wait: 'nothing-new',
   off: null,
+  teamPause: null,
   broken: [],
   asking: null,
   making: null,

@@ -34,6 +34,8 @@ export type { BotWait };
 export type BotFacts = {
   settings: BotsSettings;
   setup: { failures: number; lastAt: string | null; off: string | null };
+  /** A colleague paused the bots for the whole team (the brain's pause file). */
+  teamPaused?: boolean;
   hasBrain: boolean;
   /** The bot pages of the brain that could be read. */
   bots: BotPage[];
@@ -54,6 +56,8 @@ export function nextStep(f: BotFacts): { run: BotPage[] } | { wait: BotWait } {
   const s = f.settings;
   if (!s.enabled) return { wait: 'off' };
   if (f.setup.off !== null) return { wait: 'switched-off' };
+  // The team's brake, from this computer's copy of the brain: no bot starts on any computer that has it.
+  if (f.teamPaused) return { wait: 'team-paused' };
   if (s.paused) return { wait: 'paused' };
   if (!f.hasBrain) return { wait: 'no-brain' };
   const on = f.bots.filter((b) => !s.off.includes(b.id));
@@ -99,6 +103,8 @@ export type BotSchedulerDeps = {
     connectionId: string,
   ) => { adoProject: string; brainDir: string | null } | null;
   listBots: (brainDir: string) => Promise<BotPageRead[]>;
+  /** Whether the brain holds a pause for the whole team. */
+  teamPaused?: (brainDir: string) => Promise<boolean>;
   tracker: (
     connectionId: string,
   ) => Pick<
@@ -313,6 +319,10 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     const step = nextStep({
       settings: s,
       setup: d.store.setup(project),
+      teamPaused:
+        info.brainDir !== null && d.teamPaused
+          ? await d.teamPaused(info.brainDir)
+          : false,
       hasBrain: info.brainDir !== null,
       bots,
       modelKnown: s.model !== null && d.modelKnown(s.model),

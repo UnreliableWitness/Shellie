@@ -61,6 +61,8 @@ export function useBotActions(project: string | null) {
           return go({ kind: 'bot-setup' });
         case 'carry-on':
           return void run(() => api().invoke('bot:pause', project, false));
+        case 'resume-team':
+          return void run(() => api().invoke('bot:teamPause', project, null));
         case 'read-job':
           return go(botId ? { kind: 'bot', botId } : { kind: 'bots' });
         case 'stop':

@@ -63,6 +63,9 @@ describe('whether a bot may start', () => {
     ['off', { settings: on({ enabled: false }) }],
     ['switched-off', { setup: { failures: 5, lastAt: null, off: 'why' } }],
     ['paused', { settings: on({ paused: true }) }],
+    // A pause for the whole team holds whatever this computer's own pause says.
+    ['team-paused', { teamPaused: true }],
+    ['team-paused', { teamPaused: true, settings: on({ paused: true }) }],
     ['no-brain', { hasBrain: false }],
     ['no-bot', { bots: [] }],
     ['no-bot', { settings: on({ off: ['triage'] }) }],
@@ -178,6 +181,7 @@ let keeperLooks: { since: string; skip: number[]; staleBefore: string }[];
 let flags: {
   room: boolean;
   computerRoom: boolean;
+  teamPaused: boolean;
   working: boolean;
   battery: boolean;
   dream: boolean;
@@ -222,6 +226,7 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
     modelKnown: () => true,
     hasRoom: () => flags.room,
     computerHasRoom: () => flags.computerRoom,
+    teamPaused: async () => flags.teamPaused,
     agentWorking: () => flags.working,
     onBattery: () => flags.battery,
     dreamRunning: () => flags.dream,
@@ -324,6 +329,7 @@ beforeEach(async () => {
   flags = {
     room: true,
     computerRoom: true,
+    teamPaused: false,
     working: false,
     battery: false,
     dream: false,
@@ -388,6 +394,11 @@ describe('the bot scheduler', () => {
         'computer-limit',
         () => (flags.computerRoom = false),
         () => (flags.computerRoom = true),
+      ],
+      [
+        'team-paused',
+        () => (flags.teamPaused = true),
+        () => (flags.teamPaused = false),
       ],
       [
         'paused',

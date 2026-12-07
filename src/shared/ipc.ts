@@ -1075,6 +1075,14 @@ export type Channels = {
     args: [connectionId: string, paused: boolean];
     result: BotsSettings;
   };
+  /**
+   * Pauses the project's bots for the whole team, with an optional one-line reason, or resumes them for everyone
+   * (null): a commit to the brain, which its sync takes to every colleague. Tries by a person still work.
+   */
+  'bot:teamPause': {
+    args: [connectionId: string, pause: { reason: string | null } | null];
+    result: void;
+  };
   /** "Switch off here" for one bot, and on again. */
   'bot:botOff': {
     args: [connectionId: string, botId: string, off: boolean];

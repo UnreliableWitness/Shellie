@@ -345,6 +345,68 @@ describe('the Bots page', () => {
     ).toBeVisible();
   });
 
+  it('pauses for the whole team, quietly beside the pause here, with a reason in a line', async () => {
+    const api = open(botsView(), botTeam(), {
+      'bot:teamPause': () => undefined,
+    });
+    render(<BotsScreen />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Pause for the whole team…' }),
+    );
+    const why = screen.getByRole('textbox', {
+      name: 'Why, in a line, if you like. Your colleagues see it.',
+    });
+    await userEvent.type(why, 'The reviewer posts twice');
+    await click('Pause for everyone');
+    expect(callsOf(api.calls, 'bot:teamPause')).toEqual([
+      [{ reason: 'The reviewer posts twice' }],
+    ]);
+  });
+
+  it('paused for the whole team: who, when and why, and anyone may resume for everyone', async () => {
+    const at = new Date();
+    at.setHours(14, 2, 0, 0);
+    const api = open(
+      botsView({
+        wait: 'team-paused',
+        teamPause: {
+          by: 'Anna Peeters',
+          at: at.toISOString(),
+          reason: 'The reviewer posts twice.',
+          me: false,
+        },
+      }),
+      botTeam(),
+      { 'bot:teamPause': () => undefined },
+    );
+    render(<BotsScreen />);
+    expect(
+      await screen.findByText(
+        'Paused for the whole team by Anna, today 14:02. The reviewer posts twice.',
+      ),
+    ).toBeVisible();
+    expect(screen.getByText('Paused for the whole team')).toBeVisible();
+    // No second way to pause while paused.
+    expect(screen.queryByText('Pause for the whole team…')).toBeNull();
+    await click('Resume for everyone');
+    expect(callsOf(api.calls, 'bot:teamPause')).toEqual([[null]]);
+  });
+
+  it('paused for the whole team on a computer that runs no bots: still said, still resumable', async () => {
+    open(
+      botsOff({
+        teamPause: { by: '', at: '', reason: null, me: false },
+      }),
+    );
+    render(<BotsScreen />);
+    expect(
+      await screen.findByText('Paused for the whole team by a colleague.'),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Resume for everyone' }),
+    ).toBeVisible();
+  });
+
   it('pauses and carries on', async () => {
     const api = open(botsView(), botTeam(), {
       'bot:pause': () => defaultBots(),

@@ -11,6 +11,7 @@ import type { BotRisk, BotSize } from './botTags';
 export type BotWait =
   | 'off'
   | 'switched-off'
+  | 'team-paused'
   | 'paused'
   | 'no-brain'
   | 'no-bot'
@@ -159,6 +160,17 @@ export type BotsView = {
   wait: BotWait;
   /** Why bots switched themselves off on this computer; null when they did not. */
   off: string | null;
+  /**
+   * A colleague paused the bots for the whole team: who (empty when the brain's file cannot be read by this Shellie),
+   * when (ISO, empty when not known) and why, in a line. Null when the team's bots are not paused.
+   */
+  teamPause: {
+    by: string;
+    at: string;
+    reason: string | null;
+    /** This computer paused them. */
+    me: boolean;
+  } | null;
   /** Bot pages that cannot be run. */
   broken: { id: string; reason: 'unreadable' | 'newer-shellie' }[];
   bots: BotCard[];

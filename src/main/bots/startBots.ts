@@ -39,6 +39,7 @@ import { BotCallFailed } from './opencodeBot';
 import { keeperItem, lookClosed, type KeeperDeps } from './keeper/keeper';
 import { noteRun, readKeeper } from './keeper/store';
 import { listBots } from './pages';
+import { readTeamPause } from './teamPause';
 import { lookPrs, postPrTry, prItem, tryPr, type PrDeps } from './pr/pr';
 import { preparePr } from './pr/prepare';
 import { discardFix, openFix, pushFix, type Acted } from './fix/act';
@@ -442,6 +443,8 @@ export async function startBots(d: StartBotsDeps): Promise<
         : null;
     },
     listBots: (brainDir) => listBots(d.git, brainDir),
+    teamPaused: async (brainDir) =>
+      (await readTeamPause(d.git, brainDir)) !== null,
     tracker,
     modelKnown: (model) => {
       // Claude Code's three are always there; whether Claude Code itself is shows when a run starts.

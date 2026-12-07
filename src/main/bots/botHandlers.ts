@@ -86,6 +86,7 @@ import {
 import { askBot, type AskEnd } from './ask/askBot';
 import type { DraftStore } from './ask/draftStore';
 import { listBots, readRunners, saveBot, setRunner } from './pages';
+import { readTeamPause, setTeamPause } from './teamPause';
 import { hasPrice } from '../dreams/limit';
 import { stepOf } from './progress';
 import type { Bots } from './startBots';
@@ -533,6 +534,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const s = settingsOf(project);
     const { brain, bots, broken } = await pagesOf(project);
     const runners = brain ? (await readRunners(brain.dir)).runners : [];
+    const paused = brain ? await readTeamPause(d.git, brain.dir) : null;
     // A keeper file a newer Shellie wrote is shown as nothing, and said so.
     const keeper = brain
       ? await readKeeper(brain.dir).catch(() => null)
@@ -602,6 +604,14 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       wait:
         d.bots()?.status(project).wait ?? (s.enabled ? 'nothing-new' : 'off'),
       off: d.store.setup(project).off,
+      teamPause: paused
+        ? {
+            by: paused.by,
+            at: paused.at,
+            reason: paused.reason,
+            me: paused.installId !== '' && paused.installId === d.installId,
+          }
+        : null,
       broken,
       bots: brain
         ? await Promise.all(
@@ -1078,6 +1088,25 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     'bot:pause': async (project, paused) => {
       connectionOf(project);
       return update(project, (s) => ({ ...s, paused: paused === true }));
+    },
+
+    'bot:teamPause': async (project, pause) => {
+      const c = connectionOf(project);
+      const brain = d.brainOf(project);
+      if (!brain) throw new Error(BOT_REFUSALS.brain);
+      const reason =
+        pause && typeof pause.reason === 'string' ? pause.reason : null;
+      await setTeamPause(
+        writer(c),
+        brain.dir,
+        pause ? { at: new Date(d.now()).toISOString(), reason } : null,
+      );
+      // A shared brain sends the commit by itself once its git writes are quiet; colleagues have it at their next pull.
+      d.afterBrainCommit(brain.id);
+      // This computer's own run stops now; a try by the person goes on.
+      if (pause && runningOf(project)?.kind === 'run')
+        await d.bots()?.stopRun();
+      d.changed();
     },
 
     'bot:botOff': async (project, botId, off) => {
@@ -1578,6 +1607,7 @@ const BOT_CHANNELS = [
   'bot:accept',
   'bot:switchOff',
   'bot:pause',
+  'bot:teamPause',
   'bot:botOff',
   'bot:items',
   'bot:try',

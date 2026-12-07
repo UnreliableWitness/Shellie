@@ -191,6 +191,29 @@ describe('mergeServer', () => {
     await expectCleanTree(a);
   });
 
+  it('a clash in the team’s pause: the pause wins over a resume', async () => {
+    const file = (paused: unknown) =>
+      `${JSON.stringify({ format: 1, paused }, null, 2)}\n`;
+    const pause = {
+      by: 'Bram',
+      installId: 'b',
+      at: '2026-12-07T13:05:00.000Z',
+      reason: 'the reviewer posts twice',
+    };
+    // Here a pause, on the server a resume, made before either saw the other: the server's side would win a
+    // file without a rule.
+    await write(a, 'brain/bots-pause.json', file(pause));
+    await commit(a, 'Brain: bot pause for the whole team');
+    await write(b, 'brain/bots-pause.json', file(null));
+    await commit(b, 'Brain: bot resume for the whole team');
+    await serverThenMerge();
+    expect(await json(a, 'brain/bots-pause.json')).toEqual({
+      format: 1,
+      paused: pause,
+    });
+    await expectCleanTree(a);
+  });
+
   it('(a) merges two new sources cleanly', async () => {
     await write(a, 'sources/a.md', 'from A\n');
     await commit(a, 'Brain: add source a.md');
