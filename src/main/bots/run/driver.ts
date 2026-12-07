@@ -1,0 +1,432 @@
+import type { BotPage } from '../../../shared/bots';
+import { AdoError } from '../../services/AdoClient';
+import type { BotRun, BotStore } from '../BotStore';
+import { BotCallFailed } from '../opencodeBot';
+import { readReport, reportSaid } from '../report';
+import type { Lock } from './lock';
+
+/**
+ * One run of any bot, in the one order every bot keeps. A bot (`triage.ts`, `keeper/`, `custom/`, `pr/`, `fix/`)
+ * only says what differs: what its target is and how it is found, its lock, its folder and prompt, what its report
+ * comes to, and where the result goes.
+ *
+ *   find     the target as Azure DevOps has it now (after a short random wait, so computers claim apart)
+ *   claim    the lock; another computer first is `lost-claim`, and nothing is run or kept
+ *   record   a new run in `runs.json`, outcome `running`
+ *   prepare  the run folder (or a result without the agent: nothing left to read, the branch moved)
+ *   call     the agent; another model than the chosen one is a setup failure
+ *   report   the file the agent wrote, or the report it said instead
+ *   decide   what the report comes to; a report that is none is the target's own failure
+ *   post     where the result goes; a try stops before it and keeps what it would post, outcome `tried`
+ *   done     the lock's done mark, the run ends `posted`, and the target's failures here are forgotten
+ *
+ * When it goes wrong there is one rule (`failure`):
+ *
+ *   stopped  by the person, sleep or quit, before anything was written: the claim is given back
+ *   setup    this computer's reasons (the agent, the sign-in, Azure DevOps, git), or anything after the bot wrote:
+ *            the claim is given back, and nothing is counted against the target
+ *   target   the target's own (no usable report, commits that cannot be fetched): counted on this computer, which
+ *            leaves it for an hour, and the lock leaves what says how often computers may still try it
+ *
+ * Whether a bot may run at all (switched on, the model tested, room under the day's limit) is the scheduler's
+ * (`nextStep`); the day's ceiling while a run goes is the agent call's (`withCeiling` in `startBots.ts`).
+ */
+export const RUN_TIMEOUT_MS = 10 * 60_000;
+export const WRONG_MODEL = 'Another model answered than the one you chose';
+export const STOPPED = 'Stopped';
+export const DRAFT_NOT_POSTED =
+  'A try of a draft cannot be posted. Save the draft for the team first.';
+const SAID = 'The bot said its report instead of writing the file';
+
+/** A failure that is not the target's: nothing about it is counted against the target. */
+export class SetupFailure extends Error {}
+export class ItemFailure extends Error {}
+
+export function setupReason(e: unknown): string | null {
+  if (e instanceof SetupFailure) return e.message;
+  if (
+    e instanceof AdoError &&
+    (e.kind === 'unauthorized' || e.kind === 'unreachable')
+  )
+    return e.message;
+  if (e instanceof BotCallFailed && !e.reason.startsWith('timed out'))
+    return e.reason;
+  return null;
+}
+
+export type BotJob = {
+  /** The key runs are kept under: the connection id. */
+  project: string;
+  /** The Azure DevOps project's name. */
+  adoProject: string;
+  bot: BotPage;
+  /** The target's key: a work item's id, a pull request's under `prKey`, a build's under `buildKey`. */
+  itemId: number;
+  model: string;
+  signal: AbortSignal;
+  /** The target carries a claim nobody finished: take it over instead of leaving it. */
+  takeOver?: boolean;
+  /** The bot's name and job are a draft of this computer, not the team's page: a try only, never posted. */
+  draft?: boolean;
+};
+
+export type BotResult = {
+  outcome: BotRun['outcome'];
+  /** Whose fault a failure is: the target's (counted against it) or the setup's (model, sign-in, Azure DevOps). */
+  kind?: 'item' | 'setup';
+  reason?: string;
+  runId: string | null;
+};
+
+export type AgentCall = (o: {
+  /** The run this call is of: what it prints is kept under it. */
+  runId: string;
+  model: string;
+  work: string;
+  out: string;
+  prompt: string;
+  timeoutMs: number;
+  signal: AbortSignal;
+  onLine?: (line: string) => void;
+  /** `work` is a worktree the run may change (a fix). */
+  edit?: boolean;
+}) => Promise<{ sessionId: string | null; others: string[] }>;
+
+/** What every run needs, whatever it is about. */
+export type RunDeps = {
+  store: BotStore;
+  /** One agent run in the folder (bound to the platform and the project). */
+  call: AgentCall;
+  /** What the project's bot sessions used between two moments. */
+  usage: (
+    since: number,
+    until: number,
+  ) => { tokens: number; eur: number | null };
+  wait: (ms: number) => Promise<void>;
+  random: () => number;
+  now: () => number;
+  newId: () => string;
+  /** Each line the agent prints, for the progress the screens show. */
+  onLine?: (runId: string, line: string) => void;
+};
+
+/** A run folder as the driver uses it: where the agent works, where it writes its report. */
+export type Folder = { work: string; out: string; notes?: string[] };
+/** What a bot's report came to. `notes` are what the person should know about the run. */
+export type Made = { notes: string[] };
+/** What a post wrote, for the run record. */
+export type Posted = { record?: Partial<BotRun>; notes?: string[] };
+/** Where a target is: the job without what only a run needs. */
+export type Where = Pick<BotJob, 'adoProject' | 'itemId'>;
+
+/** What one bot is: everything the driver leaves to it. */
+export type BotPath<T, F extends Folder, M extends Made> = {
+  /** The target as it is now; null when it is gone (or not this bot's to run any more). */
+  find: (at: Where) => Promise<T | null>;
+  /** What a try, or posting one, says when `find` found nothing. */
+  gone: string;
+  /** A real run only: whether the target may be run now (the reviewer's quiet period). */
+  due?: (target: T) => boolean;
+  lock: Lock<T>;
+  /** What the run record says the run is about: its title, and anything kept from the start. */
+  about: (target: T) => { title: string; record?: Partial<BotRun> };
+  /** A real run only, after the claim: a result already there, finished without the agent. */
+  already?: (target: T, job: BotJob) => Promise<Partial<BotRun> | null>;
+  /** The run folder; or a result without the agent, when there is nothing for it to do. */
+  prepare: (
+    target: T,
+    job: BotJob,
+    runId: string,
+  ) => Promise<{ folder: F } | { made: M }>;
+  prompt: (folder: F, target: T, job: BotJob) => string;
+  /** Whether an object the agent said is this bot's report (`reportSaid`). */
+  isReport?: (r: Record<string, unknown>) => boolean;
+  /** The agent may edit the folder (a fix). */
+  edit?: boolean;
+  /** What the report comes to. Throws `ItemFailure` for a report that is none. Nothing reaches Azure DevOps. */
+  decide: (
+    report: unknown,
+    folder: F,
+    target: T,
+    job: BotJob,
+    runId: string,
+  ) => Promise<M>;
+  /** What the run record keeps of a result, posted or tried. */
+  record: (made: M) => Partial<BotRun>;
+  /**
+   * Puts the result where it goes, and calls `wrote` as soon as something is written that a retry must not write
+   * twice. Left out when the result waits for a person on this computer (a fix): the run is then done at once.
+   */
+  post?: (target: T, made: M, wrote: () => void) => Promise<Posted>;
+  /** Posting what a try kept. */
+  tried?: {
+    /** The result back from the try's run; null when it kept nothing to post. */
+    made: (run: BotRun) => M | null;
+    /** Why the try cannot be posted as it is, before Azure DevOps is asked. */
+    refuse?: (run: BotRun, made: M) => string | null;
+    /** Why the target cannot take it now, from what `find` read. */
+    check?: (target: T, run: BotRun) => string | null;
+    /** What to say when the claim was lost. */
+    lost: (target: T) => Promise<string>;
+  };
+};
+
+const iso = (ms: number) => new Date(ms).toISOString();
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** The one rule for what went wrong. A try never wrote anything. */
+export function failure(
+  signal: AbortSignal,
+  e: unknown,
+  wrote: boolean,
+):
+  | { outcome: 'stopped'; reason: string }
+  | { outcome: 'failed'; kind: 'item' | 'setup'; reason: string } {
+  if (
+    !wrote &&
+    (signal.aborted || (e instanceof BotCallFailed && e.reason === 'stopped'))
+  )
+    return { outcome: 'stopped', reason: STOPPED };
+  const setup = setupReason(e);
+  // After the bot wrote, what failed is the rest of the post: not the target's fault, and the next run finds what
+  // was written and does not write it twice.
+  if (
+    setup !== null ||
+    wrote ||
+    !(e instanceof ItemFailure || e instanceof BotCallFailed)
+  )
+    return { outcome: 'failed', kind: 'setup', reason: setup ?? message(e) };
+  return { outcome: 'failed', kind: 'item', reason: message(e) };
+}
+
+export function newRun(
+  d: Pick<RunDeps, 'newId' | 'now'>,
+  o: Pick<BotJob, 'bot' | 'model' | 'draft' | 'itemId'>,
+  about: { title: string; record?: Partial<BotRun> },
+): BotRun {
+  return {
+    ...(o.draft ? { draft: true } : {}),
+    id: d.newId(),
+    botId: o.bot.id,
+    kind: o.bot.kind,
+    itemId: o.itemId,
+    itemTitle: about.title,
+    startedAt: iso(d.now()),
+    endedAt: null,
+    outcome: 'running',
+    reason: null,
+    sessionId: null,
+    model: o.model,
+    tokens: null,
+    eur: null,
+    report: null,
+    comment: null,
+    notes: [],
+    read: [],
+    posted: false,
+    feedback: null,
+    ...about.record,
+  };
+}
+
+/** Ends the run record with what it used. */
+export async function end(
+  d: Pick<RunDeps, 'now' | 'usage' | 'store'>,
+  o: { project: string },
+  run: BotRun,
+  patch: Partial<BotRun>,
+): Promise<void> {
+  const ended = d.now();
+  // What the run cost is nice to know; a usage read that fails must not undo how the run ended.
+  let used: { tokens: number | null; eur: number | null };
+  try {
+    used = d.usage(Date.parse(run.startedAt), ended + 1);
+  } catch {
+    used = { tokens: null, eur: null };
+  }
+  await d.store.finish(o.project, run.id, {
+    endedAt: iso(ended),
+    tokens: used.tokens,
+    eur: used.eur,
+    ...patch,
+  });
+}
+
+/** Prepare, call, report, decide: everything between the claim and the post. Nothing reaches Azure DevOps. */
+async function work<T, F extends Folder, M extends Made>(
+  d: RunDeps,
+  path: BotPath<T, F, M>,
+  job: BotJob,
+  target: T,
+  runId: string,
+): Promise<{ made: M; sessionId: string | null; notes: string[] }> {
+  const prepared = await path.prepare(target, job, runId);
+  if ('made' in prepared)
+    return {
+      made: prepared.made,
+      sessionId: null,
+      notes: prepared.made.notes,
+    };
+  const { folder } = prepared;
+  /** The last report the agent said instead of wrote; only used when it wrote no file. */
+  let said: unknown = null;
+  const called = await d.call({
+    runId,
+    model: job.model,
+    work: folder.work,
+    out: folder.out,
+    ...(path.edit ? { edit: true } : {}),
+    prompt: path.prompt(folder, target, job),
+    timeoutMs: RUN_TIMEOUT_MS,
+    signal: job.signal,
+    onLine: (line: string) => {
+      said = reportSaid(line, path.isReport) ?? said;
+      d.onLine?.(runId, line);
+    },
+  });
+  await d.store.finish(job.project, runId, { sessionId: called.sessionId });
+  if (called.others.length > 0) throw new SetupFailure(WRONG_MODEL);
+  const written = await readReport(folder.out);
+  const made = await path.decide(written ?? said, folder, target, job, runId);
+  return {
+    made,
+    sessionId: called.sessionId,
+    notes: [
+      ...(folder.notes ?? []),
+      ...(written === null ? [SAID] : []),
+      ...made.notes,
+    ],
+  };
+}
+
+/** One run of a bot on a target the scheduler found: claimed, run and posted, once across computers. */
+export async function runBot<T, F extends Folder, M extends Made>(
+  d: RunDeps,
+  path: BotPath<T, F, M>,
+  job: BotJob,
+): Promise<BotResult> {
+  // Not all computers look at the same second, but those that do should not all claim in the same one.
+  await d.wait(Math.floor(d.random() * path.lock.jitterMs));
+  // Sleep or quit came during the wait: claim nothing that would then be left behind.
+  if (job.signal.aborted) return { outcome: 'stopped', runId: null };
+  const target = await path.find(job);
+  if (!target || (path.due && !path.due(target)))
+    return { outcome: 'lost-claim', runId: null };
+  const held = await path.lock.claim(target, {
+    takeOver: job.takeOver ?? false,
+    posting: false,
+  });
+  if (!held) return { outcome: 'lost-claim', runId: null };
+
+  const run: BotRun = { ...newRun(d, job, path.about(target)), ...held.record };
+  /** Something of the result is written: a stop no longer stops it, and a retry must not write it twice. */
+  let wrote = false;
+  try {
+    await d.store.start(job.project, run);
+    const early = path.already ? await path.already(target, job) : null;
+    let patch: Partial<BotRun>;
+    if (early) patch = early;
+    else {
+      const w = await work(d, path, job, target, run.id);
+      let posted: Posted = {};
+      if (path.post) {
+        if (job.signal.aborted) throw new BotCallFailed('stopped');
+        posted = await path.post(target, w.made, () => {
+          wrote = true;
+        });
+      }
+      wrote = true;
+      patch = {
+        ...path.record(w.made),
+        sessionId: w.sessionId,
+        notes: [...w.notes, ...(posted.notes ?? [])],
+        ...posted.record,
+      };
+    }
+    await held.done?.();
+    await end(d, job, run, { outcome: 'posted', posted: true, ...patch });
+    await d.store.clearItem(job.project, job.itemId);
+    return { outcome: 'posted', runId: run.id };
+  } catch (e) {
+    const f = failure(job.signal, e, wrote);
+    if (f.outcome === 'failed' && f.kind === 'item')
+      await held.failed(await d.store.itemFailed(job.project, job.itemId));
+    else await held.release(wrote);
+    await end(d, job, run, { outcome: f.outcome, reason: f.reason });
+    return f.outcome === 'stopped'
+      ? { outcome: 'stopped', runId: run.id }
+      : { outcome: 'failed', kind: f.kind, reason: f.reason, runId: run.id };
+  }
+}
+
+/** Runs the bot on any target and posts nothing: what it would post, kept as a run with outcome `tried`. */
+export async function tryBot<T, F extends Folder, M extends Made>(
+  d: RunDeps,
+  path: BotPath<T, F, M>,
+  job: BotJob,
+): Promise<BotResult> {
+  const target = await path.find(job);
+  if (!target) return { outcome: 'failed', reason: path.gone, runId: null };
+  const run = newRun(d, job, path.about(target));
+  try {
+    await d.store.start(job.project, run);
+    const w = await work(d, path, job, target, run.id);
+    await end(d, job, run, {
+      outcome: 'tried',
+      ...path.record(w.made),
+      sessionId: w.sessionId,
+      notes: w.notes,
+    });
+    return { outcome: 'tried', runId: run.id };
+  } catch (e) {
+    const f = failure(job.signal, e, false);
+    await end(d, job, run, { outcome: f.outcome, reason: f.reason });
+    return { outcome: f.outcome, reason: f.reason, runId: run.id };
+  }
+}
+
+/** Posts what a try kept: it then counts as the bot's run on the target. Says plainly why when it cannot. */
+export async function postTried<T, F extends Folder, M extends Made>(
+  d: Pick<RunDeps, 'store'>,
+  path: BotPath<T, F, M>,
+  o: { project: string; adoProject: string; runId: string },
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const run = d.store.run(o.project, o.runId);
+  const made = run?.outcome === 'tried' ? path.tried?.made(run) : null;
+  if (!run || !made || !path.post || !path.tried)
+    return { ok: false, reason: 'There is nothing to post' };
+  // What a draft said is not what the team's bot would say.
+  if (run.draft) return { ok: false, reason: DRAFT_NOT_POSTED };
+  const refused = path.tried.refuse?.(run, made);
+  if (refused) return { ok: false, reason: refused };
+  const target = await path.find({
+    adoProject: o.adoProject,
+    itemId: run.itemId,
+  });
+  if (!target) return { ok: false, reason: path.gone };
+  const stale = path.tried.check?.(target, run);
+  if (stale) return { ok: false, reason: stale };
+  const held = await path.lock.claim(target, {
+    takeOver: false,
+    posting: true,
+  });
+  if (!held) return { ok: false, reason: await path.tried.lost(target) };
+  let wrote = false;
+  try {
+    const posted = await path.post(target, made, () => {
+      wrote = true;
+    });
+    wrote = true;
+    await held.done?.();
+    await d.store.finish(o.project, run.id, {
+      outcome: 'posted',
+      posted: true,
+      ...posted.record,
+    });
+    await d.store.clearItem(o.project, run.itemId);
+    return { ok: true };
+  } catch (e) {
+    await held.release(wrote);
+    return { ok: false, reason: message(e) };
+  }
+}
