@@ -465,6 +465,82 @@ describe('switching on', () => {
   });
 });
 
+describe('shadow', () => {
+  it('a bot new to the crew starts in shadow; Go live and back are page changes nobody ticks again for', async () => {
+    set({ enabled: true, accepted: { 'scope-guard': 'x' } });
+    await h()['bot:add'](P, 'scope-guard');
+    const added = page('scope-guard');
+    expect(added).toMatchObject({ ok: true, bot: { shadow: true } });
+    // The colleague ticks it once, in shadow.
+    if (!added.ok) throw new Error('unreadable');
+    set({
+      accepted: { 'scope-guard': botGrant(added.bot) },
+      acceptedSince: { 'scope-guard': added.bot.since },
+    });
+    expect((await h()['bot:get'](P)).bots[0].state).toBe('on');
+    sent = [];
+    await h()['bot:shadow'](P, 'scope-guard', false);
+    expect(page('scope-guard')).toEqual({
+      ok: true,
+      bot: expect.not.objectContaining({ shadow: true }),
+    });
+    expect(git(brain!, 'log', '-1', '--format=%s').trim()).toBe(
+      'Brain: bot scope-guard',
+    );
+    expect(sent).toEqual(['b1']);
+    // Live now, and still on here: no tick asked again.
+    expect((await h()['bot:get'](P)).bots[0].state).toBe('on');
+    await h()['bot:shadow'](P, 'scope-guard', true);
+    expect(page('scope-guard')).toMatchObject({
+      ok: true,
+      bot: { shadow: true },
+    });
+    await expect(h()['bot:shadow'](P, 'gone', false)).rejects.toThrow(
+      'That bot is not in the brain',
+    );
+  });
+
+  it('shadow runs are counted on the card and marked in the runs; a shadow fix stays off the waiting list', async () => {
+    await h()['bot:add'](P, 'ci-fixer');
+    const fix = {
+      buildId: 31,
+      buildNumber: '20261206.31',
+      pipeline: 'CI',
+      repo: 'api',
+      repoId: 'r1',
+      branch: 'main',
+      prId: null,
+      url: 'https://ado.example/build/31',
+      step: 'Run tests',
+      why: 'It tried twice.',
+      base: 'a'.repeat(40),
+      commit: 'b'.repeat(40),
+      files: ['upload.ts'],
+      left: [],
+      diff: '+x',
+      state: 'waiting' as const,
+    };
+    await store.start(
+      P,
+      run({
+        id: 'sh',
+        kind: 'custom',
+        botId: 'ci-fixer',
+        itemId: buildKey(31),
+        itemTitle: 'CI 20261206.31 on main',
+        outcome: 'tried',
+        comment: null,
+        shadow: true,
+        fix,
+      } as never),
+    );
+    const v = await h()['bot:get'](P);
+    expect(v.bots.find((b) => b.bot.id === 'ci-fixer')?.shadowRuns).toBe(1);
+    expect(v.runs[0]).toMatchObject({ id: 'sh', shadow: true });
+    expect(v.fixes).toEqual([]);
+  });
+});
+
 describe('the pause for the whole team', () => {
   it('a colleague pauses with a reason: the brain has it, the view says who, and this computer’s run stops', async () => {
     set({ enabled: true, accepted: { triage: botGrant('triage') } });

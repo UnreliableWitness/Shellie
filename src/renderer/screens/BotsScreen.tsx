@@ -28,6 +28,7 @@ import {
   thisComputer,
   usageWords,
   waitingForYou,
+  shadowRunsWords,
   weekCost,
   weekWords,
 } from '../components/bots/botWords';
@@ -555,6 +556,9 @@ export function BotsScreen() {
                           >
                             {working ? 'Working' : BOT_CHIP[b.state]}
                           </span>
+                          {b.bot.shadow && (
+                            <span className="tag tag-muted">In shadow</span>
+                          )}
                         </span>
                         <span className="muted small">{botDoes(b.bot)}</span>
                       </span>
@@ -572,6 +576,10 @@ export function BotsScreen() {
                       ) : b.lookFailed && b.state === 'on' ? (
                         <span className="text-warn">
                           Cannot look for work: {b.lookFailed}
+                        </span>
+                      ) : b.bot.shadow ? (
+                        <span className="muted">
+                          {shadowRunsWords(b.shadowRuns)}
                         </span>
                       ) : b.state === 'not-on' &&
                         b.week.posted + b.week.failed === 0 ? null : (
@@ -618,7 +626,7 @@ export function BotsScreen() {
                       </button>
                       <span className="muted">
                         For every colleague; each ticks before it runs on their
-                        computer.
+                        computer. It starts in shadow, posting nothing.
                       </span>
                     </span>
                   </div>

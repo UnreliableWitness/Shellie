@@ -36,7 +36,12 @@ import {
   type CustomDeps,
 } from './custom/custom';
 import { BotCallFailed } from './opencodeBot';
-import { keeperItem, lookClosed, type KeeperDeps } from './keeper/keeper';
+import {
+  keeperItem,
+  lookClosed,
+  shadowKeeper,
+  type KeeperDeps,
+} from './keeper/keeper';
 import { noteRun, readKeeper } from './keeper/store';
 import { listBots } from './pages';
 import { readTeamPause } from './teamPause';
@@ -461,6 +466,7 @@ export async function startBots(d: StartBotsDeps): Promise<
     dreamRunning: d.dreamRunning,
     triage: (job) => triageItem(triageDeps(job.project), job),
     keeper: (job) => keeperItem(keeperDeps(job.project), job),
+    shadowKeeper: (job) => shadowKeeper(keeperDeps(job.project), job),
     keeperLook: (o) => lookClosed(keeperDeps(o.project), o),
     custom: (job) => customItem(customDeps(job.project), job),
     tryCustom: (job) => tryCustom(customDeps(job.project), job),

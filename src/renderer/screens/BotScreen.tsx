@@ -12,6 +12,8 @@ import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
 import { KEEPER_SAID, KeeperWaiting } from '../components/bots/KeeperCards';
 import {
   BOT_CHIP,
+  SHADOW_SAYS,
+  shadowRunsWords,
   customSaid,
   weekDone,
   outcomeWords,
@@ -313,11 +315,14 @@ export function BotScreen({ botId }: { botId: string }) {
           </>
         }
         after={
-          <span
-            className={`tag ${card.state === 'on' ? 'tag-green' : card.state === 'needs-tick' ? 'tag-warn' : 'tag-muted'}`}
-          >
-            {BOT_CHIP[card.state]}
-          </span>
+          <>
+            <span
+              className={`tag ${card.state === 'on' ? 'tag-green' : card.state === 'needs-tick' ? 'tag-warn' : 'tag-muted'}`}
+            >
+              {BOT_CHIP[card.state]}
+            </span>
+            {b.shadow && <span className="tag tag-muted">In shadow</span>}
+          </>
         }
         commands={
           <>
@@ -419,6 +424,8 @@ export function BotScreen({ botId }: { botId: string }) {
                     : 'A colleague added it, or it may now write more or reach back to older work.'}{' '}
                   On this computer it runs only after you have read what it may
                   do (May read, May write, Cannot).
+                  {b.shadow &&
+                    ' It is in shadow: it posts nothing until someone says Go live.'}
                   {view.bots.some(
                     (x) => x.bot.id !== b.id && x.state === 'on',
                   ) && ' The other bots keep running meanwhile.'}
@@ -576,6 +583,56 @@ export function BotScreen({ botId }: { botId: string }) {
           </div>
           <aside className="card bot-rail" aria-label="What it may do">
             <BotMay view={view} card={card} />
+            {/* Shadow or live is the team's, on the bot's page: one place to change it, either way. */}
+            <div className="bot-rail-row" aria-label="Shadow">
+              <span className="bot-rail-label">
+                {b.shadow ? 'In shadow' : 'Live'}
+              </span>
+              {b.shadow ? (
+                <>
+                  <span>{SHADOW_SAYS}</span>
+                  <span className="muted small">
+                    {shadowRunsWords(card.shadowRuns)}
+                  </span>
+                  <span>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy}
+                      onClick={() =>
+                        void run(() =>
+                          api().invoke('bot:shadow', project, b.id, false),
+                        )
+                      }
+                    >
+                      Go live
+                    </button>
+                  </span>
+                  <span className="muted small">
+                    For the whole team: it then posts what it finds. Nobody
+                    ticks again.
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span>It posts what it finds.</span>
+                  <span>
+                    <button
+                      type="button"
+                      className="link"
+                      disabled={busy}
+                      onClick={() =>
+                        void run(() =>
+                          api().invoke('bot:shadow', project, b.id, true),
+                        )
+                      }
+                    >
+                      Put it back in shadow
+                    </button>
+                  </span>
+                </>
+              )}
+            </div>
             <div className="bot-rail-row">
               <span className="bot-rail-label">
                 This week, on this computer

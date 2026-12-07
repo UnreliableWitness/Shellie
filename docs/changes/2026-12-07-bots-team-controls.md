@@ -79,3 +79,55 @@ Verified: `teamPause.test.ts` (one commit, reading HEAD not the folder, an unrea
 server's side would win), `scheduler.test.ts` (`team-paused`, nothing looked at or run), `botHandlers.test.ts` (who,
 `me`, the brain commit sent, this computer's run stopped, a try left alone), `BotScreens.test.tsx` (the control and
 the reason, the strip and Resume, a computer that runs no bots).
+
+## 3. Shadow mode for a new bot
+
+What the owner agreed to: a bot can be in shadow. It runs on real work as usual and posts nothing; each run is kept
+as a try (outcome `tried`, so not billable), which a person can read and post. The mode is on the bot's page, so the
+whole team agrees. A bot new to the crew starts in shadow; bots that exist today stay live. "Go live" turns it live
+for everyone, and a live bot can be put back in shadow from the same place.
+
+What changed and how it works:
+
+- The page: `shadow: true` in the front matter (`BotPage.shadow`, `parseBotPage`, `renderBotPage`). Left out, or any
+  other value, the bot is live. `botGrant` and `botSeen` leave it out, so going live or back needs nobody's tick
+  again (the existing rule asks a tick only when a bot may do more).
+- New bots: `bot:add` (a ready-made offer) and `bot:addMade` (Make a bot) write `shadow: true`. Pages already in a
+  brain have no such line and stay live. Saving a job or a draft keeps the line as it is.
+- `bot:shadow` writes the page with or without the line, as one commit by the person ("Brain: bot <id>"), sent with
+  the brain's next push like any bot edit.
+- The run: the scheduler finds work for a shadow bot with the bot's own look, then runs it through the driver's
+  `tryBot` with `job.shadow`. A shadow run takes no claim and writes nothing to Azure DevOps or the brain. It keeps
+  to what a real run waits for (`due`: the reviewer's quiet period), and a target that is gone or not due is no run
+  at all. The run record carries `shadow: true`. A failed shadow run carries its kind, so a setup that keeps failing
+  backs off as for real runs; a person's try still carries none.
+- The bound: as nothing in Azure DevOps keeps the other computers off, each computer runs a shadow bot at most 5
+  times a day (`SHADOW_PER_DAY`, local day) and never twice on the same target (`shadowDone`, from the runs kept
+  here). The look leaves out what it ran on; with 5 done today the bot does not look at all.
+- How each bot behaves in shadow:
+  - Triage and bots made of blocks on work items: they read and write their comment and tags into the run, as a try
+    does. No claim tag, no comment, no tag on the item.
+  - Pull request reviewer: as its try, but only once the version is quiet. One shadow run per pull request on a
+    computer: the target is the pull request, so a later push is not read again in shadow here.
+  - CI fixer: as its try (`tryFix`): it makes the fix and keeps it as one commit in the colleague's clone
+    (`refs/shellie/fixes/<run>`), leaves no mark on the build. The fix is decided on (push, open, discard) on the
+    run's own page, not under "Waiting for you". Its fixes count towards the two fixes a day per branch.
+  - Brain keeper: `shadowKeeper` reads the closed item as a run would and proposes nothing to the brain. What it
+    would have proposed or asked is kept on the run (`keeper.result` and the text as the run's comment) for a person
+    to read. A keeper's shadow run cannot be posted afterwards: its post is a brain proposal, and a keeper has no try
+    to post.
+- Posting: the run's page now has "Post it to …" for a try or shadow run that would have said something (not a
+  draft, not a fix, not the keeper). It is the existing `bot:postTry` step.
+- The screens: the crew card shows a quiet "In shadow" tag and "3 runs in shadow on this computer" instead of the
+  week. The bot's page shows "In shadow" beside its chip, and a row in the rail: what shadow means in two lines, the
+  count, "Go live" and "For the whole team: it then posts what it finds. Nobody ticks again." A live bot's row says
+  "It posts what it finds." with a quiet "Put it back in shadow". The tick card says a new bot is in shadow. Runs say
+  "In shadow, nothing posted". The ready-made offers and Make a bot say a new bot starts in shadow. Nothing of a
+  shadow run goes under "Waiting for you".
+
+Verified: `bots.test.ts` (the line, any other value is live, the grant unchanged), `run/driver.test.ts` (due kept,
+no claim, the mark, the kind on failure, posting it), `scheduler.test.ts` (routed to the try with `shadow`, never
+twice on a target, five a day and a new day, the keeper's own shadow run), `keeper/keeper.test.ts` (no tag, no
+comment, no brain commit, what it would propose kept on the run), `botHandlers.test.ts` (new bots in shadow, Go live
+and back without a tick, the count, the mark, a shadow fix off the waiting list), `BotScreens.test.tsx` (the crew
+tag, the bot's page, Go live and back, runs marked, posting from a run's page, a shadow fix decided on its page).

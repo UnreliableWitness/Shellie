@@ -340,6 +340,102 @@ beforeEach(async () => {
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
+describe('a bot in shadow', () => {
+  /** What the driver keeps of a shadow run: a try, marked. */
+  const kept = async (job: TriageJob) => {
+    await store.start(job.project, {
+      id: `s${job.itemId}-${now}`,
+      botId: job.bot.id,
+      kind: job.bot.kind,
+      itemId: job.itemId,
+      itemTitle: 'x',
+      startedAt: new Date(now).toISOString(),
+      endedAt: new Date(now).toISOString(),
+      outcome: 'tried',
+      reason: null,
+      sessionId: null,
+      model: MODEL,
+      tokens: null,
+      eur: null,
+      report: null,
+      comment: null,
+      notes: [],
+      read: [],
+      posted: false,
+      feedback: null,
+      shadow: true,
+    });
+  };
+  const shadowJobs: TriageJob[] = [];
+  const shadowStart = () =>
+    start({
+      tryItem: async (job) => {
+        shadowJobs.push(job);
+        await kept(job);
+        return { outcome: 'tried', runId: 'try' };
+      },
+    });
+  beforeEach(() => {
+    shadowJobs.length = 0;
+    pages = [{ ok: true, bot: { ...bot, shadow: true } }];
+  });
+
+  it('runs as its try, marked as shadow, with no claim to take over', async () => {
+    candidates = [7];
+    shadowStart();
+    await tick();
+    expect(jobs).toEqual([]);
+    expect(shadowJobs).toHaveLength(1);
+    expect(shadowJobs[0]).toMatchObject({ itemId: 7, shadow: true });
+    expect(shadowJobs[0].takeOver).toBeUndefined();
+  });
+
+  it('never runs twice on the same target here, and at most five times a day', async () => {
+    candidates = [1, 2, 3, 4, 5, 6, 7];
+    shadowStart();
+    for (let i = 0; i < 9; i += 1) {
+      now += LOOK_MS;
+      await tick();
+    }
+    expect(shadowJobs.map((j) => j.itemId)).toEqual([1, 2, 3, 4, 5]);
+    // What it ran on is left out of its own look; with five done today it does not look at all.
+    expect(looks).toHaveLength(5);
+    expect(looks.at(-1)?.exclude).toEqual(expect.arrayContaining([1, 2, 3, 4]));
+    // A new day: the two it has not read yet, and never one it read.
+    now += 24 * 60 * 60_000;
+    for (let i = 0; i < 4; i += 1) {
+      now += LOOK_MS;
+      await tick();
+    }
+    expect(shadowJobs.map((j) => j.itemId)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  });
+
+  it('a Brain keeper in shadow runs as its own shadow run', async () => {
+    const keeperBot = {
+      ...bot,
+      id: 'keeper',
+      name: 'Brain keeper',
+      kind: 'keeper' as const,
+      shadow: true,
+    };
+    pages = [{ ok: true, bot: keeperBot }];
+    settings = {
+      c1: on({ accepted: { keeper: botGrant('keeper') } }),
+    };
+    closed = [9];
+    const shadowKeeperJobs: TriageJob[] = [];
+    start({
+      shadowKeeper: async (job) => {
+        shadowKeeperJobs.push(job);
+        return { outcome: 'tried', runId: 'k' };
+      },
+    });
+    await tick();
+    expect(keeperJobs).toEqual([]);
+    expect(shadowKeeperJobs).toMatchObject([{ itemId: 9, shadow: true }]);
+  });
+});
+
 describe('the bot scheduler', () => {
   it('ticks every 60 s and looks at most every 5 min', async () => {
     start();

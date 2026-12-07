@@ -40,6 +40,8 @@ export type BotCard = {
   lookFailed?: string;
   /** Who last changed the bot's page in the brain, and when. */
   changed: { by: string; at: string } | null;
+  /** How many runs it did in shadow on this computer (as far as runs are kept); 0 for a live bot that never was. */
+  shadowRuns: number;
   /** The last seven days on this computer. */
   week: {
     posted: number;
@@ -116,6 +118,8 @@ export type BotRunRow = {
   custom: CustomResult | null;
   /** A try with a draft of the bot: what it said is not the team's bot's, and it cannot be posted. */
   draft: boolean;
+  /** A run of the bot in shadow: on real work, nothing posted unless a person posted it. */
+  shadow: boolean;
   /** A run on a pull request (`itemId` is then its number under `prKey`); else null. */
   pr: PrResult | null;
   /** A run on a failed build (`itemId` is then its number under `buildKey`): the fix, without its diff; else null. */

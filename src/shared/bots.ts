@@ -118,6 +118,12 @@ export const BOT_KINDS: Record<
   },
 };
 
+/**
+ * A bot in shadow takes no lock in Azure DevOps (it writes nothing there), so every computer would run the same
+ * work: on one computer it runs at most this many times a day, and never twice on the same target.
+ */
+export const SHADOW_PER_DAY = 5;
+
 export const BOT_ID = /^[a-z][a-z0-9-]{0,39}$/;
 /** A custom bot's id is in its lock tags (`<id>-checking`), so it stays short enough to read there. */
 export const CUSTOM_ID_MAX = 20;
@@ -197,6 +203,11 @@ export type BotPage = {
   job: string;
   /** The bot's own blocks: there exactly when the kind is `custom`. */
   blocks?: BotBlocks;
+  /**
+   * In shadow: it runs on real work as usual and posts nothing; each run is kept as a try a person can read and
+   * post. On the page so the whole team agrees; left out, the bot is live.
+   */
+  shadow?: boolean;
 };
 export type BotPageRead =
   | { ok: true; bot: BotPage }
@@ -446,7 +457,13 @@ export function parseBotPage(id: string, markdown: string): BotPageRead {
   if (!head.name || !head.kind || !job || !ISO_TIME.test(since)) return bad;
   const at = new Date(since);
   if (Number.isNaN(at.getTime())) return bad;
-  const page = { id, name: head.name, since: at.toISOString(), job };
+  const page = {
+    id,
+    name: head.name,
+    since: at.toISOString(),
+    job,
+    ...(head.shadow === 'true' ? { shadow: true } : {}),
+  };
   if (head.kind === 'custom') {
     const checked = checkBlocks(id, head);
     return checked.ok
@@ -475,7 +492,8 @@ export function renderBotPage(b: BotPage): string {
           `creature: ${b.blocks.creature}`,
         ]
       : [];
-  return `---\n${[`name: ${oneLine(b.name)}`, `kind: ${b.kind}`, `since: ${b.since}`, ...blocks].join('\n')}\n---\n\n${b.job.trim()}\n`;
+  const shadow = b.shadow ? ['shadow: true'] : [];
+  return `---\n${[`name: ${oneLine(b.name)}`, `kind: ${b.kind}`, `since: ${b.since}`, ...blocks, ...shadow].join('\n')}\n---\n\n${b.job.trim()}\n`;
 }
 
 const SCOPE_GUARD_JOB = `See whether a new work item fits what the project is.

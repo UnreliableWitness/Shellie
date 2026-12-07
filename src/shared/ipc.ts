@@ -1083,6 +1083,14 @@ export type Channels = {
     args: [connectionId: string, pause: { reason: string | null } | null];
     result: void;
   };
+  /**
+   * Puts a bot in shadow (it runs and posts nothing) or makes it live, for the whole team: a change to its page in
+   * the brain like any bot edit. No colleague ticks again for it.
+   */
+  'bot:shadow': {
+    args: [connectionId: string, botId: string, shadow: boolean];
+    result: void;
+  };
   /** "Switch off here" for one bot, and on again. */
   'bot:botOff': {
     args: [connectionId: string, botId: string, off: boolean];

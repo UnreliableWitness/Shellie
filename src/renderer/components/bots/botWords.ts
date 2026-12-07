@@ -156,6 +156,16 @@ function offLine(v: BotsView, reason: string): BotLine {
   };
 }
 
+/** What shadow means, in the two lines a bot's page has room for. */
+export const SHADOW_SAYS =
+  'In shadow: it runs on real work and posts nothing. Each run is kept as a try you can read, and post if it is right.';
+
+/** A bot in shadow's runs on this computer, for its card and its page: "3 runs in shadow on this computer". */
+export const shadowRunsWords = (n: number): string =>
+  n === 0
+    ? 'No run in shadow on this computer yet'
+    : `${plural(n, 'run')} in shadow on this computer`;
+
 /** What bots are, in the one sentence a page with nothing to count yet says. */
 export const BOTS_DO =
   'Bots read new work items, pull requests or failed builds and leave a comment or a fix, on your computer, in your name.';
@@ -556,6 +566,8 @@ export function outcomeWords(r: {
   outcome: BotsView['runs'][number]['outcome'];
   reason: string | null;
   draft?: boolean;
+  /** A run of the bot in shadow. */
+  shadow?: boolean;
   /** The bot is Triage; any other bot reads. */
   triage?: boolean;
 }): string {
@@ -565,7 +577,11 @@ export function outcomeWords(r: {
     case 'posted':
       return 'Posted';
     case 'tried':
-      return r.draft ? 'Tried with a draft' : 'Tried, nothing posted';
+      return r.draft
+        ? 'Tried with a draft'
+        : r.shadow
+          ? 'In shadow, nothing posted'
+          : 'Tried, nothing posted';
     case 'lost-claim':
       return 'Another computer was first';
     case 'stopped':

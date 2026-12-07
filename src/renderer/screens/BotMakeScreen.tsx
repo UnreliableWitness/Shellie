@@ -85,9 +85,9 @@ export function BotMakeScreen() {
               </div>
               <div className="card bot-draft-bar" aria-label="Your new bot">
                 <span>
-                  Only you see this bot. It joins the crew when you add it;
-                  every colleague then reads what it may do before it runs for
-                  them.
+                  Only you see this bot. It joins the crew when you add it, in
+                  shadow: it posts nothing until someone says Go live. Every
+                  colleague reads what it may do before it runs for them.
                 </span>
                 <div className="actions">
                   <button

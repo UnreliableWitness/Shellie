@@ -407,6 +407,42 @@ describe('the Bots page', () => {
     ).toBeVisible();
   });
 
+  it('a bot in shadow: a quiet tag on its card, its shadow runs, and runs marked as such', async () => {
+    open(
+      botsView({
+        bots: [
+          botCard(),
+          guardCard({
+            bot: { ...guardCard().bot, shadow: true },
+            shadowRuns: 2,
+          }),
+        ],
+        runs: [
+          botRow({
+            id: 'sh1',
+            botId: 'scope-guard',
+            outcome: 'tried',
+            shadow: true,
+            size: null,
+            risk: null,
+          }),
+        ],
+      }),
+    );
+    render(<BotsScreen />);
+    const crew = await screen.findByRole('region', { name: 'The crew' });
+    expect(within(crew).getByText('In shadow')).toBeVisible();
+    expect(
+      within(crew).getByText('2 runs in shadow on this computer'),
+    ).toBeVisible();
+    const runs = screen.getByRole('region', { name: 'Runs' });
+    expect(within(runs).getByText('In shadow, nothing posted')).toBeVisible();
+    // Nothing of it waits for anyone.
+    expect(
+      screen.queryByRole('region', { name: 'Waiting for you' }),
+    ).toBeNull();
+  });
+
   it('pauses and carries on', async () => {
     const api = open(botsView(), botTeam(), {
       'bot:pause': () => defaultBots(),
@@ -625,6 +661,42 @@ describe('a bot', () => {
     expect(
       within(rail).getByText('5 items triaged · 1 rated high risk'),
     ).toBeVisible();
+  });
+
+  it('in shadow: what that means, its runs here, and Go live for the whole team', async () => {
+    const shadowCard = guardCard({
+      bot: { ...guardCard().bot, shadow: true },
+      shadowRuns: 3,
+    });
+    const api = open(botsView({ bots: [shadowCard] }), botTeam(), {
+      'bot:shadow': () => undefined,
+    });
+    render(<BotScreen botId="scope-guard" />);
+    const rail = await screen.findByRole('complementary', {
+      name: 'What it may do',
+    });
+    expect(
+      within(rail).getByText(
+        'In shadow: it runs on real work and posts nothing. Each run is kept as a try you can read, and post if it is right.',
+      ),
+    ).toBeVisible();
+    expect(
+      within(rail).getByText('3 runs in shadow on this computer'),
+    ).toBeVisible();
+    expect(screen.getAllByText('In shadow').length).toBeGreaterThan(0);
+    await click('Go live');
+    expect(callsOf(api.calls, 'bot:shadow')).toEqual([['scope-guard', false]]);
+  });
+
+  it('a live bot can be put back in shadow from the same place, quietly', async () => {
+    const api = open(botsView({ bots: [guardCard()] }), botTeam(), {
+      'bot:shadow': () => undefined,
+    });
+    render(<BotScreen botId="scope-guard" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Put it back in shadow' }),
+    );
+    expect(callsOf(api.calls, 'bot:shadow')).toEqual([['scope-guard', true]]);
   });
 
   it('edits the job: saved as typed, an empty one refused here', async () => {
@@ -1790,6 +1862,52 @@ describe('one run', () => {
       within(printed).getByText(/--- ended: OpenCode stopped/),
     ).toBeVisible();
     expect(within(printed).getByRole('button', { name: 'Copy' })).toBeVisible();
+  });
+
+  it('a run in shadow says so, and what it would have posted can be posted from its page', async () => {
+    const api = own(botRun({ outcome: 'tried', shadow: true, posted: false }), {
+      'bot:log': () => ({
+        log: 'x',
+        truncated: false,
+        output: null,
+        outFiles: [],
+      }),
+      'bot:postTry': () => ({ ok: true }),
+    });
+    render(<BotRunScreen runId="r1" />);
+    expect(await screen.findByText(/In shadow, nothing posted/)).toBeVisible();
+    expect(screen.getByText('What it would have posted')).toBeVisible();
+    await click('Post it to #417');
+    expect(callsOf(api.calls, 'bot:postTry')).toEqual([['r1']]);
+  });
+
+  it('a fix made in shadow is decided on its own page, not the waiting list', async () => {
+    const api = own(
+      botRun({
+        outcome: 'tried',
+        shadow: true,
+        posted: false,
+        comment: null,
+        report: null,
+        custom: { nothing: false, tags: [] },
+        fix: botFix(),
+        fixDiff: FIX_DIFF,
+      } as never),
+      {
+        'bot:log': () => ({
+          log: 'x',
+          truncated: false,
+          output: null,
+          outFiles: [],
+        }),
+        'bot:fix': () => ({ ok: true }),
+      },
+    );
+    render(<BotRunScreen runId="r1" />);
+    expect(await screen.findByText('The fix it made, in shadow')).toBeVisible();
+    await click('Push to feature/retry-uploads');
+    expect(callsOf(api.calls, 'bot:fix')).toEqual([['r1', 'push']]);
+    expect(screen.queryByRole('button', { name: /Post it to/ })).toBeNull();
   });
 
   it('shows the report as the bot wrote it, valid or not', async () => {

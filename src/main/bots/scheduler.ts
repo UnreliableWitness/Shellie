@@ -10,6 +10,7 @@ import {
   type BotsAll,
   type BotsSettings,
 } from '../../shared/bots';
+import { SHADOW_PER_DAY } from '../../shared/bots';
 import { BOT_TAGS, customTags } from '../../shared/botTags';
 import type { Tracker } from '../trackers/Tracker';
 import type { BotStore } from './BotStore';
@@ -124,6 +125,8 @@ export type BotSchedulerDeps = {
   triage: (job: BotJob) => Promise<BotResult>;
   /** One Brain keeper run, and its look: the closed items worth one. */
   keeper: (job: BotJob) => Promise<BotResult>;
+  /** A Brain keeper's run in shadow: proposes nothing. Other bots in shadow run as their try. */
+  shadowKeeper?: (job: BotJob) => Promise<BotResult>;
   keeperLook: (o: {
     project: string;
     adoProject: string;
@@ -167,6 +170,33 @@ export type BotSchedulerDeps = {
 };
 
 type Queued = { itemId: number; takeOver: boolean; botId: string };
+
+/** Local midnight before `now`: a shadow bot's runs are counted per day as the person lives it. */
+const dayStart = (now: number): number => {
+  const d = new Date(now);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+
+/**
+ * What a bot in shadow already did on this computer: the targets it ran on (never run twice here, as no claim in
+ * Azure DevOps keeps another run off them) and how many runs it had today.
+ */
+export function shadowDone(
+  store: Pick<BotStore, 'runs'>,
+  project: string,
+  botId: string,
+  now: number,
+): { targets: number[]; today: number } {
+  const mine = store
+    .runs(project)
+    .filter((r) => r.shadow === true && r.botId === botId);
+  const from = dayStart(now);
+  return {
+    targets: [...new Set(mine.map((r) => r.itemId))],
+    today: mine.filter((r) => Date.parse(r.startedAt) >= from).length,
+  };
+}
 
 /** Whether the bot starts on a pull request: its work is then pull requests, kept under `prKey`. */
 const onPr = (bot: Pick<BotPage, 'kind' | 'blocks'>): boolean =>
@@ -363,6 +393,11 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       const failedLooks = new Map<string, string>();
       let firstError: unknown = null;
       for (const bot of step.run) {
+        // A bot in shadow looks only while it has runs left today, and never at what it ran on here.
+        const shadow = bot.shadow
+          ? shadowDone(d.store, project, bot.id, now)
+          : null;
+        if (shadow && shadow.today >= SHADOW_PER_DAY) continue;
         try {
           lists.push(
             await lookFor(
@@ -370,7 +405,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
               bot,
               info.adoProject,
               tracker,
-              skip,
+              shadow ? [...new Set([...skip, ...shadow.targets])] : skip,
               staleBefore,
             ),
           );
@@ -391,9 +426,16 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       // only failures in a row may hold the project back.
       if (lookFailed.delete(project)) await d.store.setupOk(project);
     }
-    // An item of a bot that left the brain, or was switched off here, since the look is dropped.
-    while (queue.length > 0 && !step.run.some((b) => b.id === queue[0].botId))
-      queue.shift();
+    // An item of a bot that left the brain, or was switched off here, since the look is dropped; so is one of a bot
+    // in shadow that ran on it since, or has no runs left today.
+    const blocked = (q: Queued): boolean => {
+      const b = step.run.find((x) => x.id === q.botId);
+      if (!b) return true;
+      if (!b.shadow) return false;
+      const done = shadowDone(d.store, project, b.id, now);
+      return done.today >= SHADOW_PER_DAY || done.targets.includes(q.itemId);
+    };
+    while (queue.length > 0 && blocked(queue[0])) queue.shift();
     const next = queue.shift();
     queues.set(project, queue);
     const bot = step.run.find((b) => b.id === next?.botId);
@@ -407,8 +449,19 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     setStatus(project, { wait: 'running', broken });
     let result: BotResult;
     try {
-      result = await (
-        bot.kind === 'keeper'
+      // A bot in shadow runs as its try: no claim, nothing written to Azure DevOps or the brain.
+      const shadowRun = bot.shadow === true;
+      const run = shadowRun
+        ? bot.kind === 'keeper'
+          ? d.shadowKeeper
+          : onPr(bot)
+            ? d.tryPr
+            : onBuild(bot)
+              ? d.tryFix
+              : bot.kind === 'custom'
+                ? d.tryCustom
+                : d.tryItem
+        : bot.kind === 'keeper'
           ? d.keeper
           : onPr(bot)
             ? d.pr
@@ -416,15 +469,16 @@ export function startBotScheduler(d: BotSchedulerDeps) {
               ? d.fix
               : bot.kind === 'custom'
                 ? d.custom
-                : d.triage
-      )({
+                : d.triage;
+      if (!run) throw new Error('This bot cannot run in shadow here');
+      result = await run({
         project,
         adoProject: info.adoProject,
         bot,
         itemId: next.itemId,
         model: s.model as string,
         signal: abort.signal,
-        takeOver: next.takeOver,
+        ...(shadowRun ? { shadow: true } : { takeOver: next.takeOver }),
       });
     } catch (e) {
       // Thrown before the run could end itself (a claim or a mark the server refused): a setup failure on this
@@ -438,7 +492,11 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     } finally {
       current = null;
     }
-    if (result.outcome === 'posted') await d.store.setupOk(project);
+    if (
+      result.outcome === 'posted' ||
+      (bot.shadow === true && result.outcome === 'tried')
+    )
+      await d.store.setupOk(project);
     if (result.outcome === 'failed' && result.kind === 'setup') {
       // What is wrong is not the item: the others would fail the same way.
       queues.set(project, []);

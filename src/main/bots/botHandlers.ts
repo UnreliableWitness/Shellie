@@ -188,6 +188,7 @@ const rowOf = (r: BotRun): BotRunRow => ({
   keeper: r.keeper?.result ?? null,
   custom: r.custom ?? null,
   draft: r.draft === true,
+  shadow: r.shadow === true,
   pr: r.pr ?? null,
   fix: r.fix ? withoutDiff(r.fix) : null,
 });
@@ -487,6 +488,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         : null,
       creature: blocksOf(bot).creature,
       state: stateOf(s, bot),
+      shadowRuns: d.store
+        .runs(project)
+        .filter((r) => r.botId === bot.id && r.shadow === true).length,
       ...lookFailedOf(project, bot.id),
       changed: await lastChange(dir, bot.id),
       week: {
@@ -657,6 +661,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         .filter(
           (r) =>
             r.fix?.commit &&
+            // A shadow run's fix stays on its own run page: the waiting list is for what a live bot made.
+            r.shadow !== true &&
             (r.fix.state === 'waiting' || r.fix.state === 'stale'),
         )
         .map((r) => ({
@@ -887,6 +893,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         broken.some((b) => b.id === ready.id)
       )
         throw new Error(BOT_REFUSALS.exists);
+      // A bot new to the crew starts in shadow: it posts nothing until someone says Go live.
       await saveBot(writer(c), brain.dir, {
         id: ready.id,
         name: ready.name,
@@ -894,6 +901,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         since: new Date(d.now()).toISOString(),
         job: ready.job,
         ...(ready.blocks ? { blocks: ready.blocks } : {}),
+        shadow: true,
       });
       d.afterBrainCommit(brain.id);
       d.changed();
@@ -1106,6 +1114,23 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       // This computer's own run stops now; a try by the person goes on.
       if (pause && runningOf(project)?.kind === 'run')
         await d.bots()?.stopRun();
+      d.changed();
+    },
+
+    'bot:shadow': async (project, botId, shadow) => {
+      const c = connectionOf(project);
+      const { brain, bots } = await pagesOf(project);
+      if (!brain) throw new Error(BOT_REFUSALS.brain);
+      const bot = bots.find((b) => b.id === botId);
+      if (!bot) throw new Error(BOT_REFUSALS.gone);
+      const { shadow: _was, ...live } = bot;
+      // Nothing it may do changes (`botGrant` leaves shadow out), so nobody ticks again.
+      await saveBot(
+        writer(c),
+        brain.dir,
+        shadow === true ? { ...live, shadow: true } : live,
+      );
+      d.afterBrainCommit(brain.id);
       d.changed();
     },
 
@@ -1373,6 +1398,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           name,
           job,
           blocks: checked.blocks,
+          // Made here, new to the crew: it starts in shadow like a ready-made one.
+          shadow: true,
         });
         d.afterBrainCommit(brain.id);
         await d.drafts.update(project, NEW_BOT, () => null);
@@ -1608,6 +1635,7 @@ const BOT_CHANNELS = [
   'bot:switchOff',
   'bot:pause',
   'bot:teamPause',
+  'bot:shadow',
   'bot:botOff',
   'bot:items',
   'bot:try',

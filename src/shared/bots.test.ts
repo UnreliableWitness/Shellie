@@ -88,6 +88,29 @@ describe('a bot page', () => {
       bot,
     });
   });
+  it('a bot in shadow says so on its page; without the line it is live, and what it may do is the same', () => {
+    const shadow = { ...bot, shadow: true };
+    expect(renderBotPage(shadow)).toContain('\nshadow: true\n---');
+    expect(parseBotPage('triage', renderBotPage(shadow))).toEqual({
+      ok: true,
+      bot: shadow,
+    });
+    expect(parseBotPage('triage', renderBotPage(bot))).toEqual({
+      ok: true,
+      bot,
+    });
+    expect(renderBotPage(bot)).not.toContain('shadow');
+    // Any other value is live: only `true` keeps a bot from posting.
+    expect(
+      parseBotPage(
+        'triage',
+        PAGE.replace('kind: triage', 'kind: triage\nshadow: no'),
+      ),
+    ).toEqual({ ok: true, bot });
+    // Going live or back to shadow needs nobody's tick again.
+    expect(botGrant(shadow)).toBe(botGrant(bot));
+    expect(botSeen(shadow)).toBe(botSeen(bot));
+  });
   it('a name cannot break out of its line', () => {
     const odd = { ...bot, name: 'Tri\nkind: other' };
     expect(parseBotPage('triage', renderBotPage(odd))).toEqual({

@@ -89,12 +89,15 @@ export function FixCard({
   creature,
   name,
   inRow = false,
+  onActed,
 }: {
   project: string;
   fix: BotFixCard;
   creature: BotsView['bots'][number]['creature'];
   name: string;
   inRow?: boolean;
+  /** After a push, an open or a discard went through (a run's page reads the run again). */
+  onActed?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
@@ -107,6 +110,7 @@ export function FixCard({
     try {
       const r = await api().invoke('bot:fix', project, fix.runId, what);
       if (!r.ok) setSaid(r.reason);
+      else onActed?.();
     } catch (e) {
       setSaid(botError(e));
     } finally {
