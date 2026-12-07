@@ -23,11 +23,12 @@ import {
   runBot,
   SetupFailure,
   tryBot,
+  type BotJob,
   type BotPath,
+  type BotResult,
   type RunDeps,
 } from '../run/driver';
 import { STALE_CLAIM_MS } from '../run/itemLock';
-import type { TriageJob, TriageResult } from '../triage';
 import {
   prLock,
   prState,
@@ -163,7 +164,7 @@ async function find(
       'openPullRequests' | 'pullRequestVersions' | 'prStatuses'
     >;
   },
-  o: Pick<TriageJob, 'adoProject' | 'itemId'> & { bot: Pick<BotPage, 'id'> },
+  o: Pick<BotJob, 'adoProject' | 'itemId'> & { bot: Pick<BotPage, 'id'> },
 ): Promise<Found | null> {
   const id = prOfKey(o.itemId);
   const pr = (await d.tracker.openPullRequests(o.adoProject)).find(
@@ -458,11 +459,11 @@ const prOf = (f: Found, findings: PrFinding[]): NonNullable<BotRun['pr']> => ({
   findings,
 });
 
-export const prItem = (d: PrDeps, o: TriageJob): Promise<TriageResult> =>
+export const prItem = (d: PrDeps, o: BotJob): Promise<BotResult> =>
   runBot(d, prPath(d, o.bot), o);
 
 /** Runs the bot on any open pull request and posts nothing: kept as a run with outcome `tried`. */
-export const tryPr = (d: PrDeps, o: TriageJob): Promise<TriageResult> =>
+export const tryPr = (d: PrDeps, o: BotJob): Promise<BotResult> =>
   tryBot(d, prPath(d, o.bot), o);
 
 /** Takes the bot's `failed` marks off the pull request's newest version, so it is read once more. */

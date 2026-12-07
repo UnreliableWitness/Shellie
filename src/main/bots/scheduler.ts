@@ -13,13 +13,8 @@ import {
 import { BOT_TAGS, customTags } from '../../shared/botTags';
 import type { Tracker } from '../trackers/Tracker';
 import type { BotStore } from './BotStore';
-
-import {
-  STALE_CLAIM_MS,
-  WRONG_MODEL,
-  type TriageJob,
-  type TriageResult,
-} from './triage';
+import { WRONG_MODEL, type BotJob, type BotResult } from './run/driver';
+import { STALE_CLAIM_MS } from './run/itemLock';
 
 /**
  * When bots run on this computer. Every minute it asks, per project, whether a bot may start (`nextStep`), looks in
@@ -114,9 +109,9 @@ export type BotSchedulerDeps = {
   agentWorking: () => boolean;
   onBattery: () => boolean;
   dreamRunning: () => boolean;
-  triage: (job: TriageJob) => Promise<TriageResult>;
+  triage: (job: BotJob) => Promise<BotResult>;
   /** One Brain keeper run, and its look: the closed items worth one. */
-  keeper: (job: TriageJob) => Promise<TriageResult>;
+  keeper: (job: BotJob) => Promise<BotResult>;
   keeperLook: (o: {
     project: string;
     adoProject: string;
@@ -125,12 +120,12 @@ export type BotSchedulerDeps = {
     staleBefore: string;
   }) => Promise<{ itemId: number; takeOver: boolean }[]>;
   /** One run of a bot made of blocks, and a try of one. */
-  custom: (job: TriageJob) => Promise<TriageResult>;
-  tryCustom: (job: TriageJob) => Promise<TriageResult>;
-  tryItem: (job: TriageJob) => Promise<TriageResult>;
+  custom: (job: BotJob) => Promise<BotResult>;
+  tryCustom: (job: BotJob) => Promise<BotResult>;
+  tryItem: (job: BotJob) => Promise<BotResult>;
   /** One run of a bot that starts on a pull request, a try of one, and its look: the pull requests to run on. */
-  pr: (job: TriageJob) => Promise<TriageResult>;
-  tryPr: (job: TriageJob) => Promise<TriageResult>;
+  pr: (job: BotJob) => Promise<BotResult>;
+  tryPr: (job: BotJob) => Promise<BotResult>;
   prLook: (o: {
     project: string;
     adoProject: string;
@@ -138,8 +133,8 @@ export type BotSchedulerDeps = {
     skip: number[];
   }) => Promise<{ itemId: number; takeOver: boolean }[]>;
   /** The same three for a bot that starts on a failed build. */
-  fix: (job: TriageJob) => Promise<TriageResult>;
-  tryFix: (job: TriageJob) => Promise<TriageResult>;
+  fix: (job: BotJob) => Promise<BotResult>;
+  tryFix: (job: BotJob) => Promise<BotResult>;
   fixLook: (o: {
     project: string;
     adoProject: string;
@@ -393,7 +388,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     current = { project, itemId: next.itemId, abort, isTry: false };
     lastRan.set(project, now);
     setStatus(project, { wait: 'running', broken });
-    let result: TriageResult;
+    let result: BotResult;
     try {
       result = await (
         bot.kind === 'keeper'
@@ -571,7 +566,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       draft?: { name: string; job: string; blocks?: BotBlocks },
       /** A bot that is not in the brain yet (it is being made here): tried as it is drafted. */
       fresh?: BotPage,
-    ): Promise<TriageResult> {
+    ): Promise<BotResult> {
       while (busy) await chain;
       if (closed) throw new Error('Shellie is closing');
       busy = true;

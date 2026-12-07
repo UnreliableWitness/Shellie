@@ -26,27 +26,9 @@ import {
 } from './run/driver';
 import { itemLock, writeTags } from './run/itemLock';
 
-export {
-  DRAFT_NOT_POSTED,
-  end,
-  ItemFailure,
-  newRun,
-  RUN_TIMEOUT_MS,
-  SetupFailure,
-  setupReason,
-  STOPPED,
-  WRONG_MODEL,
-} from './run/driver';
-export {
-  CLAIM_JITTER_MS,
-  claimTags as claim,
-  ITEM_FAILURES,
-  release,
-  releaseOwnClaims,
-  STALE_CLAIM_MS,
-  writeTags,
-  type Claims,
-} from './run/itemLock';
+// What the tests and the scheduler knew from here before the driver.
+export { WRONG_MODEL } from './run/driver';
+export { releaseOwnClaims } from './run/itemLock';
 
 /**
  * Triage: one comment and a size and risk on each new work item. Its run is the driver's (`run/driver.ts`):

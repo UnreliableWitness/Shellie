@@ -8,9 +8,15 @@ import type { BotItem, ItemPullRequest } from '../../services/AdoClient';
 import type { Tracker } from '../../trackers/Tracker';
 import type { BotRun } from '../BotStore';
 import type { RunFolder } from '../prepare';
-import { ItemFailure, runBot, type BotPath, type RunDeps } from '../run/driver';
+import {
+  ItemFailure,
+  runBot,
+  type BotJob,
+  type BotPath,
+  type BotResult,
+  type RunDeps,
+} from '../run/driver';
 import { itemLock, writeTags } from '../run/itemLock';
-import type { TriageJob, TriageResult } from '../triage';
 import { keeperPrompt } from './prompt';
 import { discussionOf, qualifies } from './qualify';
 import { checkKeeperReport } from './report';
@@ -335,7 +341,5 @@ async function note(
     : { keeper: { result: 'proposal', ref: mine.id } };
 }
 
-export const keeperItem = (
-  d: KeeperDeps,
-  o: TriageJob,
-): Promise<TriageResult> => runBot(d, keeperPath(d, o.adoProject), o);
+export const keeperItem = (d: KeeperDeps, o: BotJob): Promise<BotResult> =>
+  runBot(d, keeperPath(d, o.adoProject), o);

@@ -23,15 +23,12 @@ import {
   postTried,
   runBot,
   tryBot,
+  type BotJob,
   type BotPath,
+  type BotResult,
 } from '../run/driver';
 import { itemLock, writeTags } from '../run/itemLock';
-import {
-  RECENT_ITEMS,
-  type TriageDeps,
-  type TriageJob,
-  type TriageResult,
-} from '../triage';
+import { RECENT_ITEMS, type TriageDeps } from '../triage';
 import { customPrompt } from './prompt';
 import { checkCustomReport, isCustomReport } from './report';
 
@@ -226,16 +223,14 @@ function customPath(
   };
 }
 
-const jobPath = (d: CustomDeps, o: TriageJob) =>
+const jobPath = (d: CustomDeps, o: BotJob) =>
   customPath(d, o.adoProject, { ...o.bot, blocks: blocksOf(o.bot) });
 
-export const customItem = (
-  d: CustomDeps,
-  o: TriageJob,
-): Promise<TriageResult> => runBot(d, jobPath(d, o), o);
+export const customItem = (d: CustomDeps, o: BotJob): Promise<BotResult> =>
+  runBot(d, jobPath(d, o), o);
 
 /** Runs the bot on any item and posts nothing: what it would say and tag, kept as a run with outcome `tried`. */
-export const tryCustom = (d: CustomDeps, o: TriageJob): Promise<TriageResult> =>
+export const tryCustom = (d: CustomDeps, o: BotJob): Promise<BotResult> =>
   tryBot(d, jobPath(d, o), o);
 
 /** Posts what a try produced: it then counts as the bot's check of the item. */

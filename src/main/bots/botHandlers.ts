@@ -6,7 +6,7 @@ import {
   isBuildKey,
   type FixResult,
 } from '../../shared/botFix';
-import { STALE_CLAIM_MS } from './triage';
+import { STALE_CLAIM_MS } from './run/itemLock';
 import { isPrKey, prKey } from '../../shared/botPr';
 import { PR_FAILURES, prState } from './pr/lock';
 import { forgivePr } from './pr/pr';

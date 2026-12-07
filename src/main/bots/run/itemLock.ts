@@ -103,7 +103,7 @@ export async function release(
  * Puts this computer's claim on the item, behind its revision: the item's revision right after, or null when
  * another computer (or a person) was first.
  */
-export async function claimTags(
+async function claimTags(
   d: Claims & { claimToken?: () => string },
   o: At,
   item: BotItem,

@@ -16,10 +16,11 @@ import {
   runBot,
   SetupFailure,
   tryBot,
+  type BotJob,
   type BotPath,
+  type BotResult,
   type RunDeps,
 } from '../run/driver';
-import type { TriageJob, TriageResult } from '../triage';
 import { buildLock } from './lock';
 import {
   BRANCH_MOVED,
@@ -172,7 +173,7 @@ export async function lookBuilds(
 /** A build by its key. A try may be on one from before the bot was added: the window is the try list's. */
 const find = async (
   d: Pick<FixDeps, 'tracker' | 'now'>,
-  o: Pick<TriageJob, 'adoProject' | 'itemId'> & { bot: Pick<BotPage, 'since'> },
+  o: Pick<BotJob, 'adoProject' | 'itemId'> & { bot: Pick<BotPage, 'since'> },
 ): Promise<BotBuild | null> =>
   (
     await d.tracker.failedBuilds(
@@ -220,7 +221,7 @@ type Folder = FixFolder & { repoPath: string; steps: FixStep[] };
 /** The bot's path through the driver. A fix has no post: it waits for its colleague on this computer (`act.ts`). */
 function fixPath(
   d: FixDeps,
-  o: Pick<TriageJob, 'adoProject' | 'bot'>,
+  o: Pick<BotJob, 'adoProject' | 'bot'>,
 ): BotPath<BotBuild, Folder, Made> {
   return {
     find: (at) => find(d, { ...at, bot: o.bot }),
@@ -372,9 +373,9 @@ function fixPath(
   };
 }
 
-export const fixItem = (d: FixDeps, o: TriageJob): Promise<TriageResult> =>
+export const fixItem = (d: FixDeps, o: BotJob): Promise<BotResult> =>
   runBot(d, fixPath(d, o), o);
 
 /** Runs the bot on any failed build without the mark: the fix it makes waits like any other. */
-export const tryFix = (d: FixDeps, o: TriageJob): Promise<TriageResult> =>
+export const tryFix = (d: FixDeps, o: BotJob): Promise<BotResult> =>
   tryBot(d, fixPath(d, o), o);
