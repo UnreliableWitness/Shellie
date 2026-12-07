@@ -1,9 +1,12 @@
-import { blocksOf, type BotBlocks, type BotRead } from '../../../shared/bots';
+import {
+  blocksOf,
+  type BotBlocks,
+  type BotPage,
+  type BotRead,
+} from '../../../shared/bots';
 import {
   isCustomComment,
   renderCustomComment,
-  type CustomReport,
-  type CustomResult,
 } from '../../../shared/botCustom';
 import {
   customTags,
@@ -14,26 +17,17 @@ import {
 import type { WorkItemDetails } from '../../../shared/types';
 import type { BotItem, ItemPullRequest } from '../../services/AdoClient';
 import type { Tracker } from '../../trackers/Tracker';
-import type { BotRun } from '../BotStore';
-import { BotCallFailed } from '../opencodeBot';
 import type { RunFolder } from '../prepare';
-import { readReport, reportSaid } from '../report';
 import {
-  claim,
-  end,
-  ITEM_FAILURES,
   ItemFailure,
-  newRun,
+  postTried,
+  runBot,
+  tryBot,
+  type BotPath,
+} from '../run/driver';
+import { itemLock, writeTags } from '../run/itemLock';
+import {
   RECENT_ITEMS,
-  release,
-  RUN_TIMEOUT_MS,
-  SetupFailure,
-  setupReason,
-  STOPPED,
-  takeItem,
-  writeTags,
-  WRONG_MODEL,
-  DRAFT_NOT_POSTED,
   type TriageDeps,
   type TriageJob,
   type TriageResult,
@@ -62,107 +56,16 @@ export type CustomDeps = Omit<TriageDeps, 'tracker' | 'prepare'> & {
 };
 
 type Made = {
-  report: CustomReport;
+  /** The bot had nothing to say. */
+  nothing: boolean;
   /** The comment as it would be posted; null when there is none to post. */
   comment: string | null;
   tags: string[];
-  sessionId: string | null;
   notes: string[];
 };
 type Target = { adoProject: string; itemId: number };
 
 export const customOps = (botId: string): TagOps => tagOps(customTags(botId));
-
-const resultOf = (made: Pick<Made, 'report' | 'tags'>): CustomResult => ({
-  nothing: made.report.nothing,
-  tags: made.tags,
-});
-
-/** The folder, the agent, the report, the comment's text. Nothing reaches Azure DevOps. */
-async function work(
-  d: CustomDeps,
-  o: TriageJob,
-  blocks: BotBlocks,
-  runId: string,
-): Promise<Made> {
-  const [item, recent, prs] = await Promise.all([
-    d.tracker.itemDetails(o.itemId),
-    d.tracker.recentItems(o.adoProject, RECENT_ITEMS),
-    blocks.reads.includes('pull-requests')
-      ? d.tracker
-          .itemPullRequests(o.adoProject, o.itemId)
-          .then((all) => all.filter((p) => p.merged))
-      : [],
-  ]);
-  const folder = await d.prepare({
-    item,
-    itemId: o.itemId,
-    recent,
-    reads: blocks.reads,
-    prs,
-    signal: o.signal,
-  });
-  /** The last report the agent said instead of wrote; only used when it wrote no file. */
-  let said: unknown = null;
-  const called = await d.call({
-    runId,
-    model: o.model,
-    work: folder.work,
-    out: folder.out,
-    prompt: customPrompt({
-      name: o.bot.name,
-      job: o.bot.job,
-      blocks,
-      out: folder.out,
-      repos: folder.repos,
-      prs: folder.prs,
-    }),
-    timeoutMs: RUN_TIMEOUT_MS,
-    signal: o.signal,
-    onLine: (line: string) => {
-      said = reportSaid(line, isCustomReport) ?? said;
-      d.onLine?.(runId, line);
-    },
-  });
-  await d.store.finish(o.project, runId, { sessionId: called.sessionId });
-  if (called.others.length > 0) throw new SetupFailure(WRONG_MODEL);
-  const written = await readReport(folder.out);
-  const report = checkCustomReport(written ?? said, {
-    itemId: o.itemId,
-    hasPage: folder.hasPage,
-    fileLines: folder.fileLines,
-    hasItem: folder.hasItem,
-    blocks,
-  });
-  if ('failed' in report)
-    throw new ItemFailure(`The bot handed back ${report.failed}`);
-  const notes = [...folder.notes];
-  if (written === null)
-    notes.push('The bot said its report instead of writing the file');
-  if (!report.nothing && report.dropped > 0)
-    notes.push(
-      `${report.dropped} ${report.dropped === 1 ? 'part was' : 'parts were'} left out: a point at something that is not there, or a tag that is not the bot’s`,
-    );
-  const tags = report.nothing ? [] : report.tags;
-  return {
-    report,
-    comment:
-      report.nothing || report.comment === null
-        ? null
-        : renderCustomComment(
-            { comment: report.comment, points: report.points, tags },
-            {
-              name: o.bot.name,
-              person: d.person,
-              workItemUrl: d.workItemUrl,
-              pageTitle: folder.pageTitle,
-            },
-          ),
-    tags,
-    sessionId: called.sessionId,
-    notes,
-  };
-}
 
 /** This bot's own comment on the item, when one is there. */
 async function existingComment(
@@ -186,130 +89,157 @@ const withChecked = (ops: TagOps, tags: string[], own: string[]) => [
   ...own.filter((t) => !hasTag(tags, t)),
 ];
 
-/** The comment (unless the bot's is there), then the tags in one write. */
-async function post(
+/** The bot's path through the driver, for the bot as `bot` has it (its name, its tags). */
+function customPath(
   d: CustomDeps,
-  o: Target,
-  bot: { name: string; ops: TagOps },
-  made: { comment: string | null; tags: string[] },
-  /** Told once this computer's comment is on the item. */
-  commented: () => void = () => undefined,
-): Promise<{ comment: string | null; tags: string[] }> {
-  // Asked again here: the run took minutes, and a computer that lost its claim may have posted meanwhile.
-  const there =
-    made.comment === null ? null : await existingComment(d, o, bot.name);
-  if (made.comment !== null && there === null) {
-    await d.tracker.addItemComment(o.adoProject, o.itemId, made.comment);
-    commented();
-  }
-  // The tags are this run's own: a comment that is there says nothing Shellie acts on, whoever signed it.
-  const tags = made.tags;
-  await writeTags(d, o, (now) => withChecked(bot.ops, now, tags));
-  return { comment: there ?? made.comment, tags };
+  adoProject: string,
+  bot: Pick<BotPage, 'id' | 'name'> & { blocks: BotBlocks },
+): BotPath<BotItem, RunFolder, Made> {
+  const ops = customOps(bot.id);
+  const { blocks } = bot;
+  const at = (item: BotItem) => ({ adoProject, itemId: item.id });
+  return {
+    find: (o) => d.tracker.itemForBot(o.adoProject, o.itemId),
+    gone: 'The work item is gone',
+    lock: itemLock(d, adoProject, ops),
+    about: (item) => ({ title: item.title }),
+    async prepare(item, job) {
+      const [details, recent, prs] = await Promise.all([
+        d.tracker.itemDetails(item.id),
+        d.tracker.recentItems(adoProject, RECENT_ITEMS),
+        blocks.reads.includes('pull-requests')
+          ? d.tracker
+              .itemPullRequests(adoProject, item.id)
+              .then((all) => all.filter((p) => p.merged))
+          : [],
+      ]);
+      return {
+        folder: await d.prepare({
+          item: details,
+          itemId: item.id,
+          recent,
+          reads: blocks.reads,
+          prs,
+          signal: job.signal,
+        }),
+      };
+    },
+    prompt: (folder, _item, job) =>
+      customPrompt({
+        name: job.bot.name,
+        job: job.bot.job,
+        blocks,
+        out: folder.out,
+        repos: folder.repos,
+        prs: folder.prs,
+      }),
+    isReport: isCustomReport,
+    async decide(written, folder, item, job) {
+      const report = checkCustomReport(written, {
+        itemId: item.id,
+        hasPage: folder.hasPage,
+        fileLines: folder.fileLines,
+        hasItem: folder.hasItem,
+        blocks,
+      });
+      if ('failed' in report)
+        throw new ItemFailure(`The bot handed back ${report.failed}`);
+      const tags = report.nothing ? [] : report.tags;
+      return {
+        nothing: report.nothing,
+        comment:
+          report.nothing || report.comment === null
+            ? null
+            : renderCustomComment(
+                { comment: report.comment, points: report.points, tags },
+                {
+                  name: job.bot.name,
+                  person: d.person,
+                  workItemUrl: d.workItemUrl,
+                  pageTitle: folder.pageTitle,
+                },
+              ),
+        tags,
+        notes:
+          !report.nothing && report.dropped > 0
+            ? [
+                `${report.dropped} ${report.dropped === 1 ? 'part was' : 'parts were'} left out: a point at something that is not there, or a tag that is not the bot’s`,
+              ]
+            : [],
+      };
+    },
+    record: (made) => ({
+      comment: made.comment,
+      custom: { nothing: made.nothing, tags: made.tags },
+    }),
+    // The comment (unless the bot's is there), then the tags in one write.
+    async post(item, made, wrote) {
+      // Asked again here: the run took minutes, and a computer that lost its claim may have posted meanwhile.
+      const there =
+        made.comment === null
+          ? null
+          : await existingComment(d, at(item), bot.name);
+      if (made.comment !== null && there === null) {
+        await d.tracker.addItemComment(adoProject, item.id, made.comment);
+        wrote();
+      }
+      // The tags are this run's own: a comment that is there says nothing Shellie acts on, whoever signed it.
+      const tags = made.tags;
+      await writeTags(d, at(item), (now) => withChecked(ops, now, tags));
+      return {
+        record: {
+          comment: there ?? made.comment,
+          custom: { nothing: made.nothing, tags },
+        },
+        notes:
+          there !== null
+            ? [
+                'A comment signed as this bot was already there; no second one was posted',
+              ]
+            : [],
+      };
+    },
+    tried: {
+      made: (run) =>
+        run.custom
+          ? {
+              nothing: run.custom.nothing,
+              comment: run.comment,
+              tags: run.custom.tags,
+              notes: [],
+            }
+          : null,
+      // The try says what the bot was then: a page that lost the comment or one of these tags since makes it stale.
+      refuse: (run, made) =>
+        (made.comment !== null && !blocks.writes.includes('comment')) ||
+        made.tags.some((t) => !blocks.tags.includes(t))
+          ? 'The bot changed since this try; try it again'
+          : null,
+      check: (item) =>
+        hasTag(item.tags, ops.tags.done)
+          ? 'The item was checked in the meantime'
+          : hasTag(item.tags, ops.tags.claim)
+            ? 'Another computer is checking the item now'
+            : null,
+      lost: async () => 'The item changed just now; try again',
+    },
+  };
 }
 
-export async function customItem(
+const jobPath = (d: CustomDeps, o: TriageJob) =>
+  customPath(d, o.adoProject, { ...o.bot, blocks: blocksOf(o.bot) });
+
+export const customItem = (
   d: CustomDeps,
   o: TriageJob,
-): Promise<TriageResult> {
-  const blocks = blocksOf(o.bot);
-  const ops = customOps(o.bot.id);
-  const posting = { name: o.bot.name, ops };
-  const taken = await takeItem(d, o, ops);
-  if (taken === 'stopped') return { outcome: 'stopped', runId: null };
-  if (taken === null) return { outcome: 'lost-claim', runId: null };
-  const { item, ownRev } = taken;
-  const target = { adoProject: o.adoProject, itemId: o.itemId };
-
-  const run: BotRun = { ...newRun(d, o, item), claimRev: ownRev };
-  await d.store.start(o.project, run);
-  let commented = false;
-  try {
-    const made = await work(d, o, blocks, run.id);
-    if (o.signal.aborted) throw new BotCallFailed('stopped');
-    const posted = await post(d, target, posting, made, () => {
-      commented = true;
-    });
-    await end(d, o, run, {
-      outcome: 'posted',
-      posted: true,
-      comment: posted.comment,
-      custom: { nothing: made.report.nothing, tags: posted.tags },
-      sessionId: made.sessionId,
-      notes:
-        made.comment !== null && !commented
-          ? [
-              ...made.notes,
-              'A comment signed as this bot was already there; no second one was posted',
-            ]
-          : made.notes,
-    });
-    await d.store.clearItem(o.project, o.itemId);
-    return { outcome: 'posted', runId: run.id };
-  } catch (e) {
-    if (
-      o.signal.aborted ||
-      (e instanceof BotCallFailed && e.reason === 'stopped')
-    ) {
-      await release(d, target, false, commented ? null : ownRev, ops);
-      await end(d, o, run, { outcome: 'stopped', reason: STOPPED });
-      return { outcome: 'stopped', runId: run.id };
-    }
-    const setup = setupReason(e);
-    // After the comment went up, what failed is the tag write: not the item's fault, and the next computer that
-    // takes the item finds the comment and only finishes the tags.
-    if (
-      setup !== null ||
-      commented ||
-      !(e instanceof ItemFailure || e instanceof BotCallFailed)
-    ) {
-      const reason = setup ?? (e instanceof Error ? e.message : String(e));
-      await release(d, target, false, commented ? null : ownRev, ops);
-      await end(d, o, run, { outcome: 'failed', reason });
-      return { outcome: 'failed', kind: 'setup', reason, runId: run.id };
-    }
-    const reason = e.message;
-    const count = await d.store.itemFailed(o.project, o.itemId);
-    await release(d, target, count >= ITEM_FAILURES, ownRev, ops);
-    await end(d, o, run, { outcome: 'failed', reason });
-    return { outcome: 'failed', kind: 'item', reason, runId: run.id };
-  }
-}
+): Promise<TriageResult> => runBot(d, jobPath(d, o), o);
 
 /** Runs the bot on any item and posts nothing: what it would say and tag, kept as a run with outcome `tried`. */
-export async function tryCustom(
-  d: CustomDeps,
-  o: TriageJob,
-): Promise<TriageResult> {
-  const item = await d.tracker.itemForBot(o.adoProject, o.itemId);
-  if (!item)
-    return { outcome: 'failed', reason: 'The work item is gone', runId: null };
-  const run = newRun(d, o, item);
-  await d.store.start(o.project, run);
-  try {
-    const made = await work(d, o, blocksOf(o.bot), run.id);
-    await end(d, o, run, {
-      outcome: 'tried',
-      comment: made.comment,
-      custom: resultOf(made),
-      sessionId: made.sessionId,
-      notes: made.notes,
-    });
-    return { outcome: 'tried', runId: run.id };
-  } catch (e) {
-    const stopped =
-      o.signal.aborted ||
-      (e instanceof BotCallFailed && e.reason === 'stopped');
-    const reason = stopped
-      ? STOPPED
-      : (setupReason(e) ?? (e instanceof Error ? e.message : String(e)));
-    await end(d, o, run, { outcome: stopped ? 'stopped' : 'failed', reason });
-    return { outcome: stopped ? 'stopped' : 'failed', reason, runId: run.id };
-  }
-}
+export const tryCustom = (d: CustomDeps, o: TriageJob): Promise<TriageResult> =>
+  tryBot(d, jobPath(d, o), o);
 
 /** Posts what a try produced: it then counts as the bot's check of the item. */
-export async function postCustomTry(
+export const postCustomTry = (
   d: CustomDeps,
   o: {
     project: string;
@@ -318,48 +248,4 @@ export async function postCustomTry(
     /** The bot as its page has it now: the name its comment is known by, the tags it may still set. */
     bot: { id: string; name: string; blocks: BotBlocks };
   },
-): Promise<{ ok: true } | { ok: false; reason: string }> {
-  const run = d.store.run(o.project, o.runId);
-  if (!run || run.outcome !== 'tried' || !run.custom)
-    return { ok: false, reason: 'There is nothing to post' };
-  // What a draft said is not what the team's bot would say.
-  if (run.draft) return { ok: false, reason: DRAFT_NOT_POSTED };
-  // The try says what the bot was then: a page that lost the comment or one of these tags since makes it stale.
-  if (
-    (run.comment !== null && !o.bot.blocks.writes.includes('comment')) ||
-    run.custom.tags.some((t) => !o.bot.blocks.tags.includes(t))
-  )
-    return {
-      ok: false,
-      reason: 'The bot changed since this try; try it again',
-    };
-  const ops = customOps(o.bot.id);
-  const target = { adoProject: o.adoProject, itemId: run.itemId };
-  const item = await d.tracker.itemForBot(o.adoProject, run.itemId);
-  if (!item) return { ok: false, reason: 'The work item is gone' };
-  if (hasTag(item.tags, ops.tags.done))
-    return { ok: false, reason: 'The item was checked in the meantime' };
-  if (hasTag(item.tags, ops.tags.claim))
-    return { ok: false, reason: 'Another computer is checking the item now' };
-  if ((await claim(d, target, item, ops)) === null)
-    return { ok: false, reason: 'The item changed just now; try again' };
-  try {
-    const posted = await post(
-      d,
-      target,
-      { name: o.bot.name, ops },
-      { comment: run.comment, tags: run.custom.tags },
-    );
-    await d.store.finish(o.project, run.id, {
-      outcome: 'posted',
-      posted: true,
-      comment: posted.comment,
-      custom: { nothing: run.custom.nothing, tags: posted.tags },
-    });
-    await d.store.clearItem(o.project, run.itemId);
-    return { ok: true };
-  } catch (e) {
-    await release(d, target, false, null, ops);
-    return { ok: false, reason: e instanceof Error ? e.message : String(e) };
-  }
-}
+) => postTried(d, customPath(d, o.adoProject, o.bot), o);

@@ -6,7 +6,6 @@ import {
   withTriage,
   type BotRisk,
   type BotSize,
-  type TagOps,
 } from '../../shared/botTags';
 import type { WorkItemDetails } from '../../shared/types';
 import type { BotItem } from '../services/AdoClient';
@@ -25,7 +24,7 @@ import {
   type RunDeps,
   type Where,
 } from './run/driver';
-import { itemLock, writeTags, type Claims } from './run/itemLock';
+import { itemLock, writeTags } from './run/itemLock';
 
 export {
   DRAFT_NOT_POSTED,
@@ -207,23 +206,3 @@ export const postTry = (
   d: TriageDeps,
   o: { project: string; adoProject: string; runId: string },
 ) => postTried(d, triagePath(d, o.adoProject), o);
-
-/** Until the keeper and the bots made of blocks run on the driver: their claim, as before. */
-export async function takeItem(
-  d: Claims & Pick<TriageDeps, 'wait' | 'random' | 'now' | 'claimToken'>,
-  o: Pick<TriageJob, 'adoProject' | 'itemId' | 'signal' | 'takeOver'>,
-  ops: TagOps,
-): Promise<{ item: BotItem; ownRev: number } | 'stopped' | null> {
-  const lock = itemLock(d, o.adoProject, ops);
-  await d.wait(Math.floor(d.random() * lock.jitterMs));
-  if (o.signal.aborted) return 'stopped';
-  const item = await d.tracker.itemForBot(o.adoProject, o.itemId);
-  if (!item) return null;
-  const held = await lock.claim(item, {
-    takeOver: o.takeOver ?? false,
-    posting: false,
-  });
-  return held?.record?.claimRev === undefined
-    ? null
-    : { item, ownRev: held.record.claimRev };
-}
