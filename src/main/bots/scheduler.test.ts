@@ -795,7 +795,8 @@ describe('the bot scheduler', () => {
     results = [() => new Promise<TriageResult>((resolve) => (done = resolve))];
     const s = start();
     void tick();
-    await new Promise((r) => setTimeout(r, 20));
+    // Until the run has really started: a fixed wait was too short on a loaded machine.
+    await vi.waitFor(() => expect(done).toBeTypeOf('function'), 5000);
     const abort = new AbortController();
     const ask = s.alone('c1', abort, async () => abort.signal.aborted);
     const tried = s.tryItem('c1', 'triage', 9);
