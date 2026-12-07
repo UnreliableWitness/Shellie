@@ -56,6 +56,7 @@ export type AttributionContext = {
   /** Connection id → where its bots' cost is shown. */
   botProjects: Map<string, { organization: string; project: string }>;
   botRunOf: BotRuns['runOf'];
+  botTriedOf: NonNullable<BotRuns['triedOf']>;
 };
 
 /** The bots folder and the runs made in it. */
@@ -68,6 +69,8 @@ export type BotRuns = {
     /** The request was made in the project's `ask` folder: an ask or a model test, never a run's. */
     ask?: boolean,
   ) => { bot: string; itemId: number | null; itemTitle: string } | null;
+  /** Whether the session's run was a try (nothing posted): true, false, or null when its run is not known. */
+  triedOf?: (sessionId: string) => boolean | null;
 };
 
 const workItemNumber = (id: string | undefined): number | null => {
@@ -170,6 +173,7 @@ export function attributionContext(
       ]),
     ),
     botRunOf: bots?.runOf ?? (() => null),
+    botTriedOf: bots?.triedOf ?? (() => null),
   };
 }
 

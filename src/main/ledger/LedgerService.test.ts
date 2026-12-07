@@ -163,12 +163,11 @@ function setup(
 afterEach(() => priceBook.set({ own: [], usdToEur: 0.92 }));
 
 describe('LedgerService', () => {
-  // Bot cost is held back from the server for now; these tests are of the sending itself.
   beforeEach(() => {
     botCostSending.on = true;
   });
   afterEach(() => {
-    botCostSending.on = false;
+    botCostSending.on = true;
   });
   it('never sends a dream record: the setup test call and a dream under a symlinked user data folder', async () => {
     const real = path.join(await fs.realpath(dir), 'real');
@@ -262,9 +261,11 @@ describe('LedgerService', () => {
   it('a bot record kept as not billable before becomes billable at the first pass after an update', async () => {
     const bots = path.join(await fs.realpath(dir), 'bots');
     await fs.mkdir(path.join(bots, 'c1', 'work'), { recursive: true });
+    let tried: boolean | null = false;
     const run = {
       dir: bots,
       runOf: () => ({ bot: 'triage', itemId: 7, itemTitle: 'Export fails' }),
+      triedOf: () => tried,
     };
     const s = setup({
       openCode: [
@@ -285,6 +286,14 @@ describe('LedgerService', () => {
     const again = setup({ bots: run });
     await again.svc.pass();
     expect(again.store.get('oc:bot')!.billable).toBe(true);
+    // A try is the team's own cost, not the customer's.
+    tried = true;
+    await again.svc.pass();
+    expect(again.store.get('oc:bot')!.billable).toBe(false);
+    // A run this computer no longer knows keeps what was stored.
+    tried = null;
+    await again.svc.pass();
+    expect(again.store.get('oc:bot')!.billable).toBe(false);
   });
   it('counts a brain transcript record by cwd: brain level, not billable, not dirty', async () => {
     const s = setup({ claude: [[rec({ cwd: '/brains/shop/notes' })]] });

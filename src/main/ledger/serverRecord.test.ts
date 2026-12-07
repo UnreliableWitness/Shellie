@@ -17,12 +17,11 @@ const bot = (o: Partial<Extract<Attribution, { level: 'bot' }>> = {}) =>
   });
 
 describe('serverRecord', () => {
-  // Bot cost is held back from the server for now; these tests are of the sending itself.
   beforeEach(() => {
     botCostSending.on = true;
   });
   afterEach(() => {
-    botCostSending.on = false;
+    botCostSending.on = true;
   });
   it('a bot run on a work item is sent as that work item’s cost', () => {
     expect(serverRecord(bot())).toEqual({

@@ -62,6 +62,11 @@ export const botsDirOf = (userData: string): string =>
 export function botRunsFor(store: BotStore, userData: string): BotRuns {
   return {
     dir: botsDirOf(userData),
+    // A try is not a customer's cost (owner, 2026-12-07); one that was posted after all became a run.
+    triedOf: (sessionId) => {
+      const run = store.bySession(sessionId)?.run;
+      return run ? run.outcome === 'tried' || run.draft === true : null;
+    },
     runOf: (connectionId, sessionId, ask = false) => {
       const known = store.bySession(sessionId);
       // Usage is read while the run goes, before its session is stored: one bot runs at a time, so it is that run's.

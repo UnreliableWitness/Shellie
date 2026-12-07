@@ -7,13 +7,12 @@ import type { CostRecord } from '../../shared/ledger';
  * request or a failed build as its project's overhead (repo level, no repo). A bot record whose connection is gone
  * (organization '') or whose run is not known (`bot` '') is not sent. Brain and dream records are never sent.
  *
- * Bot records are HELD BACK for now (`botCostSending`): the two shapes below were never shown to the real server,
- * and a server that refuses them would leave every connected colleague with a standing error and a retry of each
- * record on every pass. They stay billable in Shellie's own report; set the flag once the server is known to take
- * them, and the records kept until then are sent.
+ * The two shapes below were never shown to the real server before they shipped (owner's go, 2026-12-07). The
+ * sender guards that: the first bot record a server refuses stops bot records for that launch, without an error
+ * (`CostSender`), so a server that does not know them costs one request and nothing else.
  */
-/** One switch, read at every send. Tests of the sending turn it on for themselves. */
-export const botCostSending = { on: false };
+/** One switch for all of it, read at every send; on. Off holds every bot record back (they are sent once it is on). */
+export const botCostSending = { on: true };
 
 export function serverRecord(r: CostRecord): CostRecord | null {
   const a = r.attribution;
