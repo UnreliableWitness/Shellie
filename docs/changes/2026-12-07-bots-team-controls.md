@@ -239,6 +239,14 @@ Colleagues update at different times. What the version before this one does:
 - The CI fixer leaves pull requests by people outside the project's teams alone.
 - "The team this week" on the team tile.
 
+## Looked at
+
+In Chrome with the renderer and fake data, dark and light, 1440 wide: the Bots page paused for the whole team, at
+the computer's limit, with a bot in shadow on the crew; that bot's page; the team's week, filled and empty; the setup
+with both limits. From that look: the "All projects" row lines up with the project's limit, the team tile's link
+sits where its words start, and the shadow row does not say "In shadow" twice. With three commands the Bots page's
+header wraps its buttons to a second line at 1440 wide, as it already did with two in a narrower window.
+
 ## Not run for real
 
 - Nothing against Azure DevOps or a real agent; no `realRun.test.ts` was run (vitest collects them under

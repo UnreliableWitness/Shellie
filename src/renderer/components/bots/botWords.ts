@@ -158,7 +158,7 @@ function offLine(v: BotsView, reason: string): BotLine {
 
 /** What shadow means, in the two lines a bot's page has room for. */
 export const SHADOW_SAYS =
-  'In shadow: it runs on real work and posts nothing. Each run is kept as a try you can read, and post if it is right.';
+  'It runs on real work and posts nothing. Each run is kept as a try you can read, and post if it is right.';
 
 /** A bot in shadow's runs on this computer, for its card and its page: "3 runs in shadow on this computer". */
 export const shadowRunsWords = (n: number): string =>

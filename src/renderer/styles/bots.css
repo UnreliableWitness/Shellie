@@ -1116,10 +1116,15 @@
   margin-left: 8px;
 }
 
-/* This computer's limit for all projects, under the project's own in the setup. */
+/* This computer's limit for all projects, under the project's own in the setup: its name and field line up with
+   the project's (which have a radio before them). */
 .bot-computer-limit {
   border-top: 1px solid var(--line);
   padding-top: 4px;
+}
+.bot-computer-limit .dream-limit-name {
+  box-sizing: content-box;
+  padding-left: 23px;
 }
 
 /* Pausing the bots for the whole team: asked in place, under the header. */
@@ -1128,4 +1133,10 @@
   flex-direction: column;
   gap: 8px;
   max-width: 640px;
+}
+
+/* The team tile's way to what every computer's bots did: a quiet link, where the tile's words start. */
+.bot-stat-link {
+  align-self: flex-start;
+  text-align: left;
 }

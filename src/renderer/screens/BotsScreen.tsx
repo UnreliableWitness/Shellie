@@ -509,7 +509,7 @@ export function BotsScreen() {
                   <span className="bot-stat-here">
                     <button
                       type="button"
-                      className="link"
+                      className="link bot-stat-link"
                       onClick={() => go({ kind: 'bot-team' })}
                     >
                       The team this week

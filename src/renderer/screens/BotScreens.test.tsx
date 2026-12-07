@@ -683,7 +683,7 @@ describe('a bot', () => {
     });
     expect(
       within(rail).getByText(
-        'In shadow: it runs on real work and posts nothing. Each run is kept as a try you can read, and post if it is right.',
+        'It runs on real work and posts nothing. Each run is kept as a try you can read, and post if it is right.',
       ),
     ).toBeVisible();
     expect(
