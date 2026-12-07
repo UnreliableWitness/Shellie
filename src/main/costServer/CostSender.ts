@@ -71,6 +71,11 @@ export class CostSender {
   private blockedOn: string | null;
   private lastSentAt: string | null;
   private error: string | null = null;
+  /**
+   * The server refused a bot's record: it does not know them (yet). No more of them are sent until the next launch
+   * or connection, and no error is shown: nothing of the developer's own cost is held up by it.
+   */
+  private botsHeld = false;
 
   constructor(private readonly d: CostSenderDeps) {
     this.blockedOn = d.server.refused;
@@ -120,6 +125,7 @@ export class CostSender {
     this.gen++;
     this.helloDue = true;
     this.block(null);
+    this.botsHeld = false;
     this.inBackoff = false;
     this.backoffMs = 0;
     this.error = null;
@@ -254,6 +260,7 @@ export class CostSender {
     const pending = this.d.ledger
       .dirty(Number.MAX_SAFE_INTEGER)
       .filter((r) => serverRecord(r) !== null);
+    const isBot = (r: CostRecord) => r.attribution.level === 'bot';
     let at = 0;
     try {
       for (;;) {
@@ -261,7 +268,7 @@ export class CostSender {
         if (gen !== this.gen) return;
         const batch = pending
           .slice(at, at + BATCH)
-          .filter((r) => !skipped.has(r.id));
+          .filter((r) => !skipped.has(r.id) && !(this.botsHeld && isBot(r)));
         at += BATCH;
         if (batch.length === 0) {
           if (at < pending.length) continue;
@@ -283,6 +290,10 @@ export class CostSender {
           }
           if (e?.kind === 'rejected') {
             console.warn('[costServer] record rejected', batch[0]!.id);
+            if (isBot(batch[0]!)) {
+              this.botsHeld = true;
+              continue;
+            }
             skipped.add(batch[0]!.id);
             this.fail(e, c);
             continue;
@@ -328,6 +339,7 @@ export class CostSender {
   ): Promise<CostServerError | null> {
     for (const r of batch) {
       if (gen !== this.gen) return null;
+      if (this.botsHeld && r.attribution.level === 'bot') continue;
       try {
         await send(c, [r]);
         if (gen !== this.gen) return null;
@@ -337,7 +349,8 @@ export class CostSender {
         if (gen !== this.gen) return null;
         if (err instanceof CostServerError && err.kind === 'rejected') {
           console.warn('[costServer] record rejected', r.id);
-          skipped.add(r.id);
+          if (r.attribution.level === 'bot') this.botsHeld = true;
+          else skipped.add(r.id);
           continue;
         }
         return this.fail(err, c);

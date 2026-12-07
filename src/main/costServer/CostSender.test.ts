@@ -85,12 +85,11 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe('CostSender', () => {
-  // Bot cost is held back from the server for now; these tests are of the sending itself.
   beforeEach(() => {
     botCostSending.on = true;
   });
   afterEach(() => {
-    botCostSending.on = false;
+    botCostSending.on = true;
   });
   it('never sends a dream record, even when the ledger lists it as dirty', async () => {
     const t = make(['cc:1']);
@@ -281,6 +280,49 @@ describe('CostSender', () => {
     await vi.advanceTimersByTimeAsync(30_000);
     expect(t.sent).toEqual(new Set(['cc:1', 'cc:3']));
     expect(warn.mock.calls.flat().join(' ')).toContain('cc:bad');
+    t.sender.stop();
+    warn.mockRestore();
+  });
+
+  it('a server that refuses a bot’s record gets no more of them, and nobody sees an error', async () => {
+    const t = make(['cc:1']);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const bot = (id: string, at: string) =>
+      rec(id, at, {
+        level: 'bot',
+        organization: 'o',
+        project: 'p',
+        bot: 'triage',
+        workItemId: 7,
+        workItemTitle: 'x',
+      });
+    const all = [
+      rec('cc:1'),
+      bot('oc:b1', '2026-10-01T00:00:05Z'),
+      bot('oc:b2', '2026-10-01T00:00:06Z'),
+      rec('cc:9', '2026-10-01T00:00:07Z'),
+    ];
+    t.ledger.dirty.mockImplementation((limit: number) =>
+      all.filter((r) => !t.sent.has(r.id)).slice(0, limit),
+    );
+    t.send.mockImplementation(async (_c, rs) => {
+      if (rs.some((r) => r.id.startsWith('oc:')))
+        throw new CostServerError('rejected', 400);
+      return rs.length;
+    });
+    t.sender.start();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(t.sent).toEqual(new Set(['cc:1', 'cc:9']));
+    expect(t.sender.status().error).toBeNull();
+    // One bot record was tried alone, the other never; the next passes send none.
+    const alone = () =>
+      t.send.mock.calls.filter(
+        (c) => c[1].length === 1 && c[1][0]!.id.startsWith('oc:'),
+      ).length;
+    expect(alone()).toBe(1);
+    const calls = t.send.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    expect(t.send.mock.calls.length).toBe(calls);
     t.sender.stop();
     warn.mockRestore();
   });

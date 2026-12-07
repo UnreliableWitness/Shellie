@@ -44,12 +44,11 @@ const lines = async (f: string) =>
     .filter((l) => l.trim());
 
 describe('LedgerStore', () => {
-  // Bot cost is held back from the server for now; these tests are of the sending itself.
   beforeEach(() => {
     botCostSending.on = true;
   });
   afterEach(() => {
-    botCostSending.on = false;
+    botCostSending.on = true;
   });
   it('keeps the latest version per id across reloads', async () => {
     const s = new LedgerStore(dir);
