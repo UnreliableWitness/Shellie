@@ -465,6 +465,36 @@ describe('switching on', () => {
   });
 });
 
+describe('what the team’s bots did this week', () => {
+  it('is read from Azure DevOps when asked, and kept for five minutes', async () => {
+    await h()['bot:add'](P);
+    let reads = 0;
+    const real = deps().tracker(P)!;
+    const tracker = () =>
+      Object.assign(Object.create(real) as typeof real, {
+        openPullRequests: async () => [],
+        closedPullRequests: async () => [],
+        markedItems: async () => {
+          reads += 1;
+          return [];
+        },
+      });
+    let now = NOW;
+    const handlers = h({ tracker, now: () => now });
+    expect(await handlers['bot:teamWeek'](P)).toEqual({
+      did: [],
+      unread: [],
+      readAt: new Date(NOW).toISOString(),
+    });
+    now += 4 * 60_000;
+    await handlers['bot:teamWeek'](P);
+    expect(reads).toBe(1);
+    now += 2 * 60_000;
+    await handlers['bot:teamWeek'](P);
+    expect(reads).toBe(2);
+  });
+});
+
 describe('shadow', () => {
   it('a bot new to the crew starts in shadow; Go live and back are page changes nobody ticks again for', async () => {
     set({ enabled: true, accepted: { 'scope-guard': 'x' } });

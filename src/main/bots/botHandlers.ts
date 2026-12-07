@@ -64,6 +64,7 @@ import {
   type BotRunRow,
   type BotsView,
   type BotTeam,
+  type BotTeamWeek,
 } from '../../shared/botView';
 import {
   applyProposal,
@@ -88,6 +89,7 @@ import { askBot, type AskEnd } from './ask/askBot';
 import type { DraftStore } from './ask/draftStore';
 import { listBots, readRunners, saveBot, setRunner } from './pages';
 import { readTeamPause, setTeamPause } from './teamPause';
+import { readTeamWeek, TEAM_WEEK_KEEP_MS } from './teamWeek';
 import { hasPrice } from '../dreams/limit';
 import { stepOf } from './progress';
 import type { Bots } from './startBots';
@@ -138,6 +140,11 @@ export type BotHandlerDeps = {
     | 'deletePrStatus'
     | 'failedBuilds'
     | 'refsUnder'
+    | 'closedPullRequests'
+    | 'repositories'
+    | 'refsWithCreator'
+    | 'buildsByIds'
+    | 'markedItems'
   > | null;
   /** The project's brain; null when it has none this Shellie can use. */
   brainOf: (
@@ -323,6 +330,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     if (!b) throw new Error(BOT_REFUSALS.notStarted);
     return b;
   };
+
+  /** What the bots did on every computer this week, per project, kept for a few minutes (`bot:teamWeek`). */
+  const weeks = new Map<string, BotTeamWeek>();
 
   /** Tries asked for here: the scheduler runs them like any run, so this is how a try is told from a run. */
   const tries = new Map<string, { itemId: number; botId: string }>();
@@ -886,6 +896,22 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           })),
         waiting,
       };
+    },
+
+    'bot:teamWeek': async (project) => {
+      const c = connectionOf(project);
+      const kept = weeks.get(project);
+      if (kept && d.now() - Date.parse(kept.readAt) < TEAM_WEEK_KEEP_MS)
+        return kept;
+      const { bots } = await pagesOf(project);
+      const week = await readTeamWeek(trackerOf(project), {
+        adoProject: c.project,
+        bots,
+        now: d.now(),
+        itemUrl: (id) => urlOf(c, id),
+      });
+      weeks.set(project, week);
+      return week;
     },
 
     'bot:add': async (project, which = 'triage') => {
@@ -1634,6 +1660,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
 const BOT_CHANNELS = [
   'bot:get',
   'bot:team',
+  'bot:teamWeek',
   'bot:add',
   'bot:proposal',
   'bot:question',

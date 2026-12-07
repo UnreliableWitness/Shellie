@@ -167,3 +167,107 @@ pull request's build), `fix/team.test.ts` (once an hour, a failed read not kept,
 unchanged, the list read once; unreadable members: main branch only, with the note), `scheduler.test.ts` (the note
 shown as the bot's look reason, the build found still run, nothing counted), `botHandlers.test.ts` (the try list's
 mark), `BotScreens.test.tsx` (the page's words, the try list's line).
+
+## 5. What the bots did, for the whole team
+
+What the owner agreed to: a calm view of what the bots did on every computer in the last 7 days, read from Azure
+DevOps when a person opens it, so every computer shows the same. A link "The team this week" on the team tile of
+the Bots page opens a simple list with its own loading, empty and failed states.
+
+What changed and how it works:
+
+- `bot:teamWeek` (`teamWeek.ts`, `readTeamWeek`) reads, in this order:
+  - open pull requests and pull requests closed in the last 7 days (2 requests; `closedPullRequests` is new, and
+    checks the closing date itself in case a server ignores the time range);
+  - when the crew has a pull request bot, the statuses of at most 25 of them, newest first (1 each): every
+    `checked` mark of the last 7 days, with the bot, the version and whose computer, from the mark's own words
+    ("checked · Anna Peeters's computer");
+  - when the crew has a failed-build bot, the project's repositories (1) and the bots' build marks in at most 10 of
+    them (1 each, `refsWithCreator`: the ref's creator is whose name), then the marked builds by id (1,
+    `buildsByIds`), kept when they finished in the last 7 days;
+  - the fixes opened as pull requests (`bot/ci-fix-<build>`), from the pull requests already read, with the bot
+    found from the build's mark;
+  - when the crew has a work item bot, the items whose done tag (`triaged`, `brain-checked`, `<id>-checked`) is on
+    and that changed in the last 7 days: one query and one read of at most 50 (`markedItems`). It counts as one
+    bounded query, so they are in. Whose computer is not said for them: who last changed an item is not always the
+    computer that marked it.
+- The bound: at most 2 + 25 + 1 + 10 + 1 + 2 = 41 requests, a few at a time (5), only when the view is opened, never
+  on a timer, and the answer is kept for 5 minutes per project. A part that cannot be read (a token without Build
+  read) is left out and named under the list ("Could not read: failed builds."); when no part can be read, the view
+  says it could not ask Azure DevOps, with Try again.
+- Not shown, because Azure DevOps does not hold it: a fix kept on a computer (`refs/shellie/fixes/*` is in the
+  colleague's clone only), and a fix pushed to a pull request's branch (a plain push). The list says so in a line.
+  Pushed `bot/ci-fix-*` branches are not listed apart: Shellie only pushes one to open a pull request, and takes the
+  branch back when that fails, so the opened pull request is the row.
+- The screen (`BotTeamWeekScreen`, screen `bot-team`): When, Bot (its face and name), What ("Read pull request 12,
+  version 2: Retry uploads", "Read the failed build CI 20261206.3", "Opened a fix as pull request 14: …", "Triaged
+  #412: …"), Whose computer (only when Azure DevOps holds a name), and Open (in the browser). Empty: "The bots did
+  nothing in the last week." The link on the team tile shows when the project has a bot.
+- How many threads a review opened is not shown: it would be one more request per pull request.
+
+Verified: `teamWeek.test.ts` (every kind of row, newest first, who; the requests asked and their bound with 80 pull
+requests and 30 repositories; only what the crew can have done is asked; a part that fails is named; nothing
+readable fails), `AdoClient.bots.test.ts` (closed pull requests and the date check, refs with their creator, builds
+by id, the one query on the tags), `botHandlers.test.ts` (kept for five minutes, read again after),
+`BotScreens.test.tsx` (the link, the list and Open, asked once, empty, failed and Try again).
+
+## What an older Shellie does with all this
+
+Colleagues update at different times. What the version before this one does:
+
+- The limit for all projects is a setting of each computer: an older Shellie does not know it and drops it when it
+  saves its settings. Nothing of it is in the brain.
+- A pause for the whole team: an older Shellie does not read `brain/bots-pause.json`, so **its bots keep running
+  while the team is paused**. It syncs the file like any other and, in a clash, takes the server's side. Pausing
+  stops only the computers that run this version or later.
+- A bot in shadow: an older Shellie reads a bot page's front matter line by line and ignores keys it does not know,
+  so **it runs a shadow bot live and posts**, once its owner ticked the bot (a new bot waits for each colleague's
+  tick, which holds it back until then). And **an older Shellie that saves the bot's page (Edit the job, Save the
+  draft) writes it without `shadow: true`, which makes the bot live for everyone**. Until every colleague has this
+  version, a shadow bot is shadow only on the computers that run it.
+- A pull request's build by someone outside the team: an older CI fixer still takes it.
+- The team week view reads only what every version already writes (statuses, marks, tags).
+
+## What a colleague notices after updating
+
+- A second limit under the project's in the setup ("All projects", 1 000 000 tokens a day), and, when it is reached,
+  one line in the strip. The Today numbers now include Claude Code runs (they were left out before).
+- A quiet "Pause for the whole team…" beside "Pause on this computer"; when anyone uses it, a line in the strip with
+  "Resume for everyone".
+- A bot added to the crew from now on starts in shadow, with an "In shadow" tag, and posts nothing until someone says
+  "Go live" on its page. Bots already in the crew stay as they were.
+- The CI fixer leaves pull requests by people outside the project's teams alone.
+- "The team this week" on the team tile.
+
+## Not run for real
+
+- Nothing against Azure DevOps or a real agent; no `realRun.test.ts` was run (vitest collects them under
+  `src/main/bots` and skips them without `SHELLIE_REAL_BOT`). `fix/realRun.test.ts` was changed only so it compiles
+  (its deps get `members`).
+- Not seen on the real service: the team members API (`/teams` and `/teams/<id>/members`) and whether the owner's
+  token may read it; `createdBy.id` on a pull request being the same id as a team member's `identity.id` (both are
+  documented as the identity's id); `searchCriteria.queryTimeRangeType=closed` with `minTime`; `creator` on a ref;
+  `buildIds=` on the builds list.
+- Not seen with two computers: a pause reaching another computer through the brain's sync, and a pause clashing with
+  a resume on a real server (the merge rule was tested with real git repositories in `merge.test.ts`).
+- Not on Windows. Nothing here adds a path, a shell or a spawn.
+- Worth one real check each before colleagues get this: the team members read on the test project (and a pull
+  request by a non-member left alone), a shadow Triage run on a new item (no tag, no comment) and posting it from its
+  run page, and the team week view against the test project.
+
+## Known gaps
+
+- Older Shellies ignore the team pause and the shadow line, and drop the shadow line when they save a page (above).
+- The pause reaches other computers within about 16 minutes (their 15-minute pull and 1-minute look); a run already
+  going there finishes.
+- A shadow bot runs up to 5 times a day on each computer that runs it, the same work on several computers: the
+  bound is per computer. "Never twice on a target" goes by the runs this computer keeps (200 per project).
+- A shadow pull request reviewer reads a pull request once per computer, not each new version.
+- A shadow CI fixer's fix stays in the clone until a person decides on its run page; it is not on the waiting list.
+- A team member that is a group (a team inside a team) counts as the group only: its own members are not opened,
+  so their pull requests are left alone. At most 20 teams are read.
+- The CI fixer's member check is at the look: a run started from a look before someone left the team still runs.
+- The team week view shows nothing of fixes kept on a computer or pushed to a pull request's branch, and no thread
+  counts. It shows the bots' marks under their ids when a bot is no longer in the brain.
+- No telemetry event was added: the bots have no app telemetry events yet to follow, so `docs/telemetry.md` is
+  unchanged.

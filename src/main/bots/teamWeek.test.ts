@@ -1,0 +1,246 @@
+import { describe, expect, it } from 'vitest';
+import { readyBot, BOT_KINDS, type BotPage } from '../../shared/bots';
+import type { BotPr, BotPrStatus } from '../services/AdoClient';
+import { PRS_READ, readTeamWeek, REPOS_READ } from './teamWeek';
+
+const NOW = Date.parse('2026-12-07T12:00:00Z');
+const DAY = 24 * 60 * 60_000;
+const iso = (daysAgo: number) => new Date(NOW - daysAgo * DAY).toISOString();
+
+const page = (id: string): BotPage => {
+  const r = readyBot(id);
+  if (!r) throw new Error(id);
+  return {
+    id: r.id,
+    name: r.name,
+    kind: r.kind,
+    since: iso(30),
+    job: r.job,
+    ...(r.blocks ? { blocks: r.blocks } : {}),
+  };
+};
+const triage: BotPage = {
+  id: 'triage',
+  name: 'Triage',
+  kind: 'triage',
+  since: iso(30),
+  job: BOT_KINDS.triage.defaultJob,
+};
+
+const pr = (id: number, over: Partial<BotPr> = {}): BotPr => ({
+  id,
+  repo: 'api',
+  repoId: 'r1',
+  title: `Change ${id}`,
+  description: '',
+  author: 'Bram Claes',
+  source: `feature/${id}`,
+  target: 'main',
+  isDraft: false,
+  createdAt: iso(2),
+  url: `https://ado.example/pr/${id}`,
+  ...over,
+});
+const status = (over: Partial<BotPrStatus>): BotPrStatus => ({
+  id: 1,
+  genre: 'shellie-bot',
+  name: 'pr-reviewer',
+  state: 'succeeded',
+  description: 'checked · Anna Peeters’s computer',
+  version: 2,
+  createdAt: iso(1),
+  ...over,
+});
+
+const fake = (over: Record<string, unknown> = {}) => {
+  const asked: string[] = [];
+  const t = {
+    openPullRequests: async () => {
+      asked.push('open');
+      return [pr(12), pr(14, { source: 'bot/ci-fix-31', author: 'Dries' })];
+    },
+    closedPullRequests: async () => {
+      asked.push('closed');
+      return [pr(9, { closedAt: iso(3) })];
+    },
+    prStatuses: async (_p: string, _r: string, id: number) => {
+      asked.push(`statuses ${id}`);
+      return id === 12
+        ? [
+            status({
+              id: 1,
+              description: 'checking abc · Anna’s computer',
+              state: 'pending',
+            }),
+            status({ id: 2 }),
+            // Older than a week, and another kind's status: left out.
+            status({ id: 3, version: 1, createdAt: iso(9) }),
+            status({ id: 4, genre: 'other' }),
+          ]
+        : [];
+    },
+    repositories: async () => {
+      asked.push('repos');
+      return [{ id: 'r1', name: 'api', remoteUrl: '', defaultBranch: 'main' }];
+    },
+    refsWithCreator: async () => {
+      asked.push('refs r1');
+      return [
+        { name: 'shellie/bots/ci-fixer/build-31', creator: 'Dries Hoebeke' },
+        { name: 'shellie/bots/ci-fixer/build-20', creator: 'Anna Peeters' },
+        { name: 'shellie/fixes/x', creator: null },
+      ];
+    },
+    buildsByIds: async (_p: string, ids: number[]) => {
+      asked.push(`builds ${ids.join(',')}`);
+      return [
+        {
+          id: 31,
+          number: '20261206.3',
+          pipeline: 'CI',
+          finishedAt: iso(1),
+          url: 'https://ado.example/build/31',
+        },
+        // A build from before the week.
+        {
+          id: 20,
+          number: '20261120.1',
+          pipeline: 'CI',
+          finishedAt: iso(17),
+          url: 'u',
+        },
+      ];
+    },
+    markedItems: async (_p: string, tags: string[]) => {
+      asked.push(`items ${tags.join(',')}`);
+      return [
+        {
+          id: 412,
+          title: 'Reorder a past order',
+          tags: ['Triaged', 'size-m'],
+          changedDate: iso(4),
+        },
+      ];
+    },
+    ...over,
+  };
+  return { t: t as never, asked };
+};
+
+describe('what the bots did on every computer this week', () => {
+  const read = (bots: BotPage[], t: never) =>
+    readTeamWeek(t, {
+      adoProject: 'Shellie',
+      bots,
+      now: NOW,
+      itemUrl: (id) => `https://ado.example/wi/${id}`,
+    });
+
+  it('the reviewer’s marks with whose computer, builds a bot read, fixes opened, items checked: newest first', async () => {
+    const { t, asked } = fake();
+    const week = await read([triage, page('pr-reviewer'), page('ci-fixer')], t);
+    expect(week.unread).toEqual([]);
+    expect(week.did).toEqual([
+      {
+        at: iso(1),
+        botId: 'pr-reviewer',
+        kind: 'reviewed',
+        what: 'pull request 12, version 2: Change 12',
+        by: 'Anna Peeters',
+        url: 'https://ado.example/pr/12',
+      },
+      {
+        at: iso(1),
+        botId: 'ci-fixer',
+        kind: 'build-read',
+        what: 'CI 20261206.3',
+        by: 'Dries Hoebeke',
+        url: 'https://ado.example/build/31',
+      },
+      {
+        at: iso(2),
+        botId: 'ci-fixer',
+        kind: 'fix-opened',
+        what: 'pull request 14: Change 14',
+        by: 'Dries',
+        url: 'https://ado.example/pr/14',
+      },
+      {
+        at: iso(4),
+        botId: 'triage',
+        kind: 'item-checked',
+        what: '#412: Reorder a past order',
+        by: null,
+        url: 'https://ado.example/wi/412',
+      },
+    ]);
+    // One request per list, one per pull request, one per repository, one for the builds, one for the items.
+    expect(asked).toEqual([
+      'open',
+      'closed',
+      // Newest first: what changed lately is read first.
+      'statuses 12',
+      'statuses 14',
+      'statuses 9',
+      'repos',
+      'refs r1',
+      'builds 31,20',
+      'items triaged',
+    ]);
+  });
+
+  it('asks a bounded number of times however busy the project is', async () => {
+    const many = Array.from({ length: 80 }, (_, i) => pr(i + 1));
+    const repos = Array.from({ length: 30 }, (_, i) => ({
+      id: `r${i}`,
+      name: `repo${i}`,
+      remoteUrl: '',
+      defaultBranch: 'main',
+    }));
+    const refs: string[] = [];
+    const { t, asked } = fake({
+      openPullRequests: async () => many,
+      repositories: async () => repos,
+      refsWithCreator: async (_p: string, repo: string) => {
+        refs.push(repo);
+        return [];
+      },
+    });
+    await read([triage, page('pr-reviewer'), page('ci-fixer')], t);
+    expect(asked.filter((a) => a.startsWith('statuses'))).toHaveLength(
+      PRS_READ,
+    );
+    expect(refs).toHaveLength(REPOS_READ);
+    expect(asked.length + refs.length).toBeLessThanOrEqual(
+      2 + PRS_READ + 1 + REPOS_READ + 1 + 2,
+    );
+  });
+
+  it('asks only what the crew can have done, says what it could not read, and fails when nothing could be read', async () => {
+    const { t, asked } = fake();
+    expect((await read([triage], t)).did.map((d) => d.kind)).toEqual([
+      'fix-opened',
+      'item-checked',
+    ]);
+    expect(asked).toEqual(['open', 'closed', 'items triaged']);
+    const denied = fake({
+      buildsByIds: async () => {
+        throw new Error('Build read');
+      },
+    });
+    expect((await read([page('ci-fixer')], denied.t)).unread).toEqual([
+      'failed builds',
+    ]);
+    const down = fake({
+      openPullRequests: async () => {
+        throw new Error('offline');
+      },
+      markedItems: async () => {
+        throw new Error('offline');
+      },
+    });
+    await expect(read([triage], down.t)).rejects.toThrow(
+      'Azure DevOps could not be asked what the bots did',
+    );
+  });
+});

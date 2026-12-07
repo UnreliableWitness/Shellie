@@ -505,6 +505,17 @@ export function BotsScreen() {
                 <span className="muted small">The team</span>
                 <span className="bot-stat-big">{crew.text}</span>
                 <span className="muted small">{crew.sub}</span>
+                {view.bots.length > 0 && (
+                  <span className="bot-stat-here">
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => go({ kind: 'bot-team' })}
+                    >
+                      The team this week
+                    </button>
+                  </span>
+                )}
               </div>
             </div>
           </section>

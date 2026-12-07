@@ -237,6 +237,31 @@ export type BotTeam = {
   waiting: number;
 };
 
+/** One thing a bot did on any computer, as Azure DevOps holds it (`bot:teamWeek`). */
+export type BotTeamDid = {
+  /** ISO: when Azure DevOps says it happened. */
+  at: string;
+  /** The bot, by its id in the brain; null when Azure DevOps does not say which. */
+  botId: string | null;
+  kind: 'reviewed' | 'build-read' | 'fix-opened' | 'item-checked';
+  /** What it was about, in a few words: "pull request 12, version 3: Retry uploads", "CI 20261206.3". */
+  what: string;
+  /** Whose name Azure DevOps holds for it (the status's words, the mark's creator); null when it holds none. */
+  by: string | null;
+  /** Where to open it in the browser. */
+  url: string | null;
+};
+
+/** What the bots did on every computer in the last seven days, read from Azure DevOps on demand. */
+export type BotTeamWeek = {
+  /** Newest first. */
+  did: BotTeamDid[];
+  /** Parts that could not be read, in plain words ("failed builds"); the rest is shown. */
+  unread: string[];
+  /** ISO: when it was read (it is kept for a few minutes). */
+  readAt: string;
+};
+
 /** What a run printed and wrote, as kept on this computer (`bot:log`). */
 export type BotRunLog = {
   /** What the run was started with and every line its agent printed; null when nothing was kept. */

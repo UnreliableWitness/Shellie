@@ -92,4 +92,12 @@ export class AzureDevOpsTracker implements Tracker {
   refsUnder: Tracker['refsUnder'] = (...a) => this.client.refsUnder(...a);
   teamMemberIds: Tracker['teamMemberIds'] = (...a) =>
     this.client.teamMemberIds(...a);
+  closedPullRequests: Tracker['closedPullRequests'] = (...a) =>
+    this.client.closedPullRequests(...a);
+  repositories: Tracker['repositories'] = (...a) =>
+    this.client.repositories(...a);
+  refsWithCreator: Tracker['refsWithCreator'] = (...a) =>
+    this.client.refsWithCreator(...a);
+  buildsByIds: Tracker['buildsByIds'] = (...a) => this.client.buildsByIds(...a);
+  markedItems: Tracker['markedItems'] = (...a) => this.client.markedItems(...a);
 }

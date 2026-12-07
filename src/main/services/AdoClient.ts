@@ -270,6 +270,8 @@ export type BotPr = {
   target: string;
   isDraft: boolean;
   createdAt: string;
+  /** When it was completed or abandoned; absent while it is open. */
+  closedAt?: string;
   url: string;
 };
 /** A pushed version of a pull request: the bot runs once per version. */
@@ -1632,29 +1634,49 @@ export class AdoClient {
       {},
       { code: true },
     );
+    return (data.value ?? []).flatMap((d) =>
+      d.isDraft === true ? [] : this.botPr(project, d),
+    );
+  }
+
+  /** The project's pull requests completed or abandoned since `since`, newest first, at most 50. */
+  async closedPullRequests(project: string, since: string): Promise<BotPr[]> {
+    const data = await this.request<{ value?: Json[] }>(
+      `/${encodeURIComponent(project)}/_apis/git/pullrequests?searchCriteria.status=all&searchCriteria.queryTimeRangeType=closed&searchCriteria.minTime=${encodeURIComponent(since)}&$top=50&${API}`,
+      {},
+      { code: true },
+    );
+    // Checked here too: an older server that ignores the time range answers with any pull request.
+    return (data.value ?? []).flatMap((d) =>
+      this.botPr(project, d).filter(
+        (p) => p.closedAt !== undefined && p.closedAt >= since,
+      ),
+    );
+  }
+
+  private botPr(project: string, d: Json): BotPr[] {
     const branch = (v: unknown) => (str(v) ?? '').replace(/^refs\/heads\//, '');
-    return (data.value ?? []).flatMap((d) => {
-      const repo = (d.repository ?? {}) as Json;
-      const repoId = str(repo.id);
-      if (typeof d.pullRequestId !== 'number' || !repoId) return [];
-      if (d.isDraft === true) return [];
-      const name = str(repo.name) ?? repoId;
-      return [
-        {
-          id: d.pullRequestId,
-          repo: name,
-          repoId,
-          title: str(d.title) ?? '',
-          description: str(d.description) ?? '',
-          author: str((d.createdBy as Json | undefined)?.displayName) ?? '',
-          source: branch(d.sourceRefName),
-          target: branch(d.targetRefName),
-          isDraft: false,
-          createdAt: str(d.creationDate) ?? '',
-          url: prWebUrl(this.organizationUrl, project, name, d.pullRequestId),
-        },
-      ];
-    });
+    const repo = (d.repository ?? {}) as Json;
+    const repoId = str(repo.id);
+    if (typeof d.pullRequestId !== 'number' || !repoId) return [];
+    const name = str(repo.name) ?? repoId;
+    const closed = str(d.closedDate);
+    return [
+      {
+        id: d.pullRequestId,
+        repo: name,
+        repoId,
+        title: str(d.title) ?? '',
+        description: str(d.description) ?? '',
+        author: str((d.createdBy as Json | undefined)?.displayName) ?? '',
+        source: branch(d.sourceRefName),
+        target: branch(d.targetRefName),
+        isDraft: d.isDraft === true,
+        createdAt: str(d.creationDate) ?? '',
+        ...(closed && str(d.status) !== 'active' ? { closedAt: closed } : {}),
+        url: prWebUrl(this.organizationUrl, project, name, d.pullRequestId),
+      },
+    ];
   }
 
   /** A pull request's pushed versions (iterations), oldest first. */
@@ -2003,6 +2025,92 @@ export class AdoClient {
     return (data.value ?? []).flatMap((r) =>
       str(r.name) ? [(str(r.name) as string).replace(/^refs\//, '')] : [],
     );
+  }
+
+  /** The refs under a prefix (without `refs/`), each with who made it as Azure DevOps names them. */
+  async refsWithCreator(
+    project: string,
+    repositoryId: string,
+    prefix: string,
+  ): Promise<{ name: string; creator: string | null }[]> {
+    const data = await this.request<{ value?: Json[] }>(
+      `${repoPath(project, repositoryId)}/refs?filter=${encodeURIComponent(prefix)}&${API}`,
+      {},
+      { code: true },
+    );
+    return (data.value ?? []).flatMap((r) => {
+      const name = str(r.name);
+      return name
+        ? [
+            {
+              name: name.replace(/^refs\//, ''),
+              creator:
+                str((r.creator as Json | undefined)?.displayName) ?? null,
+            },
+          ]
+        : [];
+    });
+  }
+
+  /** Builds by their ids (at most 100), with what a person knows them by. */
+  async buildsByIds(
+    project: string,
+    ids: number[],
+  ): Promise<
+    {
+      id: number;
+      number: string;
+      pipeline: string;
+      finishedAt: string;
+      url: string;
+    }[]
+  > {
+    const wanted = ids.filter((n) => Number.isSafeInteger(n) && n > 0);
+    if (wanted.length === 0) return [];
+    const data = await this.request<{ value?: Json[] }>(
+      `/${encodeURIComponent(project)}/_apis/build/builds?buildIds=${wanted.slice(0, 100).join(',')}&${API}`,
+      {},
+      { build: true },
+    );
+    return (data.value ?? []).flatMap((b) =>
+      typeof b.id === 'number'
+        ? [
+            {
+              id: b.id,
+              number: str(b.buildNumber) ?? String(b.id),
+              pipeline: str((b.definition as Json | undefined)?.name) ?? '',
+              finishedAt: str(b.finishTime) ?? '',
+              url:
+                str(
+                  ((b._links as Json | undefined)?.web as Json | undefined)
+                    ?.href,
+                ) ??
+                `${this.organizationUrl}/${encodeURIComponent(project)}/_build/results?buildId=${b.id}`,
+            },
+          ]
+        : [],
+    );
+  }
+
+  /**
+   * Work items of the project changed since `since` that carry any of the tags (the bots' done marks), newest
+   * change first, at most 50: one query and one read.
+   */
+  async markedItems(
+    project: string,
+    tags: string[],
+    since: string,
+  ): Promise<BotItem[]> {
+    if (tags.length === 0) return [];
+    const any = tags
+      .map((t) => `[System.Tags] CONTAINS ${wiqlString(t)}`)
+      .join(' OR ');
+    const ids = await this.wiqlIds(
+      project,
+      `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.ChangedDate] >= ${wiqlTime(since)} AND (${any}) ORDER BY [System.ChangedDate] DESC`,
+      { timePrecision: true, top: 50 },
+    );
+    return this.botItems(project, ids.slice(0, 50));
   }
 
   /** The first comment of every thread on a pull request that is not deleted, with the file it is on. */

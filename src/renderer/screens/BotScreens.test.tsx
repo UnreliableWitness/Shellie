@@ -3,7 +3,12 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { botGrant, botSeen, defaultBots, NEW_BOT } from '../../shared/bots';
 import type { BotAskRow } from '../../shared/botAsk';
-import type { BotPick, BotsView, BotTeam } from '../../shared/botView';
+import type {
+  BotPick,
+  BotsView,
+  BotTeam,
+  BotTeamWeek,
+} from '../../shared/botView';
 import { buildKey } from '../../shared/botFix';
 import { prKey } from '../../shared/botPr';
 import { useStore } from '../store';
@@ -34,6 +39,7 @@ import { BotScreen } from './BotScreen';
 import { BotSetupScreen } from './BotSetupScreen';
 import { BotsScreen, weekDays } from './BotsScreen';
 import { BotTryScreen, pickNote } from './BotTryScreen';
+import { BotTeamWeekScreen } from './BotTeamWeekScreen';
 import { BotsBand } from './project/BotsBand';
 
 const P = PROJECT_ID;
@@ -3372,5 +3378,106 @@ describe('making a bot', () => {
     );
     await waitFor(() => expect(tried.length).toBe(1));
     expect(tried[0].slice(0, 3)).toEqual([PROJECT_ID, NEW_BOT, 12]);
+  });
+});
+
+describe('the team this week', () => {
+  const week = (did: BotTeamWeek['did'], unread: string[] = []) => ({
+    did,
+    unread,
+    readAt: '2026-12-07T12:00:00.000Z',
+  });
+
+  it('opens from the team tile', async () => {
+    open(botsView());
+    render(<BotsScreen />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'The team this week' }),
+    );
+    expect(went()).toEqual({ kind: 'bot-team' });
+  });
+
+  it('a list of what the bots did on every computer, with whose computer and a way to open each', async () => {
+    const api = open(
+      botsView({ bots: [botCard(), reviewerCard(), fixerCard()] }),
+      botTeam(),
+      {
+        'bot:teamWeek': () =>
+          week(
+            [
+              {
+                at: '2026-12-06T10:00:00.000Z',
+                botId: 'pr-reviewer',
+                kind: 'reviewed',
+                what: 'pull request 12, version 2: Retry uploads',
+                by: 'Anna Peeters',
+                url: 'https://ado.example/pr/12',
+              },
+              {
+                at: '2026-12-05T10:00:00.000Z',
+                botId: 'ci-fixer',
+                kind: 'build-read',
+                what: 'CI 20261206.3',
+                by: null,
+                url: 'https://ado.example/build/31',
+              },
+              {
+                at: '2026-12-04T10:00:00.000Z',
+                botId: 'triage',
+                kind: 'item-checked',
+                what: '#412: Reorder a past order',
+                by: null,
+                url: null,
+              },
+            ],
+            ['failed builds'],
+          ),
+        'shell:openExternal': () => undefined,
+      },
+    );
+    render(<BotTeamWeekScreen />);
+    expect(
+      await screen.findByText('Read pull request 12, version 2: Retry uploads'),
+    ).toBeVisible();
+    expect(screen.getByText('Anna’s computer')).toBeVisible();
+    expect(
+      screen.getByText('Read the failed build CI 20261206.3'),
+    ).toBeVisible();
+    expect(
+      screen.getByText('Triaged #412: Reorder a past order'),
+    ).toBeVisible();
+    expect(screen.getByText(/Could not read: failed builds\./)).toBeVisible();
+    await userEvent.click(screen.getAllByRole('button', { name: 'Open' })[0]);
+    expect(api.calls.filter((c) => c.channel === 'shell:openExternal')).toEqual(
+      [{ channel: 'shell:openExternal', args: ['https://ado.example/pr/12'] }],
+    );
+    // Asked once, when the page opened.
+    expect(callsOf(api.calls, 'bot:teamWeek')).toEqual([[]]);
+  });
+
+  it('nothing this week, and Azure DevOps that cannot be asked', async () => {
+    open(botsView(), botTeam(), { 'bot:teamWeek': () => week([]) });
+    const first = render(<BotTeamWeekScreen />);
+    expect(
+      await screen.findByText('The bots did nothing in the last week.'),
+    ).toBeVisible();
+    first.unmount();
+    let fail = true;
+    open(botsView(), botTeam(), {
+      'bot:teamWeek': () => {
+        if (fail)
+          throw new Error('Azure DevOps could not be asked what the bots did');
+        return week([]);
+      },
+    });
+    render(<BotTeamWeekScreen />);
+    expect(
+      await screen.findByText('Could not ask Azure DevOps what the bots did.'),
+    ).toBeVisible();
+    fail = false;
+    await click('Try again');
+    expect(
+      await screen.findByText('The bots did nothing in the last week.'),
+    ).toBeVisible();
   });
 });

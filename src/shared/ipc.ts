@@ -50,6 +50,7 @@ import type {
   KeeperAnswer,
   KeeperQuestionAnswer,
   BotTeamRun,
+  BotTeamWeek,
 } from './botView';
 import type {
   Environment,
@@ -1028,6 +1029,11 @@ export type Channels = {
   'bot:get': { args: [connectionId: string]; result: BotsView };
   /** What every computer's bots did, from Azure DevOps; fails when Azure DevOps cannot be asked. */
   'bot:team': { args: [connectionId: string]; result: BotTeam };
+  /**
+   * What the bots did on every computer in the last seven days, read from Azure DevOps when a person opens the view
+   * (a bounded number of requests, kept for five minutes); fails when none of it can be read.
+   */
+  'bot:teamWeek': { args: [connectionId: string]; result: BotTeamWeek };
   /** Adds a bot of a kind (Triage when left out) to the project's brain with Shellie's job text. */
   /** Adds a ready-made bot (`READY_BOTS`) to the project's brain, by its id. */
   'bot:add': { args: [connectionId: string, ready?: string]; result: void };
