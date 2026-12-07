@@ -1,0 +1,41 @@
+# Bots: controls for the team (2026-12-07)
+
+## Why
+
+The concept review named things a team needs before it lets bots loose on real work: one ceiling on cost over all
+projects, a brake any colleague can pull for everyone, a view of what the bots did on every computer, a way to watch
+a new bot before it posts, and a CI fixer that only acts on the team's own pull requests. The owner said: "yes do
+it". Built on the run driver (`2026-12-07-bots-run-driver.md`).
+
+## 1. One daily limit for all projects on this computer
+
+What the owner agreed to: one daily token limit per computer over all projects, on top of each project's own,
+1 000 000 tokens by default, changeable next to the project's limit. When it is reached every bot on the computer
+stops for the day, in every project.
+
+What changed and how it works:
+
+- `BotsAll.computerLimit` in this computer's settings (`settings.json`, beside `projects`): a setting of the computer,
+  not of a project. Left out, it is `COMPUTER_LIMIT_DEFAULT` (1 000 000), read through `computerLimitOf`. Only
+  `bot:computerLimit` writes it (a whole number above zero).
+- `botLimit` adds up today's bot tokens of every project this computer keeps bot settings for (`computerUsage`),
+  with what Claude Code runs reported themselves, and says whether there is room (`computerHasRoom`).
+- The one check: the scheduler's `nextStep` waits with `computer-limit` before the project's own `limit`, so no bot
+  of any of the five kinds starts. While a run goes, `withCeiling` holds it to whichever room is smaller, the
+  project's or the computer's, and says which one stopped it ("Stopped at this computer's daily limit for all
+  projects: … tokens were left for this run").
+- A try by a person: today a try is held to the project's limit like a run (the setup says "A try counts too"). It
+  is held to the computer's limit the same way, so a try at the limit does not start ("This computer's daily limit
+  for all projects is used up"). An ask about a bot stays outside both, as before.
+- The Bots page: the strip says "This computer reached its daily limit for all projects. The bots start again
+  tomorrow." with "Change the limit". The Today tile keeps the project's numbers and, when the computer's limit is
+  the nearer one (a larger share of it is used), says "all projects on this computer: 940 000 of 1 000 000 tokens"
+  under them, and its meter shows that one.
+- The setup's step 2 has a row "All projects" under the project's limit.
+- Found on the way: the Bots page's "Today" numbers left out what Claude Code runs reported (the limit itself
+  counted it). `main.ts` now passes `reported` to the view's `botLimit` as `startBots` does.
+
+Verified: `limit.test.ts` (the sum over projects with reported use, room), `ceiling.test.ts` (no start, a stop that
+names the computer's limit, a project without a limit still held), `scheduler.test.ts` (`computer-limit` before
+`limit`, nothing looked at or run), `botHandlers.test.ts` (the view, saving, refusing bad numbers),
+`botWords.test.ts` and `BotScreens.test.tsx` (the strip, the tile with both, the setup row).

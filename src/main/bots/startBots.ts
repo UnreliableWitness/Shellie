@@ -6,6 +6,7 @@ import {
   botAgentOf,
   botsOf,
   claudeModelOf,
+  computerLimitOf,
   type BotsAll,
   type BotsSettings,
 } from '../../shared/bots';
@@ -155,6 +156,10 @@ export async function startBots(d: StartBotsDeps): Promise<
       return s.enabled ? s.limit : null;
     },
     reported: (project, day) => d.store.reportedOn(project, day),
+    computer: {
+      projects: () => Object.keys(d.settings.get().bots.projects),
+      perDay: () => computerLimitOf(d.settings.get().bots),
+    },
     now: Date.now,
   });
   const logs = createRunLogs(botsDirOf(d.userData));
@@ -219,6 +224,14 @@ export async function startBots(d: StartBotsDeps): Promise<
           const r = await withCeiling({
             // The limit as it is set, also for a try on a computer whose bots are not switched on.
             room: roomLeft(settingsOf(project).limit, limit.usage(project)),
+            // And this computer's limit for all projects, which every run and try is held to as well.
+            computer: (() => {
+              const c = limit.computerUsage();
+              return {
+                kind: 'tokens' as const,
+                left: Math.max(0, c.perDay - c.tokens),
+              };
+            })(),
             signal: o.signal,
             used: () => using ?? limit.between(project, since, Date.now()),
             run: (signal) =>
@@ -439,6 +452,7 @@ export async function startBots(d: StartBotsDeps): Promise<
       return list?.includes(model) ?? false;
     },
     hasRoom: (project) => limit.hasRoom(project),
+    computerHasRoom: () => limit.computerHasRoom(),
     agentWorking: d.agentWorking,
     onBattery: d.onBattery,
     dreamRunning: d.dreamRunning,

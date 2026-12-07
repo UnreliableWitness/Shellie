@@ -1115,3 +1115,9 @@
 .fix-stale {
   margin-left: 8px;
 }
+
+/* This computer's limit for all projects, under the project's own in the setup. */
+.bot-computer-limit {
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+}

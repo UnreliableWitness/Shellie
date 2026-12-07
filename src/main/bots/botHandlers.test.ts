@@ -465,6 +465,34 @@ describe('switching on', () => {
   });
 });
 
+describe('this computer’s limit for all projects', () => {
+  it('is in the view with today’s use over every project, and saved for the computer, not a project', async () => {
+    let saved: number[] = [];
+    const handlers = h({
+      computerTokens: () => 640_000,
+      saveComputerLimit: async (perDay) => {
+        saved.push(perDay);
+        all = { ...all, computerLimit: perDay };
+      },
+    });
+    expect((await handlers['bot:get'](P)).computer).toEqual({
+      tokens: 640_000,
+      perDay: 1_000_000,
+    });
+    expect(await handlers['bot:computerLimit'](2_000_000)).toBe(2_000_000);
+    expect(saved).toEqual([2_000_000]);
+    expect((await handlers['bot:get'](P)).computer.perDay).toBe(2_000_000);
+    // A project's own settings are left as they were.
+    expect(botsOf(all, P).limit).toEqual({ kind: 'tokens', perDay: 500_000 });
+    saved = [];
+    for (const bad of [0, -5, 1.5, Number.NaN, '9' as unknown as number])
+      await expect(handlers['bot:computerLimit'](bad)).rejects.toThrow(
+        'Use a whole number of tokens above zero',
+      );
+    expect(saved).toEqual([]);
+  });
+});
+
 describe('the model test', () => {
   it('saves the model as chosen and tested, and clears a switch-off', async () => {
     await store.switchOff(P, 'another model answered');

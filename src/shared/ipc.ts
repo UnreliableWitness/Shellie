@@ -1068,6 +1068,8 @@ export type Channels = {
     args: [connectionId: string, botId: string, seen: string];
     result: BotsSettings;
   };
+  /** This computer's daily token limit for all projects' bots together; gives it back as saved. */
+  'bot:computerLimit': { args: [perDay: number]; result: number };
   'bot:switchOff': { args: [connectionId: string]; result: BotsSettings };
   'bot:pause': {
     args: [connectionId: string, paused: boolean];

@@ -294,6 +294,7 @@ export const botsView = (over: Partial<BotsView> = {}): BotsView => ({
     eur: 0.15,
     limit: { kind: 'tokens', perDay: 500_000 },
   },
+  computer: { tokens: 60_000, perDay: 1_000_000 },
   modelCost: null,
   runs: [botRow()],
   signedInAs: 'Dries Hoebeke',

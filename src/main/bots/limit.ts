@@ -42,6 +42,8 @@ export function botLimit(deps: {
   ) => { tokens: number; eur: number | null };
   /** The project's limit; null when bots are not set up for it. */
   limit: (project: string) => DreamLimit | null;
+  /** Every project this computer keeps bot settings for, and its limit over all of them (tokens a day). */
+  computer?: { projects: () => string[]; perDay: () => number };
   now: () => number;
 }) {
   const price = deps.priceEur ?? priceDreamEur;
@@ -59,12 +61,26 @@ export function botLimit(deps: {
         o.eur === null || (c && c.eur === null) ? null : o.eur + (c?.eur ?? 0),
     };
   };
+  /** Today's bot tokens on this computer over all projects, and the limit for all of them. */
+  const computerUsage = (): { tokens: number; perDay: number } => ({
+    tokens: (deps.computer?.projects() ?? []).reduce(
+      (n, p) => n + usage(p).tokens,
+      0,
+    ),
+    perDay: deps.computer?.perDay() ?? Number.POSITIVE_INFINITY,
+  });
   return {
     usage,
+    computerUsage,
     /** False when the day's limit is reached, and when there is no limit to go by. */
     hasRoom(project: string): boolean {
       const limit = deps.limit(project);
       return limit !== null && !overLimit(limit, usage(project));
+    },
+    /** False when this computer's limit for all projects is reached: every bot here stops for the day. */
+    computerHasRoom(): boolean {
+      const c = computerUsage();
+      return c.tokens < c.perDay;
     },
     /** What one run used: only one bot runs at a time, so the bot sessions of its minutes are its own. */
     between,

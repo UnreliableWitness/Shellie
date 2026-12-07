@@ -50,6 +50,39 @@ export const limitWords = (l: BotsView['usage']['limit']): string =>
       ? `${l.perDay.toLocaleString('en-US').replaceAll(',', ' ')} tokens`
       : `€ ${l.perDay.toFixed(2)}`;
 
+/** What the strip says when this computer's limit for all projects is reached. */
+export const COMPUTER_LIMIT_LINE =
+  'This computer reached its daily limit for all projects. The bots start again tomorrow.';
+
+const spaced = (n: number) => n.toLocaleString('en-US').replaceAll(',', ' ');
+
+/** How much of a day's limit is used, 0 to 1 and more; null when it cannot be told (no limit, or euros not known). */
+const usedShare = (v: BotsView): number | null => {
+  const l = v.usage.limit;
+  if (l.kind === 'none' || l.perDay <= 0) return null;
+  if (l.kind === 'tokens') return v.usage.tokens / l.perDay;
+  return v.usage.eur === null ? null : v.usage.eur / l.perDay;
+};
+
+/**
+ * This computer's limit for all projects, when it is nearer than the project's own (more of it is used): "all
+ * projects on this computer: 940 000 of 1 000 000 tokens", with how much of it is used. Null when the project's is
+ * the nearer one.
+ */
+export function computerNearer(
+  v: BotsView,
+): { text: string; share: number } | null {
+  const c = v.computer;
+  if (!c || c.perDay <= 0) return null;
+  const share = c.tokens / c.perDay;
+  const own = usedShare(v);
+  if (own !== null && own >= share) return null;
+  return {
+    text: `all projects on this computer: ${spaced(c.tokens)} of ${spaced(c.perDay)} tokens`,
+    share,
+  };
+}
+
 /** Today's use: "41 200 of 500 000 tokens · €0.15". Euros only when every model used has a price. */
 export const usageWords = (v: BotsView): string => {
   const used = v.usage.tokens.toLocaleString('en-US').replaceAll(',', ' ');
@@ -264,6 +297,12 @@ export function nowLine(
         text: notTested(v),
         sub: 'Bots wait on this computer until a model is tested.',
         action: { kind: 'test-model', label: 'Test the model' },
+      };
+    case 'computer-limit':
+      return {
+        tone: 'warn',
+        text: COMPUTER_LIMIT_LINE,
+        action: { kind: 'change-limit', label: 'Change the limit' },
       };
     case 'limit':
       return {

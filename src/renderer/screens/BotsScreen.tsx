@@ -17,6 +17,7 @@ import {
 import {
   BOT_CHIP,
   BOTS_DO,
+  computerNearer,
   keeperWeekWords,
   nowLine,
   stripLine,
@@ -240,8 +241,11 @@ export function BotsScreen() {
   const weekFailed = week.reduce((n, d) => n + d.failed, 0);
   const weekTop = Math.max(...week.map((d) => d.posted + d.failed));
   const limit = view.usage.limit;
-  const meter =
-    limit.kind === 'tokens' && limit.perDay > 0
+  // This computer's limit for all projects, when it is the nearer one: the tile shows both, the meter that one.
+  const nearer = computerNearer(view);
+  const meter = nearer
+    ? nearer.share
+    : limit.kind === 'tokens' && limit.perDay > 0
       ? view.usage.tokens / limit.perDay
       : null;
   const creatureOf = (botId: string | null) =>
@@ -373,7 +377,9 @@ export function BotsScreen() {
                   </span>
                 )}
                 <span className="muted small">
-                  the bots&rsquo; own limit · dreaming has its own
+                  {nearer
+                    ? nearer.text
+                    : 'the bots’ own limit · dreaming has its own'}
                 </span>
                 <span className="bot-stat-here">
                   <span className="muted small">This computer</span>

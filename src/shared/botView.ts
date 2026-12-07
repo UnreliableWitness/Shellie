@@ -16,6 +16,7 @@ export type BotWait =
   | 'no-bot'
   | 'needs-tick'
   | 'model-missing'
+  | 'computer-limit'
   | 'limit'
   | 'backing-off'
   | 'agents-busy'
@@ -179,6 +180,8 @@ export type BotsView = {
   } | null;
   /** Today's use on this computer; `eur` null when a model that was used has no price. */
   usage: { tokens: number; eur: number | null; limit: BotLimit };
+  /** Today's bot tokens on this computer over all projects, and this computer's limit for all of them. */
+  computer: { tokens: number; perDay: number };
   /** What a run with the chosen model cost on this computer so far, on average; null with fewer than three priced runs. */
   modelCost: { runs: number; eur: number } | null;
   /** This computer's runs, newest first, at most 50. */

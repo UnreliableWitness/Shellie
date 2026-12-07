@@ -657,13 +657,26 @@ export const BotsSettingsSchema = z.object({
 export type BotsSettings = z.infer<typeof BotsSettingsSchema>;
 export type BotLimit = DreamLimit;
 
+/**
+ * The daily token limit of this computer over every project's bots, on top of each project's own (owner,
+ * 2026-12-07): when it is reached every bot here stops for the day, in every project.
+ */
+export const COMPUTER_LIMIT_DEFAULT = 1_000_000;
+
 export const BotsAllSchema = z
-  .object({ projects: z.record(z.string(), BotsSettingsSchema).default({}) })
+  .object({
+    projects: z.record(z.string(), BotsSettingsSchema).default({}),
+    /** Tokens a day for all projects' bots on this computer together; left out, `COMPUTER_LIMIT_DEFAULT`. */
+    computerLimit: z.number().int().positive().optional(),
+  })
   .default({ projects: {} });
 export type BotsAll = z.infer<typeof BotsAllSchema>;
 
 export const defaultBots = (): BotsSettings => BotsSettingsSchema.parse({});
 export const defaultBotsAll = (): BotsAll => ({ projects: {} });
+/** This computer's limit for all projects; a settings block from before it was kept has the default. */
+export const computerLimitOf = (all: Partial<BotsAll>): number =>
+  all.computerLimit ?? COMPUTER_LIMIT_DEFAULT;
 export const botsOf = (all: BotsAll, connectionId: string): BotsSettings =>
   all.projects[connectionId] ?? defaultBots();
 

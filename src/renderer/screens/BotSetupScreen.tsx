@@ -19,6 +19,7 @@ import { mayWords } from '../components/bots/botWords';
 import { botError, useBotActions } from '../components/bots/useBotActions';
 import { useBotsState } from '../components/bots/useBots';
 import { LimitStep } from '../components/dreams/LimitStep';
+import { parseTokens, spacedNumber } from '../components/dreams/folders';
 import { PageHeader } from '../components/ui';
 import { eur, plural } from '../format';
 import { useStore } from '../store';
@@ -48,6 +49,70 @@ function Step({
       </div>
       {children}
     </section>
+  );
+}
+
+/**
+ * This computer's limit for all projects' bots together, under the project's own: a setting of the computer, the
+ * same on every project's setup.
+ */
+function ComputerLimit({ perDay }: { perDay: number }) {
+  const [text, setText] = useState(spacedNumber(perDay));
+  const [problem, setProblem] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => setText(spacedNumber(perDay)), [perDay]);
+  const commit = async () => {
+    const n = parseTokens(text);
+    if (n === null) {
+      setProblem(
+        'Use whole numbers, grouped by three digits if at all: 1 000 000.',
+      );
+      return;
+    }
+    setProblem(null);
+    setText(spacedNumber(n));
+    if (n === perDay || saving) return;
+    setSaving(true);
+    try {
+      await api().invoke('bot:computerLimit', n);
+    } catch (e) {
+      setProblem(botError(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="dream-limits bot-computer-limit">
+      <div className="dream-limit-row">
+        <label htmlFor="bot-computer-limit" className="dream-limit-name">
+          All projects
+        </label>
+        <input
+          id="bot-computer-limit"
+          className="field mono dream-number"
+          aria-label="Tokens a day for all projects"
+          inputMode="numeric"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={() => void commit()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              void commit();
+            }
+          }}
+        />
+        <span className="muted small">
+          tokens a day on this computer · every bot here stops for the day when
+          it is reached
+        </span>
+      </div>
+      {problem && (
+        <p role="alert" className="small text-red">
+          {problem}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -320,9 +385,10 @@ function Setup({
                   </button>
                 </div>
               )}
+              <ComputerLimit perDay={view.computer.perDay} />
               <p className="muted small">
-                Bots stop here for the day when it is reached. A try counts too.
-                Dreaming keeps its own limit.
+                Bots stop here for the day when either is reached. A try counts
+                too. Dreaming keeps its own limit.
               </p>
             </Step>
             <Step n={3} title="When">

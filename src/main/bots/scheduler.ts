@@ -40,6 +40,8 @@ export type BotFacts = {
   /** OpenCode still lists the chosen model. */
   modelKnown: boolean;
   hasRoom: boolean;
+  /** This computer's limit for all projects is not reached (true when left out). */
+  computerHasRoom?: boolean;
   agentWorking: boolean;
   onBattery: boolean;
   dreamRunning: boolean;
@@ -63,6 +65,8 @@ export function nextStep(f: BotFacts): { run: BotPage[] } | { wait: BotWait } {
   if (mine.length === 0) return { wait: 'needs-tick' };
   if (!s.model || s.testedModel !== s.model || !f.modelKnown)
     return { wait: 'model-missing' };
+  // The computer's limit over all projects stops every bot here, whatever the project's own limit says.
+  if (f.computerHasRoom === false) return { wait: 'computer-limit' };
   if (!f.hasRoom) return { wait: 'limit' };
   if (
     f.setup.failures >= SETUP_BACKOFF_AFTER &&
@@ -106,6 +110,8 @@ export type BotSchedulerDeps = {
   > | null;
   modelKnown: (model: string) => boolean;
   hasRoom: (connectionId: string) => boolean;
+  /** This computer's limit for all projects is not reached yet. */
+  computerHasRoom?: () => boolean;
   agentWorking: () => boolean;
   onBattery: () => boolean;
   dreamRunning: () => boolean;
@@ -311,6 +317,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       bots,
       modelKnown: s.model !== null && d.modelKnown(s.model),
       hasRoom: d.hasRoom(project),
+      computerHasRoom: d.computerHasRoom?.() ?? true,
       agentWorking: d.agentWorking(),
       onBattery: d.onBattery(),
       dreamRunning: d.dreamRunning(),

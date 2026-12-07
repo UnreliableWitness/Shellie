@@ -75,6 +75,9 @@ describe('whether a bot may start', () => {
     ['model-missing', { settings: on({ testedModel: 'other/x' }) }],
     ['model-missing', { modelKnown: false }],
     ['limit', { hasRoom: false }],
+    // The computer's limit for all projects goes before the project's own.
+    ['computer-limit', { computerHasRoom: false }],
+    ['computer-limit', { computerHasRoom: false, hasRoom: false }],
     [
       'backing-off',
       {
@@ -174,6 +177,7 @@ let asked: string[];
 let keeperLooks: { since: string; skip: number[]; staleBefore: string }[];
 let flags: {
   room: boolean;
+  computerRoom: boolean;
   working: boolean;
   battery: boolean;
   dream: boolean;
@@ -217,6 +221,7 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
     }),
     modelKnown: () => true,
     hasRoom: () => flags.room,
+    computerHasRoom: () => flags.computerRoom,
     agentWorking: () => flags.working,
     onBattery: () => flags.battery,
     dreamRunning: () => flags.dream,
@@ -316,7 +321,13 @@ beforeEach(async () => {
   jobs = [];
   results = [];
   released = [];
-  flags = { room: true, working: false, battery: false, dream: false };
+  flags = {
+    room: true,
+    computerRoom: true,
+    working: false,
+    battery: false,
+    dream: false,
+  };
   lookFails = null;
   noted = [];
   runOrder = [];
@@ -373,6 +384,11 @@ describe('the bot scheduler', () => {
       ],
       ['battery', () => (flags.battery = true), () => (flags.battery = false)],
       ['limit', () => (flags.room = false), () => (flags.room = true)],
+      [
+        'computer-limit',
+        () => (flags.computerRoom = false),
+        () => (flags.computerRoom = true),
+      ],
       [
         'paused',
         () => (settings.c1 = on({ paused: true })),

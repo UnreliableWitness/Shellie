@@ -20,6 +20,7 @@ import {
   starterBlocks,
   botsOf,
   claudeModelOf,
+  computerLimitOf,
   isBotModel,
   READY_BOTS,
   readyBot,
@@ -144,6 +145,10 @@ export type BotHandlerDeps = {
   brainOutdated?: (connectionId: string) => boolean;
   /** Today's bot usage of the project on this computer. */
   usage: (connectionId: string) => DreamUsage;
+  /** Today's bot tokens on this computer over all projects. */
+  computerTokens?: () => number;
+  /** Only `bot:computerLimit` writes this computer's limit for all projects. */
+  saveComputerLimit?: (perDay: number) => Promise<unknown>;
   /** One small call with the model, as dreams test theirs: null when the model alone answered. */
   testModel: (
     model: string,
@@ -619,6 +624,10 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         eur: d.usage(project).eur,
         limit: s.limit,
       },
+      computer: {
+        tokens: d.computerTokens?.() ?? 0,
+        perDay: computerLimitOf(d.settings.get().bots),
+      },
       modelCost: s.model ? modelCost(d.store.allRuns(), s.model) : null,
       runs: d.store.runs(project).slice(0, RUNS_SHOWN).map(rowOf),
       signedInAs: c.user,
@@ -969,6 +978,20 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         when: saved.when,
         mainsOnly: saved.mainsOnly,
       }));
+    },
+
+    'bot:computerLimit': async (perDay) => {
+      if (
+        typeof perDay !== 'number' ||
+        !Number.isSafeInteger(perDay) ||
+        perDay <= 0
+      )
+        throw new Error('Use a whole number of tokens above zero');
+      if (!d.saveComputerLimit)
+        throw new Error('This computer’s limit cannot be saved here');
+      await d.saveComputerLimit(perDay);
+      d.changed();
+      return computerLimitOf(d.settings.get().bots);
     },
 
     'bot:switchOn': async (project, seen) => {
@@ -1550,6 +1573,7 @@ const BOT_CHANNELS = [
   'bot:saveJob',
   'bot:test',
   'bot:save',
+  'bot:computerLimit',
   'bot:switchOn',
   'bot:accept',
   'bot:switchOff',

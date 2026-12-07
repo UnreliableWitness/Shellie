@@ -72,7 +72,7 @@ import {
 import { createBotHandlers } from './main/bots/botHandlers';
 import { createDraftStore } from './main/bots/ask/draftStore';
 import { botLimit } from './main/bots/limit';
-import { botsOf, claudeModelOf } from './shared/bots';
+import { botsOf, claudeModelOf, computerLimitOf } from './shared/bots';
 import { DreamStore } from './main/dreams/DreamStore';
 import type { DreamScheduler } from './main/dreams/scheduler';
 import {
@@ -1569,11 +1569,18 @@ async function boot(): Promise<void> {
       event: (name, props) => telemetry.event(name, props),
     });
     const botTrackers = new TrackerRegistry(connections, timedFetch(telemetry));
-    const botUsage = botLimit({
+    const botUse = botLimit({
       reader: openCodeSessions,
       limit: (project) => botsOf(settings.get().bots, project).limit,
+      // What Claude Code runs reported themselves: without it the page showed none of their use.
+      reported: (project, day) => botStore.reportedOn(project, day),
+      computer: {
+        projects: () => Object.keys(settings.get().bots.projects),
+        perDay: () => computerLimitOf(settings.get().bots),
+      },
       now: Date.now,
-    }).usage;
+    });
+    const botUsage = botUse.usage;
     const botApi = createBotHandlers({
       store: botStore,
       settings,
@@ -1605,6 +1612,9 @@ async function boot(): Promise<void> {
         return !!b && shellieOutdated(b);
       },
       usage: botUsage,
+      computerTokens: () => botUse.computerUsage().tokens,
+      saveComputerLimit: (perDay) =>
+        settings.updateBots((all) => ({ ...all, computerLimit: perDay })),
       testModel: (model, project) => {
         const claude = claudeModelOf(model);
         return claude

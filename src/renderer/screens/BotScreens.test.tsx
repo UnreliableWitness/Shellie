@@ -321,6 +321,30 @@ describe('the Bots page', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('at this computer’s limit for all projects: one line in the strip, and the tile shows both limits', async () => {
+    open(
+      botsView({
+        wait: 'computer-limit',
+        computer: { tokens: 1_004_000, perDay: 1_000_000 },
+      }),
+    );
+    render(<BotsScreen />);
+    expect(
+      await screen.findByText(
+        'This computer reached its daily limit for all projects. The bots start again tomorrow.',
+      ),
+    ).toBeVisible();
+    expect(screen.getByText('41 200 of 500 000 tokens · €0.15')).toBeVisible();
+    expect(
+      screen.getByText(
+        'all projects on this computer: 1 004 000 of 1 000 000 tokens',
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Change the limit' }),
+    ).toBeVisible();
+  });
+
   it('pauses and carries on', async () => {
     const api = open(botsView(), botTeam(), {
       'bot:pause': () => defaultBots(),
@@ -1300,6 +1324,25 @@ describe('switching on', () => {
         },
       ],
     ]);
+  });
+
+  it('the limit for all projects sits under the project’s own, and is saved for the computer', async () => {
+    const api = setup(botsView(), { 'bot:computerLimit': () => 2_000_000 });
+    render(<BotSetupScreen />);
+    const field = await screen.findByRole('textbox', {
+      name: 'Tokens a day for all projects',
+    });
+    expect(field).toHaveValue('1 000 000');
+    await userEvent.clear(field);
+    await userEvent.type(field, '2000000{Enter}');
+    expect(api.calls.filter((c) => c.channel === 'bot:computerLimit')).toEqual([
+      { channel: 'bot:computerLimit', args: [2_000_000] },
+    ]);
+    await userEvent.clear(field);
+    await userEvent.type(field, 'lots{Enter}');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Use whole numbers, grouped by three digits if at all: 1 000 000.',
+    );
   });
 
   it('already on: no tick, and a way to switch off', async () => {

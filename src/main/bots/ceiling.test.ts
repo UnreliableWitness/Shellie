@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { roomLeft, withCeiling } from './ceiling';
+import { COMPUTER_USED_UP, roomLeft, withCeiling } from './ceiling';
 import { BotCallFailed } from './opencodeBot';
 
 const day = (tokens: number, eur: number | null = 0) => ({
@@ -121,5 +121,48 @@ describe('a run held to what is left of the day', () => {
         run: async () => 'free',
       }),
     ).toBe('free');
+  });
+
+  it('this computer’s limit for all projects: no start when it is used, and a stop that names it', async () => {
+    let started = false;
+    await expect(
+      withCeiling({
+        room: { kind: 'tokens', left: 400_000 },
+        computer: { kind: 'tokens', left: 0 },
+        signal: live(),
+        used: () => ({ tokens: 0, eur: 0 }),
+        run: async () => {
+          started = true;
+        },
+      }),
+    ).rejects.toEqual(new BotCallFailed(COMPUTER_USED_UP));
+    expect(started).toBe(false);
+    // Nearer than the project's own: the run stops there, and says which limit it was.
+    let used = 0;
+    await expect(
+      withCeiling({
+        room: { kind: 'eur', left: 5 },
+        computer: { kind: 'tokens', left: 150_000 },
+        signal: live(),
+        used: () => ({ tokens: (used += 100_000), eur: 0.01 }),
+        everyMs: 5,
+        run: endless,
+      }),
+    ).rejects.toEqual(
+      new BotCallFailed(
+        'Stopped at this computer’s daily limit for all projects: 150 000 tokens were left for this run',
+      ),
+    );
+    // A project without a limit is still held to the computer's.
+    expect(
+      await withCeiling({
+        room: null,
+        computer: { kind: 'tokens', left: 10 },
+        signal: live(),
+        used: () => ({ tokens: 1, eur: 0 }),
+        everyMs: 5,
+        run: async () => 'held',
+      }),
+    ).toBe('held');
   });
 });
