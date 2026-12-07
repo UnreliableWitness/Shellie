@@ -1,0 +1,206 @@
+import { randomBytes } from 'node:crypto';
+import {
+  customTags,
+  hasTag,
+  KEEPER_OPS,
+  tagOps,
+  TRIAGE_OPS,
+  type TagOps,
+} from '../../../shared/botTags';
+import type { BotItem } from '../../services/AdoClient';
+import type { Tracker } from '../../trackers/Tracker';
+import type { BotStore } from '../BotStore';
+import type { Held, Lock } from './lock';
+
+/**
+ * The claim on a work item: the kind's claim tag and a mark of this computer's own (`triaging` and
+ * `triaging-3fa9c1`), written behind the item's revision. Azure DevOps lets one write through; the mark is read back,
+ * because an answer of "done" alone does not prove the claim is this computer's (`2026-12-05-bots-first-real-run.md`).
+ *
+ *   done      the kind's done tag (written by the bot's post, with its result)
+ *   failed    the kind's failed tag, at the second failure of the item on this computer; no computer takes it then
+ *   released  only while the item is still on the revision this computer's claim made (`BotRun.claimRev`), unless
+ *             the bot wrote on the item itself: then the claim always comes off
+ */
+export const CLAIM_JITTER_MS = 20_000;
+/** A claim nobody finished in this long is taken over: its computer went to sleep. */
+export const STALE_CLAIM_MS = 30 * 60_000;
+/** Failures of one item on this computer after which it is left alone. */
+export const ITEM_FAILURES = 2;
+
+/** The tracker calls a claim needs. */
+export type Claims = {
+  tracker: Pick<Tracker, 'itemForBot' | 'updateItemTags'>;
+};
+type At = { adoProject: string; itemId: number };
+
+const iso = (ms: number) => new Date(ms).toISOString();
+const sameTags = (a: string[], b: string[]) =>
+  a.length === b.length && a.every((t, i) => t === b[i]);
+
+/**
+ * Writes `change(tags)` behind the item's revision as it is now; read again and once more when someone changed the
+ * item in between. A write that threw may still have landed (a timeout), so the item is read before giving up.
+ */
+export async function writeTags(
+  d: Claims,
+  o: At,
+  change: (tags: string[]) => string[],
+): Promise<'ok' | 'gone'> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const item = await d.tracker.itemForBot(o.adoProject, o.itemId);
+    if (!item) return 'gone';
+    const next = change(item.tags);
+    if (sameTags(next, item.tags)) return 'ok';
+    let result: 'ok' | 'moved' | 'gone';
+    try {
+      result = await d.tracker.updateItemTags(item.id, item.rev, next);
+    } catch (e) {
+      const after = await d.tracker
+        .itemForBot(o.adoProject, o.itemId)
+        .catch(() => null);
+      if (after && sameTags(change(after.tags), after.tags)) return 'ok';
+      throw e;
+    }
+    if (result !== 'moved') return result;
+  }
+  throw new Error('The work item kept changing');
+}
+
+/**
+ * Takes the claim off again, and with `failed` leaves the failed tag. Never throws.
+ *
+ * With `ownRev` (the item's revision right after this computer's claim) the claim comes off only while the item
+ * still is on that revision: after a sleep or a crash another computer may have taken the item over, and its claim
+ * is not this computer's to remove. A person who changed the item meanwhile leaves the claim on too; it is taken
+ * over like any stale one. Without `ownRev` (this computer wrote on the item) the claim always comes off.
+ */
+export async function release(
+  d: Claims,
+  o: At,
+  failed: boolean,
+  ownRev: number | null,
+  ops: TagOps = TRIAGE_OPS,
+): Promise<void> {
+  try {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const item = await d.tracker.itemForBot(o.adoProject, o.itemId);
+      if (!item || !hasTag(item.tags, ops.tags.claim)) return;
+      if (ownRev !== null && item.rev !== ownRev) return;
+      const result = await d.tracker.updateItemTags(
+        item.id,
+        item.rev,
+        failed ? ops.withFailed(item.tags) : ops.withoutClaim(item.tags),
+      );
+      if (result !== 'moved' || ownRev !== null) return;
+    }
+  } catch {
+    /* the claim is taken over when it is old enough */
+  }
+}
+
+/**
+ * Puts this computer's claim on the item, behind its revision: the item's revision right after, or null when
+ * another computer (or a person) was first.
+ */
+export async function claimTags(
+  d: Claims & { claimToken?: () => string },
+  o: At,
+  item: BotItem,
+  ops: TagOps,
+): Promise<number | null> {
+  const token = d.claimToken?.() ?? randomBytes(3).toString('hex');
+  const claimed = await d.tracker.updateItemTags(
+    item.id,
+    item.rev,
+    ops.withClaim(item.tags, token),
+  );
+  if (claimed !== 'ok') return null;
+  const mine = await d.tracker
+    .itemForBot(o.adoProject, o.itemId)
+    .catch(() => null);
+  // The read failed: the write was accepted, and that is all there is to go on.
+  if (!mine) return item.rev + 1;
+  return ops.claimIs(mine.tags, token) ? mine.rev : null;
+}
+
+/** A work item lock under a kind's tags. The target is the item as `itemForBot` read it just before. */
+export function itemLock(
+  d: Claims & { now: () => number; claimToken?: () => string },
+  adoProject: string,
+  ops: TagOps,
+): Lock<BotItem> {
+  const held = (at: At, ownRev: number): Held => ({
+    record: { claimRev: ownRev },
+    release: (wrote) => release(d, at, false, wrote ? null : ownRev, ops),
+    failed: (count) => release(d, at, count >= ITEM_FAILURES, ownRev, ops),
+  });
+  return {
+    jitterMs: CLAIM_JITTER_MS,
+    async claim(found, { takeOver, posting }) {
+      const at = { adoProject, itemId: found.id };
+      let item: BotItem | null = found;
+      // Posting a try: the caller said plainly why a done or claimed item is refused; a failed one may be posted.
+      if (!posting) {
+        if (
+          hasTag(item.tags, ops.tags.done) ||
+          hasTag(item.tags, ops.tags.failed)
+        )
+          return null;
+        if (hasTag(item.tags, ops.tags.claim)) {
+          if (!takeOver) return null;
+          // The list this came from can be minutes old: another computer may have taken the item over since. Only
+          // a claim that is old on this very read is taken.
+          const changed = Date.parse(item.changedDate);
+          if (!(changed <= d.now() - STALE_CLAIM_MS)) return null;
+          // Taking over is a change of its own: of two computers that try, the revision lets one through.
+          const freed = await d.tracker.updateItemTags(
+            item.id,
+            item.rev,
+            ops.withoutClaim(item.tags),
+          );
+          if (freed !== 'ok') return null;
+          item = await d.tracker.itemForBot(adoProject, found.id);
+          if (!item || hasTag(item.tags, ops.tags.claim)) return null;
+        }
+      }
+      const ownRev = await claimTags(d, at, item, ops);
+      return ownRev === null ? null : held(at, ownRev);
+    },
+  };
+}
+
+/** The tags a stored run's claim was made under. */
+const opsOf = (run: { kind?: string; botId: string }): TagOps =>
+  run.kind === 'keeper'
+    ? KEEPER_OPS
+    : run.kind === 'custom'
+      ? tagOps(customTags(run.botId))
+      : TRIAGE_OPS;
+
+/**
+ * After a quit or a crash: the claims of runs still marked running come off, and the runs are closed. Only a work
+ * item's claim is known again from its run (`claimRev`); a pull request's lasts half an hour, a build's mark stays.
+ */
+export async function releaseOwnClaims(
+  d: Claims & { store: BotStore; now: () => number },
+  o: { project: string; adoProject: string },
+): Promise<void> {
+  for (const { project, run } of d.store.unfinished()) {
+    if (project !== o.project) continue;
+    // A run from before claims carried their revision is left to be taken over.
+    if (run.claimRev !== undefined)
+      await release(
+        d,
+        { adoProject: o.adoProject, itemId: run.itemId },
+        false,
+        run.claimRev,
+        opsOf(run),
+      );
+    await d.store.finish(project, run.id, {
+      outcome: 'stopped',
+      reason: 'Shellie was closed during the run',
+      endedAt: iso(d.now()),
+    });
+  }
+}

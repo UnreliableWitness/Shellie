@@ -1,6 +1,7 @@
 import { PR_GENRE } from '../../../shared/botPr';
 import type { BotPrStatus } from '../../services/AdoClient';
 import type { Tracker } from '../../trackers/Tracker';
+import type { Lock } from '../run/lock';
 
 /**
  * One run per bot and pushed version of a pull request, across computers. The claim and the marks are statuses on
@@ -163,4 +164,37 @@ export async function failedPr(
     })
     .catch(() => undefined);
   await releasePr(d, w, claimId);
+}
+
+/**
+ * The pull request lock behind the run driver's one shape. A failure is noted on the version whatever this
+ * computer's own count: the count that leaves a version alone is the version's (`PR_FAILURES`), so every computer
+ * reads the same.
+ */
+export function prLock<T extends { where: PrWhere }>(d: {
+  tracker: PrLockTracker;
+  token: () => string;
+  person: string;
+  /** ISO: a claim posted before it is nobody's any more. */
+  staleBefore: () => string;
+}): Lock<T> {
+  return {
+    jitterMs: 2000,
+    async claim({ where }) {
+      const id = await claimPr(d, where, {
+        person: d.person,
+        staleBefore: d.staleBefore(),
+      });
+      if (id === null) return null;
+      return {
+        // The mark goes on; once more when Azure DevOps did not take it, so a posted version is not read again.
+        done: () =>
+          donePr(d, where, id, d.person).catch(() =>
+            donePr(d, where, id, d.person),
+          ),
+        release: () => releasePr(d, where, id),
+        failed: () => failedPr(d, where, id),
+      };
+    },
+  };
 }

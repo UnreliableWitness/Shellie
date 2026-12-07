@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import {
   isTriageComment,
   renderComment,
@@ -7,11 +6,8 @@ import {
 import type { BotPage } from '../../shared/bots';
 import {
   BOT_TAGS,
-  customTags,
   hasTag,
-  tagOps,
   withTriage,
-  KEEPER_OPS,
   TRIAGE_OPS,
   type TagOps,
   type BotRisk,
@@ -24,6 +20,25 @@ import type { BotRun, BotStore } from './BotStore';
 import { BotCallFailed } from './opencodeBot';
 import type { RunFolder } from './prepare';
 import { triagePrompt } from './prompt';
+import {
+  CLAIM_JITTER_MS,
+  claimTags as claim,
+  ITEM_FAILURES,
+  release,
+  STALE_CLAIM_MS,
+  writeTags,
+  type Claims,
+} from './run/itemLock';
+export {
+  CLAIM_JITTER_MS,
+  claimTags as claim,
+  ITEM_FAILURES,
+  release,
+  releaseOwnClaims,
+  STALE_CLAIM_MS,
+  writeTags,
+  type Claims,
+} from './run/itemLock';
 import {
   checkReport,
   readReport,
@@ -44,12 +59,7 @@ import {
  * are finished, from that comment. After a failure the claim is taken off again; the second failure of an item on
  * this computer leaves `triage-failed`, and no computer takes it until a person asks.
  */
-export const CLAIM_JITTER_MS = 20_000;
 export const RUN_TIMEOUT_MS = 10 * 60_000;
-/** A claim nobody finished in this long is taken over: its computer went to sleep. */
-export const STALE_CLAIM_MS = 30 * 60_000;
-/** Failures of one item on this computer after which it is left alone. */
-export const ITEM_FAILURES = 2;
 export const RECENT_ITEMS = 200;
 
 export type TriageDeps = {
@@ -144,11 +154,6 @@ export function setupReason(e: unknown): string | null {
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
-/** The tracker calls a claim needs. */
-export type Claims = {
-  tracker: Pick<Tracker, 'itemForBot' | 'updateItemTags'>;
-};
-
 export function newRun(
   d: Pick<TriageDeps, 'newId' | 'now'>,
   o: Pick<TriageJob, 'bot' | 'model' | 'draft'>,
@@ -176,96 +181,6 @@ export function newRun(
     posted: false,
     feedback: null,
   };
-}
-
-const sameTags = (a: string[], b: string[]) =>
-  a.length === b.length && a.every((t, i) => t === b[i]);
-
-/**
- * Writes `change(tags)` behind the item's revision as it is now; read again and once more when someone changed the
- * item in between. A write that threw may still have landed (a timeout), so the item is read before giving up.
- */
-export async function writeTags(
-  d: Claims,
-  o: { adoProject: string; itemId: number },
-  change: (tags: string[]) => string[],
-): Promise<'ok' | 'gone'> {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const item = await d.tracker.itemForBot(o.adoProject, o.itemId);
-    if (!item) return 'gone';
-    const next = change(item.tags);
-    if (sameTags(next, item.tags)) return 'ok';
-    let result: 'ok' | 'moved' | 'gone';
-    try {
-      result = await d.tracker.updateItemTags(item.id, item.rev, next);
-    } catch (e) {
-      const after = await d.tracker
-        .itemForBot(o.adoProject, o.itemId)
-        .catch(() => null);
-      if (after && sameTags(change(after.tags), after.tags)) return 'ok';
-      throw e;
-    }
-    if (result !== 'moved') return result;
-  }
-  throw new Error('The work item kept changing');
-}
-
-/**
- * Takes the claim off again, and after a second failure leaves `triage-failed`. Never throws.
- *
- * With `ownRev` (the item's revision right after this computer's claim) the claim comes off only while the item
- * still is on that revision: after a sleep or a crash another computer may have taken the item over, and its claim
- * is not this computer's to remove. A person who changed the item meanwhile leaves the claim on too; it is taken
- * over like any stale one. Without `ownRev` (this computer just posted on the item) the claim always comes off.
- */
-export async function release(
-  d: Claims,
-  o: { adoProject: string; itemId: number },
-  failed: boolean,
-  ownRev: number | null,
-  ops: TagOps = TRIAGE_OPS,
-): Promise<void> {
-  try {
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const item = await d.tracker.itemForBot(o.adoProject, o.itemId);
-      if (!item || !hasTag(item.tags, ops.tags.claim)) return;
-      if (ownRev !== null && item.rev !== ownRev) return;
-      const result = await d.tracker.updateItemTags(
-        item.id,
-        item.rev,
-        failed ? ops.withFailed(item.tags) : ops.withoutClaim(item.tags),
-      );
-      if (result !== 'moved' || ownRev !== null) return;
-    }
-  } catch {
-    /* the claim is taken over when it is old enough */
-  }
-}
-
-/**
- * Puts this computer's claim on the item, behind its revision: the item's revision right after, or null when
- * another computer (or a person) was first. The claim carries a mark of its own and is read back: an answer of
- * "done" alone does not prove the claim is this computer's (see `withClaim`).
- */
-export async function claim(
-  d: Claims & Pick<TriageDeps, 'claimToken'>,
-  o: { adoProject: string; itemId: number },
-  item: BotItem,
-  ops: TagOps,
-): Promise<number | null> {
-  const token = d.claimToken?.() ?? randomBytes(3).toString('hex');
-  const claimed = await d.tracker.updateItemTags(
-    item.id,
-    item.rev,
-    ops.withClaim(item.tags, token),
-  );
-  if (claimed !== 'ok') return null;
-  const mine = await d.tracker
-    .itemForBot(o.adoProject, o.itemId)
-    .catch(() => null);
-  // The read failed: the write was accepted, and that is all there is to go on.
-  if (!mine) return item.rev + 1;
-  return ops.claimIs(mine.tags, token) ? mine.rev : null;
 }
 
 async function existingTriage(
@@ -571,34 +486,6 @@ export async function postTry(
   } catch (e) {
     await release(d, target, false, null);
     return { ok: false, reason: e instanceof Error ? e.message : String(e) };
-  }
-}
-
-/** After a quit or a crash: the claims of runs still marked running come off, and the runs are closed. */
-export async function releaseOwnClaims(
-  d: Claims & Pick<TriageDeps, 'store' | 'now'>,
-  o: { project: string; adoProject: string },
-): Promise<void> {
-  for (const { project, run } of d.store.unfinished()) {
-    if (project !== o.project) continue;
-    // A run from before claims carried their revision is left to be taken over.
-    if (run.claimRev !== undefined)
-      await release(
-        d,
-        { adoProject: o.adoProject, itemId: run.itemId },
-        false,
-        run.claimRev,
-        run.kind === 'keeper'
-          ? KEEPER_OPS
-          : run.kind === 'custom'
-            ? tagOps(customTags(run.botId))
-            : TRIAGE_OPS,
-      );
-    await d.store.finish(project, run.id, {
-      outcome: 'stopped',
-      reason: 'Shellie was closed during the run',
-      endedAt: iso(d.now()),
-    });
   }
 }
 
