@@ -259,6 +259,8 @@ export function BotScreen({ botId }: { botId: string }) {
   const { run, busy, error, setError } = useBotActions(project);
   const [draft, setDraft] = useState<string | null>(null);
   const [ticked, setTicked] = useState(false);
+  /** "Go live" asks once more: it makes the bot post for the whole team. */
+  const [goingLive, setGoingLive] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const jobText = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -600,20 +602,44 @@ export function BotScreen({ botId }: { botId: string }) {
                   <span className="muted small">
                     {shadowRunsWords(card.shadowRuns)}
                   </span>
-                  <span>
-                    <button
-                      type="button"
-                      className="btn"
-                      disabled={busy}
-                      onClick={() =>
-                        void run(() =>
-                          api().invoke('bot:shadow', project, b.id, false),
-                        )
-                      }
+                  {goingLive ? (
+                    <span
+                      className="bot-confirm"
+                      role="group"
+                      aria-label="Go live for the whole team"
                     >
-                      Go live
-                    </button>
-                  </span>
+                      <span>Go live for the whole team?</span>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={busy}
+                        onClick={() =>
+                          void run(() =>
+                            api().invoke('bot:shadow', project, b.id, false),
+                          ).then(() => setGoingLive(false))
+                        }
+                      >
+                        Go live
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => setGoingLive(false)}
+                      >
+                        Cancel
+                      </button>
+                    </span>
+                  ) : (
+                    <span>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => setGoingLive(true)}
+                      >
+                        Go live
+                      </button>
+                    </span>
+                  )}
                   <span className="muted small">
                     For the whole team: it then posts what it finds. Nobody
                     ticks again.

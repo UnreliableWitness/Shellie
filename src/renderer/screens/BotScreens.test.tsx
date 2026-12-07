@@ -367,6 +367,25 @@ describe('the Bots page', () => {
     expect(callsOf(api.calls, 'bot:teamPause')).toEqual([
       [{ reason: 'The reviewer posts twice' }],
     ]);
+    // It sits in the This computer tile, not the header; Escape closes the reason.
+    const header = screen.getByRole('button', {
+      name: 'Change setup',
+    }).parentElement!;
+    expect(
+      within(header).queryByRole('button', {
+        name: 'Pause for the whole team…',
+      }),
+    ).toBeNull();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Pause for the whole team…' }),
+    );
+    expect(
+      screen.getByRole('textbox', { name: /Why, in a line/ }),
+    ).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    expect(
+      screen.queryByRole('region', { name: 'Pause for the whole team' }),
+    ).toBeNull();
   });
 
   it('paused for the whole team: who, when and why, and anyone may resume for everyone', async () => {
@@ -690,7 +709,23 @@ describe('a bot', () => {
       within(rail).getByText('3 runs in shadow on this computer'),
     ).toBeVisible();
     expect(screen.getAllByText('In shadow').length).toBeGreaterThan(0);
+    // Two steps: it makes the bot post for everyone.
     await click('Go live');
+    expect(callsOf(api.calls, 'bot:shadow')).toEqual([]);
+    const ask = screen.getByRole('group', {
+      name: 'Go live for the whole team',
+    });
+    expect(within(ask).getByText('Go live for the whole team?')).toBeVisible();
+    await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    expect(
+      screen.queryByRole('group', { name: 'Go live for the whole team' }),
+    ).toBeNull();
+    await click('Go live');
+    await userEvent.click(
+      within(
+        screen.getByRole('group', { name: 'Go live for the whole team' }),
+      ).getByRole('button', { name: 'Go live' }),
+    );
     expect(callsOf(api.calls, 'bot:shadow')).toEqual([['scope-guard', false]]);
   });
 

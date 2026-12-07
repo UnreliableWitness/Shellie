@@ -339,17 +339,6 @@ export function BotsScreen() {
                 </button>
               )
             )}
-            {/* The quieter second choice: any colleague may stop the bots on every computer. */}
-            {canPauseTeam && (
-              <button
-                type="button"
-                className="btn btn-ghost"
-                aria-expanded={pausing !== null}
-                onClick={() => setPausing(pausing === null ? '' : null)}
-              >
-                Pause for the whole team&hellip;
-              </button>
-            )}
           </>
         }
       />
@@ -358,51 +347,6 @@ export function BotsScreen() {
           <p role="alert" className="text-red">
             {error}
           </p>
-        )}
-        {pausing !== null && canPauseTeam && (
-          <section
-            aria-label="Pause for the whole team"
-            className="card bot-team-pause"
-          >
-            <label htmlFor="bot-team-reason">
-              Why, in a line, if you like. Your colleagues see it.
-            </label>
-            <input
-              id="bot-team-reason"
-              className="field"
-              maxLength={200}
-              value={pausing}
-              onChange={(e) => setPausing(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  void pauseTeam();
-                }
-              }}
-            />
-            <span className="muted small">
-              No bot runs on any computer until someone resumes them. A
-              colleague&rsquo;s computer stops when its brain next syncs, within
-              about 15 minutes. Tries still work.
-            </span>
-            <div className="actions">
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={busy}
-                onClick={() => void pauseTeam()}
-              >
-                Pause for everyone
-              </button>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => setPausing(null)}
-              >
-                Cancel
-              </button>
-            </div>
-          </section>
         )}
         {emptyLine && (
           <section aria-label="Now" className="card bots-empty">
@@ -461,6 +405,69 @@ export function BotsScreen() {
                   <span className="muted small">This computer</span>
                   <span>{here.text}</span>
                   <span className="muted small">{here.sub}</span>
+                  {/* The quieter second choice: any colleague may stop the bots on every computer. */}
+                  {canPauseTeam && pausing === null && (
+                    <button
+                      type="button"
+                      className="link bot-stat-link"
+                      onClick={() => setPausing('')}
+                    >
+                      Pause for the whole team&hellip;
+                    </button>
+                  )}
+                  {pausing !== null && canPauseTeam && (
+                    <section
+                      aria-label="Pause for the whole team"
+                      className="bot-team-pause"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setPausing(null);
+                        }
+                      }}
+                    >
+                      <label htmlFor="bot-team-reason">
+                        Why, in a line, if you like. Your colleagues see it.
+                      </label>
+                      <input
+                        id="bot-team-reason"
+                        // oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by the person, to type the reason
+                        autoFocus
+                        className="field"
+                        maxLength={200}
+                        value={pausing}
+                        onChange={(e) => setPausing(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void pauseTeam();
+                          }
+                        }}
+                      />
+                      <span className="muted small">
+                        No bot runs on any computer until someone resumes them.
+                        A colleague&rsquo;s computer stops when its brain next
+                        syncs, within about 15 minutes. Tries still work.
+                      </span>
+                      <div className="actions">
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          disabled={busy}
+                          onClick={() => void pauseTeam()}
+                        >
+                          Pause for everyone
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => setPausing(null)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </section>
+                  )}
                 </span>
               </div>
               <div className="card bot-stat">

@@ -51,9 +51,10 @@ What changed and how it works:
 - The file is `brain/bots-pause.json` (`teamPause.ts`): `{ "format": 1, "paused": { by, installId, at, reason } }`,
   or `"paused": null` after a resume. It sits beside `brain/bots.json`, not in `bots/`: every `.md` there is read as
   a bot, and a pause page would show as a broken bot on an older Shellie.
-- It is read as committed (`HEAD`), like the bot pages. A file this Shellie cannot read (a newer format, broken JSON)
-  counts as a pause by "a colleague": a brake that fails open would let bots run while someone meant them to stop.
-  Resuming writes a readable file again.
+- It is read as committed (`HEAD`), like the bot pages. Only a file that is not in `HEAD` means not paused. A file
+  this Shellie cannot read (a newer format, broken JSON), and any git failure while reading it, count as a pause by
+  "a colleague": a brake that fails open would let bots run while someone meant them to stop. Resuming writes a
+  readable file again.
 - Writing is one commit by the person: "Brain: bot pause for the whole team" or "Brain: bot resume for the whole
   team". It shows in the brain's History like a bot change.
 - Merge: a rule in the brain's merge table (`brain/share/merge.ts`). When two computers changed it at once, a pause
@@ -67,10 +68,11 @@ What changed and how it works:
   computer pulls every 15 minutes (and before a brain job), and its scheduler looks every minute. So a pause stops
   the other computers within about 16 minutes; a run that already started there finishes. There is no way to make a
   colleague's computer pull sooner; the box that asks for the reason says "within about 15 minutes".
-- The Bots page: the header has a quiet ghost button "Pause for the whole team…" after the other commands. It opens a
-  small card asking "Why, in a line, if you like" with "Pause for everyone" and Cancel. While paused, the strip says
-  "Paused for the whole team by Anna, today 14:02. <reason>" with "Resume for everyone", the This computer tile says
-  "Paused for the whole team", and the ghost button is gone. A colleague whose computer runs no bots sees the strip
+- The Bots page: "Pause on this computer" stays in the header; the team's pause is a quiet link "Pause for the whole
+  team…" in the This computer tile, under what this computer does (in the header a third button wrapped the header
+  at 1440 wide). It opens the reason in place, "Why, in a line, if you like", with "Pause for everyone" and Cancel;
+  Escape closes it. While paused, the strip says "Paused for the whole team by Anna, today 14:02. <reason>" with
+  "Resume for everyone", the This computer tile says "Paused for the whole team", and the link is gone. A colleague whose computer runs no bots sees the strip
   too (the page is not shown as empty while the team is paused). The project page's Bots row says "Paused for the
   whole team".
 
@@ -89,13 +91,18 @@ for everyone, and a live bot can be put back in shadow from the same place.
 
 What changed and how it works:
 
-- The page: `shadow: true` in the front matter (`BotPage.shadow`, `parseBotPage`, `renderBotPage`). Left out, or any
-  other value, the bot is live. `botGrant` and `botSeen` leave it out, so going live or back needs nobody's tick
+- The page: a bot in shadow is written with `kind: shadow` and its real kind beside it (`shadow-of: triage`,
+  `shadow-of: custom` with its blocks as before; `SHADOW_KIND`, `SHADOW_OF` in `shared/bots.ts`). This Shellie reads
+  it as the real bot with `BotPage.shadow`. The released Shellie (90fd434d) calls any `kind` it does not know "needs
+  a newer Shellie", so it neither runs a shadow bot live nor writes its page back without the shadow (below). A live
+  bot is the plain page every version reads; going live writes that form again. A `kind: shadow` page without its
+  real kind is unreadable. `botGrant` and `botSeen` leave shadow out, so going live or back needs nobody's tick
   again (the existing rule asks a tick only when a bot may do more).
-- New bots: `bot:add` (a ready-made offer) and `bot:addMade` (Make a bot) write `shadow: true`. Pages already in a
-  brain have no such line and stay live. Saving a job or a draft keeps the line as it is.
-- `bot:shadow` writes the page with or without the line, as one commit by the person ("Brain: bot <id>"), sent with
-  the brain's next push like any bot edit.
+- New bots: `bot:add` (a ready-made offer) and `bot:addMade` (Make a bot) write the shadow form. Pages already in a
+  brain are plain and stay live. Saving a job or a draft keeps the form as it is.
+- `bot:shadow` writes the page in either form, as one commit by the person ("Brain: bot <id>"), sent with the
+  brain's next push like any bot edit. "Go live" asks once more in place ("Go live for the whole team?" Go live /
+  Cancel); "Put it back in shadow" is one click.
 - The run: the scheduler finds work for a shadow bot with the bot's own look, then runs it through the driver's
   `tryBot` with `job.shadow`. A shadow run takes no claim and writes nothing to Azure DevOps or the brain. It keeps
   to what a real run waits for (`due`: the reviewer's quiet period), and a target that is gone or not due is no run
@@ -125,7 +132,9 @@ What changed and how it works:
   "In shadow, nothing posted". The ready-made offers and Make a bot say a new bot starts in shadow. Nothing of a
   shadow run goes under "Waiting for you".
 
-Verified: `bots.test.ts` (the line, any other value is live, the grant unchanged), `run/driver.test.ts` (due kept,
+Verified: `bots.test.ts` (the shadow form; shadow, live and shadow again on this parser, also with blocks; a shadow
+page without its real kind; the released Shellie's rule, copied into the test as `releasedParse` because that code
+is no longer in the tree, calls a shadow page newer and reads a live one; the grant unchanged), `run/driver.test.ts` (due kept,
 no claim, the mark, the kind on failure, posting it), `scheduler.test.ts` (routed to the try with `shadow`, never
 twice on a target, five a day and a new day, the keeper's own shadow run), `keeper/keeper.test.ts` (no tag, no
 comment, no brain commit, what it would propose kept on the run), `botHandlers.test.ts` (new bots in shadow, Go live
@@ -220,11 +229,19 @@ Colleagues update at different times. What the version before this one does:
 - A pause for the whole team: an older Shellie does not read `brain/bots-pause.json`, so **its bots keep running
   while the team is paused**. It syncs the file like any other and, in a clash, takes the server's side. Pausing
   stops only the computers that run this version or later.
-- A bot in shadow: an older Shellie reads a bot page's front matter line by line and ignores keys it does not know,
-  so **it runs a shadow bot live and posts**, once its owner ticked the bot (a new bot waits for each colleague's
-  tick, which holds it back until then). And **an older Shellie that saves the bot's page (Edit the job, Save the
-  draft) writes it without `shadow: true`, which makes the bot live for everyone**. Until every colleague has this
-  version, a shadow bot is shadow only on the computers that run it.
+- A bot in shadow: the released Shellie reads `kind: shadow` as a kind it does not know and lists the page under
+  "Waiting for you" as "The bot “<id>” needs a newer Shellie. A colleague added it with a newer version. It runs on
+  their computers." Read in its code (90fd434d, `botHandlers.ts`, `scheduler.ts`), it then:
+  - never runs it: the scheduler takes only pages that could be read;
+  - cannot tick it: `bot:accept` and the switch-on tick only readable bots;
+  - cannot edit it: Edit the job (`bot:saveJob`), Save the draft (`bot:draftSave`) and "Ask for a change"
+    (`bot:ask`) look the bot up among the readable ones and refuse with "That bot is not in the brain";
+  - cannot try it: `bot:try` refuses the same way;
+  - does not offer the same ready-made bot again (an unreadable page with its id counts as taken), and Make a bot
+    picks another id.
+  So nothing in the released app writes the page. One thing it does not check: Make a bot there compares names only
+  with the readable bots, so a colleague could add a new bot with the same name as a shadow one. Once a bot goes
+  live, every version reads and runs it.
 - A pull request's build by someone outside the team: an older CI fixer still takes it.
 - The team week view reads only what every version already writes (statuses, marks, tags).
 
@@ -232,7 +249,7 @@ Colleagues update at different times. What the version before this one does:
 
 - A second limit under the project's in the setup ("All projects", 1 000 000 tokens a day), and, when it is reached,
   one line in the strip. The Today numbers now include Claude Code runs (they were left out before).
-- A quiet "Pause for the whole team…" beside "Pause on this computer"; when anyone uses it, a line in the strip with
+- A quiet "Pause for the whole team…" link in the This computer tile; when anyone uses it, a line in the strip with
   "Resume for everyone".
 - A bot added to the crew from now on starts in shadow, with an "In shadow" tag, and posts nothing until someone says
   "Go live" on its page. Bots already in the crew stay as they were.
@@ -244,8 +261,8 @@ Colleagues update at different times. What the version before this one does:
 In Chrome with the renderer and fake data, dark and light, 1440 wide: the Bots page paused for the whole team, at
 the computer's limit, with a bot in shadow on the crew; that bot's page; the team's week, filled and empty; the setup
 with both limits. From that look: the "All projects" row lines up with the project's limit, the team tile's link
-sits where its words start, and the shadow row does not say "In shadow" twice. With three commands the Bots page's
-header wraps its buttons to a second line at 1440 wide, as it already did with two in a narrower window.
+sits where its words start, and the shadow row does not say "In shadow" twice. The team's pause first sat in the header
+as a third button, which wrapped it at 1440 wide; it is now a link in the This computer tile (looked at again).
 
 ## Not run for real
 
@@ -265,7 +282,7 @@ header wraps its buttons to a second line at 1440 wide, as it already did with t
 
 ## Known gaps
 
-- Older Shellies ignore the team pause and the shadow line, and drop the shadow line when they save a page (above).
+- Older Shellies ignore the team pause (above). They show a shadow bot as "needs a newer Shellie" and leave it alone.
 - The pause reaches other computers within about 16 minutes (their 15-minute pull and 1-minute look); a run already
   going there finishes.
 - A shadow bot runs up to 5 times a day on each computer that runs it, the same work on several computers: the
@@ -275,6 +292,11 @@ header wraps its buttons to a second line at 1440 wide, as it already did with t
 - A team member that is a group (a team inside a team) counts as the group only: its own members are not opened,
   so their pull requests are left alone. At most 20 teams are read.
 - The CI fixer's member check is at the look: a run started from a look before someone left the team still runs.
+- The check is by who opened the pull request: someone outside the team who can push to a member's branch is not
+  caught. Ids are compared in lower case.
+- A member removed from the team is trusted for up to an hour (the member list is kept that long). A list that
+  reads fine but is empty is treated as one that cannot be read: no pull request's build, and the same note.
+- The team week view reads the 100 newest build marks (by build id) when there are more.
 - The team week view shows nothing of fixes kept on a computer or pushed to a pull request's branch, and no thread
   counts. It shows the bots' marks under their ids when a bot is no longer in the brain.
 - No telemetry event was added: the bots have no app telemetry events yet to follow, so `docs/telemetry.md` is

@@ -216,6 +216,25 @@ describe('what the bots did on every computer this week', () => {
     );
   });
 
+  it('with more than 100 marks, the newest builds are the ones read', async () => {
+    const asked: number[][] = [];
+    const { t } = fake({
+      refsWithCreator: async () =>
+        Array.from({ length: 150 }, (_, i) => ({
+          name: `shellie/bots/ci-fixer/build-${i + 1}`,
+          creator: null,
+        })),
+      buildsByIds: async (_p: string, ids: number[]) => {
+        asked.push(ids);
+        return [];
+      },
+    });
+    await read([page('ci-fixer')], t);
+    expect(asked[0]).toHaveLength(100);
+    expect(asked[0][0]).toBe(150);
+    expect(Math.min(...asked[0])).toBe(51);
+  });
+
   it('asks only what the crew can have done, says what it could not read, and fails when nothing could be read', async () => {
     const { t, asked } = fake();
     expect((await read([triage], t)).did.map((d) => d.kind)).toEqual([

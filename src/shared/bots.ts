@@ -123,6 +123,9 @@ export const BOT_KINDS: Record<
  * work: on one computer it runs at most this many times a day, and never twice on the same target.
  */
 export const SHADOW_PER_DAY = 5;
+/** How a page says its bot is in shadow: this as its `kind`, its real kind under `SHADOW_OF`. */
+export const SHADOW_KIND = 'shadow';
+export const SHADOW_OF = 'shadow-of';
 
 export const BOT_ID = /^[a-z][a-z0-9-]{0,39}$/;
 /** A custom bot's id is in its lock tags (`<id>-checking`), so it stays short enough to read there. */
@@ -457,14 +460,19 @@ export function parseBotPage(id: string, markdown: string): BotPageRead {
   if (!head.name || !head.kind || !job || !ISO_TIME.test(since)) return bad;
   const at = new Date(since);
   if (Number.isNaN(at.getTime())) return bad;
+  // A bot in shadow is written as `kind: shadow` with its real kind beside it, so a Shellie from before shadow
+  // calls the page newer than itself and neither runs it live nor writes it back without the shadow.
+  const shadow = head.kind === SHADOW_KIND;
+  const kind = shadow ? (head[SHADOW_OF] ?? '') : head.kind;
+  if (shadow && (kind === '' || kind === SHADOW_KIND)) return bad;
   const page = {
     id,
     name: head.name,
     since: at.toISOString(),
     job,
-    ...(head.shadow === 'true' ? { shadow: true } : {}),
+    ...(shadow ? { shadow: true } : {}),
   };
-  if (head.kind === 'custom') {
+  if (kind === 'custom') {
     const checked = checkBlocks(id, head);
     return checked.ok
       ? { ok: true, bot: { ...page, kind: 'custom', blocks: checked.blocks } }
@@ -474,9 +482,9 @@ export function parseBotPage(id: string, markdown: string): BotPageRead {
           reason: checked.newer ? 'newer-shellie' : 'unreadable',
         };
   }
-  if (!Object.hasOwn(BOT_KINDS, head.kind))
+  if (!Object.hasOwn(BOT_KINDS, kind))
     return { ok: false, id, reason: 'newer-shellie' };
-  return { ok: true, bot: { ...page, kind: head.kind as FixedKind } };
+  return { ok: true, bot: { ...page, kind: kind as FixedKind } };
 }
 
 export function renderBotPage(b: BotPage): string {
@@ -492,8 +500,11 @@ export function renderBotPage(b: BotPage): string {
           `creature: ${b.blocks.creature}`,
         ]
       : [];
-  const shadow = b.shadow ? ['shadow: true'] : [];
-  return `---\n${[`name: ${oneLine(b.name)}`, `kind: ${b.kind}`, `since: ${b.since}`, ...blocks, ...shadow].join('\n')}\n---\n\n${b.job.trim()}\n`;
+  // Live: the plain form every Shellie reads. In shadow: a kind older Shellies do not know, the real one beside it.
+  const kind = b.shadow
+    ? [`kind: ${SHADOW_KIND}`, `${SHADOW_OF}: ${b.kind}`]
+    : [`kind: ${b.kind}`];
+  return `---\n${[`name: ${oneLine(b.name)}`, ...kind, `since: ${b.since}`, ...blocks].join('\n')}\n---\n\n${b.job.trim()}\n`;
 }
 
 const SCOPE_GUARD_JOB = `See whether a new work item fits what the project is.

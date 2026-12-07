@@ -21,6 +21,8 @@ import type { Tracker } from '../trackers/Tracker';
 export const TEAM_WEEK_MS = 7 * 24 * 60 * 60_000;
 export const PRS_READ = 25;
 export const REPOS_READ = 10;
+/** The most marked builds read, newest first. */
+export const BUILDS_READ = 100;
 /** How long a read is kept before the view reads again. */
 export const TEAM_WEEK_KEEP_MS = 5 * 60_000;
 
@@ -136,10 +138,14 @@ export async function readTeamWeek(
           t.refsWithCreator(o.adoProject, r.id, 'shellie/bots/'),
         )
       ).flat();
-      const taken = marks.flatMap((m) => {
-        const x = MARK.exec(m.name);
-        return x ? [{ botId: x[1], build: Number(x[2]), by: m.creator }] : [];
-      });
+      // Build ids only grow: the newest marks first, so the week's are the ones kept when there are more than 100.
+      const taken = marks
+        .flatMap((m) => {
+          const x = MARK.exec(m.name);
+          return x ? [{ botId: x[1], build: Number(x[2]), by: m.creator }] : [];
+        })
+        .sort((a, b) => b.build - a.build)
+        .slice(0, BUILDS_READ);
       if (taken.length === 0) return;
       const builds = new Map(
         (

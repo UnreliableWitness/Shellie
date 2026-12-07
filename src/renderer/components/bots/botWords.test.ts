@@ -414,6 +414,15 @@ describe('this computer’s limit for all projects', () => {
     });
     // 6% on the computer: the project's own is the nearer one.
     expect(computerNearer(botsView())).toBeNull();
+    // A euro limit and nothing used on the computer yet: no "0 of …" line.
+    expect(
+      computerNearer(
+        botsView({
+          usage: { tokens: 0, eur: 0, limit: { kind: 'eur', perDay: 2 } },
+          computer: { tokens: 0, perDay: 1_000_000 },
+        }),
+      ),
+    ).toBeNull();
     // A project without a limit: the computer's is the only one.
     expect(
       computerNearer(

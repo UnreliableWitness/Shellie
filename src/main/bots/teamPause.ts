@@ -51,15 +51,30 @@ export function parseTeamPause(text: string | null): TeamPause | null {
   }
 }
 
-/** The team's pause as the brain has it committed; null when the bots are not paused for the team. */
+/**
+ * The team's pause as the brain has it committed; null when the bots are not paused for the team. Only a file that
+ * is not in `HEAD` means not paused: any git failure counts as a pause (fail closed), as an unreadable file does.
+ */
 export async function readTeamPause(
   git: Pick<GitClient, 'run'>,
   brainDir: string,
 ): Promise<TeamPause | null> {
-  const text = await git
-    .run(brainDir, ['show', `HEAD:${TEAM_PAUSE_FILE}`])
-    .catch(() => null);
-  return parseTeamPause(text);
+  try {
+    const listed = await git.run(brainDir, [
+      '--literal-pathspecs',
+      'ls-tree',
+      '--name-only',
+      'HEAD',
+      '--',
+      TEAM_PAUSE_FILE,
+    ]);
+    if (listed.trim() === '') return null;
+    return parseTeamPause(
+      await git.run(brainDir, ['show', `HEAD:${TEAM_PAUSE_FILE}`]),
+    );
+  } catch {
+    return UNREADABLE_PAUSE;
+  }
 }
 
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();

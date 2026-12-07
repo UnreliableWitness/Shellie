@@ -92,7 +92,7 @@ export type FixDeps = RunDeps & {
 
 /** Why a failed-build bot leaves every pull request's build alone on this computer for now. */
 export const MEMBERS_UNREAD =
-  'the team’s members could not be read in Azure DevOps, so builds of pull requests are left alone';
+  'the team’s members could not be read in Azure DevOps (or there are none), so builds of pull requests are left alone';
 
 /** What a look found, and why it left some of the work alone when that is worth saying. */
 export type Looked = {
@@ -144,7 +144,7 @@ export async function lookBuilds(
   // Read once a look, and only when a pull request's build is there. Unreadable: no pull request's build is taken.
   let team: Set<string> | null | undefined;
   const members = async (): Promise<Set<string> | null> => {
-    if (team === undefined) team = await d.members().catch(() => null);
+    if (team === undefined) team = teamIds(await d.members().catch(() => null));
     return team;
   };
   const clones = new Map<string, { path: string; main: string } | null>();
@@ -165,11 +165,7 @@ export async function lookBuilds(
     if (b.prId === null && b.branch !== clone.main) continue;
     // Only the team's own pull requests: someone else's controls the code and the log the agent would read. Left
     // alone without a word to Azure DevOps.
-    if (b.prId !== null) {
-      const team = await members();
-      if (team === null || b.prAuthorId === null || !team.has(b.prAuthorId))
-        continue;
-    }
+    if (b.prId !== null && notTheTeams(b, await members())) continue;
     if (fixedToday(d, o.project, b).length >= FIX_LIMITS.perBranchPerDay)
       continue;
     if (!marks.has(b.repoId))
@@ -206,10 +202,22 @@ export function notTheTeams(
   b: Pick<BotBuild, 'prId' | 'prAuthorId'>,
   team: Set<string> | null,
 ): boolean {
+  const ids = teamIds(team);
   return (
     b.prId !== null &&
-    (team === null || b.prAuthorId === null || !team.has(b.prAuthorId))
+    (ids === null ||
+      b.prAuthorId === null ||
+      !ids.has(b.prAuthorId.toLowerCase()))
   );
+}
+
+/**
+ * The member ids as compared: in lower case (Azure DevOps writes the same id in either case). A list that is read
+ * but empty is no list: nobody's pull request can be the team's, and it says the same as one that cannot be read.
+ */
+export function teamIds(team: Set<string> | null): Set<string> | null {
+  if (team === null || team.size === 0) return null;
+  return new Set([...team].map((id) => id.toLowerCase()));
 }
 
 /** A build by its key. A try may be on one from before the bot was added: the window is the try list's. */

@@ -106,6 +106,8 @@ export function computerNearer(
   const c = v.computer;
   if (!c || c.perDay <= 0) return null;
   const share = c.tokens / c.perDay;
+  // Nothing used on the computer yet: it is nearer than nothing, and "0 of …" says nothing.
+  if (share === 0) return null;
   const own = usedShare(v);
   if (own !== null && own >= share) return null;
   return {

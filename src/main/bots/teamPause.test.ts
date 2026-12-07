@@ -69,6 +69,23 @@ describe('the pause for the whole team', () => {
     expect(await readTeamPause(git, brain)).not.toBeNull();
   });
 
+  it('git failing is a pause too; only a file that is not in HEAD is no pause', async () => {
+    const failing = {
+      run: async () => {
+        throw new Error('fatal: not a git repository');
+      },
+    };
+    expect(await readTeamPause(failing, brain)).toEqual(UNREADABLE_PAUSE);
+    const showFails = {
+      run: async (_d: string, args: string[]) => {
+        if (args.includes('ls-tree')) return `${TEAM_PAUSE_FILE}\n`;
+        throw new Error('fatal: bad object');
+      },
+    };
+    expect(await readTeamPause(showFails, brain)).toEqual(UNREADABLE_PAUSE);
+    expect(await readTeamPause(git, brain)).toBeNull();
+  });
+
   it('a file this Shellie cannot read still stops the bots', () => {
     expect(parseTeamPause(null)).toBeNull();
     expect(parseTeamPause('{"format":1,"paused":null}')).toBeNull();

@@ -268,6 +268,18 @@ describe('looking for failed builds', () => {
     expect(asked).toBe(1);
   });
 
+  it('ids are compared in lower case, and a member list that is empty is as one that cannot be read', async () => {
+    team = new Set(['ID-OF-ADA']);
+    builds = [build({ prAuthorId: 'id-of-Ada' })];
+    expect(await look()).toEqual([{ itemId: buildKey(31), takeOver: false }]);
+    team = new Set();
+    builds = [build(), build({ id: 32, branch: 'main', prId: null })];
+    expect(await looked()).toEqual({
+      found: [{ itemId: buildKey(32), takeOver: false }],
+      note: MEMBERS_UNREAD,
+    });
+  });
+
   it('the team’s members cannot be read: no pull request’s build, the main branch’s still, and the reason', async () => {
     team = new Error('403');
     builds = [build(), build({ id: 32, branch: 'main', prId: null })];

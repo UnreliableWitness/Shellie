@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BOT_CREATURES,
   BOT_KINDS,
+  readyBot,
   BotReportSchema,
   BotsAllSchema,
   botGrant,
@@ -88,28 +89,62 @@ describe('a bot page', () => {
       bot,
     });
   });
-  it('a bot in shadow says so on its page; without the line it is live, and what it may do is the same', () => {
+  it('a bot in shadow: a kind the released Shellie does not know, the real one beside it; live is the plain page', () => {
     const shadow = { ...bot, shadow: true };
-    expect(renderBotPage(shadow)).toContain('\nshadow: true\n---');
-    expect(parseBotPage('triage', renderBotPage(shadow))).toEqual({
-      ok: true,
-      bot: shadow,
-    });
-    expect(parseBotPage('triage', renderBotPage(bot))).toEqual({
+    const page = renderBotPage(shadow);
+    expect(page).toContain('\nkind: shadow\nshadow-of: triage\n');
+    // shadow -> live -> shadow on this parser.
+    const read = parseBotPage('triage', page);
+    expect(read).toEqual({ ok: true, bot: shadow });
+    if (!read.ok) throw new Error('unreadable');
+    const live = { ...read.bot, shadow: undefined };
+    delete live.shadow;
+    expect(renderBotPage(live)).toBe(renderBotPage(bot));
+    expect(parseBotPage('triage', renderBotPage(live))).toEqual({
       ok: true,
       bot,
     });
-    expect(renderBotPage(bot)).not.toContain('shadow');
-    // Any other value is live: only `true` keeps a bot from posting.
     expect(
-      parseBotPage(
-        'triage',
-        PAGE.replace('kind: triage', 'kind: triage\nshadow: no'),
-      ),
-    ).toEqual({ ok: true, bot });
+      parseBotPage('triage', renderBotPage({ ...live, shadow: true })),
+    ).toEqual({ ok: true, bot: shadow });
+    // A bot made of blocks round-trips with its blocks.
+    const guard = readyBot('scope-guard')!;
+    const custom = {
+      id: guard.id,
+      name: guard.name,
+      kind: guard.kind,
+      since: bot.since,
+      job: guard.job,
+      blocks: guard.blocks,
+      shadow: true,
+    };
+    expect(parseBotPage(guard.id, renderBotPage(custom))).toEqual({
+      ok: true,
+      bot: custom,
+    });
+    // A shadow page without its real kind is broken, not a bot.
+    expect(
+      parseBotPage('triage', PAGE.replace('kind: triage', 'kind: shadow')),
+    ).toEqual({ ok: false, id: 'triage', reason: 'unreadable' });
     // Going live or back to shadow needs nobody's tick again.
     expect(botGrant(shadow)).toBe(botGrant(bot));
     expect(botSeen(shadow)).toBe(botSeen(bot));
+  });
+  it('the released Shellie (90fd434d) calls a shadow page newer than itself, and reads a live one', () => {
+    for (const b of [
+      { ...bot, shadow: true },
+      {
+        id: 'scope-guard',
+        name: 'Scope guard',
+        kind: 'custom' as const,
+        since: bot.since,
+        job: 'Check it.',
+        blocks: readyBot('scope-guard')!.blocks,
+        shadow: true,
+      },
+    ])
+      expect(releasedParse(b.id, renderBotPage(b))).toBe('newer-shellie');
+    expect(releasedParse('triage', renderBotPage(bot))).toBe('ok');
   });
   it('a name cannot break out of its line', () => {
     const odd = { ...bot, name: 'Tri\nkind: other' };
@@ -592,3 +627,30 @@ describe('a bot that starts on a pull request', () => {
     );
   });
 });
+
+/**
+ * The released Shellie's page rule (`parseBotPage` at 90fd434d), copied as a fixture because that code is not in this
+ * tree any more: only an unknown `kind` (or blocks `checkBlocks` calls newer) makes a page "newer"; other keys are
+ * ignored. Blocks are checked with today's `checkBlocks`, whose menu is the released one.
+ */
+function releasedParse(
+  id: string,
+  markdown: string,
+): 'ok' | 'newer-shellie' | 'unreadable' {
+  const m = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(
+    markdown.replaceAll('\r\n', '\n'),
+  );
+  if (!m) return 'unreadable';
+  const head: Record<string, string> = {};
+  for (const line of m[1].split('\n')) {
+    const at = line.indexOf(':');
+    if (at > 0) head[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+  }
+  if (!head.name || !head.kind || !m[2].trim() || !head.since)
+    return 'unreadable';
+  if (head.kind === 'custom') {
+    const checked = checkBlocks(id, head);
+    return checked.ok ? 'ok' : checked.newer ? 'newer-shellie' : 'unreadable';
+  }
+  return Object.hasOwn(BOT_KINDS, head.kind) ? 'ok' : 'newer-shellie';
+}
