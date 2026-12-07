@@ -1232,18 +1232,27 @@ describe('the Brain keeper on the screens', () => {
       repoId: 'r1',
       branch,
       commit: 'a'.repeat(40),
-      prId: null,
+      prId: null as number | null,
+      prAuthorId: null as string | null,
       finishedAt: '2026-12-06T11:00:00Z',
       url: `https://ado.example/build/${id}`,
     });
     const tracker = () =>
       Object.assign(Object.create(real) as typeof real, {
-        failedBuilds: async () => [failed(31, 'main'), failed(32, 'feature/x')],
+        failedBuilds: async () => [
+          failed(31, 'main'),
+          failed(32, 'feature/x'),
+          // A pull request by someone outside the team: a try may take it, a real run would not.
+          { ...failed(33, 'theirs'), prId: 12, prAuthorId: 'id-of-stranger' },
+        ],
         refsUnder: async () => [
           buildMark('ci-fixer', 31).replace(/^refs\//, ''),
         ],
       });
-    const items = h({ tracker })['bot:items'];
+    const items = h({
+      tracker,
+      teamMembers: async () => new Set(['id-of-ada']),
+    })['bot:items'];
     expect(await items(P, '', 'ci-fixer')).toEqual([
       expect.objectContaining({
         id: buildKey(31),
@@ -1252,7 +1261,9 @@ describe('the Brain keeper on the screens', () => {
         state: 'triaged',
       }),
       expect.objectContaining({ id: buildKey(32), state: 'new' }),
+      expect.objectContaining({ id: buildKey(33), notTeam: true }),
     ]);
+    expect((await items(P, '', 'ci-fixer'))[1]).not.toHaveProperty('notTeam');
     expect((await items(P, 'feature', 'ci-fixer')).map((i) => i.id)).toEqual([
       buildKey(32),
     ]);

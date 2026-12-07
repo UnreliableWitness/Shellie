@@ -70,8 +70,9 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
         <div className="bot-rail-row">
           <span className="bot-rail-label">Starts when</span>
           <span>
-            A build of a pull request or of a main branch in {view.project}{' '}
-            fails, and no newer build of it is there.
+            A build of a main branch in {view.project}, or of a pull request by
+            a member of the project&rsquo;s team, fails, and no newer build of
+            it is there.
           </span>
         </div>
         <div className="bot-rail-row">
@@ -100,6 +101,10 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
           <span>Change the pipeline, hooks or an agent’s settings</span>
           <span>Run commands, tests or the build, or use the web</span>
           <span>Fix a build twice, or a branch more than twice a day</span>
+          <span>
+            Act on a pull request by someone outside the project&rsquo;s team in
+            Azure DevOps: its author controls the code and the log
+          </span>
         </div>
         <div className="bot-rail-row">
           <span className="bot-rail-label">The fix waits</span>
@@ -112,7 +117,8 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
           <span className="bot-rail-label">Runs where</span>
           <span>
             On a computer that has the build’s repository in Shellie, with a
-            token that can read builds (Build: Read)
+            token that can read builds and the project&rsquo;s teams (Build:
+            Read, Project and Team: Read)
           </span>
         </div>
       </>

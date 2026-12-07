@@ -127,6 +127,8 @@ export type StartBotsDeps = {
   claudeBase?: string;
   /** A line of a run's output, as the agent prints it. */
   onLine?: (project: string, runId: string, line: string) => void;
+  /** The identity ids of the project's team members (cached); throws when they cannot be read. */
+  teamMembers?: (connectionId: string) => Promise<Set<string>>;
   every?: (ms: number, fn: () => Promise<void>) => () => void;
 };
 
@@ -402,6 +404,11 @@ export async function startBots(d: StartBotsDeps): Promise<
         ),
       collect: (o) => collectFix({ git: d.git }, o),
       person: conn.user ?? 'Shellie',
+      // Not wired: no pull request's build is taken, as when the list cannot be read.
+      members: () =>
+        d.teamMembers
+          ? d.teamMembers(project)
+          : Promise.reject(new Error('The team’s members are not read here')),
     };
   };
 

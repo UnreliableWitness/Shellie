@@ -90,4 +90,6 @@ export class AzureDevOpsTracker implements Tracker {
   createRef: Tracker['createRef'] = (...a) => this.client.createRef(...a);
   deleteRef: Tracker['deleteRef'] = (...a) => this.client.deleteRef(...a);
   refsUnder: Tracker['refsUnder'] = (...a) => this.client.refsUnder(...a);
+  teamMemberIds: Tracker['teamMemberIds'] = (...a) =>
+    this.client.teamMemberIds(...a);
 }

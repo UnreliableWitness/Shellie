@@ -131,3 +131,39 @@ twice on a target, five a day and a new day, the keeper's own shadow run), `keep
 comment, no brain commit, what it would propose kept on the run), `botHandlers.test.ts` (new bots in shadow, Go live
 and back without a tick, the count, the mark, a shadow fix off the waiting list), `BotScreens.test.tsx` (the crew
 tag, the bot's page, Go live and back, runs marked, posting from a run's page, a shadow fix decided on its page).
+
+## 4. The CI fixer only on the team's pull requests
+
+What the owner agreed to: a pull request's author controls the code and the log the fix agent reads, so every bot
+that starts on a failed build acts on a pull request's build only when its author is a member of the project's team
+in Azure DevOps, compared by identity id. Someone else's is left alone, silently in Azure DevOps. When the members
+cannot be read, no pull request's build is taken (fail closed) and the status says why. Builds of a branch are
+unchanged. A try by a person still works on any build.
+
+What changed and how it works:
+
+- The app read no team members before (it reads only the teams the token's user is in, for the sprint). New:
+  `AdoClient.teamMemberIds(project)`: the project's teams (`/_apis/projects/<p>/teams`, at most 20, `TEAMS_READ`)
+  and each team's members (`/teams/<id>/members`), the identity ids of all of them together. A request per team, so
+  at most 21 requests, read at most once an hour per project (`fix/team.ts`, `memberCache`, shared by the looks and
+  the try list; a failed read is not kept, so the next look asks again).
+- The pull request's author: `failedBuilds` already read the pull request of each pull request build
+  (`prBuildSource`); it now keeps `createdBy.id` as `BotBuild.prAuthorId`. No extra request.
+- The look (`lookBuilds`): a pull request's build whose author is not a member, or has no id, is passed over
+  without a run and without anything written. The member list is read once a look, and only when a pull request's
+  build is there. When it cannot be read, the look takes the main branches' builds only and returns a note; the
+  scheduler shows it like a failed look ("Cannot look for work: the team's members could not be read in Azure
+  DevOps, so builds of pull requests are left alone" on the card and the bot's page). The look lists no skipped
+  things anywhere else, so a build left alone for this reason is not named on this computer either.
+- "Try it on a failed build" lists every build as before; a build a real run would leave alone says "a real run would
+  skip it: not by a member of the team" (`BotPick.notTeam`).
+- The bot's page: "Starts when" says "of a pull request by a member of the project's team"; "Cannot" has "Act on a
+  pull request by someone outside the project's team in Azure DevOps: its author controls the code and the log";
+  "Runs where" names Project and Team: Read. The ask's menu (`ask/prompt.ts`) says the same in its start rules.
+
+Verified: `AdoClient.bots.test.ts` (members of every team by id, three requests for two teams, the author's id on a
+pull request's build), `fix/team.test.ts` (once an hour, a failed read not kept, one read for two asks),
+`fix/fix.test.ts` (a member's pull request taken, someone else's and an unnamed one left, the main branch's
+unchanged, the list read once; unreadable members: main branch only, with the note), `scheduler.test.ts` (the note
+shown as the bot's look reason, the build found still run, nothing counted), `botHandlers.test.ts` (the try list's
+mark), `BotScreens.test.tsx` (the page's words, the try list's line).

@@ -10,6 +10,7 @@ import { STALE_CLAIM_MS } from './run/itemLock';
 import { isPrKey, prKey } from '../../shared/botPr';
 import { PR_FAILURES, prState } from './pr/lock';
 import { forgivePr } from './pr/pr';
+import { notTheTeams } from './fix/fix';
 import {
   blocksOf,
   botGrant,
@@ -148,6 +149,8 @@ export type BotHandlerDeps = {
   usage: (connectionId: string) => DreamUsage;
   /** Today's bot tokens on this computer over all projects. */
   computerTokens?: () => number;
+  /** The identity ids of the project's team members (cached); throws when they cannot be read. */
+  teamMembers?: (connectionId: string) => Promise<Set<string>>;
   /** Only `bot:computerLimit` writes this computer's limit for all projects. */
   saveComputerLimit?: (perDay: number) => Promise<unknown>;
   /** One small call with the model, as dreams test theirs: null when the model alone answered. */
@@ -734,7 +737,14 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     });
     const marks = new Map<string, string[]>();
     const out: BotPick[] = [];
-    for (const b of failed.slice(0, 20)) {
+    const shown = failed.slice(0, 20);
+    // A try works on any build; the list says which a real run would leave alone.
+    const team = shown.some((b) => b.prId !== null)
+      ? await (d.teamMembers?.(c.id) ?? Promise.reject(new Error())).catch(
+          () => null,
+        )
+      : null;
+    for (const b of shown) {
       if (!marks.has(b.repoId))
         marks.set(
           b.repoId,
@@ -755,6 +765,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         by: null,
         size: null,
         risk: null,
+        ...(notTheTeams(b, team) ? { notTeam: true } : {}),
       });
     }
     return out;

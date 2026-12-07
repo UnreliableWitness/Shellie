@@ -2815,6 +2815,15 @@ describe('a bot made of blocks', () => {
     expect(
       pickNote({ ...picks[1], id: buildKey(31), type: 'api' }, false),
     ).toBe('api · not read');
+    // A try may take any build; the list says when a real run would not.
+    expect(
+      pickNote(
+        { ...picks[1], id: buildKey(33), type: 'api', notTeam: true },
+        false,
+      ),
+    ).toBe(
+      'api · not read · a real run would skip it: not by a member of the team',
+    );
     expect(
       screen.getByText(/^checked on .* · try it again without posting$/),
     ).toBeVisible();
@@ -2980,7 +2989,12 @@ describe('a bot that starts on a failed build', () => {
     render(<BotScreen botId="ci-fixer" />);
     expect(
       await screen.findByText(
-        /A build of a pull request or of a main branch in .* fails/,
+        /A build of a main branch in .*, or of a pull request by a member of the project’s team, fails/,
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        /Act on a pull request by someone outside the project’s team in Azure DevOps/,
       ),
     ).toBeVisible();
     expect(

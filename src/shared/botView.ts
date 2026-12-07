@@ -284,6 +284,8 @@ export type BotPick = {
   by: string | null;
   size: BotSize | null;
   risk: BotRisk | null;
+  /** A failed build a real run would leave alone: a pull request's, not by a member of the project's team. */
+  notTeam?: boolean;
 };
 
 export type BotSaved = Pick<BotsSettings, 'limit' | 'when' | 'mainsOnly'>;

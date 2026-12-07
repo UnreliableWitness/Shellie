@@ -70,6 +70,7 @@ import {
   type Bots,
 } from './main/bots/startBots';
 import { createBotHandlers } from './main/bots/botHandlers';
+import { memberCache } from './main/bots/fix/team';
 import { createDraftStore } from './main/bots/ask/draftStore';
 import { botLimit } from './main/bots/limit';
 import { botsOf, claudeModelOf, computerLimitOf } from './shared/bots';
@@ -1569,6 +1570,14 @@ async function boot(): Promise<void> {
       event: (name, props) => telemetry.event(name, props),
     });
     const botTrackers = new TrackerRegistry(connections, timedFetch(telemetry));
+    // The project's team members, for the failed-build bots: read at most once an hour, shared by looks and tries.
+    const botMemberCache = memberCache(Date.now);
+    const botTeamMembers = (connectionId: string) =>
+      botMemberCache(connectionId, async () => {
+        const conn = connections.list().find((c) => c.id === connectionId);
+        if (!conn) throw new Error('The project is not in Shellie any more');
+        return botTrackers.tracker(connectionId).teamMemberIds(conn.project);
+      });
     const botUse = botLimit({
       reader: openCodeSessions,
       limit: (project) => botsOf(settings.get().bots, project).limit,
@@ -1613,6 +1622,7 @@ async function boot(): Promise<void> {
       },
       usage: botUsage,
       computerTokens: () => botUse.computerUsage().tokens,
+      teamMembers: botTeamMembers,
       saveComputerLimit: (perDay) =>
         settings.updateBots((all) => ({ ...all, computerLimit: perDay })),
       testModel: (model, project) => {
@@ -2134,6 +2144,7 @@ async function boot(): Promise<void> {
         run: (cmd, o) => ptyHost.run(cmd, o),
         reader: openCodeSessions,
         trackers: botTrackers,
+        teamMembers: botTeamMembers,
         onLine: (project, runId, line) => botApi.line(project, runId, line),
         connections: () => connections.list(),
         repos: () => repos.list(),

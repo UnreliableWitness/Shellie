@@ -83,6 +83,21 @@ export type FixDeps = RunDeps & {
   }) => Promise<Collected>;
   /** The colleague whose computer this is. */
   person: string;
+  /**
+   * The identity ids of the project's team members (cached for the session); throws when they cannot be read. A
+   * pull request's author controls the code and the log the agent reads: only a member's pull request is fixed.
+   */
+  members: () => Promise<Set<string>>;
+};
+
+/** Why a failed-build bot leaves every pull request's build alone on this computer for now. */
+export const MEMBERS_UNREAD =
+  'the team’s members could not be read in Azure DevOps, so builds of pull requests are left alone';
+
+/** What a look found, and why it left some of the work alone when that is worth saying. */
+export type Looked = {
+  found: { itemId: number; takeOver: boolean }[];
+  note?: string;
 };
 
 const DAY_MS = 24 * 3_600_000;
@@ -110,7 +125,10 @@ const fixedToday = (
 
 /** The builds the bot should run on now, oldest first. */
 export async function lookBuilds(
-  d: Pick<FixDeps, 'tracker' | 'clone' | 'mainBranch' | 'store' | 'now'>,
+  d: Pick<
+    FixDeps,
+    'tracker' | 'clone' | 'mainBranch' | 'store' | 'now' | 'members'
+  >,
   o: {
     project: string;
     adoProject: string;
@@ -118,11 +136,17 @@ export async function lookBuilds(
     /** Keys (`buildKey`) this computer leaves for now. */
     skip: number[];
   },
-): Promise<{ itemId: number; takeOver: boolean }[]> {
+): Promise<Looked> {
   const failed = (await d.tracker.failedBuilds(o.adoProject, o.bot.since))
     .slice(0, BUILDS_LOOKED)
     .reverse();
   const out: { itemId: number; takeOver: boolean }[] = [];
+  // Read once a look, and only when a pull request's build is there. Unreadable: no pull request's build is taken.
+  let team: Set<string> | null | undefined;
+  const members = async (): Promise<Set<string> | null> => {
+    if (team === undefined) team = await d.members().catch(() => null);
+    return team;
+  };
   const clones = new Map<string, { path: string; main: string } | null>();
   const marks = new Map<string, Set<string>>();
   for (const b of failed) {
@@ -139,6 +163,13 @@ export async function lookBuilds(
     if (!clone) continue;
     // A pull request's build, or the main branch's: no other branch has someone waiting for a fix.
     if (b.prId === null && b.branch !== clone.main) continue;
+    // Only the team's own pull requests: someone else's controls the code and the log the agent would read. Left
+    // alone without a word to Azure DevOps.
+    if (b.prId !== null) {
+      const team = await members();
+      if (team === null || b.prAuthorId === null || !team.has(b.prAuthorId))
+        continue;
+    }
     if (fixedToday(d, o.project, b).length >= FIX_LIMITS.perBranchPerDay)
       continue;
     if (!marks.has(b.repoId))
@@ -167,7 +198,18 @@ export async function lookBuilds(
       continue;
     out.push({ itemId: buildKey(b.id), takeOver: false });
   }
-  return out;
+  return team === null ? { found: out, note: MEMBERS_UNREAD } : { found: out };
+}
+
+/** Whether a real run would leave this build alone: a pull request's build by someone outside the project's teams. */
+export function notTheTeams(
+  b: Pick<BotBuild, 'prId' | 'prAuthorId'>,
+  team: Set<string> | null,
+): boolean {
+  return (
+    b.prId !== null &&
+    (team === null || b.prAuthorId === null || !team.has(b.prAuthorId))
+  );
 }
 
 /** A build by its key. A try may be on one from before the bot was added: the window is the try list's. */

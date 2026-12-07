@@ -20,7 +20,13 @@ import {
 } from '../../test-helpers/gitRepo';
 import { BotStore } from '../BotStore';
 import { discardFix, openFix, pushFix, type ActDeps } from './act';
-import { fixItem, lookBuilds, tryFix, type FixDeps } from './fix';
+import {
+  fixItem,
+  lookBuilds,
+  MEMBERS_UNREAD,
+  tryFix,
+  type FixDeps,
+} from './fix';
 import { BUILD_DIR, collectFix, prepareFix } from './prepare';
 
 const fixer: BotPage = {
@@ -53,6 +59,8 @@ let stop: AbortController;
 /** What the agent does in its worktree. */
 let agent: (work: string, out: string) => void | Promise<void>;
 let prompts: string[];
+/** The identity ids of the project's team members; an error when they cannot be read. */
+let team: Set<string> | Error;
 
 const build = (over: Partial<BotBuild> = {}): BotBuild => ({
   id: 31,
@@ -64,6 +72,7 @@ const build = (over: Partial<BotBuild> = {}): BotBuild => ({
   branch: 'feature/retry',
   commit: git(repo, 'rev-parse', 'feature/retry').trim(),
   prId: 9,
+  prAuthorId: 'id-of-ada',
   finishedAt: '2026-12-06T11:00:00Z',
   url: 'https://ado.example/build/31',
   ...over,
@@ -117,6 +126,10 @@ const deps = (person = 'Ada', over: Partial<FixDeps> = {}): FixDeps => {
       return { sessionId: 's1', others: [] };
     },
     usage: () => ({ tokens: 900, eur: 0.01 }),
+    members: async () => {
+      if (team instanceof Error) throw team;
+      return team;
+    },
     wait: async () => undefined,
     random: () => 0,
     now: () => NOW + (n += 1000),
@@ -163,6 +176,7 @@ beforeEach(async () => {
   await store.load();
   builds = [build()];
   newest = [31, 32];
+  team = new Set(['id-of-ada', 'id-of-bo']);
   refs = [];
   deleted = [];
   opened = [];
@@ -203,7 +217,7 @@ describe('what a fix may not change', () => {
 });
 
 describe('looking for failed builds', () => {
-  const look = (over: object = {}) =>
+  const looked = (over: object = {}) =>
     lookBuilds(deps(), {
       project: 'c1',
       adoProject: 'Shellie',
@@ -211,6 +225,7 @@ describe('looking for failed builds', () => {
       skip: [],
       ...over,
     });
+  const look = async (over: object = {}) => (await looked(over)).found;
 
   it('takes a pull request’s build and the main branch’s, oldest first', async () => {
     builds = [build({ id: 32, branch: 'main', prId: null }), build()];
@@ -218,6 +233,48 @@ describe('looking for failed builds', () => {
       buildKey(31),
       buildKey(32),
     ]);
+  });
+
+  it('only a pull request by a member of the project’s team, by identity id, not by name', async () => {
+    let asked = 0;
+    const counted = deps('Ada', {
+      members: async () => {
+        asked += 1;
+        return new Set(['id-of-ada']);
+      },
+    });
+    builds = [
+      build({ id: 31, prAuthorId: 'id-of-ada' }),
+      build({ id: 32, prId: 10, prAuthorId: 'id-of-someone-else' }),
+      build({ id: 33, prId: 11, prAuthorId: null }),
+      build({ id: 34, branch: 'main', prId: null, prAuthorId: null }),
+    ];
+    newest = [31, 32, 33, 34];
+    const r = await lookBuilds(counted, {
+      project: 'c1',
+      adoProject: 'Shellie',
+      bot: fixer,
+      skip: [],
+    });
+    // Someone else's pull request, and one whose author is not named, are left without a word; the main branch's is
+    // unchanged.
+    expect(r).toEqual({
+      found: [
+        { itemId: buildKey(34), takeOver: false },
+        { itemId: buildKey(31), takeOver: false },
+      ],
+    });
+    // The member list is read once for the look.
+    expect(asked).toBe(1);
+  });
+
+  it('the team’s members cannot be read: no pull request’s build, the main branch’s still, and the reason', async () => {
+    team = new Error('403');
+    builds = [build(), build({ id: 32, branch: 'main', prId: null })];
+    expect(await looked()).toEqual({
+      found: [{ itemId: buildKey(32), takeOver: false }],
+      note: MEMBERS_UNREAD,
+    });
   });
 
   it('leaves another branch’s, a marked one, an older one, one without a clone, and one this computer left', async () => {
@@ -452,12 +509,14 @@ describe('a run on a failed build', () => {
     builds = [build({ id: 33 })];
     newest = [33];
     expect(
-      await lookBuilds(deps(), {
-        project: 'c1',
-        adoProject: 'Shellie',
-        bot: fixer,
-        skip: [],
-      }),
+      (
+        await lookBuilds(deps(), {
+          project: 'c1',
+          adoProject: 'Shellie',
+          bot: fixer,
+          skip: [],
+        })
+      ).found,
     ).toEqual([]);
   });
 

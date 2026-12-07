@@ -1093,6 +1093,36 @@ describe('the bot scheduler', () => {
     expect(s.status('c1').lookFailed).toEqual([]);
     expect(fixJobs.map((j) => j.itemId)).toEqual([buildKey(31)]);
   });
+  it('a look that left pull request builds alone (the team cannot be read) says why, and runs what it found', async () => {
+    const fixer: BotPage = {
+      id: 'ci-fixer',
+      name: 'CI fixer',
+      kind: 'custom',
+      since: '2026-12-02T00:00:00.000Z',
+      job: 'Fix.',
+      blocks: {
+        starts: 'failed-build',
+        reads: ['build-log', 'repos'],
+        writes: ['fix'],
+        tags: [],
+        creature: 'shrimp',
+      },
+    };
+    pages = [{ ok: true, bot: fixer }];
+    settings.c1 = on({ accepted: { 'ci-fixer': botGrant(fixer) } });
+    const s = start({
+      fixLook: async () => ({
+        found: [{ itemId: buildKey(32), takeOver: false }],
+        note: 'the team’s members could not be read',
+      }),
+    });
+    await tick();
+    expect(fixJobs.map((j) => j.itemId)).toEqual([buildKey(32)]);
+    expect(s.status('c1').lookFailed).toEqual([
+      { id: 'ci-fixer', reason: 'the team’s members could not be read' },
+    ]);
+    expect(store.setup('c1').failures).toBe(0);
+  });
   it('when every bot’s look fails, it counts as before', async () => {
     lookFails = new Error('offline');
     const s = start();

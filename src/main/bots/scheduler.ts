@@ -150,12 +150,16 @@ export type BotSchedulerDeps = {
   /** The same three for a bot that starts on a failed build. */
   fix: (job: BotJob) => Promise<BotResult>;
   tryFix: (job: BotJob) => Promise<BotResult>;
+  /** The failed builds to run on; with `note` when it left some alone for a reason worth saying (fail closed). */
   fixLook: (o: {
     project: string;
     adoProject: string;
     bot: BotPage;
     skip: number[];
-  }) => Promise<{ itemId: number; takeOver: boolean }[]>;
+  }) => Promise<
+    | { itemId: number; takeOver: boolean }[]
+    | { found: { itemId: number; takeOver: boolean }[]; note?: string }
+  >;
   releaseOwnClaims: (o: {
     project: string;
     adoProject: string;
@@ -292,6 +296,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     tracker: NonNullable<ReturnType<BotSchedulerDeps['tracker']>>,
     skip: number[],
     staleBefore: string,
+    /** Why the look left some of the bot's work alone, shown with the bot like a look that failed. */
+    note: (why: string) => void = () => undefined,
   ): Promise<Queued[]> {
     const mine = (found: { itemId: number; takeOver: boolean }[]) =>
       found.map((q) => ({ ...q, botId: bot.id }));
@@ -305,8 +311,12 @@ export function startBotScheduler(d: BotSchedulerDeps) {
           staleBefore,
         }),
       );
-    if (onBuild(bot))
-      return mine(await d.fixLook({ project, adoProject, bot, skip }));
+    if (onBuild(bot)) {
+      const looked = await d.fixLook({ project, adoProject, bot, skip });
+      if (Array.isArray(looked)) return mine(looked);
+      if (looked.note) note(looked.note);
+      return mine(looked.found);
+    }
     if (onPr(bot))
       return mine(await d.prLook({ project, adoProject, bot, skip }));
     // Triage's tags, or the bot's own; new items, or closed ones for a bot that starts there.
@@ -407,6 +417,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
               tracker,
               shadow ? [...new Set([...skip, ...shadow.targets])] : skip,
               staleBefore,
+              (why) => failedLooks.set(bot.id, why),
             ),
           );
         } catch (e) {

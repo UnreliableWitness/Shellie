@@ -768,7 +768,11 @@ describe('what a bot that starts on a failed build asks', () => {
     // As Azure DevOps has it (seen 2026-12-06): the build names the pull request's number and the merge it ran on.
     const PRS = `${ORG}/Shellie/_apis/git/repositories/r1/pullrequests`;
     server.route('GET', `${PRS}/9`, {
-      body: { status: 'active', sourceRefName: 'refs/heads/feature/retry' },
+      body: {
+        status: 'active',
+        sourceRefName: 'refs/heads/feature/retry',
+        createdBy: { id: 'id-of-ada', displayName: 'Ada' },
+      },
     });
     // A pull request from a fork: its branch is not in this repository.
     server.route('GET', `${PRS}/11`, {
@@ -797,6 +801,7 @@ describe('what a bot that starts on a failed build asks', () => {
         branch: 'main',
         commit: 'a'.repeat(40),
         prId: null,
+        prAuthorId: null,
         finishedAt: '2026-12-06T17:38:50Z',
         url: 'https://ado.example/build/31',
       },
@@ -805,12 +810,44 @@ describe('what a bot that starts on a failed build asks', () => {
         branch: 'feature/retry',
         commit: 'b'.repeat(40),
         prId: 9,
+        prAuthorId: 'id-of-ada',
       }),
     ]);
     const asked =
       server.requests.find((r) => r.path.includes('/build/builds'))?.path ?? '';
     expect(asked).toContain('resultFilter=failed');
     expect(asked).toContain(`minTime=${encodeURIComponent(SINCE)}`);
+  });
+
+  it('reads the members of every team of the project, by identity id', async () => {
+    const TEAMS = `${ORG}/_apis/projects/Shellie/teams`;
+    server.route('GET', TEAMS, {
+      body: {
+        value: [
+          { id: 't1', name: 'Shellie Team' },
+          { id: 't2', name: 'Ops' },
+        ],
+      },
+    });
+    server.route('GET', `${TEAMS}/t1/members`, {
+      body: {
+        value: [
+          { identity: { id: 'id-of-ada', displayName: 'Ada' } },
+          { identity: { id: 'id-of-bo', displayName: 'Bo' } },
+        ],
+      },
+    });
+    server.route('GET', `${TEAMS}/t2/members`, {
+      body: { value: [{ identity: { id: 'id-of-bo', displayName: 'Bo' } }] },
+    });
+    expect((await client.teamMemberIds('Shellie')).sort()).toEqual([
+      'id-of-ada',
+      'id-of-bo',
+    ]);
+    // One request for the teams and one per team: bounded.
+    expect(
+      server.requests.filter((r) => r.path.includes('/teams')),
+    ).toHaveLength(3);
   });
 
   it('says whether a build is the newest of its pipeline on its branch', async () => {

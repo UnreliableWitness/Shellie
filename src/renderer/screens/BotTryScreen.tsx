@@ -44,7 +44,9 @@ export function pickNote(p: BotPick, triage = true): string {
       case 'left':
         return 'left alone after two failures';
       case 'new':
-        return `${p.type} · not read`;
+        return p.notTeam
+          ? `${p.type} · not read · a real run would skip it: not by a member of the team`
+          : `${p.type} · not read`;
     }
   const doing = triage ? 'triaging' : 'checking';
   const done = triage ? 'triaged' : 'checked';
