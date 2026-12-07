@@ -7,7 +7,7 @@ import {
 } from '../../../shared/botAsk';
 import { BotCallFailed } from '../opencodeBot';
 import { readReport, reportSaid } from '../report';
-import { WRONG_MODEL } from '../triage';
+import { WRONG_MODEL } from '../run/driver';
 import { askPrompt, type AskAbout } from './prompt';
 
 /** How long an ask may take: it reads nothing but its prompt. */

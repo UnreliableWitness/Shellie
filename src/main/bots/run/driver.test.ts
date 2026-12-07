@@ -1,0 +1,435 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { BotPage } from '../../../shared/bots';
+import { BotStore } from '../BotStore';
+import { BotCallFailed } from '../opencodeBot';
+import {
+  ItemFailure,
+  postTried,
+  runBot,
+  STOPPED,
+  tryBot,
+  WRONG_MODEL,
+  type BotJob,
+  type BotPath,
+  type RunDeps,
+} from './driver';
+import type { Held, Lock } from './lock';
+
+/** A target as small as one can be: a note on a board. */
+type Note = { id: number; title: string };
+
+let data: string;
+let store: BotStore;
+let steps: string[];
+let stop: AbortController;
+/** What the fake agent writes as its report; a function runs instead (to throw, to stop). */
+let agent: unknown;
+let others: string[];
+
+const bot: BotPage = {
+  id: 'toy',
+  name: 'Toy',
+  kind: 'custom',
+  since: '2026-12-01T00:00:00.000Z',
+  job: 'Say something about the note.',
+} as BotPage;
+
+const deps = (): RunDeps => {
+  let n = 0;
+  return {
+    store,
+    call: async (o) => {
+      steps.push('call');
+      if (typeof agent === 'function')
+        await (agent as (out: string) => unknown)(o.out);
+      else if (agent !== undefined)
+        fs.writeFileSync(
+          path.join(o.out, 'report.json'),
+          JSON.stringify(agent),
+        );
+      return { sessionId: 'ses-1', others };
+    },
+    usage: () => ({ tokens: 10, eur: 0.01 }),
+    wait: async () => undefined,
+    random: () => 0,
+    now: () => Date.parse('2026-12-07T10:00:00Z') + (n += 1000),
+    newId: () => `run-${(n += 1)}`,
+  };
+};
+
+const job = (over: Partial<BotJob> = {}): BotJob => ({
+  project: 'c1',
+  adoProject: 'Shellie',
+  bot,
+  itemId: 7,
+  model: 'claude-code:haiku',
+  signal: stop.signal,
+  ...over,
+});
+
+/** A lock that writes nothing and says what it was asked. */
+const lock = (over: { lost?: boolean } = {}): Lock<Note> => ({
+  jitterMs: 1000,
+  claim: async (n, o) => {
+    steps.push(`claim${o.posting ? ' to post' : ''}`);
+    if (over.lost) return null;
+    const held: Held = {
+      record: { claimRev: n.id },
+      done: async () => {
+        steps.push('done');
+      },
+      release: async (wrote) => {
+        steps.push(`release${wrote ? ' after a write' : ''}`);
+      },
+      failed: async (count) => {
+        steps.push(`failed ${count}`);
+      },
+    };
+    return held;
+  },
+});
+
+type Made = { says: string; notes: string[] };
+const toy = (
+  over: Partial<BotPath<Note, { work: string; out: string }, Made>> = {},
+): BotPath<Note, { work: string; out: string }, Made> => ({
+  find: async (at) => {
+    steps.push('find');
+    return at.itemId === 7 ? { id: 7, title: 'The note' } : null;
+  },
+  gone: 'The note is gone',
+  lock: lock(),
+  about: (n) => ({ title: n.title }),
+  prepare: async () => {
+    steps.push(`prepare (run ${store.runs('c1')[0]?.outcome})`);
+    const out = path.join(data, 'out');
+    fs.rmSync(out, { recursive: true, force: true });
+    fs.mkdirSync(out, { recursive: true });
+    return { folder: { work: data, out } };
+  },
+  prompt: () => 'Say it.',
+  decide: async (report) => {
+    steps.push('decide');
+    const says = (report as { says?: unknown } | null)?.says;
+    if (typeof says !== 'string')
+      throw new ItemFailure('The bot handed back no report');
+    return { says, notes: [] };
+  },
+  record: (m) => ({ comment: m.says }),
+  post: async (_n, m, wrote) => {
+    steps.push(`post ${m.says}`);
+    wrote();
+    return {};
+  },
+  tried: {
+    made: (run) =>
+      run.comment === null ? null : { says: run.comment, notes: [] },
+    lost: async () => 'Someone else has it',
+  },
+  ...over,
+});
+
+beforeEach(async () => {
+  data = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'shellie-driver-')),
+  );
+  store = new BotStore(data);
+  await store.load();
+  steps = [];
+  stop = new AbortController();
+  agent = { says: 'Hello' };
+  others = [];
+});
+afterEach(() => {
+  fs.rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+});
+
+describe('a run, in the one order', () => {
+  it('finds, claims, records, prepares, calls, decides, posts, finishes', async () => {
+    const r = await runBot(deps(), toy(), job());
+    expect(r).toEqual({ outcome: 'posted', runId: 'run-1' });
+    expect(steps).toEqual([
+      'find',
+      'claim',
+      'prepare (run running)',
+      'call',
+      'decide',
+      'post Hello',
+      'done',
+    ]);
+    expect(store.run('c1', 'run-1')).toMatchObject({
+      outcome: 'posted',
+      posted: true,
+      comment: 'Hello',
+      claimRev: 7,
+      sessionId: 'ses-1',
+      tokens: 10,
+      itemTitle: 'The note',
+    });
+  });
+
+  it('another computer first: nothing is run or kept', async () => {
+    const r = await runBot(deps(), toy({ lock: lock({ lost: true }) }), job());
+    expect(r).toEqual({ outcome: 'lost-claim', runId: null });
+    expect(steps).toEqual(['find', 'claim']);
+    expect(store.runs('c1')).toEqual([]);
+  });
+
+  it('a target that is gone, or not due, is not claimed', async () => {
+    expect(await runBot(deps(), toy(), job({ itemId: 8 }))).toEqual({
+      outcome: 'lost-claim',
+      runId: null,
+    });
+    expect(
+      await runBot(deps(), toy({ due: () => false }), job()),
+    ).toMatchObject({ outcome: 'lost-claim' });
+    expect(steps).toEqual(['find', 'find']);
+  });
+
+  it('stopped before the claim: nothing is claimed', async () => {
+    stop.abort();
+    expect(await runBot(deps(), toy(), job())).toEqual({
+      outcome: 'stopped',
+      runId: null,
+    });
+    expect(steps).toEqual([]);
+  });
+
+  it('a result already there is finished without the agent', async () => {
+    const r = await runBot(
+      deps(),
+      toy({ already: async () => ({ comment: 'Was there' }) }),
+      job(),
+    );
+    expect(r.outcome).toBe('posted');
+    expect(steps).toEqual(['find', 'claim', 'done']);
+    expect(store.run('c1', r.runId!)?.comment).toBe('Was there');
+  });
+});
+
+describe('one rule when it goes wrong', () => {
+  it('stopped during the agent: the claim is given back, nothing posted', async () => {
+    agent = () => {
+      stop.abort();
+      throw new BotCallFailed('stopped');
+    };
+    const r = await runBot(deps(), toy(), job());
+    expect(r).toEqual({ outcome: 'stopped', runId: 'run-1' });
+    expect(steps.slice(-1)).toEqual(['release']);
+    expect(store.run('c1', 'run-1')).toMatchObject({
+      outcome: 'stopped',
+      reason: STOPPED,
+    });
+  });
+
+  it('stopped between the agent and the post: nothing is posted', async () => {
+    agent = (out: string) => {
+      fs.writeFileSync(path.join(out, 'report.json'), '{"says":"Late"}');
+      stop.abort();
+    };
+    const r = await runBot(deps(), toy(), job());
+    expect(r.outcome).toBe('stopped');
+    expect(steps).toContain('decide');
+    expect(steps).not.toContain('post Late');
+    expect(steps.slice(-1)).toEqual(['release']);
+  });
+
+  it('this computer’s failure gives the claim back and counts nothing against the target', async () => {
+    agent = () => {
+      throw new BotCallFailed('OpenCode is not installed');
+    };
+    expect(await runBot(deps(), toy(), job())).toMatchObject({
+      outcome: 'failed',
+      kind: 'setup',
+      reason: 'OpenCode is not installed',
+    });
+    expect(steps.slice(-1)).toEqual(['release']);
+    expect(store.itemFailures('c1', 7)).toBeNull();
+  });
+
+  it('another model answering is a setup failure', async () => {
+    others = ['opencode/other'];
+    expect(await runBot(deps(), toy(), job())).toMatchObject({
+      outcome: 'failed',
+      kind: 'setup',
+      reason: WRONG_MODEL,
+    });
+  });
+
+  it('the target’s own failure is counted here and handed to the lock; a run that posts forgets it', async () => {
+    agent = { nothing: 'useful' };
+    for (let i = 0; i < 2; i += 1)
+      expect(await runBot(deps(), toy(), job())).toMatchObject({
+        outcome: 'failed',
+        kind: 'item',
+        reason: 'The bot handed back no report',
+      });
+    expect(steps.filter((s) => s.startsWith('failed'))).toEqual([
+      'failed 1',
+      'failed 2',
+    ]);
+    expect(store.skippedItems('c1', 60 * 60_000)).toEqual([7]);
+    agent = { says: 'Now it works' };
+    expect((await runBot(deps(), toy(), job())).outcome).toBe('posted');
+    expect(store.itemFailures('c1', 7)).toBeNull();
+  });
+
+  it('after the bot wrote, any failure is the setup’s and the claim always comes off, stopped or not', async () => {
+    const path = toy({
+      post: async (_n, _m, wrote) => {
+        wrote();
+        stop.abort();
+        throw new ItemFailure('The tags could not be written');
+      },
+    });
+    expect(await runBot(deps(), path, job())).toMatchObject({
+      outcome: 'failed',
+      kind: 'setup',
+      reason: 'The tags could not be written',
+    });
+    expect(steps.slice(-1)).toEqual(['release after a write']);
+    expect(store.itemFailures('c1', 7)).toBeNull();
+  });
+
+  it('a failing done mark after the post is the setup’s, with the claim given back', async () => {
+    const path = toy({
+      lock: {
+        jitterMs: 0,
+        claim: async () => ({
+          done: async () => {
+            throw new Error('The mark was refused');
+          },
+          release: async (wrote) => {
+            steps.push(`release${wrote ? ' after a write' : ''}`);
+          },
+          failed: async () => undefined,
+        }),
+      },
+      post: async () => ({}),
+    });
+    expect(await runBot(deps(), path, job())).toMatchObject({
+      outcome: 'failed',
+      kind: 'setup',
+    });
+    expect(steps.slice(-1)).toEqual(['release after a write']);
+  });
+});
+
+describe('a try, and posting it', () => {
+  it('a try claims nothing and posts nothing; its failure has no kind', async () => {
+    const r = await tryBot(deps(), toy(), job());
+    expect(r).toEqual({ outcome: 'tried', runId: 'run-1' });
+    expect(steps).toEqual(['find', 'prepare (run running)', 'call', 'decide']);
+    expect(store.run('c1', r.runId!)).toMatchObject({
+      outcome: 'tried',
+      comment: 'Hello',
+    });
+    agent = {};
+    expect(await tryBot(deps(), toy(), job())).toEqual({
+      outcome: 'failed',
+      reason: 'The bot handed back no report',
+      runId: 'run-1',
+    });
+    expect(await tryBot(deps(), toy(), job({ itemId: 8 }))).toEqual({
+      outcome: 'failed',
+      reason: 'The note is gone',
+      runId: null,
+    });
+  });
+
+  it('posting a try claims to post, posts, and the run is posted', async () => {
+    const { runId } = await tryBot(deps(), toy(), job());
+    steps = [];
+    const at = { project: 'c1', adoProject: 'Shellie', runId: runId! };
+    expect(await postTried(deps(), toy(), at)).toEqual({ ok: true });
+    expect(steps).toEqual(['find', 'claim to post', 'post Hello', 'done']);
+    expect(store.run('c1', runId!)?.outcome).toBe('posted');
+    expect(await postTried(deps(), toy(), at)).toEqual({
+      ok: false,
+      reason: 'There is nothing to post',
+    });
+  });
+
+  it('posting a try that fails gives the claim back; a lost claim says why', async () => {
+    const { runId } = await tryBot(deps(), toy(), job());
+    const at = { project: 'c1', adoProject: 'Shellie', runId: runId! };
+    steps = [];
+    expect(
+      await postTried(
+        deps(),
+        toy({
+          post: async () => {
+            throw new Error('Azure DevOps said no');
+          },
+        }),
+        at,
+      ),
+    ).toEqual({ ok: false, reason: 'Azure DevOps said no' });
+    expect(steps.slice(-1)).toEqual(['release']);
+    expect(
+      await postTried(deps(), toy({ lock: lock({ lost: true }) }), at),
+    ).toEqual({ ok: false, reason: 'Someone else has it' });
+    expect(store.run('c1', runId!)?.outcome).toBe('tried');
+  });
+});
+
+describe('a new bot is this small', () => {
+  it('a target, a lock, a prompt, a report parser and a post step', async () => {
+    // A sixth bot: it reads a release, and leaves one line in a shared changelog. Two computers share the board.
+    const releases = new Map([[3, { id: 3, title: 'Release 3' }]]);
+    const claimed = new Set<number>();
+    const changelog: string[] = [];
+    const releaseBot: BotPath<
+      { id: number; title: string },
+      { work: string; out: string },
+      { line: string; notes: string[] }
+    > = {
+      find: async (at) => releases.get(at.itemId) ?? null,
+      gone: 'The release is gone',
+      lock: {
+        jitterMs: 0,
+        claim: async (r) => {
+          if (claimed.has(r.id)) return null;
+          claimed.add(r.id);
+          return {
+            release: async () => void claimed.delete(r.id),
+            failed: async () => undefined,
+          };
+        },
+      },
+      about: (r) => ({ title: r.title }),
+      prepare: async () => {
+        const out = fs.mkdtempSync(path.join(data, 'release-'));
+        return { folder: { work: data, out } };
+      },
+      prompt: (_f, r) => `Write one changelog line for ${r.title}.`,
+      decide: async (report) => {
+        const line = (report as { line?: unknown } | null)?.line;
+        if (typeof line !== 'string')
+          throw new ItemFailure('The bot handed back no line');
+        return { line, notes: [] };
+      },
+      record: (m) => ({ comment: m.line }),
+      post: async (_r, m, wrote) => {
+        changelog.push(m.line);
+        wrote();
+        return {};
+      },
+    };
+
+    agent = { line: 'Release 3 adds dark mode.' };
+    const [one, two] = await Promise.all([
+      runBot(deps(), releaseBot, job({ itemId: 3 })),
+      runBot(deps(), releaseBot, job({ itemId: 3 })),
+    ]);
+    expect([one.outcome, two.outcome].sort()).toEqual(['lost-claim', 'posted']);
+    expect(changelog).toEqual(['Release 3 adds dark mode.']);
+    expect((await tryBot(deps(), releaseBot, job({ itemId: 3 }))).outcome).toBe(
+      'tried',
+    );
+    expect(changelog).toHaveLength(1);
+  });
+});

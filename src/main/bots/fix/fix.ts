@@ -10,22 +10,18 @@ import {
 } from '../../../shared/botFix';
 import type { BotBuild } from '../../services/AdoClient';
 import type { Tracker } from '../../trackers/Tracker';
-import type { BotRun } from '../BotStore';
-import { BotCallFailed } from '../opencodeBot';
 import { FetchFailed, NOT_FETCHED } from '../pr/prepare';
-import { readReport, reportSaid } from '../report';
 import {
-  end,
   ItemFailure,
-  RUN_TIMEOUT_MS,
+  runBot,
   SetupFailure,
-  setupReason,
-  STOPPED,
-  WRONG_MODEL,
-  type TriageDeps,
-  type TriageJob,
-  type TriageResult,
-} from '../triage';
+  tryBot,
+  type BotJob,
+  type BotPath,
+  type BotResult,
+  type RunDeps,
+} from '../run/driver';
+import { buildLock } from './lock';
 import {
   BRANCH_MOVED,
   GIT_TOUCHED,
@@ -48,14 +44,12 @@ import { fixPrompt } from './prompt';
  *   collect  Shellie puts back what a fix may not change and makes one commit of the rest, kept in the clone
  *   wait     the fix waits on this computer for its colleague: push, open a pull request, or discard (`act.ts`)
  *
- * A build is tried once: a mark is never taken back, and a run that failed leaves the build alone.
+ * A build is tried once: its own failure keeps the mark. This computer's own reasons give it back (`lock.ts`).
+ * The run itself is the driver's (`run/driver.ts`).
  */
 export const BUILDS_LOOKED = 30;
 
-export type FixDeps = Pick<
-  TriageDeps,
-  'store' | 'call' | 'usage' | 'wait' | 'random' | 'now' | 'newId' | 'onLine'
-> & {
+export type FixDeps = RunDeps & {
   tracker: Pick<
     Tracker,
     | 'failedBuilds'
@@ -179,7 +173,7 @@ export async function lookBuilds(
 /** A build by its key. A try may be on one from before the bot was added: the window is the try list's. */
 const find = async (
   d: Pick<FixDeps, 'tracker' | 'now'>,
-  o: Pick<TriageJob, 'adoProject' | 'itemId' | 'bot'>,
+  o: Pick<BotJob, 'adoProject' | 'itemId'> & { bot: Pick<BotPage, 'since'> },
 ): Promise<BotBuild | null> =>
   (
     await d.tracker.failedBuilds(
@@ -221,274 +215,167 @@ const fixOf = (b: BotBuild, more: Partial<FixResult> = {}): FixResult => ({
   ...more,
 });
 
-type Made = { fix: FixResult; sessionId: string | null; notes: string[] };
+type Made = { fix: FixResult; notes: string[] };
+type Folder = FixFolder & { repoPath: string; steps: FixStep[] };
 
-/** The logs, the worktree, the agent, the commit. Nothing reaches Azure DevOps. */
-async function work(
+/** The bot's path through the driver. A fix has no post: it waits for its colleague on this computer (`act.ts`). */
+function fixPath(
   d: FixDeps,
-  o: TriageJob,
-  b: BotBuild,
-  runId: string,
-): Promise<Made> {
-  const blocks = blocksOf(o.bot);
-  const repoPath = await d.clone(b.repo);
-  if (!repoPath)
-    throw new SetupFailure(
-      `This computer has no clone of ${b.repo}, the build’s repository`,
-    );
-  const failed = await d.tracker.failedBuildSteps(o.adoProject, b.id);
-  if (failed.length === 0)
-    throw new ItemFailure('The build names no step that failed');
-  const steps: FixStep[] = [];
-  for (const s of failed.slice(0, 3))
-    steps.push({
-      name: s.name,
-      issues: s.issues,
-      lines:
-        s.logId === null
-          ? []
-          : await d.tracker.buildLog(o.adoProject, b.id, s.logId),
-    });
-  // The same step failing again on a branch this computer already fixed today is not fixed twice.
-  const again = fixedToday(d, o.project, b).find(
-    (r) => r.fix?.step === steps[0].name,
-  );
-  if (again)
-    return {
-      fix: fixOf(b, {
-        step: steps[0].name,
-        why: `${steps[0].name} failed again after today’s fix for this branch; it is left for a person.`,
-      }),
-      sessionId: null,
-      notes: [],
-    };
-  let folder: FixFolder;
-  try {
-    folder = await d.prepare({
-      build: b,
-      steps,
-      repoPath,
-      reads: blocks.reads,
-      signal: o.signal,
-    });
-  } catch (e) {
-    if (e instanceof FetchFailed) throw new SetupFailure(e.message);
-    if (e instanceof Error && e.message === NOT_FETCHED)
-      throw new ItemFailure(NOT_FETCHED);
-    if (e instanceof Error && e.message === BRANCH_MOVED)
-      return {
-        fix: fixOf(b, { step: steps[0].name, why: `${BRANCH_MOVED}.` }),
-        sessionId: null,
-        notes: [],
-      };
-    throw e;
-  }
-  let said: unknown = null;
-  const called = await d.call({
-    runId,
-    model: o.model,
-    work: folder.work,
-    out: folder.out,
-    edit: true,
-    prompt: fixPrompt({
-      name: o.bot.name,
-      job: o.bot.job,
-      reads: blocks.reads,
-      out: folder.out,
-      logs: folder.logs,
-      merge: b.prId !== null,
-      cut: folder.cut,
-    }),
-    timeoutMs: RUN_TIMEOUT_MS,
-    signal: o.signal,
-    onLine: (line: string) => {
-      said = reportSaid(line, isFixReport) ?? said;
-      d.onLine?.(runId, line);
-    },
-  });
-  await d.store.finish(o.project, runId, { sessionId: called.sessionId });
-  if (called.others.length > 0) throw new SetupFailure(WRONG_MODEL);
-  const written = await readReport(folder.out);
-  const report = obj(written ?? said);
-  const why =
-    report && typeof report.why === 'string'
-      ? fixText(report.why, FIX_LIMITS.why)
-      : '';
-  if (!report || why === '')
-    throw new ItemFailure('The bot handed back no report');
-  const named = typeof report.step === 'string' ? report.step.trim() : '';
-  const step = fixText(
-    steps.find((s) => s.name === named)?.name ?? steps[0].name,
-    FIX_LIMITS.step,
-  );
-  // Without it Shellie cannot tell whether the fix edits the check itself.
-  const pipelineFile = await d.tracker
-    .pipelineFile(o.adoProject, b.pipelineId)
-    .catch(() => {
-      throw new ItemFailure('The pipeline’s own file could not be looked up');
-    });
-  let got: Collected;
-  try {
-    got = await d.collect({
-      folder,
-      repoPath,
-      runId,
-      base: b.commit,
-      subject: `Fix build ${b.number}: ${step}`,
-      body: `${why}\n\nMade by ${fixText(o.bot.name, 80)}, a Shellie bot, from the log of build ${b.number}. Shellie did not build or test this fix; the next build will.`,
-      pipelineFile,
-    });
-  } catch (e) {
-    if (
-      e instanceof Error &&
-      (e.message === GIT_TOUCHED ||
-        e.message === ONLY_PIPELINE ||
-        e.message === TOO_LARGE)
-    )
-      throw new ItemFailure(e.message);
-    throw e;
-  }
+  o: Pick<BotJob, 'adoProject' | 'bot'>,
+): BotPath<BotBuild, Folder, Made> {
   return {
-    fix: fixOf(b, {
-      step,
-      why,
-      commit: got.commit,
-      files: got.files,
-      left: got.left,
-      diff: got.diff,
-      state: got.commit === null ? null : 'waiting',
+    find: (at) => find(d, { ...at, bot: o.bot }),
+    gone: 'That failed build is not among the newest any more',
+    lock: buildLock({
+      tracker: d.tracker,
+      adoProject: o.adoProject,
+      botId: o.bot.id,
     }),
-    sessionId: called.sessionId,
-    notes: [
-      ...(written === null
-        ? ['The bot said its report instead of writing the file']
-        : []),
-      ...(got.left.length > 0
-        ? [
-            `Left as they were: ${got.left.join(', ')} (a fix may not change the pipeline, hooks or an agent’s settings)`,
-          ]
-        : []),
-    ],
+    about: (b) => ({
+      title: `${b.pipeline} ${b.number} on ${b.branch}`,
+      record: { fix: fixOf(b) },
+    }),
+    // The logs and the worktree.
+    async prepare(b, job) {
+      const repoPath = await d.clone(b.repo);
+      if (!repoPath)
+        throw new SetupFailure(
+          `This computer has no clone of ${b.repo}, the build’s repository`,
+        );
+      const failed = await d.tracker.failedBuildSteps(job.adoProject, b.id);
+      if (failed.length === 0)
+        throw new ItemFailure('The build names no step that failed');
+      const steps: FixStep[] = [];
+      for (const s of failed.slice(0, 3))
+        steps.push({
+          name: s.name,
+          issues: s.issues,
+          lines:
+            s.logId === null
+              ? []
+              : await d.tracker.buildLog(job.adoProject, b.id, s.logId),
+        });
+      // The same step failing again on a branch this computer already fixed today is not fixed twice.
+      const again = fixedToday(d, job.project, b).find(
+        (r) => r.fix?.step === steps[0].name,
+      );
+      if (again)
+        return {
+          made: {
+            fix: fixOf(b, {
+              step: steps[0].name,
+              why: `${steps[0].name} failed again after today’s fix for this branch; it is left for a person.`,
+            }),
+            notes: [],
+          },
+        };
+      try {
+        const folder = await d.prepare({
+          build: b,
+          steps,
+          repoPath,
+          reads: blocksOf(job.bot).reads,
+          signal: job.signal,
+        });
+        return { folder: { ...folder, repoPath, steps } };
+      } catch (e) {
+        if (e instanceof FetchFailed) throw new SetupFailure(e.message);
+        if (e instanceof Error && e.message === NOT_FETCHED)
+          throw new ItemFailure(NOT_FETCHED);
+        if (e instanceof Error && e.message === BRANCH_MOVED)
+          return {
+            made: {
+              fix: fixOf(b, { step: steps[0].name, why: `${BRANCH_MOVED}.` }),
+              notes: [],
+            },
+          };
+        throw e;
+      }
+    },
+    prompt: (folder, b, job) =>
+      fixPrompt({
+        name: job.bot.name,
+        job: job.bot.job,
+        reads: blocksOf(job.bot).reads,
+        out: folder.out,
+        logs: folder.logs,
+        merge: b.prId !== null,
+        cut: folder.cut,
+      }),
+    isReport: isFixReport,
+    edit: true,
+    // The report, then the commit. Nothing reaches Azure DevOps.
+    async decide(written, folder, b, job, runId) {
+      const report = obj(written);
+      const why =
+        report && typeof report.why === 'string'
+          ? fixText(report.why, FIX_LIMITS.why)
+          : '';
+      if (!report || why === '')
+        throw new ItemFailure('The bot handed back no report');
+      const named = typeof report.step === 'string' ? report.step.trim() : '';
+      const step = fixText(
+        folder.steps.find((s) => s.name === named)?.name ??
+          folder.steps[0].name,
+        FIX_LIMITS.step,
+      );
+      // Without it Shellie cannot tell whether the fix edits the check itself.
+      const pipelineFile = await d.tracker
+        .pipelineFile(job.adoProject, b.pipelineId)
+        .catch(() => {
+          throw new ItemFailure(
+            'The pipeline’s own file could not be looked up',
+          );
+        });
+      let got: Collected;
+      try {
+        got = await d.collect({
+          folder,
+          repoPath: folder.repoPath,
+          runId,
+          base: b.commit,
+          subject: `Fix build ${b.number}: ${step}`,
+          body: `${why}\n\nMade by ${fixText(job.bot.name, 80)}, a Shellie bot, from the log of build ${b.number}. Shellie did not build or test this fix; the next build will.`,
+          pipelineFile,
+        });
+      } catch (e) {
+        if (
+          e instanceof Error &&
+          (e.message === GIT_TOUCHED ||
+            e.message === ONLY_PIPELINE ||
+            e.message === TOO_LARGE)
+        )
+          throw new ItemFailure(e.message);
+        throw e;
+      }
+      return {
+        fix: fixOf(b, {
+          step,
+          why,
+          commit: got.commit,
+          files: got.files,
+          left: got.left,
+          diff: got.diff,
+          state: got.commit === null ? null : 'waiting',
+        }),
+        notes:
+          got.left.length > 0
+            ? [
+                `Left as they were: ${got.left.join(', ')} (a fix may not change the pipeline, hooks or an agent’s settings)`,
+              ]
+            : [],
+      };
+    },
+    record: (made) => ({
+      fix: made.fix,
+      custom: { nothing: made.fix.commit === null, tags: [] },
+    }),
   };
 }
 
-const newRun = (
-  d: Pick<FixDeps, 'newId' | 'now'>,
-  o: Pick<TriageJob, 'bot' | 'model' | 'draft' | 'itemId'>,
-  b: BotBuild,
-): BotRun => ({
-  ...(o.draft ? { draft: true } : {}),
-  id: d.newId(),
-  botId: o.bot.id,
-  kind: o.bot.kind,
-  itemId: o.itemId,
-  itemTitle: `${b.pipeline} ${b.number} on ${b.branch}`,
-  startedAt: iso(d.now()),
-  endedAt: null,
-  outcome: 'running',
-  reason: null,
-  sessionId: null,
-  model: o.model,
-  tokens: null,
-  eur: null,
-  report: null,
-  comment: null,
-  notes: [],
-  read: [],
-  posted: false,
-  feedback: null,
-  fix: fixOf(b),
-});
-
-const failure = async (
-  d: FixDeps,
-  o: TriageJob,
-  run: BotRun,
-  e: unknown,
-): Promise<TriageResult> => {
-  if (
-    o.signal.aborted ||
-    (e instanceof BotCallFailed && e.reason === 'stopped')
-  ) {
-    await end(d, o, run, { outcome: 'stopped', reason: STOPPED });
-    return { outcome: 'stopped', runId: run.id };
-  }
-  const setup = setupReason(e);
-  const reason = setup ?? (e instanceof Error ? e.message : String(e));
-  await end(d, o, run, { outcome: 'failed', reason });
-  return setup !== null ||
-    !(e instanceof ItemFailure || e instanceof BotCallFailed)
-    ? { outcome: 'failed', kind: 'setup', reason, runId: run.id }
-    : { outcome: 'failed', kind: 'item', reason, runId: run.id };
-};
-
-export async function fixItem(d: FixDeps, o: TriageJob): Promise<TriageResult> {
-  await d.wait(Math.floor(d.random() * 2000));
-  if (o.signal.aborted) return { outcome: 'stopped', runId: null };
-  const b = await find(d, o);
-  if (!b) return { outcome: 'lost-claim', runId: null };
-  // The mark is the claim: of the computers that try, one makes it.
-  if (
-    !(await d.tracker.createRef(
-      o.adoProject,
-      b.repoId,
-      buildMark(o.bot.id, b.id),
-      b.commit,
-    ))
-  )
-    return { outcome: 'lost-claim', runId: null };
-  const run = newRun(d, o, b);
-  try {
-    await d.store.start(o.project, run);
-    const made = await work(d, o, b, run.id);
-    await end(d, o, run, {
-      outcome: 'posted',
-      posted: true,
-      fix: made.fix,
-      custom: { nothing: made.fix.commit === null, tags: [] },
-      sessionId: made.sessionId,
-      notes: made.notes,
-    });
-    return { outcome: 'posted', runId: run.id };
-  } catch (e) {
-    const r = await failure(d, o, run, e);
-    if (r.outcome === 'failed' && r.kind === 'item')
-      await d.store.itemFailed(o.project, o.itemId);
-    // Stopped, asleep, the limit, no clone, no agent: this computer's reasons, not the build's. The mark goes back
-    // (only while it still holds what this computer wrote) so a computer, this one later or another, can fix it.
-    else
-      await d.tracker
-        .deleteRef(o.adoProject, b.repoId, buildMark(o.bot.id, b.id), b.commit)
-        .catch(() => false);
-    return r;
-  }
-}
+export const fixItem = (d: FixDeps, o: BotJob): Promise<BotResult> =>
+  runBot(d, fixPath(d, o), o);
 
 /** Runs the bot on any failed build without the mark: the fix it makes waits like any other. */
-export async function tryFix(d: FixDeps, o: TriageJob): Promise<TriageResult> {
-  const b = await find(d, o);
-  if (!b)
-    return {
-      outcome: 'failed',
-      reason: 'That failed build is not among the newest any more',
-      runId: null,
-    };
-  const run = newRun(d, o, b);
-  try {
-    await d.store.start(o.project, run);
-    const made = await work(d, o, b, run.id);
-    await end(d, o, run, {
-      outcome: 'tried',
-      fix: made.fix,
-      custom: { nothing: made.fix.commit === null, tags: [] },
-      sessionId: made.sessionId,
-      notes: made.notes,
-    });
-    return { outcome: 'tried', runId: run.id };
-  } catch (e) {
-    const r = await failure(d, o, run, e);
-    return r.outcome === 'failed'
-      ? { outcome: 'failed', reason: r.reason, runId: run.id }
-      : r;
-  }
-}
+export const tryFix = (d: FixDeps, o: BotJob): Promise<BotResult> =>
+  tryBot(d, fixPath(d, o), o);

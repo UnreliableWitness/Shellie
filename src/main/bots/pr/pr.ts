@@ -12,36 +12,28 @@ import {
   renderPrFinding,
   renderPrSummary,
   type PrFinding,
-  type PrReport,
 } from '../../../shared/botPr';
 import type { WorkItemDetails } from '../../../shared/types';
 import type { BotPr, BotPrVersion } from '../../services/AdoClient';
 import type { Tracker } from '../../trackers/Tracker';
 import type { BotRun } from '../BotStore';
-import { BotCallFailed } from '../opencodeBot';
-import { readReport, reportSaid } from '../report';
 import {
-  DRAFT_NOT_POSTED,
-  end,
   ItemFailure,
-  RUN_TIMEOUT_MS,
+  postTried,
+  runBot,
   SetupFailure,
-  setupReason,
-  STALE_CLAIM_MS,
-  STOPPED,
-  WRONG_MODEL,
-  type TriageDeps,
-  type TriageJob,
-  type TriageResult,
-} from '../triage';
+  tryBot,
+  type BotJob,
+  type BotPath,
+  type BotResult,
+  type RunDeps,
+} from '../run/driver';
+import { STALE_CLAIM_MS } from '../run/itemLock';
 import {
-  claimPr,
-  donePr,
-  failedPr,
-  isFree,
+  prLock,
   prState,
-  releasePr,
   reviewedVersions,
+  isFree,
   type PrWhere,
 } from './lock';
 import { FetchFailed, NOT_FETCHED, type PrFolder } from './prepare';
@@ -68,18 +60,9 @@ import { checkPrReport, isPrReport } from './report';
  */
 export const PRS_LOOKED = 50;
 
-export type PrDeps = Pick<
-  TriageDeps,
-  | 'store'
-  | 'call'
-  | 'usage'
-  | 'wait'
-  | 'random'
-  | 'now'
-  | 'newId'
-  | 'claimToken'
-  | 'onLine'
-> & {
+export type PrDeps = RunDeps & {
+  /** Six hex characters no other claim has; random when left out. */
+  claimToken?: () => string;
   tracker: Pick<
     Tracker,
     | 'openPullRequests'
@@ -181,7 +164,7 @@ async function find(
       'openPullRequests' | 'pullRequestVersions' | 'prStatuses'
     >;
   },
-  o: Pick<TriageJob, 'adoProject' | 'itemId' | 'bot'>,
+  o: Pick<BotJob, 'adoProject' | 'itemId'> & { bot: Pick<BotPage, 'id'> },
 ): Promise<Found | null> {
   const id = prOfKey(o.itemId);
   const pr = (await d.tracker.openPullRequests(o.adoProject)).find(
@@ -256,136 +239,185 @@ export function newFindings(
 }
 
 type Made = {
-  report: PrReport;
   summary: string | null;
   findings: PrFinding[];
-  sessionId: string | null;
+  pr: NonNullable<BotRun['pr']>;
   notes: string[];
 };
+type Folder = PrFolder & { followUp: boolean };
 
-/** The folder, the agent, the report, the texts. Nothing reaches Azure DevOps. */
-async function work(
+/** A thread's text as it compares, however Azure DevOps hands it back. */
+const same = (text: string): string => linesOf(text).join('\n');
+
+/** The bot's path through the driver, for the bot as `bot` has it (its name). */
+function prPath(
   d: PrDeps,
-  o: TriageJob,
-  f: Found,
-  runId: string,
-): Promise<Made> {
-  const blocks = blocksOf(o.bot);
-  const repoPath = await d.clone(f.pr.repo);
-  if (!repoPath)
-    throw new SetupFailure(
-      `This computer has no clone of ${f.pr.repo}, the pull request’s repository`,
-    );
-  const items: { id: number; details: WorkItemDetails }[] = [];
-  if (blocks.reads.includes('work-items'))
-    for (const id of (
-      await d.tracker.pullRequestWorkItems(o.adoProject, f.pr.repoId, f.pr.id)
-    ).slice(0, 5)) {
-      const details = await d.tracker.itemDetails(id).catch(() => null);
-      if (details) items.push({ id, details });
-    }
-  const followUp = f.last !== null;
-  let folder: PrFolder;
-  try {
-    folder = await d.prepare({
-      pr: f.pr,
-      version: f.version,
-      repoPath,
-      reads: blocks.reads,
-      items,
-      since: f.last && { version: f.last.id, head: f.last.head },
-      signal: o.signal,
-    });
-  } catch (e) {
-    // The branch moved, or the fetch did not get through: this version's fault, not the setup's.
-    if (e instanceof Error && e.message === NOT_FETCHED)
-      throw new ItemFailure(NOT_FETCHED);
-    if (e instanceof FetchFailed) throw new SetupFailure(e.message);
-    throw e;
-  }
-  let said: unknown = null;
-  const called = await d.call({
-    runId,
-    model: o.model,
-    work: folder.work,
-    out: folder.out,
-    prompt: prPrompt({
-      name: o.bot.name,
-      job: o.bot.job,
-      reads: blocks.reads,
-      out: folder.out,
-      repo: folder.repo,
-      items: folder.items,
-      cut: folder.cut,
-      followUp: f.last && {
-        version: f.last.id,
-        diff: folder.since !== null,
-      },
-    }),
-    timeoutMs: RUN_TIMEOUT_MS,
-    signal: o.signal,
-    onLine: (line: string) => {
-      said = reportSaid(line, isPrReport) ?? said;
-      d.onLine?.(runId, line);
-    },
+  bot: Pick<BotPage, 'id' | 'name'>,
+): BotPath<Found, Folder, Made> {
+  const lock = prLock<Found>({
+    tracker: d.tracker,
+    token: token(d),
+    person: d.person,
+    staleBefore: () => staleBefore(d),
   });
-  await d.store.finish(o.project, runId, { sessionId: called.sessionId });
-  if (called.others.length > 0) throw new SetupFailure(WRONG_MODEL);
-  const written = await readReport(folder.out);
-  const report = checkPrReport(written ?? said, {
-    inChange: folder.inChange,
-    repo: folder.repo,
-  });
-  if ('failed' in report)
-    throw new ItemFailure(`The bot handed back ${report.failed}`);
-  const notes = [...folder.notes];
-  if (written === null)
-    notes.push('The bot said its report instead of writing the file');
-  if (!report.nothing && report.dropped > 0)
-    notes.push(
-      `${report.dropped} ${report.dropped === 1 ? 'comment was' : 'comments were'} left out: on a line the change does not have, or more than a bot may leave`,
-    );
-  let findings = report.nothing ? [] : report.findings;
-  if (followUp && !report.nothing) {
-    // A later review says only what is new: what this bot said before on the pull request is left out, then three at most.
-    const fresh = newFindings(
-      findings,
-      await d.tracker.prThreadTexts(o.adoProject, f.pr.repoId, f.pr.id),
-      o.bot.name,
-    );
-    const kept = fresh.slice(0, PR_LIMITS.followUpFindings);
-    const before = findings.length - fresh.length;
-    if (before > 0)
-      notes.push(
-        `${before} ${before === 1 ? 'comment was' : 'comments were'} left out: said before on this pull request`,
-      );
-    if (fresh.length > kept.length)
-      notes.push(
-        `${fresh.length - kept.length} more left out: a later review leaves ${PR_LIMITS.followUpFindings} comments at most`,
-      );
-    findings = kept;
-    if (kept.length === 0)
-      notes.push(
-        `Nothing new since version ${f.last!.id}: nothing was posted, the version was only marked`,
-      );
-  }
-  const quiet = report.nothing || (followUp && findings.length === 0);
   return {
-    report,
-    summary: quiet
-      ? null
-      : renderPrSummary(
-          { summary: report.summary, findings: findings.length },
-          {
-            name: o.bot.name,
-            person: d.person,
-            version: f.version.id,
-            ...(f.last ? { since: f.last.id } : {}),
-          },
-        ),
-    findings,
-    sessionId: called.sessionId,
-    notes,
+    find: (o) => find(d, { ...o, bot }),
+    gone: 'The pull request is not open any more',
+    // Pushed to since the look: the new version waits for its own quiet time.
+    due: (f) => isQuiet(f.version, f.reviews, d.now()),
+    lock,
+    about: (f) => ({ title: f.pr.title, record: { pr: prOf(f, []) } }),
+    async prepare(f, job) {
+      const blocks = blocksOf(job.bot);
+      const repoPath = await d.clone(f.pr.repo);
+      if (!repoPath)
+        throw new SetupFailure(
+          `This computer has no clone of ${f.pr.repo}, the pull request’s repository`,
+        );
+      const items: { id: number; details: WorkItemDetails }[] = [];
+      if (blocks.reads.includes('work-items'))
+        for (const id of (
+          await d.tracker.pullRequestWorkItems(
+            job.adoProject,
+            f.pr.repoId,
+            f.pr.id,
+          )
+        ).slice(0, 5)) {
+          const details = await d.tracker.itemDetails(id).catch(() => null);
+          if (details) items.push({ id, details });
+        }
+      try {
+        const folder = await d.prepare({
+          pr: f.pr,
+          version: f.version,
+          repoPath,
+          reads: blocks.reads,
+          items,
+          since: f.last && { version: f.last.id, head: f.last.head },
+          signal: job.signal,
+        });
+        return { folder: { ...folder, followUp: f.last !== null } };
+      } catch (e) {
+        // The branch moved, or the fetch did not get through: this version's fault, not the setup's.
+        if (e instanceof Error && e.message === NOT_FETCHED)
+          throw new ItemFailure(NOT_FETCHED);
+        if (e instanceof FetchFailed) throw new SetupFailure(e.message);
+        throw e;
+      }
+    },
+    prompt: (folder, f, job) =>
+      prPrompt({
+        name: job.bot.name,
+        job: job.bot.job,
+        reads: blocksOf(job.bot).reads,
+        out: folder.out,
+        repo: folder.repo,
+        items: folder.items,
+        cut: folder.cut,
+        followUp: f.last && {
+          version: f.last.id,
+          diff: folder.since !== null,
+        },
+      }),
+    isReport: isPrReport,
+    async decide(written, folder, f, job) {
+      const report = checkPrReport(written, {
+        inChange: folder.inChange,
+        repo: folder.repo,
+      });
+      if ('failed' in report)
+        throw new ItemFailure(`The bot handed back ${report.failed}`);
+      const notes: string[] = [];
+      if (!report.nothing && report.dropped > 0)
+        notes.push(
+          `${report.dropped} ${report.dropped === 1 ? 'comment was' : 'comments were'} left out: on a line the change does not have, or more than a bot may leave`,
+        );
+      let findings = report.nothing ? [] : report.findings;
+      if (folder.followUp && !report.nothing) {
+        // A later review says only what is new: what this bot said before on the pull request is left out, then three at most.
+        const fresh = newFindings(
+          findings,
+          await d.tracker.prThreadTexts(job.adoProject, f.pr.repoId, f.pr.id),
+          job.bot.name,
+        );
+        const kept = fresh.slice(0, PR_LIMITS.followUpFindings);
+        const before = findings.length - fresh.length;
+        if (before > 0)
+          notes.push(
+            `${before} ${before === 1 ? 'comment was' : 'comments were'} left out: said before on this pull request`,
+          );
+        if (fresh.length > kept.length)
+          notes.push(
+            `${fresh.length - kept.length} more left out: a later review leaves ${PR_LIMITS.followUpFindings} comments at most`,
+          );
+        findings = kept;
+        if (kept.length === 0)
+          notes.push(
+            `Nothing new since version ${f.last!.id}: nothing was posted, the version was only marked`,
+          );
+      }
+      const quiet =
+        report.nothing || (folder.followUp && findings.length === 0);
+      return {
+        summary: quiet
+          ? null
+          : renderPrSummary(
+              { summary: report.summary, findings: findings.length },
+              {
+                name: job.bot.name,
+                person: d.person,
+                version: f.version.id,
+                ...(f.last ? { since: f.last.id } : {}),
+              },
+            ),
+        findings,
+        pr: prOf(f, findings),
+        notes,
+      };
+    },
+    record: (made) => ({
+      comment: made.summary,
+      custom: { nothing: made.summary === null, tags: [] },
+      pr: made.pr,
+    }),
+    // The comments on lines, then the summary; the version's mark is the lock's `done`.
+    async post(f, made) {
+      const mine = await post(d, f, bot, made);
+      return {
+        notes:
+          made.summary !== null && !mine
+            ? [
+                'A summary of this version signed as this bot was already there; nothing was posted twice',
+              ]
+            : [],
+      };
+    },
+    tried: {
+      made: (run) =>
+        run.pr
+          ? {
+              summary: run.comment,
+              findings: run.pr.findings,
+              pr: run.pr,
+              notes: [],
+            }
+          : null,
+      refuse: (_run, made) =>
+        made.summary === null ? 'The bot had nothing to say' : null,
+      check: (f, run) =>
+        f.version.id !== run.pr?.version
+          ? 'The pull request got new commits since this try; try it again'
+          : null,
+      async lost(f) {
+        const state = await d.tracker
+          .prStatuses(f.where.adoProject, f.where.repoId, f.where.prId)
+          .then((x) => prState(x, f.where, staleBefore(d)))
+          .catch(() => null);
+        return state && !state.done && !state.claim
+          ? 'This version failed three times and is left alone; give it back on its run’s page first'
+          : 'This version was checked, or is being checked, by another computer';
+      },
+    },
   };
 }
 
@@ -419,163 +451,20 @@ async function post(
   return true;
 }
 
-/** A thread's text as it compares, however Azure DevOps hands it back. */
-const same = (text: string): string => linesOf(text).join('\n');
-
-/** The mark goes on; once more when Azure DevOps did not take it, so a posted version is not read again. */
-const done = (d: PrDeps, f: Found, claimId: number): Promise<void> =>
-  donePr(d, f.where, claimId, d.person).catch(() =>
-    donePr(d, f.where, claimId, d.person),
-  );
-
-const newRun = (
-  d: Pick<PrDeps, 'newId' | 'now'>,
-  o: Pick<TriageJob, 'bot' | 'model' | 'draft' | 'itemId'>,
-  f: Found,
-): BotRun => ({
-  ...(o.draft ? { draft: true } : {}),
-  id: d.newId(),
-  botId: o.bot.id,
-  kind: o.bot.kind,
-  itemId: o.itemId,
-  itemTitle: f.pr.title,
-  startedAt: iso(d.now()),
-  endedAt: null,
-  outcome: 'running',
-  reason: null,
-  sessionId: null,
-  model: o.model,
-  tokens: null,
-  eur: null,
-  report: null,
-  comment: null,
-  notes: [],
-  read: [],
-  posted: false,
-  feedback: null,
-  pr: {
-    id: f.pr.id,
-    repo: f.pr.repo,
-    version: f.version.id,
-    url: f.pr.url,
-    findings: [],
-  },
+const prOf = (f: Found, findings: PrFinding[]): NonNullable<BotRun['pr']> => ({
+  id: f.pr.id,
+  repo: f.pr.repo,
+  version: f.version.id,
+  url: f.pr.url,
+  findings,
 });
 
-const resultOf = (f: Found, made: Made) => ({
-  comment: made.summary,
-  custom: { nothing: made.summary === null, tags: [] },
-  pr: {
-    id: f.pr.id,
-    repo: f.pr.repo,
-    version: f.version.id,
-    url: f.pr.url,
-    findings: made.findings,
-  },
-  sessionId: made.sessionId,
-});
-
-export async function prItem(d: PrDeps, o: TriageJob): Promise<TriageResult> {
-  await d.wait(Math.floor(d.random() * 2000));
-  if (o.signal.aborted) return { outcome: 'stopped', runId: null };
-  const f = await find(d, o);
-  if (!f) return { outcome: 'lost-claim', runId: null };
-  // Pushed to since the look: the new version waits for its own quiet time.
-  if (!isQuiet(f.version, f.reviews, d.now()))
-    return { outcome: 'lost-claim', runId: null };
-  const claimId = await claimPr(
-    { tracker: d.tracker, token: token(d) },
-    f.where,
-    { person: d.person, staleBefore: staleBefore(d) },
-  );
-  if (claimId === null) return { outcome: 'lost-claim', runId: null };
-  const run = newRun(d, o, f);
-  let posted = false;
-  try {
-    await d.store.start(o.project, run);
-    const made = await work(d, o, f, run.id);
-    if (o.signal.aborted) throw new BotCallFailed('stopped');
-    const mine = await post(d, f, o.bot, made);
-    posted = true;
-    await done(d, f, claimId);
-    await d.store.clearItem(o.project, o.itemId);
-    await end(d, o, run, {
-      outcome: 'posted',
-      posted: true,
-      ...resultOf(f, made),
-      notes:
-        made.summary !== null && !mine
-          ? [
-              ...made.notes,
-              'A summary of this version signed as this bot was already there; nothing was posted twice',
-            ]
-          : made.notes,
-    });
-    return { outcome: 'posted', runId: run.id };
-  } catch (e) {
-    if (
-      !posted &&
-      (o.signal.aborted ||
-        (e instanceof BotCallFailed && e.reason === 'stopped'))
-    ) {
-      await releasePr(d, f.where, claimId);
-      await end(d, o, run, { outcome: 'stopped', reason: STOPPED });
-      return { outcome: 'stopped', runId: run.id };
-    }
-    const setup = setupReason(e);
-    if (
-      setup !== null ||
-      posted ||
-      !(e instanceof ItemFailure || e instanceof BotCallFailed)
-    ) {
-      const reason = setup ?? (e instanceof Error ? e.message : String(e));
-      await releasePr(d, f.where, claimId);
-      await end(d, o, run, { outcome: 'failed', reason });
-      return { outcome: 'failed', kind: 'setup', reason, runId: run.id };
-    }
-    // The version's own fault: noted on the pull request, so no computer tries it more than three times.
-    await d.store.itemFailed(o.project, o.itemId);
-    await failedPr(d, f.where, claimId);
-    await end(d, o, run, { outcome: 'failed', reason: e.message });
-    return {
-      outcome: 'failed',
-      kind: 'item',
-      reason: e.message,
-      runId: run.id,
-    };
-  }
-}
+export const prItem = (d: PrDeps, o: BotJob): Promise<BotResult> =>
+  runBot(d, prPath(d, o.bot), o);
 
 /** Runs the bot on any open pull request and posts nothing: kept as a run with outcome `tried`. */
-export async function tryPr(d: PrDeps, o: TriageJob): Promise<TriageResult> {
-  const f = await find(d, o);
-  if (!f)
-    return {
-      outcome: 'failed',
-      reason: 'The pull request is not open any more',
-      runId: null,
-    };
-  const run = newRun(d, o, f);
-  await d.store.start(o.project, run);
-  try {
-    const made = await work(d, o, f, run.id);
-    await end(d, o, run, {
-      outcome: 'tried',
-      ...resultOf(f, made),
-      notes: made.notes,
-    });
-    return { outcome: 'tried', runId: run.id };
-  } catch (e) {
-    const stopped =
-      o.signal.aborted ||
-      (e instanceof BotCallFailed && e.reason === 'stopped');
-    const reason = stopped
-      ? STOPPED
-      : (setupReason(e) ?? (e instanceof Error ? e.message : String(e)));
-    await end(d, o, run, { outcome: stopped ? 'stopped' : 'failed', reason });
-    return { outcome: stopped ? 'stopped' : 'failed', reason, runId: run.id };
-  }
-}
+export const tryPr = (d: PrDeps, o: BotJob): Promise<BotResult> =>
+  tryBot(d, prPath(d, o.bot), o);
 
 /** Takes the bot's `failed` marks off the pull request's newest version, so it is read once more. */
 export async function forgivePr(
@@ -590,7 +479,7 @@ export async function forgivePr(
   },
   o: { adoProject: string; itemId: number; botId: string },
 ): Promise<void> {
-  const f = await find(d, { ...o, bot: { id: o.botId } as BotPage });
+  const f = await find(d, { ...o, bot: { id: o.botId } });
   if (!f) return;
   const { adoProject, repoId, prId } = f.where;
   for (const s of await d.tracker.prStatuses(adoProject, repoId, prId))
@@ -604,7 +493,7 @@ export async function forgivePr(
 }
 
 /** Posts what a try produced, when the pull request still has the version it read. */
-export async function postPrTry(
+export const postPrTry = (
   d: PrDeps,
   o: {
     project: string;
@@ -612,55 +501,4 @@ export async function postPrTry(
     runId: string;
     bot: Pick<BotPage, 'id' | 'name'>;
   },
-): Promise<{ ok: true } | { ok: false; reason: string }> {
-  const run = d.store.run(o.project, o.runId);
-  if (!run || run.outcome !== 'tried' || !run.pr)
-    return { ok: false, reason: 'There is nothing to post' };
-  if (run.draft) return { ok: false, reason: DRAFT_NOT_POSTED };
-  if (run.comment === null)
-    return { ok: false, reason: 'The bot had nothing to say' };
-  const f = await find(d, {
-    adoProject: o.adoProject,
-    itemId: run.itemId,
-    bot: o.bot as BotPage,
-  });
-  if (!f) return { ok: false, reason: 'The pull request is not open any more' };
-  if (f.version.id !== run.pr.version)
-    return {
-      ok: false,
-      reason: 'The pull request got new commits since this try; try it again',
-    };
-  const claimId = await claimPr(
-    { tracker: d.tracker, token: token(d) },
-    f.where,
-    { person: d.person, staleBefore: staleBefore(d) },
-  );
-  if (claimId === null) {
-    const state = await d.tracker
-      .prStatuses(f.where.adoProject, f.where.repoId, f.where.prId)
-      .then((x) => prState(x, f.where, staleBefore(d)))
-      .catch(() => null);
-    return {
-      ok: false,
-      reason:
-        state && !state.done && !state.claim
-          ? 'This version failed three times and is left alone; give it back on its run’s page first'
-          : 'This version was checked, or is being checked, by another computer',
-    };
-  }
-  try {
-    await post(d, f, o.bot, {
-      summary: run.comment,
-      findings: run.pr.findings,
-    });
-    await done(d, f, claimId);
-    await d.store.finish(o.project, run.id, {
-      outcome: 'posted',
-      posted: true,
-    });
-    return { ok: true };
-  } catch (e) {
-    await releasePr(d, f.where, claimId);
-    return { ok: false, reason: e instanceof Error ? e.message : String(e) };
-  }
-}
+) => postTried(d, prPath(d, o.bot), o);

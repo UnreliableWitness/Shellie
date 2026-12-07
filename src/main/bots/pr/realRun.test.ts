@@ -133,6 +133,8 @@ describe.skipIf(!MODEL)('a real Pull request reviewer run', () => {
       git(clone, 'push', '-q', 'origin', branch);
       git(clone, 'checkout', '-q', target);
       const since = new Date(Date.now() - 60_000).toISOString();
+      // The reviewer reads a pull request that has been quiet for ten minutes: this run's clock is past that.
+      const later = () => Date.now() + 11 * 60_000;
       const opened = (await rest(
         `/git/repositories/${repo.id}/pullrequests?api-version=7.1`,
         'POST',
@@ -165,7 +167,7 @@ describe.skipIf(!MODEL)('a real Pull request reviewer run', () => {
       const limit = botLimit({
         reader,
         limit: () => ({ kind: 'none' }),
-        now: Date.now,
+        now: later,
       });
       const ready = readyBot('pr-reviewer')!;
       const bot: BotPage = {
@@ -206,7 +208,7 @@ describe.skipIf(!MODEL)('a real Pull request reviewer run', () => {
         usage: (a, b) => used ?? limit.between('real', a, b),
         wait: async () => undefined,
         random: () => 0,
-        now: Date.now,
+        now: later,
         newId: () => 'real-pr-1',
         onLine: (_id, line) => lines.push(line),
         person: 'the owner',

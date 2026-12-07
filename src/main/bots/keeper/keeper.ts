@@ -7,26 +7,16 @@ import type { WorkItemDetails } from '../../../shared/types';
 import type { BotItem, ItemPullRequest } from '../../services/AdoClient';
 import type { Tracker } from '../../trackers/Tracker';
 import type { BotRun } from '../BotStore';
-import { BotCallFailed } from '../opencodeBot';
 import type { RunFolder } from '../prepare';
-import { readReport, reportSaid } from '../report';
 import {
-  end,
-  ITEM_FAILURES,
   ItemFailure,
-  newRun,
-  release,
-  RUN_TIMEOUT_MS,
-  SetupFailure,
-  setupReason,
-  STOPPED,
-  takeItem,
-  writeTags,
-  WRONG_MODEL,
-  type TriageDeps,
-  type TriageJob,
-  type TriageResult,
-} from '../triage';
+  runBot,
+  type BotJob,
+  type BotPath,
+  type BotResult,
+  type RunDeps,
+} from '../run/driver';
+import { itemLock, writeTags } from '../run/itemLock';
 import { keeperPrompt } from './prompt';
 import { discussionOf, qualifies } from './qualify';
 import { checkKeeperReport } from './report';
@@ -60,18 +50,9 @@ type KeeperTracker = Pick<
   | 'staleKeeperClaims'
 >;
 
-export type KeeperDeps = Pick<
-  TriageDeps,
-  | 'store'
-  | 'call'
-  | 'usage'
-  | 'wait'
-  | 'random'
-  | 'now'
-  | 'newId'
-  | 'claimToken'
-  | 'onLine'
-> & {
+export type KeeperDeps = RunDeps & {
+  /** Six hex characters no other claim has; random when left out. */
+  claimToken?: () => string;
   tracker: KeeperTracker;
   prepare: (o: {
     item: WorkItemDetails;
@@ -124,7 +105,7 @@ export async function lookClosed(
       | 'itemPullRequests'
       | 'itemComments'
     >;
-    store: Pick<TriageDeps['store'], 'keeperPassed' | 'setKeeperPassed'>;
+    store: Pick<RunDeps['store'], 'keeperPassed' | 'setKeeperPassed'>;
     brain: Pick<KeeperDeps['brain'], 'read'>;
   },
   o: {
@@ -201,104 +182,131 @@ export async function lookClosed(
   ];
 }
 
+type Folder = RunFolder & {
+  /** The item as the agent was given it, read before the agent starts. */
+  asRead: string;
+  comments: Awaited<ReturnType<Tracker['itemComments']>>;
+};
 type Made = {
-  keeper: NonNullable<BotRun['keeper']>;
-  sessionId: string | null;
+  /** Null: nothing was left to read, and no model ran. */
+  report: Extract<
+    ReturnType<typeof checkKeeperReport>,
+    { result: string }
+  > | null;
+  prs: number[];
   notes: string[];
 };
 
-/** Everything between the claim and the done tag. Nothing here writes to Azure DevOps. */
-async function work(
+function keeperPath(
   d: KeeperDeps,
-  o: TriageJob,
-  run: { id: string; itemTitle: string },
-): Promise<Made> {
-  const { found, comments } = await sift(
-    d,
-    o.adoProject,
-    o.itemId,
-    recordedOf(await d.brain.read()),
-  );
-  // Another item's run read its pull requests since the look: no model runs for nothing.
-  if (!found)
-    return {
-      keeper: { result: 'skipped', ref: null },
-      sessionId: null,
-      notes: [NOTHING_LEFT],
-    };
-  const [item, recent] = await Promise.all([
-    d.tracker.itemDetails(o.itemId),
-    d.tracker.recentItems(o.adoProject, RECENT_ITEMS),
-  ]);
-  const folder = await d.prepare({
-    item,
-    itemId: o.itemId,
-    recent,
-    prs: found.prs,
-    signal: o.signal,
-  });
-  // Read before the agent starts: what it could do to the folder never becomes evidence.
-  const asRead = await fs
-    .readFile(path.join(folder.work, 'item.md'), 'utf8')
-    .catch(() => '');
-  let said: unknown = null;
-  const called = await d.call({
-    runId: run.id,
-    model: o.model,
-    work: folder.work,
-    out: folder.out,
-    prompt: keeperPrompt({
-      job: o.bot.job,
-      out: folder.out,
-      repos: folder.repos,
-      prs: folder.prs,
-    }),
-    timeoutMs: RUN_TIMEOUT_MS,
-    signal: o.signal,
-    onLine: (line: string) => {
-      said = reportSaid(line, (r) => 'result' in r) ?? said;
-      d.onLine?.(run.id, line);
+  adoProject: string,
+): BotPath<BotItem, Folder, Made> {
+  const at = (item: BotItem) => ({ adoProject, itemId: item.id });
+  return {
+    find: (o) => d.tracker.itemForBot(o.adoProject, o.itemId),
+    gone: 'The work item is gone',
+    lock: itemLock(d, adoProject, KEEPER_OPS),
+    about: (item) => ({ title: item.title }),
+    async prepare(item, job) {
+      const { found, comments } = await sift(
+        d,
+        adoProject,
+        item.id,
+        recordedOf(await d.brain.read()),
+      );
+      // Another item's run read its pull requests since the look: no model runs for nothing.
+      if (!found)
+        return { made: { report: null, prs: [], notes: [NOTHING_LEFT] } };
+      const [details, recent] = await Promise.all([
+        d.tracker.itemDetails(item.id),
+        d.tracker.recentItems(adoProject, RECENT_ITEMS),
+      ]);
+      const folder = await d.prepare({
+        item: details,
+        itemId: item.id,
+        recent,
+        prs: found.prs,
+        signal: job.signal,
+      });
+      // Read before the agent starts: what it could do to the folder never becomes evidence.
+      const asRead = await fs
+        .readFile(path.join(folder.work, 'item.md'), 'utf8')
+        .catch(() => '');
+      return { folder: { ...folder, asRead, comments } };
     },
-  });
-  await d.store.finish(o.project, run.id, { sessionId: called.sessionId });
-  if (called.others.length > 0) throw new SetupFailure(WRONG_MODEL);
-  const written = await readReport(folder.out);
-  const report = checkKeeperReport(written ?? said, {
-    page: folder.pageText,
-    prs: folder.prs,
-    fileLines: folder.fileLines,
-    // A quote is looked for in the comments first, so it can carry who said it, then in the item as the agent read it.
-    item: [
-      // A bot's comment is posted in a person's name: its words are not that person's.
-      ...comments
-        .filter((c) => !isTriageComment(c.text))
-        .map((c) => ({ by: c.author, text: c.text })),
-      { by: null, text: asRead },
-    ],
-  });
-  if ('failed' in report)
-    throw new ItemFailure(`The bot handed back ${report.failed}`);
-  // Stop, sleep or quit: nothing of this run goes into the brain.
-  if (o.signal.aborted) throw new BotCallFailed('stopped');
-  const notes = [...folder.notes];
-  if (written === null)
-    notes.push('The bot said its report instead of writing the file');
+    prompt: (folder, _item, job) =>
+      keeperPrompt({
+        job: job.bot.job,
+        out: folder.out,
+        repos: folder.repos,
+        prs: folder.prs,
+      }),
+    isReport: (r) => 'result' in r,
+    async decide(written, folder) {
+      const report = checkKeeperReport(written, {
+        page: folder.pageText,
+        prs: folder.prs,
+        fileLines: folder.fileLines,
+        // A quote is looked for in the comments first, so it can carry who said it, then in the item as the agent read it.
+        item: [
+          // A bot's comment is posted in a person's name: its words are not that person's.
+          ...folder.comments
+            .filter((c) => !isTriageComment(c.text))
+            .map((c) => ({ by: c.author, text: c.text })),
+          { by: null, text: folder.asRead },
+        ],
+      });
+      if ('failed' in report)
+        throw new ItemFailure(`The bot handed back ${report.failed}`);
+      return {
+        report,
+        prs: folder.prs,
+        notes:
+          report.result === 'proposal' && report.dropped > 0
+            ? [
+                `${report.dropped} ${report.dropped === 1 ? 'line of evidence was' : 'lines of evidence were'} left out: they pointed at something that is not there`,
+              ]
+            : [],
+      };
+    },
+    record: () => ({}),
+    // The pull requests read and the proposal or question go into the brain's keeper file, then `brain-checked` on
+    // the item, whatever the result: one check per item.
+    async post(item, made, wrote) {
+      const keeper = await note(d, item, made);
+      // Once the brain has the run's result, the item is finished whatever happens next.
+      wrote();
+      await writeTags(d, at(item), KEEPER_OPS.withDone);
+      return {
+        record: { keeper: keeper.keeper },
+        notes: keeper.duplicate
+          ? ['Its proposal was already waiting, from another run']
+          : [],
+      };
+    },
+  };
+}
+
+/** What the brain's keeper file gets from a run. Never written on an item. */
+async function note(
+  d: KeeperDeps,
+  item: BotItem,
+  made: Made,
+): Promise<{ keeper: NonNullable<BotRun['keeper']>; duplicate?: boolean }> {
+  const { report } = made;
+  if (report === null) return { keeper: { result: 'skipped', ref: null } };
   const at = iso(d.now());
   const mine = {
     id: d.newId(),
-    itemId: o.itemId,
-    itemTitle: run.itemTitle,
+    itemId: item.id,
+    itemTitle: item.title,
     by: d.person,
     at,
   };
-  const noted = { itemId: o.itemId, prs: folder.prs, at };
+  const noted = { itemId: item.id, prs: made.prs, at };
   if (report.result === 'nothing') {
     await d.brain.note({ ...noted, proposal: null });
-    return {
-      keeper: { result: 'nothing', ref: null },
-      sessionId: called.sessionId,
-      notes,
-    };
+    return { keeper: { result: 'nothing', ref: null } };
   }
   if (report.result === 'question') {
     await d.brain.note({
@@ -311,21 +319,13 @@ async function work(
         answered: null,
       },
     });
-    return {
-      keeper: { result: 'question', ref: mine.id },
-      sessionId: called.sessionId,
-      notes,
-    };
+    return { keeper: { result: 'question', ref: mine.id } };
   }
-  if (report.dropped > 0)
-    notes.push(
-      `${report.dropped} ${report.dropped === 1 ? 'line of evidence was' : 'lines of evidence were'} left out: they pointed at something that is not there`,
-    );
   const stored = await d.brain.note({
     ...noted,
     proposal: {
       ...mine,
-      prs: folder.prs,
+      prs: made.prs,
       page: report.page,
       section: report.section,
       before: report.before,
@@ -336,69 +336,10 @@ async function work(
       answered: null,
     },
   });
-  if (stored === 'duplicate')
-    notes.push('Its proposal was already waiting, from another run');
-  return {
-    keeper:
-      stored === 'duplicate'
-        ? { result: 'duplicate', ref: null }
-        : { result: 'proposal', ref: mine.id },
-    sessionId: called.sessionId,
-    notes,
-  };
+  return stored === 'duplicate'
+    ? { keeper: { result: 'duplicate', ref: null }, duplicate: true }
+    : { keeper: { result: 'proposal', ref: mine.id } };
 }
 
-export async function keeperItem(
-  d: KeeperDeps,
-  o: TriageJob,
-): Promise<TriageResult> {
-  const taken = await takeItem(d, o, KEEPER_OPS);
-  if (taken === 'stopped') return { outcome: 'stopped', runId: null };
-  if (taken === null) return { outcome: 'lost-claim', runId: null };
-  const { item, ownRev } = taken;
-  const target = { adoProject: o.adoProject, itemId: o.itemId };
-  const run: BotRun = { ...newRun(d, o, item), claimRev: ownRev };
-  await d.store.start(o.project, run);
-  /** Once the brain has the run's result, the item is finished whatever happens next. */
-  let noted = false;
-  try {
-    const made = await work(d, o, run);
-    noted = true;
-    await writeTags(d, target, KEEPER_OPS.withDone);
-    await end(d, o, run, {
-      outcome: 'posted',
-      posted: true,
-      keeper: made.keeper,
-      sessionId: made.sessionId,
-      notes: made.notes,
-    });
-    await d.store.clearItem(o.project, o.itemId);
-    return { outcome: 'posted', runId: run.id };
-  } catch (e) {
-    if (
-      !noted &&
-      (o.signal.aborted ||
-        (e instanceof BotCallFailed && e.reason === 'stopped'))
-    ) {
-      await release(d, target, false, ownRev, KEEPER_OPS);
-      await end(d, o, run, { outcome: 'stopped', reason: STOPPED });
-      return { outcome: 'stopped', runId: run.id };
-    }
-    const setup = setupReason(e);
-    if (
-      setup !== null ||
-      noted ||
-      !(e instanceof ItemFailure || e instanceof BotCallFailed)
-    ) {
-      const reason = setup ?? (e instanceof Error ? e.message : String(e));
-      await release(d, target, false, ownRev, KEEPER_OPS);
-      await end(d, o, run, { outcome: 'failed', reason });
-      return { outcome: 'failed', kind: 'setup', reason, runId: run.id };
-    }
-    const reason = e.message;
-    const count = await d.store.itemFailed(o.project, o.itemId);
-    await release(d, target, count >= ITEM_FAILURES, ownRev, KEEPER_OPS);
-    await end(d, o, run, { outcome: 'failed', reason });
-    return { outcome: 'failed', kind: 'item', reason, runId: run.id };
-  }
-}
+export const keeperItem = (d: KeeperDeps, o: BotJob): Promise<BotResult> =>
+  runBot(d, keeperPath(d, o.adoProject), o);

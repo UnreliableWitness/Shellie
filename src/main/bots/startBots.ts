@@ -46,13 +46,8 @@ import { collectFix, prepareFix } from './fix/prepare';
 import { prepareRun } from './prepare';
 import { createRunLogs, type RunLogs } from './runLog';
 import { startBotScheduler, type BotScheduler } from './scheduler';
-import {
-  postTry,
-  releaseOwnClaims,
-  triageItem,
-  tryItem,
-  type TriageDeps,
-} from './triage';
+import { releaseOwnClaims } from './run/itemLock';
+import { postTry, triageItem, tryItem, type TriageDeps } from './triage';
 
 /** Where bots run: `<userData>/bots/<connectionId>/{work,out}`. The ledger knows a bot's usage by this folder. */
 export const botsDirOf = (userData: string): string =>
