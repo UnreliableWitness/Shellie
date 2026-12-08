@@ -161,7 +161,7 @@ This is separate from the AI usage capture (the OTLP receiver on 127.0.0.1:4319 
 
 ## Performance
 
-- `app.started` measurements: settings load, telemetry init, task/connection load, usage store load, IPC setup, usage receiver start, picking up the terminals that kept running (`reattachMs`), main window load (`windowMs`), boot to window ready (`readyMs`, also sent as metric `app.startup.readyMs`) and process start to window shown (`visibleMs`, includes the splash).
+- `app.started` measurements: settings load, telemetry init, task/connection load, usage store load, IPC setup, usage receiver start, picking up the terminals that kept running (`reattachMs`), boot to window ready (`readyMs`, also sent as metric `app.startup.readyMs`) and process start to window shown (`visibleMs`, includes the splash's minimum). Since 2026-12-08 the main window loads while the boot steps run, so `windowMs` (the window's creation to its first paint) overlaps them, and there are five more: `entryMs` (process start to the main bundle evaluated), `appReadyMs` (process start to Electron's `ready`), `splashMs` (boot start to the splash painted; absent when it is off or never painted), `loadMs` (the main window's creation to its page loaded) and `gateMs` (boot start to the page's calls being answered).
 - Metric `setup.step.<kind>` per setup step in ms (`setup.step.worktree` is worktree creation), with the step status.
 - Metrics `setup.copy.files` and `setup.copy.bytes`: how many files and bytes a finished copy step copied from its `copy` entries (agent config files not counted).
 - `setup.finished` duration.
