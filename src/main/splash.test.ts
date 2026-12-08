@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SPLASH_CAP_MS, SplashReporter, type SplashWindowLike } from './splash';
+import { SplashReporter, type SplashWindowLike } from './splash';
 
 vi.mock('electron', () => ({
   BrowserWindow: class {},
@@ -60,25 +60,27 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe('SplashReporter', () => {
-  it('done waits for the 1.2 s minimum after the window shows', async () => {
+  it('done waits for the half second minimum after the window shows', async () => {
     const s = stub();
     const r = new SplashReporter(s.win);
-    const d = r.done();
     s.show();
-    await vi.advanceTimersByTimeAsync(1199);
+    const d = r.done();
+    await vi.advanceTimersByTimeAsync(499);
     expect(await settled(d)).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(await settled(d)).toBe(true);
   });
-  it('does not start the clock before the window shows', async () => {
+  it('done does not wait for a splash that has not painted yet', async () => {
     const s = stub();
     const r = new SplashReporter(s.win);
-    const d = r.done();
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(await settled(d)).toBe(false);
+    expect(await settled(r.done())).toBe(true);
+  });
+  it('done is settled at once when the minimum has already passed', async () => {
+    const s = stub();
+    const r = new SplashReporter(s.win);
     s.show();
-    await vi.advanceTimersByTimeAsync(1200);
-    expect(await settled(d)).toBe(true);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await settled(r.done())).toBe(true);
   });
   it('skip resolves early', async () => {
     const s = stub();
@@ -129,21 +131,20 @@ describe('SplashReporter', () => {
     s.loaded();
     expect(s.sent).toEqual([['splash:fail', ['state.json: EACCES']]]);
   });
-  it('done settles when the splash closes before it shows', async () => {
+  it('done settles when the splash closes during its minimum', async () => {
     const s = stub();
     const r = new SplashReporter(s.win);
+    s.show();
     const d = r.done();
     s.closed();
     expect(await settled(d)).toBe(true);
   });
-  it('done settles at the cap when the splash never shows', async () => {
+  it('never resolves done after a failure before the splash painted', async () => {
     const s = stub();
     const r = new SplashReporter(s.win);
-    const d = r.done();
-    await vi.advanceTimersByTimeAsync(SPLASH_CAP_MS - 1);
-    expect(await settled(d)).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(await settled(d)).toBe(true);
+    r.fail('boom');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await settled(r.done())).toBe(false);
   });
   it('never resolves done after a failure, and keeps the window', async () => {
     const s = stub();

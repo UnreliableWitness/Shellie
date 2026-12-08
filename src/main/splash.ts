@@ -4,12 +4,14 @@ import type { ColorScheme } from '../shared/theme';
 import { sleep } from './async';
 import { splashBackground } from './windowChrome';
 
-const SPLASH_MIN_MS = 1200;
+/**
+ * A splash that has painted stays at least this long, so it never flickers. It was 1.2 s until 2026-12-08: on a fast
+ * computer that minimum was most of the launch.
+ */
+const SPLASH_MIN_MS = 500;
 const SPLASH_FADE_MS = 200;
 /** Each step stays on screen at least this long: boot is faster than reading, so steps are queued and paced. */
 const SPLASH_STEP_MS = 350;
-/** Longest the handoff waits for the splash to show at all, so a splash that never paints cannot block boot. */
-export const SPLASH_CAP_MS = 8000;
 
 export type SplashWindowLike = {
   isDestroyed(): boolean;
@@ -21,9 +23,10 @@ export type SplashWindowLike = {
   once(event: 'ready-to-show' | 'closed', fn: () => void): void;
 };
 
-/** Reports boot steps to the splash window and gates the handoff on the minimum animation time. */
+/** Reports boot steps to the splash window and holds the handoff until a splash that painted was seen. */
 export class SplashReporter {
   private failed = false;
+  private shown = false;
   private pageReady = false;
   private queue: string[] = [];
   private pacing: ReturnType<typeof setTimeout> | null = null;
@@ -36,12 +39,7 @@ export class SplashReporter {
 
   constructor(
     private readonly win: SplashWindowLike | null,
-    opts: {
-      minMs?: number;
-      fadeMs?: number;
-      capMs?: number;
-      stepMs?: number;
-    } = {},
+    opts: { minMs?: number; fadeMs?: number; stepMs?: number } = {},
   ) {
     this.minMs = opts.minMs ?? SPLASH_MIN_MS;
     this.fadeMs = opts.fadeMs ?? SPLASH_FADE_MS;
@@ -53,15 +51,11 @@ export class SplashReporter {
       this.open();
       return;
     }
-    const cap = setTimeout(() => this.open(), opts.capMs ?? SPLASH_CAP_MS);
     win!.once('ready-to-show', () => {
-      clearTimeout(cap);
+      this.shown = true;
       setTimeout(() => this.open(), this.minMs);
     });
-    win!.once('closed', () => {
-      clearTimeout(cap);
-      this.open();
-    });
+    win!.once('closed', () => this.open());
     // ipcRenderer.on does not buffer: replay what was reported before the page listened.
     win!.webContents.once('did-finish-load', () => {
       this.pageReady = true;
@@ -109,8 +103,13 @@ export class SplashReporter {
     this.open();
   }
 
+  /**
+   * Called once the main window is ready. A splash that painted is held for its minimum time; one that has not
+   * painted yet is not waited for (the main window is shown instead of it).
+   */
   done(): Promise<void> {
-    return this.active ? this.gate : Promise.resolve();
+    if (this.failed) return this.gate;
+    return this.active && this.shown ? this.gate : Promise.resolve();
   }
 
   fadeOut(): Promise<void> {

@@ -1435,3 +1435,8 @@ export type ShellieApi = {
 };
 
 export const EVENT_PREFIX = 'shellie-event:';
+/**
+ * Answered by main once boot has every handler and store ready. The main window starts loading before that (its
+ * process and page are the slow part of a launch), so the preload holds every `invoke` until this one returns.
+ */
+export const BOOT_READY_CHANNEL = 'boot:ready';

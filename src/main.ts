@@ -24,7 +24,12 @@ import {
 } from 'electron';
 import started from 'electron-squirrel-startup';
 import iconUrl from '../assets/icon/png/256.png?inline';
-import { EVENT_PREFIX, type Events, type PendingUpdate } from './shared/ipc';
+import {
+  BOOT_READY_CHANNEL,
+  EVENT_PREFIX,
+  type Events,
+  type PendingUpdate,
+} from './shared/ipc';
 import {
   BRAIN_HOME_CONNECTION_ID,
   NEWER_SHELLIE,
@@ -259,6 +264,11 @@ import { applyProjectScopeMigration } from './main/migrate/projectScope';
 import { migrateOnboarding } from './main/onboardingMigration';
 import { createWhatsNew, seenAtBoot } from './main/releaseNotes';
 import { folderPaths, userDataOverride } from './main/paths';
+
+/** Process start to here (ms): Electron has started and the main bundle is loaded and evaluated. For `app.started`. */
+const entryMs = process.uptime() * 1000;
+/** Process start to Electron's `ready` (ms). */
+let appReadyMs = 0;
 
 /** Windows uninstall: the terminal host is stopped and its folder removed before Shellie quits (before-quit waits). */
 let uninstalling: Promise<void> | null = null;
@@ -701,6 +711,8 @@ async function boot(): Promise<void> {
         return null;
       });
   const migrationMs = performance.now() - migrationStart;
+  // Boot step timings (ms), measured around the real work, not the splash pacing.
+  const timings: Record<string, number> = {};
   const settings = new SettingsStore(path.join(userData, 'settings.json'));
   const settingsLoaded = await settings.load();
   // Before any window: the splash, the first frame and prefers-color-scheme all follow it.
@@ -709,6 +721,9 @@ async function boot(): Promise<void> {
     ? createSplashWindow(windowIcon, scheme())
     : null;
   if (splashWin) guardWindow(splashWin.webContents, isSplashPage, openLink);
+  splashWin?.once('ready-to-show', () => {
+    timings.splashMs = performance.now() - bootStart;
+  });
   const reporter = new SplashReporter(splashWin);
   ipcMain.on('splash:skip', (e) => {
     if (trustedSender(e, isSplashPage)) reporter.skip();
@@ -744,10 +759,7 @@ async function boot(): Promise<void> {
       return 'refused';
     });
   }
-  // Boot step timings (ms), measured around the real work, not the splash pacing.
-  const timings: Record<string, number> = {
-    settingsMs: performance.now() - bootStart,
-  };
+  timings.settingsMs = performance.now() - bootStart;
   let mark = performance.now();
   const lap = (key: string) => {
     const now = performance.now();
@@ -788,6 +800,33 @@ async function boot(): Promise<void> {
       { copied: migration.copied.length, ms: migrationMs },
     );
   lap('telemetryMs');
+  // The main window starts loading here, hidden, while the stores load below: starting its process and loading its
+  // page is the slowest part of a launch (1.7 s of a 2.1 s boot on Windows, median over two weeks of `app.started`),
+  // and boot used to begin it last. The page's calls wait in the preload for `boot:ready`; it gets no events and is
+  // not `mainWindow` until boot is ready for it.
+  let bootIsReady!: () => void;
+  const bootReady = new Promise<void>((resolve) => {
+    bootIsReady = resolve;
+  });
+  ipcMain.handle(BOOT_READY_CHANNEL, (e) => {
+    if (!trustedSender(e, isMainPage))
+      throw new Error('IPC from an untrusted page was rejected');
+    return bootReady;
+  });
+  const windowStart = performance.now();
+  const win = createWindow();
+  const pageLoaded = new Promise<void>((resolve) =>
+    win.webContents.once('did-finish-load', () => {
+      timings.loadMs = performance.now() - windowStart;
+      resolve();
+    }),
+  );
+  const pagePainted = new Promise<void>((resolve) =>
+    win.once('ready-to-show', () => {
+      timings.windowMs = performance.now() - windowStart;
+      resolve();
+    }),
+  );
   try {
     reporter.step('Loading tasks');
     const store = new TaskStore(path.join(userData, 'state.json'));
@@ -2048,7 +2087,7 @@ async function boot(): Promise<void> {
     reporter.step(
       `Checking Azure DevOps ${DOT} ${connections.list().length} connection(s)`,
     );
-    mainWindow = createWindow();
+    mainWindow = win;
     // System mode follows the OS live; a Settings change lands here too.
     nativeTheme.on('updated', () => {
       if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -2059,8 +2098,10 @@ async function boot(): Promise<void> {
           height: TITLE_BAR_HEIGHT,
         });
     });
-    const win = mainWindow;
-    win.webContents.once('did-finish-load', () => {
+    // From here the page's calls are answered: every handler is registered and the terminals are picked up.
+    timings.gateMs = performance.now() - bootStart;
+    bootIsReady();
+    void pageLoaded.then(() => {
       budget.start();
       ledger.start();
       sender.start();
@@ -2202,22 +2243,15 @@ async function boot(): Promise<void> {
       for (const message of warnings)
         if (message) broadcast('notice', { level: 'warn', message });
     });
-    await Promise.all([
-      new Promise<void>((r) =>
-        win.once('ready-to-show', () => {
-          lap('windowMs');
-          timings.readyMs = performance.now() - bootStart;
-          r();
-        }),
-      ),
-      reporter.done(),
-    ]);
-    reporter.step('Ready');
-    await reporter.fadeOut();
+    await pagePainted;
+    timings.readyMs = performance.now() - bootStart;
+    // A splash that painted is held for its minimum; one that has not painted yet is not waited for.
+    await reporter.done();
+    // The main window fades in over the splash while the splash fades out, instead of one after the other.
     revealMain(win);
     booting = false;
-    reporter.close();
     splashWin = null;
+    void reporter.fadeOut().then(() => reporter.close());
     telemetry.event(
       'app.started',
       {
@@ -2229,7 +2263,10 @@ async function boot(): Promise<void> {
       },
       {
         ...timings,
-        // From process start to the main window shown (includes splash pacing).
+        // Process start to the main bundle evaluated, and to Electron's `ready` (boot starts right after).
+        entryMs,
+        appReadyMs,
+        // From process start to the main window shown (includes the splash's minimum).
         visibleMs: process.uptime() * 1000,
       },
     );
@@ -2281,6 +2318,8 @@ async function boot(): Promise<void> {
     powerMonitor.on('resume', () => updates?.wake());
     powerMonitor.on('unlock-screen', () => updates?.wake());
   } catch (e) {
+    // The hidden main window never opens on a half-booted app.
+    if (!win.isDestroyed()) win.destroy();
     const message = errorMessage(e);
     telemetry.exception(e, { source: 'boot' }, 'critical');
     console.error(e);
@@ -2382,6 +2421,7 @@ if (process.env.SHELLIE_SMOKE === '1') {
   app
     .whenReady()
     .then(() => {
+      appReadyMs = process.uptime() * 1000;
       // Packaged macOS builds get the icon from the bundle; in dev the Dock shows Electron's.
       if (process.platform === 'darwin' && !app.isPackaged)
         app.dock?.setIcon(icon);
