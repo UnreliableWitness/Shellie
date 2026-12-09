@@ -630,10 +630,10 @@ export function createBrainHandlers(
     if (!b) throw new Error(`Unknown brain ${id}`);
     return b;
   };
-  /** Scrubs one value; a failure says what to do and nothing of the value (an error may hold a path named after it). */
-  const scrubOrSay = async (dir: string, value: string) => {
+  /** Scrubs the values in one pass; a failure says what to do and nothing of a value (an error may hold a path named after it). */
+  const scrubOrSay = async (dir: string, values: string[]) => {
     try {
-      return await scrubBrain(d.git, dir, value);
+      return await scrubBrain(d.git, dir, values);
     } catch (e) {
       console.error('[brain] scrub failed', e instanceof Error ? e.name : '');
       throw new Error(
@@ -1241,7 +1241,7 @@ export function createBrainHandlers(
     'brain:scrub': async (id, value) => {
       const b = brainOf(id);
       if (d.runner.running(id)) throw new Error(BUSY);
-      const r = await scrubOrSay(b.path, value);
+      const r = await scrubOrSay(b.path, [value]);
       await afterScrub(id);
       return r;
     },
@@ -1258,14 +1258,14 @@ export function createBrainHandlers(
           .catch(() => '');
         for (const v of secretValues(text)) values.add(v);
       }
-      const found = [...values]
-        .filter((v) => v.trim().length >= SCRUB_MIN_LENGTH)
-        .sort((a, c) => c.length - a.length);
-      let changedFiles = 0;
-      for (const v of found)
-        changedFiles += (await scrubOrSay(b.path, v)).files;
-      if (found.length) await afterScrub(id);
-      return { values: found.length, files: changedFiles };
+      const found = [...values].filter(
+        (v) => v.trim().length >= SCRUB_MIN_LENGTH,
+      );
+      if (!found.length) return { values: 0, files: 0 };
+      // One pass and one commit for all of them; a file two values touched counts once.
+      const r = await scrubOrSay(b.path, found);
+      await afterScrub(id);
+      return { values: found.length, files: r.files };
     },
     'brain:verify': async (id, page) => {
       const b = brainOf(id);
