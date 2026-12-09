@@ -155,6 +155,36 @@ describe('GitClient', () => {
     expect(gitSamples()).toEqual([['branch show-current', 'ok', 1]]);
   });
 
+  it('summary on a detached HEAD in a folder that is gone gives HEAD and records no failed git.ms', async () => {
+    const repo = makeRepo();
+    const gone = path.join(repo, 'gone');
+    const c = new GitClient();
+    const real = c.run.bind(c);
+    const spy = vi
+      .spyOn(c, 'run')
+      .mockImplementation(async (cwd, args, opts) => {
+        if (args.includes('status')) return '## HEAD (no branch)\n';
+        if (args.includes('rev-list')) return '0\n';
+        return real(cwd, args, opts);
+      });
+    gitSamples();
+    expect((await c.summary(gone, 'main')).branch).toBe('HEAD');
+    expect(gitSamples()).toEqual([['branch show-current', 'ok', 1]]);
+    spy.mockRestore();
+  });
+
+  it('deleteBranch on a branch that is gone runs no branch -D and resolves', async () => {
+    const repo = makeRepo();
+    const c = new GitClient();
+    const spy = vi.spyOn(c, 'run');
+    await expect(c.deleteBranch(repo, 'never-made')).resolves.toBeUndefined();
+    expect(spy.mock.calls.some(([, args]) => args.includes('-D'))).toBe(false);
+    git(repo, 'branch', 'made');
+    await c.deleteBranch(repo, 'made');
+    expect(await c.branchExists(repo, 'made')).toBe(false);
+    spy.mockRestore();
+  });
+
   it('finds the toplevel and returns null outside a repo', async () => {
     const repo = makeRepo();
     expect(await client.toplevel(repo)).toBe(repo);
