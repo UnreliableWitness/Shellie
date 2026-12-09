@@ -1705,7 +1705,7 @@ export function createHandlers(s: Services): Handlers {
 
   /**
    * Spawns at once (no await), so a caller holding a task claim keeps it only for the spawn itself. The returned
-   * promise rejects when the pty host could not start the process; callers await it after the claim.
+   * promise rejects when the terminal host could not start the process; callers await it after the claim.
    */
   const startTerminal = (
     task: Task,

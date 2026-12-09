@@ -1,8 +1,11 @@
 import { EventEmitter } from 'node:events';
 import type { ColorScheme } from '../../shared/theme';
 import { withTimeout } from '../async';
-import type { PtyHost, PtyListeners, PtyProcess } from '../ptyHost/client';
-import type { TerminalHostClient } from '../terminalHost/client';
+import type {
+  PtyListeners,
+  PtyProcess,
+  TerminalHost,
+} from '../terminalHost/client';
 import type { HostTerminal, TerminalMeta } from '../terminalHost/protocol';
 
 /** Defined with the terminal host's protocol, which keeps it to restore the terminal after a restart. */
@@ -107,12 +110,11 @@ export class TerminalManager extends EventEmitter<{
   private filter: OutputFilter | null = null;
 
   /**
-   * `host` starts the ptys: the pty host's utility process in the app, so a slow spawn never blocks main (#271); the
-   * terminal host can also hand over the terminals it kept running while the app restarted.
+   * `host` starts the ptys: the terminal host, a separate process, so a slow spawn never blocks main (#271); it also
+   * hands over the terminals it kept running while the app restarted.
    */
   constructor(
-    private readonly host: PtyHost &
-      Partial<Pick<TerminalHostClient, 'attach' | 'detach'>>,
+    private readonly host: TerminalHost,
     o: { killWaitMs?: number; now?: () => number; flushMs?: number } = {},
   ) {
     super();
@@ -195,8 +197,6 @@ export class TerminalManager extends EventEmitter<{
     const options = t.meta;
     if (this.entries.has(options.id))
       throw new Error(`Terminal ${options.id} already exists`);
-    if (!this.host.attach)
-      throw new Error('This host cannot hand over terminals');
     let exitResolve = () => {};
     const exit = new Promise<void>((r) => {
       exitResolve = r;
@@ -240,7 +240,7 @@ export class TerminalManager extends EventEmitter<{
   detachAll(): void {
     for (const e of this.entries.values()) clearTimeout(e.flushTimer);
     this.entries.clear();
-    this.host.detach?.();
+    this.host.detach();
   }
 
   /**

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { PtyListeners, PtyProcess } from '../ptyHost/client';
 import { TerminalManager } from '../services/TerminalManager';
+import type { PtyListeners, PtyProcess } from './client';
 import type { HostTerminal } from './protocol';
 import { claimTerminals, reattach, type ReattachClient } from './reattach';
 

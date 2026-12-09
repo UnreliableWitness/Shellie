@@ -9,9 +9,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { IPty } from 'node-pty';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PtyModule } from '../ptyHost/host';
 import { hostFiles } from './endpoint';
-import { createTerminalHost } from './host';
+import { createTerminalHost, type PtyModule } from './host';
 import { TERMINAL_HOST_VERSION } from './protocol';
 import {
   createQuitFlow,
