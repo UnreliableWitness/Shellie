@@ -1375,8 +1375,6 @@ export type Events = {
   };
   /** Where Shellie's GitHub sign-in is: waiting for the person, done, or how it ended. */
   'brain:githubSignIn': GithubSignInState;
-  /** What a running brain job's agent is doing (its steps so far), at most once a second per job; never kept. */
-  'brain:jobProgress': { brainId: string; jobId: string } & AskProgress;
   /** A `shellie://join?…` link was opened (macOS open-url, Windows argv); the renderer shows the join screen. */
   'brain:openJoin': { link: string };
   /** A dream started or ended, or what dreams remember or wait for changed; the renderer fetches `dream:get` again. */
@@ -1387,7 +1385,8 @@ export type Events = {
   'bot:changed': Record<string, never>;
   /**
    * What the agent of a running ask is doing: its steps so far and, where the agent says, the answer as far as it
-   * is written. `key` is `brainAskKey(taskId)` or `dreamAskKey(repoId)`. At most four a second per run; never kept.
+   * is written. `key` is `brainAskKey(taskId)` or `dreamAskKey(repoId)`, at most four a second per run; or
+   * `brainJobKey(jobId)` for a running brain job (its steps, no text), at most once a second. Never kept by main.
    */
   'ask:progress': { key: string } & AskProgress;
   /** A dream's ask ended: the renderer says so when nobody was looking, and sends the ask that waited for it. */

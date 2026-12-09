@@ -2,7 +2,11 @@ import { create } from 'zustand';
 import { errorMessage } from '../shared/errors';
 import type { AttentionSnapshot } from '../shared/attention';
 import type { SourceType } from '../shared/brain';
-import { brainAskKey, type AskProgress } from '../shared/askProgress';
+import {
+  brainAskKey,
+  brainJobKey,
+  type AskProgress,
+} from '../shared/askProgress';
 import {
   askOwner,
   withQuote,
@@ -327,10 +331,13 @@ export type Store = {
   stopBrainAsk(taskId: string): void;
   /**
    * What the agent of each running ask is doing (`ask:progress`), by `brainAskKey` or `dreamAskKey`. Main sends an
-   * empty one when a run starts, so what an earlier run left is never shown for the next.
+   * empty one when a run starts, so what an earlier run left is never shown for the next. Running brain jobs are here
+   * too, by `brainJobKey`, until `dropJobProgress` sees them ended.
    */
   askProgress: Record<string, AskProgress>;
   setAskProgress(key: string, p: AskProgress): void;
+  /** Forgets the steps of these brain jobs (they are no longer running). */
+  dropJobProgress(jobIds: string[]): void;
   setBrainAskOpen(taskId: string, open: boolean): void;
   /** A document a terminal link asked the Docs tab to open; the nonce makes repeats count. */
   docTarget: Record<
@@ -888,6 +895,18 @@ export const useStore = create<Store>((set, get) => ({
   askProgress: {},
   setAskProgress: (key, p) =>
     set((s) => ({ askProgress: { ...s.askProgress, [key]: p } })),
+  dropJobProgress: (jobIds) => {
+    const keys = jobIds
+      .map(brainJobKey)
+      .filter((k) => get().askProgress[k] !== undefined);
+    // Nothing to drop: the same state, so no component renders again.
+    if (keys.length === 0) return;
+    set((s) => {
+      const rest = { ...s.askProgress };
+      for (const k of keys) delete rest[k];
+      return { askProgress: rest };
+    });
+  },
   askBrain: async (taskId, brainId, question, via, replaceId, quote) => {
     const q = question.trim();
     const all = get().brainAsksByTask[taskId] ?? [];

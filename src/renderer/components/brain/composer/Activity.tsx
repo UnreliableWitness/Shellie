@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { brainJobKey } from '../../../../shared/askProgress';
 import {
   isBookJob,
   type BrainPageRow,
@@ -10,7 +11,7 @@ import type { TerminalDef } from '../../../../shared/types';
 import { api, tryInvoke } from '../../../api';
 import { useStore } from '../../../store';
 import { openBrainTerminal, trackBrain } from '../brainActions';
-import { stepCount, useJobProgress } from '../jobProgress';
+import { stepCount } from '../jobProgress';
 import { writeLabel } from '../longReads';
 import { pagesChangedBy } from '../recent';
 import { activityRows, type ActivityRow } from './activityRows';
@@ -295,9 +296,7 @@ function ActivityLine({
             <span className="muted small"> · {modelLabel(job.model)}</span>
           )}
         </span>
-        {job?.status === 'running' && (
-          <LiveStep brainId={brain.id} jobId={job.id} />
-        )}
+        {job?.status === 'running' && <LiveStep jobId={job.id} />}
         {failed && reason && (
           <span className="brain-error small">{reason.text}</span>
         )}
@@ -360,8 +359,8 @@ function ActivityLine({
 }
 
 /** The newest step of a running job's agent, and how many it took so far. */
-function LiveStep({ brainId, jobId }: { brainId: string; jobId: string }) {
-  const p = useJobProgress(brainId).get(jobId);
+function LiveStep({ jobId }: { jobId: string }) {
+  const p = useStore((s) => s.askProgress[brainJobKey(jobId)]);
   const last = p?.steps.at(-1);
   if (!p || !last) return null;
   return (
