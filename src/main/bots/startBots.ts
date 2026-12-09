@@ -5,6 +5,7 @@ import {
   blocksOf,
   botAgentOf,
   botsOf,
+  botsPlace,
   claudeModelOf,
   computerLimitOf,
   type BotsAll,
@@ -444,6 +445,21 @@ export async function startBots(d: StartBotsDeps): Promise<
         acceptedSince: { ...since, ...s.acceptedSince },
       }));
     },
+    notePlace: async (project, place) => {
+      await d.settings.updateBotsOf(project, (s) => ({
+        ...s,
+        onFor: s.onFor ?? place,
+      }));
+    },
+    forgetSwitchOn: async (project) => {
+      await d.settings.updateBotsOf(project, (s) => ({
+        ...s,
+        enabled: false,
+        accepted: {},
+        acceptedSince: {},
+        onFor: null,
+      }));
+    },
     store: d.store,
     project: (project) => {
       const conn = connection(project);
@@ -451,6 +467,7 @@ export async function startBots(d: StartBotsDeps): Promise<
         ? {
             adoProject: conn.project,
             brainDir: d.brainOf(project)?.dir ?? null,
+            place: botsPlace(conn),
           }
         : null;
     },

@@ -312,6 +312,8 @@ describe('switching on', () => {
       enabled: true,
       paused: false,
       accepted: { triage: botGrant('triage') },
+      // What they were switched on for: this organization and project, and no other the connection points at later.
+      onFor: 'https://dev.azure.com/acme/shellie',
     });
     expect(
       JSON.parse(fs.readFileSync(path.join(brain!, 'brain/bots.json'), 'utf8'))

@@ -20,6 +20,7 @@ import {
   newBotId,
   starterBlocks,
   botsOf,
+  botsPlace,
   claudeModelOf,
   computerLimitOf,
   isBotModel,
@@ -1076,6 +1077,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         ...s,
         enabled: true,
         paused: false,
+        onFor: botsPlace(c),
         accepted: {
           ...s.accepted,
           ...Object.fromEntries(ticked.map((b) => [b.id, botGrant(b)])),

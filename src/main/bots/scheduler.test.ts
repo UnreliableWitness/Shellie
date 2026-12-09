@@ -191,13 +191,15 @@ let runOrder: string[];
 let noted: { project: string; since: Record<string, string> }[];
 let tick: () => Promise<void>;
 let tickMs: number;
+/** The organization and project the connection points at now. */
+let place: string;
 
 const item = (id: number) => ({ id }) as BotItem;
 const start = (over: Partial<BotSchedulerDeps> = {}) =>
   startBotScheduler({
     settings: () => ({ projects: settings }),
     store,
-    project: () => ({ adoProject: 'Shellie', brainDir: '/brain' }),
+    project: () => ({ adoProject: 'Shellie', brainDir: '/brain', place }),
     listBots: async () => pages,
     tracker: () => ({
       botCandidates: async (_p, since, exclude = [], tags) => {
@@ -290,6 +292,18 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
       return () => undefined;
     },
     changed: () => undefined,
+    notePlace: async (project, onFor) => {
+      settings[project] = { ...settings[project], onFor };
+    },
+    forgetSwitchOn: async (project) => {
+      settings[project] = {
+        ...settings[project],
+        enabled: false,
+        accepted: {},
+        acceptedSince: {},
+        onFor: null,
+      };
+    },
     noteSince: async (project, since) => {
       noted.push({ project, since });
       settings[project] = {
@@ -335,6 +349,7 @@ beforeEach(async () => {
     dream: false,
   };
   lookFails = null;
+  place = 'https://dev.azure.com/org/shellie';
   noted = [];
   runOrder = [];
 });
@@ -635,6 +650,35 @@ describe('the bot scheduler', () => {
     expect(store.setup('c1').off).toBe(WRONG_MODEL);
     await tick();
     expect(s.status('c1').wait).toBe('switched-off');
+  });
+  it('bots switched on before the place was kept carry on, and the place is kept', async () => {
+    candidates = [7];
+    start();
+    await tick();
+    expect(jobs.map((j) => j.itemId)).toEqual([7]);
+    expect(settings.c1.onFor).toBe(place);
+  });
+  it('a connection that now points at another project runs nothing until bots are switched on for it', async () => {
+    settings.c1 = { ...settings.c1, onFor: place };
+    place = 'https://dev.azure.com/org/another';
+    candidates = [7];
+    const s = start();
+    await tick();
+    expect(jobs).toEqual([]);
+    expect(looks).toEqual([]);
+    expect(released).toEqual([]);
+    expect(settings.c1).toMatchObject({
+      enabled: false,
+      accepted: {},
+      acceptedSince: {},
+      onFor: null,
+    });
+    expect(s.status('c1').wait).toBe('off');
+    // Pointing back does not bring them on again: only a switch-on does.
+    place = 'https://dev.azure.com/org/shellie';
+    now += LOOK_MS;
+    await tick();
+    expect(jobs).toEqual([]);
   });
   it('an item failure is not counted against the project', async () => {
     candidates = [7];

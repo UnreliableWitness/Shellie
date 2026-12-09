@@ -7,6 +7,7 @@ import {
   BotsAllSchema,
   botGrant,
   botsOf,
+  botsPlace,
   defaultBots,
   parseBotPage,
   renderBotPage,
@@ -172,8 +173,34 @@ describe('bot settings', () => {
       mainsOnly: true,
       accepted: {},
       acceptedSince: {},
+      onFor: null,
     });
     expect(botsOf({ projects: {} }, 'c1')).toEqual(defaultBots());
+  });
+  it('a project has one name whatever its spelling, and another project or organization another', () => {
+    const a = botsPlace({
+      organizationUrl: 'https://dev.azure.com/Acme/',
+      project: ' Shellie ',
+    });
+    expect(a).toBe('https://dev.azure.com/acme/shellie');
+    expect(
+      botsPlace({
+        organizationUrl: 'https://dev.azure.com/acme',
+        project: 'shellie',
+      }),
+    ).toBe(a);
+    expect(
+      botsPlace({
+        organizationUrl: 'https://dev.azure.com/acme',
+        project: 'Other',
+      }),
+    ).not.toBe(a);
+    expect(
+      botsPlace({
+        organizationUrl: 'https://dev.azure.com/other',
+        project: 'Shellie',
+      }),
+    ).not.toBe(a);
   });
   it('a bots block that does not parse loads as off and the rest of the settings load', () => {
     const s = AppSettingsSchema.parse({
