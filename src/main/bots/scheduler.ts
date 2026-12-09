@@ -100,9 +100,12 @@ export type BotSchedulerDeps = {
   settings: () => BotsAll;
   store: BotStore;
   /** The project behind a connection id; null when the connection is gone. `brainDir` null: no brain. */
-  project: (
-    connectionId: string,
-  ) => { adoProject: string; brainDir: string | null } | null;
+  project: (connectionId: string) => {
+    adoProject: string;
+    brainDir: string | null;
+    /** The organization and project the connection points at now (`botsPlace`). */
+    place: string;
+  } | null;
   listBots: (brainDir: string) => Promise<BotPageRead[]>;
   /** Whether the brain holds a pause for the whole team. */
   teamPaused?: (brainDir: string) => Promise<boolean>;
@@ -171,6 +174,10 @@ export type BotSchedulerDeps = {
   changed: () => void;
   /** Records, per bot, the `since` the colleague accepted (`BotsSettings.acceptedSince`). */
   noteSince: (project: string, since: Record<string, string>) => Promise<void>;
+  /** Records the place bots were switched on for (`BotsSettings.onFor`), for a switch-on from before it was kept. */
+  notePlace: (project: string, place: string) => Promise<void>;
+  /** Takes the switch-on and every tick back: the connection points at another project than they were given for. */
+  forgetSwitchOn: (project: string) => Promise<void>;
 };
 
 type Queued = { itemId: number; takeOver: boolean; botId: string };
@@ -348,6 +355,18 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       setStatus(project, { wait: 'off', broken: [] });
       return false;
     }
+    // Bots are on for the project the colleague switched them on for. A connection saved with another organization
+    // or project keeps its id, and with it these settings: nothing runs there until bots are switched on for it.
+    if (read.enabled && read.onFor !== null && read.onFor !== info.place) {
+      await d.forgetSwitchOn(project);
+      queues.delete(project);
+      released.delete(project);
+      setStatus(project, { wait: 'off', broken: [] });
+      d.changed();
+      return false;
+    }
+    if (read.enabled && read.onFor === null)
+      await d.notePlace(project, info.place);
     // A bot accepted before Shellie kept the since it was accepted with: its since as it is now, recorded once and
     // without a tick. From then on a since moved earlier waits for one.
     let s = read;

@@ -1608,7 +1608,10 @@ async function boot(): Promise<void> {
       askEnded: (e) => broadcast('ask:ended', e),
       event: (name, props) => telemetry.event(name, props),
     });
-    const botTrackers = new TrackerRegistry(connections, timedFetch(telemetry));
+    // One registry for the app and its bots: saving or removing a connection drops its client for both. With a
+    // registry of their own the bots kept asking the organization a connection pointed at before it was saved.
+    const trackers = new TrackerRegistry(connections, timedFetch(telemetry));
+    const botTrackers = trackers;
     // The project's team members, for the failed-build bots: read at most once an hour, shared by looks and tries.
     const botMemberCache = memberCache(Date.now);
     const botTeamMembers = (connectionId: string) =>
@@ -1811,7 +1814,7 @@ async function boot(): Promise<void> {
       finishFlushMs: 2500,
       connections,
       secrets,
-      trackers: new TrackerRegistry(connections, timedFetch(telemetry)),
+      trackers,
       telemetry,
       rememberSensitive: (values) => {
         for (const v of values) learned.add(v);

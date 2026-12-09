@@ -682,6 +682,13 @@ export const BotsSettingsSchema = z.object({
    * accepted before this was kept is recorded as it is at the next look (`unrecordedSince`).
    */
   acceptedSince: z.record(z.string(), z.string()).default({}),
+  /**
+   * The organization and project the bots were switched on for (`botsPlace`). The settings are kept under the
+   * connection's id, and a connection can be saved with another organization or project: a switch-on is for the
+   * project the colleague read it for, never for the one the connection points at later. Null from before it was
+   * kept: recorded at the next check.
+   */
+  onFor: z.string().nullable().default(null),
 });
 export type BotsSettings = z.infer<typeof BotsSettingsSchema>;
 export type BotLimit = DreamLimit;
@@ -706,6 +713,12 @@ export const defaultBotsAll = (): BotsAll => ({ projects: {} });
 /** This computer's limit for all projects; a settings block from before it was kept has the default. */
 export const computerLimitOf = (all: Partial<BotsAll>): number =>
   all.computerLimit ?? COMPUTER_LIMIT_DEFAULT;
+/** One name for an Azure DevOps project across spellings: its organization's address and its own name, in lower case. */
+export const botsPlace = (c: {
+  organizationUrl: string;
+  project: string;
+}): string =>
+  `${c.organizationUrl.trim().replace(/\/+$/, '')}/${c.project.trim()}`.toLowerCase();
 export const botsOf = (all: BotsAll, connectionId: string): BotsSettings =>
   all.projects[connectionId] ?? defaultBots();
 

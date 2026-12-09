@@ -204,7 +204,11 @@ describe('two computers, one Azure DevOps', () => {
       startBotScheduler({
         settings: () => ({ projects: { c1: settings } }),
         store: c.store,
-        project: () => ({ adoProject: 'Shellie', brainDir: '/brain' }),
+        project: () => ({
+          adoProject: 'Shellie',
+          brainDir: '/brain',
+          place: 'org/shellie',
+        }),
         listBots: async () => [{ ok: true, bot }],
         tracker: () => c.tracker,
         keeper: async () => ({ outcome: 'lost-claim', runId: null }),
@@ -232,6 +236,8 @@ describe('two computers, one Azure DevOps', () => {
         },
         changed: () => undefined,
         noteSince: async () => undefined,
+        notePlace: async () => undefined,
+        forgetSwitchOn: async () => undefined,
       });
       return { ...c, tick: () => tick() };
     };
