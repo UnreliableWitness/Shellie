@@ -8,7 +8,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { DreamRepoState } from '../../shared/dreams';
 import { sessionDigest } from '../brain/sessionDigest';
-import { CODE_TOTAL_MAX, renderCode, type TaskCode } from './taskCode';
+import {
+  CODE_TOTAL_MAX,
+  renderCode,
+  type TaskCode,
+  type TaskMerge,
+} from './taskCode';
 import type { TurnAt } from '../sessions/claudeTranscript';
 
 export type TaskSessions = {
@@ -18,13 +23,15 @@ export type TaskSessions = {
   createdAt: string;
   agents: ('claude' | 'opencode')[];
   sessions: TurnAt[][];
-  /** What the task merged into the repo's PR target; null when unmerged or the repo's brain tick is off. */
-  code: TaskCode | null;
+  /** Where the task merged into the repo's PR target; null when unmerged or the repo's brain tick is off. */
+  merge: TaskMerge | null;
 };
 /** What a dream may change: the repo's rules, the project's brain, or both. */
 export type DreamMode = 'both' | 'brain-only' | 'repo-only';
 export type Material = {
   tasks: (TaskSessions & {
+    /** The merged code, read for the picked tasks only (`readMaterialCode`); null until then or when unmerged. */
+    code: TaskCode | null;
     newSince: number | null;
     /** Why the task is read: developer turns not seen before, a merge not seen before. */
     why: ('turns' | 'merged')[];
@@ -89,7 +96,8 @@ export function pickMaterial(
       why.push('turns');
     if (
       o.brain &&
-      (o.catchUp || (t.code !== null && o.merged[t.taskId] !== t.code.mergeSha))
+      (o.catchUp ||
+        (t.merge !== null && o.merged[t.taskId] !== t.merge.mergeSha))
     )
       why.push('merged');
     if (why.length === 0) continue;
@@ -108,12 +116,13 @@ export function pickMaterial(
     // A brain-only dream has not read the rules side: new turns stay material for a later repo dream.
     if (mode !== 'brain-only' || !p.why.includes('turns'))
       marks[p.t.taskId] = p.last;
-    if (p.why.includes('merged') && p.t.code)
-      mergedMarks[p.t.taskId] = p.t.code.mergeSha;
+    if (p.why.includes('merged') && p.t.merge)
+      mergedMarks[p.t.taskId] = p.t.merge.mergeSha;
   }
   return {
     tasks: top.map((p) => ({
       ...p.t,
+      code: null,
       newSince: covered[p.t.taskId] ?? null,
       why: p.why,
     })),
@@ -121,6 +130,21 @@ export function pickMaterial(
     mode,
     mergedMarks,
   };
+}
+
+/**
+ * Reads the merged code of the picked tasks (at most `MAX_DREAM_TASKS`), not of every task looked at. A task whose
+ * code cannot be read is written without it, and its merge is not marked as dreamt.
+ */
+export async function readMaterialCode(
+  m: Material,
+  read: (merge: TaskMerge) => Promise<TaskCode>,
+): Promise<void> {
+  for (const t of m.tasks) {
+    if (!t.merge) continue;
+    t.code = await read(t.merge).catch(() => null);
+    if (!t.code) delete m.mergedMarks[t.taskId];
+  }
 }
 
 /** Names Windows reserves, with or without an extension. */

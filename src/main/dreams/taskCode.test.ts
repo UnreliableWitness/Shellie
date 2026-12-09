@@ -9,7 +9,13 @@ import {
   makeRepo,
 } from '../test-helpers/gitRepo';
 import { unattendedConfig } from './dreamGit';
-import { CODE_TASK_MAX, mergedCode, renderCode } from './taskCode';
+import {
+  CODE_TASK_MAX,
+  mergedCode,
+  mergeOf,
+  readCode,
+  renderCode,
+} from './taskCode';
 
 const gc = new GitClient();
 afterEach(cleanupTempRepos);
@@ -154,6 +160,108 @@ describe('mergedCode', () => {
     expect(code?.diff).not.toContain('package-lock.json');
     expect(code?.diff).not.toContain('blob.bin');
     expect(code?.diff).toContain('+export {};');
+  });
+});
+
+describe('mergeOf', () => {
+  /** The real git, with every call's arguments kept. */
+  const recording = () => {
+    const calls: string[][] = [];
+    return {
+      calls,
+      run: (cwd: string, args: string[], opts?: { timeoutMs?: number }) => {
+        calls.push(args);
+        return gc.run(cwd, args, opts);
+      },
+    };
+  };
+  /** Reads a commit list or a diff: what only `readCode` may do. */
+  const readsCode = (calls: string[][]) =>
+    calls.some(
+      (a) => a.includes('diff') || a.includes('--format=%H%x00%cI%x00%s'),
+    );
+  /** Lists the target's whole first-parent line: a rev-list with no range. */
+  const wholeLine = (calls: string[][]) =>
+    calls.some(
+      (a) =>
+        a.includes('rev-list') &&
+        a.includes('--first-parent') &&
+        !a.some((x) => x.includes('..')),
+    );
+
+  it('gives the merge of a merge commit, a fast-forward, a Merged PR subject and a rebase, reading no code', async () => {
+    const cases: [string, (repo: string) => { want: string; extra: object }][] =
+      [
+        [
+          'merge commit',
+          (repo) => {
+            const base = taskBranch(repo);
+            commitFile(repo, 'c.txt', 'other\n', 'main moves');
+            git(repo, 'merge', '-q', '--no-ff', '-m', 'Merge task', 'task/1');
+            commitFile(repo, 'later.txt', 'x\n', 'later');
+            return { want: head(repo, 'HEAD~1'), extra: { baseSha: base } };
+          },
+        ],
+        [
+          'fast-forward, main moved on',
+          (repo) => {
+            taskBranch(repo);
+            git(repo, 'merge', '-q', '--ff-only', 'task/1');
+            commitFile(repo, 'later.txt', 'x\n', 'later');
+            return { want: head(repo, 'task/1'), extra: {} };
+          },
+        ],
+        [
+          'fast-forward at the tip',
+          (repo) => {
+            taskBranch(repo);
+            git(repo, 'merge', '-q', '--ff-only', 'task/1');
+            return { want: head(repo, 'task/1'), extra: {} };
+          },
+        ],
+        [
+          'Merged PR subject',
+          (repo) => {
+            taskBranch(repo);
+            git(repo, 'branch', '-D', 'task/1');
+            commitFile(repo, 'sq.txt', 'squashed\n', 'Merged PR 42: add');
+            commitFile(repo, 'later.txt', 'x\n', 'later');
+            return { want: head(repo, 'HEAD~1'), extra: { prId: 42 } };
+          },
+        ],
+        [
+          'rebase',
+          (repo) => {
+            const base = taskBranch(repo);
+            commitFile(repo, 'c.txt', 'other\n', 'main moves');
+            git(repo, 'cherry-pick', `${base}..task/1`);
+            const copy = head(repo);
+            commitFile(repo, 'later.txt', 'x\n', 'later');
+            return { want: copy, extra: {} };
+          },
+        ],
+      ];
+    for (const [name, make] of cases) {
+      const repo = makeRepo();
+      const { want, extra } = make(repo);
+      const g = recording();
+      const merge = await mergeOf(g, repo, o(repo, extra));
+      expect(merge?.mergeSha, name).toBe(want);
+      expect(readsCode(g.calls), name).toBe(false);
+      expect(wholeLine(g.calls), name).toBe(false);
+      // The combined read gives the same merge and the code of that range.
+      const code = await mergedCode(gc, repo, o(repo, extra));
+      expect(code?.mergeSha, name).toBe(want);
+      expect(code, name).toEqual(
+        await readCode(gc, repo, o(repo).config, merge!),
+      );
+    }
+  });
+
+  it('is null for an unmerged branch', async () => {
+    const repo = makeRepo();
+    taskBranch(repo);
+    expect(await mergeOf(gc, repo, o(repo))).toBeNull();
   });
 });
 

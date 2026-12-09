@@ -35,15 +35,27 @@ const DIFF_EXCLUDES = [
 ].map((p) => `:(exclude,glob)${p}`);
 
 type Git = Pick<GitClient, 'run'>;
+type Run = (args: string[]) => Promise<string>;
+
+/** Where a task merged into the target: its merge commit, and the range of the task's commits (`a..b`). */
+export type TaskMerge = { mergeSha: string; range: string };
+
+const runIn =
+  (git: Git, repoPath: string, config: string[]): Run =>
+  (args) =>
+    git.run(repoPath, [...configFlags(config), ...args], {
+      timeoutMs: TIMEOUT_MS,
+    });
 
 /**
- * The merged code of the task, or null when it is not merged into `targetRef`. A branch tip (local, else origin's)
+ * Where the task merged into `targetRef`, or null when it is not merged there. A branch tip (local, else origin's)
  * that is an ancestor of the target is merged (a merge commit or a fast-forward); else a `prId` finds the newest
  * commit on the target whose subject starts `Merged PR <prId>:` (Azure DevOps' merge and squash subject); else the
  * task's commits are looked for on the target by their patch ids (a rebase and fast-forward made new commits with
- * the same changes and no merge commit).
+ * the same changes and no merge commit). Reads no commit list, stat or diff: `readCode` does, for the tasks a dream
+ * writes.
  */
-export async function mergedCode(
+export async function mergeOf(
   git: Git,
   repoPath: string,
   o: {
@@ -53,10 +65,8 @@ export async function mergedCode(
     prId: number | null;
     config: string[];
   },
-): Promise<TaskCode | null> {
-  const c = configFlags(o.config);
-  const run = (args: string[]) =>
-    git.run(repoPath, [...c, ...args], { timeoutMs: TIMEOUT_MS });
+): Promise<TaskMerge | null> {
+  const run = runIn(git, repoPath, o.config);
   const attempt = async (args: string[]): Promise<string | null> => {
     try {
       return await run(args);
@@ -79,23 +89,27 @@ export async function mergedCode(
     tip &&
     (await attempt(['merge-base', '--is-ancestor', tip, target])) !== null
   ) {
-    const line = (await run(['rev-list', '--first-parent', target]))
+    const first = (
+      await run([
+        'rev-list',
+        '--first-parent',
+        '--ancestry-path',
+        '--reverse',
+        `${tip}..${target}`,
+      ])
+    )
       .split('\n')
-      .filter(Boolean);
-    // A fast-forward put the tip itself on the target; else the first merge that took it in.
-    const mergeSha = line.includes(tip)
-      ? tip
-      : ((
-          await run([
-            'rev-list',
-            '--first-parent',
-            '--ancestry-path',
-            '--reverse',
-            `${tip}..${target}`,
-          ])
-        )
-          .split('\n')
-          .find(Boolean) ?? null);
+      .find(Boolean);
+    // A fast-forward put the tip itself on the target (it is the target, or the first commit after it on the line
+    // has it as first parent); else that first commit is the merge that took it in.
+    const mergeSha =
+      first === undefined
+        ? tip === target
+          ? tip
+          : null
+        : (await resolve(`${first}^1`)) === tip
+          ? tip
+          : first;
     // Without a recorded base: where the branch left the line before the merge (a fast-forward leaves only its tip).
     const base =
       o.baseSha ??
@@ -103,9 +117,13 @@ export async function mergedCode(
         ? ((await attempt(['merge-base', tip, `${mergeSha}^1`])) ?? '').trim()
         : '');
     const range = `${base}..${tip}`;
-    const commits = base ? await commitList(run, range) : [];
-    if (mergeSha && commits.length > 0)
-      return { mergeSha, commits, ...(await statAndDiff(run, range)) };
+    // A merge of no commits of the task is none: the pull request and patch ids are looked at next.
+    if (
+      mergeSha &&
+      base &&
+      Number((await run(['rev-list', '--count', range])).trim()) > 0
+    )
+      return { mergeSha, range };
   }
 
   const found =
@@ -125,17 +143,34 @@ export async function mergedCode(
           .find(([, subject]) => subject?.startsWith(`Merged PR ${o.prId}:`));
   const sha = found?.[0];
   if (!sha) return tip ? rebased(run, attempt, tip, target, o.baseSha) : null;
-  const range = `${sha}^1..${sha}`;
-  try {
-    return {
-      mergeSha: sha,
-      commits: await commitList(run, range),
-      ...(await statAndDiff(run, range)),
-    };
-  } catch {
-    // A root commit has no first parent.
-    return null;
-  }
+  // A root commit has no first parent.
+  if (!(await resolve(`${sha}^1`))) return null;
+  return { mergeSha: sha, range: `${sha}^1..${sha}` };
+}
+
+/** The commits, stat and diff of a merge `mergeOf` found. Throws when git cannot list the commits or the stat. */
+export async function readCode(
+  git: Git,
+  repoPath: string,
+  config: string[],
+  merge: TaskMerge,
+): Promise<TaskCode> {
+  const run = runIn(git, repoPath, config);
+  return {
+    mergeSha: merge.mergeSha,
+    commits: await commitList(run, merge.range),
+    ...(await statAndDiff(run, merge.range)),
+  };
+}
+
+/** The merged code of the task (`mergeOf`, then `readCode`), or null when it is not merged into `targetRef`. */
+export async function mergedCode(
+  git: Git,
+  repoPath: string,
+  o: Parameters<typeof mergeOf>[2],
+): Promise<TaskCode | null> {
+  const merge = await mergeOf(git, repoPath, o);
+  return merge && readCode(git, repoPath, o.config, merge);
 }
 
 /**
@@ -144,12 +179,12 @@ export async function mergedCode(
  * The newest copy is the merge; the copies are the commits. Null when any of that does not hold.
  */
 async function rebased(
-  run: (args: string[]) => Promise<string>,
+  run: Run,
   attempt: (args: string[]) => Promise<string | null>,
   tip: string,
   target: string,
   baseSha: string | null,
-): Promise<TaskCode | null> {
+): Promise<TaskMerge | null> {
   const parted = ((await attempt(['merge-base', tip, target])) ?? '').trim();
   if (!parted) return null;
   // `git cherry <upstream> <head> <limit>`: each commit of limit..head, `-` when upstream has one with its patch id.
@@ -174,20 +209,11 @@ async function rebased(
   if (at.length !== copies.size || at[at.length - 1] - at[0] !== at.length - 1)
     return null;
   const mergeSha = line[at[0]];
-  const range = `${line[at[at.length - 1]]}^1..${mergeSha}`;
-  try {
-    return {
-      mergeSha,
-      commits: await commitList(run, range),
-      ...(await statAndDiff(run, range)),
-    };
-  } catch {
-    return null;
-  }
+  return { mergeSha, range: `${line[at[at.length - 1]]}^1..${mergeSha}` };
 }
 
 async function commitList(
-  run: (args: string[]) => Promise<string>,
+  run: Run,
   range: string,
 ): Promise<TaskCode['commits']> {
   return (await run(['log', '--format=%H%x00%cI%x00%s', range]))
@@ -200,7 +226,7 @@ async function commitList(
 }
 
 async function statAndDiff(
-  run: (args: string[]) => Promise<string>,
+  run: Run,
   range: string,
 ): Promise<Pick<TaskCode, 'stat' | 'diff' | 'diffLeftOut'>> {
   const flags = [

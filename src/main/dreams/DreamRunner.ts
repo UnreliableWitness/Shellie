@@ -45,6 +45,7 @@ import {
 import { dreamCall, DreamFailed, RUN_GRACE_MS, taskRef } from './dreamRun';
 import {
   pickMaterial,
+  readMaterialCode,
   sessionCount,
   writeMaterial,
   type DreamMode,
@@ -52,6 +53,7 @@ import {
   type PickOptions,
   type TaskSessions,
 } from './material';
+import type { TaskCode, TaskMerge } from './taskCode';
 import { cleanQuote, commitWho, quoteWho } from './evidence';
 import { checkPrompt, proposePrompt } from './prompts';
 import {
@@ -103,8 +105,14 @@ export type DreamRunnerDeps = {
   run: typeof runWithInput;
   store: DreamStore;
   dreamsDir: string;
-  /** The repo's tasks with their sessions, and with the brain their merged code, as `o` picks the material. */
+  /** The repo's tasks with their sessions, and with the brain where they merged, as `o` picks the material. */
   sessionsOf: (repoId: string, o: PickOptions) => Promise<TaskSessions[]>;
+  /** The commits, stat and diff of a merge (`readCode`), read for the picked tasks only. */
+  readCode: (
+    repoPath: string,
+    config: string[],
+    merge: TaskMerge,
+  ) => Promise<TaskCode>;
   /** The models of every assistant message of the session and its child sessions. */
   sessionModels: (sessionId: string) => string[];
   /** Tokens of dream sessions between the two times (ms). */
@@ -258,7 +266,7 @@ export class DreamRunner {
     }
     o.onMaterial?.({
       mode: m.material.mode,
-      withCode: m.material.tasks.filter((t) => t.code !== null).length,
+      withCode: m.material.tasks.filter((t) => t.merge !== null).length,
     });
     if (m.material.tasks.length === 0) return { outcome: 'nothing' };
 
@@ -377,6 +385,10 @@ export class DreamRunner {
     const brainPrompt = m.brain
       ? { dir: m.brainWorktree, note, name: m.brain.name }
       : null;
+    // Only the picked tasks' code is read, with the dream's own empty hooks.
+    await readMaterialCode(m.material, (merge) =>
+      d.readCode(repoPath, config, merge),
+    );
     await writeMaterial(m.dataDir, m.material, d.store.repo(m.repo.id));
     const brainConfig = brainGitConfig(config);
     const changesOf = (worktree: string, reason: string, c = config) =>

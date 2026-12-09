@@ -35,7 +35,7 @@ import {
   startDreamScheduler,
   type DreamSchedulerDeps,
 } from './scheduler';
-import { mergedCode, type TaskCode } from './taskCode';
+import { mergeOf, readCode, type TaskMerge } from './taskCode';
 
 /** The folder (under `dreamsDir`) of the empty hooks a code read's git calls use; a leftover goes in the sweep. */
 const CODE_HOOKS_PREFIX = '.sweep-code-';
@@ -126,7 +126,7 @@ export async function dreamSessionsOf(
       workItemId: Number.isInteger(id) ? id : null,
       createdAt: t.createdAt,
       agents: AGENTS.filter((a) => hasTab(t, a)),
-      code: null,
+      merge: null,
       sessions: [
         ...(await claudeSessionTurns(t, read.sessionFile)),
         ...opencodeSessionTurns(
@@ -154,10 +154,10 @@ async function completedPr(
 
 /**
  * Whether the task may have merged code a dream has not read: its pull request completed or its branch is gone. Only
- * a prefilter (`dreamCodeOf` decides).
+ * a prefilter (`dreamMergeOf` decides).
  */
 export async function mayBeMerged(
-  d: Pick<Parameters<typeof dreamCodeOf>[0], 'tasks' | 'repos' | 'pulse'> & {
+  d: Pick<Parameters<typeof dreamMergeOf>[0], 'tasks' | 'repos' | 'pulse'> & {
     git: Pick<GitClient, 'branchExists'>;
   },
   repoId: string,
@@ -175,11 +175,11 @@ export async function mayBeMerged(
 }
 
 /**
- * What the task merged into the repo's PR target. Git runs only for a task whose pull request completed (the pulse's
- * snapshot, else the stored one) or whose branch is gone; any failure is null (a fixed phrase is logged, never what
- * git said or the code).
+ * Where the task merged into the repo's PR target (not its code). Git runs only for a task whose pull request
+ * completed (the pulse's snapshot, else the stored one) or whose branch is gone; any failure is null (a fixed phrase
+ * is logged, never what git said).
  */
-export async function dreamCodeOf(
+export async function dreamMergeOf(
   d: {
     tasks: () => Task[];
     repos: () => Repo[];
@@ -190,7 +190,7 @@ export async function dreamCodeOf(
   },
   repoId: string,
   taskId: string,
-): Promise<TaskCode | null> {
+): Promise<TaskMerge | null> {
   const task = d.tasks().find((t) => t.id === taskId && t.repoId === repoId);
   const repo = d.repos().find((r) => r.id === repoId);
   if (!task || !repo || !task.branch) return null;
@@ -202,18 +202,18 @@ export async function dreamCodeOf(
     hooks = await fs.mkdtemp(path.join(d.dreamsDir, CODE_HOOKS_PREFIX));
     const target = await d.baseBranch(repo);
     for (const targetRef of [`origin/${target}`, target]) {
-      const code = await mergedCode(d.git, repo.path, {
+      const merge = await mergeOf(d.git, repo.path, {
         targetRef,
         branch: task.branch,
         baseSha: task.baseSha,
         prId: pr?.id ?? task.pullRequest?.id ?? null,
         config: unattendedConfig(hooks),
       });
-      if (code) return code;
+      if (merge) return merge;
     }
     return null;
   } catch {
-    console.error('[dreams] the merged code of a task could not be read');
+    console.error('[dreams] the merge of a task could not be read');
     return null;
   } finally {
     if (hooks) await fs.rm(hooks, { recursive: true, force: true });
@@ -365,8 +365,8 @@ export async function startDreams(
       await d.configBase(repo.path),
       await d.git.remotes(repo.path).catch(() => []),
     );
-  const codeOf = (repoId: string, t: TaskSessions) =>
-    dreamCodeOf({ ...d, baseBranch }, repoId, t.taskId);
+  const mergeOfTask = (repoId: string, t: TaskSessions) =>
+    dreamMergeOf({ ...d, baseBranch }, repoId, t.taskId);
   const mayBe = (repoId: string, taskId: string) =>
     mayBeMerged(d, repoId, taskId);
   const settingsOf = (repoId: string) => {
@@ -390,12 +390,14 @@ export async function startDreams(
     sessionsOf: (repoId, o) =>
       o.brain
         ? brainSessions(
-            { sessionsOf, codeOf, mayBeMerged: mayBe },
+            { sessionsOf, mergeOf: mergeOfTask, mayBeMerged: mayBe },
             repoId,
             { covered: d.store.repo(repoId).covered, merged: o.merged },
             o.catchUp,
           )
         : sessionsOf(repoId),
+    readCode: (repoPath, config, merge) =>
+      readCode(d.git, repoPath, config, merge),
     sessionModels: (id) => d.reader.sessionModels(id),
     dreamTokens: (since, until) =>
       checks.tokens(runner.running()?.project ?? '', since, until),
@@ -433,7 +435,7 @@ export async function startDreams(
         connectionId,
       })),
     sessionsOf,
-    codeOf,
+    mergeOf: mergeOfTask,
     mayBeMerged: mayBe,
     brainIdOf: (repoId) => d.brainOf(repoId)?.id ?? null,
     limit: checks,
