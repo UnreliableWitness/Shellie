@@ -1,6 +1,7 @@
 import {
   bookReady,
   picturesReady,
+  mapReady,
   tidyReady,
   writeReady,
   type Brain,
@@ -54,6 +55,10 @@ export function startBrainScheduler(d: {
   tidyPass: (id: string) => Promise<unknown>;
   /** Whether a tidy of the brain is queued, running or paused. */
   tidyPassRunning: (id: string) => boolean;
+  /** Queues the brain's map pass when a repository moved since the last one; settles once queued or skipped. */
+  mapPass: (id: string) => Promise<unknown>;
+  /** Whether a map job of the brain is queued, running or paused. */
+  mapPassRunning: (id: string) => boolean;
   /** Whether this machine runs the brain's automatic work: a local brain, or a shared one it keeps. */
   automatic: (id: string) => boolean;
   now?: () => Date;
@@ -69,6 +74,7 @@ export function startBrainScheduler(d: {
   const bookPassing = new Set<string>();
   const readsPassing = new Set<string>();
   const tidying = new Set<string>();
+  const mapping = new Set<string>();
   // The picture pass converts originals again, and both passes read every page: they wait one tick, so they never weigh on the launch.
   let firstCheck = true;
 
@@ -169,6 +175,20 @@ export function startBrainScheduler(d: {
           .tidyPass(b.id)
           .catch((e) => console.error('[brain] tidy pass failed', e))
           .finally(() => tidying.delete(b.id));
+      }
+      if (
+        !launch &&
+        b.options.mapByItself &&
+        mapReady(b) &&
+        !d.running(b.id) &&
+        !mapping.has(b.id) &&
+        !d.mapPassRunning(b.id)
+      ) {
+        mapping.add(b.id);
+        void d
+          .mapPass(b.id)
+          .catch((e) => console.error('[brain] map pass failed', e))
+          .finally(() => mapping.delete(b.id));
       }
     }
   };

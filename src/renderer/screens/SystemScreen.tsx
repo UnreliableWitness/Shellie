@@ -26,7 +26,8 @@ type Action =
   | 'list'
   | 'open-page'
   | 'open-source'
-  | 'wrong';
+  | 'wrong'
+  | 'update-map';
 
 /**
  * A brain's system map: the parts of the system as the brain's component pages describe them, the big blocks
@@ -34,7 +35,7 @@ type Action =
  * reads the pages: opening it starts no agent, and it follows the brain as the brain changes.
  */
 export function SystemScreen({ brainId }: { brainId: string }) {
-  const { brain } = useBrainState(brainId);
+  const { brain, reload: reloadBrain } = useBrainState(brainId);
   const go = useStore((s) => s.go);
   const openInBrain = useStore((s) => s.openInBrain);
   const setBrainDraft = useStore((s) => s.setBrainDraft);
@@ -190,6 +191,38 @@ export function SystemScreen({ brainId }: { brainId: string }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+  // A pass over the project's repositories: queued, running or waiting for its turn.
+  const mapping =
+    brain?.jobs.some(
+      (j) =>
+        j.kind === 'map' &&
+        (j.status === 'queued' ||
+          j.status === 'running' ||
+          j.status === 'paused'),
+    ) ?? false;
+  const [asked, setAsked] = useState(false);
+  const updateMap = () => {
+    act('update-map');
+    setAsked(true);
+    void api()
+      .invoke('brain:map', brainId)
+      .catch(() => undefined)
+      .finally(() => {
+        reloadBrain();
+        setAsked(false);
+      });
+  };
+  const updateButton = (
+    <button
+      type="button"
+      className="btn btn-sm"
+      disabled={mapping || asked}
+      title="Reads the project's repositories on this computer and adds what they show to the map"
+      onClick={updateMap}
+    >
+      {mapping || asked ? 'Updating the map…' : 'Update the map'}
+    </button>
+  );
   const toAdd = () => go({ kind: 'brain', brainId, focus: 'drop' });
 
   const trail: string[] = [];
@@ -259,6 +292,7 @@ export function SystemScreen({ brainId }: { brainId: string }) {
             </div>
           </>
         )}
+        {updateButton}
         {!empty && (
           <button
             type="button"

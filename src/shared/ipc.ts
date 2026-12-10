@@ -894,7 +894,8 @@ export type Channels = {
         | 'retract'
         | 'lessons'
         | 'pictures'
-        | 'tidy',
+        | 'tidy'
+        | 'map',
       source?: string,
       /** A capture's own model (a Retry keeps it); ignored for the other kinds. */
       model?: string,
@@ -1030,6 +1031,8 @@ export type Channels = {
   };
   /** Tidy now: queues a tidy; on skills older than v11 it updates the skills first. */
   'brain:tidy': { args: [brainId: string]; result: void };
+  /** Update the map now: queues a map pass over the project's repositories; on skills older than v13 it updates the skills first. */
+  'brain:map': { args: [brainId: string]; result: void };
   /** Gives the findings Shellie left as they are back to the next tidy. */
   'brain:tidyRetry': { args: [brainId: string]; result: void };
   /** Puts the pages a tidy changed back as they were; throws with the reason when it cannot. */

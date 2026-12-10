@@ -158,3 +158,16 @@ describe('visibleFlows', () => {
     ]);
   });
 });
+
+describe('what the code states', () => {
+  it('a part keeps the repository files it cites beside its sources', () => {
+    const p = parsePage(
+      'wiki/component-api.md',
+      '---\ntitle: API\nsummary: x\nsources: [sources/a.md, "repo:web/infra/main.bicep@abc1234"]\nkind: api\n---\n# API\n',
+    );
+    expect(assembleSystemMap([p]).components[0].sources).toEqual([
+      'sources/a.md',
+      'repo:web/infra/main.bicep@abc1234',
+    ]);
+  });
+});

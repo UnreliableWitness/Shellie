@@ -82,3 +82,9 @@ export const sourceName = (path: string) =>
 
 /** "1 part", "5 parts". */
 export const parts = (n: number) => `${n} ${n === 1 ? 'part' : 'parts'}`;
+
+/** Whether a source is a file of the project's code (`repo:<repository>/<path>@<commit>`), not a page of the brain. */
+export const isCode = (source: string) => source.startsWith('repo:');
+/** `repo:web/infra/main.bicep@abc1234` as people read it: `web/infra/main.bicep`. */
+export const codeName = (source: string) =>
+  source.replace(/^repo:/, '').replace(/@[0-9a-f]{4,40}$/i, '');

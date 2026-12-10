@@ -317,6 +317,34 @@ describe('BrainAdd right column', () => {
     );
   });
 
+  it('keeping the system map up to date is a switch, on by default, once the skills can read the code', async () => {
+    const a = installFakeApi({ 'brain:update': () => brainView() });
+    const { unmount } = render(
+      <BrainAdd
+        brain={{ ...withOptions({}), templatesVersion: 12 }}
+        onOpenPage={() => undefined}
+      />,
+    );
+    const name = 'Keep the system map up to date';
+    expect(screen.queryByRole('switch', { name })).toBeNull();
+    unmount();
+    render(
+      <BrainAdd
+        brain={{ ...withOptions({}), templatesVersion: 13 }}
+        onOpenPage={() => undefined}
+      />,
+    );
+    const map = screen.getByRole('switch', { name });
+    expect(map).toBeChecked();
+    await userEvent.click(map);
+    await waitFor(() =>
+      expect(a.calls).toContainEqual({
+        channel: 'brain:update',
+        args: ['b1', { options: { mapByItself: false } }],
+      }),
+    );
+  });
+
   it('a paused queue shows paused and Resume on the token cap row', async () => {
     const a = installFakeApi({ 'brain:resumeQueue': () => undefined });
     const brain = withOptions({});

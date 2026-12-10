@@ -57,7 +57,11 @@ export function assembleSystemMap(pages: WikiPage[]): SystemMap {
       parent: null,
       children: [],
       depth: 0,
-      sources: citedSources(p),
+      // The brain's own sources, then the repository files the map pass read it from (`repo:…`, text, not a link).
+      sources: [
+        ...citedSources(p),
+        ...(p.sources ?? []).filter((x) => x.startsWith('repo:')),
+      ],
       environments: p.system?.environments ?? {},
       problems: [],
     });
