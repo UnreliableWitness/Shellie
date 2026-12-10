@@ -8,6 +8,8 @@ import {
   BrainWikiSchema,
   picturesReady,
   tidyReady,
+  TIDY_KINDS,
+  findingKey,
   bookReady,
   isBookJob,
   SOURCE_JOB_KINDS,
@@ -93,7 +95,9 @@ import {
   withoutContext,
 } from './context';
 import { withBrainGit } from './gitMutex';
-import { brainHealth } from './health';
+import { brainHealth, ownFindings } from './health';
+import { takeBackTidy } from './takeBack';
+import { prune, readTidy, saveTidy, sortFindings } from './tidy';
 import { rebuildIndex } from './indexPage';
 import { listPageFiles, readPages } from './pages';
 import { brainReads, checkWriteTarget } from './reads';
@@ -183,6 +187,9 @@ type BrainChannels =
   | 'brain:terminal'
   | 'brain:templateDiff'
   | 'brain:updateTemplates'
+  | 'brain:tidy'
+  | 'brain:tidyRetry'
+  | 'brain:tidyTakeBack'
   | 'brain:openFolder'
   | 'brain:pages'
   | 'brain:book'
@@ -811,6 +818,18 @@ export function createBrainHandlers(
     return r;
   };
 
+  const updateTemplates = async (id: string, paths: string[]) => {
+    const b = brainOf(id);
+    // This Shellie's skills are older than the brain's: applying them would undo a colleague's update.
+    if (shellieOutdated(b)) throw new Error(NEWER_SHELLIE);
+    await applyTemplates(d.git, b.path, b.name, paths);
+    // On a shared brain the new version goes to everyone.
+    await patchFacts(d, id, { templatesVersion: TEMPLATES_VERSION }, now());
+    // Jobs held for skills older than OpenCode's start now.
+    d.runner.release(id);
+    changed(id);
+  };
+
   return {
     'brainHome:get': async () => d.home.get(),
     'brainHome:save': async (input) => d.home.save(input),
@@ -1288,15 +1307,61 @@ export function createBrainHandlers(
       const b = brainOf(id);
       return templateDiff(b.path, b.name);
     },
-    'brain:updateTemplates': async (id, paths) => {
-      const b = brainOf(id);
-      // This Shellie's skills are older than the brain's: applying them would undo a colleague's update.
-      if (shellieOutdated(b)) throw new Error(NEWER_SHELLIE);
-      await applyTemplates(d.git, b.path, b.name, paths);
-      // On a shared brain the new version goes to everyone.
-      await patchFacts(d, id, { templatesVersion: TEMPLATES_VERSION }, now());
-      // Jobs held for skills older than OpenCode's start now.
-      d.runner.release(id);
+    'brain:updateTemplates': async (id, paths) => updateTemplates(id, paths),
+    'brain:tidy': async (id) => {
+      const b = live(id);
+      // One click: skills from before /tidy are brought up to date first, every managed file that differs.
+      if (!tidyReady(b)) {
+        const differing = (await templateDiff(b.path, b.name))
+          .filter((f) => f.status !== 'same')
+          .map((f) => f.path);
+        await updateTemplates(id, differing);
+      }
+      const pending = d.runner
+        .jobs(id)
+        .some((j) => j.kind === 'tidy' && PENDING.has(j.status));
+      if (!pending) d.runner.enqueue(id, 'tidy', null);
+    },
+    'brain:tidyRetry': async (id) => {
+      const b = live(id);
+      const file = await readTidy(b.path);
+      const aside = new Set(
+        sortFindings(await ownFindings(b.path), file).setAside.map(findingKey),
+      );
+      await saveTidy(d.git, b.path, (f) =>
+        aside.size
+          ? prune(
+              f,
+              new Set(Object.keys(f.findings).filter((k) => !aside.has(k))),
+            )
+          : f,
+      );
+      changed(id);
+    },
+    'brain:tidyTakeBack': async (id, commit) => {
+      const b = live(id);
+      const r = await takeBackTidy(d.git, b.path, String(commit));
+      if (!r.ok) throw new Error(r.reason);
+      // What the pages have again is the person's choice: no tidy fixes it a second time.
+      const pages = new Set(r.pages);
+      const back = (await ownFindings(b.path))
+        .filter((f) => TIDY_KINDS.has(f.kind) && pages.has(f.page))
+        .map(findingKey);
+      await saveTidy(d.git, b.path, (f) => ({
+        version: 1,
+        findings: {
+          ...f.findings,
+          ...Object.fromEntries(
+            back.map((k) => [
+              k,
+              {
+                attempts: f.findings[k]?.attempts ?? 0,
+                takenBack: true as const,
+              },
+            ]),
+          ),
+        },
+      }));
       changed(id);
     },
     'brain:openFolder': async (id) => {

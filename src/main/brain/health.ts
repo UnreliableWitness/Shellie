@@ -6,7 +6,7 @@ import type {
   PictureCounts,
   SourcePictures,
 } from '../../shared/brain';
-import { CONFLICT_KINDS, conflictIdOf } from '../../shared/brain';
+import { CONFLICT_KINDS, conflictIdOf, TIDY_KINDS } from '../../shared/brain';
 import type { CostRecord } from '../../shared/ledger';
 import type { GitClient } from '../services/GitClient';
 import { CREATED_MESSAGE } from './brainCommits';
@@ -16,6 +16,8 @@ import { readPages } from './pages';
 import { brainCoverage, pictureFindings } from './pictures';
 import { listSources } from './sources';
 import { readState } from './state';
+import { lastTidy } from './takeBack';
+import { readTidy, sortFindings } from './tidy';
 import { tokensOf } from '../../shared/budget';
 
 /** Commits Shellie makes in a brain: 'Brain: …', and the scaffold's first one. */
@@ -161,11 +163,13 @@ export async function brainHealth(
   const open = new Set(conflicts.open.map((c) => c.id));
   const answers = new Set(conflicts.answers);
   const busy = [...inFlight, ...conflicts.answers];
-  const [sources, edits, pages, indexMd] = await Promise.all([
+  const [sources, edits, pages, indexMd, tidyFile, last] = await Promise.all([
     listSources(brainDir, state).catch(() => []),
     outsideEdits(brainDir, git),
     readPages(brainDir).catch(() => []),
     fs.readFile(path.join(brainDir, 'index.md'), 'utf8').catch(() => null),
+    readTidy(brainDir),
+    lastTidy(git, brainDir, now),
   ]);
   const [own, pictures] = await Promise.all([
     checkBrain(
@@ -180,9 +184,10 @@ export async function brainHealth(
   return {
     state,
     stateError: error,
-    tidy: { fixable: [], setAside: [], last: null },
+    // What a tidy takes care of is apart: `findings` holds what a person acts on.
+    tidy: { ...sortFindings(own, tidyFile), last },
     findings: [
-      ...own,
+      ...own.filter((f) => !TIDY_KINDS.has(f.kind)),
       ...pictureFindings(pictures, now.toISOString()),
       ...lintFindings([
         ...(state?.findings ?? []),

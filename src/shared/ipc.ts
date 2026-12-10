@@ -1025,6 +1025,15 @@ export type Channels = {
     args: [brainId: string, paths: string[]];
     result: void;
   };
+  /** Tidy now: queues a tidy; on skills older than v11 it updates the skills first. */
+  'brain:tidy': { args: [brainId: string]; result: void };
+  /** Gives the findings Shellie left as they are back to the next tidy. */
+  'brain:tidyRetry': { args: [brainId: string]; result: void };
+  /** Puts the pages a tidy changed back as they were; throws with the reason when it cannot. */
+  'brain:tidyTakeBack': {
+    args: [brainId: string, commit: string];
+    result: void;
+  };
   'brain:openFolder': { args: [brainId: string]; result: void };
   /** A project's bots as this computer knows them: the pages in its brain, the settings, what runs, the runs. */
   'bot:get': { args: [connectionId: string]; result: BotsView };
