@@ -124,6 +124,17 @@ export function ProposalCard({
         </div>
       </header>
       <p className="keeper-why">{p.why}</p>
+      {p.sends && p.sends.length > 0 && (
+        <p className="keeper-map small">
+          Also adds to the system map:{' '}
+          {p.sends
+            .map(
+              (s) => `sends ${s.what} to ${s.to}${s.how ? ` (${s.how})` : ''}`,
+            )
+            .join('; ')}
+          .
+        </p>
+      )}
       {mode === 'edit' ? (
         <>
           <label htmlFor={`keeper-after-${p.id}`} className="muted small">
