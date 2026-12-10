@@ -121,7 +121,8 @@ export async function checkBrain(
     const missing: string[] = [];
     if (!p.title) missing.push('title');
     if (!p.summary) missing.push('summary');
-    if (!p.sources?.length && !p.path.startsWith('wiki/digests/'))
+    // An empty list is an answer: the page rests on no source (a tidy writes it for such a page).
+    if (p.sources === null && !p.path.startsWith('wiki/digests/'))
       missing.push('sources');
     if (missing.length)
       add('frontmatter', p.path, `missing ${missing.join(', ')}`);

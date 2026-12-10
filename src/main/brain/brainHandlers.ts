@@ -7,6 +7,7 @@ import {
   BrainSchema,
   BrainWikiSchema,
   picturesReady,
+  tidyReady,
   bookReady,
   isBookJob,
   SOURCE_JOB_KINDS,
@@ -957,6 +958,8 @@ export function createBrainHandlers(
         return captureWith(model)(id, source);
       if (kind === 'pictures' && !picturesReady(b))
         throw new Error('Update skills to re-evaluate pictures');
+      if (kind === 'tidy' && !tidyReady(b))
+        throw new Error('Update skills to tidy');
       // A Sync from Run now also arranges a missing book, as its own job: plain /sync leaves the book alone.
       let arrange = false;
       if (kind === 'sync' && bookReady(b)) {

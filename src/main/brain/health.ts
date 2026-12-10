@@ -166,6 +166,7 @@ export async function brainHealth(
   return {
     state,
     stateError: error,
+    tidy: { fixable: [], setAside: [], last: null },
     findings: [
       ...own,
       ...pictureFindings(pictures, now.toISOString()),

@@ -15,6 +15,7 @@ export const brainView = (over: Partial<BrainView> = {}): BrainView => ({
     syncAfterRefresh: false,
     weeklyDigest: false,
     writeLongReads: false,
+    tidyByItself: true,
     sendToPhone: false,
     dailyTokenCap: 500_000,
     openBrainTerminalOnStart: false,
@@ -52,6 +53,7 @@ export const brainView = (over: Partial<BrainView> = {}): BrainView => ({
       ],
     },
     stateError: null,
+    tidy: { fixable: [], setAside: [], last: null },
     findings: [
       {
         kind: 'broken-link',

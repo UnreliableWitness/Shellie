@@ -4,6 +4,10 @@ import {
   BrainOptionsSchema,
   BrainSchema,
   BrainStateSchema,
+  BRAIN_JOB_KINDS,
+  findingKey,
+  TIDY_KINDS,
+  tidyReady,
   askPrompt,
   brainIdOf,
   brainTaskId,
@@ -51,6 +55,7 @@ describe('brain shared types', () => {
       syncAfterRefresh: false,
       weeklyDigest: false,
       writeLongReads: false,
+      tidyByItself: true,
       sendToPhone: false,
       dailyTokenCap: 500000,
       openBrainTerminalOnStart: false,
@@ -116,5 +121,33 @@ describe('askPrompt', () => {
     expect(askPrompt('opencode', 'who owns billing?')).toBe(
       'Load the ask skill and answer from this brain, reading only: who owns billing?',
     );
+  });
+});
+
+describe('findingKey', () => {
+  it('tells two findings on one page apart by their detail', () => {
+    const a = {
+      kind: 'broken-link',
+      page: 'wiki/a.md',
+      detail: 'x.md does not exist',
+    } as const;
+    expect(findingKey(a)).toBe(findingKey({ ...a }));
+    expect(findingKey(a)).not.toBe(
+      findingKey({ ...a, detail: 'y.md does not exist' }),
+    );
+  });
+});
+
+describe('tidy', () => {
+  it('needs skills v11, is on by default, and takes only what a program can name exactly', () => {
+    expect(tidyReady({ templatesVersion: 10 })).toBe(false);
+    expect(tidyReady({ templatesVersion: 11 })).toBe(true);
+    expect(BrainOptionsSchema.parse({}).tidyByItself).toBe(true);
+    expect([...TIDY_KINDS].sort()).toEqual([
+      'broken-link',
+      'frontmatter',
+      'stale',
+    ]);
+    expect(BRAIN_JOB_KINDS).toContain('tidy');
   });
 });

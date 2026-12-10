@@ -890,7 +890,8 @@ export type Channels = {
         | 'capture'
         | 'retract'
         | 'lessons'
-        | 'pictures',
+        | 'pictures'
+        | 'tidy',
       source?: string,
       /** A capture's own model (a Retry keeps it); ignored for the other kinds. */
       model?: string,

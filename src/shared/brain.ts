@@ -29,6 +29,8 @@ export const BrainOptionsSchema = z.object({
   weeklyDigest: z.boolean().default(false),
   /** Long reads are written and brought up to date in the background, a few a day (skills v10). */
   writeLongReads: z.boolean().default(false),
+  /** Missing page headers, broken links and stale pages are fixed in the background (skills v11). */
+  tidyByItself: z.boolean().default(true),
   /** Its long reads, letters and what they cite go to the person's phone reading site, encrypted (src/main/reader). */
   sendToPhone: z.boolean().default(false),
   dailyTokenCap: z.number().int().positive().default(500_000),
@@ -195,6 +197,11 @@ export const WRITE_TEMPLATES = 10;
 /** Whether the brain's skills can write long reads (templates v10 or later). */
 export const writeReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= WRITE_TEMPLATES;
+/** The skills version that has `/tidy`: Shellie fixing a brain's small problems by itself needs it. */
+export const TIDY_TEMPLATES = 11;
+/** Whether the brain's skills can tidy (templates v11 or later). */
+export const tidyReady = (brain: Pick<Brain, 'templatesVersion'>) =>
+  brain.templatesVersion >= TIDY_TEMPLATES;
 /** The job that makes a brain's first book: a sync in the background lane, run with the `book` argument. */
 export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
   j.kind === 'sync' && j.background;
@@ -266,6 +273,17 @@ export const CONFLICT_KINDS: ReadonlySet<BrainFinding['kind']> = new Set([
   'scope-change',
 ]);
 export type ConflictKind = 'contradiction' | 'scope-change';
+
+/** The findings a tidy fixes without anyone: what Shellie's own check names exactly and an agent can repair. */
+export const TIDY_KINDS: ReadonlySet<BrainFinding['kind']> = new Set([
+  'frontmatter',
+  'broken-link',
+  'stale',
+]);
+/** One finding across checks (its time changes on every check): what brain/tidy.json keys its attempts by. */
+export const findingKey = (
+  f: Pick<BrainFinding, 'kind' | 'page' | 'detail'>,
+): string => `${f.kind}\u0001${f.page}\u0001${f.detail}`;
 
 export const ConflictClaimSchema = z.object({
   page: z.string().min(1),
@@ -396,6 +414,8 @@ export const BRAIN_JOB_KINDS = [
   'settle',
   /** A long read written or brought up to date: runs `/write` on the job's `target`. */
   'write',
+  /** Shellie's own fixable findings repaired: runs `/tidy` with the findings as its input. */
+  'tidy',
 ] as const;
 export type BrainJobKind = (typeof BRAIN_JOB_KINDS)[number];
 export const SOURCE_JOB_KINDS: ReadonlySet<BrainJobKind> = new Set([
@@ -554,6 +574,16 @@ export type BrainHealth = {
   tokensToday: number;
   /** The pictures of all sources, summed (accepted drops and tiny images are not gaps). */
   pictures: PictureCounts;
+  tidy: BrainTidy;
+};
+/** The findings a tidy takes care of, apart from `findings` (what a person acts on). */
+export type BrainTidy = {
+  /** Waiting for a tidy, or being fixed by the one that runs. */
+  fixable: BrainFinding[];
+  /** Left as they are: two tidies did not fix them, or the person took their fix back. */
+  setAside: BrainFinding[];
+  /** The newest tidy of the last day that was not taken back; null when there is none. */
+  last: { commit: string; at: string } | null;
 };
 /** `health` (git, the ledger and the sources read) only from `brain:get`; null from the lists and the other channels. */
 export type BrainView = Brain & {
