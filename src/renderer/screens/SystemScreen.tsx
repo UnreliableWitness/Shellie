@@ -1,14 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { systemReady } from '../../shared/brain';
 import { visibleFlows, type SystemMap } from '../../shared/systemMap';
 import { api } from '../api';
-import { useColorScheme } from '../colorScheme';
 import type { ScenePick, SceneView } from '../components/system/sceneTypes';
 import { layoutLevel, routeFlows } from '../components/system/systemLayout';
-import {
-  SystemMapView,
-  type SceneModule,
-} from '../components/system/SystemMapView';
+import { SystemFlat } from '../components/system/SystemFlat';
 import { SystemOutline } from '../components/system/SystemOutline';
 import { SystemStrip } from '../components/system/SystemStrip';
 import {
@@ -16,7 +12,6 @@ import {
   kindWords,
   nameIn,
   parts,
-  TONE_COLOR,
   toneOf,
 } from '../components/system/systemWords';
 import { useBrainChanged, useBrainState } from '../hooks/useBrains';
@@ -38,18 +33,11 @@ type Action =
  * first, each one opened to show what it is made of, with the flows between them. Drawn from `brain:system`, which
  * reads the pages: opening it starts no agent, and it follows the brain as the brain changes.
  */
-export function SystemScreen({
-  brainId,
-  loadScene,
-}: {
-  brainId: string;
-  loadScene?: () => Promise<SceneModule>;
-}) {
+export function SystemScreen({ brainId }: { brainId: string }) {
   const { brain } = useBrainState(brainId);
   const go = useStore((s) => s.go);
   const openInBrain = useStore((s) => s.openInBrain);
   const setBrainDraft = useStore((s) => s.setBrainDraft);
-  const scheme = useColorScheme();
   const [map, setMap] = useState<SystemMap | null>(null);
   const [failed, setFailed] = useState(false);
   const [level, setLevel] = useState<string | null>(null);
@@ -85,40 +73,65 @@ export function SystemScreen({
     [depth],
   );
 
-  const flows = useMemo(() => {
-    if (!map) return [];
-    const visible = new Set(
+  /**
+   * The flows of the level shown, and the parts from outside it that they reach: a flow that leaves an opened
+   * block ends on the nearest thing beside the block or beside what the block is part of.
+   */
+  const { flows, outside } = useMemo(() => {
+    if (!map) return { flows: [], outside: [] as string[] };
+    const inside = new Set(
       map.components.filter((c) => c.parent === at).map((c) => c.id),
     );
-    return visibleFlows(map, visible);
-  }, [map, at]);
+    if (!at) return { flows: visibleFlows(map, inside), outside: [] };
+    const above = new Set<string | null>([null]);
+    const seen = new Set<string>();
+    for (let id: string | null = at; id && !seen.has(id);) {
+      seen.add(id);
+      above.add(id);
+      id = by.get(id)?.parent ?? null;
+    }
+    above.delete(at);
+    const beside = map.components
+      .filter((c) => above.has(c.parent) && !seen.has(c.id))
+      .map((c) => c.id);
+    const all = visibleFlows(map, new Set([...inside, ...beside])).filter(
+      (f) => inside.has(f.from) || inside.has(f.to),
+    );
+    const reached = new Set(
+      all.flatMap((f) => [f.from, f.to]).filter((id) => !inside.has(id)),
+    );
+    return { flows: all, outside: [...reached].sort() };
+  }, [map, at, by]);
   const selected = picked?.kind === 'component' ? by.get(picked.id) : undefined;
   const flow =
     picked?.kind === 'flow' ? flows.find((f) => f.id === picked.id) : undefined;
 
   const view = useMemo((): SceneView => {
-    if (!map) return { level: at, boxes: [], routes: [] };
-    const boxes = layoutLevel(map, at, flows);
+    if (!map) return { level: at, frame: null, boxes: [], routes: [] };
+    const boxes = layoutLevel(map, at, flows, outside);
     const routes = routeFlows(boxes, flows);
+    const block = at ? by.get(at) : undefined;
+    const out = new Set(outside);
     return {
       level: at,
+      frame: block ? `${block.title} · ${parts(block.children.length)}` : null,
       boxes: boxes.map((b) => {
         const c = by.get(b.id)!;
         const e = shownEnv ? c.environments[shownEnv] : undefined;
         return {
           ...b,
           title: c.title,
-          subtitle:
-            nameIn(c, shownEnv) ??
-            (c.children.length
-              ? `${kindWords(c.kind)} · ${parts(c.children.length)}`
-              : kindWords(c.kind)),
-          color:
-            TONE_COLOR[toneOf(c.kind)][scheme === 'light' ? 'light' : 'dark'],
+          subtitle: out.has(c.id)
+            ? `outside ${block?.title ?? ''}`.trim()
+            : (nameIn(c, shownEnv) ??
+              (c.children.length
+                ? `${kindWords(c.kind)} · ${parts(c.children.length)}`
+                : kindWords(c.kind))),
+          tone: toneOf(c.kind),
+          outside: out.has(c.id),
           inferred: c.known === 'inferred',
           faded: !!e?.absent,
           selected: selected?.id === c.id,
-          opens: c.children.length > 0,
         };
       }),
       routes: routes.map((r) => {
@@ -128,13 +141,13 @@ export function SystemScreen({
           from: f.from,
           to: f.to,
           points: r.points,
-          label: f.what,
+          label: f.what ?? '',
           inferred: f.known === 'inferred',
           selected: flow?.id === f.id,
         };
       }),
     };
-  }, [map, at, flows, by, shownEnv, scheme, selected, flow]);
+  }, [map, at, flows, outside, by, shownEnv, selected, flow]);
 
   const open = useCallback(
     (id: string) => {
@@ -162,6 +175,21 @@ export function SystemScreen({
     }),
     [open, act],
   );
+  // Escape leads one level out, wherever the focus is (not out of a field someone types in).
+  const outRef = useRef<() => void>(() => {});
+  outRef.current = () => {
+    if (at) out(by.get(at)?.parent ?? null);
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if ((e.target as Element | null)?.closest?.('input, textarea, select'))
+        return;
+      outRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const toAdd = () => go({ kind: 'brain', brainId, focus: 'drop' });
 
   const trail: string[] = [];
@@ -209,22 +237,27 @@ export function SystemScreen({
         </nav>
         <span className="grow" />
         {map && map.environments.length > 0 && (
-          <div className="system-envs" role="group" aria-label="Environment">
-            {[null, ...map.environments].map((e) => (
-              <button
-                key={e ?? 'all'}
-                type="button"
-                aria-pressed={shownEnv === e}
-                className={shownEnv === e ? 'is-on' : undefined}
-                onClick={() => {
-                  setEnv(e);
-                  act('environment');
-                }}
-              >
-                {e ? envLabel(e) : 'All'}
-              </button>
-            ))}
-          </div>
+          <>
+            <span className="muted small" aria-hidden="true">
+              Environment
+            </span>
+            <div className="system-envs" role="group" aria-label="Environment">
+              {[null, ...map.environments].map((e) => (
+                <button
+                  key={e ?? 'all'}
+                  type="button"
+                  aria-pressed={shownEnv === e}
+                  className={shownEnv === e ? 'is-on' : undefined}
+                  onClick={() => {
+                    setEnv(e);
+                    act('environment');
+                  }}
+                >
+                  {e ? envLabel(e) : 'All'}
+                </button>
+              ))}
+            </div>
+          </>
         )}
         {!empty && (
           <button
@@ -263,11 +296,21 @@ export function SystemScreen({
       {map && !empty && (
         <>
           <div className="system-body">
-            <SystemMapView
-              view={view}
-              handlers={handlers}
-              loadScene={loadScene}
-            />
+            <SystemFlat view={view} handlers={handlers} />
+            <p className="system-legend small">
+              <span>
+                <i className="system-legend-line" aria-hidden="true" /> stated
+                by a source
+              </span>
+              <span>
+                <i
+                  className="system-legend-line is-inferred"
+                  aria-hidden="true"
+                />{' '}
+                inferred
+              </span>
+              {shownEnv && <span>faded: not in this environment</span>}
+            </p>
             {bare && (
               <p className="system-hint small">
                 {brain && !systemReady(brain)

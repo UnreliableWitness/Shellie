@@ -14,7 +14,8 @@ Opening the screen starts no agent and costs nothing: the map is put together fr
 - **`assembleSystemMap`** (`src/main/brain/systemMap.ts`) turns pages into a `SystemMap` (`src/shared/systemMap.ts`), served by `brain:system`. What does not add up (a part of itself, a parent loop, a line to a page that is not there, an unread field) becomes a problem on the part.
 - **Those problems are Health findings** of kind `map` (`check.ts`), and the tidy takes them: it repoints a line or a parent to the page that was meant, never removes a line and never makes a stub page.
 - **Skills v12** (`templates.ts`): SCHEMA has a section on the map lines; capture and sync write them when a source says what a part is, what it belongs to and what it sends where; inferred lines are marked. `systemReady(brain)` tells whether a brain's skills know the map.
-- **The screen** (`src/renderer/screens/SystemScreen.tsx`, `src/renderer/components/system/`): `visibleFlows` lifts a flow between parts of two blocks to the blocks; `layoutLevel` places a level in rows in flow order; `routeFlows` draws a line straight between facing edges, or around a box that stands in its way in the same row or column. `SystemScene.ts` draws it with three.js (slabs seen at a lean, labels as DOM over the canvas); `SystemFlat.tsx` draws the same view without a graphics card and takes over when WebGL is missing or lost. Inferred parts and lines are dashed and stand still.
+- **The screen** (`src/renderer/screens/SystemScreen.tsx`, `src/renderer/components/system/`) is drawn as the design has it: flat cards with an icon per family of kinds (`SystemIcon.tsx`), arrows at right angles whose dashes move in the flow's direction, inferred ones dotted and still (`SystemFlat.tsx`, DOM and SVG, made smaller to fit the window). `visibleFlows` lifts a flow between parts of two blocks to the blocks; inside a block a frame names it, and what its parts send out of it (or get from outside) stands in the frame as a dashed "outside" card. `layoutLevel` places a level in rows in flow order; `routeFlows` leads every line along the gaps between rows and columns, so none crosses a card.
+- A first version drew the map in three.js as leaning slabs. The owner preferred the design, so that scene was removed before merging; the map uses no WebGL.
 - Reached from the brain page's view switch (System, after Explore). Colours are tokens (`--system-*`).
 
 ## Verified
@@ -27,6 +28,7 @@ Opening the screen starts no agent and costs nothing: the map is put together fr
 - **No real agent has written map lines yet.** The skills ask for them; the check brain's pages were written by hand. What a real capture writes is unseen.
 - **Steps 2 and 3 are not built**: the `/map` pass that reads the repositories (infrastructure files, environments), and reading names from Azure with the signed-in `az`. Until then the map knows only what sources added to the brain say.
 - "Open in Azure" from the mock waits for step 3.
-- Windows unseen. The flat map was seen only in tests (WebGL worked on the Mac).
-- Lines are straight or led around a box in the same row or column; a diagonal between rows can still pass over a box in a large level.
+- Windows unseen.
+- In a crowded level several lines share a gap and lie close together; labels can touch.
+- No zoom or pan: a level too large for the window scrolls.
 - Brains with skills older than v12 show their component pages as boxes without lines, with a hint to update the skills.

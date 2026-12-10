@@ -1,5 +1,6 @@
 import {
   findingKey,
+  systemReady,
   tidyReady,
   type Brain,
   type BrainFinding,
@@ -57,6 +58,14 @@ export function createTidyHooks(d: {
 
   const sorted = async (brain: Brain, findings: BrainFinding[]) =>
     sortFindings(findings, await readTidy(brain.path));
+  /**
+   * What a tidy of this brain may be handed. Skills from before the system map have no rule for a broken map
+   * line, and an agent told to repair one without a rule may delete it: those wait for the skills.
+   */
+  const fixableFor = async (brain: Brain) =>
+    (await sorted(brain, await d.findings(brain))).fixable.filter(
+      (f) => f.kind !== 'map' || systemReady(brain),
+    );
   const anyPending = (id: string) =>
     d
       .runner()
@@ -70,7 +79,7 @@ export function createTidyHooks(d: {
       if (job.kind !== 'tidy') return undefined;
       const b = d.brains.get(job.brainId);
       if (!b) return null;
-      const { fixable } = await sorted(b, await d.findings(b));
+      const fixable = await fixableFor(b);
       const batch = fixable.slice(0, TIDY_BATCH);
       if (!batch.length) return null;
       given.set(job.id, batch.map(findingKey));
@@ -105,7 +114,7 @@ export function createTidyHooks(d: {
         const failed = failedAt.get(id);
         if (failed !== undefined && now() - failed < TIDY_RETRY_MS) return;
         if (anyPending(id)) return;
-        const { fixable } = await sorted(b, await d.findings(b));
+        const fixable = await fixableFor(b);
         // Judged after the reads and queued in the same turn, so nothing queues in between.
         if (!fixable.length || anyPending(id)) return;
         d.runner().enqueue(id, 'tidy', null, { background: true });

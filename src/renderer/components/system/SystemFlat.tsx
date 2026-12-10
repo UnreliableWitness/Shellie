@@ -1,114 +1,168 @@
+import { useEffect, useRef, useState } from 'react';
 import type { SceneHandlers, SceneView } from './sceneTypes';
+import { SystemIcon } from './SystemIcon';
 
-const PAD = 48;
+const PAD = 56;
+/** Smaller than this the cards stop being readable: the map scrolls instead. */
+const SMALLEST = 0.6;
+const LEGEND = 40;
 
 /**
- * The map without a graphics card: the same boxes and lines, placed flat. It is also what the 3D map falls back to
- * when its context is lost, so everything the map can do is here too: select a box or a line, open a box.
+ * The map: each part a card with its icon, each flow an arrow that moves in the flow's direction (an inferred one
+ * is dashed and stands still). Drawn at the design's size and made smaller to fit the window. A card or a line is
+ * selected with a click, a card opened with a double click.
  */
 export function SystemFlat({
   view,
   handlers,
 }: {
   view: SceneView;
-  handlers: Pick<SceneHandlers, 'onPick' | 'onOpen'>;
+  handlers: SceneHandlers;
 }) {
+  const host = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState<{ w: number; h: number } | null>(null);
+  useEffect(() => {
+    const el = host.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const o = new ResizeObserver(() =>
+      // The legend lies over the foot of the map: the map stays clear of it.
+      setRoom({ w: el.clientWidth, h: el.clientHeight - LEGEND }),
+    );
+    o.observe(el);
+    return () => o.disconnect();
+  }, []);
+
+  const left = Math.min(
+    0,
+    ...view.routes.flatMap((r) => r.points.map((p) => p[0])),
+  );
+  const top = Math.min(
+    0,
+    ...view.routes.flatMap((r) => r.points.map((p) => p[1])),
+  );
   const right = Math.max(0, ...view.boxes.map((b) => b.x + b.w));
   const bottom = Math.max(0, ...view.boxes.map((b) => b.y + b.h));
+  const ox = PAD - left;
+  const oy = PAD - top;
+  const w = right - left + PAD * 2;
+  const h = bottom - top + PAD * 2;
+  const scale = room
+    ? Math.max(SMALLEST, Math.min(1, room.w / w, room.h / h))
+    : 1;
+
   return (
     <div
+      ref={host}
       className="system-flat"
       role="group"
       aria-label="Map"
       onClick={(e) => {
-        if (e.target === e.currentTarget) handlers.onPick(null);
+        if (!(e.target as Element).closest('button, .system-flat-hit'))
+          handlers.onPick(null);
       }}
     >
       <div
-        className="system-flat-plane"
-        style={{ width: right + PAD * 2, height: bottom + PAD * 2 }}
+        className="system-flat-fit"
+        style={{ width: w * scale, height: h * scale }}
       >
-        <svg
-          className="system-flat-lines"
-          width={right + PAD * 2}
-          height={bottom + PAD * 2}
-          aria-hidden="true"
+        <div
+          className="system-flat-plane"
+          style={{ width: w, height: h, transform: `scale(${scale})` }}
         >
-          <defs>
-            <marker
-              id="system-flat-head"
-              orient="auto"
-              markerWidth="7"
-              markerHeight="7"
-              refX="6"
-              refY="3.5"
-            >
-              <path d="M0 0 L7 3.5 L0 7 Z" fill="context-stroke" />
-            </marker>
-          </defs>
+          {view.frame && (
+            <div className="system-flat-frame">
+              <span>{view.frame}</span>
+            </div>
+          )}
+          <svg
+            className="system-flat-lines"
+            width={w}
+            height={h}
+            aria-hidden="true"
+          >
+            <defs>
+              <marker
+                id="system-flat-head"
+                orient="auto"
+                markerWidth="5"
+                markerHeight="5"
+                refX="3.4"
+                refY="2"
+                overflow="visible"
+              >
+                <path
+                  d="M0 0 L4 2 L0 4 Z"
+                  fill="context-stroke"
+                  stroke="none"
+                />
+              </marker>
+            </defs>
+            {view.routes.map((r) => {
+              const d = r.points
+                .map(([x, y], i) => `${i ? 'L' : 'M'} ${x + ox} ${y + oy}`)
+                .join(' ');
+              return (
+                <g
+                  key={r.id}
+                  data-flow={r.id}
+                  data-from={r.from}
+                  data-to={r.to}
+                  className={`system-flat-flow${r.inferred ? ' is-inferred' : ''}${r.selected ? ' is-selected' : ''}`}
+                >
+                  <path
+                    d={d}
+                    className="system-flat-line"
+                    markerEnd="url(#system-flat-head)"
+                  />
+                  {/* A wide, unseen line to click. */}
+                  <path
+                    d={d}
+                    className="system-flat-hit"
+                    onClick={() => handlers.onPick({ kind: 'flow', id: r.id })}
+                  />
+                </g>
+              );
+            })}
+          </svg>
           {view.routes.map((r) => {
-            const d = r.points
-              .map(([x, y], i) => `${i ? 'L' : 'M'} ${x + PAD} ${y + PAD}`)
-              .join(' ');
+            if (!r.label) return null;
+            // On the middle stretch of a bent line, else halfway.
+            const m = Math.floor((r.points.length - 1) / 2);
+            const [a, b] = [r.points[m], r.points[m + 1]];
+            const upright = a[0] === b[0];
             return (
-              <g key={r.id}>
-                <path
-                  d={d}
-                  className={`system-flat-line${r.inferred ? ' is-inferred' : ''}${r.selected ? ' is-selected' : ''}`}
-                  markerEnd="url(#system-flat-head)"
-                />
-                {/* A wide, unseen line to click. */}
-                <path
-                  d={d}
-                  className="system-flat-hit"
-                  onClick={() => handlers.onPick({ kind: 'flow', id: r.id })}
-                />
-              </g>
+              <span
+                key={r.id}
+                className={`system-flat-label${upright ? ' is-beside' : ''}${r.selected ? ' is-selected' : ''}`}
+                style={{
+                  left: (a[0] + b[0]) / 2 + ox,
+                  top: (a[1] + b[1]) / 2 + oy,
+                }}
+              >
+                {r.label}
+                {r.inferred ? ' · inferred' : ''}
+              </span>
             );
           })}
-        </svg>
-        {view.routes.map((r) => {
-          if (!r.label) return null;
-          // On the middle stretch of a bent line, else halfway.
-          const m = Math.floor((r.points.length - 1) / 2);
-          const [a, b] = [r.points[m], r.points[m + 1]];
-          return (
-            <span
-              key={r.id}
-              className="system-flat-label"
-              style={{
-                left: (a[0] + b[0]) / 2 + PAD,
-                top: (a[1] + b[1]) / 2 + PAD,
-              }}
+          {view.boxes.map((b) => (
+            <button
+              key={b.id}
+              type="button"
+              data-id={b.id}
+              className={`system-box${b.selected ? ' is-selected' : ''}${b.inferred ? ' is-inferred' : ''}${b.faded ? ' is-faded' : ''}${b.outside ? ' is-outside' : ''}`}
+              style={{ left: b.x + ox, top: b.y + oy, width: b.w, height: b.h }}
+              aria-pressed={b.selected}
+              onClick={() => handlers.onPick({ kind: 'component', id: b.id })}
+              onDoubleClick={() => handlers.onOpen(b.id)}
             >
-              {r.label}
-              {r.inferred ? ' · inferred' : ''}
-            </span>
-          );
-        })}
-        {view.boxes.map((b) => (
-          <button
-            key={b.id}
-            type="button"
-            className={`system-box${b.selected ? ' is-selected' : ''}${b.inferred ? ' is-inferred' : ''}${b.faded ? ' is-faded' : ''}`}
-            style={{
-              left: b.x + PAD,
-              top: b.y + PAD,
-              width: b.w,
-              height: b.h,
-              ['--tone' as string]: b.color,
-            }}
-            aria-pressed={b.selected}
-            onClick={() => handlers.onPick({ kind: 'component', id: b.id })}
-            onDoubleClick={() => handlers.onOpen(b.id)}
-          >
-            <span className="system-box-dot" aria-hidden="true" />
-            <span className="system-box-text">
-              <strong>{b.title}</strong>
-              <span className="system-box-sub">{b.subtitle}</span>
-            </span>
-          </button>
-        ))}
+              <SystemIcon tone={b.tone} />
+              <span className="system-box-text">
+                <strong>{b.title}</strong>
+                <span className="system-box-sub">{b.subtitle}</span>
+              </span>
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   );

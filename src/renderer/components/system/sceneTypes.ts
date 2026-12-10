@@ -1,4 +1,6 @@
-/** What the map shows of one level: the boxes of its parts and the lines of the flows between them. */
+import type { Tone } from './systemWords';
+
+/** A part as the map draws it. */
 export type SceneBox = {
   id: string;
   x: number;
@@ -6,49 +8,39 @@ export type SceneBox = {
   w: number;
   h: number;
   title: string;
-  /** Under the title: its kind, or what it is called in the chosen environment. */
   subtitle: string;
-  /** Its colour (by kind), as `#rrggbb`. */
-  color: string;
-  /** Deduced, not stated: drawn dashed. */
+  /** Its kind's family: the icon and its colour. */
+  tone: Tone;
   inferred: boolean;
-  /** Known not to exist in the chosen environment. */
+  /** Not in the environment shown. */
   faded: boolean;
   selected: boolean;
-  /** It has parts: it can be opened. */
-  opens: boolean;
+  /** Not a part of the level shown: something its parts send to or get from. */
+  outside: boolean;
 };
+/** A flow as the map draws it: corners from the sending box to the receiving one. */
 export type SceneRoute = {
   id: string;
   from: string;
   to: string;
   points: [number, number][];
-  /** What travels, for the label on the line. */
-  label: string | null;
+  label: string;
   inferred: boolean;
   selected: boolean;
 };
 export type SceneView = {
-  /** The part that is open; null at the top. Another level moves the camera. */
   level: string | null;
+  /** Inside a block: what the frame around its parts says. */
+  frame: string | null;
   boxes: SceneBox[];
   routes: SceneRoute[];
 };
-export type ScenePick = { kind: 'component' | 'flow'; id: string } | null;
+export type ScenePick =
+  | { kind: 'component'; id: string }
+  | { kind: 'flow'; id: string }
+  | null;
 export type SceneHandlers = {
-  /** A box or a line was clicked; null: the empty map. */
   onPick: (pick: ScenePick) => void;
-  /** A box was double clicked: look inside. */
+  /** A box opened (double click): look inside it. */
   onOpen: (id: string) => void;
-  /** The graphics context is gone: show the flat map. */
-  onLost: () => void;
-};
-export type SceneTheme = {
-  light: boolean;
-  background: string;
-  card: string;
-  text: string;
-  muted: string;
-  line: string;
-  accent: string;
 };

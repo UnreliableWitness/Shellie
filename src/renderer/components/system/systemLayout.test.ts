@@ -195,3 +195,67 @@ describe('a line that would run through a box', () => {
     expect(over[0].points[1][1]).not.toBe(over[1].points[1][1]);
   });
 });
+
+describe('a flow to another row and another column', () => {
+  it('runs at right angles: out, along the gap between the rows, in', () => {
+    const flows = [
+      flow('a', 'b'),
+      flow('b', 'c'),
+      flow('c', 'd'),
+      flow('a', 'd'),
+    ];
+    const boxes = layoutLevel(mapOf(['a', 'b', 'c', 'd'], flows), null, flows);
+    const a = boxes.find((x) => x.id === 'a')!;
+    const d = boxes.find((x) => x.id === 'd')!;
+    expect(a.y).not.toBe(d.y);
+    expect(a.x).not.toBe(d.x);
+    const r = routeFlows(boxes, flows).find((x) => x.flowId === 'a>d')!;
+    expect(r.points).toHaveLength(4);
+    for (let i = 1; i < 4; i++)
+      expect(
+        r.points[i][0] === r.points[i - 1][0] ||
+          r.points[i][1] === r.points[i - 1][1],
+      ).toBe(true);
+  });
+});
+
+describe('parts from outside the level', () => {
+  it('get a box among the rest', () => {
+    const flows = [flow('a', 'x')];
+    const boxes = layoutLevel(mapOf(['a'], flows), null, flows, ['x']);
+    expect(boxes.map((b) => b.id).sort()).toEqual(['a', 'x']);
+  });
+});
+
+describe('a crowded map', () => {
+  it('keeps every detour within the gap beside its row, however many there are', () => {
+    // Ten parts in one chain: a snake of rows, and many flows that must go around.
+    const ids = 'abcdefghij'.split('');
+    const flows = ids.slice(1).map((id, i) => flow(ids[i], id));
+    for (let i = 0; i + 2 < ids.length; i++)
+      flows.push(flow(ids[i], ids[i + 2]));
+    for (let i = 0; i + 3 < ids.length; i++)
+      flows.push(flow(ids[i + 3], ids[i]));
+    const boxes = layoutLevel(mapOf(ids, flows), null, flows);
+    const inBox = (x: number, y: number) =>
+      boxes.some((b) => x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h);
+    for (const r of routeFlows(boxes, flows))
+      for (let i = 1; i < r.points.length; i++) {
+        const [p, q] = [r.points[i - 1], r.points[i]];
+        expect(inBox((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)).toBe(false);
+      }
+  });
+
+  it('adding one part rarely changes how many stand in a row', () => {
+    const cols = (n: number) => {
+      const ids = Array.from(
+        { length: n },
+        (_, i) => `p${String(i).padStart(3, '0')}`,
+      );
+      return new Set(layoutLevel(mapOf(ids), null, []).map((b) => b.x)).size;
+    };
+    // The row grows at two sizes only, not at every square number.
+    const sizes = [3, 4, 5, 8, 9, 10, 16, 17, 24, 25, 40, 100];
+    expect(sizes.map(cols)).toEqual([3, 3, 3, 3, 3, 4, 4, 4, 4, 6, 6, 6]);
+  });
+});

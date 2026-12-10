@@ -95,6 +95,14 @@
   --system-accent: #4aa3e8;
   --system-edge: #161514;
   --system-shadow: rgba(0, 0, 0, 0.35);
+  --system-glow: #262523;
+  --system-frame: rgba(255, 255, 255, 0.03);
+  --system-app: #5fb0f0;
+  --system-data: #4cc2a8;
+  --system-secret: #e0b04f;
+  --system-watch: #b79bf5;
+  --system-outside: #e89a6c;
+  --system-plain: #a3a19c;
   /* The first layer is a hairline: on the dark page a drop shadow alone does not show where a card ends. */
   --shadow-1:
     0 0 0 1px rgba(255, 255, 255, 0.07), 0 1.6px 3.6px rgba(0, 0, 0, 0.26),
@@ -197,6 +205,14 @@
     --system-accent: #0b6fd1;
     --system-edge: #d2d0ce;
     --system-shadow: rgba(0, 0, 0, 0.12);
+    --system-glow: #ffffff;
+    --system-frame: rgba(0, 0, 0, 0.025);
+    --system-app: #0b6fd1;
+    --system-data: #0b7f6a;
+    --system-secret: #946200;
+    --system-watch: #6a45d6;
+    --system-outside: #b5541c;
+    --system-plain: #5c5b58;
     --sky-line: rgba(0, 0, 0, 0.14);
     --shadow-1:
       0 1.6px 3.6px rgba(0, 0, 0, 0.13), 0 0.3px 0.9px rgba(0, 0, 0, 0.11);

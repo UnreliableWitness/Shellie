@@ -7,37 +7,15 @@ import type {
   SystemFlow,
   SystemMap,
 } from '../../shared/systemMap';
-import type {
-  SceneHandlers,
-  SceneView,
-  SystemScene,
-} from '../components/system/SystemScene';
 import { useStore } from '../store';
 import { brainView } from '../test-helpers/brainFixture';
 import { installFakeApi } from '../test-helpers/fakeApi';
 import { SystemScreen } from './SystemScreen';
 
-/** A scene that draws nothing and remembers what it was shown. */
-class FakeScene {
-  static made: FakeScene[] = [];
-  static fail = false;
-  view: SceneView | null = null;
-  constructor(
-    _host: HTMLElement,
-    readonly handlers: SceneHandlers,
-  ) {
-    if (FakeScene.fail) throw new Error('Error creating WebGL context');
-    FakeScene.made.push(this);
-  }
-  setView(view: SceneView) {
-    this.view = view;
-  }
-  setTheme() {}
-  dispose() {}
-}
-const scene = () => FakeScene.made[FakeScene.made.length - 1];
-const loadScene = () =>
-  Promise.resolve({ SystemScene: FakeScene as unknown as typeof SystemScene });
+const mapEl = () => screen.getByRole('group', { name: 'Map' });
+const boxEl = (id: string) =>
+  mapEl().querySelector<HTMLElement>(`button[data-id="${id}"]`)!;
+const lines = () => [...mapEl().querySelectorAll<SVGGElement>('g[data-flow]')];
 
 const prod = (name: string): PageEnvironment => ({
   absent: false,
@@ -127,20 +105,27 @@ const setup = (
   });
 const show = async (map?: SystemMap) => {
   const a = setup(map);
-  render(<SystemScreen brainId="b1" loadScene={loadScene} />);
+  render(<SystemScreen brainId="b1" />);
   await waitFor(() =>
-    expect(scene()?.view?.boxes.length ?? 0).toBeGreaterThan(0),
+    expect(document.querySelector('button[data-id]')).not.toBeNull(),
   );
   return a;
 };
-const ids = () => scene().view!.boxes.map((b) => b.id);
-const pick = (id: string) =>
-  act(() => scene().handlers.onPick({ kind: 'component', id }));
+/** The parts of the level shown; what stands outside it is not among them. */
+const ids = () =>
+  [
+    ...mapEl().querySelectorAll<HTMLElement>(
+      'button[data-id]:not(.is-outside)',
+    ),
+  ].map((b) => b.dataset.id!);
+const pick = (id: string) => act(() => boxEl(id).click());
+const open = (id: string) =>
+  act(() => {
+    boxEl(id).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  });
 const strip = () => screen.getByRole('region', { name: 'Selected' });
 
 beforeEach(() => {
-  FakeScene.made = [];
-  FakeScene.fail = false;
   useStore.setState({
     screen: { kind: 'system', brainId: 'b1' },
     brainDrafts: {},
@@ -156,16 +141,18 @@ describe('SystemScreen', () => {
       'component-website',
     ]);
     expect(
-      scene()
-        .view!.routes.map((r) => [r.from, r.to, r.inferred])
+      lines()
+        .map((g) => [
+          g.dataset.from,
+          g.dataset.to,
+          g.classList.contains('is-inferred'),
+        ])
         .sort(),
     ).toEqual([
       ['component-sap', 'component-ecom', true],
       ['component-website', 'component-ecom', false],
     ]);
-    expect(
-      scene().view!.boxes.find((b) => b.id === 'component-sap')!.inferred,
-    ).toBe(true);
+    expect(boxEl('component-sap')).toHaveClass('is-inferred');
   });
 
   it('Look inside opens a block, the trail leads out again', async () => {
@@ -183,13 +170,21 @@ describe('SystemScreen', () => {
     expect(ids()).toContain('component-website');
   });
 
+  it('Escape leads out of a block', async () => {
+    await show();
+    open('component-website');
+    expect(ids()).toContain('component-fe');
+    await userEvent.keyboard('{Escape}');
+    expect(ids()).toContain('component-website');
+  });
+
   it('a block without parts has no Look inside; opening it from the map does nothing', async () => {
     await show();
     pick('component-ecom');
     expect(
       within(strip()).queryByRole('button', { name: 'Look inside' }),
     ).toBeNull();
-    act(() => scene().handlers.onOpen('component-ecom'));
+    open('component-ecom');
     expect(ids()).toContain('component-ecom');
   });
 
@@ -201,7 +196,7 @@ describe('SystemScreen', () => {
         .getAllByRole('button')
         .map((b) => b.textContent),
     ).toEqual(['All', 'QA', 'Production']);
-    act(() => scene().handlers.onOpen('component-website'));
+    open('component-website');
     pick('component-ai');
     await userEvent.click(
       within(envs).getByRole('button', { name: 'Production' }),
@@ -210,9 +205,7 @@ describe('SystemScreen', () => {
     expect(strip()).toHaveTextContent('rg-acme-prod');
     await userEvent.click(within(envs).getByRole('button', { name: 'QA' }));
     expect(strip()).toHaveTextContent('Does not exist in QA');
-    expect(
-      scene().view!.boxes.find((b) => b.id === 'component-ai')!.faded,
-    ).toBe(true);
+    expect(boxEl('component-ai')).toHaveClass('is-faded');
     pick('component-fe');
     expect(strip()).toHaveTextContent('Not known for QA');
   });
@@ -226,12 +219,12 @@ describe('SystemScreen', () => {
 
   it('a selected flow says what travels and that it is inferred', async () => {
     await show();
-    act(() =>
-      scene().handlers.onPick({
-        kind: 'flow',
-        id: 'component-sap>component-ecom',
-      }),
-    );
+    act(() => {
+      lines()
+        .find((g) => g.dataset.flow === 'component-sap>component-ecom')!
+        .querySelector('.system-flat-hit')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
     expect(strip()).toHaveTextContent('SAP → E-commerce');
     expect(strip()).toHaveTextContent('stock levels');
     expect(strip()).toHaveTextContent('Inferred');
@@ -258,23 +251,32 @@ describe('SystemScreen', () => {
     expect(ids()).toContain('component-fe');
   });
 
-  it('without WebGL the flat map shows the same blocks', async () => {
-    FakeScene.fail = true;
-    setup();
-    render(<SystemScreen brainId="b1" loadScene={loadScene} />);
-    const map = await screen.findByRole('group', { name: 'Map' });
+  it('inside a block: a frame names it, and what its parts send out of it stands outside', async () => {
+    await show();
+    open('component-website');
+    expect(mapEl()).toHaveTextContent('Website · 2 parts');
+    const outside = boxEl('component-ecom');
+    expect(outside).toHaveClass('is-outside');
+    expect(outside).toHaveTextContent('outside Website');
+    expect(lines().map((g) => [g.dataset.from, g.dataset.to])).toContainEqual([
+      'component-fe',
+      'component-ecom',
+    ]);
+    // SAP sends nothing to a part of Website: it is not drawn here.
+    expect(mapEl().querySelector('button[data-id="component-sap"]')).toBeNull();
+  });
+
+  it('says what a solid and a dashed line mean', async () => {
+    await show();
+    expect(screen.getByText(/stated by a source/)).toBeInTheDocument();
     expect(
-      within(map)
-        .getAllByRole('button')
-        .map((b) => b.textContent),
-    ).toEqual(expect.arrayContaining([expect.stringContaining('Website')]));
-    await userEvent.click(within(map).getByRole('button', { name: /Website/ }));
-    expect(strip()).toHaveTextContent('Website');
+      screen.getByText(/inferred/, { selector: '.system-legend *' }),
+    ).toBeInTheDocument();
   });
 
   it('a brain that knows no parts says what the map is made from', async () => {
     setup({ components: [], flows: [], environments: [], roots: [] });
-    render(<SystemScreen brainId="b1" loadScene={loadScene} />);
+    render(<SystemScreen brainId="b1" />);
     expect(
       await screen.findByText(/This brain knows no parts of the system yet/),
     ).toBeInTheDocument();

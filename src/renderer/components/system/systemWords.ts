@@ -47,16 +47,6 @@ const TONES: Record<string, Tone> = {
 };
 export const toneOf = (kind: string | null): Tone =>
   (kind && TONES[kind]) || 'plain';
-/** Each tone on a dark page and on a light one; they differ in lightness as well as hue. */
-export const TONE_COLOR: Record<Tone, { dark: string; light: string }> = {
-  app: { dark: '#5fb0f0', light: '#0b6fd1' },
-  data: { dark: '#4cc2a8', light: '#0b7f6a' },
-  secret: { dark: '#e0b04f', light: '#946200' },
-  watch: { dark: '#b79bf5', light: '#6a45d6' },
-  outside: { dark: '#e89a6c', light: '#b5541c' },
-  plain: { dark: '#a3a19c', light: '#5c5b58' },
-};
-
 const ENV_WORDS: Record<string, string> = {
   dev: 'Dev',
   development: 'Development',
