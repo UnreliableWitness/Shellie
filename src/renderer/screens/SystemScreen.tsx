@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { mapReady, systemReady } from '../../shared/brain';
+import { mapReady } from '../../shared/brain';
 import { visibleFlows, type SystemMap } from '../../shared/systemMap';
 import { api } from '../api';
 import type { ScenePick, SceneView } from '../components/system/sceneTypes';
@@ -226,10 +226,13 @@ export function SystemScreen({ brainId }: { brainId: string }) {
       : lastMap.status === 'failed'
         ? `The map was not updated: ${lastMap.error ?? 'the run failed'}`
         : lastMap.status === 'done'
-          ? (lastMap.result ?? '')
+          ? // Shellie's own lines come after the agent's closing `mapped: <n>`.
+            (lastMap.result ?? '')
+              .split(/^mapped: \d+$/m)
+              .slice(1)
+              .join('\n')
               .split('\n')
-              .filter((l) => l.trim() && !/^mapped: \d+$/.test(l.trim()))
-              .slice(-2)
+              .filter((l) => l.trim())
               .join('. ') || null
           : null;
   const updateButton = (
@@ -260,12 +263,6 @@ export function SystemScreen({ brainId }: { brainId: string }) {
   for (let id = at; id; id = by.get(id)?.parent ?? null) trail.unshift(id);
   const name = brain?.name ?? 'Brain';
   const empty = map !== null && map.components.length === 0;
-  const bare =
-    map !== null &&
-    !empty &&
-    map.flows.length === 0 &&
-    map.components.every((c) => !c.kind && !c.parent);
-
   return (
     <div className="system-screen">
       <header className="system-head">
@@ -346,7 +343,34 @@ export function SystemScreen({ brainId }: { brainId: string }) {
           </button>
         </p>
       )}
-      {empty && (
+      {empty && map.others > 0 && (
+        <div className="system-note" role="note">
+          <p>
+            The {map.others} component {map.others === 1 ? 'page' : 'pages'} of
+            this brain describe what is built (features, requirements, designs),
+            not what runs. The map shows what runs: the apps, the databases, the
+            queues, the outside systems, and what they send each other.
+          </p>
+          <p className="muted">
+            Shellie can draw it from the project's repositories and from what
+            the brain already says. What it works out by itself is marked as
+            inferred.
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={mapping || asked}
+            onClick={updateMap}
+          >
+            {mapping || asked
+              ? 'Drawing the system…'
+              : brain && !mapReady(brain)
+                ? 'Update skills and draw the system'
+                : 'Draw the system'}
+          </button>
+        </div>
+      )}
+      {empty && map.others === 0 && (
         <div className="system-note">
           <p>
             This brain knows no parts of the system yet. Add an architecture
@@ -375,14 +399,14 @@ export function SystemScreen({ brainId }: { brainId: string }) {
                 inferred
               </span>
               {shownEnv && <span>faded: not in this environment</span>}
+              {map.others > 0 && (
+                <span>
+                  {map.others}{' '}
+                  {map.others === 1 ? 'page describes' : 'pages describe'}{' '}
+                  features, not parts of the system
+                </span>
+              )}
             </p>
-            {bare && (
-              <p className="system-hint small">
-                {brain && !systemReady(brain)
-                  ? 'The brain names these parts but not yet how they connect: its skills are from before the system map. Update the skills in Settings › Project › Brains and new captures fill it in.'
-                  : 'The brain names these parts but not yet how they connect. Add a note or a diagram that says what sends what to what, and the lines appear.'}
-              </p>
-            )}
             <div className={list ? 'system-list' : 'visually-hidden'}>
               <SystemOutline
                 map={map}

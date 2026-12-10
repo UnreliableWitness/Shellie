@@ -98,10 +98,21 @@ describe('the map job', () => {
     expect(fs.existsSync(path.join(dir, '.map/web/main.bicep'))).toBe(true);
   });
 
-  it('has nothing to do when no repository could be read', async () => {
+  it('by itself, has nothing to do when no repository could be read', async () => {
     gathered = { repos: [], notes: ['web is not on this computer'] };
-    expect(await make().promptFor(mapJob('j1'))).toBeNull();
+    expect(
+      await make().promptFor(mapJob('j1', { background: true })),
+    ).toBeNull();
     expect(laidOut()).toBe(false);
+  });
+
+  it('asked for by a person, draws from the brain alone when no repository can be read', async () => {
+    gathered = { repos: [], notes: ['web is not on this computer'] };
+    const h = make();
+    expect(await h.promptFor(mapJob('j1'))).toBe('/map []');
+    expect(laidOut()).toBe(false);
+    await h.stamp(mapJob('j1'));
+    expect((await readMapFile(dir))?.repos).toEqual({});
   });
 
   it('before its commit: the files are gone and what was read is recorded', async () => {
@@ -211,7 +222,7 @@ describe('the map pass', () => {
       notes: [],
     };
     const h = make();
-    expect(await h.promptFor(mapJob('j1'))).toBeNull();
+    expect(await h.promptFor(mapJob('j1', { background: true }))).toBeNull();
     expect(h.notesFor('j1')).toEqual([
       'Nothing in the repositories describes how the system is built',
     ]);

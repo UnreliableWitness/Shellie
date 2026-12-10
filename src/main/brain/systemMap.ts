@@ -34,19 +34,32 @@ const isComponent = (p: WikiPage) =>
   /^wiki\/component-[^/]+\.md$/i.test(p.path);
 
 /**
- * The brain's system map, from its `component-*` pages: every such page is a component (with or without map lines),
- * nested by `part_of`, joined by `flows`. What a header says that cannot hold (a parent or a flow's end that is no
+ * The brain's system map, from its `component-*` pages: a page that says something of the system (a kind, a
+ * parent, a flow, an environment), or that such a page belongs or sends to, is a part, nested by `part_of`, joined
+ * by `flows`. The other component pages (a feature, a requirement, a design) are only counted: a brain's
+ * components are often what is built, not what runs. What a header says that cannot hold (a parent or a flow's end that is no
  * page, a loop of parents, a field that could not be read) is a problem on that component and is left out of the
  * map: nothing here throws or loops on what an agent wrote.
  */
 export function assembleSystemMap(pages: WikiPage[]): SystemMap {
   const byId = new Map<string, SystemComponent>();
   const system = new Map<string, NonNullable<WikiPage['system']>>();
+  const found = new Map<string, WikiPage>();
   for (const p of pages) {
     if (!isComponent(p)) continue;
     const id = componentId(p.path);
-    if (byId.has(id)) continue;
+    if (found.has(id)) continue;
+    found.set(id, p);
     if (p.system) system.set(id, p.system);
+  }
+  // On the map: a page that says something of the system, and a page such a one belongs to or sends to.
+  const on = new Set(system.keys());
+  for (const s of system.values()) {
+    if (s.partOf && found.has(s.partOf)) on.add(s.partOf);
+    for (const f of s.flows) if (found.has(f.to)) on.add(f.to);
+  }
+  for (const [id, p] of found) {
+    if (!on.has(id)) continue;
     byId.set(id, {
       id,
       page: p.path,
@@ -122,6 +135,7 @@ export function assembleSystemMap(pages: WikiPage[]): SystemMap {
 
   return {
     components,
+    others: found.size - on.size,
     flows,
     environments: [...envs].sort(
       (a, b) => envRank(a) - envRank(b) || (a < b ? -1 : 1),

@@ -33,7 +33,7 @@ const KINDS = [
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(14);
+    expect(TEMPLATES_VERSION).toBe(15);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(MAP_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(SYSTEM_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
@@ -354,5 +354,27 @@ describe('templates v14: a kind for every sort of part', () => {
       templateFiles('Acme').find((f) => f.path === 'SCHEMA.md')?.content ?? '';
     for (const kind of SYSTEM_KINDS)
       expect(schema, kind).toContain(`\`${kind}\``);
+  });
+});
+
+describe('templates v15: the map is of what runs', () => {
+  const files = templateFiles('Acme');
+  const text = (p: string) => files.find((f) => f.path === p)?.content ?? '';
+
+  it('the schema says a feature page is not a part', () => {
+    expect(text('SCHEMA.md')).toMatch(/of what runs, not of what is built/);
+    expect(text('SCHEMA.md')).toMatch(
+      /is not a part: it carries none of these lines/,
+    );
+  });
+
+  it('/map draws from the brain too, leaves feature pages alone and keeps the top small', () => {
+    const skill = text('.claude/skills/map/SKILL.md');
+    expect(skill).toMatch(
+      /An empty list means no repository file could be laid out/,
+    );
+    expect(skill).toMatch(/never gets system map lines from you/);
+    expect(skill).toMatch(/a few big blocks of `kind: system`/);
+    expect(skill).toMatch(/11\. End with one last line: `mapped: <n>`/);
   });
 });

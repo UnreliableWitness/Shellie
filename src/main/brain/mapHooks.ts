@@ -118,6 +118,8 @@ export function createMapHooks(d: {
       const read = got.repos.filter((r) => r.files > 0);
       if (!read.length) {
         await clear(b);
+        // A person asked: the map is then drawn from what the brain itself says.
+        if (!job.background) return '/map []';
         // Read, and nothing in them for the map: said, and not tried again until one of them moves.
         if (got.repos.length) {
           got.notes.push(NOTHING);
