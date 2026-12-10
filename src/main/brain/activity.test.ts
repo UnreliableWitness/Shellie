@@ -114,6 +114,8 @@ describe('brainActivity', () => {
     await commit('Brain: tidy', { 'wiki/a.md': '---\ntitle: A\n---\n# A' });
     await commit('Brain: tidy record', { 'brain/tidy.json': '{}' });
     await commit('Brain: tidy taken back', { 'wiki/a.md': '# A' }, anna);
+    // A tidy that changed no page has nothing to tell, and nothing to take back.
+    await commit('Brain: tidy', { 'log.md': '# Log\n- tidy' });
     const [back, tidy, ...rest] = await brainActivity(git, dir, {
       installId: 'me',
     });

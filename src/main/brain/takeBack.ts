@@ -122,6 +122,9 @@ export async function lastTidy(
       '--format=%H%x01%s%x01%cI',
       '-E',
       '--grep=^Brain: tidy( taken back)?$',
+      // Only one that changed a page: a tidy that fixed nothing (its log line only) has nothing to take back.
+      '--',
+      'wiki',
     ])
     .catch(() => '');
   for (const line of out.split('\n')) {

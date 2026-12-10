@@ -115,6 +115,10 @@ describe('takeBackTidy', () => {
     await write('wiki/other.md', `${BARE}more\n`);
     await commit('Brain: capture sources/c.md');
     expect((await lastTidy(git, dir, now))?.commit).toBe(tidy);
+    // A later tidy that changed no page (only its log line) does not hide it either.
+    await write('log.md', '# Log\n\n- tidy: 0 repaired\n');
+    await commit('Brain: tidy');
+    expect((await lastTidy(git, dir, now))?.commit).toBe(tidy);
     // A day later it is no longer offered.
     expect(
       await lastTidy(git, dir, new Date(now.getTime() + 25 * 3600 * 1000)),

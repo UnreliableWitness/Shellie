@@ -612,14 +612,18 @@
 .brain-terminal {
   flex: none;
   margin: 0 32px 16px;
+  /* Never more than half the page: in a small window (1366×768 at 150%) 360px left the page above it 70px,
+     and the brain looked gone. The bar with Close does not shrink. */
   height: 360px;
-  min-height: 200px;
+  max-height: 50%;
+  min-height: 0;
   border-radius: var(--radius-card);
   overflow: hidden;
   display: flex;
   flex-direction: column;
 }
 .brain-terminal-bar {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2625,7 +2629,7 @@ button.brain-reads-row:hover {
 }
 .brain-tidy-list summary {
   cursor: pointer;
-  color: var(--text-muted);
+  color: var(--muted);
 }
 .brain-tidy-list ul {
   margin: 4px 0 0;
