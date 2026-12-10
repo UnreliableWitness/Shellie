@@ -21,13 +21,14 @@ describe('assembleSystemMap', () => {
       parsePage('wiki/subject-x.md', '---\ntitle: X\nkind: api\n---\n# X\n'),
     ]);
     const by = Object.fromEntries(map.components.map((c) => [c.id, c]));
+    // A component page that says nothing of the system (a feature, a requirement) is not a part.
     expect(Object.keys(by).sort()).toEqual([
       'component-cache',
       'component-fe',
-      'component-plain',
       'component-website',
     ]);
-    expect(map.roots).toEqual(['component-plain', 'component-website']);
+    expect(map.others).toBe(1);
+    expect(map.roots).toEqual(['component-website']);
     expect(by['component-website']).toMatchObject({
       title: 'Website',
       summary: 'About website.',
@@ -43,7 +44,6 @@ describe('assembleSystemMap', () => {
       parent: 'component-fe',
       depth: 2,
     });
-    expect(by['component-plain']).toMatchObject({ kind: null, known: 'read' });
   });
 
   it('a loop of parents and a part of itself end at the top, with the reason', () => {
@@ -169,5 +169,34 @@ describe('what the code states', () => {
       'sources/a.md',
       'repo:web/infra/main.bicep@abc1234',
     ]);
+  });
+});
+
+describe('what is on the map', () => {
+  it('a brain whose component pages are all features has an empty map, and says how many', () => {
+    const map = assembleSystemMap([
+      page('account-layout'),
+      page('cms-redirects'),
+      page('content-block-library'),
+    ]);
+    expect(map.components).toEqual([]);
+    expect(map.roots).toEqual([]);
+    expect(map.others).toBe(3);
+  });
+
+  it('a page another part sends to or belongs to is on the map without lines of its own', () => {
+    const map = assembleSystemMap([
+      page('web', `kind: website\npart_of: component-shop\n${flowsTo('sap')}`),
+      page('shop'),
+      page('sap'),
+      page('feature'),
+    ]);
+    expect(map.components.map((c) => c.id).sort()).toEqual([
+      'component-sap',
+      'component-shop',
+      'component-web',
+    ]);
+    expect(map.others).toBe(1);
+    expect(map.flows).toHaveLength(1);
   });
 });

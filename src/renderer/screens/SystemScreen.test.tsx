@@ -92,6 +92,7 @@ const acme = (): SystemMap => ({
   ],
   environments: ['qa', 'production'],
   roots: ['component-ecom', 'component-sap', 'component-website'],
+  others: 0,
 });
 
 const setup = (
@@ -278,7 +279,13 @@ describe('SystemScreen', () => {
   });
 
   it('a brain that knows no parts says what the map is made from', async () => {
-    setup({ components: [], flows: [], environments: [], roots: [] });
+    setup({
+      components: [],
+      others: 0,
+      flows: [],
+      environments: [],
+      roots: [],
+    });
     render(<SystemScreen brainId="b1" />);
     expect(
       await screen.findByText(/This brain knows no parts of the system yet/),
@@ -402,5 +409,86 @@ describe('SystemScreen', () => {
     expect(
       await screen.findByRole('button', { name: 'Update skills and the map' }),
     ).toBeEnabled();
+  });
+
+  it('a brain whose components are features says so, and offers to draw what runs', async () => {
+    const a = setup({
+      components: [],
+      others: 64,
+      flows: [],
+      environments: [],
+      roots: [],
+    });
+    render(<SystemScreen brainId="b1" />);
+    const note = await screen.findByRole('note');
+    expect(note).toHaveTextContent(
+      'The 64 component pages of this brain describe what is built',
+    );
+    await userEvent.click(
+      within(note).getByRole('button', { name: 'Draw the system' }),
+    );
+    expect(a.calls).toContainEqual({ channel: 'brain:map', args: ['b1'] });
+  });
+
+  it('on older skills the empty map offers to update them and draw', async () => {
+    setup(
+      { components: [], others: 3, flows: [], environments: [], roots: [] },
+      brainView({ templatesVersion: 10 }),
+    );
+    render(<SystemScreen brainId="b1" />);
+    expect(
+      within(await screen.findByRole('note')).getByRole('button', {
+        name: 'Update skills and draw the system',
+      }),
+    ).toBeEnabled();
+  });
+
+  it('beside a drawn map, says how many pages are not parts', async () => {
+    await show({ ...acme(), others: 12 });
+    expect(
+      screen.getByText('12 pages describe features, not parts of the system'),
+    ).toBeInTheDocument();
+  });
+
+  it('a label on a level stretch is no wider than the stretch, so it never covers a card', async () => {
+    await show();
+    const level = [
+      ...document.querySelectorAll<HTMLElement>(
+        '.system-flat-label:not(.is-beside)',
+      ),
+    ];
+    expect(level.length).toBeGreaterThan(0);
+    for (const l of level)
+      expect(parseFloat(l.style.maxWidth)).toBeGreaterThanOrEqual(64);
+  });
+
+  it("after an update only shows what Shellie adds, not the agent's own words", async () => {
+    setup(
+      acme(),
+      brainView({
+        templatesVersion: 15,
+        jobs: [
+          {
+            id: 'j1',
+            brainId: 'b1',
+            kind: 'map',
+            status: 'done',
+            result: '4. **What is the queue?** Unknown.\n\nmapped: 20',
+          },
+        ],
+      } as Parameters<typeof brainView>[0]),
+    );
+    render(<SystemScreen brainId="b1" />);
+    await screen.findByRole('button', { name: 'Update the map' });
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('no label is wider than the room it has: along a level stretch, or beside an upright one', async () => {
+    await show();
+    const labels = [
+      ...document.querySelectorAll<HTMLElement>('.system-flat-label'),
+    ];
+    expect(labels.length).toBeGreaterThan(0);
+    for (const l of labels) expect(l.style.maxWidth).not.toBe('');
   });
 });

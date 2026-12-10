@@ -6,6 +6,8 @@ const PAD = 56;
 /** Smaller than this the cards stop being readable: the map scrolls instead. */
 const SMALLEST = 0.6;
 const LEGEND = 40;
+/** The room a label has beside an upright line before the next card. */
+const BESIDE = 120;
 
 /**
  * The map: each part a card with its icon, each flow an arrow that moves in the flow's direction (an inferred one
@@ -126,17 +128,33 @@ export function SystemFlat({
           </svg>
           {view.routes.map((r) => {
             if (!r.label) return null;
-            // On the middle stretch of a bent line, else halfway.
-            const m = Math.floor((r.points.length - 1) / 2);
+            // Along the longest level stretch, where there is room above the line; a line that only goes up and
+            // down has its label beside its middle.
+            let m = Math.floor((r.points.length - 1) / 2);
+            let longest = 0;
+            for (let i = 0; i + 1 < r.points.length; i++) {
+              const [p, q] = [r.points[i], r.points[i + 1]];
+              const len = p[1] === q[1] ? Math.abs(q[0] - p[0]) : 0;
+              if (len > longest) {
+                longest = len;
+                m = i;
+              }
+            }
             const [a, b] = [r.points[m], r.points[m + 1]];
             const upright = a[0] === b[0];
             return (
               <span
                 key={r.id}
                 className={`system-flat-label${upright ? ' is-beside' : ''}${r.selected ? ' is-selected' : ''}`}
+                title={r.label}
                 style={{
                   left: (a[0] + b[0]) / 2 + ox,
                   top: (a[1] + b[1]) / 2 + oy,
+                  // Along a level stretch: never longer than it, so it does not run over the cards at its ends.
+                  // Beside an upright one: the room up to the next column.
+                  maxWidth: upright
+                    ? BESIDE
+                    : Math.max(64, Math.abs(b[0] - a[0]) - 16),
                 }}
               >
                 {r.label}

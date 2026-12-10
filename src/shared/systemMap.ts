@@ -141,8 +141,10 @@ export type SystemFlow = {
 };
 
 export type SystemMap = {
-  /** By title. */
+  /** The parts of the system, by title. */
   components: SystemComponent[];
+  /** How many component pages are not parts: they say nothing of the system (features, requirements). */
+  others: number;
   flows: SystemFlow[];
   /** The environments the pages name, in the order people think of them. */
   environments: string[];

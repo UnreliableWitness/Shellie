@@ -34,6 +34,7 @@ const mapOf = (ids: string[], flows: SystemFlow[] = []): SystemMap => ({
   flows,
   environments: [],
   roots: ids,
+  others: 0,
 });
 const overlap = (a: Box, b: Box) =>
   a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -107,6 +108,7 @@ describe('layoutLevel', () => {
       flows: [],
       environments: [],
       roots: ['top', 'other'],
+      others: 0,
     };
     map.components[0].children = ['x', 'y'];
     expect(
