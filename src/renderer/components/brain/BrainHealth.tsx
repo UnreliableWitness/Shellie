@@ -3,16 +3,20 @@ import {
   CONFLICT_KINDS,
   conflictIdOf,
   picturesReady,
+  tidyReady,
+  type BrainFinding,
+  type BrainJob,
+  type BrainTidy,
   type BrainView,
   type PictureCounts,
 } from '../../../shared/brain';
 import { errorMessage } from '../../../shared/errors';
-import type { TerminalDef } from '../../../shared/types';
 import { api, tryInvoke } from '../../api';
 import { dateTime } from '../../format';
 import { useStore } from '../../store';
-import { openBrainTerminal, trackBrain } from './brainActions';
-import { SHARED_WARNING } from './sharing';
+import { trackBrain } from './brainActions';
+import { findingSentence, tidyCount } from './findingWords';
+import { keeperElsewhere, SHARED_WARNING } from './sharing';
 import { interpreted, picturesJobComing } from './SourcePictures';
 import { plural } from '../../../shared/text';
 
@@ -36,27 +40,28 @@ function picturesFact(c: PictureCounts): string | null {
 }
 
 /**
- * Lint findings, what still has to be captured, how the pictures are doing, and the wiki mirror. The day's spend
- * and the cap pause live in What runs by itself.
+ * How the brain is doing, for someone who never saw its files: the facts, what Shellie is tidying by itself, what
+ * needs a person (a conflict to settle, a source to read, pictures), and what Shellie left as it is. No finding
+ * sends anyone to a terminal. The day's spend and the cap pause live in What runs by itself.
  */
 export function BrainHealth({
   brain,
-  onTerminal,
   onOpen,
   onSettle,
+  onHistory,
 }: {
   brain: BrainView;
-  onTerminal?: (def: TerminalDef) => void;
   /** Opens a source in Read (a picture finding's Open source). */
   onOpen?: (path: string) => void;
   /** Opens the Settle view at a contradiction or scope change. */
   onSettle?: (conflictId: string) => void;
+  /** Opens History (a tidy's What changed). */
+  onHistory?: () => void;
 }) {
   const notify = useStore((s) => s.notify);
   const h = brain.health;
-  // Shellie's own checks (links, stale pages, frontmatter, uncaptured) plus what the last lint found.
+  // What a person acts on: conflicts, sources not read yet, pictures. What a tidy takes care of is in `h.tidy`.
   const findings = h?.findings ?? [];
-
   const shown = findings.slice(0, MAX_SHOWN);
 
   const reevaluate = (source: string) => {
@@ -66,24 +71,13 @@ export function BrainHealth({
       notify,
     );
   };
-  const resolve = async (f: (typeof findings)[number]) => {
-    if (f.kind === 'uncaptured') {
-      // A capture job, not a terminal: only Shellie's runner records a capture.
-      trackBrain('capture');
-      void tryInvoke(
-        () => api().invoke('brain:run', brain.id, 'capture', f.page),
-        notify,
-      );
-      return;
-    }
-    trackBrain('resolve');
-    const def = await openBrainTerminal(
-      brain.id,
+  const capture = (source: string) => {
+    // A capture job: only Shellie's runner records a capture.
+    trackBrain('capture');
+    void tryInvoke(
+      () => api().invoke('brain:run', brain.id, 'capture', source),
       notify,
-      null,
-      `resolve: ${f.kind} on ${f.page}: ${f.detail}`,
     );
-    if (def) onTerminal?.(def);
   };
 
   const pictures = h ? picturesFact(h.pictures) : null;
@@ -96,6 +90,13 @@ export function BrainHealth({
       </section>
     );
 
+  const tidying =
+    h.tidy.fixable.length > 0 ||
+    h.tidy.last !== null ||
+    tidyJob(brain) !== null;
+  const quiet =
+    !tidying && findings.length === 0 && h.tidy.setAside.length === 0;
+
   return (
     <section className="brain-card" aria-labelledby="brain-health-h">
       <h2 id="brain-health-h">Health</h2>
@@ -107,7 +108,7 @@ export function BrainHealth({
         </p>
       )}
       <dl className="facts">
-        <dt>Last lint</dt>
+        <dt>Last check</dt>
         <dd>{when(h.state?.lastLintAt ?? null)}</dd>
         <dt>Wiki</dt>
         <dd>
@@ -136,99 +137,312 @@ export function BrainHealth({
           </ul>
         </div>
       )}
-      <h3>
-        {findings.length} {findings.length === 1 ? 'finding' : 'findings'}
-      </h3>
+      {quiet && <p className="muted small">Nothing to do</p>}
+      {tidying && <Tidying brain={brain} tidy={h.tidy} onHistory={onHistory} />}
       {findings.length > 0 && (
-        <ul className="list brain-findings">
-          {shown.map((f, i) => (
-            <li key={`${f.kind}:${f.page}:${i}`} className="list-row">
-              <div className="grow">
-                <span>
-                  <strong>{f.kind}</strong>{' '}
-                  <span className="muted">{f.page}</span>
-                </span>
-                <span className="small">{f.detail}</span>
-              </div>
-              {f.kind === 'picture' ? (
-                <>
-                  {f.detail.includes('not interpreted') &&
-                    (!picturesReady(brain) ? (
-                      <span className="muted small">
-                        Update skills to re-evaluate
-                      </span>
-                    ) : picturesJobComing(brain.jobs, f.page) ? (
+        <>
+          <h3 id="brain-needs-h">Needs you · {findings.length}</h3>
+          <ul className="list brain-findings" aria-label="Health: needs you">
+            {shown.map((f, i) => (
+              <li key={`${f.kind}:${f.page}:${i}`} className="list-row">
+                <div className="grow">
+                  <span className="small">{findingSentence(f)}</span>
+                </div>
+                {f.kind === 'picture' ? (
+                  <>
+                    {f.detail.includes('not interpreted') &&
+                      (!picturesReady(brain) ? (
+                        <span className="muted small">
+                          Update skills to re-evaluate
+                        </span>
+                      ) : picturesJobComing(brain.jobs, f.page) ? (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          aria-label={`Re-evaluating ${f.page}`}
+                          disabled
+                        >
+                          Re-evaluating…
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          aria-label={`Re-evaluate ${f.page}`}
+                          onClick={() => reevaluate(f.page)}
+                        >
+                          Re-evaluate
+                        </button>
+                      ))}
+                    {f.code === 'pictures-dropped' && onOpen && (
                       <button
                         type="button"
                         className="btn btn-sm"
-                        aria-label={`Re-evaluating ${f.page}`}
-                        disabled
+                        aria-label={`Open source ${f.page}`}
+                        onClick={() => {
+                          trackBrain('open-page');
+                          onOpen(f.page);
+                        }}
                       >
-                        Re-evaluating…
+                        Open source
                       </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        aria-label={`Re-evaluate ${f.page}`}
-                        onClick={() => reevaluate(f.page)}
-                      >
-                        Re-evaluate
-                      </button>
-                    ))}
-                  {f.code === 'pictures-dropped' && onOpen && (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      aria-label={`Open source ${f.page}`}
-                      onClick={() => {
-                        trackBrain('open-page');
-                        onOpen(f.page);
-                      }}
-                    >
-                      Open source
-                    </button>
-                  )}
-                </>
-              ) : CONFLICT_KINDS.has(f.kind) && onSettle ? (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  aria-label={`Settle: ${f.kind} on ${f.page}`}
-                  onClick={() => onSettle(conflictIdOf(f))}
-                >
-                  Settle
-                </button>
-              ) : f.kind === 'uncaptured' ? (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  aria-label={`Capture ${f.page}`}
-                  onClick={() => void resolve(f)}
-                >
-                  Capture
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  aria-label={`Resolve in terminal: ${f.kind} on ${f.page}`}
-                  onClick={() => void resolve(f)}
-                >
-                  Resolve in terminal
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
+                    )}
+                  </>
+                ) : CONFLICT_KINDS.has(f.kind) && onSettle ? (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    aria-label={`Settle: ${f.kind} on ${f.page}`}
+                    onClick={() => onSettle(conflictIdOf(f))}
+                  >
+                    Settle
+                  </button>
+                ) : f.kind === 'uncaptured' ? (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    aria-label={`Capture ${f.page}`}
+                    onClick={() => capture(f.page)}
+                  >
+                    Capture
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
       {findings.length > shown.length && (
         <p className="muted small">
           {findings.length - shown.length} more not shown
         </p>
       )}
+      {h.tidy.setAside.length > 0 && (
+        <SetAside brainId={brain.id} findings={h.tidy.setAside} />
+      )}
       <ScrubForm brainId={brain.id} shared={brain.sharing !== null} />
     </section>
+  );
+}
+
+const PENDING: ReadonlySet<BrainJob['status']> = new Set([
+  'queued',
+  'running',
+  'paused',
+]);
+/** The tidy that is queued, running or paused; null when none is. `jobs` is newest first. */
+const tidyJob = (brain: BrainView): BrainJob | null =>
+  brain.jobs.find((j) => j.kind === 'tidy' && PENDING.has(j.status)) ?? null;
+
+/** A folded list of findings in plain words. */
+function Sentences({
+  label,
+  findings,
+}: {
+  label: string;
+  findings: BrainFinding[];
+}) {
+  return (
+    <details className="brain-tidy-list">
+      <summary className="small">{label}</summary>
+      <ul className="small">
+        {findings.slice(0, MAX_SHOWN).map((f, i) => (
+          <li key={`${f.kind}:${f.page}:${i}`}>{findingSentence(f)}</li>
+        ))}
+        {findings.length > MAX_SHOWN && (
+          <li className="muted">and {findings.length - MAX_SHOWN} more</li>
+        )}
+      </ul>
+    </details>
+  );
+}
+
+/**
+ * What Shellie tidies by itself: the tidy that runs or waits, what waits for the next one (and who runs it), the
+ * last one with What changed and Take back. One button at most for the person: Tidy now where nothing runs by
+ * itself here, Update skills and tidy on skills from before `/tidy`.
+ */
+function Tidying({
+  brain,
+  tidy,
+  onHistory,
+}: {
+  brain: BrainView;
+  tidy: BrainTidy;
+  onHistory?: () => void;
+}) {
+  const notify = useStore((s) => s.notify);
+  const [busy, setBusy] = useState(false);
+  const n = tidy.fixable.length;
+  const job = tidyJob(brain);
+  const newest = brain.jobs.find((j) => j.kind === 'tidy');
+  const failed = newest?.status === 'failed' ? newest : null;
+  const keeper = keeperElsewhere(brain);
+
+  const act = async (
+    action: 'tidy' | 'tidy-take-back',
+    run: () => Promise<unknown>,
+  ) => {
+    trackBrain(action);
+    setBusy(true);
+    await tryInvoke(run, notify);
+    setBusy(false);
+  };
+  const tidyNow = () => act('tidy', () => api().invoke('brain:tidy', brain.id));
+  const button = (label: string, aria = label) => (
+    <button
+      type="button"
+      className="btn btn-sm"
+      aria-label={aria}
+      disabled={busy}
+      onClick={() => void tidyNow()}
+    >
+      {label}
+    </button>
+  );
+
+  let line: React.ReactNode = null;
+  if (job?.status === 'running')
+    line = (
+      <>
+        <span>Shellie is fixing {tidyCount(n)}</span>
+        <button
+          type="button"
+          className="btn btn-sm"
+          aria-label="Stop the tidy"
+          onClick={() => {
+            trackBrain('stop-job');
+            void tryInvoke(
+              () => api().invoke('brain:stopJob', brain.id, job.id),
+              notify,
+            );
+          }}
+        >
+          Stop
+        </button>
+      </>
+    );
+  else if (job)
+    line = (
+      <span>
+        {tidyCount(n)} to tidy ·{' '}
+        {job.status === 'paused'
+          ? 'paused: daily token cap'
+          : 'waiting its turn'}
+      </span>
+    );
+  else if (n > 0 && !tidyReady(brain))
+    line = brain.newerShellie ? (
+      <span>
+        {tidyCount(n)} Shellie can fix · Update Shellie to tidy this brain
+      </span>
+    ) : (
+      <>
+        <span>{tidyCount(n)} Shellie can fix</span>
+        {button('Update skills and tidy')}
+      </>
+    );
+  else if (n > 0 && failed)
+    line = (
+      <>
+        <span>The last tidy did not finish: {failed.error ?? 'it failed'}</span>
+        {button('Try again', 'Try the tidy again')}
+      </>
+    );
+  else if (n > 0 && keeper)
+    line = (
+      <>
+        <span>
+          {tidyCount(n)} to tidy · {keeper}&apos;s Shellie does this by itself
+        </span>
+        {button('Tidy now')}
+      </>
+    );
+  else if (n > 0 && !brain.options.tidyByItself)
+    line = (
+      <>
+        <span>{tidyCount(n)} to tidy</span>
+        {button('Tidy now')}
+      </>
+    );
+  else if (n > 0)
+    line = (
+      <span>
+        {tidyCount(n)} to tidy · Shellie does this by itself, within a quarter
+        of an hour
+      </span>
+    );
+
+  return (
+    <div className="brain-tidy">
+      <h3>Tidying</h3>
+      {line && <div className="brain-tidy-line small">{line}</div>}
+      {tidy.last && (
+        <div className="brain-tidy-line small">
+          <span>Tidied {when(tidy.last.at)}</span>
+          {onHistory && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={onHistory}
+            >
+              What changed
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            aria-label="Take the tidy back"
+            disabled={busy}
+            onClick={() => {
+              const { commit } = tidy.last!;
+              void act('tidy-take-back', () =>
+                api().invoke('brain:tidyTakeBack', brain.id, commit),
+              );
+            }}
+          >
+            Take back
+          </button>
+        </div>
+      )}
+      {n > 0 && <Sentences label="Show them" findings={tidy.fixable} />}
+    </div>
+  );
+}
+
+/** What two tidies could not fix, or a person took back: nothing is asked of anyone; Try again hands it to the next tidy. */
+function SetAside({
+  brainId,
+  findings,
+}: {
+  brainId: string;
+  findings: BrainFinding[];
+}) {
+  const notify = useStore((s) => s.notify);
+  const n = findings.length;
+  return (
+    <div className="brain-tidy">
+      <div className="brain-tidy-line small">
+        <span className="muted">
+          Shellie left {n} {n === 1 ? 'thing as it is' : 'things as they are'}
+        </span>
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          aria-label="Try again on what was left"
+          onClick={() => {
+            trackBrain('tidy-retry');
+            void tryInvoke(
+              () => api().invoke('brain:tidyRetry', brainId),
+              notify,
+            );
+          }}
+        >
+          Try again
+        </button>
+      </div>
+      <Sentences label="Show them" findings={findings} />
+    </div>
   );
 }
 

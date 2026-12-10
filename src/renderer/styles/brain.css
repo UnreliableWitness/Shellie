@@ -2607,3 +2607,31 @@ button.brain-reads-row:hover {
 .brain-qa > .ask-chip-text {
   max-width: 640px;
 }
+
+/* Health: what Shellie tidies by itself, and what it left as it is. */
+.brain-tidy {
+  padding: 4px 0 8px;
+}
+.brain-tidy-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 2px 0;
+}
+.brain-tidy-line > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.brain-tidy-list summary {
+  cursor: pointer;
+  color: var(--text-muted);
+}
+.brain-tidy-list ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.brain-tidy-list li {
+  padding: 1px 0;
+  overflow-wrap: anywhere;
+}
