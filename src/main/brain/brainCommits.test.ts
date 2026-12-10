@@ -51,4 +51,19 @@ describe('dream commits', () => {
     expect(isPersonFree(s)).toBe(true);
     expect(parseJobSubject(s)).toBeNull();
   });
+
+  it('a tidy taken back is no hand edit: a clash on sync makes no note of it', () => {
+    expect(isPersonFree('Brain: tidy taken back')).toBe(true);
+  });
+
+  it('a tidy is a job like any other: its subject is read back', () => {
+    expect(jobSubject(job({ kind: 'tidy' }))).toBe('Brain: tidy');
+    expect(parseJobSubject('Brain: tidy')).toEqual({
+      kind: 'tidy',
+      source: null,
+      target: null,
+    });
+    // The take back's own commit is no job to run again.
+    expect(parseJobSubject('Brain: tidy taken back')).toBeNull();
+  });
 });

@@ -25,6 +25,7 @@ export function BrainAdd({
   focusChoose = false,
   conflicts = NO_CONFLICTS,
   onSettle,
+  onHistory,
 }: {
   brain: BrainView;
   /** The brain's pages, sources and log, loaded once by the screen. */
@@ -38,6 +39,8 @@ export function BrainAdd({
   conflicts?: BrainConflicts;
   /** Opens the Settle view, at one conflict or its list. */
   onSettle?: (id: string | null, from: 'add' | 'health') => void;
+  /** Switches to History (what a tidy changed). */
+  onHistory?: () => void;
 }) {
   const composer = useComposer(brain);
   const [expanded, setExpanded] = useState(true);
@@ -92,8 +95,8 @@ export function BrainAdd({
         <RunNow brain={brain} onTerminal={onTerminal} />
         <BrainHealth
           brain={brain}
-          onTerminal={onTerminal}
           onOpen={onOpenPage}
+          onHistory={onHistory}
           onSettle={onSettle ? (id) => onSettle(id, 'health') : undefined}
         />
       </div>

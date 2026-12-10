@@ -270,6 +270,9 @@ const BRAIN_ACTIVITY_KINDS = [
   'removed',
   'wrote',
   'tidied',
+  /** A tidy fixed small things (page headers, links, stale pages), and one that was taken back. */
+  'fixed',
+  'tookback',
   'digest',
   'settled',
   'answered',
@@ -303,6 +306,10 @@ export function activityText(e: BrainActivityEntry): string {
       return s ? `wrote the long read ${s}` : 'wrote a long read';
     case 'tidied':
       return 'brought the wiki up to date';
+    case 'fixed':
+      return 'fixed small things in the wiki';
+    case 'tookback':
+      return 'took a tidy back';
     case 'digest':
       return 'wrote the digest';
     case 'settled':

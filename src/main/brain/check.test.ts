@@ -138,8 +138,8 @@ describe('checkBrain', () => {
       '---\ntitle: E\nsummary: S\nsources: []\n---\n',
     );
     const out = await run([], null);
+    // An empty list is an answer (the page rests on no source), a missing field is a gap.
     expect(out.map((f) => [f.page, f.detail])).toEqual([
-      ['wiki/empty.md', 'missing sources'],
       ['wiki/none.md', 'no frontmatter'],
       ['wiki/thin.md', 'missing summary, sources'],
     ]);

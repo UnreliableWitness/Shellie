@@ -290,6 +290,33 @@ describe('BrainAdd right column', () => {
     );
   });
 
+  it('Tidy by itself is a switch, on by default, once the skills can tidy', async () => {
+    const a = installFakeApi({ 'brain:update': () => brainView() });
+    const { unmount } = render(
+      <BrainAdd
+        brain={{ ...withOptions({}), templatesVersion: 10 }}
+        onOpenPage={() => undefined}
+      />,
+    );
+    expect(screen.queryByRole('switch', { name: 'Tidy by itself' })).toBeNull();
+    unmount();
+    render(
+      <BrainAdd
+        brain={{ ...withOptions({}), templatesVersion: 11 }}
+        onOpenPage={() => undefined}
+      />,
+    );
+    const tidy = screen.getByRole('switch', { name: 'Tidy by itself' });
+    expect(tidy).toBeChecked();
+    await userEvent.click(tidy);
+    await waitFor(() =>
+      expect(a.calls).toContainEqual({
+        channel: 'brain:update',
+        args: ['b1', { options: { tidyByItself: false } }],
+      }),
+    );
+  });
+
   it('a paused queue shows paused and Resume on the token cap row', async () => {
     const a = installFakeApi({ 'brain:resumeQueue': () => undefined });
     const brain = withOptions({});
@@ -482,7 +509,9 @@ describe('BrainAdd right column', () => {
       ],
     };
     render(<BrainHealth brain={brain} />);
-    const finding = screen.getByText(page).closest('li') as HTMLElement;
+    const finding = screen
+      .getByText(/2026-11-04-acme-kickoff: /)
+      .closest('li') as HTMLElement;
     expect(within(finding).queryAllByRole('button')).toEqual([]);
     expect(
       within(finding).getByText('Update skills to re-evaluate'),
@@ -506,12 +535,12 @@ describe('BrainAdd right column', () => {
     };
     render(<BrainHealth brain={brain} />);
     const finding = screen
-      .getByText('sources/2026-10-28-network.md')
+      .getByText(/2026-10-28-network: /)
       .closest('li') as HTMLElement;
     expect(within(finding).queryAllByRole('button')).toEqual([]);
   });
 
-  it('Health: a contradiction or scope change offers Settle; a broken link keeps Resolve in terminal', async () => {
+  it('Health: a contradiction or scope change offers Settle; a finding with no action of its own has no button', async () => {
     installFakeApi({});
     const brain = withOptions({});
     const at = '2026-11-07T09:00:00.000Z';
@@ -539,9 +568,9 @@ describe('BrainAdd right column', () => {
           at,
         },
         {
-          kind: 'broken-link',
+          kind: 'orphan',
           page: 'wiki/c.md',
-          detail: 'links to wiki/gone.md',
+          detail: 'nothing links here',
           at,
         },
       ],
@@ -568,11 +597,10 @@ describe('BrainAdd right column', () => {
     expect(onSettle).toHaveBeenLastCalledWith(
       'scope-change:wiki/scope-x.md:CRM asked',
     );
-    expect(
-      screen.getByRole('button', {
-        name: 'Resolve in terminal: broken-link on wiki/c.md',
-      }),
-    ).toBeInTheDocument();
+    const orphan = screen
+      .getByText('c: nothing links here')
+      .closest('li') as HTMLElement;
+    expect(within(orphan).queryAllByRole('button')).toEqual([]);
   });
 
   it('Health: Open source follows the finding code, not its words', () => {

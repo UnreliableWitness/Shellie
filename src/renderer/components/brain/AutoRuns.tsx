@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from 'react';
 import {
   bookReady,
+  tidyReady,
   writeReady,
   type BrainOptions,
   type BrainView,
@@ -14,7 +15,7 @@ import { keeperElsewhere } from './sharing';
 
 type Switchable = Extract<
   keyof BrainOptions,
-  'syncAfterRefresh' | 'weeklyDigest' | 'writeLongReads'
+  'syncAfterRefresh' | 'weeklyDigest' | 'writeLongReads' | 'tidyByItself'
 >;
 
 /** One line of the card: what runs, its tag, and when (or a switch). */
@@ -122,6 +123,7 @@ export function AutoRuns({ brain }: { brain: BrainView }) {
           </Row>
         )}
         {writeReady(brain) && toggleRow('writeLongReads', 'Write long reads')}
+        {tidyReady(brain) && toggleRow('tidyByItself', 'Tidy by itself')}
         <Row label="Daily token cap">
           {h
             ? `${h.tokensToday.toLocaleString('en-US')} of ${o.dailyTokenCap.toLocaleString('en-US')} tokens · ${eur(h.costEurToday)} today`

@@ -10,6 +10,8 @@ import type {
   BrainJobKind,
   BrainWiki,
 } from '../../shared/brain';
+import { findingKey } from '../../shared/brain';
+import { updateTidy } from './tidy';
 import type { Repo, Task } from '../../shared/types';
 import { GitClient } from '../services/GitClient';
 import {
@@ -1243,6 +1245,81 @@ describe('brain handlers', () => {
     expect(u.options.weeklyDigest).toBe(true);
     expect(u.options.dailyTokenCap).toBe(500_000);
     expect(remembered).toContain('Acme NV');
+  });
+
+  it('tidy queues a tidy, once, and on older skills updates them first', async () => {
+    const v = await h['brain:create'](NEW);
+    await h['brain:tidy'](v.id);
+    expect(enqueued).toEqual([[v.id, 'tidy', null]]);
+
+    // Skills from before /tidy: updated in the same click.
+    await brains.patch(v.id, { templatesVersion: 10 });
+    await fs.rm(path.join(v.path, '.claude', 'skills', 'tidy'), {
+      recursive: true,
+    });
+    await expect(h['brain:run'](v.id, 'tidy')).rejects.toThrow(
+      'Update skills to tidy',
+    );
+    await h['brain:tidy'](v.id);
+    expect(brains.get(v.id)?.templatesVersion).toBe(TEMPLATES_VERSION);
+    expect(
+      await fs.readFile(
+        path.join(v.path, '.claude', 'skills', 'tidy', 'SKILL.md'),
+        'utf8',
+      ),
+    ).toContain('tidied: <n>');
+    expect(enqueued.at(-1)).toEqual([v.id, 'tidy', null]);
+  });
+
+  it('tidyRetry gives the set-aside findings back to the next tidy', async () => {
+    const v = await h['brain:create'](NEW);
+    await fs.writeFile(path.join(v.path, 'wiki', 'bare.md'), '# Bare\n');
+    const key = findingKey({
+      kind: 'frontmatter',
+      page: 'wiki/bare.md',
+      detail: 'no frontmatter',
+    });
+    await updateTidy(v.path, () => ({
+      version: 1,
+      findings: { [key]: { attempts: 2 } },
+    }));
+    expect((await h['brain:get'](v.id)).health?.tidy.setAside).toHaveLength(1);
+    await h['brain:tidyRetry'](v.id);
+    const health = (await h['brain:get'](v.id)).health;
+    expect(health?.tidy.setAside).toEqual([]);
+    expect(health?.tidy.fixable).toHaveLength(1);
+  });
+
+  it('tidyTakeBack puts the pages back and sets their findings aside; a refusal is an error', async () => {
+    const v = await h['brain:create'](NEW);
+    const page = path.join(v.path, 'wiki', 'bare.md');
+    await fs.writeFile(page, '# Bare\n');
+    await git.run(v.path, ['add', '-A']);
+    await git.run(v.path, [
+      'commit',
+      '-q',
+      '-m',
+      'Brain: capture sources/a.md',
+    ]);
+    await fs.writeFile(
+      page,
+      '---\ntitle: Bare\nsummary: A page.\nsources: []\n---\n# Bare\n',
+    );
+    await git.run(v.path, ['add', '-A']);
+    await git.run(v.path, ['commit', '-q', '-m', 'Brain: tidy']);
+    const tidy = (await git.run(v.path, ['rev-parse', 'HEAD'])).trim();
+    expect((await h['brain:get'](v.id)).health?.tidy.last?.commit).toBe(tidy);
+
+    await h['brain:tidyTakeBack'](v.id, tidy);
+    expect(await fs.readFile(page, 'utf8')).toBe('# Bare\n');
+    const health = (await h['brain:get'](v.id)).health;
+    // Not fixed again at the next check: the person took it back.
+    expect(health?.tidy.fixable).toEqual([]);
+    expect(health?.tidy.setAside.map((f) => f.page)).toEqual(['wiki/bare.md']);
+    expect(health?.tidy.last).toBeNull();
+    await expect(h['brain:tidyTakeBack'](v.id, tidy)).rejects.toThrow(
+      'These pages changed since: bare',
+    );
   });
 
   it('updateTemplates rewrites managed files and bumps the version', async () => {

@@ -99,7 +99,12 @@ export function parseJobSubject(subject: string): JobRef | null {
  * their page loses nothing. Any other commit that is not a job's counts as an outside edit, the fold
  * (SQUASH_MESSAGE) and SCRUB_MESSAGE included.
  */
+/** A tidy's pages put back as they were before it (Take back). */
+export const TIDY_TAKEN_BACK_MESSAGE = 'Brain: tidy taken back';
+
 const PERSON_FREE: ReadonlySet<string> = new Set([
+  // Shellie's own restore, not a hand edit: a clash on sync makes no note source of it.
+  TIDY_TAKEN_BACK_MESSAGE,
   CREATED_MESSAGE,
   INDEX_MESSAGE,
   MERGE_MESSAGE,

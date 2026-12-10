@@ -7,6 +7,7 @@ import { GitClient } from '../services/GitClient';
 import {
   brainCostSince,
   brainHealth,
+  ownFindings,
   ledgerToday,
   outsideEdits,
 } from './health';
@@ -14,6 +15,8 @@ import { scaffoldBrain } from './scaffold';
 import { addSource } from './sources';
 import { updateConflicts } from './conflicts';
 import { writeState } from './state';
+import { updateTidy } from './tidy';
+import { findingKey } from '../../shared/brain';
 
 describe('brainHealth', () => {
   const git = new GitClient();
@@ -282,16 +285,33 @@ describe('brainHealth', () => {
     const now = new Date('2026-11-04T12:00:00Z');
     const h = await brainHealth(dir, git, today, false, now);
     expect(h.pages).toBe(2);
+    // What a tidy takes care of is apart: findings holds only what a person acts on.
     expect(h.findings.map((f) => [f.kind, f.page])).toEqual([
-      ['broken-link', 'wiki/account.md'],
-      ['stale', 'wiki/account.md'],
-      ['frontmatter', 'wiki/thin.md'],
       ['uncaptured', a.path],
       ['contradiction', 'wiki/account.md'],
       ['scope-change', 'wiki/scope-a.md'],
     ]);
+    expect(h.tidy.fixable.map((f) => [f.kind, f.page])).toEqual([
+      ['broken-link', 'wiki/account.md'],
+      ['stale', 'wiki/account.md'],
+      ['frontmatter', 'wiki/thin.md'],
+    ]);
+    expect(h.tidy.setAside).toEqual([]);
+    expect(h.tidy.last).toBeNull();
     expect(h.findings[0].at).toBe(now.toISOString());
-    expect(h.findings[4].at).toBe(at);
+    expect(h.findings[1].at).toBe(at);
+
+    // Two tidies left the thin page as it is: set aside, no longer waiting for one.
+    await updateTidy(dir, (t) => ({
+      ...t,
+      findings: { [findingKey(h.tidy.fixable[2])]: { attempts: 2 } },
+    }));
+    const later = await brainHealth(dir, git, today, false, now);
+    expect(later.tidy.setAside.map((f) => f.page)).toEqual(['wiki/thin.md']);
+    expect(later.tidy.fixable.map((f) => f.kind)).toEqual([
+      'broken-link',
+      'stale',
+    ]);
     expect(h.uncaptured).toBe(1);
   });
 
@@ -342,6 +362,23 @@ describe('brainHealth', () => {
         detail: '1 picture not interpreted',
         at: now.toISOString(),
       },
+    ]);
+  });
+
+  it('offers the last tidy of the day for taking back', async () => {
+    await write('wiki/bare.md', '# Bare\n');
+    await git.run(dir, ['add', '-A']);
+    await git.run(dir, ['commit', '-q', '-m', 'Brain: tidy']);
+    const head = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
+    const h = await brainHealth(dir, git, today, false);
+    expect(h.tidy.last?.commit).toBe(head);
+  });
+
+  it("ownFindings gives Shellie's own findings without the rest of Health", async () => {
+    await write('wiki/bare.md', '# Bare\n');
+    const found = await ownFindings(dir);
+    expect(found.map((f) => [f.kind, f.page, f.detail])).toEqual([
+      ['frontmatter', 'wiki/bare.md', 'no frontmatter'],
     ]);
   });
 

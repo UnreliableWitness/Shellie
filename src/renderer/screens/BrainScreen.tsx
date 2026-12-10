@@ -482,6 +482,13 @@ export function BrainScreen({
               titles={titles}
               shared={brain.sharing !== null}
               onOpenPage={openPage}
+              onTakeBack={(commit) => {
+                trackBrain('tidy-take-back');
+                void tryInvoke(
+                  () => api().invoke('brain:tidyTakeBack', brain.id, commit),
+                  notify,
+                );
+              }}
             />
           </div>
         )}
@@ -507,6 +514,7 @@ export function BrainScreen({
               focusChoose={focus === 'drop'}
               conflicts={conflicts}
               onSettle={(id, from) => openSettle(id, from)}
+              onHistory={() => choose('history')}
             />
           </div>
         </div>
