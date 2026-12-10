@@ -93,7 +93,15 @@ export function takeBackTidy(
     const restore = pages.filter((p) => before.has(p));
     const remove = pages.filter((p) => !before.has(p));
     if (restore.length)
-      await git.run(dir, ['checkout', `${commit}^`, '--', ...restore]);
+      // As they were committed: no line-ending change (Windows' autocrlf) on the pages put back.
+      await git.run(dir, [
+        '-c',
+        'core.autocrlf=false',
+        'checkout',
+        `${commit}^`,
+        '--',
+        ...restore,
+      ]);
     for (const p of remove) await fs.rm(absPath(dir, p), { force: true });
     await git.run(dir, ['add', '-A', '--', ...pages]);
     await git.run(dir, [
