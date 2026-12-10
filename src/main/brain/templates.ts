@@ -1,5 +1,5 @@
 /** Bump when SCHEMA.md or a skill changes, so existing brains offer the update. */
-export const TEMPLATES_VERSION = 13;
+export const TEMPLATES_VERSION = 14;
 
 /** `path` is relative to the brain folder, with forward slashes. */
 type TemplateFile = {
@@ -86,7 +86,7 @@ environments:
   qa: absent
 \`\`\`
 
-- \`kind\`: what the part is, one of \`system\` (a big block made of parts), \`website\`, \`api\`, \`function\`, \`container-app\`, \`app-service\`, \`database\`, \`storage\`, \`queue\`, \`cache\`, \`key-vault\`, \`monitoring\`, \`cms\`, \`erp\`, \`identity\`, \`external\` (a system outside the project), \`person\`. Another word is allowed when none fits.
+- \`kind\`: what the part is; Shellie draws each with its own icon. Take the most exact one. What runs: \`system\` (a big block made of parts), \`website\`, \`api\`, \`function\`, \`container-app\`, \`app-service\`, \`mobile-app\`, \`desktop-app\`, \`virtual-machine\`, \`kubernetes\`, \`container-registry\`, \`job\` (scheduled or background work), \`workflow\` (a Logic App, a pipeline), \`gateway\` (API management, a load balancer, Front Door), \`cdn\`, \`ai\` (a model or an agent). What holds or moves data: \`sql-database\`, \`document-database\` (Cosmos DB, MongoDB), \`table-storage\`, \`data-warehouse\` (also a data lake), \`database\` (when the sort is not known), \`blob-storage\`, \`file-share\`, \`ftp\` (also SFTP), \`storage\` (a storage account as a whole), \`queue\`, \`topic\` (publish and subscribe: a Service Bus topic, Event Grid), \`event-stream\` (Event Hubs, Kafka), \`cache\`, \`search\`, \`data-pipeline\` (Data Factory, an import or export). What guards: \`key-vault\`, \`identity\` (sign-in), \`firewall\`, \`configuration\`, \`network\`. What watches: \`monitoring\`, \`logging\`, \`notification\`. What is outside the project: \`cms\`, \`erp\`, \`crm\`, \`email\`, \`chat\` (also SMS), \`payment\`, \`device\`, \`external\` (any other outside system), \`person\`. A product's name (\`cosmos-db\`, \`service-bus\`, \`redis\`) is understood too; another word is allowed when none fits.
 - \`part_of\`: the page name of the part this one belongs to (\`component-website\`, no folder, no \`.md\`). One parent only. A resource several parts share is not part of any of them: it sits beside them, with a flow from each. Leave \`part_of\` out for a part at the top.
 - \`flows\`: what this part sends, each with \`to\` (the page name of the part that receives it), \`what\` (the data, in a few words) and \`how\` (API, queue, file, how often) when known. A flow is written once, on the page of the part it leaves from. Every end of a flow has its own \`component-*\` page: for an outside system mentioned once, write a short page of kind \`external\`.
 - \`environments\`: per environment (\`dev\`, \`test\`, \`qa\`, \`acceptance\`, \`production\`, or the project's own names), what the part is called there: \`name\` (the resource's real name), \`group\` (its resource group or the like). Write \`absent\` when it is known not to exist there. Say nothing for an environment nothing is known about.

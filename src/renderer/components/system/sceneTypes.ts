@@ -9,7 +9,9 @@ export type SceneBox = {
   h: number;
   title: string;
   subtitle: string;
-  /** Its kind's family: the icon and its colour. */
+  /** Its kind as its page writes it: the drawing. */
+  kind: string | null;
+  /** Its kind's family: the colour. */
   tone: Tone;
   inferred: boolean;
   /** Not in the environment shown. */

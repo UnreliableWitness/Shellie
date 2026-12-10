@@ -128,6 +128,7 @@ export function SystemScreen({ brainId }: { brainId: string }) {
               (c.children.length
                 ? `${kindWords(c.kind)} · ${parts(c.children.length)}`
                 : kindWords(c.kind))),
+          kind: c.kind,
           tone: toneOf(c.kind),
           outside: out.has(c.id),
           inferred: c.known === 'inferred',
