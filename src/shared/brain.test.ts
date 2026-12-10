@@ -6,6 +6,7 @@ import {
   BrainStateSchema,
   BRAIN_JOB_KINDS,
   findingKey,
+  mapReady,
   systemReady,
   TIDY_KINDS,
   tidyReady,
@@ -57,6 +58,7 @@ describe('brain shared types', () => {
       weeklyDigest: false,
       writeLongReads: false,
       tidyByItself: true,
+      mapByItself: true,
       sendToPhone: false,
       dailyTokenCap: 500000,
       openBrainTerminalOnStart: false,
@@ -158,6 +160,8 @@ describe('the system map', () => {
   it('needs skills v12 to be written by agents', () => {
     expect(systemReady({ templatesVersion: 11 })).toBe(false);
     expect(systemReady({ templatesVersion: 12 })).toBe(true);
+    expect(mapReady({ templatesVersion: 12 })).toBe(false);
+    expect(mapReady({ templatesVersion: 13 })).toBe(true);
   });
 
   it('a broken map line is a finding the tidy takes', () => {

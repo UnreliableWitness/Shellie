@@ -154,6 +154,38 @@ describe('BrainJobRunner', () => {
     ]);
   });
 
+  it("adds what Shellie has to say to a finished job's result", async () => {
+    const r = runner({
+      resultNote: (j) =>
+        j.kind === 'map' ? 'web is not on this computer' : null,
+    });
+    r.enqueue('b1', 'map');
+    r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    const of = (kind: string) => r.jobs('b1').find((j) => j.kind === kind);
+    const [map, sync] = [of('map'), of('sync')];
+    expect(map?.result).toBe('ok\nweb is not on this computer');
+    expect(sync?.result).toBe('ok');
+  });
+
+  it('a map pass with nothing to read says why, without running the agent', async () => {
+    const said = runner({
+      promptFor: async () => null,
+      resultNote: () => 'web is not on this computer',
+    });
+    said.enqueue('b1', 'map');
+    await idle(said, 'b1');
+    expect(said.jobs('b1')[0].result).toBe('web is not on this computer');
+
+    const silent = runner({ promptFor: async () => null });
+    silent.enqueue('b2', 'map');
+    await idle(silent, 'b2');
+    expect(silent.jobs('b2')[0].result).toBe(
+      'This project has no repositories in Shellie to read',
+    );
+    expect(calls).toHaveLength(0);
+  });
+
   it('commits outside edits before the skill runs, with the lock held', async () => {
     const seen: { calls: number; locked: boolean }[] = [];
     const r = runner({
@@ -1153,6 +1185,20 @@ describe('stopJob', () => {
     await idle(r, 'b');
     expect(r.jobs('b').find((j) => j.id === tidy.id)?.status).toBe('failed');
     expect(discarded).toEqual([]);
+  });
+
+  it('a map pass that fails after its agent started has its half-written pages put back', async () => {
+    dirs = { b: await mk('b') };
+    const discarded: string[] = [];
+    run = () => Promise.reject(new Error('timed out'));
+    const r = runner({
+      discard: async (id) => {
+        discarded.push(id);
+      },
+    });
+    r.enqueue('b', 'map', null);
+    await idle(r, 'b');
+    expect(discarded).toEqual(['b']);
   });
 
   it('stops a running job: its run ends, nothing is committed, its folder is put back, the next job runs', async () => {

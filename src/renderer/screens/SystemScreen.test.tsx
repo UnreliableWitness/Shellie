@@ -96,12 +96,15 @@ const acme = (): SystemMap => ({
 
 const setup = (
   map: SystemMap = acme(),
-  brain = brainView({ templatesVersion: 12 }),
+  brain = brainView({ templatesVersion: 13 }),
+  over: Parameters<typeof installFakeApi>[0] = {},
 ) =>
   installFakeApi({
     'brain:get': () => brain,
     'brain:list': () => [brain],
     'brain:system': () => map,
+    'brain:map': () => undefined,
+    ...over,
   });
 const show = async (map?: SystemMap) => {
   const a = setup(map);
@@ -314,5 +317,90 @@ describe('SystemScreen', () => {
     const sent = JSON.stringify(a.tracked);
     expect(sent).toContain('open-level');
     expect(sent).not.toMatch(/Website|component-website|Acme/);
+  });
+
+  it('a fact read from the code names the file, and is not a link into the brain', async () => {
+    const map = acme();
+    map.components.find((c) => c.id === 'component-website')!.sources = [
+      'sources/2026-11-02-architecture.md',
+      'repo:web/infra/main.bicep@abc1234',
+    ];
+    await show(map);
+    pick('component-website');
+    expect(strip()).toHaveTextContent('Known from 1 source and the code');
+    expect(strip()).toHaveTextContent('web/infra/main.bicep');
+    expect(
+      within(strip()).queryByRole('button', { name: /main\.bicep/ }),
+    ).toBeNull();
+  });
+
+  it('Update the map asks for a pass over the repositories, and says so while one runs', async () => {
+    const a = setup();
+    render(<SystemScreen brainId="b1" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Update the map' }),
+    );
+    expect(a.calls).toContainEqual({ channel: 'brain:map', args: ['b1'] });
+    expect(JSON.stringify(a.tracked)).toContain('update-map');
+  });
+
+  it('while the map is being updated the button waits and says so', async () => {
+    setup(
+      acme(),
+      brainView({
+        templatesVersion: 13,
+        jobs: [{ id: 'j1', brainId: 'b1', kind: 'map', status: 'running' }],
+      } as Parameters<typeof brainView>[0]),
+    );
+    render(<SystemScreen brainId="b1" />);
+    expect(
+      await screen.findByRole('button', { name: 'Updating the map…' }),
+    ).toBeDisabled();
+  });
+
+  it('says why when the map could not be updated', async () => {
+    setup(undefined, undefined, {
+      'brain:map': () => {
+        throw new Error('The brain is archived');
+      },
+    });
+    render(<SystemScreen brainId="b1" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Update the map' }),
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'The map was not updated: The brain is archived',
+    );
+  });
+
+  it('shows what the last update had to say', async () => {
+    setup(
+      acme(),
+      brainView({
+        templatesVersion: 13,
+        jobs: [
+          {
+            id: 'j1',
+            brainId: 'b1',
+            kind: 'map',
+            status: 'done',
+            result: 'mapped: 3\nweb is not on this computer',
+          },
+        ],
+      } as Parameters<typeof brainView>[0]),
+    );
+    render(<SystemScreen brainId="b1" />);
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'web is not on this computer',
+    );
+    expect(screen.getByRole('status')).not.toHaveTextContent('mapped');
+  });
+
+  it('on skills from before the map pass the button says it updates them too', async () => {
+    setup(acme(), brainView({ templatesVersion: 12 }));
+    render(<SystemScreen brainId="b1" />);
+    expect(
+      await screen.findByRole('button', { name: 'Update skills and the map' }),
+    ).toBeEnabled();
   });
 });

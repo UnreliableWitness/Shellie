@@ -8,6 +8,7 @@ import {
   BrainSchema,
   BrainWikiSchema,
   picturesReady,
+  mapReady,
   tidyReady,
   TIDY_KINDS,
   findingKey,
@@ -189,6 +190,7 @@ type BrainChannels =
   | 'brain:templateDiff'
   | 'brain:updateTemplates'
   | 'brain:tidy'
+  | 'brain:map'
   | 'brain:tidyRetry'
   | 'brain:tidyTakeBack'
   | 'brain:openFolder'
@@ -310,6 +312,8 @@ const JOB_OUTPUT = [
   'brain/book.json',
   'reads',
   'brain/reads.json',
+  // What the last map pass read from the repositories.
+  'brain/map.json',
 ];
 
 /** The message of the commit a job start makes of edits done outside a job; not 'Brain:', so Health keeps them. */
@@ -981,6 +985,8 @@ export function createBrainHandlers(
         throw new Error('Update skills to re-evaluate pictures');
       if (kind === 'tidy' && !tidyReady(b))
         throw new Error('Update skills to tidy');
+      if (kind === 'map' && !mapReady(b))
+        throw new Error('Update skills to update the map');
       // A Sync from Run now also arranges a missing book, as its own job: plain /sync leaves the book alone.
       let arrange = false;
       if (kind === 'sync' && bookReady(b)) {
@@ -1323,6 +1329,20 @@ export function createBrainHandlers(
         .jobs(id)
         .some((j) => j.kind === 'tidy' && PENDING.has(j.status));
       if (!pending) d.runner.enqueue(id, 'tidy', null);
+    },
+    'brain:map': async (id) => {
+      const b = live(id);
+      // One click, as Tidy now: skills from before /map are brought up to date first.
+      if (!mapReady(b)) {
+        const differing = (await templateDiff(b.path, b.name))
+          .filter((f) => f.status !== 'same')
+          .map((f) => f.path);
+        await updateTemplates(id, differing);
+      }
+      const pending = d.runner
+        .jobs(id)
+        .some((j) => j.kind === 'map' && PENDING.has(j.status));
+      if (!pending) d.runner.enqueue(id, 'map', null);
     },
     'brain:tidyRetry': async (id) => {
       const b = live(id);

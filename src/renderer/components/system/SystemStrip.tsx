@@ -3,7 +3,14 @@ import type {
   SystemFlow,
   SystemMap,
 } from '../../../shared/systemMap';
-import { envLabel, kindWords, parts, sourceName } from './systemWords';
+import {
+  codeName,
+  envLabel,
+  isCode,
+  kindWords,
+  parts,
+  sourceName,
+} from './systemWords';
 
 const MAX = 4;
 
@@ -53,12 +60,21 @@ function Sources({
   sources: string[];
   onOpen: (path: string) => void;
 }) {
+  const pages = sources.filter((s) => !isCode(s));
+  const code = sources.filter(isCode);
   if (!sources.length)
     return <p className="muted small">No source is named for it.</p>;
   return (
     <p className="muted small">
-      Known from {sources.length} {sources.length === 1 ? 'source' : 'sources'}:{' '}
-      {sources.slice(0, MAX).map((s, i) => (
+      Known from{' '}
+      {pages.length > 0 && (
+        <>
+          {pages.length} {pages.length === 1 ? 'source' : 'sources'}
+        </>
+      )}
+      {pages.length > 0 && code.length > 0 && ' and '}
+      {code.length > 0 && 'the code'}:{' '}
+      {pages.slice(0, MAX).map((s, i) => (
         <span key={s}>
           {i > 0 && ', '}
           <button type="button" className="link" onClick={() => onOpen(s)}>
@@ -66,7 +82,14 @@ function Sources({
           </button>
         </span>
       ))}
-      {sources.length > MAX && ` and ${sources.length - MAX} more`}
+      {pages.length > MAX && ` and ${pages.length - MAX} more`}
+      {pages.length > 0 && code.length > 0 && '; '}
+      {/* A file of a repository: named, not opened (it is not in the brain). */}
+      {code
+        .slice(0, MAX)
+        .map((s) => codeName(s))
+        .join(', ')}
+      {code.length > MAX && ` and ${code.length - MAX} more`}
     </p>
   );
 }

@@ -1288,6 +1288,44 @@ describe('brain handlers', () => {
     expect(enqueued.at(-1)).toEqual([v.id, 'tidy', null]);
   });
 
+  it('a map pass commits its record of what it read with the pages', async () => {
+    const v = await h['brain:create'](NEW);
+    await fs.writeFile(
+      path.join(v.path, 'brain/map.json'),
+      '{"format":1,"at":"2026-12-10T10:00:00.000Z","repos":{"web":"abc"}}\n',
+    );
+    await commitJobOutput(git, v.path, 'Brain: map');
+    expect((await git.run(v.path, ['status', '--porcelain'])).trim()).toBe('');
+    expect(
+      (await git.run(v.path, ['show', '--name-only', '--format=%s'])).trim(),
+    ).toBe('Brain: map\n\nbrain/map.json');
+  });
+
+  it('map queues a map pass, and on older skills updates them first', async () => {
+    const v = await h['brain:create'](NEW);
+    await h['brain:map'](v.id);
+    expect(enqueued).toEqual([[v.id, 'map', null]]);
+
+    await brains.patch(v.id, { templatesVersion: 12 });
+    await fs.rm(path.join(v.path, '.claude', 'skills', 'map'), {
+      recursive: true,
+    });
+    await expect(h['brain:run'](v.id, 'map')).rejects.toThrow(
+      'Update skills to update the map',
+    );
+    await h['brain:map'](v.id);
+    expect(brains.get(v.id)?.templatesVersion).toBe(TEMPLATES_VERSION);
+    expect(
+      await fs.readFile(
+        path.join(v.path, '.claude', 'skills', 'map', 'SKILL.md'),
+        'utf8',
+      ),
+    ).toContain('mapped: <n>');
+    expect(
+      await fs.readFile(path.join(v.path, '.gitignore'), 'utf8'),
+    ).toContain('.map/');
+  });
+
   it('tidyRetry gives the set-aside findings back to the next tidy', async () => {
     const v = await h['brain:create'](NEW);
     await fs.writeFile(path.join(v.path, 'wiki', 'bare.md'), '# Bare\n');

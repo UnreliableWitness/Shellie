@@ -62,7 +62,7 @@ export const sha = (
   );
 
 /** The commit of the repo's base branch: as fetched now, else as last fetched, else the local branch. */
-async function baseOf(
+export async function baseOf(
   git: Git,
   repoPath: string,
   target: string,

@@ -16,6 +16,7 @@ export const brainView = (over: Partial<BrainView> = {}): BrainView => ({
     weeklyDigest: false,
     writeLongReads: false,
     tidyByItself: true,
+    mapByItself: true,
     sendToPhone: false,
     dailyTokenCap: 500_000,
     openBrainTerminalOnStart: false,
