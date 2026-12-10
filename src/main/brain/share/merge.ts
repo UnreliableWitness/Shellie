@@ -20,6 +20,7 @@ import { rebuildIndex } from '../indexPage';
 import { pathExists } from '../../fsRetry';
 import { absPath } from '../paths';
 import { REDACTED } from '../scrub';
+import { mergeTidy, TIDY_FILE, type TidyFile } from '../tidy';
 import { renderSource, sha256, slugify, sourceFileName } from '../sourceFile';
 import { isAncestor, isRecord } from './gitUtil';
 import {
@@ -153,6 +154,16 @@ const JSON_RULES: Record<string, JsonRule> = {
           : {},
     });
     return mergeConflicts(file(ours), file(theirs));
+  },
+  [TIDY_FILE]: ({ ours, theirs }) => {
+    const file = (v: unknown): TidyFile => ({
+      version: 1,
+      findings:
+        isRecord(v) && isRecord(v.findings)
+          ? (v.findings as TidyFile['findings'])
+          : {},
+    });
+    return mergeTidy(file(ours), file(theirs));
   },
   'brain/reads.json': ({ ours, theirs }) => {
     const reads = (v: unknown) => keyedMap(isRecord(v) ? v.reads : null);
