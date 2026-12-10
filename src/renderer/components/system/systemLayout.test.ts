@@ -164,3 +164,34 @@ describe('routeFlows', () => {
     expect(routeFlows(boxes, [flow('a', 'gone')])).toEqual([]);
   });
 });
+
+describe('a line that would run through a box', () => {
+  const crosses = (b: Box, p: [number, number], q: [number, number]) => {
+    // Sampled along the segment: enough for boxes this size.
+    for (let i = 1; i < 40; i++) {
+      const x = p[0] + ((q[0] - p[0]) * i) / 40;
+      const y = p[1] + ((q[1] - p[1]) * i) / 40;
+      if (x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h) return true;
+    }
+    return false;
+  };
+
+  it('goes over the row instead, and two such lines do not lie on each other', () => {
+    const flows = [
+      flow('a', 'b'),
+      flow('b', 'c'),
+      flow('a', 'c'),
+      flow('c', 'a'),
+    ];
+    const boxes = layoutLevel(mapOf(['a', 'b', 'c'], flows), null, flows);
+    const b = boxes.find((x) => x.id === 'b')!;
+    const routes = routeFlows(boxes, flows);
+    const over = routes.filter((r) => r.flowId === 'a>c' || r.flowId === 'c>a');
+    for (const r of over) {
+      expect(r.points.length).toBe(4);
+      for (let i = 1; i < r.points.length; i++)
+        expect(crosses(b, r.points[i - 1], r.points[i])).toBe(false);
+    }
+    expect(over[0].points[1][1]).not.toBe(over[1].points[1][1]);
+  });
+});

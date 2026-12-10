@@ -8,13 +8,12 @@ export type Route = { flowId: string; points: [number, number][] };
 export const BOX_W = 220;
 export const BOX_H = 96;
 const GAP_X = 150;
-const GAP_Y = 98;
-/** At most this many boxes above each other; a fuller layer takes another column. */
-const PER_COLUMN = 6;
+/** Wider than the mock's flat rows: the map is seen at a lean, which draws rows closer together. */
+const GAP_Y = 150;
 
 /**
- * The children of `parent` (null: the roots) placed in columns by flow order: a part sits to the right of what
- * sends to it, parts with no flow on this level in rows below. Same input, same output, and a new part without a
+ * The children of `parent` (null: the roots) placed in rows by flow order: a part comes after what sends to it,
+ * parts with no flow on this level in rows below. Same input, same output, and a new part without a
  * flow moves none of the connected ones, so the map does not reshuffle between opens.
  */
 export function layoutLevel(
@@ -81,38 +80,66 @@ export function layoutLevel(
       w: BOX_W,
       h: BOX_H,
     });
-  const layers: string[][] = [];
-  for (const id of nodes) (layers[layer.get(id)!] ??= []).push(id);
-  let col = 0;
-  let rows = 0;
-  for (const members of layers) {
-    if (!members) continue;
-    members.forEach((id, i) =>
-      place(id, col + Math.floor(i / PER_COLUMN), i % PER_COLUMN),
-    );
-    rows = Math.max(rows, Math.min(members.length, PER_COLUMN));
-    col += Math.ceil(members.length / PER_COLUMN);
-  }
+  // In flow order (who sends first, then by name), folded into rows that turn at the end like a snake: what
+  // follows a part stays next to it, and the map is a block the window can show whole instead of one long row.
+  const ordered = [...nodes].sort(
+    (a, b) => layer.get(a)! - layer.get(b)! || (a < b ? -1 : 1),
+  );
+  const perRow = (n: number) => Math.max(3, Math.ceil(Math.sqrt(n)));
+  const cols = perRow(ordered.length);
+  ordered.forEach((id, i) => {
+    const row = Math.floor(i / cols);
+    const at = i % cols;
+    place(id, row % 2 ? cols - 1 - at : at, row);
+  });
+  const rows = Math.ceil(ordered.length / cols);
 
   const alone = ids.filter((id) => !connected.has(id));
-  // On their own they make a block about as wide as it is high; under a connected map, rows of its width.
-  const perRow = nodes.length
-    ? Math.max(col, 3)
-    : Math.min(PER_COLUMN, Math.max(1, Math.ceil(Math.sqrt(alone.length))));
-  alone.forEach((id, i) =>
-    place(id, i % perRow, rows + Math.floor(i / perRow)),
-  );
+  // Under a connected map, rows of its width; on their own, a block of their own.
+  const wide = ordered.length ? cols : perRow(alone.length);
+  alone.forEach((id, i) => place(id, i % wide, rows + Math.floor(i / wide)));
   return boxes;
 }
 
+/** Whether the straight way from `p` to `q` runs through the box (its edge does not count). */
+function through(b: Box, p: [number, number], q: [number, number]): boolean {
+  // Liang–Barsky: the part of the segment inside the box, if any.
+  let t0 = 0;
+  let t1 = 1;
+  const dx = q[0] - p[0];
+  const dy = q[1] - p[1];
+  const edges: [number, number][] = [
+    [-dx, p[0] - (b.x + 1)],
+    [dx, b.x + b.w - 1 - p[0]],
+    [-dy, p[1] - (b.y + 1)],
+    [dy, b.y + b.h - 1 - p[1]],
+  ];
+  for (const [k, r] of edges) {
+    if (k === 0) {
+      if (r < 0) return false;
+    } else if (k < 0) t0 = Math.max(t0, r / k);
+    else t1 = Math.min(t1, r / k);
+  }
+  return t0 < t1;
+}
+
 /**
- * One straight line per flow between the facing edges of its two boxes; there and back between the same two run a
- * third and two thirds along the edge, so both show. A flow with an end that is not among `boxes` has no line.
+ * A line per flow between the facing edges of its two boxes: straight when nothing stands in the way; over the row
+ * (or beside the column) when another box does, each such line on a lane of its own. There and back between the
+ * same two run a third and two thirds along the edge, so both show. A flow with an end that is not among `boxes`
+ * has no line.
  */
 export function routeFlows(boxes: Box[], flows: SystemFlow[]): Route[] {
   const by = new Map(boxes.map((b) => [b.id, b]));
   const pairs = new Set(flows.map((f) => `${f.from}>${f.to}`));
   const routes: Route[] = [];
+  /** Lines already led over a row or beside a column, by that row's y or column's x. */
+  const lanes = new Map<string, number>();
+  const lane = (key: string) => {
+    const n = lanes.get(key) ?? 0;
+    lanes.set(key, n + 1);
+    return 40 + n * 16;
+  };
   for (const f of flows) {
     const a = by.get(f.from);
     const b = by.get(f.to);
@@ -120,28 +147,54 @@ export function routeFlows(boxes: Box[], flows: SystemFlow[]): Route[] {
     const back = pairs.has(`${f.to}>${f.from}`);
     const at = !back ? 1 / 2 : f.from < f.to ? 1 / 3 : 2 / 3;
     const beside = a.x + a.w <= b.x || b.x + b.w <= a.x;
-    routes.push({
-      flowId: f.id,
-      points: beside
-        ? a.x < b.x
-          ? [
-              [a.x + a.w, a.y + a.h * at],
-              [b.x, b.y + b.h * at],
-            ]
-          : [
-              [a.x, a.y + a.h * at],
-              [b.x + b.w, b.y + b.h * at],
-            ]
-        : a.y < b.y
-          ? [
-              [a.x + a.w * at, a.y + a.h],
-              [b.x + b.w * at, b.y],
-            ]
-          : [
-              [a.x + a.w * at, a.y],
-              [b.x + b.w * at, b.y + b.h],
-            ],
-    });
+    let points: [number, number][] = beside
+      ? a.x < b.x
+        ? [
+            [a.x + a.w, a.y + a.h * at],
+            [b.x, b.y + b.h * at],
+          ]
+        : [
+            [a.x, a.y + a.h * at],
+            [b.x + b.w, b.y + b.h * at],
+          ]
+      : a.y < b.y
+        ? [
+            [a.x + a.w * at, a.y + a.h],
+            [b.x + b.w * at, b.y],
+          ]
+        : [
+            [a.x + a.w * at, a.y],
+            [b.x + b.w * at, b.y + b.h],
+          ];
+    const blocked = boxes.some(
+      (o) => o !== a && o !== b && through(o, points[0], points[1]),
+    );
+    if (blocked && a.y === b.y) {
+      // Same row: up out of the top, along above the row, down into the top.
+      const y = a.y - lane(`row ${a.y}`);
+      const right = a.x < b.x;
+      const ax = a.x + a.w * (right ? 0.7 : 0.3);
+      const bx = b.x + b.w * (right ? 0.3 : 0.7);
+      points = [
+        [ax, a.y],
+        [ax, y],
+        [bx, y],
+        [bx, b.y],
+      ];
+    } else if (blocked && a.x === b.x) {
+      // Same column: out of the left side, along beside the column, into the left side.
+      const x = a.x - lane(`col ${a.x}`);
+      const down = a.y < b.y;
+      const ay = a.y + a.h * (down ? 0.7 : 0.3);
+      const by2 = b.y + b.h * (down ? 0.3 : 0.7);
+      points = [
+        [a.x, ay],
+        [x, ay],
+        [x, by2],
+        [b.x, by2],
+      ];
+    }
+    routes.push({ flowId: f.id, points });
   }
   return routes;
 }

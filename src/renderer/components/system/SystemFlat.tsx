@@ -69,7 +69,9 @@ export function SystemFlat({
         </svg>
         {view.routes.map((r) => {
           if (!r.label) return null;
-          const [a, b] = [r.points[0], r.points[r.points.length - 1]];
+          // On the middle stretch of a bent line, else halfway.
+          const m = Math.floor((r.points.length - 1) / 2);
+          const [a, b] = [r.points[m], r.points[m + 1]];
           return (
             <span
               key={r.id}

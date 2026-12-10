@@ -28,10 +28,20 @@ const LINE_REACH = 9;
 type Drawn = { box: SceneBox; mesh: THREE.Mesh; edge: THREE.LineSegments };
 type Line = {
   route: SceneRoute;
-  from: THREE.Vector3;
-  to: THREE.Vector3;
+  /** The corners of the line, from the sending box to the receiving one. */
+  pts: THREE.Vector3[];
+  /** The length along the line up to each corner; the last is the whole length. */
+  upTo: number[];
   pulses: THREE.Mesh[];
 };
+
+/** The point at `d` along the line. */
+function along(l: Pick<Line, 'pts' | 'upTo'>, d: number): THREE.Vector3 {
+  let i = 1;
+  while (i < l.pts.length - 1 && l.upTo[i] < d) i++;
+  const seg = l.upTo[i] - l.upTo[i - 1] || 1;
+  return l.pts[i - 1].clone().lerp(l.pts[i], (d - l.upTo[i - 1]) / seg);
+}
 
 const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
@@ -63,6 +73,7 @@ export class SystemScene {
   private drag: { x: number; y: number; moved: boolean } | null = null;
   private gone = false;
   private first = true;
+  private stand = '';
 
   constructor(
     private readonly host: HTMLElement,
@@ -107,11 +118,13 @@ export class SystemScene {
   }
 
   setView(view: SceneView) {
-    const moved = view.level !== this.view.level || this.first;
-    const count = view.boxes.length !== this.view.boxes.length;
+    // Where the boxes stand: selecting or another environment keeps the camera, another level or layout moves it.
+    const stand = `${view.level}|${view.boxes.map((b) => `${b.x},${b.y}`).join(' ')}`;
+    const moved = stand !== this.stand;
+    this.stand = stand;
     this.view = view;
     this.build();
-    if (moved || count) this.fit(!this.first && !this.still);
+    if (moved) this.fit(!this.first && !this.still);
     this.first = false;
   }
 
@@ -156,7 +169,11 @@ export class SystemScene {
       const mesh = new THREE.Mesh(
         geo,
         new THREE.MeshStandardMaterial({
-          color: new THREE.Color(t.card),
+          // A selected part stands out by its face too, not only its edge.
+          color: new THREE.Color(t.card).lerp(
+            new THREE.Color(t.accent),
+            box.selected ? 0.22 : 0,
+          ),
           roughness: 0.9,
           transparent: true,
           opacity: box.faded ? 0.3 : 1,
@@ -200,14 +217,18 @@ export class SystemScene {
       });
     }
     for (const route of this.view.routes) {
-      const a = route.points[0];
-      const b = route.points[route.points.length - 1];
-      const from = new THREE.Vector3(a[0], SLAB / 2, a[1]);
-      const to = new THREE.Vector3(b[0], SLAB / 2, b[1]);
+      const pts = route.points.map(
+        ([x, y]) => new THREE.Vector3(x, SLAB / 2, y),
+      );
+      const upTo = [0];
+      for (let k = 1; k < pts.length; k++)
+        upTo.push(upTo[k - 1] + pts[k].distanceTo(pts[k - 1]));
+      const from = pts[pts.length - 2];
+      const to = pts[pts.length - 1];
       const color = new THREE.Color(
         route.selected ? t.accent : route.inferred ? t.muted : t.line,
       );
-      const geo = new THREE.BufferGeometry().setFromPoints([from, to]);
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
       const line = new THREE.Line(
         geo,
         route.inferred
@@ -217,9 +238,8 @@ export class SystemScene {
       line.computeLineDistances();
       this.group.add(line);
       // The head: a small cone lying along the line, its tip on the receiving box.
-      const dir = to.clone().sub(from);
-      const len = dir.length() || 1;
-      dir.normalize();
+      const dir = to.clone().sub(from).normalize();
+      const len = upTo[upTo.length - 1] || 1;
       const head = new THREE.Mesh(
         new THREE.ConeGeometry(6, 16, 12),
         new THREE.MeshBasicMaterial({ color }),
@@ -240,7 +260,7 @@ export class SystemScene {
           this.group.add(p);
           pulses.push(p);
         }
-      this.lines.push({ route, from, to, pulses });
+      this.lines.push({ route, pts, upTo, pulses });
       if (route.label) {
         wanted.add(`f:${route.id}`);
         this.label(`f:${route.id}`, 'system-scene-flow', (el) => {
@@ -277,8 +297,8 @@ export class SystemScene {
     const maxX = Math.max(...b.map((x) => x.x + x.w));
     const minY = Math.min(...b.map((x) => x.y));
     const maxY = Math.max(...b.map((x) => x.y + x.h));
-    const w = maxX - minX + 260;
-    const h = maxY - minY + 260;
+    const w = maxX - minX + 140;
+    const h = maxY - minY + 200;
     const half = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
     const aspect = this.camera.aspect || 1;
     const d = Math.max(h / (2 * half), w / (2 * half * aspect), 420);
@@ -319,10 +339,10 @@ export class SystemScene {
     this.camera.position.set(x, d * Math.cos(TILT), z + d * Math.sin(TILT));
     this.camera.lookAt(x, 0, z);
     for (const l of this.lines) {
-      const len = l.from.distanceTo(l.to) || 1;
+      const len = l.upTo[l.upTo.length - 1] || 1;
       l.pulses.forEach((p, i) => {
         const t = ((now / 1000) * (90 / len) + i / l.pulses.length) % 1;
-        p.position.lerpVectors(l.from, l.to, t);
+        p.position.copy(along(l, t * len));
       });
     }
     this.renderer.render(this.scene, this.camera);
@@ -339,7 +359,12 @@ export class SystemScene {
 
   /** Puts each label over its slab or its line, sized with the distance. */
   private place() {
-    const scale = Math.min(1.25, Math.max(0.45, 1150 / this.look.d));
+    // As large as the slab it lies on: a pixel of label per unit of plane at the point looked at.
+    const scale = Math.min(
+      1.25,
+      this.host.clientHeight /
+        (2 * this.look.d * Math.tan(THREE.MathUtils.degToRad(FOV / 2))),
+    );
     for (const { box, mesh } of this.boxes) {
       const el = this.labelEls.get(`b:${box.id}`);
       if (!el) continue;
@@ -352,9 +377,9 @@ export class SystemScene {
     for (const l of this.lines) {
       const el = this.labelEls.get(`f:${l.route.id}`);
       if (!el) continue;
-      const at = this.screen(l.from.clone().lerp(l.to, 0.5));
+      const at = this.screen(along(l, l.upTo[l.upTo.length - 1] / 2));
       el.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px) translate(-50%, -140%) scale(${scale.toFixed(3)})`;
-      el.style.display = scale < 0.55 ? 'none' : '';
+      el.style.display = scale < 0.5 ? 'none' : '';
     }
   }
 
@@ -373,20 +398,23 @@ export class SystemScene {
     if (hit) return { kind: 'component', id: hit.object.userData.id as string };
     let best: { id: string; d: number } | null = null;
     for (const l of this.lines) {
-      const a = this.screen(l.from);
-      const b = this.screen(l.to);
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const t = Math.max(
-        0,
-        Math.min(
-          1,
-          ((px - a.x) * dx + (py - a.y) * dy) / (dx * dx + dy * dy || 1),
-        ),
-      );
-      const d = Math.hypot(px - (a.x + dx * t), py - (a.y + dy * t));
-      if (d <= LINE_REACH && (!best || d < best.d))
-        best = { id: l.route.id, d };
+      const on = l.pts.map((p) => this.screen(p));
+      for (let k = 1; k < on.length; k++) {
+        const a = on[k - 1];
+        const b = on[k];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const t = Math.max(
+          0,
+          Math.min(
+            1,
+            ((px - a.x) * dx + (py - a.y) * dy) / (dx * dx + dy * dy || 1),
+          ),
+        );
+        const d = Math.hypot(px - (a.x + dx * t), py - (a.y + dy * t));
+        if (d <= LINE_REACH && (!best || d < best.d))
+          best = { id: l.route.id, d };
+      }
     }
     return best ? { kind: 'flow', id: best.id } : null;
   }
