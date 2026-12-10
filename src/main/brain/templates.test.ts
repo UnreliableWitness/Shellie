@@ -331,6 +331,13 @@ describe('templates v13: the map pass', () => {
     expect(text('.opencode/command/map.md')).toContain('.map/');
   });
 
+  it('tells the agent where the list of laid-out files is, and to cite with forward slashes', () => {
+    const skill = text('.claude/skills/map/SKILL.md');
+    expect(skill).toContain('.map/FILES.txt');
+    expect(skill).toMatch(/forward slashes/);
+    expect(text('.gitignore').split('\n')).toContain('brain/map-attempt.json');
+  });
+
   it("keeps the laid-out files out of the brain's history", () => {
     expect(text('.gitignore').split('\n')).toContain('.map/');
   });

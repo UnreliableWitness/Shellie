@@ -215,6 +215,8 @@ export const mapReady = (brain: Pick<Brain, 'templatesVersion'>) =>
 export const MAP_DIR = '.map';
 /** What the last map pass read (`brain/map.json`), kept in the brain so every colleague's Shellie knows. */
 export const MAP_FILE = 'brain/map.json';
+/** This computer's last try at a map pass (git-ignored, never shared): when, what the repositories were at, and whether they said anything. */
+export const MAP_ATTEMPT_FILE = 'brain/map-attempt.json';
 export const MapFileSchema = z.object({
   format: z.literal(1),
   /** When the last pass that wrote something ended. */

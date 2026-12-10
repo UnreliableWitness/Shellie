@@ -17,6 +17,14 @@
   border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
 }
+/* What the last map update had to say: one line, cut when long (the whole of it on hover). */
+.system-said {
+  min-width: 0;
+  max-width: 44ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .system-head .grow {
   flex: 1;
 }
@@ -95,6 +103,8 @@ button.system-crumb:hover {
   overflow: auto;
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
+  padding-bottom: 40px;
   background: radial-gradient(
     circle at 50% 40%,
     var(--system-glow) 0,
@@ -104,8 +114,8 @@ button.system-crumb:hover {
 .system-flat-fit {
   position: relative;
   flex: none;
-  /* Above the legend at the map's foot. */
-  margin: auto auto 40px;
+  /* In the middle of the room the legend at the map's foot leaves (the padding below). */
+  margin: auto;
 }
 .system-flat-plane {
   position: absolute;

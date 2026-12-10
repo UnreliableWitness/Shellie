@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { systemReady } from '../../shared/brain';
+import { mapReady, systemReady } from '../../shared/brain';
 import { visibleFlows, type SystemMap } from '../../shared/systemMap';
 import { api } from '../api';
 import type { ScenePick, SceneView } from '../components/system/sceneTypes';
@@ -201,27 +201,57 @@ export function SystemScreen({ brainId }: { brainId: string }) {
           j.status === 'paused'),
     ) ?? false;
   const [asked, setAsked] = useState(false);
+  const [mapError, setMapError] = useState<string | null>(null);
   const updateMap = () => {
     act('update-map');
     setAsked(true);
+    setMapError(null);
     void api()
       .invoke('brain:map', brainId)
-      .catch(() => undefined)
+      .catch((e: unknown) =>
+        setMapError(e instanceof Error ? e.message : String(e)),
+      )
       .finally(() => {
         reloadBrain();
         setAsked(false);
       });
   };
+  // What the last update had to say beyond its count: a repository it could not read, or why it failed.
+  const lastMap = brain?.jobs.find((j) => j.kind === 'map');
+  const said = mapError
+    ? `The map was not updated: ${mapError}`
+    : mapping || !lastMap
+      ? null
+      : lastMap.status === 'failed'
+        ? `The map was not updated: ${lastMap.error ?? 'the run failed'}`
+        : lastMap.status === 'done'
+          ? (lastMap.result ?? '')
+              .split('\n')
+              .filter((l) => l.trim() && !/^mapped: \d+$/.test(l.trim()))
+              .slice(-2)
+              .join('. ') || null
+          : null;
   const updateButton = (
-    <button
-      type="button"
-      className="btn btn-sm"
-      disabled={mapping || asked}
-      title="Reads the project's repositories on this computer and adds what they show to the map"
-      onClick={updateMap}
-    >
-      {mapping || asked ? 'Updating the map…' : 'Update the map'}
-    </button>
+    <>
+      {said && (
+        <span role="status" className="muted small system-said" title={said}>
+          {said}
+        </span>
+      )}
+      <button
+        type="button"
+        className="btn btn-sm"
+        disabled={mapping || asked}
+        title="Reads the project's repositories on this computer and adds what they show to the map"
+        onClick={updateMap}
+      >
+        {mapping || asked
+          ? 'Updating the map…'
+          : brain && !mapReady(brain)
+            ? 'Update skills and the map'
+            : 'Update the map'}
+      </button>
+    </>
   );
   const toAdd = () => go({ kind: 'brain', brainId, focus: 'drop' });
 

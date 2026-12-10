@@ -18,6 +18,7 @@ let commits: Record<string, string>;
 let gathered: Gathered;
 let automatic: boolean;
 let repoCount: number;
+let asked: number;
 
 const make = () =>
   createMapHooks({
@@ -42,7 +43,10 @@ const make = () =>
         path: '/x',
         baseBranch: 'main',
       })),
-    commits: async () => commits,
+    commits: async () => {
+      asked++;
+      return commits;
+    },
     gather: async (_repos, dest) => {
       fs.mkdirSync(path.join(dest, 'web'), { recursive: true });
       fs.writeFileSync(path.join(dest, 'web/main.bicep'), 'x');
@@ -75,6 +79,7 @@ beforeEach(() => {
   };
   automatic = true;
   repoCount = 1;
+  asked = 0;
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -198,5 +203,58 @@ describe('the map pass', () => {
     now += MAP_EVERY_MS + 1;
     await h.mapPass('b1');
     expect(jobs).toHaveLength(1);
+  });
+
+  it('repositories that say nothing about the system are not read again until one moves', async () => {
+    gathered = {
+      repos: [{ name: 'web', commit: 'aaa1111', files: 0, left: 0 }],
+      notes: [],
+    };
+    const h = make();
+    expect(await h.promptFor(mapJob('j1'))).toBeNull();
+    expect(h.notesFor('j1')).toEqual([
+      'Nothing in the repositories describes how the system is built',
+    ]);
+    await h.afterJob(mapJob('j1', { status: 'done' }));
+    // Also after a restart, and after any number of days.
+    now += 5 * MAP_EVERY_MS;
+    await make().mapPass('b1');
+    expect(jobs).toHaveLength(0);
+    commits = { web: 'bbb2222' };
+    await make().mapPass('b1');
+    expect(jobs).toHaveLength(1);
+  });
+
+  it.each(['stopped', 'failed'] as const)(
+    'after a map job that was %s, waits a day, also across a restart',
+    async (status) => {
+      const h = make();
+      await h.promptFor(mapJob('j1'));
+      await h.afterJob(mapJob('j1', { status }));
+      now += 60_000;
+      await make().mapPass('b1');
+      expect(jobs).toHaveLength(0);
+      now += MAP_EVERY_MS;
+      await make().mapPass('b1');
+      expect(jobs).toHaveLength(1);
+    },
+  );
+
+  it('a record dated in the future does not hold the pass back', async () => {
+    record({ web: 'old0000' }, now + 30 * MAP_EVERY_MS);
+    await make().mapPass('b1');
+    expect(jobs).toHaveLength(1);
+  });
+
+  it('looks where the repositories are at most once an hour', async () => {
+    record({ web: 'aaa1111' }, now - 3 * MAP_EVERY_MS);
+    const h = make();
+    await h.mapPass('b1');
+    now += 15 * 60_000;
+    await h.mapPass('b1');
+    expect(asked).toBe(1);
+    now += 60 * 60_000;
+    await h.mapPass('b1');
+    expect(asked).toBe(2);
   });
 });

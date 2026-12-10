@@ -588,12 +588,13 @@ export class BrainJobRunner {
         job.error = errorMessage(e);
         // A tidy runs unattended and what it changes can be taken back: half a tidy would instead be committed
         // by the next job as a hand edit, with no Take back.
-        if (job.kind === 'tidy' && agentRan)
+        // The map pass is unattended in the same way.
+        if ((job.kind === 'tidy' || job.kind === 'map') && agentRan)
           await d
             .discard?.(brainId)
             .catch((err: unknown) =>
               console.error(
-                '[brain] a failed tidy’s output could not be put back',
+                '[brain] a failed job’s output could not be put back',
                 err,
               ),
             );

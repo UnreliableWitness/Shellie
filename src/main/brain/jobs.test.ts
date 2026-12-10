@@ -1187,6 +1187,20 @@ describe('stopJob', () => {
     expect(discarded).toEqual([]);
   });
 
+  it('a map pass that fails after its agent started has its half-written pages put back', async () => {
+    dirs = { b: await mk('b') };
+    const discarded: string[] = [];
+    run = () => Promise.reject(new Error('timed out'));
+    const r = runner({
+      discard: async (id) => {
+        discarded.push(id);
+      },
+    });
+    r.enqueue('b', 'map', null);
+    await idle(r, 'b');
+    expect(discarded).toEqual(['b']);
+  });
+
   it('stops a running job: its run ends, nothing is committed, its folder is put back, the next job runs', async () => {
     dirs = { b: await mk('b') };
     const discarded: string[] = [];
