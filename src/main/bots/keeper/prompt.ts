@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { KEEPER_LIMITS } from './report';
+import { KEEPER_LIMITS, MAX_SENDS } from './report';
 
 /**
  * What a Brain keeper's agent is told. The team's job text is the middle; the rules around it are Shellie's and are
@@ -46,6 +46,7 @@ You can read and search. You cannot run anything, reach the web, or change these
 - Most closed work items teach the brain nothing. Say \`nothing\` unless something was decided or learned that a colleague would need next time and that the brain does not say, or says wrongly.
 - At most one proposal: one passage of one page of \`brain/wiki/\`, or one new page when no page is about it. Keep the page's own words and tone. Never touch frontmatter.
 - \`before\` is the passage as it is in the page now, copied exactly, character for character, and long enough to be in the page only once. \`after\` is what it should become. To add something, take the sentence or heading it belongs after as \`before\`, and repeat it in \`after\` followed by the addition.
+- The system map. A page named \`wiki/component-<name>.md\` is one part of the system, and the lines in its frontmatter say what it sends to other parts. When the work item shows that such a part now sends something to another part that has a component page of its own, and the page's frontmatter does not say so, add \`sends\` to your proposal for that page: at most ${MAX_SENDS}, each with \`to\` (the other page's file name without folder or \`.md\`), \`what\` (a few plain words for what travels: "orders", "prices, stock") and optionally \`how\` ("every 5 minutes"). Shellie writes them into the frontmatter when a person accepts; you still never write frontmatter yourself. Only what the evidence shows, never a guess, never a name of a secret or a setting. The passage you change must say the same in words.
 - For a new page: \`before\` is empty and \`after\` is the whole page, starting with a heading.
 - Every proposal needs evidence that is really there: words quoted exactly from the work item or a comment, a pull request you were given, or a file you opened.
 - Only when the item raises something nobody answered and nothing you can read answers it: ask that one question instead.
@@ -66,6 +67,7 @@ Write one JSON file and nothing else: the report file ${path.join(o.out, 'report
   "before": "The passage as it is in the page now.",
   "after": "The passage as it should be.",
   "why": "One line: what was decided or learned.",
+  "sends": [{ "to": "component-<name>", "what": "what travels", "how": "optional: when or how" }],
   "evidence": [
     { "kind": "item", "quote": "Words copied exactly from the work item or a comment." },
     { "kind": "pr", "id": 123 },
@@ -78,6 +80,6 @@ Write one JSON file and nothing else: the report file ${path.join(o.out, 'report
 { "result": "question", "question": "The one question." }
 \`\`\`
 
-\`lines\` is optional. When the file is written you are done. If writing the file is refused, do not try other places or other ways: say the same JSON as your whole last message, and you are done.
+\`lines\` is optional, and so is \`sends\`: leave it out unless the page is a component page and the rule above applies. When the file is written you are done. If writing the file is refused, do not try other places or other ways: say the same JSON as your whole last message, and you are done.
 `;
 }

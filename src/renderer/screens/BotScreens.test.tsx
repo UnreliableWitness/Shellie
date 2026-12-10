@@ -2343,6 +2343,30 @@ describe('the Brain keeper on the screens', () => {
     ]);
   });
 
+  it('a proposal with map lines says what would be added to the system map', async () => {
+    open(
+      withKeeper({
+        proposals: [
+          keeperProposal({
+            sends: [
+              {
+                to: 'component-queue',
+                what: 'order events',
+                how: 'on every order',
+              },
+            ],
+          }),
+        ],
+      }),
+    );
+    render(<BotsScreen />);
+    expect(
+      await screen.findByText(
+        /Also adds to the system map: sends order events to component-queue \(on every order\)/,
+      ),
+    ).toBeVisible();
+  });
+
   it('a proposal the page moved away from can only be declined', async () => {
     open(withKeeper({ proposals: [keeperProposal({ fits: false })] }));
     render(<BotsScreen />);
