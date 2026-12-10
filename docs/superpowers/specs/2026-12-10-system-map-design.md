@@ -166,6 +166,39 @@ Each ships on its own.
 - Telemetry: screen opened, zoom level changed, environment switched, counts only; never names of components,
   resources or groups. `docs/telemetry.md` kept in step.
 
+## Calls made after the builder's read (Claude's, for the owner to check)
+
+1. **Repositories.** The map pass reads the project's repositories from their main clones on that computer, at the
+   default branch as last fetched (Shellie fetches first, quietly; a failed fetch uses what is there). A repository
+   with no clone on that computer is skipped and named in the job's result. "Changed" means the default branch's
+   commit differs from the one the last pass recorded. A repository file is cited as
+   `repo:<repository name>/<path>@<short commit>`: text, not a link, so it reads the same on every computer and the
+   link check leaves it alone. The pass may read the repositories and write only in the brain.
+2. **Where a fact is known from.** `kind` and `part_of` each may carry `known: inferred`; without it they count as
+   read. A component page the map pass made from inference alone says so in its header (`known: inferred`) and is
+   drawn dashed, like an inferred flow. The page's own `sources` and `confidence` stay what they are today.
+3. **When facts disagree.** A name read from Azure is the real one: it replaces a declared or stated name, and the
+   old one is kept as `declared:` beside it so the difference shows. Two sources that disagree about a flow or a
+   parent are a contradiction like any other in the brain and go to Settle; the map draws the one on the page
+   until it is settled. Nothing is overwritten silently except inferred by read.
+4. **Unknown in an environment.** No entry for the chosen environment means not known: the component is drawn as
+   normal, without a name, and its strip says "not known for QA". Only `absent` greys it out.
+5. **Step 1 and environments.** Step 1 already reads and checks `environments` and shows names in the strip when a
+   page has them, and capture and sync write them when a source states them. Step 2 adds the switch and the
+   pass that fills them from the repositories. One skills version per step.
+6. **From Azure.** Shellie itself writes the names and ids to the page headers and commits them
+   (`Brain: map from Azure`), with no agent. On a shared brain only the keeper's computer does it by itself; a
+   member has "Read from Azure now". The subscription is recorded once per environment in the brain
+   (`brain/map.json`: environment → subscription id and name), found from the first group that matches in the
+   signed-in account, and asked of the person only when two subscriptions hold a group of that name. Hints (what
+   runs in a group but is on no page) are kept in the same file, so every member's map pass sees them.
+7. **The tidy and the new findings.** A `part_of` or flow that names a missing page: the tidy looks for the page
+   that was meant (renamed, misspelt) and repoints; if there is none, it leaves it standing for a person, it never
+   removes the line and never makes a stub. Every flow endpoint has a page; for an outside system mentioned once
+   that is a short `component-*` page of kind `external`, written by the agent that recorded the flow.
+8. **One parent.** `part_of` names one parent in step 1. A shared resource sits at the level of the components
+   that share it, with flows to each. This may become a list later if real brains ask for it.
+
 ## Left to the builder
 
 - The layout algorithm (stable between opens, so the map does not reshuffle when one component is added).
