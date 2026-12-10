@@ -83,13 +83,19 @@ function runner(over: Partial<BrainJobDeps> = {}) {
   return r;
 }
 
+// More than waitFor's 1 s: 55 jobs in a row (each takes and frees the brain's lock) passed it on a loaded CI runner.
 const idle = (r: BrainJobRunner, id: string) =>
-  vi.waitFor(() => {
-    expect(r.running(id)).toBe(false);
-    expect(
-      r.jobs(id).every((j) => j.status !== 'queued' && j.status !== 'running'),
-    ).toBe(true);
-  });
+  vi.waitFor(
+    () => {
+      expect(r.running(id)).toBe(false);
+      expect(
+        r
+          .jobs(id)
+          .every((j) => j.status !== 'queued' && j.status !== 'running'),
+      ).toBe(true);
+    },
+    { timeout: 15_000 },
+  );
 
 beforeEach(async () => {
   dirs = { b1: await mk('1'), b2: await mk('2') };
