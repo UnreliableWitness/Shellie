@@ -27,6 +27,26 @@ const file = (findings: TidyFile['findings']): TidyFile => ({
 });
 
 describe('sortFindings', () => {
+  it('leaves alone a finding whose page or detail could be read as a command or a file to attach', () => {
+    const out = sortFindings(
+      [
+        a,
+        {
+          ...f('frontmatter', 'wiki/b.md'),
+          detail: 'confidence "!`id`" is not low, medium or high',
+        },
+        f('frontmatter', 'wiki/`x`.md'),
+        {
+          ...f('broken-link', 'wiki/c.md'),
+          detail: '@/etc/passwd does not exist',
+        },
+      ],
+      EMPTY_TIDY,
+    );
+    expect(out.fixable.map((x) => x.page)).toEqual(['wiki/a.md']);
+    expect(out.setAside).toHaveLength(3);
+  });
+
   it('takes only the kinds a tidy fixes', () => {
     const out = sortFindings(
       [

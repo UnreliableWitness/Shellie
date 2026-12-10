@@ -33,6 +33,16 @@ Spec: `docs/superpowers/specs/2026-12-10-brain-tidy-design.md`. Plan: `docs/supe
   223 px and 207 px. Unchanged in a large window.
 - A source list that is empty (`sources: []`) is no longer a finding; a missing one still is.
 
+## From the review
+
+- A finding whose page name or detail holds a backtick or an `@` is never handed to the agent; it is left as it is.
+  OpenCode's `--command` runs a backtick snippet in its argument and attaches an `@path`, and a tidy starts with
+  no click, on text that comes from pages.
+- Take back puts a renamed page back under its old name (`--no-renames`); before, it deleted the page.
+- A tidy that fails or times out after its agent started leaves nothing behind (as a stopped job does), so half a
+  tidy is not committed later as a hand edit that cannot be taken back.
+- `Brain: tidy taken back` is not a person's edit: a clash on sync makes no note source of it.
+
 ## Verified
 
 - Unit tests for each part (`tidy`, `tidyHooks`, `takeBack`, `health`, `brainHandlers`, `scheduler`, `templates`,
@@ -54,3 +64,7 @@ Spec: `docs/superpowers/specs/2026-12-10-brain-tidy-design.md`. Plan: `docs/supe
 - History still offers Take back on a tidy that was already taken back; it is refused with the reason.
 - "Edited outside the brain" in Health still lists file paths.
 - A page is named by its file name, not its title.
+- Left from the review: an agent that changes a finding's detail without fixing it starts a new count; an unreadable
+  wiki empties the record; a tidy can start between a take back and its record; Stop is followed by one more tidy
+  at the next tick; Health shows the agent's raw error, and an old one until the next tidy by hand; the index is
+  not rebuilt after a take back.

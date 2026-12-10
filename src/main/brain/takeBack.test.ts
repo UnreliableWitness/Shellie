@@ -100,6 +100,19 @@ describe('takeBackTidy', () => {
     await expect(read('wiki/new.md')).rejects.toThrow();
   });
 
+  it('a page the tidy renamed gets its old name back', async () => {
+    // Long enough that git reads the change as a rename.
+    const long = `${BARE}${'One more line of what an order holds.\n'.repeat(40)}`;
+    await write('wiki/old.md', long);
+    await commit('Brain: capture sources/a.md');
+    await fs.rm(path.join(dir, 'wiki/old.md'));
+    await write('wiki/new-name.md', `---\ntitle: Order\n---\n${long}`);
+    const tidy = await commit('Brain: tidy');
+    expect((await takeBackTidy(git, dir, tidy)).ok).toBe(true);
+    expect(await read('wiki/old.md')).toBe(long);
+    await expect(read('wiki/new-name.md')).rejects.toThrow();
+  });
+
   it('a tidy taken back twice is refused the second time', async () => {
     const tidy = await tidied();
     await takeBackTidy(git, dir, tidy);

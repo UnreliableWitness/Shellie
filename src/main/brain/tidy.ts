@@ -65,6 +65,13 @@ export function updateTidy(
 const isSetAside = (rec: TidyFile['findings'][string] | undefined) =>
   !!rec && (rec.takenBack === true || rec.attempts >= MAX_TIDY_ATTEMPTS);
 
+/**
+ * A finding's page and detail go to the agent as the `/tidy` argument, and a page's own text is in them (a link
+ * target, a header value, a file name). OpenCode's `--command` runs a backtick snippet in its argument and attaches
+ * an `@path`, whatever the permissions: such a finding is never handed over, it is left as it is.
+ */
+const unsafe = (f: BrainFinding) => /[`@]/.test(`${f.page}\n${f.detail}`);
+
 /** The findings a tidy fixes, apart: those still to try, and those set aside (tried twice, or taken back). */
 export function sortFindings(
   findings: BrainFinding[],
@@ -74,7 +81,10 @@ export function sortFindings(
   const setAside: BrainFinding[] = [];
   for (const f of findings) {
     if (!TIDY_KINDS.has(f.kind)) continue;
-    (isSetAside(file.findings[findingKey(f)]) ? setAside : fixable).push(f);
+    (unsafe(f) || isSetAside(file.findings[findingKey(f)])
+      ? setAside
+      : fixable
+    ).push(f);
   }
   return { fixable, setAside };
 }

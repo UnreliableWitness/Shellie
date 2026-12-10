@@ -1121,6 +1121,40 @@ describe('stopJob', () => {
     expect(r.stopJob('b', 'no such job')).toBe(false);
   });
 
+  it('a tidy that fails leaves nothing behind: its folder is put back; a failed capture keeps its work', async () => {
+    dirs = { b: await mk('b') };
+    const discarded: string[] = [];
+    run = () => Promise.reject(new Error('timed out'));
+    const r = runner({
+      discard: async (id) => {
+        discarded.push(id);
+      },
+      promptFor: async (j) => (j.kind === 'tidy' ? '/tidy []' : undefined),
+    });
+    r.enqueue('b', 'capture', 'sources/a.md');
+    await idle(r, 'b');
+    expect(discarded).toEqual([]);
+    const tidy = r.enqueue('b', 'tidy', null);
+    await idle(r, 'b');
+    expect(r.jobs('b').find((j) => j.id === tidy.id)?.status).toBe('failed');
+    expect(discarded).toEqual(['b']);
+  });
+
+  it('a tidy that fails before its agent started puts nothing back: a hand edit not yet committed stays', async () => {
+    dirs = { b: await mk('b') };
+    const discarded: string[] = [];
+    const r = runner({
+      discard: async (id) => {
+        discarded.push(id);
+      },
+      beforeJob: () => Promise.reject(new Error('no network')),
+    });
+    const tidy = r.enqueue('b', 'tidy', null);
+    await idle(r, 'b');
+    expect(r.jobs('b').find((j) => j.id === tidy.id)?.status).toBe('failed');
+    expect(discarded).toEqual([]);
+  });
+
   it('stops a running job: its run ends, nothing is committed, its folder is put back, the next job runs', async () => {
     dirs = { b: await mk('b') };
     const discarded: string[] = [];

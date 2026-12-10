@@ -1,12 +1,12 @@
 import fs from 'node:fs/promises';
 import type { GitClient } from '../services/GitClient';
-import { jobSubject } from './brainCommits';
+import { jobSubject, TIDY_TAKEN_BACK_MESSAGE } from './brainCommits';
 import { withBrainGit } from './gitMutex';
 import { absPath } from './paths';
 
 const TIDY_MESSAGE = jobSubject({ kind: 'tidy', source: null });
 /** The commit that puts a tidy's pages back. Not a job's subject (`parseJobSubject`): nothing runs it again. */
-export const TIDY_TAKEN_BACK_MESSAGE = 'Brain: tidy taken back';
+export { TIDY_TAKEN_BACK_MESSAGE };
 const DAY_MS = 24 * 3600 * 1000;
 const NOT_A_TIDY = 'That is not a tidy';
 
@@ -39,6 +39,8 @@ export function takeBackTidy(
         '-c',
         'core.quotepath=off',
         'diff',
+        // A rename is its old name and its new one: both are put back.
+        '--no-renames',
         '--name-only',
         `${commit}^`,
         commit,
