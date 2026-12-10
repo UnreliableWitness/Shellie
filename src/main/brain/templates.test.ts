@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { SYSTEM_KINDS } from '../../shared/systemMap';
 import {
   BOOK_TEMPLATES,
   OPENCODE_TEMPLATES,
@@ -32,8 +33,8 @@ const KINDS = [
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(13);
-    expect(TEMPLATES_VERSION).toBe(MAP_TEMPLATES);
+    expect(TEMPLATES_VERSION).toBe(14);
+    expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(MAP_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(SYSTEM_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(WRITE_TEMPLATES);
@@ -344,5 +345,14 @@ describe('templates v13: the map pass', () => {
 
   it('the schema says how the code is cited', () => {
     expect(text('SCHEMA.md')).toContain('repo:<repository>/<path>@');
+  });
+});
+
+describe('templates v14: a kind for every sort of part', () => {
+  it('the schema names every kind Shellie has a drawing for', () => {
+    const schema =
+      templateFiles('Acme').find((f) => f.path === 'SCHEMA.md')?.content ?? '';
+    for (const kind of SYSTEM_KINDS)
+      expect(schema, kind).toContain(`\`${kind}\``);
   });
 });

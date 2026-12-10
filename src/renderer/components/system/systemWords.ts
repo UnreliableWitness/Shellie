@@ -1,52 +1,12 @@
 import type { SystemComponent } from '../../../shared/systemMap';
-
-const KIND_WORDS: Record<string, string> = {
-  system: 'system',
-  website: 'website',
-  api: 'API',
-  function: 'function',
-  'container-app': 'container app',
-  'app-service': 'app service',
-  database: 'database',
-  storage: 'storage',
-  queue: 'queue',
-  cache: 'cache',
-  'key-vault': 'key vault',
-  monitoring: 'monitoring',
-  cms: 'CMS',
-  erp: 'ERP',
-  identity: 'sign-in',
-  external: 'outside system',
-  person: 'people',
-};
+import { kindInfo } from './systemKinds';
 
 /** A kind as people say it; a word Shellie does not know is shown as written, none as "part". */
-export const kindWords = (kind: string | null) =>
-  kind ? (KIND_WORDS[kind] ?? kind.replace(/-/g, ' ')) : 'part';
+export const kindWords = (kind: string | null) => kindInfo(kind).words;
 
 /** What a kind is drawn as: its colour family on the map. */
 export type Tone = 'app' | 'data' | 'secret' | 'watch' | 'outside' | 'plain';
-const TONES: Record<string, Tone> = {
-  system: 'app',
-  website: 'app',
-  api: 'app',
-  function: 'app',
-  'container-app': 'app',
-  'app-service': 'app',
-  database: 'data',
-  storage: 'data',
-  queue: 'data',
-  cache: 'data',
-  'key-vault': 'secret',
-  identity: 'secret',
-  monitoring: 'watch',
-  cms: 'outside',
-  erp: 'outside',
-  external: 'outside',
-  person: 'outside',
-};
-export const toneOf = (kind: string | null): Tone =>
-  (kind && TONES[kind]) || 'plain';
+export const toneOf = (kind: string | null): Tone => kindInfo(kind).tone;
 const ENV_WORDS: Record<string, string> = {
   dev: 'Dev',
   development: 'Development',

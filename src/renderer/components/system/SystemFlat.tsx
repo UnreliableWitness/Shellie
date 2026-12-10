@@ -155,7 +155,7 @@ export function SystemFlat({
               onClick={() => handlers.onPick({ kind: 'component', id: b.id })}
               onDoubleClick={() => handlers.onOpen(b.id)}
             >
-              <SystemIcon tone={b.tone} />
+              <SystemIcon kind={b.kind} />
               <span className="system-box-text">
                 <strong>{b.title}</strong>
                 <span className="system-box-sub">{b.subtitle}</span>
