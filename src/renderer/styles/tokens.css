@@ -86,6 +86,15 @@
   --sky-accent: #6fb1ff;
   --sky-veil: rgba(32, 31, 30, 0.66);
   --sky-line: rgba(255, 255, 255, 0.14);
+  /* The system map: plain colours, the 3D scene reads them. */
+  --system-bg: #201f1e;
+  --system-card: #2b2a28;
+  --system-text: #f1f0ee;
+  --system-muted: #8d8b86;
+  --system-line: #a3a19c;
+  --system-accent: #4aa3e8;
+  --system-edge: #161514;
+  --system-shadow: rgba(0, 0, 0, 0.35);
   /* The first layer is a hairline: on the dark page a drop shadow alone does not show where a card ends. */
   --shadow-1:
     0 0 0 1px rgba(255, 255, 255, 0.07), 0 1.6px 3.6px rgba(0, 0, 0, 0.26),
@@ -180,6 +189,14 @@
     --sky-muted: rgba(0, 0, 0, 0.6);
     --sky-accent: #0078d4;
     --sky-veil: rgba(250, 249, 248, 0.74);
+    --system-bg: #faf9f8;
+    --system-card: #ffffff;
+    --system-text: #201f1e;
+    --system-muted: #77756f;
+    --system-line: #605e5a;
+    --system-accent: #0b6fd1;
+    --system-edge: #d2d0ce;
+    --system-shadow: rgba(0, 0, 0, 0.12);
     --sky-line: rgba(0, 0, 0, 0.14);
     --shadow-1:
       0 1.6px 3.6px rgba(0, 0, 0, 0.13), 0 0.3px 0.9px rgba(0, 0, 0, 0.11);

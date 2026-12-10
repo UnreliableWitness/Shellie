@@ -1,0 +1,348 @@
+/* The system map: a brain's parts and the flows between them. */
+.system-screen {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-page);
+}
+.system-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 32px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.system-head .grow {
+  flex: 1;
+}
+.system-trail {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.system-crumb {
+  border: 0;
+  padding: 4px 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 20px;
+  font-weight: 600;
+}
+button.system-crumb {
+  cursor: pointer;
+}
+button.system-crumb:hover {
+  text-decoration: underline;
+}
+.system-crumb-step {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 20px;
+}
+.system-head-what {
+  margin-left: 4px;
+}
+.system-envs {
+  display: inline-flex;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.system-envs > button {
+  padding: 4px 14px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.system-envs > button:hover {
+  background: var(--bg-hover);
+}
+.system-envs > button.is-on {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.system-note {
+  margin: 48px auto;
+  max-width: 520px;
+  padding: 0 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+.system-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.system-scene,
+.system-flat {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: radial-gradient(
+    circle at 50% 40%,
+    color-mix(in srgb, var(--system-card) 55%, var(--system-bg)) 0,
+    var(--system-bg) 70%
+  );
+}
+.system-flat {
+  overflow: auto;
+}
+.system-scene-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+.system-scene-labels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.system-scene-label,
+.system-scene-flow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  will-change: transform;
+}
+.system-scene-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: center;
+  color: var(--system-text);
+  line-height: 1.25;
+}
+.system-scene-label strong {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.system-scene-label span {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.system-scene-label.is-faded {
+  opacity: 0.45;
+}
+.system-scene-flow,
+.system-flat-label {
+  padding: 1px 6px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--system-bg) 82%, transparent);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.system-scene-flow.is-selected {
+  color: var(--system-text);
+}
+.system-hint {
+  position: absolute;
+  left: 32px;
+  bottom: 12px;
+  max-width: 560px;
+  margin: 0;
+  color: var(--muted);
+}
+.system-list {
+  flex: none;
+  width: 320px;
+  overflow: auto;
+  padding: 12px 16px;
+  border-left: 1px solid var(--line);
+  background: var(--bg-chrome);
+}
+.system-outline,
+.system-outline ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.system-outline ul {
+  padding-left: 16px;
+}
+.system-outline-item {
+  display: block;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.system-outline-item:hover {
+  background: var(--bg-hover);
+}
+.system-outline-item.is-selected {
+  background: var(--bg-selected);
+}
+.system-outline-sends {
+  display: block;
+  padding: 0 6px 4px;
+}
+
+/* The flat map: the same boxes and lines without a graphics card. */
+.system-flat-plane {
+  position: relative;
+  margin: 0 auto;
+}
+.system-flat-lines {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.system-flat-line {
+  fill: none;
+  stroke: var(--system-line);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 10 6;
+  animation: system-flow 1.1s linear infinite;
+}
+.system-flat-line.is-inferred {
+  stroke: var(--system-muted);
+  stroke-dasharray: 2 7;
+  animation: none;
+}
+.system-flat-line.is-selected {
+  stroke: var(--system-accent);
+  stroke-width: 3;
+}
+.system-flat-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  cursor: pointer;
+  pointer-events: stroke;
+}
+@keyframes system-flow {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .system-flat-line {
+    animation: none;
+  }
+}
+.system-flat-label {
+  position: absolute;
+  transform: translate(-50%, -150%);
+}
+.system-box {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--system-card);
+  color: var(--system-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-shadow:
+    0 6px 0 var(--system-edge),
+    0 14px 24px var(--system-shadow);
+}
+.system-box.is-inferred {
+  border-style: dashed;
+}
+.system-box.is-faded {
+  opacity: 0.4;
+}
+.system-box.is-selected {
+  border-color: var(--system-accent);
+  outline: 1px solid var(--system-accent);
+}
+.system-box-dot {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--tone);
+}
+.system-box-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.system-box-text strong {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.system-box-sub {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* What is selected, in words. Never taller than a third of the window: the map keeps the room. */
+.system-strip {
+  flex: none;
+  display: flex;
+  gap: 32px;
+  max-height: 34%;
+  overflow: auto;
+  padding: 14px 32px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-chrome);
+}
+.system-strip-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.system-strip h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+.system-strip p {
+  margin: 0;
+}
+.system-strip-name code {
+  font-family: var(--font-code);
+}
+.system-strip-problem {
+  color: var(--warn);
+}
+.system-strip-actions {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  max-width: 420px;
+}
