@@ -76,3 +76,88 @@ export function componentId(ref: string): string {
     .replace(/\.md$/i, '')
     .toLowerCase();
 }
+
+/** One part of the system: a `component-*` page, with what its header says. */
+export type SystemComponent = {
+  /** The page's name without folder and `.md`: `component-website`. */
+  id: string;
+  /** The page, repo-relative. */
+  page: string;
+  title: string;
+  summary: string;
+  kind: string | null;
+  known: Known;
+  parent: string | null;
+  /** Ids, by title. */
+  children: string[];
+  /** 0 at the top. */
+  depth: number;
+  /** The sources the page cites, repo-relative. */
+  sources: string[];
+  environments: Record<string, PageEnvironment>;
+  /** What is wrong with its map lines, as the end of a sentence that starts with its name. */
+  problems: string[];
+};
+
+export type SystemFlow = {
+  id: string;
+  from: string;
+  to: string;
+  what: string | null;
+  how: string | null;
+  known: Known;
+  sources: string[];
+};
+
+export type SystemMap = {
+  /** By title. */
+  components: SystemComponent[];
+  flows: SystemFlow[];
+  /** The environments the pages name, in the order people think of them. */
+  environments: string[];
+  /** The ids of the components at the top, by title. */
+  roots: string[];
+};
+
+const joined = (a: string | null, b: string | null) =>
+  a && b ? (a.split(', ').includes(b) ? a : `${a}, ${b}`) : (a ?? b);
+
+/**
+ * The flows to draw when only `visible` components are shown: each end lifted to its nearest visible ancestor,
+ * flows between the same pair merged (what they carry joined, inferred only if all are), and those that stay inside
+ * one visible component, or have an end that is not under any, dropped.
+ */
+export function visibleFlows(
+  map: SystemMap,
+  visible: ReadonlySet<string>,
+): SystemFlow[] {
+  const parent = new Map(map.components.map((c) => [c.id, c.parent]));
+  const lifted = new Map<string, string | null>();
+  const lift = (id: string): string | null => {
+    const had = lifted.get(id);
+    if (had !== undefined) return had;
+    let at: string | null = id;
+    // Parents make no loop (the assembler cut them), and the depth bounds the walk all the same.
+    for (let i = 0; at && !visible.has(at) && i < 1000; i++)
+      at = parent.get(at) ?? null;
+    const found = at && visible.has(at) ? at : null;
+    lifted.set(id, found);
+    return found;
+  };
+  const merged = new Map<string, SystemFlow>();
+  for (const f of map.flows) {
+    const from = lift(f.from);
+    const to = lift(f.to);
+    if (!from || !to || from === to) continue;
+    const id = `${from}>${to}`;
+    const m = merged.get(id);
+    if (!m) merged.set(id, { ...f, id, from, to, sources: [...f.sources] });
+    else {
+      m.what = joined(m.what, f.what);
+      m.how = joined(m.how, f.how);
+      if (f.known === 'read') m.known = 'read';
+      for (const s of f.sources) if (!m.sources.includes(s)) m.sources.push(s);
+    }
+  }
+  return [...merged.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
+}

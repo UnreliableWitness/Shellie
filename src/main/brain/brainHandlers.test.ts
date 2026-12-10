@@ -586,6 +586,23 @@ describe('brain handlers', () => {
     expect(kept[0].exchanges[1].status).toBe('running');
   });
 
+  it('brain:system answers the map of the component pages', async () => {
+    const v = await h['brain:create'](NEW);
+    await fs.writeFile(
+      path.join(v.path, 'wiki', 'component-web.md'),
+      '---\ntitle: Website\nkind: website\nflows:\n  - to: component-ods\n    what: orders\n---\n# Website\n',
+    );
+    await fs.writeFile(
+      path.join(v.path, 'wiki', 'component-ods.md'),
+      '---\ntitle: Data store\nkind: database\n---\n# Data store\n',
+    );
+    const map = await h['brain:system'](v.id);
+    expect(map.roots).toEqual(['component-ods', 'component-web']);
+    expect(map.flows.map((f) => [f.from, f.to, f.what])).toEqual([
+      ['component-web', 'component-ods', 'orders'],
+    ]);
+  });
+
   it('serves pages, search, relevance and opening a source', async () => {
     const v = await h['brain:create'](NEW);
     await fs.writeFile(

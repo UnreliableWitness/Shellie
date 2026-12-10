@@ -1,3 +1,4 @@
+import { assembleSystemMap } from './systemMap';
 import { randomUUID } from 'node:crypto';
 import { errorMessage } from '../../shared/errors';
 import fs from 'node:fs/promises';
@@ -192,6 +193,7 @@ type BrainChannels =
   | 'brain:tidyTakeBack'
   | 'brain:openFolder'
   | 'brain:pages'
+  | 'brain:system'
   | 'brain:book'
   | 'brain:reads'
   | 'brain:write'
@@ -1369,6 +1371,8 @@ export function createBrainHandlers(
       if (error) throw new Error(`Could not open the folder: ${error}`);
     },
     'brain:pages': async (id) => pageRows(brainOf(id).path),
+    'brain:system': async (id) =>
+      assembleSystemMap(await readPages(brainOf(id).path)),
     'brain:book': async (id) => readBook(brainOf(id).path),
     'brain:reads': async (id) => brainReads(brainOf(id).path),
     'brain:write': async (id, target) => {

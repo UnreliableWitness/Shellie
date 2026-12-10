@@ -1,3 +1,4 @@
+import type { SystemMap } from './systemMap';
 import type { CostReport, CostReportQuery } from './costReport';
 import type { GithubSignInState } from './githubApp';
 import type { AskProgress, DreamAskEnded } from './askProgress';
@@ -758,6 +759,8 @@ export type Channels = {
   };
   /** Every wiki page as the front page shows it, in its order. */
   'brain:pages': { args: [brainId: string]; result: BrainPageRow[] };
+  /** The brain's system map: its component pages, nested, and the flows between them. */
+  'brain:system': { args: [brainId: string]; result: SystemMap };
   /** The brain's book (`brain/book.json`) read against its pages, or null without a usable one. */
   'brain:book': { args: [brainId: string]; result: BrainBook | null };
   /** The brain's long reads and letters; each long read with the pages that made it out of date. */
