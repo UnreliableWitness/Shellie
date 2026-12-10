@@ -256,6 +256,8 @@ export const BrainFindingSchema = z.object({
     'scope-change',
     'frontmatter',
     'picture',
+    /** A system map line that cannot hold: a parent or a flow's end that is no page, a loop of parents. */
+    'map',
   ]),
   page: z.string(),
   detail: z.string(),
@@ -279,6 +281,7 @@ export const TIDY_KINDS: ReadonlySet<BrainFinding['kind']> = new Set([
   'frontmatter',
   'broken-link',
   'stale',
+  'map',
 ]);
 /** One finding across checks (its time changes on every check): what brain/tidy.json keys its attempts by. */
 export const findingKey = (

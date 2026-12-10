@@ -1,3 +1,4 @@
+import { assembleSystemMap } from './systemMap';
 import path from 'node:path';
 import type { BrainFinding, BrainSourceRow } from '../../shared/brain';
 import { dayKey } from '../../shared/time';
@@ -111,6 +112,10 @@ export async function checkBrain(
         add('broken-link', page, `${t} does not exist`);
     }
   }
+
+  // The system map's lines: what the assembler had to leave out, on the page that says it.
+  for (const c of assembleSystemMap(pages).components)
+    for (const problem of c.problems) add('map', c.page, problem);
 
   const ingested = new Map(sources.map((s) => [s.path, s.ingestedAt]));
   for (const p of pages) {

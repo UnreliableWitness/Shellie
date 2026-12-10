@@ -146,8 +146,15 @@ describe('tidy', () => {
     expect([...TIDY_KINDS].sort()).toEqual([
       'broken-link',
       'frontmatter',
+      'map',
       'stale',
     ]);
     expect(BRAIN_JOB_KINDS).toContain('tidy');
+  });
+});
+
+describe('the system map', () => {
+  it('a broken map line is a finding the tidy takes', () => {
+    expect(TIDY_KINDS.has('map')).toBe(true);
   });
 });
