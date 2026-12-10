@@ -542,7 +542,8 @@ export class BrainJobRunner {
         const input = await d.promptFor?.(job);
         if (input === null) {
           // Nothing for the agent to do: nothing changed, so there is nothing to commit.
-          job.result = 'Nothing to re-evaluate';
+          job.result =
+            job.kind === 'tidy' ? 'Nothing to tidy' : 'Nothing to re-evaluate';
         } else {
           await this.runSkill(
             brainId,

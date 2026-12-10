@@ -1,6 +1,7 @@
 import {
   bookReady,
   picturesReady,
+  tidyReady,
   writeReady,
   type Brain,
 } from '../../shared/brain';
@@ -27,6 +28,8 @@ function lastMonday(now: Date): Date {
  * have failed.
  * A brain on templates v10 with `writeLongReads` on gets its next long read looked for the same way (the pass itself
  * decides whether one is due).
+ * A brain on templates v11 with `tidyByItself` on gets a tidy queued the same way when nothing runs for it (the pass
+ * itself decides whether something is there to fix).
  * A shared brain gets none of this unless this machine is its keeper (`automatic`).
  * Checks at once and then every tick (default 15 min); returns the stop function.
  */
@@ -47,6 +50,10 @@ export function startBrainScheduler(d: {
   readsPass: (id: string) => Promise<unknown>;
   /** Whether an automatic write of the brain is queued, running or paused, or its result not saved yet. */
   readsPassRunning: (id: string) => boolean;
+  /** Queues the brain's tidy when something is fixable; settles once queued or skipped. */
+  tidyPass: (id: string) => Promise<unknown>;
+  /** Whether a tidy of the brain is queued, running or paused. */
+  tidyPassRunning: (id: string) => boolean;
   /** Whether this machine runs the brain's automatic work: a local brain, or a shared one it keeps. */
   automatic: (id: string) => boolean;
   now?: () => Date;
@@ -61,6 +68,7 @@ export function startBrainScheduler(d: {
   const passing = new Set<string>();
   const bookPassing = new Set<string>();
   const readsPassing = new Set<string>();
+  const tidying = new Set<string>();
   // The picture pass converts originals again, and both passes read every page: they wait one tick, so they never weigh on the launch.
   let firstCheck = true;
 
@@ -147,6 +155,20 @@ export function startBrainScheduler(d: {
           .readsPass(b.id)
           .catch((e) => console.error('[brain] reads pass failed', e))
           .finally(() => readsPassing.delete(b.id));
+      }
+      if (
+        !launch &&
+        b.options.tidyByItself &&
+        tidyReady(b) &&
+        !d.running(b.id) &&
+        !tidying.has(b.id) &&
+        !d.tidyPassRunning(b.id)
+      ) {
+        tidying.add(b.id);
+        void d
+          .tidyPass(b.id)
+          .catch((e) => console.error('[brain] tidy pass failed', e))
+          .finally(() => tidying.delete(b.id));
       }
     }
   };

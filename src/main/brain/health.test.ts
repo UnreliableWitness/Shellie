@@ -7,6 +7,7 @@ import { GitClient } from '../services/GitClient';
 import {
   brainCostSince,
   brainHealth,
+  ownFindings,
   ledgerToday,
   outsideEdits,
 } from './health';
@@ -342,6 +343,14 @@ describe('brainHealth', () => {
         detail: '1 picture not interpreted',
         at: now.toISOString(),
       },
+    ]);
+  });
+
+  it("ownFindings gives Shellie's own findings without the rest of Health", async () => {
+    await write('wiki/bare.md', '# Bare\n');
+    const found = await ownFindings(dir);
+    expect(found.map((f) => [f.kind, f.page, f.detail])).toEqual([
+      ['frontmatter', 'wiki/bare.md', 'no frontmatter'],
     ]);
   });
 

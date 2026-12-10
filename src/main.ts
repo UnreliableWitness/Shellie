@@ -47,7 +47,7 @@ import { capturedSessionIds } from './main/brain/state';
 import { BrainStore } from './main/brain/BrainStore';
 import { BrainJobRunner, brainJobEnv } from './main/brain/jobs';
 import { BrainAsks, type BrainRunDeps } from './main/brain/ask';
-import { brainCostSince, ledgerToday } from './main/brain/health';
+import { brainCostSince, ledgerToday, ownFindings } from './main/brain/health';
 import { jobTelemetry } from './main/brain/brainTelemetry';
 import { broadcastEvent, jobEvents } from './main/brain/brainEvents';
 import { createRasterizer } from './main/brain/convert/raster';
@@ -55,6 +55,8 @@ import { createBookHooks } from './main/brain/bookPass';
 import { createReadsHooks } from './main/brain/readsHooks';
 import { saveConflicts } from './main/brain/conflicts';
 import { createSettleHooks } from './main/brain/settleHooks';
+import { createTidyHooks } from './main/brain/tidyHooks';
+import { saveTidy } from './main/brain/tidy';
 import { createPictureHooks } from './main/brain/pictures';
 import { BrainHomeStore } from './main/brain/share/BrainHomeStore';
 import { BrainSync } from './main/brain/share/BrainSync';
@@ -1358,6 +1360,14 @@ async function boot(): Promise<void> {
       runner: () => brainRunner,
       changed: (brainId) => broadcast('brain:changed', { brainId }),
     });
+    // Tidies: the fixable findings as the job's prompt, a run counted for those it left, and the pass that queues one.
+    const tidyHooks = createTidyHooks({
+      brains,
+      runner: () => brainRunner,
+      findings: (b) => ownFindings(b.path),
+      update: (dir, change) => saveTidy(git, dir, change),
+      changed: (brainId) => broadcast('brain:changed', { brainId }),
+    });
     // Long reads: the write job's prompt and record, and the automatic write when the brain has it on.
     const readsHooks = createReadsHooks({
       brains,
@@ -1456,7 +1466,9 @@ async function boot(): Promise<void> {
           ? settleHooks.promptFor(j)
           : j.kind === 'write'
             ? readsHooks.promptFor(j)
-            : pictureHooks.promptFor(j),
+            : j.kind === 'tidy'
+              ? tidyHooks.promptFor(j)
+              : pictureHooks.promptFor(j),
       afterJob: (j) => {
         pictureHooks.afterJob(j);
         bookHooks.afterJob(j);
@@ -1464,6 +1476,9 @@ async function boot(): Promise<void> {
         void settleHooks
           .afterJob(j)
           .catch((err) => console.error('[brain] settle record', err));
+        void tidyHooks
+          .afterJob(j)
+          .catch((err) => console.error('[brain] tidy record', err));
         runnerEvents.ended(j);
       },
       onChange: (brainId, jobs) => {
@@ -2131,6 +2146,8 @@ async function boot(): Promise<void> {
         bookPassRunning: bookHooks.passRunning,
         readsPass: readsHooks.readsPass,
         readsPassRunning: readsHooks.passRunning,
+        tidyPass: tidyHooks.tidyPass,
+        tidyPassRunning: tidyHooks.passRunning,
         automatic: (id) => {
           const b = brains.get(id);
           return !!b && isAutomatic(b, installIdHere);

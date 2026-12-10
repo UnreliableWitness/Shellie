@@ -127,6 +127,20 @@ function sumPictures(all: SourcePictures[]): PictureCounts {
   return sum;
 }
 
+/** Shellie's own findings of the brain, computed now: what the tidy pass and the tidy job go by (no git, no pictures). */
+export async function ownFindings(
+  brainDir: string,
+  now: Date = new Date(),
+): Promise<BrainFinding[]> {
+  const { state } = await readState(brainDir);
+  const [sources, pages, indexMd] = await Promise.all([
+    listSources(brainDir, state).catch(() => []),
+    readPages(brainDir).catch(() => []),
+    fs.readFile(path.join(brainDir, 'index.md'), 'utf8').catch(() => null),
+  ]);
+  return checkBrain({ brainDir, pages, sources, indexMd }, now).catch(() => []);
+}
+
 export async function brainHealth(
   brainDir: string,
   git: GitClient,

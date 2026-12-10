@@ -2,6 +2,8 @@ import path from 'node:path';
 import { z } from 'zod';
 import { findingKey, TIDY_KINDS, type BrainFinding } from '../../shared/brain';
 import { readJson, writeJsonAtomic } from '../fsRetry';
+import type { GitClient } from '../services/GitClient';
+import { withBrainGit } from './gitMutex';
 
 /** Tidy runs that may leave a finding standing before it is set aside (never sent to a tidy again). */
 export const MAX_TIDY_ATTEMPTS = 2;
@@ -114,4 +116,36 @@ export function mergeTidy(ours: TidyFile, theirs: TidyFile): TidyFile {
     };
   }
   return { version: 1, findings };
+}
+
+/** Shellie's own commit of the tidy file: housekeeping, not shown in History. */
+export const TIDY_RECORD_MESSAGE = 'Brain: tidy record';
+
+/** Changes the tidy file and commits it alone, under the brain's git lock (a job's commit never sweeps it in as an outside edit). */
+export function saveTidy(
+  git: GitClient,
+  dir: string,
+  change: (f: TidyFile) => TidyFile,
+): Promise<TidyFile> {
+  return withBrainGit(dir, async () => {
+    const next = await updateTidy(dir, change);
+    // Nothing to add when the file was never written.
+    await git.run(dir, ['add', '--', TIDY_FILE]).catch(() => undefined);
+    const staged = await git
+      .run(dir, ['diff', '--cached', '--quiet', '--', TIDY_FILE])
+      .then(
+        () => false,
+        () => true,
+      );
+    if (staged)
+      await git.run(dir, [
+        'commit',
+        '-q',
+        '-m',
+        TIDY_RECORD_MESSAGE,
+        '--',
+        TIDY_FILE,
+      ]);
+    return next;
+  });
 }
