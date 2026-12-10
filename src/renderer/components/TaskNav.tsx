@@ -793,7 +793,10 @@ export function TaskNav() {
           icon={<Brain20Regular aria-hidden="true" />}
           label={b.name}
           rail={rail}
-          current={screen.kind === 'brain' && screen.brainId === b.id}
+          current={
+            (screen.kind === 'brain' || screen.kind === 'system') &&
+            screen.brainId === b.id
+          }
           note={toRead.has(b.id) ? 'something to read' : undefined}
           onClick={() => go({ kind: 'brain', brainId: b.id })}
         />

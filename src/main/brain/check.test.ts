@@ -341,3 +341,43 @@ describe('confidence and verified', () => {
     ]);
   });
 });
+
+describe('the system map lines', () => {
+  const HEAD =
+    'title: T\nsummary: S.\nsources: []\nlast_updated: 2026-12-01\nconfidence: low';
+  const comp = (name: string, lines = '') =>
+    parsePage(
+      `wiki/component-${name}.md`,
+      `---\n${HEAD}\n${lines}\n---\n# T\n\nS.\n`,
+    );
+  const check = (pages: ReturnType<typeof comp>[]) =>
+    checkBrain({ brainDir: os.tmpdir(), pages, sources: [], indexMd: null });
+
+  it('a part of or a flow that names no page is a map finding on its page', async () => {
+    const out = await check([
+      comp(
+        'a',
+        'part_of: component-gone\nflows:\n  - to: component-b\n  - to: component-nowhere',
+      ),
+      comp('b'),
+    ]);
+    expect(out.map((f) => [f.kind, f.page, f.detail])).toEqual([
+      [
+        'map',
+        'wiki/component-a.md',
+        'is part of a page that is not there: component-gone',
+      ],
+      [
+        'map',
+        'wiki/component-a.md',
+        'sends to a page that is not there: component-nowhere',
+      ],
+    ]);
+  });
+
+  it('a brain without the lines, or with sound ones, has no map finding', async () => {
+    expect(
+      await check([comp('a'), comp('b', 'kind: api\npart_of: component-a')]),
+    ).toEqual([]);
+  });
+});

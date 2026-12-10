@@ -99,6 +99,15 @@ describe('the tidy job', () => {
     ]);
   });
 
+  it('skills from before the system map are not handed a broken map line', async () => {
+    found = [{ ...finding(1), kind: 'map', detail: 'sends to itself' }];
+    expect(await make().promptFor(tidyJob('j1'))).toBeNull();
+    await make().tidyPass('b1');
+    expect(jobs).toHaveLength(0);
+    brain = { ...brain, templatesVersion: 12 };
+    expect(input(await make().promptFor(tidyJob('j2')))).toHaveLength(1);
+  });
+
   it('takes at most 25 findings; the next run takes the rest', async () => {
     found = Array.from({ length: 30 }, (_, i) => finding(i + 1));
     const h = make();
