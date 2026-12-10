@@ -3,6 +3,7 @@ import {
   BOOK_TEMPLATES,
   OPENCODE_TEMPLATES,
   SETTLE_TEMPLATES,
+  SYSTEM_TEMPLATES,
   TIDY_TEMPLATES,
   WRITE_TEMPLATES,
 } from '../../shared/brain';
@@ -30,8 +31,9 @@ const KINDS = [
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(11);
-    expect(TEMPLATES_VERSION).toBe(TIDY_TEMPLATES);
+    expect(TEMPLATES_VERSION).toBe(12);
+    expect(TEMPLATES_VERSION).toBe(SYSTEM_TEMPLATES);
+    expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(WRITE_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(SETTLE_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(BOOK_TEMPLATES);
@@ -271,5 +273,44 @@ describe('templates v11: tidy', () => {
     expect(content('.claude/settings.json')).toContain('Edit(brain/tidy.json)');
     expect(brainOpencodePermission().edit['brain/tidy.json']).toBe('deny');
     expect(content('SCHEMA.md')).toContain('`brain/tidy.json`');
+  });
+});
+
+describe('templates v12: the system map', () => {
+  const content = (p: string) => files.find((f) => f.path === p)!.content;
+  const schema = content('SCHEMA.md');
+
+  it('the schema says how a component page carries the map', () => {
+    for (const word of [
+      'kind:',
+      'part_of:',
+      'flows:',
+      'environments:',
+      'known: inferred',
+      'container-app',
+      'key-vault',
+      'external',
+      'absent',
+    ])
+      expect(schema).toContain(word);
+    expect(schema).toMatch(
+      /every end of a flow has its own `component-\*` page/i,
+    );
+    expect(schema).toMatch(
+      /never a key, a password, a token or a connection string/i,
+    );
+    expect(schema).toMatch(/one parent/i);
+  });
+
+  it('capture and sync write the map lines; tidy repairs them without removing or inventing', () => {
+    for (const kind of ['capture', 'sync']) {
+      const skill = content(`.claude/skills/${kind}/SKILL.md`);
+      expect(skill).toMatch(/system map/i);
+      expect(skill).toContain('known: inferred');
+    }
+    const tidy = content('.claude/skills/tidy/SKILL.md');
+    expect(tidy).toContain('`map`');
+    expect(tidy).toMatch(/never remove the line/i);
+    expect(tidy).toMatch(/never (make|create) a page/i);
   });
 });

@@ -202,6 +202,11 @@ export const TIDY_TEMPLATES = 11;
 /** Whether the brain's skills can tidy (templates v11 or later). */
 export const tidyReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= TIDY_TEMPLATES;
+/** The skills version whose agents write the system map's lines on component pages. */
+export const SYSTEM_TEMPLATES = 12;
+/** Whether the brain's skills keep the system map (templates v12 or later). */
+export const systemReady = (brain: Pick<Brain, 'templatesVersion'>) =>
+  brain.templatesVersion >= SYSTEM_TEMPLATES;
 /** The job that makes a brain's first book: a sync in the background lane, run with the `book` argument. */
 export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
   j.kind === 'sync' && j.background;
