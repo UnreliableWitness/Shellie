@@ -480,6 +480,12 @@ describe('windowsPlatform setup recipes', () => {
       );
     expect(p.installWays('git', all).map((w) => w.id)).toEqual(['winget']);
   });
+  it('builds the dev stand-in for a fix in PowerShell', () => {
+    expect(p.setupStandIn("it's", false)).toBe(
+      "Write-Output 'it''s'; Start-Sleep 2",
+    );
+    expect(p.setupStandIn('x', true)).toBe("Write-Output 'x'; exit 1");
+  });
   it('signs in with each agent’s own command', () => {
     expect(p.signInWay('copilot')?.commandLine).toBe('copilot login');
   });

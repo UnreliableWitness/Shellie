@@ -73,6 +73,24 @@ describe('TerminalManager', () => {
     expect(m.isRunning('t1')).toBe(false);
   });
 
+  it('prints text as output without sending it to the program, and knows its pid', async () => {
+    const m = create();
+    const chunks: string[] = [];
+    m.on('data', (_id, d) => chunks.push(d));
+    const exited = waitFor(m, 'p1');
+    m.spawn({
+      id: 'p1',
+      taskId: 'task',
+      cwd: os.tmpdir(),
+      ...sh(echoCmd('after-it')),
+    });
+    m.print('p1', '$ shown first\r\n');
+    expect(await exited).toBe(0);
+    expect(chunks[0]).toBe('$ shown first\r\n');
+    expect(m.buffer('p1')).toMatch(/^\$ shown first\r\n[\s\S]*after-it/);
+    expect(m.pid('missing')).toBeUndefined();
+  });
+
   it('sets the task id under the new and the pre-rename name', async () => {
     const m = create();
     const exited = waitFor(m, 'env1');

@@ -70,6 +70,11 @@ export interface Platform {
   /** The agent's interactive sign-in command line. */
   signInWay(agent: AgentId): SetupWay | null;
   /**
+   * Dev hand checks only (`SHELLIE_SETUP_FAKE`): a command line that prints `text` (Shellie's own words, no user
+   * text), then waits two seconds, or exits 1 when `fail`.
+   */
+  setupStandIn(text: string, fail: boolean): string;
+  /**
    * Windows: prints the machine PATH and the user PATH as stored in the registry (unexpanded, `%VAR%` as written),
    * with a line `---` between them. Absent on macOS, where a login shell reads the PATH each time.
    */

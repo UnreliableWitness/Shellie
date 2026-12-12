@@ -263,4 +263,8 @@ describe('darwinPlatform setup recipes', () => {
   it('signs in with each agent’s own command', () => {
     expect(p.signInWay('claude')?.commandLine).toBe('claude auth login');
   });
+  it('builds the dev stand-in for a fix as a shell line', () => {
+    expect(p.setupStandIn("it's", false)).toBe(`echo 'it'\\''s' && sleep 2`);
+    expect(p.setupStandIn('x', true)).toBe(`echo 'x' && exit 1`);
+  });
 });

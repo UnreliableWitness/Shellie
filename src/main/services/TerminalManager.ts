@@ -331,6 +331,16 @@ export class TerminalManager extends EventEmitter<{
     return r.text;
   }
 
+  /** Shows `text` in the terminal as if the program had written it (kept in its buffer); never sent to the program. */
+  print(id: string, text: string): void {
+    this.deliver(this.get(id), text);
+  }
+
+  /** The terminal's process id, once the host started it; undefined for an unknown one. */
+  pid(id: string): number | undefined {
+    return this.entries.get(id)?.proc.pid;
+  }
+
   write(id: string, data: string): void {
     const e = this.get(id);
     if (!e.exited) e.proc.write(data);

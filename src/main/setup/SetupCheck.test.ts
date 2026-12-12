@@ -265,6 +265,18 @@ describe('createSetupCheck', () => {
     expect(await svc.check()).toBe(r);
   });
 
+  it('assume sets a line without probing and fires onChanged', async () => {
+    const { svc, changed, calls } = setup({ findGit: () => null });
+    const first = await svc.check();
+    const probes = calls.length;
+    const r = svc.assume('git', 'ok');
+    expect(state(r, 'git')).toBe('ok');
+    expect(r.checkedAt).toBe(first.checkedAt);
+    expect(calls.length).toBe(probes);
+    expect(changed.at(-1)).toBe(r);
+    expect(svc.cached()).toBe(r);
+  });
+
   it('a forced check that completes during a recheck is not overwritten', async () => {
     let gitFound: string | null = null;
     const { svc, d } = setup({ findGit: () => gitFound });

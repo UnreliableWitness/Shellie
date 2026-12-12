@@ -156,7 +156,10 @@ import {
   type ProbeRunner,
 } from '../services/agentDetector';
 import { findGit } from '../services/gitBinary';
+import type { SetupFake } from '../setup/fake';
+import { refreshPath } from '../setup/refreshPath';
 import { createSetupCheck } from '../setup/SetupCheck';
+import { createSetupFixes } from '../setup/SetupFixes';
 import { inspectCopyEntries } from '../services/envFiles';
 import {
   configDiffYaml,
@@ -405,6 +408,8 @@ export type Services = {
   launch: (cmd: Command) => Promise<void>;
   /** Runs an agent probe with a timeout; defaults to `execFile` (tests inject a fake). */
   runProbe?: ProbeRunner;
+  /** Dev hand checks of setup fixes (`SHELLIE_SETUP_FAKE`): stand-ins instead of installs; absent or null: real fixes. */
+  setupFake?: SetupFake | null;
   /** Editor detection and launch; handlers build one from platform, settings and launch when absent (tests). */
   editors?: EditorService;
   broadcast: <K extends keyof Events>(event: K, payload: Events[K]) => void;
@@ -849,6 +854,19 @@ export function createHandlers(s: Services): Handlers {
     },
     now: () => Date.now(),
     onChanged: (r) => s.broadcast('setup:changed', r),
+    event: (name, props) => tel.event(name, props),
+  });
+  const setupFixes = createSetupFixes({
+    platform: s.platform,
+    run: s.runProbe ?? runProbe,
+    terminals: s.terminals,
+    check: setupCheck,
+    home: os.homedir(),
+    git: (args) => s.git.run(os.homedir(), args),
+    refreshPath: () => refreshPath(s.platform, s.runProbe ?? runProbe),
+    fake: s.setupFake ?? null,
+    now: () => Date.now(),
+    onState: (state) => s.broadcast('setup:fixState', state),
     event: (name, props) => tel.event(name, props),
   });
 
@@ -4013,6 +4031,10 @@ export function createHandlers(s: Services): Handlers {
     },
     'setup:check': (force) => setupCheck.check(force),
     'setup:cached': async () => setupCheck.cached(),
+    'setup:fixes': () => setupFixes.fixes(),
+    'setup:run': (steps) => setupFixes.run(steps),
+    'setup:stop': () => setupFixes.stop(),
+    'setup:identity': (name, email) => setupFixes.identity(name, email),
     'agents:opencodeModels': () => {
       if (opencodeModelsRun) return opencodeModelsRun;
       const run = opencodeModels(s.platform, s.runProbe ?? runProbe);

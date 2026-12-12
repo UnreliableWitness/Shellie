@@ -203,6 +203,8 @@ import {
   stopHostWhenIdle,
 } from './main/terminalHost/quit';
 import { reattach } from './main/terminalHost/reattach';
+import { setupFake } from './main/setup/fake';
+import { isSetupTerminal, SETUP_TERMINAL_ID } from './main/setup/SetupFixes';
 import {
   takeBackUsagePort,
   takeBackUsagePortOnConnect,
@@ -1707,6 +1709,11 @@ async function boot(): Promise<void> {
       dreams: dreamApi,
       bots: botApi.handlers,
       opencodeModelsRead: (m) => dreamModels.seen(m),
+      setupFake: setupFake({
+        packaged: app.isPackaged,
+        env: process.env,
+        platform,
+      }),
       pulseReady: (f, snapshot) => {
         pulseLastRefreshAt = f;
         pulseSnapshot = snapshot;
@@ -2062,10 +2069,11 @@ async function boot(): Promise<void> {
     await reattach({
       client: terminalHost,
       terminals,
-      // Open tabs and brain terminals; a closed tab is not running.
+      // Open tabs and brain terminals; a closed tab is not running. A setup fix never outlives the app that ran it.
       claimed: (id) =>
-        store.state.tasks.some((t) => t.terminals.some((d) => d.id === id)) ||
-        brains.list().some((b) => b.terminal?.id === id),
+        !isSetupTerminal(id) &&
+        (store.state.tasks.some((t) => t.terminals.some((d) => d.id === id)) ||
+          brains.list().some((b) => b.terminal?.id === id)),
       timeoutMs: REATTACH_TIMEOUT_MS,
       track: (event, props) => telemetry.event(event, props),
     });
@@ -2510,6 +2518,8 @@ async function askAboutTerminals(running: number): Promise<'keep' | 'stop'> {
 /** Ends the terminals as decided: handed to the terminal host (they keep running), or killed and waited for. */
 function endTerminals(decision: 'keep' | 'stop'): Promise<unknown> | null {
   if (decision === 'keep') {
+    // A setup fix is never handed over: it ends with the app.
+    void terminals.kill(SETUP_TERMINAL_ID);
     if (quitHooks) return quitHooks.handOver();
     terminals.detachAll();
     return null;
@@ -2531,7 +2541,7 @@ const quitFlow = createQuitFlow({
     // Nothing runs while booting (or on a Squirrel event quit), so nothing is asked then.
     const running = terminals
       .ids()
-      .filter((id) => terminals.isRunning(id)).length;
+      .filter((id) => !isSetupTerminal(id) && terminals.isRunning(id)).length;
     const setting = quitHooks?.setting() ?? 'stop';
     return { action: quitAction({ setting, running, updateRestart }), running };
   },

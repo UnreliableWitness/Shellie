@@ -109,7 +109,12 @@ import type {
   TaskUsage,
 } from './usage';
 import type { AgentId, AgentsDetected } from './agents';
-import type { SetupReport } from './setup';
+import type {
+  SetupCheckId,
+  SetupFix,
+  SetupFixState,
+  SetupReport,
+} from './setup';
 import type { RepoInspection } from './repoInspection';
 import type { EditorChoice, EditorId, EditorOptions } from './editors';
 import type { RendererTelemetry } from './telemetry';
@@ -160,6 +165,23 @@ export type Channels = {
   'setup:check': { args: [force?: boolean]; result: SetupReport };
   /** The last setup report, or null before the first check; never starts one (Home and the Get started cards). */
   'setup:cached': { args: []; result: SetupReport | null };
+  /** What can be fixed on this computer now: per problem line, the ways that can run here (installers probed). */
+  'setup:fixes': { args: []; result: SetupFix[] };
+  /**
+   * Runs the ways in order in the setup terminal (one at a time: a second run rejects), stopping at the first that
+   * does not fix its line; resolves when started. Progress comes as `setup:fixState`.
+   */
+  'setup:run': {
+    args: [steps: { checkId: SetupCheckId; wayId: string }[]];
+    result: TerminalDef;
+  };
+  /** Stops a run: its process tree is killed, the run reports cancelled. */
+  'setup:stop': { args: []; result: void };
+  /** Saves git's global name and email (rejects empty or malformed input), then probes the line again. */
+  'setup:identity': {
+    args: [name: string, email: string];
+    result: SetupReport;
+  };
   /** OpenCode's `provider/model` ids from `opencode models` (no model call); cached per launch; null when it cannot be read. */
   'agents:opencodeModels': { args: []; result: string[] | null };
   /** The repo's config with its overrides on top; `sources` per key, `file` the values the file alone gives. */
@@ -1341,6 +1363,8 @@ export type Events = {
   'connections:changed': Connection[];
   /** The setup check ran or one line was probed again. */
   'setup:changed': SetupReport;
+  /** The fix runner started a step, or a step ended. */
+  'setup:fixState': SetupFixState;
   'secrets:changed': null;
   'usage:changed': { taskId: string };
   'time:changed': { taskId: string };

@@ -129,3 +129,15 @@ export type SetupFix = {
   /** The vendor's download page, for when no way can run here. */
   manualUrl: string | null;
 };
+
+/** How a fix step ended: `not-found` is an exit 0 after which the line is still a problem. */
+export type SetupFixOutcome = 'ok' | 'failed' | 'not-found' | 'cancelled';
+
+/** The fix runner's progress: `step` counts from 1; `outcome` is null while the step runs. */
+export type SetupFixState = {
+  running: boolean;
+  step: number;
+  total: number;
+  checkId: SetupCheckId | null;
+  outcome: SetupFixOutcome | null;
+};

@@ -105,6 +105,8 @@ export function darwinPlatform(env: NodeJS.ProcessEnv): Platform {
       }
     },
     signInWay,
+    setupStandIn: (text, fail) =>
+      `echo ${shellQuote(text)} && ${fail ? 'exit 1' : 'sleep 2'}`,
     toolCommand,
     copilotCommand: () => login(['-c', 'exec copilot']),
     opencodeCommand: (base, args = [], prompt) =>

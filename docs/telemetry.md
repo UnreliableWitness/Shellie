@@ -81,6 +81,7 @@ This is separate from the AI usage capture (the OTLP receiver on 127.0.0.1:4319 
 | `workspace.removed` | a joined worktree was removed from its task; none |
 | `agents.detected` | the agent CLI check ran; `claude`, `copilot`, `opencode` (true when found; never versions or paths) |
 | `setup.checked` | the setup check ran (git, git identity, the agents, Node.js, Azure DevOps connections); `git`, `gitIdentity`, `claude`, `opencode`, `copilot`, `node` (true when found or not decidable); counts `needed` (problems among the needed lines), `optional` (problems among the others), `connections`, `connectionsRefused`. Never versions, accounts, names or paths |
+| `setup.fix` | a fix from the setup check ended (an install or sign-in run in the setup terminal, or the name and email form); `check` (`git`, `node`, `agent`, `sign-in`, `identity`), `way` (how: `winget`, `brew`, `script`, `npm`, `xcode`, `login`, or `form` for the name and email), `outcome` (`ok`, `failed`: a non-zero exit, `not-found`: it exited 0 but the line is still a problem, `cancelled`: stopped), `seconds`. Never the command line, its output, names, emails or paths |
 | `terminal.opened` | kind (`claude`, `copilot`, `opencode`, `shell`, `run`); opened by setup or by hand |
 | `terminal.closed` | kind |
 | `terminal.restarted` | kind; after an app relaunch or not (a Claude Code restart resumes its session); `withoutProjectConfig` when OpenCode was started again without the repo's config (#109) |
