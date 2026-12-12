@@ -259,6 +259,8 @@ export type BrainActivityEntry = {
   /** The wiki pages and long reads it added or changed (at most ACTIVITY_PAGES; `morePages` counts the rest). */
   pages: { path: string; added: boolean }[];
   morePages: number;
+  /** An Azure read (`azure`): what it changed, in plain words; empty when it only checked and nothing changed. */
+  lines?: string[];
 };
 const BRAIN_ACTIVITY_KINDS = [
   'created',
@@ -280,6 +282,8 @@ const BRAIN_ACTIVITY_KINDS = [
   'scrubbed',
   'bot',
   'changed',
+  /** Shellie read the chosen Azure environments into sources/azure/. */
+  'azure',
 ] as const;
 export type BrainActivityKind = (typeof BRAIN_ACTIVITY_KINDS)[number];
 export const ACTIVITY_PAGES = 6;
@@ -324,5 +328,7 @@ export function activityText(e: BrainActivityEntry): string {
       return s ? `changed the ${s} bot` : 'changed a bot';
     case 'changed':
       return 'changed pages';
+    case 'azure':
+      return e.lines?.length ? 'read Azure' : 'checked Azure, nothing changed';
   }
 }

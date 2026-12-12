@@ -73,6 +73,45 @@ describe('renderIndex', () => {
   });
 });
 
+describe('renderIndex with Azure facts', () => {
+  const pages = [page('account.md', 'title: Acme\nsummary: Who.')];
+  it('adds the Azure section after the pages, one line per environment', () => {
+    const out = renderIndex('T', [], pages, [
+      {
+        name: 'prod',
+        overview: 'sources/azure/prod/overview.md',
+        resources: 12,
+        readOn: '2026-12-12 09:05 UTC',
+      },
+      {
+        name: 'test [eu]',
+        overview: 'sources/azure/test-eu/overview.md',
+        resources: 1,
+        readOn: null,
+      },
+    ]);
+    expect(out).toBe(
+      [
+        '# T',
+        '',
+        '- [Acme](wiki/account.md): Who.',
+        '',
+        '## Azure (read from Azure, not written by anyone)',
+        '',
+        '- [prod](sources/azure/prod/overview.md): 12 resources, read on 2026-12-12',
+        '- [test eu](sources/azure/test-eu/overview.md): 1 resource',
+        '',
+      ].join('\n'),
+    );
+  });
+  it('is byte-equal to the pages-only index without environments', () => {
+    expect(renderIndex('T', ['Hi.'], pages, [])).toBe(
+      renderIndex('T', ['Hi.'], pages),
+    );
+    expect(renderIndex('T', [], [], [])).toBe('# T\n\n(no pages yet)\n');
+  });
+});
+
 describe('indexIntro', () => {
   it('keeps the title and the text before the first list item or section', () => {
     expect(
@@ -122,6 +161,35 @@ describe('rebuildIndex', () => {
     await fs.mkdir(path.join(dir, 'wiki'));
     expect(await rebuildIndex(dir, 'Acme')).toBe(true);
     expect(await read()).toBe('# Acme brain\n\n(no pages yet)\n');
+  });
+
+  it('lists the environments from their overviews, and keeps the intro on the next rebuild', async () => {
+    await fs.mkdir(path.join(dir, 'wiki'));
+    const env = async (slug: string, text: string) => {
+      await fs.mkdir(path.join(dir, 'sources', 'azure', slug), {
+        recursive: true,
+      });
+      await fs.writeFile(
+        path.join(dir, 'sources', 'azure', slug, 'overview.md'),
+        text,
+      );
+    };
+    await env(
+      'prod',
+      '# Azure: Prod\n\nRead on 2026-12-12 09:05 UTC\n\n## Resources\n\n### microsoft.app/containerapps\n\n- [ca-a](containerapps-ca-a.md)\n- [ca-b](containerapps-ca-b.md)\n',
+    );
+    await env(
+      'dev',
+      '# Azure: Dev\n\nRead on 2026-12-11 17:00 UTC\n\n## Resources\n\nNo resources.\n',
+    );
+    // Not an overview Shellie wrote: left out.
+    await env('odd', 'something else\n');
+    await fs.writeFile(path.join(dir, 'index.md'), '# Acme brain\n\nIntro.\n');
+    expect(await rebuildIndex(dir, 'Acme')).toBe(true);
+    expect(await read()).toBe(
+      '# Acme brain\n\nIntro.\n\n(no pages yet)\n\n## Azure (read from Azure, not written by anyone)\n\n- [Dev](sources/azure/dev/overview.md): 0 resources, read on 2026-12-11\n- [Prod](sources/azure/prod/overview.md): 2 resources, read on 2026-12-12\n',
+    );
+    expect(await rebuildIndex(dir, 'Acme')).toBe(false);
   });
 
   it('treats a CRLF index.md with the same content as current', async () => {

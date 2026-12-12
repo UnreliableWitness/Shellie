@@ -720,7 +720,7 @@ describe('BrainSync', () => {
     });
   });
 
-  it("the keeper captures a colleague's source uncaptured for over an hour, not a newer one", async () => {
+  it("the keeper captures a colleague's source uncaptured for over an hour, not a newer one, the mirror or the Azure files", async () => {
     const now = new Date('2026-11-13T12:00:00Z');
     const ago = (min: number) =>
       new Date(now.getTime() - min * 60_000).toISOString();
@@ -736,6 +736,8 @@ describe('BrainSync', () => {
     await commit(b, 'Brain: refresh wiki mirror (+1 ~0 -0)', {
       GIT_COMMITTER_DATE: ago(120),
     });
+    await write(b, 'sources/azure/prod/overview.md', '# Azure: prod\n');
+    await commit(b, 'Brain: Azure read', { GIT_COMMITTER_DATE: ago(120) });
     await pushB();
     await sync({ installId: 'someone-else', now: () => now }).pull('a');
     expect(fake.queued).toEqual([]);

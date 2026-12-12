@@ -548,6 +548,22 @@ describe('mergeServer', () => {
     await expectCleanTree(a);
   });
 
+  it('takes the server side of a clash on an Azure file, with no local copy', async () => {
+    await write(a, 'sources/azure/prod/overview.md', '# Azure: prod\n\nA\n');
+    await commit(a, 'Brain: Azure read');
+    await write(b, 'sources/azure/prod/overview.md', '# Azure: prod\n\nB\n');
+    await commit(b, 'Brain: Azure read');
+    const r = await serverThenMerge();
+    expect(r).toEqual({ merged: true, rerun: [], notes: [] });
+    expect(await read(a, 'sources/azure/prod/overview.md')).toBe(
+      '# Azure: prod\n\nB\n',
+    );
+    await expect(
+      read(a, 'sources/azure/prod/overview-local.md'),
+    ).rejects.toThrow();
+    await expectCleanTree(a);
+  });
+
   it('picks a free name for the local side when <name>-local is taken', async () => {
     await write(a, 'sources/s-local.md', 'kept\n');
     await commit(a, 'Brain: add source s-local.md');

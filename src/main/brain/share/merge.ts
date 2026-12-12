@@ -6,6 +6,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrainStateSchema, type BrainBook } from '../../../shared/brain';
+import { isAzureFile } from '../../../shared/brainAzure';
 import { MembersSchema, SharedFactsSchema } from '../../../shared/brainShare';
 import type { GitClient } from '../../services/GitClient';
 import {
@@ -225,6 +226,8 @@ const PATH_RULES: [
   [isSkillsPath, async (_, c) => c.take(await c.skillsWinner())],
   // The mirror: the next refresh brings either side up to date.
   [(p) => p.startsWith('sources/wiki/'), (_, c) => c.take('theirs')],
+  // Read from Azure: the next read brings either side up to date, as for the mirror.
+  [isAzureFile, (_, c) => c.take('theirs')],
   [
     (p) => p.startsWith('sources/'),
     (p, c) => keepBothSources(c.git, c.dir, p, c.stages),

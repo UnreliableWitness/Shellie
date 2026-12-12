@@ -1,5 +1,13 @@
 import { z } from 'zod';
 
+/** Where a brain keeps what Shellie read from Azure: its own facts, never captured, never in `/sync`'s diff. */
+export const AZURE_DIR = 'sources/azure';
+/** Whether a brain-relative path is one of Shellie's Azure files. */
+export const isAzureFile = (rel: string): boolean =>
+  rel.startsWith(`${AZURE_DIR}/`);
+/** An environment's overview: `sources/azure/<environment>/overview.md`. */
+export const AZURE_OVERVIEW = 'overview.md';
+
 /** Folder name of an environment under sources/azure/: lowercase, [a-z0-9-], never empty. */
 export function environmentSlug(name: string): string {
   const slug = name

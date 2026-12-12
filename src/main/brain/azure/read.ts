@@ -2,6 +2,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  AZURE_DIR,
+  AZURE_OVERVIEW,
   environmentSlug,
   type AzureConfig,
   type AzureEnvironment,
@@ -36,8 +38,8 @@ import {
   renderResource,
 } from './render';
 
-export const AZURE_DIR = 'sources/azure';
-const OVERVIEW = 'overview.md';
+export { AZURE_DIR };
+const OVERVIEW = AZURE_OVERVIEW;
 
 const problemOf = (e: unknown): AzureProblem =>
   e instanceof AzError ? e.problem : 'failed';
