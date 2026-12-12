@@ -121,6 +121,25 @@ hint reads "tasks, bot runs and dreams". Home's "AI cost" tile gets no note. Wit
 billable total is now larger than what the server holds by the dreams; that difference is accepted and written
 in the change note's known gaps.
 
+### What a figure is made of (owner's rule, 2026-12-12)
+
+The owner: a new or extended screen always has an information icon by its figures, so the person can read what the
+hours or tokens are made of. "It should always be clear for the user what they're looking at."
+
+Shellie has no such control yet. This work adds one shared component: a small information button that opens a short
+text on click and on keyboard focus plus Enter (not hover only), closes on Escape, and is named for screen readers
+("What Billable counts"). The Cost page gets one on:
+
+- each of the four totals (what Total, Billable, Requests and Not priced count, and what they leave out);
+- the kind line (what each kind is: a person's task sessions, a bot's runs, dreams, the brain, not linked; that
+  tries and asks of a bot and the brain are not billable);
+- the report's cost column (list prices and the euro rate, priced when the request was made);
+- the export control (what each of the three files holds, and that hours in "Work items" are the person's active
+  time and the agents' own time, with OpenCode's an estimate).
+
+The texts are plain sentences, kept beside the component that shows them. Other screens get the icon when they are
+next built or extended, not in this work.
+
 ### Exports
 
 **Every request (existing CSV)** gains columns, added at the end so existing sheets keep working: `kind`,
@@ -164,6 +183,7 @@ The Cost page's export control offers the three files.
 - Dream records are still **not sent** to the cost server.
 - New columns go at the **end** of the existing CSVs.
 - The kind line on the page is text, not a chart.
+- The information icon opens on click or Enter, not on hover alone, and only the Cost page gets it in this work.
 - Old dream records get their project and dream id from the sweep, where the input line still exists.
 - The session id is joined from the input lines at export, not stored on the record.
 - Person time in the export is active time, not realistic time.
