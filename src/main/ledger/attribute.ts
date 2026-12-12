@@ -76,7 +76,8 @@ export type BotRuns = {
   triedOf?: (sessionId: string) => boolean | null;
 };
 
-const workItemNumber = (id: string | undefined): number | null => {
+/** A work item's id as the ledger keeps it: a safe whole number, else none. */
+export const workItemNumber = (id: string | undefined): number | null => {
   const n = Number(id);
   return id && Number.isSafeInteger(n) ? n : null;
 };
@@ -168,14 +169,17 @@ export function attributionContext(
     brains: new Map(brains.map((b) => [b.id, b])),
     dreamsDirs,
     dreamRepos: new Map(
-      repos.map((r, i) => [
-        r.id,
-        {
-          name: r.name,
-          organization: repoCtx[i]!.organization,
-          project: repoCtx[i]!.project,
-        },
-      ]),
+      repos.map((r) => {
+        const conn = r.connectionId ? connById.get(r.connectionId) : undefined;
+        return [
+          r.id,
+          {
+            name: r.name,
+            organization: conn?.organizationUrl ?? null,
+            project: conn?.project ?? null,
+          },
+        ];
+      }),
     ),
     botsDirs,
     botProjects: new Map(
@@ -384,7 +388,27 @@ export function raises(prev: Attribution, next: Attribution): boolean {
 }
 
 /**
- * The stored version and a new one of the same request: attribution never goes down (and is frozen at task or brain), the
+ * The one change a frozen level allows: a stored dream attribution with what a newer reading of its folder adds
+ * (the dream's id, its repo's project), for a record stored before dreams knew them or before the repo had a
+ * connection. The level stays `dream`, and the stored repo name stays when the repo is gone. `prev` itself when
+ * nothing is added.
+ */
+export function dreamFilled(
+  prev: Attribution,
+  next: Attribution | null,
+): Attribution {
+  if (prev.level !== 'dream' || next?.level !== 'dream') return prev;
+  const adds =
+    (prev.dreamId === undefined && next.dreamId !== undefined) ||
+    (prev.organization === undefined && next.organization !== undefined);
+  return adds
+    ? { ...prev, ...next, repo: next.repo === '' ? prev.repo : next.repo }
+    : prev;
+}
+
+/**
+ * The stored version and a new one of the same request: attribution never goes down (and is frozen at task or brain; a
+ * dream may gain its id and project, `dreamFilled`), the
  * larger token copy wins, billable is the new one's. An unpriced stored copy takes the new copy's price when the
  * tokens are the same (a Shellie update brought a rate for its model).
  */
@@ -411,7 +435,7 @@ export function merge(
     ...price,
     attribution: raises(prev.attribution, next.attribution)
       ? next.attribution
-      : prev.attribution,
+      : dreamFilled(prev.attribution, next.attribution),
     billable: next.billable,
     developer: next.developer ?? prev.developer,
   };

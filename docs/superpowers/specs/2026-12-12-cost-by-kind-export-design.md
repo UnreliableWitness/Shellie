@@ -126,7 +126,7 @@ in the change note's known gaps.
 The owner: a new or extended screen always has an information icon by its figures, so the person can read what the
 hours or tokens are made of. "It should always be clear for the user what they're looking at."
 
-Shellie has no such control yet. This work adds one shared component: a small information button that opens a short
+(As built: Shellie already had `HelpTip`, a `?` button with a popover, which is used instead of a new component; it also opens on hover.) The design as written: Shellie has no such control yet. This work adds one shared component: a small information button that opens a short
 text on click and on keyboard focus plus Enter (not hover only), closes on Escape, and is named for screen readers
 ("What Billable counts"). The Cost page gets one on:
 

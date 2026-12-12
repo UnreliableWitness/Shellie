@@ -31,10 +31,10 @@ Shellie calculates no invoice; the cost server is not changed.
     by kind and its total, requests, bot runs and tasks; then the project's lines that are no work item, "Not
     linked to a task" and "Total". Person and agent time are never merged. A work item with time and no AI request
     still gets a line.
-- **An information button** (`src/renderer/components/InfoButton.tsx`, new, shared): the owner's rule that every
-  figure says what it is made of. On the Cost page it sits by each total, the kind line, the Cost column and the
-  exports (texts in `components/cost/costInfo.tsx`). Opens on click or keyboard, closes on Escape or a click
-  elsewhere, stays inside the window.
+- **What a figure is made of:** the owner's rule that every figure says what it counts. The Cost page has a help
+  button (`components/ui/HelpTip.tsx`, the `?` Shellie already had) by each total, the kind line, the Cost column
+  and the exports, with the texts in `components/cost/costInfo.tsx`. `HelpTip` now opens above its button when the
+  text would run off the bottom of the window.
 - **Home:** a dream's billable cost counts in "AI cost" and on its project, like a bot's run, without adding a task.
 - Telemetry: `cost.export` has the value `workItems` for `kind` (`docs/telemetry.md`).
 
@@ -59,17 +59,28 @@ line; "Billable only" kept the hours of a task whose AI use was all own work; th
 did nothing in the period. Also fixed: a half cent rounded differently in the Work items file than on the page, and
 a removed repo's name lost when a stored dream was filled.
 
-Left as they are (minor): the information text does not close when the focus tabs away, has no maximum height in a
-very low window, and sits in the page instead of a layer of its own; the report builds an attribution context per
-read for tasks without a connection (not timed on a large ledger); a stored dream read again in the same pass is
-filled one sweep later; dream names come from a journal that keeps the newest 100; custom bots show their id.
+Left as they are (minor): dream names come from a journal that keeps the newest 100; custom bots show their id.
+
+## After the cleanup pass (/simplify)
+
+- One rule says where a record belongs (`placeOf` in `report.ts`: customer, project, line, row); the report's rows
+  and the Work items file both follow it, and the bot-run and dream counting is one function (`countedOf`).
+- A first version added its own information button; it is gone, `HelpTip` does the job.
+- The dream fill is part of the general merge of a stored and a new record (`dreamFilled` in `attribute.ts`), so a
+  record read again is filled in the same pass.
+- The report's lookup reuses the last ledger pass's attribution context instead of building one per read.
+- `WorkItemTask` lost a `billable` field that was always true; a work item's number is read by the ledger's own
+  `workItemNumber` (an empty id was a work item 0 in the export).
+- Not done: `TimeStore.summarize` and `periodTime` still compute a task's open active time each (outside this
+  change's files); `ReportNames` still carries the two lookups beside the names; a plural helper that does not
+  group thousands was not used for "1,038 runs".
 
 ## Verified
 
 - `npm run typecheck`, `npm run lint`; the ledger, home, time, handler and Cost page tests.
 - In the running app (scratch data: eleven hand-made ledger records for two customers, plus this computer's own
   transcripts as unlinked use; dark and light; 1440 × 900, 1200 × 760 and 960 × 600): the rows for dreams and
-  "Pull requests and builds", the kind line, every information text inside the window, the three export buttons.
+  "Pull requests and builds", the kind line, every help text inside the window (again after the cleanup pass), the three export buttons.
 - The three files were produced from that scratch ledger by the same functions and read as text: columns, the
   formula guard on a title starting with `=`, and each file's total equal to the page's (€1099.55).
 
@@ -84,5 +95,5 @@ filled one sweep later; dream names come from a journal that keeps the newest 10
   connection stays "Not linked to a task" and, when it has no dream id, not billable.
 - Time is only known for tasks that still exist; a removed task's line has empty time cells.
 - The Total tile's "in tasks · outside" line counts bots, dreams and the brain as "in tasks".
-- Other screens do not have the information button yet; they get it when next built or extended.
+- Other screens do not explain their figures with a help button yet; they get it when next built or extended.
 - Comma-separated with a dot decimal (a Belgian Excel may want semicolons); Windows by CI only.

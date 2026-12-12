@@ -72,13 +72,12 @@ describe('workItemTasks', () => {
         workItemId: 412,
         workItemTitle: 'Token refresh',
         workItemType: 'Bug',
-        billable: true,
         time: {
           activeSeconds: 3600,
           agentSeconds: { 'claude-code': 1800, 'copilot-cli': 0, opencode: 0 },
         },
         bookedSeconds: 7200,
-        estimate: { hours: 8, source: 'baseline' },
+        estimateHours: 8,
       },
       {
         taskId: 't2',
@@ -88,13 +87,12 @@ describe('workItemTasks', () => {
         workItemId: null,
         workItemTitle: null,
         workItemType: null,
-        billable: true,
         time: {
           activeSeconds: 0,
           agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
         },
         bookedSeconds: null,
-        estimate: null,
+        estimateHours: null,
       },
     ]);
   });

@@ -1,7 +1,7 @@
 import type { CostKind } from '../../../shared/costReport';
 
 /**
- * What the Cost page's figures are made of, in plain words, for the information buttons beside them. Each says
+ * What the Cost page's figures are made of, in plain words, for the help buttons beside them (`HelpTip`). Each says
  * what the figure counts, what it leaves out and where it comes from. Keep them true when the report changes.
  */
 export const TOTAL_INFO = (

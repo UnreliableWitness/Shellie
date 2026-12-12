@@ -244,30 +244,30 @@ describe('CostScreen', () => {
     ).toBeInTheDocument();
   });
 
-  it('says what each figure is made of behind an information button', async () => {
+  it('says what each figure is made of behind a help button', async () => {
     setup();
     render(<CostScreen />);
     await screen.findByRole('group', { name: 'Total by kind' });
     for (const name of [
-      'What Total counts',
-      'What Requests counts',
-      'What Not priced counts',
-      'What Not linked to a task counts',
-      'What the kinds are',
-      'What the cost is',
-      'What the exports hold',
+      'Help: what Total counts',
+      'Help: what Requests counts',
+      'Help: what Not priced counts',
+      'Help: what Not linked to a task counts',
+      'Help: what the kinds are',
+      'Help: what the cost is',
+      'Help: what the exports hold',
     ])
       expect(screen.getByRole('button', { name })).toBeInTheDocument();
     await userEvent.click(
-      screen.getByRole('button', { name: 'What the kinds are' }),
+      screen.getByRole('button', { name: 'Help: what the kinds are' }),
     );
-    expect(screen.getByRole('note')).toHaveTextContent(/dream/i);
+    expect(screen.getByRole('tooltip')).toHaveTextContent(/dream/i);
     // One at a time: the next one opened closes this one.
     await userEvent.click(
-      screen.getByRole('button', { name: 'What the exports hold' }),
+      screen.getByRole('button', { name: 'Help: what the exports hold' }),
     );
-    expect(screen.getAllByRole('note')).toHaveLength(1);
-    expect(screen.getByRole('note')).toHaveTextContent(/OpenCode/);
+    expect(screen.getAllByRole('tooltip')).toHaveLength(1);
+    expect(screen.getByRole('tooltip')).toHaveTextContent(/OpenCode/);
   });
 
   it('saves the summary and every request as CSV, and says where', async () => {

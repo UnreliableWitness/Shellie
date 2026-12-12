@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -15,7 +16,12 @@ const CLOSE_DELAY_MS = 120;
 /**
  * A small `?` button that explains something in a popover. Opens on hover, focus and
  * click; closes on leave, blur and Escape. It is its own button, so it can sit next to
- * another button without nesting.
+ * another button without nesting. The popover opens below the button, or above it when
+ * it would run off the bottom of the window.
+ *
+ * It is also how a screen says what its figures are made of (owner's rule, 2026-12-12:
+ * it is always clear what one is looking at): what a figure counts, what it leaves out
+ * and where it comes from, as short paragraphs.
  */
 export function HelpTip({
   label,
@@ -72,6 +78,18 @@ export function HelpTip({
     };
   }, [open, close]);
 
+  // Above the button when the popover, once measured, does not fit below it and does fit above.
+  const [above, setAbove] = useState(false);
+  useLayoutEffect(() => {
+    const b = open ? btn.current?.getBoundingClientRect() : undefined;
+    const height = pop.current?.offsetHeight ?? 0;
+    setAbove(
+      !!b &&
+        b.bottom + 4 + height > window.innerHeight - 4 &&
+        b.top - 4 - height > 0,
+    );
+  }, [open]);
+
   const r = open ? btn.current?.getBoundingClientRect() : undefined;
   return (
     <>
@@ -114,7 +132,9 @@ export function HelpTip({
                 4,
                 Math.min(r.left, window.innerWidth - POP_WIDTH - 4),
               ),
-              top: r.bottom + 4,
+              ...(above
+                ? { bottom: window.innerHeight - r.top + 4 }
+                : { top: r.bottom + 4 }),
             }}
             onMouseEnter={show}
             onMouseLeave={hideSoon}

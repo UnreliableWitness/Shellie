@@ -15,7 +15,6 @@ import { useSprint } from '../../hooks/useSprint';
 import { activeConnection, useStore } from '../../store';
 import { track } from '../../telemetry';
 import { Band } from '../home/Band';
-import { InfoButton } from '../InfoButton';
 import {
   COST_INFO,
   EXPORTS_INFO,
@@ -25,6 +24,7 @@ import {
   REQUESTS_INFO,
   TOTAL_INFO,
 } from './costInfo';
+import { HelpTip } from '../ui/HelpTip';
 import { Empty, Failed, Loading } from '../ui/LoadState';
 
 type Period = 'week' | 'month' | 'lastMonth' | 'sprint' | 'dates';
@@ -252,7 +252,7 @@ export function CostReport() {
           >
             Export work items
           </button>
-          <InfoButton label="What the exports hold">{EXPORTS_INFO}</InfoButton>
+          <HelpTip label="what the exports hold">{EXPORTS_INFO}</HelpTip>
         </span>
       }
     >
@@ -329,7 +329,7 @@ export function CostReport() {
             <div>
               <span className="cost-caps">
                 Total
-                <InfoButton label="What Total counts">{TOTAL_INFO}</InfoButton>
+                <HelpTip label="what Total counts">{TOTAL_INFO}</HelpTip>
               </span>
               <b>{eur(rep.totals.costEur)}</b>
               <span className="muted small">
@@ -346,18 +346,16 @@ export function CostReport() {
             <div>
               <span className="cost-caps">
                 Requests
-                <InfoButton label="What Requests counts">
-                  {REQUESTS_INFO}
-                </InfoButton>
+                <HelpTip label="what Requests counts">{REQUESTS_INFO}</HelpTip>
               </span>
               <b>{rep.totals.requests.toLocaleString('en-GB')}</b>
             </div>
             <div>
               <span className="cost-caps">
                 Not priced
-                <InfoButton label="What Not priced counts">
+                <HelpTip label="what Not priced counts">
                   {NOT_PRICED_INFO}
-                </InfoButton>
+                </HelpTip>
               </span>
               <b
                 className={rep.totals.unpriced.requests > 0 ? 'text-warn' : ''}
@@ -377,9 +375,9 @@ export function CostReport() {
             <div>
               <span className="cost-caps">
                 Not linked to a task
-                <InfoButton label="What Not linked to a task counts">
+                <HelpTip label="what Not linked to a task counts">
                   {NOT_LINKED_INFO}
-                </InfoButton>
+                </HelpTip>
               </span>
               <b>{eur(rep.totals.notLinkedEur)}</b>
               <span className="muted small">
@@ -401,14 +399,14 @@ export function CostReport() {
                   </span>
                 ))}
               </span>
-              <InfoButton label="What the kinds are">
+              <HelpTip label="what the kinds are">
                 <p>The total above, split by who did the work.</p>
                 {rep.totals.kinds.map((k) => (
                   <p key={k.kind}>
                     <b>{COST_KIND_LABEL[k.kind]}</b>: {KIND_INFO[k.kind]}
                   </p>
                 ))}
-              </InfoButton>
+              </HelpTip>
             </div>
           )}
           {/* Only when the period really has no task: no rows, and none hidden as own work. */}
@@ -440,9 +438,7 @@ export function CostReport() {
                   <th scope="col">Share</th>
                   <th scope="col" className="num">
                     Cost
-                    <InfoButton label="What the cost is">
-                      {COST_INFO}
-                    </InfoButton>
+                    <HelpTip label="what the cost is">{COST_INFO}</HelpTip>
                   </th>
                 </tr>
               </thead>

@@ -57,13 +57,12 @@ const time = (
   workItemId,
   workItemTitle: workItemId === null ? null : `Item ${workItemId}`,
   workItemType: 'Bug',
-  billable: true,
   time: {
     activeSeconds: 5400,
     agentSeconds: { 'claude-code': 1800, 'copilot-cli': 0, opencode: 900 },
   },
   bookedSeconds: null,
-  estimate: null,
+  estimateHours: null,
   ...o,
 });
 const q = {
@@ -105,7 +104,7 @@ describe('workItemsCsv', () => {
       [
         time('t1', 412, {
           bookedSeconds: 7200,
-          estimate: { hours: 8, source: 'baseline' },
+          estimateHours: 8,
         }),
       ],
     ).split('\n');

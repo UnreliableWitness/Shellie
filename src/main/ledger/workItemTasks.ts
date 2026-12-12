@@ -2,6 +2,7 @@ import type { AgentTool, Interval } from '../../shared/time';
 import type { Task } from '../../shared/types';
 import { periodTime } from '../time/periodTime';
 import { baselineKey } from '../time/timeHandlers';
+import { workItemNumber } from './attribute';
 import type { WorkItemTask } from './workItemsCsv';
 
 type Deps = {
@@ -23,27 +24,22 @@ type Deps = {
  * organization's URL, the project, the work item's number), its time in the period, what it booked at Finish in
  * the period, and its work item's estimate as Shellie keeps it (no call to Azure DevOps). A task without a
  * connection is left out: it has no customer, and its cost is "Not linked to a task".
- *
- * Every task counts as billable: Shellie marks sessions not billable, never a whole task.
  */
 export function workItemTasks(tasks: Task[], d: Deps): WorkItemTask[] {
   return tasks.flatMap((t): WorkItemTask[] => {
     const conn = d.connectionOf(t);
     if (!conn) return [];
-    // As the ledger reads a work item's id (`attributionContext`): a safe whole number, else none.
-    const n = Number(t.workItem?.id);
-    const item = t.workItem && Number.isSafeInteger(n) ? t.workItem : null;
+    const workItemId = workItemNumber(t.workItem?.id);
+    const item = workItemId === null ? null : t.workItem;
     const bookedAt = t.time ? Date.parse(t.time.bookedAt) : NaN;
-    const hours = item ? d.baseline(baselineKey(conn.id, item.id)) : null;
     return [
       {
         taskId: t.id,
         organization: conn.organizationUrl,
         project: conn.project,
-        workItemId: item ? n : null,
+        workItemId,
         workItemTitle: item?.title ?? null,
         workItemType: item?.type ?? null,
-        billable: true,
         time: periodTime(
           t,
           d.active(t.id),
@@ -56,7 +52,7 @@ export function workItemTasks(tasks: Task[], d: Deps): WorkItemTask[] {
           t.time && bookedAt >= d.fromMs && bookedAt < d.toMs
             ? t.time.bookedSeconds
             : null,
-        estimate: hours === null ? null : { hours, source: 'baseline' },
+        estimateHours: item ? d.baseline(baselineKey(conn.id, item.id)) : null,
       },
     ];
   });
