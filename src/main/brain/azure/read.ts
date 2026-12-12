@@ -28,6 +28,7 @@ import { identityLines } from './identity';
 import { readerFor } from './readers';
 import {
   fileNames,
+  markNotRefreshed,
   parseOverview,
   parseResourceFile,
   renderOverview,
@@ -192,7 +193,13 @@ async function readEnvironment(
   if (problem) {
     if (problem === 'signed-out') state.signedOut = true;
     result.notRefreshed = problem;
-    put(OVERVIEW, notRefreshedOverview(env, at, previous, result));
+    const old = previous.files.get(OVERVIEW);
+    put(
+      OVERVIEW,
+      old === undefined
+        ? renderOverview({ environment: env, at, resources: [], result })
+        : markNotRefreshed(old, at, problem),
+    );
     return result;
   }
 
@@ -343,44 +350,34 @@ async function readEnvironment(
   result.failed.sort();
   result.notReadable.sort();
   result.genericOnly = [...generic].sort();
-  put(
-    OVERVIEW,
-    renderOverview({ environment: env, at, resources: written, result }),
-  );
+  const overview = (when: string) =>
+    renderOverview({ environment: env, at: when, resources: written, result });
+  if (!quietDay(previous, rel, plan, at, overview)) put(OVERVIEW, overview(at));
   return result;
 }
 
 /**
- * The overview of an environment that could not be listed: its resources as the files have them, the facts kept in
- * them as not readable, the "Not refreshed" line and the last "Read on" date.
+ * Freshness to the day is enough: the overview is left as it is when no resource file of the environment changed, the
+ * earlier overview was read the same UTC day, and with its own read time the new one would be the same text (same
+ * resources, same failed, not readable and general-read lists, and it was refreshed then too).
  */
-function notRefreshedOverview(
-  env: AzureEnvironment,
-  at: string,
+function quietDay(
   previous: Previous,
-  result: AzureEnvironmentResult,
-): string {
-  const resources: { res: AzResource; file: string }[] = [];
-  const notReadable: string[] = [];
-  const generic = new Set<string>();
-  for (const file of previous.byId.values()) {
-    const parsed = parseResourceFile(previous.files.get(file)!);
-    if (!parsed) continue;
-    resources.push({ res: parsed.res, file });
-    for (const k of parsed.kept)
-      notReadable.push(`${parsed.res.name}: ${k.label.toLowerCase()}`);
-    if (!readerFor(parsed.res.type)) generic.add(parsed.res.type.toLowerCase());
-  }
+  rel: string,
+  plan: Plan,
+  at: string,
+  overview: (when: string) => string,
+): boolean {
   const old = previous.files.get(OVERVIEW);
-  return renderOverview({
-    environment: env,
-    at,
-    resources,
-    result: {
-      ...result,
-      notReadable: [...new Set(notReadable)].sort(),
-      genericOnly: [...generic].sort(),
-    },
-    previousReadOn: old ? (parseOverview(old)?.readOn ?? null) : null,
-  });
+  if (old === undefined) return false;
+  const inFolder = (p: string) => p.startsWith(`${rel}/`);
+  if ([...plan.writes.keys()].some(inFolder) || plan.removes.some(inFolder))
+    return false;
+  const readOn = parseOverview(old)?.readOn;
+  // 'yyyy-mm-dd HH:mm UTC', as renderOverview writes it.
+  const m = readOn
+    ? /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) UTC$/.exec(readOn)
+    : null;
+  if (!m || m[1] !== at.slice(0, 10)) return false;
+  return overview(`${m[1]}T${m[2]}:00.000Z`) === old;
 }

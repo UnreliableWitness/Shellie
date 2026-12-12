@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   problemWords,
   type AzureEnvironment,
+  type AzureProblem,
   type AzureEnvironmentResult,
 } from '../../../shared/brainAzure';
 import type { AzResource } from './az';
@@ -297,6 +298,28 @@ export function renderOverview(o: {
     section('Only a general read', o.result.genericOnly),
   ].filter((b): b is string => b !== null);
   return `${blocks.join('\n\n')}\n`;
+}
+
+/**
+ * An earlier overview, kept whole, for an environment this read could not list: only the "Not refreshed on …" line is
+ * added above the "Read on" line, or replaces the one an earlier failed read wrote.
+ */
+export function markNotRefreshed(
+  previous: string,
+  at: string,
+  problem: AzureProblem,
+): string {
+  const line = `Not refreshed on ${utc(at)}: ${problemWords(problem)}`;
+  const lines = previous.split('\n');
+  const old = lines.findIndex((l) => l.startsWith('Not refreshed on '));
+  if (old >= 0) lines[old] = line;
+  else {
+    const read = lines.findIndex((l) => l.startsWith('Read on '));
+    // No "Read on" line (not an overview this renderer wrote): under the heading.
+    if (read >= 0) lines.splice(read, 0, line);
+    else lines.splice(1, 0, '', line);
+  }
+  return lines.join('\n');
 }
 
 /** The inverse of what `renderOverview` writes: environment name, the last "Read on" text and the link count. */

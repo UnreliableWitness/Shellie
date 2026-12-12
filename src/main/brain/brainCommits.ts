@@ -114,6 +114,8 @@ const PERSON_FREE: ReadonlySet<string> = new Set([
   KEEPER_MESSAGE,
   JOIN_MESSAGE,
   SHARE_MESSAGE,
+  // Read from Azure: no person's text in it.
+  AZURE_MESSAGE,
 ]);
 export const isPersonFree = (subject: string) =>
   PERSON_FREE.has(subject.trim()) ||

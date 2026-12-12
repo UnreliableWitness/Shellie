@@ -300,6 +300,76 @@ describe('readAzure', () => {
     expect(status()).toBe('');
   });
 
+  it('leaves the overviews alone on a quiet read the same day', async () => {
+    await read();
+    const before = head();
+    const r = await read({ now: () => new Date('2026-12-12T17:45:00Z') });
+    expect(r.committed).toBe(false);
+    expect(head()).toBe(before);
+    expect(text('dev/overview.md')).toContain('Read on 2026-12-12 09:30 UTC');
+  });
+
+  it('rewrites only the overviews on a quiet read the next day', async () => {
+    await read();
+    const before = head();
+    const r = await read({ now: () => new Date('2026-12-13T06:00:00Z') });
+    expect(r.committed).toBe(true);
+    expect(git(brain, 'rev-list', '--count', `${before}..HEAD`).trim()).toBe(
+      '1',
+    );
+    expect(
+      git(brain, 'diff', '--name-only', before, 'HEAD').trim().split('\n'),
+    ).toEqual([
+      'sources/azure/dev/overview.md',
+      'sources/azure/qa/overview.md',
+    ]);
+    expect(text('dev/overview.md')).toContain('Read on 2026-12-13 06:00 UTC');
+  });
+
+  it('rewrites the overview the same day when a resource newly fails', async () => {
+    await read();
+    delete az.world.shows[LOGS_ID];
+    const r = await read({ now: () => new Date('2026-12-12T17:45:00Z') });
+    expect(r.committed).toBe(true);
+    const overview = text('dev/overview.md');
+    expect(overview).toContain('Read on 2026-12-12 17:45 UTC');
+    expect(overview).toContain('## Failed on the last read\n\n- logs-dev');
+  });
+
+  it('keeps an earlier overview whole when the environment cannot be listed', async () => {
+    delete az.world.shows[LOGS_ID];
+    await read();
+    const before = text('dev/overview.md');
+    az.world.lists['rg-orders-dev'] = 'not-found';
+    await read({ now: () => new Date('2026-12-13T08:00:00Z') });
+    const line =
+      'Not refreshed on 2026-12-13 08:00 UTC: a resource group was not found';
+    expect(text('dev/overview.md')).toBe(
+      before.replace('Read on ', `${line}\nRead on `),
+    );
+    // A second failed read replaces its line, never adds one.
+    az.world.lists['rg-orders-dev'] = 'not-found';
+    await read({ now: () => new Date('2026-12-14T08:00:00Z') });
+    expect(text('dev/overview.md')).toBe(
+      before.replace(
+        'Read on ',
+        `${line.replace('2026-12-13', '2026-12-14')}\nRead on `,
+      ),
+    );
+  });
+
+  it('writes a not-refreshed overview with no resources when there was none', async () => {
+    az.world.lists['rg-orders-qa'] = 'not-found';
+    const r = await read();
+    expect(r.environments[1].notRefreshed).toBe('not-found');
+    const qa = text('qa/overview.md');
+    expect(qa).toContain(
+      'Not refreshed on 2026-12-12 09:30 UTC: a resource group was not found',
+    );
+    expect(qa).toContain('No resources.');
+    expect(qa).not.toContain('Read on');
+  });
+
   it('keeps a failed resource read as it was', async () => {
     await read();
     const before = text('dev/workspaces-logs-dev.md');
