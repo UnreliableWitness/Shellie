@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AGENT_IDS } from '../../../shared/agents';
 import {
   isProblem,
   type SetupCheckId,
@@ -21,11 +22,22 @@ export type FixRun = {
   started: boolean;
 };
 
-const hasProblem = (r: SetupReport) => r.checks.some((c) => isProblem(c.state));
+/**
+ * A line with a fix: a problem, or an installed agent whose sign-in could not be checked (Copilot has no status
+ * command), whose Sign in is offered under Other ways.
+ */
+const hasFix = (r: SetupReport) =>
+  r.checks.some(
+    (c) =>
+      isProblem(c.state) ||
+      (c.state === 'unknown' &&
+        c.detail !== null &&
+        (AGENT_IDS as string[]).includes(c.id)),
+  );
 
 /**
  * The fixes for a setup list and the run in its panel. The fixes are read when the list first has a report with
- * problems and again on each `setup:changed` (reading them probes the installers, so never in a loop). A run is
+ * a fix (`hasFix`) and again on each `setup:changed` (reading them probes the installers, so never in a loop). A run is
  * followed through `setup:fixState`, also one started before this list opened.
  */
 export function useSetupFix(report: SetupReport | null) {
@@ -46,7 +58,7 @@ export function useSetupFix(report: SetupReport | null) {
 
   const read = useCallback((r: SetupReport) => {
     asked.current = true;
-    if (!hasProblem(r)) return setFixes([]);
+    if (!hasFix(r)) return setFixes([]);
     api()
       .invoke('setup:fixes')
       .then((f) => {
@@ -86,7 +98,8 @@ export function useSetupFix(report: SetupReport | null) {
       .invoke('setup:fixStatus')
       .then((st) => {
         if (!live.current || !st) return;
-        const { steps, commandLine, ...state } = st;
+        const { steps, ...state } = st;
+        const { commandLine } = state;
         if (
           !state.running &&
           (state.outcome === 'ok' || state.outcome === null)

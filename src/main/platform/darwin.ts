@@ -89,6 +89,8 @@ export function darwinPlatform(env: NodeJS.ProcessEnv): Platform {
               id: 'xcode',
               label: "Apple's command line tools",
               commandLine: 'xcode-select --install',
+              // It opens Apple's installer window and exits at once.
+              handsOff: true,
             },
           ];
         case 'node':

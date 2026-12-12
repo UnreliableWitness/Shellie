@@ -89,6 +89,7 @@ const state = (s: Partial<SetupFixState>): SetupFixState => ({
   total: 1,
   checkId: 'git',
   outcome: null,
+  commandLine: null,
   ...s,
 });
 
@@ -246,6 +247,32 @@ describe('fix buttons', () => {
     await waitFor(() =>
       expect(calls.filter((c) => c.channel === 'setup:fixes')).toHaveLength(2),
     );
+  });
+
+  it('reads the fixes for an installed agent whose sign-in is unknown, so its Sign in shows under Other ways', async () => {
+    const { calls } = show(
+      report([
+        line('git', 'ok', true, '2.45.0'),
+        line('copilot', 'unknown', false, 'installed'),
+      ]),
+    );
+    const copilot = row('GitHub Copilot CLI');
+    await within(copilot).findByText('Other ways');
+    expect(
+      within(copilot).getByRole('button', { name: 'Sign in' }),
+    ).toBeTruthy();
+    expect(calls.filter((c) => c.channel === 'setup:fixes')).toHaveLength(1);
+  });
+
+  it('does not read the fixes for an agent that could not be checked (unknown without a detail)', async () => {
+    const { calls } = show(
+      report([
+        line('git', 'ok', true, '2.45.0'),
+        line('copilot', 'unknown', false),
+      ]),
+    );
+    await act(async () => {});
+    expect(calls.some((c) => c.channel === 'setup:fixes')).toBe(false);
   });
 
   it('does not read the fixes when nothing is a problem', async () => {
@@ -408,6 +435,61 @@ describe('the terminal panel', () => {
     );
     expect(
       await within(panel).findByText('Quit and reopen Shellie.'),
+    ).toBeTruthy();
+  });
+
+  it('handed-off: asks to finish Apple’s installer window with Check again, never Quit and reopen', async () => {
+    const { emit, onAgain, view } = show();
+    await userEvent.click(
+      await within(row('Git')).findByRole('button', { name: 'Install' }),
+    );
+    act(() => emit('setup:fixState', state({ running: true })));
+    act(() => emit('setup:fixState', state({ outcome: 'handed-off' })));
+    const panel = screen.getByRole('region', { name: 'Setup terminal' });
+    expect(
+      within(panel).getByText(
+        "Finish Apple's installer window, then Check again.",
+      ),
+    ).toBeTruthy();
+    expect(within(panel).queryByText(/didn't work|can't find/)).toBe(null);
+    for (const at of ['10:05', '10:06']) {
+      await userEvent.click(
+        within(panel).getByRole('button', { name: 'Check again' }),
+      );
+      expect(onAgain).toHaveBeenCalled();
+      view.rerender(
+        <SetupList
+          report={{ ...PROBLEMS, checkedAt: `2026-12-12T${at}:00.000Z` }}
+          checking={false}
+          onAgain={onAgain}
+        />,
+      );
+      await act(async () => {});
+    }
+    expect(within(panel).queryByText('Quit and reopen Shellie.')).toBe(null);
+    expect(
+      within(panel).getByText(
+        "Finish Apple's installer window, then Check again.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it('a run followed from elsewhere shows the command line the runner sends, not the line’s first way', async () => {
+    const { emit } = show();
+    await within(row('Claude Code')).findByRole('button', { name: 'Install' });
+    act(() =>
+      emit(
+        'setup:fixState',
+        state({
+          running: true,
+          checkId: 'claude',
+          commandLine: 'brew install --cask claude-code',
+        }),
+      ),
+    );
+    const panel = await screen.findByRole('region', { name: 'Setup terminal' });
+    expect(
+      within(panel).getByText('Running: brew install --cask claude-code'),
     ).toBeTruthy();
   });
 

@@ -45,8 +45,8 @@ export function SetupTerminal({
   const step = run.steps[index];
   const checkId = s?.checkId ?? step?.checkId ?? null;
   const fix = fixes.find((f) => f.checkId === checkId);
-  // A run followed from elsewhere has no steps of its own: its line's first way is the best guess.
-  const commandLine = step?.commandLine ?? fix?.ways[0]?.commandLine ?? null;
+  // The runner says what runs; before its first word, the planned step's.
+  const commandLine = s?.commandLine ?? step?.commandLine ?? null;
   const line = report?.checks.find((c) => c.id === checkId);
   // A not-found whose line is fine by now (Check again found it) needs no words.
   const stillMissing = !line || isProblem(line.state);
@@ -98,6 +98,18 @@ export function SetupTerminal({
                 Check again
               </button>
               {checkId && (tries[checkId] ?? 0) >= 2 && <span>{REOPEN}</span>}
+            </>
+          )}
+          {outcome === 'handed-off' && stillMissing && (
+            <>
+              <span>{OUTCOME_TEXT['handed-off']}</span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => checkId && onCheckAgain(checkId)}
+              >
+                Check again
+              </button>
             </>
           )}
           {outcome === 'cancelled' && <span>{OUTCOME_TEXT.cancelled}</span>}

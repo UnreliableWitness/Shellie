@@ -118,6 +118,8 @@ export const NO_WAY = "Shellie can't install this by itself on this computer.";
 export const OUTCOME_TEXT: Record<Exclude<SetupFixOutcome, 'ok'>, string> = {
   failed: "That didn't work.",
   'not-found': "Installed, but Shellie can't find it yet.",
+  // Only macOS' command line tools are hands-off: their installer goes on in Apple's own window.
+  'handed-off': "Finish Apple's installer window, then Check again.",
   cancelled: 'Stopped.',
 };
 

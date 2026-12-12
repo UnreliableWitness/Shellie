@@ -174,6 +174,7 @@ export type Channels = {
    * also when nothing was spawned: the last `setup:fixState` then says why (`running: false` with `outcome: 'ok'`
    * and `checkId: null` when every step's line was already ok; `outcome: 'failed'` when a step's way is not offered
    * here any more). Kill or stop of the setup terminal stops the run; restart is refused (run it again instead).
+   * Rejects "Nothing to run" when `steps` is not a non-empty list of `{ checkId, wayId }` strings.
    */
   'setup:run': {
     args: [steps: { checkId: SetupCheckId; wayId: string }[]];

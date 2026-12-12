@@ -125,6 +125,11 @@ export type SetupWay = {
   /** What the button's "Other ways" list shows. */
   label: string;
   commandLine: string;
+  /**
+   * The command hands the install to a window of its own and exits at once (macOS `xcode-select --install`): an exit
+   * 0 with the line still a problem is `handed-off`, not `not-found`.
+   */
+  handsOff?: true;
 };
 
 export type SetupFix = {
@@ -137,8 +142,17 @@ export type SetupFix = {
   thenSignIn?: SetupWay;
 };
 
-/** How a fix step ended: `not-found` is an exit 0 after which the line is still a problem. */
-export type SetupFixOutcome = 'ok' | 'failed' | 'not-found' | 'cancelled';
+/**
+ * How a fix step ended: `ok` when the line is fixed afterwards (whatever the exit code), `failed` a non-zero exit with
+ * the line still a problem, `not-found` an exit 0 after which the line is still a problem, `handed-off` the same after
+ * a hands-off way (its installer's window is still open), `cancelled` stopped.
+ */
+export type SetupFixOutcome =
+  | 'ok'
+  | 'failed'
+  | 'not-found'
+  | 'handed-off'
+  | 'cancelled';
 
 /** The fix runner's progress: `step` counts from 1; `outcome` is null while the step runs. */
 export type SetupFixState = {
@@ -147,11 +161,11 @@ export type SetupFixState = {
   total: number;
   checkId: SetupCheckId | null;
   outcome: SetupFixOutcome | null;
+  /** The current (or last) step's command line; null until a step found its way. */
+  commandLine: string | null;
 };
 
 /** The runner's current run, or the last one's end until it is cleared: what a page opened mid-run shows. */
 export type SetupFixStatus = SetupFixState & {
   steps: { checkId: SetupCheckId; wayId: string }[];
-  /** The current (or last) step's command line; null until a step found its way. */
-  commandLine: string | null;
 };

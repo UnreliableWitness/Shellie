@@ -43,7 +43,7 @@ export type SetupFixesDeps = {
   run: ProbeRunner;
   terminals: Pick<
     TerminalManager,
-    'spawn' | 'kill' | 'has' | 'print' | 'pid'
+    'spawn' | 'kill' | 'has' | 'print' | 'pid' | 'isRunning'
   > & {
     on(event: 'exit', listener: (id: string, code: number) => void): unknown;
   };
@@ -138,16 +138,13 @@ export function createSetupFixes(d: SetupFixesDeps) {
     return fix && way ? { fix, way } : null;
   };
 
-  /** Runs one step to its end. `started` is called once the process started (or could not). */
+  /** Runs one step's way to its end. `started` is called once the process started (or could not). */
   const runStep = async (
     step: SetupStep,
+    { fix, way }: { fix: SetupFix; way: SetupWay },
     state: { cancelled: boolean },
     started: () => void,
   ): Promise<SetupFixOutcome> => {
-    const found = await find(step);
-    if (!found) return 'failed';
-    const { fix, way } = found;
-    if (status) status = { ...status, commandLine: way.commandLine };
     const t0 = d.now();
     // A fresh process in the same terminal id: the previous step's is replaced.
     if (d.terminals.has(SETUP_TERMINAL_ID))
@@ -194,8 +191,11 @@ export function createSetupFixes(d: SetupFixesDeps) {
       const fixed =
         s !== undefined &&
         (!isProblem(s) || (fix.kind === 'install' && s === 'signed-out'));
-      if (code !== 0) outcome = 'failed';
-      else outcome = fixed ? 'ok' : 'not-found';
+      // A fixed line is ok whatever the exit code (winget exits non-zero for "already installed" when only the PATH
+      // was stale). A hands-off way's exit 0 only means its installer's window opened.
+      if (fixed) outcome = 'ok';
+      else if (code !== 0) outcome = 'failed';
+      else outcome = way.handsOff ? 'handed-off' : 'not-found';
     }
     d.event('setup.fix', {
       check: telemetryCheck(fix),
@@ -218,6 +218,7 @@ export function createSetupFixes(d: SetupFixesDeps) {
       total,
       checkId: null,
       outcome: 'ok',
+      commandLine: null,
     };
     try {
       for (const [i, step] of steps.entries()) {
@@ -232,9 +233,20 @@ export function createSetupFixes(d: SetupFixesDeps) {
           continue;
         }
         const at = { step: i + 1, total, checkId: step.checkId };
-        emit({ running: true, ...at, outcome: null });
-        const outcome = await runStep(step, state, started);
-        last = { running: false, ...at, outcome };
+        const found = await find(step);
+        if (!found) {
+          last = {
+            running: false,
+            ...at,
+            outcome: 'failed',
+            commandLine: null,
+          };
+          break;
+        }
+        const commandLine = found.way.commandLine;
+        emit({ running: true, ...at, outcome: null, commandLine });
+        const outcome = await runStep(step, found, state, started);
+        last = { running: false, ...at, outcome, commandLine };
         if (outcome !== 'ok') break;
         if (i < total - 1) emit({ ...last, running: true });
       }
@@ -250,6 +262,18 @@ export function createSetupFixes(d: SetupFixesDeps) {
 
     /** Runs the steps in order in the setup terminal; resolves once the first one started. */
     async run(steps: SetupStep[]): Promise<TerminalDef> {
+      // Checked before the run is marked active: malformed steps from the window must not leave it stuck.
+      const valid =
+        Array.isArray(steps) &&
+        steps.length > 0 &&
+        steps.every(
+          (x: unknown) =>
+            typeof x === 'object' &&
+            x !== null &&
+            typeof (x as SetupStep).checkId === 'string' &&
+            typeof (x as SetupStep).wayId === 'string',
+        );
+      if (!valid) throw new Error('Nothing to run');
       if (active) throw new Error('A setup step is already running');
       const state = { cancelled: false };
       active = state;
@@ -286,7 +310,11 @@ export function createSetupFixes(d: SetupFixesDeps) {
     async stop(): Promise<void> {
       if (!active) return;
       active.cancelled = true;
-      const pid = d.terminals.pid(SETUP_TERMINAL_ID);
+      // Between steps the last process has exited: its pid may belong to another process by now (Windows' taskkill
+      // /T would end that one's tree).
+      const pid = d.terminals.isRunning(SETUP_TERMINAL_ID)
+        ? d.terminals.pid(SETUP_TERMINAL_ID)
+        : undefined;
       await new Promise<void>((done) =>
         d.platform.killTree(
           pid,

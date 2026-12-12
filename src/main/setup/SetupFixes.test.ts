@@ -34,11 +34,14 @@ class FakeTerminals extends EventEmitter<{
   printed: string[] = [];
   killed: string[] = [];
   live = new Set<string>();
+  /** Known terminals whose process has exited. */
+  exited = new Set<string>();
   failSpawn = false;
   spawn(o: SpawnOptions): Promise<void> {
     if (this.live.has(o.id)) throw new Error(`Terminal ${o.id} already exists`);
     this.spawned.push(o);
     this.live.add(o.id);
+    this.exited.delete(o.id);
     return this.failSpawn
       ? Promise.reject(new Error('no pty'))
       : Promise.resolve();
@@ -52,13 +55,18 @@ class FakeTerminals extends EventEmitter<{
   pid(id: string) {
     return this.live.has(id) ? 42 : undefined;
   }
+  isRunning(id: string) {
+    return this.live.has(id) && !this.exited.has(id);
+  }
   kill(id: string): Promise<void> {
     this.killed.push(id);
     this.live.delete(id);
+    this.exited.delete(id);
     return Promise.resolve();
   }
   /** The running step's process exits with `code` (it stays known, as TerminalManager keeps an exited terminal). */
   exitWith(code: number) {
+    this.exited.add(SETUP_TERMINAL_ID);
     this.emit('exit', SETUP_TERMINAL_ID, code);
   }
 }
@@ -107,7 +115,14 @@ function setup(
       return check === 'git'
         ? has.winget
           ? [{ id: 'winget', label: 'winget', commandLine: 'install git' }]
-          : []
+          : [
+              {
+                id: 'xcode',
+                label: 'xcode',
+                commandLine: 'xcode-select --install',
+                handsOff: true,
+              },
+            ]
         : check === 'node'
           ? [{ id: 'winget', label: 'winget', commandLine: 'install node' }]
           : [
@@ -305,6 +320,7 @@ describe('setup:run', () => {
       total: 1,
       checkId: 'git',
       outcome: 'ok',
+      commandLine: 'install git',
     });
     expect(s.events).toEqual([
       { check: 'git', way: 'winget', outcome: 'ok', seconds: 0 },
@@ -331,6 +347,193 @@ describe('setup:run', () => {
     expect(await s.fixes.fixes()).toMatchObject([
       { checkId: 'claude', kind: 'sign-in' },
     ]);
+  });
+
+  it('a non-zero exit whose line is fixed by then is ok (winget: already installed, PATH was stale)', async () => {
+    const s = setup([line('git', 'missing')], {
+      installers: { winget: 0 },
+      after: { git: 'ok' },
+    });
+    await s.fixes.run([{ checkId: 'git', wayId: 'winget' }]);
+    s.terminals.exitWith(1);
+    await settle();
+    expect(s.refreshed()).toBe(1);
+    expect(s.states.at(-1)).toMatchObject({ running: false, outcome: 'ok' });
+    expect(s.events[0]).toMatchObject({ check: 'git', outcome: 'ok' });
+  });
+
+  it('a non-zero agent install that leaves it signed out is ok, and the run goes on', async () => {
+    const s = setup([line('claude', 'missing'), line('node', 'missing')], {
+      after: { claude: 'signed-out' },
+    });
+    await s.fixes.run([
+      { checkId: 'claude', wayId: 'script' },
+      { checkId: 'node', wayId: 'winget' },
+    ]);
+    s.terminals.exitWith(3);
+    await settle();
+    expect(s.events[0]).toMatchObject({ outcome: 'ok' });
+    expect(s.terminals.spawned.map((x) => x.args[1])).toEqual([
+      'install claude',
+      'install node',
+    ]);
+  });
+
+  it('a hands-off way that exits 0 with the line still a problem is handed-off, and the run stops there', async () => {
+    const s = setup([line('git', 'missing'), line('node', 'missing')]);
+    await s.fixes.run([
+      { checkId: 'git', wayId: 'xcode' },
+      { checkId: 'node', wayId: 'winget' },
+    ]);
+    expect(s.terminals.spawned[0].args).toEqual([
+      '-c',
+      'xcode-select --install',
+    ]);
+    s.terminals.exitWith(0);
+    await settle();
+    expect(s.terminals.spawned).toHaveLength(1);
+    expect(s.states.at(-1)).toMatchObject({
+      running: false,
+      step: 1,
+      checkId: 'git',
+      outcome: 'handed-off',
+    });
+    expect(s.fixes.status()).toMatchObject({ outcome: 'handed-off' });
+    expect(s.events).toEqual([
+      { check: 'git', way: 'xcode', outcome: 'handed-off', seconds: 0 },
+    ]);
+  });
+
+  it('a hands-off way that fails or fixes its line is failed or ok as any other', async () => {
+    const failed = setup([line('git', 'missing')]);
+    await failed.fixes.run([{ checkId: 'git', wayId: 'xcode' }]);
+    failed.terminals.exitWith(1);
+    await settle();
+    expect(failed.states.at(-1)?.outcome).toBe('failed');
+    const fixed = setup([line('git', 'missing')], { after: { git: 'ok' } });
+    await fixed.fixes.run([{ checkId: 'git', wayId: 'xcode' }]);
+    fixed.terminals.exitWith(0);
+    await settle();
+    expect(fixed.states.at(-1)?.outcome).toBe('ok');
+  });
+
+  it('installs an agent, then signs it in: the second step finds the sign-in the install made the line’s fix', async () => {
+    const after: Partial<Record<SetupCheckId, SetupState>> = {
+      claude: 'signed-out',
+    };
+    const s = setup([line('claude', 'missing')], { after });
+    await s.fixes.run([
+      { checkId: 'claude', wayId: 'script' },
+      { checkId: 'claude', wayId: 'login' },
+    ]);
+    s.terminals.exitWith(0);
+    await settle();
+    expect(s.terminals.spawned.map((x) => x.args[1])).toEqual([
+      'install claude',
+      'claude login',
+    ]);
+    expect(s.states.at(-1)).toMatchObject({
+      running: true,
+      step: 2,
+      commandLine: 'claude login',
+    });
+    after.claude = 'ok';
+    s.terminals.exitWith(0);
+    await settle();
+    expect(s.states.at(-1)).toMatchObject({
+      running: false,
+      step: 2,
+      total: 2,
+      outcome: 'ok',
+    });
+    expect(s.events).toEqual([
+      { check: 'agent', way: 'script', outcome: 'ok', seconds: 0 },
+      { check: 'sign-in', way: 'login', outcome: 'ok', seconds: 0 },
+    ]);
+  });
+
+  it('every state carries the running step’s command line', async () => {
+    const s = setup([line('git', 'missing'), line('node', 'missing')], {
+      installers: { winget: 0 },
+      after: { git: 'ok' },
+    });
+    await s.fixes.run([
+      { checkId: 'git', wayId: 'winget' },
+      { checkId: 'node', wayId: 'winget' },
+    ]);
+    expect(s.states[0]).toEqual({
+      running: true,
+      step: 1,
+      total: 2,
+      checkId: 'git',
+      outcome: null,
+      commandLine: 'install git',
+    });
+    s.terminals.exitWith(0);
+    await settle();
+    expect(s.states.at(-1)).toEqual({
+      running: true,
+      step: 2,
+      total: 2,
+      checkId: 'node',
+      outcome: null,
+      commandLine: 'install node',
+    });
+  });
+
+  it('refuses malformed steps without getting stuck', async () => {
+    const s = setup([line('git', 'missing')], { installers: { winget: 0 } });
+    for (const bad of [
+      [],
+      null,
+      'git',
+      [{ checkId: 'git' }],
+      [{ checkId: 'git', wayId: 3 }],
+      [null],
+    ])
+      await expect(
+        s.fixes.run(bad as unknown as { checkId: 'git'; wayId: string }[]),
+      ).rejects.toThrow('Nothing to run');
+    expect(s.fixes.status()).toBe(null);
+    await expect(
+      s.fixes.run([{ checkId: 'git', wayId: 'winget' }]),
+    ).resolves.toMatchObject({ id: SETUP_TERMINAL_ID });
+  });
+
+  it('a stop between steps passes no pid: the last step’s process has exited and its pid may be reused', async () => {
+    let release = () => {};
+    // The report the held recheck answers with: git fixed, so the run would go on to node.
+    const s = setup([line('git', 'ok'), line('node', 'missing')]);
+    const s2Report: SetupReport = {
+      checkedAt: 'x',
+      checks: [line('git', 'missing'), line('node', 'missing')],
+    };
+    const s2 = setup(s2Report.checks, {
+      installers: { winget: 0 },
+      deps: {
+        check: {
+          check: async () => s2Report,
+          cached: () => s2Report,
+          recheck: () =>
+            new Promise<SetupReport>((r) => {
+              release = () => r(s.report());
+            }),
+          assume: () => s.report(),
+        },
+      },
+    });
+    await s2.fixes.run([
+      { checkId: 'git', wayId: 'winget' },
+      { checkId: 'node', wayId: 'winget' },
+    ]);
+    s2.terminals.exitWith(0);
+    await settle();
+    await s2.fixes.stop();
+    expect(s2.killedTrees).toEqual([undefined]);
+    release();
+    await settle();
+    expect(s2.states.at(-1)).toMatchObject({ outcome: 'cancelled' });
+    expect(s2.terminals.spawned).toHaveLength(1);
   });
 
   it('fixStatus: the run while it runs, its end until cleared or a new run', async () => {
@@ -429,6 +632,7 @@ describe('setup:run', () => {
       total: 3,
       checkId: 'node',
       outcome: 'failed',
+      commandLine: 'install node',
     });
     expect(s.events.map((e) => e.outcome)).toEqual(['ok', 'failed']);
   });
@@ -515,7 +719,14 @@ describe('setup:run', () => {
     expect(def.id).toBe(SETUP_TERMINAL_ID);
     expect(s.terminals.spawned).toEqual([]);
     expect(s.states).toEqual([
-      { running: false, step: 1, total: 1, checkId: null, outcome: 'ok' },
+      {
+        running: false,
+        step: 1,
+        total: 1,
+        checkId: null,
+        outcome: 'ok',
+        commandLine: null,
+      },
     ]);
   });
 

@@ -260,6 +260,12 @@ describe('darwinPlatform setup recipes', () => {
     for (const id of ['git', 'node', 'claude', 'opencode', 'copilot'] as const)
       expect(p.installWays(id, all).map((w) => w.id)).not.toContain('winget');
   });
+  it('marks the command line tools way hands-off (Apple’s installer window carries on after it exits)', () => {
+    const none = { winget: false, brew: false, npm: false, node22: false };
+    expect(p.installWays('git', none)).toEqual([
+      expect.objectContaining({ id: 'xcode', handsOff: true }),
+    ]);
+  });
   it('signs in with each agent’s own command', () => {
     expect(p.signInWay('claude')?.commandLine).toBe('claude auth login');
   });
