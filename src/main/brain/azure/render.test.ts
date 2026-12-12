@@ -77,6 +77,34 @@ describe('file names', () => {
   });
 });
 
+describe('file names, edge cases', () => {
+  it('caps long names and keeps them apart', () => {
+    const shared = 'a'.repeat(100);
+    const a = res(shared + 'x'.repeat(200), '/s/a');
+    const b = res(shared + 'y'.repeat(200), '/s/b');
+    const one = fileNames([a, b]);
+    expect(one.get('/s/a')!.length).toBeLessThanOrEqual(84);
+    expect(one.get('/s/b')!.length).toBeLessThanOrEqual(84);
+    expect(one.get('/s/a')).not.toBe(one.get('/s/b'));
+    expect([...fileNames([b, a])].sort()).toEqual([...one].sort());
+    expect(resourceFileName(a)).toMatch(/^[a-z0-9-]+\.md$/);
+  });
+  it('writes a reserved device name as an ordinary file', () => {
+    expect(resourceFileName(res('con'))).toBe('containerapps-con.md');
+  });
+  it('uses the unnamed form for a name without ASCII letters', () => {
+    expect(resourceFileName(res('日本語'))).toBe('containerapps-unnamed.md');
+  });
+  it('maps ids that differ only in case the same way every time', () => {
+    const a = res('x', '/S/Foo');
+    const b = res('x', '/s/foo');
+    const one = fileNames([a, b]);
+    expect(one.size).toBe(2);
+    expect(new Set(one.values()).size).toBe(2);
+    expect([...fileNames([b, a])].sort()).toEqual([...one].sort());
+  });
+});
+
 describe('renderResource', () => {
   const base = {
     res: res('api'),

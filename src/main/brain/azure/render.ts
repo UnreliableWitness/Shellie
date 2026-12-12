@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   problemWords,
   type AzureEnvironment,
@@ -31,7 +32,11 @@ function slug(text: string): string {
 function baseName(res: AzResource): string {
   const shortType = slug(res.type.split('/').pop() ?? '') || 'resource';
   const name = slug(res.name) || 'unnamed';
-  return `${shortType}-${name}`;
+  const full = `${shortType}-${name}`;
+  if (full.length <= 80) return full;
+  // Long names are cut and tagged with a hash of the id, so the file does not depend on the other resources.
+  const hash = createHash('sha256').update(res.id.toLowerCase()).digest('hex');
+  return `${full.slice(0, 71).replace(/-+$/, '')}-${hash.slice(0, 8)}`;
 }
 
 /** '<short type>-<name>.md', lowercase, [a-z0-9-]; the short type is the ARM type's last segment. */
@@ -200,7 +205,7 @@ export function renderOverview(o: {
   for (const type of [...byType.keys()].sort()) {
     const items = byType
       .get(type)!
-      .sort((a, b) => a.file.localeCompare(b.file, 'en'));
+      .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
     resources.push(
       '',
       `### ${esc(type)}`,
