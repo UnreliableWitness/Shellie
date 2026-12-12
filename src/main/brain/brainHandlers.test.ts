@@ -385,6 +385,8 @@ describe('brain handlers', () => {
         });
       }
       expect(read).not.toHaveBeenCalled();
+      // No read started: no progress, not even its end.
+      expect(broadcasts.filter(([k]) => k === v.id)).toEqual([]);
     });
 
     it('choices refuses a subscription id that is not a GUID, without running az', async () => {

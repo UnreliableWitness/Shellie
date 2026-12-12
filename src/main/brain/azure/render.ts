@@ -123,6 +123,9 @@ function frontmatter(
   ].join('\n');
 }
 
+/** The heading of what a deep reader read beyond the resource itself (child resources, sign-in, settings names). */
+const DEEP_READ = '## Deep read';
+
 export function renderResource(o: {
   res: AzResource;
   environment: string;
@@ -130,6 +133,8 @@ export function renderResource(o: {
   lines: SummaryLine[];
   props: unknown;
   kept: { label: string; text: string; readOn: string }[];
+  /** The deep reader's cleaned `extra`; written as `## Deep read` only when it holds something. */
+  deep?: Record<string, unknown>;
 }): string {
   const parts = [
     frontmatter(o.res, o.environment, o.group),
@@ -156,6 +161,8 @@ export function renderResource(o: {
       ].join('\n'),
     );
   }
+  if (o.deep && Object.keys(o.deep).length > 0)
+    parts.push(`${DEEP_READ}\n\n${jsonBlock(o.deep)}`);
   parts.push(`## Properties\n\n${jsonBlock(o.props)}`);
   return `${parts.join('\n\n')}\n`;
 }
@@ -167,14 +174,15 @@ const KEPT =
 
 /**
  * The inverse of what `renderResource` writes, for what a later read compares and carries: the listing entry from the
- * frontmatter and heading, the summary lines and the "Last read earlier" facts. Null when the text is not a resource
- * file (no frontmatter `id`).
+ * frontmatter and heading, the summary lines, the "Last read earlier" facts and the deep read (null when the file has
+ * none, or it does not parse). Null when the text is not a resource file (no frontmatter `id`).
  */
 export function parseResourceFile(text: string): {
   res: AzResource;
   group: string;
   lines: SummaryLine[];
   kept: { label: string; text: string; readOn: string }[];
+  deep: Record<string, unknown> | null;
 } | null {
   const all = text.split('\n');
   if (all[0] !== '---') return null;
@@ -201,9 +209,11 @@ export function parseResourceFile(text: string): {
       : {};
   const lines: SummaryLine[] = [];
   const kept: { label: string; text: string; readOn: string }[] = [];
+  const deepLines: string[] = [];
   let part = '';
   for (const line of body) {
     if (line.startsWith('## ')) part = line;
+    else if (part === DEEP_READ) deepLines.push(line);
     else if (part === '') {
       const m = ROW.exec(line);
       if (m && !(m[1] === 'Fact' && m[2] === 'Detail') && m[1] !== '---')
@@ -229,7 +239,25 @@ export function parseResourceFile(text: string): {
     group: asText(front.resource_group),
     lines,
     kept,
+    deep: parseJsonBlock(deepLines),
   };
+}
+
+/** The object in a fenced JSON block as `jsonBlock` writes it; null when there is none or it does not parse. */
+function parseJsonBlock(lines: string[]): Record<string, unknown> | null {
+  const open = lines.findIndex((l) => /^`{3,}json$/.test(l));
+  if (open < 0) return null;
+  const fence = lines[open].slice(0, -'json'.length);
+  const close = lines.indexOf(fence, open + 1);
+  if (close < 0) return null;
+  try {
+    const v = JSON.parse(lines.slice(open + 1, close).join('\n')) as unknown;
+    return v && typeof v === 'object' && !Array.isArray(v)
+      ? (v as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /** 'yyyy-mm-dd HH:mm UTC' from an ISO time, so two machines write the same bytes. */
@@ -237,6 +265,13 @@ function utc(at: string): string {
   const d = new Date(at);
   if (Number.isNaN(d.getTime())) return esc(at);
   return `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+}
+
+/** 'yyyy-mm-dd' (UTC) from an ISO time: a failed read is told to the day, so repeats that day change nothing. */
+function utcDay(at: string): string {
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return esc(at);
+  return d.toISOString().slice(0, 10);
 }
 
 function section(title: string, items: string[]): string | null {
@@ -261,7 +296,7 @@ export function renderOverview(o: {
   const when: string[] = [];
   if (o.result.notRefreshed) {
     when.push(
-      `Not refreshed on ${utc(o.at)}: ${problemWords(o.result.notRefreshed)}`,
+      `Not refreshed on ${utcDay(o.at)}: ${problemWords(o.result.notRefreshed)}`,
     );
     if (o.previousReadOn) when.push(`Read on ${esc(o.previousReadOn)}`);
   } else {
@@ -304,15 +339,16 @@ export function renderOverview(o: {
 }
 
 /**
- * An earlier overview, kept whole, for an environment this read could not list: only the "Not refreshed on …" line is
- * added above the "Read on" line, or replaces the one an earlier failed read wrote.
+ * An earlier overview, kept whole, for an environment this read could not list: only the "Not refreshed on <day>" line
+ * is added above the "Read on" line, or replaces the one an earlier failed read wrote (the same text on the same day
+ * with the same problem, so the file does not change).
  */
 export function markNotRefreshed(
   previous: string,
   at: string,
   problem: AzureProblem,
 ): string {
-  const line = `Not refreshed on ${utc(at)}: ${problemWords(problem)}`;
+  const line = `Not refreshed on ${utcDay(at)}: ${problemWords(problem)}`;
   const lines = previous.split('\n');
   const old = lines.findIndex((l) => l.startsWith('Not refreshed on '));
   if (old >= 0) lines[old] = line;

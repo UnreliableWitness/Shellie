@@ -82,8 +82,15 @@ function LastRead({ last }: { last: AzureReadResult }) {
       lines.push(notRefreshedWords(e.name, e.notRefreshed));
       continue;
     }
+    const counts = [
+      e.changed > 0 && `${e.changed} changed`,
+      e.added > 0 && `${e.added} new`,
+      e.removed > 0 && `${e.removed} removed`,
+    ].filter(Boolean);
     lines.push(
-      `${e.name}: ${e.changed} changed, ${e.added} added, ${e.removed} removed.`,
+      counts.length
+        ? `${e.name}: ${counts.join(', ')}`
+        : `${e.name}: nothing changed.`,
     );
     if (e.failed.length)
       lines.push(

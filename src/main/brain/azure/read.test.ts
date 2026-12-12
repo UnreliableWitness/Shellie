@@ -281,9 +281,7 @@ describe('readAzure', () => {
     );
     expect(text('qa/workspaces-logs-qa.md')).toBe(qaBefore);
     const qa = text('qa/overview.md');
-    expect(qa).toContain(
-      'Not refreshed on 2026-12-13 09:30 UTC: not signed in to Azure',
-    );
+    expect(qa).toContain('Not refreshed on 2026-12-13: not signed in to Azure');
     expect(qa).toContain('Read on 2026-12-12 09:30 UTC');
     expect(qa).toContain('[logs-qa](workspaces-logs-qa.md)');
   });
@@ -378,11 +376,15 @@ describe('readAzure', () => {
     const before = text('dev/overview.md');
     az.world.lists['rg-orders-dev'] = 'not-found';
     await read({ now: () => new Date('2026-12-13T08:00:00Z') });
-    const line =
-      'Not refreshed on 2026-12-13 08:00 UTC: a resource group was not found';
+    const line = 'Not refreshed on 2026-12-13: a resource group was not found';
     expect(text('dev/overview.md')).toBe(
       before.replace('Read on ', `${line}\nRead on `),
     );
+    // A failed read later the same day leaves the overview as it is: no commit.
+    const head1 = head();
+    const r = await read({ now: () => new Date('2026-12-13T15:00:00Z') });
+    expect(r.committed).toBe(false);
+    expect(head()).toBe(head1);
     // A second failed read replaces its line, never adds one.
     az.world.lists['rg-orders-dev'] = 'not-found';
     await read({ now: () => new Date('2026-12-14T08:00:00Z') });
@@ -400,7 +402,7 @@ describe('readAzure', () => {
     expect(r.environments[1].notRefreshed).toBe('not-found');
     const qa = text('qa/overview.md');
     expect(qa).toContain(
-      'Not refreshed on 2026-12-12 09:30 UTC: a resource group was not found',
+      'Not refreshed on 2026-12-12: a resource group was not found',
     );
     expect(qa).toContain('No resources.');
     expect(qa).not.toContain('Read on');
@@ -434,6 +436,27 @@ describe('readAzure', () => {
     await read();
     expect(text('dev/containerapps-ca-orders-api.md')).toBe(ca);
     expect(head()).toBe(second);
+  });
+
+  it('writes what the deep reader read as its own section, and a weaker read keeps it', async () => {
+    await read();
+    const ca = text('dev/containerapps-ca-orders-api.md');
+    const deep = ca.slice(
+      ca.indexOf('## Deep read'),
+      ca.indexOf('## Properties'),
+    );
+    expect(deep).toContain('"authConfigs"');
+    expect(deep).toContain('"unauthenticatedClientAction"');
+    expect(deep).not.toContain('"systemData"');
+    // A file with no deep reader has none.
+    expect(text('dev/workspaces-logs-dev.md')).not.toContain('## Deep read');
+    // The sign-in may not be read now: the earlier deep read stays.
+    az.world.rest['/authConfigs'] = FORBIDDEN;
+    await read();
+    const weak = text('dev/containerapps-ca-orders-api.md');
+    expect(
+      weak.slice(weak.indexOf('## Deep read'), weak.indexOf('## Properties')),
+    ).toBe(deep);
   });
 
   it('reads a large environment a few at a time and reports progress (Review Focus 5)', async () => {

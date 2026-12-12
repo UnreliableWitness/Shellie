@@ -108,6 +108,8 @@ export function createBrainAzure(d: BrainAzureDeps) {
   const progress = new Map<string, AzureProgress>();
   // brain id -> when the person last stopped its read (this app run).
   const stoppedAt = new Map<string, number>();
+  // Brains whose read was stopped before it had its controller (while its config was read).
+  const stopping = new Set<string>();
   let account: {
     at: number;
     value: Promise<Pick<AzureStatus, 'az' | 'account'>>;
@@ -220,16 +222,18 @@ export function createBrainAzure(d: BrainAzureDeps) {
     by: AzureReadBy,
   ): Promise<AzureReadResult | null> => {
     const b = ready(id);
-    // Before the first await: a stop during the config read is not lost.
+    // No environments: nothing is asked of `az`, and no progress is sent (the section would show a read starting).
+    const config = await readAzureConfig(b.path);
+    // A stop while the config was read is not lost.
+    const stopEarly = stopping.delete(id);
+    if (config.environments.length === 0) return null;
+    if (stopEarly) return stoppedResult(id, now().toISOString());
     const controller = new AbortController();
     controllers.set(id, controller);
     const started = Date.now();
     const at = now().toISOString();
     let result: AzureReadResult;
     try {
-      const config = await readAzureConfig(b.path);
-      if (controller.signal.aborted) return stoppedResult(id, at);
-      if (config.environments.length === 0) return null;
       stoppedAt.delete(id);
       result = await read({
         run: d.run,
@@ -279,7 +283,10 @@ export function createBrainAzure(d: BrainAzureDeps) {
   const pass = (id: string, by: AzureReadBy) => {
     const pending = reads.get(id);
     if (pending) return pending;
-    const p = run(id, by).finally(() => reads.delete(id));
+    const p = run(id, by).finally(() => {
+      reads.delete(id);
+      stopping.delete(id);
+    });
     reads.set(id, p);
     return p;
   };
@@ -306,7 +313,9 @@ export function createBrainAzure(d: BrainAzureDeps) {
       return pass(id, 'scheduler');
     },
     stop: (id: string) => {
-      controllers.get(id)?.abort();
+      const controller = controllers.get(id);
+      if (controller) controller.abort();
+      else if (reads.has(id)) stopping.add(id);
     },
     running: (id: string) => reads.has(id),
   };

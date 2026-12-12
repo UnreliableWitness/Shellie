@@ -480,7 +480,7 @@ describe('BrainAzureSection', () => {
       await screen.findByRole('button', { name: 'Read now' }),
     );
     expect(
-      await screen.findByText('production: 1 changed, 0 added, 0 removed.'),
+      await screen.findByText('production: 1 changed'),
     ).toBeInTheDocument();
   });
 
@@ -593,6 +593,28 @@ describe('BrainAzureSection', () => {
                 notReadable: [],
                 genericOnly: [],
               },
+              {
+                name: 'qa',
+                resources: 3,
+                changed: 0,
+                added: 0,
+                removed: 0,
+                notRefreshed: null,
+                failed: [],
+                notReadable: [],
+                genericOnly: [],
+              },
+              {
+                name: 'test',
+                resources: 3,
+                changed: 0,
+                added: 0,
+                removed: 2,
+                notRefreshed: null,
+                failed: [],
+                notReadable: [],
+                genericOnly: [],
+              },
             ],
           },
         }),
@@ -600,8 +622,12 @@ describe('BrainAzureSection', () => {
     render(<BrainAzureSection brain={ready()} />);
     const result = await screen.findByRole('region', { name: 'Last read' });
     expect(
-      within(result).getByText('dev: 2 changed, 1 added, 0 removed.'),
+      within(result).getByText('dev: 2 changed, 1 new'),
     ).toBeInTheDocument();
+    expect(
+      within(result).getByText('qa: nothing changed.'),
+    ).toBeInTheDocument();
+    expect(within(result).getByText('test: 2 removed')).toBeInTheDocument();
     expect(
       within(result).getByText('You have no access to production.'),
     ).toBeInTheDocument();

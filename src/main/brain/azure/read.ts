@@ -388,6 +388,12 @@ async function readEnvironment(
       }
       d.signal?.throwIfAborted();
 
+      // The deep read, cleaned again. A part this reader may not read is not in it: the last read's part is kept.
+      const deepRead = redact(stripVolatile(deep.extra));
+      if (notReadable.length > 0 && old?.deep)
+        for (const [k, v] of Object.entries(old.deep))
+          if (!(k in deepRead)) deepRead[k] = v;
+
       const text = renderResource({
         // Tags are a person's free text: a key pasted into one is written by name only, as in the properties.
         res: { ...res, tags: redact(res.tags) },
@@ -396,6 +402,7 @@ async function readEnvironment(
         lines,
         props: redact(stripVolatile(props)),
         kept,
+        deep: deepRead,
       });
       if (prevFile === undefined) result.added++;
       else if (prevFile !== file || previous.files.get(file) !== text)

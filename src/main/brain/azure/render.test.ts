@@ -264,9 +264,7 @@ describe('overview', () => {
     });
     const lines = out.split('\n');
     const n = lines.findIndex((l) =>
-      l.startsWith(
-        'Not refreshed on 2026-12-13 10:00 UTC: not signed in to Azure',
-      ),
+      l.startsWith('Not refreshed on 2026-12-13: not signed in to Azure'),
     );
     expect(n).toBeGreaterThan(-1);
     expect(lines[n + 1]).toBe('Read on 2026-12-12 09:05 UTC');
@@ -326,7 +324,39 @@ describe('parseResourceFile', () => {
       group: 'rg-a',
       lines,
       kept,
+      deep: null,
     });
+  });
+  it('writes the deep read between the summary and the properties, and reads it back', () => {
+    const deep = { authConfigs: { platform: { enabled: true } }, b: '```' };
+    const text = renderResource({
+      res: res('ca'),
+      environment: 'dev',
+      group: 'rg-a',
+      lines: [{ label: 'Sign-in', text: 'off' }],
+      props: { properties: {} },
+      kept: [],
+      deep,
+    });
+    const at = (h: string) => text.indexOf(h);
+    expect(at('| Sign-in | off |')).toBeLessThan(at('## Deep read'));
+    expect(at('## Deep read')).toBeLessThan(at('## Properties'));
+    expect(parseResourceFile(text)?.deep).toEqual(deep);
+    expect(parseResourceFile(text)?.lines).toEqual([
+      { label: 'Sign-in', text: 'off' },
+    ]);
+    // Nothing deep read: no section.
+    const plain = renderResource({
+      res: res('ca'),
+      environment: 'dev',
+      group: 'rg-a',
+      lines: [],
+      props: {},
+      kept: [],
+      deep: {},
+    });
+    expect(plain).not.toContain('## Deep read');
+    expect(parseResourceFile(plain)?.deep).toBeNull();
   });
   it('returns null for a file that is not a resource file', () => {
     expect(parseResourceFile('# notes\n')).toBeNull();
