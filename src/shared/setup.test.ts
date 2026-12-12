@@ -77,13 +77,45 @@ describe('summarize', () => {
     });
   });
 
-  it('never lists unknown or unreachable states', () => {
+  it('is unsure when git, the identity or every working agent could not be checked', () => {
     const s = summarize(
       report({
         ...base,
         git: 'unknown',
-        'git-identity': 'unreachable',
+        'git-identity': 'unknown',
         claude: 'unknown',
+        node: 'unknown',
+        'ado:org': 'unreachable',
+      }),
+    );
+    expect(s).toEqual({
+      kind: 'unsure',
+      ids: ['git', 'git-identity', 'claude'],
+    });
+  });
+
+  it('is not unsure about an unknown agent when another agent is ok', () => {
+    expect(
+      summarize(report({ ...base, claude: 'unknown', opencode: 'ok' })),
+    ).toEqual({ kind: 'ok' });
+  });
+
+  it('puts fix before unsure, and unsure before optional', () => {
+    expect(
+      summarize(report({ ...base, git: 'unknown', claude: 'missing' })),
+    ).toEqual({ kind: 'fix', ids: ['claude'] });
+    expect(
+      summarize(
+        report({ ...base, 'git-identity': 'unknown', node: 'missing' }),
+      ),
+    ).toEqual({ kind: 'unsure', ids: ['git-identity'] });
+  });
+
+  it('never lists unknown node or unreachable states', () => {
+    const s = summarize(
+      report({
+        ...base,
+        'git-identity': 'unreachable',
         node: 'unknown',
         'ado:org': 'unreachable',
       }),
@@ -101,6 +133,39 @@ describe('summarize', () => {
     expect(summarize(report({ ...base, 'git-identity': 'missing' }))).toEqual({
       kind: 'fix',
       ids: ['git-identity'],
+    });
+  });
+});
+
+describe('withNeeded', () => {
+  const needed = (states: Record<string, SetupState>) =>
+    Object.fromEntries(report(states).checks.map((c) => [c.id, c.needed]));
+
+  it('needs every signed-out agent when none works', () => {
+    expect(
+      needed({
+        ...base,
+        claude: 'signed-out',
+        copilot: 'signed-out',
+        opencode: 'signed-out',
+      }),
+    ).toMatchObject({ claude: true, copilot: true, opencode: true });
+  });
+
+  it('needs no agent once one works', () => {
+    expect(
+      needed({ ...base, claude: 'signed-out', opencode: 'unknown' }),
+    ).toMatchObject({ claude: false, opencode: false, copilot: false });
+  });
+
+  it('never needs node or a connection', () => {
+    expect(
+      needed({ ...base, node: 'missing', 'ado:c1': 'refused' }),
+    ).toMatchObject({
+      git: true,
+      'git-identity': true,
+      node: false,
+      'ado:c1': false,
     });
   });
 });

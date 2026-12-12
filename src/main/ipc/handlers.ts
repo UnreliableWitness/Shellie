@@ -843,8 +843,9 @@ export function createHandlers(s: Services): Handlers {
         name: c.name,
         project: c.project,
       })),
+    // Read only, unlike verifyConnection: the check never writes connections.json or broadcasts a change.
     verify: async (id) => {
-      await verifyConnection(id);
+      await s.trackers.client(id).whoAmI();
     },
     now: () => Date.now(),
     onChanged: (r) => s.broadcast('setup:changed', r),

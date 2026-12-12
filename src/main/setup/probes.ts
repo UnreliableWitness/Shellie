@@ -52,21 +52,35 @@ export async function probeGitIdentity(
   d: ProbeDeps,
   git: string,
 ): Promise<Result> {
+  // Not `--global`: that reads one file and skips its `include`s. From the home folder (`-C`, so no repository's
+  // own config is read) git reads system and global config with their includes, as a commit outside a repo would.
   const get = (key: string) =>
-    attempt(d, { command: git, args: ['config', '--global', '--get', key] });
+    attempt(d, {
+      command: git,
+      args: ['-C', d.home, 'config', '--includes', '--get', key],
+    });
   const [name, email] = await Promise.all([
     get('user.name'),
     get('user.email'),
   ]);
+  const unknown: Result = {
+    id: 'git-identity',
+    state: 'unknown',
+    detail: null,
+  };
   // `git config --get` exits 1 for a key that is not set.
-  if (!name || !email || name.code > 1 || email.code > 1) {
-    return { id: 'git-identity', state: 'unknown', detail: null };
-  }
+  if (!name || !email || name.code > 1 || email.code > 1) return unknown;
   const n = name.code === 0 ? name.stdout.trim() : '';
   const e = email.code === 0 ? email.stdout.trim() : '';
-  return n && e
-    ? { id: 'git-identity', state: 'ok', detail: `${n} <${e}>` }
-    : { id: 'git-identity', state: 'missing', detail: null };
+  if (n && e) return { id: 'git-identity', state: 'ok', detail: `${n} <${e}>` };
+  // An `includeIf` (by folder, branch or remote) only applies inside a repository, so it cannot be judged here.
+  const conditional = await attempt(d, {
+    command: git,
+    args: ['config', '--global', '--get-regexp', '^includeif\\.'],
+  });
+  return conditional?.code === 1
+    ? { id: 'git-identity', state: 'missing', detail: null }
+    : unknown;
 }
 
 const versionOf = (stdout: string): string | null =>
@@ -110,6 +124,28 @@ function parseObject(text: string): Record<string, unknown> | null {
   }
 }
 
+/**
+ * `claude auth status` as JSON. On a Mac it runs through a login shell, whose profile may print lines of its own
+ * (some with braces) first, so the object is read from the last line starting with `{` that parses and has `loggedIn`.
+ */
+function parseAuthStatus(text: string): Record<string, unknown> | null {
+  const end = text.lastIndexOf('}');
+  const starts = [...text.matchAll(/^[ \t]*\{/gm)].map(
+    (m) => m.index + m[0].length - 1,
+  );
+  for (const from of starts.reverse()) {
+    if (from > end) continue;
+    try {
+      const v: unknown = JSON.parse(text.slice(from, end + 1));
+      if (v && typeof v === 'object' && 'loggedIn' in v)
+        return v as Record<string, unknown>;
+    } catch {
+      // Not this line: try an earlier one.
+    }
+  }
+  return null;
+}
+
 export async function probeAgentSignIn(
   d: ProbeDeps,
   id: AgentId,
@@ -119,7 +155,7 @@ export async function probeAgentSignIn(
       d,
       d.platform.toolCommand('claude', ['auth', 'status']),
     );
-    const o = r && parseObject(r.stdout);
+    const o = r && parseAuthStatus(r.stdout);
     if (!o) return UNKNOWN;
     if (o.loggedIn === true) {
       return {

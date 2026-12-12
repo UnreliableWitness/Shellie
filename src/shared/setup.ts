@@ -28,6 +28,8 @@ export type SetupReport = { checkedAt: string; checks: SetupCheck[] };
 export type SetupSummary =
   | { kind: 'ok' }
   | { kind: 'fix'; ids: SetupCheckId[] }
+  /** No needed check fails, but git, the identity or every agent that might work could not be checked. */
+  | { kind: 'unsure'; ids: SetupCheckId[] }
   | { kind: 'optional'; ids: SetupCheckId[] };
 
 /** Whether a state is a problem to fix: missing, signed-out, refused. `unknown` and `unreachable` are not. */
@@ -68,6 +70,18 @@ export function summarize(r: SetupReport): SetupSummary {
     .filter((c) => !(gitMissing && c.id === 'git-identity'))
     .map((c) => c.id);
   if (fix.length > 0) return { kind: 'fix', ids: fix };
+  const agents = r.checks.filter((c) => isAgent(c.id));
+  const noAgentOk = !agents.some((c) => c.state === 'ok');
+  const unsure = r.checks
+    .filter(
+      (c) =>
+        c.state === 'unknown' &&
+        (c.id === 'git' ||
+          c.id === 'git-identity' ||
+          (isAgent(c.id) && noAgentOk)),
+    )
+    .map((c) => c.id);
+  if (unsure.length > 0) return { kind: 'unsure', ids: unsure };
   const optional = r.checks
     .filter((c) => !c.needed && !isAgent(c.id) && isProblem(c.state))
     .map((c) => c.id);

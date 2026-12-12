@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { AgentsDetected } from '../../shared/agents';
 import type { SetupReport } from '../../shared/setup';
 import type { Platform } from '../platform/Platform';
+import { AdoError } from '../services/AdoClient';
+import { TokenUnavailableError } from '../services/ConnectionStore';
 import { createSetupCheck, type SetupCheckDeps } from './SetupCheck';
 
 function detected(found: Partial<Record<string, string>>): AgentsDetected {
@@ -56,8 +58,8 @@ function setup(
   };
   const defaults: Record<string, string> = {
     '/usr/bin/git --version': 'git version 2.39.0',
-    '/usr/bin/git config --global --get user.name': 'Ann',
-    '/usr/bin/git config --global --get user.email': 'a@b.c',
+    '/usr/bin/git -C /home/x config --includes --get user.name': 'Ann',
+    '/usr/bin/git -C /home/x config --includes --get user.email': 'a@b.c',
     'tool node --version': 'v20.1.0',
     'tool npm --version': '10.0.0',
     'tool claude auth status': '{"loggedIn":true,"email":"me@x.y"}',
@@ -160,24 +162,72 @@ describe('createSetupCheck', () => {
     expect(calls.filter((c) => c.endsWith('git --version')).length).toBe(1);
   });
 
-  it('maps connection failures: refused on 401/403, unreachable otherwise', async () => {
+  it('maps connection failures as withConnection does: refused for a rejected or unreadable token', async () => {
     const verify = async (id: string) => {
-      if (id === 'a') throw Object.assign(new Error('no'), { status: 401 });
-      if (id === 'b') throw Object.assign(new Error('no'), { status: 403 });
-      if (id === 'c') throw new Error('ENOTFOUND');
+      if (id === 'a') throw new AdoError('unauthorized', '/x', 'no', 401);
+      if (id === 'b') throw new TokenUnavailableError('no keychain');
+      if (id === 'c') throw new AdoError('unreachable', '/x', 'ENOTFOUND');
+      if (id === 'e') throw Object.assign(new Error('no'), { status: 401 });
     };
     const { svc } = setup({
       verify,
       connections: () =>
-        ['a', 'b', 'c', 'd'].map((id) => ({ id, name: id, project: 'P' })),
+        ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, name: id, project: 'P' })),
     });
     const r = await svc.check();
-    expect(['a', 'b', 'c', 'd'].map((i) => state(r, `ado:${i}`))).toEqual([
+    expect(['a', 'b', 'c', 'd', 'e'].map((i) => state(r, `ado:${i}`))).toEqual([
       'refused',
       'refused',
       'unreachable',
       'ok',
+      'unreachable',
     ]);
+  });
+
+  it('shows an agent whose detection timed out as unknown, not missing', async () => {
+    const { svc } = setup({
+      detect: async () => {
+        const d = detected({ copilot: '1.0' });
+        d.agents.claude = { ...d.agents.claude, timedOut: true };
+        return d;
+      },
+      readFile: async () => '{"last_logged_in_user":"me"}',
+    });
+    const r = await svc.check();
+    expect(r.checks.find((c) => c.id === 'claude')).toMatchObject({
+      state: 'unknown',
+      detail: null,
+    });
+    expect(state(r, 'opencode')).toBe('missing');
+  });
+
+  it('keeps a failed detection (null detail) apart from an installed agent whose sign-in is unknown', async () => {
+    const failed = setup({
+      detect: async () => {
+        throw new Error('x');
+      },
+    });
+    expect(
+      (await failed.svc.check()).checks.find((c) => c.id === 'claude'),
+    ).toMatchObject({ state: 'unknown', detail: null });
+    for (const [version, detail] of [
+      ['2.1.0', '2.1.0'],
+      [null, 'installed'],
+    ] as const) {
+      const installed = setup(
+        {
+          detect: async () => {
+            const d = detected({ claude: 'v' });
+            d.agents.claude.version = version;
+            return d;
+          },
+        },
+        { 'tool claude auth status': 'not json' },
+      );
+      expect(
+        (await installed.svc.check()).checks.find((c) => c.id === 'claude'),
+      ).toMatchObject({ state: 'unknown', detail });
+    }
   });
 
   it('leaves git-identity out when git is missing', async () => {
@@ -267,7 +317,7 @@ describe('createSetupCheck', () => {
     const { svc, events } = setup({
       detect: async () => detected({}),
       verify: async () => {
-        throw Object.assign(new Error('x'), { status: 401 });
+        throw new AdoError('unauthorized', '/x', 'x', 401);
       },
       connections: () => [{ id: 'c1', name: 'Org', project: 'P' }],
     });

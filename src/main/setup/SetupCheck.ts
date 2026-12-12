@@ -7,6 +7,8 @@ import {
   type SetupReport,
   type SetupState,
 } from '../../shared/setup';
+import { AdoError } from '../services/AdoClient';
+import { TokenUnavailableError } from '../services/ConnectionStore';
 import {
   probeAgentSignIn,
   probeGit,
@@ -18,7 +20,11 @@ import {
 export type SetupCheckDeps = ProbeDeps & {
   detect: () => Promise<AgentsDetected>;
   connections: () => { id: string; name: string; project: string }[];
-  /** Resolves ok, or rejects; an error with `status` 401/403 is refused, anything else unreachable. */
+  /**
+   * A read-only call with the connection's token that writes nothing: resolves ok, or rejects. A rejected token
+   * (`AdoError` unauthorized, or `TokenUnavailableError`, as `withConnection` reads them) is refused, anything else
+   * unreachable.
+   */
   verify: (connectionId: string) => Promise<void>;
   now: () => number;
   onChanged: (r: SetupReport) => void;
@@ -31,6 +37,8 @@ export type SetupCheckDeps = ProbeDeps & {
 type Line = Omit<SetupCheck, 'needed'>;
 
 const AGENTS: AgentId[] = ['claude', 'opencode', 'copilot'];
+/** The detail of an installed agent whose version and sign-in are both unknown. */
+const INSTALLED_UNKNOWN = 'installed';
 const FIXED: SetupCheckId[] = ['git', 'git-identity', ...AGENTS, 'node'];
 
 export function createSetupCheck(d: SetupCheckDeps) {
@@ -53,10 +61,16 @@ export function createSetupCheck(d: SetupCheckDeps) {
 
   const agentLine = async (id: AgentId, a: AgentsDetected | null) => {
     const found = a?.agents[id];
-    if (!found) return unknown(id);
+    // Detection failed or timed out: unknown with no detail ("Could not check").
+    if (!found || found.timedOut) return unknown(id);
     if (!found.found) return { id, state: 'missing', detail: null } as Line;
     const s = await probeAgentSignIn(d, id);
-    return { id, state: s.state, detail: s.detail ?? found.version } as Line;
+    // An installed agent's unknown line always has a detail, so the words can tell it from a failed detection.
+    const detail =
+      s.detail ??
+      found.version ??
+      (s.state === 'unknown' ? INSTALLED_UNKNOWN : null);
+    return { id, state: s.state, detail } as Line;
   };
 
   const adoLine = async (c: {
@@ -70,8 +84,11 @@ export function createSetupCheck(d: SetupCheckDeps) {
     try {
       await d.verify(c.id);
     } catch (e) {
-      const status = (e as { status?: unknown } | null)?.status;
-      state = status === 401 || status === 403 ? 'refused' : 'unreachable';
+      state =
+        (e instanceof AdoError && e.kind === 'unauthorized') ||
+        e instanceof TokenUnavailableError
+          ? 'refused'
+          : 'unreachable';
     }
     return { id, state, detail };
   };

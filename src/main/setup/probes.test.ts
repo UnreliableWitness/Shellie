@@ -92,8 +92,10 @@ describe('probeGit', () => {
 });
 
 describe('probeGitIdentity', () => {
-  const n = '/g config --global --get user.name';
-  const e = '/g config --global --get user.email';
+  // Without --global, from the home folder, so an `include` in the global config is honoured.
+  const n = '/g -C /home/me config --includes --get user.name';
+  const e = '/g -C /home/me config --includes --get user.email';
+  const conditional = '/g config --global --get-regexp ^includeif\\.';
   it('is ok with name and email', async () => {
     const { d } = deps({ [n]: ok('Ann\n'), [e]: ok('a@b.c\n') });
     expect(await probeGitIdentity(d, '/g')).toEqual({
@@ -108,11 +110,43 @@ describe('probeGitIdentity', () => {
       { [n]: { code: 1, stdout: '' }, [e]: ok('a@b.c') },
       { [n]: { code: 1, stdout: '' }, [e]: { code: 1, stdout: '' } },
     ]) {
-      const { d } = deps(r);
+      const { d } = deps({ ...r, [conditional]: { code: 1, stdout: '' } });
       const res = await probeGitIdentity(d, '/g');
       expect(res.state).toBe('missing');
       expect(res.detail).toBeNull();
     }
+  });
+  it('is missing when not set and no conditional include could set it', async () => {
+    const { d, calls } = deps({
+      [n]: { code: 1, stdout: '' },
+      [e]: { code: 1, stdout: '' },
+      [conditional]: { code: 1, stdout: '' },
+    });
+    expect((await probeGitIdentity(d, '/g')).state).toBe('missing');
+    expect(calls).toContain(conditional);
+  });
+  it('is unknown when not set but an includeIf could set it inside a repository', async () => {
+    const { d } = deps({
+      [n]: { code: 1, stdout: '' },
+      [e]: ok('a@b.c'),
+      [conditional]: ok('includeif.gitdir:~/work/.path ~/.gitconfig-work\n'),
+    });
+    const res = await probeGitIdentity(d, '/g');
+    expect(res.state).toBe('unknown');
+    expect(res.detail).toBeNull();
+  });
+  it('is unknown when not set and the includeIf question fails', async () => {
+    const { d } = deps({
+      [n]: { code: 1, stdout: '' },
+      [e]: { code: 1, stdout: '' },
+      [conditional]: 'throw',
+    });
+    expect((await probeGitIdentity(d, '/g')).state).toBe('unknown');
+  });
+  it('does not ask about includeIf when the identity is set', async () => {
+    const { d, calls } = deps({ [n]: ok('Ann'), [e]: ok('a@b.c') });
+    await probeGitIdentity(d, '/g');
+    expect(calls).not.toContain(conditional);
   });
   it('is unknown when git cannot be asked', async () => {
     const { d } = deps({ [n]: 'throw', [e]: ok('a@b.c') });
@@ -156,6 +190,17 @@ describe('probeAgentSignIn', () => {
   it('reads claude logged in, with the email', async () => {
     const { d } = deps({
       [claude]: ok('{\n "loggedIn": true,\n "email": "a@b.c"\n}\n'),
+    });
+    expect(await probeAgentSignIn(d, 'claude')).toEqual({
+      state: 'ok',
+      detail: 'a@b.c',
+    });
+  });
+  it('reads claude past a login shell profile that prints braces', async () => {
+    const { d } = deps({
+      [claude]: ok(
+        '{ welcome }\n{"theme": 1}\n{\n  "loggedIn": true,\n  "email": "a@b.c"\n}\n',
+      ),
     });
     expect(await probeAgentSignIn(d, 'claude')).toEqual({
       state: 'ok',
