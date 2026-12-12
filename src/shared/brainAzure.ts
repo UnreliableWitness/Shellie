@@ -43,6 +43,22 @@ export type AzureProblem =
   | 'not-found'
   | 'failed';
 
+/** The reason an environment was not refreshed, in plain words. */
+export function problemWords(problem: AzureProblem): string {
+  switch (problem) {
+    case 'missing':
+      return 'Azure CLI is not installed on this computer';
+    case 'signed-out':
+      return 'not signed in to Azure';
+    case 'forbidden':
+      return 'no access with this sign-in';
+    case 'not-found':
+      return 'a resource group was not found';
+    case 'failed':
+      return 'the read failed';
+  }
+}
+
 export type AzureEnvironmentResult = {
   name: string;
   resources: number;

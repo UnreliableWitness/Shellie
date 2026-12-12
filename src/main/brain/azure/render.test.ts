@@ -1,0 +1,236 @@
+import { describe, expect, it } from 'vitest';
+import type {
+  AzureEnvironment,
+  AzureEnvironmentResult,
+} from '../../../shared/brainAzure';
+import type { AzResource } from './az';
+import {
+  fileNames,
+  parseOverview,
+  renderOverview,
+  renderResource,
+  resourceFileName,
+} from './render';
+
+const res = (
+  name: string,
+  id = `/s/${name}`,
+  type = 'microsoft.app/containerapps',
+): AzResource => ({
+  id,
+  name,
+  type,
+  location: 'westeurope',
+  tags: { b: '2', a: '1' },
+});
+
+const env: AzureEnvironment = {
+  name: 'Prod | *1*',
+  subscriptionId: 'sub-1',
+  subscriptionName: 'Main',
+  resourceGroups: ['rg-a', 'rg-b'],
+};
+const ok: AzureEnvironmentResult = {
+  name: 'Prod',
+  resources: 2,
+  changed: 0,
+  added: 0,
+  removed: 0,
+  notRefreshed: null,
+  failed: [],
+  notReadable: [],
+  genericOnly: [],
+};
+const AT = '2026-12-12T09:05:59.123Z';
+
+describe('file names', () => {
+  it('slugs a name with spaces and mixed case', () => {
+    expect(
+      resourceFileName(
+        res(
+          'Application Insights Smart Detection',
+          '/x',
+          'microsoft.insights/actiongroups',
+        ),
+      ),
+    ).toBe('actiongroups-application-insights-smart-detection.md');
+  });
+  it('slugs slashes and keeps only [a-z0-9-]', () => {
+    expect(resourceFileName(res('A/B  c_d'))).toMatch(/^[a-z0-9-]+\.md$/);
+  });
+  it('gives clashes -2 by id order, whatever the input order', () => {
+    const a = res('My App', '/s/a');
+    const b = res('my-app', '/s/b');
+    const c = res('MY APP', '/s/c');
+    const one = fileNames([a, b, c]);
+    const two = fileNames([c, b, a]);
+    expect([...one]).toEqual([...two].sort((x, y) => x[0].localeCompare(y[0])));
+    expect(one.get('/s/a')).toBe('containerapps-my-app.md');
+    expect(one.get('/s/b')).toBe('containerapps-my-app-2.md');
+    expect(one.get('/s/c')).toBe('containerapps-my-app-3.md');
+    expect(new Set(one.values()).size).toBe(3);
+  });
+  it('never gives a suffix to a name another resource already has', () => {
+    const m = fileNames([res('x', '/1'), res('x', '/2'), res('x-2', '/3')]);
+    expect(new Set(m.values()).size).toBe(3);
+    expect(m.get('/3')).toBe('containerapps-x-2.md');
+  });
+});
+
+describe('renderResource', () => {
+  const base = {
+    res: res('api'),
+    environment: 'Prod',
+    group: 'rg-a',
+    lines: [{ label: 'Image', text: 'nginx:1' }],
+    props: { z: 1, a: { y: 2, b: 3 } },
+    kept: [],
+  };
+  it('is byte-stable, LF only, one trailing newline, no timestamp', () => {
+    const one = renderResource(base);
+    expect(renderResource(structuredClone(base))).toBe(one);
+    expect(one).not.toMatch(/\d{4}-\d\d-\d\dT/);
+    expect(one).not.toContain('\r');
+    expect(one.endsWith('}\n```\n')).toBe(true);
+    expect(one).toContain('| Image | nginx:1 |');
+    expect(one).toContain('tags: {"a":"1","b":"2"}');
+    expect(one.indexOf('"a"')).toBeLessThan(one.indexOf('"z"'));
+  });
+  it('lists kept facts', () => {
+    const out = renderResource({
+      ...base,
+      kept: [{ label: 'Sign-in', text: 'Easy Auth on', readOn: '2026-12-01' }],
+    });
+    expect(out).toContain(
+      '## Last read earlier\n\n- Sign-in: Easy Auth on (read on 2026-12-01; not readable on the latest read)',
+    );
+  });
+  it('keeps a table cell whole when text has | backticks or newlines', () => {
+    const out = renderResource({
+      ...base,
+      lines: [{ label: 'A|B', text: 'x | `y`\n# not a heading\n- item' }],
+    });
+    const row = out.split('\n').find((l) => l.startsWith('| A'))!;
+    expect(row.replace(/\\\|/g, '').split('|').length).toBe(4);
+    expect(out).not.toMatch(/^# not a heading/m);
+    expect(out).not.toMatch(/^- item/m);
+    expect(out).not.toContain('`y`');
+  });
+  it('escapes a name that would start a block', () => {
+    const out = renderResource({ ...base, res: res('x\n## Properties') });
+    expect(out.match(/^## Properties$/gm)?.length).toBe(1);
+  });
+  it('uses a fence longer than any backtick run in the properties', () => {
+    const out = renderResource({ ...base, props: { s: 'a ```` b ``` c' } });
+    expect(out).toContain('`````json\n');
+    expect(out.trimEnd().endsWith('\n`````')).toBe(true);
+  });
+  it('renders missing properties as null', () => {
+    expect(renderResource({ ...base, props: undefined })).toContain(
+      'json\nnull\n',
+    );
+  });
+});
+
+describe('overview', () => {
+  const resources = [
+    { res: res('b-app', '/2'), file: 'containerapps-b-app.md' },
+    { res: res('a-app', '/1'), file: 'containerapps-a-app.md' },
+  ];
+  it('writes the UTC read time and links grouped by type', () => {
+    const out = renderOverview({
+      environment: env,
+      at: AT,
+      resources,
+      result: ok,
+    });
+    expect(out).toContain('Read on 2026-12-12 09:05 UTC');
+    expect(out).toContain('Subscription: Main');
+    expect(out).toContain('Resource groups: rg-a, rg-b');
+    expect(out.indexOf('a-app')).toBeLessThan(out.indexOf('b-app'));
+    expect(
+      renderOverview({
+        environment: env,
+        at: AT,
+        resources: [...resources].reverse(),
+        result: ok,
+      }),
+    ).toBe(out);
+    expect(out).not.toContain('## Failed');
+  });
+  it('lists the non-empty sections', () => {
+    const out = renderOverview({
+      environment: env,
+      at: AT,
+      resources,
+      result: {
+        ...ok,
+        failed: ['x'],
+        notReadable: ['ca: sign-in'],
+        genericOnly: ['t'],
+      },
+    });
+    expect(out).toContain(
+      "## Not readable with the reader's rights\n\n- ca: sign-in",
+    );
+    expect(out).toContain('## Failed on the last read\n\n- x');
+    expect(out).toContain('## Only a general read\n\n- t');
+  });
+  it('round-trips through parseOverview', () => {
+    const out = renderOverview({
+      environment: env,
+      at: AT,
+      resources,
+      result: ok,
+    });
+    expect(parseOverview(out)).toEqual({
+      name: 'Prod | *1*',
+      readOn: '2026-12-12 09:05 UTC',
+      resources: 2,
+    });
+  });
+  it('keeps the earlier read below a Not refreshed line', () => {
+    const out = renderOverview({
+      environment: env,
+      at: '2026-12-13T10:00:00Z',
+      resources,
+      result: { ...ok, notRefreshed: 'signed-out' },
+      previousReadOn: '2026-12-12 09:05 UTC',
+    });
+    const lines = out.split('\n');
+    const n = lines.findIndex((l) =>
+      l.startsWith(
+        'Not refreshed on 2026-12-13 10:00 UTC: not signed in to Azure',
+      ),
+    );
+    expect(n).toBeGreaterThan(-1);
+    expect(lines[n + 1]).toBe('Read on 2026-12-12 09:05 UTC');
+    expect(parseOverview(out)).toEqual({
+      name: 'Prod | *1*',
+      readOn: '2026-12-12 09:05 UTC',
+      resources: 2,
+    });
+  });
+  it('has no read time when never read and not refreshed', () => {
+    const out = renderOverview({
+      environment: env,
+      at: AT,
+      resources: [],
+      result: { ...ok, notRefreshed: 'missing' },
+    });
+    expect(parseOverview(out)?.readOn).toBeNull();
+    expect(out).toContain('Azure CLI is not installed on this computer');
+  });
+  it('is not confused by a failed name that looks like a link', () => {
+    const out = renderOverview({
+      environment: env,
+      at: AT,
+      resources,
+      result: { ...ok, failed: ['[x](y.md)'] },
+    });
+    expect(parseOverview(out)?.resources).toBe(2);
+  });
+  it('returns null for another file', () => {
+    expect(parseOverview('# Something\n')).toBeNull();
+  });
+});
