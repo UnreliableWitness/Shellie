@@ -29,3 +29,16 @@ export function bodyWithoutLead(
   }
   return cut ? rest : body;
 }
+
+/**
+ * The summary a person or the agent wrote in the page's frontmatter: `summary` (the row's) when the raw file has a
+ * `summary:` line with a value there, null when it has none. A page without one still gets a "summary" in the list,
+ * made from its opening line; that one must not be taken off the body, or the page loses its first paragraph.
+ */
+export function writtenSummary(
+  raw: string,
+  summary: string | null,
+): string | null {
+  const front = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
+  return front && /^summary:[ \t]*\S/m.test(front[1]) ? summary : null;
+}

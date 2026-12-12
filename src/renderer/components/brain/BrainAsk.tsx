@@ -15,10 +15,6 @@ import { BrainAnswers } from './BrainAnswers';
 
 const firstQuestion = (t: AskThread) => t.exchanges[0]?.question ?? '';
 
-/**
- * The Brain page's Ask view: what was asked of this brain on the left (from its own page, and in tasks), the
- * thread on the right with its answers in place. A task's thread is only read here; it is asked in from the task.
- */
 /** Questions to start from on a brain nobody has asked yet: put in the box, sent by the person. */
 const ASK_STARTERS = [
   'What has been decided so far?',
@@ -26,6 +22,10 @@ const ASK_STARTERS = [
   'What changed in the last two weeks?',
 ] as const;
 
+/**
+ * The Brain page's Ask view: what was asked of this brain on the left (from its own page, and in tasks), the
+ * thread on the right with its answers in place. A task's thread is only read here; it is asked in from the task.
+ */
 export function BrainAsk({
   brain,
   rows,

@@ -135,6 +135,54 @@ describe('CostScreen', () => {
     ).toBeInTheDocument();
   });
 
+  it('does not say everything is outside tasks when the period has task rows or own work', async () => {
+    const outside = (q: CostReportQuery): CostReport => ({
+      query: q,
+      totals: {
+        costEur: 10,
+        billableEur: 10,
+        ownWorkEur: 0,
+        requests: 50,
+        unpriced: { requests: 0, models: [] },
+        notLinkedEur: 10,
+        notLinkedRequests: 40,
+        notLinkedUnpriced: 0,
+      },
+      rows: [],
+    });
+    // A task on a free model: a row that cost nothing.
+    installFakeApi({
+      'cost:report': (q) => ({
+        ...outside(q),
+        rows: [
+          {
+            key: 'acme',
+            label: 'acme',
+            tasks: 1,
+            requests: 10,
+            costEur: 0,
+            unpriced: 0,
+            children: [],
+          },
+        ],
+      }),
+    });
+    const first = render(<CostScreen />);
+    await screen.findByText('€0.00 in tasks · €10.00 outside');
+    expect(screen.queryByText(/All of this is AI use/)).toBeNull();
+    first.unmount();
+    // Billable only hides tasks marked as own work: they are tasks all the same.
+    installFakeApi({
+      'cost:report': (q) => ({
+        ...outside(q),
+        totals: { ...outside(q).totals, ownWorkEur: 4 },
+      }),
+    });
+    render(<CostScreen />);
+    await screen.findByText('€0.00 in tasks · €10.00 outside');
+    expect(screen.queryByText(/All of this is AI use/)).toBeNull();
+  });
+
   it('leaves the split out when nothing is outside tasks', async () => {
     installFakeApi({
       'cost:report': (q) => ({

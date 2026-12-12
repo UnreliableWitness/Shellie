@@ -171,7 +171,7 @@ export function CostReport() {
     { throttleMs: 5_000 },
   );
   const rep = read.value;
-  /** What Shellie's tasks cost: the total without what no task holds (Home's cost tile shows the same). */
+  /** The total without what no task holds (tasks, and a project's brain and bots). */
   const inTasksEur = rep ? rep.totals.costEur - rep.totals.notLinkedEur : 0;
   // Once per report asked for, not per refresh while agents work.
   useEffect(() => {
@@ -340,12 +340,16 @@ export function CostReport() {
               </span>
             </div>
           </div>
-          {rep.totals.notLinkedEur > 0 && inTasksEur < 0.005 && (
-            <p className="muted small cost-outside-only">
-              All of this is AI use on this computer outside Shellie&rsquo;s
-              tasks. A task&rsquo;s cost shows here once you start one.
-            </p>
-          )}
+          {/* Only when the period really has no task: no rows, and none hidden as own work. */}
+          {rep.totals.notLinkedEur > 0 &&
+            inTasksEur < 0.005 &&
+            rep.rows.length === 0 &&
+            rep.totals.ownWorkEur === 0 && (
+              <p className="muted small cost-outside-only">
+                All of this is AI use on this computer outside Shellie&rsquo;s
+                tasks. A task&rsquo;s cost shows here once you start one.
+              </p>
+            )}
           {rep.rows.length === 0 && rep.totals.requests === 0 ? (
             <Empty
               title="Nothing linked to a customer in this period."

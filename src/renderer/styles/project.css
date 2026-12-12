@@ -331,5 +331,6 @@ button.project-fact:hover {
 /* The project's name is cut last: it only gives way once the status line beside it is gone. */
 .pagehead-inline .pagehead-title:has(> .project-status) > h1 {
   flex-shrink: 0;
-  max-width: 60%;
+  /* A long name is cut here, so the buttons after it never leave the row. */
+  max-width: 40%;
 }

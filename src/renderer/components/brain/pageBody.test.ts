@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bodyWithoutLead } from './pageBody';
+import { bodyWithoutLead, writtenSummary } from './pageBody';
 
 const row = { title: 'Cart', summary: 'The cart holds the items.' };
 
@@ -52,5 +52,36 @@ describe('a page body under a header that already shows its title and summary', 
     expect(
       bodyWithoutLead('# Cart\n\nText.', { title: 'Cart', summary: null }),
     ).toBe('Text.');
+  });
+});
+
+describe('the summary a page was given in its frontmatter', () => {
+  it("is the row's summary when the frontmatter has one", () => {
+    expect(
+      writtenSummary(
+        '---\ntitle: Cart\nsummary: The cart.\n---\n\n# Cart\n',
+        'The cart.',
+      ),
+    ).toBe('The cart.');
+    expect(
+      writtenSummary(
+        '---\r\ntitle: Cart\r\nsummary: "The cart."\r\n---\r\nText',
+        'The cart.',
+      ),
+    ).toBe('The cart.');
+  });
+
+  it('is null when the list made the summary up from the first line of the body', () => {
+    // No frontmatter, or one without a summary: the row's "summary" is the opening paragraph itself.
+    expect(writtenSummary('# Cart\n\nThe cart.\n', 'The cart.')).toBeNull();
+    expect(
+      writtenSummary(
+        '---\ntitle: Cart\n---\n\nsummary: not this\n',
+        'summary: not this',
+      ),
+    ).toBeNull();
+    expect(
+      writtenSummary('---\ntitle: Cart\nsummary:\n---\nText', 'Text'),
+    ).toBeNull();
   });
 });
