@@ -130,20 +130,23 @@ export function createBrainAzure(d: BrainAzureDeps) {
     return b;
   };
 
-  /** Whether `az` is here and signed in, asked at most once a minute. A failure that says neither is not kept. */
+  /** Whether `az` is here and signed in, asked at most once a minute while it is; an answer that it is not is not kept. */
   const signIn = (): Promise<Pick<AzureStatus, 'az' | 'account'>> => {
     const at = now().getTime();
     if (account && at - account.at < ACCOUNT_TTL_MS) return account.value;
     const value = azAccount(d.run).then(
-      (a): Pick<AzureStatus, 'az' | 'account'> =>
-        a
-          ? { az: 'ok', account: a.user || null }
-          : { az: 'signed-out', account: null },
+      (a): Pick<AzureStatus, 'az' | 'account'> => {
+        if (a) return { az: 'ok', account: a.user || null };
+        // Signed out is not kept: the section's Check again after `az login` must see the new sign-in.
+        if (account?.value === value) account = null;
+        return { az: 'signed-out', account: null };
+      },
       (e: unknown): Pick<AzureStatus, 'az' | 'account'> => {
+        // Not kept either: missing (installed meanwhile), or neither missing nor signed out (a timeout, a hiccup: a
+        // read will say what it is).
+        if (account?.value === value) account = null;
         if (e instanceof AzError && e.problem === 'missing')
           return { az: 'missing', account: null };
-        // Neither missing nor signed out (a timeout, a hiccup): a read will say what it is; ask again next time.
-        if (account?.value === value) account = null;
         return { az: 'ok', account: null };
       },
     );

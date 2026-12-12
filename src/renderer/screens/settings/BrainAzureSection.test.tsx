@@ -70,49 +70,123 @@ describe('BrainAzureSection', () => {
     expect(statusAsked).toBe(0);
   });
 
-  it('signed out: only the sentence and the way to the setup list', async () => {
+  it('no environments and no press: one quiet Add environment line, no word about Azure CLI', async () => {
+    const { calls } = installFakeApi({
+      'brain:azure:status': () => status({ az: 'missing', account: null }),
+    });
+    render(<BrainAzureSection brain={ready()} />);
+    expect(
+      await screen.findByRole('button', { name: 'Add environment' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Azure CLI/)).toBeNull();
+    expect(screen.queryByText(/Signed in as/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Read now' })).toBeNull();
+    expect(screen.queryByText(/Read-only\. Secrets/)).toBeNull();
+    expect(calls.some((c) => c.channel === 'brain:azure:choices')).toBe(false);
+  });
+
+  it('Add environment with Azure CLI missing: the install step in place, Check again and Cancel', async () => {
+    let az: AzureStatus['az'] = 'missing';
+    const { calls } = installFakeApi({
+      'brain:azure:status': () =>
+        status({ az, account: az === 'ok' ? 'ann@acme.com' : null }),
+      'brain:azure:choices': choices,
+    });
+    const user = userEvent.setup();
+    render(<BrainAzureSection brain={ready()} />);
+    await user.click(
+      await screen.findByRole('button', { name: 'Add environment' }),
+    );
+    expect(
+      screen.getByText('Azure CLI is not installed on this computer.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Install it from https://learn.microsoft.com/en-us/cli/azure/install-azure-cli, then check again.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open setup' })).toBeNull();
+    expect(screen.queryByLabelText('Environment name')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByText(/Azure CLI/)).toBeNull();
+    // Installed meanwhile: Check again asks once more and the form opens.
+    await user.click(screen.getByRole('button', { name: 'Add environment' }));
+    az = 'ok';
+    const before = calls.filter((c) => c.channel === 'brain:azure:status');
+    await user.click(screen.getByRole('button', { name: 'Check again' }));
+    await waitFor(() =>
+      expect(
+        calls.filter((c) => c.channel === 'brain:azure:status').length,
+      ).toBe(before.length + 1),
+    );
+    expect(
+      await screen.findByLabelText('Environment name'),
+    ).toBeInTheDocument();
+  });
+
+  it('environments but signed out: the sign-in step in place, nothing else', async () => {
     installFakeApi({
-      'brain:azure:status': () => status({ az: 'signed-out', account: null }),
+      'brain:azure:status': () =>
+        status({
+          az: 'signed-out',
+          account: null,
+          config: { environments: [production] },
+        }),
     });
     render(<BrainAzureSection brain={ready()} />);
     expect(
       await screen.findByText('You are not signed in to Azure.'),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText('Run az login in a terminal, then check again.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Copy command' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open setup' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Read now' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
     expect(
       screen.queryByRole('button', { name: 'Add environment' }),
     ).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'Open setup' }));
-    expect(useStore.getState().screen).toEqual({
-      kind: 'settings',
-      section: 'user-computer',
-    });
   });
 
-  it('az missing: says so, nothing else', async () => {
+  it('environments: the account, the list, the note and Read now', async () => {
     installFakeApi({
-      'brain:azure:status': () => status({ az: 'missing', account: null }),
+      'brain:azure:status': () =>
+        status({ config: { environments: [production] } }),
     });
-    render(<BrainAzureSection brain={ready()} />);
-    expect(
-      await screen.findByText('Azure CLI is not installed on this computer.'),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Read now' })).toBeNull();
-  });
-
-  it('no environments yet: the account, an empty list and Read now that waits for one', async () => {
-    installFakeApi({ 'brain:azure:status': () => status() });
     render(<BrainAzureSection brain={ready()} />);
     expect(
       await screen.findByText('Signed in as ann@acme.com'),
     ).toBeInTheDocument();
-    expect(screen.getByText('No environments yet.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Read now' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Read now' })).toBeEnabled();
     expect(
       screen.getByText(
         'Read-only. Secrets are kept by name only. Every environment is shared with the brain.',
       ),
     ).toBeInTheDocument();
+  });
+
+  it('Open on an environment opens its overview in the brain\u2019s Read view', async () => {
+    installFakeApi({
+      'brain:azure:status': () =>
+        status({
+          config: { environments: [{ ...production, name: 'Prod EU' }] },
+        }),
+    });
+    render(<BrainAzureSection brain={ready()} />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Open Prod EU' }),
+    );
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain',
+      brainId: 'b1',
+      open: {
+        path: 'sources/azure/prod-eu/overview.md',
+        n: expect.any(Number),
+      },
+    });
   });
 
   it('adds an environment: the typed name, the subscription and the ticked and typed groups', async () => {

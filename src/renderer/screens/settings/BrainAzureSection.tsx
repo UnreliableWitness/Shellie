@@ -1,7 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { azureReady, type BrainView } from '../../../shared/brain';
 import {
+  AZ_INSTALL_URL,
   AZURE_DIR,
+  AZURE_OVERVIEW,
   AzureConfigSchema,
   environmentSlug,
   isResourceGroup,
@@ -20,6 +22,7 @@ import { plural } from '../../../shared/text';
 import { api } from '../../api';
 import { shortDay } from '../../components/brain/recent';
 import { isMember } from '../../components/brain/SharingControls';
+import { ManualWay } from '../../components/setup/ManualWay';
 import { Failed } from '../../components/ui/LoadState';
 import { useStore } from '../../store';
 import { track } from '../../telemetry';
@@ -101,6 +104,54 @@ function LastRead({ last }: { last: AzureReadResult }) {
   );
 }
 
+/**
+ * Azure CLI missing or signed out, with the step to fix it in place (the setup list shows Azure CLI only for brains
+ * with environments), and Check again.
+ */
+function AzStep({
+  az,
+  onCheck,
+  onCancel,
+}: {
+  az: 'missing' | 'signed-out';
+  onCheck: () => void;
+  onCancel: (() => void) | null;
+}) {
+  return (
+    <>
+      <div>
+        {az === 'missing'
+          ? 'Azure CLI is not installed on this computer.'
+          : 'You are not signed in to Azure.'}
+      </div>
+      <div className="muted">
+        {az === 'missing'
+          ? `Install it from ${AZ_INSTALL_URL}, then check again.`
+          : 'Run az login in a terminal, then check again.'}
+      </div>
+      <div className="actions actions-start">
+        {az === 'signed-out' && <ManualWay url={null} commandLine="az login" />}
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          onClick={onCheck}
+        >
+          Check again
+        </button>
+        {onCancel && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={onCancel}
+          >
+            Cancel
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
 /** One environment in the list: what it reads, and how its last read went. */
 function EnvironmentRow({
   env,
@@ -109,6 +160,7 @@ function EnvironmentRow({
   readOnly,
   busy,
   onRemove,
+  onOpen,
 }: {
   env: AzureEnvironment;
   result: AzureEnvironmentResult | null;
@@ -116,6 +168,8 @@ function EnvironmentRow({
   readOnly: boolean;
   busy: boolean;
   onRemove: () => void;
+  /** Opens the environment's overview in the brain's Read view. */
+  onOpen: () => void;
 }) {
   const [asking, setAsking] = useState(false);
   return (
@@ -134,6 +188,14 @@ function EnvironmentRow({
               : 'Not read yet'}
         </span>
       </div>
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm"
+        aria-label={`Open ${env.name}`}
+        onClick={onOpen}
+      >
+        Open
+      </button>
       {!readOnly && !asking && (
         <button
           type="button"
@@ -399,7 +461,7 @@ export function BrainAzureSection({
   /** The brain row's Update skills: a brain on skills before v17 is offered it instead of the section. */
   onUpdateSkills?: () => void;
 }) {
-  const go = useStore((s) => s.go);
+  const openInBrain = useStore((s) => s.openInBrain);
   const [status, setStatus] = useState<AzureStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadTry, setLoadTry] = useState(0);
@@ -481,32 +543,58 @@ export function BrainAzureSection({
     );
   if (!status) return null;
 
-  if (status.az !== 'ok')
-    return (
-      <section className="brain-azure small" aria-label="Azure">
-        {heading}
-        <div className="row">
-          <span>
-            {status.az === 'missing'
-              ? 'Azure CLI is not installed on this computer.'
-              : 'You are not signed in to Azure.'}
-          </span>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => go({ kind: 'settings', section: 'user-computer' })}
-          >
-            Open setup
-          </button>
-        </div>
-      </section>
-    );
-
   const keeper = isMember(brain) ? brain.keeper!.name : null;
   const readOnly = brain.archived || keeper !== null;
   const environments = status.config.environments;
   const last = status.last;
   const busyReading = reading || progress !== null;
+  const readOnlyWords = brain.archived
+    ? 'Restore the brain to change or read its environments.'
+    : keeper
+      ? `${keeper}, who keeps this brain, chooses its environments.`
+      : null;
+  const filesStay = removed && (
+    <div className="muted">
+      Its files stay in the brain until you delete the folder {AZURE_DIR}/
+      {removed}.
+    </div>
+  );
+
+  // Nothing chosen and nothing asked: one quiet line, and no word about Azure CLI.
+  if (environments.length === 0 && !adding)
+    return (
+      <section className="brain-azure small" aria-label="Azure">
+        {heading}
+        {readOnlyWords ? (
+          <div className="muted">{readOnlyWords}</div>
+        ) : (
+          <div className="actions actions-start">
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={busy}
+              onClick={() => setAdding(true)}
+            >
+              Add environment
+            </button>
+          </div>
+        )}
+        {filesStay}
+        {error && <Failed what={error.what} details={error.details} />}
+      </section>
+    );
+
+  if (status.az !== 'ok')
+    return (
+      <section className="brain-azure small" aria-label="Azure">
+        {heading}
+        <AzStep
+          az={status.az}
+          onCheck={() => loadRef.current()}
+          onCancel={environments.length === 0 ? () => setAdding(false) : null}
+        />
+      </section>
+    );
 
   const save = async (config: AzureConfig, removedSlug: string | null) => {
     if (busy) return;
@@ -576,6 +664,12 @@ export function BrainAzureSection({
               at={last?.at ?? null}
               readOnly={readOnly}
               busy={busy || busyReading}
+              onOpen={() =>
+                openInBrain(
+                  brainId,
+                  `${AZURE_DIR}/${environmentSlug(env.name)}/${AZURE_OVERVIEW}`,
+                )
+              }
               onRemove={() =>
                 void save(
                   { environments: environments.filter((_, j) => j !== i) },
@@ -587,21 +681,8 @@ export function BrainAzureSection({
         </ul>
       )}
       <div className="muted">{NOTE}</div>
-      {removed && (
-        <div className="muted">
-          Its files stay in the brain until you delete the folder {AZURE_DIR}/
-          {removed}.
-        </div>
-      )}
-      {brain.archived ? (
-        <div className="muted">
-          Restore the brain to change or read its environments.
-        </div>
-      ) : keeper ? (
-        <div className="muted">
-          {keeper}, who keeps this brain, chooses its environments.
-        </div>
-      ) : null}
+      {filesStay}
+      {readOnlyWords && <div className="muted">{readOnlyWords}</div>}
       {adding ? (
         <AddEnvironment
           brainId={brainId}

@@ -2,6 +2,9 @@ import { z } from 'zod';
 
 /** Where a brain keeps what Shellie read from Azure: its own facts, never captured, never in `/sync`'s diff. */
 export const AZURE_DIR = 'sources/azure';
+/** Microsoft's page on installing Azure CLI (read 2026-12-12). */
+export const AZ_INSTALL_URL =
+  'https://learn.microsoft.com/en-us/cli/azure/install-azure-cli';
 /** Whether a brain-relative path is one of Shellie's Azure files. */
 export const isAzureFile = (rel: string): boolean =>
   rel.startsWith(`${AZURE_DIR}/`);

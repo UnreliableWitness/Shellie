@@ -6,6 +6,7 @@ import {
   type SetupReport,
   type SetupWay,
 } from '../../shared/setup';
+import { AZ_INSTALL_URL } from '../../shared/brainAzure';
 import type { Platform } from '../platform/Platform';
 import { azSignInWay, signInWay } from '../platform/setupWays';
 
@@ -21,7 +22,7 @@ export type Installers = {
 export const MANUAL_URLS: Record<'git' | 'node' | 'az' | AgentId, string> = {
   git: 'https://git-scm.com/downloads',
   node: 'https://nodejs.org/en/download',
-  az: 'https://learn.microsoft.com/en-us/cli/azure/install-azure-cli',
+  az: AZ_INSTALL_URL,
   claude: 'https://code.claude.com/docs/en/setup',
   opencode: 'https://opencode.ai/docs/',
   copilot:
