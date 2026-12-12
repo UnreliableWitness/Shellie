@@ -1,4 +1,4 @@
-import type { CostReport, CostReportQuery } from './costReport';
+import type { CostExport, CostReport, CostReportQuery } from './costReport';
 import type { GithubSignInState } from './githubApp';
 import type { AskProgress, DreamAskEnded } from './askProgress';
 import type {
@@ -685,9 +685,12 @@ export type Channels = {
   'rates:list': { args: []; result: { rates: Rate[]; officialAsOf: string } };
   /** The Cost page's report from the ledger. */
   'cost:report': { args: [query: CostReportQuery]; result: CostReport };
-  /** Saves the report as CSV through a save dialog; the path, or null when cancelled. */
+  /**
+   * Saves the report as CSV through a save dialog; the path, or null when cancelled. `workItems` is the file a
+   * business calculates from: a line per work item with person time, agent time and AI cost by kind.
+   */
   'cost:saveCsv': {
-    args: [query: CostReportQuery, kind: 'summary' | 'requests'];
+    args: [query: CostReportQuery, kind: CostExport];
     result: { path: string } | null;
   };
   /** The models the ledger holds requests of without a price, most first. */

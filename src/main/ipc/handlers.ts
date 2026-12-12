@@ -196,6 +196,8 @@ import {
 } from '../ledger/report';
 import type { CostRecord } from '../../shared/ledger';
 import type { RecordLookup } from '../ledger/LedgerService';
+import { workItemsCsv } from '../ledger/workItemsCsv';
+import { workItemTasks } from '../ledger/workItemTasks';
 import { AdoClient, AdoError } from '../services/AdoClient';
 import { readApmYmlTargets } from '../services/apmYml';
 import type { TrackerRegistry } from '../trackers/TrackerRegistry';
@@ -5446,12 +5448,34 @@ export function createHandlers(s: Services): Handlers {
     'cost:saveCsv': async (q, kind) => {
       const records = (await ledger()) ?? [];
       tel.event('cost.export', { kind });
+      const names = reportNames();
+      const workItems = () => {
+        const repos = s.repos.list();
+        return workItemsCsv(
+          records,
+          q,
+          names,
+          workItemTasks(s.store.state.tasks, {
+            connectionOf: (t) =>
+              s.connections.find(taskConnectionId(t, repos)) ?? null,
+            active: (id) => s.time.activeIntervals(id),
+            agent: (id) => s.time.agentIntervals(id),
+            baseline: (key) => s.time.baseline(key),
+            fromMs: Date.parse(q.from),
+            toMs: Date.parse(q.to),
+            now: Date.now(),
+          }),
+        );
+      };
       const text =
         kind === 'summary'
-          ? reportCsv(costReport(records, q, reportNames()))
-          : requestsCsv(records, q, reportNames());
+          ? reportCsv(costReport(records, q, names))
+          : kind === 'requests'
+            ? requestsCsv(records, q, names)
+            : workItems();
       const day = dayKey(new Date(q.from));
-      return saveCsv(`shellie-cost-${day}-${kind}.csv`, text);
+      const file = kind === 'workItems' ? 'work-items' : kind;
+      return saveCsv(`shellie-cost-${day}-${file}.csv`, text);
     },
     'file:saveCsv': (name, text) => saveCsv(name, text),
     'shell:showInFolder': async (path) => {

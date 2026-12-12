@@ -11,6 +11,9 @@ export type CostReportQuery = {
   billableOnly: boolean;
 };
 
+/** The Cost page's CSV files. */
+export type CostExport = 'summary' | 'requests' | 'workItems';
+
 /** What kind of work a request was: derived from its attribution, never stored. */
 export type CostKind = 'person' | 'bot' | 'dream' | 'brain' | 'other';
 export const COST_KINDS: CostKind[] = [

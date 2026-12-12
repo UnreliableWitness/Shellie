@@ -28,7 +28,7 @@ export type ReportNames = {
 const LEVELS: CostGroupBy[] = ['customer', 'project', 'workItem', 'task'];
 
 /** An organization URL's name ("https://dev.azure.com/acme" → "acme"). */
-const customerName = (organization: string): string =>
+export const customerName = (organization: string): string =>
   organization.replace(/\/+$/, '').split('/').pop() || organization;
 
 /** The work item a record is on (a task's, or a bot's run on one), else null. */
@@ -189,7 +189,7 @@ function finish(a: Acc): CostReportRow {
 }
 
 /** The records a query takes: in the period, and billable when it asks for billable only. */
-const taken = (records: Iterable<CostRecord>, q: CostReportQuery) =>
+export const taken = (records: Iterable<CostRecord>, q: CostReportQuery) =>
   [...records].filter(
     (r) => r.at >= q.from && r.at < q.to && (!q.billableOnly || r.billable),
   );
@@ -308,7 +308,8 @@ export function costReport(
   };
 }
 
-const line = (vs: (string | number | null)[]) => vs.map(csvField).join(',');
+export const line = (vs: (string | number | null)[]) =>
+  vs.map(csvField).join(',');
 
 /** The summary CSV: a line per task (the report's leaves) with its customer, project and work item. */
 export function reportCsv(rep: CostReport): string {
