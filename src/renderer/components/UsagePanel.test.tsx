@@ -269,7 +269,9 @@ describe('UsagePanel', () => {
       's1',
       false,
     ]);
-    await userEvent.click(screen.getByRole('button', { name: 'CSV' }));
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Export usage (CSV)' }),
+    );
     await waitFor(() => expect(createObjectURL).toHaveBeenCalled());
   });
   it('shows the lineage: subagents nested under their session, folding', async () => {
@@ -366,7 +368,7 @@ describe('UsagePanel', () => {
     installFakeApi({ 'usage:task': () => usage });
     render(<UsagePanel taskId="t1" />);
     expect(
-      await screen.findByRole('button', { name: 'CSV' }),
+      await screen.findByRole('button', { name: 'Export usage (CSV)' }),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'Write to work item' }),

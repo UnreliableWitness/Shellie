@@ -209,6 +209,8 @@ function noticeAction(go: NoticeGo | undefined): Notice['action'] {
     case 'settings':
       return {
         label: 'Open Settings',
+        // Settings notices (usage capture off) also stand on Home and Cost.
+        fades: true,
         run: () =>
           st().go(
             go.section

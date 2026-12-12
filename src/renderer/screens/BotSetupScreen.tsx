@@ -123,6 +123,7 @@ export function BotSetupScreen() {
   if (project === null || view === null)
     return (
       <BotsLoading
+        noProject={project === null}
         title="Let this computer run the bots"
         failed={failed}
         retry={retry}

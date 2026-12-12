@@ -402,6 +402,22 @@ describe('handlers: connections:probe and connections:saveMany', () => {
     expect(await h['connections:list']()).toEqual([]);
   });
 
+  it('probe says in words that the organization does not exist', async () => {
+    const { h, server } = await harness();
+    server.route('GET', '/nope/_apis/connectionData', {
+      status: 404,
+      body: {},
+    });
+    await expect(
+      h['connections:probe']({
+        organizationUrl: `${server.url}/nope`,
+        pat: 'p',
+      }),
+    ).rejects.toThrow(
+      'Azure DevOps has no organization with that name. Check the organization URL.',
+    );
+  });
+
   it('probe signs in but cannot list projects on a 403 for projects alone', async () => {
     const { h, server } = await harness();
     routeOrg(server);

@@ -42,6 +42,26 @@ describe('normalizeModel', () => {
 });
 
 describe('selectRate', () => {
+  it('prices Claude Fable 5.2 and Mythos 5.2 at their own rate, fast mode too', () => {
+    for (const model of ['claude-fable-5-2', 'claude-mythos-5-2']) {
+      expect(selectRate(OFFICIAL_RATES, model, 1000, false)).toMatchObject({
+        id: 'anthropic-fable-5-2',
+        inputPerM: 8,
+        cachedInputPerM: 0.2,
+        cacheWritePerM: 10,
+        outputPerM: 40,
+      });
+      expect(selectRate(OFFICIAL_RATES, model, 1000, true)).toMatchObject({
+        id: 'anthropic-fable-5-2-fast',
+        inputPerM: 16,
+        outputPerM: 80,
+      });
+    }
+    expect(
+      selectRate(OFFICIAL_RATES, 'claude-fable-5-1', 1000, false)?.id,
+    ).toBe('anthropic-fable-5-1');
+  });
+
   it('picks the default tier below the threshold and the long-context tier above it', () => {
     expect(
       selectRate(OFFICIAL_RATES, 'claude-haiku-5-5', 99_999, false)?.inputPerM,
