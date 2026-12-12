@@ -27,6 +27,7 @@ import { useReaderStatus } from '../../components/PhoneSection';
 import { useBrains } from '../../hooks/useBrains';
 import { useStore } from '../../store';
 import { track } from '../../telemetry';
+import { BrainAzureSection } from './BrainAzureSection';
 
 type Action =
   | 'create'
@@ -398,6 +399,7 @@ function BrainCard({ brain }: { brain: BrainView }) {
           ? `${brain.wiki.wikiName}, ${brain.wiki.rootPath === '/' ? 'whole wiki' : brain.wiki.rootPath}`
           : 'No wiki'}
       </div>
+      <BrainAzureSection brain={brain} />
       {TOGGLES.filter(
         // A switch that does nothing is not offered: until the skills are updated, or without a phone connected
         // (one that is on stays, so it can be switched off).

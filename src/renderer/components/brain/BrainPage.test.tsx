@@ -207,6 +207,21 @@ describe('BrainPage', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('with the rail: a file of Shellie\u2019s Azure read cannot be removed', async () => {
+    fake();
+    const azure = 'sources/azure/production/ca-orders-api.md';
+    render(
+      page(azure, {
+        layout: 'rail',
+        sources: [...sources, source(azure)],
+      }),
+    );
+    expect(await screen.findByText('Kickoff body.')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Remove…' }),
+    ).not.toBeInTheDocument();
+  });
+
   it('a source with pictures not interpreted gets a warn tag and the Pictures panel above its text', async () => {
     const counts = {
       total: 3,

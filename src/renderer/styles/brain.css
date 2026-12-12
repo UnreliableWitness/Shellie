@@ -2639,3 +2639,55 @@ button.brain-reads-row:hover {
   padding: 1px 0;
   overflow-wrap: anywhere;
 }
+
+/* A brain's Azure environments in its settings card: a titled block, one row per environment, the form inline. */
+.brain-azure {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.brain-azure-head {
+  font-weight: 600;
+}
+.brain-azure-envs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.brain-azure-env {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.brain-azure-env .grow {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.brain-azure .conn-form {
+  padding: 12px 0;
+}
+.brain-azure-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.brain-azure-wide {
+  grid-column: 1 / -1;
+}
+.brain-azure-last {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}

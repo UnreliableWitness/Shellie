@@ -1,0 +1,555 @@
+import { useEffect, useId, useState } from 'react';
+import type { BrainView } from '../../../shared/brain';
+import {
+  AZURE_DIR,
+  AzureConfigSchema,
+  environmentSlug,
+  isResourceGroup,
+  problemWords,
+  TWO_IN_ONE_FOLDER,
+  type AzureConfig,
+  type AzureEnvironment,
+  type AzureEnvironmentResult,
+  type AzureProblem,
+  type AzureProgress,
+  type AzureReadResult,
+  type AzureStatus,
+} from '../../../shared/brainAzure';
+import { errorMessage } from '../../../shared/errors';
+import { plural } from '../../../shared/text';
+import { api } from '../../api';
+import { shortDay } from '../../components/brain/recent';
+import { isMember } from '../../components/brain/SharingControls';
+import { Failed } from '../../components/ui/LoadState';
+import { useStore } from '../../store';
+import { track } from '../../telemetry';
+
+const NAME_SUGGESTIONS = ['dev', 'QA', 'production'];
+const GROUP_RULE =
+  'A resource group name can hold letters, digits, - _ . and brackets.';
+const NOTE =
+  'Read-only. Secrets are kept by name only. Every environment is shared with the brain.';
+
+type Action = 'azure-save' | 'azure-read' | 'azure-stop';
+const trackAzure = (action: Action) => track('settings.brain', { action });
+
+/** Why an environment was not refreshed, as a sentence; never the problem's code. */
+const notRefreshedWords = (name: string, problem: AzureProblem): string =>
+  problem === 'forbidden'
+    ? `You have no access to ${name}.`
+    : `Not refreshed: ${problemWords(problem)}.`;
+
+/** The progress bar of a read: where it is, and how far. */
+function ReadProgress({ progress }: { progress: AzureProgress | null }) {
+  const pct =
+    progress && progress.total > 0 ? (100 * progress.done) / progress.total : 0;
+  return (
+    <div className="brain-share-progress">
+      <div role="status" className="small">
+        {progress
+          ? `Reading ${progress.environment}: ${progress.done} of ${progress.total}`
+          : 'Starting the read…'}
+      </div>
+      <div
+        className="brain-share-bar"
+        role="progressbar"
+        aria-label="Azure read"
+        aria-valuemin={0}
+        aria-valuemax={progress?.total ?? 0}
+        aria-valuenow={progress?.done ?? 0}
+      >
+        <span style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
+/** A read's result in plain words: what changed per environment, what could not be read. */
+function LastRead({ last }: { last: AzureReadResult }) {
+  const lines: string[] = [];
+  if (last.problem && last.environments.length === 0)
+    lines.push(`The read did not get through: ${problemWords(last.problem)}.`);
+  for (const e of last.environments) {
+    if (e.notRefreshed) {
+      lines.push(notRefreshedWords(e.name, e.notRefreshed));
+      continue;
+    }
+    lines.push(
+      `${e.name}: ${e.changed} changed, ${e.added} added, ${e.removed} removed.`,
+    );
+    if (e.failed.length)
+      lines.push(
+        `Not read this time, the earlier file is kept: ${e.failed.join(', ')}`,
+      );
+    if (e.notReadable.length)
+      lines.push(`Not readable with your rights: ${e.notReadable.join(', ')}`);
+    if (e.genericOnly.length)
+      lines.push(`Only a general read: ${e.genericOnly.join(', ')}`);
+  }
+  return (
+    <section className="brain-azure-last small" aria-label="Last read">
+      <div className="muted">Last read on {shortDay(last.at)}</div>
+      {lines.map((l, i) => (
+        <div key={i}>{l}</div>
+      ))}
+    </section>
+  );
+}
+
+/** One environment in the list: what it reads, and how its last read went. */
+function EnvironmentRow({
+  env,
+  result,
+  at,
+  readOnly,
+  busy,
+  onRemove,
+}: {
+  env: AzureEnvironment;
+  result: AzureEnvironmentResult | null;
+  at: string | null;
+  readOnly: boolean;
+  busy: boolean;
+  onRemove: () => void;
+}) {
+  return (
+    <li className="brain-azure-env">
+      <div className="grow">
+        <strong>{env.name}</strong>
+        <span className="small muted">
+          {env.subscriptionName || env.subscriptionId} ·{' '}
+          {env.resourceGroups.join(', ')}
+        </span>
+        <span className="small muted">
+          {result?.notRefreshed
+            ? notRefreshedWords(env.name, result.notRefreshed)
+            : result && at
+              ? `${plural(result.resources, 'resource')}, read on ${shortDay(at)}`
+              : 'Not read yet'}
+        </span>
+      </div>
+      {!readOnly && (
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          aria-label={`Remove ${env.name}`}
+          disabled={busy}
+          onClick={onRemove}
+        >
+          Remove
+        </button>
+      )}
+    </li>
+  );
+}
+
+/** The inline form to add an environment: a name, a subscription the sign-in sees, its resource groups. */
+function AddEnvironment({
+  brainId,
+  existing,
+  busy,
+  onSave,
+  onCancel,
+}: {
+  brainId: string;
+  existing: AzureEnvironment[];
+  busy: boolean;
+  onSave: (env: AzureEnvironment) => void;
+  onCancel: () => void;
+}) {
+  const id = useId();
+  const [name, setName] = useState('');
+  const [subscriptionId, setSubscriptionId] = useState('');
+  const [subscriptions, setSubscriptions] = useState<
+    { id: string; name: string }[] | null
+  >(null);
+  const [groups, setGroups] = useState<string[] | null>(null);
+  const [ticked, setTicked] = useState<string[]>([]);
+  const [typed, setTyped] = useState('');
+  const [failed, setFailed] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    api()
+      .invoke('brain:azure:choices', brainId, subscriptionId || null)
+      .then(
+        (c) => {
+          if (!live) return;
+          setSubscriptions(c.subscriptions);
+          setGroups(subscriptionId ? c.groups : null);
+        },
+        (e) => live && setFailed(errorMessage(e)),
+      );
+    return () => {
+      live = false;
+    };
+  }, [brainId, subscriptionId]);
+
+  const trimmed = name.trim();
+  const clash =
+    trimmed !== '' &&
+    existing.some((e) => environmentSlug(e.name) === environmentSlug(trimmed));
+  const extra = typed.trim();
+  const badGroup = extra !== '' && !isResourceGroup(extra);
+  const picked = [
+    ...ticked,
+    ...(extra && !badGroup && !ticked.includes(extra) ? [extra] : []),
+  ];
+  const ready =
+    trimmed !== '' && subscriptionId !== '' && picked.length > 0 && !clash;
+  const subscriptionName =
+    subscriptions?.find((s) => s.id === subscriptionId)?.name ?? '';
+
+  return (
+    <form
+      className="conn-form"
+      aria-label="New Azure environment"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!ready || badGroup || busy) return;
+        onSave({
+          name: trimmed,
+          subscriptionId,
+          subscriptionName,
+          resourceGroups: picked,
+        });
+      }}
+    >
+      <label htmlFor={`${id}-name`}>Environment name</label>
+      <input
+        id={`${id}-name`}
+        className="field"
+        list={`${id}-names`}
+        value={name}
+        aria-invalid={clash || undefined}
+        onChange={(e) => setName(e.target.value)}
+      />
+      <datalist id={`${id}-names`}>
+        {NAME_SUGGESTIONS.map((n) => (
+          <option key={n} value={n} />
+        ))}
+      </datalist>
+      {clash && (
+        <>
+          <span />
+          <span className="conn-status-bad">{TWO_IN_ONE_FOLDER}</span>
+        </>
+      )}
+      <label htmlFor={`${id}-sub`}>Subscription</label>
+      <select
+        id={`${id}-sub`}
+        className="field"
+        value={subscriptionId}
+        disabled={!subscriptions}
+        onChange={(e) => {
+          setSubscriptionId(e.target.value);
+          setGroups(null);
+          setTicked([]);
+        }}
+      >
+        <option value="">
+          {subscriptions ? 'Pick a subscription' : 'Reading…'}
+        </option>
+        {(subscriptions ?? []).map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.name}
+          </option>
+        ))}
+      </select>
+      {subscriptionId && (
+        <>
+          <span id={`${id}-groups`} className="conn-label">
+            Resource groups
+          </span>
+          <div
+            role="group"
+            aria-labelledby={`${id}-groups`}
+            className="brain-azure-groups"
+          >
+            {groups === null ? (
+              <span className="small muted">Reading…</span>
+            ) : groups.length === 0 ? (
+              <span className="small muted">
+                No resource groups this sign-in can see
+              </span>
+            ) : (
+              groups.map((g) => (
+                <label key={g} className="row small">
+                  <input
+                    type="checkbox"
+                    checked={ticked.includes(g)}
+                    onChange={(e) =>
+                      setTicked((t) =>
+                        e.target.checked ? [...t, g] : t.filter((x) => x !== g),
+                      )
+                    }
+                  />
+                  {g}
+                </label>
+              ))
+            )}
+          </div>
+        </>
+      )}
+      <label htmlFor={`${id}-typed`}>Another resource group</label>
+      <input
+        id={`${id}-typed`}
+        className="field mono"
+        value={typed}
+        aria-invalid={badGroup || undefined}
+        onChange={(e) => setTyped(e.target.value)}
+      />
+      {badGroup && (
+        <>
+          <span />
+          <span className="conn-status-bad">{GROUP_RULE}</span>
+        </>
+      )}
+      {failed && (
+        <div className="brain-azure-wide">
+          <Failed
+            what="What this sign-in can see could not be read."
+            details={failed}
+          />
+        </div>
+      )}
+      <div className="actions">
+        <button
+          type="submit"
+          className="btn btn-primary btn-sm"
+          disabled={!ready || busy}
+        >
+          Save environment
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          onClick={onCancel}
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * A brain's Azure environments in its settings: which subscription and resource groups each reads, Read now with
+ * its progress, and the last read in plain words. An archived brain, or a shared one someone else keeps, shows the
+ * environments without changing them; the keeper's members can still read.
+ */
+export function BrainAzureSection({ brain }: { brain: BrainView }) {
+  const go = useStore((s) => s.go);
+  const [status, setStatus] = useState<AzureStatus | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadTry, setLoadTry] = useState(0);
+  const [progress, setProgress] = useState<AzureProgress | null>(null);
+  const [reading, setReading] = useState(false);
+  const [stopped, setStopped] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [removed, setRemoved] = useState<string | null>(null);
+  const [error, setError] = useState<{ what: string; details: string } | null>(
+    null,
+  );
+  const brainId = brain.id;
+
+  useEffect(() => {
+    let live = true;
+    const load = () =>
+      api()
+        .invoke('brain:azure:status', brainId)
+        .then(
+          (s) => {
+            if (!live) return;
+            setStatus(s);
+            setLoadError(null);
+            setProgress(s.reading);
+          },
+          (e) => live && setLoadError(errorMessage(e)),
+        );
+    void load();
+    const offProgress = api().on('brain:azure:progress', (e) => {
+      if (e.id !== brainId) return;
+      setProgress(e.progress);
+      // A read ended (the button's or the daily one): its result is the brain's last read now.
+      if (!e.progress) void load();
+    });
+    const offChanged = api().on('brain:changed', (e) => {
+      if (e.brainId === brainId) void load();
+    });
+    return () => {
+      live = false;
+      offProgress();
+      offChanged();
+    };
+  }, [brainId, loadTry]);
+
+  if (loadError && !status)
+    return (
+      <Failed
+        what="The Azure environments could not be read."
+        details={loadError}
+        onRetry={() => setLoadTry((n) => n + 1)}
+      />
+    );
+  if (!status) return null;
+
+  const heading = <div className="brain-azure-head">Azure</div>;
+  if (status.az !== 'ok')
+    return (
+      <section className="brain-azure small" aria-label="Azure">
+        {heading}
+        <div className="row">
+          <span>
+            {status.az === 'missing'
+              ? 'Azure CLI is not installed on this computer.'
+              : 'You are not signed in to Azure.'}
+          </span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => go({ kind: 'settings', section: 'user-computer' })}
+          >
+            Open setup
+          </button>
+        </div>
+      </section>
+    );
+
+  const keeper = isMember(brain) ? brain.keeper!.name : null;
+  const readOnly = brain.archived || keeper !== null;
+  const environments = status.config.environments;
+  const last = status.last;
+  const busyReading = reading || progress !== null;
+
+  const save = async (config: AzureConfig, removedSlug: string | null) => {
+    if (busy || !AzureConfigSchema.safeParse(config).success) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setStatus(await api().invoke('brain:azure:save', brainId, config));
+      trackAzure('azure-save');
+      setAdding(false);
+      setRemoved(removedSlug);
+    } catch (e) {
+      setError({
+        what: 'The environments could not be saved.',
+        details: errorMessage(e),
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const readNow = async () => {
+    setReading(true);
+    setStopped(false);
+    setError(null);
+    trackAzure('azure-read');
+    try {
+      const r = await api().invoke('brain:azure:read', brainId);
+      // A stopped read answers not ok with no problem and is not kept as the last read.
+      if (!r.ok && !r.problem) setStopped(true);
+    } catch (e) {
+      setError({ what: 'The read did not start.', details: errorMessage(e) });
+    } finally {
+      setReading(false);
+    }
+  };
+  const stop = () => {
+    trackAzure('azure-stop');
+    void api()
+      .invoke('brain:azure:stop', brainId)
+      .catch(() => undefined);
+  };
+
+  return (
+    <section className="brain-azure small" aria-label="Azure">
+      {heading}
+      {status.account && <div>Signed in as {status.account}</div>}
+      {environments.length === 0 ? (
+        <div className="muted">No environments yet.</div>
+      ) : (
+        <ul className="brain-azure-envs" aria-label="Azure environments">
+          {environments.map((env, i) => (
+            <EnvironmentRow
+              key={env.name}
+              env={env}
+              result={
+                last?.environments.find((r) => r.name === env.name) ?? null
+              }
+              at={last?.at ?? null}
+              readOnly={readOnly}
+              busy={busy || busyReading}
+              onRemove={() =>
+                void save(
+                  { environments: environments.filter((_, j) => j !== i) },
+                  environmentSlug(env.name),
+                )
+              }
+            />
+          ))}
+        </ul>
+      )}
+      <div className="muted">{NOTE}</div>
+      {removed && (
+        <div className="muted">
+          Its files stay in the brain until you delete the folder {AZURE_DIR}/
+          {removed}.
+        </div>
+      )}
+      {brain.archived ? (
+        <div className="muted">
+          Restore the brain to change or read its environments.
+        </div>
+      ) : keeper ? (
+        <div className="muted">
+          {keeper}, who keeps this brain, chooses its environments.
+        </div>
+      ) : null}
+      {adding ? (
+        <AddEnvironment
+          brainId={brainId}
+          existing={environments}
+          busy={busy}
+          onSave={(env) =>
+            void save({ environments: [...environments, env] }, null)
+          }
+          onCancel={() => setAdding(false)}
+        />
+      ) : null}
+      {busyReading && <ReadProgress progress={progress} />}
+      {stopped && !busyReading && (
+        <div className="muted">Stopped. Nothing was written.</div>
+      )}
+      {last && !busyReading && <LastRead last={last} />}
+      {error && <Failed what={error.what} details={error.details} />}
+      <div className="actions actions-start">
+        {busyReading ? (
+          <button type="button" className="btn btn-sm" onClick={stop}>
+            Stop
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={brain.archived || environments.length === 0}
+            onClick={() => void readNow()}
+          >
+            Read now
+          </button>
+        )}
+        {!readOnly && !adding && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={busy}
+            onClick={() => setAdding(true)}
+          >
+            Add environment
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
