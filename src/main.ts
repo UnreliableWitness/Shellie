@@ -2271,6 +2271,10 @@ async function boot(): Promise<void> {
     revealMain(win);
     booting = false;
     splashWin = null;
+    // The setup check runs once the window shows, never in the way of the boot; a failure only reaches the log.
+    void handlers['setup:check']().catch((e: unknown) =>
+      console.error('[setup] the check at launch failed', e),
+    );
     void reporter.fadeOut().then(() => reporter.close());
     telemetry.event(
       'app.started',

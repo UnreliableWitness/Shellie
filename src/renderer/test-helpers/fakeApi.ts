@@ -249,6 +249,22 @@ const defaults: FakeHandlers = {
       shell: true,
     },
   }),
+  'setup:check': () => ({
+    checkedAt: '2026-10-22T10:00:00.000Z',
+    checks: [
+      { id: 'git', state: 'ok', detail: '2.45.0', needed: false },
+      {
+        id: 'git-identity',
+        state: 'ok',
+        detail: 'Ann <ann@example.com>',
+        needed: false,
+      },
+      { id: 'claude', state: 'ok', detail: '2.1.307', needed: false },
+      { id: 'opencode', state: 'missing', detail: null, needed: false },
+      { id: 'copilot', state: 'missing', detail: null, needed: false },
+      { id: 'node', state: 'ok', detail: 'Node 22.0.0', needed: false },
+    ],
+  }),
   'agents:detect': () => ({
     checkedAt: '2026-10-22T10:00:00.000Z',
     agents: {

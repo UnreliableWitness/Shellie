@@ -109,6 +109,7 @@ import type {
   TaskUsage,
 } from './usage';
 import type { AgentId, AgentsDetected } from './agents';
+import type { SetupReport } from './setup';
 import type { RepoInspection } from './repoInspection';
 import type { EditorChoice, EditorId, EditorOptions } from './editors';
 import type { RendererTelemetry } from './telemetry';
@@ -155,6 +156,8 @@ export type Channels = {
   'repos:pickFolder': { args: []; result: string | null };
   /** The agent CLIs on this machine; cached per launch unless `force`. */
   'agents:detect': { args: [force?: boolean]; result: AgentsDetected };
+  /** The setup check: the cached report, or a fresh one with `force` (or when there is none). */
+  'setup:check': { args: [force?: boolean]; result: SetupReport };
   /** OpenCode's `provider/model` ids from `opencode models` (no model call); cached per launch; null when it cannot be read. */
   'agents:opencodeModels': { args: []; result: string[] | null };
   /** The repo's config with its overrides on top; `sources` per key, `file` the values the file alone gives. */
@@ -1334,6 +1337,8 @@ export type Events = {
   'tasks:changed': TaskView[];
   'repos:changed': Repo[];
   'connections:changed': Connection[];
+  /** The setup check ran or one line was probed again. */
+  'setup:changed': SetupReport;
   'secrets:changed': null;
   'usage:changed': { taskId: string };
   'time:changed': { taskId: string };

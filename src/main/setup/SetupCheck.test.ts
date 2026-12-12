@@ -1,0 +1,270 @@
+import { describe, expect, it } from 'vitest';
+import type { AgentsDetected } from '../../shared/agents';
+import type { SetupReport } from '../../shared/setup';
+import type { Platform } from '../platform/Platform';
+import { createSetupCheck, type SetupCheckDeps } from './SetupCheck';
+
+const HOUR = 3600_000;
+
+function detected(found: Partial<Record<string, string>>): AgentsDetected {
+  const a = (id: string) => ({
+    found: id in found,
+    version: found[id] ?? null,
+    path: id in found ? `/bin/${id}` : null,
+  });
+  return {
+    checkedAt: 'x',
+    agents: {
+      claude: a('claude'),
+      copilot: a('copilot'),
+      opencode: a('opencode'),
+    },
+    shell: { label: 'zsh' },
+  };
+}
+
+function setup(
+  o: Partial<SetupCheckDeps> = {},
+  replies: Record<string, string | 'throw' | 'hang'> = {},
+) {
+  const calls: string[] = [];
+  const events: Record<string, boolean | number>[] = [];
+  const changed: SetupReport[] = [];
+  let t = 1_000_000;
+  const d: SetupCheckDeps = {
+    platform: {
+      toolCommand: (name: string, args: string[]) => ({
+        command: 'tool',
+        args: [name, ...args],
+      }),
+    } as unknown as Platform,
+    run: async (cmd) => {
+      const key = [cmd.command, ...cmd.args].join(' ');
+      calls.push(key);
+      const r = replies[key];
+      if (r === 'throw') throw new Error('boom');
+      return { code: 0, stdout: r ?? '' };
+    },
+    findGit: () => '/usr/bin/git',
+    readFile: async () => null,
+    home: '/home/x',
+    detect: async () => detected({ claude: '2.1.0' }),
+    connections: () => [],
+    verify: async () => undefined,
+    now: () => t,
+    onChanged: (r) => changed.push(r),
+    event: (_n, p) => events.push(p),
+    ...o,
+  };
+  const defaults: Record<string, string> = {
+    '/usr/bin/git --version': 'git version 2.39.0',
+    '/usr/bin/git config --global --get user.name': 'Ann',
+    '/usr/bin/git config --global --get user.email': 'a@b.c',
+    'tool node --version': 'v20.1.0',
+    'tool npm --version': '10.0.0',
+    'tool claude auth status': '{"loggedIn":true,"email":"me@x.y"}',
+  };
+  for (const [k, v] of Object.entries(defaults)) replies[k] ??= v;
+  return {
+    svc: createSetupCheck(d),
+    calls,
+    events,
+    changed,
+    d,
+    advance: (ms: number) => (t += ms),
+  };
+}
+
+const ids = (r: SetupReport) => r.checks.map((c) => c.id);
+const state = (r: SetupReport, id: string) =>
+  r.checks.find((c) => c.id === id)?.state;
+
+describe('createSetupCheck', () => {
+  it('runs every probe and orders the report', async () => {
+    const { svc } = setup({
+      connections: () => [{ id: 'c1', name: 'Org', project: 'P' }],
+    });
+    const r = await svc.check();
+    expect(ids(r)).toEqual([
+      'git',
+      'git-identity',
+      'claude',
+      'opencode',
+      'copilot',
+      'node',
+      'ado:c1',
+    ]);
+    expect(r.checks.find((c) => c.id === 'claude')).toMatchObject({
+      state: 'ok',
+      detail: 'me@x.y',
+    });
+    expect(state(r, 'opencode')).toBe('missing');
+    expect(r.checks.find((c) => c.id === 'ado:c1')).toMatchObject({
+      state: 'ok',
+      detail: 'Org/P',
+      needed: false,
+    });
+  });
+
+  it('uses the version when sign-in has no detail', async () => {
+    const { svc } = setup(
+      {},
+      { 'tool claude auth status': '{"loggedIn":true}' },
+    );
+    expect(
+      (await svc.check()).checks.find((c) => c.id === 'claude')?.detail,
+    ).toBe('2.1.0');
+  });
+
+  it('gives unknown for the id of a probe that rejects, and only that id', async () => {
+    const { svc } = setup({
+      detect: async () => detected({ copilot: '1.0', claude: '2.1.0' }),
+      readFile: async () => {
+        throw new Error('EACCES');
+      },
+    });
+    const r = await svc.check();
+    expect(state(r, 'copilot')).toBe('unknown');
+    expect(state(r, 'claude')).toBe('ok');
+    expect(state(r, 'git')).toBe('ok');
+  });
+
+  it('gives unknown for every agent when detect rejects', async () => {
+    const { svc } = setup({
+      detect: async () => {
+        throw new Error('x');
+      },
+    });
+    const r = await svc.check();
+    expect(['claude', 'opencode', 'copilot'].map((i) => state(r, i))).toEqual([
+      'unknown',
+      'unknown',
+      'unknown',
+    ]);
+  });
+
+  it('caches, and probes again on force', async () => {
+    const { svc, calls } = setup();
+    await svc.check();
+    const n = calls.length;
+    await svc.check();
+    expect(calls.length).toBe(n);
+    await svc.check(true);
+    expect(calls.length).toBe(n * 2);
+  });
+
+  it('shares one run between concurrent calls', async () => {
+    const { svc, calls } = setup();
+    const [a, b] = await Promise.all([svc.check(), svc.check(true)]);
+    expect(a).toBe(b);
+    const n = calls.length;
+    await svc.check();
+    expect(calls.length).toBe(n);
+    expect(calls.filter((c) => c.endsWith('git --version')).length).toBe(1);
+  });
+
+  it('background does nothing under 24 h and probes after', async () => {
+    const { svc, calls, advance } = setup();
+    await svc.background();
+    const n = calls.length;
+    expect(n).toBeGreaterThan(0);
+    advance(23 * HOUR);
+    await svc.background();
+    expect(calls.length).toBe(n);
+    advance(2 * HOUR);
+    await svc.background();
+    expect(calls.length).toBe(n * 2);
+  });
+
+  it('background never rejects', async () => {
+    const { svc } = setup({
+      connections: () => {
+        throw new Error('x');
+      },
+    });
+    await expect(svc.background()).resolves.toBeUndefined();
+  });
+
+  it('maps connection failures: refused on 401/403, unreachable otherwise', async () => {
+    const verify = async (id: string) => {
+      if (id === 'a') throw Object.assign(new Error('no'), { status: 401 });
+      if (id === 'b') throw Object.assign(new Error('no'), { status: 403 });
+      if (id === 'c') throw new Error('ENOTFOUND');
+    };
+    const { svc } = setup({
+      verify,
+      connections: () =>
+        ['a', 'b', 'c', 'd'].map((id) => ({ id, name: id, project: 'P' })),
+    });
+    const r = await svc.check();
+    expect(['a', 'b', 'c', 'd'].map((i) => state(r, `ado:${i}`))).toEqual([
+      'refused',
+      'refused',
+      'unreachable',
+      'ok',
+    ]);
+  });
+
+  it('leaves git-identity out when git is missing', async () => {
+    const { svc, calls } = setup({ findGit: () => null });
+    const r = await svc.check();
+    expect(state(r, 'git')).toBe('missing');
+    expect(ids(r)).not.toContain('git-identity');
+    expect(calls.some((c) => c.includes('config'))).toBe(false);
+  });
+
+  it('marks needed through withNeeded', async () => {
+    const { svc } = setup({ findGit: () => null });
+    const r = await svc.check();
+    expect(r.checks.find((c) => c.id === 'git')?.needed).toBe(true);
+  });
+
+  it('recheck replaces only that line and fires onChanged', async () => {
+    let gitFound: string | null = null;
+    const { svc, changed } = setup({ findGit: () => gitFound });
+    const first = await svc.check();
+    expect(state(first, 'git')).toBe('missing');
+    gitFound = '/usr/bin/git';
+    const r = await svc.recheck('git');
+    expect(state(r, 'git')).toBe('ok');
+    expect(state(r, 'node')).toBe('ok');
+    expect(changed).toEqual([first, r]);
+    expect(await svc.check()).toBe(r);
+  });
+
+  it('recheck of git-identity and an ado line', async () => {
+    const { svc } = setup({
+      connections: () => [{ id: 'c1', name: 'Org', project: 'P' }],
+    });
+    await svc.check();
+    const r = await svc.recheck('ado:c1');
+    expect(state(r, 'ado:c1')).toBe('ok');
+    expect(state(await svc.recheck('git-identity'), 'git-identity')).toBe('ok');
+  });
+
+  it('sends telemetry without any string', async () => {
+    const { svc, events } = setup({
+      detect: async () => detected({}),
+      verify: async () => {
+        throw Object.assign(new Error('x'), { status: 401 });
+      },
+      connections: () => [{ id: 'c1', name: 'Org', project: 'P' }],
+    });
+    await svc.check();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toEqual({
+      git: true,
+      gitIdentity: true,
+      claude: false,
+      opencode: false,
+      copilot: false,
+      node: true,
+      needed: 1,
+      optional: 1,
+      connections: 1,
+      connectionsRefused: 1,
+    });
+    for (const v of Object.values(events[0]))
+      expect(typeof v).not.toBe('string');
+  });
+});
