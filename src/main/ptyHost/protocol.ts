@@ -1,23 +1,10 @@
 /**
- * The messages between main and the pty host (a utility process that starts terminals and headless jobs, #271).
- * On Windows, ConPTY's connect and libuv's spawn both call CreateProcessW synchronously, which can take over a second
+ * The messages between main and the pty host (a utility process that runs headless jobs, #271; terminals live in the
+ * terminal host). On Windows, libuv's spawn calls CreateProcessW synchronously, which can take over a second
  * (on-access scanning of a large executable); in the host that blocks the host, not main.
- * `n` numbers one spawn or run: a terminal id is reused by a restart while the old process may still be exiting.
+ * `n` numbers one run.
  */
 export type ToHost =
-  | {
-      t: 'spawn';
-      n: number;
-      file: string;
-      args: string[];
-      cols: number;
-      rows: number;
-      cwd: string;
-      env: Record<string, string>;
-    }
-  | { t: 'write'; n: number; data: string }
-  | { t: 'resize'; n: number; cols: number; rows: number }
-  | { t: 'kill'; n: number }
   | {
       t: 'run';
       n: number;
@@ -35,10 +22,6 @@ export type ToHost =
   | { t: 'cancelRun'; n: number };
 
 export type FromHost =
-  | { t: 'spawned'; n: number; pid: number }
-  | { t: 'spawnError'; n: number; message: string }
-  | { t: 'data'; n: number; data: string }
-  | { t: 'exit'; n: number; exitCode: unknown }
   /** Lines a run printed since the last batch, for a run that asked (`lines`); always before its `ran` or `runError`. */
   | { t: 'runLines'; n: number; lines: string[] }
   | { t: 'ran'; n: number; stdout: string }

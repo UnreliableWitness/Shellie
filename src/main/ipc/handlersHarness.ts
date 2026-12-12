@@ -36,8 +36,8 @@ import {
   commitFile,
   makeRepo,
 } from '../test-helpers/gitRepo';
-import { inProcessPtyHost } from '../test-helpers/ptyHost';
 import { echoCmd, failCmd, testPlatform } from '../test-helpers/shell';
+import { tempTerminalHosts } from '../test-helpers/terminalHost';
 import { createHandlers, type Services } from './handlers';
 
 export type Finished = Extract<SetupEvent, { type: 'finished' }>;
@@ -53,11 +53,15 @@ export const servers: AdoServer[] = [];
 
 export const connDirs: string[] = [];
 
+/** The terminal hosts the harness's TerminalManagers run on. */
+export const terminalHosts = tempTerminalHosts();
+
 afterAll(async () => {
   await Promise.all(servers.map((v) => v.close()));
   await Promise.all(
     allTerminals.flatMap((t) => t.ids().map((id) => t.kill(id))),
   );
+  await terminalHosts.stopAll();
   for (const d of connDirs) rmSync(d, { recursive: true, force: true });
   cleanupTempRepos();
 });
@@ -112,7 +116,7 @@ export async function harness(
           ? base.shellCommand(apm.fail ? failCmd(7) : echoCmd(c))
           : base.shellCommand(c),
   };
-  const terminals = new TerminalManager(inProcessPtyHost());
+  const terminals = new TerminalManager(terminalHosts.client());
   allTerminals.push(terminals);
   const usageDir = mkdtempSync(path.join(os.tmpdir(), 'shellie-usage-'));
   connDirs.push(usageDir);
