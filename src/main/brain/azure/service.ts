@@ -1,7 +1,9 @@
 import type { Brain } from '../../../shared/brain';
 import {
   AzureConfigSchema,
+  isSubscriptionId,
   problemWords,
+  TWO_IN_ONE_FOLDER,
   type AzureConfig,
   type AzureEnvironmentResult,
   type AzureProgress,
@@ -37,7 +39,10 @@ const ARCHIVED =
   'This brain is archived; restore it in Settings › Project › Brains first';
 const NO_ENVIRONMENTS = 'This brain has no Azure environments yet';
 const BAD_CONFIG =
-  'Each environment needs a name, a subscription and at least one resource group.';
+  'Each environment needs a name, a subscription and at least one resource group, each a name Azure allows.';
+const NOT_A_SUBSCRIPTION = 'That is not an Azure subscription id';
+/** A read the person stopped is not started again by the daily read for this long. */
+const STOPPED_HOLD_MS = 60 * 60 * 1000;
 
 export type BrainAzureDeps = {
   brains: Pick<BrainStore, 'get' | 'patch'>;
@@ -70,13 +75,17 @@ export function trimResult(r: AzureReadResult): AzureReadResult {
   };
 }
 
-/** A config the section sent, checked; the words of what is wrong otherwise. */
+/**
+ * A config the section sent, checked; fixed words of what is wrong otherwise, the shape first. Never a value: an
+ * error's message may reach telemetry.
+ */
 function checkConfig(input: unknown): AzureConfig {
   const parsed = AzureConfigSchema.safeParse(input);
   if (parsed.success) return parsed.data;
-  // The schema's own rule (two environments, one folder) is in plain words already; the rest is the shape.
-  const custom = parsed.error.issues.find((i) => i.code === 'custom');
-  throw new Error(custom?.message ?? BAD_CONFIG);
+  const shape = parsed.error.issues.some(
+    (i) => i.message !== TWO_IN_ONE_FOLDER,
+  );
+  throw new Error(shape ? BAD_CONFIG : TWO_IN_ONE_FOLDER);
 }
 
 /** An `az` failure in plain words, for the section's choices. */
@@ -96,6 +105,8 @@ export function createBrainAzure(d: BrainAzureDeps) {
   const reads = new Map<string, Promise<AzureReadResult | null>>();
   const controllers = new Map<string, AbortController>();
   const progress = new Map<string, AzureProgress>();
+  // brain id -> when the person last stopped its read (this app run).
+  const stoppedAt = new Map<string, number>();
   let account: {
     at: number;
     value: Promise<Pick<AzureStatus, 'az' | 'account'>>;
@@ -146,6 +157,8 @@ export function createBrainAzure(d: BrainAzureDeps) {
 
   const choices = async (id: string, subscriptionId: string | null) => {
     brainOf(id);
+    if (subscriptionId !== null && !isSubscriptionId(subscriptionId))
+      throw new Error(NOT_A_SUBSCRIPTION);
     try {
       const [subscriptions, groups] = await Promise.all([
         azSubscriptions(d.run),
@@ -185,20 +198,29 @@ export function createBrainAzure(d: BrainAzureDeps) {
     return status(id);
   };
 
+  /** The stopped result: nothing was written, and nothing is kept as the last read. */
+  const stoppedResult = (id: string, at: string): AzureReadResult => {
+    stoppedAt.set(id, now().getTime());
+    return { ok: false, problem: null, at, environments: [], committed: false };
+  };
+
   /** One read; null when the brain has no environments (nothing asked of `az`). */
   const run = async (
     id: string,
     by: AzureReadBy,
   ): Promise<AzureReadResult | null> => {
     const b = live(id);
-    const config = await readAzureConfig(b.path);
-    if (config.environments.length === 0) return null;
+    // Before the first await: a stop during the config read is not lost.
     const controller = new AbortController();
     controllers.set(id, controller);
     const started = Date.now();
     const at = now().toISOString();
     let result: AzureReadResult;
     try {
+      const config = await readAzureConfig(b.path);
+      if (controller.signal.aborted) return stoppedResult(id, at);
+      if (config.environments.length === 0) return null;
+      stoppedAt.delete(id);
       result = await read({
         run: d.run,
         git: d.git,
@@ -212,11 +234,15 @@ export function createBrainAzure(d: BrainAzureDeps) {
         },
       });
     } catch (e) {
-      if (!controller.signal.aborted) throw e;
-      // Stopped: nothing was written, and nothing is kept as the last read.
-      return {
+      if (controller.signal.aborted) return stoppedResult(id, at);
+      // Not its own error's words: they may be raw az output. Kept as a failed read, so the hour's wait applies.
+      console.error(
+        '[brain] Azure read failed',
+        e instanceof Error ? e.name : '',
+      );
+      result = {
         ok: false,
-        problem: null,
+        problem: 'failed',
         at,
         environments: [],
         committed: false,
@@ -261,8 +287,13 @@ export function createBrainAzure(d: BrainAzureDeps) {
       if (!r) throw new Error(NO_ENVIRONMENTS);
       return r;
     },
-    /** The daily read (scheduler): null when the brain has no environments. */
-    pass: (id: string) => pass(id, 'scheduler'),
+    /** The daily read (scheduler): null when the brain has no environments, or a read of it was stopped within the hour. */
+    pass: async (id: string) => {
+      const stopped = stoppedAt.get(id);
+      if (stopped !== undefined && now().getTime() - stopped < STOPPED_HOLD_MS)
+        return null;
+      return pass(id, 'scheduler');
+    },
     stop: (id: string) => {
       controllers.get(id)?.abort();
     },

@@ -233,7 +233,7 @@ describe('brain handlers', () => {
   describe('Azure', () => {
     const env = {
       name: 'dev',
-      subscriptionId: 's1',
+      subscriptionId: '11111111-2222-3333-4444-555555555555',
       subscriptionName: 'Sub',
       resourceGroups: ['rg-app'],
     };
@@ -351,6 +351,83 @@ describe('brain handlers', () => {
       expect(brains.get(v.id)?.azureLast).toBeNull();
     });
 
+    it('a brain file with a poisoned group reads as no environments: no read, no az', async () => {
+      const read = vi.fn();
+      const ha = azure(read);
+      const v = await h['brain:create'](NEW);
+      for (const group of ['x&calc', '-x']) {
+        await fs.mkdir(path.join(v.path, 'brain'), { recursive: true });
+        await fs.writeFile(
+          path.join(v.path, 'brain', 'azure.json'),
+          JSON.stringify({
+            environments: [{ ...env, resourceGroups: [group] }],
+          }),
+        );
+        await expect(ha['brain:azure:read'](v.id)).rejects.toThrow(
+          'no Azure environments',
+        );
+        expect((await ha['brain:azure:status'](v.id)).config).toEqual({
+          environments: [],
+        });
+      }
+      expect(read).not.toHaveBeenCalled();
+    });
+
+    it('choices refuses a subscription id that is not a GUID, without running az', async () => {
+      const ha = azure(vi.fn());
+      const v = await h['brain:create'](NEW);
+      await expect(
+        ha['brain:azure:choices'](v.id, 's1 & calc'),
+      ).rejects.toThrow('not an Azure subscription id');
+      await expect(ha['brain:azure:choices'](v.id, '--help')).rejects.toThrow();
+      expect(azCalls).toEqual([]);
+    });
+
+    it('a stop during the config read is not lost, and the daily read leaves the brain alone for an hour', async () => {
+      const read = vi.fn();
+      const svc = createBrainAzure({
+        brains,
+        git,
+        run: async () => ({ code: 0, stdout: '{}', stderr: '' }),
+        read,
+        jobRunning: () => false,
+        changed: () => undefined,
+        progress: () => undefined,
+        event: deps.event,
+      });
+      const v = await h['brain:create'](NEW);
+      await svc.save(v.id, { environments: [env] });
+      const p = svc.read(v.id);
+      svc.stop(v.id);
+      expect(await p).toMatchObject({ ok: false, problem: null });
+      expect(read).not.toHaveBeenCalled();
+      expect(brains.get(v.id)?.azureLast).toBeNull();
+      expect(await svc.pass(v.id)).toBeNull();
+      expect(read).not.toHaveBeenCalled();
+    });
+
+    it('a read that throws is kept as a failed read and counted', async () => {
+      const ha = azure(
+        vi.fn(async () => {
+          throw new Error('ERROR: rg-app secret words');
+        }),
+      );
+      const v = await h['brain:create'](NEW);
+      await ha['brain:azure:save'](v.id, { environments: [env] });
+      expect(await ha['brain:azure:read'](v.id)).toMatchObject({
+        ok: false,
+        problem: 'failed',
+      });
+      expect(brains.get(v.id)?.azureLast).toMatchObject({
+        ok: false,
+        problem: 'failed',
+      });
+      expect(events).toContainEqual([
+        'brain.azure.read',
+        expect.objectContaining({ ok: false, problem: 'failed' }),
+      ]);
+    });
+
     it('refuses a read without environments', async () => {
       const read = vi.fn();
       const ha = azure(read);
@@ -369,13 +446,42 @@ describe('brain handlers', () => {
           environments: [{ ...env, resourceGroups: [] }],
         }),
       ).rejects.toThrow(
-        'Each environment needs a name, a subscription and at least one resource group.',
+        'Each environment needs a name, a subscription and at least one resource group, each a name Azure allows.',
       );
+      // Never a name in the words (an IPC error's message reaches telemetry), the shape before the folders.
+      for (const config of [
+        { environments: [env, { ...env, name: 'DEV' }] },
+        {
+          environments: [
+            env,
+            { ...env, name: 'DEV', resourceGroups: ['x&calc'] },
+          ],
+        },
+      ]) {
+        const e = (await ha['brain:azure:save'](v.id, config).catch(
+          (x: unknown) => x,
+        )) as Error;
+        expect(e.message).not.toMatch(/dev|rg-app|calc/i);
+      }
       await expect(
         ha['brain:azure:save'](v.id, {
           environments: [env, { ...env, name: 'DEV' }],
         }),
-      ).rejects.toThrow('Two environments would share the folder "dev".');
+      ).rejects.toThrow(
+        'Two environments would share one folder; give them different names.',
+      );
+      // Names a shell could read as its own, or as a flag, are refused.
+      for (const group of ['x&calc', '-x', 'x|y', 'rg.'])
+        await expect(
+          ha['brain:azure:save'](v.id, {
+            environments: [{ ...env, resourceGroups: [group] }],
+          }),
+        ).rejects.toThrow('a name Azure allows');
+      await expect(
+        ha['brain:azure:save'](v.id, {
+          environments: [{ ...env, subscriptionId: 's1&calc' }],
+        }),
+      ).rejects.toThrow('a name Azure allows');
       expect(
         await fs
           .stat(path.join(v.path, 'brain', 'azure.json'))

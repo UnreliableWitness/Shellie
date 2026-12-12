@@ -1064,7 +1064,7 @@ export function createHandlers(s: Services): Handlers {
   const patchTask = (id: string, patch: Partial<Task>) =>
     mutateTask(id, (t) => Object.assign(t, patch));
 
-  const brain = s.brain ?? {
+  const brain: NonNullable<Services['brain']> = s.brain ?? {
     store: new BrainStore(path.join(s.usageDir, 'brains.json')),
     home: new BrainHomeStore(
       path.join(s.usageDir, 'brain-home.json'),
@@ -1158,7 +1158,7 @@ export function createHandlers(s: Services): Handlers {
     asks: brain.asks,
     askThreads: brain.askThreads,
     takePendingJoin: brain.takePendingJoin,
-    azure: 'azure' in brain ? brain.azure : undefined,
+    azure: brain.azure,
   });
   /**
    * The brain a new task's summary names: by the work item's project when it is known, else the connection's

@@ -14,7 +14,7 @@ const config = {
   environments: [
     {
       name: 'dev',
-      subscriptionId: 'sub-1',
+      subscriptionId: '11111111-2222-3333-4444-555555555555',
       subscriptionName: 'Dev subscription',
       resourceGroups: ['rg-a', 'rg-b'],
     },

@@ -594,4 +594,45 @@ describe('the one-time picture pass', () => {
     expect(azurePass.mock.calls.map((c) => c[0])).toContain('fails');
     stop();
   });
+
+  it('reads Azure for a brain whose last read has an unreadable time, and a last read of the wrong shape reads as none', async () => {
+    expect(
+      brain({ azureLast: { ok: 'yes' } as unknown as Brain['azureLast'] })
+        .azureLast,
+    ).toBeNull();
+    const azurePass = vi.fn(async (_id: string) => ({ ok: true }));
+    const stop = startBrainScheduler({
+      brains: () => [
+        brain({
+          id: 'odd',
+          azureLast: {
+            ok: true,
+            problem: null,
+            at: 'not a time',
+            environments: [],
+            committed: false,
+          },
+        }),
+      ],
+      refresh: vi.fn(async () => undefined),
+      digest: vi.fn(),
+      running: () => false,
+      picturePass: async () => undefined,
+      passRunning: () => false,
+      bookPass: async () => undefined,
+      bookPassRunning: () => false,
+      readsPass: async () => undefined,
+      readsPassRunning: () => false,
+      tidyPass: async () => undefined,
+      tidyPassRunning: () => false,
+      azurePass,
+      azurePassRunning: () => false,
+      automatic: () => true,
+      tick: 1000,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(azurePass).toHaveBeenCalledWith('odd');
+    stop();
+  });
 });

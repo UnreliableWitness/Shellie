@@ -70,6 +70,10 @@ function problemOf(stderr: string): AzureProblem {
   return 'failed';
 }
 
+/**
+ * A failed `az` call. Its message is raw `az` output (it can hold subscription, group and resource names): never log
+ * it, and never rethrow it across IPC as it is (an IPC error's message reaches telemetry); use `problem`.
+ */
 export class AzError extends Error {
   problem: AzureProblem;
   constructor(code: number, stderr: string) {
@@ -79,11 +83,43 @@ export class AzError extends Error {
   }
 }
 
+/** Said instead of the argument itself, which is never repeated. */
+export const UNSAFE_ARGUMENT =
+  'a name holds characters Shellie will not pass to az';
+/**
+ * Characters a shell would read as its own: on Windows `az` is `az.cmd`, and cmd.exe parses `& | < > ^ %` and quotes
+ * in its arguments again. Spaces, parentheses, `/ ? = . : _ -` stay allowed (real resource ids have them).
+ */
+// eslint-disable-next-line no-control-regex -- CR and LF on purpose
+const SHELL_CHARS = /[&|<>^%"'`$!;\r\n]/;
+const FLAG = /^--[a-z][a-z-]*$/;
+
+/**
+ * Whether every argument is safe to hand to `az`: no shell characters anywhere, a flag only where a flag goes, and no
+ * value after a flag that starts with `-` (it would be read as another flag). Every flag Shellie passes takes a value.
+ */
+export function safeArgs(args: readonly string[]): boolean {
+  let value = false;
+  for (const a of args) {
+    if (SHELL_CHARS.test(a)) return false;
+    if (value) {
+      if (a.startsWith('-')) return false;
+      value = false;
+    } else if (a.startsWith('-')) {
+      if (!FLAG.test(a)) return false;
+      value = true;
+    }
+  }
+  return true;
+}
+
 async function json(
   run: AzRun,
   args: string[],
   signal?: AbortSignal,
 ): Promise<unknown> {
+  // Names and ids come from a brain's file and from Azure itself: none is trusted on a command line.
+  if (!safeArgs(args)) throw new AzError(-1, UNSAFE_ARGUMENT);
   const r = await run(args, signal);
   if (r.code !== 0) throw new AzError(r.code, r.stderr);
   try {

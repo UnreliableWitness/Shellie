@@ -5,6 +5,7 @@ import type { Platform } from '../../platform/Platform';
 import {
   AzError,
   READ_ONLY_VERBS,
+  UNSAFE_ARGUMENT,
   azAccount,
   azGet,
   azGroups,
@@ -138,6 +139,48 @@ describe('az read calls', () => {
     expect(r).toEqual([
       { principalId: 'p', principalType: 'User', role: 'Reader', scope: '/s' },
     ]);
+  });
+});
+
+describe('arguments a shell could read', () => {
+  const base =
+    '/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg/providers/Microsoft.Web/sites/';
+  it('never runs az with a shell character in an id, and says so without the id', async () => {
+    for (const bad of [
+      'a&calc',
+      'a|b',
+      'a%PATH%',
+      'a^b',
+      'a"b',
+      "a'b",
+      'a`b',
+      'a$b',
+      'a!b',
+      'a;b',
+      'a\nb',
+      'a<b',
+    ]) {
+      const f = fake({});
+      const e = await azShow(f.run, `${base}${bad}`).catch((x: unknown) => x);
+      expect(f.calls).toEqual([]);
+      expect(e).toBeInstanceOf(AzError);
+      expect((e as AzError).problem).toBe('failed');
+      expect((e as AzError).message).toBe(UNSAFE_ARGUMENT);
+    }
+  });
+  it('never passes a value that starts with a dash', async () => {
+    const f = fake([]);
+    await expect(azGroups(f.run, '--help')).rejects.toThrow(UNSAFE_ARGUMENT);
+    await expect(azRoleAssignments(f.run, '-x')).rejects.toThrow(
+      UNSAFE_ARGUMENT,
+    );
+    expect(f.calls).toEqual([]);
+  });
+  it('passes an id with spaces and parentheses', async () => {
+    const f = fake({});
+    const id = `${base}Application Insights Smart Detection (prod)`;
+    await azShow(f.run, id);
+    expect(f.calls).toEqual([['resource', 'show', '--ids', id]]);
   });
 });
 

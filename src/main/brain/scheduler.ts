@@ -181,7 +181,8 @@ export function startBrainScheduler(d: {
           .finally(() => tidying.delete(b.id));
       }
       const azure = d.azurePass;
-      const azureLast = b.azureLast ? Date.parse(b.azureLast.at) : 0;
+      // An `at` that does not read counts as never read.
+      const azureLast = (b.azureLast && Date.parse(b.azureLast.at)) || 0;
       const azureFailed = azureFailedAt.get(b.id);
       if (
         !launch &&
