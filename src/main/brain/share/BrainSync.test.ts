@@ -337,7 +337,7 @@ describe('BrainSync', () => {
       status: 'held',
       heldFile: 'sources/s.md',
     });
-    await scrubBrain(git, a, TOKEN);
+    await scrubBrain(git, a, [TOKEN]);
     // The scrub's commit takes the line out, but the first commit still adds it: still held.
     await sync().push('a');
     expect(await serverHead()).toBe(before);
@@ -373,7 +373,7 @@ describe('BrainSync', () => {
     await pushB();
     // Fetched, not merged: as when a scrub lands between a pull's fetch and its merge.
     await git.run(a, ['fetch', '-q', 'origin']);
-    await scrubBrain(git, a, TOKEN);
+    await scrubBrain(git, a, [TOKEN]);
     expect(await sync().squashUnsent('a')).toBe(true);
     await sync().push('a');
     expect(await serverHead()).toBe(await head(a));

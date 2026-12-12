@@ -52,7 +52,7 @@ describe('scrubBrain', () => {
     await commit('Brain: sync');
     await write('wiki/hand.md', 'edited by hand, not committed\n');
 
-    const r = await scrubBrain(git, dir, secret);
+    const r = await scrubBrain(git, dir, [secret]);
     expect(r).toEqual({ files: 4, skipped: 0 });
     expect(await read('sources/2026-11-04-notes.md')).toBe(
       'Use REDACTED here.\n',
@@ -73,7 +73,7 @@ describe('scrubBrain', () => {
     await expect(
       git.run(dir, ['grep', '-F', '-e', secret, 'HEAD', '--', '*.md', '*.txt']),
     ).rejects.toThrow();
-    expect(await scrubBrain(git, dir, secret)).toEqual({
+    expect(await scrubBrain(git, dir, [secret])).toEqual({
       files: 0,
       skipped: 0,
     });
@@ -88,7 +88,7 @@ describe('scrubBrain', () => {
       }),
     );
     await commit('Brain: book');
-    await scrubBrain(git, dir, secret);
+    await scrubBrain(git, dir, [secret]);
     const book = await read('brain/book.json');
     expect(book).not.toContain(secret);
     expect(book).toContain('About REDACTED');
@@ -104,7 +104,7 @@ describe('scrubBrain', () => {
       }),
     );
     await commit('Brain: park conflict');
-    await scrubBrain(git, dir, secret);
+    await scrubBrain(git, dir, [secret]);
     const f = await read('brain/conflicts.json');
     expect(f).not.toContain(secret);
     expect(f).toContain('Ask REDACTED?');
@@ -124,7 +124,7 @@ describe('scrubBrain', () => {
       }),
     );
     await commit('Brain: write');
-    await scrubBrain(git, dir, secret);
+    await scrubBrain(git, dir, [secret]);
     expect(await read('reads/REDACTED.md')).toBe('# About REDACTED\n');
     expect(await read('reads/letters/2026-11-10-x.md')).toBe(
       '---\nread: reads/REDACTED.md\n---\nIt was REDACTED.\n',
@@ -151,7 +151,7 @@ describe('scrubBrain', () => {
     const stale = async () => (await brainReads(dir)).reads[0].stale;
     expect(await stale()).toEqual(['wiki/subject-returns.md']);
 
-    await scrubBrain(git, dir, secret);
+    await scrubBrain(git, dir, [secret]);
     expect(await read('wiki/subject-orders.md')).toContain('REDACTED');
     expect(await stale()).toEqual(['wiki/subject-returns.md']);
     // An update compares from the scrub on: a diff across it would show the value again.
@@ -172,7 +172,7 @@ describe('scrubBrain', () => {
     await write('wiki/h.md', `committed\nhand-added ${secret}\n`);
     await write('wiki/newpage.md', `new page with ${secret}\n`);
     await write('wiki/other.md', 'other, edited by hand\n');
-    expect(await scrubBrain(git, dir, secret)).toEqual({
+    expect(await scrubBrain(git, dir, [secret])).toEqual({
       files: 2,
       skipped: 0,
     });
@@ -205,7 +205,7 @@ describe('scrubBrain', () => {
       captured: { [`${stem}.md`]: { at: 't', sessionId: null } },
     }));
     await commit('Brain: sync');
-    expect(await scrubBrain(git, dir, secret)).toEqual({
+    expect(await scrubBrain(git, dir, [secret])).toEqual({
       files: 5,
       skipped: 0,
     });
@@ -234,7 +234,7 @@ describe('scrubBrain', () => {
       path.join(dir, 'wiki', 'x-REDACTED.md'),
     );
     await commit('Brain: sync');
-    expect(await scrubBrain(git, dir, secret)).toEqual({
+    expect(await scrubBrain(git, dir, [secret])).toEqual({
       files: 2,
       skipped: 0,
     });
@@ -242,14 +242,80 @@ describe('scrubBrain', () => {
     expect(await read('wiki/x-REDACTED-2.md')).toBe('first\n');
     expect((await git.run(dir, ['status', '--porcelain'])).trim()).toBe('');
     await write('sources/big.vtt', `${'a'.repeat(21 * 1024 * 1024)} ${secret}`);
-    expect(await scrubBrain(git, dir, secret)).toEqual({
+    expect(await scrubBrain(git, dir, [secret])).toEqual({
       files: 0,
       skipped: 1,
     });
   });
 
   it('refuses a short value', async () => {
-    await expect(scrubBrain(git, dir, 'abc')).rejects.toThrow(/at least 6/);
+    await expect(scrubBrain(git, dir, ['abc'])).rejects.toThrow(/at least 6/);
+    await expect(scrubBrain(git, dir, ['long-enough', 'abc'])).rejects.toThrow(
+      /at least 6/,
+    );
+  });
+
+  it('scrubs several values in one pass and one commit, counting each file once', async () => {
+    const a = 'firstSecret123';
+    const b = 'otherToken9876';
+    await write('wiki/keys.md', `one ${a} two ${b}\n`);
+    await write('sources/2026-11-04-notes.md', `use ${a}\n`);
+    await write(`sources/${b}.txt`, 'named after it\n');
+    await commit('Brain: sync');
+    const before = Number(
+      (await git.run(dir, ['rev-list', '--count', 'HEAD'])).trim(),
+    );
+
+    expect(await scrubBrain(git, dir, [a, b])).toEqual({
+      files: 3,
+      skipped: 0,
+    });
+    expect(await read('wiki/keys.md')).toBe('one REDACTED two REDACTED\n');
+    expect(await read('sources/2026-11-04-notes.md')).toBe('use REDACTED\n');
+    expect(await read('sources/REDACTED.txt')).toBe('named after it\n');
+    expect(
+      Number((await git.run(dir, ['rev-list', '--count', 'HEAD'])).trim()) -
+        before,
+    ).toBe(1);
+    expect(await subjects(1)).toEqual(['Brain: scrub']);
+    const message = await git.run(dir, ['log', '-1', '--format=%B']);
+    expect(message).not.toContain(a);
+    expect(message).not.toContain(b);
+    expect((await git.run(dir, ['ls-files'])).includes(b)).toBe(false);
+    for (const s of [a, b])
+      await expect(
+        git.run(dir, ['grep', '-F', '-e', s, 'HEAD']),
+      ).rejects.toThrow();
+  });
+
+  it('replaces a value that holds another one whole, in text and names', async () => {
+    const short = 'abcdef123';
+    const long = 'xx-abcdef123-yy';
+    await write('wiki/page.md', `${long} and ${short}\n`);
+    await write(`wiki/${long}.md`, 'named\n');
+    await commit('Brain: sync');
+
+    expect(await scrubBrain(git, dir, [short, long])).toEqual({
+      files: 2,
+      skipped: 0,
+    });
+    expect(await read('wiki/page.md')).toBe('REDACTED and REDACTED\n');
+    expect(await read('wiki/REDACTED.md')).toBe('named\n');
+    expect((await git.run(dir, ['status', '--porcelain'])).trim()).toBe('');
+  });
+
+  it('renames a name holding two values once, inside a renamed folder', async () => {
+    const a = 'firstSecret123';
+    const b = 'otherToken9876';
+    await write(`wiki/${a}/${a}-${b}.md`, `${b}\n`);
+    await commit('Brain: sync');
+
+    expect(await scrubBrain(git, dir, [a, b])).toEqual({
+      files: 2,
+      skipped: 0,
+    });
+    expect(await read('wiki/REDACTED/REDACTED-REDACTED.md')).toBe('REDACTED\n');
+    expect((await git.run(dir, ['status', '--porcelain'])).trim()).toBe('');
   });
 
   it('scrubVariants covers the written, URL-encoded and base64 forms', () => {
@@ -293,7 +359,7 @@ describe('scrubBrain after the second review', () => {
     await write(`wiki/${secret}dir/inner.md`, `edited by hand ${secret}\n`);
     await write('sources/2026-11-04-D.md', 'unrelated, never committed\n');
     await write(`sources/2026-11-04-${secret}.md`, 'x\n');
-    await scrubBrain(git, dir, secret);
+    await scrubBrain(git, dir, [secret]);
     expect(
       await fs.readFile(
         path.join(dir, 'wiki', 'REDACTEDdir', 'inner.md'),
@@ -341,7 +407,7 @@ describe('scrubBrain with non-ASCII names and deep dirty files', () => {
     await write('wiki/naïve page.md', 'committed\n');
     await commit('Brain: sync');
     await write('wiki/naïve page.md', `edited ${secret}\n`);
-    expect(await scrubBrain(git, dir, secret)).toEqual({
+    expect(await scrubBrain(git, dir, [secret])).toEqual({
       files: 2,
       skipped: 0,
     });
@@ -358,7 +424,7 @@ describe('scrubBrain with non-ASCII names and deep dirty files', () => {
     await write(`wiki/${secret}dir/sub/deep.md`, 'committed\n');
     await commit('Brain: sync');
     await write(`wiki/${secret}dir/sub/deep.md`, 'edited by hand, no value\n');
-    await scrubBrain(git, dir, secret);
+    await scrubBrain(git, dir, [secret]);
     const h = await brainHealth(dir, git, { tokens: 0, costEur: 0 }, false);
     expect(h.outsideEdits).toContain('wiki/REDACTEDdir/sub/deep.md');
     expect((await git.run(dir, ['status', '--porcelain'])).trim()).toBe('');

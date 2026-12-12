@@ -79,14 +79,22 @@ async function freeName(brainDir: string, rel: string): Promise<string> {
   }
 }
 
-/** Renames every file and folder whose name holds the value, deepest first; returns the pairs, final names. */
+/** Each value (longest first, so one holding another goes whole) replaced by the token. */
+function redact(text: string, values: string[]): string {
+  let out = text;
+  for (const v of values) out = out.split(v).join(REDACTED);
+  return out;
+}
+
+/** Renames every file and folder whose name holds a value, deepest first, each once; returns the pairs, final names. */
 async function renameAll(
   brainDir: string,
-  value: string,
+  values: string[],
 ): Promise<{ from: string; to: string }[]> {
-  const all = (await entries(brainDir)).filter((e) =>
-    path.posix.basename(e.rel).includes(value),
-  );
+  const all = (await entries(brainDir)).filter((e) => {
+    const base = path.posix.basename(e.rel);
+    return values.some((v) => base.includes(v));
+  });
   all.sort((a, b) => b.rel.split('/').length - a.rel.split('/').length);
   const out: { from: string; to: string }[] = [];
   for (const e of all) {
@@ -96,7 +104,7 @@ async function renameAll(
       if (from.startsWith(`${r.from}/`))
         from = `${r.to}${from.slice(r.from.length)}`;
     const dir = path.posix.dirname(from);
-    const base = path.posix.basename(from).split(value).join(REDACTED);
+    const base = redact(path.posix.basename(from), values);
     if (base === path.posix.basename(from)) continue;
     const to = await freeName(brainDir, `${dir}/${base}`);
     await fs.rename(absPath(brainDir, from), absPath(brainDir, to));
@@ -169,22 +177,25 @@ async function dirtyWiki(
 }
 
 /**
- * Replaces every occurrence of the value (and its variants) in the brain's text files with `[REDACTED]`, renames
- * every file and folder whose name holds it, and commits only those paths as `Brain: scrub`. A wiki page a person
- * edited and did not commit is committed first as an outside edit, so Health and /sync still see the edit. Returns
- * how many files changed and how many were too large to scan. The value is never written anywhere, not even
- * the commit message. Git history keeps the old text. A long read does not go out of date over it: the record of
- * what it was written from moves to the scrub's commit.
+ * Replaces every occurrence of each value (and its variants) in the brain's text files with `[REDACTED]`, renames
+ * every file and folder whose name holds one, and commits only those paths as one `Brain: scrub`. A wiki page a
+ * person edited and did not commit is committed first as an outside edit, so Health and /sync still see the edit.
+ * Returns how many distinct files changed and how many were too large to scan. No value is ever written anywhere,
+ * not even the commit message. Git history keeps the old text. A long read does not go out of date over it: the
+ * record of what it was written from moves to the scrub's commit.
  */
 export async function scrubBrain(
   git: GitClient,
   brainDir: string,
-  value: string,
+  values: string[],
 ): Promise<{ files: number; skipped: number }> {
-  const v = value.trim();
-  if (v.length < SCRUB_MIN_LENGTH)
+  const trimmed = values.map((v) => v.trim());
+  if (trimmed.some((v) => v.length < SCRUB_MIN_LENGTH))
     throw new Error(`Give at least ${SCRUB_MIN_LENGTH} characters to scrub`);
-  const variants = scrubVariants(v);
+  const longestFirst = (list: string[]) =>
+    [...new Set(list)].sort((a, b) => b.length - a.length);
+  const vs = longestFirst(trimmed);
+  const variants = longestFirst(vs.flatMap(scrubVariants));
   return withBrainGit(brainDir, async () => {
     // What a person changed under wiki/ and did not commit, before anything here moves.
     const dirty = await dirtyWiki(git, brainDir);
@@ -192,7 +203,7 @@ export async function scrubBrain(
     const behind = (await brainReads(brainDir)).reads.map(
       (r) => [r.path, r.stale] as const,
     );
-    const renames = await renameAll(brainDir, v);
+    const renames = await renameAll(brainDir, vs);
     const planned: { rel: string; next: string }[] = [];
     let skipped = 0;
     for (const rel of await textFiles(brainDir)) {
@@ -202,23 +213,25 @@ export async function scrubBrain(
         continue;
       }
       const text = await fs.readFile(file, 'utf8');
-      let next = text;
-      for (const s of variants) next = next.split(s).join(REDACTED);
+      const next = redact(text, variants);
       if (next !== text) planned.push({ rel, next });
     }
     // A person's uncommitted wiki edit among the files about to change is saved as their own commit first.
-    // A dirty path as it is called now: a file inside a renamed folder moved with the folder.
+    // A dirty path as it is called now: through every rename in order, a file and then the folder it sits in.
     const moved = (p: string) => {
+      let out = p;
       for (const r of renames)
-        if (p === r.from || p.startsWith(`${r.from}/`))
-          return `${r.to}${p.slice(r.from.length)}`;
-      return p;
+        if (out === r.from || out.startsWith(`${r.from}/`))
+          out = `${r.to}${out.slice(r.from.length)}`;
+      return out;
     };
+    // Each rename from its old path to where it ends: a renamed file inside a folder renamed after it moved again.
+    const final = renames.map((r) => ({ from: r.from, to: moved(r.to) }));
     const dirtyNow = new Set([...dirty].map(moved));
     // Every dirty wiki path this scrub will stage: rewritten, renamed, or inside a renamed folder.
     const touched = (p: string) =>
       planned.some((x) => x.rel === p) ||
-      renames.some((r) => r.to === p || p.startsWith(`${r.to}/`));
+      final.some((r) => r.to === p || p.startsWith(`${r.to}/`));
     const outside = [...dirtyNow].filter(
       (p) => p.startsWith('wiki/') && touched(p),
     );
@@ -226,7 +239,7 @@ export async function scrubBrain(
       const old = await tracked(
         git,
         brainDir,
-        renames.filter((r) => outside.includes(r.to)).map((r) => r.from),
+        final.filter((r) => outside.includes(r.to)).map((r) => r.from),
       );
       await git.run(brainDir, [
         '--literal-pathspecs',
@@ -249,9 +262,14 @@ export async function scrubBrain(
     }
     for (const p of planned)
       await fs.writeFile(absPath(brainDir, p.rel), p.next, 'utf8');
-    // A file both renamed and rewritten counts once, under its old name.
-    const original = (rel: string) =>
-      renames.find((r) => r.to === rel)?.from ?? rel;
+    // A file both renamed and rewritten counts once, under its old name: back through every rename, last first.
+    const original = (rel: string) => {
+      let out = rel;
+      for (const r of [...renames].reverse())
+        if (out === r.to || out.startsWith(`${r.to}/`))
+          out = `${r.from}${out.slice(r.to.length)}`;
+      return out;
+    };
     const changed = new Set<string>([
       ...planned.map((p) => original(p.rel)),
       ...renames.map((r) => r.from),
@@ -260,7 +278,7 @@ export async function scrubBrain(
     const paths = [
       ...new Set([
         ...planned.map((p) => p.rel),
-        ...renames.map((r) => r.to),
+        ...final.map((r) => r.to),
         ...(await tracked(
           git,
           brainDir,
@@ -295,8 +313,8 @@ export async function scrubBrain(
           ...extra,
         ]);
       await commit(paths);
-      // A name as the scrub left it: in a path the value became the token, as in the record's own text.
-      const now = (p: string) => moved(p).split(v).join(REDACTED);
+      // A name as the scrub left it: in a path each value became the token, as in the record's own text.
+      const now = (p: string) => redact(moved(p), vs);
       const stale = new Map(
         behind.map(([read, pages]) => [now(read), new Set(pages.map(now))]),
       );
