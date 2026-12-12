@@ -11,6 +11,32 @@ export type CostReportQuery = {
   billableOnly: boolean;
 };
 
+/** What kind of work a request was: derived from its attribution, never stored. */
+export type CostKind = 'person' | 'bot' | 'dream' | 'brain' | 'other';
+export const COST_KINDS: CostKind[] = [
+  'person',
+  'bot',
+  'dream',
+  'brain',
+  'other',
+];
+export const COST_KIND_LABEL: Record<CostKind, string> = {
+  person: "People's tasks",
+  bot: 'Bots',
+  dream: 'Dreams',
+  brain: 'Brain',
+  other: 'Not linked',
+};
+
+/** One kind's part of the report's total. */
+export type CostKindTotal = {
+  kind: CostKind;
+  costEur: number;
+  requests: number;
+  /** Bots: the runs (distinct sessions of billable requests); dreams: the dreams. Null for the other kinds, and when none is known. */
+  count: number | null;
+};
+
 export type CostReportRow = {
   key: string;
   label: string;
@@ -22,7 +48,13 @@ export type CostReportRow = {
   unpriced: number;
   children: CostReportRow[];
   /** On a task row: its customer, project, work item and task names (the summary CSV). */
-  path?: { customer: string; project: string; workItem: string; task: string };
+  path?: {
+    customer: string;
+    project: string;
+    workItem: string;
+    task: string;
+    kind: CostKind;
+  };
 };
 
 export type CostReport = {
@@ -34,7 +66,12 @@ export type CostReport = {
     ownWorkEur: number;
     requests: number;
     unpriced: { requests: number; models: string[] };
-    /** Records not linked to a customer: outside tasks, a repo only, dreams. */
+    /** The total by kind, in the order of `COST_KINDS`; a kind with no request the query takes is left out. */
+    kinds: CostKindTotal[];
+    /**
+     * Records not linked to a customer: outside tasks, a repo only (also a task without a connection), and a dream
+     * or a bot's run whose project is not known.
+     */
     notLinkedEur: number;
     notLinkedRequests: number;
     notLinkedUnpriced: number;
