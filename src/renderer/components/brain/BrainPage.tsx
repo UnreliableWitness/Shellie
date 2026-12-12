@@ -111,7 +111,8 @@ export function BrainPage({
       return;
     }
     const el = body.current?.querySelector(`[id="${CSS.escape(anchor)}"]`);
-    el?.scrollIntoView?.({ block: 'start' });
+    // A place that is not in the body (the title, which the header shows) is the top of the page.
+    (el ?? bar.current)?.scrollIntoView?.({ block: 'start' });
   }, [text, anchor, path]);
 
   // The outline is read from the rendered body: the heading ids are the ones MarkdownView gave them.

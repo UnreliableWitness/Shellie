@@ -212,6 +212,23 @@ describe('handlers: connections', () => {
     ).rejects.toThrow(/rejected the token/);
     expect(await h['connections:list']()).toEqual([]);
   });
+  it('says in words that the project is not in the organization, and saves nothing', async () => {
+    const { h, server } = await harness();
+    server.route('GET', '/uw/_apis/connectionData', {
+      body: { authenticatedUser: { providerDisplayName: 'Dries' } },
+    });
+    server.route('GET', '/uw/_apis/projects/Shelie', { status: 404, body: {} });
+    await expect(
+      h['connections:save']({
+        organizationUrl: `${server.url}/uw`,
+        project: 'Shelie',
+        pat: 'p',
+      }),
+    ).rejects.toThrow(
+      'Azure DevOps has no project named "Shelie" in that organization. Check the name.',
+    );
+    expect(await h['connections:list']()).toEqual([]);
+  });
   it('connections:update patches without a PAT and broadcasts connections:changed', async () => {
     const { h, server, broadcasts } = await harness();
     routeHealthyOrg(server);

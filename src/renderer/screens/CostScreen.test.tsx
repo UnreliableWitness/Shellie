@@ -22,7 +22,7 @@ const report = (q: CostReportQuery): CostReport => ({
     billableEur: 371.4,
     ownWorkEur: 41.4,
     requests: 20326,
-    unpriced: { requests: 4628, models: ['claude-fable-5-2'] },
+    unpriced: { requests: 4628, models: ['claude-fable-5-9'] },
     notLinkedEur: 41.4,
     notLinkedRequests: 1768,
     notLinkedUnpriced: 0,
