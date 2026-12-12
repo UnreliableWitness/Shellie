@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { AzError } from '../az';
 import { SECRET_NOTE } from '../clean';
 import { containerAppReader } from './containerApp';
-import { BROKEN, FORBIDDEN, fakeAz, fixture, resource } from './fakeAz';
+import {
+  BROKEN,
+  FORBIDDEN,
+  fakeAz,
+  fixture,
+  resource,
+} from './fakeAz.testhelper';
 import { readerFor } from './index';
 
 // Hand-written from Azure's documented response shapes (Container Apps - Get, Container Apps Auth Configs - List):
@@ -190,5 +196,55 @@ describe('container app reader', () => {
     expect(containerAppReader.summary(res, noIngress, {})).toEqual([
       { label: 'Ingress', text: 'none' },
     ]);
+  });
+
+  it('writes up to <max> replicas when the minimum is missing', () => {
+    expect(
+      containerAppReader.summary(
+        res,
+        { properties: { template: { scale: { maxReplicas: 10 } } } },
+        {},
+      ),
+    ).toEqual([{ label: 'Scale', text: 'up to 10 replicas' }]);
+  });
+
+  it('keeps the action when requireAuthentication is false (that rule is App Service only)', () => {
+    const read = {
+      authConfigs: [
+        {
+          name: 'current',
+          properties: {
+            globalValidation: {
+              requireAuthentication: false,
+              unauthenticatedClientAction: 'Return401',
+            },
+            platform: { enabled: true },
+          },
+        },
+      ],
+    };
+    expect(lines(read)['Sign-in']).toBe(
+      'Easy Auth on, unauthenticated requests → 401',
+    );
+  });
+
+  it('names the legacy Microsoft account provider', () => {
+    const read = {
+      authConfigs: [
+        {
+          name: 'current',
+          properties: {
+            identityProviders: {
+              azureActiveDirectory: {},
+              legacyMicrosoftAccount: {},
+            },
+            platform: { enabled: true },
+          },
+        },
+      ],
+    };
+    expect(lines(read)['Sign-in']).toBe(
+      'Easy Auth on, Entra ID and Microsoft account',
+    );
   });
 });

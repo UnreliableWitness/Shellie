@@ -1,21 +1,26 @@
-import {
-  ExtraCalls,
-  at,
-  cleaned,
-  isObj,
-  objects,
-  signInText,
-  str,
-} from './common';
+import { ExtraCalls, at, cleaned, isObj, signInText, str } from './common';
 import type { DeepReader, SummaryLine } from './types';
 
 /** Newest non-preview Microsoft.Web version (`az provider show -n Microsoft.Web`, 2026-12-12). */
 export const WEB_API = '2026-08-01';
 
+/** Site config fields that name a language stack, and how a line names them. */
+const LANGUAGE_FIELDS: [string, string][] = [
+  ['nodeVersion', 'Node'],
+  ['phpVersion', 'PHP'],
+  ['pythonVersion', 'Python'],
+  ['javaVersion', 'Java'],
+  ['powerShellVersion', 'PowerShell'],
+];
+
+/** The text written for setting names: Shellie only GETs, and Azure lists settings by a POST, with their values. */
+export const SETTINGS_NOT_READ =
+  'not read (Azure lists them only together with their values)';
+
 /**
  * App Service and Functions (`microsoft.web/sites`): Easy Auth from `config/authsettingsV2` (the GET leaves secrets
- * out), runtime from `config/web`. Application settings are only listed by a POST (`config/appsettings/list`), which
- * Shellie never makes; the names are shown only when `config/web` carries them, otherwise `settings` is not readable.
+ * out), runtime from `config/web`. Application settings are listed only by a POST (`config/appsettings/list`), which
+ * Shellie never makes, so the `Settings` line always says they were not read.
  */
 export const siteReader: DeepReader = {
   type: 'microsoft.web/sites',
@@ -27,46 +32,57 @@ export const siteReader: DeepReader = {
     if (auth !== undefined) extra.authSettings = auth;
     const web = await calls.get('runtime', '/config/web');
     if (web !== undefined) extra.webConfig = web;
-    if (!Array.isArray(at(web, 'properties', 'appSettings')))
-      calls.forbid('settings');
     return calls.done(extra);
   },
 
   summary(_res, props, extra) {
-    const { p, x } = cleaned(props, extra);
+    const { top, p, x } = cleaned(props, extra);
     const lines: SummaryLine[] = [];
     const add = (label: string, text: string | undefined) => {
       if (text !== undefined && text !== '') lines.push({ label, text });
     };
 
     if (x.authSettings !== undefined)
-      add('Sign-in', signInText(x.authSettings));
+      add('Sign-in', signInText(x.authSettings, true));
 
     const web = at(x.webConfig, 'properties');
     if (isObj(web)) {
-      const linux = str(web.linuxFxVersion);
-      const windows = str(web.windowsFxVersion);
-      const framework = str(web.netFrameworkVersion);
-      const stack = linux
-        ? `${linux} (Linux)`
-        : windows
-          ? `${windows} (Windows container)`
-          : framework
-            ? `.NET ${framework} (Windows)`
-            : undefined;
+      const kind = str(top.kind)?.toLowerCase();
+      const os =
+        typeof p.reserved === 'boolean'
+          ? p.reserved
+            ? 'Linux'
+            : 'Windows'
+          : kind === undefined
+            ? undefined
+            : kind.includes('linux')
+              ? 'Linux'
+              : 'Windows';
+      // Only fields that name a stack: `netFrameworkVersion` is filled on every Windows site, so it says nothing.
+      const flexName = str(at(p, 'functionAppConfig', 'runtime', 'name'));
+      const flexVersion = str(at(p, 'functionAppConfig', 'runtime', 'version'));
+      const stacks = [
+        str(web.linuxFxVersion),
+        str(web.windowsFxVersion),
+        ...LANGUAGE_FIELDS.map(([field, name]) => {
+          const version = str(web[field]);
+          return version && `${name} ${version}`;
+        }),
+        flexName && [flexName, flexVersion].filter(Boolean).join(' '),
+      ].filter((t): t is string => typeof t === 'string' && t !== '');
+      const stack = stacks.length > 0 ? stacks.join(' and ') : undefined;
       add(
         'Runtime',
-        [stack, web.alwaysOn === true ? 'always on' : undefined]
+        [
+          stack && os ? `${stack} (${os})` : (stack ?? os),
+          web.alwaysOn === true ? 'always on' : undefined,
+        ]
           .filter((t) => t !== undefined)
           .join(', '),
       );
-      if (Array.isArray(web.appSettings)) {
-        const names = objects(web.appSettings)
-          .map((s) => str(s.name))
-          .filter((n): n is string => n !== undefined);
-        add('Settings', names.length > 0 ? names.join(', ') : 'none');
-      }
     }
+
+    add('Settings', SETTINGS_NOT_READ);
 
     const https =
       typeof p.httpsOnly === 'boolean'

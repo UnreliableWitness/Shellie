@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FORBIDDEN, fakeAz, resource } from './fakeAz';
+import { FORBIDDEN, fakeAz, resource } from './fakeAz.testhelper';
 import { readerFor } from './index';
 import { serviceBusReader } from './serviceBus';
 
@@ -98,5 +98,26 @@ describe('service bus reader', () => {
     expect(read.extra.queues).toEqual([
       { name: 'orders', properties: { maxDeliveryCount: 10 } },
     ]);
+  });
+
+  it('asks for no topics on a Basic namespace', async () => {
+    const az = fakeAz({ '/queues': queues });
+    const read = await serviceBusReader.read(az.run, res, {
+      sku: { name: 'Basic', tier: 'Basic' },
+    });
+    expect(az.calls).toEqual([`${id}/queues`]);
+    expect(serviceBusReader.summary(res, {}, read.extra)).toEqual([
+      { label: 'Queues', text: 'orders, payments' },
+    ]);
+  });
+
+  it('says more than one page when the first page named nothing', () => {
+    expect(
+      serviceBusReader.summary(res, {}, { queues: [], queuesMore: true }),
+    ).toEqual([{ label: 'Queues', text: 'more than one page, not listed' }]);
+  });
+
+  it('never throws on partial properties', () => {
+    expect(serviceBusReader.summary(res, {}, {})).toEqual([]);
   });
 });

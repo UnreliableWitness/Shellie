@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { FORBIDDEN, fakeAz, resource } from './fakeAz';
+import { FORBIDDEN, fakeAz, resource } from './fakeAz.testhelper';
 import { readerFor } from './index';
-import { siteReader } from './site';
+import { SETTINGS_NOT_READ, siteReader } from './site';
 
 // Hand-written from Azure's documented shapes (Web Apps - Get, Get Auth Settings V2 Without Secrets, Get
 // Configuration): no App Service has been read for real on this project yet.
@@ -45,7 +45,7 @@ describe('site reader', () => {
     expect(readerFor('Microsoft.Web/sites')).toBe(siteReader);
   });
 
-  it('reads auth settings and site config; setting names are not readable with GET', async () => {
+  it('reads auth settings and site config; setting names are never read', async () => {
     const az = fakeAz({
       '/config/authsettingsV2': authV2,
       '/config/web': web,
@@ -55,25 +55,23 @@ describe('site reader', () => {
       `${id}/config/authsettingsV2`,
       `${id}/config/web`,
     ]);
-    expect(read.notReadable).toEqual(['settings']);
+    expect(read.notReadable).toEqual([]);
     expect(siteReader.summary(res, show, read.extra)).toEqual([
       {
         label: 'Sign-in',
         text: 'Easy Auth on, Entra ID, unauthenticated requests → sign-in page',
       },
       { label: 'Runtime', text: 'DOTNETCORE|8.0 (Linux), always on' },
+      { label: 'Settings', text: SETTINGS_NOT_READ },
       { label: 'HTTPS', text: 'HTTPS only, minimum TLS 1.2' },
     ]);
   });
 
-  it('gives setting names when the config carries them', async () => {
+  it('never shows setting names or values, even when the config carries them', async () => {
     const withSettings = {
       properties: {
         ...web.properties,
-        appSettings: [
-          { name: 'ORDERS_API', value: 'https://orders.example' },
-          { name: 'DB_PASSWORD', value: 'hunter2secret' },
-        ],
+        appSettings: [{ name: 'DB_PASSWORD', value: 'hunter2secret' }],
       },
     };
     const read = await siteReader.read(
@@ -83,10 +81,9 @@ describe('site reader', () => {
       show,
     );
     expect(read.notReadable).toEqual([]);
-    const lines = siteReader.summary(res, show, read.extra);
-    expect(lines).toContainEqual({
+    expect(siteReader.summary(res, show, read.extra)).toContainEqual({
       label: 'Settings',
-      text: 'ORDERS_API, DB_PASSWORD',
+      text: 'not read (Azure lists them only together with their values)',
     });
     expect(JSON.stringify(read.extra)).not.toContain('hunter2secret');
   });
@@ -98,10 +95,70 @@ describe('site reader', () => {
       res,
       show,
     );
-    expect(read.notReadable).toEqual(['sign-in', 'runtime', 'settings']);
+    expect(read.notReadable).toEqual(['sign-in', 'runtime']);
     expect(siteReader.summary(res, show, read.extra)).toEqual([
+      { label: 'Settings', text: SETTINGS_NOT_READ },
       { label: 'HTTPS', text: 'HTTPS only' },
     ]);
+  });
+
+  const runtime = (top: unknown, webProps: Record<string, unknown>) =>
+    siteReader
+      .summary(res, top, { webConfig: { properties: webProps } })
+      .find((l) => l.label === 'Runtime')?.text;
+
+  it('shows a Windows Node app by its node version, not the .NET Framework field', () => {
+    expect(
+      runtime(
+        { kind: 'app', properties: { reserved: false } },
+        { netFrameworkVersion: 'v4.0', nodeVersion: '~20', phpVersion: '' },
+      ),
+    ).toBe('Node ~20 (Windows)');
+  });
+
+  it('shows a Flex Consumption function app by its runtime', () => {
+    expect(
+      runtime(
+        {
+          kind: 'functionapp,linux',
+          properties: {
+            functionAppConfig: {
+              runtime: { name: 'dotnet-isolated', version: '8.0' },
+            },
+            reserved: true,
+          },
+        },
+        { linuxFxVersion: '' },
+      ),
+    ).toBe('dotnet-isolated 8.0 (Linux)');
+  });
+
+  it('shows no stack for a Windows site with only netFrameworkVersion', () => {
+    expect(
+      runtime(
+        { kind: 'app', properties: {} },
+        { alwaysOn: true, netFrameworkVersion: 'v4.0' },
+      ),
+    ).toBe('Windows, always on');
+  });
+
+  it('says allowed when authentication is not required, whatever the action says', () => {
+    const lines = siteReader.summary(res, show, {
+      authSettings: {
+        properties: {
+          globalValidation: {
+            requireAuthentication: false,
+            unauthenticatedClientAction: 'RedirectToLoginPage',
+          },
+          identityProviders: { azureActiveDirectory: {} },
+          platform: { enabled: true },
+        },
+      },
+    });
+    expect(lines[0]).toEqual({
+      label: 'Sign-in',
+      text: 'Easy Auth on, Entra ID, unauthenticated requests → allowed',
+    });
   });
 
   it('says off when Easy Auth is off', () => {
@@ -112,6 +169,8 @@ describe('site reader', () => {
   });
 
   it('never throws on partial properties', () => {
-    expect(siteReader.summary(res, {}, {})).toEqual([]);
+    expect(siteReader.summary(res, {}, {})).toEqual([
+      { label: 'Settings', text: SETTINGS_NOT_READ },
+    ]);
   });
 });

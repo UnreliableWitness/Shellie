@@ -1,5 +1,6 @@
 import {
   ExtraCalls,
+  at,
   cleaned,
   listText,
   objects,
@@ -25,7 +26,7 @@ const COUNTERS = [
 export const serviceBusReader: DeepReader = {
   type: 'microsoft.servicebus/namespaces',
 
-  async read(run, res, _props, signal) {
+  async read(run, res, props, signal) {
     const calls = new ExtraCalls(run, res, SERVICE_BUS_API, signal);
     const extra: Record<string, unknown> = {};
     putList(
@@ -33,8 +34,12 @@ export const serviceBusReader: DeepReader = {
       'queues',
       withoutProperties(await calls.list('queues', '/queues'), COUNTERS),
     );
+    // A Basic namespace has no topics: asking would fail the resource.
+    const basic = [at(props, 'sku', 'tier'), at(props, 'sku', 'name')].includes(
+      'Basic',
+    );
     const topics = withoutProperties(
-      await calls.list('topics', '/topics'),
+      basic ? undefined : await calls.list('topics', '/topics'),
       COUNTERS,
     );
     if (topics !== undefined) {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SECRET_NOTE } from '../clean';
 import { apimReader } from './apim';
-import { FORBIDDEN, fakeAz, resource } from './fakeAz';
+import { FORBIDDEN, fakeAz, resource } from './fakeAz.testhelper';
 import { readerFor } from './index';
 
 // Hand-written from Azure's documented shapes (Api - List By Service, Backend - List By Service): no API Management
@@ -69,5 +69,9 @@ describe('api management reader', () => {
       {},
     );
     expect(read.notReadable).toEqual(['backends']);
+  });
+
+  it('never throws on partial properties', () => {
+    expect(apimReader.summary(res, {}, {})).toEqual([]);
   });
 });

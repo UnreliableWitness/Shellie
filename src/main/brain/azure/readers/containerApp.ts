@@ -86,11 +86,12 @@ export const containerAppReader: DeepReader = {
     const scale = at(p, 'template', 'scale');
     if (isObj(scale)) {
       const parts: string[] = [];
-      if (
-        typeof scale.minReplicas === 'number' &&
-        typeof scale.maxReplicas === 'number'
-      )
-        parts.push(`${scale.minReplicas} to ${scale.maxReplicas} replicas`);
+      if (typeof scale.maxReplicas === 'number')
+        parts.push(
+          typeof scale.minReplicas === 'number'
+            ? `${scale.minReplicas} to ${scale.maxReplicas} replicas`
+            : `up to ${scale.maxReplicas} replicas`,
+        );
       const rules = objects(scale.rules)
         .map((r) => {
           const kind = SCALE_KINDS.find((k) => isObj(r[k]));

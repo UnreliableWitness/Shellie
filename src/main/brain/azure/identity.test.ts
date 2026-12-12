@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RoleAssignment } from './az';
 import { identityLines } from './identity';
-import { resource } from './readers/fakeAz';
+import { resource } from './readers/fakeAz.testhelper';
 
 const sub = '/subscriptions/00000000-0000-0000-0000-000000000000';
 const rg = `${sub}/resourceGroups/rg-orders-dev`;
@@ -87,5 +87,37 @@ describe('identityLines', () => {
     ]);
     expect(identityLines(app, {}, [], [])).toEqual([]);
     expect(identityLines(app, null, [], [])).toEqual([]);
+  });
+
+  it('names a scope below a resource as part of that resource', () => {
+    const props = { identity: { principalId: mine, type: 'SystemAssigned' } };
+    const outside = `${sub}/resourceGroups/rg-shared/providers/Microsoft.Storage/storageAccounts/stshared`;
+    expect(
+      identityLines(
+        app,
+        props,
+        [
+          assignment(
+            'Key Vault Secrets User',
+            `${vault.id}/secrets/db-password`,
+          ),
+          assignment(
+            'Storage Blob Data Reader',
+            `${outside}/blobServices/default/containers/invoices`,
+          ),
+        ],
+        [app, vault],
+      ),
+    ).toEqual([
+      { label: 'Identity', text: 'system-assigned' },
+      {
+        label: 'May',
+        text: 'Key Vault Secrets User on kv-orders-dev/secrets/db-password (part of a resource)',
+      },
+      {
+        label: 'May',
+        text: 'Storage Blob Data Reader on stshared/blobServices/default/containers/invoices (part of a resource)',
+      },
+    ]);
   });
 });

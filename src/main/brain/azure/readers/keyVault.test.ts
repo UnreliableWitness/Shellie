@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fakeAz, resource } from './fakeAz';
+import { fakeAz, resource } from './fakeAz.testhelper';
 import { readerFor } from './index';
 import { keyVaultReader } from './keyVault';
 
@@ -46,5 +46,9 @@ describe('key vault reader', () => {
     expect(keyVaultReader.summary(res, show, {})).toEqual([
       { label: 'Access model', text: 'access policies (2)' },
     ]);
+  });
+
+  it('never throws on partial properties', () => {
+    expect(keyVaultReader.summary(res, {}, {})).toEqual([]);
   });
 });

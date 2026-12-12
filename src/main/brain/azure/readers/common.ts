@@ -53,7 +53,10 @@ export function cleaned(
 
 /** A list for a line: the parts joined, `none` when there are none, and a note when Azure had more pages. */
 export function listText(parts: string[], more: boolean): string {
-  if (more) return [...parts, 'and more not listed'].join(', ');
+  if (more)
+    return parts.length === 0
+      ? 'more than one page, not listed'
+      : [...parts, 'and more not listed'].join(', ');
   return parts.length === 0 ? 'none' : parts.join(', ');
 }
 
@@ -158,6 +161,7 @@ const PROVIDERS: Record<string, string> = {
   facebook: 'Facebook',
   gitHub: 'GitHub',
   google: 'Google',
+  legacyMicrosoftAccount: 'Microsoft account',
   twitter: 'X (Twitter)',
 };
 
@@ -171,9 +175,13 @@ const UNAUTHENTICATED: Record<string, string> = {
 /**
  * The `Sign-in` text of an Easy Auth config (Container Apps `authConfigs` entry, App Service `authsettingsV2`):
  * `off`, or `Easy Auth on, <providers>, unauthenticated requests → <401 | sign-in page | allowed>`. Undefined when
- * the config does not say whether it is on.
+ * the config does not say whether it is on. App Service (`appService`) lets every request through when
+ * `requireAuthentication` is false, whatever `unauthenticatedClientAction` says.
  */
-export function signInText(config: unknown): string | undefined {
+export function signInText(
+  config: unknown,
+  appService = false,
+): string | undefined {
   const props = at(config, 'properties');
   const enabled = at(props, 'platform', 'enabled');
   if (enabled === false) return 'off';
@@ -190,9 +198,12 @@ export function signInText(config: unknown): string | undefined {
       } else if (isObj(value) && value.enabled !== false)
         providers.push(PROVIDERS[key] ?? key);
     }
-  const action = str(
-    at(props, 'globalValidation', 'unauthenticatedClientAction'),
-  );
+  const open =
+    appService &&
+    at(props, 'globalValidation', 'requireAuthentication') === false;
+  const action = open
+    ? 'AllowAnonymous'
+    : str(at(props, 'globalValidation', 'unauthenticatedClientAction'));
   return [
     'Easy Auth on',
     ...(providers.length > 0 ? [providers.join(' and ')] : []),

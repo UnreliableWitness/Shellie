@@ -13,7 +13,10 @@ import type { DeepReader, SummaryLine } from './types';
 /** Newest non-preview Microsoft.Storage version (`az provider show -n Microsoft.Storage`, 2026-12-12). */
 export const STORAGE_API = '2026-12-01';
 
-/** Account kinds with a blob service and with a queue service; an unknown kind is asked anyway. */
+/**
+ * Account kinds without a blob service and without a queue service; an unknown kind is asked anyway. A premium
+ * general-purpose account (page blobs only) has no queues either.
+ */
 const NO_BLOBS = ['FileStorage'];
 const NO_QUEUES = ['BlobStorage', 'BlockBlobStorage', 'FileStorage'];
 /** A container's lease comes and goes by itself (the Functions host takes one): left out of what the reader keeps. */
@@ -36,7 +39,8 @@ export const storageReader: DeepReader = {
           LEASE,
         ),
       );
-    if (!NO_QUEUES.includes(kind))
+    const premium = at(props, 'sku', 'tier') === 'Premium';
+    if (!NO_QUEUES.includes(kind) && !premium)
       putList(
         extra,
         'queues',

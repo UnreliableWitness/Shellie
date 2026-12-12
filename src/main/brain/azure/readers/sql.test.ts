@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FORBIDDEN, fakeAz, resource } from './fakeAz';
+import { FORBIDDEN, fakeAz, resource } from './fakeAz.testhelper';
 import { readerFor } from './index';
 import { sqlReader } from './sql';
 
@@ -91,5 +91,9 @@ describe('sql reader', () => {
       label: 'Firewall',
       text: 'public network access Enabled; no rules',
     });
+  });
+
+  it('never throws on partial properties', () => {
+    expect(sqlReader.summary(res, {}, {})).toEqual([]);
   });
 });

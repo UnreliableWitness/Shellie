@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FORBIDDEN, fakeAz, resource } from './fakeAz';
+import { FORBIDDEN, fakeAz, resource } from './fakeAz.testhelper';
 import { readerFor } from './index';
 import { storageReader } from './storage';
 
@@ -76,5 +76,20 @@ describe('storage reader', () => {
     expect(az.calls).toEqual([`${id}/blobServices/default/containers`]);
     expect(JSON.stringify(read.extra)).not.toContain('lease');
     expect(JSON.stringify(read.extra)).toContain('publicAccess');
+  });
+
+  it('asks for no queues on a premium general-purpose account', async () => {
+    const premium = {
+      ...show,
+      kind: 'StorageV2',
+      sku: { name: 'Premium_LRS', tier: 'Premium' },
+    };
+    const az = fakeAz({ '/blobServices/default/containers': { value: [] } });
+    await storageReader.read(az.run, res, premium);
+    expect(az.calls).toEqual([`${id}/blobServices/default/containers`]);
+  });
+
+  it('never throws on partial properties', () => {
+    expect(storageReader.summary(res, {}, {})).toEqual([]);
   });
 });
