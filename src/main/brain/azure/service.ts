@@ -1,4 +1,4 @@
-import type { Brain } from '../../../shared/brain';
+import { azureReady, type Brain } from '../../../shared/brain';
 import {
   AzureConfigSchema,
   isSubscriptionId,
@@ -37,6 +37,8 @@ const CONFIG_FILE = 'brain/azure.json';
 const ARCHIVED =
   'This brain is archived; restore it in Settings › Project › Brains first';
 const NO_ENVIRONMENTS = 'This brain has no Azure environments yet';
+/** Skills before v17 would fold the Azure files into wiki pages on `/sync`. */
+const SKILLS_FIRST = "Update this brain's skills to read Azure";
 const BAD_CONFIG =
   'Each environment needs a name, a subscription and at least one resource group, each a name Azure allows.';
 const NOT_A_SUBSCRIPTION = 'That is not an Azure subscription id';
@@ -121,6 +123,12 @@ export function createBrainAzure(d: BrainAzureDeps) {
     if (b.archived) throw new Error(ARCHIVED);
     return b;
   };
+  /** A live brain whose skills know the Azure files. */
+  const ready = (id: string): Brain => {
+    const b = live(id);
+    if (!azureReady(b)) throw new Error(SKILLS_FIRST);
+    return b;
+  };
 
   /** Whether `az` is here and signed in, asked at most once a minute. A failure that says neither is not kept. */
   const signIn = (): Promise<Pick<AzureStatus, 'az' | 'account'>> => {
@@ -172,7 +180,7 @@ export function createBrainAzure(d: BrainAzureDeps) {
   /** Writes `brain/azure.json` and commits it alone, when it changed. */
   const save = async (id: string, input: unknown): Promise<AzureStatus> => {
     const config = checkConfig(input);
-    const b = live(id);
+    const b = ready(id);
     await withBrainGit(b.path, async () => {
       await writeAzureConfig(b.path, config);
       await d.git.run(b.path, ['add', '--', CONFIG_FILE]);
@@ -208,7 +216,7 @@ export function createBrainAzure(d: BrainAzureDeps) {
     id: string,
     by: AzureReadBy,
   ): Promise<AzureReadResult | null> => {
-    const b = live(id);
+    const b = ready(id);
     // Before the first await: a stop during the config read is not lost.
     const controller = new AbortController();
     controllers.set(id, controller);
@@ -283,8 +291,12 @@ export function createBrainAzure(d: BrainAzureDeps) {
       if (!r) throw new Error(NO_ENVIRONMENTS);
       return r;
     },
-    /** The daily read (scheduler): null when the brain has no environments, or a read of it was stopped within the hour. */
+    /**
+     * The daily read (scheduler): null when the brain has no environments, its skills are older than v17, or a read of
+     * it was stopped within the hour.
+     */
     pass: async (id: string) => {
+      if (!azureReady(brainOf(id))) return null;
       const stopped = stoppedAt.get(id);
       if (stopped !== undefined && now().getTime() - stopped < STOPPED_HOLD_MS)
         return null;

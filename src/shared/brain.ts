@@ -209,6 +209,11 @@ export const TIDY_TEMPLATES = 11;
 /** Whether the brain's skills can tidy (templates v11 or later). */
 export const tidyReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= TIDY_TEMPLATES;
+/** The skills version that knows `sources/azure/`: older skills fold the Azure files into wiki pages on `/sync`. */
+export const AZURE_TEMPLATES = 17;
+/** Whether the brain may read Azure (templates v17 or later). */
+export const azureReady = (brain: Pick<Brain, 'templatesVersion'>) =>
+  brain.templatesVersion >= AZURE_TEMPLATES;
 /** The job that makes a brain's first book: a sync in the background lane, run with the `book` argument. */
 export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
   j.kind === 'sync' && j.background;

@@ -2,6 +2,7 @@ import {
   bookReady,
   picturesReady,
   tidyReady,
+  azureReady,
   writeReady,
   type Brain,
 } from '../../shared/brain';
@@ -187,6 +188,7 @@ export function startBrainScheduler(d: {
       if (
         !launch &&
         azure &&
+        azureReady(b) &&
         at.getTime() - azureLast >
           (b.azureLast && !b.azureLast.ok ? RETRY_MS : DAY_MS) &&
         (azureFailed === undefined || at.getTime() - azureFailed >= RETRY_MS) &&

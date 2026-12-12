@@ -541,19 +541,23 @@ describe('the one-time picture pass', () => {
         id === 'none' ? null : { ok: id !== 'fails' },
     );
     const stop = startBrainScheduler({
-      brains: () => [
-        brain({ id: 'never' }),
-        brain({ id: 'stale', azureLast: last(true, 25) }),
-        brain({ id: 'fresh', azureLast: last(true, 23) }),
-        brain({ id: 'failedLong', azureLast: last(false, 2) }),
-        brain({ id: 'failedJust', azureLast: last(false, 0.5) }),
-        brain({ id: 'archived', archived: true }),
-        brain({ id: 'member' }),
-        brain({ id: 'busy' }),
-        brain({ id: 'reading' }),
-        brain({ id: 'fails' }),
-        brain({ id: 'none' }),
-      ],
+      brains: () =>
+        [
+          brain({ id: 'never' }),
+          brain({ id: 'stale', azureLast: last(true, 25) }),
+          brain({ id: 'fresh', azureLast: last(true, 23) }),
+          brain({ id: 'failedLong', azureLast: last(false, 2) }),
+          brain({ id: 'failedJust', azureLast: last(false, 0.5) }),
+          brain({ id: 'archived', archived: true }),
+          brain({ id: 'member' }),
+          brain({ id: 'busy' }),
+          brain({ id: 'reading' }),
+          brain({ id: 'fails' }),
+          brain({ id: 'none' }),
+        ]
+          .map((b) => ({ ...b, templatesVersion: 17 }))
+          // Skills before v17 would fold the Azure files into wiki pages: never read.
+          .concat(brain({ id: 'v16', templatesVersion: 16 })),
       refresh: vi.fn(async () => undefined),
       digest: vi.fn(),
       running: (id) => id === 'busy',
@@ -605,6 +609,7 @@ describe('the one-time picture pass', () => {
       brains: () => [
         brain({
           id: 'odd',
+          templatesVersion: 17,
           azureLast: {
             ok: true,
             problem: null,

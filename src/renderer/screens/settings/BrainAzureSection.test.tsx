@@ -32,17 +32,49 @@ const choices = (_id: string, sub: string | null) => ({
   subscriptions: [{ id: SUB, name: 'Acme Prod' }],
   groups: sub ? ['rg-orders', 'rg-web'] : [],
 });
+/** A brain on skills v17, the first that read Azure. */
+const ready: typeof brainView = (over = {}) =>
+  brainView({ templatesVersion: 17, ...over });
 const GROUP_RULE =
   'A resource group name can hold letters, digits, - _ . and brackets.';
 
 beforeEach(() => useStore.setState({ screen: { kind: 'home' } }));
 
 describe('BrainAzureSection', () => {
+  it('on skills before v17: only the sentence and Update skills', async () => {
+    let asked = 0;
+    let statusAsked = 0;
+    installFakeApi({
+      'brain:azure:status': () => {
+        statusAsked++;
+        return status({ config: { environments: [production] } });
+      },
+    });
+    render(
+      <BrainAzureSection
+        brain={brainView({ templatesVersion: 16 })}
+        onUpdateSkills={() => asked++}
+      />,
+    );
+    expect(
+      screen.getByText("Update this brain's skills to read Azure."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Read now' })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Add environment' }),
+    ).toBeNull();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Update skills to read Azure' }),
+    );
+    expect(asked).toBe(1);
+    expect(statusAsked).toBe(0);
+  });
+
   it('signed out: only the sentence and the way to the setup list', async () => {
     installFakeApi({
       'brain:azure:status': () => status({ az: 'signed-out', account: null }),
     });
-    render(<BrainAzureSection brain={brainView()} />);
+    render(<BrainAzureSection brain={ready()} />);
     expect(
       await screen.findByText('You are not signed in to Azure.'),
     ).toBeInTheDocument();
@@ -61,7 +93,7 @@ describe('BrainAzureSection', () => {
     installFakeApi({
       'brain:azure:status': () => status({ az: 'missing', account: null }),
     });
-    render(<BrainAzureSection brain={brainView()} />);
+    render(<BrainAzureSection brain={ready()} />);
     expect(
       await screen.findByText('Azure CLI is not installed on this computer.'),
     ).toBeInTheDocument();
@@ -70,7 +102,7 @@ describe('BrainAzureSection', () => {
 
   it('no environments yet: the account, an empty list and Read now that waits for one', async () => {
     installFakeApi({ 'brain:azure:status': () => status() });
-    render(<BrainAzureSection brain={brainView()} />);
+    render(<BrainAzureSection brain={ready()} />);
     expect(
       await screen.findByText('Signed in as ann@acme.com'),
     ).toBeInTheDocument();
@@ -94,7 +126,7 @@ describe('BrainAzureSection', () => {
       },
     });
     const user = userEvent.setup();
-    render(<BrainAzureSection brain={brainView()} />);
+    render(<BrainAzureSection brain={ready()} />);
     await user.click(
       await screen.findByRole('button', { name: 'Add environment' }),
     );
@@ -138,7 +170,7 @@ describe('BrainAzureSection', () => {
       'brain:azure:save': (_id, config) => status({ config }),
     });
     const user = userEvent.setup();
-    render(<BrainAzureSection brain={brainView()} />);
+    render(<BrainAzureSection brain={ready()} />);
     await user.click(
       await screen.findByRole('button', { name: 'Add environment' }),
     );
@@ -161,7 +193,7 @@ describe('BrainAzureSection', () => {
       'brain:azure:choices': choices,
     });
     const user = userEvent.setup();
-    render(<BrainAzureSection brain={brainView()} />);
+    render(<BrainAzureSection brain={ready()} />);
     await user.click(
       await screen.findByRole('button', { name: 'Add environment' }),
     );
@@ -184,7 +216,7 @@ describe('BrainAzureSection', () => {
       },
     });
     const user = userEvent.setup();
-    render(<BrainAzureSection brain={brainView()} />);
+    render(<BrainAzureSection brain={ready()} />);
     await user.click(
       await screen.findByRole('button', { name: 'Remove production' }),
     );
@@ -225,7 +257,7 @@ describe('BrainAzureSection', () => {
       },
     });
     const user = userEvent.setup();
-    render(<BrainAzureSection brain={brainView()} />);
+    render(<BrainAzureSection brain={ready()} />);
     await user.click(
       await screen.findByRole('button', { name: 'Add environment' }),
     );
@@ -259,7 +291,7 @@ describe('BrainAzureSection', () => {
       }),
     });
     const user = userEvent.setup();
-    render(<BrainAzureSection brain={brainView()} />);
+    render(<BrainAzureSection brain={ready()} />);
     await user.click(
       await screen.findByRole('button', { name: 'Add environment' }),
     );
@@ -288,7 +320,7 @@ describe('BrainAzureSection', () => {
           : choices(id, sub),
     });
     const user = userEvent.setup();
-    render(<BrainAzureSection brain={brainView()} />);
+    render(<BrainAzureSection brain={ready()} />);
     await user.click(
       await screen.findByRole('button', { name: 'Add environment' }),
     );
@@ -317,7 +349,7 @@ describe('BrainAzureSection', () => {
       },
     });
     const user = userEvent.setup();
-    render(<BrainAzureSection brain={brainView()} />);
+    render(<BrainAzureSection brain={ready()} />);
     await user.click(
       await screen.findByRole('button', { name: 'Add environment' }),
     );
@@ -369,7 +401,7 @@ describe('BrainAzureSection', () => {
         return last;
       },
     });
-    render(<BrainAzureSection brain={brainView()} />);
+    render(<BrainAzureSection brain={ready()} />);
     await userEvent.click(
       await screen.findByRole('button', { name: 'Read now' }),
     );
@@ -387,7 +419,7 @@ describe('BrainAzureSection', () => {
         new Promise<AzureReadResult>((resolve) => (finish = resolve)),
       'brain:azure:stop': () => undefined,
     });
-    render(<BrainAzureSection brain={brainView()} />);
+    render(<BrainAzureSection brain={ready()} />);
     await userEvent.click(
       await screen.findByRole('button', { name: 'Read now' }),
     );
@@ -446,7 +478,7 @@ describe('BrainAzureSection', () => {
           reading: { environment: 'production', done: 3, total: 10 },
         }),
     });
-    render(<BrainAzureSection brain={brainView()} />);
+    render(<BrainAzureSection brain={ready()} />);
     expect(
       await screen.findByText('Reading production: 3 of 10'),
     ).toBeInTheDocument();
@@ -491,7 +523,7 @@ describe('BrainAzureSection', () => {
           },
         }),
     });
-    render(<BrainAzureSection brain={brainView()} />);
+    render(<BrainAzureSection brain={ready()} />);
     const result = await screen.findByRole('region', { name: 'Last read' });
     expect(
       within(result).getByText('dev: 2 changed, 1 added, 0 removed.'),
@@ -522,7 +554,7 @@ describe('BrainAzureSection', () => {
       'brain:azure:status': () =>
         status({ config: { environments: [production] } }),
     });
-    const brain = brainView({
+    const brain = ready({
       sharing: {} as never,
       keeper: { me: false, name: 'Bo', members: [] } as never,
     });
@@ -545,7 +577,7 @@ describe('BrainAzureSection', () => {
       'brain:azure:status': () =>
         status({ config: { environments: [production] } }),
     });
-    render(<BrainAzureSection brain={brainView({ archived: true })} />);
+    render(<BrainAzureSection brain={ready({ archived: true })} />);
     expect(await screen.findByText('production')).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'Add environment' }),

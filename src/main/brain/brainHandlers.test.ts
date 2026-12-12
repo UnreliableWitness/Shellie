@@ -351,6 +351,20 @@ describe('brain handlers', () => {
       expect(brains.get(v.id)?.azureLast).toBeNull();
     });
 
+    it('refuses to save or read on skills before v17', async () => {
+      const read = vi.fn();
+      const ha = azure(read);
+      const v = await h['brain:create'](NEW);
+      await brains.patch(v.id, { templatesVersion: 16 });
+      await expect(
+        ha['brain:azure:save'](v.id, { environments: [env] }),
+      ).rejects.toThrow("Update this brain's skills to read Azure");
+      await expect(ha['brain:azure:read'](v.id)).rejects.toThrow(
+        "Update this brain's skills to read Azure",
+      );
+      expect(read).not.toHaveBeenCalled();
+    });
+
     it('a brain file with a poisoned group reads as no environments: no read, no az', async () => {
       const read = vi.fn();
       const ha = azure(read);

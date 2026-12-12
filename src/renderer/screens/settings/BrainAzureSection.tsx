@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { BrainView } from '../../../shared/brain';
+import { azureReady, type BrainView } from '../../../shared/brain';
 import {
   AZURE_DIR,
   AzureConfigSchema,
@@ -391,7 +391,14 @@ function AddEnvironment({
  * its progress, and the last read in plain words. An archived brain, or a shared one someone else keeps, shows the
  * environments without changing them; the keeper's members can still read.
  */
-export function BrainAzureSection({ brain }: { brain: BrainView }) {
+export function BrainAzureSection({
+  brain,
+  onUpdateSkills,
+}: {
+  brain: BrainView;
+  /** The brain row's Update skills: a brain on skills before v17 is offered it instead of the section. */
+  onUpdateSkills?: () => void;
+}) {
   const go = useStore((s) => s.go);
   const [status, setStatus] = useState<AzureStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -406,10 +413,13 @@ export function BrainAzureSection({ brain }: { brain: BrainView }) {
     null,
   );
   const brainId = brain.id;
+  const skillsReady = azureReady(brain);
   // The status read of the effect below, for a read's end to call again.
   const loadRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
+    // Older skills: nothing to show but the way to update them, so nothing is asked of `az`.
+    if (!skillsReady) return;
     let live = true;
     const load = () =>
       api()
@@ -439,8 +449,28 @@ export function BrainAzureSection({ brain }: { brain: BrainView }) {
       offProgress();
       offChanged();
     };
-  }, [brainId, loadTry]);
+  }, [brainId, loadTry, skillsReady]);
 
+  const heading = <div className="brain-azure-head">Azure</div>;
+  if (!skillsReady)
+    return (
+      <section className="brain-azure small" aria-label="Azure">
+        {heading}
+        <div className="row">
+          <span>Update this brain's skills to read Azure.</span>
+          {onUpdateSkills && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              aria-label="Update skills to read Azure"
+              onClick={onUpdateSkills}
+            >
+              Update skills
+            </button>
+          )}
+        </div>
+      </section>
+    );
   if (loadError && !status)
     return (
       <Failed
@@ -451,7 +481,6 @@ export function BrainAzureSection({ brain }: { brain: BrainView }) {
     );
   if (!status) return null;
 
-  const heading = <div className="brain-azure-head">Azure</div>;
   if (status.az !== 'ok')
     return (
       <section className="brain-azure small" aria-label="Azure">
