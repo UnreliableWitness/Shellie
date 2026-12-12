@@ -4,13 +4,18 @@
  * left out.
  */
 import { TIDY_TAKEN_BACK_MESSAGE } from './takeBack';
-import { AZURE_DIR, AZURE_OVERVIEW } from '../../shared/brainAzure';
+import {
+  AZURE_DIR,
+  AZURE_OVERVIEW,
+  isAzureFile,
+} from '../../shared/brainAzure';
 import {
   ACTIVITY_PAGES,
   type BrainActivityEntry,
   type BrainActivityKind,
 } from '../../shared/brainShare';
 import { plural } from '../../shared/text';
+import { mapLimit } from '../async';
 import type { GitClient } from '../services/GitClient';
 import { describeChanges } from './azure/changes';
 import { parseOverview } from './azure/render';
@@ -249,7 +254,7 @@ async function azureChanges(
   >();
   for (const f of patchFiles(patch)) {
     const parts = f.path.slice(AZURE_DIR.length + 1).split('/');
-    if (!f.path.startsWith(`${AZURE_DIR}/`) || parts.length !== 2) continue;
+    if (!isAzureFile(f.path) || parts.length !== 2) continue;
     const [slug, name] = parts;
     let env = envs.get(slug);
     if (!env) envs.set(slug, (env = { before: new Map(), after: new Map() }));
@@ -308,6 +313,8 @@ async function readActivity(
     ])
     .catch(() => '');
   const entries: BrainActivityEntry[] = [];
+  // Azure reads, filled in after the walk: the ones not kept yet are diffed a few at a time.
+  const reads: { entry: BrainActivityEntry; files: number }[] = [];
   for (const record of out.split(RECORD)) {
     if (entries.length >= limit) break;
     const [head, ...lines] = record.split('\n');
@@ -320,7 +327,7 @@ async function readActivity(
       const [status, rel] = line.split('\t');
       if (!rel) continue;
       if (rel.startsWith('sources/')) sources = true;
-      if (rel.startsWith(`${AZURE_DIR}/`)) azure++;
+      if (isAzureFile(rel)) azure++;
       if (status !== 'D' && isPage(rel))
         pages.push({ path: rel, added: status === 'A' });
     }
@@ -330,17 +337,7 @@ async function readActivity(
     pages.sort((a, b) => Number(b.added) - Number(a.added));
     // A share is one commit of the whole brain, a join or a leave only the members list: no pages to name.
     const named = PEOPLE.has(kind.kind) ? [] : pages;
-    let changes: string[] | undefined;
-    if (kind.kind === 'azure') {
-      let byId = azureKept.get(dir);
-      if (!byId) azureKept.set(dir, (byId = new Map()));
-      const known = byId.get(id);
-      const read = known ?? (await azureChanges(git, dir, id, azure));
-      // A show that failed is tried again on the next read, not kept.
-      if (read && !known) byId.set(id, read);
-      changes = [...(read ?? [])];
-    }
-    entries.push({
+    const entry: BrainActivityEntry = {
       id,
       at,
       who,
@@ -348,8 +345,27 @@ async function readActivity(
       ...kind,
       pages: named.slice(0, ACTIVITY_PAGES),
       morePages: Math.max(0, named.length - ACTIVITY_PAGES),
-      ...(changes ? { lines: changes } : {}),
+    };
+    entries.push(entry);
+    if (kind.kind === 'azure') reads.push({ entry, files: azure });
+  }
+  if (reads.length) {
+    let byId = azureKept.get(dir);
+    if (!byId) azureKept.set(dir, (byId = new Map()));
+    const kept = byId;
+    const todo = reads.filter((r) => !kept.has(r.entry.id));
+    const done = await mapLimit(todo, 4, (r) =>
+      azureChanges(git, dir, r.entry.id, r.files),
+    );
+    // A show that failed is tried again on the next read, not kept; its entry has no lines.
+    todo.forEach((r, i) => {
+      const lines = done[i];
+      if (lines) kept.set(r.entry.id, lines);
     });
+    for (const { entry } of reads) {
+      const lines = kept.get(entry.id);
+      if (lines) entry.lines = [...lines];
+    }
   }
   return entries;
 }

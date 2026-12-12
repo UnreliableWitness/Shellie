@@ -193,6 +193,30 @@ describe('brainActivity', () => {
       expect(entries[0].pages).toEqual([]);
     });
 
+    it('says only "read Azure" when the changes cannot be read, and tries again next time', async () => {
+      await commit(AZURE_MESSAGE, {
+        'sources/azure/prod/overview.md': overview('2026-12-10 09:00 UTC'),
+        'sources/azure/prod/containerapps-ca-a.md': file('ca-a', ON),
+      });
+      const real = git.run.bind(git);
+      const run = vi
+        .spyOn(git, 'run')
+        .mockImplementation((cwd, args, opts) =>
+          args.includes('show')
+            ? Promise.reject(new Error('no show'))
+            : real(cwd, args, opts),
+        );
+      const [e] = await brainActivity(git, dir, { installId: 'me' });
+      expect(e.kind).toBe('azure');
+      expect(e.lines).toBeUndefined();
+      expect(activityText(e)).toBe('read Azure');
+      run.mockRestore();
+      // HEAD moves: the log is read again, and the failed show was not kept.
+      await commit('Brain: add source a.md', { 'sources/a.md': 'a' });
+      const [, again] = await brainActivity(git, dir, { installId: 'me' });
+      expect(again.lines).toEqual(['Prod: 1 new resource']);
+    });
+
     it('lists no changes of a read that touched more than 400 files', async () => {
       const files: Record<string, string> = {
         'sources/azure/prod/overview.md': overview('2026-12-10 09:00 UTC'),

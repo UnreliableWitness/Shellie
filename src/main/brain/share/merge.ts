@@ -226,7 +226,8 @@ const PATH_RULES: [
   [isSkillsPath, async (_, c) => c.take(await c.skillsWinner())],
   // The mirror: the next refresh brings either side up to date.
   [(p) => p.startsWith('sources/wiki/'), (_, c) => c.take('theirs')],
-  // Read from Azure: the next read brings either side up to date, as for the mirror.
+  // Read from Azure: the incoming side wins, as for the mirror. That may be an older read than this machine's until
+  // the next read rewrites the file from Azure; the read after a sync that merged puts it right.
   [isAzureFile, (_, c) => c.take('theirs')],
   [
     (p) => p.startsWith('sources/'),

@@ -259,7 +259,10 @@ export type BrainActivityEntry = {
   /** The wiki pages and long reads it added or changed (at most ACTIVITY_PAGES; `morePages` counts the rest). */
   pages: { path: string; added: boolean }[];
   morePages: number;
-  /** An Azure read (`azure`): what it changed, in plain words; empty when it only checked and nothing changed. */
+  /**
+   * An Azure read (`azure`): what it changed, in plain words; empty when it only checked and nothing changed, absent
+   * when that could not be read.
+   */
   lines?: string[];
 };
 const BRAIN_ACTIVITY_KINDS = [
@@ -329,6 +332,9 @@ export function activityText(e: BrainActivityEntry): string {
     case 'changed':
       return 'changed pages';
     case 'azure':
-      return e.lines?.length ? 'read Azure' : 'checked Azure, nothing changed';
+      // No lines at all: what the read changed could not be told.
+      return e.lines && e.lines.length === 0
+        ? 'checked Azure, nothing changed'
+        : 'read Azure';
   }
 }
