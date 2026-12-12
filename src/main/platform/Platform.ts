@@ -52,8 +52,8 @@ export interface Platform {
   probeCommand(name: string): Command;
   /** macOS: `xcode-select -p` (exit 0 when the command line tools are there); absent on Windows. */
   gitToolsProbe?(): Command;
-  /** Detects the installers: winget, brew and npm (`<name> --version`; exit 0 means present). */
-  installersProbe(): Record<'winget' | 'brew' | 'npm', Command>;
+  /** The installers that can exist here, probed with `toolCommand(<name>, ['--version'])` (exit 0 means present). */
+  installers: readonly ('winget' | 'brew' | 'npm')[];
   /**
    * The ways to install `check` here, in the order to offer them, limited to the installers that exist (`has`).
    * `node22`: the Node check's version is 22 or later (Copilot's npm way needs it). Empty when none can run.
@@ -67,8 +67,6 @@ export interface Platform {
       node22: boolean;
     },
   ): SetupWay[];
-  /** The agent's interactive sign-in command line. */
-  signInWay(agent: AgentId): SetupWay | null;
   /**
    * Dev hand checks only (`SHELLIE_SETUP_FAKE`): a command line that prints `text` (Shellie's own words, no user
    * text), then waits two seconds, or exits 1 when `fail`.

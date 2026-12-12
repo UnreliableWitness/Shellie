@@ -110,11 +110,11 @@ import type {
 } from './usage';
 import type { AgentId, AgentsDetected } from './agents';
 import type {
-  SetupCheckId,
   SetupFix,
   SetupFixState,
   SetupFixStatus,
   SetupReport,
+  SetupStep,
 } from './setup';
 import type { RepoInspection } from './repoInspection';
 import type { EditorChoice, EditorId, EditorOptions } from './editors';
@@ -177,7 +177,7 @@ export type Channels = {
    * Rejects "Nothing to run" when `steps` is not a non-empty list of `{ checkId, wayId }` strings.
    */
   'setup:run': {
-    args: [steps: { checkId: SetupCheckId; wayId: string }[]];
+    args: [steps: SetupStep[]];
     result: TerminalDef;
   };
   /** Stops a run: its process tree is killed, the run reports cancelled. */

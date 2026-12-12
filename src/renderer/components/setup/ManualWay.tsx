@@ -1,4 +1,5 @@
 import { api, tryInvoke } from '../../api';
+import { useCopied } from '../../hooks/useCopied';
 import { useStore } from '../../store';
 
 /** The way by hand: the vendor's download page, and the command to run in a terminal of one's own. */
@@ -10,6 +11,7 @@ export function ManualWay({
   commandLine: string | null;
 }) {
   const notify = useStore((s) => s.notify);
+  const { copied, copy } = useCopied();
   return (
     <>
       {url && (
@@ -30,16 +32,9 @@ export function ManualWay({
         <button
           type="button"
           className="btn btn-sm btn-ghost"
-          onClick={() =>
-            void navigator.clipboard
-              .writeText(commandLine)
-              .then(() =>
-                notify('info', 'Command copied: paste it in a terminal.'),
-              )
-              .catch(() => notify('error', 'The command could not be copied.'))
-          }
+          onClick={() => void copy(commandLine)}
         >
-          Copy command
+          {copied === null ? 'Copy command' : 'Copied'}
         </button>
       )}
     </>

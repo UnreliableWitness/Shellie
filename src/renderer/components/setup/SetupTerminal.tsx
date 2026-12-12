@@ -1,15 +1,17 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import {
   isProblem,
   SETUP_OWNER_ID,
   SETUP_TERMINAL_ID,
+  type SetupCheckId,
   type SetupFix,
   type SetupReport,
+  type SetupStep,
 } from '../../../shared/setup';
 import { TerminalView } from '../TerminalView';
 import { ManualWay } from './ManualWay';
 import { OUTCOME_TEXT, REOPEN } from './setupWords';
-import type { FixRun, FixStep } from './useSetupFix';
+import type { FixRun } from './useSetupFix';
 
 /**
  * The panel under the list where fixes run: the command line over the terminal while a step runs, then how it
@@ -31,8 +33,8 @@ export function SetupTerminal({
   tries: Partial<Record<string, number>>;
   onStop: () => void;
   onClose: () => void;
-  onRun: (steps: FixStep[]) => void;
-  onCheckAgain: (checkId: FixStep['checkId']) => void;
+  onRun: (steps: SetupStep[]) => void;
+  onCheckAgain: (checkId: SetupCheckId) => void;
 }) {
   const box = useRef<HTMLElement>(null);
   // Under a long list: brought into view when it opens and when its terminal shows.
@@ -51,6 +53,20 @@ export function SetupTerminal({
   // A not-found whose line is fine by now (Check again found it) needs no words.
   const stillMissing = !line || isProblem(line.state);
   const outcome = !running ? s?.outcome : null;
+  // Its props never change: the panel's own updates leave the terminal alone.
+  const view = useMemo(
+    () => (
+      <div className="setup-terminal-view">
+        <TerminalView
+          terminalId={SETUP_TERMINAL_ID}
+          taskId={SETUP_OWNER_ID}
+          active
+          exitBar={false}
+        />
+      </div>
+    ),
+    [],
+  );
 
   return (
     <section ref={box} className="setup-terminal" aria-label="Setup terminal">
@@ -87,31 +103,22 @@ export function SetupTerminal({
               />
             </>
           )}
-          {outcome === 'not-found' && stillMissing && (
-            <>
-              <span>{OUTCOME_TEXT['not-found']}</span>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => checkId && onCheckAgain(checkId)}
-              >
-                Check again
-              </button>
-              {checkId && (tries[checkId] ?? 0) >= 2 && <span>{REOPEN}</span>}
-            </>
-          )}
-          {outcome === 'handed-off' && stillMissing && (
-            <>
-              <span>{OUTCOME_TEXT['handed-off']}</span>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => checkId && onCheckAgain(checkId)}
-              >
-                Check again
-              </button>
-            </>
-          )}
+          {(outcome === 'not-found' || outcome === 'handed-off') &&
+            stillMissing && (
+              <>
+                <span>{OUTCOME_TEXT[outcome]}</span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => checkId && onCheckAgain(checkId)}
+                >
+                  Check again
+                </button>
+                {outcome === 'not-found' &&
+                  checkId &&
+                  (tries[checkId] ?? 0) >= 2 && <span>{REOPEN}</span>}
+              </>
+            )}
           {outcome === 'cancelled' && <span>{OUTCOME_TEXT.cancelled}</span>}
         </div>
         {running ? (
@@ -128,16 +135,7 @@ export function SetupTerminal({
           </button>
         )}
       </div>
-      {run.started && (
-        <div className="setup-terminal-view">
-          <TerminalView
-            terminalId={SETUP_TERMINAL_ID}
-            taskId={SETUP_OWNER_ID}
-            active
-            exitBar={false}
-          />
-        </div>
-      )}
+      {run.started && view}
     </section>
   );
 }

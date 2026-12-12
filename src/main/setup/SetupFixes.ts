@@ -9,6 +9,7 @@ import {
   type SetupFixStatus,
   type SetupReport,
   type SetupState,
+  type SetupStep,
   type SetupWay,
 } from '../../shared/setup';
 import type { TerminalDef } from '../../shared/types';
@@ -16,14 +17,12 @@ import type { Platform } from '../platform/Platform';
 import type { ProbeRunner } from '../services/agentDetector';
 import type { TerminalManager } from '../services/TerminalManager';
 import { fakeFixes, type SetupFake } from './fake';
+import { attempt, nodeMajor } from './probes';
 import { fixesFor, type Installers } from './recipes';
 
 export { SETUP_OWNER_ID, SETUP_TERMINAL_ID };
 
-/**
- * The setup terminal: never adopted after a restart, never counted with a task's terminals or flagged for attention,
- * never handed to the terminal host at quit.
- */
+/** The setup terminal: not counted with the running terminals at quit, and killed instead of kept running. */
 export const isSetupTerminal = (terminalId: string): boolean =>
   terminalId === SETUP_TERMINAL_ID;
 
@@ -33,17 +32,14 @@ const SETUP_TERMINAL: TerminalDef = {
   label: 'Setup',
 };
 
-const INSTALLER_TIMEOUT_MS = 5000;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-export type SetupStep = { checkId: SetupCheckId; wayId: string };
 
 export type SetupFixesDeps = {
   platform: Platform;
   run: ProbeRunner;
   terminals: Pick<
     TerminalManager,
-    'spawn' | 'kill' | 'has' | 'print' | 'pid' | 'isRunning'
+    'spawn' | 'kill' | 'has' | 'print' | 'killTree'
   > & {
     on(event: 'exit', listener: (id: string, code: number) => void): unknown;
   };
@@ -73,13 +69,6 @@ export type SetupFixesDeps = {
   ) => void;
 };
 
-/** The Node check's major version is 22 or later ("Node 22.1.0, npm 10.0.0"). */
-const node22 = (r: SetupReport): boolean => {
-  const detail = r.checks.find((c) => c.id === 'node')?.detail ?? '';
-  const major = /^Node v?(\d+)\./.exec(detail)?.[1];
-  return major !== undefined && Number(major) >= 22;
-};
-
 const telemetryCheck = (fix: SetupFix) =>
   fix.kind === 'sign-in'
     ? ('sign-in' as const)
@@ -93,10 +82,16 @@ export function createSetupFixes(d: SetupFixesDeps) {
   let active: { cancelled: boolean } | null = null;
   /** The current run, or the last one's end until cleared (`fixStatus`). */
   let status: SetupFixStatus | null = null;
-  /** Tells the window, and keeps it for a page opened later. */
-  const emit = (st: SetupFixState) => {
-    if (status) status = { ...status, ...st };
-    d.onState(st);
+  /** Changes the run's status without telling the window yet. */
+  const set = (patch: Partial<SetupFixState>) => {
+    if (status) status = { ...status, ...patch };
+  };
+  /** Changes the run's status and tells the window (a page opened later reads it with `status`). */
+  const emit = (patch: Partial<SetupFixState>) => {
+    set(patch);
+    if (!status) return;
+    const { steps: _steps, ...state } = status;
+    d.onState(state);
   };
 
   d.terminals.on('exit', (id, code) => {
@@ -105,21 +100,28 @@ export function createSetupFixes(d: SetupFixesDeps) {
 
   const report = async () => d.check.cached() ?? (await d.check.check());
 
-  const installers = async (r: SetupReport): Promise<Installers> => {
-    const present = async (cmd: Parameters<ProbeRunner>[0]) => {
-      try {
-        return (await d.run(cmd, INSTALLER_TIMEOUT_MS)).code === 0;
-      } catch {
-        return false;
-      }
-    };
-    const probe = d.platform.installersProbe();
+  /** The installers found here, kept until an install ends or a forced check runs (`forgetInstallers`). */
+  let probed: Promise<Omit<Installers, 'node22'>> | null = null;
+  const probeInstallers = async () => {
+    const present = async (name: 'winget' | 'brew' | 'npm') =>
+      d.platform.installers.includes(name) &&
+      (await attempt(d, d.platform.toolCommand(name, ['--version'])))?.code ===
+        0;
     const [winget, brew, npm] = await Promise.all([
-      present(probe.winget),
-      present(probe.brew),
-      present(probe.npm),
+      present('winget'),
+      present('brew'),
+      present('npm'),
     ]);
-    return { winget, brew, npm, node22: node22(r) };
+    return { winget, brew, npm };
+  };
+  const forgetInstallers = () => {
+    probed = null;
+  };
+
+  const installers = async (r: SetupReport): Promise<Installers> => {
+    probed ??= probeInstallers();
+    const node = r.checks.find((c) => c.id === 'node')?.detail ?? null;
+    return { ...(await probed), node22: (nodeMajor(node) ?? 0) >= 22 };
   };
 
   /** What can be fixed here now, with the stand-ins in fake mode. */
@@ -179,7 +181,8 @@ export function createSetupFixes(d: SetupFixesDeps) {
     // A stop can let the process's own exit (non-zero, Windows' taskkill) arrive before the stop settles the step.
     if (code === 'cancelled' || state.cancelled) outcome = 'cancelled';
     else {
-      await d.refreshPath().catch(() => undefined);
+      // Only an install can change the PATH.
+      if (fix.kind === 'install') await d.refreshPath().catch(() => undefined);
       // A stand-in installs nothing: its exit 0 stands for a fixed line.
       const after =
         d.fake && code === 0
@@ -212,53 +215,56 @@ export function createSetupFixes(d: SetupFixesDeps) {
     started: () => void,
   ) => {
     const total = steps.length;
-    let last: SetupFixState = {
-      running: false,
-      step: 0,
-      total,
-      checkId: null,
-      outcome: 'ok',
-      commandLine: null,
-    };
     try {
       for (const [i, step] of steps.entries()) {
         if (state.cancelled) {
-          last = { ...last, outcome: 'cancelled' };
+          set({ outcome: 'cancelled' });
           break;
         }
         const r = await report();
         // Fixed meanwhile, or by an earlier step: nothing to run.
         if (r.checks.find((c) => c.id === step.checkId)?.state === 'ok') {
-          last = { ...last, step: i + 1, outcome: 'ok' };
+          set({ step: i + 1, outcome: 'ok' });
           continue;
         }
-        const at = { step: i + 1, total, checkId: step.checkId };
+        const at = { step: i + 1, checkId: step.checkId };
         const found = await find(step);
         if (!found) {
-          last = {
-            running: false,
-            ...at,
-            outcome: 'failed',
-            commandLine: null,
-          };
+          set({ ...at, outcome: 'failed', commandLine: null });
           break;
         }
         const commandLine = found.way.commandLine;
         emit({ running: true, ...at, outcome: null, commandLine });
         const outcome = await runStep(step, found, state, started);
-        last = { running: false, ...at, outcome, commandLine };
-        if (outcome !== 'ok') break;
-        if (i < total - 1) emit({ ...last, running: true });
+        // What an install put there may have brought an installer with it.
+        if (found.fix.kind === 'install') forgetInstallers();
+        if (outcome !== 'ok' || i === total - 1) {
+          set({ outcome });
+          break;
+        }
+        emit({ outcome });
       }
     } catch (e) {
       console.error('[setup] a fix failed', e);
-      last = { ...last, outcome: 'failed' };
+      set({ outcome: 'failed' });
     }
-    emit({ ...last, running: false });
+    emit({ running: false });
+  };
+
+  /** Stops a run: the step's process tree is killed and the run reports cancelled. */
+  const stop = async (): Promise<void> => {
+    if (!active) return;
+    active.cancelled = true;
+    await new Promise<void>((done) =>
+      d.terminals.killTree(SETUP_TERMINAL_ID, done),
+    );
+    settle?.('cancelled');
   };
 
   return {
     fixes,
+    stop,
+    forgetInstallers,
 
     /** Runs the steps in order in the setup terminal; resolves once the first one started. */
     async run(steps: SetupStep[]): Promise<TerminalDef> {
@@ -306,23 +312,15 @@ export function createSetupFixes(d: SetupFixesDeps) {
       if (!active) status = null;
     },
 
-    /** Stops a run: the step's process tree is killed and the run reports cancelled. */
-    async stop(): Promise<void> {
-      if (!active) return;
-      active.cancelled = true;
-      // Between steps the last process has exited: its pid may belong to another process by now (Windows' taskkill
-      // /T would end that one's tree).
-      const pid = d.terminals.isRunning(SETUP_TERMINAL_ID)
-        ? d.terminals.pid(SETUP_TERMINAL_ID)
-        : undefined;
-      await new Promise<void>((done) =>
-        d.platform.killTree(
-          pid,
-          () => void d.terminals.kill(SETUP_TERMINAL_ID),
-          done,
-        ),
-      );
-      settle?.('cancelled');
+    /**
+     * A kill or stop of a terminal (`terminals:kill`, `terminals:stop`): false when it is not the setup terminal.
+     * The setup terminal's stops the running fix, or with none running forgets the finished terminal.
+     */
+    async kill(id: string): Promise<boolean> {
+      if (!isSetupTerminal(id)) return false;
+      if (active) await stop();
+      else await d.terminals.kill(SETUP_TERMINAL_ID);
+      return true;
     },
 
     /** Saves the name and email as git's global identity, then probes the line again. */

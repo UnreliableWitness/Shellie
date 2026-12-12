@@ -6,6 +6,7 @@ import {
   type SetupCheck,
   type SetupFix,
   type SetupReport,
+  type SetupStep,
 } from '../../../shared/setup';
 import { useStore } from '../../store';
 import { connectionSection } from '../GitAuthNotice';
@@ -26,7 +27,7 @@ import {
   setupLine,
   unsureText,
 } from './setupWords';
-import { useSetupFix, type FixStep } from './useSetupFix';
+import { useSetupFix } from './useSetupFix';
 
 /** The list's head line: what to fix, what could not be checked (Check again sits beside it), or that everything needed is here. */
 function summaryText(report: SetupReport): string {
@@ -46,7 +47,7 @@ function useLineFix(
   check: SetupCheck,
   fix: SetupFix | undefined,
   busy: boolean,
-  onRun: (steps: FixStep[]) => void,
+  onRun: (steps: SetupStep[]) => void,
 ): { action: ReactNode; below: ReactNode } {
   const go = useStore((s) => s.go);
   if (!fix) return { action: null, below: null };
@@ -129,7 +130,7 @@ function Line({
   check: SetupCheck;
   fix: SetupFix | undefined;
   busy: boolean;
-  onRun: (steps: FixStep[]) => void;
+  onRun: (steps: SetupStep[]) => void;
 }) {
   const { title, state, why } = setupLine(check);
   const { action, below } = useLineFix(check, fix, busy, onRun);
@@ -163,7 +164,7 @@ function Line({
 type FixProps = {
   fixes: SetupFix[];
   busy: boolean;
-  onRun: (steps: FixStep[]) => void;
+  onRun: (steps: SetupStep[]) => void;
 };
 
 function Group({

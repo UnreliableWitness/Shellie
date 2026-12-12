@@ -1,4 +1,4 @@
-import { AGENT_IDS, type AgentId } from '../../../shared/agents';
+import { isAgentKind } from '../../../shared/agents';
 import {
   SETUP_TITLES,
   SETUP_WHY,
@@ -9,8 +9,6 @@ import {
   type SetupReport,
 } from '../../../shared/setup';
 
-const isAgent = (id: SetupCheckId): id is AgentId =>
-  (AGENT_IDS as string[]).includes(id);
 const isAdo = (id: SetupCheckId): id is `ado:${string}` =>
   id.startsWith('ado:');
 
@@ -40,7 +38,7 @@ function state(c: SetupCheck): string {
       return 'Could not reach it';
     case 'unknown':
       // An installed agent's line always has a detail (its version, or "installed"); without one its detection failed.
-      return isAgent(c.id) && c.detail
+      return isAgentKind(c.id) && c.detail
         ? 'Installed, sign-in not checked'
         : 'Could not check';
   }
@@ -104,10 +102,12 @@ export function fixText(
 }
 
 /** The button that starts a line's fix (an identity line shows its form instead, with Save). */
-export const FIX_LABEL: Record<SetupFix['kind'], string> = {
+export const FIX_LABEL: Record<
+  Exclude<SetupFix['kind'], 'identity'>,
+  string
+> = {
   install: 'Install',
   'sign-in': 'Sign in',
-  identity: 'Save',
   token: 'Update token',
 };
 

@@ -2069,11 +2069,11 @@ async function boot(): Promise<void> {
     await reattach({
       client: terminalHost,
       terminals,
-      // Open tabs and brain terminals; a closed tab is not running. A setup fix never outlives the app that ran it.
+      // Open tabs and brain terminals; a closed tab is not running. Neither lists the setup terminal: a fix never outlives
+      // the app that ran it.
       claimed: (id) =>
-        !isSetupTerminal(id) &&
-        (store.state.tasks.some((t) => t.terminals.some((d) => d.id === id)) ||
-          brains.list().some((b) => b.terminal?.id === id)),
+        store.state.tasks.some((t) => t.terminals.some((d) => d.id === id)) ||
+        brains.list().some((b) => b.terminal?.id === id),
       timeoutMs: REATTACH_TIMEOUT_MS,
       track: (event, props) => telemetry.event(event, props),
     });

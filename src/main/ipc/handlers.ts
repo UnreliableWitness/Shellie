@@ -413,7 +413,14 @@ export type Services = {
   /** The setup fix runner; built here when absent (tests pass a stub). */
   setupFixes?: Pick<
     ReturnType<typeof createSetupFixes>,
-    'fixes' | 'run' | 'stop' | 'identity' | 'status' | 'clear'
+    | 'fixes'
+    | 'run'
+    | 'stop'
+    | 'kill'
+    | 'identity'
+    | 'status'
+    | 'clear'
+    | 'forgetInstallers'
   >;
   /** Editor detection and launch; handlers build one from platform, settings and launch when absent (tests). */
   editors?: EditorService;
@@ -4036,7 +4043,11 @@ export function createHandlers(s: Services): Handlers {
       });
       return result;
     },
-    'setup:check': (force) => setupCheck.check(force),
+    'setup:check': (force) => {
+      // A forced check (Check again) also finds an installer added meanwhile.
+      if (force) setupFixes.forgetInstallers();
+      return setupCheck.check(force);
+    },
     'setup:cached': async () => setupCheck.cached(),
     'setup:fixes': () => setupFixes.fixes(),
     'setup:run': (steps) => setupFixes.run(steps),
@@ -4726,7 +4737,7 @@ export function createHandlers(s: Services): Handlers {
     },
     'terminals:kill': async (id) => {
       // The setup terminal belongs to the fix runner: closing it stops the run, so the runner is never left waiting.
-      if (isSetupTerminal(id)) return setupFixes.stop();
+      if (await setupFixes.kill(id)) return;
       if (await s.brainTerminals?.kill(id)) {
         leakWatch.forget(id);
         return;
@@ -4800,7 +4811,7 @@ export function createHandlers(s: Services): Handlers {
       });
     },
     'terminals:stop': async (id) => {
-      if (isSetupTerminal(id)) return setupFixes.stop();
+      if (await setupFixes.kill(id)) return;
       s.runs?.tabGone(id);
       await stopTab(id);
     },

@@ -193,6 +193,9 @@ describe('fix buttons', () => {
       within(claude).getByRole('button', { name: 'Copy command' }),
     );
     expect(writeText).toHaveBeenCalledWith(CLAUDE_CMD);
+    expect(
+      await within(claude).findByRole('button', { name: 'Copied' }),
+    ).toBeTruthy();
     await userEvent.click(
       within(claude).getByRole('button', { name: 'Homebrew' }),
     );
@@ -247,6 +250,19 @@ describe('fix buttons', () => {
     await waitFor(() =>
       expect(calls.filter((c) => c.channel === 'setup:fixes')).toHaveLength(2),
     );
+  });
+
+  it('during a run, reads the fixes once when it ends instead of on each setup:changed', async () => {
+    const { calls, emit } = show();
+    const reads = () => calls.filter((c) => c.channel === 'setup:fixes');
+    await waitFor(() => expect(reads()).toHaveLength(1));
+    act(() => emit('setup:fixState', state({ running: true })));
+    act(() => emit('setup:changed', PROBLEMS));
+    act(() => emit('setup:changed', PROBLEMS));
+    await act(async () => {});
+    expect(reads()).toHaveLength(1);
+    act(() => emit('setup:fixState', state({ outcome: 'failed' })));
+    await waitFor(() => expect(reads()).toHaveLength(2));
   });
 
   it('reads the fixes for an installed agent whose sign-in is unknown, so its Sign in shows under Other ways', async () => {

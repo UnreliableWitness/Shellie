@@ -1,21 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AGENT_IDS } from '../../../shared/agents';
+import { isAgentKind } from '../../../shared/agents';
 import {
   isProblem,
   type SetupCheckId,
   type SetupFix,
   type SetupFixState,
   type SetupReport,
+  type SetupStep,
 } from '../../../shared/setup';
 import { api, tryInvoke } from '../../api';
 import { useStore } from '../../store';
 
-/** One step of a run: a line and the way to fix it with. */
-export type FixStep = { checkId: SetupCheckId; wayId: string };
-
 /** The run the panel shows. */
 export type FixRun = {
-  steps: (FixStep & { commandLine: string | null })[];
+  steps: (SetupStep & { commandLine: string | null })[];
   /** The runner's last word; null until it says anything. */
   state: SetupFixState | null;
   /** A step's process started: the terminal is shown, and stays (with every step's output) until the panel closes. */
@@ -30,15 +28,14 @@ const hasFix = (r: SetupReport) =>
   r.checks.some(
     (c) =>
       isProblem(c.state) ||
-      (c.state === 'unknown' &&
-        c.detail !== null &&
-        (AGENT_IDS as string[]).includes(c.id)),
+      (c.state === 'unknown' && c.detail !== null && isAgentKind(c.id)),
   );
 
 /**
  * The fixes for a setup list and the run in its panel. The fixes are read when the list first has a report with
- * a fix (`hasFix`) and again on each `setup:changed` (reading them probes the installers, so never in a loop). A run is
- * followed through `setup:fixState`, also one started before this list opened.
+ * a fix (`hasFix`) and again on each `setup:changed`, but only once when a run ends for the changes during it (main
+ * looks up each step's way itself). A run is followed through `setup:fixState`, also one started before this list
+ * opened.
  */
 export function useSetupFix(report: SetupReport | null) {
   const notify = useStore((s) => s.notify);
@@ -53,6 +50,9 @@ export function useSetupFix(report: SetupReport | null) {
   } | null>(null);
   const live = useRef(true);
   const asked = useRef(false);
+  /** A run is going (its last `setup:fixState`), and the newest report that changed during it. */
+  const running = useRef(false);
+  const missed = useRef<SetupReport | null>(null);
   const fixesRef = useRef(fixes);
   fixesRef.current = fixes;
 
@@ -69,8 +69,16 @@ export function useSetupFix(report: SetupReport | null) {
 
   useEffect(() => {
     live.current = true;
-    const offChanged = api().on('setup:changed', read);
+    const offChanged = api().on('setup:changed', (r) => {
+      if (running.current) missed.current = r;
+      else read(r);
+    });
     const offState = api().on('setup:fixState', (s) => {
+      running.current = s.running;
+      if (!s.running && missed.current) {
+        read(missed.current);
+        missed.current = null;
+      }
       if (s.outcome === 'not-found' && s.checkId) {
         const id = s.checkId;
         setTries((t) => ({ ...t, [id]: (t[id] ?? 0) + 1 }));
@@ -138,7 +146,7 @@ export function useSetupFix(report: SetupReport | null) {
   }, [recheck, report]);
 
   const start = useCallback(
-    (steps: FixStep[]) => {
+    (steps: SetupStep[]) => {
       const planned = steps.map((s) => ({
         ...s,
         commandLine:

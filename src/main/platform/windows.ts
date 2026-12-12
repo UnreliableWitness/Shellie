@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { Command, Platform } from './Platform';
 import { spawnDetached } from './spawnDetached';
-import { npmWay, scriptWay, signInWay, wingetWay } from './setupWays';
+import { npmWay, scriptWay, wingetWay } from './setupWays';
 import type { SetupWay } from '../../shared/setup';
 
 /** Makes a prompt safe to pass through a .cmd/.bat shim: no quotes or cmd.exe metacharacters. */
@@ -204,11 +204,7 @@ export function windowsPlatform(
           `(Get-Item 'HKCU:\\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')`,
         ].join('; '),
       ),
-    installersProbe: () => ({
-      winget: toolCommand('winget', ['--version']),
-      brew: toolCommand('brew', ['--version']),
-      npm: toolCommand('npm', ['--version']),
-    }),
+    installers: ['winget', 'npm'],
     installWays: (check, has): SetupWay[] => {
       const winget = (id: string) => (has.winget ? [wingetWay(id)] : []);
       switch (check) {
@@ -227,7 +223,6 @@ export function windowsPlatform(
           return [...winget('GitHub.Copilot'), ...npmWay('copilot', has)];
       }
     },
-    signInWay,
     setupStandIn: (text, fail) =>
       `Write-Output ${psQuote(text)}; ${fail ? 'exit 1' : 'Start-Sleep 2'}`,
     toolCommand,

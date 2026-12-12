@@ -250,10 +250,8 @@ describe('darwinPlatform', () => {
 
 describe('darwinPlatform setup recipes', () => {
   const p = darwinPlatform({ SHELL: '/bin/zsh' });
-  it('detects the installers through the login shell', () => {
-    const probe = p.installersProbe();
-    expect(Object.keys(probe)).toEqual(['winget', 'brew', 'npm']);
-    expect(probe.brew).toEqual(p.toolCommand('brew', ['--version']));
+  it('has Homebrew and npm as its installers', () => {
+    expect(p.installers).toEqual(['brew', 'npm']);
   });
   it('never offers winget', () => {
     const all = { winget: true, brew: true, npm: true, node22: true };
@@ -265,9 +263,6 @@ describe('darwinPlatform setup recipes', () => {
     expect(p.installWays('git', none)).toEqual([
       expect.objectContaining({ id: 'xcode', handsOff: true }),
     ]);
-  });
-  it('signs in with each agent’s own command', () => {
-    expect(p.signInWay('claude')?.commandLine).toBe('claude auth login');
   });
   it('builds the dev stand-in for a fix as a shell line', () => {
     expect(p.setupStandIn("it's", false)).toBe(`echo 'it'\\''s' && sleep 2`);

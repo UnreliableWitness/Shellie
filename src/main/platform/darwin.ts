@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { Command, Platform } from './Platform';
 import { spawnDetached } from './spawnDetached';
 import { shellQuote } from './shellQuote';
-import { brewWay, npmWay, scriptWay, signInWay } from './setupWays';
+import { brewWay, npmWay, scriptWay } from './setupWays';
 import type { SetupWay } from '../../shared/setup';
 
 /**
@@ -74,11 +74,7 @@ export function darwinPlatform(env: NodeJS.ProcessEnv): Platform {
     probeCommand: (name) =>
       login(['-c', `command -v ${name} && ${name} --version`]),
     gitToolsProbe: () => ({ command: 'xcode-select', args: ['-p'] }),
-    installersProbe: () => ({
-      winget: toolCommand('winget', ['--version']),
-      brew: toolCommand('brew', ['--version']),
-      npm: toolCommand('npm', ['--version']),
-    }),
+    installers: ['brew', 'npm'],
     installWays: (check, has): SetupWay[] => {
       const brew = (formula: string, cask = false) =>
         has.brew ? [brewWay(formula, cask)] : [];
@@ -106,7 +102,6 @@ export function darwinPlatform(env: NodeJS.ProcessEnv): Platform {
           return [...brew('copilot-cli', true), ...npmWay('copilot', has)];
       }
     },
-    signInWay,
     setupStandIn: (text, fail) =>
       `echo ${shellQuote(text)} && ${fail ? 'exit 1' : 'sleep 2'}`,
     toolCommand,

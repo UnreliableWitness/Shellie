@@ -1,12 +1,13 @@
-import type { AgentId } from '../../shared/agents';
-import { AGENT_IDS } from '../../shared/agents';
+import { isAgentKind, type AgentId } from '../../shared/agents';
 import {
   isProblem,
   type SetupCheck,
   type SetupFix,
   type SetupReport,
+  type SetupWay,
 } from '../../shared/setup';
 import type { Platform } from '../platform/Platform';
+import { signInWay } from '../platform/setupWays';
 
 export type Installers = {
   winget: boolean;
@@ -26,48 +27,32 @@ export const MANUAL_URLS: Record<'git' | 'node' | AgentId, string> = {
     'https://docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli',
 };
 
-const isAgent = (id: string): id is AgentId =>
-  (AGENT_IDS as string[]).includes(id);
-
 function fixFor(
   c: SetupCheck,
   has: Installers,
   platform: Platform,
 ): SetupFix | null {
   const id = c.id;
-  if (c.state === 'unknown') {
+  const fix = (
+    kind: SetupFix['kind'],
+    ways: SetupWay[] = [],
+    manualUrl: string | null = null,
+  ): SetupFix => ({ checkId: id, kind, ways, manualUrl });
+  const install = (check: 'git' | 'node' | AgentId) =>
+    fix('install', platform.installWays(check, has), MANUAL_URLS[check]);
+  if (isAgentKind(id)) {
+    const signIn = signInWay(id);
     // Copilot has no status command, so an installed agent of unknown sign-in can still be signed in.
-    const way = isAgent(id) && c.detail !== null && platform.signInWay(id);
-    return way
-      ? { checkId: id, kind: 'sign-in', ways: [way], manualUrl: null }
-      : null;
+    if (c.state === 'unknown')
+      return c.detail !== null ? fix('sign-in', [signIn]) : null;
+    if (c.state === 'signed-out') return fix('sign-in', [signIn]);
+    return isProblem(c.state) ? { ...install(id), thenSignIn: signIn } : null;
   }
   if (!isProblem(c.state)) return null;
-  if (id === 'git-identity') {
-    return { checkId: id, kind: 'identity', ways: [], manualUrl: null };
-  }
-  if (id.startsWith('ado:')) {
-    return { checkId: id, kind: 'token', ways: [], manualUrl: null };
-  }
-  if (id === 'git' || id === 'node' || isAgent(id)) {
-    if (c.state === 'signed-out') {
-      const way = isAgent(id) ? platform.signInWay(id) : null;
-      return {
-        checkId: id,
-        kind: 'sign-in',
-        ways: way ? [way] : [],
-        manualUrl: null,
-      };
-    }
-    const signIn = isAgent(id) ? platform.signInWay(id) : null;
-    return {
-      checkId: id,
-      kind: 'install',
-      ways: platform.installWays(id, has),
-      manualUrl: MANUAL_URLS[id],
-      ...(signIn ? { thenSignIn: signIn } : {}),
-    };
-  }
+  if (id === 'git-identity') return fix('identity');
+  if (id.startsWith('ado:')) return fix('token');
+  if (id === 'git' || id === 'node')
+    return c.state === 'signed-out' ? fix('sign-in') : install(id);
   return null;
 }
 

@@ -37,6 +37,10 @@ class FakeTerminals extends EventEmitter<{
   /** Known terminals whose process has exited. */
   exited = new Set<string>();
   failSpawn = false;
+  /** The terminals whose process tree was killed. */
+  killedTrees: string[] = [];
+  /** Windows: taskkill ends the process, whose exit arrives before kill() forgets the terminal. */
+  exitOnKill = false;
   spawn(o: SpawnOptions): Promise<void> {
     if (this.live.has(o.id)) throw new Error(`Terminal ${o.id} already exists`);
     this.spawned.push(o);
@@ -52,11 +56,11 @@ class FakeTerminals extends EventEmitter<{
   has(id: string) {
     return this.live.has(id);
   }
-  pid(id: string) {
-    return this.live.has(id) ? 42 : undefined;
-  }
-  isRunning(id: string) {
-    return this.live.has(id) && !this.exited.has(id);
+  killTree(id: string, done: () => void) {
+    this.killedTrees.push(id);
+    if (this.exitOnKill && !this.exited.has(id)) this.exitWith(1);
+    void this.kill(id);
+    done();
   }
   kill(id: string): Promise<void> {
     this.killed.push(id);
@@ -83,18 +87,20 @@ function setup(
     /** What a recheck of each id finds next. */
     after?: Partial<Record<SetupCheckId, SetupState>>;
     installers?: Partial<Record<'winget' | 'brew' | 'npm', number | 'throw'>>;
+    /** The installers the platform has (all three unless given). */
+    platformInstallers?: ('winget' | 'brew' | 'npm')[];
     deps?: Partial<SetupFixesDeps>;
     exitOnKill?: boolean;
   } = {},
 ) {
   let report: SetupReport = { checkedAt: 'x', checks };
   const terminals = new FakeTerminals();
+  terminals.exitOnKill = o.exitOnKill ?? false;
   const states: SetupFixState[] = [];
   const events: Record<string, string | number | boolean>[] = [];
   const rechecked: SetupCheckId[] = [];
   const assumed: SetupCheckId[] = [];
   const gitCalls: string[][] = [];
-  const killedTrees: (number | undefined)[] = [];
   let refreshed = 0;
   const seenHas: unknown[] = [];
   const set = (id: SetupCheckId, state: SetupState) => {
@@ -105,11 +111,8 @@ function setup(
     return report;
   };
   const platform = {
-    installersProbe: () => ({
-      winget: { command: 'winget', args: [] },
-      brew: { command: 'brew', args: [] },
-      npm: { command: 'npm', args: [] },
-    }),
+    installers: o.platformInstallers ?? ['winget', 'brew', 'npm'],
+    toolCommand: (name: string, args: string[]) => ({ command: name, args }),
     installWays: (check: string, has: { winget: boolean }) => {
       seenHas.push(has);
       return check === 'git'
@@ -133,25 +136,15 @@ function setup(
               },
             ];
     },
-    signInWay: (agent: string) => ({
-      id: 'login',
-      label: 'Sign in',
-      commandLine: `${agent} login`,
-    }),
     runCommand: (cmd: string) => ({ command: 'sh', args: ['-c', cmd] }),
-    killTree: (pid: number | undefined, kill: () => void, done: () => void) => {
-      killedTrees.push(pid);
-      // Windows: taskkill ends the process, whose exit arrives before kill() forgets the terminal.
-      if (o.exitOnKill) terminals.exitWith(1);
-      kill();
-      done();
-    },
     setupStandIn: (text: string, fail: boolean) =>
       fail ? `say ${text}; fail` : `say ${text}; wait`,
   } as unknown as Platform;
+  let probes = 0;
   const d: SetupFixesDeps = {
     platform,
     run: async (cmd) => {
+      probes++;
       const r = o.installers?.[cmd.command as 'winget'];
       if (r === 'throw') throw new Error('nope');
       return { code: r ?? 1, stdout: '' };
@@ -192,8 +185,8 @@ function setup(
     rechecked,
     assumed,
     gitCalls,
-    killedTrees,
     seenHas,
+    probes: () => probes,
     refreshed: () => refreshed,
     report: () => report,
   };
@@ -213,10 +206,11 @@ describe('isSetupTerminal', () => {
         startedAt: 0,
         meta: { id, taskId: id === SETUP_TERMINAL_ID ? SETUP_OWNER_ID : 't' },
       }) as unknown as HostTerminal;
-    // The same claim main uses: a tab claims its id, never the setup terminal.
+    // Main's claim: the terminals a task or brain lists, which never include the setup terminal.
+    const listed = ['tab'];
     const { adopt, kill } = claimTerminals(
       [t(SETUP_TERMINAL_ID, 1), t('tab', 2)],
-      (id) => !isSetupTerminal(id),
+      (id) => listed.includes(id),
     );
     expect(adopt.map((x) => x.meta.id)).toEqual(['tab']);
     expect(kill.map((x) => x.meta.id)).toEqual([SETUP_TERMINAL_ID]);
@@ -237,6 +231,36 @@ describe('setup:fixes', () => {
     expect(s.seenHas).toEqual([
       { winget: true, brew: false, npm: true, node22: true },
     ]);
+  });
+
+  it('probes only the installers the platform has; the others are absent', async () => {
+    const s = setup([line('git', 'missing')], {
+      installers: { winget: 0, brew: 0, npm: 0 },
+      platformInstallers: ['brew', 'npm'],
+    });
+    await s.fixes.fixes();
+    expect(s.probes()).toBe(2);
+    expect(s.seenHas).toEqual([
+      { winget: false, brew: true, npm: true, node22: false },
+    ]);
+  });
+
+  it('remembers the installers until forgotten (a forced check) or an install step ends', async () => {
+    const s = setup([line('git', 'missing'), line('node', 'missing')], {
+      installers: { winget: 0 },
+    });
+    await s.fixes.fixes();
+    await s.fixes.fixes();
+    expect(s.probes()).toBe(3);
+    s.fixes.forgetInstallers();
+    await s.fixes.fixes();
+    expect(s.probes()).toBe(6);
+    await s.fixes.run([{ checkId: 'git', wayId: 'winget' }]);
+    expect(s.probes()).toBe(6);
+    s.terminals.exitWith(1);
+    await settle();
+    await s.fixes.fixes();
+    expect(s.probes()).toBe(9);
   });
 
   it('is not node22 below 22 or without a Node line', async () => {
@@ -430,12 +454,12 @@ describe('setup:run', () => {
     await settle();
     expect(s.terminals.spawned.map((x) => x.args[1])).toEqual([
       'install claude',
-      'claude login',
+      'claude auth login',
     ]);
     expect(s.states.at(-1)).toMatchObject({
       running: true,
       step: 2,
-      commandLine: 'claude login',
+      commandLine: 'claude auth login',
     });
     after.claude = 'ok';
     s.terminals.exitWith(0);
@@ -500,7 +524,7 @@ describe('setup:run', () => {
     ).resolves.toMatchObject({ id: SETUP_TERMINAL_ID });
   });
 
-  it('a stop between steps passes no pid: the last step’s process has exited and its pid may be reused', async () => {
+  it('a stop between steps is cancelled and starts nothing more', async () => {
     let release = () => {};
     // The report the held recheck answers with: git fixed, so the run would go on to node.
     const s = setup([line('git', 'ok'), line('node', 'missing')]);
@@ -529,7 +553,7 @@ describe('setup:run', () => {
     s2.terminals.exitWith(0);
     await settle();
     await s2.fixes.stop();
-    expect(s2.killedTrees).toEqual([undefined]);
+    expect(s2.terminals.killedTrees).toEqual([SETUP_TERMINAL_ID]);
     release();
     await settle();
     expect(s2.states.at(-1)).toMatchObject({ outcome: 'cancelled' });
@@ -586,10 +610,12 @@ describe('setup:run', () => {
   it('a non-zero exit is failed, and a sign-in is reported as sign-in', async () => {
     const s = setup([line('claude', 'signed-out', '2.1.0')]);
     await s.fixes.run([{ checkId: 'claude', wayId: 'login' }]);
-    expect(s.terminals.spawned[0].args).toEqual(['-c', 'claude login']);
+    expect(s.terminals.spawned[0].args).toEqual(['-c', 'claude auth login']);
     s.terminals.exitWith(1);
     await settle();
     expect(s.rechecked).toEqual(['claude']);
+    // A sign-in cannot change the PATH.
+    expect(s.refreshed()).toBe(0);
     expect(s.states.at(-1)).toMatchObject({
       running: false,
       outcome: 'failed',
@@ -648,7 +674,9 @@ describe('setup:run', () => {
       { checkId: 'git', wayId: 'winget' },
       { checkId: 'claude', wayId: 'login' },
     ]);
-    expect(s.terminals.spawned.map((x) => x.args[1])).toEqual(['claude login']);
+    expect(s.terminals.spawned.map((x) => x.args[1])).toEqual([
+      'claude auth login',
+    ]);
     s.terminals.exitWith(0);
     await settle();
     expect(s.states.at(-1)).toMatchObject({
@@ -683,7 +711,7 @@ describe('setup:run', () => {
     ]);
     await s.fixes.stop();
     await settle();
-    expect(s.killedTrees).toEqual([42]);
+    expect(s.terminals.killedTrees).toEqual([SETUP_TERMINAL_ID]);
     expect(s.terminals.killed).toEqual([SETUP_TERMINAL_ID]);
     expect(s.terminals.spawned).toHaveLength(1);
     expect(s.states.at(-1)).toMatchObject({
@@ -775,6 +803,33 @@ describe('setup:run', () => {
     expect(s.assumed).toEqual(['git']);
     expect(s.rechecked).toEqual([]);
     expect(s.states.at(-1)?.outcome).toBe('ok');
+  });
+});
+
+describe('kill', () => {
+  it('is false for any other terminal', async () => {
+    const s = setup([line('git', 'missing')]);
+    expect(await s.fixes.kill('t1-claude')).toBe(false);
+    expect(s.terminals.killed).toEqual([]);
+  });
+
+  it('stops a running fix', async () => {
+    const s = setup([line('git', 'missing')], { installers: { winget: 0 } });
+    await s.fixes.run([{ checkId: 'git', wayId: 'winget' }]);
+    expect(await s.fixes.kill(SETUP_TERMINAL_ID)).toBe(true);
+    await settle();
+    expect(s.terminals.killedTrees).toEqual([SETUP_TERMINAL_ID]);
+    expect(s.states.at(-1)).toMatchObject({ outcome: 'cancelled' });
+  });
+
+  it('with no run going, forgets the finished terminal', async () => {
+    const s = setup([line('git', 'missing')], { installers: { winget: 0 } });
+    await s.fixes.run([{ checkId: 'git', wayId: 'winget' }]);
+    s.terminals.exitWith(1);
+    await settle();
+    expect(await s.fixes.kill(SETUP_TERMINAL_ID)).toBe(true);
+    expect(s.terminals.killedTrees).toEqual([]);
+    expect(s.terminals.has(SETUP_TERMINAL_ID)).toBe(false);
   });
 });
 

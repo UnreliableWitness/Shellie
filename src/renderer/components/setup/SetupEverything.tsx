@@ -1,14 +1,19 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { AGENT_IDS, AGENT_LABELS, type AgentId } from '../../../shared/agents';
+import {
+  AGENT_IDS,
+  AGENT_LABELS,
+  isAgentKind,
+  type AgentId,
+} from '../../../shared/agents';
 import {
   isProblem,
   type SetupCheckId,
   type SetupFix,
   type SetupReport,
+  type SetupStep,
   type SetupWay,
 } from '../../../shared/setup';
 import { EVERYTHING_TITLE, WINDOWS_ASKS } from './setupWords';
-import type { FixStep } from './useSetupFix';
 
 type Item = { checkId: SetupCheckId; way: SetupWay };
 
@@ -25,9 +30,6 @@ type Plan = {
   /** The agent installs ticked at first. */
   ticked: AgentId[];
 };
-
-const isAgent = (id: SetupCheckId): id is AgentId =>
-  (AGENT_IDS as string[]).includes(id);
 
 /**
  * The plan for a report and its fixes. Each step is its line's first way. Agents: those an invite names when
@@ -51,7 +53,7 @@ export function everythingPlan(
     return i ? [{ ...i, checkId: id, thenSignIn: f?.thenSignIn ?? null }] : [];
   });
   const noAgent = report.checks
-    .filter((c) => isAgent(c.id))
+    .filter((c) => isAgentKind(c.id))
     .every((c) => c.state === 'missing');
   const chosen: AgentId[] = agents ?? (noAgent ? ['claude'] : []);
   const signIns = AGENT_IDS.flatMap((id) => {
@@ -78,24 +80,18 @@ function chosenItems(
   pre: Item[];
   agents: AgentItem[];
   signIns: (Item & { checkId: AgentId })[];
+  /** Every step, in order. */
+  all: Item[];
 } {
   const agents = plan.agents.filter((a) => ticked.includes(a.checkId));
   const node = agents.some((a) => a.way.id === 'npm') ? plan.node : null;
   const after = agents.flatMap((a) =>
     a.thenSignIn ? [{ checkId: a.checkId, way: a.thenSignIn }] : [],
   );
-  return {
-    pre: [plan.git, node].filter((i): i is Item => i !== null),
-    agents,
-    signIns: [...after, ...plan.signIns],
-  };
+  const pre = [plan.git, node].filter((i): i is Item => i !== null);
+  const signIns = [...after, ...plan.signIns];
+  return { pre, agents, signIns, all: [...pre, ...agents, ...signIns] };
 }
-
-const steps = (c: ReturnType<typeof chosenItems>): Item[] => [
-  ...c.pre,
-  ...c.agents,
-  ...c.signIns,
-];
 
 /** Whether Set up everything shows: its list has two or more items at first, unticked agent installs counted. */
 export const hasEverything = (plan: Plan): boolean => {
@@ -119,7 +115,7 @@ export function SetupEverything({
   /** The agents an invite names: ticked instead of the default. */
   agents?: AgentId[];
   disabled: boolean;
-  onRun: (steps: FixStep[]) => void;
+  onRun: (steps: SetupStep[]) => void;
 }) {
   const id = useId();
   const plan = everythingPlan(report, fixes, agents);
@@ -147,7 +143,7 @@ export function SetupEverything({
     );
 
   const chosen = chosenItems(plan, ticked);
-  const items = steps(chosen);
+  const items = chosen.all;
   const toggle = (agent: AgentId) =>
     setTicked((t) =>
       t?.includes(agent) ? t.filter((a) => a !== agent) : [...(t ?? []), agent],

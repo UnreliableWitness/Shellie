@@ -467,10 +467,11 @@ describe('windowsPlatform', () => {
 
 describe('windowsPlatform setup recipes', () => {
   const p = make({});
-  it('detects the installers with PowerShell', () => {
-    const probe = p.installersProbe();
-    expect(Object.keys(probe)).toEqual(['winget', 'brew', 'npm']);
-    expect(probe.winget.args.at(-1)).toBe("& 'winget' '--version'");
+  it('has winget and npm as its installers, probed with PowerShell', () => {
+    expect(p.installers).toEqual(['winget', 'npm']);
+    expect(p.toolCommand('winget', ['--version']).args.at(-1)).toBe(
+      "& 'winget' '--version'",
+    );
   });
   it('never offers brew or xcode', () => {
     const all = { winget: true, brew: true, npm: true, node22: true };
@@ -485,8 +486,5 @@ describe('windowsPlatform setup recipes', () => {
       "Write-Output 'it''s'; Start-Sleep 2",
     );
     expect(p.setupStandIn('x', true)).toBe("Write-Output 'x'; exit 1");
-  });
-  it('signs in with each agent’s own command', () => {
-    expect(p.signInWay('copilot')?.commandLine).toBe('copilot login');
   });
 });

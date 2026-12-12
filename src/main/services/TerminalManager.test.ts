@@ -88,7 +88,40 @@ describe('TerminalManager', () => {
     expect(await exited).toBe(0);
     expect(chunks[0]).toBe('$ shown first\r\n');
     expect(m.buffer('p1')).toMatch(/^\$ shown first\r\n[\s\S]*after-it/);
-    expect(m.pid('missing')).toBeUndefined();
+  });
+
+  it('killTree passes a running terminal’s pid, never an exited one’s (it may be reused), and forgets it', async () => {
+    const pids: (number | undefined)[] = [];
+    const m = new TerminalManager(inProcessPtyHost(), {
+      killTree: (pid, kill, done) => {
+        pids.push(pid);
+        kill();
+        done();
+      },
+    });
+    managers.push(m);
+    await m.spawn({
+      id: 'live',
+      taskId: 'task',
+      cwd: os.tmpdir(),
+      ...sh(sleepCmd(30)),
+    });
+    const exited = waitFor(m, 'done');
+    await m.spawn({
+      id: 'done',
+      taskId: 'task',
+      cwd: os.tmpdir(),
+      ...sh(echoCmd('x')),
+    });
+    await exited;
+    let called = 0;
+    m.killTree('live', () => called++);
+    m.killTree('done', () => called++);
+    m.killTree('missing');
+    expect(pids).toEqual([expect.any(Number), undefined, undefined]);
+    expect(called).toBe(2);
+    expect(m.has('live')).toBe(false);
+    expect(m.has('done')).toBe(false);
   });
 
   it('sets the task id under the new and the pre-rename name', async () => {

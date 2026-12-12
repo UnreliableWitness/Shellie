@@ -1,4 +1,4 @@
-import { AGENT_IDS, AGENT_LABELS, type AgentId } from './agents';
+import { AGENT_LABELS, isAgentKind, type AgentId } from './agents';
 
 export type SetupCheckId =
   | 'git'
@@ -36,12 +36,9 @@ export type SetupSummary =
 export const isProblem = (s: SetupState): boolean =>
   s === 'missing' || s === 'signed-out' || s === 'refused';
 
-const isAgent = (id: SetupCheckId): id is AgentId =>
-  (AGENT_IDS as string[]).includes(id);
-
 /** Marks `needed`: git, git-identity, and the agents as a group. `node` and `ado:*` are never needed. */
 export function withNeeded(checks: Omit<SetupCheck, 'needed'>[]): SetupCheck[] {
-  const agents = checks.filter((c) => isAgent(c.id));
+  const agents = checks.filter((c) => isAgentKind(c.id));
   const installed = agents.filter((c) => c.state !== 'missing');
   const agentWorks = installed.some(
     (c) => c.state === 'ok' || c.state === 'unknown',
@@ -58,7 +55,7 @@ export function withNeeded(checks: Omit<SetupCheck, 'needed'>[]): SetupCheck[] {
     needed:
       c.id === 'git' ||
       c.id === 'git-identity' ||
-      (isAgent(c.id) && neededAgents.has(c.id)),
+      (isAgentKind(c.id) && neededAgents.has(c.id)),
   }));
 }
 
@@ -70,7 +67,7 @@ export function summarize(r: SetupReport): SetupSummary {
     .filter((c) => !(gitMissing && c.id === 'git-identity'))
     .map((c) => c.id);
   if (fix.length > 0) return { kind: 'fix', ids: fix };
-  const agents = r.checks.filter((c) => isAgent(c.id));
+  const agents = r.checks.filter((c) => isAgentKind(c.id));
   const noAgentOk = !agents.some((c) => c.state === 'ok');
   const unsure = r.checks
     .filter(
@@ -78,12 +75,12 @@ export function summarize(r: SetupReport): SetupSummary {
         c.state === 'unknown' &&
         (c.id === 'git' ||
           c.id === 'git-identity' ||
-          (isAgent(c.id) && noAgentOk)),
+          (isAgentKind(c.id) && noAgentOk)),
     )
     .map((c) => c.id);
   if (unsure.length > 0) return { kind: 'unsure', ids: unsure };
   const optional = r.checks
-    .filter((c) => !c.needed && !isAgent(c.id) && isProblem(c.state))
+    .filter((c) => !c.needed && !isAgentKind(c.id) && isProblem(c.state))
     .map((c) => c.id);
   if (optional.length > 0) return { kind: 'optional', ids: optional };
   return { kind: 'ok' };
@@ -165,7 +162,8 @@ export type SetupFixState = {
   commandLine: string | null;
 };
 
+/** One step of a fix run: a line and the way to fix it with. */
+export type SetupStep = { checkId: SetupCheckId; wayId: string };
+
 /** The runner's current run, or the last one's end until it is cleared: what a page opened mid-run shows. */
-export type SetupFixStatus = SetupFixState & {
-  steps: { checkId: SetupCheckId; wayId: string }[];
-};
+export type SetupFixStatus = SetupFixState & { steps: SetupStep[] };
