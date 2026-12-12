@@ -67,20 +67,25 @@ Every ledger record has one kind, derived from its attribution, never stored:
 
 | Kind | Attribution | Label |
 |---|---|---|
-| `person` | `task` | People's tasks |
+| `person` | `task`, and a `repo` record whose input line names a task (a task without a connection) | People's tasks |
 | `bot` | `bot` | Bots |
 | `dream` | `dream` | Dreams |
 | `brain` | `brain` | Brain |
-| `other` | `repo`, `none` | Not linked |
+| `other` | every other `repo` record, `none` | Not linked |
+
+A task without a connection has no customer, so its cost stays in the "Not linked" rows, but it counts as
+`person` in the split by kind and in the `kind` column.
 
 ### Where records land in the report
 
 - **Dream**: under its repo's customer and project, as a row "Dreams" at work item level, with a row per dream
-  below it where the dream is known ("Dream: <its title>"), else one row "Dreams". New dream records carry
-  `organization`, `project` and `dreamId` on their attribution (optional fields, set at attribution time from the
-  repo's connection and the worktree path `<dreamsDir>/<repoId>/<dreamId>/wt`). A stored record without them is
-  placed at report time by its repo name through the repos known now; a dream whose repo is gone or has no
-  connection stays "Not linked".
+  below it. A dream has no title of its own: the row says "Dream <id>" (the id is `<date>-<n>`), followed by its
+  first proposal's title when the dreams journal still knows it ("Dream 2026-12-10-2: Cache the sprint read").
+  Dream records carry `organization`, `project` and `dreamId` on their attribution (optional fields, from the
+  repo's connection and the worktree path `<dreamsDir>/<repoId>/<dreamId>/wt`). The sweep fills them on stored
+  dream records that still have their input line; the level stays `dream`, so the frozen rule holds for levels
+  and this is the one allowed fill. Dream records are never sent, so the sent hash is not touched. A record
+  that cannot be filled (no input line, repo gone, no connection) stays "Not linked".
 - **Bot run with no work item** (a pull request, a build) whose connection is known: under its customer and
   project, as a row "Pull requests and builds" at work item level with "Bot: <name>" below it. A run with no
   connection or an unknown bot stays "Not linked".
@@ -108,15 +113,21 @@ People's tasks €301.20 · Bots €64.50 (38 runs) · Dreams €14.40 (6 dreams
 
 A kind with nothing in the period is left out; with "Billable only" on, Brain and other not-billable parts are not
 in the line (as they are not in the total). Runs are counted as distinct bot runs with a record in the period,
-dreams as distinct dreams (stored records without a dream id count by repo and are said as "dreams" without a
-number when none is known).
+dreams as distinct dream ids; a bot run is a distinct session id among the billable bot records (tries and asks
+are not billable and do not count). When no id is known for a kind's records the number is left out.
+
+The page says what changed where a figure grows: the kind line itself names Dreams, and the Billable total's
+hint reads "tasks, bot runs and dreams". Home's "AI cost" tile gets no note. With a cost server connected, the
+billable total is now larger than what the server holds by the dreams; that difference is accepted and written
+in the change note's known gaps.
 
 ### Exports
 
 **Every request (existing CSV)** gains columns, added at the end so existing sheets keep working: `kind`,
-`bot or dream` (the name, empty otherwise), `session` (the tool's session id), `developer`. The session id is a new
-optional field on `CostRecord`, set from the reader's record and filled on stored records by the sweep where the
-input line exists. Customer and project are filled for dreams and pull-request bot runs as placed above.
+`bot or dream` (the name, empty otherwise), `session` (the tool's session id), `developer`. The session id is
+not stored on the record: a stored field would change every record's sent hash and re-send the whole ledger, and
+would reach the cost server. The export joins it from the ledger's input lines (`Input.s` in `inputs.jsonl`);
+a record without an input line has an empty cell. Customer and project are filled for dreams and pull-request bot runs as placed above.
 
 **Summary (existing CSV)** gains a `kind` column; its lines for dreams and bot rows follow the report's rows.
 
@@ -125,15 +136,19 @@ work item (plus one line per project for "Pull requests and builds", "Dreams", "
 a work item), with:
 
 - work item id, title and type; customer; project
-- person time: active seconds of its tasks in the period, in hours (two decimals)
+- person time: the person's active seconds on its tasks in the period, in hours (two decimals). Active, not the
+  Week page's realistic time, which already merges agent time and would count agent hours twice beside the
+  agent columns
 - agent time per tool (Claude Code, Copilot CLI, OpenCode est.), in hours, same period
 - booked hours (booked at Finish in the period), as the timesheet says it
 - estimate in hours and its source, when known
 - AI cost in EUR split by kind: person, bot, dream; and the total
 - requests; bot runs; tasks
 
-Time comes from the time store for the tasks on the line and falls inside the period by day, as the Week page
-counts it. Time is only known for tasks: bot, dream and brain lines have empty time cells, not zero. It ends with
+Time comes from the time store for the tasks on the line and falls inside the period by day. A work item with
+time in the period but no AI request still gets a line. "Billable only" leaves out the time of tasks marked not
+billable, as it leaves out their cost. Time is only known for tasks that still exist: bot, dream and brain lines
+and removed tasks have empty time cells, not zero. It ends with
 "Not linked" and "Total" lines so cost adds up to the page.
 
 The Cost page's export control offers the three files.
@@ -149,7 +164,10 @@ The Cost page's export control offers the three files.
 - Dream records are still **not sent** to the cost server.
 - New columns go at the **end** of the existing CSVs.
 - The kind line on the page is text, not a chart.
-- Old dream records are placed by repo name at report time; no migration.
+- Old dream records get their project and dream id from the sweep, where the input line still exists.
+- The session id is joined from the input lines at export, not stored on the record.
+- Person time in the export is active time, not realistic time.
+- A task without a connection counts as People's tasks in the split, though it has no customer.
 
 ## Left to the builder
 
