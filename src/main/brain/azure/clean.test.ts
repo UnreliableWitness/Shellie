@@ -311,6 +311,8 @@ describe('redact', () => {
       '/subscriptions/00000000-0000-0000-0000-000000000000',
     );
     expect(text).toContain('22222222-2222-2222-2222-222222222222');
+    // The real read of an App Insights component wrote its instrumentation key: a key, so by name only.
+    expect(text).not.toContain('11111111-1111-1111-1111-111111111111');
     const list = fixture('resource-list.json');
     expect(redact(stripVolatile(list))).toEqual(
       redact(stripVolatile(redact(stripVolatile(list)))),

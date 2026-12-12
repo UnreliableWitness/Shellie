@@ -32,7 +32,7 @@ const VOLATILE_LOWER = new Set([...VOLATILE_KEYS].map((k) => k.toLowerCase()));
 
 /** A key that holds a secret whatever its value looks like. */
 const SECRET_KEY =
-  /secret|password|passwd|pwd|connectionstring|accesskey|accountkey|sastoken|token|apikey|primarykey|secondarykey|privatekey|masterkey|authkey|sharedkey|credential/i;
+  /secret|password|passwd|pwd|connectionstring|accesskey|accountkey|sastoken|token|apikey|primarykey|secondarykey|instrumentationkey|privatekey|masterkey|authkey|sharedkey|credential/i;
 
 /** A setting's name (`DB_PASSWORD`, `client-secret`) is secret-named once its separators are gone. */
 const secretName = (name: string) =>
