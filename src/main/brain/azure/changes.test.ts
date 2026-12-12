@@ -85,9 +85,23 @@ describe('describeChanges', () => {
     ]);
   });
 
-  it('gives nothing when only the properties block or the read date changed', () => {
+  it('says details changed when only the properties block changed', () => {
     const before = new Map([['a.md', page('ca-a', [INGRESS], { x: 1 })]]);
     const after = new Map([['a.md', page('ca-a', [INGRESS], { x: 2 })]]);
+    expect(describeChanges('dev', before, after)).toEqual([
+      'dev: details changed on ca-a',
+    ]);
+  });
+
+  it('gives nothing when only the read date changed, or a file only moved', () => {
+    const before = new Map([
+      ['a.md', page('ca-a', [INGRESS], { x: 1 })],
+      ['overview.md', '# Azure: dev\n\nRead on 2026-12-11 09:00 UTC\n'],
+    ]);
+    const after = new Map([
+      ['a-2.md', page('ca-a', [INGRESS], { x: 1 })],
+      ['overview.md', '# Azure: dev\n\nRead on 2026-12-12 09:00 UTC\n'],
+    ]);
     expect(describeChanges('dev', before, after)).toEqual([]);
   });
 

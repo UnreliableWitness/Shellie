@@ -7,7 +7,12 @@ const MAX_LINES = 6;
  * The facts of a resource file by label; a label with several lines (`May`) is their texts joined. A fact kept from an
  * earlier read counts as held: a reader without the rights to it changed nothing.
  */
-type Facts = { id: string; name: string; byLabel: Map<string, string> };
+type Facts = {
+  id: string;
+  name: string;
+  byLabel: Map<string, string>;
+  text: string;
+};
 
 function facts(text: string): Facts | null {
   const parsed = parseResourceFile(text);
@@ -20,7 +25,12 @@ function facts(text: string): Facts | null {
       l.label,
       [byLabel.get(l.label), l.text].filter((t) => t !== undefined).join('\n'),
     );
-  return { id: parsed.res.id.toLowerCase(), name: parsed.res.name, byLabel };
+  return {
+    id: parsed.res.id.toLowerCase(),
+    name: parsed.res.name,
+    byLabel,
+    text,
+  };
 }
 
 /** The resource files of a version by resource id (lowercase), in file-name order. */
@@ -35,9 +45,9 @@ function byId(files: Map<string, string>): Map<string, Facts> {
 
 /**
  * Plain-words lines for Activity from two versions of an environment's files (file name → content): new resources,
- * removed ones and changed summary lines. Files are matched by resource id, so a file renamed by a name clash is
- * neither new nor removed. The overview and the properties block say nothing here: the read time and the raw detail
- * are not news.
+ * removed ones and changed summary lines, or "details changed" when a file changed elsewhere (its properties). Files
+ * are matched by resource id, so a file renamed by a name clash is neither new nor removed. The overview says nothing
+ * here: the read time is not news.
  */
 export function describeChanges(
   environment: string,
@@ -57,10 +67,12 @@ export function describeChanges(
     const old = was.get(id);
     if (!old) continue;
     const labels = new Set([...old.byLabel.keys(), ...cur.byLabel.keys()]);
+    let told = false;
     for (const label of labels) {
       const from = old.byLabel.get(label);
       const to = cur.byLabel.get(label);
       if (from === to) continue;
+      told = true;
       if (
         label === 'Sign-in' &&
         from !== undefined &&
@@ -72,6 +84,8 @@ export function describeChanges(
         );
       else out.push(`${environment}: ${label} changed on ${cur.name}`);
     }
+    if (!told && old.text !== cur.text)
+      out.push(`${environment}: details changed on ${cur.name}`);
   }
 
   if (out.length <= MAX_LINES) return out;

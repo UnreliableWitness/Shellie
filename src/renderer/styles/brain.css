@@ -2588,6 +2588,12 @@ button.brain-reads-row:hover {
   flex-wrap: wrap;
   gap: 2px 12px;
 }
+/* What an Azure read changed, one plain line each under its entry. */
+.brain-history-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 
 /* The Share and Join link cards sit above the view, in line with it. */
 .brain-share {
