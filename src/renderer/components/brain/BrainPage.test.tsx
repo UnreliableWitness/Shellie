@@ -75,6 +75,24 @@ const page = (
 );
 
 describe('BrainPage', () => {
+  it('goes to the top of the page when the place a search hit names is not in the body', async () => {
+    fake();
+    const scrolled: Element[] = [];
+    const before = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    try {
+      // A hit above the first section is anchored to the title, which the header shows (not the body).
+      render(page('wiki/decision-eu.md', { anchor: 'move-invoicing' }));
+      await screen.findByText('The API moves.');
+      await waitFor(() => expect(scrolled.length).toBe(1));
+      expect(scrolled[0].querySelector('h2, h3, p')).toBeNull();
+    } finally {
+      Element.prototype.scrollIntoView = before;
+    }
+  });
+
   it('a page that cannot be read says so with Try again, its raw text behind Details', async () => {
     let fail = true;
     installFakeApi({
