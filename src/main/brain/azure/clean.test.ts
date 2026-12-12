@@ -53,10 +53,92 @@ describe('isSecretValue', () => {
       `myregistry.azurecr.io/team/app@${digest}`,
       digest,
       'https://demo-app.azurewebsites.net/api/health?x=1',
+      'https://host/path?api-version=2024-03-01&x=1',
       'ThisIsAVeryLongCamelCaseResourceNameWithoutDigits',
     ]) {
       expect(isSecretValue(v), v).toBe(false);
     }
+  });
+});
+
+describe('isSecretValue, after review', () => {
+  it.each([
+    'mongodb://acct:KEY0123abc@host:10255/',
+    'rediss://:p4ssw0rd@host:6380',
+    `https://f.azurewebsites.net/api/x?code=${'Ab1'.repeat(18)}==`,
+    'https://x.net/a?token=abc',
+    'Endpoint=sb://x/;SharedAccessSignature=SharedAccessSignature sr=x',
+    `https://h/p?k=${'Zm9v1'.repeat(10)}`,
+    `a@${'Zm9v1'.repeat(10)}`,
+  ])('flags %s', (v) => {
+    expect(isSecretValue(v)).toBe(true);
+  });
+});
+
+describe('stripVolatile, tags', () => {
+  it('keeps a tag named like a volatile key', () => {
+    expect(
+      stripVolatile({ etag: 'e', tags: { createdAt: 'me', etag: 'x' } }),
+    ).toEqual({
+      tags: { createdAt: 'me', etag: 'x' },
+    });
+  });
+});
+
+describe('redact, after review', () => {
+  it('treats a name/value pair as secret when the name is secret-named', () => {
+    expect(
+      redact([
+        { name: 'DB_PASSWORD', value: 'hunter2' },
+        { name: 'API_TOKEN', value: 'tok_abc123' },
+        { name: 'client-secret', value: 'x' },
+        { Name: 'API_KEY', Value: 'k' },
+        { name: 'QUEUE_NAME', value: 'orders' },
+      ]),
+    ).toEqual([
+      { name: 'DB_PASSWORD', value: SECRET_NOTE },
+      { name: 'API_TOKEN', value: SECRET_NOTE },
+      { name: 'client-secret', value: SECRET_NOTE },
+      { Name: 'API_KEY', Value: SECRET_NOTE },
+      { name: 'QUEUE_NAME', value: 'orders' },
+    ]);
+  });
+
+  it('redacts numbers in a secret scope, keeps booleans and null, name and identity in any case', () => {
+    expect(
+      redact({
+        credential: {
+          pin: 1234,
+          on: true,
+          none: null,
+          Name: 'n',
+          IDENTITY: 'i',
+        },
+        passwordSecretRef: 'db-pass',
+        apiKey: 5,
+      }),
+    ).toEqual({
+      credential: {
+        pin: SECRET_NOTE,
+        on: true,
+        none: null,
+        Name: 'n',
+        IDENTITY: 'i',
+      },
+      passwordSecretRef: 'db-pass',
+      apiKey: SECRET_NOTE,
+    });
+  });
+
+  it.each([
+    'masterKey',
+    'authToken',
+    'AccountKey',
+    'privateKey',
+    'passwd',
+    'sharedKey',
+  ])('redacts under the widened key %s', (key) => {
+    expect(redact({ [key]: 'v' })).toEqual({ [key]: SECRET_NOTE });
   });
 });
 
