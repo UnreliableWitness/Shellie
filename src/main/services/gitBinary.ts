@@ -1,5 +1,6 @@
 import { statSync } from 'node:fs';
 import path from 'node:path';
+import { GIT_MISSING_START } from '../../shared/setup';
 import { which } from '../platform/which';
 
 const isFile = (p: string): boolean => {
@@ -13,8 +14,8 @@ const isFile = (p: string): boolean => {
 /** Said when git cannot be started at all (`spawn git ENOENT`), in words that say what to do. */
 export const GIT_MISSING =
   process.platform === 'win32'
-    ? "Git isn't installed on this computer, or Shellie can't find it. Install Git for Windows (https://git-scm.com/download/win), then quit and reopen Shellie."
-    : 'Git isn\'t installed on this computer, or Shellie can\'t find it. Install git (on a Mac: "xcode-select --install"), then quit and reopen Shellie.';
+    ? `${GIT_MISSING_START}, or Shellie can't find it. Install Git for Windows (https://git-scm.com/download/win), then quit and reopen Shellie.`
+    : `${GIT_MISSING_START}, or Shellie can't find it. Install git (on a Mac: "xcode-select --install"), then quit and reopen Shellie.`;
 
 /**
  * The git to run: from PATH, else (Windows) where Git for Windows installs itself. An installer that left PATH alone,

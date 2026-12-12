@@ -35,6 +35,7 @@ import { BotSetupScreen } from './screens/BotSetupScreen';
 import { BotTeamWeekScreen } from './screens/BotTeamWeekScreen';
 import { BotsScreen } from './screens/BotsScreen';
 import { BotTryScreen } from './screens/BotTryScreen';
+import { ComputerScreen } from './screens/ComputerScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { ProjectScreen } from './screens/ProjectScreen';
 import { SetupScreen } from './screens/SetupScreen';
@@ -56,6 +57,8 @@ function Page() {
       return <GetStartedScreen />;
     case 'agents':
       return <AgentsScreen />;
+    case 'computer':
+      return <ComputerScreen />;
     case 'dreams':
       return <DreamsScreen />;
     case 'dream':

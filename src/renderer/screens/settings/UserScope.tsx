@@ -10,6 +10,7 @@ import { TimeSection } from '../../components/TimeSection';
 import { AboutCategory } from './AboutCategory';
 import { AppearanceCategory } from './AppearanceCategory';
 import { BrainHomeSection } from './BrainHomeSection';
+import { ComputerCategory } from './ComputerCategory';
 import { SecretsCategory } from './SecretsCategory';
 
 export type SettingsCategoryInfo = { id: string; title: string };
@@ -19,6 +20,7 @@ export const USER_CATEGORIES: SettingsCategoryInfo[] = [
   { id: 'ado', title: 'Projects' },
   { id: 'secrets', title: 'Secrets' },
   { id: 'editor', title: 'Editor' },
+  { id: 'computer', title: 'This computer' },
   { id: 'terminals', title: 'Agents and terminals' },
   { id: 'cost', title: 'AI cost and invoicing' },
   { id: 'time', title: 'Time tracking' },
@@ -34,6 +36,7 @@ const SECTIONS: Record<string, () => ReactNode> = {
   ado: () => <ConnectionsSection />,
   secrets: () => <SecretsCategory />,
   editor: () => <EditorSection />,
+  computer: () => <ComputerCategory />,
   terminals: () => <AgentsSection />,
   cost: () => <CostSection />,
   time: () => <TimeSection />,

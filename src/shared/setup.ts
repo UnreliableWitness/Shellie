@@ -96,3 +96,6 @@ export const SETUP_WHY: Record<
   opencode: 'OpenCode runs in a task’s tabs.',
   node: 'A repository’s setup commands use it, and so does the install of some agents.',
 };
+
+/** How the git-missing error starts (main's `GIT_MISSING`): the renderer adds an Open setup action to it. */
+export const GIT_MISSING_START = "Git isn't installed on this computer";

@@ -27,6 +27,7 @@ const settings = (
     tracker: null,
     brain: null,
     migrated: false,
+    setupDismissed: [],
     ...onboarding,
   },
 });
@@ -85,12 +86,12 @@ const card = (name: string) => screen.getByRole('region', { name });
 beforeEach(() => open());
 
 describe('Get started page', () => {
-  it('names the found agents and the tabs new tasks open', async () => {
+  it('says everything needed is here and the tabs new tasks open', async () => {
     const { tracked } = installFakeApi({ 'agents:detect': () => detected });
     render(<Shell />);
     expect(
-      await within(card('Agents')).findByText(
-        'Found Claude Code 2.1.307 and OpenCode 1.19.3 on this machine. New tasks open OpenCode and a shell.',
+      await within(card('This computer')).findByText(
+        'Everything Shellie needs is here. New tasks open OpenCode and a shell.',
       ),
     ).toBeTruthy();
     expect(
@@ -108,9 +109,9 @@ describe('Get started page', () => {
       }),
     ).toHaveClass('btn-primary');
     expect(
-      within(card('Agents')).getByRole('button', { name: 'Change' }),
+      within(card('This computer')).getByRole('button', { name: 'Change' }),
     ).not.toHaveClass('btn-primary');
-    expect(within(card('Agents')).getByLabelText('Done')).toBeTruthy();
+    expect(within(card('This computer')).getByLabelText('Done')).toBeTruthy();
     expect(
       within(card('Add a repository')).getByRole('button', {
         name: 'Add folder…',
@@ -118,16 +119,16 @@ describe('Get started page', () => {
     ).not.toHaveClass('btn-primary');
   });
 
-  it('a fresh install has Agents current with an Open button, naming the found agents and the tabs it will tick', async () => {
+  it('a fresh install has Agents current with an Open button, saying the tabs it will tick', async () => {
     open(settings({ agentsCheckedAt: null }));
     const { calls } = installFakeApi({ 'agents:detect': () => detected });
     render(<Shell />);
     expect(
-      within(card('Agents')).getByRole('button', { name: 'Open' }),
+      within(card('This computer')).getByRole('button', { name: 'Open' }),
     ).toHaveClass('btn-primary');
     expect(
-      await within(card('Agents')).findByText(
-        'Found Claude Code 2.1.307 and OpenCode 1.19.3 on this machine. New tasks open Claude Code and a shell.',
+      await within(card('This computer')).findByText(
+        'Everything Shellie needs is here. New tasks open Claude Code and a shell.',
       ),
     ).toBeTruthy();
     // The cached detection: the page never forces a fresh probe.
@@ -174,7 +175,7 @@ describe('Get started page', () => {
     );
   });
 
-  it('Connect opens the Connect step, Change the Agents step', async () => {
+  it('Connect opens the Connect step, Change the This computer step', async () => {
     installFakeApi();
     render(<Shell />);
     await userEvent.click(
@@ -191,7 +192,7 @@ describe('Get started page', () => {
       await screen.findByRole('button', { name: 'Change' }),
     );
     expect(useStore.getState().screen).toEqual({
-      kind: 'agents',
+      kind: 'computer',
       from: 'get-started',
     });
   });
@@ -212,7 +213,7 @@ describe('Get started texts', () => {
       ),
     ).toBeTruthy();
     for (const title of [
-      'Agents',
+      'This computer',
       'Connect Azure DevOps',
       'Add a repository',
       BRAIN,
@@ -359,7 +360,7 @@ describe('Agents step state', () => {
       const home = render(<Shell />);
       const band = await screen.findByRole('region', { name: 'Get started' });
       expect(
-        within(band).queryAllByRole('region', { name: 'Agents' }),
+        within(band).queryAllByRole('region', { name: 'This computer' }),
       ).toHaveLength(listed ? 1 : 0);
       home.unmount();
       useStore.setState({ screen: { kind: 'brain-new', from: 'get-started' } });

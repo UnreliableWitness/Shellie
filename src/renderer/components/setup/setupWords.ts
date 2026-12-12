@@ -1,0 +1,91 @@
+import { AGENT_IDS, type AgentId } from '../../../shared/agents';
+import {
+  SETUP_TITLES,
+  SETUP_WHY,
+  type SetupCheck,
+  type SetupCheckId,
+  type SetupReport,
+} from '../../../shared/setup';
+
+const isAgent = (id: SetupCheckId): id is AgentId =>
+  (AGENT_IDS as string[]).includes(id);
+const isAdo = (id: SetupCheckId): id is `ado:${string}` =>
+  id.startsWith('ado:');
+
+/** The summary when no needed check fails. */
+export const ALL_HERE = 'Everything Shellie needs is here.';
+
+const ADO_WHY =
+  "Shellie reads the sprint and opens pull requests with this connection's token.";
+
+function title(c: SetupCheck): string {
+  if (isAdo(c.id)) return `Azure DevOps: ${c.detail ?? c.id.slice(4)}`;
+  return SETUP_TITLES[c.id as keyof typeof SETUP_TITLES];
+}
+
+function state(c: SetupCheck): string {
+  switch (c.state) {
+    case 'ok':
+      // An Azure DevOps line has its name in the title already.
+      return c.detail && !isAdo(c.id) ? `Ready · ${c.detail}` : 'Ready';
+    case 'missing':
+      return c.id === 'git-identity' ? 'Not set' : 'Not installed';
+    case 'signed-out':
+      return 'Signed out';
+    case 'refused':
+      return 'Token refused';
+    case 'unreachable':
+      return 'Could not reach it';
+    case 'unknown':
+      // An agent's detail is its version when the install was found but the sign-in could not be read.
+      return isAgent(c.id) && c.detail
+        ? 'Installed, sign-in not checked'
+        : 'Could not check';
+  }
+}
+
+/** One line of the list in words: what it is, how it stands, why Shellie needs it. */
+export function setupLine(c: SetupCheck): {
+  title: string;
+  state: string;
+  why: string;
+} {
+  return {
+    title: title(c),
+    state: state(c),
+    why: isAdo(c.id) ? ADO_WHY : SETUP_WHY[c.id as keyof typeof SETUP_WHY],
+  };
+}
+
+const list = (items: string[]) =>
+  items.length <= 1
+    ? (items[0] ?? '')
+    : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+
+/**
+ * The failing needed checks (missing or signed out; only optional lines can be refused) in a sentence: "Git and Claude Code are missing." With `here`, the missing part says
+ * "on this computer" (Home's line).
+ */
+export function fixText(
+  report: SetupReport,
+  ids: SetupCheckId[],
+  here = false,
+): string {
+  const checks = report.checks.filter((c) => ids.includes(c.id));
+  const titles = (pick: (c: SetupCheck) => boolean) =>
+    checks.filter(pick).map(title);
+  const are = (n: number) => (n === 1 ? 'is' : 'are');
+  const missing = titles(
+    (c) => c.state === 'missing' && c.id !== 'git-identity',
+  );
+  const signedOut = titles((c) => c.state === 'signed-out');
+  const parts = [
+    missing.length &&
+      `${list(missing)} ${are(missing.length)} missing${here ? ' on this computer' : ''}.`,
+    checks.some((c) => c.id === 'git-identity' && c.state === 'missing') &&
+      'Your name and email in git are not set.',
+    signedOut.length &&
+      `${list(signedOut)} ${are(signedOut.length)} signed out.`,
+  ].filter((p): p is string => typeof p === 'string');
+  return parts.join(' ');
+}
