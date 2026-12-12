@@ -207,6 +207,52 @@ describe('createSetupCheck', () => {
     expect(await svc.check()).toBe(r);
   });
 
+  it('a forced check that completes during a recheck is not overwritten', async () => {
+    let gitFound: string | null = null;
+    const { svc, d } = setup({ findGit: () => gitFound });
+    const base = d.detect;
+    await svc.check();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let first = true;
+    d.detect = async () => {
+      if (first) {
+        first = false;
+        await gate;
+      }
+      return base();
+    };
+    const re = svc.recheck('claude');
+    await new Promise((r) => setTimeout(r, 0));
+    gitFound = '/usr/bin/git';
+    await svc.check(true);
+    release();
+    await re;
+    const now = await svc.check();
+    expect(state(now, 'git')).toBe('ok');
+  });
+
+  it('two concurrent rechecks both keep their line', async () => {
+    let gitFound: string | null = null;
+    let nodeOut = '';
+    const { svc, d } = setup({ findGit: () => gitFound });
+    const run = d.run;
+    d.run = async (cmd, ms) =>
+      cmd.args.includes('node') && cmd.args.includes('--version')
+        ? { code: nodeOut ? 0 : 127, stdout: nodeOut }
+        : run(cmd, ms);
+    const first = await svc.check();
+    expect(state(first, 'git')).toBe('missing');
+    expect(state(first, 'node')).toBe('missing');
+    gitFound = '/usr/bin/git';
+    nodeOut = 'v22.0.0';
+    await Promise.all([svc.recheck('git'), svc.recheck('node')]);
+    const r = await svc.check();
+    expect(state(r, 'git')).toBe('ok');
+    expect(state(r, 'node')).toBe('ok');
+    expect(state(r, 'git-identity')).toBe('ok');
+  });
+
   it('recheck of git-identity and an ado line', async () => {
     const { svc } = setup({
       connections: () => [{ id: 'c1', name: 'Org', project: 'P' }],

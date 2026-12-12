@@ -34,7 +34,7 @@ const AGENTS: AgentId[] = ['claude', 'opencode', 'copilot'];
 const FIXED: SetupCheckId[] = ['git', 'git-identity', ...AGENTS, 'node'];
 
 export function createSetupCheck(d: SetupCheckDeps) {
-  let cached: { report: SetupReport; at: number } | null = null;
+  let cached: SetupReport | null = null;
   let running: Promise<SetupReport> | null = null;
 
   const unknown = (id: SetupCheckId): Line => ({
@@ -110,7 +110,7 @@ export function createSetupCheck(d: SetupCheckDeps) {
       Promise.all(connections),
     ]);
     const report = finish([g, ...(i ? [i] : []), ...a, n, ...c]);
-    cached = { report, at: d.now() };
+    cached = report;
     d.onChanged(report);
     sendEvent(report);
     return report;
@@ -143,7 +143,7 @@ export function createSetupCheck(d: SetupCheckDeps) {
   /** The cached report, or a fresh run; the launch check in main.ts is the once-per-launch run. */
   const check = (force = false): Promise<SetupReport> => {
     if (running) return running;
-    if (!force && cached) return Promise.resolve(cached.report);
+    if (!force && cached) return Promise.resolve(cached);
     const r = run().finally(() => {
       running = null;
     });
@@ -152,37 +152,46 @@ export function createSetupCheck(d: SetupCheckDeps) {
   };
 
   const recheck = async (id: SetupCheckId): Promise<SetupReport> => {
-    const before = await check();
-    const lines: Line[] = before.checks.map(({ needed: _n, ...l }) => l);
-    const replace = (line: Line | null, at: SetupCheckId) => {
+    const start = await check();
+    // Probe first, then apply to whatever the cache holds by then (no await in between), so a run or another
+    // recheck that finished meanwhile is kept.
+    const changes: [SetupCheckId, Line | null][] = [];
+    if (id === 'git') {
+      const git = await safe('git', () => probeGit(d));
+      changes.push(['git', git], ['git-identity', await gitIdentityLine(git)]);
+    } else if (id === 'git-identity') {
+      const git = start.checks.find((l) => l.id === 'git');
+      changes.push([id, git ? await gitIdentityLine(git) : null]);
+    } else if (id === 'node') {
+      changes.push([id, await safe(id, () => probeNode(d))]);
+    } else if (id.startsWith('ado:')) {
+      let list: ReturnType<typeof d.connections> = [];
+      try {
+        list = d.connections();
+      } catch {
+        // No connection list: the line is dropped.
+      }
+      const c = list.find((x) => `ado:${x.id}` === id);
+      changes.push([id, c ? await safe(id, () => adoLine(c)) : null]);
+    } else {
+      const a = await d.detect().catch(() => null);
+      changes.push([id, await safe(id, () => agentLine(id as AgentId, a))]);
+    }
+    const current = cached ?? start;
+    const lines: Line[] = current.checks.map(({ needed: _n, ...l }) => l);
+    for (const [at, line] of changes) {
       const k = lines.findIndex((l) => l.id === at);
       if (line && k >= 0) lines[k] = line;
       else if (line) lines.push(line);
       else if (k >= 0) lines.splice(k, 1);
-    };
-    if (id === 'git') {
-      const git = await safe('git', () => probeGit(d));
-      replace(git, 'git');
-      replace(await gitIdentityLine(git), 'git-identity');
-    } else if (id === 'git-identity') {
-      const git = lines.find((l) => l.id === 'git');
-      replace(git ? await gitIdentityLine(git) : null, 'git-identity');
-    } else if (id === 'node') {
-      replace(await safe('node', () => probeNode(d)), 'node');
-    } else if (id.startsWith('ado:')) {
-      const c = d.connections().find((x) => `ado:${x.id}` === id);
-      replace(c ? await safe(id, () => adoLine(c)) : null, id);
-    } else {
-      const a = await d.detect().catch(() => null);
-      replace(await safe(id, () => agentLine(id as AgentId, a)), id);
     }
     const order = (l: Line) => {
       const k = FIXED.indexOf(l.id);
       return k < 0 ? FIXED.length : k;
     };
     lines.sort((a, b) => order(a) - order(b));
-    const report = { ...finish(lines), checkedAt: before.checkedAt };
-    cached = { report, at: cached?.at ?? d.now() };
+    const report = { ...finish(lines), checkedAt: current.checkedAt };
+    cached = report;
     d.onChanged(report);
     return report;
   };
