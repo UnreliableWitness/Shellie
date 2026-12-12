@@ -875,6 +875,9 @@ fieldset.group legend {
 .cost-totals b {
   font-size: 18px;
 }
+.cost-outside-only {
+  margin: 0 0 12px;
+}
 .cost-table {
   width: 100%;
   border-collapse: collapse;

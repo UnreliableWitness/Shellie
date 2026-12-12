@@ -98,6 +98,55 @@ describe('CostScreen', () => {
     });
   });
 
+  it('splits the total into tasks and outside them', async () => {
+    setup();
+    render(<CostScreen />);
+    expect(
+      await screen.findByText('€371.40 in tasks · €41.40 outside'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/All of this is AI use/)).toBeNull();
+  });
+
+  it('says so when everything in the period is from outside Shellie’s tasks', async () => {
+    installFakeApi({
+      'cost:report': (q) => ({
+        query: q,
+        totals: {
+          costEur: 234.81,
+          billableEur: 234.81,
+          ownWorkEur: 0,
+          requests: 7859,
+          unpriced: { requests: 0, models: [] },
+          notLinkedEur: 234.81,
+          notLinkedRequests: 7859,
+          notLinkedUnpriced: 0,
+        },
+        rows: [],
+      }),
+    });
+    render(<CostScreen />);
+    expect(
+      await screen.findByText('€0.00 in tasks · €234.81 outside'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'All of this is AI use on this computer outside Shellie’s tasks. A task’s cost shows here once you start one.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('leaves the split out when nothing is outside tasks', async () => {
+    installFakeApi({
+      'cost:report': (q) => ({
+        ...report(q),
+        totals: { ...report(q).totals, notLinkedEur: 0, notLinkedRequests: 0 },
+      }),
+    });
+    render(<CostScreen />);
+    await screen.findByText('€412.80');
+    expect(screen.queryByText(/in tasks ·/)).toBeNull();
+  });
+
   it('groups by another level, and a row opens to the next one', async () => {
     const { queries } = setup();
     render(<CostScreen />);
