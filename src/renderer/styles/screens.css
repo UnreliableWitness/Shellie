@@ -553,6 +553,8 @@
 
 /* Sprint home: the sprint backlog grid in ADO order. */
 .sprint-body {
+  /* The list drops columns by its own width, not the window's: the nav may be wide or a rail. */
+  container: sprint / inline-size;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -567,6 +569,23 @@
 .sprint-grid .grid-head,
 .sprint-grid .grid-row {
   padding: 0 32px 0 20px;
+}
+/* A narrow list keeps the title readable: Remaining work goes first, then Assigned to (both are in Azure DevOps). */
+@container sprint (max-width: 1060px) {
+  .grid.sprint-grid {
+    --grid-cols: 24px minmax(0, 1fr) 120px 150px 130px 150px;
+  }
+  .sprint-grid .sprint-num {
+    display: none;
+  }
+}
+@container sprint (max-width: 930px) {
+  .grid.sprint-grid {
+    --grid-cols: 24px minmax(0, 1fr) 120px 130px 150px;
+  }
+  .sprint-grid .sprint-assigned {
+    display: none;
+  }
 }
 .sprint-row {
   cursor: pointer;
@@ -660,15 +679,22 @@
   color: var(--link);
   text-decoration: underline;
 }
+/* Start is there on every row, quiet at rest so a full sprint is not a column of blue; the row under the pointer or the focus gets the full button. */
 .btn.sprint-start {
   height: 28px;
-  opacity: 0;
 }
-.sprint-row:hover .sprint-start,
-.sprint-row:focus-within .sprint-start,
-.sprint-start:focus-visible,
-.split-btn:has([aria-expanded='true']) .sprint-start {
-  opacity: 1;
+.sprint-row:not(:hover):not(:focus-within)
+  .btn.sprint-start:not(:focus-visible):not([aria-disabled='true']) {
+  background: transparent;
+  border-color: var(--line);
+  color: var(--link);
+}
+.sprint-row:not(:hover):not(:focus-within)
+  .split-btn:has([aria-expanded='true'])
+  .btn.sprint-start {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
 }
 .btn.sprint-start[aria-disabled='true'] {
   background: var(--bg-selected);
