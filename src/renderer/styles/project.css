@@ -328,3 +328,8 @@ button.project-fact:hover {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The project's name is cut last: it only gives way once the status line beside it is gone. */
+.pagehead-inline .pagehead-title:has(> .project-status) > h1 {
+  flex-shrink: 0;
+  max-width: 60%;
+}
