@@ -114,6 +114,11 @@ export const SETUP_WHY: Record<
 /** How the git-missing error starts (main's `GIT_MISSING`): the renderer adds an Open setup action to it. */
 export const GIT_MISSING_START = "Git isn't installed on this computer";
 
+/** The owner (task id) of the setup terminal: not a task. */
+export const SETUP_OWNER_ID = 'shellie-setup';
+/** The one terminal fixes run in. */
+export const SETUP_TERMINAL_ID = 'setup-fix';
+
 /** One way to fix a check. `commandLine` is shown before it runs and run as written. */
 export type SetupWay = {
   id: 'winget' | 'brew' | 'script' | 'npm' | 'xcode' | 'login';

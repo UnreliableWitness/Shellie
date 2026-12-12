@@ -1,5 +1,7 @@
 import {
   isProblem,
+  SETUP_OWNER_ID,
+  SETUP_TERMINAL_ID,
   type SetupCheckId,
   type SetupFix,
   type SetupFixOutcome,
@@ -15,10 +17,7 @@ import type { TerminalManager } from '../services/TerminalManager';
 import { fakeFixes, type SetupFake } from './fake';
 import { fixesFor, type Installers } from './recipes';
 
-/** The owner (task id) of the setup terminal: not a task. */
-export const SETUP_OWNER_ID = 'shellie-setup';
-/** The one terminal fixes run in. */
-export const SETUP_TERMINAL_ID = 'setup-fix';
+export { SETUP_OWNER_ID, SETUP_TERMINAL_ID };
 
 /**
  * The setup terminal: never adopted after a restart, never counted with a task's terminals or flagged for attention,
@@ -181,9 +180,13 @@ export function createSetupFixes(d: SetupFixesDeps) {
           ? d.check.assume(step.checkId, 'ok')
           : await d.check.recheck(step.checkId);
       const s = after.checks.find((c) => c.id === step.checkId)?.state;
-      // Unknown is not a problem: Copilot has no status command, so a sign-in can end unknown.
+      // Unknown is not a problem: Copilot has no status command, so a sign-in can end unknown. A fresh agent install
+      // reads signed out (Claude Code): it was found, and its sign-in is the line's next fix.
+      const fixed =
+        s !== undefined &&
+        (!isProblem(s) || (fix.kind === 'install' && s === 'signed-out'));
       if (code !== 0) outcome = 'failed';
-      else outcome = s !== undefined && !isProblem(s) ? 'ok' : 'not-found';
+      else outcome = fixed ? 'ok' : 'not-found';
     }
     d.event('setup.fix', {
       check: telemetryCheck(fix),

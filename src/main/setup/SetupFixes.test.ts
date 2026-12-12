@@ -320,6 +320,19 @@ describe('setup:run', () => {
     expect(s.events[0]).toMatchObject({ check: 'node', outcome: 'not-found' });
   });
 
+  it('an agent install that leaves it signed out is ok: its sign-in is the next fix', async () => {
+    const s = setup([line('claude', 'missing')], {
+      after: { claude: 'signed-out' },
+    });
+    await s.fixes.run([{ checkId: 'claude', wayId: 'script' }]);
+    s.terminals.exitWith(0);
+    await settle();
+    expect(s.states.at(-1)?.outcome).toBe('ok');
+    expect(await s.fixes.fixes()).toMatchObject([
+      { checkId: 'claude', kind: 'sign-in' },
+    ]);
+  });
+
   it('a non-zero exit is failed, and a sign-in is reported as sign-in', async () => {
     const s = setup([line('claude', 'signed-out', '2.1.0')]);
     await s.fixes.run([{ checkId: 'claude', wayId: 'login' }]);
