@@ -87,6 +87,7 @@ describe('SettingsStore', () => {
       tracker: null,
       brain: null,
       migrated: false,
+      setupDismissed: [],
     });
   });
 
@@ -149,6 +150,7 @@ describe('SettingsStore', () => {
         tracker: null,
         brain: null,
         migrated: false,
+        setupDismissed: [],
       },
       defaultTerminals: {
         claude: true,
@@ -190,6 +192,7 @@ describe('SettingsStore', () => {
         tracker: null,
         brain: null,
         migrated: false,
+        setupDismissed: [],
       },
       defaultTerminals: {
         claude: true,

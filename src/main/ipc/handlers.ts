@@ -155,6 +155,8 @@ import {
   runProbe,
   type ProbeRunner,
 } from '../services/agentDetector';
+import { findGit } from '../services/gitBinary';
+import { createSetupCheck } from '../setup/SetupCheck';
 import { inspectCopyEntries } from '../services/envFiles';
 import {
   configDiffYaml,
@@ -827,6 +829,28 @@ export function createHandlers(s: Services): Handlers {
       }
     return result;
   };
+
+  const setupCheck = createSetupCheck({
+    platform: s.platform,
+    run: s.runProbe ?? runProbe,
+    findGit: () => findGit(),
+    readFile: (p) => fs.readFile(p, 'utf8').catch(() => null),
+    home: os.homedir(),
+    detect: () => detectAgents(s.platform, s.runProbe ?? runProbe),
+    connections: () =>
+      s.connections.list().map((c) => ({
+        id: c.id,
+        name: c.name,
+        project: c.project,
+      })),
+    // Read only, unlike verifyConnection: the check never writes connections.json or broadcasts a change.
+    verify: async (id) => {
+      await s.trackers.client(id).whoAmI();
+    },
+    now: () => Date.now(),
+    onChanged: (r) => s.broadcast('setup:changed', r),
+    event: (name, props) => tel.event(name, props),
+  });
 
   const home =
     s.home ??
@@ -3987,6 +4011,8 @@ export function createHandlers(s: Services): Handlers {
       });
       return result;
     },
+    'setup:check': (force) => setupCheck.check(force),
+    'setup:cached': async () => setupCheck.cached(),
     'agents:opencodeModels': () => {
       if (opencodeModelsRun) return opencodeModelsRun;
       const run = opencodeModels(s.platform, s.runProbe ?? runProbe);

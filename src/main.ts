@@ -394,6 +394,8 @@ const windowIcon = process.platform === 'darwin' ? undefined : icon;
 
 let mainWindow: BrowserWindow | null = null;
 let splashWin: BrowserWindow | null = null;
+/** How long after the window shows the launch setup check starts. */
+const SETUP_CHECK_DELAY_MS = 20_000;
 /** True until the main window is revealed (stays true after a boot failure). */
 let booting = true;
 /**
@@ -2271,6 +2273,12 @@ async function boot(): Promise<void> {
     revealMain(win);
     booting = false;
     splashWin = null;
+    // Each probe spawns a process (PowerShell on Windows), which stalls the app, so the check waits until it is quiet.
+    setTimeout(() => {
+      void handlers['setup:check']().catch((e: unknown) =>
+        console.error('[setup] the check at launch failed', e),
+      );
+    }, SETUP_CHECK_DELAY_MS);
     void reporter.fadeOut().then(() => reporter.close());
     telemetry.event(
       'app.started',

@@ -248,6 +248,32 @@ describe('handlers: connections', () => {
     routeHealthyOrg(server);
     expect((await h['connections:verify'](c.id)).status).toBe('ok');
   });
+  it('setup:check reads a connection without writing it', async () => {
+    const { h, server, broadcasts } = await harness(fakeCrypto(), {
+      runProbe: async () => ({ code: 1, stdout: '' }),
+    });
+    routeHealthyOrg(server);
+    const c = await h['connections:save']({
+      organizationUrl: `${server.url}/unreliablewitness`,
+      project: 'Shellie',
+      pat: 'p',
+    });
+    server.route('GET', '/unreliablewitness/_apis/connectionData', {
+      status: 401,
+      body: {},
+    });
+    broadcasts.length = 0;
+    const refused = await h['setup:check'](true);
+    expect(refused.checks.find((x) => x.id === `ado:${c.id}`)?.state).toBe(
+      'refused',
+    );
+    expect((await h['connections:list']())[0].status).toBe('ok');
+    routeHealthyOrg(server);
+    const ok = await h['setup:check'](true);
+    expect(ok.checks.find((x) => x.id === `ado:${c.id}`)?.state).toBe('ok');
+    expect((await h['connections:list']())[0].status).toBe('ok');
+    expect(broadcasts.map((b) => b.event)).not.toContain('connections:changed');
+  });
   it('removing a connection unlinks its repos', async () => {
     const { h, server, added } = await harness();
     routeHealthyOrg(server);

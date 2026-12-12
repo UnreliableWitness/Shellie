@@ -47,6 +47,10 @@ export interface Platform {
    * on line 2; the exit code is non-zero when `name` is not found.
    */
   probeCommand(name: string): Command;
+  /** macOS: `xcode-select -p` (exit 0 when the command line tools are there); absent on Windows. */
+  gitToolsProbe?(): Command;
+  /** `<name> <args…>` with the user's PATH loaded, output on stdout (every word single-quoted). */
+  toolCommand(name: string, args: string[]): Command;
   /** Start GitHub Copilot CLI. */
   copilotCommand(): Command;
   /**

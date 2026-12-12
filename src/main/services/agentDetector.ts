@@ -42,6 +42,7 @@ export const runProbe: ProbeRunner = (cmd, timeoutMs) =>
   });
 
 const NOT_FOUND: AgentProbe = { found: false, version: null, path: null };
+const TIMED_OUT: AgentProbe = { ...NOT_FOUND, timedOut: true };
 
 /** A POSIX path, a drive path (C:\ or C:/) or a UNC path. */
 const ABSOLUTE_PATH = /^(\/|[A-Za-z]:[\\/]|\\\\)/;
@@ -57,13 +58,16 @@ async function probe(
   id: AgentId,
 ): Promise<AgentProbe> {
   try {
-    const { stdout } = await run(platform.probeCommand(id), PROBE_TIMEOUT_MS);
+    const { code, stdout } = await run(
+      platform.probeCommand(id),
+      PROBE_TIMEOUT_MS,
+    );
     const lines = stdout
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter((l) => l.length > 0);
     const at = lines.findIndex((l) => ABSOLUTE_PATH.test(l));
-    if (at < 0) return NOT_FOUND;
+    if (at < 0) return code === -1 ? TIMED_OUT : NOT_FOUND;
     let version: string | null = null;
     for (const line of lines.slice(at + 1)) {
       // Copilot ends its version line with a full stop ("… 1.0.57."): that is the sentence's, not the version's.
@@ -73,7 +77,7 @@ async function probe(
     }
     return { found: true, version, path: lines[at] };
   } catch {
-    return NOT_FOUND;
+    return TIMED_OUT;
   }
 }
 

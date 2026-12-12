@@ -11,6 +11,7 @@ import {
 } from '../shared/brainAsk';
 import type { NewReviewComment, ReviewScope } from '../shared/review';
 import type { ReadingBrain } from '../shared/reading';
+import { GIT_MISSING_START } from '../shared/setup';
 import type { AppSettings } from '../shared/usage';
 import type {
   Connection,
@@ -159,6 +160,8 @@ export type Screen =
   | { kind: 'get-started' }
   /** The Agents step as a page (from Get started; Settings shows the same section inline). */
   | { kind: 'agents'; from: 'settings' | 'get-started' }
+  /** The first step as a page: what this computer has and is missing (from Get started or Home's setup line). */
+  | { kind: 'computer'; from: 'get-started' | 'home' }
   /** The brain step as a page (from Get started). */
   | { kind: 'brain-new'; from: 'get-started' }
   /** Dreams: what dreaming did and what it waits for. */
@@ -481,6 +484,7 @@ const TRANSIENT = new Set<Screen['kind']>([
   'add-repo',
   'connect',
   'agents',
+  'computer',
   'brain-new',
   'dream-setup',
   'bot-setup',
@@ -628,7 +632,17 @@ export const useStore = create<Store>((set, get) => ({
         : {}),
     });
   },
-  notify: (level, message, action, details) => {
+  notify: (level, message, rawAction, details) => {
+    // Git missing, wherever it came from: offer the setup list.
+    const action =
+      rawAction ??
+      (`${message} ${details ?? ''}`.includes(GIT_MISSING_START)
+        ? {
+            label: 'Open setup',
+            key: 'setup',
+            run: () => get().go({ kind: 'settings', section: 'user-computer' }),
+          }
+        : undefined);
     // The same notice while it is up counts instead of stacking (Home's poll offline came every 5 minutes).
     const same = get().notices.find(
       (n) =>

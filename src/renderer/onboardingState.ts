@@ -59,7 +59,7 @@ export function nextStep(steps: OnboardingSteps, left: OnboardingStep): Screen {
   const next = ORDER.find((k) => k !== left && steps[k] === 'todo');
   switch (next) {
     case 'agents':
-      return { kind: 'agents', from: 'get-started' };
+      return { kind: 'computer', from: 'get-started' };
     case 'connect':
       return { kind: 'connect', from: 'get-started' };
     case 'repository':
@@ -78,6 +78,7 @@ const NOT_LOADED: Pick<AppSettings, 'onboarding'> = {
     tracker: null,
     brain: null,
     migrated: false,
+    setupDismissed: [],
   },
 };
 

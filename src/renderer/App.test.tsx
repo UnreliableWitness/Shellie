@@ -268,6 +268,7 @@ describe('first page', () => {
     tracker: null,
     brain: null,
     migrated: false,
+    setupDismissed: [],
   };
   const withOnboarding = (onboarding: typeof fresh) => async () => {
     const { defaultSettings } = await import('../shared/usage');
@@ -327,7 +328,7 @@ describe('first page', () => {
       name: 'Connect Azure DevOps',
     });
     expect(within(connect).getByLabelText('Done')).toBeInTheDocument();
-    const agents = screen.getByRole('region', { name: 'Agents' });
+    const agents = screen.getByRole('region', { name: 'This computer' });
     expect(within(agents).queryByLabelText('Done')).toBeNull();
     expect(within(agents).getByRole('button', { name: 'Open' })).toHaveClass(
       'btn-primary',

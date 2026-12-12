@@ -26,7 +26,7 @@ This is separate from the AI usage capture (the OTLP receiver on 127.0.0.1:4319 
 
 | Name | Properties / measurements |
 | --- | --- |
-| Screen views (page views) | `sprint`, `project`, `brain`, `task`, `new-task`, `setup`, `finish`, `settings`, `home`, `add-repo`, `connect`, `get-started`, `agents`, `brain-new`, `secrets`, `secrets-import`, `dreams` (the Dreams screen), `dream-setup` (Let Shellie dream), `dream` (a dream result; never which repo), `week`, `cost` (the Cost page) |
+| Screen views (page views) | `sprint`, `project`, `brain`, `task`, `new-task`, `setup`, `finish`, `settings`, `home`, `add-repo`, `connect`, `get-started`, `agents`, `computer` (This computer page), `brain-new`, `secrets`, `secrets-import`, `dreams` (the Dreams screen), `dream-setup` (Let Shellie dream), `dream` (a dream result; never which repo), `week`, `cost` (the Cost page) |
 | `app.started` | splash on/off; counts of repos, open tasks, connections; whether the usage receiver listens; boot step timings (see Performance) |
 | `app.quit` | session length in minutes |
 | `home.refreshed` | the Home page's data was rebuilt; number of connections, number that failed; duration in ms |
@@ -80,6 +80,7 @@ This is separate from the AI usage capture (the OTLP receiver on 127.0.0.1:4319 
 | `workspace.joined` | a worktree of another repo joined a task; `source` (`log`: found in a Claude session log, `branch`: found by the task branch, `manual`: added by hand) |
 | `workspace.removed` | a joined worktree was removed from its task; none |
 | `agents.detected` | the agent CLI check ran; `claude`, `copilot`, `opencode` (true when found; never versions or paths) |
+| `setup.checked` | the setup check ran (git, git identity, the agents, Node.js, Azure DevOps connections); `git`, `gitIdentity`, `claude`, `opencode`, `copilot`, `node` (true when found or not decidable); counts `needed` (problems among the needed lines), `optional` (problems among the others), `connections`, `connectionsRefused`. Never versions, accounts, names or paths |
 | `terminal.opened` | kind (`claude`, `copilot`, `opencode`, `shell`, `run`); opened by setup or by hand |
 | `terminal.closed` | kind |
 | `terminal.restarted` | kind; after an app relaunch or not (a Claude Code restart resumes its session); `withoutProjectConfig` when OpenCode was started again without the repo's config (#109) |

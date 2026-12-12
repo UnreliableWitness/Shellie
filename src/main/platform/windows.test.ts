@@ -51,6 +51,15 @@ describe('windowsPlatform', () => {
     );
   });
 
+  it('runs a tool in PowerShell with every word single-quoted, and has no git tools probe', () => {
+    const p = make({ pwsh: 'C:\\pwsh\\pwsh.exe' });
+    expect(p.toolCommand('claude', ['auth', 'status']).args.at(-1)).toBe(
+      "& 'claude' 'auth' 'status'",
+    );
+    expect(p.toolCommand('my tool', []).args.at(-1)).toBe("& 'my tool'");
+    expect(p.gitToolsProbe).toBeUndefined();
+  });
+
   it('converts EMF, WMF, TIFF and BMP pictures with System.Drawing', () => {
     const p = make({});
     const cmd = p.rasterizeCommand?.('C:\\t\\a b.emf', 'C:\\t\\a b.png');

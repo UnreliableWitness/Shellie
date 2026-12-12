@@ -1,0 +1,89 @@
+/* The setup check's list (Settings › This computer, the This computer page) and Home's setup line. */
+.setup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 720px;
+}
+.setup-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.setup-group-title {
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+.setup-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+.setup-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+}
+.setup-line + .setup-line {
+  border-top: 1px solid var(--line);
+}
+.setup-line-body {
+  flex: 1;
+  min-width: 0;
+}
+.setup-line-state {
+  flex: none;
+  max-width: 45%;
+  text-align: right;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.setup-line.is-problem .setup-line-state {
+  color: var(--text);
+}
+/* One mark per line, the step cards' circle: ticked when ready, a quiet ring otherwise, warn only for a needed problem. */
+.setup-mark {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
+}
+.setup-mark.is-ok {
+  border: 0;
+  background: var(--green-bg);
+  color: var(--green);
+}
+.setup-mark.is-problem {
+  border: 0;
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-weight: 600;
+}
+.page-body.computer-page {
+  gap: 16px;
+  max-width: 720px;
+}
+.setup-home-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+.setup-home-line .grow {
+  flex: 1;
+  min-width: 0;
+}

@@ -1,0 +1,115 @@
+import { AGENT_IDS, AGENT_LABELS, type AgentId } from './agents';
+
+export type SetupCheckId =
+  | 'git'
+  | 'git-identity'
+  | AgentId
+  | 'node'
+  | `ado:${string}`;
+
+export type SetupState =
+  | 'ok'
+  | 'missing'
+  | 'signed-out'
+  | 'refused'
+  | 'unreachable'
+  | 'unknown';
+
+export type SetupCheck = {
+  id: SetupCheckId;
+  state: SetupState;
+  /** Version, account or connection name shown on the line; never sent as telemetry. */
+  detail: string | null;
+  needed: boolean;
+};
+
+export type SetupReport = { checkedAt: string; checks: SetupCheck[] };
+
+export type SetupSummary =
+  | { kind: 'ok' }
+  | { kind: 'fix'; ids: SetupCheckId[] }
+  /** No needed check fails, but git, the identity or every agent that might work could not be checked. */
+  | { kind: 'unsure'; ids: SetupCheckId[] }
+  | { kind: 'optional'; ids: SetupCheckId[] };
+
+/** Whether a state is a problem to fix: missing, signed-out, refused. `unknown` and `unreachable` are not. */
+export const isProblem = (s: SetupState): boolean =>
+  s === 'missing' || s === 'signed-out' || s === 'refused';
+
+const isAgent = (id: SetupCheckId): id is AgentId =>
+  (AGENT_IDS as string[]).includes(id);
+
+/** Marks `needed`: git, git-identity, and the agents as a group. `node` and `ado:*` are never needed. */
+export function withNeeded(checks: Omit<SetupCheck, 'needed'>[]): SetupCheck[] {
+  const agents = checks.filter((c) => isAgent(c.id));
+  const installed = agents.filter((c) => c.state !== 'missing');
+  const agentWorks = installed.some(
+    (c) => c.state === 'ok' || c.state === 'unknown',
+  );
+  const neededAgents = new Set<SetupCheckId>();
+  if (agents.length > 0 && !agentWorks) {
+    if (installed.length === 0) neededAgents.add('claude');
+    for (const c of installed) {
+      if (c.state === 'signed-out') neededAgents.add(c.id);
+    }
+  }
+  return checks.map((c) => ({
+    ...c,
+    needed:
+      c.id === 'git' ||
+      c.id === 'git-identity' ||
+      (isAgent(c.id) && neededAgents.has(c.id)),
+  }));
+}
+
+export function summarize(r: SetupReport): SetupSummary {
+  const gitMissing = r.checks.some((c) => c.id === 'git' && isProblem(c.state));
+  const fix = r.checks
+    .filter((c) => c.needed && isProblem(c.state))
+    // Without git there is nothing to configure an identity on.
+    .filter((c) => !(gitMissing && c.id === 'git-identity'))
+    .map((c) => c.id);
+  if (fix.length > 0) return { kind: 'fix', ids: fix };
+  const agents = r.checks.filter((c) => isAgent(c.id));
+  const noAgentOk = !agents.some((c) => c.state === 'ok');
+  const unsure = r.checks
+    .filter(
+      (c) =>
+        c.state === 'unknown' &&
+        (c.id === 'git' ||
+          c.id === 'git-identity' ||
+          (isAgent(c.id) && noAgentOk)),
+    )
+    .map((c) => c.id);
+  if (unsure.length > 0) return { kind: 'unsure', ids: unsure };
+  const optional = r.checks
+    .filter((c) => !c.needed && !isAgent(c.id) && isProblem(c.state))
+    .map((c) => c.id);
+  if (optional.length > 0) return { kind: 'optional', ids: optional };
+  return { kind: 'ok' };
+}
+
+export const SETUP_TITLES: Record<
+  'git' | 'git-identity' | AgentId | 'node',
+  string
+> = {
+  git: 'Git',
+  'git-identity': 'Your name and email in git',
+  ...AGENT_LABELS,
+  node: 'Node.js',
+};
+
+export const SETUP_WHY: Record<
+  'git' | 'git-identity' | AgentId | 'node',
+  string
+> = {
+  git: 'Every task is a git worktree and branch, so Shellie needs git.',
+  'git-identity': 'Commits need a name and email to be saved under.',
+  claude: 'Claude Code runs in a task’s tabs.',
+  copilot: 'GitHub Copilot CLI runs in a task’s tabs.',
+  opencode: 'OpenCode runs in a task’s tabs.',
+  node: 'A repository’s setup commands use it, and so does the install of some agents.',
+};
+
+/** How the git-missing error starts (main's `GIT_MISSING`): the renderer adds an Open setup action to it. */
+export const GIT_MISSING_START = "Git isn't installed on this computer";
