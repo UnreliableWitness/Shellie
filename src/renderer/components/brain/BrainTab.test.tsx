@@ -96,6 +96,14 @@ describe('BrainTab', () => {
     });
   });
 
+  it("says the pages were picked from the task's name when it has no work item", () => {
+    show({}, task({ workItem: null }));
+    expect(
+      screen.getByText("Picked from the task's name. No AI used."),
+    ).toBeTruthy();
+    expect(screen.queryByText(/work item's words/)).toBeNull();
+  });
+
   it('names the task when it has no work item', () => {
     show({}, task({ workItem: null }));
     expect(

@@ -212,7 +212,11 @@ export function BrainScreen({
         title={brain.name}
         after={
           <>
-            <span className="muted">{brain.project}</span>
+            {/* A brain named after its project (the default) does not say the name twice. */}
+            {brain.project.trim().toLowerCase() !==
+              brain.name.trim().toLowerCase() && (
+              <span className="muted">{brain.project}</span>
+            )}
             <SharedStatus brain={brain} />
             {view !== 'history' && (
               <ArrivedChip

@@ -435,7 +435,7 @@ export function UsagePanel({
           </p>
           <div className="actions">
             <button type="button" className="btn" onClick={exportCsv}>
-              CSV
+              Export usage (CSV)
             </button>
           </div>
         </div>
