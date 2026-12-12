@@ -87,7 +87,8 @@ export const EXPORTS_INFO = (
       kind. Person hours are the time someone was active in the task in Shellie;
       agent hours are the time each agent was working. They are never added
       together, and OpenCode&rsquo;s hours are an estimate. Hours are only known
-      for tasks that still exist.
+      for tasks that still exist. With Billable only on, a task whose AI use is
+      all marked not billable is left out with its hours.
     </p>
   </>
 );

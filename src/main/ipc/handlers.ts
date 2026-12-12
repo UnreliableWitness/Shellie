@@ -475,7 +475,7 @@ export type Services = {
   ledgerRecords?: () => Iterable<CostRecord>;
   /** A record's session and task for the cost report (`LedgerService.lookup`), a new one per report. */
   ledgerLookup?: () => RecordLookup;
-  /** Dream id → the name of the task made from it, for the cost report; a dream without one shows its id alone. */
+  /** A dream (`dreamKey`: its repo's name and its id) → the name of the task made from it, for the cost report; a dream without one shows its id alone. */
   dreamNames?: () => Record<string, string>;
   /** Resolves once the ledger has loaded its stored records (readers wait for it after a launch). */
   ledgerReady?: () => Promise<void>;

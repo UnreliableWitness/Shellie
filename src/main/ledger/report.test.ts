@@ -255,7 +255,7 @@ describe('costReport', () => {
         r(dream('2026-11-07-1', false), 4),
       ],
       q,
-      { ...names, dreams: { '2026-11-09-1': 'Cache the sprint read' } },
+      { ...names, dreams: { 'web/2026-11-09-1': 'Cache the sprint read' } },
     );
     const project = rep.rows[0].children[0];
     expect([project.label, project.costEur, project.tasks]).toEqual([
@@ -267,8 +267,8 @@ describe('costReport', () => {
     expect(
       project.children[0].children.map((x) => [x.label, x.costEur]),
     ).toEqual([
-      ['Dream 2026-11-09-1: Cache the sprint read', 4],
-      ['Dream 2026-11-08-2', 2],
+      ['Dream 2026-11-09-1 (web): Cache the sprint read', 4],
+      ['Dream 2026-11-08-2 (web)', 2],
       ['Dreams', 0.5],
     ]);
     expect(rep.totals).toMatchObject({
@@ -366,22 +366,24 @@ describe('costReport', () => {
     const c = r(dream('2026-11-08-2', false), 2);
     const lookup = {
       ...names,
-      dreams: { '2026-11-09-1': '=SUM(1)' },
+      dreams: { 'web/2026-11-09-1': '=SUM(1)' },
       sessionOf: (id: string) => (id === a.id ? 'ses_1' : null),
     };
     const sum = reportCsv(costReport([a, b, c], q, lookup)).split('\n');
     expect(sum).toContain(
-      'acme,Shop,Dreams,Dream 2026-11-09-1: =SUM(1),1,3.00,0,dream',
+      'acme,Shop,Dreams,Dream 2026-11-09-1 (web): =SUM(1),1,3.00,0,dream',
     );
     expect(sum).toContain(
       'acme,Shop,Pull requests and builds,Bot: reviewer,1,1.00,0,bot',
     );
     expect(sum.at(-2)).toBe('Not linked to a task,,,,1,2.00,0,');
     const lines = requestsCsv([a, b, c], q, lookup).split('\n');
-    expect(lines[1]).toContain(',acme,Shop,,,Dream 2026-11-09-1: =SUM(1),');
+    expect(lines[1]).toContain(
+      ',acme,Shop,,,Dream 2026-11-09-1 (web): =SUM(1),',
+    );
     expect(
       lines[1].endsWith(
-        ',yes,dream,2026-11-09-1: =SUM(1),ses_1,an@acme.example',
+        ',yes,dream,web 2026-11-09-1: =SUM(1),ses_1,an@acme.example',
       ),
     ).toBe(true);
     expect(lines[2].endsWith(',yes,bot,reviewer,,')).toBe(true);
@@ -390,6 +392,87 @@ describe('costReport', () => {
     expect(evil[1].endsWith(",yes,bot,'=1+1,,")).toBe(true);
     // Not linked: no customer, and still a dream by its id.
     expect(lines[3]).toContain(',,,,,,claude-code,');
-    expect(lines[3].endsWith(',yes,dream,2026-11-08-2,,')).toBe(true);
+    expect(lines[3].endsWith(',yes,dream,web 2026-11-08-2,,')).toBe(true);
+  });
+
+  it('dreams of two repos that share an id are two dreams, each with its own name', () => {
+    const of = (repo: string, organization = ACME): Attribution => ({
+      level: 'dream',
+      repo,
+      organization,
+      project: 'Shop',
+      dreamId: '2026-11-09-1',
+    });
+    const rep = costReport(
+      [
+        r(of('web'), 3),
+        r(of('api'), 2),
+        r(of('web', 'https://dev.azure.com/fab'), 4),
+      ],
+      q,
+      { ...names, dreams: { 'web/2026-11-09-1': 'Cache the sprint read' } },
+    );
+    expect(rep.totals.kinds).toEqual([
+      { kind: 'dream', costEur: 9, requests: 3, count: 3 },
+    ]);
+    const acme = rep.rows.find((x) => x.label === 'acme')!;
+    expect(
+      acme.children[0].children[0].children.map((x) => [x.label, x.costEur]),
+    ).toEqual([
+      ['Dream 2026-11-09-1 (web): Cache the sprint read', 3],
+      ['Dream 2026-11-09-1 (api)', 2],
+    ]);
+  });
+
+  it('grouped by task, a dream and a bot stay with their own customer in the summary', () => {
+    const fab = 'https://dev.azure.com/fab';
+    const byTask = { ...q, groupBy: 'task' as const };
+    const sum = reportCsv(
+      costReport(
+        [
+          r(dream('2026-11-09-1'), 3),
+          r(
+            {
+              ...dream('2026-11-09-1'),
+              organization: fab,
+              project: 'Api',
+            } as Attribution,
+            4,
+          ),
+          r(dream(), 1),
+          r(
+            { ...dream(), organization: fab, project: 'Api' } as Attribution,
+            2,
+          ),
+          r(botOn('reviewer', null), 5),
+          r(botOn('reviewer', null, fab), 6),
+          r(botOn('triage', 412), 7),
+          r(botOn('triage', 413), 8),
+        ],
+        byTask,
+        names,
+      ),
+    ).split('\n');
+    expect(sum).toContain(
+      'acme,Shop,Dreams,Dream 2026-11-09-1 (web),1,3.00,0,dream',
+    );
+    expect(sum).toContain(
+      'fab,Api,Dreams,Dream 2026-11-09-1 (web),1,4.00,0,dream',
+    );
+    expect(sum).toContain('acme,Shop,Dreams,Dreams,1,1.00,0,dream');
+    expect(sum).toContain('fab,Api,Dreams,Dreams,1,2.00,0,dream');
+    expect(sum).toContain(
+      'acme,Shop,Pull requests and builds,Bot: reviewer,1,5.00,0,bot',
+    );
+    expect(sum).toContain(
+      'fab,Shop,Pull requests and builds,Bot: reviewer,1,6.00,0,bot',
+    );
+    // A bot's runs on two work items are two lines, each under its own.
+    expect(sum).toContain(
+      'acme,Shop,412 Token refresh,Bot: Triage,1,7.00,0,bot',
+    );
+    expect(sum).toContain(
+      'acme,Shop,413 Token refresh,Bot: Triage,1,8.00,0,bot',
+    );
   });
 });

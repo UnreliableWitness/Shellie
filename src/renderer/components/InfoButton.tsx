@@ -91,6 +91,7 @@ export function InfoButton({
         title={label}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
+        aria-describedby={open ? id : undefined}
         onClick={() => setOpen((v) => !v)}
       >
         <Info16Regular aria-hidden="true" />

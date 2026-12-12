@@ -54,6 +54,13 @@ export type Attribution =
     }
   | { level: 'none' };
 
+/**
+ * A dream as the cost report knows it. A dream's id (`<date>-<n>`) is unique in its repo only: two repos dreaming
+ * on one day share one, so the repo's name goes with it.
+ */
+export const dreamKey = (repo: string, dreamId: string): string =>
+  `${repo}/${dreamId}`;
+
 /** One AI request: tokens, list-price cost and who/what it belongs to. */
 export type CostRecord = BudgetTokens & {
   id: string;

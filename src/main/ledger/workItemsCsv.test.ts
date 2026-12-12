@@ -194,7 +194,8 @@ describe('workItemsCsv', () => {
     ];
     const lines = workItemsCsv(records, q, names, [
       time('t1', 412),
-      time('t2', 398, { billable: false }),
+      // Nothing marks the task itself: all its AI use in the period is own work, so its hours are too.
+      time('t2', 398),
     ]).split('\n');
     expect(lines).toHaveLength(1 + 1 + 2);
     expect(lines[1].startsWith('acme,Shop,412,')).toBe(true);
@@ -207,5 +208,30 @@ describe('workItemsCsv', () => {
   it('a title a spreadsheet would run as a formula is written as text', () => {
     const lines = workItemsCsv([r(task('t1', 5, '=1+1'), 1)], q, names, []);
     expect(lines.split('\n')[1]).toContain(",5,'=1+1,Bug,");
+  });
+
+  it('counts only the tasks that worked, booked or used AI in the period', () => {
+    const idle = {
+      time: {
+        activeSeconds: 0,
+        agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
+      },
+    };
+    const lines = workItemsCsv([r(task('gone', 7, 'Seven'), 1)], q, names, [
+      time('idle1', 7, idle),
+      time('idle2', 7, idle),
+    ]).split('\n');
+    // The removed task alone: one task, and no time is known for it.
+    expect(lines[1]).toBe(
+      'acme,Shop,7,Seven,Bug,,,,,,,,1.00,0.00,0.00,0.00,0.00,1.00,1,0,1',
+    );
+    expect(lines.at(-1)!.endsWith(',1,0,1')).toBe(true);
+  });
+
+  it('rounds a half cent as the page does', () => {
+    const records = [r(task('t1', 412, 'Token refresh'), 1.295)];
+    const lines = workItemsCsv(records, q, names, []).split('\n');
+    expect(costReport(records, q, names).totals.costEur).toBe(1.3);
+    expect(lines.at(-1)!.split(',')[17]).toBe('1.30');
   });
 });

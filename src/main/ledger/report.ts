@@ -1,4 +1,4 @@
-import type { CostRecord } from '../../shared/ledger';
+import { dreamKey, type CostRecord } from '../../shared/ledger';
 import {
   COST_KINDS,
   type CostGroupBy,
@@ -13,7 +13,7 @@ import { csvField } from '../../shared/csv';
 
 /**
  * Names the report shows for task, brain, bot and dream ids (a bot not named here shows its ready-made name or its
- * id, a dream its id alone), and what it asks about a record that the record leaves out: its session and its task
+ * id, a dream its id alone; `dreams` is keyed by `dreamKey`), and what it asks about a record that the record leaves out: its session and its task
  * (`LedgerService.lookup`; absent: no session is known and a repo-level record is no task's).
  */
 export type ReportNames = {
@@ -60,8 +60,9 @@ function agentOf(r: CostRecord, names: ReportNames): string {
   const a = r.attribution;
   if (a.level === 'bot') return a.bot === '' ? '' : botName(a.bot, names);
   if (a.level !== 'dream' || a.dreamId === undefined) return '';
-  const name = names.dreams?.[a.dreamId];
-  return name ? `${a.dreamId}: ${name}` : a.dreamId;
+  const name = names.dreams?.[dreamKey(a.repo, a.dreamId)];
+  const id = a.repo === '' ? a.dreamId : `${a.repo} ${a.dreamId}`;
+  return name ? `${id}: ${name}` : id;
 }
 
 /**
@@ -103,28 +104,33 @@ function pathOf(
     // A bot's run counts on its work item, beside the tasks on it (bot cost is billable, owner 2026-12-07); a run
     // on a pull request or a build has no work item and counts as its project's (owner, 2026-12-12).
     const label = `Bot: ${botName(a.bot, names)}`;
+    const workItem =
+      a.workItemId === null
+        ? {
+            key: `${a.organization}\u0000${a.project}\u0000bot-overhead`,
+            label: 'Pull requests and builds',
+          }
+        : {
+            key: `${a.organization}\u0000${a.project}\u0000${a.workItemId}`,
+            label: [a.workItemId, a.workItemTitle]
+              .filter((x) => x !== null)
+              .join(' '),
+          };
     return {
       customer: { key: a.organization, label: customerName(a.organization) },
       project: { key: `${a.organization}\u0000${a.project}`, label: a.project },
-      workItem:
-        a.workItemId === null
-          ? {
-              key: `${a.organization}\u0000${a.project}\u0000bot-overhead`,
-              label: 'Pull requests and builds',
-            }
-          : {
-              key: `${a.organization}\u0000${a.project}\u0000${a.workItemId}`,
-              label: [a.workItemId, a.workItemTitle]
-                .filter((x) => x !== null)
-                .join(' '),
-            },
-      task: { key: `bot:${a.bot}`, label },
+      workItem,
+      // With its work item's key: grouped by task, a bot's rows of two customers or two work items stay apart.
+      task: { key: `${workItem.key}\u0000bot:${a.bot}`, label },
     };
   }
   if (a.level === 'dream' && a.organization !== undefined) {
     // A dream is its project's cost (owner, 2026-12-12): one row "Dreams" with a row per dream below it.
     const name =
-      a.dreamId === undefined ? undefined : names.dreams?.[a.dreamId];
+      a.dreamId === undefined
+        ? undefined
+        : names.dreams?.[dreamKey(a.repo, a.dreamId)];
+    const where = `${a.organization}\u0000${a.project}\u0000`;
     return {
       customer: { key: a.organization, label: customerName(a.organization) },
       project: {
@@ -135,12 +141,13 @@ function pathOf(
         key: `${a.organization}\u0000${a.project}\u0000dreams`,
         label: 'Dreams',
       },
+      // Keyed with the project (grouped by task, two customers' dreams stay apart) and the repo (see `dreamKey`).
       task:
         a.dreamId === undefined
-          ? { key: 'dreams', label: 'Dreams' }
+          ? { key: `${where}dreams`, label: 'Dreams' }
           : {
-              key: `dream:${a.dreamId}`,
-              label: `Dream ${a.dreamId}${name ? `: ${name}` : ''}`,
+              key: `${where}dream:${dreamKey(a.repo, a.dreamId)}`,
+              label: `Dream ${a.dreamId}${a.repo === '' ? '' : ` (${a.repo})`}${name ? `: ${name}` : ''}`,
             },
     };
   }
@@ -170,7 +177,7 @@ const acc = (key: string, label: string): Acc => ({
   byKey: new Map(),
 });
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
+export const round2 = (n: number) => Math.round(n * 100) / 100;
 
 function finish(a: Acc): CostReportRow {
   const children = [...a.byKey.values()]
@@ -242,8 +249,8 @@ export function costReport(
     const counted =
       a.level === 'bot' && r.billable
         ? (names.sessionOf?.(r.id) ?? null)
-        : a.level === 'dream'
-          ? (a.dreamId ?? null)
+        : a.level === 'dream' && a.dreamId !== undefined
+          ? `${a.organization ?? ''}\u0000${dreamKey(a.repo, a.dreamId)}`
           : null;
     if (counted !== null) k.ids.add(counted);
     const path = pathOf(r, names);

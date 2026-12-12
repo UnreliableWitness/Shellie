@@ -242,6 +242,15 @@ describe('LedgerService', () => {
       inputs,
       lines.filter((l) => !l.includes('oc:torn')).join('\n'),
     );
+    // A repo removed since: the stored name stays, with the dream's id.
+    const gone = setup({ dreamsDir: dreams });
+    gone.state.repos = [];
+    await gone.svc.pass();
+    expect(gone.store.get('oc:old')!.attribution).toEqual({
+      level: 'dream',
+      repo: 'web',
+      dreamId: '2026-11-20-1',
+    });
     const s = setup({ dreamsDir: dreams });
     await s.svc.pass();
     expect(s.store.get('oc:old')).toMatchObject({

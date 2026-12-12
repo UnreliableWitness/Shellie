@@ -1,3 +1,4 @@
+import { dreamKey } from './shared/ledger';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, promises as fs, writeFileSync } from 'node:fs';
@@ -1744,14 +1745,18 @@ async function boot(): Promise<void> {
       ledgerRecords: () => ledgerStore.values(),
       ledgerReady: () => ledger.ready(),
       ledgerLookup: () => ledger.lookup(),
-      dreamNames: () =>
-        Object.fromEntries(
-          dreamStore
-            .journal()
-            .flatMap((e) =>
-              e.closed?.taskName ? [[e.dreamId, e.closed.taskName]] : [],
-            ),
-        ),
+      dreamNames: () => {
+        // A dream's id is unique in its repo only: named by the repo's name with it (`dreamKey`).
+        const repoNames = new Map(repos.list().map((r) => [r.id, r.name]));
+        return Object.fromEntries(
+          dreamStore.journal().flatMap((e) => {
+            const repo = repoNames.get(e.repoId) ?? e.repoName;
+            return e.closed?.taskName && repo !== undefined
+              ? [[dreamKey(repo, e.dreamId), e.closed.taskName]]
+              : [];
+          }),
+        );
+      },
       costServer: {
         store: costServer,
         sender,

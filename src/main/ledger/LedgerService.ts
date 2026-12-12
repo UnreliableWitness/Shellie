@@ -418,7 +418,15 @@ export class LedgerService {
           (a.dreamId !== prev.attribution.dreamId ||
             a.organization !== prev.attribution.organization)
         )
-          rec = { ...rec, attribution: { ...prev.attribution, ...a } };
+          // A repo removed since has no name to give: the stored one stays.
+          rec = {
+            ...rec,
+            attribution: {
+              ...prev.attribution,
+              ...a,
+              repo: a.repo === '' ? prev.attribution.repo : a.repo,
+            },
+          };
       }
       const billable = this.billableOf(rec, input, ctx, prev.billable);
       if (billable !== rec.billable) rec = { ...rec, billable };

@@ -14,8 +14,8 @@ Shellie calculates no invoice; the cost server is not changed.
   level allows, the level stays `dream`). The setup's model test, which runs in the dreams folder without a dream,
   stays not billable. Dream records are still never sent to the cost server.
 - **The report** (`src/main/ledger/report.ts`):
-  - a dream sits under customer › project › "Dreams" › "Dream <id>" (with the name of the task made from it, when
-    one was);
+  - a dream sits under customer › project › "Dreams" › "Dream <id> (<repo>)" (with the name of the task made from
+    it, when one was). A dream's id is unique in its repo only, so the repo goes with it everywhere (`dreamKey`);
   - a bot's run on a pull request or a build sits under its project as "Pull requests and builds" › "Bot: <name>";
   - both were in "Not linked to a task" before. A dream or run whose project is not known stays there.
 - **Kinds.** Every record has a kind derived from its attribution (`kindOf`): `person` (a task; also a task without
@@ -45,9 +45,24 @@ Shellie calculates no invoice; the cost server is not changed.
 - The kind `other` is called "Other AI use", not "Not linked": the "Not linked to a task" tile also holds a dream or
   bot run without a project, so the two figures differ and must not share a name.
 - The Work items file has a `cost EUR other` column, so its kind columns add up to its total on every line.
-- Every task counts as billable in the Work items file: Shellie marks sessions not billable, never a whole task.
+- Shellie marks sessions not billable, never a whole task. In the Work items file, with "Billable only" on, a task
+  whose AI use in the period is all marked not billable is left out with its hours; a task with some billable use
+  keeps all its hours.
 - The estimate is the baseline Shellie keeps per work item; Azure DevOps is not asked at export.
 - Custom bots show their id in the report; ready-made bots their name.
+
+## After the review of the whole branch
+
+A fresh review found no critical problem and four important ones, all fixed with a test first: dreams of two repos
+sharing an id counted and named as one; grouped by Task, the summary put dreams and bot runs of two customers on one
+line; "Billable only" kept the hours of a task whose AI use was all own work; the tasks column counted tasks that
+did nothing in the period. Also fixed: a half cent rounded differently in the Work items file than on the page, and
+a removed repo's name lost when a stored dream was filled.
+
+Left as they are (minor): the information text does not close when the focus tabs away, has no maximum height in a
+very low window, and sits in the page instead of a layer of its own; the report builds an attribution context per
+read for tasks without a connection (not timed on a large ledger); a stored dream read again in the same pass is
+filled one sweep later; dream names come from a journal that keeps the newest 100; custom bots show their id.
 
 ## Verified
 
