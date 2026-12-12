@@ -109,7 +109,12 @@ describe('setupLine', () => {
       'Not set',
     ],
     [line('claude', 'signed-out', true), 'Claude Code', 'Signed out'],
-    [line('claude', 'unknown', false), 'Claude Code', 'Could not check'],
+    [
+      line('copilot', 'unknown', false),
+      'GitHub Copilot CLI',
+      'Installed, sign-in not checked',
+    ],
+    [line('node', 'unknown', false), 'Node.js', 'Could not check'],
     [
       line('opencode', 'unknown', false, '1.19.3'),
       'OpenCode',
@@ -237,6 +242,35 @@ describe('This computer in Settings', () => {
     await within(section).findByText('Ready · 2.45.0');
     act(() => emit('setup:changed', GIT_MISSING));
     expect(await within(section).findByText('Git is missing.')).toBeTruthy();
+  });
+});
+
+describe('useSetup', () => {
+  it('keeps a newer setup:changed report over an older first answer', async () => {
+    let answer: (r: SetupReport) => void = () => {};
+    const { emit } = installFakeApi({
+      'setup:check': () =>
+        new Promise<SetupReport>((resolve) => {
+          answer = resolve;
+        }),
+    });
+    useStore.setState({
+      screen: { kind: 'settings', section: 'user-computer' },
+    });
+    render(<Shell />);
+    const section = await screen.findByRole('region', {
+      name: 'This computer',
+    });
+    act(() =>
+      emit('setup:changed', {
+        ...GIT_MISSING,
+        checkedAt: '2026-12-12T11:00:00.000Z',
+      }),
+    );
+    expect(await within(section).findByText('Git is missing.')).toBeTruthy();
+    await act(async () => answer(ALL_OK));
+    expect(within(section).getByText('Git is missing.')).toBeTruthy();
+    expect(within(section).queryByText('Ready · 2.45.0')).toBeNull();
   });
 });
 

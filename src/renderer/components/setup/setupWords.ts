@@ -37,8 +37,8 @@ function state(c: SetupCheck): string {
     case 'unreachable':
       return 'Could not reach it';
     case 'unknown':
-      // An agent's detail is its version when the install was found but the sign-in could not be read.
-      return isAgent(c.id) && c.detail
+      // An agent line is `unknown` only once its install was found (a missing one is `missing`), with or without a version.
+      return isAgent(c.id)
         ? 'Installed, sign-in not checked'
         : 'Could not check';
   }

@@ -12,31 +12,37 @@ export function useSetup(): {
   const notify = useStore((s) => s.notify);
   const [report, setReport] = useState<SetupReport | null>(null);
   const [checking, setChecking] = useState(false);
+  // Answers can cross (a `setup:changed` before the first answer): the newer report wins.
+  const keepNewer = useCallback(
+    (r: SetupReport) =>
+      setReport((prev) => (prev && prev.checkedAt > r.checkedAt ? prev : r)),
+    [],
+  );
 
   useEffect(() => {
     let live = true;
-    const off = api().on('setup:changed', (r) => setReport(r));
+    const off = api().on('setup:changed', keepNewer);
     api()
       .invoke('setup:check', false)
       .then((r) => {
-        if (live) setReport(r);
+        if (live) keepNewer(r);
       })
       .catch(() => undefined);
     return () => {
       live = false;
       off();
     };
-  }, []);
+  }, [keepNewer]);
 
   const again = useCallback(() => {
     setChecking(true);
     void tryInvoke(() => api().invoke('setup:check', true), notify).then(
       (r) => {
-        if (r) setReport(r);
+        if (r) keepNewer(r);
         setChecking(false);
       },
     );
-  }, [notify]);
+  }, [notify, keepNewer]);
 
   return { report, checking, again };
 }

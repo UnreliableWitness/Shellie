@@ -26,7 +26,7 @@ This is separate from the AI usage capture (the OTLP receiver on 127.0.0.1:4319 
 
 | Name | Properties / measurements |
 | --- | --- |
-| Screen views (page views) | `sprint`, `project`, `brain`, `task`, `new-task`, `setup`, `finish`, `settings`, `home`, `add-repo`, `connect`, `get-started`, `agents`, `brain-new`, `secrets`, `secrets-import`, `dreams` (the Dreams screen), `dream-setup` (Let Shellie dream), `dream` (a dream result; never which repo), `week`, `cost` (the Cost page) |
+| Screen views (page views) | `sprint`, `project`, `brain`, `task`, `new-task`, `setup`, `finish`, `settings`, `home`, `add-repo`, `connect`, `get-started`, `agents`, `computer` (This computer page), `brain-new`, `secrets`, `secrets-import`, `dreams` (the Dreams screen), `dream-setup` (Let Shellie dream), `dream` (a dream result; never which repo), `week`, `cost` (the Cost page) |
 | `app.started` | splash on/off; counts of repos, open tasks, connections; whether the usage receiver listens; boot step timings (see Performance) |
 | `app.quit` | session length in minutes |
 | `home.refreshed` | the Home page's data was rebuilt; number of connections, number that failed; duration in ms |
