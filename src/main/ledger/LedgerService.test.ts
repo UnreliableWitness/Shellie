@@ -196,9 +196,69 @@ describe('LedgerService', () => {
     expect(s.store.get('oc:dream')!.attribution).toEqual({
       level: 'dream',
       repo: 'web',
+      organization: 'https://dev.azure.com/acme',
+      project: 'Shop',
+      dreamId: '2026-11-20-1',
     });
+    // A dream is the project's billable cost; the setup's model test is the team's own.
+    expect(s.store.get('oc:dream')!.billable).toBe(true);
+    expect(s.store.get('oc:test')!.billable).toBe(false);
     expect(s.store.dirty(10)).toEqual([]);
     expect(s.store.dirtyCount()).toBe(0);
+  });
+  it('a dream record stored before dreams knew their project gets it, and becomes billable', async () => {
+    const dreams = path.join(await fs.realpath(dir), 'dreams');
+    await fs.mkdir(dreams, { recursive: true });
+    const first = setup({
+      openCode: [
+        [
+          rec({
+            id: 'oc:old',
+            tool: 'opencode',
+            cwd: path.join(dreams, 'r1', '2026-11-20-1', 'wt'),
+          }),
+          rec({
+            id: 'oc:torn',
+            tool: 'opencode',
+            cwd: path.join(dreams, 'r1', '2026-11-21-1', 'wt'),
+          }),
+        ],
+      ],
+      dreamsDir: dreams,
+    });
+    await first.svc.pass();
+    // As an earlier Shellie stored them: the repo only, not billable; one lost its input line.
+    const old = { level: 'dream' as const, repo: 'web' };
+    await first.store.upsert(
+      ['oc:old', 'oc:torn'].map((id) => ({
+        ...first.store.get(id)!,
+        attribution: old,
+        billable: false,
+      })),
+    );
+    const inputs = path.join(dir, 'inputs.jsonl');
+    const lines = (await fs.readFile(inputs, 'utf8')).split('\n');
+    await fs.writeFile(
+      inputs,
+      lines.filter((l) => !l.includes('oc:torn')).join('\n'),
+    );
+    const s = setup({ dreamsDir: dreams });
+    await s.svc.pass();
+    expect(s.store.get('oc:old')).toMatchObject({
+      billable: true,
+      attribution: {
+        level: 'dream',
+        repo: 'web',
+        organization: 'https://dev.azure.com/acme',
+        project: 'Shop',
+        dreamId: '2026-11-20-1',
+      },
+    });
+    expect(s.store.get('oc:torn')).toMatchObject({
+      billable: false,
+      attribution: old,
+    });
+    expect(s.store.dirty(10)).toEqual([]);
   });
   it('a bot record is billable and sent, on its work item', async () => {
     const bots = path.join(await fs.realpath(dir), 'bots');

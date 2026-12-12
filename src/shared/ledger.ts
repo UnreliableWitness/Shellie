@@ -25,9 +25,18 @@ export type Attribution =
       project: string;
     }
   | {
-      /** Dreaming (an agent working on a hidden worktree on its own): never a task's, a brain's or a customer's cost, never sent. `repo` is '' for an unknown repo id. */
+      /**
+       * Dreaming (an agent working on a hidden worktree on its own): never a task's or a brain's cost. It is its
+       * project's cost and billable, like a bot's run (owner, 2026-12-12), and never sent to the cost server. `repo`
+       * is '' for an unknown repo id. The organization and project are there (together) when the repo's connection
+       * is known, the dream id when the request ran in a dream's worktree; a record stored before 2026-12-12 has
+       * neither until the ledger's sweep fills them.
+       */
       level: 'dream';
       repo: string;
+      organization?: string;
+      project?: string;
+      dreamId?: string;
     }
   | {
       /**

@@ -16,6 +16,7 @@ import { modelLabeler } from '../pricing/RateTable';
 import {
   type AttributionContext,
   attribute,
+  dreamOf,
   isBrainRecord,
   merge,
   raises,
@@ -204,12 +205,10 @@ export class LedgerService {
       const tried = ctx.botTriedOf(i.s);
       return tried === null ? stored : !tried;
     }
-    if (
-      a.level === 'brain' ||
-      a.level === 'dream' ||
-      isBrainRecord(asBudget(r, i), ctx)
-    )
-      return false;
+    // A dream is agent work on the customer's project: billable, like a bot's run (owner, 2026-12-12). Not the
+    // setup's model test, which runs in the dreams folder without a dream.
+    if (a.level === 'dream') return a.dreamId !== undefined;
+    if (a.level === 'brain' || isBrainRecord(asBudget(r, i), ctx)) return false;
     const taskId =
       a.level === 'task'
         ? a.taskId
@@ -380,6 +379,21 @@ export class LedgerService {
       ) {
         const a = attribute(asBudget(prev, input), ctx);
         if (raises(prev.attribution, a)) rec = { ...rec, attribution: a };
+      }
+      // The one change a frozen level allows: a dream stored before dreams knew their project and id gets them
+      // from its folder. The level stays `dream`, and a dream record is never sent, so no sent hash moves.
+      if (
+        prev.attribution.level === 'dream' &&
+        (prev.attribution.dreamId === undefined ||
+          prev.attribution.organization === undefined)
+      ) {
+        const a = dreamOf(input.c, ctx);
+        if (
+          a &&
+          (a.dreamId !== prev.attribution.dreamId ||
+            a.organization !== prev.attribution.organization)
+        )
+          rec = { ...rec, attribution: { ...prev.attribution, ...a } };
       }
       const billable = this.billableOf(rec, input, ctx, prev.billable);
       if (billable !== rec.billable) rec = { ...rec, billable };

@@ -441,7 +441,37 @@ describe('dream records', () => {
       tool: 'opencode',
       cwd: '/data/dreams/r1/2026-11-20-1/wt/src',
     });
-    expect(attribute(r, ctx())).toEqual({ level: 'dream', repo: 'web' });
+    expect(attribute(r, ctx())).toEqual({
+      level: 'dream',
+      repo: 'web',
+      organization: 'https://dev.azure.com/acme',
+      project: 'Shop',
+      dreamId: '2026-11-20-1',
+    });
+  });
+  it('a dream of a repo without a connection has no project', () => {
+    const c = attributionContext(
+      [],
+      [repo('r9', 'loose', '/src/loose', null)],
+      connections,
+      () => [],
+      [],
+      dreamsDir,
+    );
+    expect(
+      attribute(
+        rec({ tool: 'opencode', cwd: '/data/dreams/r9/2026-12-10-2/wt' }),
+        c,
+      ),
+    ).toEqual({ level: 'dream', repo: 'loose', dreamId: '2026-12-10-2' });
+  });
+  it('a dream level is frozen', () => {
+    expect(
+      raises(
+        { level: 'dream', repo: 'web' },
+        { level: 'dream', repo: 'web', dreamId: 'd' },
+      ),
+    ).toBe(false);
   });
   it('wins over a repo rule that matches the same path, and over a task and a brain: id', () => {
     const t = task({
@@ -457,17 +487,23 @@ describe('dream records', () => {
     expect(attribute(r, ctx([t]))).toEqual({
       level: 'dream',
       repo: 'in-dreams',
+      organization: 'https://dev.azure.com/acme',
+      project: 'Shop',
+      dreamId: 'd1',
     });
     const onRepoPath = rec({ tool: 'opencode', cwd: '/data/dreams/r1/d1/wt' });
     expect(attribute(onRepoPath, ctx())).toEqual({
       level: 'dream',
       repo: 'web',
+      organization: 'https://dev.azure.com/acme',
+      project: 'Shop',
+      dreamId: 'd1',
     });
   });
   it('an unknown repo id gives an empty repo; a sibling folder is not a dream', () => {
     expect(
       attribute(rec({ tool: 'opencode', cwd: '/data/dreams/zz/d/wt' }), ctx()),
-    ).toEqual({ level: 'dream', repo: '' });
+    ).toEqual({ level: 'dream', repo: '', dreamId: 'd' });
     expect(
       attribute(
         rec({ tool: 'opencode', cwd: '/data/dreams-old/r1/d/wt' }),
@@ -518,7 +554,13 @@ describe('dream records', () => {
           }),
           c,
         ),
-      ).toEqual({ level: 'dream', repo: 'web' });
+      ).toEqual({
+        level: 'dream',
+        repo: 'web',
+        organization: 'https://dev.azure.com/acme',
+        project: 'Shop',
+        dreamId: '2026-11-20-1',
+      });
       // Not made yet (the first ledger pass may run before the first dream): the real path of its parent counts.
       const later = attributionContext(
         [],

@@ -49,8 +49,11 @@ export type AttributionContext = {
    * the real one: a junction, a redirected AppData, `/tmp` on macOS); empty when unknown.
    */
   dreamsDirs: string[];
-  /** Repo id → repo name, for the repo id in a dream worktree's path. */
-  dreamRepos: Map<string, string>;
+  /** Repo id → the repo's name and where it belongs, for the repo id in a dream worktree's path. */
+  dreamRepos: Map<
+    string,
+    { name: string; organization: string | null; project: string | null }
+  >;
   /** Where bots run (`<botsDir>/<connectionId>/work`), as given and as its real path; empty when unknown. */
   botsDirs: string[];
   /** Connection id → where its bots' cost is shown. */
@@ -164,7 +167,16 @@ export function attributionContext(
     repos: repoCtx,
     brains: new Map(brains.map((b) => [b.id, b])),
     dreamsDirs,
-    dreamRepos: new Map(repos.map((r) => [r.id, r.name])),
+    dreamRepos: new Map(
+      repos.map((r, i) => [
+        r.id,
+        {
+          name: r.name,
+          organization: repoCtx[i]!.organization,
+          project: repoCtx[i]!.project,
+        },
+      ]),
+    ),
     botsDirs,
     botProjects: new Map(
       connections.map((c) => [
@@ -274,18 +286,30 @@ function bothPaths(folder: string): string[] {
   return real === null || real === given ? [given] : [given, real];
 }
 
-/** The dreams folder (given or real) that holds the record's cwd; null when it ran elsewhere. */
-function dreamRoot(r: BudgetRecord, ctx: AttributionContext): string | null {
-  const cwd = r.cwd;
+/**
+ * A request made in the dreams folder (given or real path), as a dream's; null when it ran elsewhere. The folders
+ * below it are `<repoId>/<dreamId>/wt`: the repo id gives the repo's name ('' when unknown) and its project, the
+ * dream id is taken only from a path of that shape (the setup's model test runs in `.test-<x>/wt` and is no dream).
+ */
+export function dreamOf(
+  cwd: string | null,
+  ctx: AttributionContext,
+): Extract<Attribution, { level: 'dream' }> | null {
   if (!cwd) return null;
-  return ctx.dreamsDirs.find((d) => isInside(d, cwd)) ?? null;
-}
-
-/** The repo name from the repo id, the first folder below the dreams folder; '' when unknown. */
-function dreamRepo(root: string, cwd: string, ctx: AttributionContext): string {
-  const rel = path.relative(root, path.resolve(cwd));
-  const id = rel.split(/[\\/]/)[0] ?? '';
-  return ctx.dreamRepos.get(id) ?? '';
+  const root = ctx.dreamsDirs.find((d) => isInside(d, cwd));
+  if (root === undefined) return null;
+  const [repoId = '', dreamId = '', wt] = path
+    .relative(root, path.resolve(cwd))
+    .split(/[\\/]/);
+  const repo = ctx.dreamRepos.get(repoId);
+  return {
+    level: 'dream',
+    repo: repo?.name ?? '',
+    ...(repo?.organization != null && repo.project != null
+      ? { organization: repo.organization, project: repo.project }
+      : {}),
+    ...(wt === 'wt' && dreamId !== '' ? { dreamId } : {}),
+  };
 }
 
 /** A record made in the bots folder, as the bot's run on its work item; null when it ran elsewhere. */
@@ -316,9 +340,8 @@ export function attribute(
 ): Attribution {
   const bot = botOf(r, ctx);
   if (bot) return bot;
-  const dreams = dreamRoot(r, ctx);
-  if (dreams !== null)
-    return { level: 'dream', repo: dreamRepo(dreams, r.cwd!, ctx) };
+  const dream = dreamOf(r.cwd, ctx);
+  if (dream) return dream;
   const byId = brainById(r, ctx);
   if (byId) return brainAttribution(byId);
   const task = taskOf(r, ctx);
