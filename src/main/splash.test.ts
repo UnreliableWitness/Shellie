@@ -25,7 +25,7 @@ function stub() {
         handlers.set('did-finish-load', fn);
       },
     },
-    close: vi.fn(() => {
+    destroy: vi.fn(() => {
       destroyed = true;
     }),
     once: (e, fn) => {
@@ -154,7 +154,13 @@ describe('SplashReporter', () => {
     r.fail('boom');
     await vi.advanceTimersByTimeAsync(10_000);
     expect(await settled(d)).toBe(false);
-    expect(s.win.close).not.toHaveBeenCalled();
+    expect(s.win.destroy).not.toHaveBeenCalled();
+  });
+  it('close destroys the window: closing it held the main process as the main window appeared', () => {
+    const s = stub();
+    const r = new SplashReporter(s.win);
+    r.close();
+    expect(s.win.destroy).toHaveBeenCalledTimes(1);
   });
   it('is a no-op without a window (splash off)', async () => {
     const r = new SplashReporter(null);

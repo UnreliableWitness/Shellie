@@ -6,6 +6,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CostRecord } from '../../shared/ledger';
 import { LedgerStore } from './LedgerStore';
 
+const hashing = vi.hoisted(() => ({ calls: 0 }));
+vi.mock('node:crypto', async (original) => {
+  const actual = await original<typeof import('node:crypto')>();
+  const createHash: typeof actual.createHash = (...args) => {
+    hashing.calls++;
+    return actual.createHash(...args);
+  };
+  return { ...actual, default: { ...actual, createHash }, createHash };
+});
+
 let dir: string;
 beforeEach(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ledger-'));
@@ -59,6 +69,35 @@ describe('LedgerStore', () => {
     await s2.load();
     expect(s2.get('cc:a')?.inputTokens).toBe(9);
     expect(s2.all()).toHaveLength(1);
+  });
+
+  it('a load does not wait for the hashes, and what is asked right after it is still right', async () => {
+    const first = new LedgerStore(dir);
+    await first.load();
+    await first.upsert([rec('a'), rec('b'), rec('c')]);
+    await first.markSent([rec('a')]);
+    await first.flushSent();
+    const store = new LedgerStore(dir);
+    hashing.calls = 0;
+    await store.load();
+    expect(hashing.calls).toBe(0);
+    expect(store.dirtyCount()).toBe(2);
+    expect(store.dirty(10).map((r) => r.id)).toEqual(['b', 'c']);
+    expect(await store.upsert([rec('b')])).toEqual([]);
+    expect(await store.upsert([rec('b', { costUsd: 9 })])).toEqual(['b']);
+  });
+
+  it('prepares every hash once, so asking afterwards hashes nothing', async () => {
+    const first = new LedgerStore(dir);
+    await first.load();
+    await first.upsert([rec('a'), rec('b'), rec('c')]);
+    const store = new LedgerStore(dir);
+    await store.load();
+    hashing.calls = 0;
+    await store.prepareHashes();
+    expect(hashing.calls).toBe(3);
+    expect(store.dirtyCount()).toBe(3);
+    expect(hashing.calls).toBe(3);
   });
 
   it('returns no change for an identical upsert', async () => {

@@ -19,7 +19,7 @@ export type SplashWindowLike = {
     send(channel: string, ...args: unknown[]): void;
     once(event: 'did-finish-load', fn: () => void): void;
   };
-  close(): void;
+  destroy(): void;
   once(event: 'ready-to-show' | 'closed', fn: () => void): void;
 };
 
@@ -118,8 +118,9 @@ export class SplashReporter {
     return sleep(this.fadeMs);
   }
 
+  /** Destroyed, not closed: closing it held the main process for about 95 ms just as the main window appeared. */
   close(): void {
-    if (this.active) this.win!.close();
+    if (this.active) this.win!.destroy();
   }
 }
 
