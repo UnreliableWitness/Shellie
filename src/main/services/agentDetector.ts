@@ -11,16 +11,17 @@ import type { Command, Platform } from '../platform/Platform';
 export type ProbeRunner = (
   cmd: Command,
   timeoutMs: number,
-) => Promise<{ code: number; stdout: string }>;
+  opts?: { signal?: AbortSignal },
+) => Promise<{ code: number; stdout: string; stderr?: string }>;
 
 const PROBE_TIMEOUT_MS = 5000;
 
 /**
  * Runs a command to completion. A non-zero exit resolves with its code, and a timeout resolves with code -1 and
  * the output printed before the kill (the path line of a probe whose `--version` hangs); only a spawn failure
- * rejects.
+ * (or an aborted `signal`) rejects. `stderr` is returned too, for callers that read it.
  */
-export const runProbe: ProbeRunner = (cmd, timeoutMs) =>
+export const runProbe: ProbeRunner = (cmd, timeoutMs, opts) =>
   new Promise((resolve, reject) => {
     execFile(
       cmd.command,
@@ -29,14 +30,16 @@ export const runProbe: ProbeRunner = (cmd, timeoutMs) =>
         timeout: timeoutMs,
         windowsHide: true,
         env: { ...process.env, ...cmd.env },
+        signal: opts?.signal,
       },
-      (err, stdout) => {
-        if (!err) return resolve({ code: 0, stdout });
+      (err, stdout, stderr) => {
+        const errOut = String(stderr ?? '');
+        if (!err) return resolve({ code: 0, stdout, stderr: errOut });
         const e = err as NodeJS.ErrnoException & { killed?: boolean };
         const out = String(stdout ?? '');
-        if (e.killed) return resolve({ code: -1, stdout: out });
+        if (e.killed) return resolve({ code: -1, stdout: out, stderr: errOut });
         if (typeof e.code !== 'number') return reject(err);
-        resolve({ code: e.code, stdout: out });
+        resolve({ code: e.code, stdout: out, stderr: errOut });
       },
     );
   });
