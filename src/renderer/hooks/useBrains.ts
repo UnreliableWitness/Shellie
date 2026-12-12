@@ -8,6 +8,7 @@ import {
 } from 'react';
 import type { BrainView } from '../../shared/brain';
 import { api } from '../api';
+import { useStore } from '../store';
 
 /** Bursts of `brain:changed` (a capture writes many files) collapse into one refetch. */
 const DEBOUNCE_MS = 200;
@@ -146,6 +147,13 @@ export function useBrainState(brainId: string): {
       .invoke('brain:get', brainId)
       .then(
         (b) => {
+          // The steps of a job that ended are not shown again.
+          if (b)
+            useStore
+              .getState()
+              .dropJobProgress(
+                b.jobs.filter((j) => j.status !== 'running').map((j) => j.id),
+              );
           setBrain(b);
           setFailed(false);
         },

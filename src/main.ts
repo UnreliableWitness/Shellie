@@ -39,7 +39,7 @@ import type { TerminalsOnQuit, UsageEvent } from './shared/usage';
 import type { Task } from './shared/types';
 import type { PulseSnapshot } from './shared/pulse';
 import { connectionProject, taskBrainOf } from './main/brain/context';
-import { brainAskKey, dreamAskKey } from './shared/askProgress';
+import { brainAskKey, brainJobKey, dreamAskKey } from './shared/askProgress';
 import { AskThreadStore } from './main/brain/askThreads';
 import { agentReady, brainTaskId, type Brain } from './shared/brain';
 import { createBrainTerminals } from './main/brain/brainTerminal';
@@ -1447,8 +1447,8 @@ async function boot(): Promise<void> {
     const brainRunner = new BrainJobRunner({
       ...brainRunDeps,
       discard: (id) => discardJobOutput(git, brainOf(id).path),
-      progress: (brainId, jobId, p) =>
-        broadcast('brain:jobProgress', { brainId, jobId, ...p }),
+      progress: (_brainId, jobId, p) =>
+        broadcast('ask:progress', { key: brainJobKey(jobId), ...p }),
       commit: async (id, message, job) => {
         const b = brainOf(id);
         // Before the commit, so what a long read was written from is part of it.

@@ -7,6 +7,7 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { brainJobKey } from '../../../../shared/askProgress';
 import type {
   BrainPageRow,
   BrainSourceRow,
@@ -64,7 +65,7 @@ function show(
 const runs = (a: ReturnType<typeof installFakeApi>) =>
   a.calls.filter((c) => c.channel === 'brain:run').map((c) => c.args);
 
-beforeEach(() => useStore.setState({ notices: [] }));
+beforeEach(() => useStore.setState({ notices: [], askProgress: {} }));
 afterEach(cleanup);
 
 describe('Activity', () => {
@@ -136,6 +137,25 @@ describe('Activity', () => {
         ['b1', 'j-run'],
         ['b1', 'j-wait'],
       ]),
+    );
+  });
+
+  it("shows a running job's latest step on its first render", () => {
+    installFakeApi({});
+    useStore.getState().setAskProgress(brainJobKey('j-run'), {
+      steps: [{ kind: 'edit', label: 'Edited wiki/setup.md' }],
+      earlier: 2,
+      text: '',
+    });
+    show(
+      brainView({
+        jobs: [
+          brainJob({ id: 'j-run', status: 'running', source: 'sources/a.md' }),
+        ],
+      }),
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '3 steps · Edited wiki/setup.md',
     );
   });
 

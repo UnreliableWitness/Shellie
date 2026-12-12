@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { brainJobKey } from '../../../shared/askProgress';
 import { useStore } from '../../store';
 import { brainJob, brainView } from '../../test-helpers/brainFixture';
 import { installFakeApi, type FakeHandlers } from '../../test-helpers/fakeApi';
@@ -30,7 +31,7 @@ const company = {
 };
 
 beforeEach(() => {
-  useStore.setState({ connections: [connection] });
+  useStore.setState({ connections: [connection], askProgress: {} });
   forgetShareWaiting();
 });
 
@@ -531,12 +532,10 @@ describe('ShareDialog', () => {
     expect(a.calls.filter((c) => c.channel === 'brain:share')).toHaveLength(1);
   });
 
-  it('shows the steps of the running sync it waits on', async () => {
-    const { a } = await syncFirst(() => ({ status: 'syncing' as const }));
+  // What App's one `ask:progress` listener does with a running job's steps.
+  const jobSteps = () =>
     act(() =>
-      a.emit('brain:jobProgress', {
-        brainId: 'b1',
-        jobId: 's',
+      useStore.getState().setAskProgress(brainJobKey('s'), {
         steps: [
           { kind: 'read', label: 'Read sources/wiki/Setup.md' },
           { kind: 'edit', label: 'Edited wiki/setup.md' },
@@ -544,6 +543,27 @@ describe('ShareDialog', () => {
         earlier: 10,
         text: '',
       }),
+    );
+
+  it('shows the steps of the running sync it waits on', async () => {
+    await syncFirst(() => ({ status: 'syncing' as const }));
+    jobSteps();
+    expect(await screen.findByText('Edited wiki/setup.md')).toBeInTheDocument();
+    expect(screen.getByText(/of at most 60:00 · 12 steps/)).toBeInTheDocument();
+  });
+
+  it('still shows the latest step when the card opens again mid-run', async () => {
+    const first = await syncFirst(() => ({ status: 'syncing' as const }));
+    jobSteps();
+    first.unmount();
+    render(
+      <ShareDialog
+        brain={brainView({
+          jobs: [brainJob({ id: 's', kind: 'sync', status: 'running' })],
+        })}
+        onClose={vi.fn()}
+        onSources={vi.fn()}
+      />,
     );
     expect(await screen.findByText('Edited wiki/setup.md')).toBeInTheDocument();
     expect(screen.getByText(/of at most 60:00 · 12 steps/)).toBeInTheDocument();
