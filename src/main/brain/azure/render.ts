@@ -5,6 +5,7 @@ import {
   type AzureEnvironmentResult,
 } from '../../../shared/brainAzure';
 import type { AzResource } from './az';
+import { lastSegment } from './readers/common';
 import type { SummaryLine } from './readers/types';
 
 /**
@@ -153,6 +154,78 @@ export function renderResource(o: {
   }
   parts.push(`## Properties\n\n${jsonBlock(o.props)}`);
   return `${parts.join('\n\n')}\n`;
+}
+
+// A table cell as `esc` writes it: no bare `|`, `\` only before an escaped character.
+const ROW = /^\| ((?:[^\\|]|\\.)*) \| ((?:[^\\|]|\\.)*) \|$/;
+const KEPT =
+  /^- (.+?): (.*) \(read on (.*); not readable on the latest read\)$/;
+
+/**
+ * The inverse of what `renderResource` writes, for what a later read compares and carries: the listing entry from the
+ * frontmatter and heading, the summary lines and the "Last read earlier" facts. Null when the text is not a resource
+ * file (no frontmatter `id`).
+ */
+export function parseResourceFile(text: string): {
+  res: AzResource;
+  group: string;
+  lines: SummaryLine[];
+  kept: { label: string; text: string; readOn: string }[];
+} | null {
+  const all = text.split('\n');
+  if (all[0] !== '---') return null;
+  const end = all.indexOf('---', 1);
+  if (end < 0) return null;
+  const front: Record<string, unknown> = {};
+  for (const line of all.slice(1, end)) {
+    const m = /^([a-z_]+): (.*)$/.exec(line);
+    if (!m) continue;
+    try {
+      front[m[1]] = JSON.parse(m[2]) as unknown;
+    } catch {
+      // A hand edit that broke a value: that field is unknown.
+    }
+  }
+  const asText = (v: unknown) => (typeof v === 'string' ? v : '');
+  const id = asText(front.id);
+  if (!id) return null;
+  const body = all.slice(end + 1);
+  const heading = body.find((l) => l.startsWith('# '));
+  const tags =
+    front.tags && typeof front.tags === 'object' && !Array.isArray(front.tags)
+      ? (front.tags as Record<string, string>)
+      : {};
+  const lines: SummaryLine[] = [];
+  const kept: { label: string; text: string; readOn: string }[] = [];
+  let part = '';
+  for (const line of body) {
+    if (line.startsWith('## ')) part = line;
+    else if (part === '') {
+      const m = ROW.exec(line);
+      if (m && !(m[1] === 'Fact' && m[2] === 'Detail') && m[1] !== '---')
+        lines.push({ label: unesc(m[1]), text: unesc(m[2]) });
+    } else if (part === '## Last read earlier') {
+      const m = KEPT.exec(line);
+      if (m)
+        kept.push({
+          label: unesc(m[1]),
+          text: unesc(m[2]),
+          readOn: unesc(m[3]),
+        });
+    }
+  }
+  return {
+    res: {
+      id,
+      name: heading ? unesc(heading.slice(2)) : lastSegment(id),
+      type: asText(front.type),
+      location: asText(front.location),
+      tags,
+    },
+    group: asText(front.resource_group),
+    lines,
+    kept,
+  };
 }
 
 /** 'yyyy-mm-dd HH:mm UTC' from an ISO time, so two machines write the same bytes. */

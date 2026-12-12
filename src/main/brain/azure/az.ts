@@ -8,6 +8,8 @@ export type AzRun = (
 ) => Promise<{ code: number; stdout: string; stderr: string }>;
 
 const AZ_TIMEOUT_MS = 60_000;
+/** A large resource group lists in more than Node's default 1 MB. */
+const AZ_MAX_BUFFER = 64 * 1024 * 1024;
 
 /** The only `az` verbs Shellie uses: every one reads, none changes anything. */
 export const READ_ONLY_VERBS: readonly string[] = [
@@ -20,15 +22,24 @@ export const READ_ONLY_VERBS: readonly string[] = [
   'rest',
 ];
 
-/** The real runner: Platform.toolCommand('az', [...args, '-o', 'json']) spawned with no window, 60 s timeout. */
-export function azRunner(platform: Platform): AzRun {
+/**
+ * The real runner: Platform.toolCommand('az', [...args, '-o', 'json']) spawned with no window, 60 s timeout (a timeout
+ * answers code -1 with a stderr that says so).
+ */
+export function azRunner(platform: Platform, timeoutMs = AZ_TIMEOUT_MS): AzRun {
   return async (args, signal) => {
     try {
       const r = await runProbe(
         platform.toolCommand('az', [...args, '-o', 'json']),
-        AZ_TIMEOUT_MS,
-        { signal },
+        timeoutMs,
+        { signal, maxBuffer: AZ_MAX_BUFFER },
       );
+      if (r.code === -1)
+        return {
+          code: -1,
+          stdout: '',
+          stderr: `az did not answer within ${timeoutMs / 1000} s`,
+        };
       return { code: r.code, stdout: r.stdout, stderr: r.stderr ?? '' };
     } catch (e) {
       if (signal?.aborted) throw e;

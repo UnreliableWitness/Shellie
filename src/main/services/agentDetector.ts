@@ -11,7 +11,7 @@ import type { Command, Platform } from '../platform/Platform';
 export type ProbeRunner = (
   cmd: Command,
   timeoutMs: number,
-  opts?: { signal?: AbortSignal },
+  opts?: { signal?: AbortSignal; maxBuffer?: number },
 ) => Promise<{ code: number; stdout: string; stderr?: string }>;
 
 const PROBE_TIMEOUT_MS = 5000;
@@ -19,7 +19,8 @@ const PROBE_TIMEOUT_MS = 5000;
 /**
  * Runs a command to completion. A non-zero exit resolves with its code, and a timeout resolves with code -1 and
  * the output printed before the kill (the path line of a probe whose `--version` hangs); only a spawn failure
- * (or an aborted `signal`) rejects. `stderr` is returned too, for callers that read it.
+ * (or an aborted `signal`) rejects. `stderr` is returned too, for callers that read it. `maxBuffer` raises Node's
+ * 1 MB limit on the output.
  */
 export const runProbe: ProbeRunner = (cmd, timeoutMs, opts) =>
   new Promise((resolve, reject) => {
@@ -31,6 +32,7 @@ export const runProbe: ProbeRunner = (cmd, timeoutMs, opts) =>
         windowsHide: true,
         env: { ...process.env, ...cmd.env },
         signal: opts?.signal,
+        ...(opts?.maxBuffer ? { maxBuffer: opts.maxBuffer } : {}),
       },
       (err, stdout, stderr) => {
         const errOut = String(stderr ?? '');

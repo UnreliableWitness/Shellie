@@ -7,6 +7,7 @@ import type { AzResource } from './az';
 import {
   fileNames,
   parseOverview,
+  parseResourceFile,
   renderOverview,
   renderResource,
   resourceFileName,
@@ -290,5 +291,38 @@ describe('overview', () => {
   });
   it('returns null for another file', () => {
     expect(parseOverview('# Something\n')).toBeNull();
+  });
+});
+
+describe('parseResourceFile', () => {
+  it('reads back what renderResource wrote', () => {
+    const r = res('ca | <x>');
+    const lines = [
+      { label: 'Sign-in', text: 'off' },
+      { label: 'Settings', text: 'A|B, C\\D <e>' },
+      { label: 'May', text: 'Reader on rg (resource group)' },
+      { label: 'May', text: 'Owner on kv (resource)' },
+    ];
+    const kept = [
+      { label: 'Ingress', text: 'external | port 80', readOn: '2026-12-01' },
+    ];
+    const text = renderResource({
+      res: r,
+      environment: 'dev',
+      group: 'rg-a',
+      lines,
+      props: { properties: { a: '| Fact | x |' } },
+      kept,
+    });
+    expect(parseResourceFile(text)).toEqual({
+      res: r,
+      group: 'rg-a',
+      lines,
+      kept,
+    });
+  });
+  it('returns null for a file that is not a resource file', () => {
+    expect(parseResourceFile('# notes\n')).toBeNull();
+    expect(parseResourceFile('---\ntitle: "x"\n---\n# x\n')).toBeNull();
   });
 });

@@ -19,6 +19,8 @@ export const KEEPER_MESSAGE = 'Brain: keeper';
 export const JOIN_MESSAGE = 'Brain: joined';
 export const SHARE_MESSAGE = 'Brain: shared';
 export const LEAVE_MESSAGE = 'Brain: left';
+/** A read of Azure changed files under `sources/azure/`. */
+export const AZURE_MESSAGE = 'Brain: Azure read';
 /** The subject prefix of a commit Shellie makes when the owner adds a dream's proposals to the brain. */
 export const DREAM_PREFIX = 'Brain: dream: ';
 export const SQUASH_MESSAGE = 'Brain: changes since the last send';
