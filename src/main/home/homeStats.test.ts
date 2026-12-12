@@ -336,6 +336,44 @@ describe('cost from the ledger', () => {
     expect(ledgerEurByTask([bot], ['t1'])).toEqual({});
   });
 
+  it('a dream adds to the AI cost and its project, not to the tasks counted; one without a project to none', () => {
+    const dream = (linked: boolean) =>
+      rec({
+        costEur: 3,
+        attribution: {
+          level: 'dream',
+          repo: 'web',
+          dreamId: '2026-12-10-1',
+          ...(linked
+            ? { organization: 'https://dev.azure.com/x', project: 'P' }
+            : {}),
+        },
+      });
+    const s = homeStats(
+      input({
+        tasks: [],
+        ledger: [rec({}), dream(true), dream(false)],
+        connectionOf: () => 'c1',
+      }),
+    );
+    expect(s.costEur).toBe(8);
+    expect(s.costByConnection).toEqual([
+      { connectionId: 'c1', costEur: 5, tasks: 1 },
+      { connectionId: null, costEur: 3, tasks: 0 },
+    ]);
+    // The setup's model test in the dreams folder is not billable and counts nowhere.
+    const test = rec({
+      costEur: 9,
+      billable: false,
+      attribution: { level: 'dream', repo: '' },
+    });
+    expect(
+      homeStats(input({ tasks: [], ledger: [test], connectionOf: () => 'c1' }))
+        .costEur,
+    ).toBe(0);
+    expect(ledgerEurByTask([dream(true)], ['t1'])).toEqual({});
+  });
+
   it('the task chips: each task’s billable cost, in a range when asked', () => {
     expect(ledgerEurByTask(ledger, ['t1', 't2'])).toEqual({ t1: 55 });
     expect(
