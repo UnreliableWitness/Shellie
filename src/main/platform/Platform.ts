@@ -1,3 +1,6 @@
+import type { AgentId } from '../../shared/agents';
+import type { SetupWay } from '../../shared/setup';
+
 /** `env` is merged over the process environment by every caller that starts the command. */
 export type Command = {
   command: string;
@@ -49,6 +52,23 @@ export interface Platform {
   probeCommand(name: string): Command;
   /** macOS: `xcode-select -p` (exit 0 when the command line tools are there); absent on Windows. */
   gitToolsProbe?(): Command;
+  /** Detects the installers: winget, brew and npm (`<name> --version`; exit 0 means present). */
+  installersProbe(): Record<'winget' | 'brew' | 'npm', Command>;
+  /**
+   * The ways to install `check` here, in the order to offer them, limited to the installers that exist (`has`).
+   * `node22`: the Node check's version is 22 or later (Copilot's npm way needs it). Empty when none can run.
+   */
+  installWays(
+    check: 'git' | 'node' | AgentId,
+    has: {
+      winget: boolean;
+      brew: boolean;
+      npm: boolean;
+      node22: boolean;
+    },
+  ): SetupWay[];
+  /** The agent's interactive sign-in command line. */
+  signInWay(agent: AgentId): SetupWay | null;
   /** `<name> <args…>` with the user's PATH loaded, output on stdout (every word single-quoted). */
   toolCommand(name: string, args: string[]): Command;
   /** Start GitHub Copilot CLI. */

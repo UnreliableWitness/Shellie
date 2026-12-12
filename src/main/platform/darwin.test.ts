@@ -247,3 +247,20 @@ describe('darwinPlatform', () => {
     expect(darwinPlatform({}).interactiveShell().command).toBe('/bin/zsh');
   });
 });
+
+describe('darwinPlatform setup recipes', () => {
+  const p = darwinPlatform({ SHELL: '/bin/zsh' });
+  it('detects the installers through the login shell', () => {
+    const probe = p.installersProbe();
+    expect(Object.keys(probe)).toEqual(['winget', 'brew', 'npm']);
+    expect(probe.brew).toEqual(p.toolCommand('brew', ['--version']));
+  });
+  it('never offers winget', () => {
+    const all = { winget: true, brew: true, npm: true, node22: true };
+    for (const id of ['git', 'node', 'claude', 'opencode', 'copilot'] as const)
+      expect(p.installWays(id, all).map((w) => w.id)).not.toContain('winget');
+  });
+  it('signs in with each agent’s own command', () => {
+    expect(p.signInWay('claude')?.commandLine).toBe('claude auth login');
+  });
+});

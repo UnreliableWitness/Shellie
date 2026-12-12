@@ -113,3 +113,19 @@ export const SETUP_WHY: Record<
 
 /** How the git-missing error starts (main's `GIT_MISSING`): the renderer adds an Open setup action to it. */
 export const GIT_MISSING_START = "Git isn't installed on this computer";
+
+/** One way to fix a check. `commandLine` is shown before it runs and run as written. */
+export type SetupWay = {
+  id: 'winget' | 'brew' | 'script' | 'npm' | 'xcode' | 'login';
+  /** What the button's "Other ways" list shows. */
+  label: string;
+  commandLine: string;
+};
+
+export type SetupFix = {
+  checkId: SetupCheckId;
+  kind: 'install' | 'sign-in' | 'identity' | 'token';
+  ways: SetupWay[];
+  /** The vendor's download page, for when no way can run here. */
+  manualUrl: string | null;
+};

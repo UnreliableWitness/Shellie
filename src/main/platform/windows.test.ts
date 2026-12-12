@@ -464,3 +464,23 @@ describe('windowsPlatform', () => {
     expect(shimSafePrompt(`a "b" & c | <d> ^ 5%`)).toBe("a 'b' c d 5");
   });
 });
+
+describe('windowsPlatform setup recipes', () => {
+  const p = make({});
+  it('detects the installers with PowerShell', () => {
+    const probe = p.installersProbe();
+    expect(Object.keys(probe)).toEqual(['winget', 'brew', 'npm']);
+    expect(probe.winget.args.at(-1)).toBe("& 'winget' '--version'");
+  });
+  it('never offers brew or xcode', () => {
+    const all = { winget: true, brew: true, npm: true, node22: true };
+    for (const id of ['git', 'node', 'claude', 'opencode', 'copilot'] as const)
+      expect(p.installWays(id, all).map((w) => w.id)).not.toEqual(
+        expect.arrayContaining(['brew']),
+      );
+    expect(p.installWays('git', all).map((w) => w.id)).toEqual(['winget']);
+  });
+  it('signs in with each agent’s own command', () => {
+    expect(p.signInWay('copilot')?.commandLine).toBe('copilot login');
+  });
+});
