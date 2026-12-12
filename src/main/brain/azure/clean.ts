@@ -30,13 +30,35 @@ export const VOLATILE_KEYS: ReadonlySet<string> = new Set([
 // Azure is not consistent about casing (`ETag`, `createdAt`), so keys are compared lowercased.
 const VOLATILE_LOWER = new Set([...VOLATILE_KEYS].map((k) => k.toLowerCase()));
 
-/** A key that holds a secret whatever its value looks like. */
+/** A key that holds a secret whatever its value looks like, anywhere in its name. */
 const SECRET_KEY =
-  /secret|password|passwd|pwd|connectionstring|accesskey|accountkey|sastoken|token|apikey|primarykey|secondarykey|instrumentationkey|privatekey|masterkey|authkey|sharedkey|credential/i;
+  /secret|password|passwd|pwd|connectionstring|accesskey|accountkey|sastoken|token|apikey|primarykey|secondarykey|privatekey|masterkey|authkey|sharedkey|credential/i;
 
-/** A setting's name (`DB_PASSWORD`, `client-secret`) is secret-named once its separators are gone. */
-const secretName = (name: string) =>
-  SECRET_KEY.test(name.replace(/[\s_.-]+/g, ''));
+/** A name that ends like a key, a password or a signature (`OPENAI_KEY`, `x-functions-key`, `REDIS_PASS`). */
+const SECRET_END = /(?:keys?|pass|sig|signature)$/;
+
+/** Names that end like a secret but are not one (separators gone, lowercase). */
+export const SECRET_NAME_EXCEPTIONS: ReadonlySet<string> = new Set([
+  'partitionkey',
+  'publickey',
+  'sshpublickey',
+  'rowkey',
+  'sortkey',
+  'uniquekeys',
+  // Key Vault's and Storage's network rules: which Azure services get through, `AzureServices`.
+  'bypass',
+]);
+
+/**
+ * Whether a key or a setting's name (`DB_PASSWORD`, `client-secret`, `Ocp-Apim-Subscription-Key`) is secret-named,
+ * once its separators are gone: one of the secret words anywhere in it, an ending like a key, a password or a
+ * signature, or `Authorization`.
+ */
+const secretName = (name: string) => {
+  const n = name.replace(/[\s_.-]+/g, '').toLowerCase();
+  if (SECRET_NAME_EXCEPTIONS.has(n)) return false;
+  return SECRET_KEY.test(n) || SECRET_END.test(n) || n === 'authorization';
+};
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -67,19 +89,22 @@ const KEY_VALUE_SECRET =
 const URL_PASSWORD = /[a-z][a-z0-9+.-]*:\/\/[^\s/:@]*:[^\s/@]+@/i;
 // An image digest is a fact, not a key: taken out before the runs are looked for.
 const IMAGE_DIGEST = /sha256:[0-9a-f]{64}/gi;
-// A run of 40+ base64 characters needs a digit, `+`, `/` or `=` as well: a long word is a name, not a key. Only a
-// whole token counts, so a resource id path or a GUID (they hold `-` or `.`) stays.
+// A run of 40+ base64 characters needs a digit, `+`, `/` or `=` as well: a long word is a name, not a key. A run of
+// 32+ hex characters is a key (a bare 32-hex id goes too: fail closed). Only a whole token counts, so a resource id
+// path or a GUID (they hold `-` or `.`) stays.
 const BASE64_RUN = /^(?=.*[\d+/=])[A-Za-z0-9+/]{40,}={0,2}$/;
-const HEX_RUN = /^[0-9a-f]{40,}$/i;
+const HEX_RUN = /^[0-9a-f]{32,}$/i;
 
-/** Whether a string looks like a credential: a scan hit, a `key=value` or URL password, or a long base64 or hex run. */
+/** Whether a string looks like a credential: a scan hit, a `key=value` or URL password, a long base64 or hex run. */
 export function isSecretValue(value: string): boolean {
   if (findSecrets(value).length > 0) return true;
   if (KEY_VALUE_SECRET.test(value) || URL_PASSWORD.test(value)) return true;
-  return value
-    .replace(IMAGE_DIGEST, '')
-    .split(/[\s;,"'?&=@:]+/)
-    .some((token) => BASE64_RUN.test(token) || HEX_RUN.test(token));
+  const text = value.replace(IMAGE_DIGEST, '');
+  // Hex runs are looked for in path segments too (`/IncomingWebhook/<32 hex>/`); base64 may hold `/` itself.
+  return (
+    text.split(/[\s;,"'?&=@:]+/).some((token) => BASE64_RUN.test(token)) ||
+    text.split(/[\s;,"'?&=@:/.]+/).some((token) => HEX_RUN.test(token))
+  );
 }
 
 /** Keys that hold a reference to a secret (its name or where it lives), not the secret: kept, whatever they are named. */
@@ -107,11 +132,24 @@ const isKeptInSecret = (key: string) =>
   key.toLowerCase() === 'identity' ||
   isReference(key);
 
+/** The name of a name/value pair (`env[]`, `appSettings[]`, `{key, value}`): its key, when the object is one. */
+function pairNameKey(value: Record<string, unknown>): string | undefined {
+  const keys = Object.keys(value);
+  if (!keys.some((k) => k.toLowerCase() === 'value')) return undefined;
+  return (
+    keys.find(
+      (k) => k.toLowerCase() === 'name' && typeof value[k] === 'string',
+    ) ??
+    keys.find((k) => k.toLowerCase() === 'key' && typeof value[k] === 'string')
+  );
+}
+
 /**
  * Deep copy where a secret string is `SECRET_NOTE`, and so is a string or number under a secret-named key. An object
  * or array under such a key is walked, not replaced, but fails closed: at any depth below it every string and number
  * is redacted except one under `name`, `identity` or a reference key, so names and references survive and the rest
- * does not. A name/value pair (`env[]`, `appSettings[]`) is a secret scope for its value when the name is secret-named.
+ * does not. A name/value pair (`env[]`, `appSettings[]`, `{key, value}`) is a secret scope for its value when the name
+ * is secret-named.
  */
 export function redact<T>(value: T): T {
   return walk(value, false) as T;
@@ -129,18 +167,20 @@ function walk(value: unknown, underSecret: boolean, key?: string): unknown {
       : value;
   if (Array.isArray(value)) return value.map((v) => walk(v, underSecret));
   if (!isObject(value)) return value;
-  const pairKey = Object.keys(value).find((k) => k.toLowerCase() === 'name');
+  const pairKey = pairNameKey(value);
   const pairSecret =
-    pairKey !== undefined &&
-    typeof value[pairKey] === 'string' &&
-    secretName(value[pairKey]) &&
-    Object.keys(value).some((k) => k.toLowerCase() === 'value');
+    pairKey !== undefined && secretName(value[pairKey] as string);
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value)) {
+    // A pair's name is a name, kept like `name` (`{key: 'ApiPassword', value}` hides the value only).
+    if (k === pairKey) {
+      out[k] = walk(v, false, 'name');
+      continue;
+    }
     const scope =
       underSecret ||
-      (!isReference(k) && SECRET_KEY.test(k)) ||
-      (pairSecret === true && k.toLowerCase() === 'value');
+      (!isReference(k) && secretName(k)) ||
+      (pairSecret && k.toLowerCase() === 'value');
     out[k] = walk(v, scope, k);
   }
   return out;
