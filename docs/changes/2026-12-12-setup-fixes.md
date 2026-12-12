@@ -1,0 +1,109 @@
+# Setup fixes: install and sign in from the list
+
+Asked for: what the setup check finds missing should be fixable from the list itself, in a terminal the person
+can see, with the official installers and a manual way when none can run. This is Part 2 of three. Part 1 (the
+check and the list, `2026-12-12-setup-check.md`) is merged; Part 3 (the invite) is not built yet.
+
+Spec: `docs/superpowers/specs/2026-12-12-setup-check-and-invite-design.md` (Step 2: fix from the list, and the
+anti-goals). Plan: `docs/superpowers/plans/2026-12-12-setup-check-and-invite.md` (Part 2, tasks 5-8).
+
+## What it does now
+
+- **Recipes** (`src/main/setup/recipes.ts`, the command lines behind `Platform.installWays` and `signInWay` in
+  `src/main/platform/setupWays.ts`, `darwin.ts`, `windows.ts`): per check and platform an ordered list of ways, each a
+  command line shown before it runs and run as written. A way is offered only when what it needs is there (winget,
+  brew, npm; Copilot's npm way only with Node 22 or later); a line with none shows only its download page.
+
+  | Check | Windows ways, in order | macOS ways, in order | Download page |
+  |---|---|---|---|
+  | Git | `winget install --id Git.Git -e --source winget --accept-package-agreements --accept-source-agreements` | `xcode-select --install` | https://git-scm.com/downloads |
+  | Node.js | `winget install --id OpenJS.NodeJS.LTS -e --source winget --accept-package-agreements --accept-source-agreements` | `brew install node` | https://nodejs.org/en/download |
+  | Claude Code | `irm https://claude.ai/install.ps1 \| iex`, then winget `Anthropic.ClaudeCode` | `curl -fsSL https://claude.ai/install.sh \| bash`, then `brew install --cask claude-code` | https://code.claude.com/docs/en/setup |
+  | OpenCode | `npm i -g opencode-ai` | `brew install opencode`, then `npm i -g opencode-ai` | https://opencode.ai/docs/ |
+  | GitHub Copilot CLI | winget `GitHub.Copilot`, then `npm i -g @github/copilot` | `brew install --cask copilot-cli`, then `npm i -g @github/copilot` | https://docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli |
+
+  Sign-ins: `claude auth login`, `opencode auth login`, `copilot login`, all interactive in the same terminal.
+  Pages read on 2026-12-12: code.claude.com/docs/en/setup and /cli-reference; opencode.ai/docs and
+  github.com/anomalyco/opencode; docs.github.com (install-copilot-cli, authenticate-copilot-cli);
+  git-scm.com/install/windows and /install/mac; github.com/microsoft/winget-pkgs (OpenJS/NodeJS/LTS);
+  learn.microsoft.com (winget).
+- **The runner** (`src/main/setup/SetupFixes.ts`, IPC `setup:fixes`, `setup:run`, `setup:stop`, `setup:identity`,
+  events `setup:fixState` and `setup:changed`): runs the chosen ways one after another in one terminal (`setup-fix`,
+  owner `shellie-setup`, in the home folder; never a task's, never adopted after a restart, killed at quit), stopping
+  at the first that does not fix its line. After each exit it reads the PATH again (Windows) and probes the line:
+  exit 0 and fixed is ok, exit 0 and still a problem is not-found, any other exit is failed, Stop is cancelled. An
+  agent install that leaves the agent signed out (Claude Code) counts as ok: its sign-in becomes the line's next fix.
+  The terminal's own kill and stop go through the runner; restart is refused. Telemetry `setup.fix` (check kind,
+  way id, outcome, seconds; no output).
+- **The PATH refresh** (`Platform.refreshPath`, `src/main/setup/refreshPath.ts`): on Windows the machine and user
+  PATH are read from the registry after an install and put into Shellie's own environment, so later probes and new
+  terminals find the tool; elsewhere a no-op.
+- **The list** (`src/renderer/components/setup/`): each problem line has its first way as a button beside its state
+  ("Install", "Sign in"), and with more than one way an "Other ways" disclosure: the other ways by label, Open
+  download page and Copy command (the first way's command line). A line with no way says "Shellie can't install
+  this by itself on this computer." with Open download page. "Your name and email in git" shows a Name and Email
+  form with Save (main refuses an empty name and a malformed email; the refusal shows under the form). A refused
+  Azure DevOps token has "Update token", to the connection in Settings. An installed agent whose sign-in is unknown
+  (Copilot, usually) keeps its sign-in under Other ways only. The fixes are read when the list opens with a problem
+  and again on each `setup:changed` (reading them probes the installers), never on Home; Home's Fix still opens the
+  This computer page.
+- **The panel** (`SetupTerminal.tsx`) opens under the list: "Running: <command line>" (and "Step 2 of 3") over the
+  terminal task tabs use (`TerminalView`, its exit bar off), with Stop. It shows the terminal only once a step's
+  process started; it stays, with every step's output, until Close or leaving the page. How it ended: "That didn't
+  work." with Try again (from the failed step), Open download page and Copy command; "Installed, but Shellie can't
+  find it yet." with Check again, and "Quit and reopen Shellie." once Check again still finds it missing (or a second
+  not-found); "Stopped."; an ok needs no words (the line turns Ready). Other fix buttons are disabled while it runs.
+  A run started before the page opened is followed when its next state arrives.
+- **Set up everything** (`SetupEverything.tsx`), shown when two or more lines would run: a confirmation "Shellie will
+  run these, one after another:" with the command lines numbered in order (git, Node.js only when a ticked agent
+  installs with npm, the agent installs as checkboxes, then sign-ins of needed signed-out agents), "Windows may ask
+  for permission during an install." when a step uses winget, Run them and Cancel. Agents ticked: those an invite
+  names (prop `agents`, for Part 3), else Claude Code only when no agent is installed. It is the page's one primary
+  button while it shows; Continue on the This computer page steps back to a plain button.
+- **Fake mode for hand checks** (`src/main/setup/fake.ts`): `SHELLIE_SETUP_FAKE=1` (dev only, ignored when packaged)
+  replaces every way's command line with a harmless `echo` plus a short sleep, and an exit 0 marks the line ok
+  without probing; `SHELLIE_SETUP_FAKE_FAIL=<check id>` makes that check's stand-in exit 1.
+
+## Verified
+
+- Unit tests: recipes per platform and installer, the PATH refresh, the runner (order, stop at first failure,
+  skipped steps, not offered, spawn failure, stop on macOS and Windows, fake mode, the identity's refusals, an agent
+  install left signed out counting as ok), and the renderer (`SetupTerminal.test.tsx`, `SetupEverything.test.tsx`,
+  `IdentityForm.test.tsx`): the button per fix kind, manual-only lines, Other ways and Copy command, Update token,
+  when fixes are read, the panel's command line and Stop, the four outcomes, no terminal when nothing started, the
+  confirmation's order, ticks, Windows note and the exact steps sent, the identity form's two refusals.
+- Dev app in fake mode on a scratch data folder, with `PATH` without Homebrew, `HOME` pointing at an empty folder and
+  `GIT_CONFIG_GLOBAL` pointing at an empty scratch file (CDP, light and dark): a Claude Code stand-in run from Other
+  ways (the Homebrew way) going green and the line turning Ready; a failing stand-in (`SHELLIE_SETUP_FAKE_FAIL=claude`)
+  showing "That didn't work." with Try again, Open download page and Copy command, its output kept (and the earlier
+  run's above it); an OpenCode sign-in stopped with Stop ("Stopped."); a three-step run started through `setup:run`
+  and followed by the open page ("Step 2 of 3", every step's output kept, stopping at the failing third); the
+  identity form's two refusals, then a save that wrote only the scratch config (the real `~/.gitconfig` unchanged)
+  and turned the line Ready. The Set up everything confirmation was rendered in the app with a made-up report of
+  Windows ways (this Mac had no two lines with a way) to check its look, ticks and the Windows note; its Run them was
+  not clicked there.
+
+## Known gaps
+
+- No real install or sign-in was run, on macOS or Windows. Hand scenarios from the spec, all not run:
+  - H1. A clean Windows 11 profile without git, Node or an agent: Set up everything, sign in, connect, clone, start a
+    task (also needs Part 3).
+  - H2. Windows without winget: every line falls back to the manual way.
+  - H3. Declining Windows' administrator prompt during the git install: "That didn't work." and the manual way.
+  - H4. macOS without the command line tools: the `xcode-select --install` way.
+  - H5. A machine with everything present: all green within five seconds, nothing on Home.
+- "Installed, but Shellie can't find it yet." and "Quit and reopen Shellie." were not seen in the app: in fake mode
+  an exit 0 always marks the line ok. They are covered by tests.
+- OpenCode installs the 1.x package (`opencode-ai`) although a v2 line exists (`@opencode/cli`, installed by
+  `https://opencode.ai/v2/install`, no Windows package manager). Shellie's OpenCode support is verified on 1.19, so
+  the owner decides when to move.
+- Set up everything does not add a sign-in after an agent it installs: the line then shows "Sign in" by itself.
+- Node.js is put before an agent only when the agent's chosen way is npm, and an npm way is only offered when npm is
+  there already, so on a computer without Node an npm-only agent (OpenCode on Windows) shows only its download page
+  until Node is installed from its own line.
+- Fixes are read only while the list has a problem, so once everything is fine an installed Copilot's sign-in is no
+  longer offered under Other ways.
+- A followed run (started before the page opened) has no Try again; its line's buttons start it again.
+- After a non-zero exit the runner still reads the PATH and probes the line, which can take a few seconds before
+  "That didn't work." shows.
+- Part 3 (the invite, which passes the agents to Set up everything) is not built yet.

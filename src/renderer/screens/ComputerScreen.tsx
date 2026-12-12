@@ -24,6 +24,8 @@ export function ComputerScreen() {
   });
   const { report, checking, again } = useSetup({ run: true });
   const [continuing, setContinuing] = useState(false);
+  // One primary button on the page: Set up everything while it shows, else Continue.
+  const [everything, setEverything] = useState(false);
   const onboarding =
     screen.kind === 'computer' && screen.from === 'get-started';
 
@@ -53,7 +55,12 @@ export function ComputerScreen() {
       {onboarding && <StepStrip current="agents" steps={steps} />}
       <PageHeader title="This computer" />
       <div className="page-body add-repo computer-page">
-        <SetupList report={report} checking={checking} onAgain={again} />
+        <SetupList
+          report={report}
+          checking={checking}
+          onAgain={again}
+          onSetUpEverything={setEverything}
+        />
         <p className="small muted">
           Which agents open as tabs when a task starts is up to you.{' '}
           <button
@@ -76,7 +83,7 @@ export function ComputerScreen() {
           <span className="grow" />
           <button
             type="button"
-            className="btn btn-primary"
+            className={everything ? 'btn' : 'btn btn-primary'}
             disabled={continuing}
             onClick={() => void proceed()}
           >

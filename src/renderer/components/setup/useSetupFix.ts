@@ -1,0 +1,147 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  isProblem,
+  type SetupCheckId,
+  type SetupFix,
+  type SetupFixState,
+  type SetupReport,
+} from '../../../shared/setup';
+import { api, tryInvoke } from '../../api';
+import { useStore } from '../../store';
+
+/** One step of a run: a line and the way to fix it with. */
+export type FixStep = { checkId: SetupCheckId; wayId: string };
+
+/** The run the panel shows. */
+export type FixRun = {
+  steps: (FixStep & { commandLine: string | null })[];
+  /** The runner's last word; null until it says anything. */
+  state: SetupFixState | null;
+  /** A step's process started: the terminal is shown, and stays (with every step's output) until the panel closes. */
+  started: boolean;
+};
+
+const hasProblem = (r: SetupReport) => r.checks.some((c) => isProblem(c.state));
+
+/**
+ * The fixes for a setup list and the run in its panel. The fixes are read when the list first has a report with
+ * problems and again on each `setup:changed` (reading them probes the installers, so never in a loop). A run is
+ * followed through `setup:fixState`, also one started before this list opened.
+ */
+export function useSetupFix(report: SetupReport | null) {
+  const notify = useStore((s) => s.notify);
+  const [fixes, setFixes] = useState<SetupFix[]>([]);
+  const [run, setRun] = useState<FixRun | null>(null);
+  /** Not-found outcomes and Check agains that still found the line a problem, per line. */
+  const [tries, setTries] = useState<Partial<Record<SetupCheckId, number>>>({});
+  /** A Check again after a not-found: the line, and the report it was clicked on. */
+  const [recheck, setRecheck] = useState<{
+    checkId: SetupCheckId;
+    since: string;
+  } | null>(null);
+  const live = useRef(true);
+  const asked = useRef(false);
+  const fixesRef = useRef(fixes);
+  fixesRef.current = fixes;
+
+  const read = useCallback((r: SetupReport) => {
+    asked.current = true;
+    if (!hasProblem(r)) return setFixes([]);
+    api()
+      .invoke('setup:fixes')
+      .then((f) => {
+        if (live.current) setFixes(f);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    live.current = true;
+    const offChanged = api().on('setup:changed', read);
+    const offState = api().on('setup:fixState', (s) => {
+      if (s.outcome === 'not-found' && s.checkId) {
+        const id = s.checkId;
+        setTries((t) => ({ ...t, [id]: (t[id] ?? 0) + 1 }));
+      }
+      setRun((cur) => {
+        // A run started before this list opened: follow it.
+        if (!cur)
+          return s.running ? { steps: [], state: s, started: true } : null;
+        const started = cur.started || s.running;
+        // Nothing ran (every line was already fixed): nothing to show.
+        if (!started && !s.running && s.outcome === 'ok') return null;
+        return { ...cur, state: s, started };
+      });
+    });
+    return () => {
+      live.current = false;
+      offChanged();
+      offState();
+    };
+  }, [read]);
+
+  useEffect(() => {
+    if (report && !asked.current) read(report);
+  }, [report, read]);
+
+  // Check again after a not-found: still a problem counts as a second try.
+  useEffect(() => {
+    if (!recheck || !report || report.checkedAt === recheck.since) return;
+    const line = report.checks.find((c) => c.id === recheck.checkId);
+    if (line && isProblem(line.state)) {
+      const id = recheck.checkId;
+      setTries((t) => ({ ...t, [id]: (t[id] ?? 0) + 1 }));
+    }
+    setRecheck(null);
+  }, [recheck, report]);
+
+  const start = useCallback(
+    (steps: FixStep[]) => {
+      const planned = steps.map((s) => ({
+        ...s,
+        commandLine:
+          fixesRef.current
+            .find((f) => f.checkId === s.checkId)
+            ?.ways.find((w) => w.id === s.wayId)?.commandLine ?? null,
+      }));
+      setRun((cur) => ({
+        steps: planned,
+        state: null,
+        started: cur?.started ?? false,
+      }));
+      void tryInvoke(() => api().invoke('setup:run', steps), notify).then(
+        (def) => {
+          // Refused (one already runs): drop a panel that never showed anything.
+          if (!def && live.current)
+            setRun((cur) => (cur && !cur.started && !cur.state ? null : cur));
+        },
+      );
+    },
+    [notify],
+  );
+
+  const stop = useCallback(
+    () => void tryInvoke(() => api().invoke('setup:stop'), notify),
+    [notify],
+  );
+
+  const checkAgain = useCallback(
+    (checkId: SetupCheckId) => {
+      if (report) setRecheck({ checkId, since: report.checkedAt });
+    },
+    [report],
+  );
+
+  const busy = run !== null && (run.state === null || run.state.running);
+
+  return {
+    fixes,
+    run,
+    busy,
+    tries,
+    start,
+    stop,
+    checkAgain,
+    close: () => setRun(null),
+  };
+}

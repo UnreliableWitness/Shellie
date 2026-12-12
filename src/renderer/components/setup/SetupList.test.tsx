@@ -84,7 +84,8 @@ const settings = (
   },
 });
 
-beforeEach(() =>
+beforeEach(() => {
+  installFakeApi();
   useStore.setState({
     repos: [],
     tasks: [],
@@ -95,8 +96,8 @@ beforeEach(() =>
     previous: null,
     settings: settings(),
     screen: { kind: 'home' },
-  }),
-);
+  });
+});
 
 describe('setupLine', () => {
   it.each<[SetupCheck, string, string]>([
@@ -365,6 +366,41 @@ describe('Get started card 1', () => {
 });
 
 describe('This computer page', () => {
+  it('keeps one primary button: Continue steps back while Set up everything shows', async () => {
+    useStore.setState({ screen: { kind: 'computer', from: 'home' } });
+    const way = (id: 'xcode' | 'script', commandLine: string) => ({
+      id,
+      label: id,
+      commandLine,
+    });
+    installFakeApi({
+      'setup:check': () => GIT_AND_CLAUDE_MISSING,
+      'setup:fixes': () => [
+        {
+          checkId: 'git',
+          kind: 'install',
+          ways: [way('xcode', 'xcode-select --install')],
+          manualUrl: null,
+        },
+        {
+          checkId: 'claude',
+          kind: 'install',
+          ways: [way('script', 'claude-install.sh')],
+          manualUrl: null,
+        },
+      ],
+    });
+    render(<Shell />);
+    expect(
+      await screen.findByRole('button', { name: 'Set up everything' }),
+    ).toHaveClass('btn-primary');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Continue' })).not.toHaveClass(
+        'btn-primary',
+      ),
+    );
+  });
+
   it('has the step strip, links to the tabs, and Continue saves agentsCheckedAt and goes on', async () => {
     useStore.setState({
       screen: { kind: 'computer', from: 'get-started' },

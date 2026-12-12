@@ -4,6 +4,8 @@ import {
   SETUP_WHY,
   type SetupCheck,
   type SetupCheckId,
+  type SetupFix,
+  type SetupFixOutcome,
   type SetupReport,
 } from '../../../shared/setup';
 
@@ -100,3 +102,28 @@ export function fixText(
   ].filter((p): p is string => typeof p === 'string');
   return parts.join(' ');
 }
+
+/** The button that starts a line's fix (an identity line shows its form instead, with Save). */
+export const FIX_LABEL: Record<SetupFix['kind'], string> = {
+  install: 'Install',
+  'sign-in': 'Sign in',
+  identity: 'Save',
+  token: 'Update token',
+};
+
+/** A line without a way that can run here: only the download page is left. */
+export const NO_WAY = "Shellie can't install this by itself on this computer.";
+
+/** How a fix ended, as the panel says it; an ok needs no words (the line turns Ready). */
+export const OUTCOME_TEXT: Record<Exclude<SetupFixOutcome, 'ok'>, string> = {
+  failed: "That didn't work.",
+  'not-found': "Installed, but Shellie can't find it yet.",
+  cancelled: 'Stopped.',
+};
+
+/** After a second not-found: the last resort. */
+export const REOPEN = 'Quit and reopen Shellie.';
+
+/** A run's confirmation. */
+export const EVERYTHING_TITLE = 'Shellie will run these, one after another:';
+export const WINDOWS_ASKS = 'Windows may ask for permission during an install.';
