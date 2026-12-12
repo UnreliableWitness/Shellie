@@ -78,6 +78,74 @@ describe('stripVolatile', () => {
   });
 });
 
+describe('redact, references', () => {
+  it('keeps reference keys and shows an env setting by its secretRef', () => {
+    expect(
+      redact({
+        template: {
+          containers: [
+            {
+              env: [
+                { name: 'DB', secretRef: 'db-conn' },
+                { name: 'X', value: 'Server=x;Password=hunter2secret;' },
+                { name: 'Mode', value: 'fast' },
+              ],
+            },
+          ],
+        },
+        KeyVaultUrl: 'https://v.vault.azure.net/secrets/x',
+        secretName: 'n',
+        keyVaultSecretId: 'https://v.vault.azure.net/secrets/y',
+        secretStoreComponent: 'store',
+      }),
+    ).toEqual({
+      template: {
+        containers: [
+          {
+            env: [
+              { name: 'DB', secretRef: 'db-conn' },
+              { name: 'X', value: SECRET_NOTE },
+              { name: 'Mode', value: 'fast' },
+            ],
+          },
+        ],
+      },
+      KeyVaultUrl: 'https://v.vault.azure.net/secrets/x',
+      secretName: 'n',
+      keyVaultSecretId: 'https://v.vault.azure.net/secrets/y',
+      secretStoreComponent: 'store',
+    });
+  });
+
+  it('walks a secrets array: only value goes', () => {
+    expect(
+      redact({
+        configuration: {
+          secrets: [
+            {
+              name: 'a',
+              keyVaultUrl: 'https://v/s',
+              identity: 'system',
+              value: 'p',
+            },
+          ],
+        },
+      }),
+    ).toEqual({
+      configuration: {
+        secrets: [
+          {
+            name: 'a',
+            keyVaultUrl: 'https://v/s',
+            identity: 'system',
+            value: SECRET_NOTE,
+          },
+        ],
+      },
+    });
+  });
+});
+
 describe('redact', () => {
   it('replaces secret strings, keeps plain facts', () => {
     expect(
@@ -99,7 +167,7 @@ describe('redact', () => {
     expect(
       redact({
         ConnectionString: 'whatever',
-        a: { primaryKey: 'k', SasToken: 's', clientSecret: { v: 'x' } },
+        a: { primaryKey: 'k', SasToken: 's', clientSecret: { value: 'x' } },
         list: [{ adminPassword: 'p', name: 'n' }],
         accessKeyId: 'AKI',
       }),
@@ -108,7 +176,7 @@ describe('redact', () => {
       a: {
         primaryKey: SECRET_NOTE,
         SasToken: SECRET_NOTE,
-        clientSecret: SECRET_NOTE,
+        clientSecret: { value: SECRET_NOTE },
       },
       list: [{ adminPassword: SECRET_NOTE, name: 'n' }],
       accessKeyId: SECRET_NOTE,

@@ -65,31 +65,43 @@ export function isSecretValue(value: string): boolean {
     .some((token) => BASE64_RUN.test(token) || HEX_RUN.test(token));
 }
 
-/** Container Apps `secrets[]`: the name stays, the value goes. */
-function redactSecretList(list: unknown[]): unknown[] {
-  return list.map((item) => {
-    if (!isObject(item)) return redact(item);
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(item))
-      out[k] = k === 'value' ? SECRET_NOTE : redact(v);
-    return out;
-  });
+/** Keys that hold a reference to a secret (its name or where it lives), not the secret: kept, whatever they are named. */
+export const REFERENCE_KEYS: ReadonlySet<string> = new Set([
+  'secretRef',
+  'secretName',
+  'keyVaultUrl',
+  'keyVaultSecretId',
+  'secretStoreComponent',
+]);
+const REFERENCE_LOWER = new Set(
+  [...REFERENCE_KEYS].map((k) => k.toLowerCase()),
+);
+
+/**
+ * Deep copy where a secret string is `SECRET_NOTE`, and so is a string under a secret-named key. An object or array
+ * under such a key is walked, not replaced, so names and references inside it survive; there (`underSecret`) a
+ * `value` is the secret itself (Container Apps `secrets[].value`) and goes too.
+ */
+export function redact<T>(value: T): T {
+  return walk(value, false) as T;
 }
 
-/** Deep copy where a secret string, and everything under a secret-named key, is `SECRET_NOTE`. */
-export function redact<T>(value: T): T {
+function walk(value: unknown, underSecret: boolean): unknown {
   if (typeof value === 'string')
-    return (isSecretValue(value) ? SECRET_NOTE : value) as T;
-  if (Array.isArray(value)) return value.map(redact) as T;
+    return value !== '' && isSecretValue(value) ? SECRET_NOTE : value;
+  if (Array.isArray(value)) return value.map((v) => walk(v, underSecret));
   if (!isObject(value)) return value;
   const out: Record<string, unknown> = {};
   for (const [key, v] of Object.entries(value)) {
-    if (key === 'secrets' && Array.isArray(v)) out[key] = redactSecretList(v);
-    else if (SECRET_KEY.test(key))
-      // Nothing is a fact worth keeping here, but `null`, `true` and an empty string hold no secret.
-      out[key] =
-        v === null || typeof v === 'boolean' || v === '' ? v : SECRET_NOTE;
-    else out[key] = redact(v);
+    const reference = REFERENCE_LOWER.has(key.toLowerCase());
+    const secretKey = !reference && SECRET_KEY.test(key);
+    if (
+      typeof v === 'string' &&
+      v !== '' &&
+      (secretKey || (underSecret && key === 'value'))
+    )
+      out[key] = SECRET_NOTE;
+    else out[key] = walk(v, underSecret || secretKey);
   }
-  return out as T;
+  return out;
 }
