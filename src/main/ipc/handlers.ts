@@ -195,6 +195,9 @@ import {
   type ReportNames,
 } from '../ledger/report';
 import type { CostRecord } from '../../shared/ledger';
+import type { RecordLookup } from '../ledger/LedgerService';
+import { workItemsCsv } from '../ledger/workItemsCsv';
+import { workItemTasks } from '../ledger/workItemTasks';
 import { AdoClient, AdoError } from '../services/AdoClient';
 import { readApmYmlTargets } from '../services/apmYml';
 import type { TrackerRegistry } from '../trackers/TrackerRegistry';
@@ -470,6 +473,10 @@ export type Services = {
   budget?: BudgetService;
   /** The ledger's records, for the prices it lacks; absent in tests that don't care. */
   ledgerRecords?: () => Iterable<CostRecord>;
+  /** A record's session and task for the cost report (`LedgerService.lookup`), a new one per report. */
+  ledgerLookup?: () => RecordLookup;
+  /** A dream (`dreamKey`: its repo's name and its id) → the name of the task made from it, for the cost report; a dream without one shows its id alone. */
+  dreamNames?: () => Record<string, string>;
   /** Resolves once the ledger has loaded its stored records (readers wait for it after a launch). */
   ledgerReady?: () => Promise<void>;
   /** Settings › Cost server: the saved connection and the background sender; absent in tests that don't care. */
@@ -2020,12 +2027,14 @@ export function createHandlers(s: Services): Handlers {
     }
     return byTask;
   };
-  /** The names the cost report shows for task and brain ids. */
+  /** The names the cost report shows for task, brain and dream ids, and each record's session and task. */
   const reportNames = (): ReportNames => ({
     tasks: Object.fromEntries(
       s.store.state.tasks.map((t) => [t.id, t.name || t.branch]),
     ),
     brains: Object.fromEntries(brain.store.list().map((b) => [b.id, b.name])),
+    dreams: s.dreamNames?.() ?? {},
+    ...s.ledgerLookup?.(),
   });
   /** Asks where to save a CSV and writes it; null when the dialog is cancelled. */
   const saveCsv = async (name: string, text: string) => {
@@ -5439,12 +5448,34 @@ export function createHandlers(s: Services): Handlers {
     'cost:saveCsv': async (q, kind) => {
       const records = (await ledger()) ?? [];
       tel.event('cost.export', { kind });
+      const names = reportNames();
+      const workItems = () => {
+        const repos = s.repos.list();
+        return workItemsCsv(
+          records,
+          q,
+          names,
+          workItemTasks(s.store.state.tasks, {
+            connectionOf: (t) =>
+              s.connections.find(taskConnectionId(t, repos)) ?? null,
+            active: (id) => s.time.activeIntervals(id),
+            agent: (id) => s.time.agentIntervals(id),
+            baseline: (key) => s.time.baseline(key),
+            fromMs: Date.parse(q.from),
+            toMs: Date.parse(q.to),
+            now: Date.now(),
+          }),
+        );
+      };
       const text =
         kind === 'summary'
-          ? reportCsv(costReport(records, q, reportNames()))
-          : requestsCsv(records, q, reportNames());
+          ? reportCsv(costReport(records, q, names))
+          : kind === 'requests'
+            ? requestsCsv(records, q, names)
+            : workItems();
       const day = dayKey(new Date(q.from));
-      return saveCsv(`shellie-cost-${day}-${kind}.csv`, text);
+      const file = kind === 'workItems' ? 'work-items' : kind;
+      return saveCsv(`shellie-cost-${day}-${file}.csv`, text);
     },
     'file:saveCsv': (name, text) => saveCsv(name, text),
     'shell:showInFolder': async (path) => {

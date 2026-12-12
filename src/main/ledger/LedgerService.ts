@@ -16,6 +16,8 @@ import { modelLabeler } from '../pricing/RateTable';
 import {
   type AttributionContext,
   attribute,
+  dreamFilled,
+  dreamOf,
   isBrainRecord,
   merge,
   raises,
@@ -57,6 +59,12 @@ type Input = {
   t?: string;
   p?: string;
   a?: string;
+};
+
+/** The session and the task of a stored record, by its id (see `LedgerService.lookup`). */
+export type RecordLookup = {
+  sessionOf: (recordId: string) => string | null;
+  taskOf: (recordId: string) => string | null;
 };
 
 /** Model labels from the price book's rates, built again only when those rates change. */
@@ -101,6 +109,8 @@ export class LedgerService {
   private readonly inputs = new Map<string, Input>();
   /** The attribution context of the last pass; stored records are re-attributed when it changes. */
   private lastKey: string | null = null;
+  /** The context itself, for `lookup`. */
+  private lastCtx: AttributionContext | null = null;
   /** What the stored-record sweep depended on last time; an unchanged one means the sweep would change nothing. */
   private lastSweepKey: string | null = null;
   private readonly sentToUsage = new Set<string>();
@@ -185,6 +195,24 @@ export class LedgerService {
   }
 
   /**
+   * What the cost report asks about a record that the record leaves out, from its input line: the tool's session,
+   * and the task it belongs to (a task without a connection is stored at repo level). Null without an input line.
+   * It reads the tasks as the last pass saw them, which is as fresh as the stored attributions.
+   */
+  lookup(): RecordLookup {
+    return {
+      sessionOf: (id) => this.inputs.get(id)?.s ?? null,
+      taskOf: (id) => {
+        const input = this.inputs.get(id);
+        const r = this.d.store.get(id);
+        if (!input || !r) return null;
+        const ctx = (this.lastCtx ??= this.d.context());
+        return taskOf(asBudget(r, input), ctx)?.t.id ?? null;
+      },
+    };
+  }
+
+  /**
    * Billable comes from the usage store for a task's session, also when the record sits at repo level because its
    * task has no connection; a task Shellie no longer has keeps the stored value; no task at all is billable.
    */
@@ -204,12 +232,10 @@ export class LedgerService {
       const tried = ctx.botTriedOf(i.s);
       return tried === null ? stored : !tried;
     }
-    if (
-      a.level === 'brain' ||
-      a.level === 'dream' ||
-      isBrainRecord(asBudget(r, i), ctx)
-    )
-      return false;
+    // A dream is agent work on the customer's project: billable, like a bot's run (owner, 2026-12-12). Not the
+    // setup's model test, which runs in the dreams folder without a dream.
+    if (a.level === 'dream') return a.dreamId !== undefined;
+    if (a.level === 'brain' || isBrainRecord(asBudget(r, i), ctx)) return false;
     const taskId =
       a.level === 'task'
         ? a.taskId
@@ -381,6 +407,12 @@ export class LedgerService {
         const a = attribute(asBudget(prev, input), ctx);
         if (raises(prev.attribution, a)) rec = { ...rec, attribution: a };
       }
+      // A dream stored before dreams knew their project and id gets them from its folder (`dreamFilled`). A dream
+      // record is never sent, so no sent hash moves.
+      if (prev.attribution.level === 'dream') {
+        const a = dreamFilled(prev.attribution, dreamOf(input.c, ctx));
+        if (a !== prev.attribution) rec = { ...rec, attribution: a };
+      }
       const billable = this.billableOf(rec, input, ctx, prev.billable);
       if (billable !== rec.billable) rec = { ...rec, billable };
       // Every record carries the email saved in Settings › Cost server; a disconnect leaves it as it was.
@@ -438,6 +470,7 @@ export class LedgerService {
     if (toUsage.length > 0) this.d.toUsage(toUsage);
     this.report();
     this.lastKey = ctx.key;
+    this.lastCtx = ctx;
     this.lastSweepKey = sweepKey;
     this.firstPass = false;
     if (changed.length > 0) this.d.changed();

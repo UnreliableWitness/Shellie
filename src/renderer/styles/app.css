@@ -619,6 +619,13 @@ fieldset.group legend {
   line-height: 1.4;
 }
 
+.helptip-pop p {
+  margin: 0;
+}
+.helptip-pop p + p {
+  margin-top: 6px;
+}
+
 .notices {
   position: fixed;
   right: 16px;
@@ -875,6 +882,26 @@ fieldset.group legend {
 .cost-totals b {
   font-size: 18px;
 }
+.cost-kinds {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 0 12px;
+  font-variant-numeric: tabular-nums;
+}
+.cost-kind {
+  white-space: nowrap;
+}
+.cost-exports {
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.cost-table th .helptip {
+  margin-left: 6px;
+}
 .cost-outside-only {
   margin: 0 0 12px;
 }
@@ -926,6 +953,10 @@ fieldset.group legend {
   background: var(--accent);
 }
 .cost-caps {
+  /* With a help button beside the name. */
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 11px;
   letter-spacing: 0.06em;
   text-transform: uppercase;

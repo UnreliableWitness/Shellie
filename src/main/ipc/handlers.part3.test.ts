@@ -1198,6 +1198,15 @@ describe('handlers: usage', () => {
       path: '/Users/me/Downloads/shellie-cost-2026-11-01-summary.csv',
     });
     expect(saved[0].text.startsWith('\ufeffcustomer,project,')).toBe(true);
+    expect(await hx.h['cost:saveCsv'](q, 'workItems')).toEqual({
+      path: '/Users/me/Downloads/shellie-cost-2026-11-01-work-items.csv',
+    });
+    expect(
+      saved[1].text.startsWith(
+        '\ufeffcustomer,project,work item,title,type,person hours,',
+      ),
+    ).toBe(true);
+    expect(saved[1].text.trimEnd().split('\n').at(-1)).toMatch(/^Total,/);
   });
 
   it('gets the budget view for the asked vendor and month', async () => {
