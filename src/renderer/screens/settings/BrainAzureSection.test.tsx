@@ -173,9 +173,9 @@ describe('BrainAzureSection', () => {
     expect(calls.some((c) => c.channel === 'brain:azure:save')).toBe(false);
   });
 
-  it('removes an environment and says its files stay', async () => {
+  it('removes an environment after asking once, and says its files stay', async () => {
     let saved: AzureConfig | null = null;
-    installFakeApi({
+    const { calls, tracked } = installFakeApi({
       'brain:azure:status': () =>
         status({ config: { environments: [production] } }),
       'brain:azure:save': (_id, config) => {
@@ -183,15 +183,198 @@ describe('BrainAzureSection', () => {
         return status({ config });
       },
     });
+    const user = userEvent.setup();
     render(<BrainAzureSection brain={brainView()} />);
-    await userEvent.click(
+    await user.click(
       await screen.findByRole('button', { name: 'Remove production' }),
     );
+    expect(
+      screen.getByText(
+        'Remove production? Its files stay in the brain until you delete the folder.',
+      ),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Keep' }));
+    expect(calls.some((c) => c.channel === 'brain:azure:save')).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Remove production' }));
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(saved).toEqual({ environments: [] }));
     expect(
       await screen.findByText(
         'Its files stay in the brain until you delete the folder sources/azure/production.',
       ),
+    ).toBeInTheDocument();
+    expect(tracked).toContainEqual(
+      expect.objectContaining({
+        name: 'settings.brain',
+        props: { action: 'azure-remove' },
+      }),
+    );
+  });
+
+  it('a group Azure CLI offers that Shellie will not pass: shown, not tickable, never saved', async () => {
+    let saved: AzureConfig | null = null;
+    installFakeApi({
+      'brain:azure:status': () => status(),
+      'brain:azure:choices': (_id, sub) => ({
+        subscriptions: [{ id: SUB, name: 'Acme Prod' }],
+        groups: sub ? ['rg-é', 'rg-orders'] : [],
+      }),
+      'brain:azure:save': (_id, config) => {
+        saved = config;
+        return status({ config });
+      },
+    });
+    const user = userEvent.setup();
+    render(<BrainAzureSection brain={brainView()} />);
+    await user.click(
+      await screen.findByRole('button', { name: 'Add environment' }),
+    );
+    await user.type(screen.getByLabelText('Environment name'), 'dev');
+    await user.selectOptions(
+      await screen.findByLabelText('Subscription'),
+      'Acme Prod',
+    );
+    const odd = await screen.findByRole('checkbox', { name: /rg-é/ });
+    expect(odd).toBeDisabled();
+    expect(
+      screen.getByText(
+        'cannot be read: its name holds characters Shellie will not pass to Azure CLI',
+      ),
+    ).toBeInTheDocument();
+    await user.click(odd);
+    await user.click(screen.getByLabelText('rg-orders'));
+    await user.click(screen.getByRole('button', { name: 'Save environment' }));
+    await waitFor(() =>
+      expect(saved?.environments[0].resourceGroups).toEqual(['rg-orders']),
+    );
+  });
+
+  it('a config the schema refuses is not sent, and says why', async () => {
+    const { calls } = installFakeApi({
+      'brain:azure:status': () => status(),
+      // Not a GUID: Azure CLI never gets it.
+      'brain:azure:choices': (_id, sub) => ({
+        subscriptions: [{ id: 'not-a-guid', name: 'Odd' }],
+        groups: sub ? ['rg-orders'] : [],
+      }),
+    });
+    const user = userEvent.setup();
+    render(<BrainAzureSection brain={brainView()} />);
+    await user.click(
+      await screen.findByRole('button', { name: 'Add environment' }),
+    );
+    await user.type(screen.getByLabelText('Environment name'), 'dev');
+    await user.selectOptions(
+      await screen.findByLabelText('Subscription'),
+      'Odd',
+    );
+    await user.click(await screen.findByLabelText('rg-orders'));
+    await user.click(screen.getByRole('button', { name: 'Save environment' }));
+    expect(
+      await screen.findByText(
+        'Each environment needs a name, a subscription and at least one resource group, each a name Azure allows.',
+      ),
+    ).toBeInTheDocument();
+    expect(calls.some((c) => c.channel === 'brain:azure:save')).toBe(false);
+  });
+
+  it('subscriptions that could not be read: says so with Try again', async () => {
+    let fail = true;
+    installFakeApi({
+      'brain:azure:status': () => status(),
+      'brain:azure:choices': (id, sub) =>
+        fail
+          ? Promise.reject(new Error('Azure: the read failed'))
+          : choices(id, sub),
+    });
+    const user = userEvent.setup();
+    render(<BrainAzureSection brain={brainView()} />);
+    await user.click(
+      await screen.findByRole('button', { name: 'Add environment' }),
+    );
+    expect(
+      await screen.findByText('Your subscriptions could not be read.'),
+    ).toBeInTheDocument();
+    fail = false;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await user.selectOptions(
+      await screen.findByLabelText('Subscription'),
+      'Acme Prod',
+    );
+    expect(
+      screen.queryByText('Your subscriptions could not be read.'),
+    ).toBeNull();
+  });
+
+  it('a typed group already ticked in another case is not added twice', async () => {
+    let saved: AzureConfig | null = null;
+    installFakeApi({
+      'brain:azure:status': () => status(),
+      'brain:azure:choices': choices,
+      'brain:azure:save': (_id, config) => {
+        saved = config;
+        return status({ config });
+      },
+    });
+    const user = userEvent.setup();
+    render(<BrainAzureSection brain={brainView()} />);
+    await user.click(
+      await screen.findByRole('button', { name: 'Add environment' }),
+    );
+    await user.type(screen.getByLabelText('Environment name'), 'dev');
+    await user.selectOptions(
+      await screen.findByLabelText('Subscription'),
+      'Acme Prod',
+    );
+    await user.click(await screen.findByLabelText('rg-orders'));
+    await user.type(
+      screen.getByLabelText('Another resource group'),
+      'RG-Orders',
+    );
+    await user.click(screen.getByRole('button', { name: 'Save environment' }));
+    await waitFor(() =>
+      expect(saved?.environments[0].resourceGroups).toEqual(['rg-orders']),
+    );
+  });
+
+  it('after Read now the last read shows, even without the closing progress event', async () => {
+    let done = false;
+    const last: AzureReadResult = {
+      ok: true,
+      problem: null,
+      at: '2026-12-12T10:00:00.000Z',
+      committed: true,
+      environments: [
+        {
+          name: 'production',
+          resources: 4,
+          changed: 1,
+          added: 0,
+          removed: 0,
+          notRefreshed: null,
+          failed: [],
+          notReadable: [],
+          genericOnly: [],
+        },
+      ],
+    };
+    installFakeApi({
+      'brain:azure:status': () =>
+        status({
+          config: { environments: [production] },
+          last: done ? last : null,
+        }),
+      'brain:azure:read': () => {
+        done = true;
+        return last;
+      },
+    });
+    render(<BrainAzureSection brain={brainView()} />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Read now' }),
+    );
+    expect(
+      await screen.findByText('production: 1 changed, 0 added, 0 removed.'),
     ).toBeInTheDocument();
   });
 

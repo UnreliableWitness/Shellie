@@ -2691,3 +2691,7 @@ button.brain-reads-row:hover {
   gap: 2px;
   overflow-wrap: anywhere;
 }
+.brain-azure-confirm {
+  flex-wrap: wrap;
+  padding: 6px 10px;
+}
