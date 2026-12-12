@@ -110,9 +110,14 @@ describe('setupLine', () => {
     ],
     [line('claude', 'signed-out', true), 'Claude Code', 'Signed out'],
     [
-      line('copilot', 'unknown', false),
+      line('copilot', 'unknown', false, 'installed'),
       'GitHub Copilot CLI',
       'Installed, sign-in not checked',
+    ],
+    [
+      line('copilot', 'unknown', false),
+      'GitHub Copilot CLI',
+      'Could not check',
     ],
     [line('node', 'unknown', false), 'Node.js', 'Could not check'],
     [
@@ -185,6 +190,32 @@ describe('SetupList', () => {
     const git = screen.getByRole('listitem', { name: 'Git' });
     expect(within(git).getByText('Could not check')).toBeTruthy();
     expect(git).not.toHaveClass('is-problem');
+  });
+});
+
+describe('SetupList unsure', () => {
+  it('names what could not be checked, next to Check again', () => {
+    render(
+      <SetupList
+        report={report([
+          line('git', 'ok', true, '2.45.0'),
+          line('git-identity', 'unknown', true),
+          line('claude', 'unknown', false),
+          line('opencode', 'missing', false),
+          line('copilot', 'missing', false),
+          line('node', 'missing', false),
+        ])}
+        checking={false}
+        onAgain={() => {}}
+      />,
+    );
+    expect(
+      screen.getByText(
+        'Shellie could not check your name and email in git and Claude Code.',
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeTruthy();
+    expect(screen.queryByText(/Everything Shellie needs/)).toBeNull();
   });
 });
 
@@ -290,11 +321,35 @@ describe('Get started card 1', () => {
       ONLY_OPTIONAL,
       'Everything Shellie needs is here. New tasks open OpenCode and a shell.',
     ],
+    [
+      report([
+        line('git', 'unknown', true),
+        line('claude', 'ok', false),
+        line('opencode', 'missing', false),
+        line('copilot', 'missing', false),
+      ]),
+      'Shellie could not check Git.',
+    ],
   ])('reads the summary (%#)', async (r, text) => {
     open(settings());
-    installFakeApi({ 'setup:check': () => r });
+    installFakeApi({ 'setup:cached': () => r });
     render(<Shell />);
     expect(await within(card()).findByText(text)).toBeTruthy();
+  });
+
+  it('shows its neutral line without a report and never starts a check', async () => {
+    open(settings());
+    const { calls } = installFakeApi({ 'setup:cached': () => null });
+    render(<Shell />);
+    await waitFor(() =>
+      expect(calls.some((c) => c.channel === 'setup:cached')).toBe(true),
+    );
+    expect(
+      within(card()).getByText(
+        'See what Shellie needs on this computer and pick the tabs a new task opens.',
+      ),
+    ).toBeTruthy();
+    expect(calls.some((c) => c.channel === 'setup:check')).toBe(false);
   });
 
   it('its button opens the This computer page', async () => {
@@ -354,6 +409,28 @@ describe('This computer page', () => {
     });
   });
 
+  it('Continue is disabled and says Checking… while the agents are detected', async () => {
+    useStore.setState({
+      screen: { kind: 'computer', from: 'home' },
+      previous: { kind: 'home' },
+    });
+    let detected: (v: never) => void = () => {};
+    installFakeApi({
+      'setup:check': () => ALL_OK,
+      'agents:detect': () =>
+        new Promise<never>((resolve) => {
+          detected = resolve;
+        }),
+    });
+    render(<Shell />);
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByRole('button', { name: 'Checking…' })).toBeDisabled();
+    await act(async () => detected(null as never));
+    await waitFor(() =>
+      expect(useStore.getState().screen).toEqual({ kind: 'home' }),
+    );
+  });
+
   it('the tabs link opens the Agents page', async () => {
     useStore.setState({ screen: { kind: 'computer', from: 'get-started' } });
     installFakeApi();
@@ -373,7 +450,7 @@ describe('Home setup line', () => {
     screen.queryByRole('region', { name: 'This computer' });
 
   it('shows for a needed failure, and Fix opens the page', async () => {
-    installFakeApi({ 'setup:check': () => GIT_MISSING });
+    installFakeApi({ 'setup:cached': () => GIT_MISSING });
     render(<Shell />);
     const region = await screen.findByRole('region', { name: 'This computer' });
     expect(
@@ -387,19 +464,68 @@ describe('Home setup line', () => {
   });
 
   it('is hidden when only optional lines fail', async () => {
-    const { calls } = installFakeApi({ 'setup:check': () => ONLY_OPTIONAL });
+    const { calls } = installFakeApi({ 'setup:cached': () => ONLY_OPTIONAL });
     render(<Shell />);
     await waitFor(() =>
-      expect(calls.some((c) => c.channel === 'setup:check')).toBe(true),
+      expect(calls.some((c) => c.channel === 'setup:cached')).toBe(true),
     );
     await act(async () => {});
     expect(homeLine()).toBeNull();
   });
 
+  it('never starts a check, and shows the line when setup:changed arrives', async () => {
+    const { calls, emit } = installFakeApi({ 'setup:cached': () => null });
+    render(<Shell />);
+    await waitFor(() =>
+      expect(calls.some((c) => c.channel === 'setup:cached')).toBe(true),
+    );
+    await act(async () => {});
+    expect(homeLine()).toBeNull();
+    act(() => emit('setup:changed', GIT_MISSING));
+    expect(
+      await screen.findByText('Git is missing on this computer.'),
+    ).toBeTruthy();
+    expect(calls.some((c) => c.channel === 'setup:check')).toBe(false);
+  });
+
+  it('shows nothing when Shellie could not check something', async () => {
+    const { calls } = installFakeApi({
+      'setup:cached': () =>
+        report([line('git', 'unknown', true), line('claude', 'ok', false)]),
+    });
+    render(<Shell />);
+    await waitFor(() =>
+      expect(calls.some((c) => c.channel === 'setup:cached')).toBe(true),
+    );
+    await act(async () => {});
+    expect(homeLine()).toBeNull();
+  });
+
+  it('Dismiss keeps only the latest 10 dismissed sets', async () => {
+    const old = Array.from({ length: 10 }, (_, i) => `k${i}`);
+    let current = settings({ setupDismissed: old });
+    useStore.setState({ settings: current });
+    installFakeApi({
+      'setup:cached': () => GIT_MISSING,
+      'settings:get': () => current,
+      'settings:save': (s) => {
+        current = s;
+        return s;
+      },
+    });
+    render(<Shell />);
+    const region = await screen.findByRole('region', { name: 'This computer' });
+    await userEvent.click(
+      within(region).getByRole('button', { name: 'Dismiss' }),
+    );
+    await waitFor(() => expect(homeLine()).toBeNull());
+    expect(current.onboarding.setupDismissed).toEqual([...old.slice(1), 'git']);
+  });
+
   it('Dismiss hides it, and a different failure shows it again', async () => {
     let current = settings();
     const { emit } = installFakeApi({
-      'setup:check': () => GIT_MISSING,
+      'setup:cached': () => GIT_MISSING,
       'settings:get': () => current,
       'settings:save': (s) => {
         current = s;

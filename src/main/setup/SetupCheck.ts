@@ -213,5 +213,10 @@ export function createSetupCheck(d: SetupCheckDeps) {
     return report;
   };
 
-  return { check, recheck };
+  return {
+    check,
+    recheck,
+    /** The last report, or null; never starts a check. */
+    cached: (): SetupReport | null => cached,
+  };
 }

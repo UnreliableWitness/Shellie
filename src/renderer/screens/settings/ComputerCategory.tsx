@@ -7,7 +7,7 @@ import { useSetup } from '../../components/setup/useSetup';
 
 /** User › This computer: what Shellie needs on this computer, what is there and what is missing. */
 export function ComputerCategory() {
-  const { report, checking, again } = useSetup();
+  const { report, checking, again } = useSetup({ run: true });
   return (
     <SettingsCategory id="computer" title="This computer">
       <SettingRow

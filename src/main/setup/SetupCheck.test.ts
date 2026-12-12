@@ -142,6 +142,14 @@ describe('createSetupCheck', () => {
     ]);
   });
 
+  it('cached gives null before a run and the report after, without probing', async () => {
+    const { svc, calls } = setup();
+    expect(svc.cached()).toBeNull();
+    expect(calls).toEqual([]);
+    const r = await svc.check();
+    expect(svc.cached()).toBe(r);
+  });
+
   it('caches, and probes again on force', async () => {
     const { svc, calls } = setup();
     await svc.check();

@@ -37,8 +37,8 @@ function state(c: SetupCheck): string {
     case 'unreachable':
       return 'Could not reach it';
     case 'unknown':
-      // An agent line is `unknown` only once its install was found (a missing one is `missing`), with or without a version.
-      return isAgent(c.id)
+      // An installed agent's line always has a detail (its version, or "installed"); without one its detection failed.
+      return isAgent(c.id) && c.detail
         ? 'Installed, sign-in not checked'
         : 'Could not check';
   }
@@ -61,6 +61,17 @@ const list = (items: string[]) =>
   items.length <= 1
     ? (items[0] ?? '')
     : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+
+/** What could not be checked, in a sentence: "Shellie could not check Git and Claude Code." */
+export function unsureText(report: SetupReport, ids: SetupCheckId[]): string {
+  const titles = report.checks
+    .filter((c) => ids.includes(c.id))
+    // Mid-sentence, "Your name and email in git" starts lower case.
+    .map((c) =>
+      c.id === 'git-identity' ? 'your name and email in git' : title(c),
+    );
+  return `Shellie could not check ${list(titles)}.`;
+}
 
 /**
  * The failing needed checks (missing or signed out; only optional lines can be refused) in a sentence: "Git and Claude Code are missing." With `here`, the missing part says

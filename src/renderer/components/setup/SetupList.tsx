@@ -5,12 +5,13 @@ import {
   type SetupReport,
 } from '../../../shared/setup';
 import { Loading } from '../ui/LoadState';
-import { ALL_HERE, fixText, setupLine } from './setupWords';
+import { ALL_HERE, fixText, setupLine, unsureText } from './setupWords';
 
-/** The list's head line: what to fix, or that everything needed is here. */
+/** The list's head line: what to fix, what could not be checked (Check again sits beside it), or that everything needed is here. */
 function summaryText(report: SetupReport): string {
   const s = summarize(report);
   if (s.kind === 'fix') return fixText(report, s.ids);
+  if (s.kind === 'unsure') return unsureText(report, s.ids);
   if (s.kind === 'ok') return ALL_HERE;
   const n = s.ids.length;
   return `${ALL_HERE} ${n} optional ${n === 1 ? 'one is' : 'ones are'} not set up.`;

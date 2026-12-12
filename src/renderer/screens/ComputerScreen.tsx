@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { agentsCheckedPatch } from '../agentsPretick';
 import { api, saveSettings, tryInvoke } from '../api';
 import { SetupList } from '../components/setup/SetupList';
@@ -21,7 +22,8 @@ export function ComputerScreen() {
     repos: useStore((s) => s.repos),
     brains,
   });
-  const { report, checking, again } = useSetup();
+  const { report, checking, again } = useSetup({ run: true });
+  const [continuing, setContinuing] = useState(false);
   const onboarding =
     screen.kind === 'computer' && screen.from === 'get-started';
 
@@ -33,12 +35,14 @@ export function ComputerScreen() {
 
   /** Marks the step done, as the Agents page's first open does, then the next unfinished step (or Home). */
   const proceed = async () => {
+    setContinuing(true);
     const [s, d] = await Promise.all([
       tryInvoke(() => api().invoke('settings:get'), notify),
       tryInvoke(() => api().invoke('agents:detect', false), notify),
     ]);
     const patch = s && agentsCheckedPatch(s, d);
     if (patch) await tryInvoke(() => saveSettings(patch), notify);
+    setContinuing(false);
     if (!onboarding) return go({ kind: 'home' });
     track('onboarding.step', { step: 'agents', outcome: 'continued' });
     go(nextStep(stepsFrom({ ...useStore.getState(), brains }), 'agents'));
@@ -73,9 +77,10 @@ export function ComputerScreen() {
           <button
             type="button"
             className="btn btn-primary"
+            disabled={continuing}
             onClick={() => void proceed()}
           >
-            Continue
+            {continuing ? 'Checking…' : 'Continue'}
           </button>
         </div>
       </div>

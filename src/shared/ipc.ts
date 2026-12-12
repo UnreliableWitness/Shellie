@@ -158,6 +158,8 @@ export type Channels = {
   'agents:detect': { args: [force?: boolean]; result: AgentsDetected };
   /** The setup check: the cached report, or a fresh one with `force` (or when there is none). */
   'setup:check': { args: [force?: boolean]; result: SetupReport };
+  /** The last setup report, or null before the first check; never starts one (Home and the Get started cards). */
+  'setup:cached': { args: []; result: SetupReport | null };
   /** OpenCode's `provider/model` ids from `opencode models` (no model call); cached per launch; null when it cannot be read. */
   'agents:opencodeModels': { args: []; result: string[] | null };
   /** The repo's config with its overrides on top; `sources` per key, `file` the values the file alone gives. */

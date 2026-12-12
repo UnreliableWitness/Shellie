@@ -4012,6 +4012,7 @@ export function createHandlers(s: Services): Handlers {
       return result;
     },
     'setup:check': (force) => setupCheck.check(force),
+    'setup:cached': async () => setupCheck.cached(),
     'agents:opencodeModels': () => {
       if (opencodeModelsRun) return opencodeModelsRun;
       const run = opencodeModels(s.platform, s.runProbe ?? runProbe);

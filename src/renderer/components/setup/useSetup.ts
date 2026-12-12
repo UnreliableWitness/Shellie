@@ -3,8 +3,12 @@ import type { SetupReport } from '../../../shared/setup';
 import { api, tryInvoke } from '../../api';
 import { useStore } from '../../store';
 
-/** The setup check's last report (main's cached one on open), kept current by `setup:changed`; `again` forces a fresh check. */
-export function useSetup(): {
+/**
+ * The setup check's last report, kept current by `setup:changed`; `again` forces a fresh check. With `run` the open
+ * asks for a report (a check runs when main has none: the This computer page and Settings); without it only main's
+ * cached report is read and no check starts (Home and the Get started cards, so the launch check stays the one run).
+ */
+export function useSetup({ run }: { run: boolean }): {
   report: SetupReport | null;
   checking: boolean;
   again(): void;
@@ -22,17 +26,16 @@ export function useSetup(): {
   useEffect(() => {
     let live = true;
     const off = api().on('setup:changed', keepNewer);
-    api()
-      .invoke('setup:check', false)
+    (run ? api().invoke('setup:check', false) : api().invoke('setup:cached'))
       .then((r) => {
-        if (live) keepNewer(r);
+        if (live && r) keepNewer(r);
       })
       .catch(() => undefined);
     return () => {
       live = false;
       off();
     };
-  }, [keepNewer]);
+  }, [keepNewer, run]);
 
   const again = useCallback(() => {
     setChecking(true);

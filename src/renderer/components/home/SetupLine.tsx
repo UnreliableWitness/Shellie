@@ -4,12 +4,15 @@ import { useStore } from '../../store';
 import { fixText } from '../setup/setupWords';
 import { useSetup } from '../setup/useSetup';
 
+/** How many dismissed sets of failing checks are remembered; the oldest goes first. */
+const KEEP_DISMISSED = 10;
+
 /** Home's quiet line while a needed check fails; Dismiss hides it until a different set of checks fails. */
 export function SetupLine() {
   const settings = useStore((s) => s.settings);
   const go = useStore((s) => s.go);
   const notify = useStore((s) => s.notify);
-  const { report } = useSetup();
+  const { report } = useSetup({ run: false });
   if (!report || !settings) return null;
   const summary = summarize(report);
   if (summary.kind !== 'fix') return null;
@@ -22,7 +25,9 @@ export function SetupLine() {
         saveSettings((f) => ({
           onboarding: {
             ...f.onboarding,
-            setupDismissed: [...f.onboarding.setupDismissed, key],
+            setupDismissed: [...f.onboarding.setupDismissed, key].slice(
+              -KEEP_DISMISSED,
+            ),
           },
         })),
       notify,

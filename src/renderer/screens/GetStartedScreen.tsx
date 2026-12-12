@@ -6,7 +6,7 @@ import type { DefaultTerminals } from '../../shared/terminals';
 import { api, saveSettings, tryInvoke } from '../api';
 import { pretick } from '../agentsPretick';
 import { defaultBrainAgent } from '../brainAgent';
-import { ALL_HERE, fixText } from '../components/setup/setupWords';
+import { ALL_HERE, fixText, unsureText } from '../components/setup/setupWords';
 import { useSetup } from '../components/setup/useSetup';
 import { MindMark } from '../components/ui';
 import type { OnboardingStep } from '../components/ui/StepStrip';
@@ -49,6 +49,7 @@ function computerLine(
     return 'See what Shellie needs on this computer and pick the tabs a new task opens.';
   const s = summarize(report);
   if (s.kind === 'fix') return fixText(report, s.ids);
+  if (s.kind === 'unsure') return unsureText(report, s.ids);
   return tabs ? `${ALL_HERE} ${tabsLine(tabs)}` : ALL_HERE;
 }
 
@@ -135,7 +136,7 @@ export function StepCards({ band }: { band?: boolean }) {
   const steps = stepsFrom({ settings, connections, repos, brains });
   const actions = useStepActions(brains);
   const [detected, setDetected] = useState<AgentsDetected | null>(null);
-  const setup = useSetup();
+  const setup = useSetup({ run: false });
   const agentsDone = steps.agents === 'done';
   const skipped = settings?.onboarding.brain === 'none';
 

@@ -15,8 +15,27 @@ Spec: `docs/superpowers/specs/2026-12-12-setup-check-and-invite-design.md` (Step
   and each Azure DevOps connection's token. Needed: git, the identity, and one agent that works; the rest is
   optional. A probe that fails or times out says "Could not check", never "missing"; unknown and unreachable are not
   problems. On macOS the git probe asks `xcode-select -p` first so Apple's install dialog never opens.
-- **When.** `setup:check` (with `force` for Check again) answers from a cache in memory; a check runs 20 s after
-  the main window shows, and `setup:changed` carries every new report. Telemetry `setup.checked` has booleans and
+- **How each line is read.** The identity is `git -C <home> config --includes --get user.name` (and `user.email`):
+  system and global config with their `include`s, as a commit outside a repository sees them. When it is not set
+  and the global config has an `includeIf` (`git config --global --get-regexp ^includeif\.`), the line is "Could not
+  check", since a conditional include only applies inside a repository. An agent whose path probe timed out or
+  could not run before printing a path (`timedOut` on `AgentProbe`; `agents:detect` callers still see not found)
+  is "Could not check", not "Not installed"; an installed agent whose sign-in cannot be read is "Installed, sign-in
+  not checked" (its line always carries a version or "installed", so the words can tell the two apart). `claude
+  auth status` is read from the last line starting with `{` that parses with a `loggedIn` key, so a login shell
+  profile printing its own braces does not break it. An Azure DevOps line asks `whoAmI` (the connection data call)
+  and writes nothing: no `connections.json` status change and no `connections:changed`; a rejected token
+  (`AdoError` unauthorized or `TokenUnavailableError`, as `withConnection` reads them) is "Token refused", anything
+  else "Could not reach it".
+- **The summary** is, in this order: something needed to fix; else "unsure" when git, the identity, or every agent
+  that might work (none ok, one or more unknown) could not be checked ("Shellie could not check Git and Claude
+  Code." on the page and in Settings beside Check again, and on Get started's card; Home shows nothing); else
+  optional ones not set up; else all here.
+- **When.** `setup:check` (with `force` for Check again) answers from a cache in memory, or runs a check when
+  there is none: only the This computer page and Settings › This computer call it on open. Home's line and the Get
+  started cards (page and Home band) call `setup:cached`, which returns the cached report or null and never starts a
+  check, so the check that runs 20 s after the main window shows is the launch's only one unless a page asks.
+  `setup:changed` carries every new report. Until a report exists, Get started's card 1 keeps its neutral line. Telemetry `setup.checked` has booleans and
   counts only (`docs/telemetry.md`).
 - **Settings › This computer** (user scope, before Agents and terminals): the list grouped Needed and Optional,
   each line with one mark (a tick when ready, a warn mark only for a needed line that fails, a quiet ring
@@ -27,11 +46,12 @@ Spec: `docs/superpowers/specs/2026-12-12-setup-check-and-invite-design.md` (Step
   meaning). Its card names what is missing ("Git and Claude Code are missing.", "Claude Code is signed out.") or
   says "Everything Shellie needs is here." with the tabs a new task opens. Its button opens the This computer page:
   the same list, the step strip, a link "Choose the tabs a new task opens" to the Agents page, and Continue, which
-  saves `agentsCheckedAt` (and the one-time tab pre-tick) through the helper the Agents section now shares
+  saves `agentsCheckedAt` (and the one-time tab pre-tick; the button reads "Checking…" and is disabled while the
+  agents are detected) through the helper the Agents section now shares
   (`agentsCheckedPatch` in `agentsPretick.ts`).
 - **Home.** One quiet line above the Get started band, only while a needed check fails ("Git is missing on this
   computer."), with Fix (the This computer page) and Dismiss. Dismiss saves the failing ids, sorted and joined, in
-  `onboarding.setupDismissed`; the line comes back only when a different set fails.
+  `onboarding.setupDismissed` (the latest 10 sets are kept); the line comes back only when a different set fails.
 - **At the point of use.** A notice whose text or details hold the git-missing error ("Git isn't installed on
   this computer…", now built from `GIT_MISSING_START` in `shared/setup.ts`) gets an Open setup action to
   Settings › This computer; it is added in the store's `notify`, so every place that shows that error gets it. The
@@ -50,6 +70,14 @@ Spec: `docs/superpowers/specs/2026-12-12-setup-check-and-invite-design.md` (Step
   Fix opened the page with the warn mark on that line, Dismiss hid it and saved `["git-identity"]`. The git-missing
   notice showed Open setup and it opened Settings › This computer.
 
+- Review fixes (same day): tests for the identity command, `includeIf` giving unknown and none giving missing, a
+  timed-out agent probe, a failed detection versus an installed agent with unknown sign-in, a profile's braces
+  before `claude auth status`, error mapping for Azure DevOps lines, a handler test that `setup:check` leaves the
+  connection's status and broadcasts alone (a 401 gives "Token refused" while the status stays ok), the "unsure"
+  summary and its precedence, `withNeeded` directly, Home never calling `setup:check` and showing the line when
+  `setup:changed` arrives, Home silent for unsure, card 1's neutral line without a report, Continue busy, and the
+  dismissed list kept to 10. Not rechecked in the dev app.
+
 ## Known gaps
 
 - The git-missing Home line was not seen in the app: with git cut from `PATH` on this Mac, `xcode-select` went too
@@ -58,3 +86,7 @@ Spec: `docs/superpowers/specs/2026-12-12-setup-check-and-invite-design.md` (Step
 - An app left open for days does not check again by itself, and opening the page shows the cached report; Check again is the way to a fresh one.
 - The list only says what is missing: nothing installs or signs in from it yet (Part 2). No invite yet (Part 3).
 - When no agent works, only Claude Code is named as needed; OpenCode would do as well.
+- What `claude auth status` prints for an API key, Bedrock or Foundry sign-in is unverified; such a sign-in may
+  read "Signed out" or "Installed, sign-in not checked".
+- A recheck of the identity line uses the git line from before the recheck (Part 2).
+- The setup check does not turn a connection red in Settings: its Azure DevOps lines only read.
