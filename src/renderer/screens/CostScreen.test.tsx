@@ -23,7 +23,12 @@ const report = (q: CostReportQuery): CostReport => ({
     ownWorkEur: 41.4,
     requests: 20326,
     unpriced: { requests: 4628, models: ['claude-fable-5-9'] },
-    kinds: [],
+    kinds: [
+      { kind: 'person', costEur: 301.2, requests: 9000, count: null },
+      { kind: 'bot', costEur: 64.5, requests: 5000, count: 38 },
+      { kind: 'dream', costEur: 14.4, requests: 300, count: 1 },
+      { kind: 'other', costEur: 10.4, requests: 1768, count: null },
+    ],
     notLinkedEur: 41.4,
     notLinkedRequests: 1768,
     notLinkedUnpriced: 0,
@@ -226,6 +231,45 @@ describe('CostScreen', () => {
     expect((to.getMonth() - from.getMonth() + 12) % 12).toBe(1);
   });
 
+  it('splits the total by kind, with the runs and the dreams counted', async () => {
+    setup();
+    render(<CostScreen />);
+    const kinds = await screen.findByRole('group', { name: 'Total by kind' });
+    // A kind with nothing in the period (the brain here) is not named; one dream is said in the singular.
+    expect(kinds).toHaveTextContent(
+      'People’s tasks €301.20 · Bots €64.50 (38 runs) · Dreams €14.40 (1 dream) · Not linked €10.40',
+    );
+    expect(
+      screen.getByText('outside Shellie tasks, repos only'),
+    ).toBeInTheDocument();
+  });
+
+  it('says what each figure is made of behind an information button', async () => {
+    setup();
+    render(<CostScreen />);
+    await screen.findByRole('group', { name: 'Total by kind' });
+    for (const name of [
+      'What Total counts',
+      'What Requests counts',
+      'What Not priced counts',
+      'What Not linked to a task counts',
+      'What the kinds are',
+      'What the cost is',
+      'What the exports hold',
+    ])
+      expect(screen.getByRole('button', { name })).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'What the kinds are' }),
+    );
+    expect(screen.getByRole('note')).toHaveTextContent(/dream/i);
+    // One at a time: the next one opened closes this one.
+    await userEvent.click(
+      screen.getByRole('button', { name: 'What the exports hold' }),
+    );
+    expect(screen.getAllByRole('note')).toHaveLength(1);
+    expect(screen.getByRole('note')).toHaveTextContent(/OpenCode/);
+  });
+
   it('saves the summary and every request as CSV, and says where', async () => {
     const { a } = setup();
     render(<CostScreen />);
@@ -242,6 +286,17 @@ describe('CostScreen', () => {
           .filter((c) => c.channel === 'cost:saveCsv')
           .map((c) => c.args[1]),
       ).toEqual(['summary', 'requests']),
+    );
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Export work items' }),
+    );
+    await waitFor(() =>
+      expect(a.calls.filter((c) => c.channel === 'cost:saveCsv')).toHaveLength(
+        3,
+      ),
+    );
+    expect(a.calls.filter((c) => c.channel === 'cost:saveCsv')[2].args[1]).toBe(
+      'workItems',
     );
     const notice = useStore
       .getState()

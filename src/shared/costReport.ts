@@ -24,7 +24,7 @@ export const COST_KINDS: CostKind[] = [
   'other',
 ];
 export const COST_KIND_LABEL: Record<CostKind, string> = {
-  person: "People's tasks",
+  person: 'People’s tasks',
   bot: 'Bots',
   dream: 'Dreams',
   brain: 'Brain',

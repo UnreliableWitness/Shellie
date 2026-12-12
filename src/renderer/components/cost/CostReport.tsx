@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import type {
-  CostGroupBy,
-  CostReport as Report,
-  CostReportQuery,
-  CostReportRow,
+import {
+  COST_KIND_LABEL,
+  type CostExport,
+  type CostGroupBy,
+  type CostKindTotal,
+  type CostReport as Report,
+  type CostReportQuery,
+  type CostReportRow,
 } from '../../../shared/costReport';
 import { api, tryInvoke } from '../../api';
 import { eur } from '../../format';
@@ -12,6 +15,16 @@ import { useSprint } from '../../hooks/useSprint';
 import { activeConnection, useStore } from '../../store';
 import { track } from '../../telemetry';
 import { Band } from '../home/Band';
+import { InfoButton } from '../InfoButton';
+import {
+  COST_INFO,
+  EXPORTS_INFO,
+  KIND_INFO,
+  NOT_LINKED_INFO,
+  NOT_PRICED_INFO,
+  REQUESTS_INFO,
+  TOTAL_INFO,
+} from './costInfo';
 import { Empty, Failed, Loading } from '../ui/LoadState';
 
 type Period = 'week' | 'month' | 'lastMonth' | 'sprint' | 'dates';
@@ -74,6 +87,13 @@ function rangeOf(
     }
   }
 }
+
+/** A kind's runs or dreams, in words: "38 runs", "1 dream"; nothing for a kind that counts neither. */
+const countOf = (k: CostKindTotal): string => {
+  if (k.count === null) return '';
+  const word = k.kind === 'bot' ? 'run' : 'dream';
+  return ` (${k.count.toLocaleString('en-GB')} ${word}${k.count === 1 ? '' : 's'})`;
+};
 
 /** One row of the report and, opened, the rows under it. */
 function Row({
@@ -187,7 +207,7 @@ export function CostReport() {
       : []),
     ['dates', 'Dates'],
   ];
-  const exportCsv = async (kind: 'summary' | 'requests') => {
+  const exportCsv = async (kind: CostExport) => {
     if (!query) return;
     const saved = await tryInvoke(
       () => api().invoke('cost:saveCsv', query, kind),
@@ -224,6 +244,15 @@ export function CostReport() {
           >
             Export every request
           </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!rep}
+            onClick={() => void exportCsv('workItems')}
+          >
+            Export work items
+          </button>
+          <InfoButton label="What the exports hold">{EXPORTS_INFO}</InfoButton>
         </span>
       }
     >
@@ -298,7 +327,10 @@ export function CostReport() {
         <>
           <div className="cost-totals">
             <div>
-              <span className="cost-caps">Total</span>
+              <span className="cost-caps">
+                Total
+                <InfoButton label="What Total counts">{TOTAL_INFO}</InfoButton>
+              </span>
               <b>{eur(rep.totals.costEur)}</b>
               <span className="muted small">
                 {billableOnly
@@ -312,11 +344,21 @@ export function CostReport() {
               )}
             </div>
             <div>
-              <span className="cost-caps">Requests</span>
+              <span className="cost-caps">
+                Requests
+                <InfoButton label="What Requests counts">
+                  {REQUESTS_INFO}
+                </InfoButton>
+              </span>
               <b>{rep.totals.requests.toLocaleString('en-GB')}</b>
             </div>
             <div>
-              <span className="cost-caps">Not priced</span>
+              <span className="cost-caps">
+                Not priced
+                <InfoButton label="What Not priced counts">
+                  {NOT_PRICED_INFO}
+                </InfoButton>
+              </span>
               <b
                 className={rep.totals.unpriced.requests > 0 ? 'text-warn' : ''}
               >
@@ -333,13 +375,42 @@ export function CostReport() {
               )}
             </div>
             <div>
-              <span className="cost-caps">Not linked to a task</span>
+              <span className="cost-caps">
+                Not linked to a task
+                <InfoButton label="What Not linked to a task counts">
+                  {NOT_LINKED_INFO}
+                </InfoButton>
+              </span>
               <b>{eur(rep.totals.notLinkedEur)}</b>
               <span className="muted small">
-                outside Shellie tasks, repos only, dreams
+                outside Shellie tasks, repos only
               </span>
             </div>
           </div>
+          {rep.totals.kinds.length > 0 && (
+            <div className="cost-kinds" role="group" aria-label="Total by kind">
+              <span>
+                {rep.totals.kinds.map((k, i) => (
+                  <span key={k.kind}>
+                    {i > 0 && ' · '}
+                    <span className="cost-kind">
+                      <span className="muted">{COST_KIND_LABEL[k.kind]}</span>{' '}
+                      {eur(k.costEur)}
+                      <span className="muted">{countOf(k)}</span>
+                    </span>
+                  </span>
+                ))}
+              </span>
+              <InfoButton label="What the kinds are">
+                <p>The total above, split by who did the work.</p>
+                {rep.totals.kinds.map((k) => (
+                  <p key={k.kind}>
+                    <b>{COST_KIND_LABEL[k.kind]}</b>: {KIND_INFO[k.kind]}
+                  </p>
+                ))}
+              </InfoButton>
+            </div>
+          )}
           {/* Only when the period really has no task: no rows, and none hidden as own work. */}
           {rep.totals.notLinkedEur > 0 &&
             inTasksEur < 0.005 &&
@@ -369,6 +440,9 @@ export function CostReport() {
                   <th scope="col">Share</th>
                   <th scope="col" className="num">
                     Cost
+                    <InfoButton label="What the cost is">
+                      {COST_INFO}
+                    </InfoButton>
                   </th>
                 </tr>
               </thead>
