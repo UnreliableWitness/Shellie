@@ -640,6 +640,8 @@ export const useStore = create<Store>((set, get) => ({
         ? {
             label: 'Open setup',
             key: 'setup',
+            // Home's setup line says it for as long as it is true.
+            fades: true,
             run: () => get().go({ kind: 'settings', section: 'user-computer' }),
           }
         : undefined);
