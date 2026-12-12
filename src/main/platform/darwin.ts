@@ -2,6 +2,8 @@ import path from 'node:path';
 import type { Command, Platform } from './Platform';
 import { spawnDetached } from './spawnDetached';
 import { shellQuote } from './shellQuote';
+import { brewWay, npmWay, scriptWay } from './setupWays';
+import type { SetupWay } from '../../shared/setup';
 
 /**
  * APFS clonefile(2) on a folder clones the whole tree in one call: about 1 s for 70 000 files, where `cp -cR`
@@ -27,6 +29,9 @@ export function darwinPlatform(env: NodeJS.ProcessEnv): Platform {
     command: shell,
     args: ['-l', ...args],
   });
+  const toolCommand = (name: string, args: string[]): Command =>
+    login(['-c', [name, ...args].map(shellQuote).join(' ')]);
+
   return {
     shellLabel: path.basename(shell),
     interactiveShell: () => login([]),
@@ -68,6 +73,38 @@ export function darwinPlatform(env: NodeJS.ProcessEnv): Platform {
       ]),
     probeCommand: (name) =>
       login(['-c', `command -v ${name} && ${name} --version`]),
+    gitToolsProbe: () => ({ command: 'xcode-select', args: ['-p'] }),
+    installers: ['brew', 'npm'],
+    installWays: (check, has): SetupWay[] => {
+      const brew = (formula: string, cask = false) =>
+        has.brew ? [brewWay(formula, cask)] : [];
+      switch (check) {
+        case 'git':
+          return [
+            {
+              id: 'xcode',
+              label: "Apple's command line tools",
+              commandLine: 'xcode-select --install',
+              // It opens Apple's installer window and exits at once.
+              handsOff: true,
+            },
+          ];
+        case 'node':
+          return brew('node');
+        case 'claude':
+          return [
+            scriptWay('curl -fsSL https://claude.ai/install.sh | bash'),
+            ...brew('claude-code', true),
+          ];
+        case 'opencode':
+          return [...brew('opencode'), ...npmWay('opencode', has)];
+        case 'copilot':
+          return [...brew('copilot-cli', true), ...npmWay('copilot', has)];
+      }
+    },
+    setupStandIn: (text, fail) =>
+      `echo ${shellQuote(text)} && ${fail ? 'exit 1' : 'sleep 2'}`,
+    toolCommand,
     copilotCommand: () => login(['-c', 'exec copilot']),
     opencodeCommand: (base, args = [], prompt) =>
       login([

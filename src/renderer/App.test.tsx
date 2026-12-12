@@ -161,6 +161,27 @@ describe('App', () => {
     });
   });
 
+  it('marks a notice from main that leads somewhere as one that leaves by itself', async () => {
+    const { emit } = installFakeApi();
+    render(<App />);
+    await screen.findAllByRole('status');
+    emit('notice', {
+      level: 'error',
+      message: 'Setup stopped at npm ci.',
+      go: { kind: 'setup', taskId: 't1' },
+    });
+    emit('notice', {
+      level: 'warn',
+      message: 'The time could not be written.',
+      go: { kind: 'task', taskId: 't1' },
+    });
+    await screen.findByText('The time could not be written.');
+    expect(useStore.getState().notices.map((n) => n.action?.fades)).toEqual([
+      true,
+      true,
+    ]);
+  });
+
   it('opens the join screen for a join link, live or from a cold start', async () => {
     const { emit } = installFakeApi({
       'brain:pendingJoin': () => 'shellie://join?cold',
@@ -268,6 +289,7 @@ describe('first page', () => {
     tracker: null,
     brain: null,
     migrated: false,
+    setupDismissed: [],
   };
   const withOnboarding = (onboarding: typeof fresh) => async () => {
     const { defaultSettings } = await import('../shared/usage');
@@ -327,7 +349,7 @@ describe('first page', () => {
       name: 'Connect Azure DevOps',
     });
     expect(within(connect).getByLabelText('Done')).toBeInTheDocument();
-    const agents = screen.getByRole('region', { name: 'Agents' });
+    const agents = screen.getByRole('region', { name: 'This computer' });
     expect(within(agents).queryByLabelText('Done')).toBeNull();
     expect(within(agents).getByRole('button', { name: 'Open' })).toHaveClass(
       'btn-primary',

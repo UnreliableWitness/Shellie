@@ -11,6 +11,7 @@ const onboarding = (
     tracker: null,
     brain: null,
     migrated: false,
+    setupDismissed: [],
     ...o,
   },
 });
@@ -130,6 +131,10 @@ describe('after a step page', () => {
     });
 
   it('Continue goes to the next unfinished step page, else Home', () => {
+    expect(nextStep(steps({}), 'connect')).toEqual({
+      kind: 'computer',
+      from: 'get-started',
+    });
     expect(nextStep(steps({ agentsCheckedAt: 'x' }), 'agents')).toEqual({
       kind: 'connect',
       from: 'get-started',

@@ -40,6 +40,9 @@ export function BrainTab({
 }) {
   const go = useStore((s) => s.go);
   const notify = useStore((s) => s.notify);
+  const hasWorkItem = useStore(
+    (s) => !!s.tasks.find((x) => x.id === taskId)?.workItem,
+  );
   const about = useStore((s) => {
     const t = s.tasks.find((x) => x.id === taskId);
     return t?.workItem?.title || t?.name || 'this task';
@@ -224,7 +227,9 @@ export function BrainTab({
             <div className="brain-step-head">
               <h3 id="brain-step-read">2 · Read what applies</h3>
               <span className="muted small">
-                Picked from the work item's words. No AI used.
+                {hasWorkItem
+                  ? "Picked from the work item's words. No AI used."
+                  : "Picked from the task's name. No AI used."}
               </span>
             </div>
             {!searching &&

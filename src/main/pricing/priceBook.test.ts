@@ -6,7 +6,7 @@ import { nearestOfficial, ownRate, priceBook } from './priceBook';
 afterEach(() => priceBook.set({ own: [], usdToEur: 0.92 }));
 
 const fable = {
-  model: 'claude-fable-5-2',
+  model: 'claude-fable-5-9',
   inputPerM: 2,
   outputPerM: 10,
   cachedInputPerM: 0.2,
@@ -21,9 +21,9 @@ describe('priceBook', () => {
 
   it('adds a price the person set as their own rate, which prices that model', () => {
     priceBook.set({ own: [fable], usdToEur: 0.92 });
-    const r = selectRate(priceBook.rates(), 'claude-fable-5-2', 1000, false);
-    expect(r).toMatchObject({ id: 'own:claude-fable-5-2', inputPerM: 2 });
-    expect(ownRate(fable).label).toBe('claude-fable-5-2 (yours)');
+    const r = selectRate(priceBook.rates(), 'claude-fable-5-9', 1000, false);
+    expect(r).toMatchObject({ id: 'own:claude-fable-5-9', inputPerM: 2 });
+    expect(ownRate(fable).label).toBe('claude-fable-5-9 (yours)');
   });
 
   it('an official rate wins over an own price for a model it knows', () => {
@@ -46,7 +46,7 @@ describe('priceBook', () => {
         {
           rates: true,
           usdToEur: false,
-          models: ['claude-fable-5-2'],
+          models: ['claude-fable-5-9'],
           fromEur: 0.92,
         },
       ],
@@ -62,14 +62,14 @@ describe('priceBook', () => {
     off();
     expect(heard.mock.calls[0][0].models.sort()).toEqual([
       'b',
-      'claude-fable-5-2',
+      'claude-fable-5-9',
     ]);
   });
 });
 
 describe('nearestOfficial', () => {
   it('finds the official rate of the same family by dropping the last version part', () => {
-    const r = nearestOfficial('claude-fable-5-2');
+    const r = nearestOfficial('claude-fable-5-9');
     expect(r).not.toBeNull();
     expect(normalizeModel(r!.match[0]).startsWith('claude-fable-5')).toBe(true);
   });

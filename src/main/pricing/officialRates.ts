@@ -23,6 +23,20 @@ const r = (
 
 /** Source: https://platform.claude.com/docs/en/about-claude/pricing (2026-10-14). [input, cache hit, 5m cache write, output] */
 const ANTHROPIC: Rate[] = [
+  // Claude Fable 5.2 / Mythos 5.2: $8 / $40, cache hit $0.20, 5m write 1.25x input; fast mode $16 / $80 (prices as of 2026-11-03).
+  r(
+    'anthropic-fable-5-2',
+    'Claude Fable 5.2',
+    ['claude-fable-5-2', 'claude-mythos-5-2'],
+    [8, 0.2, 10, 40],
+  ),
+  r(
+    'anthropic-fable-5-2-fast',
+    'Claude Fable 5.2 (fast)',
+    ['claude-fable-5-2', 'claude-mythos-5-2'],
+    [16, 0.4, 20, 80],
+    { fast: true },
+  ),
   r(
     'anthropic-fable-5-1',
     'Claude Fable 5.1',

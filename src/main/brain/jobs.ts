@@ -529,6 +529,8 @@ export class BrainJobRunner {
     }
     // The brain stopped being ready during beforeJob (a pull brought skills newer than this Shellie): the job waits.
     let heldBack = false;
+    // The agent was started: from here the folder can hold its work.
+    let agentRan = false;
     try {
       job.status = 'running';
       job.startedAt = this.now().toISOString();
@@ -542,8 +544,10 @@ export class BrainJobRunner {
         const input = await d.promptFor?.(job);
         if (input === null) {
           // Nothing for the agent to do: nothing changed, so there is nothing to commit.
-          job.result = 'Nothing to re-evaluate';
+          job.result =
+            job.kind === 'tidy' ? 'Nothing to tidy' : 'Nothing to re-evaluate';
         } else {
+          agentRan = true;
           await this.runSkill(
             brainId,
             dir,
@@ -575,6 +579,17 @@ export class BrainJobRunner {
       } else {
         job.status = 'failed';
         job.error = errorMessage(e);
+        // A tidy runs unattended and what it changes can be taken back: half a tidy would instead be committed
+        // by the next job as a hand edit, with no Take back.
+        if (job.kind === 'tidy' && agentRan)
+          await d
+            .discard?.(brainId)
+            .catch((err: unknown) =>
+              console.error(
+                '[brain] a failed tidy’s output could not be put back',
+                err,
+              ),
+            );
       }
     } finally {
       l.stop = null;

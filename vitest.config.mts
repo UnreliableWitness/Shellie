@@ -1,6 +1,11 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
+// The Windows CI runner now and then stands still for a minute (2026-11-06, 2026-12-07, 2026-12-09: no test file
+// ended for three minutes, and a 0.8 s test without git timed out at 60 s). One more try there; the report marks a
+// test that needed it, and a test that is really broken fails twice.
+const retry = process.platform === 'win32' && process.env.CI ? 1 : 0;
+
 export default defineConfig({
   test: {
     passWithNoTests: true,
@@ -22,6 +27,7 @@ export default defineConfig({
           // so are the hooks that build their repos (a scaffold is five git calls), which kept vitest's 10 s default
           testTimeout: process.platform === 'win32' ? 60000 : 20000,
           hookTimeout: process.platform === 'win32' ? 60000 : 20000,
+          retry,
           // No background git maintenance in test repos: once a repo has 100 loose objects a commit starts one, which
           // writes into .git/objects/pack while the test removes the folder (ENOTEMPTY in afterEach).
           env: {
@@ -40,6 +46,7 @@ export default defineConfig({
           environment: 'jsdom',
           include: ['src/renderer/**/*.test.{ts,tsx}'],
           setupFiles: ['src/renderer/test-setup.ts'],
+          retry,
           // waitFor allows 5 s per check (test-setup.ts), so a test with a few checks needs more than the default 5 s
           testTimeout: 20000,
         },
@@ -51,6 +58,7 @@ export default defineConfig({
           environment: 'jsdom',
           include: ['reader/site/**/*.test.{ts,tsx}'],
           setupFiles: ['reader/site/test-setup.ts'],
+          retry,
           testTimeout: 20000,
         },
       },

@@ -543,6 +543,8 @@ export type Notice = {
     run: () => void;
     /** What the button leads to (e.g. `setup:<task>`): notices with the same words for other targets stay apart. */
     key?: string;
+    /** What the notice says also stands somewhere lasting (Home's Needs you, the setup list): it leaves by itself after half a minute instead of staying over the page's own buttons. */
+    fades?: boolean;
   };
   /** The raw text behind a plain-words message, shown behind Details. */
   details?: string;

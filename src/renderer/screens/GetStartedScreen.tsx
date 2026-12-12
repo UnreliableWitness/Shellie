@@ -1,22 +1,20 @@
 import { useEffect, useState } from 'react';
-import {
-  AGENT_IDS,
-  AGENT_LABELS,
-  type AgentsDetected,
-} from '../../shared/agents';
+import { AGENT_LABELS, type AgentsDetected } from '../../shared/agents';
 import { BRAIN_AGENT_LABELS, type BrainView } from '../../shared/brain';
+import { summarize, type SetupReport } from '../../shared/setup';
 import type { DefaultTerminals } from '../../shared/terminals';
 import { api, saveSettings, tryInvoke } from '../api';
 import { pretick } from '../agentsPretick';
 import { defaultBrainAgent } from '../brainAgent';
-import { MindMark } from '../components/ui';
+import { ALL_HERE, fixText, unsureText } from '../components/setup/setupWords';
+import { useSetup } from '../components/setup/useSetup';
 import type { OnboardingStep } from '../components/ui/StepStrip';
 import { useActiveBrains } from '../hooks/useBrains';
 import { stepsFrom } from '../onboardingState';
 import { useStore } from '../store';
 import { track } from '../telemetry';
 
-// The art is picked later (tools/art/prompts.md); until the file exists the box shows the app icon.
+// The art is picked later (tools/art/prompts.md); until the file exists there is no art box.
 const ART = Object.values(
   import.meta.glob<string>('../../../assets/art/get-started.jpg', {
     eager: true,
@@ -30,30 +28,28 @@ const list = (items: string[]) =>
     ? (items[0] ?? '')
     : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 
-/** Card 1's line: what was found and which tabs a new task opens. */
-function agentsLine(
-  detected: AgentsDetected | null,
-  tabs: DefaultTerminals | undefined,
-): string {
-  const found = detected
-    ? AGENT_IDS.filter((id) => detected.agents[id].found).map((id) => {
-        const v = detected.agents[id].version;
-        return v ? `${AGENT_LABELS[id]} ${v}` : AGENT_LABELS[id];
-      })
-    : [];
-  const foundText = !detected
-    ? ''
-    : found.length
-      ? `Found ${list(found)} on this machine. `
-      : 'No agent CLI found on this machine. ';
-  if (!tabs) return foundText.trim();
+/** The tabs a new task opens, in a sentence. */
+function tabsLine(tabs: DefaultTerminals): string {
   const open = [
     ...(['claude', 'opencode', 'copilot'] as const)
       .filter((id) => tabs[id])
       .map((id) => AGENT_LABELS[id]),
     ...(tabs.shell ? ['a shell'] : []),
   ];
-  return `${foundText}New tasks open ${open.length ? list(open) : 'no tabs'}.`;
+  return `New tasks open ${open.length ? list(open) : 'no tabs'}.`;
+}
+
+/** Card 1's line: what this computer is missing, or that all is here and which tabs a new task opens. */
+function computerLine(
+  report: SetupReport | null,
+  tabs: DefaultTerminals | undefined,
+): string {
+  if (!report)
+    return 'See what Shellie needs on this computer and pick the tabs a new task opens.';
+  const s = summarize(report);
+  if (s.kind === 'fix') return fixText(report, s.ids);
+  if (s.kind === 'unsure') return unsureText(report, s.ids);
+  return tabs ? `${ALL_HERE} ${tabsLine(tabs)}` : ALL_HERE;
 }
 
 type BrainAction = 'open' | 'connect' | 'create';
@@ -97,7 +93,7 @@ function useStepActions(brains: BrainView[]) {
   const notify = useStore((s) => s.notify);
   const connections = useStore((s) => s.connections);
   return {
-    agents: () => go({ kind: 'agents', from: 'get-started' }),
+    agents: () => go({ kind: 'computer', from: 'get-started' }),
     connect: () => go({ kind: 'connect', from: 'get-started' }),
     repository: async () => {
       const folder = await tryInvoke(
@@ -118,7 +114,7 @@ function useStepActions(brains: BrainView[]) {
 }
 
 const TITLES: Record<OnboardingStep, string> = {
-  agents: 'Agents',
+  agents: 'This computer',
   connect: 'Connect Azure DevOps',
   repository: 'Add a repository',
   brain: 'A brain for your project',
@@ -139,10 +135,11 @@ export function StepCards({ band }: { band?: boolean }) {
   const steps = stepsFrom({ settings, connections, repos, brains });
   const actions = useStepActions(brains);
   const [detected, setDetected] = useState<AgentsDetected | null>(null);
+  const setup = useSetup({ run: false });
   const agentsDone = steps.agents === 'done';
   const skipped = settings?.onboarding.brain === 'none';
 
-  // The cached detection, also before Agents is done: card 1 then names what was found and the tabs it will tick.
+  // The cached detection: before the first step is done card 1 names the tabs it will tick; card 4 the brain's agent.
   useEffect(() => {
     if (band) return;
     let live = true;
@@ -158,11 +155,14 @@ export function StepCards({ band }: { band?: boolean }) {
   }, [band]);
 
   const text: Record<OnboardingStep, React.ReactNode> = {
-    agents: agentsDone
-      ? agentsLine(detected, settings?.defaultTerminals)
-      : detected
-        ? agentsLine(detected, pretick(detected))
-        : 'See which agent CLIs are installed and pick the tabs a new task opens.',
+    agents: computerLine(
+      setup.report,
+      agentsDone
+        ? settings?.defaultTerminals
+        : detected
+          ? pretick(detected)
+          : undefined,
+    ),
     connect:
       steps.connect === 'done' && connections.length
         ? `Connected to ${list(connections.map((c) => `${c.name}/${c.project}`))}.`
@@ -269,13 +269,11 @@ export async function dismissOnboarding(
 
 function Art() {
   const [failed, setFailed] = useState(false);
+  // No art yet (or it would not load): no box. An empty frame with a small icon read as something missing.
+  if (!ART || failed) return null;
   return (
     <div className="get-started-art">
-      {ART && !failed ? (
-        <img src={ART} alt="" onError={() => setFailed(true)} />
-      ) : (
-        <MindMark size={64} />
-      )}
+      <img src={ART} alt="" onError={() => setFailed(true)} />
     </div>
   );
 }

@@ -117,6 +117,15 @@ describe('AttentionHub', () => {
     expect(Object.keys(h.snapshot())).toEqual(['s1']);
   });
 
+  it('ignores a terminal no task or brain owns (the setup terminal)', () => {
+    const h = hub();
+    h.data('setup-fix', BEL);
+    expect(h.signal('setup-fix', { state: 'blocked' })).toBe(false);
+    h.exit('setup-fix');
+    expect(h.snapshot()).toEqual({});
+    expect(shown).toEqual([]);
+  });
+
   it('passes each program status on', () => {
     const h = hub();
     h.data('c1', `${ESC}]7501;state=working:app=claude-code${BEL}`);

@@ -91,10 +91,45 @@ describe('BrainScreen', () => {
     setup();
     render(<BrainScreen brainId="b1" />);
     expect(await screen.findByText('Acme')).toBeInTheDocument();
-    expect(screen.getByText(/2 findings/)).toBeInTheDocument();
+    expect(screen.getByText('Needs you · 1')).toBeInTheDocument();
     expect(screen.getByLabelText('Note for the agent')).toBeInTheDocument();
     expect(screen.getByText(/3 uncaptured/)).toBeInTheDocument();
     expect(screen.getByText(/12 pages/)).toBeInTheDocument();
+  });
+
+  it('says the project beside the name only when it is another name', async () => {
+    setup();
+    const { unmount } = render(<BrainScreen brainId="b1" />);
+    const head = (await screen.findByRole('heading', { name: 'Acme' }))
+      .parentElement as HTMLElement;
+    expect(within(head).getByText('Shellie')).toBeInTheDocument();
+    unmount();
+    setup(brainView({ name: 'shellie' }));
+    render(<BrainScreen brainId="b1" />);
+    const same = (await screen.findByRole('heading', { name: 'shellie' }))
+      .parentElement as HTMLElement;
+    expect(within(same).queryByText('Shellie')).toBeNull();
+  });
+
+  it('offers questions to start from on an empty Ask view, put in the box and not sent', async () => {
+    const a = setup();
+    render(<BrainScreen brainId="b1" />);
+    await userEvent.click(await screen.findByRole('tab', { name: 'Ask' }));
+    await userEvent.click(
+      screen.getByRole('button', { name: 'What has been decided so far?' }),
+    );
+    expect(
+      screen.getByRole('textbox', { name: 'Question for the brain' }),
+    ).toHaveValue('What has been decided so far?');
+    expect(a.calls.some((c) => c.channel === 'brain:ask')).toBe(false);
+    expect(
+      screen.getByRole('button', { name: 'What is in scope and what is not?' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', {
+        name: 'What changed in the last two weeks?',
+      }),
+    ).toBeInTheDocument();
   });
 
   it('a brain that cannot be read says so, with Try again, never Loading for good', async () => {
@@ -463,26 +498,17 @@ describe('BrainScreen', () => {
     expect(names(a)).not.toContain('brain:terminal');
   });
 
-  it('Resolve in terminal sends a resolve prompt', async () => {
+  it('no finding offers a terminal: what Shellie tidies is listed in plain words', async () => {
     const a = setup();
     render(<BrainScreen brainId="b1" />);
     await openAdd();
-    const [first] = await screen.findAllByRole('button', {
-      name: /Resolve in terminal/,
-    });
-    await userEvent.click(first);
-    await waitFor(() =>
-      expect(a.calls).toContainEqual({
-        channel: 'brain:terminal',
-        args: [
-          'b1',
-          null,
-          'resolve: broken-link on wiki/a.md: ../sources/gone.md does not exist',
-        ],
-      }),
-    );
-    expect(await screen.findByTestId('terminal')).toBeInTheDocument();
-    expect(names(a)).not.toContain('terminals:write');
+    expect(
+      await screen.findByText(/1 small thing Shellie can fix/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Resolve in terminal/ }),
+    ).not.toBeInTheDocument();
+    expect(names(a)).not.toContain('brain:terminal');
   });
 
   it('shows the cap pause in What runs by itself and resumes the queue', async () => {

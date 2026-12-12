@@ -27,7 +27,11 @@ export async function withTimeout<T>(
   }
 }
 
-/** `fn` over `items` with at most `limit` calls running at once; the results in the order of `items`. */
+/**
+ * `fn` over `items` with at most `limit` calls running at once; the results in the order of `items`. When a call
+ * fails no new one starts, and the first failure is thrown once the calls already running have ended: the caller
+ * can clean up after it without a call still at work (a file still being copied into the folder it removes).
+ */
 export async function mapLimit<T, R>(
   items: readonly T[],
   limit: number,
@@ -35,14 +39,22 @@ export async function mapLimit<T, R>(
 ): Promise<R[]> {
   const out: R[] = Array.from({ length: items.length });
   let next = 0;
+  let failed = false;
+  let failure: unknown;
   const worker = async () => {
-    while (next < items.length) {
+    while (!failed && next < items.length) {
       const i = next++;
-      out[i] = await fn(items[i]!);
+      try {
+        out[i] = await fn(items[i]!);
+      } catch (e) {
+        if (!failed) failure = e;
+        failed = true;
+      }
     }
   };
   await Promise.all(
     Array.from({ length: Math.min(limit, items.length) }, worker),
   );
+  if (failed) throw failure;
   return out;
 }

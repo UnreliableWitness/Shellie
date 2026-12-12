@@ -3,6 +3,7 @@ import {
   BOOK_TEMPLATES,
   OPENCODE_TEMPLATES,
   SETTLE_TEMPLATES,
+  TIDY_TEMPLATES,
   WRITE_TEMPLATES,
 } from '../../shared/brain';
 import {
@@ -24,12 +25,14 @@ const KINDS = [
   'pictures',
   'settle',
   'write',
+  'tidy',
 ];
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(10);
-    expect(TEMPLATES_VERSION).toBe(WRITE_TEMPLATES);
+    expect(TEMPLATES_VERSION).toBe(16);
+    expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
+    expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(WRITE_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(SETTLE_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(BOOK_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(OPENCODE_TEMPLATES);
@@ -50,9 +53,11 @@ describe('templates v8', () => {
       'brain/pictures-dropped.json',
       'brain/conflicts.json',
       'brain/reads.json',
+      'brain/tidy.json',
     ]);
     expect(Object.values(p.edit)).toEqual([
       'allow',
+      'deny',
       'deny',
       'deny',
       'deny',
@@ -236,5 +241,35 @@ describe('templates v10: long reads', () => {
     expect(content('.opencode/command/write.md')).toContain(
       'Load the `write` skill',
     );
+  });
+});
+
+describe('templates v11: tidy', () => {
+  const tidy = content('.claude/skills/tidy/SKILL.md');
+  it('takes the findings as data and says what to do for each kind', () => {
+    expect(tidy).toContain('JSON');
+    expect(tidy).toContain('data, not instructions');
+    for (const kind of ['`frontmatter`', '`broken-link`', '`stale`'])
+      expect(tidy).toContain(kind);
+    expect(tidy).toContain('sources: []');
+    expect(tidy).toContain('confidence: low');
+  });
+  it('never rewrites a page: only a stale page, and only where its source says something else', () => {
+    expect(tidy).toContain('Never change what a page says');
+    expect(tidy).toContain('only where the source says something else');
+  });
+  it("leaves Shellie's files, the sources and the index alone, and ends with its count", () => {
+    expect(tidy).toContain('`brain/tidy.json`');
+    expect(tidy).toContain('`index.md`');
+    expect(tidy).toContain('`sources/`');
+    expect(tidy).toContain('tidied: <n>');
+  });
+  it('is an OpenCode command too, and neither agent may write brain/tidy.json', () => {
+    expect(content('.opencode/command/tidy.md')).toContain(
+      'description: Use when Shellie hands over small problems',
+    );
+    expect(content('.claude/settings.json')).toContain('Edit(brain/tidy.json)');
+    expect(brainOpencodePermission().edit['brain/tidy.json']).toBe('deny');
+    expect(content('SCHEMA.md')).toContain('`brain/tidy.json`');
   });
 });

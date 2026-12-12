@@ -323,6 +323,11 @@ describe('mergeServer', () => {
         'brain/reads.json',
         JSON.stringify({ reads: {} }, null, 2) + '\n',
       );
+      await write(
+        dir,
+        'brain/tidy.json',
+        JSON.stringify({ version: 1, findings: {} }, null, 2) + '\n',
+      );
     };
     await seedFiles(a);
     await commit(a, 'Brain: seed files');
@@ -388,6 +393,21 @@ describe('mergeServer', () => {
           2,
         ) + '\n',
       );
+      await write(
+        dir,
+        'brain/tidy.json',
+        JSON.stringify(
+          {
+            version: 1,
+            findings: {
+              [`f${who}`]: { attempts: 1 },
+              both: { attempts: who === 'A' ? 2 : 1 },
+            },
+          },
+          null,
+          2,
+        ) + '\n',
+      );
       await commit(dir, 'Brain: sync');
     };
     await side(a, 'A', '2026-11-13T09:00:00Z');
@@ -406,6 +426,11 @@ describe('mergeServer', () => {
       'sources/B.md',
     ]);
     expect(state.lastLintAt).toBe('2026-11-12T00:00:00Z');
+    expect((await json(a, 'brain/tidy.json')).findings).toEqual({
+      fA: { attempts: 1 },
+      fB: { attempts: 1 },
+      both: { attempts: 2 },
+    });
     const conflicts = await json(a, 'brain/conflicts.json');
     expect(Object.keys(conflicts.conflicts as object).sort()).toEqual([
       'cA',

@@ -4,6 +4,8 @@ export type AgentProbe = {
   found: boolean;
   version: string | null;
   path: string | null;
+  /** Not found because the probe timed out or could not run before printing a path: it may still be there. */
+  timedOut?: boolean;
 };
 
 export type AgentsDetected = {

@@ -3,6 +3,7 @@
  * housekeeping commits (the index, merges, shared facts, verified stamps) and job commits that touched no page are
  * left out.
  */
+import { TIDY_TAKEN_BACK_MESSAGE } from './takeBack';
 import {
   ACTIVITY_PAGES,
   type BrainActivityEntry,
@@ -86,10 +87,12 @@ function kindOf(subject: string, pages: boolean, sources: boolean): Kinded {
         subject: job.source ? baseName(job.source) : null,
       };
     if (job.kind === 'digest') return { kind: 'digest', subject: null };
+    if (job.kind === 'tidy') return { kind: 'fixed', subject: null };
     if (job.kind === 'sync' || job.kind === 'lint')
       return { kind: 'tidied', subject: null };
     return { kind: 'changed', subject: null };
   }
+  if (s === TIDY_TAKEN_BACK_MESSAGE) return { kind: 'tookback', subject: null };
   if (s === BOT_RUNNERS_MESSAGE || s === BOT_KEEPER_MESSAGE) return null;
   if (s.startsWith(BOT_COMMIT_PREFIX))
     return { kind: 'bot', subject: s.slice(BOT_COMMIT_PREFIX.length) };

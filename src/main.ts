@@ -47,7 +47,7 @@ import { capturedSessionIds } from './main/brain/state';
 import { BrainStore } from './main/brain/BrainStore';
 import { BrainJobRunner, brainJobEnv } from './main/brain/jobs';
 import { BrainAsks, type BrainRunDeps } from './main/brain/ask';
-import { brainCostSince, ledgerToday } from './main/brain/health';
+import { brainCostSince, ledgerToday, ownFindings } from './main/brain/health';
 import { jobTelemetry } from './main/brain/brainTelemetry';
 import { broadcastEvent, jobEvents } from './main/brain/brainEvents';
 import { createRasterizer } from './main/brain/convert/raster';
@@ -55,6 +55,8 @@ import { createBookHooks } from './main/brain/bookPass';
 import { createReadsHooks } from './main/brain/readsHooks';
 import { saveConflicts } from './main/brain/conflicts';
 import { createSettleHooks } from './main/brain/settleHooks';
+import { createTidyHooks } from './main/brain/tidyHooks';
+import { saveTidy } from './main/brain/tidy';
 import { createPictureHooks } from './main/brain/pictures';
 import { BrainHomeStore } from './main/brain/share/BrainHomeStore';
 import { BrainSync } from './main/brain/share/BrainSync';
@@ -201,6 +203,8 @@ import {
   stopHostWhenIdle,
 } from './main/terminalHost/quit';
 import { reattach } from './main/terminalHost/reattach';
+import { setupFake } from './main/setup/fake';
+import { isSetupTerminal, SETUP_TERMINAL_ID } from './main/setup/SetupFixes';
 import {
   takeBackUsagePort,
   takeBackUsagePortOnConnect,
@@ -392,6 +396,8 @@ const windowIcon = process.platform === 'darwin' ? undefined : icon;
 
 let mainWindow: BrowserWindow | null = null;
 let splashWin: BrowserWindow | null = null;
+/** How long after the window shows the launch setup check starts. */
+const SETUP_CHECK_DELAY_MS = 20_000;
 /** True until the main window is revealed (stays true after a boot failure). */
 let booting = true;
 /**
@@ -1358,6 +1364,14 @@ async function boot(): Promise<void> {
       runner: () => brainRunner,
       changed: (brainId) => broadcast('brain:changed', { brainId }),
     });
+    // Tidies: the fixable findings as the job's prompt, a run counted for those it left, and the pass that queues one.
+    const tidyHooks = createTidyHooks({
+      brains,
+      runner: () => brainRunner,
+      findings: (b) => ownFindings(b.path),
+      update: (dir, change) => saveTidy(git, dir, change),
+      changed: (brainId) => broadcast('brain:changed', { brainId }),
+    });
     // Long reads: the write job's prompt and record, and the automatic write when the brain has it on.
     const readsHooks = createReadsHooks({
       brains,
@@ -1456,7 +1470,9 @@ async function boot(): Promise<void> {
           ? settleHooks.promptFor(j)
           : j.kind === 'write'
             ? readsHooks.promptFor(j)
-            : pictureHooks.promptFor(j),
+            : j.kind === 'tidy'
+              ? tidyHooks.promptFor(j)
+              : pictureHooks.promptFor(j),
       afterJob: (j) => {
         pictureHooks.afterJob(j);
         bookHooks.afterJob(j);
@@ -1464,6 +1480,9 @@ async function boot(): Promise<void> {
         void settleHooks
           .afterJob(j)
           .catch((err) => console.error('[brain] settle record', err));
+        void tidyHooks
+          .afterJob(j)
+          .catch((err) => console.error('[brain] tidy record', err));
         runnerEvents.ended(j);
       },
       onChange: (brainId, jobs) => {
@@ -1690,6 +1709,11 @@ async function boot(): Promise<void> {
       dreams: dreamApi,
       bots: botApi.handlers,
       opencodeModelsRead: (m) => dreamModels.seen(m),
+      setupFake: setupFake({
+        packaged: app.isPackaged,
+        env: process.env,
+        platform,
+      }),
       pulseReady: (f, snapshot) => {
         pulseLastRefreshAt = f;
         pulseSnapshot = snapshot;
@@ -2045,7 +2069,8 @@ async function boot(): Promise<void> {
     await reattach({
       client: terminalHost,
       terminals,
-      // Open tabs and brain terminals; a closed tab is not running.
+      // Open tabs and brain terminals; a closed tab is not running. Neither lists the setup terminal: a fix never outlives
+      // the app that ran it.
       claimed: (id) =>
         store.state.tasks.some((t) => t.terminals.some((d) => d.id === id)) ||
         brains.list().some((b) => b.terminal?.id === id),
@@ -2131,6 +2156,8 @@ async function boot(): Promise<void> {
         bookPassRunning: bookHooks.passRunning,
         readsPass: readsHooks.readsPass,
         readsPassRunning: readsHooks.passRunning,
+        tidyPass: tidyHooks.tidyPass,
+        tidyPassRunning: tidyHooks.passRunning,
         automatic: (id) => {
           const b = brains.get(id);
           return !!b && isAutomatic(b, installIdHere);
@@ -2254,6 +2281,12 @@ async function boot(): Promise<void> {
     revealMain(win);
     booting = false;
     splashWin = null;
+    // Each probe spawns a process (PowerShell on Windows), which stalls the app, so the check waits until it is quiet.
+    setTimeout(() => {
+      void handlers['setup:check']().catch((e: unknown) =>
+        console.error('[setup] the check at launch failed', e),
+      );
+    }, SETUP_CHECK_DELAY_MS);
     void reporter.fadeOut().then(() => reporter.close());
     telemetry.event(
       'app.started',
@@ -2485,6 +2518,8 @@ async function askAboutTerminals(running: number): Promise<'keep' | 'stop'> {
 /** Ends the terminals as decided: handed to the terminal host (they keep running), or killed and waited for. */
 function endTerminals(decision: 'keep' | 'stop'): Promise<unknown> | null {
   if (decision === 'keep') {
+    // A setup fix is never handed over: it ends with the app.
+    void terminals.kill(SETUP_TERMINAL_ID);
     if (quitHooks) return quitHooks.handOver();
     terminals.detachAll();
     return null;
@@ -2506,7 +2541,7 @@ const quitFlow = createQuitFlow({
     // Nothing runs while booting (or on a Squirrel event quit), so nothing is asked then.
     const running = terminals
       .ids()
-      .filter((id) => terminals.isRunning(id)).length;
+      .filter((id) => !isSetupTerminal(id) && terminals.isRunning(id)).length;
     const setting = quitHooks?.setting() ?? 'stop';
     return { action: quitAction({ setting, running, updateRestart }), running };
   },

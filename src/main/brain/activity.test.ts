@@ -110,6 +110,23 @@ describe('brainActivity', () => {
     expect((await lines())[0]).toBe('Anna changed the triage bot');
   });
 
+  it('a tidy and its take back are told; the tidy record is housekeeping', async () => {
+    await commit('Brain: tidy', { 'wiki/a.md': '---\ntitle: A\n---\n# A' });
+    await commit('Brain: tidy record', { 'brain/tidy.json': '{}' });
+    await commit('Brain: tidy taken back', { 'wiki/a.md': '# A' }, anna);
+    // A tidy that changed no page has nothing to tell, and nothing to take back.
+    await commit('Brain: tidy', { 'log.md': '# Log\n- tidy' });
+    const [back, tidy, ...rest] = await brainActivity(git, dir, {
+      installId: 'me',
+    });
+    expect([back.kind, tidy.kind]).toEqual(['tookback', 'fixed']);
+    expect(rest.every((e) => e.kind !== 'changed')).toBe(true);
+    expect((await lines()).slice(0, 2)).toEqual([
+      'Anna took a tidy back [wiki/a.md]',
+      'You fixed small things in the wiki [+wiki/a.md]',
+    ]);
+  });
+
   it('counts every commit of a local brain as this person', async () => {
     await commit('Brain: add source a.md', { 'sources/a.md': 'a' }, anna);
     expect((await lines(null))[0]).toBe('You added a.md');

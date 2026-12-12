@@ -27,6 +27,19 @@ const setup = (o: { kind?: TerminalKind; output: string; runMs: number }) => {
 };
 
 describe('TerminalFailures', () => {
+  it('does not diagnose a terminal no task or brain owns (the setup terminal)', () => {
+    const r = recorder();
+    const failures = new TerminalFailures({
+      buffer: () => 'command not found',
+      runMs: () => 100,
+      kindOf: () => undefined,
+      telemetry: r.telemetry,
+    });
+    expect(failures.exit('setup-fix', 127)).toBeNull();
+    expect(failures.get('setup-fix')).toBeNull();
+    expect(r.events).toEqual([]);
+  });
+
   it('diagnoses an early agent exit, keeps it for the tab and sends terminal.failed without the output (#109)', () => {
     const { failures, events } = setup({
       output:

@@ -79,7 +79,7 @@ function makePriceBook() {
 export const priceBook = makePriceBook();
 
 /**
- * The official rate of the same family as a model without one ("claude-fable-5-2" → the newest "claude-fable-5…"),
+ * The official rate of the same family as a model without one ("claude-fable-5-9" → the newest "claude-fable-5…"),
  * for the "Same as …" shortcut; null when no official model shares its name without the last version part.
  */
 export function nearestOfficial(model: string): Rate | null {
@@ -103,3 +103,12 @@ export function nearestOfficial(model: string): Rate | null {
     )[0] ?? null
   );
 }
+
+/** The own prices without those for a model the official rates know: there the official rate applies, so the own one only misleads. */
+export const withoutCovered = (own: OwnPrice[]): OwnPrice[] =>
+  own.filter(
+    (p) =>
+      !OFFICIAL_RATES.some((r) =>
+        r.match.some((m) => normalizeModel(m) === normalizeModel(p.model)),
+      ),
+  );

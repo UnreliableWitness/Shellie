@@ -15,6 +15,7 @@ export const brainView = (over: Partial<BrainView> = {}): BrainView => ({
     syncAfterRefresh: false,
     weeklyDigest: false,
     writeLongReads: false,
+    tidyByItself: true,
     sendToPhone: false,
     dailyTokenCap: 500_000,
     openBrainTerminalOnStart: false,
@@ -52,13 +53,19 @@ export const brainView = (over: Partial<BrainView> = {}): BrainView => ({
       ],
     },
     stateError: null,
+    tidy: {
+      fixable: [
+        {
+          kind: 'broken-link',
+          page: 'wiki/a.md',
+          detail: '../sources/gone.md does not exist',
+          at: '2026-11-02T10:00:00.000Z',
+        },
+      ],
+      setAside: [],
+      last: null,
+    },
     findings: [
-      {
-        kind: 'broken-link',
-        page: 'wiki/a.md',
-        detail: '../sources/gone.md does not exist',
-        at: '2026-11-02T10:00:00.000Z',
-      },
       {
         kind: 'contradiction',
         page: 'wiki/b.md',

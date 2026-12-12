@@ -10,6 +10,7 @@ import { plural } from '../../../shared/text';
 import { api } from '../../api';
 import { useStore } from '../../store';
 import { MarkdownView } from '../docs/MarkdownView';
+import { bodyWithoutLead, writtenSummary } from './pageBody';
 import { trackBrain } from './brainActions';
 import { PageTags } from './PageCards';
 import { PageRail, type RailHeading } from './PageRail';
@@ -110,7 +111,8 @@ export function BrainPage({
       return;
     }
     const el = body.current?.querySelector(`[id="${CSS.escape(anchor)}"]`);
-    el?.scrollIntoView?.({ block: 'start' });
+    // A place that is not in the body (the title, which the header shows) is the top of the page.
+    (el ?? bar.current)?.scrollIntoView?.({ block: 'start' });
   }, [text, anchor, path]);
 
   // The outline is read from the rendered body: the heading ids are the ones MarkdownView gave them.
@@ -197,7 +199,14 @@ export function BrainPage({
           <MarkdownView
             asset={asset}
             path={path}
-            text={stripFrontmatter(text)}
+            // The header above shows the title and the summary: the body does not say them again.
+            text={bodyWithoutLead(
+              stripFrontmatter(text),
+              row && {
+                title: row.title,
+                summary: writtenSummary(text, row.summary),
+              },
+            )}
             onOpenDoc={onOpen}
             onOpenFile={openFile}
             // The Read view of a wiki page shows the pictures its text cites; sources and the chips layout do not.

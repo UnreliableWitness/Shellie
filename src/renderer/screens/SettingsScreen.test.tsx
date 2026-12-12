@@ -514,6 +514,7 @@ describe('SettingsScreen', () => {
         tracker: null,
         brain: null,
         migrated: false,
+        setupDismissed: [],
       },
       defaultTerminals: {
         claude: true,
@@ -577,6 +578,7 @@ describe('SettingsScreen', () => {
         tracker: null,
         brain: null,
         migrated: false,
+        setupDismissed: [],
       },
       defaultTerminals: {
         claude: true,
@@ -620,6 +622,7 @@ describe('SettingsScreen', () => {
         tracker: null,
         brain: null,
         migrated: false,
+        setupDismissed: [],
       },
       defaultTerminals: {
         claude: true,
@@ -684,6 +687,7 @@ describe('SettingsScreen', () => {
         tracker: null,
         brain: null,
         migrated: false,
+        setupDismissed: [],
       },
       defaultTerminals: {
         claude: true,

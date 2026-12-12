@@ -244,12 +244,13 @@ describe('TerminalHostClient', () => {
     const h: ReturnType<typeof inProcessTerminalHost> = inProcessTerminalHost(
       dir,
       {
-        // A slow runtime copy, then a host that listens a moment after the launch returned.
+        // A slow runtime copy, then a host that listens a moment after the launch returned. The copy takes longer
+        // than the wait, and the wait leaves the host seconds to listen: 250 ms was too little on a loaded runner.
         launch: async () => {
-          await new Promise((r) => setTimeout(r, 500));
+          await new Promise((r) => setTimeout(r, 1200));
           setTimeout(() => void h.start(), 50);
         },
-        connectTimeoutMs: 300,
+        connectTimeoutMs: 1000,
         onStartTimeout: () => timeouts++,
       },
     );

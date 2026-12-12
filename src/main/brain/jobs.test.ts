@@ -83,13 +83,19 @@ function runner(over: Partial<BrainJobDeps> = {}) {
   return r;
 }
 
+// More than waitFor's 1 s: 55 jobs in a row (each takes and frees the brain's lock) passed it on a loaded CI runner.
 const idle = (r: BrainJobRunner, id: string) =>
-  vi.waitFor(() => {
-    expect(r.running(id)).toBe(false);
-    expect(
-      r.jobs(id).every((j) => j.status !== 'queued' && j.status !== 'running'),
-    ).toBe(true);
-  });
+  vi.waitFor(
+    () => {
+      expect(r.running(id)).toBe(false);
+      expect(
+        r
+          .jobs(id)
+          .every((j) => j.status !== 'queued' && j.status !== 'running'),
+      ).toBe(true);
+    },
+    { timeout: 15_000 },
+  );
 
 beforeEach(async () => {
   dirs = { b1: await mk('1'), b2: await mk('2') };
@@ -1113,6 +1119,40 @@ describe('stopJob', () => {
     // Stopped already, or done: nothing more to stop.
     expect(r.stopJob('b', waiting.id)).toBe(false);
     expect(r.stopJob('b', 'no such job')).toBe(false);
+  });
+
+  it('a tidy that fails leaves nothing behind: its folder is put back; a failed capture keeps its work', async () => {
+    dirs = { b: await mk('b') };
+    const discarded: string[] = [];
+    run = () => Promise.reject(new Error('timed out'));
+    const r = runner({
+      discard: async (id) => {
+        discarded.push(id);
+      },
+      promptFor: async (j) => (j.kind === 'tidy' ? '/tidy []' : undefined),
+    });
+    r.enqueue('b', 'capture', 'sources/a.md');
+    await idle(r, 'b');
+    expect(discarded).toEqual([]);
+    const tidy = r.enqueue('b', 'tidy', null);
+    await idle(r, 'b');
+    expect(r.jobs('b').find((j) => j.id === tidy.id)?.status).toBe('failed');
+    expect(discarded).toEqual(['b']);
+  });
+
+  it('a tidy that fails before its agent started puts nothing back: a hand edit not yet committed stays', async () => {
+    dirs = { b: await mk('b') };
+    const discarded: string[] = [];
+    const r = runner({
+      discard: async (id) => {
+        discarded.push(id);
+      },
+      beforeJob: () => Promise.reject(new Error('no network')),
+    });
+    const tidy = r.enqueue('b', 'tidy', null);
+    await idle(r, 'b');
+    expect(r.jobs('b').find((j) => j.id === tidy.id)?.status).toBe('failed');
+    expect(discarded).toEqual([]);
   });
 
   it('stops a running job: its run ends, nothing is committed, its folder is put back, the next job runs', async () => {

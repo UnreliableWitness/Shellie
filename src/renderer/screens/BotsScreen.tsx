@@ -220,7 +220,13 @@ export function BotsScreen() {
   const back = <BotBack to={{ kind: 'project' }} label="Project" />;
   if (project === null || view === null)
     return (
-      <BotsLoading title="Bots" failed={failed} retry={retry} before={back} />
+      <BotsLoading
+        noProject={project === null}
+        title="Bots"
+        failed={failed}
+        retry={retry}
+        before={back}
+      />
     );
   const s = view.settings;
   const pauseTeam = async () => {

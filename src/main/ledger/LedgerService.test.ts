@@ -565,14 +565,14 @@ describe('LedgerService', () => {
 
   it('prices what was recorded without a price once the person sets one, on the next pass', async () => {
     const s = setup({
-      claude: [[rec({ id: 'cc:f1', model: 'claude-fable-5-2' })]],
+      claude: [[rec({ id: 'cc:f1', model: 'claude-fable-5-9' })]],
     });
     await s.svc.pass();
     expect(s.store.get('cc:f1')!.costEur).toBeNull();
     priceBook.set({
       own: [
         {
-          model: 'claude-fable-5-2',
+          model: 'claude-fable-5-9',
           inputPerM: 2,
           outputPerM: 10,
           cachedInputPerM: 0.2,
@@ -583,7 +583,7 @@ describe('LedgerService', () => {
     });
     await s.svc.pass();
     expect(s.store.get('cc:f1')).toMatchObject({
-      rateId: 'own:claude-fable-5-2',
+      rateId: 'own:claude-fable-5-9',
       costUsd: 0.022,
       costEur: 0.02024,
     });
@@ -591,12 +591,12 @@ describe('LedgerService', () => {
 
   it('a corrected price prices those records again, and a removed one leaves them without a price', async () => {
     const s = setup({
-      claude: [[rec({ id: 'cc:f1', model: 'claude-fable-5-2' })]],
+      claude: [[rec({ id: 'cc:f1', model: 'claude-fable-5-9' })]],
     });
     priceBook.set({
       own: [
         {
-          model: 'claude-fable-5-2',
+          model: 'claude-fable-5-9',
           inputPerM: 2,
           outputPerM: 10,
           cachedInputPerM: 0.2,
@@ -611,7 +611,7 @@ describe('LedgerService', () => {
       own: [
         {
           ...{
-            model: 'claude-fable-5-2',
+            model: 'claude-fable-5-9',
             inputPerM: 2,
             outputPerM: 10,
             cachedInputPerM: 0.2,

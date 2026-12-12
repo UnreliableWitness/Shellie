@@ -20,7 +20,10 @@ export type BrainAction =
   /** The dropped files sent in, with their types and notes. */
   | 'add'
   | 'paste'
-  | 'resolve'
+  /** A tidy started by hand (Tidy now, Update skills and tidy, Try again), one taken back, what was left handed over again. */
+  | 'tidy'
+  | 'tidy-take-back'
+  | 'tidy-retry'
   | 'resume'
   | 'retry'
   | 'continue'
