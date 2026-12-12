@@ -71,7 +71,7 @@ Every ledger record has one kind, derived from its attribution, never stored:
 | `bot` | `bot` | Bots |
 | `dream` | `dream` | Dreams |
 | `brain` | `brain` | Brain |
-| `other` | every other `repo` record, `none` | Not linked |
+| `other` | every other `repo` record, `none` | Other AI use |
 
 A task without a connection has no customer, so its cost stays in the "Not linked" rows, but it counts as
 `person` in the split by kind and in the `kind` column.
@@ -161,7 +161,7 @@ a work item), with:
 - agent time per tool (Claude Code, Copilot CLI, OpenCode est.), in hours, same period
 - booked hours (booked at Finish in the period), as the timesheet says it
 - estimate in hours and its source, when known
-- AI cost in EUR split by kind: person, bot, dream; and the total
+- AI cost in EUR split by kind: people, bots, dreams, brain, other (only on "Not linked"); and the total
 - requests; bot runs; tasks
 
 Time comes from the time store for the tasks on the line and falls inside the period by day. A work item with

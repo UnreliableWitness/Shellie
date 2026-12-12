@@ -55,7 +55,8 @@ export const KIND_INFO: Record<CostKind, string> = {
     'an agent exploring a project’s repo by itself while nobody works on it. Billable, and counted under the project.',
   brain:
     'reading and writing the project’s brain. Own work, never billable, so not shown while Billable only is on.',
-  other: 'AI use that belongs to no customer (see Not linked to a task).',
+  other:
+    'AI use on this computer in no task, bot run, dream or brain: an agent started outside Shellie, or work in a repo with no task. It has no customer, so it is part of Not linked to a task.',
 };
 
 export const COST_INFO = (

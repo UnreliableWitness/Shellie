@@ -28,7 +28,7 @@ export const COST_KIND_LABEL: Record<CostKind, string> = {
   bot: 'Bots',
   dream: 'Dreams',
   brain: 'Brain',
-  other: 'Not linked',
+  other: 'Other AI use',
 };
 
 /** One kind's part of the report's total. */

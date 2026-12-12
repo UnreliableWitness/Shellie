@@ -237,7 +237,7 @@ describe('CostScreen', () => {
     const kinds = await screen.findByRole('group', { name: 'Total by kind' });
     // A kind with nothing in the period (the brain here) is not named; one dream is said in the singular.
     expect(kinds).toHaveTextContent(
-      'People’s tasks €301.20 · Bots €64.50 (38 runs) · Dreams €14.40 (1 dream) · Not linked €10.40',
+      'People’s tasks €301.20 · Bots €64.50 (38 runs) · Dreams €14.40 (1 dream) · Other AI use €10.40',
     );
     expect(
       screen.getByText('outside Shellie tasks, repos only'),

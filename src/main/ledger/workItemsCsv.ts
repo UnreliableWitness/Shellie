@@ -1,4 +1,8 @@
-import type { CostReportQuery } from '../../shared/costReport';
+import {
+  COST_KINDS,
+  type CostKind,
+  type CostReportQuery,
+} from '../../shared/costReport';
 import type { CostRecord } from '../../shared/ledger';
 import { AGENT_TOOLS } from '../../shared/time';
 import type { PeriodTime } from '../time/periodTime';
@@ -37,6 +41,7 @@ const HEAD = [
   'cost EUR bots',
   'cost EUR dreams',
   'cost EUR brain',
+  'cost EUR other',
   'cost EUR total',
   'requests',
   'bot runs',
@@ -54,7 +59,8 @@ type Line = {
   item: number | Special;
   title: string;
   type: string;
-  cost: { person: number; bot: number; dream: number; brain: number };
+  /** By kind; `other` is only ever on the "Not linked" line. The five add up to `total`. */
+  cost: Record<CostKind, number>;
   total: number;
   requests: number;
   runs: Set<string>;
@@ -123,7 +129,7 @@ const emptyLine = (
   p: Pick<Line, 'organization' | 'project' | 'item' | 'title' | 'type'>,
 ): Line => ({
   ...p,
-  cost: { person: 0, bot: 0, dream: 0, brain: 0 },
+  cost: { person: 0, bot: 0, dream: 0, brain: 0, other: 0 },
   total: 0,
   requests: 0,
   runs: new Set(),
@@ -152,6 +158,7 @@ const figures = (
   l.cost.bot.toFixed(2),
   l.cost.dream.toFixed(2),
   l.cost.brain.toFixed(2),
+  l.cost.other.toFixed(2),
   l.total.toFixed(2),
   l.requests,
   l.runs.size,
@@ -200,7 +207,7 @@ export function workItemsCsv(
     const l = place ? lineOf(place) : notLinked;
     const cost = r.costEur ?? 0;
     const kind = kindOf(r, names);
-    if (kind !== 'other') l.cost[kind] += cost;
+    l.cost[kind] += cost;
     l.total += cost;
     l.requests++;
     const a = r.attribution;
@@ -247,8 +254,7 @@ export function workItemsCsv(
   );
   const total = emptyLine(notLinked);
   for (const l of [...sorted, notLinked]) {
-    for (const k of ['person', 'bot', 'dream', 'brain'] as const)
-      total.cost[k] += l.cost[k];
+    for (const k of COST_KINDS) total.cost[k] += l.cost[k];
     total.total += l.total;
     total.requests += l.requests;
     for (const s of l.runs) total.runs.add(s);

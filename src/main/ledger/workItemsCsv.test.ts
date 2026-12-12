@@ -74,7 +74,7 @@ const q = {
 };
 const names = { tasks: { t1: 'Token refresh' }, brains: { b1: 'Shop brain' } };
 const HEAD =
-  'customer,project,work item,title,type,person hours,Claude Code hours,Copilot CLI hours,OpenCode est. hours,booked hours,estimate hours,estimate source,cost EUR people,cost EUR bots,cost EUR dreams,cost EUR brain,cost EUR total,requests,bot runs,tasks';
+  'customer,project,work item,title,type,person hours,Claude Code hours,Copilot CLI hours,OpenCode est. hours,booked hours,estimate hours,estimate source,cost EUR people,cost EUR bots,cost EUR dreams,cost EUR brain,cost EUR other,cost EUR total,requests,bot runs,tasks';
 const bot = (workItemId: number | null): Attribution => ({
   level: 'bot',
   organization: ACME,
@@ -112,17 +112,17 @@ describe('workItemsCsv', () => {
     expect(lines[0]).toBe(HEAD);
     // t2 is a task removed since: its cost counts, it has no time to add.
     expect(lines[1]).toBe(
-      'acme,Shop,412,Token refresh,Bug,1.50,0.50,0.00,0.25,2.00,8,baseline,15.00,3.00,0.00,0.00,18.00,4,1,2',
+      'acme,Shop,412,Token refresh,Bug,1.50,0.50,0.00,0.25,2.00,8,baseline,15.00,3.00,0.00,0.00,0.00,18.00,4,1,2',
     );
     expect(lines.at(-1)).toBe(
-      'Total,,,,,1.50,0.50,0.00,0.25,2.00,,,15.00,3.00,0.00,0.00,18.00,4,1,2',
+      'Total,,,,,1.50,0.50,0.00,0.25,2.00,,,15.00,3.00,0.00,0.00,0.00,18.00,4,1,2',
     );
   });
 
   it('a line with no task that still exists has empty time cells, not zeros', () => {
     const lines = workItemsCsv([r(task('gone', 9, 'Old'), 1)], q, names, []);
     expect(lines.split('\n')[1]).toBe(
-      'acme,Shop,9,Old,Bug,,,,,,,,1.00,0.00,0.00,0.00,1.00,1,0,1',
+      'acme,Shop,9,Old,Bug,,,,,,,,1.00,0.00,0.00,0.00,0.00,1.00,1,0,1',
     );
   });
 
@@ -144,8 +144,8 @@ describe('workItemsCsv', () => {
       }),
     ]).split('\n');
     expect(lines.slice(1, -2)).toEqual([
-      'acme,Shop,77,Item 77,Bug,1.50,0.50,0.00,0.25,,,,0.00,0.00,0.00,0.00,0.00,0,0,1',
-      'acme,Shop,79,Item 79,Bug,0.00,0.00,0.00,0.00,1.00,,,0.00,0.00,0.00,0.00,0.00,0,0,1',
+      'acme,Shop,77,Item 77,Bug,1.50,0.50,0.00,0.25,,,,0.00,0.00,0.00,0.00,0.00,0.00,0,0,1',
+      'acme,Shop,79,Item 79,Bug,0.00,0.00,0.00,0.00,1.00,,,0.00,0.00,0.00,0.00,0.00,0.00,0,0,1',
     ]);
   });
 
@@ -179,10 +179,10 @@ describe('workItemsCsv', () => {
       'Not linked to a task,,,',
       'Total,,,',
     ]);
-    expect(lines.at(-3)).toContain(',0.00,0.00,0.00,5.00,5.00,1,0,0');
-    expect(lines.at(-2)).toContain(',0.00,0.00,0.00,0.00,6.00,1,0,0');
+    expect(lines.at(-3)).toContain(',0.00,0.00,0.00,5.00,0.00,5.00,1,0,0');
+    expect(lines.at(-2)).toContain(',0.00,0.00,0.00,0.00,6.00,6.00,1,0,0');
     // The file adds up to the page.
-    const total = Number(lines.at(-1)!.split(',')[16]);
+    const total = Number(lines.at(-1)!.split(',')[17]);
     expect(total).toBe(costReport(records, all, names).totals.costEur);
     expect(total).toBe(31);
   });
@@ -198,7 +198,7 @@ describe('workItemsCsv', () => {
     ]).split('\n');
     expect(lines).toHaveLength(1 + 1 + 2);
     expect(lines[1].startsWith('acme,Shop,412,')).toBe(true);
-    expect(Number(lines.at(-1)!.split(',')[16])).toBe(
+    expect(Number(lines.at(-1)!.split(',')[17])).toBe(
       costReport(records, q, names).totals.costEur,
     );
     expect(lines.at(-1)!.split(',')[5]).toBe('1.50');

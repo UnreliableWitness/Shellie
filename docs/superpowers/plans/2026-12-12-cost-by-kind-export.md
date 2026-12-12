@@ -17,7 +17,7 @@
 - Budgets are untouched.
 - Each export adds up to what the page shows for the same period and filters.
 - New CSV columns go at the end of the existing files. CSV rules stay: `csvField` for every cell, byte order mark and save dialog through `saveCsv` in `handlers.ts`.
-- Kinds and their labels, exactly: `person` "People's tasks", `bot` "Bots", `dream` "Dreams", `brain` "Brain", `other` "Not linked".
+- Kinds and their labels, exactly: `person` "People's tasks", `bot` "Bots", `dream` "Dreams", `brain` "Brain", `other` "Other AI use".
 - Every figure the Cost page adds or changes has an information button (owner's rule).
 - Telemetry: only `cost.export` gains the value `workItems` for `kind`; update `docs/telemetry.md`.
 - Checks: `npm run typecheck`, `npm run lint`, `npx vitest run --project main src/main/ledger src/main/home src/main/time`, `npx vitest run --project renderer src/renderer/components/cost`. (If the project names differ, read `vitest.config.*`.) A full `npm test` may time out on a loaded Mac; CI judges the rest.
@@ -152,7 +152,7 @@ Conditions the spec implies that are most likely to bite, each pinned by a test 
   };
   export function workItemsCsv(records: Iterable<CostRecord>, q: CostReportQuery, names: ReportNames, tasks: WorkItemTask[]): string;
   ```
-- Header, exactly: `customer,project,work item,title,type,person hours,Claude Code hours,Copilot CLI hours,OpenCode est. hours,booked hours,estimate hours,estimate source,cost EUR people,cost EUR bots,cost EUR dreams,cost EUR brain,cost EUR total,requests,bot runs,tasks`.
+- Header, exactly: `customer,project,work item,title,type,person hours,Claude Code hours,Copilot CLI hours,OpenCode est. hours,booked hours,estimate hours,estimate source,cost EUR people,cost EUR bots,cost EUR dreams,cost EUR brain,cost EUR other,cost EUR total,requests,bot runs,tasks`.
 - `cost:saveCsv`'s kind becomes `'summary' | 'requests' | 'workItems'`; the file is named `shellie-cost-<day>-work-items.csv`.
 
 Rules the tests pin:
