@@ -87,6 +87,8 @@ function setup(
     /** What a recheck of each id finds next. */
     after?: Partial<Record<SetupCheckId, SetupState>>;
     installers?: Partial<Record<'winget' | 'brew' | 'npm', number | 'throw'>>;
+    /** The line's recheck after a step rejects. */
+    recheckThrows?: boolean;
     /** The installers the platform has (all three unless given). */
     platformInstallers?: ('winget' | 'brew' | 'npm')[];
     deps?: Partial<SetupFixesDeps>;
@@ -155,6 +157,7 @@ function setup(
       cached: () => report,
       recheck: async (id) => {
         rechecked.push(id);
+        if (o.recheckThrows) throw new Error('recheck broke');
         const next = o.after?.[id];
         return next ? set(id, next) : report;
       },
@@ -243,6 +246,29 @@ describe('setup:fixes', () => {
     expect(s.seenHas).toEqual([
       { winget: false, brew: true, npm: true, node22: false },
     ]);
+  });
+
+  it('does not remember a probe that could not run: a slow first look is taken again', async () => {
+    const s = setup([line('git', 'missing')], {
+      installers: { winget: 'throw', brew: 0, npm: 0 },
+    });
+    await s.fixes.fixes();
+    await s.fixes.fixes();
+    expect(s.probes()).toBe(6);
+  });
+
+  it('forgets the installers after an install step even when the step breaks', async () => {
+    const s = setup([line('git', 'missing')], {
+      installers: { winget: 0 },
+      recheckThrows: true,
+    });
+    await s.fixes.fixes();
+    expect(s.probes()).toBe(3);
+    await s.fixes.run([{ checkId: 'git', wayId: 'winget' }]);
+    s.terminals.exitWith(0);
+    await settle();
+    await s.fixes.fixes();
+    expect(s.probes()).toBe(6);
   });
 
   it('remembers the installers until forgotten (a forced check) or an install step ends', async () => {

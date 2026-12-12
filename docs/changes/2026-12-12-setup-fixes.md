@@ -107,6 +107,8 @@ anti-goals). Plan: `docs/superpowers/plans/2026-12-12-setup-check-and-invite.md`
   Windows ways (this Mac had no two lines with a way) to check its look, ticks and the Windows note; its Run them was
   not clicked there.
 
+- After the simplify pass (which had no review of its own) a fresh reviewer read that commit: no path runs a command nobody clicked for, twice, or other than shown. Two things it found are fixed with tests: a probe of the installers that could not run (a slow first launch) is no longer remembered, and the installers are forgotten after an install step also when the step breaks.
+
 ## Known gaps
 
 - No real install or sign-in was run, on macOS or Windows. Hand scenarios from the spec, all not run:

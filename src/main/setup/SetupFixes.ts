@@ -101,27 +101,37 @@ export function createSetupFixes(d: SetupFixesDeps) {
   const report = async () => d.check.cached() ?? (await d.check.check());
 
   /** The installers found here, kept until an install ends or a forced check runs (`forgetInstallers`). */
-  let probed: Promise<Omit<Installers, 'node22'>> | null = null;
+  let probed: Promise<{
+    found: Omit<Installers, 'node22'>;
+    unsure: boolean;
+  }> | null = null;
   const probeInstallers = async () => {
-    const present = async (name: 'winget' | 'brew' | 'npm') =>
-      d.platform.installers.includes(name) &&
-      (await attempt(d, d.platform.toolCommand(name, ['--version'])))?.code ===
-        0;
+    // A probe that could not run (timed out on a busy first launch, or would not start) says nothing sure.
+    let unsure = false;
+    const present = async (name: 'winget' | 'brew' | 'npm') => {
+      if (!d.platform.installers.includes(name)) return false;
+      const r = await attempt(d, d.platform.toolCommand(name, ['--version']));
+      if (r === null) unsure = true;
+      return r?.code === 0;
+    };
     const [winget, brew, npm] = await Promise.all([
       present('winget'),
       present('brew'),
       present('npm'),
     ]);
-    return { winget, brew, npm };
+    return { found: { winget, brew, npm }, unsure };
   };
   const forgetInstallers = () => {
     probed = null;
   };
 
   const installers = async (r: SetupReport): Promise<Installers> => {
-    probed ??= probeInstallers();
+    const mine = (probed ??= probeInstallers());
+    const { found, unsure } = await mine;
+    // Not kept when unsure: the next read looks again, so a slow first look does not hide the install ways for good.
+    if (unsure && probed === mine) probed = null;
     const node = r.checks.find((c) => c.id === 'node')?.detail ?? null;
-    return { ...(await probed), node22: (nodeMajor(node) ?? 0) >= 22 };
+    return { ...found, node22: (nodeMajor(node) ?? 0) >= 22 };
   };
 
   /** What can be fixed here now, with the stand-ins in fake mode. */
@@ -235,9 +245,13 @@ export function createSetupFixes(d: SetupFixesDeps) {
         }
         const commandLine = found.way.commandLine;
         emit({ running: true, ...at, outcome: null, commandLine });
-        const outcome = await runStep(step, found, state, started);
-        // What an install put there may have brought an installer with it.
-        if (found.fix.kind === 'install') forgetInstallers();
+        let outcome: Awaited<ReturnType<typeof runStep>>;
+        try {
+          outcome = await runStep(step, found, state, started);
+        } finally {
+          // What an install put there may have brought an installer with it, also when the step broke after it ran.
+          if (found.fix.kind === 'install') forgetInstallers();
+        }
         if (outcome !== 'ok' || i === total - 1) {
           set({ outcome });
           break;
