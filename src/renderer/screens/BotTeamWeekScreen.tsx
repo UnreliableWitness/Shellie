@@ -52,6 +52,7 @@ export function BotTeamWeekScreen() {
   if (project === null || view === null)
     return (
       <BotsLoading
+        noProject={project === null}
         title="The team this week"
         failed={failed}
         retry={retry}

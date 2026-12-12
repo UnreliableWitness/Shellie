@@ -45,14 +45,14 @@ describe('UsageStore', () => {
     const d = dir();
     const s = new UsageStore(d, () => priceBook.rates());
     await s.load();
-    await s.add(ev({ model: 'claude-fable-5-2' }));
+    await s.add(ev({ model: 'claude-fable-5-9' }));
     expect(s.summarize('t1').unpricedRequests).toBe(1);
     const changed: string[] = [];
     s.on('changed', (t) => changed.push(t));
     priceBook.set({
       own: [
         {
-          model: 'claude-fable-5-2',
+          model: 'claude-fable-5-9',
           inputPerM: 2,
           outputPerM: 10,
           cachedInputPerM: 0.2,
@@ -62,7 +62,7 @@ describe('UsageStore', () => {
       usdToEur: 0.92,
     });
     expect(s.summarize('t1').unpricedRequests).toBe(0);
-    expect(s.records('t1')[0].rateId).toBe('own:claude-fable-5-2');
+    expect(s.records('t1')[0].rateId).toBe('own:claude-fable-5-9');
     expect(changed).toContain('t1');
     // Priced again on a fresh load too: the files keep what was written.
     const again = new UsageStore(d, () => priceBook.rates());
@@ -76,7 +76,7 @@ describe('UsageStore', () => {
     priceBook.set({
       own: [
         {
-          model: 'claude-fable-5-2',
+          model: 'claude-fable-5-9',
           inputPerM: 2,
           outputPerM: 10,
           cachedInputPerM: 0.2,
@@ -85,13 +85,13 @@ describe('UsageStore', () => {
       ],
       usdToEur: 0.92,
     });
-    await s.add(ev({ model: 'claude-fable-5-2' }));
+    await s.add(ev({ model: 'claude-fable-5-9' }));
     const first = s.records('t1')[0].costUsd;
     priceBook.set({
       own: [
         {
           ...{
-            model: 'claude-fable-5-2',
+            model: 'claude-fable-5-9',
             inputPerM: 2,
             outputPerM: 10,
             cachedInputPerM: 0.2,

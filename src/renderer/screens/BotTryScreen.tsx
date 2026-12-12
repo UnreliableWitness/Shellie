@@ -83,6 +83,7 @@ export function BotTryScreen({
   if (project === null || view === null)
     return (
       <BotsLoading
+        noProject={project === null}
         title="Try a bot"
         failed={failed}
         retry={retry}

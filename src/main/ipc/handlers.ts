@@ -4920,7 +4920,17 @@ export function createHandlers(s: Services): Handlers {
       if (!pat) throw new Error('Enter a personal access token');
       const client = new AdoClient(organizationUrl, async () => pat);
       try {
-        const who = await client.whoAmI();
+        // A 404 on the sign-in call means the organization itself is not there: say that, not the API route.
+        const who = await client.whoAmI().catch((e: unknown) => {
+          if (e instanceof AdoError && e.status === 404)
+            throw new AdoError(
+              e.kind,
+              e.path,
+              'Azure DevOps has no organization with that name. Check the organization URL.',
+              404,
+            );
+          throw e;
+        });
         let projects: { id: string; name: string }[] = [];
         let canListProjects = true;
         try {

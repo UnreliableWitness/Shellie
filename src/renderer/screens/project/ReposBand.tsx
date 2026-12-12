@@ -57,19 +57,6 @@ export function ReposBand({ connection }: { connection: Connection }) {
       title="Repositories"
       aside={
         <>
-          <span className="muted small">
-            {graph.linked.length} linked · {graph.elsewhere.length} used from
-            elsewhere
-          </span>
-          {graph.linked.length > 0 && (
-            <button
-              type="button"
-              className="link small"
-              onClick={() => choose(view === 'list' ? 'graph' : 'list')}
-            >
-              {view === 'list' ? 'Show as a graph' : 'Show as a list'}
-            </button>
-          )}
           <button
             type="button"
             className="btn"
@@ -82,6 +69,22 @@ export function ReposBand({ connection }: { connection: Connection }) {
         </>
       }
     >
+      {/* Under the head, not in it: beside the title and the button these wrapped into four lines in the narrow column. */}
+      <div className="project-repos-sub">
+        <span className="muted small">
+          {graph.linked.length} linked · {graph.elsewhere.length} used from
+          elsewhere
+        </span>
+        {graph.linked.length > 0 && (
+          <button
+            type="button"
+            className="link small"
+            onClick={() => choose(view === 'list' ? 'graph' : 'list')}
+          >
+            {view === 'list' ? 'Show as a graph' : 'Show as a list'}
+          </button>
+        )}
+      </div>
       {graph.linked.length === 0 ? (
         <p className="muted">No repositories in this project yet</p>
       ) : view === 'list' ? (

@@ -14,7 +14,8 @@
   margin-left: 12px;
 }
 /* In the title row the connection's status is cut before the project's name. */
-.pagehead-inline .pagehead-title > .project-status {
+/* The class twice: the page header's own rule for what follows a title (no shrinking) is more specific than one class. */
+.pagehead-inline .pagehead-title > .project-status.project-status {
   flex: 0 100 auto;
   min-width: 0;
   overflow: hidden;
@@ -311,4 +312,25 @@ button.project-fact:hover {
 .project-finished > .project-row {
   flex: 1;
   min-width: 0;
+}
+
+/* The Repositories band's counts and its list/graph switch, on one line under the head. */
+.project-repos-sub {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+  white-space: nowrap;
+}
+.project-repos-sub > .muted {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The project's name is cut last: it only gives way once the status line beside it is gone. */
+.pagehead-inline .pagehead-title:has(> .project-status) > h1 {
+  flex-shrink: 0;
+  /* A long name is cut here, so the buttons after it never leave the row. */
+  max-width: 40%;
 }

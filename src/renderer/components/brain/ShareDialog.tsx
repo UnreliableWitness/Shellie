@@ -371,7 +371,7 @@ export function ShareDialog({
           <fieldset className="brain-share-where" disabled={busy}>
             <legend className="small muted">Where it lives</legend>
             {home && (
-              <label className="row">
+              <label className="checkbox">
                 <input
                   type="radio"
                   name="share-where"
@@ -381,7 +381,7 @@ export function ShareDialog({
                 Company brain home ({orgName(home.organizationUrl)})
               </label>
             )}
-            <label className="row">
+            <label className="checkbox">
               <input
                 type="radio"
                 name="share-where"
@@ -390,7 +390,7 @@ export function ShareDialog({
               />
               This customer project ({customerOrg}/{connection?.project})
             </label>
-            <label className="row">
+            <label className="checkbox">
               <input
                 type="radio"
                 name="share-where"

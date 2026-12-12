@@ -79,7 +79,7 @@ function makePriceBook() {
 export const priceBook = makePriceBook();
 
 /**
- * The official rate of the same family as a model without one ("claude-fable-5-2" → the newest "claude-fable-5…"),
+ * The official rate of the same family as a model without one ("claude-fable-5-9" → the newest "claude-fable-5…"),
  * for the "Same as …" shortcut; null when no official model shares its name without the last version part.
  */
 export function nearestOfficial(model: string): Rate | null {

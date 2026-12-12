@@ -8,14 +8,13 @@ import { pretick } from '../agentsPretick';
 import { defaultBrainAgent } from '../brainAgent';
 import { ALL_HERE, fixText, unsureText } from '../components/setup/setupWords';
 import { useSetup } from '../components/setup/useSetup';
-import { MindMark } from '../components/ui';
 import type { OnboardingStep } from '../components/ui/StepStrip';
 import { useActiveBrains } from '../hooks/useBrains';
 import { stepsFrom } from '../onboardingState';
 import { useStore } from '../store';
 import { track } from '../telemetry';
 
-// The art is picked later (tools/art/prompts.md); until the file exists the box shows the app icon.
+// The art is picked later (tools/art/prompts.md); until the file exists there is no art box.
 const ART = Object.values(
   import.meta.glob<string>('../../../assets/art/get-started.jpg', {
     eager: true,
@@ -270,13 +269,11 @@ export async function dismissOnboarding(
 
 function Art() {
   const [failed, setFailed] = useState(false);
+  // No art yet (or it would not load): no box. An empty frame with a small icon read as something missing.
+  if (!ART || failed) return null;
   return (
     <div className="get-started-art">
-      {ART && !failed ? (
-        <img src={ART} alt="" onError={() => setFailed(true)} />
-      ) : (
-        <MindMark size={64} />
-      )}
+      <img src={ART} alt="" onError={() => setFailed(true)} />
     </div>
   );
 }

@@ -143,6 +143,8 @@ function MoveNotice() {
 }
 
 const NOTICE_MS = { info: 6000, warn: 10000, error: 12000 } as const;
+/** How long a notice with a button stays when what it says also stands somewhere lasting. */
+const FADING_ACTION_MS = 30_000;
 /** Messages longer than this get a 4-line clamp and a Show all toggle. */
 const LONG_NOTICE = 200;
 
@@ -155,9 +157,13 @@ function NoticeItem({ notice }: { notice: Notice }) {
   const long = notice.message.length > LONG_NOTICE;
 
   useEffect(() => {
-    // One with something to do stays until it is done or dismissed.
-    if (paused || expanded || notice.action || details) return;
-    const t = setTimeout(() => dismiss(notice.id), NOTICE_MS[notice.level]);
+    // One with something to do stays until it is done or dismissed, unless it says what a page also says.
+    const fades = notice.action?.fades === true;
+    if (paused || expanded || details || (notice.action && !fades)) return;
+    const t = setTimeout(
+      () => dismiss(notice.id),
+      fades ? FADING_ACTION_MS : NOTICE_MS[notice.level],
+    );
     return () => clearTimeout(t);
     // `at` restarts the timer when the same notice comes again.
   }, [
@@ -167,6 +173,7 @@ function NoticeItem({ notice }: { notice: Notice }) {
     notice.id,
     notice.level,
     notice.action,
+    notice.action?.fades,
     notice.at,
     dismiss,
   ]);
