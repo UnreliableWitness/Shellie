@@ -1,9 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { AZURE_DIR, AZURE_OVERVIEW } from '../../shared/brainAzure';
+import {
+  AZURE_DIR,
+  AZURE_OVERVIEW,
+  environmentSlug,
+} from '../../shared/brainAzure';
 import { clip, plural } from '../../shared/text';
 import { writeAtomic } from '../fsRetry';
+import { readAzureConfig } from './azure/config';
 import { parseOverview } from './azure/render';
 import { readPages, type WikiPage } from './pages';
 
@@ -105,12 +110,18 @@ type AzureEntry = {
   name: string;
   overview: string;
   resources: number;
-  /** 'yyyy-mm-dd HH:mm UTC' from the overview, null when it has no "Read on" line. */
-  readOn: string | null;
+  /** The overview says its last read could not refresh it. */
+  notRefreshed: boolean;
+  /** Still in `brain/azure.json`: read again. A folder left from a removed or renamed environment is not. */
+  live: boolean;
 };
 
 const azureLine = (e: AzureEntry) =>
-  `- [${oneLine(e.name) || path.posix.basename(path.posix.dirname(e.overview))}](${linkPath(e.overview)}): ${plural(e.resources, 'resource')}${e.readOn ? `, read on ${e.readOn.slice(0, 10)}` : ''}`;
+  `- [${oneLine(e.name) || path.posix.basename(path.posix.dirname(e.overview))}](${linkPath(e.overview)}): ${
+    e.live
+      ? `${plural(e.resources, 'resource')}${e.notRefreshed ? ', not refreshed' : ''}`
+      : 'no longer read'
+  }`;
 
 /**
  * index.md from the pages' frontmatter: top-level pages, then one section per subfolder, then the Azure environments
@@ -146,10 +157,19 @@ export function renderIndex(
   return `${out.join('\n').replace(/\n+$/, '')}\n`;
 }
 
-/** The environments under sources/azure/ whose overview.md Shellie wrote, by folder name. */
+/**
+ * The environments under sources/azure/ whose overview.md Shellie wrote, by folder name; live when `brain/azure.json`
+ * still has an environment for the folder.
+ */
 async function azureEntries(brainDir: string): Promise<AzureEntry[]> {
   const root = path.join(brainDir, AZURE_DIR);
   const dirs = await fs.readdir(root, { withFileTypes: true }).catch(() => []);
+  if (!dirs.length) return [];
+  const chosen = new Set(
+    (await readAzureConfig(brainDir)).environments.map((e) =>
+      environmentSlug(e.name),
+    ),
+  );
   const out: AzureEntry[] = [];
   for (const d of dirs
     .filter((e) => e.isDirectory())
@@ -164,7 +184,8 @@ async function azureEntries(brainDir: string): Promise<AzureEntry[]> {
         name: parsed.name,
         overview: `${AZURE_DIR}/${d}/${AZURE_OVERVIEW}`,
         resources: parsed.resources,
-        readOn: parsed.readOn,
+        notRefreshed: parsed.notRefreshed,
+        live: chosen.has(d),
       });
   }
   return out;

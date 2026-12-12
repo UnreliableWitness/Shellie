@@ -1,4 +1,10 @@
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AzureConfig } from '../../../shared/brainAzure';
@@ -6,6 +12,7 @@ import { GitClient } from '../../services/GitClient';
 import { cleanupTempRepos, git, makeRepo } from '../../test-helpers/gitRepo';
 import { AZURE_MESSAGE } from '../brainCommits';
 import type { AzResource, AzRun } from './az';
+import { writeAzureConfig } from './config';
 import { AZURE_DIR, readAzure } from './read';
 import { FORBIDDEN, fixture } from './readers/fakeAz.testhelper';
 
@@ -185,6 +192,35 @@ describe('readAzure', () => {
     expect(git(brain, 'log', '-1', '--format=%s').trim()).toBe(AZURE_MESSAGE);
     // Other work in the brain stays out of the commit.
     expect(status()).toBe('?? notes.md');
+  });
+
+  it('rebuilds index.md in the same commit, one commit per read', async () => {
+    mkdirSync(path.join(brain, 'wiki'));
+    await writeAzureConfig(brain, config);
+    git(brain, 'add', '-A');
+    git(brain, 'commit', '-q', '-m', 'setup');
+    const before = head();
+    await read({ index: { brainName: 'Acme' } });
+    expect(git(brain, 'rev-list', '--count', `${before}..HEAD`).trim()).toBe(
+      '1',
+    );
+    expect(git(brain, 'log', '-1', '--format=%s').trim()).toBe(AZURE_MESSAGE);
+    const committed = git(brain, 'show', '--name-only', '--format=', 'HEAD');
+    expect(committed.split('\n')).toContain('index.md');
+    expect(readFileSync(path.join(brain, 'index.md'), 'utf8')).toContain(
+      '- [dev](sources/azure/dev/overview.md): 2 resources\n- [QA](sources/azure/qa/overview.md): 1 resource\n',
+    );
+    const after = head();
+    const r = await read({ index: { brainName: 'Acme' } });
+    expect(r.committed).toBe(false);
+    expect(head()).toBe(after);
+    expect(status()).toBe('');
+  });
+
+  it('leaves index.md alone without an index to rebuild (a job runs)', async () => {
+    mkdirSync(path.join(brain, 'wiki'));
+    await read({ index: null });
+    expect(existsSync(path.join(brain, 'index.md'))).toBe(false);
   });
 
   it('commits nothing and touches no file when nothing changed', async () => {

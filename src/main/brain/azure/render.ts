@@ -325,10 +325,16 @@ export function markNotRefreshed(
   return lines.join('\n');
 }
 
-/** The inverse of what `renderOverview` writes: environment name, the last "Read on" text and the link count. */
-export function parseOverview(
-  text: string,
-): { name: string; readOn: string | null; resources: number } | null {
+/**
+ * The inverse of what `renderOverview` writes: environment name, the last "Read on" text, the link count and whether
+ * the last read could not refresh it (a "Not refreshed" line).
+ */
+export function parseOverview(text: string): {
+  name: string;
+  readOn: string | null;
+  resources: number;
+  notRefreshed: boolean;
+} | null {
   const lines = text.split('\n');
   const first = lines.find((l) => l.trim() !== '');
   if (!first || !first.startsWith('# Azure: ')) return null;
@@ -347,5 +353,6 @@ export function parseOverview(
     name,
     readOn: read ? read.slice('Read on '.length).trim() : null,
     resources,
+    notRefreshed: lines.some((l) => l.startsWith('Not refreshed on ')),
   };
 }

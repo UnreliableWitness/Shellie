@@ -6,6 +6,7 @@ import type {
 import type { AzResource } from './az';
 import {
   fileNames,
+  markNotRefreshed,
   parseOverview,
   parseResourceFile,
   renderOverview,
@@ -246,7 +247,12 @@ describe('overview', () => {
       name: 'Prod | *1*',
       readOn: '2026-12-12 09:05 UTC',
       resources: 2,
+      notRefreshed: false,
     });
+    expect(
+      parseOverview(markNotRefreshed(out, '2026-12-13T10:00:00Z', 'failed'))
+        ?.notRefreshed,
+    ).toBe(true);
   });
   it('keeps the earlier read below a Not refreshed line', () => {
     const out = renderOverview({
@@ -268,6 +274,7 @@ describe('overview', () => {
       name: 'Prod | *1*',
       readOn: '2026-12-12 09:05 UTC',
       resources: 2,
+      notRefreshed: true,
     });
   });
   it('has no read time when never read and not refreshed', () => {

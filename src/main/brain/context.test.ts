@@ -49,7 +49,7 @@ describe('brain context', () => {
     const withAzure = contextSection(
       'Acme',
       '/b',
-      '# Acme brain\n\n- [A](wiki/a.md): A\n\n## Azure (read from Azure, not written by anyone)\n\n- [prod](sources/azure/prod/overview.md): 3 resources, read on 2026-12-12\n',
+      '# Acme brain\n\n- [A](wiki/a.md): A\n\n## Azure (read from Azure, not written by anyone)\n\n- [prod](sources/azure/prod/overview.md): 3 resources\n',
     );
     expect(withAzure.split('\n')[1]).toBe(
       `${plain.split('\n')[1]} ${sentence}`,

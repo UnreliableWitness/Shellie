@@ -14,7 +14,6 @@ import type { TelemetryProps } from '../../../shared/telemetry';
 import type { GitClient } from '../../services/GitClient';
 import { AZURE_CONFIG_MESSAGE } from '../brainCommits';
 import { azureReadProps } from '../brainTelemetry';
-import { refreshIndex } from '../brainHandlers';
 import type { BrainStore } from '../BrainStore';
 import { withBrainGit } from '../gitMutex';
 import {
@@ -51,7 +50,7 @@ export type BrainAzureDeps = {
   run: AzRun;
   /** The reader; tests pass a fake. Default: readAzure. */
   read?: typeof readAzure;
-  /** Whether a brain job runs in the brain: its own commit rebuilds the index then. */
+  /** Whether a brain job runs in the brain: its own commit rebuilds the index then, not the read's. */
   jobRunning: (id: string) => boolean;
   /** A brain's record or files changed: open views fetch it again (`brain:changed`). */
   changed: (id: string) => void;
@@ -228,6 +227,8 @@ export function createBrainAzure(d: BrainAzureDeps) {
         config,
         now,
         signal: controller.signal,
+        // The index lists the environments; a running job's own commit rebuilds it, so only outside a job.
+        index: d.jobRunning(id) ? null : { brainName: b.name },
         onProgress: (p) => {
           progress.set(id, p);
           d.progress(id, p);
@@ -259,11 +260,6 @@ export function createBrainAzure(d: BrainAzureDeps) {
       azureReadProps(result, Date.now() - started, by),
     );
     await d.brains.patch(id, { azureLast: trimResult(result) });
-    // The index lists the environments; a running job's own commit rebuilds it, so only outside a job.
-    if (result.committed && !d.jobRunning(id))
-      await refreshIndex(d.git, b.path, b.name).catch((e: unknown) =>
-        console.error('[brain] index not rebuilt after an Azure read', e),
-      );
     d.changed(id);
     return result;
   };

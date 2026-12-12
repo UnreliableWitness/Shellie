@@ -16,6 +16,7 @@ import { mapLimit } from '../../async';
 import type { GitClient } from '../../services/GitClient';
 import { AZURE_MESSAGE } from '../brainCommits';
 import { withBrainGit } from '../gitMutex';
+import { rebuildIndex } from '../indexPage';
 import {
   AzError,
   azAccount,
@@ -67,6 +68,11 @@ type Deps = {
   onProgress?: (p: AzureProgress) => void;
   signal?: AbortSignal;
   concurrency?: number;
+  /**
+   * The brain's name, for index.md: a read that commits rebuilds the index in the same commit. Absent or null (a job
+   * runs in the brain, its own commit rebuilds it): index.md is left alone.
+   */
+  index?: { brainName: string } | null;
 };
 
 /** A file a read wrote for a resource: frontmatter with an ARM `id` and a `type`. A hand-written note is none. */
@@ -153,8 +159,8 @@ export async function readAzure(d: Deps): Promise<AzureReadResult> {
 
 /**
  * Writes the read's files, then commits only what this read wrote or removed, plus what an earlier read left
- * uncommitted when it was cut off (resource files and overviews; never a person's own file in the folder). True when
- * a commit was made.
+ * uncommitted when it was cut off (resource files and overviews; never a person's own file in the folder), and
+ * index.md rebuilt when something is committed. True when a commit was made.
  */
 async function writeAndCommit(d: Deps, plan: Plan): Promise<boolean> {
   for (const [rel, text] of plan.writes) {
@@ -182,6 +188,9 @@ async function writeAndCommit(d: Deps, plan: Plan): Promise<boolean> {
     if (own.has(rel) || (await leftByARead(d, rel))) paths.push(rel);
   }
   if (paths.length === 0) return false;
+  // The index lists the environments: rebuilt here, so a read makes one commit.
+  if (d.index && (await rebuildIndex(d.brainDir, d.index.brainName)))
+    paths.push('index.md');
 
   // The paths go through a file: hundreds of them would not fit on a Windows command line.
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-azure-'));
