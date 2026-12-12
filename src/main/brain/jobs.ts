@@ -150,8 +150,6 @@ export type BrainJobDeps = {
    * job done without running Claude. A throw fails the job.
    */
   promptFor?: (job: BrainJob) => Promise<string | null | undefined>;
-  /** A line Shellie adds to a finished job's result; null or absent: nothing. */
-  resultNote?: (job: BrainJob) => string | null;
   /** Called once per finished job (done or failed); a throw is logged, never breaks the queue. */
   afterJob?: (job: BrainJob) => void;
   /**
@@ -547,12 +545,7 @@ export class BrainJobRunner {
         if (input === null) {
           // Nothing for the agent to do: nothing changed, so there is nothing to commit.
           job.result =
-            job.kind === 'tidy'
-              ? 'Nothing to tidy'
-              : job.kind === 'map'
-                ? (d.resultNote?.(job) ??
-                  'This project has no repositories in Shellie to read')
-                : 'Nothing to re-evaluate';
+            job.kind === 'tidy' ? 'Nothing to tidy' : 'Nothing to re-evaluate';
         } else {
           agentRan = true;
           await this.runSkill(
@@ -588,13 +581,12 @@ export class BrainJobRunner {
         job.error = errorMessage(e);
         // A tidy runs unattended and what it changes can be taken back: half a tidy would instead be committed
         // by the next job as a hand edit, with no Take back.
-        // The map pass is unattended in the same way.
-        if ((job.kind === 'tidy' || job.kind === 'map') && agentRan)
+        if (job.kind === 'tidy' && agentRan)
           await d
             .discard?.(brainId)
             .catch((err: unknown) =>
               console.error(
-                '[brain] a failed job’s output could not be put back',
+                '[brain] a failed tidy’s output could not be put back',
                 err,
               ),
             );
@@ -637,7 +629,7 @@ export class BrainJobRunner {
       d.timeoutMs ??
       (job.kind === 'write'
         ? WRITE_TIMEOUT_MS
-        : job.kind === 'sync' || job.kind === 'map'
+        : job.kind === 'sync'
           ? SYNC_TIMEOUT_MS
           : JOB_TIMEOUT_MS);
     let result: string;
@@ -708,9 +700,7 @@ export class BrainJobRunner {
     // Stopped as the run ended: nothing of it is kept.
     if (signal.aborted) throw new Error('stopped');
     keeping();
-    // What Shellie itself has to add to what the agent said (a repository a map pass could not read).
-    const note = d.resultNote?.(job);
-    job.result = note ? `${result}\n${note}` : result;
+    job.result = result;
     job.sessionId = sessionId;
     // A capture and a lessons run both fold a source into the wiki: the source is captured.
     if ((job.kind === 'capture' || job.kind === 'lessons') && job.source) {

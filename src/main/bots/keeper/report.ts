@@ -1,9 +1,4 @@
-import {
-  occurrences,
-  type KeeperEvidence,
-  type KeeperSend,
-} from '../../../shared/botKeeper';
-import { componentId } from '../../../shared/systemMap';
+import { occurrences, type KeeperEvidence } from '../../../shared/botKeeper';
 
 /** How long the parts of a proposal may be. A keeper changes a passage, not a page. */
 export const KEEPER_LIMITS = {
@@ -26,8 +21,6 @@ export type CheckedKeeperReport =
       after: string;
       why: string;
       evidence: KeeperEvidence[];
-      /** Flows to add to the page's system map lines; only on a component page. */
-      sends?: KeeperSend[];
       /** Evidence lines that pointed at something that is not there. */
       dropped: number;
     }
@@ -65,42 +58,6 @@ export function sectionOf(page: string, before: string): string | null {
   for (const m of page.slice(0, at).matchAll(/^#{1,6}[ \t]+(.+?)[ \t]*#*$/gm))
     found = m[1].trim();
   return found;
-}
-
-/** Words for the map: a few plain words on one line. Nothing shaped like a key, a token or a setting. */
-const PLAIN = /^[\p{L}\p{N} ,&/+()'.-]{1,80}$/u;
-const plain = (v: unknown): string | null => {
-  const s = str(v).trim();
-  return PLAIN.test(s) && !/[\p{L}\p{N}]{20,}/u.test(s) ? s : null;
-};
-const COMPONENT = /^wiki\/component-[^/]+\.md$/;
-export const MAX_SENDS = 5;
-
-/**
- * The map lines of a proposal: null when any of them cannot hold. They stand only on a component page, each to
- * another component page that is there, with a few plain words for what travels.
- */
-function sendsOf(
-  raw: unknown,
-  page: string,
-  world: KeeperWorld,
-): KeeperSend[] | null {
-  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_SENDS)
-    return null;
-  if (!COMPONENT.test(page)) return null;
-  const own = componentId(page);
-  const out: KeeperSend[] = [];
-  for (const one of raw) {
-    const e = obj(one);
-    const to = e && str(e.to).trim() ? componentId(str(e.to).trim()) : '';
-    const what = e ? plain(e.what) : null;
-    if (!e || !to.startsWith('component-') || to === own || !what) return null;
-    if (world.page(`wiki/${to}.md`) === null) return null;
-    const how = str(e.how).trim() === '' ? undefined : plain(e.how);
-    if (how === null) return null;
-    out.push(how ? { to, what, how } : { to, what });
-  }
-  return out;
 }
 
 function evidenceOf(raw: unknown, world: KeeperWorld): KeeperEvidence | null {
@@ -191,11 +148,6 @@ export function checkKeeperReport(
     return ok ? [ok] : [];
   });
   if (evidence.length === 0) return { failed: 'no evidence that is there' };
-  const sends =
-    r.sends === undefined || r.sends === null
-      ? undefined
-      : sendsOf(r.sends, page, world);
-  if (sends === null) return { failed: 'map lines that cannot hold' };
   return {
     result: 'proposal',
     page,
@@ -204,7 +156,6 @@ export function checkKeeperReport(
     after,
     why,
     evidence: evidence.slice(0, 5),
-    ...(sends ? { sends } : {}),
     dropped: given.length - evidence.length,
   };
 }

@@ -51,9 +51,6 @@ export function findingSentence(f: BrainFinding): string {
         return `${name} links to something outside the brain (${outside[1]})`;
       return `${name} has a link that leads nowhere`;
     }
-    case 'map':
-      // The check's words already read as the end of a sentence about the component.
-      return `${name} ${f.detail}`;
     case 'stale':
       return `${name} is older than a source it rests on`;
     case 'uncaptured':

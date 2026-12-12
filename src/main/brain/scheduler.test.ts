@@ -74,8 +74,6 @@ describe('startBrainScheduler', () => {
       readsPassRunning: () => false,
       tidyPass: async () => undefined,
       tidyPassRunning: () => false,
-      mapPass: async () => undefined,
-      mapPassRunning: () => false,
       automatic: () => true,
       now: () => now,
       tick: 1000,
@@ -138,8 +136,6 @@ describe('startBrainScheduler', () => {
       readsPassRunning: () => false,
       tidyPass: async () => undefined,
       tidyPassRunning: () => false,
-      mapPass: async () => undefined,
-      mapPassRunning: () => false,
       automatic: () => true,
       now: () => now,
       tick: 1000,
@@ -169,8 +165,6 @@ describe('startBrainScheduler', () => {
       readsPassRunning: () => false,
       tidyPass: async () => undefined,
       tidyPassRunning: () => false,
-      mapPass: async () => undefined,
-      mapPassRunning: () => false,
       automatic: () => true,
       now: () => now,
       tick: 1000,
@@ -204,8 +198,6 @@ describe('startBrainScheduler', () => {
       readsPassRunning: () => false,
       tidyPass: async () => undefined,
       tidyPassRunning: () => false,
-      mapPass: async () => undefined,
-      mapPassRunning: () => false,
       automatic: () => true,
       now: () => now,
       tick: 1000,
@@ -260,8 +252,6 @@ describe('archived brains', () => {
       readsPassRunning: () => false,
       tidyPass: async () => undefined,
       tidyPassRunning: () => false,
-      mapPass: async () => undefined,
-      mapPassRunning: () => false,
       automatic: () => true,
     });
     await vi.advanceTimersByTimeAsync(10);
@@ -310,8 +300,6 @@ describe('the one-time picture pass', () => {
       readsPassRunning: () => false,
       tidyPass: async () => undefined,
       tidyPassRunning: () => false,
-      mapPass: async () => undefined,
-      mapPassRunning: () => false,
       automatic: () => true,
       tick: 1000,
     });
@@ -342,8 +330,6 @@ describe('the one-time picture pass', () => {
       readsPassRunning: () => false,
       tidyPass: async () => undefined,
       tidyPassRunning: () => false,
-      mapPass: async () => undefined,
-      mapPassRunning: () => false,
       automatic: () => true,
       tick: 1000,
     });
@@ -384,8 +370,6 @@ describe('the one-time picture pass', () => {
       readsPassRunning: () => false,
       tidyPass: async () => undefined,
       tidyPassRunning: () => false,
-      mapPass: async () => undefined,
-      mapPassRunning: () => false,
       automatic: () => true,
       tick: 1000,
     });
@@ -413,8 +397,6 @@ describe('the one-time picture pass', () => {
       readsPassRunning: () => false,
       tidyPass: async () => undefined,
       tidyPassRunning: () => false,
-      mapPass: async () => undefined,
-      mapPassRunning: () => false,
       automatic: () => true,
       tick: 1000,
     });
@@ -456,8 +438,6 @@ describe('the one-time picture pass', () => {
       readsPassRunning: (id) => id === 'queued',
       tidyPass: async () => undefined,
       tidyPassRunning: () => false,
-      mapPass: async () => undefined,
-      mapPassRunning: () => false,
       automatic: () => true,
       tick: 1000,
     });
@@ -498,8 +478,6 @@ describe('the one-time picture pass', () => {
       readsPassRunning: () => false,
       tidyPass: async () => undefined,
       tidyPassRunning: () => false,
-      mapPass: async () => undefined,
-      mapPassRunning: () => false,
       automatic: (id) => id === 'keeper',
       now: () => now,
       tick: 1000,
@@ -535,8 +513,6 @@ describe('the one-time picture pass', () => {
       readsPassRunning: () => false,
       tidyPass,
       tidyPassRunning: (id) => id === 'queued',
-      mapPass: async () => undefined,
-      mapPassRunning: () => false,
       automatic: (id) => id !== 'member',
       tick: 1000,
     });
@@ -546,51 +522,6 @@ describe('the one-time picture pass', () => {
     expect(tidyPass.mock.calls.map((c) => c[0])).toEqual(['on']);
     await vi.advanceTimersByTimeAsync(1000);
     expect(tidyPass).toHaveBeenCalledTimes(2);
-    stop();
-  });
-
-  it('updates the map from the second check on, only live v13 brains with the switch on that this computer runs', async () => {
-    const on = { mapByItself: true } as Brain['options'];
-    const mapPass = vi.fn(async (_id: string) => undefined);
-    const stop = startBrainScheduler({
-      brains: () => [
-        brain({ id: 'on', templatesVersion: 13, options: on }),
-        brain({
-          id: 'off',
-          templatesVersion: 13,
-          options: { mapByItself: false } as Brain['options'],
-        }),
-        brain({ id: 'v12', templatesVersion: 12, options: on }),
-        brain({
-          id: 'archived',
-          templatesVersion: 13,
-          options: on,
-          archived: true,
-        }),
-        brain({ id: 'queued', templatesVersion: 13, options: on }),
-        brain({ id: 'busy', templatesVersion: 13, options: on }),
-        brain({ id: 'member', templatesVersion: 13, options: on }),
-      ],
-      refresh: vi.fn(async () => undefined),
-      digest: vi.fn(),
-      running: (id) => id === 'busy',
-      picturePass: async () => undefined,
-      passRunning: () => false,
-      bookPass: async () => undefined,
-      bookPassRunning: () => false,
-      readsPass: async () => undefined,
-      readsPassRunning: () => false,
-      tidyPass: async () => undefined,
-      tidyPassRunning: () => false,
-      mapPass,
-      mapPassRunning: (id) => id === 'queued',
-      automatic: (id) => id !== 'member',
-      tick: 1000,
-    });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(mapPass).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(mapPass.mock.calls.map((c) => c[0])).toEqual(['on']);
     stop();
   });
 });

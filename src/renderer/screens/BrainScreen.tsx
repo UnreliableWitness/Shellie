@@ -276,13 +276,6 @@ export function BrainScreen({
               >
                 Explore
               </button>
-              {/* Not a view of this page: the system map is a screen of its own. */}
-              <button
-                type="button"
-                onClick={() => go({ kind: 'system', brainId })}
-              >
-                System
-              </button>
               <button
                 type="button"
                 role="tab"

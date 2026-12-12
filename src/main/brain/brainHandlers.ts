@@ -1,4 +1,3 @@
-import { assembleSystemMap } from './systemMap';
 import { randomUUID } from 'node:crypto';
 import { errorMessage } from '../../shared/errors';
 import fs from 'node:fs/promises';
@@ -8,7 +7,6 @@ import {
   BrainSchema,
   BrainWikiSchema,
   picturesReady,
-  mapReady,
   tidyReady,
   TIDY_KINDS,
   findingKey,
@@ -190,12 +188,10 @@ type BrainChannels =
   | 'brain:templateDiff'
   | 'brain:updateTemplates'
   | 'brain:tidy'
-  | 'brain:map'
   | 'brain:tidyRetry'
   | 'brain:tidyTakeBack'
   | 'brain:openFolder'
   | 'brain:pages'
-  | 'brain:system'
   | 'brain:book'
   | 'brain:reads'
   | 'brain:write'
@@ -312,8 +308,6 @@ const JOB_OUTPUT = [
   'brain/book.json',
   'reads',
   'brain/reads.json',
-  // What the last map pass read from the repositories.
-  'brain/map.json',
 ];
 
 /** The message of the commit a job start makes of edits done outside a job; not 'Brain:', so Health keeps them. */
@@ -985,8 +979,6 @@ export function createBrainHandlers(
         throw new Error('Update skills to re-evaluate pictures');
       if (kind === 'tidy' && !tidyReady(b))
         throw new Error('Update skills to tidy');
-      if (kind === 'map' && !mapReady(b))
-        throw new Error('Update skills to update the map');
       // A Sync from Run now also arranges a missing book, as its own job: plain /sync leaves the book alone.
       let arrange = false;
       if (kind === 'sync' && bookReady(b)) {
@@ -1330,20 +1322,6 @@ export function createBrainHandlers(
         .some((j) => j.kind === 'tidy' && PENDING.has(j.status));
       if (!pending) d.runner.enqueue(id, 'tidy', null);
     },
-    'brain:map': async (id) => {
-      const b = live(id);
-      // One click, as Tidy now: skills from before /map are brought up to date first.
-      if (!mapReady(b)) {
-        const differing = (await templateDiff(b.path, b.name))
-          .filter((f) => f.status !== 'same')
-          .map((f) => f.path);
-        await updateTemplates(id, differing);
-      }
-      const pending = d.runner
-        .jobs(id)
-        .some((j) => j.kind === 'map' && PENDING.has(j.status));
-      if (!pending) d.runner.enqueue(id, 'map', null);
-    },
     'brain:tidyRetry': async (id) => {
       const b = live(id);
       const file = await readTidy(b.path);
@@ -1391,8 +1369,6 @@ export function createBrainHandlers(
       if (error) throw new Error(`Could not open the folder: ${error}`);
     },
     'brain:pages': async (id) => pageRows(brainOf(id).path),
-    'brain:system': async (id) =>
-      assembleSystemMap(await readPages(brainOf(id).path)),
     'brain:book': async (id) => readBook(brainOf(id).path),
     'brain:reads': async (id) => brainReads(brainOf(id).path),
     'brain:write': async (id, target) => {

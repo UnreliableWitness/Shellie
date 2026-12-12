@@ -13,6 +13,12 @@ import {
 
 const SKILLS = ['capture', 'sync', 'lint', 'digest'];
 
+/** Skill files an earlier version wrote and the app no longer has: an update removes them. `/map` came with the system map (v13-v15). */
+const RETIRED_TEMPLATE_PATHS = [
+  '.claude/skills/map/SKILL.md',
+  '.opencode/command/map.md',
+];
+
 async function writeAll(
   dir: string,
   files: { path: string; content: string }[],
@@ -85,7 +91,13 @@ export async function applyTemplates(
   const wanted = new Set(paths);
   const files = managedTemplateFiles(name).filter((f) => wanted.has(f.path));
   await writeAll(dir, files);
-  const written = files.map((f) => f.path);
+  const retired: string[] = [];
+  for (const p of RETIRED_TEMPLATE_PATHS) {
+    if (!(await isFile(absPath(dir, p)))) continue;
+    await fs.rm(absPath(dir, p));
+    retired.push(p);
+  }
+  const written = [...files.map((f) => f.path), ...retired];
   await withBrainGit(dir, async () => {
     await git.run(dir, ['add', '-A', '--', ...written]);
     // Only the template files: nothing else staged in the brain lands in this commit.

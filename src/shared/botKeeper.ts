@@ -24,14 +24,6 @@ const EvidenceSchema = z.discriminatedUnion('kind', [
 ]);
 export type KeeperEvidence = z.infer<typeof EvidenceSchema>;
 
-/** A flow for the system map: what the page's part sends to another part (its page's file name, no folder). */
-const SendSchema = z.object({
-  to: z.string(),
-  what: z.string(),
-  how: z.string().optional(),
-});
-export type KeeperSend = z.infer<typeof SendSchema>;
-
 const ProposalSchema = z.object({
   id: z.string(),
   /** The closed work item it came from, and the pull requests that run read. */
@@ -46,8 +38,6 @@ const ProposalSchema = z.object({
   after: z.string(),
   why: z.string(),
   evidence: z.array(EvidenceSchema),
-  /** On a component page: flows to add to its system map lines when the change is accepted. */
-  sends: z.array(SendSchema).optional(),
   /** Whose computer ran the keeper, and when. */
   by: z.string(),
   at: z.string(),

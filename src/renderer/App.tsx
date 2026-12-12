@@ -18,7 +18,6 @@ import { DreamSetupScreen } from './screens/DreamSetupScreen';
 import { BrainNewScreen } from './screens/BrainNewScreen';
 import { BrainJoinScreen } from './screens/BrainJoinScreen';
 import { BrainScreen } from './screens/BrainScreen';
-import { SystemScreen } from './screens/SystemScreen';
 import { useReadingFeed } from './hooks/useReadingFeed';
 import { useAskThreads } from './hooks/useAskThreads';
 import { ConnectScreen } from './screens/ConnectScreen';
@@ -115,8 +114,6 @@ function Page() {
           open={screen.open}
         />
       );
-    case 'system':
-      return <SystemScreen key={screen.brainId} brainId={screen.brainId} />;
     case 'brain-join':
       return (
         <BrainJoinScreen

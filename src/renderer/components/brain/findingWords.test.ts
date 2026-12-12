@@ -97,17 +97,4 @@ describe('names and counts', () => {
     expect(tidyCount(1)).toBe('1 small thing');
     expect(tidyCount(21)).toBe('21 small things');
   });
-
-  it('a broken map line reads as a sentence about the component', () => {
-    expect(
-      findingSentence({
-        kind: 'map',
-        page: 'wiki/component-website.md',
-        detail: 'is part of a page that is not there: component-gone',
-        at: '2026-12-10T10:00:00.000Z',
-      }),
-    ).toBe(
-      'component-website is part of a page that is not there: component-gone',
-    );
-  });
 });

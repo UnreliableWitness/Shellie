@@ -352,7 +352,6 @@ async function note(
       after: report.after,
       why: report.why,
       evidence: report.evidence,
-      ...(report.sends ? { sends: report.sends } : {}),
       state: 'open',
       answered: null,
     },
