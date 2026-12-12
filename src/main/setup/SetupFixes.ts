@@ -6,6 +6,7 @@ import {
   type SetupFix,
   type SetupFixOutcome,
   type SetupFixState,
+  type SetupFixStatus,
   type SetupReport,
   type SetupState,
   type SetupWay,
@@ -90,6 +91,13 @@ export function createSetupFixes(d: SetupFixesDeps) {
   /** The running step waits on this: the exit code, or a stop. */
   let settle: ((r: number | 'cancelled') => void) | null = null;
   let active: { cancelled: boolean } | null = null;
+  /** The current run, or the last one's end until cleared (`fixStatus`). */
+  let status: SetupFixStatus | null = null;
+  /** Tells the window, and keeps it for a page opened later. */
+  const emit = (st: SetupFixState) => {
+    if (status) status = { ...status, ...st };
+    d.onState(st);
+  };
 
   d.terminals.on('exit', (id, code) => {
     if (isSetupTerminal(id)) settle?.(code);
@@ -139,6 +147,7 @@ export function createSetupFixes(d: SetupFixesDeps) {
     const found = await find(step);
     if (!found) return 'failed';
     const { fix, way } = found;
+    if (status) status = { ...status, commandLine: way.commandLine };
     const t0 = d.now();
     // A fresh process in the same terminal id: the previous step's is replaced.
     if (d.terminals.has(SETUP_TERMINAL_ID))
@@ -223,17 +232,17 @@ export function createSetupFixes(d: SetupFixesDeps) {
           continue;
         }
         const at = { step: i + 1, total, checkId: step.checkId };
-        d.onState({ running: true, ...at, outcome: null });
+        emit({ running: true, ...at, outcome: null });
         const outcome = await runStep(step, state, started);
         last = { running: false, ...at, outcome };
         if (outcome !== 'ok') break;
-        if (i < total - 1) d.onState({ ...last, running: true });
+        if (i < total - 1) emit({ ...last, running: true });
       }
     } catch (e) {
       console.error('[setup] a fix failed', e);
       last = { ...last, outcome: 'failed' };
     }
-    d.onState({ ...last, running: false });
+    emit({ ...last, running: false });
   };
 
   return {
@@ -244,6 +253,15 @@ export function createSetupFixes(d: SetupFixesDeps) {
       if (active) throw new Error('A setup step is already running');
       const state = { cancelled: false };
       active = state;
+      status = {
+        running: true,
+        step: 0,
+        total: steps.length,
+        checkId: null,
+        outcome: null,
+        steps: steps.map(({ checkId, wayId }) => ({ checkId, wayId })),
+        commandLine: null,
+      };
       let started = () => {};
       const first = new Promise<void>((r) => {
         started = r;
@@ -254,6 +272,14 @@ export function createSetupFixes(d: SetupFixesDeps) {
       });
       await first;
       return SETUP_TERMINAL;
+    },
+
+    /** The current run, or the last one's end until `clear` or a new run. */
+    status: (): SetupFixStatus | null => status,
+
+    /** Forgets a finished run's end (the panel was closed); a running one stays. */
+    clear(): void {
+      if (!active) status = null;
     },
 
     /** Stops a run: the step's process tree is killed and the run reports cancelled. */

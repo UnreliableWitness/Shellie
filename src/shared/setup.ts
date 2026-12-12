@@ -133,6 +133,8 @@ export type SetupFix = {
   ways: SetupWay[];
   /** The vendor's download page, for when no way can run here. */
   manualUrl: string | null;
+  /** An agent's install: the sign-in Set up everything runs after it. */
+  thenSignIn?: SetupWay;
 };
 
 /** How a fix step ended: `not-found` is an exit 0 after which the line is still a problem. */
@@ -145,4 +147,11 @@ export type SetupFixState = {
   total: number;
   checkId: SetupCheckId | null;
   outcome: SetupFixOutcome | null;
+};
+
+/** The runner's current run, or the last one's end until it is cleared: what a page opened mid-run shows. */
+export type SetupFixStatus = SetupFixState & {
+  steps: { checkId: SetupCheckId; wayId: string }[];
+  /** The current (or last) step's command line; null until a step found its way. */
+  commandLine: string | null;
 };

@@ -33,4 +33,12 @@ export const fakeFixes = (fixes: SetupFix[], fake: SetupFake): SetupFix[] =>
       ...w,
       commandLine: fake.commandLine(w, f.checkId),
     })),
+    ...(f.thenSignIn
+      ? {
+          thenSignIn: {
+            ...f.thenSignIn,
+            commandLine: fake.commandLine(f.thenSignIn, f.checkId),
+          },
+        }
+      : {}),
   }));

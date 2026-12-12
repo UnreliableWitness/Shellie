@@ -12,12 +12,16 @@ import type { FixStep } from './useSetupFix';
 
 type Item = { checkId: SetupCheckId; way: SetupWay };
 
+/** An agent install, to tick, and the sign-in that follows it. */
+type AgentItem = Item & { checkId: AgentId; thenSignIn: SetupWay | null };
+
 /** What Set up everything can run, in its order: git, node, the agent installs (to tick), the sign-ins. */
 type Plan = {
   git: Item | null;
   node: Item | null;
-  agents: (Item & { checkId: AgentId })[];
-  signIns: Item[];
+  agents: AgentItem[];
+  /** Agents installed but signed out, needed or named. */
+  signIns: (Item & { checkId: AgentId })[];
   /** The agent installs ticked at first. */
   ticked: AgentId[];
 };
@@ -27,8 +31,8 @@ const isAgent = (id: SetupCheckId): id is AgentId =>
 
 /**
  * The plan for a report and its fixes. Each step is its line's first way. Agents: those an invite names when
- * `agents` is given, else Claude Code only when no agent is installed. Sign-ins: the signed-out agents that are
- * needed or named.
+ * `agents` is given, else Claude Code only when no agent is installed. Sign-ins: one after each ticked install,
+ * and the installed but signed-out agents that are needed or named.
  */
 export function everythingPlan(
   report: SetupReport,
@@ -41,9 +45,10 @@ export function everythingPlan(
     const f = fixes.find((x) => x.checkId === id && x.kind === kind);
     return f?.ways[0] && problem(id) ? { checkId: id, way: f.ways[0] } : null;
   };
-  const installs = AGENT_IDS.flatMap((id) => {
+  const installs = AGENT_IDS.flatMap((id): AgentItem[] => {
     const i = item(id, 'install');
-    return i ? [{ ...i, checkId: id }] : [];
+    const f = fixes.find((x) => x.checkId === id && x.kind === 'install');
+    return i ? [{ ...i, checkId: id, thenSignIn: f?.thenSignIn ?? null }] : [];
   });
   const noAgent = report.checks
     .filter((c) => isAgent(c.id))
@@ -53,7 +58,7 @@ export function everythingPlan(
     const line = report.checks.find((c) => c.id === id);
     const named = line?.needed || chosen.includes(id);
     const i = line?.state === 'signed-out' && named && item(id, 'sign-in');
-    return i ? [i] : [];
+    return i ? [{ ...i, checkId: id }] : [];
   });
   return {
     git: item('git', 'install'),
@@ -64,21 +69,42 @@ export function everythingPlan(
   };
 }
 
-/** The items a run takes with these agents ticked: Node only when a ticked agent installs with npm. */
-function chosenItems(plan: Plan, ticked: AgentId[]): Item[] {
+/** The run with these agents ticked, in order: git, Node.js (only when a ticked agent installs with npm), the ticked
+ * installs, then the sign-ins (each ticked install's, then the signed-out agents'). */
+function chosenItems(
+  plan: Plan,
+  ticked: AgentId[],
+): {
+  pre: Item[];
+  agents: AgentItem[];
+  signIns: (Item & { checkId: AgentId })[];
+} {
   const agents = plan.agents.filter((a) => ticked.includes(a.checkId));
   const node = agents.some((a) => a.way.id === 'npm') ? plan.node : null;
-  return [plan.git, node, ...agents, ...plan.signIns].filter(
-    (i): i is Item => i !== null,
+  const after = agents.flatMap((a) =>
+    a.thenSignIn ? [{ checkId: a.checkId, way: a.thenSignIn }] : [],
   );
+  return {
+    pre: [plan.git, node].filter((i): i is Item => i !== null),
+    agents,
+    signIns: [...after, ...plan.signIns],
+  };
 }
 
-/** Whether Set up everything shows: two or more lines would run with the agents ticked at first. */
-export const hasEverything = (plan: Plan): boolean =>
-  chosenItems(plan, plan.ticked).length >= 2;
+const steps = (c: ReturnType<typeof chosenItems>): Item[] => [
+  ...c.pre,
+  ...c.agents,
+  ...c.signIns,
+];
+
+/** Whether Set up everything shows: its list has two or more items at first, unticked agent installs counted. */
+export const hasEverything = (plan: Plan): boolean => {
+  const c = chosenItems(plan, plan.ticked);
+  return c.pre.length + plan.agents.length + c.signIns.length >= 2;
+};
 
 /**
- * "Set up everything" (shown when two or more lines would run) and its confirmation: every command line in order,
+ * "Set up everything" (shown when its list has two or more items) and its confirmation: every command line in order,
  * the agent installs as checkboxes, Run them and Cancel.
  */
 export function SetupEverything({
@@ -120,11 +146,8 @@ export function SetupEverything({
       </div>
     );
 
-  const items = chosenItems(plan, ticked);
-  const shown = [
-    plan.git,
-    items.includes(plan.node as Item) ? plan.node : null,
-  ].filter((i): i is Item => i !== null);
+  const chosen = chosenItems(plan, ticked);
+  const items = steps(chosen);
   const toggle = (agent: AgentId) =>
     setTicked((t) =>
       t?.includes(agent) ? t.filter((a) => a !== agent) : [...(t ?? []), agent],
@@ -147,7 +170,7 @@ export function SetupEverything({
         {EVERYTHING_TITLE}
       </p>
       <ol className="setup-everything-steps small">
-        {shown.map((i) => (
+        {chosen.pre.map((i) => (
           <li key={i.checkId}>
             <code>{i.way.commandLine}</code>
           </li>
@@ -167,8 +190,9 @@ export function SetupEverything({
             </label>
           </li>
         ))}
-        {plan.signIns.map((i) => (
+        {chosen.signIns.map((i) => (
           <li key={`${i.checkId}-sign-in`}>
+            {`Sign in to ${AGENT_LABELS[i.checkId]}: `}
             <code>{i.way.commandLine}</code>
           </li>
         ))}

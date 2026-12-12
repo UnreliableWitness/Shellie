@@ -112,6 +112,17 @@ describe('fixesFor', () => {
     ]);
   });
 
+  it('an agent install carries the sign-in that follows it; git and node do not', () => {
+    const r = report(c('git', 'missing'), c('claude', 'missing'));
+    const fixes = fixesFor(r, none, mac);
+    expect(fixes.find((f) => f.checkId === 'git')?.thenSignIn).toBeUndefined();
+    expect(fixes.find((f) => f.checkId === 'claude')?.thenSignIn).toEqual({
+      id: 'login',
+      label: 'Sign in',
+      commandLine: 'claude auth login',
+    });
+  });
+
   it('signed-out agents get their login line', () => {
     const r = report(
       c('claude', 'signed-out'),

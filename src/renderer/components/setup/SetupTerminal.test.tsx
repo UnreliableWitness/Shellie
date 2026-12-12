@@ -259,6 +259,63 @@ describe('fix buttons', () => {
 });
 
 describe('the terminal panel', () => {
+  const status = (s: Partial<SetupFixState>) => ({
+    ...state(s),
+    steps: [{ checkId: 'git' as const, wayId: 'xcode' }],
+    commandLine: GIT_CMD,
+  });
+
+  it('opened during a run (the page was left and came back): shows it with Stop and disables the fix buttons', async () => {
+    show(PROBLEMS, {
+      'setup:fixStatus': () => status({ running: true }),
+    });
+    const panel = await screen.findByRole('region', { name: 'Setup terminal' });
+    expect(within(panel).getByText(`Running: ${GIT_CMD}`)).toBeTruthy();
+    expect(within(panel).getByRole('button', { name: 'Stop' })).toBeTruthy();
+    expect(within(panel).getByTestId('terminal')).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        within(row('Claude Code')).getByRole('button', { name: 'Install' }),
+      ).toBeDisabled(),
+    );
+  });
+
+  it('opened after a failed run: says so with Try again, and Close forgets it in main', async () => {
+    const { calls } = show(PROBLEMS, {
+      'setup:fixStatus': () => status({ outcome: 'failed' }),
+    });
+    const panel = await screen.findByRole('region', { name: 'Setup terminal' });
+    expect(within(panel).getByText("That didn't work.")).toBeTruthy();
+    await userEvent.click(
+      within(panel).getByRole('button', { name: 'Try again' }),
+    );
+    expect(calls).toContainEqual({
+      channel: 'setup:run',
+      args: [[{ checkId: 'git', wayId: 'xcode' }]],
+    });
+  });
+
+  it('Close forgets the finished run in main', async () => {
+    const { calls } = show(PROBLEMS, {
+      'setup:fixStatus': () => status({ outcome: 'cancelled' }),
+    });
+    const panel = await screen.findByRole('region', { name: 'Setup terminal' });
+    await userEvent.click(within(panel).getByRole('button', { name: 'Close' }));
+    expect(calls.some((c) => c.channel === 'setup:fixClear')).toBe(true);
+    expect(screen.queryByRole('region', { name: 'Setup terminal' })).toBe(null);
+  });
+
+  it('a finished ok run is not shown again', async () => {
+    const { calls } = show(PROBLEMS, {
+      'setup:fixStatus': () => status({ outcome: 'ok' }),
+    });
+    await waitFor(() =>
+      expect(calls.some((c) => c.channel === 'setup:fixStatus')).toBe(true),
+    );
+    await act(async () => {});
+    expect(screen.queryByRole('region', { name: 'Setup terminal' })).toBe(null);
+  });
+
   it('runs the first way, shows its command over the terminal, disables the other fixes, and Stop stops', async () => {
     const { calls, emit } = show();
     await userEvent.click(

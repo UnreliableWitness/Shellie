@@ -333,6 +333,53 @@ describe('setup:run', () => {
     ]);
   });
 
+  it('fixStatus: the run while it runs, its end until cleared or a new run', async () => {
+    const s = setup([line('git', 'missing')], { installers: { winget: 0 } });
+    expect(s.fixes.status()).toBe(null);
+    await s.fixes.run([{ checkId: 'git', wayId: 'winget' }]);
+    expect(s.fixes.status()).toEqual({
+      running: true,
+      step: 1,
+      total: 1,
+      checkId: 'git',
+      outcome: null,
+      steps: [{ checkId: 'git', wayId: 'winget' }],
+      commandLine: 'install git',
+    });
+    s.terminals.exitWith(1);
+    await settle();
+    expect(s.fixes.status()).toMatchObject({
+      running: false,
+      outcome: 'failed',
+      commandLine: 'install git',
+    });
+    s.fixes.clear();
+    expect(s.fixes.status()).toBe(null);
+  });
+
+  it('fixStatus is not cleared while a run runs', async () => {
+    const s = setup([line('git', 'missing')], { installers: { winget: 0 } });
+    await s.fixes.run([{ checkId: 'git', wayId: 'winget' }]);
+    s.fixes.clear();
+    expect(s.fixes.status()).toMatchObject({ running: true });
+  });
+
+  it('fake mode replaces the sign-in after an install too', async () => {
+    const s = setup([line('claude', 'missing')], {
+      deps: {
+        fake: setupFake({
+          packaged: false,
+          env: { SHELLIE_SETUP_FAKE: '1' },
+          platform: { setupStandIn: (t: string) => `say ${t}` },
+        }),
+      },
+    });
+    const [fix] = await s.fixes.fixes();
+    expect(fix.thenSignIn?.commandLine).toBe(
+      'say Shellie setup stand-in: login for claude',
+    );
+  });
+
   it('a non-zero exit is failed, and a sign-in is reported as sign-in', async () => {
     const s = setup([line('claude', 'signed-out', '2.1.0')]);
     await s.fixes.run([{ checkId: 'claude', wayId: 'login' }]);

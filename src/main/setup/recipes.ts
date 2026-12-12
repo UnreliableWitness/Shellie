@@ -59,11 +59,13 @@ function fixFor(
         manualUrl: null,
       };
     }
+    const signIn = isAgent(id) ? platform.signInWay(id) : null;
     return {
       checkId: id,
       kind: 'install',
       ways: platform.installWays(id, has),
       manualUrl: MANUAL_URLS[id],
+      ...(signIn ? { thenSignIn: signIn } : {}),
     };
   }
   return null;

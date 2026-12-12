@@ -53,10 +53,16 @@ anti-goals). Plan: `docs/superpowers/plans/2026-12-12-setup-check-and-invite.md`
   work." with Try again (from the failed step), Open download page and Copy command; "Installed, but Shellie can't
   find it yet." with Check again, and "Quit and reopen Shellie." once Check again still finds it missing (or a second
   not-found); "Stopped."; an ok needs no words (the line turns Ready). Other fix buttons are disabled while it runs.
-  A run started before the page opened is followed when its next state arrives.
-- **Set up everything** (`SetupEverything.tsx`), shown when two or more lines would run: a confirmation "Shellie will
+  A run keeps going when the page is left (installs are long): main keeps the current run, or the last run's end,
+  and `setup:fixStatus` gives it to the page when it opens again, so the panel shows it running (with Stop, the line
+  buttons disabled, the terminal attached again with the current step's output) or how it ended, with its buttons.
+  Close forgets that end (`setup:fixClear`); a new run replaces it.
+- **Set up everything** (`SetupEverything.tsx`), shown when its list has two or more items, unticked agent installs
+  counted (git missing plus one optional agent not installed shows it, the agent unticked): a confirmation "Shellie will
   run these, one after another:" with the command lines numbered in order (git, Node.js only when a ticked agent
-  installs with npm, the agent installs as checkboxes, then sign-ins of needed signed-out agents), "Windows may ask
+  installs with npm, the agent installs as checkboxes, then the sign-ins: "Sign in to Claude Code: claude auth login"
+  after each ticked install, from the install fix's `thenSignIn`, and for installed but signed-out agents that are
+  needed or named; unticking an agent takes out its install and its sign-in), "Windows may ask
   for permission during an install." when a step uses winget, Run them and Cancel. Agents ticked: those an invite
   names (prop `agents`, for Part 3), else Claude Code only when no agent is installed. It is the page's one primary
   button while it shows; Continue on the This computer page steps back to a plain button.
@@ -66,12 +72,16 @@ anti-goals). Plan: `docs/superpowers/plans/2026-12-12-setup-check-and-invite.md`
 
 ## Verified
 
-- Unit tests: recipes per platform and installer, the PATH refresh, the runner (order, stop at first failure,
+- Unit tests: recipes per platform and installer (an agent install carries its sign-in), the PATH refresh, the runner (order, stop at first failure,
   skipped steps, not offered, spawn failure, stop on macOS and Windows, fake mode, the identity's refusals, an agent
-  install left signed out counting as ok), and the renderer (`SetupTerminal.test.tsx`, `SetupEverything.test.tsx`,
+  install left signed out counting as ok, `status` while running, after the end and after `clear`), and the renderer (`SetupTerminal.test.tsx`, `SetupEverything.test.tsx`,
   `IdentityForm.test.tsx`): the button per fix kind, manual-only lines, Other ways and Copy command, Update token,
   when fixes are read, the panel's command line and Stop, the four outcomes, no terminal when nothing started, the
-  confirmation's order, ticks, Windows note and the exact steps sent, the identity form's two refusals.
+  confirmation's order (installs then their sign-ins), ticks, unticking removing both steps, when it shows, Windows
+  note and the exact steps sent, the identity form's two refusals, and a page opened during a run (panel with Stop,
+  fix buttons disabled) or after a failed one ("That didn't work.", Try again, Close clearing it in main).
+- The review round (fix status, sign-ins after installs, when Set up everything shows) was checked by tests only, not
+  in the dev app.
 - Dev app in fake mode on a scratch data folder, with `PATH` without Homebrew, `HOME` pointing at an empty folder and
   `GIT_CONFIG_GLOBAL` pointing at an empty scratch file (CDP, light and dark): a Claude Code stand-in run from Other
   ways (the Homebrew way) going green and the line turning Ready; a failing stand-in (`SHELLIE_SETUP_FAKE_FAIL=claude`)
@@ -97,13 +107,13 @@ anti-goals). Plan: `docs/superpowers/plans/2026-12-12-setup-check-and-invite.md`
 - OpenCode installs the 1.x package (`opencode-ai`) although a v2 line exists (`@opencode/cli`, installed by
   `https://opencode.ai/v2/install`, no Windows package manager). Shellie's OpenCode support is verified on 1.19, so
   the owner decides when to move.
-- Set up everything does not add a sign-in after an agent it installs: the line then shows "Sign in" by itself.
 - Node.js is put before an agent only when the agent's chosen way is npm, and an npm way is only offered when npm is
   there already, so on a computer without Node an npm-only agent (OpenCode on Windows) shows only its download page
   until Node is installed from its own line.
 - Fixes are read only while the list has a problem, so once everything is fine an installed Copilot's sign-in is no
   longer offered under Other ways.
-- A followed run (started before the page opened) has no Try again; its line's buttons start it again.
+- A page opened again mid-run shows only the current step's output (earlier steps' output went with the closed
+  terminal view). A run that ended ok is not shown again.
 - After a non-zero exit the runner still reads the PATH and probes the line, which can take a few seconds before
   "That didn't work." shows.
 - Part 3 (the invite, which passes the agents to Set up everything) is not built yet.

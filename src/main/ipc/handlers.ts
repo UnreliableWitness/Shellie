@@ -413,7 +413,7 @@ export type Services = {
   /** The setup fix runner; built here when absent (tests pass a stub). */
   setupFixes?: Pick<
     ReturnType<typeof createSetupFixes>,
-    'fixes' | 'run' | 'stop' | 'identity'
+    'fixes' | 'run' | 'stop' | 'identity' | 'status' | 'clear'
   >;
   /** Editor detection and launch; handlers build one from platform, settings and launch when absent (tests). */
   editors?: EditorService;
@@ -4041,6 +4041,8 @@ export function createHandlers(s: Services): Handlers {
     'setup:fixes': () => setupFixes.fixes(),
     'setup:run': (steps) => setupFixes.run(steps),
     'setup:stop': () => setupFixes.stop(),
+    'setup:fixStatus': async () => setupFixes.status(),
+    'setup:fixClear': async () => setupFixes.clear(),
     'setup:identity': (name, email) => setupFixes.identity(name, email),
     'agents:opencodeModels': () => {
       if (opencodeModelsRun) return opencodeModelsRun;

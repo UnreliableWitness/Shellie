@@ -113,6 +113,7 @@ import type {
   SetupCheckId,
   SetupFix,
   SetupFixState,
+  SetupFixStatus,
   SetupReport,
 } from './setup';
 import type { RepoInspection } from './repoInspection';
@@ -180,6 +181,13 @@ export type Channels = {
   };
   /** Stops a run: its process tree is killed, the run reports cancelled. */
   'setup:stop': { args: []; result: void };
+  /**
+   * The runner's current run, or the last run's end until a new run or `setup:fixClear`: a page opened mid-run (or
+   * after it) shows it. A run keeps going when its page is left.
+   */
+  'setup:fixStatus': { args: []; result: SetupFixStatus | null };
+  /** Forgets the last run's end (the panel was closed); a running run is kept. */
+  'setup:fixClear': { args: []; result: void };
   /** Saves git's global name and email (rejects empty or malformed input), then probes the line again. */
   'setup:identity': {
     args: [name: string, email: string];

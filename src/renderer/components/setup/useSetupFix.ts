@@ -80,6 +80,35 @@ export function useSetupFix(report: SetupReport | null) {
     };
   }, [read]);
 
+  // A run keeps going when its page is left: one still running, or its end, shows again when the page opens.
+  useEffect(() => {
+    api()
+      .invoke('setup:fixStatus')
+      .then((st) => {
+        if (!live.current || !st) return;
+        const { steps, commandLine, ...state } = st;
+        if (
+          !state.running &&
+          (state.outcome === 'ok' || state.outcome === null)
+        )
+          return;
+        const at = state.step > 0 ? state.step - 1 : -1;
+        setRun(
+          (cur) =>
+            cur ?? {
+              steps: steps.map((s, i) => ({
+                ...s,
+                commandLine: i === at ? commandLine : null,
+              })),
+              state,
+              // Only a step that found its way has a terminal to show.
+              started: commandLine !== null,
+            },
+        );
+      })
+      .catch(() => undefined);
+  }, []);
+
   useEffect(() => {
     if (report && !asked.current) read(report);
   }, [report, read]);
@@ -142,6 +171,11 @@ export function useSetupFix(report: SetupReport | null) {
     start,
     stop,
     checkAgain,
-    close: () => setRun(null),
+    close: () => {
+      setRun(null);
+      void api()
+        .invoke('setup:fixClear')
+        .catch(() => undefined);
+    },
   };
 }

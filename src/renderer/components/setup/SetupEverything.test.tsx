@@ -28,11 +28,17 @@ const way = (id: SetupWay['id'], commandLine: string): SetupWay => ({
   commandLine,
 });
 
+const AGENTS = ['claude', 'opencode', 'copilot'];
+
+/** An install fix; an agent's carries its sign-in, as main gives it. */
 const install = (checkId: SetupCheck['id'], ...ways: SetupWay[]): SetupFix => ({
   checkId,
   kind: 'install',
   ways,
   manualUrl: 'https://example.com',
+  ...(AGENTS.includes(checkId)
+    ? { thenSignIn: way('login', `${checkId} login`) }
+    : {}),
 });
 
 const BARE = report([
@@ -84,7 +90,7 @@ const items = () =>
     .map((li) => li.textContent);
 
 describe('Set up everything', () => {
-  it('lists git, then the agents as checkboxes (only Claude Code ticked when no agent is installed); node only when a ticked agent uses npm', async () => {
+  it('lists git, then the agents as checkboxes (only Claude Code ticked when no agent is installed), then their sign-ins; node only when a ticked agent uses npm', async () => {
     const { onRun } = show(BARE, MAC_FIXES);
     await open();
     expect(items()).toEqual([
@@ -92,6 +98,7 @@ describe('Set up everything', () => {
       'Claude Code: claude-install.sh',
       'GitHub Copilot CLI: brew install --cask copilot-cli',
       'OpenCode: npm i -g opencode-ai',
+      'Sign in to Claude Code: claude login',
     ]);
     const box = (name: string) =>
       within(confirmation()).getByRole('checkbox', { name: new RegExp(name) });
@@ -105,8 +112,12 @@ describe('Set up everything', () => {
       'Claude Code: claude-install.sh',
       'GitHub Copilot CLI: brew install --cask copilot-cli',
       'OpenCode: npm i -g opencode-ai',
+      'Sign in to Claude Code: claude login',
+      'Sign in to OpenCode: opencode login',
     ]);
+    // Unticking an agent takes its install and its sign-in out.
     await userEvent.click(box('Claude Code'));
+    expect(items()).not.toContain('Sign in to Claude Code: claude login');
     await userEvent.click(
       within(confirmation()).getByRole('button', { name: 'Run them' }),
     );
@@ -114,6 +125,7 @@ describe('Set up everything', () => {
       { checkId: 'git', wayId: 'xcode' },
       { checkId: 'node', wayId: 'brew' },
       { checkId: 'opencode', wayId: 'npm' },
+      { checkId: 'opencode', wayId: 'login' },
     ]);
   });
 
@@ -126,6 +138,7 @@ describe('Set up everything', () => {
     expect(onRun).toHaveBeenCalledWith([
       { checkId: 'git', wayId: 'xcode' },
       { checkId: 'copilot', wayId: 'brew' },
+      { checkId: 'copilot', wayId: 'login' },
     ]);
   });
 
@@ -152,7 +165,7 @@ describe('Set up everything', () => {
     expect(items()).toEqual([
       'xcode-select --install',
       'OpenCode: brew install opencode',
-      'claude auth login',
+      'Sign in to Claude Code: claude auth login',
     ]);
     expect(
       within(confirmation()).getByRole('checkbox', { name: /OpenCode/ }),
@@ -166,13 +179,38 @@ describe('Set up everything', () => {
     ]);
   });
 
-  it('is not shown for fewer than two lines with a way', () => {
+  it('is not shown for fewer than two items', () => {
     show(report([line('git', 'missing', true), line('claude', 'ok', false)]), [
       install('git', way('xcode', 'xcode-select --install')),
     ]);
     expect(screen.queryByRole('button', { name: 'Set up everything' })).toBe(
       null,
     );
+  });
+
+  it('counts an unticked agent install: git plus one optional agent shows it, the agent unticked', async () => {
+    const { onRun } = show(
+      report([
+        line('git', 'missing', true),
+        line('claude', 'ok', false),
+        line('opencode', 'missing', false),
+      ]),
+      [
+        install('git', way('xcode', 'xcode-select --install')),
+        install('opencode', way('brew', 'brew install opencode')),
+      ],
+    );
+    expect(
+      screen.getByRole('button', { name: 'Set up everything' }),
+    ).toHaveClass('btn-primary');
+    await open();
+    expect(
+      within(confirmation()).getByRole('checkbox', { name: /OpenCode/ }),
+    ).not.toBeChecked();
+    await userEvent.click(
+      within(confirmation()).getByRole('button', { name: 'Run them' }),
+    );
+    expect(onRun).toHaveBeenCalledWith([{ checkId: 'git', wayId: 'xcode' }]);
   });
 
   it('Cancel closes the confirmation without running', async () => {

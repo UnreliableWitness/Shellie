@@ -273,6 +273,8 @@ const defaults: FakeHandlers = {
   'setup:fixes': () => [],
   'setup:run': () => ({ id: 'setup-fix', kind: 'run', label: 'Setup' }),
   'setup:stop': () => undefined,
+  'setup:fixStatus': () => null,
+  'setup:fixClear': () => undefined,
   'setup:identity': () => SETUP_REPORT,
   'agents:detect': () => ({
     checkedAt: '2026-10-22T10:00:00.000Z',
