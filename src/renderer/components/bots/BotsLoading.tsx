@@ -22,12 +22,29 @@ export function BotsLoading(p: {
   failed: boolean;
   retry: () => void;
   before?: ReactNode;
+  /** No project is active: nothing will load, so say what is missing instead of "Loading". */
+  noProject?: boolean;
 }) {
   return (
     <div className="page">
       <PageHeader inline title={p.title} before={p.before} />
       <div className="page-body">
-        {p.failed ? (
+        {p.noProject ? (
+          <>
+            <p>Bots belong to a project. Add a project first.</p>
+            <div className="actions">
+              <button
+                type="button"
+                className="btn"
+                onClick={() =>
+                  useStore.getState().go({ kind: 'connect', from: 'settings' })
+                }
+              >
+                Add a project
+              </button>
+            </div>
+          </>
+        ) : p.failed ? (
           <>
             <p role="alert">The project&rsquo;s bots could not be read.</p>
             <div className="actions">
