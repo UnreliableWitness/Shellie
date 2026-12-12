@@ -175,6 +175,8 @@ export class LedgerService {
         this.inputsFile,
         [...this.inputs.values()].map((i) => `${JSON.stringify(i)}\n`).join(''),
       );
+    // Not waited for: the readers of the ledger (Home's figures, the Cost page) do not need the hashes.
+    void this.d.store.prepareHashes();
   }
 
   pass(): Promise<void> {
