@@ -4,8 +4,6 @@ import type { SetupReport } from '../../shared/setup';
 import type { Platform } from '../platform/Platform';
 import { createSetupCheck, type SetupCheckDeps } from './SetupCheck';
 
-const HOUR = 3600_000;
-
 function detected(found: Partial<Record<string, string>>): AgentsDetected {
   const a = (id: string) => ({
     found: id in found,
@@ -71,7 +69,6 @@ function setup(
     events,
     changed,
     d,
-    advance: (ms: number) => (t += ms),
   };
 }
 
@@ -161,28 +158,6 @@ describe('createSetupCheck', () => {
     await svc.check();
     expect(calls.length).toBe(n);
     expect(calls.filter((c) => c.endsWith('git --version')).length).toBe(1);
-  });
-
-  it('background does nothing under 24 h and probes after', async () => {
-    const { svc, calls, advance } = setup();
-    await svc.background();
-    const n = calls.length;
-    expect(n).toBeGreaterThan(0);
-    advance(23 * HOUR);
-    await svc.background();
-    expect(calls.length).toBe(n);
-    advance(2 * HOUR);
-    await svc.background();
-    expect(calls.length).toBe(n * 2);
-  });
-
-  it('background never rejects', async () => {
-    const { svc } = setup({
-      connections: () => {
-        throw new Error('x');
-      },
-    });
-    await expect(svc.background()).resolves.toBeUndefined();
   });
 
   it('maps connection failures: refused on 401/403, unreachable otherwise', async () => {

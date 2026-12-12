@@ -30,7 +30,6 @@ export type SetupCheckDeps = ProbeDeps & {
 
 type Line = Omit<SetupCheck, 'needed'>;
 
-const DAY_MS = 24 * 3600_000;
 const AGENTS: AgentId[] = ['claude', 'opencode', 'copilot'];
 const FIXED: SetupCheckId[] = ['git', 'git-identity', ...AGENTS, 'node'];
 
@@ -141,6 +140,7 @@ export function createSetupCheck(d: SetupCheckDeps) {
     });
   }
 
+  /** The cached report, or a fresh run; the launch check in main.ts is the once-per-launch run. */
   const check = (force = false): Promise<SetupReport> => {
     if (running) return running;
     if (!force && cached) return Promise.resolve(cached.report);
@@ -149,15 +149,6 @@ export function createSetupCheck(d: SetupCheckDeps) {
     });
     running = r;
     return r;
-  };
-
-  const background = async (): Promise<void> => {
-    try {
-      if (cached && d.now() - cached.at < DAY_MS) return;
-      await check(true);
-    } catch (e) {
-      console.error('[setup] the background check failed', e);
-    }
   };
 
   const recheck = async (id: SetupCheckId): Promise<SetupReport> => {
@@ -196,5 +187,5 @@ export function createSetupCheck(d: SetupCheckDeps) {
     return report;
   };
 
-  return { check, background, recheck };
+  return { check, recheck };
 }
