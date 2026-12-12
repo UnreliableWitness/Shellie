@@ -649,6 +649,9 @@ export async function pruneDanglingConnectionLinks(
   return cleared;
 }
 
+const NO_ORGANIZATION =
+  'Azure DevOps has no organization with that name. Check the organization URL.';
+
 export function createHandlers(s: Services): Handlers {
   const tel = s.telemetry ?? NoopTelemetry;
   const dreams = s.dreams ?? noDreams();
@@ -927,7 +930,21 @@ export function createHandlers(s: Services): Handlers {
     await s.connections.assertCanSave(input);
     const organizationUrl = s.connections.normalizeUrl(input.organizationUrl);
     const probe = new AdoClient(organizationUrl, async () => input.pat.trim());
-    const { user, uniqueName } = await probe.verify(input.project.trim());
+    const { user, uniqueName } = await probe
+      .verify(input.project.trim())
+      .catch((e: unknown) => {
+        // A 404 says which of the two is not there by its route: say that in words, not the route.
+        if (e instanceof AdoError && e.status === 404)
+          throw new AdoError(
+            e.kind,
+            e.path,
+            e.path.includes('/_apis/projects/')
+              ? `Azure DevOps has no project named "${input.project.trim()}" in that organization. Check the name.`
+              : NO_ORGANIZATION,
+            404,
+          );
+        throw e;
+      });
     const saved = await s.connections.save(input);
     s.trackers.invalidate(saved.id);
     dropTypes(saved.id);
@@ -4971,12 +4988,7 @@ export function createHandlers(s: Services): Handlers {
         // A 404 on the sign-in call means the organization itself is not there: say that, not the API route.
         const who = await client.whoAmI().catch((e: unknown) => {
           if (e instanceof AdoError && e.status === 404)
-            throw new AdoError(
-              e.kind,
-              e.path,
-              'Azure DevOps has no organization with that name. Check the organization URL.',
-              404,
-            );
+            throw new AdoError(e.kind, e.path, NO_ORGANIZATION, 404);
           throw e;
         });
         let projects: { id: string; name: string }[] = [];

@@ -53,7 +53,7 @@ const records = [
   r(task('t2', 'acme', 'Shop', 398, 'Cost chip'), 3),
   r(task('t3', 'fab', 'Api', 77, 'Checkout'), 7),
   r(task('t3', 'fab', 'Api', 77, 'Checkout'), null, {
-    model: 'claude-fable-5-2',
+    model: 'claude-fable-5-9',
   }),
   r({ level: 'none' }, 2),
   r(
@@ -89,7 +89,7 @@ describe('costReport', () => {
       billableEur: 28,
       ownWorkEur: 4,
       requests: 7,
-      unpriced: { requests: 1, models: ['claude-fable-5-2'] },
+      unpriced: { requests: 1, models: ['claude-fable-5-9'] },
       notLinkedEur: 2,
     });
     expect(
@@ -178,7 +178,7 @@ describe('costReport', () => {
     );
     expect(lines).toHaveLength(1 + 7);
     expect(
-      lines.some((l) => l.includes('claude-fable-5-2') && l.endsWith(',,yes')),
+      lines.some((l) => l.includes('claude-fable-5-9') && l.endsWith(',,yes')),
     ).toBe(true);
   });
   it('a bot’s run counts on its work item beside the tasks, not as a task; one with no work item is not linked', () => {

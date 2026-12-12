@@ -103,3 +103,12 @@ export function nearestOfficial(model: string): Rate | null {
     )[0] ?? null
   );
 }
+
+/** The own prices without those for a model the official rates know: there the official rate applies, so the own one only misleads. */
+export const withoutCovered = (own: OwnPrice[]): OwnPrice[] =>
+  own.filter(
+    (p) =>
+      !OFFICIAL_RATES.some((r) =>
+        r.match.some((m) => normalizeModel(m) === normalizeModel(p.model)),
+      ),
+  );

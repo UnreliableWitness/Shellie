@@ -20,6 +20,42 @@ const file = () => {
 };
 
 describe('SettingsStore', () => {
+  it('drops an own price for a model the official rates have come to know, on load', async () => {
+    const f = file();
+    const mine = (model: string) => ({
+      model,
+      inputPerM: 2,
+      outputPerM: 10,
+      cachedInputPerM: 0.2,
+      cacheWritePerM: 2.5,
+    });
+    writeFileSync(
+      f,
+      JSON.stringify({
+        version: 1,
+        receiverPort: 4319,
+        prices: {
+          own: [mine('claude-fable-5-2'), mine('some-new-model')],
+          usdToEur: 0.95,
+        },
+      }),
+    );
+    const s = new SettingsStore(f);
+    await s.load();
+    expect(s.get().prices.own.map((o) => o.model)).toEqual(['some-new-model']);
+    expect(priceBook.rates().some((r) => r.id === 'own:claude-fable-5-2')).toBe(
+      false,
+    );
+    // Kept on disk too: the next start does not find it again.
+    const again = new SettingsStore(f);
+    await again.load();
+    expect(again.get().prices).toEqual({
+      own: [mine('some-new-model')],
+      usdToEur: 0.95,
+    });
+    priceBook.set({ own: [], usdToEur: 0.92 });
+  });
+
   it('the prices a person set reach the price book on load and on save', async () => {
     const f = file();
     writeFileSync(f, JSON.stringify({ version: 1, receiverPort: 4319 }));
@@ -27,7 +63,7 @@ describe('SettingsStore', () => {
     await s.load();
     expect(s.get().prices).toEqual({ own: [], usdToEur: 0.92 });
     const own = {
-      model: 'claude-fable-5-2',
+      model: 'claude-fable-5-9',
       inputPerM: 2,
       outputPerM: 10,
       cachedInputPerM: 0.2,
@@ -35,7 +71,7 @@ describe('SettingsStore', () => {
     };
     await s.save({ ...s.get(), prices: { own: [own], usdToEur: 0.95 } });
     expect(priceBook.usdToEur()).toBe(0.95);
-    expect(priceBook.rates().some((r) => r.id === 'own:claude-fable-5-2')).toBe(
+    expect(priceBook.rates().some((r) => r.id === 'own:claude-fable-5-9')).toBe(
       true,
     );
     const again = new SettingsStore(f);
