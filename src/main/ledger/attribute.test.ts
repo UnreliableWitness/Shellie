@@ -578,7 +578,7 @@ describe('dream records', () => {
           }),
           later,
         ),
-      ).toEqual({ level: 'dream', repo: 'web' });
+      ).toMatchObject({ level: 'dream', repo: 'web', dreamId: 'd' });
     } finally {
       rmSync(base, { recursive: true, force: true });
     }
