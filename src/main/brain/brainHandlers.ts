@@ -976,7 +976,7 @@ export function createBrainHandlers(
       refreshing.set(id, p);
       return p;
     },
-    'brain:azure:status': (id) => azure().status(id),
+    'brain:azure:status': (id, askAz) => azure().status(id, askAz === true),
     'brain:azure:choices': (id, subscriptionId) =>
       azure().choices(id, subscriptionId),
     'brain:azure:save': (id, config) => azure().save(id, config),

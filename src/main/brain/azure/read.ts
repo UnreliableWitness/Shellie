@@ -69,10 +69,10 @@ type Deps = {
   signal?: AbortSignal;
   concurrency?: number;
   /**
-   * The brain's name, for index.md: a read that commits rebuilds the index in the same commit. Absent or null (a job
-   * runs in the brain, its own commit rebuilds it): index.md is left alone.
+   * The brain's name, for index.md: a read that commits rebuilds the index in the same commit, unless `jobRunning()`
+   * says at that moment that a job runs in the brain (its own commit rebuilds it). Absent: index.md is left alone.
    */
-  index?: { brainName: string } | null;
+  index?: { brainName: string; jobRunning: () => boolean } | null;
 };
 
 /** A file a read wrote for a resource: frontmatter with an ARM `id` and a `type`. A hand-written note is none. */
@@ -188,9 +188,19 @@ async function writeAndCommit(d: Deps, plan: Plan): Promise<boolean> {
     if (own.has(rel) || (await leftByARead(d, rel))) paths.push(rel);
   }
   if (paths.length === 0) return false;
-  // The index lists the environments: rebuilt here, so a read makes one commit.
-  if (d.index && (await rebuildIndex(d.brainDir, d.index.brainName)))
-    paths.push('index.md');
+  // The index lists the environments: rebuilt here, so a read makes one commit. Not while a job runs (its own commit
+  // rebuilds it), and a failed rebuild never stops the Azure files' commit.
+  if (d.index && !d.index.jobRunning()) {
+    try {
+      if (await rebuildIndex(d.brainDir, d.index.brainName))
+        paths.push('index.md');
+    } catch (e) {
+      console.error(
+        'Azure read: index not rebuilt',
+        e instanceof Error ? e.name : '',
+      );
+    }
+  }
 
   // The paths go through a file: hundreds of them would not fit on a Windows command line.
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-azure-'));
@@ -388,11 +398,20 @@ async function readEnvironment(
       }
       d.signal?.throwIfAborted();
 
-      // The deep read, cleaned again. A part this reader may not read is not in it: the last read's part is kept.
+      // The deep read, cleaned again. When the deep reader itself was refused a call, the parts of the last read that
+      // this one lacks are kept, cleaned again and named; the reader cannot say which key a refused call fills, so
+      // every key it did not give is kept. Role assignments refused (`may`) are no reason: a part Azure dropped goes.
       const deepRead = redact(stripVolatile(deep.extra));
-      if (notReadable.length > 0 && old?.deep)
-        for (const [k, v] of Object.entries(old.deep))
-          if (!(k in deepRead)) deepRead[k] = v;
+      const deepKept: string[] = [];
+      if (deep.notReadable.length > 0 && old?.deep)
+        for (const [k, v] of Object.entries(old.deep)) {
+          if (k in deepRead) continue;
+          // `<key>More` belongs to its list: read now, the list says itself whether there is more.
+          if (k.endsWith('More') && k.slice(0, -'More'.length) in deepRead)
+            continue;
+          deepRead[k] = redact(v);
+          deepKept.push(k);
+        }
 
       const text = renderResource({
         // Tags are a person's free text: a key pasted into one is written by name only, as in the properties.
@@ -403,6 +422,7 @@ async function readEnvironment(
         props: redact(stripVolatile(props)),
         kept,
         deep: deepRead,
+        deepKept,
       });
       if (prevFile === undefined) result.added++;
       else if (prevFile !== file || previous.files.get(file) !== text)

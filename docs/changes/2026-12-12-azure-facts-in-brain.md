@@ -13,9 +13,9 @@ Spec: `docs/superpowers/specs/2026-12-12-azure-facts-in-brain-design.md`. Plan:
   a subscription and one or more resource groups, picked from what the signed-in `az` can see. Saved in the brain as
   `brain/azure.json` (commit `Brain: Azure environments`), so a shared brain's colleagues get the same choice. A brain
   with no environments shows one quiet "Add environment" line. Only when it has environments, or the person pressed
-  Add environment, does a missing or signed-out `az` show, with the step in place (Microsoft's install page, or
+  Add environment, is `az` asked at all and does a missing or signed-out `az` show, with the step in place (Microsoft's install page, or
   `az login` with Copy command) and Check again; the setup list lists `az` only for brains with environments. Each
-  environment row has Open: its `overview.md` in the brain's Read view (the route search uses); the overview's links
+  environment row that has been read has Open: its `overview.md` in the brain's Read view (the route search uses); the overview's links
   open the resource files the same way. Saving and reading need skills v17 (`azureReady`): a brain on older skills
   shows "Update this brain's skills to read Azure." with Update skills, the service refuses, the daily read skips it.
 - **Reading** (`src/main/brain/azure/`). Every call is `Platform.toolCommand('az', [...])`, read-only verbs only
@@ -27,7 +27,8 @@ Spec: `docs/superpowers/specs/2026-12-12-azure-facts-in-brain-design.md`. Plan:
   with the deep reader's cleaned answers as JSON when it read something, the full properties cleaned) and
   `overview.md` (resources by type, `Read on`, what was not read, the types that only got the general read). Volatile
   fields are dropped so a file only changes when a fact changed; a resource gone from a group that listed fine loses
-  its file. One commit `Brain: Azure read`, only when something changed, with `index.md` rebuilt in the same commit;
+  its file. One commit `Brain: Azure read`, only when something changed, with `index.md` rebuilt in the same commit
+  (not when a job runs at commit time; a failed rebuild leaves `index.md` out);
   no `/sync` after it. `index.md` gets an Azure section: `- [<name>](sources/azure/<slug>/overview.md): <n> resources`,
   ending `, not refreshed` when the overview says so; a folder whose environment is no longer in `brain/azure.json`
   is listed as `no longer read`.
@@ -70,7 +71,9 @@ Spec: `docs/superpowers/specs/2026-12-12-azure-facts-in-brain-design.md`. Plan:
 - **Merge takes the incoming side** under `sources/azure/` (as for `sources/wiki/`): no `-local.md` copy, and an
   older read can win until the next read.
 - **A weaker read never removes facts.** A part this reader may not read keeps its last value with when it was
-  read, and the deep read keeps the earlier parts (top-level keys) it could not read; an environment that cannot be
+  read, and when the deep reader itself was refused a call, the deep read keeps the earlier top-level keys this read
+  lacks (cleaned again, named under the block as `Kept from an earlier read: …`; refused role assignments are no
+  reason); an environment that cannot be
   listed keeps its files and is marked not refreshed. A signed-out answer mid-read stops calling `az` for that read.
 - **Activity and History.** History shows the plain-words lines under the read's entry. A file whose summary did not
   change but whose details did says `<environment>: details changed on <name>`. The settings section names only
@@ -130,7 +133,8 @@ Functional gaps:
 - Bots copy only `index.md` into their run, so its Azure links point at files a bot run does not have.
 - A brain on skills v16 that already has Azure files (read before this gate): its `/sync` still diffs
   `sources/azure/` until the person takes v17; it can no longer read Azure until then.
-- Open on an environment never read opens an overview that is not there yet.
+- The first read after the `## Deep read` block came in rewrites every resource file with a deep reader once, so
+  Activity says "details changed" for many resources that day.
 - Needs git 2.26 or later (pathspec handling in the read's commit).
 - A nested resource whose type is outside the read groups is named as part of its parent; link text with `]` renders
   a broken link; deep listings read only their first page and say "and more not listed".

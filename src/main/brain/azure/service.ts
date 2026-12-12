@@ -1,5 +1,9 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { azureReady, type Brain } from '../../../shared/brain';
 import {
+  AZURE_DIR,
+  AZURE_OVERVIEW,
   AzureConfigSchema,
   isSubscriptionId,
   problemWords,
@@ -156,12 +160,40 @@ export function createBrainAzure(d: BrainAzureDeps) {
     return value;
   };
 
-  const status = async (id: string): Promise<AzureStatus> => {
+  /** The environment folders that hold an overview, by slug. */
+  const overviewsOf = async (dir: string): Promise<string[]> => {
+    const root = path.join(dir, AZURE_DIR);
+    const entries = await fs
+      .readdir(root, { withFileTypes: true })
+      .catch(() => []);
+    const out: string[] = [];
+    for (const e of entries)
+      if (
+        e.isDirectory() &&
+        (await fs.stat(path.join(root, e.name, AZURE_OVERVIEW)).then(
+          (st) => st.isFile(),
+          () => false,
+        ))
+      )
+        out.push(e.name);
+    return out.sort();
+  };
+
+  /** `askAz`: ask `az` even for a brain with no environments (the section's Add environment or Check again). */
+  const status = async (id: string, askAz = false): Promise<AzureStatus> => {
     const b = brainOf(id);
-    const [config, az] = await Promise.all([readAzureConfig(b.path), signIn()]);
+    const [config, overviews] = await Promise.all([
+      readAzureConfig(b.path),
+      overviewsOf(b.path),
+    ]);
+    const az: Pick<AzureStatus, 'az' | 'account'> =
+      config.environments.length > 0 || askAz
+        ? await signIn()
+        : { az: 'unknown', account: null };
     return {
       ...az,
       config,
+      overviews,
       last: b.azureLast,
       reading: progress.get(id) ?? null,
     };
@@ -242,8 +274,8 @@ export function createBrainAzure(d: BrainAzureDeps) {
         config,
         now,
         signal: controller.signal,
-        // The index lists the environments; a running job's own commit rebuilds it, so only outside a job.
-        index: d.jobRunning(id) ? null : { brainName: b.name },
+        // The index lists the environments; a running job's own commit rebuilds it, asked at commit time.
+        index: { brainName: b.name, jobRunning: () => d.jobRunning(id) },
         onProgress: (p) => {
           progress.set(id, p);
           d.progress(id, p);

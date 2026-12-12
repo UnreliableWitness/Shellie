@@ -135,6 +135,8 @@ export function renderResource(o: {
   kept: { label: string; text: string; readOn: string }[];
   /** The deep reader's cleaned `extra`; written as `## Deep read` only when it holds something. */
   deep?: Record<string, unknown>;
+  /** Keys of `deep` kept from an earlier read: named under the block. */
+  deepKept?: string[];
 }): string {
   const parts = [
     frontmatter(o.res, o.environment, o.group),
@@ -162,7 +164,16 @@ export function renderResource(o: {
     );
   }
   if (o.deep && Object.keys(o.deep).length > 0)
-    parts.push(`${DEEP_READ}\n\n${jsonBlock(o.deep)}`);
+    parts.push(
+      [
+        `${DEEP_READ}\n\n${jsonBlock(o.deep)}`,
+        ...(o.deepKept?.length
+          ? [
+              `Kept from an earlier read: ${[...o.deepKept].sort().map(esc).join(', ')}`,
+            ]
+          : []),
+      ].join('\n\n'),
+    );
   parts.push(`## Properties\n\n${jsonBlock(o.props)}`);
   return `${parts.join('\n\n')}\n`;
 }

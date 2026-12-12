@@ -495,9 +495,37 @@ describe('redact, the secrets corpus', () => {
         'rowkey',
         'sortkey',
         'sshpublickey',
+        'publickeys',
+        'sshpublickeys',
         'uniquekeys',
       ].sort(),
     );
+  });
+
+  it("keeps ssh public key lists and a customer-managed key's vault and key name", () => {
+    const input = {
+      publicKeys: [
+        { path: '/home/a/.ssh/authorized_keys', keyData: 'ssh-rsa A' },
+      ],
+      sshPublicKeys: [{ keyData: 'ssh-rsa B' }],
+      encryption: {
+        customerManagedKey: {
+          keyVaultUri: 'https://v.vault.azure.net/',
+          keyName: 'cmk',
+          keyVersion: '0',
+        },
+      },
+    };
+    expect(redact(input)).toEqual({
+      ...input,
+      encryption: {
+        customerManagedKey: {
+          keyVaultUri: 'https://v.vault.azure.net/',
+          keyName: 'cmk',
+          keyVersion: SECRET_NOTE,
+        },
+      },
+    });
   });
 
   it('hides the probe whole: nothing of its secrets survives', () => {

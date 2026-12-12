@@ -24,6 +24,7 @@ const status = (over: Partial<AzureStatus> = {}): AzureStatus => ({
   az: 'ok',
   account: 'ann@acme.com',
   config: { environments: [] },
+  overviews: [],
   last: null,
   reading: null,
   ...over,
@@ -72,12 +73,19 @@ describe('BrainAzureSection', () => {
 
   it('no environments and no press: one quiet Add environment line, no word about Azure CLI', async () => {
     const { calls } = installFakeApi({
-      'brain:azure:status': () => status({ az: 'missing', account: null }),
+      'brain:azure:status': (_id, ask) =>
+        status({ az: ask ? 'missing' : 'unknown', account: null }),
     });
     render(<BrainAzureSection brain={ready()} />);
     expect(
       await screen.findByRole('button', { name: 'Add environment' }),
     ).toBeInTheDocument();
+    // Not even asked: no environments, no press.
+    expect(
+      calls
+        .filter((c) => c.channel === 'brain:azure:status')
+        .map((c) => c.args),
+    ).toEqual([['b1', false]]);
     expect(screen.queryByText(/Azure CLI/)).toBeNull();
     expect(screen.queryByText(/Signed in as/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Read now' })).toBeNull();
@@ -88,8 +96,11 @@ describe('BrainAzureSection', () => {
   it('Add environment with Azure CLI missing: the install step in place, Check again and Cancel', async () => {
     let az: AzureStatus['az'] = 'missing';
     const { calls } = installFakeApi({
-      'brain:azure:status': () =>
-        status({ az, account: az === 'ok' ? 'ann@acme.com' : null }),
+      'brain:azure:status': (_id, ask) =>
+        status({
+          az: ask ? az : 'unknown',
+          account: ask && az === 'ok' ? 'ann@acme.com' : null,
+        }),
       'brain:azure:choices': choices,
     });
     const user = userEvent.setup();
@@ -98,8 +109,11 @@ describe('BrainAzureSection', () => {
       await screen.findByRole('button', { name: 'Add environment' }),
     );
     expect(
-      screen.getByText('Azure CLI is not installed on this computer.'),
+      await screen.findByText('Azure CLI is not installed on this computer.'),
     ).toBeInTheDocument();
+    expect(
+      calls.filter((c) => c.channel === 'brain:azure:status').at(-1)?.args,
+    ).toEqual(['b1', true]);
     expect(
       screen.getByText(
         'Install it from https://learn.microsoft.com/en-us/cli/azure/install-azure-cli, then check again.',
@@ -172,13 +186,21 @@ describe('BrainAzureSection', () => {
     installFakeApi({
       'brain:azure:status': () =>
         status({
-          config: { environments: [{ ...production, name: 'Prod EU' }] },
+          config: {
+            environments: [
+              { ...production, name: 'Prod EU' },
+              { ...production, name: 'qa' },
+            ],
+          },
+          overviews: ['prod-eu'],
         }),
     });
     render(<BrainAzureSection brain={ready()} />);
     await userEvent.click(
       await screen.findByRole('button', { name: 'Open Prod EU' }),
     );
+    // Never read: no overview to open.
+    expect(screen.queryByRole('button', { name: 'Open qa' })).toBeNull();
     expect(useStore.getState().screen).toEqual({
       kind: 'brain',
       brainId: 'b1',

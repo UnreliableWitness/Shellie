@@ -42,6 +42,8 @@ export const SECRET_NAME_EXCEPTIONS: ReadonlySet<string> = new Set([
   'partitionkey',
   'publickey',
   'sshpublickey',
+  'publickeys',
+  'sshpublickeys',
   'rowkey',
   'sortkey',
   'uniquekeys',
@@ -132,6 +134,9 @@ const isKeptInSecret = (key: string) =>
   key.toLowerCase() === 'identity' ||
   isReference(key);
 
+/** Inside a `customerManagedKey` object: kept, like `keyVaultUrl` elsewhere. */
+const CMK_REFERENCES = new Set(['keyvaulturi', 'keyname']);
+
 /** The name of a name/value pair (`env[]`, `appSettings[]`, `{key, value}`): its key, when the object is one. */
 function pairNameKey(value: Record<string, unknown>): string | undefined {
   const keys = Object.keys(value);
@@ -170,11 +175,17 @@ function walk(value: unknown, underSecret: boolean, key?: string): unknown {
   const pairKey = pairNameKey(value);
   const pairSecret =
     pairKey !== undefined && secretName(value[pairKey] as string);
+  // A customer-managed key is where the key lives, not the key: its vault and key name are references.
+  const cmk = key?.toLowerCase() === 'customermanagedkey';
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value)) {
     // A pair's name is a name, kept like `name` (`{key: 'ApiPassword', value}` hides the value only).
     if (k === pairKey) {
       out[k] = walk(v, false, 'name');
+      continue;
+    }
+    if (cmk && CMK_REFERENCES.has(k.toLowerCase())) {
+      out[k] = walk(v, false, k);
       continue;
     }
     const scope =

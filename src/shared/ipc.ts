@@ -928,8 +928,14 @@ export type Channels = {
   };
   /** Mirrors the wiki; queues a sync when `syncAfterRefresh` is on and pages changed. */
   'brain:refresh': { args: [brainId: string]; result: RefreshResult };
-  /** The Azure section: `az` here and signed in (asked at most once a minute), the environments, the last read, a read's progress. */
-  'brain:azure:status': { args: [brainId: string]; result: AzureStatus };
+  /**
+   * The Azure section: `az` here and signed in (asked at most once a minute; for a brain with no environments only when
+   * `askAz`), the environments, the last read, a read's progress.
+   */
+  'brain:azure:status': {
+    args: [brainId: string, askAz?: boolean];
+    result: AzureStatus;
+  };
   /** What the signed-in `az` can see: its subscriptions, and the resource groups of one when given. */
   'brain:azure:choices': {
     args: [brainId: string, subscriptionId: string | null];

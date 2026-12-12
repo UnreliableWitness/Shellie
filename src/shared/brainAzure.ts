@@ -122,9 +122,12 @@ export type AzureProgress = {
 };
 
 export type AzureStatus = {
-  az: 'ok' | 'missing' | 'signed-out';
+  /** `unknown`: not asked, because the brain has no environments and the section did not ask for it. */
+  az: 'ok' | 'missing' | 'signed-out' | 'unknown';
   account: string | null;
   config: AzureConfig;
+  /** Folder names (environment slugs) under sources/azure/ that hold an overview: environments read before. */
+  overviews: string[];
   last: AzureReadResult | null;
   reading: AzureProgress | null;
 };

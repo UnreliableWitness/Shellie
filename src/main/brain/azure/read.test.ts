@@ -6,7 +6,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AzureConfig } from '../../../shared/brainAzure';
 import { GitClient } from '../../services/GitClient';
 import { cleanupTempRepos, git, makeRepo } from '../../test-helpers/gitRepo';
@@ -14,6 +14,7 @@ import { AZURE_MESSAGE } from '../brainCommits';
 import type { AzResource, AzRun } from './az';
 import { writeAzureConfig } from './config';
 import { AZURE_DIR, readAzure } from './read';
+import { parseResourceFile } from './render';
 import { FORBIDDEN, fixture } from './readers/fakeAz.testhelper';
 
 const SUB = '00000000-0000-0000-0000-000000000000';
@@ -56,6 +57,7 @@ function fakeAzure() {
     shows: {} as Record<string, unknown>,
     rest: {} as Record<string, unknown>,
     signedOut: false,
+    roleForbidden: false,
     onCall: (_args: string[]) => {},
   };
   const calls: string[][] = [];
@@ -88,7 +90,15 @@ function fakeAzure() {
           };
         return ok(list);
       }
-      if (verb === 'role assignment') return ok([]);
+      if (verb === 'role assignment')
+        return world.roleForbidden
+          ? {
+              code: 1,
+              stdout: '',
+              stderr:
+                '(AuthorizationFailed) The client does not have authorization',
+            }
+          : ok([]);
       if (verb === 'resource show') {
         const answer = world.shows[args[args.indexOf('--ids') + 1]];
         return answer === undefined
@@ -200,7 +210,7 @@ describe('readAzure', () => {
     git(brain, 'add', '-A');
     git(brain, 'commit', '-q', '-m', 'setup');
     const before = head();
-    await read({ index: { brainName: 'Acme' } });
+    await read({ index: { brainName: 'Acme', jobRunning: () => false } });
     expect(git(brain, 'rev-list', '--count', `${before}..HEAD`).trim()).toBe(
       '1',
     );
@@ -211,16 +221,51 @@ describe('readAzure', () => {
       '- [dev](sources/azure/dev/overview.md): 2 resources\n- [QA](sources/azure/qa/overview.md): 1 resource\n',
     );
     const after = head();
-    const r = await read({ index: { brainName: 'Acme' } });
+    const r = await read({
+      index: { brainName: 'Acme', jobRunning: () => false },
+    });
     expect(r.committed).toBe(false);
     expect(head()).toBe(after);
     expect(status()).toBe('');
   });
 
-  it('leaves index.md alone without an index to rebuild (a job runs)', async () => {
+  it('leaves index.md alone when a job runs at commit time, or without an index to rebuild', async () => {
     mkdirSync(path.join(brain, 'wiki'));
+    let job = false;
+    // The job starts while the read runs: asked when the read commits, not when it starts.
+    az.world.onCall = () => {
+      job = true;
+    };
+    const r = await read({
+      index: { brainName: 'Acme', jobRunning: () => job },
+    });
+    expect(r.committed).toBe(true);
+    expect(existsSync(path.join(brain, 'index.md'))).toBe(false);
     await read({ index: null });
     expect(existsSync(path.join(brain, 'index.md'))).toBe(false);
+  });
+
+  it('commits the Azure files when the index cannot be rebuilt', async () => {
+    mkdirSync(path.join(brain, 'wiki'));
+    // A folder where index.md goes: the rebuild fails.
+    mkdirSync(path.join(brain, 'index.md'));
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const before = head();
+    const r = await read({
+      index: { brainName: 'Acme', jobRunning: () => false },
+    });
+    expect(r).toMatchObject({ ok: true, committed: true });
+    expect(git(brain, 'rev-list', '--count', `${before}..HEAD`).trim()).toBe(
+      '1',
+    );
+    const committed = git(brain, 'show', '--name-only', '--format=', 'HEAD');
+    expect(committed).not.toContain('index.md');
+    expect(committed).toContain('sources/azure/dev/overview.md');
+    expect(errors).toHaveBeenCalledWith(
+      'Azure read: index not rebuilt',
+      expect.any(String),
+    );
+    errors.mockRestore();
   });
 
   it('commits nothing and touches no file when nothing changed', async () => {
@@ -450,13 +495,38 @@ describe('readAzure', () => {
     expect(deep).not.toContain('"systemData"');
     // A file with no deep reader has none.
     expect(text('dev/workspaces-logs-dev.md')).not.toContain('## Deep read');
-    // The sign-in may not be read now: the earlier deep read stays.
+    // The sign-in may not be read now: its part stays, named as kept.
     az.world.rest['/authConfigs'] = FORBIDDEN;
     await read();
     const weak = text('dev/containerapps-ca-orders-api.md');
-    expect(
-      weak.slice(weak.indexOf('## Deep read'), weak.indexOf('## Properties')),
-    ).toBe(deep);
+    const weakDeep = weak.slice(
+      weak.indexOf('## Deep read'),
+      weak.indexOf('## Properties'),
+    );
+    expect(weakDeep).toBe(
+      deep.replace(/\n+$/, '\n\nKept from an earlier read: authConfigs\n\n'),
+    );
+    expect(parseResourceFile(weak)?.deep).toEqual(parseResourceFile(ca)?.deep);
+  });
+
+  it('never carries a deep part Azure dropped because role assignments may not be read', async () => {
+    await read();
+    const rel = 'dev/containerapps-ca-orders-api.md';
+    // An earlier read had a part this one does not give.
+    writeFileSync(
+      file(rel),
+      text(rel).replace(
+        '```json\n{\n',
+        '```json\n{\n  "gonePart": [\n    "x"\n  ],\n',
+      ),
+    );
+    git(brain, 'commit', '-q', '-am', 'earlier');
+    expect(parseResourceFile(text(rel))?.deep).toHaveProperty('gonePart');
+    az.world.roleForbidden = true;
+    const r = await read();
+    expect(r.environments[0].notReadable).toContain('ca-orders-api: may');
+    expect(text(rel)).not.toContain('gonePart');
+    expect(text(rel)).not.toContain('Kept from an earlier read');
   });
 
   it('reads a large environment a few at a time and reports progress (Review Focus 5)', async () => {

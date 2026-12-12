@@ -220,6 +220,7 @@ const defaults: FakeHandlers = {
     az: 'ok',
     account: null,
     config: { environments: [] },
+    overviews: [],
     last: null,
     reading: null,
   }),

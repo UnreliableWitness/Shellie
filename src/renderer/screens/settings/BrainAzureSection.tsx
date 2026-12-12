@@ -175,8 +175,8 @@ function EnvironmentRow({
   readOnly: boolean;
   busy: boolean;
   onRemove: () => void;
-  /** Opens the environment's overview in the brain's Read view. */
-  onOpen: () => void;
+  /** Opens the environment's overview in the brain's Read view; null when it has never been read (no overview). */
+  onOpen: (() => void) | null;
 }) {
   const [asking, setAsking] = useState(false);
   return (
@@ -195,14 +195,16 @@ function EnvironmentRow({
               : 'Not read yet'}
         </span>
       </div>
-      <button
-        type="button"
-        className="btn btn-ghost btn-sm"
-        aria-label={`Open ${env.name}`}
-        onClick={onOpen}
-      >
-        Open
-      </button>
+      {onOpen && (
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          aria-label={`Open ${env.name}`}
+          onClick={onOpen}
+        >
+          Open
+        </button>
+      )}
       {!readOnly && !asking && (
         <button
           type="button"
@@ -485,6 +487,12 @@ export function BrainAzureSection({
   const skillsReady = azureReady(brain);
   // The status read of the effect below, for a read's end to call again.
   const loadRef = useRef<() => void>(() => undefined);
+  // Whether `az` is asked for a brain with no environments: only once the person pressed Add environment or Check again.
+  const askAz = useRef(false);
+  const ask = () => {
+    askAz.current = true;
+    loadRef.current();
+  };
 
   useEffect(() => {
     // Older skills: nothing to show but the way to update them, so nothing is asked of `az`.
@@ -492,7 +500,7 @@ export function BrainAzureSection({
     let live = true;
     const load = () =>
       api()
-        .invoke('brain:azure:status', brainId)
+        .invoke('brain:azure:status', brainId, askAz.current)
         .then(
           (s) => {
             if (!live) return;
@@ -580,7 +588,10 @@ export function BrainAzureSection({
               type="button"
               className="btn btn-ghost btn-sm"
               disabled={busy}
-              onClick={() => setAdding(true)}
+              onClick={() => {
+                setAdding(true);
+                if (status.az === 'unknown') ask();
+              }}
             >
               Add environment
             </button>
@@ -591,13 +602,22 @@ export function BrainAzureSection({
       </section>
     );
 
+  if (status.az === 'unknown')
+    return (
+      <section className="brain-azure small" aria-label="Azure">
+        {heading}
+        <div className="muted" role="status">
+          Checking Azure CLI…
+        </div>
+      </section>
+    );
   if (status.az !== 'ok')
     return (
       <section className="brain-azure small" aria-label="Azure">
         {heading}
         <AzStep
           az={status.az}
-          onCheck={() => loadRef.current()}
+          onCheck={ask}
           onCancel={environments.length === 0 ? () => setAdding(false) : null}
         />
       </section>
@@ -661,30 +681,36 @@ export function BrainAzureSection({
         <div className="muted">No environments yet.</div>
       ) : (
         <ul className="brain-azure-envs" aria-label="Azure environments">
-          {environments.map((env, i) => (
-            <EnvironmentRow
-              key={env.name}
-              env={env}
-              result={
-                last?.environments.find((r) => r.name === env.name) ?? null
-              }
-              at={last?.at ?? null}
-              readOnly={readOnly}
-              busy={busy || busyReading}
-              onOpen={() =>
-                openInBrain(
-                  brainId,
-                  `${AZURE_DIR}/${environmentSlug(env.name)}/${AZURE_OVERVIEW}`,
-                )
-              }
-              onRemove={() =>
-                void save(
-                  { environments: environments.filter((_, j) => j !== i) },
-                  environmentSlug(env.name),
-                )
-              }
-            />
-          ))}
+          {environments.map((env, i) => {
+            const result =
+              last?.environments.find((r) => r.name === env.name) ?? null;
+            const slug = environmentSlug(env.name);
+            return (
+              <EnvironmentRow
+                key={env.name}
+                env={env}
+                result={result}
+                at={last?.at ?? null}
+                readOnly={readOnly}
+                busy={busy || busyReading}
+                onOpen={
+                  result || status.overviews.includes(slug)
+                    ? () =>
+                        openInBrain(
+                          brainId,
+                          `${AZURE_DIR}/${slug}/${AZURE_OVERVIEW}`,
+                        )
+                    : null
+                }
+                onRemove={() =>
+                  void save(
+                    { environments: environments.filter((_, j) => j !== i) },
+                    slug,
+                  )
+                }
+              />
+            );
+          })}
         </ul>
       )}
       <div className="muted">{NOTE}</div>

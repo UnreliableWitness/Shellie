@@ -351,6 +351,30 @@ describe('brain handlers', () => {
       expect(brains.get(v.id)?.azureLast).toBeNull();
     });
 
+    it('status asks az only for a brain with environments, or when asked; lists the read environments', async () => {
+      const ha = azure(vi.fn());
+      const v = await h['brain:create'](NEW);
+      expect(await ha['brain:azure:status'](v.id)).toMatchObject({
+        az: 'unknown',
+        account: null,
+        overviews: [],
+      });
+      expect(azCalls).toEqual([]);
+      expect(await ha['brain:azure:status'](v.id, true)).toMatchObject({
+        az: 'ok',
+      });
+      expect(azCalls).toHaveLength(1);
+      await fs.mkdir(path.join(v.path, 'sources', 'azure', 'dev'), {
+        recursive: true,
+      });
+      await fs.mkdir(path.join(v.path, 'sources', 'azure', 'qa'));
+      await fs.writeFile(
+        path.join(v.path, 'sources', 'azure', 'dev', 'overview.md'),
+        '# Azure: dev\n',
+      );
+      expect((await ha['brain:azure:status'](v.id)).overviews).toEqual(['dev']);
+    });
+
     it('refuses to save or read on skills before v17', async () => {
       const read = vi.fn();
       const ha = azure(read);
