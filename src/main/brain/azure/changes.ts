@@ -7,9 +7,9 @@ const MAX_LINES = 6;
  * The facts of a resource file by label; a label with several lines (`May`) is their texts joined. A fact kept from an
  * earlier read counts as held: a reader without the rights to it changed nothing.
  */
-function facts(
-  text: string,
-): { name: string; byLabel: Map<string, string> } | null {
+type Facts = { id: string; name: string; byLabel: Map<string, string> };
+
+function facts(text: string): Facts | null {
   const parsed = parseResourceFile(text);
   if (!parsed) return null;
   const byLabel = new Map<string, string>();
@@ -20,41 +20,46 @@ function facts(
       l.label,
       [byLabel.get(l.label), l.text].filter((t) => t !== undefined).join('\n'),
     );
-  return { name: parsed.res.name, byLabel };
+  return { id: parsed.res.id.toLowerCase(), name: parsed.res.name, byLabel };
+}
+
+/** The resource files of a version by resource id (lowercase), in file-name order. */
+function byId(files: Map<string, string>): Map<string, Facts> {
+  const out = new Map<string, Facts>();
+  for (const file of [...files.keys()].sort()) {
+    const f = facts(files.get(file)!);
+    if (f && !out.has(f.id)) out.set(f.id, f);
+  }
+  return out;
 }
 
 /**
  * Plain-words lines for Activity from two versions of an environment's files (file name → content): new resources,
- * removed ones and changed summary lines. The overview and the properties block say nothing here: the read time and
- * the raw detail are not news.
+ * removed ones and changed summary lines. Files are matched by resource id, so a file renamed by a name clash is
+ * neither new nor removed. The overview and the properties block say nothing here: the read time and the raw detail
+ * are not news.
  */
 export function describeChanges(
   environment: string,
   before: Map<string, string>,
   after: Map<string, string>,
 ): string[] {
+  const was = byId(before);
+  const now = byId(after);
   const out: string[] = [];
-  let added = 0;
-  for (const [file, text] of after)
-    if (!before.has(file) && facts(text)) added++;
+  const added = [...now.keys()].filter((id) => !was.has(id)).length;
   if (added > 0) out.push(`${environment}: ${plural(added, 'new resource')}`);
 
-  for (const file of [...before.keys()].sort()) {
-    if (after.has(file)) continue;
-    const old = facts(before.get(file)!);
-    if (old) out.push(`${environment}: ${old.name} removed`);
-  }
+  for (const [id, old] of was)
+    if (!now.has(id)) out.push(`${environment}: ${old.name} removed`);
 
-  for (const file of [...after.keys()].sort()) {
-    const was = before.get(file);
-    if (was === undefined) continue;
-    const old = facts(was);
-    const now = facts(after.get(file)!);
-    if (!old || !now) continue;
-    const labels = new Set([...old.byLabel.keys(), ...now.byLabel.keys()]);
+  for (const [id, cur] of now) {
+    const old = was.get(id);
+    if (!old) continue;
+    const labels = new Set([...old.byLabel.keys(), ...cur.byLabel.keys()]);
     for (const label of labels) {
       const from = old.byLabel.get(label);
-      const to = now.byLabel.get(label);
+      const to = cur.byLabel.get(label);
       if (from === to) continue;
       if (
         label === 'Sign-in' &&
@@ -63,9 +68,9 @@ export function describeChanges(
         (from === 'off' || to === 'off')
       )
         out.push(
-          `${environment}: sign-in turned ${to === 'off' ? 'off' : 'on'} on ${now.name}`,
+          `${environment}: sign-in turned ${to === 'off' ? 'off' : 'on'} on ${cur.name}`,
         );
-      else out.push(`${environment}: ${label} changed on ${now.name}`);
+      else out.push(`${environment}: ${label} changed on ${cur.name}`);
     }
   }
 

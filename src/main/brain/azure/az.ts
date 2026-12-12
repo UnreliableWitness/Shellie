@@ -23,16 +23,19 @@ export const READ_ONLY_VERBS: readonly string[] = [
 ];
 
 /**
- * The real runner: Platform.toolCommand('az', [...args, '-o', 'json']) spawned with no window, 60 s timeout (a timeout
- * answers code -1 with a stderr that says so).
+ * The real runner: Platform.toolCommand('az', [...args, '-o', 'json']) spawned with no window, 60 s timeout and 64 MB
+ * of output at most (either one answers code -1 with a stderr that says so).
  */
-export function azRunner(platform: Platform, timeoutMs = AZ_TIMEOUT_MS): AzRun {
+export function azRunner(
+  platform: Platform,
+  { timeoutMs = AZ_TIMEOUT_MS, maxBuffer = AZ_MAX_BUFFER } = {},
+): AzRun {
   return async (args, signal) => {
     try {
       const r = await runProbe(
         platform.toolCommand('az', [...args, '-o', 'json']),
         timeoutMs,
-        { signal, maxBuffer: AZ_MAX_BUFFER },
+        { signal, maxBuffer },
       );
       if (r.code === -1)
         return {
@@ -43,6 +46,15 @@ export function azRunner(platform: Platform, timeoutMs = AZ_TIMEOUT_MS): AzRun {
       return { code: r.code, stdout: r.stdout, stderr: r.stderr ?? '' };
     } catch (e) {
       if (signal?.aborted) throw e;
+      if (
+        (e as NodeJS.ErrnoException).code ===
+        'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+      )
+        return {
+          code: -1,
+          stdout: '',
+          stderr: `az answered with more than ${maxBuffer / 1024 / 1024} MB`,
+        };
       // The spawn itself failed (no `az` on the path): the message carries ENOENT.
       return { code: 127, stdout: '', stderr: String((e as Error).message) };
     }
@@ -92,9 +104,10 @@ export type AzResource = {
 /** Null when signed out (az says so with "az login" or AADSTS); other problems throw. */
 export async function azAccount(
   run: AzRun,
+  signal?: AbortSignal,
 ): Promise<{ user: string; tenantId: string } | null> {
   try {
-    const a = (await json(run, ['account', 'show'])) as {
+    const a = (await json(run, ['account', 'show'], signal)) as {
       tenantId?: string;
       user?: { name?: string };
     };
@@ -132,15 +145,20 @@ export async function azResources(
   run: AzRun,
   subscriptionId: string,
   group: string,
+  signal?: AbortSignal,
 ): Promise<AzResource[]> {
-  const list = (await json(run, [
-    'resource',
-    'list',
-    '--subscription',
-    subscriptionId,
-    '--resource-group',
-    group,
-  ])) as Partial<AzResource>[];
+  const list = (await json(
+    run,
+    [
+      'resource',
+      'list',
+      '--subscription',
+      subscriptionId,
+      '--resource-group',
+      group,
+    ],
+    signal,
+  )) as Partial<AzResource>[];
   return list.map((r) => ({
     id: r.id ?? '',
     name: r.name ?? '',
@@ -187,14 +205,13 @@ export type RoleAssignment = {
 export async function azRoleAssignments(
   run: AzRun,
   scope: string,
+  signal?: AbortSignal,
 ): Promise<RoleAssignment[]> {
-  const list = (await json(run, [
-    'role',
-    'assignment',
-    'list',
-    '--scope',
-    scope,
-  ])) as {
+  const list = (await json(
+    run,
+    ['role', 'assignment', 'list', '--scope', scope],
+    signal,
+  )) as {
     principalId: string;
     principalType: string;
     roleDefinitionName: string;

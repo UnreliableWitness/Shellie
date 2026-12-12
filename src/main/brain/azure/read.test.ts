@@ -414,6 +414,7 @@ describe('readAzure', () => {
     const r = await read({ onProgress: (p) => progress.push(p) });
     expect(r.environments[0].resources).toBe(600);
     expect(az.maxInFlight()).toBeLessThanOrEqual(4);
+    expect(az.maxInFlight()).toBeGreaterThanOrEqual(2);
     expect(progress.at(-1)).toEqual({
       environment: 'dev',
       done: 600,
@@ -421,7 +422,7 @@ describe('readAzure', () => {
     });
   });
 
-  it('writes nothing when stopped midway', async () => {
+  it('writes nothing when stopped midway, over files an earlier read wrote', async () => {
     const many = Array.from({ length: 600 }, (_, i) =>
       listed(
         `${groupId('rg-orders-dev')}/providers/Microsoft.Network/publicIPAddresses/ip-${i}`,
@@ -430,6 +431,15 @@ describe('readAzure', () => {
     );
     az.world.lists['rg-orders-dev'] = many;
     for (const res of many) az.world.shows[res.id] = generic(res);
+    await read();
+    const kept = text('dev/publicipaddresses-ip-1.md');
+    // The next read would change every file.
+    for (const res of many)
+      az.world.shows[res.id] = {
+        ...generic(res),
+        properties: { retentionInDays: 90 },
+      };
+    az.world.lists['rg-orders-dev'] = [...many, CA];
     const stop = new AbortController();
     let shows = 0;
     az.world.onCall = (args) => {
@@ -441,5 +451,92 @@ describe('readAzure', () => {
     expect(shows).toBeLessThan(110);
     expect(head()).toBe(before);
     expect(status()).toBe('');
+    expect(text('dev/publicipaddresses-ip-1.md')).toBe(kept);
+  });
+
+  it('stops before the first call when already stopped', async () => {
+    const stop = new AbortController();
+    stop.abort();
+    await expect(read({ signal: stop.signal })).rejects.toThrow();
+    expect(az.calls).toEqual([]);
+  });
+
+  it('writes tags by name only when they hold a secret', async () => {
+    az.world.lists['rg-orders-dev'] = [
+      {
+        ...LOGS,
+        tags: { owner: 'team-a', conn: 'AccountKey=abcdefghijklmnop;' },
+      },
+    ];
+    await read();
+    const logs = text('dev/workspaces-logs-dev.md');
+    expect(logs).not.toContain('abcdefghijklmnop');
+    expect(logs).toMatch(
+      /^tags: .*"conn":"\(secret, name only\)".*"owner":"team-a"/m,
+    );
+  });
+
+  it("leaves a person's own file in the folder alone", async () => {
+    await read();
+    writeFileSync(file('dev/notes.md'), 'my notes on dev\n');
+    writeFileSync(
+      file('dev/handwritten.md'),
+      '---\nid: "foo"\ntype: "note"\n---\n# mine\n',
+    );
+    const before = head();
+    const quiet = await read();
+    expect(quiet.committed).toBe(false);
+    expect(head()).toBe(before);
+    // A read that changes something commits only its own files.
+    az.world.lists['rg-orders-dev'] = [CA];
+    const r = await read();
+    expect(r.committed).toBe(true);
+    expect(existsSync(file('dev/handwritten.md'))).toBe(true);
+    expect(status().split('\n').sort()).toEqual([
+      '?? sources/azure/dev/handwritten.md',
+      '?? sources/azure/dev/notes.md',
+    ]);
+  });
+
+  it('commits what a read cut off before its commit left behind', async () => {
+    await read();
+    az.world.shows[LOGS_ID] = {
+      ...generic(LOGS),
+      properties: { retentionInDays: 90 },
+    };
+    const refusing = {
+      run: (dir: string, args: string[]) =>
+        args[0] === 'commit'
+          ? Promise.reject(new Error('git refused the commit'))
+          : client.run(dir, args),
+    } as unknown as GitClient;
+    const before = head();
+    const failedRead = await read({ git: refusing });
+    expect(failedRead).toMatchObject({
+      ok: false,
+      problem: 'failed',
+      committed: false,
+    });
+    expect(failedRead.environments.map((e) => e.name)).toEqual(['dev', 'QA']);
+    expect(head()).toBe(before);
+    // The file is on disk but not committed; the next read finds nothing to write and still commits it.
+    const r = await read();
+    expect(r.committed).toBe(true);
+    expect(status()).toBe('');
+    expect(
+      git(brain, 'show', 'HEAD:sources/azure/dev/workspaces-logs-dev.md'),
+    ).toContain('"retentionInDays": 90');
+  });
+
+  it('never removes the files of an environment with no resource group', async () => {
+    await read();
+    config = { environments: [env('dev'), env('QA', 'rg-orders-qa')] };
+    const r = await read();
+    expect(r.environments[0]).toMatchObject({
+      notRefreshed: 'failed',
+      removed: 0,
+    });
+    expect(existsSync(file('dev/workspaces-logs-dev.md'))).toBe(true);
+    expect(existsSync(file('dev/containerapps-ca-orders-api.md'))).toBe(true);
   });
 });

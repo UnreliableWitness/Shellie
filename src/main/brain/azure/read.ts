@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import {
   environmentSlug,
@@ -66,6 +67,16 @@ type Deps = {
   concurrency?: number;
 };
 
+/** A file a read wrote for a resource: frontmatter with an ARM `id` and a `type`. A hand-written note is none. */
+function isResourceFile(text: string): string | null {
+  const parsed = parseResourceFile(text);
+  return parsed &&
+    parsed.res.id.startsWith('/subscriptions/') &&
+    parsed.res.type !== ''
+    ? parsed.res.id
+    : null;
+}
+
 async function readPrevious(dir: string): Promise<Previous> {
   const files = new Map<string, string>();
   const byId = new Map<string, string>();
@@ -84,7 +95,7 @@ async function readPrevious(dir: string): Promise<Previous> {
       continue;
     }
     files.set(name, text);
-    const id = name === OVERVIEW ? null : parseResourceFile(text)?.res.id;
+    const id = name === OVERVIEW ? null : isResourceFile(text);
     if (id) byId.set(id.toLowerCase(), name);
   }
   return { files, byId };
@@ -106,9 +117,12 @@ export async function readAzure(d: Deps): Promise<AzureReadResult> {
     environments: [],
     committed: false,
   });
+  d.signal?.throwIfAborted();
   try {
-    if ((await azAccount(d.run)) === null) return failed('signed-out');
+    if ((await azAccount(d.run, d.signal)) === null)
+      return failed('signed-out');
   } catch (e) {
+    d.signal?.throwIfAborted();
     return failed(problemOf(e));
   }
 
@@ -121,35 +135,77 @@ export async function readAzure(d: Deps): Promise<AzureReadResult> {
   }
   d.signal?.throwIfAborted();
 
-  const committed = await withBrainGit(d.brainDir, async () => {
-    d.signal?.throwIfAborted();
-    for (const [rel, text] of plan.writes) {
-      const file = path.join(d.brainDir, rel);
-      await fs.mkdir(path.dirname(file), { recursive: true });
-      await fs.writeFile(file, text);
-    }
-    for (const rel of plan.removes)
-      await fs.rm(path.join(d.brainDir, rel), { force: true });
-    const status = await d.git.run(d.brainDir, [
-      'status',
-      '--porcelain',
-      '--',
-      AZURE_DIR,
-    ]);
-    if (!status.trim()) return false;
-    // Only these paths: other brain work may be uncommitted in the same repository.
-    await d.git.run(d.brainDir, ['add', '--', AZURE_DIR]);
-    await d.git.run(d.brainDir, [
-      'commit',
-      '-q',
-      '-m',
-      AZURE_MESSAGE,
-      '--',
-      AZURE_DIR,
-    ]);
-    return true;
-  });
+  let committed: boolean;
+  try {
+    committed = await withBrainGit(d.brainDir, async () => {
+      d.signal?.throwIfAborted();
+      return writeAndCommit(d, plan);
+    });
+  } catch (e) {
+    if (d.signal?.aborted) throw e;
+    console.error('Azure read: writing or committing failed', e);
+    return { ok: false, problem: 'failed', at, environments, committed: false };
+  }
   return { ok: true, problem: null, at, environments, committed };
+}
+
+/**
+ * Writes the read's files, then commits only what this read wrote or removed, plus what an earlier read left
+ * uncommitted when it was cut off (resource files and overviews; never a person's own file in the folder). True when
+ * a commit was made.
+ */
+async function writeAndCommit(d: Deps, plan: Plan): Promise<boolean> {
+  for (const [rel, text] of plan.writes) {
+    const file = path.join(d.brainDir, rel);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, text);
+  }
+  for (const rel of plan.removes)
+    await fs.rm(path.join(d.brainDir, rel), { force: true });
+
+  const own = new Set([...plan.writes.keys(), ...plan.removes]);
+  const status = await d.git.run(d.brainDir, [
+    'status',
+    '--porcelain',
+    '-z',
+    '--no-renames',
+    '--untracked-files=all',
+    '--',
+    AZURE_DIR,
+  ]);
+  const paths: string[] = [];
+  for (const entry of status.split('\0')) {
+    if (entry.length < 4) continue;
+    const rel = entry.slice(3);
+    if (own.has(rel) || (await leftByARead(d, rel))) paths.push(rel);
+  }
+  if (paths.length === 0) return false;
+
+  // The paths go through a file: hundreds of them would not fit on a Windows command line.
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-azure-'));
+  const list = path.join(tmp, 'paths');
+  try {
+    await fs.writeFile(list, paths.map((p) => `${p}\0`).join(''));
+    const from = [`--pathspec-from-file=${list}`, '--pathspec-file-nul'];
+    await d.git.run(d.brainDir, ['add', '-A', ...from]);
+    await d.git.run(d.brainDir, ['commit', '-q', '-m', AZURE_MESSAGE, ...from]);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+  return true;
+}
+
+/** An uncommitted change a read made and could not commit: an overview, or a resource file (on disk or as committed). */
+async function leftByARead(d: Deps, rel: string): Promise<boolean> {
+  if (path.posix.basename(rel) === OVERVIEW) return true;
+  if (!rel.endsWith('.md')) return false;
+  const onDisk = await fs
+    .readFile(path.join(d.brainDir, rel), 'utf8')
+    .catch(() => null);
+  const text =
+    onDisk ??
+    (await d.git.run(d.brainDir, ['show', `HEAD:${rel}`]).catch(() => null));
+  return text !== null && isResourceFile(text) !== null;
 }
 
 async function readEnvironment(
@@ -179,13 +235,24 @@ async function readEnvironment(
 
   // Every group must list, or nothing of this environment is touched but the overview's "Not refreshed" line.
   const listed: { res: AzResource; group: string }[] = [];
-  let problem: AzureProblem | null = state.signedOut ? 'signed-out' : null;
+  // An environment with no group (a config written by hand) lists nothing: that is no reason to remove its files.
+  let problem: AzureProblem | null = state.signedOut
+    ? 'signed-out'
+    : env.resourceGroups.length === 0
+      ? 'failed'
+      : null;
   for (const group of env.resourceGroups) {
     if (problem) break;
     try {
-      for (const res of await azResources(d.run, env.subscriptionId, group))
-        listed.push({ res, group });
+      const found = await azResources(
+        d.run,
+        env.subscriptionId,
+        group,
+        d.signal,
+      );
+      for (const res of found) listed.push({ res, group });
     } catch (e) {
+      d.signal?.throwIfAborted();
       problem = problemOf(e);
     }
     d.signal?.throwIfAborted();
@@ -214,9 +281,11 @@ async function readEnvironment(
         await azRoleAssignments(
           d.run,
           `/subscriptions/${env.subscriptionId}/resourceGroups/${group}`,
+          d.signal,
         ),
       );
     } catch (e) {
+      d.signal?.throwIfAborted();
       const p = problemOf(e);
       if (p === 'signed-out') state.signedOut = true;
       assignments.set(group, p);
@@ -309,7 +378,8 @@ async function readEnvironment(
       d.signal?.throwIfAborted();
 
       const text = renderResource({
-        res,
+        // Tags are a person's free text: a key pasted into one is written by name only, as in the properties.
+        res: { ...res, tags: redact(res.tags) },
         environment: env.name,
         group,
         lines,

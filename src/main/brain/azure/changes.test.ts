@@ -72,6 +72,19 @@ describe('describeChanges', () => {
     ).toEqual(['dev: 1 new resource']);
   });
 
+  it('matches files by resource id, so a renamed file is neither new nor removed', () => {
+    const before = new Map([['a.md', page('ca-a', [INGRESS])]]);
+    const after = new Map([
+      [
+        'a-2.md',
+        page('ca-a', [{ label: 'Ingress', text: 'internal, port 8080' }]),
+      ],
+    ]);
+    expect(describeChanges('dev', before, after)).toEqual([
+      'dev: Ingress changed on ca-a',
+    ]);
+  });
+
   it('gives nothing when only the properties block or the read date changed', () => {
     const before = new Map([['a.md', page('ca-a', [INGRESS], { x: 1 })]]);
     const after = new Map([['a.md', page('ca-a', [INGRESS], { x: 2 })]]);

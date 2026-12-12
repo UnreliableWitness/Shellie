@@ -221,10 +221,24 @@ describe('azRunner', () => {
     expect(r.stdout.length).toBeGreaterThan(3 * 1024 * 1024);
   });
 
+  it('says az answered with more than it takes, not that it timed out', async () => {
+    const r = await azRunner(
+      platform(process.execPath, [
+        '-e',
+        'process.stdout.write("x".repeat(3 * 1024 * 1024))',
+      ]),
+      { maxBuffer: 1024 * 1024 },
+    )(['resource', 'list']);
+    expect(r.code).toBe(-1);
+    expect(new AzError(r.code, r.stderr).message).toBe(
+      'az answered with more than 1 MB',
+    );
+  });
+
   it('says az did not answer in time instead of an exit code', async () => {
     const r = await azRunner(
       platform(process.execPath, ['-e', 'setTimeout(() => {}, 10000)']),
-      200,
+      { timeoutMs: 200 },
     )(['account', 'show']);
     expect(r.code).toBe(-1);
     expect(new AzError(r.code, r.stderr).message).toBe(
