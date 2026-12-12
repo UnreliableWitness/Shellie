@@ -75,6 +75,7 @@ import { brainActivity, forgetBrainActivity } from './activity';
 import { getInstallId } from '../installId';
 import { INDEX_MESSAGE, VERIFIED_PREFIX } from './brainCommits';
 import type { BrainStore } from './BrainStore';
+import type { BrainAzure } from './azure/service';
 import type { BrainAsks } from './ask';
 import type { AskThreadStore } from './askThreads';
 import type { createBrainTerminals } from './brainTerminal';
@@ -150,6 +151,11 @@ type BrainChannels =
   | 'brain:addFiles'
   | 'brain:addText'
   | 'brain:refresh'
+  | 'brain:azure:status'
+  | 'brain:azure:choices'
+  | 'brain:azure:save'
+  | 'brain:azure:read'
+  | 'brain:azure:stop'
   | 'brain:run'
   | 'brain:resumeQueue'
   | 'brain:stopJob'
@@ -257,6 +263,8 @@ export type BrainHandlerDeps = {
   /** Telemetry scrubs these from now on (a brain's name and path). */
   remember: (values: string[]) => void;
   event: (name: string, props?: TelemetryProps) => void;
+  /** A brain's Azure environments and their read (createBrainAzure); absent in tests that read no Azure. */
+  azure?: BrainAzure;
   /** Keeps shared brains in step with their server (BrainSync); absent in tests that do not share. */
   sync?: Pick<BrainSync, 'pull' | 'push' | 'squashUnsent'>;
   /** Creates the repo a brain is shared to, and reads one to join; tests pass a fake (default: AdoClient). */
@@ -608,6 +616,10 @@ export function createBrainHandlers(
     signIn: d.signIn,
     github: d.github,
     now: d.now,
+  };
+  const azure = (): BrainAzure => {
+    if (!d.azure) throw new Error('Azure is not set up in this build');
+    return d.azure;
   };
   /** Shellie's GitHub sign-in, or the words for a build that has none. */
   const github = (): GithubSignIn => {
@@ -964,6 +976,12 @@ export function createBrainHandlers(
       refreshing.set(id, p);
       return p;
     },
+    'brain:azure:status': (id) => azure().status(id),
+    'brain:azure:choices': (id, subscriptionId) =>
+      azure().choices(id, subscriptionId),
+    'brain:azure:save': (id, config) => azure().save(id, config),
+    'brain:azure:read': (id) => azure().read(id),
+    'brain:azure:stop': async (id) => azure().stop(id),
     'brain:run': async (id, kind, source, model) => {
       const b = live(id);
       // A settle runs only from its decision (brain:settle).

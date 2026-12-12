@@ -77,6 +77,14 @@ describe('summarize', () => {
     });
   });
 
+  it('is optional, never a fix, when the Azure CLI is missing or signed out', () => {
+    for (const az of ['missing', 'signed-out'] as const)
+      expect(summarize(report({ ...base, az }))).toEqual({
+        kind: 'optional',
+        ids: ['az'],
+      });
+  });
+
   it('is unsure when git, the identity or every working agent could not be checked', () => {
     const s = summarize(
       report({

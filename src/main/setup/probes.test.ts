@@ -3,13 +3,14 @@ import { describe, expect, it } from 'vitest';
 import type { Command, Platform } from '../platform/Platform';
 import {
   probeAgentSignIn,
+  probeAz,
   probeGit,
   probeGitIdentity,
   probeNode,
 } from './probes';
 import type { ProbeDeps } from './probes';
 
-type Reply = { code: number; stdout: string } | 'throw';
+type Reply = { code: number; stdout: string; stderr?: string } | 'throw';
 const ok = (stdout: string): Reply => ({ code: 0, stdout });
 
 const platform = (tools?: Command): Platform =>
@@ -274,5 +275,62 @@ describe('probeAgentSignIn', () => {
       const { d } = deps({}, { files });
       expect((await probeAgentSignIn(d, 'copilot')).state).toBe('unknown');
     }
+  });
+});
+
+describe('probeAz', () => {
+  const show = 'tool az account show -o json';
+  it('is ok with the signed-in account', async () => {
+    const { d } = deps({
+      [show]: ok(JSON.stringify({ user: { name: 'me@example.com' } })),
+    });
+    expect(await probeAz(d)).toEqual({
+      id: 'az',
+      state: 'ok',
+      detail: 'me@example.com',
+    });
+  });
+  it('is missing when the shell cannot find az', async () => {
+    const { d } = deps({
+      [show]: { code: 127, stdout: '', stderr: 'zsh: command not found: az' },
+    });
+    expect((await probeAz(d)).state).toBe('missing');
+  });
+  it("is missing when PowerShell does not know the term 'az'", async () => {
+    const { d } = deps({
+      [show]: {
+        code: 1,
+        stdout: '',
+        stderr: "The term 'az' is not recognized as a name of a cmdlet",
+      },
+    });
+    expect((await probeAz(d)).state).toBe('missing');
+  });
+  it('is signed out when az asks for az login', async () => {
+    const { d } = deps({
+      [show]: {
+        code: 1,
+        stdout: '',
+        stderr: "ERROR: Please run 'az login' to setup account.",
+      },
+    });
+    expect(await probeAz(d)).toEqual({
+      id: 'az',
+      state: 'signed-out',
+      detail: null,
+    });
+  });
+  it('is unknown when az could not be run or answered something else', async () => {
+    expect((await probeAz(deps({ [show]: 'throw' }).d)).state).toBe('unknown');
+    expect(
+      (await probeAz(deps({ [show]: { code: -1, stdout: '' } }).d)).state,
+    ).toBe('unknown');
+    expect(
+      (
+        await probeAz(
+          deps({ [show]: { code: 1, stdout: '', stderr: 'boom' } }).d,
+        )
+      ).state,
+    ).toBe('unknown');
   });
 });

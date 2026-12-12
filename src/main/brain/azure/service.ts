@@ -1,0 +1,273 @@
+import type { Brain } from '../../../shared/brain';
+import {
+  AzureConfigSchema,
+  problemWords,
+  type AzureConfig,
+  type AzureEnvironmentResult,
+  type AzureProgress,
+  type AzureReadResult,
+  type AzureStatus,
+} from '../../../shared/brainAzure';
+import type { TelemetryProps } from '../../../shared/telemetry';
+import type { GitClient } from '../../services/GitClient';
+import { AZURE_CONFIG_MESSAGE } from '../brainCommits';
+import { azureReadProps } from '../brainTelemetry';
+import { refreshIndex } from '../brainHandlers';
+import type { BrainStore } from '../BrainStore';
+import { withBrainGit } from '../gitMutex';
+import {
+  AzError,
+  azAccount,
+  azGroups,
+  azSubscriptions,
+  type AzRun,
+} from './az';
+import { readAzureConfig, writeAzureConfig } from './config';
+import { readAzure } from './read';
+
+/** Who started a read, for telemetry. */
+export type AzureReadBy = 'button' | 'scheduler';
+
+/** `az account show` is asked at most once in this long per app run (the Azure section opens often). */
+const ACCOUNT_TTL_MS = 60_000;
+/** The last result keeps at most this many names per list: a large estate would bloat the brain store. */
+const KEPT_NAMES = 50;
+const CONFIG_FILE = 'brain/azure.json';
+const ARCHIVED =
+  'This brain is archived; restore it in Settings › Project › Brains first';
+const NO_ENVIRONMENTS = 'This brain has no Azure environments yet';
+const BAD_CONFIG =
+  'Each environment needs a name, a subscription and at least one resource group.';
+
+export type BrainAzureDeps = {
+  brains: Pick<BrainStore, 'get' | 'patch'>;
+  git: GitClient;
+  /** Runs `az` (azRunner(platform)); tests pass a fake. */
+  run: AzRun;
+  /** The reader; tests pass a fake. Default: readAzure. */
+  read?: typeof readAzure;
+  /** Whether a brain job runs in the brain: its own commit rebuilds the index then. */
+  jobRunning: (id: string) => boolean;
+  /** A brain's record or files changed: open views fetch it again (`brain:changed`). */
+  changed: (id: string) => void;
+  /** A read's progress, null when it ended (`brain:azure:progress`). */
+  progress: (id: string, progress: AzureProgress | null) => void;
+  event: (name: string, props?: TelemetryProps) => void;
+  now?: () => Date;
+};
+
+/** The last result as the brain record keeps it: counts and reasons whole, each list of names cut at KEPT_NAMES. */
+export function trimResult(r: AzureReadResult): AzureReadResult {
+  const cut = (names: string[]) => names.slice(0, KEPT_NAMES);
+  return {
+    ...r,
+    environments: r.environments.map((e): AzureEnvironmentResult => ({
+      ...e,
+      failed: cut(e.failed),
+      notReadable: cut(e.notReadable),
+      genericOnly: cut(e.genericOnly),
+    })),
+  };
+}
+
+/** A config the section sent, checked; the words of what is wrong otherwise. */
+function checkConfig(input: unknown): AzureConfig {
+  const parsed = AzureConfigSchema.safeParse(input);
+  if (parsed.success) return parsed.data;
+  // The schema's own rule (two environments, one folder) is in plain words already; the rest is the shape.
+  const custom = parsed.error.issues.find((i) => i.code === 'custom');
+  throw new Error(custom?.message ?? BAD_CONFIG);
+}
+
+/** An `az` failure in plain words, for the section's choices. */
+const azFailure = (e: unknown): Error =>
+  e instanceof AzError
+    ? new Error(`Azure: ${problemWords(e.problem)}`)
+    : (e as Error);
+
+/**
+ * A brain's Azure environments from main: the section's status, choices and save, and the read (the button and the
+ * daily read share it, one per brain at a time). A read stores its result on the brain record (machine-local), never
+ * in the brain; a stopped read stores nothing. No AI run follows a read.
+ */
+export function createBrainAzure(d: BrainAzureDeps) {
+  const now = d.now ?? (() => new Date());
+  const read = d.read ?? readAzure;
+  const reads = new Map<string, Promise<AzureReadResult | null>>();
+  const controllers = new Map<string, AbortController>();
+  const progress = new Map<string, AzureProgress>();
+  let account: {
+    at: number;
+    value: Promise<Pick<AzureStatus, 'az' | 'account'>>;
+  } | null = null;
+
+  const brainOf = (id: string): Brain => {
+    const b = d.brains.get(id);
+    if (!b) throw new Error(`Unknown brain ${id}`);
+    return b;
+  };
+  const live = (id: string): Brain => {
+    const b = brainOf(id);
+    if (b.archived) throw new Error(ARCHIVED);
+    return b;
+  };
+
+  /** Whether `az` is here and signed in, asked at most once a minute. A failure that says neither is not kept. */
+  const signIn = (): Promise<Pick<AzureStatus, 'az' | 'account'>> => {
+    const at = now().getTime();
+    if (account && at - account.at < ACCOUNT_TTL_MS) return account.value;
+    const value = azAccount(d.run).then(
+      (a): Pick<AzureStatus, 'az' | 'account'> =>
+        a
+          ? { az: 'ok', account: a.user || null }
+          : { az: 'signed-out', account: null },
+      (e: unknown): Pick<AzureStatus, 'az' | 'account'> => {
+        if (e instanceof AzError && e.problem === 'missing')
+          return { az: 'missing', account: null };
+        // Neither missing nor signed out (a timeout, a hiccup): a read will say what it is; ask again next time.
+        if (account?.value === value) account = null;
+        return { az: 'ok', account: null };
+      },
+    );
+    account = { at, value };
+    return value;
+  };
+
+  const status = async (id: string): Promise<AzureStatus> => {
+    const b = brainOf(id);
+    const [config, az] = await Promise.all([readAzureConfig(b.path), signIn()]);
+    return {
+      ...az,
+      config,
+      last: b.azureLast,
+      reading: progress.get(id) ?? null,
+    };
+  };
+
+  const choices = async (id: string, subscriptionId: string | null) => {
+    brainOf(id);
+    try {
+      const [subscriptions, groups] = await Promise.all([
+        azSubscriptions(d.run),
+        subscriptionId ? azGroups(d.run, subscriptionId) : [],
+      ]);
+      return { subscriptions, groups: [...groups].sort() };
+    } catch (e) {
+      throw azFailure(e);
+    }
+  };
+
+  /** Writes `brain/azure.json` and commits it alone, when it changed. */
+  const save = async (id: string, input: unknown): Promise<AzureStatus> => {
+    const config = checkConfig(input);
+    const b = live(id);
+    await withBrainGit(b.path, async () => {
+      await writeAzureConfig(b.path, config);
+      await d.git.run(b.path, ['add', '--', CONFIG_FILE]);
+      const staged = await d.git.run(b.path, [
+        'diff',
+        '--cached',
+        '--name-only',
+        '--',
+        CONFIG_FILE,
+      ]);
+      if (!staged.trim()) return;
+      await d.git.run(b.path, [
+        'commit',
+        '-q',
+        '-m',
+        AZURE_CONFIG_MESSAGE,
+        '--',
+        CONFIG_FILE,
+      ]);
+    });
+    d.changed(id);
+    return status(id);
+  };
+
+  /** One read; null when the brain has no environments (nothing asked of `az`). */
+  const run = async (
+    id: string,
+    by: AzureReadBy,
+  ): Promise<AzureReadResult | null> => {
+    const b = live(id);
+    const config = await readAzureConfig(b.path);
+    if (config.environments.length === 0) return null;
+    const controller = new AbortController();
+    controllers.set(id, controller);
+    const started = Date.now();
+    const at = now().toISOString();
+    let result: AzureReadResult;
+    try {
+      result = await read({
+        run: d.run,
+        git: d.git,
+        brainDir: b.path,
+        config,
+        now,
+        signal: controller.signal,
+        onProgress: (p) => {
+          progress.set(id, p);
+          d.progress(id, p);
+        },
+      });
+    } catch (e) {
+      if (!controller.signal.aborted) throw e;
+      // Stopped: nothing was written, and nothing is kept as the last read.
+      return {
+        ok: false,
+        problem: null,
+        at,
+        environments: [],
+        committed: false,
+      };
+    } finally {
+      controllers.delete(id);
+      progress.delete(id);
+      d.progress(id, null);
+    }
+    // A read that found `az` missing or signed out says more than the cached answer.
+    account = null;
+    d.event(
+      'brain.azure.read',
+      azureReadProps(result, Date.now() - started, by),
+    );
+    await d.brains.patch(id, { azureLast: trimResult(result) });
+    // The index lists the environments; a running job's own commit rebuilds it, so only outside a job.
+    if (result.committed && !d.jobRunning(id))
+      await refreshIndex(d.git, b.path, b.name).catch((e: unknown) =>
+        console.error('[brain] index not rebuilt after an Azure read', e),
+      );
+    d.changed(id);
+    return result;
+  };
+
+  /** The brain's read, or the one already running for it. */
+  const pass = (id: string, by: AzureReadBy) => {
+    const pending = reads.get(id);
+    if (pending) return pending;
+    const p = run(id, by).finally(() => reads.delete(id));
+    reads.set(id, p);
+    return p;
+  };
+
+  return {
+    status,
+    choices,
+    save,
+    /** The button's read: the running one when there is one; refuses a brain without environments. */
+    read: async (id: string): Promise<AzureReadResult> => {
+      const r = await pass(id, 'button');
+      if (!r) throw new Error(NO_ENVIRONMENTS);
+      return r;
+    },
+    /** The daily read (scheduler): null when the brain has no environments. */
+    pass: (id: string) => pass(id, 'scheduler'),
+    stop: (id: string) => {
+      controllers.get(id)?.abort();
+    },
+    running: (id: string) => reads.has(id),
+  };
+}
+
+export type BrainAzure = ReturnType<typeof createBrainAzure>;

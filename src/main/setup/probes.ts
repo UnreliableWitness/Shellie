@@ -112,6 +112,48 @@ export async function probeNode(d: ProbeDeps): Promise<Result> {
   };
 }
 
+/** `az` starts a Python runtime: slower than the other probes, Windows most of all. */
+const AZ_TIMEOUT_MS = 15_000;
+
+/**
+ * The Azure CLI and its sign-in in one run of `az account show`: ok with the account, signed out when az asks for
+ * `az login`, missing when the shell cannot find az; anything else could not be checked.
+ */
+export async function probeAz(d: ProbeDeps): Promise<Result> {
+  const unknown: Result = { id: 'az', state: 'unknown', detail: null };
+  let r: Awaited<ReturnType<ProbeRunner>>;
+  try {
+    r = await d.run(
+      d.platform.toolCommand('az', ['account', 'show', '-o', 'json']),
+      AZ_TIMEOUT_MS,
+    );
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT'
+      ? { id: 'az', state: 'missing', detail: null }
+      : unknown;
+  }
+  if (r.code === -1) return unknown;
+  if (r.code === 0) {
+    const user = parseObject(r.stdout)?.user as { name?: unknown } | undefined;
+    return {
+      id: 'az',
+      state: 'ok',
+      detail: typeof user?.name === 'string' && user.name ? user.name : null,
+    };
+  }
+  const said = `${r.stderr ?? ''}\n${r.stdout}`;
+  if (/az login|AADSTS/i.test(said))
+    return { id: 'az', state: 'signed-out', detail: null };
+  // A login shell's 127, cmd's 9009, PowerShell's "is not recognized".
+  if (
+    r.code === 127 ||
+    r.code === 9009 ||
+    /not recognized|command not found|ENOENT/i.test(said)
+  )
+    return { id: 'az', state: 'missing', detail: null };
+  return unknown;
+}
+
 type SignIn = {
   state: 'ok' | 'signed-out' | 'unknown';
   detail: string | null;

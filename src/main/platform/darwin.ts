@@ -91,6 +91,8 @@ export function darwinPlatform(env: NodeJS.ProcessEnv): Platform {
           ];
         case 'node':
           return brew('node');
+        case 'az':
+          return brew('azure-cli');
         case 'claude':
           return [
             scriptWay('curl -fsSL https://claude.ai/install.sh | bash'),

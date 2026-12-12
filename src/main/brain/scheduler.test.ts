@@ -524,4 +524,74 @@ describe('the one-time picture pass', () => {
     expect(tidyPass).toHaveBeenCalledTimes(2);
     stop();
   });
+
+  it('reads Azure from the second check on: a day after the last read, an hour after a failed one, only brains this computer runs, none in flight', async () => {
+    let now = new Date(2026, 11, 12, 9, 0);
+    const hoursAgo = (h: number) =>
+      new Date(now.getTime() - h * 3600 * 1000).toISOString();
+    const last = (ok: boolean, h: number) => ({
+      ok,
+      problem: ok ? null : ('signed-out' as const),
+      at: hoursAgo(h),
+      environments: [],
+      committed: false,
+    });
+    const azurePass = vi.fn(
+      async (id: string): Promise<{ ok: boolean } | null> =>
+        id === 'none' ? null : { ok: id !== 'fails' },
+    );
+    const stop = startBrainScheduler({
+      brains: () => [
+        brain({ id: 'never' }),
+        brain({ id: 'stale', azureLast: last(true, 25) }),
+        brain({ id: 'fresh', azureLast: last(true, 23) }),
+        brain({ id: 'failedLong', azureLast: last(false, 2) }),
+        brain({ id: 'failedJust', azureLast: last(false, 0.5) }),
+        brain({ id: 'archived', archived: true }),
+        brain({ id: 'member' }),
+        brain({ id: 'busy' }),
+        brain({ id: 'reading' }),
+        brain({ id: 'fails' }),
+        brain({ id: 'none' }),
+      ],
+      refresh: vi.fn(async () => undefined),
+      digest: vi.fn(),
+      running: (id) => id === 'busy',
+      picturePass: async () => undefined,
+      passRunning: () => false,
+      bookPass: async () => undefined,
+      bookPassRunning: () => false,
+      readsPass: async () => undefined,
+      readsPassRunning: () => false,
+      tidyPass: async () => undefined,
+      tidyPassRunning: () => false,
+      azurePass,
+      azurePassRunning: (id) => id === 'reading',
+      automatic: (id) => id !== 'member',
+      now: () => now,
+      tick: 1000,
+    });
+    // Never on the launch check.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(azurePass).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(azurePass.mock.calls.map((c) => c[0]).sort()).toEqual([
+      'failedLong',
+      'fails',
+      'never',
+      'none',
+      'stale',
+    ]);
+    // A read that failed this run waits an hour; one with no environments is asked again (a file read, no az).
+    azurePass.mockClear();
+    now = new Date(now.getTime() + 15 * 60 * 1000);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(azurePass.mock.calls.map((c) => c[0])).toContain('none');
+    expect(azurePass.mock.calls.map((c) => c[0])).not.toContain('fails');
+    azurePass.mockClear();
+    now = new Date(now.getTime() + 61 * 60 * 1000);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(azurePass.mock.calls.map((c) => c[0])).toContain('fails');
+    stop();
+  });
 });

@@ -255,6 +255,7 @@ import { dayKey, type TimeBooking } from '../../shared/time';
 import { errorMessage } from '../../shared/errors';
 import type { createBrainTerminals } from '../brain/brainTerminal';
 import { BrainStore } from '../brain/BrainStore';
+import { anyAzureEnvironments } from '../brain/azure/config';
 import { BrainHomeStore } from '../brain/share/BrainHomeStore';
 import type { RepoSignInDeps } from '../brain/share/repoSignIn';
 import {
@@ -343,6 +344,7 @@ export type Services = {
     asks?: BrainHandlerDeps['asks'];
     askThreads?: BrainHandlerDeps['askThreads'];
     takePendingJoin?: BrainHandlerDeps['takePendingJoin'];
+    azure?: BrainHandlerDeps['azure'];
   };
   /** What needs the developer's attention (main); absent in tests. */
   attention?: Pick<AttentionHub, 'setView' | 'snapshot'> &
@@ -875,6 +877,8 @@ export function createHandlers(s: Services): Handlers {
       await s.trackers.client(id).whoAmI();
     },
     now: () => Date.now(),
+    // The Azure CLI is listed only for someone with a brain that reads Azure.
+    azure: () => anyAzureEnvironments(s.brain?.store.list() ?? []),
     onChanged: (r) => s.broadcast('setup:changed', r),
     event: (name, props) => tel.event(name, props),
   });
@@ -1154,6 +1158,7 @@ export function createHandlers(s: Services): Handlers {
     asks: brain.asks,
     askThreads: brain.askThreads,
     takePendingJoin: brain.takePendingJoin,
+    azure: 'azure' in brain ? brain.azure : undefined,
   });
   /**
    * The brain a new task's summary names: by the work item's project when it is known, else the connection's

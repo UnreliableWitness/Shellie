@@ -35,6 +35,34 @@ describe('fixesFor', () => {
     expect(fixesFor(r, none, win)).toEqual([]);
   });
 
+  it('the Azure CLI: winget or Homebrew to install, az login to sign in', () => {
+    expect(
+      lines(report(c('az', 'missing')), { ...none, winget: true }),
+    ).toEqual([
+      [
+        'az',
+        [
+          'winget install --id Microsoft.AzureCLI -e --source winget --accept-package-agreements --accept-source-agreements',
+        ],
+      ],
+    ]);
+    expect(
+      lines(report(c('az', 'missing')), { ...none, brew: true }, mac),
+    ).toEqual([['az', ['brew install azure-cli']]]);
+    const signIn = fixesFor(report(c('az', 'signed-out')), none, mac);
+    expect(signIn).toEqual([
+      {
+        checkId: 'az',
+        kind: 'sign-in',
+        ways: [{ id: 'login', label: 'Sign in', commandLine: 'az login' }],
+        manualUrl: null,
+      },
+    ]);
+    expect(fixesFor(report(c('az', 'missing')), none, win)[0].manualUrl).toBe(
+      MANUAL_URLS.az,
+    );
+  });
+
   it('Windows with winget: git and node get their winget lines', () => {
     const r = report(c('git', 'missing'), c('node', 'missing'));
     expect(lines(r, { ...none, winget: true })).toEqual([

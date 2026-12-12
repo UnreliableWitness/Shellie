@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -27,16 +27,20 @@ describe('azure config', () => {
   });
 
   it('reads an unparsable file as no environments', async () => {
-    await writeFile(path.join(dir, 'azure.json'), '{ nope');
+    await mkdir(path.join(dir, 'brain'));
+    await writeFile(path.join(dir, 'brain', 'azure.json'), '{ nope');
     expect(await readAzureConfig(dir)).toEqual({ environments: [] });
-    await writeFile(path.join(dir, 'azure.json'), '{"environments":"x"}');
+    await writeFile(
+      path.join(dir, 'brain', 'azure.json'),
+      '{"environments":"x"}',
+    );
     expect(await readAzureConfig(dir)).toEqual({ environments: [] });
   });
 
   it('round-trips as two-space JSON with LF', async () => {
     await writeAzureConfig(dir, config);
     expect(await readAzureConfig(dir)).toEqual(config);
-    const text = await readFile(path.join(dir, 'azure.json'), 'utf8');
+    const text = await readFile(path.join(dir, 'brain', 'azure.json'), 'utf8');
     expect(text).toBe(`${JSON.stringify(config, null, 2)}\n`);
     expect(text).not.toContain('\r');
   });

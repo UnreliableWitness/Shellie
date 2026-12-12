@@ -14,6 +14,13 @@ export const signInWay = (agent: AgentId): SetupWay => ({
   commandLine: SIGN_IN[agent],
 });
 
+/** The Azure CLI's sign-in: opens the browser, so it runs in the visible setup terminal. */
+export const azSignInWay: SetupWay = {
+  id: 'login',
+  label: 'Sign in',
+  commandLine: 'az login',
+};
+
 export const wingetWay = (id: string): SetupWay => ({
   id: 'winget',
   label: 'With winget',

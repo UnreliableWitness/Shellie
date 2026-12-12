@@ -42,6 +42,8 @@ import {
 } from './share/files';
 import { NEWER_SHELLIE } from '../../shared/brainShare';
 import { SHARED_FACTS_MESSAGE } from './brainCommits';
+import { createBrainAzure, type BrainAzureDeps } from './azure/service';
+import type { AzureReadResult } from '../../shared/brainAzure';
 
 const NEW = {
   name: 'Acme',
@@ -226,6 +228,178 @@ describe('brain handlers', () => {
       { wiki: false, agent: 'claude' },
     ]);
     expect(remembered).toEqual(expect.arrayContaining(['Acme', v.path]));
+  });
+
+  describe('Azure', () => {
+    const env = {
+      name: 'dev',
+      subscriptionId: 's1',
+      subscriptionName: 'Sub',
+      resourceGroups: ['rg-app'],
+    };
+    const many = Array.from({ length: 80 }, (_, i) => `r${i}`);
+    const result: AzureReadResult = {
+      ok: true,
+      problem: null,
+      at: '2026-12-12T09:00:00.000Z',
+      environments: [
+        {
+          name: 'dev',
+          resources: 80,
+          changed: 1,
+          added: 2,
+          removed: 0,
+          notRefreshed: null,
+          failed: many,
+          notReadable: many,
+          genericOnly: many,
+        },
+      ],
+      committed: false,
+    };
+    let azCalls: string[][];
+    const azure = (read: BrainAzureDeps['read']) =>
+      createBrainHandlers({
+        ...deps,
+        azure: createBrainAzure({
+          brains,
+          git,
+          run: async (args) => {
+            azCalls.push(args);
+            return {
+              code: 0,
+              stdout: '{"user":{"name":"me@example.com"}}',
+              stderr: '',
+            };
+          },
+          read,
+          jobRunning: () => false,
+          changed: (brainId) => deps.broadcast('brain:changed', { brainId }),
+          progress: (id, progress) => broadcasts.push([id, progress]),
+          event: deps.event,
+        }),
+      });
+    beforeEach(() => {
+      azCalls = [];
+    });
+
+    it('runs one read for two calls at once, and keeps a trimmed result on the record', async () => {
+      let finish!: (r: AzureReadResult) => void;
+      const read = vi.fn(
+        (o: Parameters<NonNullable<BrainAzureDeps['read']>>[0]) => {
+          o.onProgress?.({ environment: 'dev', done: 1, total: 80 });
+          return new Promise<AzureReadResult>((r) => (finish = r));
+        },
+      );
+      const ha = azure(read);
+      const v = await h['brain:create'](NEW);
+      await ha['brain:azure:save'](v.id, { environments: [env] });
+      const first = ha['brain:azure:read'](v.id);
+      const second = ha['brain:azure:read'](v.id);
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      expect((await ha['brain:azure:status'](v.id)).reading).toEqual({
+        environment: 'dev',
+        done: 1,
+        total: 80,
+      });
+      finish(result);
+      expect(await first).toBe(await second);
+      expect(read).toHaveBeenCalledTimes(1);
+      const kept = brains.get(v.id)?.azureLast;
+      expect(kept?.environments[0]).toMatchObject({
+        resources: 80,
+        changed: 1,
+        added: 2,
+      });
+      expect(kept?.environments[0].failed).toHaveLength(50);
+      expect(kept?.environments[0].notReadable).toHaveLength(50);
+      expect(kept?.environments[0].genericOnly).toHaveLength(50);
+      expect(broadcasts.at(-2)).toEqual([v.id, null]);
+      expect(events).toContainEqual([
+        'brain.azure.read',
+        expect.objectContaining({
+          ok: true,
+          problem: 'none',
+          environments: 1,
+          resources: 80,
+          changed: 3,
+          by: 'button',
+        }),
+      ]);
+    });
+
+    it('a stopped read resolves not ok and keeps nothing', async () => {
+      const read = vi.fn(
+        (o: Parameters<NonNullable<BrainAzureDeps['read']>>[0]) =>
+          new Promise<AzureReadResult>((_r, reject) =>
+            o.signal?.addEventListener('abort', () =>
+              reject(new Error('aborted')),
+            ),
+          ),
+      );
+      const ha = azure(read);
+      const v = await h['brain:create'](NEW);
+      await ha['brain:azure:save'](v.id, { environments: [env] });
+      const p = ha['brain:azure:read'](v.id);
+      await vi.waitFor(() => expect(read).toHaveBeenCalled());
+      await ha['brain:azure:stop'](v.id);
+      expect(await p).toMatchObject({
+        ok: false,
+        problem: null,
+        committed: false,
+      });
+      expect(brains.get(v.id)?.azureLast).toBeNull();
+    });
+
+    it('refuses a read without environments', async () => {
+      const read = vi.fn();
+      const ha = azure(read);
+      const v = await h['brain:create'](NEW);
+      await expect(ha['brain:azure:read'](v.id)).rejects.toThrow(
+        'no Azure environments',
+      );
+      expect(read).not.toHaveBeenCalled();
+    });
+
+    it('save rejects a config that fails the schema, in plain words, and commits a good one alone', async () => {
+      const ha = azure(vi.fn());
+      const v = await h['brain:create'](NEW);
+      await expect(
+        ha['brain:azure:save'](v.id, {
+          environments: [{ ...env, resourceGroups: [] }],
+        }),
+      ).rejects.toThrow(
+        'Each environment needs a name, a subscription and at least one resource group.',
+      );
+      await expect(
+        ha['brain:azure:save'](v.id, {
+          environments: [env, { ...env, name: 'DEV' }],
+        }),
+      ).rejects.toThrow('Two environments would share the folder "dev".');
+      expect(
+        await fs
+          .stat(path.join(v.path, 'brain', 'azure.json'))
+          .catch(() => null),
+      ).toBeNull();
+
+      const s = await ha['brain:azure:save'](v.id, { environments: [env] });
+      expect(s.config.environments).toEqual([env]);
+      expect(s).toMatchObject({ az: 'ok', account: 'me@example.com' });
+      expect(
+        (await git.run(v.path, ['log', '-1', '--format=%s', '--name-only']))
+          .trim()
+          .split('\n')
+          .filter(Boolean),
+      ).toEqual(['Brain: Azure environments', 'brain/azure.json']);
+      // The same choice again: no second commit.
+      const head = await git.run(v.path, ['rev-parse', 'HEAD']);
+      await ha['brain:azure:save'](v.id, { environments: [env] });
+      expect(await git.run(v.path, ['rev-parse', 'HEAD'])).toBe(head);
+      // az account show was asked once for the two statuses (once a minute at most).
+      expect(
+        azCalls.filter((a) => a[0] === 'account' && a[1] === 'show'),
+      ).toHaveLength(1);
+    });
   });
 
   it('syncNow pulls then pushes a shared brain, and leaves a local one alone; a scrub of a held one folds and sends', async () => {

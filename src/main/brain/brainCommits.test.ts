@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BrainJob } from '../../shared/brain';
 import {
+  AZURE_CONFIG_MESSAGE,
   AZURE_MESSAGE,
   isPersonFree,
   jobSubject,
@@ -55,6 +56,7 @@ describe('dream commits', () => {
 
   it("an Azure read is Shellie's own commit, not a hand edit", () => {
     expect(isPersonFree(AZURE_MESSAGE)).toBe(true);
+    expect(isPersonFree(AZURE_CONFIG_MESSAGE)).toBe(true);
     expect(parseJobSubject(AZURE_MESSAGE)).toBeNull();
   });
 

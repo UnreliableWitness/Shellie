@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { AzureReadResult } from './brainAzure';
 import { TerminalDefSchema } from './types';
 
 /** Usage and terminals for a brain are attributed to this pseudo task id. */
@@ -156,6 +157,15 @@ export const BrainSchema = z.object({
       day: z.string().nullable().default(null),
       started: z.number().int().default(0),
     })
+    .nullable()
+    .default(null),
+  /**
+   * The last read of the brain's Azure environments on this computer (lists of names cut at 50), for the Azure
+   * section and the daily read. Machine-local like the other pass records: never in the brain. A stopped read is not
+   * kept. Null until the first read.
+   */
+  azureLast: z
+    .custom<AzureReadResult>((v) => typeof v === 'object' && v !== null)
     .nullable()
     .default(null),
 });

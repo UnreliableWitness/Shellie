@@ -105,6 +105,27 @@ describe('createSetupCheck', () => {
     });
   });
 
+  it('adds the Azure CLI line only when a brain has Azure environments, and never as needed', async () => {
+    const show = 'tool az account show -o json';
+    const without = setup({ azure: async () => false });
+    expect(ids(await without.svc.check())).not.toContain('az');
+    expect(without.calls).not.toContain(show);
+
+    const wanted = setup(
+      { azure: async () => true },
+      { [show]: '{"user":{"name":"me@example.com"}}' },
+    );
+    const r = await wanted.svc.check();
+    expect(ids(r).at(-1)).toBe('az');
+    expect(r.checks.find((c) => c.id === 'az')).toEqual({
+      id: 'az',
+      state: 'ok',
+      detail: 'me@example.com',
+      needed: false,
+    });
+    expect(state(await wanted.svc.recheck('az'), 'az')).toBe('ok');
+  });
+
   it('uses the version when sign-in has no detail', async () => {
     const { svc } = setup(
       {},

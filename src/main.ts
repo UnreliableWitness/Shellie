@@ -69,6 +69,8 @@ import {
 import { onBrainGitIdle } from './main/brain/gitMutex';
 import { getInstallId } from './main/installId';
 import { startBrainScheduler } from './main/brain/scheduler';
+import { createBrainAzure } from './main/brain/azure/service';
+import { azRunner } from './main/brain/azure/az';
 import { BotStore } from './main/bots/BotStore';
 import { testClaudeBot } from './main/bots/claudeBot';
 import {
@@ -1703,6 +1705,18 @@ async function boot(): Promise<void> {
       progress: (p) => broadcast('bot:progress', p),
       now: Date.now,
     });
+    // Azure environments in brains: the section's channels and the daily read. A shared brain sends a read's commit
+    // by itself once its git writes are quiet (onBrainGitIdle), as after a refresh; no AI run follows a read.
+    const brainAzure = createBrainAzure({
+      brains,
+      git,
+      run: azRunner(platform),
+      jobRunning: (id) => brainRunner.running(id),
+      changed: (brainId) => broadcast('brain:changed', { brainId }),
+      progress: (id, progress) =>
+        broadcast('brain:azure:progress', { id, progress }),
+      event: (name, props) => telemetry.event(name, props),
+    });
     /** The tasks as the last `tasks:changed` left them, to tell which repos' tasks changed. */
     const tasksSeen: Parameters<typeof changedTaskRepos>[0] = new Map();
     const handlers = createHandlers({
@@ -1730,6 +1744,7 @@ async function boot(): Promise<void> {
         runner: brainRunner,
         asks: brainAsks,
         askThreads,
+        azure: brainAzure,
         ledgerToday: brainToday,
         userData,
         installId: installIdHere,
@@ -2172,6 +2187,8 @@ async function boot(): Promise<void> {
         readsPassRunning: readsHooks.passRunning,
         tidyPass: tidyHooks.tidyPass,
         tidyPassRunning: tidyHooks.passRunning,
+        azurePass: brainAzure.pass,
+        azurePassRunning: brainAzure.running,
         automatic: (id) => {
           const b = brains.get(id);
           return !!b && isAutomatic(b, installIdHere);

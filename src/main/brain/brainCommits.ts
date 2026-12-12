@@ -21,6 +21,8 @@ export const SHARE_MESSAGE = 'Brain: shared';
 export const LEAVE_MESSAGE = 'Brain: left';
 /** A read of Azure changed files under `sources/azure/`. */
 export const AZURE_MESSAGE = 'Brain: Azure read';
+/** The environments a brain reads from Azure were chosen or changed (`brain/azure.json`). */
+export const AZURE_CONFIG_MESSAGE = 'Brain: Azure environments';
 /** The subject prefix of a commit Shellie makes when the owner adds a dream's proposals to the brain. */
 export const DREAM_PREFIX = 'Brain: dream: ';
 export const SQUASH_MESSAGE = 'Brain: changes since the last send';
@@ -114,8 +116,9 @@ const PERSON_FREE: ReadonlySet<string> = new Set([
   KEEPER_MESSAGE,
   JOIN_MESSAGE,
   SHARE_MESSAGE,
-  // Read from Azure: no person's text in it.
+  // Read from Azure, and the choice of what to read: no person's text in either.
   AZURE_MESSAGE,
+  AZURE_CONFIG_MESSAGE,
 ]);
 export const isPersonFree = (subject: string) =>
   PERSON_FREE.has(subject.trim()) ||

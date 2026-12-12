@@ -5,7 +5,8 @@ import {
 } from '../../../shared/brainAzure';
 import { readJson, writeJsonAtomic } from '../../fsRetry';
 
-const fileOf = (brainDir: string) => path.join(brainDir, 'azure.json');
+/** `brain/azure.json` in the brain folder. */
+const fileOf = (brainDir: string) => path.join(brainDir, 'brain', 'azure.json');
 
 /** The brain's choice of environments; a missing or unparsable file means none chosen yet. */
 export async function readAzureConfig(brainDir: string): Promise<AzureConfig> {
@@ -24,4 +25,15 @@ export async function writeAzureConfig(
   config: AzureConfig,
 ): Promise<void> {
   await writeJsonAtomic(fileOf(brainDir), AzureConfigSchema.parse(config));
+}
+
+/** Whether any live brain has an Azure environment chosen (the setup list's Azure CLI line). */
+export async function anyAzureEnvironments(
+  brains: { path: string; archived: boolean }[],
+): Promise<boolean> {
+  for (const b of brains) {
+    if (b.archived) continue;
+    if ((await readAzureConfig(b.path)).environments.length > 0) return true;
+  }
+  return false;
 }
