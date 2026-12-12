@@ -191,6 +191,8 @@ export function windowsPlatform(
       ),
     probeCommand: (name) =>
       ps(`(Get-Command ${name} -ErrorAction Stop).Source; & ${name} --version`),
+    toolCommand: (name, args) =>
+      ps(`& ${[name, ...args].map(psQuote).join(' ')}`),
     copilotCommand: () => tool('copilot', []),
     // The prompt is the value of the last flag, passed like Claude's first message (an env var through a shim).
     opencodeCommand: (base, args = [], prompt) =>

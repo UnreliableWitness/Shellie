@@ -93,6 +93,20 @@ describe('darwinPlatform', () => {
     });
   });
 
+  it('runs a tool through the login shell with every word quoted', () => {
+    expect(p.toolCommand('claude', ['auth', 'status'])).toEqual({
+      command: '/bin/zsh',
+      args: ['-l', '-c', "'claude' 'auth' 'status'"],
+    });
+    expect(p.toolCommand('my tool', []).args[2]).toBe("'my tool'");
+  });
+  it('checks the command line tools with xcode-select', () => {
+    expect(p.gitToolsProbe?.()).toEqual({
+      command: 'xcode-select',
+      args: ['-p'],
+    });
+  });
+
   it.runIf(process.platform === 'darwin')(
     'clones a real folder, and fails when the target exists',
     () => {

@@ -68,6 +68,9 @@ export function darwinPlatform(env: NodeJS.ProcessEnv): Platform {
       ]),
     probeCommand: (name) =>
       login(['-c', `command -v ${name} && ${name} --version`]),
+    gitToolsProbe: () => ({ command: 'xcode-select', args: ['-p'] }),
+    toolCommand: (name, args) =>
+      login(['-c', [name, ...args].map(shellQuote).join(' ')]),
     copilotCommand: () => login(['-c', 'exec copilot']),
     opencodeCommand: (base, args = [], prompt) =>
       login([
