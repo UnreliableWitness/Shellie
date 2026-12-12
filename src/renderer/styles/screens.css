@@ -1198,6 +1198,10 @@
   gap: 16px;
   align-items: start;
 }
+/* Before a folder is read there is no right column: the card takes the row, as wide as Back and Add repository under it. */
+.add-repo-grid > .add-repo-left:only-child {
+  grid-column: 1 / -1;
+}
 .add-repo-left,
 .add-repo-choice {
   padding: 12px 16px;
