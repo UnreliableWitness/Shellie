@@ -247,3 +247,25 @@ describe('darwinPlatform', () => {
     expect(darwinPlatform({}).interactiveShell().command).toBe('/bin/zsh');
   });
 });
+
+describe('darwinPlatform setup recipes', () => {
+  const p = darwinPlatform({ SHELL: '/bin/zsh' });
+  it('has Homebrew and npm as its installers', () => {
+    expect(p.installers).toEqual(['brew', 'npm']);
+  });
+  it('never offers winget', () => {
+    const all = { winget: true, brew: true, npm: true, node22: true };
+    for (const id of ['git', 'node', 'claude', 'opencode', 'copilot'] as const)
+      expect(p.installWays(id, all).map((w) => w.id)).not.toContain('winget');
+  });
+  it('marks the command line tools way hands-off (Apple’s installer window carries on after it exits)', () => {
+    const none = { winget: false, brew: false, npm: false, node22: false };
+    expect(p.installWays('git', none)).toEqual([
+      expect.objectContaining({ id: 'xcode', handsOff: true }),
+    ]);
+  });
+  it('builds the dev stand-in for a fix as a shell line', () => {
+    expect(p.setupStandIn("it's", false)).toBe(`echo 'it'\\''s' && sleep 2`);
+    expect(p.setupStandIn('x', true)).toBe(`echo 'x' && exit 1`);
+  });
+});

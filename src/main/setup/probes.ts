@@ -20,8 +20,8 @@ const PROBE_TIMEOUT_MS = 5000;
 const ANSI = /\x1b\[[0-9;]*m/g;
 
 /** The run's code and output; null when it could not be run or timed out (-1), which is never "missing". */
-async function attempt(
-  d: ProbeDeps,
+export async function attempt(
+  d: Pick<ProbeDeps, 'run'>,
   cmd: Command,
 ): Promise<{ code: number; stdout: string } | null> {
   try {
@@ -85,6 +85,12 @@ export async function probeGitIdentity(
 
 const versionOf = (stdout: string): string | null =>
   stdout.match(/\d+(\.\d+)+\S*/)?.[0] ?? null;
+
+/** The major version in the Node check's detail ("Node 22.1.0, npm 10.0.0"); null without one. */
+export const nodeMajor = (detail: string | null): number | null => {
+  const major = /^Node v?(\d+)\./.exec(detail ?? '')?.[1];
+  return major === undefined ? null : Number(major);
+};
 
 export async function probeNode(d: ProbeDeps): Promise<Result> {
   const node = await attempt(d, d.platform.toolCommand('node', ['--version']));

@@ -3,6 +3,8 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { Command, Platform } from './Platform';
 import { spawnDetached } from './spawnDetached';
+import { npmWay, scriptWay, wingetWay } from './setupWays';
+import type { SetupWay } from '../../shared/setup';
 
 /** Makes a prompt safe to pass through a .cmd/.bat shim: no quotes or cmd.exe metacharacters. */
 export function shimSafePrompt(s: string): string {
@@ -91,6 +93,9 @@ export function windowsPlatform(
     command: shell,
     args: [...BASE_ARGS, '-NoProfile', '-Command', command],
   });
+
+  const toolCommand = (name: string, args: string[]): Command =>
+    ps(`& ${[name, ...args].map(psQuote).join(' ')}`);
 
   /**
    * VS Code's own Code.exe next to the `bin\code.cmd` on PATH, started directly (#73): no hidden
@@ -191,8 +196,36 @@ export function windowsPlatform(
       ),
     probeCommand: (name) =>
       ps(`(Get-Command ${name} -ErrorAction Stop).Source; & ${name} --version`),
-    toolCommand: (name, args) =>
-      ps(`& ${[name, ...args].map(psQuote).join(' ')}`),
+    pathProbe: () =>
+      ps(
+        [
+          `(Get-Item 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')`,
+          `'---'`,
+          `(Get-Item 'HKCU:\\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')`,
+        ].join('; '),
+      ),
+    installers: ['winget', 'npm'],
+    installWays: (check, has): SetupWay[] => {
+      const winget = (id: string) => (has.winget ? [wingetWay(id)] : []);
+      switch (check) {
+        case 'git':
+          return winget('Git.Git');
+        case 'node':
+          return winget('OpenJS.NodeJS.LTS');
+        case 'claude':
+          return [
+            scriptWay('irm https://claude.ai/install.ps1 | iex'),
+            ...winget('Anthropic.ClaudeCode'),
+          ];
+        case 'opencode':
+          return npmWay('opencode', has);
+        case 'copilot':
+          return [...winget('GitHub.Copilot'), ...npmWay('copilot', has)];
+      }
+    },
+    setupStandIn: (text, fail) =>
+      `Write-Output ${psQuote(text)}; ${fail ? 'exit 1' : 'Start-Sleep 2'}`,
+    toolCommand,
     copilotCommand: () => tool('copilot', []),
     // The prompt is the value of the last flag, passed like Claude's first message (an env var through a shim).
     opencodeCommand: (base, args = [], prompt) =>

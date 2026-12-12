@@ -1,3 +1,6 @@
+import type { AgentId } from '../../shared/agents';
+import type { SetupWay } from '../../shared/setup';
+
 /** `env` is merged over the process environment by every caller that starts the command. */
 export type Command = {
   command: string;
@@ -49,6 +52,31 @@ export interface Platform {
   probeCommand(name: string): Command;
   /** macOS: `xcode-select -p` (exit 0 when the command line tools are there); absent on Windows. */
   gitToolsProbe?(): Command;
+  /** The installers that can exist here, probed with `toolCommand(<name>, ['--version'])` (exit 0 means present). */
+  installers: readonly ('winget' | 'brew' | 'npm')[];
+  /**
+   * The ways to install `check` here, in the order to offer them, limited to the installers that exist (`has`).
+   * `node22`: the Node check's version is 22 or later (Copilot's npm way needs it). Empty when none can run.
+   */
+  installWays(
+    check: 'git' | 'node' | AgentId,
+    has: {
+      winget: boolean;
+      brew: boolean;
+      npm: boolean;
+      node22: boolean;
+    },
+  ): SetupWay[];
+  /**
+   * Dev hand checks only (`SHELLIE_SETUP_FAKE`): a command line that prints `text` (Shellie's own words, no user
+   * text), then waits two seconds, or exits 1 when `fail`.
+   */
+  setupStandIn(text: string, fail: boolean): string;
+  /**
+   * Windows: prints the machine PATH and the user PATH as stored in the registry (unexpanded, `%VAR%` as written),
+   * with a line `---` between them. Absent on macOS, where a login shell reads the PATH each time.
+   */
+  pathProbe?(): Command;
   /** `<name> <args…>` with the user's PATH loaded, output on stdout (every word single-quoted). */
   toolCommand(name: string, args: string[]): Command;
   /** Start GitHub Copilot CLI. */

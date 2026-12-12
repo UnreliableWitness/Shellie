@@ -1,11 +1,33 @@
+import { useEffect, type ReactNode } from 'react';
+import type { AgentId } from '../../../shared/agents';
 import {
   isProblem,
   summarize,
   type SetupCheck,
+  type SetupFix,
   type SetupReport,
+  type SetupStep,
 } from '../../../shared/setup';
+import { useStore } from '../../store';
+import { connectionSection } from '../GitAuthNotice';
 import { Loading } from '../ui/LoadState';
-import { ALL_HERE, fixText, setupLine, unsureText } from './setupWords';
+import { IdentityForm } from './IdentityForm';
+import { ManualWay } from './ManualWay';
+import {
+  everythingPlan,
+  hasEverything,
+  SetupEverything,
+} from './SetupEverything';
+import { SetupTerminal } from './SetupTerminal';
+import {
+  ALL_HERE,
+  FIX_LABEL,
+  fixText,
+  NO_WAY,
+  setupLine,
+  unsureText,
+} from './setupWords';
+import { useSetupFix } from './useSetupFix';
 
 /** The list's head line: what to fix, what could not be checked (Check again sits beside it), or that everything needed is here. */
 function summaryText(report: SetupReport): string {
@@ -17,8 +39,101 @@ function summaryText(report: SetupReport): string {
   return `${ALL_HERE} ${n} optional ${n === 1 ? 'one is' : 'ones are'} not set up.`;
 }
 
-function Line({ check }: { check: SetupCheck }) {
+/**
+ * A line's fix in two parts: the button beside the state (Install, Sign in, Update token) and what goes under the
+ * line's text (the identity form, Other ways, or the download page when no way can run here).
+ */
+function useLineFix(
+  check: SetupCheck,
+  fix: SetupFix | undefined,
+  busy: boolean,
+  onRun: (steps: SetupStep[]) => void,
+): { action: ReactNode; below: ReactNode } {
+  const go = useStore((s) => s.go);
+  if (!fix) return { action: null, below: null };
+  const problem = isProblem(check.state);
+  const [first, ...rest] = fix.ways;
+  const run = (wayId: string) => onRun([{ checkId: check.id, wayId }]);
+  if (fix.kind === 'identity')
+    return { action: null, below: problem ? <IdentityForm /> : null };
+  if (fix.kind === 'token')
+    return {
+      action: problem ? (
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() =>
+            go({
+              kind: 'settings',
+              section: connectionSection(check.id.slice(4)),
+            })
+          }
+        >
+          {FIX_LABEL.token}
+        </button>
+      ) : null,
+      below: null,
+    };
+  // An installed agent whose sign-in is unknown may be signed in already: its sign-in stays under Other ways.
+  const others = problem ? rest : fix.ways;
+  const action =
+    problem && first ? (
+      <button
+        type="button"
+        className="btn btn-sm"
+        disabled={busy}
+        onClick={() => run(first.id)}
+      >
+        {FIX_LABEL[fix.kind]}
+      </button>
+    ) : null;
+  const below =
+    problem && !first && fix.manualUrl ? (
+      <div className="setup-line-fix small">
+        <span className="muted">{NO_WAY}</span>
+        <ManualWay url={fix.manualUrl} commandLine={null} />
+      </div>
+    ) : others.length > 0 ? (
+      <details className="setup-other-ways small">
+        <summary>Other ways</summary>
+        <div className="setup-line-fix">
+          {others.map((w) => (
+            <button
+              key={w.id}
+              type="button"
+              className="btn btn-sm btn-ghost"
+              disabled={busy}
+              title={w.commandLine}
+              onClick={() => run(w.id)}
+            >
+              {w.label}
+            </button>
+          ))}
+          {problem && (
+            <ManualWay
+              url={fix.manualUrl}
+              commandLine={first?.commandLine ?? null}
+            />
+          )}
+        </div>
+      </details>
+    ) : null;
+  return { action, below };
+}
+
+function Line({
+  check,
+  fix,
+  busy,
+  onRun,
+}: {
+  check: SetupCheck;
+  fix: SetupFix | undefined;
+  busy: boolean;
+  onRun: (steps: SetupStep[]) => void;
+}) {
   const { title, state, why } = setupLine(check);
+  const { action, below } = useLineFix(check, fix, busy, onRun);
   // Only a needed line that fails is marked as a problem; an optional one stays quiet.
   const problem = check.needed && isProblem(check.state);
   const mark =
@@ -38,36 +153,72 @@ function Line({ check }: { check: SetupCheck }) {
       <div className="setup-line-body">
         <div className="setup-line-title">{title}</div>
         <div className="small muted">{why}</div>
+        {below}
       </div>
       <span className="setup-line-state small">{state}</span>
+      {action}
     </li>
   );
 }
 
-function Group({ name, checks }: { name: string; checks: SetupCheck[] }) {
+type FixProps = {
+  fixes: SetupFix[];
+  busy: boolean;
+  onRun: (steps: SetupStep[]) => void;
+};
+
+function Group({
+  name,
+  checks,
+  fixes,
+  busy,
+  onRun,
+}: { name: string; checks: SetupCheck[] } & FixProps) {
   if (checks.length === 0) return null;
   return (
     <section aria-label={name} className="setup-group">
       <h3 className="setup-group-title small muted">{name}</h3>
       <ul className="setup-lines">
         {checks.map((c) => (
-          <Line key={c.id} check={c} />
+          <Line
+            key={c.id}
+            check={c}
+            fix={fixes.find((f) => f.checkId === c.id)}
+            busy={busy}
+            onRun={onRun}
+          />
         ))}
       </ul>
     </section>
   );
 }
 
-/** What this computer has and lacks, grouped Needed and Optional, with Check again at the top. */
+/**
+ * What this computer has and lacks, grouped Needed and Optional, with Check again at the top. Each problem line
+ * offers its fix; Set up everything runs several in one go; fixes run in the panel under the list.
+ */
 export function SetupList({
   report,
   checking,
   onAgain,
+  agents,
+  onSetUpEverything,
 }: {
   report: SetupReport | null;
   checking: boolean;
   onAgain: () => void;
+  /** The agents an invite names, for Set up everything. */
+  agents?: AgentId[];
+  /** Whether Set up everything shows: the page's own primary button steps back while it does. */
+  onSetUpEverything?: (shown: boolean) => void;
 }) {
+  const fix = useSetupFix(report);
+  const everything =
+    report !== null && hasEverything(everythingPlan(report, fix.fixes, agents));
+  useEffect(() => {
+    onSetUpEverything?.(everything);
+  }, [everything, onSetUpEverything]);
+  const groupProps = { fixes: fix.fixes, busy: fix.busy, onRun: fix.start };
   return (
     <div className="setup-list">
       <div className="setup-head">
@@ -83,14 +234,41 @@ export function SetupList({
       </div>
       {report ? (
         <>
-          <Group name="Needed" checks={report.checks.filter((c) => c.needed)} />
+          <SetupEverything
+            report={report}
+            fixes={fix.fixes}
+            agents={agents}
+            disabled={fix.busy}
+            onRun={fix.start}
+          />
+          <Group
+            name="Needed"
+            checks={report.checks.filter((c) => c.needed)}
+            {...groupProps}
+          />
           <Group
             name="Optional"
             checks={report.checks.filter((c) => !c.needed)}
+            {...groupProps}
           />
         </>
       ) : (
         <Loading text="Looking at this computer…" />
+      )}
+      {fix.run && (
+        <SetupTerminal
+          run={fix.run}
+          report={report}
+          fixes={fix.fixes}
+          tries={fix.tries}
+          onStop={fix.stop}
+          onClose={fix.close}
+          onRun={fix.start}
+          onCheckAgain={(id) => {
+            fix.checkAgain(id);
+            onAgain();
+          }}
+        />
       )}
     </div>
   );

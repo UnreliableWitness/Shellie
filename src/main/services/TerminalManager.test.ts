@@ -73,6 +73,57 @@ describe('TerminalManager', () => {
     expect(m.isRunning('t1')).toBe(false);
   });
 
+  it('prints text as output without sending it to the program, and knows its pid', async () => {
+    const m = create();
+    const chunks: string[] = [];
+    m.on('data', (_id, d) => chunks.push(d));
+    const exited = waitFor(m, 'p1');
+    m.spawn({
+      id: 'p1',
+      taskId: 'task',
+      cwd: os.tmpdir(),
+      ...sh(echoCmd('after-it')),
+    });
+    m.print('p1', '$ shown first\r\n');
+    expect(await exited).toBe(0);
+    expect(chunks[0]).toBe('$ shown first\r\n');
+    expect(m.buffer('p1')).toMatch(/^\$ shown first\r\n[\s\S]*after-it/);
+  });
+
+  it('killTree passes a running terminal’s pid, never an exited one’s (it may be reused), and forgets it', async () => {
+    const pids: (number | undefined)[] = [];
+    const m = new TerminalManager(inProcessPtyHost(), {
+      killTree: (pid, kill, done) => {
+        pids.push(pid);
+        kill();
+        done();
+      },
+    });
+    managers.push(m);
+    await m.spawn({
+      id: 'live',
+      taskId: 'task',
+      cwd: os.tmpdir(),
+      ...sh(sleepCmd(30)),
+    });
+    const exited = waitFor(m, 'done');
+    await m.spawn({
+      id: 'done',
+      taskId: 'task',
+      cwd: os.tmpdir(),
+      ...sh(echoCmd('x')),
+    });
+    await exited;
+    let called = 0;
+    m.killTree('live', () => called++);
+    m.killTree('done', () => called++);
+    m.killTree('missing');
+    expect(pids).toEqual([expect.any(Number), undefined, undefined]);
+    expect(called).toBe(2);
+    expect(m.has('live')).toBe(false);
+    expect(m.has('done')).toBe(false);
+  });
+
   it('sets the task id under the new and the pre-rename name', async () => {
     const m = create();
     const exited = waitFor(m, 'env1');

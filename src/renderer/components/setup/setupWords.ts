@@ -1,14 +1,14 @@
-import { AGENT_IDS, type AgentId } from '../../../shared/agents';
+import { isAgentKind } from '../../../shared/agents';
 import {
   SETUP_TITLES,
   SETUP_WHY,
   type SetupCheck,
   type SetupCheckId,
+  type SetupFix,
+  type SetupFixOutcome,
   type SetupReport,
 } from '../../../shared/setup';
 
-const isAgent = (id: SetupCheckId): id is AgentId =>
-  (AGENT_IDS as string[]).includes(id);
 const isAdo = (id: SetupCheckId): id is `ado:${string}` =>
   id.startsWith('ado:');
 
@@ -38,7 +38,7 @@ function state(c: SetupCheck): string {
       return 'Could not reach it';
     case 'unknown':
       // An installed agent's line always has a detail (its version, or "installed"); without one its detection failed.
-      return isAgent(c.id) && c.detail
+      return isAgentKind(c.id) && c.detail
         ? 'Installed, sign-in not checked'
         : 'Could not check';
   }
@@ -100,3 +100,32 @@ export function fixText(
   ].filter((p): p is string => typeof p === 'string');
   return parts.join(' ');
 }
+
+/** The button that starts a line's fix (an identity line shows its form instead, with Save). */
+export const FIX_LABEL: Record<
+  Exclude<SetupFix['kind'], 'identity'>,
+  string
+> = {
+  install: 'Install',
+  'sign-in': 'Sign in',
+  token: 'Update token',
+};
+
+/** A line without a way that can run here: only the download page is left. */
+export const NO_WAY = "Shellie can't install this by itself on this computer.";
+
+/** How a fix ended, as the panel says it; an ok needs no words (the line turns Ready). */
+export const OUTCOME_TEXT: Record<Exclude<SetupFixOutcome, 'ok'>, string> = {
+  failed: "That didn't work.",
+  'not-found': "Installed, but Shellie can't find it yet.",
+  // Only macOS' command line tools are hands-off: their installer goes on in Apple's own window.
+  'handed-off': "Finish Apple's installer window, then Check again.",
+  cancelled: 'Stopped.',
+};
+
+/** After a second not-found: the last resort. */
+export const REOPEN = 'Quit and reopen Shellie.';
+
+/** A run's confirmation. */
+export const EVERYTHING_TITLE = 'Shellie will run these, one after another:';
+export const WINDOWS_ASKS = 'Windows may ask for permission during an install.';

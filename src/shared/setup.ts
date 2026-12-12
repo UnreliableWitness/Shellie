@@ -1,4 +1,4 @@
-import { AGENT_IDS, AGENT_LABELS, type AgentId } from './agents';
+import { AGENT_LABELS, isAgentKind, type AgentId } from './agents';
 
 export type SetupCheckId =
   | 'git'
@@ -36,12 +36,9 @@ export type SetupSummary =
 export const isProblem = (s: SetupState): boolean =>
   s === 'missing' || s === 'signed-out' || s === 'refused';
 
-const isAgent = (id: SetupCheckId): id is AgentId =>
-  (AGENT_IDS as string[]).includes(id);
-
 /** Marks `needed`: git, git-identity, and the agents as a group. `node` and `ado:*` are never needed. */
 export function withNeeded(checks: Omit<SetupCheck, 'needed'>[]): SetupCheck[] {
-  const agents = checks.filter((c) => isAgent(c.id));
+  const agents = checks.filter((c) => isAgentKind(c.id));
   const installed = agents.filter((c) => c.state !== 'missing');
   const agentWorks = installed.some(
     (c) => c.state === 'ok' || c.state === 'unknown',
@@ -58,7 +55,7 @@ export function withNeeded(checks: Omit<SetupCheck, 'needed'>[]): SetupCheck[] {
     needed:
       c.id === 'git' ||
       c.id === 'git-identity' ||
-      (isAgent(c.id) && neededAgents.has(c.id)),
+      (isAgentKind(c.id) && neededAgents.has(c.id)),
   }));
 }
 
@@ -70,7 +67,7 @@ export function summarize(r: SetupReport): SetupSummary {
     .filter((c) => !(gitMissing && c.id === 'git-identity'))
     .map((c) => c.id);
   if (fix.length > 0) return { kind: 'fix', ids: fix };
-  const agents = r.checks.filter((c) => isAgent(c.id));
+  const agents = r.checks.filter((c) => isAgentKind(c.id));
   const noAgentOk = !agents.some((c) => c.state === 'ok');
   const unsure = r.checks
     .filter(
@@ -78,12 +75,12 @@ export function summarize(r: SetupReport): SetupSummary {
         c.state === 'unknown' &&
         (c.id === 'git' ||
           c.id === 'git-identity' ||
-          (isAgent(c.id) && noAgentOk)),
+          (isAgentKind(c.id) && noAgentOk)),
     )
     .map((c) => c.id);
   if (unsure.length > 0) return { kind: 'unsure', ids: unsure };
   const optional = r.checks
-    .filter((c) => !c.needed && !isAgent(c.id) && isProblem(c.state))
+    .filter((c) => !c.needed && !isAgentKind(c.id) && isProblem(c.state))
     .map((c) => c.id);
   if (optional.length > 0) return { kind: 'optional', ids: optional };
   return { kind: 'ok' };
@@ -113,3 +110,60 @@ export const SETUP_WHY: Record<
 
 /** How the git-missing error starts (main's `GIT_MISSING`): the renderer adds an Open setup action to it. */
 export const GIT_MISSING_START = "Git isn't installed on this computer";
+
+/** The owner (task id) of the setup terminal: not a task. */
+export const SETUP_OWNER_ID = 'shellie-setup';
+/** The one terminal fixes run in. */
+export const SETUP_TERMINAL_ID = 'setup-fix';
+
+/** One way to fix a check. `commandLine` is shown before it runs and run as written. */
+export type SetupWay = {
+  id: 'winget' | 'brew' | 'script' | 'npm' | 'xcode' | 'login';
+  /** What the button's "Other ways" list shows. */
+  label: string;
+  commandLine: string;
+  /**
+   * The command hands the install to a window of its own and exits at once (macOS `xcode-select --install`): an exit
+   * 0 with the line still a problem is `handed-off`, not `not-found`.
+   */
+  handsOff?: true;
+};
+
+export type SetupFix = {
+  checkId: SetupCheckId;
+  kind: 'install' | 'sign-in' | 'identity' | 'token';
+  ways: SetupWay[];
+  /** The vendor's download page, for when no way can run here. */
+  manualUrl: string | null;
+  /** An agent's install: the sign-in Set up everything runs after it. */
+  thenSignIn?: SetupWay;
+};
+
+/**
+ * How a fix step ended: `ok` when the line is fixed afterwards (whatever the exit code), `failed` a non-zero exit with
+ * the line still a problem, `not-found` an exit 0 after which the line is still a problem, `handed-off` the same after
+ * a hands-off way (its installer's window is still open), `cancelled` stopped.
+ */
+export type SetupFixOutcome =
+  | 'ok'
+  | 'failed'
+  | 'not-found'
+  | 'handed-off'
+  | 'cancelled';
+
+/** The fix runner's progress: `step` counts from 1; `outcome` is null while the step runs. */
+export type SetupFixState = {
+  running: boolean;
+  step: number;
+  total: number;
+  checkId: SetupCheckId | null;
+  outcome: SetupFixOutcome | null;
+  /** The current (or last) step's command line; null until a step found its way. */
+  commandLine: string | null;
+};
+
+/** One step of a fix run: a line and the way to fix it with. */
+export type SetupStep = { checkId: SetupCheckId; wayId: string };
+
+/** The runner's current run, or the last one's end until it is cleared: what a page opened mid-run shows. */
+export type SetupFixStatus = SetupFixState & { steps: SetupStep[] };

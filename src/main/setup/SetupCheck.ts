@@ -213,9 +213,22 @@ export function createSetupCheck(d: SetupCheckDeps) {
     return report;
   };
 
+  /** Dev stand-in fixes only (`fake.ts`): sets a line's state without probing, as if it had been fixed. */
+  const assume = (id: SetupCheckId, state: SetupState): SetupReport => {
+    const current = cached ?? finish([]);
+    const lines: Line[] = current.checks.map(({ needed: _n, ...l }) =>
+      l.id === id ? { ...l, state } : l,
+    );
+    const report = { ...finish(lines), checkedAt: current.checkedAt };
+    cached = report;
+    d.onChanged(report);
+    return report;
+  };
+
   return {
     check,
     recheck,
+    assume,
     /** The last report, or null; never starts a check. */
     cached: (): SetupReport | null => cached,
   };

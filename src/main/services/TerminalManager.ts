@@ -1,6 +1,8 @@
 import { EventEmitter } from 'node:events';
 import type { ColorScheme } from '../../shared/theme';
 import { withTimeout } from '../async';
+import { killTree } from '../platform';
+import type { Platform } from '../platform/Platform';
 import type { PtyHost, PtyListeners, PtyProcess } from '../ptyHost/client';
 import type { TerminalHostClient } from '../terminalHost/client';
 import type { HostTerminal, TerminalMeta } from '../terminalHost/protocol';
@@ -104,6 +106,7 @@ export class TerminalManager extends EventEmitter<{
   private readonly killWaitMs: number;
   private readonly now: () => number;
   private readonly flushMs: number;
+  private readonly killTreeOf: Platform['killTree'];
   private filter: OutputFilter | null = null;
 
   /**
@@ -113,12 +116,19 @@ export class TerminalManager extends EventEmitter<{
   constructor(
     private readonly host: PtyHost &
       Partial<Pick<TerminalHostClient, 'attach' | 'detach'>>,
-    o: { killWaitMs?: number; now?: () => number; flushMs?: number } = {},
+    o: {
+      killWaitMs?: number;
+      now?: () => number;
+      flushMs?: number;
+      /** This OS's `Platform.killTree` by default (tests inject one). */
+      killTree?: Platform['killTree'];
+    } = {},
   ) {
     super();
     this.killWaitMs = o.killWaitMs ?? KILL_WAIT_MS;
     this.now = o.now ?? Date.now;
     this.flushMs = o.flushMs ?? FLUSH_MS;
+    this.killTreeOf = o.killTree ?? killTree;
   }
 
   /** Sets the filter that filtered tabs' output goes through. */
@@ -331,6 +341,11 @@ export class TerminalManager extends EventEmitter<{
     return r.text;
   }
 
+  /** Shows `text` in the terminal as if the program had written it (kept in its buffer); never sent to the program. */
+  print(id: string, text: string): void {
+    this.deliver(this.get(id), text);
+  }
+
   write(id: string, data: string): void {
     const e = this.get(id);
     if (!e.exited) e.proc.write(data);
@@ -374,6 +389,20 @@ export class TerminalManager extends EventEmitter<{
     }
     if (e.exited) return Promise.resolve();
     return withTimeout(e.exit, this.killWaitMs, () => undefined);
+  }
+
+  /**
+   * Kills the terminal's process and everything it started (`Platform.killTree`), forgets the terminal, then calls
+   * `done`. An exited terminal is only forgotten: its pid may belong to another process by now (Windows' taskkill /T
+   * would end that one's tree).
+   */
+  killTree(id: string, done: () => void = () => {}): void {
+    const e = this.entries.get(id);
+    this.killTreeOf(
+      e && !e.exited ? e.proc.pid : undefined,
+      () => void this.kill(id),
+      done,
+    );
   }
 
   /** Spawns the terminal again with its options; rejects as spawn does. */

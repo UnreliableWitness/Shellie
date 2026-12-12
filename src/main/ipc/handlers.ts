@@ -156,7 +156,10 @@ import {
   type ProbeRunner,
 } from '../services/agentDetector';
 import { findGit } from '../services/gitBinary';
+import type { SetupFake } from '../setup/fake';
+import { refreshPath } from '../setup/refreshPath';
 import { createSetupCheck } from '../setup/SetupCheck';
+import { createSetupFixes, isSetupTerminal } from '../setup/SetupFixes';
 import { inspectCopyEntries } from '../services/envFiles';
 import {
   configDiffYaml,
@@ -405,6 +408,20 @@ export type Services = {
   launch: (cmd: Command) => Promise<void>;
   /** Runs an agent probe with a timeout; defaults to `execFile` (tests inject a fake). */
   runProbe?: ProbeRunner;
+  /** Dev hand checks of setup fixes (`SHELLIE_SETUP_FAKE`): stand-ins instead of installs; absent or null: real fixes. */
+  setupFake?: SetupFake | null;
+  /** The setup fix runner; built here when absent (tests pass a stub). */
+  setupFixes?: Pick<
+    ReturnType<typeof createSetupFixes>,
+    | 'fixes'
+    | 'run'
+    | 'stop'
+    | 'kill'
+    | 'identity'
+    | 'status'
+    | 'clear'
+    | 'forgetInstallers'
+  >;
   /** Editor detection and launch; handlers build one from platform, settings and launch when absent (tests). */
   editors?: EditorService;
   broadcast: <K extends keyof Events>(event: K, payload: Events[K]) => void;
@@ -854,6 +871,21 @@ export function createHandlers(s: Services): Handlers {
     onChanged: (r) => s.broadcast('setup:changed', r),
     event: (name, props) => tel.event(name, props),
   });
+  const setupFixes =
+    s.setupFixes ??
+    createSetupFixes({
+      platform: s.platform,
+      run: s.runProbe ?? runProbe,
+      terminals: s.terminals,
+      check: setupCheck,
+      home: os.homedir(),
+      git: (args) => s.git.run(os.homedir(), args),
+      refreshPath: () => refreshPath(s.platform, s.runProbe ?? runProbe),
+      fake: s.setupFake ?? null,
+      now: () => Date.now(),
+      onState: (state) => s.broadcast('setup:fixState', state),
+      event: (name, props) => tel.event(name, props),
+    });
 
   const home =
     s.home ??
@@ -4028,8 +4060,18 @@ export function createHandlers(s: Services): Handlers {
       });
       return result;
     },
-    'setup:check': (force) => setupCheck.check(force),
+    'setup:check': (force) => {
+      // A forced check (Check again) also finds an installer added meanwhile.
+      if (force) setupFixes.forgetInstallers();
+      return setupCheck.check(force);
+    },
     'setup:cached': async () => setupCheck.cached(),
+    'setup:fixes': () => setupFixes.fixes(),
+    'setup:run': (steps) => setupFixes.run(steps),
+    'setup:stop': () => setupFixes.stop(),
+    'setup:fixStatus': async () => setupFixes.status(),
+    'setup:fixClear': async () => setupFixes.clear(),
+    'setup:identity': (name, email) => setupFixes.identity(name, email),
     'agents:opencodeModels': () => {
       if (opencodeModelsRun) return opencodeModelsRun;
       const run = opencodeModels(s.platform, s.runProbe ?? runProbe);
@@ -4711,6 +4753,8 @@ export function createHandlers(s: Services): Handlers {
       if (s.terminals.has(id)) s.terminals.resize(id, cols, rows);
     },
     'terminals:kill': async (id) => {
+      // The setup terminal belongs to the fix runner: closing it stops the run, so the runner is never left waiting.
+      if (await setupFixes.kill(id)) return;
       if (await s.brainTerminals?.kill(id)) {
         leakWatch.forget(id);
         return;
@@ -4729,6 +4773,9 @@ export function createHandlers(s: Services): Handlers {
       if (def) tel.event('terminal.closed', { kind: def.kind });
     },
     'terminals:restart': async (id, options = {}) => {
+      // A fix runs again only through the runner (setup:run), never as a bare respawn of its last command.
+      if (isSetupTerminal(id))
+        throw new Error('Use Try again on the setup page');
       if (await s.brainTerminals?.restart(id)) {
         leakWatch.forget(id);
         s.terminalFailures?.clear(id);
@@ -4781,6 +4828,7 @@ export function createHandlers(s: Services): Handlers {
       });
     },
     'terminals:stop': async (id) => {
+      if (await setupFixes.kill(id)) return;
       s.runs?.tabGone(id);
       await stopTab(id);
     },
