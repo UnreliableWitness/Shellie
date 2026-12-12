@@ -48,11 +48,13 @@ export const serviceBusReader: DeepReader = {
       for (const topic of objects(topics.items)) {
         const name = str(topic.name);
         if (name === undefined) continue;
+        // A name the URL would change (a '/' in it) would be refused as an argument: named, its subscriptions unread.
+        if (encodeURIComponent(name) !== name) {
+          withSubscriptions.push({ ...topic, subscriptionsNotRead: true });
+          continue;
+        }
         const subscriptions = withoutProperties(
-          await calls.list(
-            'topics',
-            `/topics/${encodeURIComponent(name)}/subscriptions`,
-          ),
+          await calls.list('topics', `/topics/${name}/subscriptions`),
           COUNTERS,
         );
         // A topic whose subscriptions may not be read leaves the whole Topics line unread, not half of it.
@@ -89,6 +91,8 @@ export const serviceBusReader: DeepReader = {
         .map((t) => {
           const name = str(t.name);
           if (name === undefined) return undefined;
+          if (t.subscriptionsNotRead === true)
+            return `${name} (subscriptions not read)`;
           if (!Array.isArray(t.subscriptions)) return name;
           const subs = names(t.subscriptions);
           const more = t.subscriptionsMore === true;

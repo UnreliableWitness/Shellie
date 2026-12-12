@@ -24,13 +24,18 @@ export const READ_ONLY_VERBS: readonly string[] = [
 
 /**
  * The real runner: Platform.toolCommand('az', [...args, '-o', 'json']) spawned with no window, 60 s timeout and 64 MB
- * of output at most (either one answers code -1 with a stderr that says so).
+ * of output at most (either one answers code -1 with a stderr that says so). Arguments `safeArgs` refuses are never
+ * spawned: they answer code -1 with `UNSAFE_ARGUMENT`.
  */
 export function azRunner(
   platform: Platform,
   { timeoutMs = AZ_TIMEOUT_MS, maxBuffer = AZ_MAX_BUFFER } = {},
 ): AzRun {
   return async (args, signal) => {
+    // Checked here too, so no caller reaches the command line without the guard. The long form of the `-o json`
+    // appended below is checked with the arguments, so a flag left without its value is refused too.
+    if (!safeArgs([...args, '--output', 'json']))
+      return { code: -1, stdout: '', stderr: UNSAFE_ARGUMENT };
     try {
       const r = await runProbe(
         platform.toolCommand('az', [...args, '-o', 'json']),

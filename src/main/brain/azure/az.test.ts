@@ -244,6 +244,23 @@ describe('azRunner', () => {
     });
   });
 
+  it('refuses unsafe arguments itself, without spawning anything', async () => {
+    let spawned = false;
+    const run = azRunner({
+      toolCommand: () => {
+        spawned = true;
+        return { command: process.execPath, args: ['-e', ''] };
+      },
+    } as unknown as Platform);
+    const r = await run(['resource', 'show', '--ids', '/x/a&b']);
+    expect(spawned).toBe(false);
+    expect(r.code).toBe(-1);
+    expect(new AzError(r.code, r.stderr).message).toBe(UNSAFE_ARGUMENT);
+    // A flag left without its value would take the appended -o as its value.
+    expect((await run(['resource', 'show', '--ids'])).code).toBe(-1);
+    expect(spawned).toBe(false);
+  });
+
   it('turns a missing binary into an ENOENT result that maps to missing', async () => {
     const r = await azRunner(platform('/no/such/az-shellie'))([
       'account',

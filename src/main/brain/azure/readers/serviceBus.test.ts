@@ -43,6 +43,28 @@ describe('service bus reader', () => {
     ]);
   });
 
+  it('skips the subscriptions of a topic whose name the URL would change', async () => {
+    const az = fakeAz({
+      '/queues': { value: [] },
+      '/topics/audit/subscriptions': { value: [{ name: 'store' }] },
+      '/topics': { value: [{ name: 'orders/eu' }, { name: 'audit' }] },
+    });
+    const read = await serviceBusReader.read(az.run, res, {});
+    expect(az.calls).toEqual([
+      `${id}/queues`,
+      `${id}/topics`,
+      `${id}/topics/audit/subscriptions`,
+    ]);
+    expect(read.notReadable).toEqual([]);
+    expect(serviceBusReader.summary(res, {}, read.extra)).toEqual([
+      { label: 'Queues', text: 'none' },
+      {
+        label: 'Topics',
+        text: 'orders/eu (subscriptions not read), audit (subscriptions: store)',
+      },
+    ]);
+  });
+
   it('says when a listing has more pages than were read', async () => {
     const read = await serviceBusReader.read(
       fakeAz({
