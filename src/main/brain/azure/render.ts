@@ -6,15 +6,19 @@ import {
 import type { AzResource } from './az';
 import type { SummaryLine } from './readers/types';
 
-const SPECIAL = /[\\`*_[\]<>|#~&]/g;
-
-/** Text from Azure for one line of markdown: one line, no markup, no `|` that could end a table cell. */
+/**
+ * Text from Azure for one line of markdown: one line, no `|` that could end a table cell, no raw `<`. Names stay as
+ * written otherwise, because agents grep these files for them.
+ */
 function esc(text: string): string {
-  return text.replace(/\s+/g, ' ').trim().replace(SPECIAL, '\\$&');
+  return text
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[\\|<]/g, (c) => (c === '<' ? '&lt;' : `\\${c}`));
 }
 
 function unesc(text: string): string {
-  return text.replace(/\\([\\`*_[\]<>|#~&])/g, '$1');
+  return text.replace(/\\([\\|])|&lt;/g, (m, c) => c ?? '<');
 }
 
 function slug(text: string): string {
@@ -226,7 +230,15 @@ export function parseOverview(
   if (!first || !first.startsWith('# Azure: ')) return null;
   const name = unesc(first.slice('# Azure: '.length).trim());
   const read = lines.find((l) => l.startsWith('Read on '));
-  const resources = lines.filter((l) => /^- \[.*\]\(.+\)$/.test(l)).length;
+  // Only the "Resources" part counts: a name in a later list may look like a link.
+  const start = lines.indexOf('## Resources');
+  let end = lines.findIndex((l, i) => i > start && l.startsWith('## '));
+  if (end < 0) end = lines.length;
+  const resources =
+    start < 0
+      ? 0
+      : lines.slice(start, end).filter((l) => /^- \[.*\]\(.+\)$/.test(l))
+          .length;
   return {
     name,
     readOn: read ? read.slice('Read on '.length).trim() : null,

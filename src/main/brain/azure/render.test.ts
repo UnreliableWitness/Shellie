@@ -114,7 +114,7 @@ describe('renderResource', () => {
     expect(row.replace(/\\\|/g, '').split('|').length).toBe(4);
     expect(out).not.toMatch(/^# not a heading/m);
     expect(out).not.toMatch(/^- item/m);
-    expect(out).not.toContain('`y`');
+    expect(out).toContain('`y`');
   });
   it('escapes a name that would start a block', () => {
     const out = renderResource({ ...base, res: res('x\n## Properties') });
@@ -129,6 +129,36 @@ describe('renderResource', () => {
     expect(renderResource({ ...base, props: undefined })).toContain(
       'json\nnull\n',
     );
+  });
+});
+
+describe('names as written', () => {
+  it('keeps _ * and friends in names and settings', () => {
+    const out = renderResource({
+      res: res('app_v2'),
+      environment: 'Prod',
+      group: 'rg-a',
+      lines: [
+        { label: 'SERVICEBUS__NS', text: 'ORDERS_DB, *x*, [a](b), #c' },
+        { label: 'a|b', text: 'c|d' },
+      ],
+      props: {},
+      kept: [],
+    });
+    expect(out).toContain('# app_v2\n');
+    expect(out).toContain('| SERVICEBUS__NS | ORDERS_DB, *x*, [a](b), #c |');
+    expect(out).toContain('| a\\|b | c\\|d |');
+  });
+  it('writes < as &lt; and a backslash twice', () => {
+    const out = renderResource({
+      res: res('x'),
+      environment: 'e',
+      group: 'g',
+      lines: [{ label: 'L', text: '<b>\\' }],
+      props: {},
+      kept: [],
+    });
+    expect(out).toContain('| L | &lt;b>\\\\ |');
   });
 });
 
