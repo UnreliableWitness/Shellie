@@ -1743,6 +1743,15 @@ async function boot(): Promise<void> {
       budget,
       ledgerRecords: () => ledgerStore.values(),
       ledgerReady: () => ledger.ready(),
+      ledgerLookup: () => ledger.lookup(),
+      dreamNames: () =>
+        Object.fromEntries(
+          dreamStore
+            .journal()
+            .flatMap((e) =>
+              e.closed?.taskName ? [[e.dreamId, e.closed.taskName]] : [],
+            ),
+        ),
       costServer: {
         store: costServer,
         sender,

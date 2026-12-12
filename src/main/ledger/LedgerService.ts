@@ -60,6 +60,12 @@ type Input = {
   a?: string;
 };
 
+/** The session and the task of a stored record, by its id (see `LedgerService.lookup`). */
+export type RecordLookup = {
+  sessionOf: (recordId: string) => string | null;
+  taskOf: (recordId: string) => string | null;
+};
+
 /** Model labels from the price book's rates, built again only when those rates change. */
 let labeled: { rates: unknown; fn: (model: string) => string } | null = null;
 const label = (model: string) => {
@@ -189,6 +195,25 @@ export class LedgerService {
    * Billable comes from the usage store for a task's session, also when the record sits at repo level because its
    * task has no connection; a task Shellie no longer has keeps the stored value; no task at all is billable.
    */
+  /**
+   * What the cost report asks about a record that the record leaves out, from its input line: the tool's session,
+   * and the task it belongs to as the tasks are now (a task without a connection is stored at repo level). Null
+   * without an input line. The context is built once per lookup: take a new one per report.
+   */
+  lookup(): RecordLookup {
+    let ctx: AttributionContext | null = null;
+    return {
+      sessionOf: (id) => this.inputs.get(id)?.s ?? null,
+      taskOf: (id) => {
+        const input = this.inputs.get(id);
+        const r = this.d.store.get(id);
+        if (!input || !r) return null;
+        ctx ??= this.d.context();
+        return taskOf(asBudget(r, input), ctx)?.t.id ?? null;
+      },
+    };
+  }
+
   private billableOf(
     r: CostRecord,
     i: Input,

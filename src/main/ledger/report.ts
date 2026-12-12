@@ -8,11 +8,18 @@ import type {
 import { readyBot } from '../../shared/bots';
 import { csvField } from '../../shared/csv';
 
-/** Names the report shows for task, brain and bot ids (a bot not named here shows its ready-made name or its id). */
+/**
+ * Names the report shows for task, brain, bot and dream ids (a bot not named here shows its ready-made name or its
+ * id, a dream its id alone), and what it asks about a record that the record leaves out: its session and its task
+ * (`LedgerService.lookup`; absent: no session is known and a repo-level record is no task's).
+ */
 export type ReportNames = {
   tasks: Record<string, string>;
   brains: Record<string, string>;
   bots?: Record<string, string>;
+  dreams?: Record<string, string>;
+  sessionOf?: (recordId: string) => string | null;
+  taskOf?: (recordId: string) => string | null;
 };
 
 const LEVELS: CostGroupBy[] = ['customer', 'project', 'workItem', 'task'];

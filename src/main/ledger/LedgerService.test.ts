@@ -754,6 +754,29 @@ describe('LedgerService', () => {
     expect(s.store.get('cc:m1')!.billable).toBe(true);
   });
 
+  it('answers the session and the task of a record for the report', async () => {
+    const s = setup({
+      claude: [
+        [
+          rec({ sessionId: 'S1', cwd: '/wt/t1' }),
+          rec({ id: 'cc:m2', sessionId: 'OTHER', cwd: '/src/web' }),
+        ],
+      ],
+    });
+    // A task without a connection: its record is stored at repo level, and is still the task's.
+    s.state.repos = [{ ...repos[0], connectionId: null }];
+    s.state.tasks = [task1];
+    await s.svc.pass();
+    const look = s.svc.lookup();
+    expect(look.sessionOf('cc:m1')).toBe('S1');
+    expect(look.taskOf('cc:m1')).toBe('t1');
+    expect(look.sessionOf('cc:m2')).toBe('OTHER');
+    expect(look.taskOf('cc:m2')).toBeNull();
+    // No input line (a torn file), or no such record.
+    expect(look.sessionOf('cc:none')).toBeNull();
+    expect(look.taskOf('cc:none')).toBeNull();
+  });
+
   it('stamps the saved email on every record, also a changed one, and keeps it after a disconnect', async () => {
     const s = setup({ claude: [[rec()]] });
     await s.svc.pass();
