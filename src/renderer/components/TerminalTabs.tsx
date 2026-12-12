@@ -111,6 +111,8 @@ let editorsLookedAt = Date.now();
 
 const NO_VIEWS: HtmlView[] = [];
 const NO_TABS: string[] = [];
+/** The view tabs that are always in the row and cannot be closed (#386 for Changes). */
+const PINNED_TABS = new Set([CHANGES_TAB, USAGE_TAB]);
 
 /** The view tabs: what each shows as, and the word for "something new" in its name. */
 const VIEW_TABS: Record<
@@ -209,7 +211,7 @@ function ClosableTab({
   /** The tab's own name when its text alone does not say it all (a count, something new). */
   ariaLabel?: string;
   title?: string;
-  /** Always in the row (Changes, #386): no close button, middle click does nothing. */
+  /** Always in the row (Changes and Usage): no close button, middle click does nothing. */
   pinned?: boolean;
   onSelect: () => void;
   onClose: () => void;
@@ -561,8 +563,8 @@ export const TerminalTabs = memo(function TerminalTabs({
       ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }, [active, task.terminals.length]);
 
-  // A view tab is in the row once opened, and while it is the one showing (Usage for a task without terminals).
-  // Changes is always there, first, for a task with git (#386).
+  // A view tab is in the row once opened, and while it is the one showing. Changes (for a task with git, #386)
+  // and Usage are always there, first.
   const shownTabs = useStore((s) => s.shownTabsByTask[task.id]) ?? NO_TABS;
   const closeTab = useStore((s) => s.closeTab);
   const canShow: Record<string, boolean> = {
@@ -573,7 +575,7 @@ export const TerminalTabs = memo(function TerminalTabs({
   };
   const viewTabs = [
     ...new Set([
-      CHANGES_TAB,
+      ...PINNED_TABS,
       ...shownTabs,
       ...(active in VIEW_TABS ? [active] : []),
     ]),
@@ -596,7 +598,6 @@ export const TerminalTabs = memo(function TerminalTabs({
       ];
   // A closed view with something new shows it on its item in the task menu.
   const dots = {
-    'task.usage': unseen && !viewTabs.includes(USAGE_TAB),
     'task.docs': docsUnseen && !viewTabs.includes(DOCS_TAB),
   };
 
@@ -664,7 +665,7 @@ export const TerminalTabs = memo(function TerminalTabs({
                 {`${brain?.name ?? 'Brain'} brain terminal`}
               </ClosableTab>
             )}
-            {/* The views open on demand (the task menu, the palette, a shortcut) and stay until closed; Changes stays. */}
+            {/* Changes and Usage stay; the other views open on demand (the task menu, the palette, a shortcut) and stay until closed. */}
             {viewTabs.map((tab) => {
               const v = VIEW_TABS[tab];
               const isNew =
@@ -677,7 +678,7 @@ export const TerminalTabs = memo(function TerminalTabs({
                   key={tab}
                   selected={active === tab}
                   label={v.label}
-                  pinned={tab === CHANGES_TAB}
+                  pinned={PINNED_TABS.has(tab)}
                   ariaLabel={
                     isNew
                       ? `${v.label}, ${v.newWord}`
