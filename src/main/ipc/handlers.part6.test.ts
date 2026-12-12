@@ -1566,3 +1566,39 @@ describe('handlers: brain terminals', () => {
     expect(brainTerminals.restart).toHaveBeenCalledWith('nope');
   });
 });
+
+describe('handlers: the setup terminal', () => {
+  const runner = () => ({
+    fixes: vi.fn(async () => []),
+    run: vi.fn(),
+    stop: vi.fn(async () => undefined),
+    identity: vi.fn(),
+  });
+
+  it('terminals:kill and terminals:stop of the setup terminal stop the fix run', async () => {
+    const setupFixes = runner();
+    const brainTerminals = {
+      kill: vi.fn(async () => false),
+      restart: vi.fn(async () => false),
+    };
+    const hx = await harness(fakeCrypto(), {
+      setupFixes: setupFixes as unknown as Services['setupFixes'],
+      brainTerminals: brainTerminals as unknown as Services['brainTerminals'],
+    });
+    await hx.h['terminals:kill']('setup-fix');
+    await hx.h['terminals:stop']('setup-fix');
+    expect(setupFixes.stop).toHaveBeenCalledTimes(2);
+    expect(brainTerminals.kill).not.toHaveBeenCalled();
+  });
+
+  it('terminals:restart of the setup terminal is refused', async () => {
+    const setupFixes = runner();
+    const hx = await harness(fakeCrypto(), {
+      setupFixes: setupFixes as unknown as Services['setupFixes'],
+    });
+    await expect(hx.h['terminals:restart']('setup-fix')).rejects.toThrow(
+      'Use Try again on the setup page',
+    );
+    expect(setupFixes.run).not.toHaveBeenCalled();
+  });
+});

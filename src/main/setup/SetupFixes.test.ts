@@ -76,6 +76,7 @@ function setup(
     after?: Partial<Record<SetupCheckId, SetupState>>;
     installers?: Partial<Record<'winget' | 'brew' | 'npm', number | 'throw'>>;
     deps?: Partial<SetupFixesDeps>;
+    exitOnKill?: boolean;
   } = {},
 ) {
   let report: SetupReport = { checkedAt: 'x', checks };
@@ -125,6 +126,8 @@ function setup(
     runCommand: (cmd: string) => ({ command: 'sh', args: ['-c', cmd] }),
     killTree: (pid: number | undefined, kill: () => void, done: () => void) => {
       killedTrees.push(pid);
+      // Windows: taskkill ends the process, whose exit arrives before kill() forgets the terminal.
+      if (o.exitOnKill) terminals.exitWith(1);
       kill();
       done();
     },
@@ -425,6 +428,35 @@ describe('setup:run', () => {
       outcome: 'cancelled',
     });
     expect(s.events[0]).toMatchObject({ outcome: 'cancelled' });
+  });
+
+  it('a stop whose process exit arrives first is still cancelled, without a recheck', async () => {
+    const s = setup([line('git', 'missing')], {
+      installers: { winget: 0 },
+      exitOnKill: true,
+    });
+    await s.fixes.run([{ checkId: 'git', wayId: 'winget' }]);
+    await s.fixes.stop();
+    await settle();
+    expect(s.states.at(-1)).toMatchObject({
+      running: false,
+      outcome: 'cancelled',
+    });
+    expect(s.rechecked).toEqual([]);
+    expect(s.events).toEqual([
+      { check: 'git', way: 'winget', outcome: 'cancelled', seconds: 0 },
+    ]);
+  });
+
+  it('ends ok with no check when every step was skipped', async () => {
+    const s = setup([line('git', 'ok', '2.40')]);
+    const def = await s.fixes.run([{ checkId: 'git', wayId: 'winget' }]);
+    await settle();
+    expect(def.id).toBe(SETUP_TERMINAL_ID);
+    expect(s.terminals.spawned).toEqual([]);
+    expect(s.states).toEqual([
+      { running: false, step: 1, total: 1, checkId: null, outcome: 'ok' },
+    ]);
   });
 
   it('a step whose way is not offered fails without running anything', async () => {

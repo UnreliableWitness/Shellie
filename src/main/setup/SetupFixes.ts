@@ -171,7 +171,8 @@ export function createSetupFixes(d: SetupFixesDeps) {
     const code = await ended;
     settle = null;
     let outcome: SetupFixOutcome;
-    if (code === 'cancelled') outcome = 'cancelled';
+    // A stop can let the process's own exit (non-zero, Windows' taskkill) arrive before the stop settles the step.
+    if (code === 'cancelled' || state.cancelled) outcome = 'cancelled';
     else {
       await d.refreshPath().catch(() => undefined);
       // A stand-in installs nothing: its exit 0 stands for a fixed line.

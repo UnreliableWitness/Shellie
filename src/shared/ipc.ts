@@ -169,7 +169,10 @@ export type Channels = {
   'setup:fixes': { args: []; result: SetupFix[] };
   /**
    * Runs the ways in order in the setup terminal (one at a time: a second run rejects), stopping at the first that
-   * does not fix its line; resolves when started. Progress comes as `setup:fixState`.
+   * does not fix its line; resolves when started. Progress comes as `setup:fixState`. It resolves with the terminal
+   * also when nothing was spawned: the last `setup:fixState` then says why (`running: false` with `outcome: 'ok'`
+   * and `checkId: null` when every step's line was already ok; `outcome: 'failed'` when a step's way is not offered
+   * here any more). Kill or stop of the setup terminal stops the run; restart is refused (run it again instead).
    */
   'setup:run': {
     args: [steps: { checkId: SetupCheckId; wayId: string }[]];
