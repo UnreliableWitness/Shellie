@@ -79,29 +79,29 @@ const REFERENCE_LOWER = new Set(
 
 /**
  * Deep copy where a secret string is `SECRET_NOTE`, and so is a string under a secret-named key. An object or array
- * under such a key is walked, not replaced, so names and references inside it survive; there (`underSecret`) a
- * `value` is the secret itself (Container Apps `secrets[].value`) and goes too.
+ * under such a key is walked, not replaced, but fails closed: at any depth below it every string is redacted except
+ * one under `name`, `identity` or a reference key, so names and references survive and the rest does not.
  */
 export function redact<T>(value: T): T {
   return walk(value, false) as T;
 }
 
-function walk(value: unknown, underSecret: boolean): unknown {
-  if (typeof value === 'string')
-    return value !== '' && isSecretValue(value) ? SECRET_NOTE : value;
+function walk(value: unknown, underSecret: boolean, key?: string): unknown {
+  if (typeof value === 'string') {
+    if (value === '') return value;
+    const kept =
+      key !== undefined &&
+      (key === 'name' ||
+        key === 'identity' ||
+        REFERENCE_LOWER.has(key.toLowerCase()));
+    return (underSecret && !kept) || isSecretValue(value) ? SECRET_NOTE : value;
+  }
   if (Array.isArray(value)) return value.map((v) => walk(v, underSecret));
   if (!isObject(value)) return value;
   const out: Record<string, unknown> = {};
-  for (const [key, v] of Object.entries(value)) {
-    const reference = REFERENCE_LOWER.has(key.toLowerCase());
-    const secretKey = !reference && SECRET_KEY.test(key);
-    if (
-      typeof v === 'string' &&
-      v !== '' &&
-      (secretKey || (underSecret && key === 'value'))
-    )
-      out[key] = SECRET_NOTE;
-    else out[key] = walk(v, underSecret || secretKey);
+  for (const [k, v] of Object.entries(value)) {
+    const reference = REFERENCE_LOWER.has(k.toLowerCase());
+    out[k] = walk(v, underSecret || (!reference && SECRET_KEY.test(k)), k);
   }
   return out;
 }

@@ -167,7 +167,12 @@ describe('redact', () => {
     expect(
       redact({
         ConnectionString: 'whatever',
-        a: { primaryKey: 'k', SasToken: 's', clientSecret: { value: 'x' } },
+        a: {
+          primaryKey: 'k',
+          SasToken: 's',
+          clientSecret: { value: 'x' },
+        },
+        b: { primaryKey: { token: 'x', name: 'n', list: ['y'] } },
         list: [{ adminPassword: 'p', name: 'n' }],
         accessKeyId: 'AKI',
       }),
@@ -179,6 +184,7 @@ describe('redact', () => {
         clientSecret: { value: SECRET_NOTE },
       },
       list: [{ adminPassword: SECRET_NOTE, name: 'n' }],
+      b: { primaryKey: { token: SECRET_NOTE, name: 'n', list: [SECRET_NOTE] } },
       accessKeyId: SECRET_NOTE,
     });
   });
