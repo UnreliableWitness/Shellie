@@ -224,8 +224,6 @@ describe('the keeper', () => {
       readsPassRunning: () => false,
       tidyPass: async () => undefined,
       tidyPassRunning: () => false,
-      mapPass: async () => undefined,
-      mapPassRunning: () => false,
       automatic: (id) => isAutomatic(record(id), MEMBER),
       now: () => new Date(2026, 10, 11, 9, 0),
       tick: 60_000,

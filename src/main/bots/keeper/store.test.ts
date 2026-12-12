@@ -187,38 +187,6 @@ describe('answering a proposal', () => {
     });
   });
 
-  it('accepting a proposal with map lines writes them into the page header', async () => {
-    const COMPONENT =
-      '---\ntitle: Order API\n---\n# Order API\n\nWrites orders.\n';
-    fs.writeFileSync(path.join(brain, 'wiki/component-api.md'), COMPONENT);
-    rawGit(brain, 'add', '-A');
-    rawGit(brain, 'commit', '-q', '-m', 'page');
-    await noteRun(d, brain, {
-      itemId: 9,
-      prs: [10],
-      at: AT,
-      proposal: proposal({
-        id: 'p2',
-        itemId: 9,
-        page: 'wiki/component-api.md',
-        before: 'Writes orders.',
-        after: 'Writes orders and sends order events to the queue.',
-        sends: [{ to: 'component-queue', what: 'order events' }],
-      }),
-    });
-    expect(
-      await answerProposal(d, brain, { id: 'p2', accept: true, at: AT }),
-    ).toBe('ok');
-    const text = fs.readFileSync(
-      path.join(brain, 'wiki/component-api.md'),
-      'utf8',
-    );
-    expect(text).toContain('sends order events to the queue.');
-    expect(text).toMatch(
-      /flows:\n\s+- to: component-queue\n\s+what: order events/,
-    );
-  });
-
   it('accepting changes the page and notes who, in one commit', async () => {
     expect(
       await answerProposal(d, brain, { id: 'p1', accept: true, at: AT }),

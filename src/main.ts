@@ -56,8 +56,6 @@ import { createReadsHooks } from './main/brain/readsHooks';
 import { saveConflicts } from './main/brain/conflicts';
 import { createSettleHooks } from './main/brain/settleHooks';
 import { createTidyHooks } from './main/brain/tidyHooks';
-import { createMapHooks } from './main/brain/mapHooks';
-import { gatherMapFiles, repoCommits } from './main/brain/mapFiles';
 import { saveTidy } from './main/brain/tidy';
 import { createPictureHooks } from './main/brain/pictures';
 import { BrainHomeStore } from './main/brain/share/BrainHomeStore';
@@ -1370,28 +1368,6 @@ async function boot(): Promise<void> {
       update: (dir, change) => saveTidy(git, dir, change),
       changed: (brainId) => broadcast('brain:changed', { brainId }),
     });
-    // The map pass: the repositories' files laid out for `/map`, what it read recorded, and the pass that queues one.
-    const mapHooks = createMapHooks({
-      brains,
-      runner: () => brainRunner,
-      // The project's own repositories; one Shellie only found through a session is not the project's to read.
-      repos: (b) =>
-        repos
-          .list()
-          .filter((r) => r.connectionId === b.connectionId && !r.discovered)
-          .map((r) => ({
-            name: r.name,
-            path: r.path,
-            baseBranch: r.baseBranch,
-          })),
-      commits: (list) => repoCommits(git, list),
-      gather: (list, dest) => gatherMapFiles(git, list, dest),
-      // Called late: the install id is read below.
-      automatic: (id) => {
-        const b = brains.get(id);
-        return !!b && isAutomatic(b, installIdHere);
-      },
-    });
     // Long reads: the write job's prompt and record, and the automatic write when the brain has it on.
     const readsHooks = createReadsHooks({
       brains,
@@ -1477,8 +1453,6 @@ async function boot(): Promise<void> {
         const b = brainOf(id);
         // Before the commit, so what a long read was written from is part of it.
         await readsHooks.stamp(job);
-        // And the map pass: its laid-out files gone, what it read recorded.
-        await mapHooks.stamp(job);
         await commitJobOutput(git, b.path, message, b.name);
       },
       beforeJob: async (id) => {
@@ -1494,10 +1468,7 @@ async function boot(): Promise<void> {
             ? readsHooks.promptFor(j)
             : j.kind === 'tidy'
               ? tidyHooks.promptFor(j)
-              : j.kind === 'map'
-                ? mapHooks.promptFor(j)
-                : pictureHooks.promptFor(j),
-      resultNote: (j) => mapHooks.notesFor(j.id).join('. ') || null,
+              : pictureHooks.promptFor(j),
       afterJob: (j) => {
         pictureHooks.afterJob(j);
         bookHooks.afterJob(j);
@@ -1508,9 +1479,6 @@ async function boot(): Promise<void> {
         void tidyHooks
           .afterJob(j)
           .catch((err) => console.error('[brain] tidy record', err));
-        void mapHooks
-          .afterJob(j)
-          .catch((err) => console.error('[brain] map clean-up', err));
         runnerEvents.ended(j);
       },
       onChange: (brainId, jobs) => {
@@ -2180,8 +2148,6 @@ async function boot(): Promise<void> {
         readsPassRunning: readsHooks.passRunning,
         tidyPass: tidyHooks.tidyPass,
         tidyPassRunning: tidyHooks.passRunning,
-        mapPass: mapHooks.mapPass,
-        mapPassRunning: mapHooks.passRunning,
         automatic: (id) => {
           const b = brains.get(id);
           return !!b && isAutomatic(b, installIdHere);

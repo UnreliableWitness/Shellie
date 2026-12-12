@@ -31,8 +31,6 @@ export const BrainOptionsSchema = z.object({
   writeLongReads: z.boolean().default(false),
   /** Missing page headers, broken links and stale pages are fixed in the background (skills v11). */
   tidyByItself: z.boolean().default(true),
-  /** The system map follows the project's repositories: a map pass when they changed, at most once a day (skills v13). */
-  mapByItself: z.boolean().default(true),
   /** Its long reads, letters and what they cite go to the person's phone reading site, encrypted (src/main/reader). */
   sendToPhone: z.boolean().default(false),
   dailyTokenCap: z.number().int().positive().default(500_000),
@@ -204,30 +202,6 @@ export const TIDY_TEMPLATES = 11;
 /** Whether the brain's skills can tidy (templates v11 or later). */
 export const tidyReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= TIDY_TEMPLATES;
-/** The skills version whose agents write the system map's lines on component pages. */
-export const SYSTEM_TEMPLATES = 12;
-/** The first templates version with the `/map` skill. */
-export const MAP_TEMPLATES = 13;
-/** Whether the brain's skills can read the repositories into the system map (templates v13 or later). */
-export const mapReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= MAP_TEMPLATES;
-/** Where a map job finds the repository files Shellie laid out for it: in the brain's folder, never committed. */
-export const MAP_DIR = '.map';
-/** What the last map pass read (`brain/map.json`), kept in the brain so every colleague's Shellie knows. */
-export const MAP_FILE = 'brain/map.json';
-/** This computer's last try at a map pass (git-ignored, never shared): when, what the repositories were at, and whether they said anything. */
-export const MAP_ATTEMPT_FILE = 'brain/map-attempt.json';
-export const MapFileSchema = z.object({
-  format: z.literal(1),
-  /** When the last pass that wrote something ended. */
-  at: z.string(),
-  /** Each repository's commit that pass read, by the repository's name. */
-  repos: z.record(z.string(), z.string()),
-});
-export type MapFile = z.infer<typeof MapFileSchema>;
-/** Whether the brain's skills keep the system map (templates v12 or later). */
-export const systemReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= SYSTEM_TEMPLATES;
 /** The job that makes a brain's first book: a sync in the background lane, run with the `book` argument. */
 export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
   j.kind === 'sync' && j.background;
@@ -282,8 +256,6 @@ export const BrainFindingSchema = z.object({
     'scope-change',
     'frontmatter',
     'picture',
-    /** A system map line that cannot hold: a parent or a flow's end that is no page, a loop of parents. */
-    'map',
   ]),
   page: z.string(),
   detail: z.string(),
@@ -307,7 +279,6 @@ export const TIDY_KINDS: ReadonlySet<BrainFinding['kind']> = new Set([
   'frontmatter',
   'broken-link',
   'stale',
-  'map',
 ]);
 /** One finding across checks (its time changes on every check): what brain/tidy.json keys its attempts by. */
 export const findingKey = (
@@ -445,8 +416,6 @@ export const BRAIN_JOB_KINDS = [
   'write',
   /** Shellie's own fixable findings repaired: runs `/tidy` with the findings as its input. */
   'tidy',
-  /** The system map brought up to date from the project's repositories: runs `/map` on the files Shellie laid out. */
-  'map',
 ] as const;
 export type BrainJobKind = (typeof BRAIN_JOB_KINDS)[number];
 export const SOURCE_JOB_KINDS: ReadonlySet<BrainJobKind> = new Set([

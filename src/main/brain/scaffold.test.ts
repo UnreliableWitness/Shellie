@@ -186,7 +186,7 @@ describe('brain scaffold', () => {
   it('keeps each skill short, describes when to use it and ignores lock and mirror', () => {
     const files = templateFiles('Acme');
     const skills = files.filter((f) => f.path.endsWith('SKILL.md'));
-    expect(skills).toHaveLength(12);
+    expect(skills).toHaveLength(11);
     for (const s of skills) {
       expect(s.content.trimEnd().split('\n').length).toBeLessThanOrEqual(40);
       expect(s.content).toMatch(
@@ -271,5 +271,25 @@ describe('brain scaffold', () => {
       `Brain: update skills to v${TEMPLATES_VERSION}`,
       'Brain created',
     ]);
+  });
+
+  it('applyTemplates removes the retired /map skill a brain took with v13-v15', async () => {
+    await scaffoldBrain(git, dir, 'Acme');
+    const retired = ['.claude/skills/map/SKILL.md', '.opencode/command/map.md'];
+    for (const p of retired) {
+      await fs.mkdir(path.dirname(path.join(dir, p)), { recursive: true });
+      await fs.writeFile(path.join(dir, p), 'map skill\n');
+    }
+    await git.run(dir, ['add', '-A']);
+    await git.run(dir, ['commit', '-m', 'Brain: update skills to v15']);
+
+    await applyTemplates(git, dir, 'Acme', ['.claude/skills/lint/SKILL.md']);
+
+    for (const p of retired) {
+      await expect(fs.access(path.join(dir, p))).rejects.toThrow();
+    }
+    const tracked = await git.run(dir, ['ls-files', '--', ...retired]);
+    expect(tracked.trim()).toBe('');
+    expect((await git.run(dir, ['status', '--porcelain'])).trim()).toBe('');
   });
 });

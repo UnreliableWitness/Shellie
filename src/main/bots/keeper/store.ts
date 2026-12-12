@@ -1,4 +1,3 @@
-import { addSends } from './mapLines';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -204,16 +203,13 @@ export function answerProposal(
     if (!page) return none('stale');
     const applied = applyProposal(page.now, { before: p.before, after });
     if (applied === 'stale') return none('stale');
-    // Its map lines go into the page's header with it, or nothing is written at all.
-    const mapped = p.sends?.length ? addSends(applied.text, p.sends) : applied;
-    if (mapped === 'unreadable') return none('stale');
     p.state = 'accepted';
     p.after = after;
     p.answered = answered;
     return {
       change: {
         files: [
-          { rel: p.page, text: mapped.text },
+          { rel: p.page, text: applied.text },
           { rel: KEEPER_FILE, text: text(file) },
         ],
         message: `${BOT_COMMIT_PREFIX}keeper, ${p.page} from #${p.itemId}`,
