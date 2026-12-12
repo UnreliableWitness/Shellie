@@ -69,6 +69,11 @@ export interface Platform {
   ): SetupWay[];
   /** The agent's interactive sign-in command line. */
   signInWay(agent: AgentId): SetupWay | null;
+  /**
+   * Windows: prints the machine PATH and the user PATH as stored in the registry (unexpanded, `%VAR%` as written),
+   * with a line `---` between them. Absent on macOS, where a login shell reads the PATH each time.
+   */
+  pathProbe?(): Command;
   /** `<name> <args…>` with the user's PATH loaded, output on stdout (every word single-quoted). */
   toolCommand(name: string, args: string[]): Command;
   /** Start GitHub Copilot CLI. */

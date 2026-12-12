@@ -196,6 +196,14 @@ export function windowsPlatform(
       ),
     probeCommand: (name) =>
       ps(`(Get-Command ${name} -ErrorAction Stop).Source; & ${name} --version`),
+    pathProbe: () =>
+      ps(
+        [
+          `(Get-Item 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')`,
+          `'---'`,
+          `(Get-Item 'HKCU:\\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')`,
+        ].join('; '),
+      ),
     installersProbe: () => ({
       winget: toolCommand('winget', ['--version']),
       brew: toolCommand('brew', ['--version']),
