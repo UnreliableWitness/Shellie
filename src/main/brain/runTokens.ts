@@ -5,11 +5,18 @@ import { recordTokens } from './health';
 /** A record may reach the ledger this long after the run that made it ended. */
 const LATE_MS = 2 * 60_000;
 
+type Window = { i: number; from: number; to: number };
+
+const timeOf = (iso: string | null): number =>
+  iso === null ? NaN : Date.parse(iso);
+
 /**
  * The runs with the tokens and euros of the ledger records that belong to them, each record to at most one run.
- * A run with a session gets the brain's records of that session. A run with a start and no such record gets the
- * records no session claimed that lie between its start and two minutes after its end; a record in the windows of
- * two runs goes to the run that started last. A run with neither gets 0.
+ * A run with a session gets the brain's records of that session; when several runs share a session (an Ask resumes
+ * its thread's agent), a record goes to the run that started last at or before it, or to the earliest run when it
+ * lies before every start. A run with a start and no record of its session gets the records no session claimed that
+ * lie between its start and two minutes after its end; a record in the windows of two runs goes to the run that
+ * started last. A run with neither gets 0.
  */
 export function withTokens(
   runs: BrainRun[],
@@ -17,64 +24,94 @@ export function withTokens(
   sessionOf: (recordId: string) => string | null,
 ): BrainRunView[] {
   const totals = runs.map(() => ({ tokens: 0, costEur: 0 }));
+  const gotSessionRecord = runs.map(() => false);
   const add = (i: number, r: CostRecord) => {
     totals[i].tokens += recordTokens(r);
     totals[i].costEur += r.costEur ?? 0;
   };
 
-  const bySession = new Map<string, number[]>();
+  // The runs of one session in one brain, in the order a record is shared out: started first, no start last.
+  const sessionGroups = new Map<string, number[]>();
   runs.forEach((run, i) => {
     if (!run.sessionId) return;
-    const list = bySession.get(run.sessionId) ?? [];
-    list.push(i);
-    bySession.set(run.sessionId, list);
+    const key = JSON.stringify([run.brainId, run.sessionId]);
+    sessionGroups.set(key, [...(sessionGroups.get(key) ?? []), i]);
   });
 
-  const brainRecords: Record<string, CostRecord[]> = {};
+  const ownerInGroup = (group: number[], t: number): number => {
+    let best = -1;
+    let bestStart = -Infinity;
+    for (const i of group) {
+      const start = timeOf(runs[i].startedAt);
+      if (start <= t && start > bestStart) {
+        best = i;
+        bestStart = start;
+      }
+    }
+    if (best >= 0) return best;
+    // Before every start, or none has one: the earliest run by its end.
+    return group.reduce((a, b) =>
+      timeOf(runs[b].at) < timeOf(runs[a].at) ? b : a,
+    );
+  };
+
+  const unclaimed: CostRecord[] = [];
   for (const r of records) {
     if (r.attribution.level !== 'brain') continue;
-    (brainRecords[r.attribution.brainId] ??= []).push(r);
-  }
-
-  const claimed = new Set<string>();
-  const hasSessionRecord = runs.map(() => false);
-  const unclaimed: CostRecord[] = [];
-  for (const list of Object.values(brainRecords)) {
-    for (const r of list) {
-      const session = sessionOf(r.id);
-      const owners = session ? bySession.get(session) : undefined;
-      let taken = false;
-      for (const i of owners ?? []) {
-        if (runs[i].brainId !== (r.attribution as { brainId: string }).brainId)
-          continue;
-        add(i, r);
-        hasSessionRecord[i] = true;
-        taken = true;
-      }
-      if (taken) claimed.add(r.id);
-      else unclaimed.push(r);
+    const session = sessionOf(r.id);
+    const group = session
+      ? sessionGroups.get(JSON.stringify([r.attribution.brainId, session]))
+      : undefined;
+    if (!group) {
+      unclaimed.push(r);
+      continue;
     }
+    const owner = ownerInGroup(group, Date.parse(r.at));
+    add(owner, r);
+    gotSessionRecord[owner] = true;
   }
 
-  // Window runs: a start, and no record of their session.
-  const windows = runs.flatMap((run, i) => {
-    if (hasSessionRecord[i] || !run.startedAt) return [];
+  // Window runs per brain: a start, and no record of their session. Sorted by start, with the longest end so far.
+  const windows = new Map<string, Window[]>();
+  runs.forEach((run, i) => {
+    if (gotSessionRecord[i] || !run.startedAt) return;
     const from = Date.parse(run.startedAt);
     const to = Date.parse(run.at) + LATE_MS;
-    return Number.isFinite(from) && Number.isFinite(to)
-      ? [{ i, from, to, brainId: run.brainId }]
-      : [];
+    if (!Number.isFinite(from) || !Number.isFinite(to)) return;
+    const list = windows.get(run.brainId) ?? [];
+    list.push({ i, from, to });
+    windows.set(run.brainId, list);
   });
+  const maxEnd = new Map<string, number[]>();
+  for (const [brainId, list] of windows) {
+    list.sort((a, b) => a.from - b.from);
+    let m = -Infinity;
+    maxEnd.set(
+      brainId,
+      list.map((w) => (m = Math.max(m, w.to))),
+    );
+  }
+
   for (const r of unclaimed) {
+    if (r.attribution.level !== 'brain') continue;
+    const list = windows.get(r.attribution.brainId);
     const t = Date.parse(r.at);
-    if (!Number.isFinite(t) || r.attribution.level !== 'brain') continue;
-    let best: { i: number; from: number } | null = null;
-    for (const w of windows) {
-      if (w.brainId !== r.attribution.brainId || t < w.from || t > w.to)
-        continue;
-      if (!best || w.from > best.from) best = w;
+    if (!list || !Number.isFinite(t)) continue;
+    const ends = maxEnd.get(r.attribution.brainId) as number[];
+    // The last window that started at or before the record, then back while an earlier one could still hold it.
+    let lo = 0;
+    let hi = list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (list[mid].from <= t) lo = mid + 1;
+      else hi = mid;
     }
-    if (best) add(best.i, r);
+    for (let j = lo - 1; j >= 0 && ends[j] >= t; j--) {
+      if (t <= list[j].to) {
+        add(list[j].i, r);
+        break;
+      }
+    }
   }
 
   return runs.map((run, i) => ({ ...run, ...totals[i] }));

@@ -145,4 +145,72 @@ describe('withTokens', () => {
     const day = new Date(r.at);
     expect(out[0].tokens).toBe(ledgerToday([r], 'b1', day).tokens);
   });
+
+  it('gives a shared session to one run: the latest start at or before the record', () => {
+    const r1 = run('r1', {
+      sessionId: 's1',
+      startedAt: iso(T0),
+      at: iso(T0 + 2 * MIN),
+    });
+    const r2 = run('r2', {
+      sessionId: 's1',
+      startedAt: iso(T0 + 10 * MIN),
+      at: iso(T0 + 12 * MIN),
+    });
+    const records = [
+      rec('a', T0 + MIN),
+      rec('b', T0 + 5 * MIN),
+      rec('c', T0 + 11 * MIN),
+    ];
+    const out = withTokens([r2, r1], records, () => 's1');
+    expect(out[0].tokens).toBe(PER); // r2: c
+    expect(out[1].tokens).toBe(2 * PER); // r1: a and the one between
+    expect(out[0].tokens + out[1].tokens).toBe(3 * PER);
+  });
+
+  it('gives a record before every start, or with no start at all, to the earliest run of the session', () => {
+    const early = run('r1', { sessionId: 's1', at: iso(T0 + MIN) });
+    const late = run('r2', { sessionId: 's1', at: iso(T0 + 9 * MIN) });
+    const out = withTokens([late, early], [rec('a', T0)], () => 's1');
+    expect(out[0].tokens).toBe(0);
+    expect(out[1].tokens).toBe(PER);
+
+    const started = run('r3', {
+      sessionId: 's1',
+      startedAt: iso(T0 + 5 * MIN),
+    });
+    const other = run('r4', {
+      sessionId: 's1',
+      startedAt: iso(T0 + 6 * MIN),
+      at: iso(T0 + 9 * MIN),
+    });
+    const out2 = withTokens([other, started], [rec('b', T0)], () => 's1');
+    expect(out2[0].tokens + out2[1].tokens).toBe(PER);
+    expect(out2[1].tokens).toBe(PER); // earliest by `at`
+  });
+
+  it('counts every record once for a mix of session and window runs', () => {
+    const s1 = run('r1', { sessionId: 's1', startedAt: iso(T0) });
+    const s2 = run('r2', {
+      sessionId: 's1',
+      startedAt: iso(T0 + 20 * MIN),
+      at: iso(T0 + 25 * MIN),
+    });
+    // a window run whose session the ledger does not know
+    const w = run('r3', {
+      sessionId: 's9',
+      startedAt: iso(T0 + 40 * MIN),
+      at: iso(T0 + 45 * MIN),
+    });
+    const sessions: Record<string, string> = { a: 's1', b: 's1', c: 's1' };
+    const records = [
+      rec('a', T0 + MIN),
+      rec('b', T0 + 21 * MIN),
+      rec('c', T0 + 22 * MIN),
+      rec('d', T0 + 41 * MIN),
+      rec('e', T0 + 60 * MIN),
+    ];
+    const out = withTokens([s1, s2, w], records, (id) => sessions[id] ?? null);
+    expect(out.map((r) => r.tokens)).toEqual([PER, 2 * PER, PER]);
+  });
 });
