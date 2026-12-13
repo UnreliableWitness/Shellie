@@ -17,6 +17,7 @@ import {
   type BotsSettings,
 } from '../../shared/bots';
 import { BOT_REFUSALS } from '../../shared/botView';
+import type { BrainRun } from '../../shared/brainRuns';
 import type { Connection } from '../../shared/types';
 import { AdoClient } from '../services/AdoClient';
 import { GitClient } from '../services/GitClient';
@@ -1442,6 +1443,60 @@ describe('the Brain keeper on the screens', () => {
       accepted: 1,
       declined: 1,
     });
+  });
+
+  it('logs an accepted proposal as a keeper run that changed the brain, a declined one as nothing, once each', async () => {
+    const recorded: Omit<BrainRun, 'at'>[] = [];
+    const runs = { record: (r: Omit<BrainRun, 'at'>) => recorded.push(r) };
+    await note(proposal());
+    await note(proposal({ id: 'p2', section: 'Other', itemId: 8, prs: [] }));
+    expect(await h({ runs })['bot:proposal'](P, 'p1', { accept: true })).toBe(
+      'ok',
+    );
+    // Stale, then answered already: no run.
+    expect(await h({ runs })['bot:proposal'](P, 'p2', { accept: true })).toBe(
+      'stale',
+    );
+    expect(await h({ runs })['bot:proposal'](P, 'p1', { accept: false })).toBe(
+      'answered',
+    );
+    expect(await h({ runs })['bot:proposal'](P, 'p2', { accept: false })).toBe(
+      'ok',
+    );
+    expect(recorded).toEqual([
+      {
+        id: expect.any(String),
+        brainId: 'b1',
+        channel: 'keeper',
+        outcome: 'changed',
+        startedAt: new Date(NOW).toISOString(),
+        sessionId: null,
+        byHand: true,
+        counts: { accepted: 1 },
+      },
+      expect.objectContaining({
+        brainId: 'b1',
+        channel: 'keeper',
+        outcome: 'nothing',
+        counts: { declined: 1 },
+      }),
+    ]);
+  });
+
+  it('a record that throws does not fail an answer to a proposal', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await note(proposal());
+    const runs = {
+      record: () => {
+        throw new Error('disk full');
+      },
+    };
+    expect(await h({ runs })['bot:proposal'](P, 'p1', { accept: true })).toBe(
+      'ok',
+    );
+    expect(sent).toEqual(['b1']);
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
   });
 
   it('a question is answered or set aside, once', async () => {

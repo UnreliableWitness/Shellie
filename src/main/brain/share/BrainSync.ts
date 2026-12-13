@@ -4,6 +4,7 @@
  * whose output lost a clash with a colleague's change. Only fetches, merges and adds commits; the one exception is
  * `squashUnsent`, which folds commits that never left the machine into one after a scrub.
  */
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { errorMessage } from '../../../shared/errors';
 import type { Brain, BrainJob, BrainSharing } from '../../../shared/brain';
@@ -24,6 +25,7 @@ import type { BrainJobRunner } from '../jobs';
 import { TICK_MS } from '../scheduler';
 import { absPath } from '../paths';
 import { READS_RECORD } from '../reads';
+import { recordRun, type RunRecord } from '../runRecorder';
 import { readState, withBrainLock } from '../state';
 import { readShared } from './files';
 import {
@@ -74,6 +76,8 @@ type BrainSyncDeps = {
   signInEnded?: (brain: Brain) => Promise<boolean | null>;
   /** Telemetry: one `brain.sync` per pull or push that merged, sent, held or failed on the server. Absent: none. */
   event?: (name: string, props?: TelemetryProps) => void;
+  /** The brain's run log (createRunRecorder): a pull or push that moved commits, or failed. Absent: none. */
+  runs?: RunRecord;
   now?: () => Date;
   pushDelayMs?: number;
   tickMs?: number;
@@ -100,10 +104,14 @@ const server = <T>(p: Promise<T>): Promise<T> =>
     throw e instanceof GitAuthError ? e : new ServerError(e);
   });
 
-/** What a pull or push did, for `brain.sync`: `replays` is how many jobs that lost a clash were queued again. */
+/**
+ * What a pull or push did, for `brain.sync`: `replays` is how many jobs that lost a clash were queued again. `sent`:
+ * the commits a push sent, as counted before it sent them.
+ */
 type SyncOutcome = {
   outcome: 'pushed' | 'merged' | 'held';
   replays: number;
+  sent?: number;
 };
 
 /** The status a failed sync leaves: a sign-in the server refused, a push it still refuses, or no server at all. */
@@ -191,19 +199,54 @@ export class BrainSync {
     this.d.event?.('brain.sync', { outcome: r.outcome, replays: r.replays });
   }
 
+  /**
+   * A pull or push in the brain's run log: one that moved commits, or failed. A pull counts one received, whatever
+   * it merged: counting the commits would ask git once more on every pull.
+   */
+  private logRun(
+    id: string,
+    startedAt: string,
+    kind: 'pull' | 'push',
+    r: SyncOutcome | 'failed',
+  ) {
+    const failed = r === 'failed';
+    if (!failed && r.outcome === 'held') return;
+    recordRun(this.d.runs, {
+      id: randomUUID(),
+      brainId: id,
+      channel: 'team',
+      outcome: failed ? 'failed' : 'changed',
+      startedAt,
+      sessionId: null,
+      byHand: false,
+      counts: failed
+        ? {}
+        : kind === 'pull'
+          ? { received: 1 }
+          : { sent: r.sent ?? 1 },
+    });
+  }
+
   /** Runs a pull or push after the brain's earlier ones; reports what it did, and never throws. */
   private guarded(
     id: string,
+    kind: 'pull' | 'push',
     work: () => Promise<SyncOutcome | null>,
   ): Promise<void> {
-    return this.serial(id, () =>
-      work().then(
+    return this.serial(id, () => {
+      const startedAt = this.now().toISOString();
+      return work().then(
         (r) => {
-          if (r) this.report(r);
+          if (!r) return;
+          this.report(r);
+          this.logRun(id, startedAt, kind, r);
         },
-        (e: unknown) => this.fail(id, e),
-      ),
-    );
+        (e: unknown) => {
+          this.logRun(id, startedAt, kind, 'failed');
+          return this.fail(id, e);
+        },
+      );
+    });
   }
 
   /**
@@ -212,12 +255,14 @@ export class BrainSync {
    * (`lockHeld`). Never throws: a sync error never blocks local work.
    */
   pull(id: string, o: { lockHeld?: boolean } = {}): Promise<void> {
-    return this.guarded(id, () => this.pullNow(id, o.lockHeld ?? false));
+    return this.guarded(id, 'pull', () =>
+      this.pullNow(id, o.lockHeld ?? false),
+    );
   }
 
   /** Sends the commits the server lacks, unless their added text holds a possible secret. Never throws. */
   push(id: string): Promise<void> {
-    return this.guarded(id, () => this.pushNow(id));
+    return this.guarded(id, 'push', () => this.pushNow(id));
   }
 
   /** After git writes to a brain folder: a shared brain pushes once the writes have been quiet for the debounce. */
@@ -444,7 +489,8 @@ export class BrainSync {
     // One commit id for the check, the scan and the push: a commit made meanwhile waits for the next push.
     let sha = await headOf(git, dir);
     let base = await serverBase(git, dir);
-    if (!(await unsentCount(git, dir, sha, base))) {
+    const sent = await unsentCount(git, dir, sha, base);
+    if (!sent) {
       // Nothing waits: no push to hold or to send.
       const status = this.d.brains.get(id)?.sharing?.status;
       if (status === 'held' || status === 'pending')
@@ -480,7 +526,7 @@ export class BrainSync {
       heldReason: null,
       lastPushAt: this.now().toISOString(),
     });
-    return { outcome: 'pushed', replays };
+    return { outcome: 'pushed', replays, sent };
   }
 
   /**

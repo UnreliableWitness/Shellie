@@ -1384,6 +1384,9 @@ async function boot(): Promise<void> {
       git,
       tokensToday: (id) => brainToday(id).tokens,
     });
+    // The brain's run log, in Shellie's data folder (never the brain's, so it makes no commit).
+    const runLog = new RunLog({ dir: path.join(userData, 'brain-runs') });
+    const brainRuns = createRunRecorder({ log: runLog });
     // Shared brains: pull before each job and every 15 minutes, push after each brain commit.
     const installIdHere = await getInstallId(userData);
     const brainSync = new BrainSync({
@@ -1399,6 +1402,7 @@ async function boot(): Promise<void> {
       signInEnded: (brain) =>
         signInEnded({ store: githubStore, api: githubCalls }, brain),
       event: (name, props) => telemetry.event(name, props),
+      runs: brainRuns,
     });
     const stopSyncListener = onBrainGitIdle((dir) => brainSync.afterGit(dir));
     // What a job and a question from a task share: how the brain's agent is run, and when it may not be.
@@ -1452,10 +1456,8 @@ async function boot(): Promise<void> {
         brainCostSince(ledgerStore.values(), id, since),
       snapshot: async (dir) =>
         `${await git.run(dir, ['rev-parse', 'HEAD'])}\n${await git.run(dir, ['status', '--porcelain'])}`,
+      runs: brainRuns,
     });
-    // The brain's run log, in Shellie's data folder (never the brain's, so it makes no commit).
-    const runLog = new RunLog({ dir: path.join(userData, 'brain-runs') });
-    const brainRuns = createRunRecorder({ log: runLog });
     const brainRunner = new BrainJobRunner({
       ...brainRunDeps,
       discard: (id) => discardJobOutput(git, brainOf(id).path),
@@ -1610,6 +1612,7 @@ async function boot(): Promise<void> {
     // Dreams' IPC: reads answer at once; changes to the dream store wait for the scheduler (the store loads with it).
     const dreamApi = createDreamHandlers({
       brainOf: dreamBrainOf,
+      runs: brainRuns,
       settings,
       store: dreamStore,
       scheduler: () => dreams,
@@ -1665,6 +1668,7 @@ async function boot(): Promise<void> {
     const botUsage = botUse.usage;
     const botApi = createBotHandlers({
       store: botStore,
+      runs: brainRuns,
       settings,
       bots: () => bots,
       drafts: createDraftStore(botsDirOf(userData)),
@@ -1725,6 +1729,7 @@ async function boot(): Promise<void> {
       progress: (id, progress) =>
         broadcast('brain:azure:progress', { id, progress }),
       event: (name, props) => telemetry.event(name, props),
+      runs: brainRuns,
     });
     /** The tasks as the last `tasks:changed` left them, to tell which repos' tasks changed. */
     const tasksSeen: Parameters<typeof changedTaskRepos>[0] = new Map();
@@ -1754,6 +1759,7 @@ async function boot(): Promise<void> {
         asks: brainAsks,
         askThreads,
         azure: brainAzure,
+        runs: brainRuns,
         ledgerToday: brainToday,
         userData,
         installId: installIdHere,
@@ -2175,7 +2181,7 @@ async function boot(): Promise<void> {
       stopBrainSync = brainSync.start();
       stopBrainScheduler = startBrainScheduler({
         brains: () => brains.list(),
-        refresh: (id) => handlers['brain:refresh'](id),
+        refresh: (id) => handlers['brain:refresh'](id, true),
         digest: (id) => {
           brainRunner.enqueue(id, 'digest');
           const at = new Date();

@@ -1,11 +1,12 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BRAIN_JOB_TITLE } from '../../shared/brain';
 import { ASK_CAP_MESSAGE } from '../../shared/brainAsk';
 import type { Command } from '../platform/Platform';
 import type { AskProgress } from '../../shared/askProgress';
+import type { BrainRun } from '../../shared/brainRuns';
 import {
   askClaudeFlags,
   askOpencodeArgs,
@@ -525,5 +526,85 @@ describe('BrainAsks', () => {
     await asks().ask('t1', 'b1', '--help', null);
     expect(calls[0].cmd.args).not.toContain('--help');
     expect(calls[0].input).toBe('/ask --help');
+  });
+});
+
+describe('BrainAsks run log', () => {
+  let recorded: Omit<BrainRun, 'at'>[];
+  const logged = (over: Partial<BrainAsksDeps> = {}) =>
+    asks({ runs: { record: (r) => recorded.push(r) }, ...over });
+  beforeEach(() => {
+    recorded = [];
+  });
+
+  it('logs an answered question as an ask run by hand that changed nothing, with its session', async () => {
+    await logged().ask('t1', 'b1', 'Why?', null);
+    expect(recorded).toEqual([
+      {
+        id: expect.any(String),
+        brainId: 'b1',
+        channel: 'ask',
+        outcome: 'nothing',
+        startedAt: new Date(1000).toISOString(),
+        sessionId: 's1',
+        byHand: true,
+        counts: {},
+      },
+    ]);
+  });
+
+  it('logs a failed question as failed, with the session it continued', async () => {
+    run = async () => '';
+    await logged().ask('t1', 'b1', 'Why?', 's0');
+    expect(recorded).toEqual([
+      expect.objectContaining({
+        channel: 'ask',
+        outcome: 'failed',
+        sessionId: 's0',
+        byHand: true,
+      }),
+    ]);
+  });
+
+  it('logs a question refused at the budget as waited, and one refused while held not at all', async () => {
+    await logged({ tokensToday: () => 100 }).ask('t1', 'b1', 'Why?', null);
+    await logged({ ready: () => false }).ask('t1', 'b1', 'Why?', null);
+    expect(recorded).toEqual([
+      expect.objectContaining({
+        channel: 'ask',
+        outcome: 'waited',
+        sessionId: null,
+        byHand: true,
+      }),
+    ]);
+  });
+
+  it('logs a stopped question as stopped', async () => {
+    run = (_c, o) =>
+      new Promise((_res, rej) =>
+        o.signal?.addEventListener('abort', () => rej(new Error('stopped'))),
+      );
+    const a = logged();
+    const p = a.ask('t1', 'b1', 'Why?', null);
+    await Promise.resolve();
+    a.stop('t1');
+    await p;
+    expect(recorded).toEqual([
+      expect.objectContaining({ channel: 'ask', outcome: 'stopped' }),
+    ]);
+  });
+
+  it('a record that throws does not fail the ask', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const out = await asks({
+      runs: {
+        record: () => {
+          throw new Error('disk full');
+        },
+      },
+    }).ask('t1', 'b1', 'Why?', null);
+    expect(out.ok).toBe(true);
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
   });
 });

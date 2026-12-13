@@ -345,6 +345,7 @@ export type Services = {
     askThreads?: BrainHandlerDeps['askThreads'];
     takePendingJoin?: BrainHandlerDeps['takePendingJoin'];
     azure?: BrainHandlerDeps['azure'];
+    runs?: BrainHandlerDeps['runs'];
   };
   /** What needs the developer's attention (main); absent in tests. */
   attention?: Pick<AttentionHub, 'setView' | 'snapshot'> &
@@ -1159,6 +1160,7 @@ export function createHandlers(s: Services): Handlers {
     askThreads: brain.askThreads,
     takePendingJoin: brain.takePendingJoin,
     azure: brain.azure,
+    runs: brain.runs,
   });
   /**
    * The brain a new task's summary names: by the work item's project when it is known, else the connection's
@@ -2425,7 +2427,7 @@ export function createHandlers(s: Services): Handlers {
     let warn = false;
     if (brain.store.get(b.id)?.wiki) {
       const r = await withTimeout<RefreshResult>(
-        brainHandlers['brain:refresh'](b.id).catch((e: unknown) => ({
+        brainHandlers['brain:refresh'](b.id, true).catch((e: unknown) => ({
           ok: false,
           message: errorMessage(e),
         })),

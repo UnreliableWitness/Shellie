@@ -121,6 +121,7 @@ import type { Rasterize } from './convert';
 import { SCRUB_MIN_LENGTH, scrubBrain } from './scrub';
 import { secretValues } from './secrets';
 import { addSource, countSources, listSources, removeSource } from './sources';
+import { recordRun, type RunRecord } from './runRecorder';
 import { acquireLock, readState, releaseLock } from './state';
 import { TEMPLATES_VERSION } from './templates';
 import { rootGitItemPath, wikiPageUrl } from './wikiAccess';
@@ -267,6 +268,8 @@ export type BrainHandlerDeps = {
   azure?: BrainAzure;
   /** Keeps shared brains in step with their server (BrainSync); absent in tests that do not share. */
   sync?: Pick<BrainSync, 'pull' | 'push' | 'squashUnsent'>;
+  /** The brain's run log (createRunRecorder); absent in tests that log no runs. */
+  runs?: RunRecord;
   /** Creates the repo a brain is shared to, and reads one to join; tests pass a fake (default: AdoClient). */
   ado?: (
     organizationUrl: string,
@@ -788,15 +791,43 @@ export function createBrainHandlers(
   };
   // One refresh per brain at a time (the button and the scheduler share it).
   const refreshing = new Map<string, Promise<RefreshResult>>();
-  const refresh = async (id: string): Promise<RefreshResult> => {
+  /** `byHand`: the Refresh button, not the scheduler or a task being set up. */
+  const refresh = async (
+    id: string,
+    byHand = false,
+  ): Promise<RefreshResult> => {
     const b = brainOf(id);
     // An archived brain's mirror stays as it is; the scheduler skips it, a click gets the answer.
     if (b.archived) return { ok: false, message: ARCHIVED };
+    const startedAt = now().toISOString();
+    const logRun = (r: RefreshResult | null) =>
+      recordRun(d.runs, {
+        id: randomUUID(),
+        brainId: id,
+        channel: 'wiki',
+        outcome: !r?.ok
+          ? 'failed'
+          : r.added + r.changed + r.removed > 0
+            ? 'changed'
+            : 'nothing',
+        startedAt,
+        sessionId: null,
+        byHand,
+        counts: r?.ok
+          ? {
+              added: r.added,
+              changed: r.changed,
+              removed: r.removed,
+              pictures: r.attachments,
+            }
+          : {},
+      });
     // The mirror commits in the brain folder: never while a job runs there (the runner retries its lock).
     let locked: boolean;
     try {
       locked = await acquireLock(b.path);
     } catch (e) {
+      logRun(null);
       return { ok: false, message: errorMessage(e) };
     }
     if (!locked) return { ok: false, message: BUSY };
@@ -804,9 +835,13 @@ export function createBrainHandlers(
     let r: RefreshResult;
     try {
       r = await mirror(b);
+    } catch (e) {
+      logRun(null);
+      throw e;
     } finally {
       await releaseLock(b.path).catch(() => undefined);
     }
+    logRun(r);
     d.event('brain.refresh', {
       outcome: r.ok ? 'ok' : 'failed',
       pages: pagesBucket(r.ok ? r.pages : 0),
@@ -970,10 +1005,12 @@ export function createBrainHandlers(
       changed(id);
       return r;
     },
-    'brain:refresh': (id) => {
+    'brain:refresh': (id, background) => {
       const pending = refreshing.get(id);
       if (pending) return pending;
-      const p = refresh(id).finally(() => refreshing.delete(id));
+      const p = refresh(id, background !== true).finally(() =>
+        refreshing.delete(id),
+      );
       refreshing.set(id, p);
       return p;
     },

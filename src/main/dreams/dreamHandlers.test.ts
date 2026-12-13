@@ -28,6 +28,7 @@ import {
   type DreamResult,
 } from '../../shared/dreams';
 import type { AskProgress } from '../../shared/askProgress';
+import type { BrainRun } from '../../shared/brainRuns';
 import type { Brain } from '../../shared/brain';
 import { GitClient } from '../services/GitClient';
 import { ExitError } from '../services/prSummary';
@@ -3173,6 +3174,66 @@ describe('the brain side of a dream', () => {
     await expect(a.handlers['dream:drop']('r1', 'p4', false)).rejects.toThrow(
       /^This proposal can no longer be changed$/,
     );
+  });
+
+  it("logs the brain side's close as a dreams run by hand in the dream's brain, with its counts", async () => {
+    const recorded: Omit<BrainRun, 'at'>[] = [];
+    deps.runs = { record: (r) => recorded.push(r) };
+    await withBrain();
+    const a = api();
+    await a.publish('r1', async () => ({ as: 'pr', pr }));
+    await a.handlers['dream:toBrain']('r1');
+    expect(recorded).toEqual([
+      {
+        id: expect.any(String),
+        brainId: 'b1',
+        channel: 'dreams',
+        outcome: 'changed',
+        startedAt: expect.any(String),
+        sessionId: null,
+        byHand: true,
+        counts: { added: 1, skipped: 0 },
+      },
+    ]);
+  });
+
+  it('logs a brain side closed with nothing added as nothing, and none while a skipped page waits', async () => {
+    const recorded: Omit<BrainRun, 'at'>[] = [];
+    deps.runs = { record: (r) => recorded.push(r) };
+    await withBrain();
+    writeFileSync(path.join(brainDir, 'wiki', 'billing.md'), 'Per order\n');
+    git(brainDir, 'add', '--', 'wiki/billing.md');
+    git(brainDir, 'commit', '-q', '-m', 'Brain: capture x');
+    const a = api();
+    await a.handlers['dream:toBrain']('r1');
+    expect(recorded).toEqual([]);
+    await a.handlers['dream:drop']('r1', 'p4', true);
+    await a.handlers['dream:toBrain']('r1');
+    expect(recorded).toEqual([
+      expect.objectContaining({
+        brainId: 'b1',
+        channel: 'dreams',
+        outcome: 'nothing',
+        counts: { added: 0, skipped: 1 },
+      }),
+    ]);
+  });
+
+  it('a record that throws does not fail Add to the brain', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    deps.runs = {
+      record: () => {
+        throw new Error('disk full');
+      },
+    };
+    await withBrain();
+    expect(await api().handlers['dream:toBrain']('r1')).toEqual({
+      added: 1,
+      skipped: 0,
+    });
+    expect(store.repo('r1').result?.brain?.done).not.toBeNull();
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
   });
 
   it('discard removes the brain worktree and branch', async () => {

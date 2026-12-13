@@ -927,7 +927,11 @@ export type Channels = {
     result: { path: string };
   };
   /** Mirrors the wiki; queues a sync when `syncAfterRefresh` is on and pages changed. */
-  'brain:refresh': { args: [brainId: string]; result: RefreshResult };
+  /** `background`: the scheduler or a task being set up, not the Refresh button (the run log tells them apart). */
+  'brain:refresh': {
+    args: [brainId: string, background?: boolean];
+    result: RefreshResult;
+  };
   /**
    * The Azure section: `az` here and signed in (asked at most once a minute; for a brain with no environments only when
    * `askAz`), the environments, the last read, a read's progress.

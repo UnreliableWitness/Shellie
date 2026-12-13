@@ -6,6 +6,7 @@
  * Messages are fixed phrases: never a run's output, session text, a path or git's own errors.
  */
 
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -45,6 +46,7 @@ import {
 import type { BrainStore } from '../brain/BrainStore';
 import type { Handlers } from '../../shared/ipc';
 import type { AppSettings } from '../../shared/usage';
+import { recordRun, type RunRecord } from '../brain/runRecorder';
 import { findSecrets } from '../brain/secrets';
 import { pathExists, removeTree } from '../fsRetry';
 import type { Platform } from '../platform/Platform';
@@ -301,6 +303,8 @@ export type DreamHandlerDeps = {
   brains: Pick<BrainStore, 'get'>;
   /** After a dream's commit in a brain: the book pass for new pages and a shared brain's send, as after a job. */
   afterBrainCommit: (brainId: string) => void;
+  /** The brain's run log (createRunRecorder): a dream's brain side closed. Absent in tests that log no runs. */
+  runs?: RunRecord;
   /** Told that a repo's ask ended, and how (`ask:ended`). */
   askEnded?: (e: DreamAskEnded) => void;
   /** Told what a repo's ask is doing while its run is under way (`ask:progress`). */
@@ -1852,6 +1856,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       serial(() =>
         phrased(TO_BRAIN.failed, async () => {
           started();
+          const startedAt = new Date(now()).toISOString();
           const r = openResult(repoId);
           if (asks.has(repoId)) throw refuse(ASK.busy);
           if (!r.brain || r.brain.done) throw refuse(PART_DONE);
@@ -1912,6 +1917,17 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
             await d.store.updateResult(repoId, r.id, (x) => {
               if (x.brain)
                 x.brain.done = { at: new Date(now()).toISOString(), ...counts };
+            });
+            // In the brain the dream wrote to, whatever brain the repo has now.
+            recordRun(d.runs, {
+              id: randomUUID(),
+              brainId: cur.brain.brainId,
+              channel: 'dreams',
+              outcome: counts.added > 0 ? 'changed' : 'nothing',
+              startedAt,
+              sessionId: null,
+              byHand: true,
+              counts: { added: counts.added, skipped: counts.skipped },
             });
             await closeIfDone(repoId, openResult(repoId), dir);
           }

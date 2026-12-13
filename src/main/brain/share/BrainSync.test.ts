@@ -7,6 +7,7 @@ import {
   type BrainJob,
   type BrainJobKind,
 } from '../../../shared/brain';
+import type { BrainRun } from '../../../shared/brainRuns';
 import { GitAuthError, GitClient } from '../../services/GitClient';
 import { BrainStore } from '../BrainStore';
 import { commitJobOutput, OUTSIDE_EDIT_MESSAGE } from '../brainHandlers';
@@ -828,5 +829,105 @@ describe('BrainSync telemetry', () => {
       ['brain.sync', { outcome: 'unreachable', replays: 0 }],
       ['brain.sync', { outcome: 'unauthorized', replays: 0 }],
     ]);
+  });
+});
+
+describe('BrainSync run log', () => {
+  let recorded: Omit<BrainRun, 'at'>[];
+  const logged = (
+    over: Partial<ConstructorParameters<typeof BrainSync>[0]> = {},
+  ) => sync({ runs: { record: (r) => recorded.push(r) }, ...over });
+  beforeEach(() => {
+    recorded = [];
+  });
+
+  it('logs a push that sent commits as a team run, with how many it sent', async () => {
+    const s = logged();
+    // The first pull commits the clone's outside edits; that commit goes out with the next push.
+    await s.pull('a');
+    await s.push('a');
+    recorded = [];
+    await write(a, 'sources/n.md', 'a note\n');
+    await commit(a, 'Brain: add source n.md');
+    await write(a, 'sources/m.md', 'another\n');
+    await commit(a, 'Brain: add source m.md');
+    await s.push('a');
+    expect(recorded).toEqual([
+      {
+        id: expect.any(String),
+        brainId: 'a',
+        channel: 'team',
+        outcome: 'changed',
+        startedAt: expect.any(String),
+        sessionId: null,
+        byHand: false,
+        counts: { sent: 2 },
+      },
+    ]);
+  });
+
+  it('logs a pull that brought commits in', async () => {
+    await write(b, 'wiki/x.md', PAGE('TWO by B'));
+    await commit(b, 'Brain: capture sources/b.md');
+    await pushB();
+    await logged().pull('a');
+    expect(recorded).toEqual([
+      expect.objectContaining({
+        channel: 'team',
+        outcome: 'changed',
+        byHand: false,
+        counts: { received: 1 },
+      }),
+    ]);
+  });
+
+  it('a pull or push with nothing new records nothing', async () => {
+    const s = logged();
+    await s.pull('a');
+    await s.push('a');
+    recorded = [];
+    await s.pull('a');
+    await s.push('a');
+    expect(recorded).toEqual([]);
+  });
+
+  it('logs a pull and a push that failed', async () => {
+    await write(a, 'sources/n.md', 'a note\n');
+    await commit(a, 'Brain: add source n.md');
+    const away = `${server}-away`;
+    await fs.rename(server, away);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await logged().pull('a');
+    await logged().push('a');
+    error.mockRestore();
+    await fs.rename(away, server);
+    expect(recorded).toEqual([
+      expect.objectContaining({
+        channel: 'team',
+        outcome: 'failed',
+        counts: {},
+      }),
+      expect.objectContaining({
+        channel: 'team',
+        outcome: 'failed',
+        counts: {},
+      }),
+    ]);
+  });
+
+  it('a record that throws does not fail the sync', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await write(a, 'sources/n.md', 'a note\n');
+    await commit(a, 'Brain: add source n.md');
+    await logged({
+      runs: {
+        record: () => {
+          throw new Error('disk full');
+        },
+      },
+    }).push('a');
+    expect(sharing()?.lastPushAt).not.toBeNull();
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
   });
 });

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { updateConflicts } from './conflicts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BrainRun } from '../../shared/brainRuns';
 import type {
   AdoWikiPage,
   BrainJob,
@@ -466,6 +467,111 @@ describe('brain handlers', () => {
         'brain.azure.read',
         expect.objectContaining({ ok: false, problem: 'failed' }),
       ]);
+    });
+
+    describe('run log', () => {
+      const withRuns = (
+        read: BrainAzureDeps['read'],
+        record: (run: Omit<BrainRun, 'at'>) => void,
+      ) =>
+        createBrainAzure({
+          brains,
+          git,
+          run: async () => ({ code: 0, stdout: '{}', stderr: '' }),
+          read,
+          jobRunning: () => false,
+          changed: () => undefined,
+          progress: () => undefined,
+          event: deps.event,
+          runs: { record },
+        });
+      const two: AzureReadResult = {
+        ...result,
+        committed: true,
+        environments: [
+          result.environments[0],
+          { ...result.environments[0], name: 'qa', changed: 3, removed: 4 },
+        ],
+      };
+
+      it('logs a read that committed as an azure run by hand, its counts summed, once per read', async () => {
+        const recorded: Omit<BrainRun, 'at'>[] = [];
+        const svc = withRuns(
+          vi.fn(async () => two),
+          (r) => recorded.push(r),
+        );
+        const v = await h['brain:create'](NEW);
+        await svc.save(v.id, { environments: [env] });
+        await svc.read(v.id);
+        expect(recorded).toEqual([
+          {
+            id: 'azure-2026-12-12T09:00:00.000Z',
+            brainId: v.id,
+            channel: 'azure',
+            outcome: 'changed',
+            startedAt: expect.any(String),
+            sessionId: null,
+            byHand: true,
+            counts: { changed: 4, added: 4, removed: 4 },
+          },
+        ]);
+      });
+
+      it('logs a daily read that committed nothing as nothing, not by hand', async () => {
+        const recorded: Omit<BrainRun, 'at'>[] = [];
+        const svc = withRuns(
+          vi.fn(async () => result),
+          (r) => recorded.push(r),
+        );
+        const v = await h['brain:create'](NEW);
+        await svc.save(v.id, { environments: [env] });
+        await svc.pass(v.id);
+        expect(recorded).toEqual([
+          expect.objectContaining({
+            channel: 'azure',
+            outcome: 'nothing',
+            byHand: false,
+          }),
+        ]);
+      });
+
+      it('logs a failed read as failed', async () => {
+        const recorded: Omit<BrainRun, 'at'>[] = [];
+        const svc = withRuns(
+          vi.fn(async () => {
+            throw new Error('az broke');
+          }),
+          (r) => recorded.push(r),
+        );
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const v = await h['brain:create'](NEW);
+        await svc.save(v.id, { environments: [env] });
+        await svc.read(v.id);
+        error.mockRestore();
+        expect(recorded).toEqual([
+          expect.objectContaining({
+            channel: 'azure',
+            outcome: 'failed',
+            counts: { changed: 0, added: 0, removed: 0 },
+          }),
+        ]);
+      });
+
+      it('a record that throws does not fail the read', async () => {
+        const svc = withRuns(
+          vi.fn(async () => result),
+          () => {
+            throw new Error('disk full');
+          },
+        );
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const v = await h['brain:create'](NEW);
+        await svc.save(v.id, { environments: [env] });
+        expect(await svc.read(v.id)).toMatchObject({ ok: true });
+        expect(brains.get(v.id)?.azureLast).not.toBeNull();
+        expect(error).toHaveBeenCalled();
+        error.mockRestore();
+      });
     });
 
     it('refuses a read without environments', async () => {
@@ -2294,6 +2400,99 @@ describe('brain handlers', () => {
     it('fails without a wiki', async () => {
       const v = await h['brain:create'](NEW);
       expect(await h['brain:refresh'](v.id)).toMatchObject({ ok: false });
+    });
+
+    describe('run log', () => {
+      let recorded: Omit<BrainRun, 'at'>[];
+      beforeEach(() => {
+        recorded = [];
+        h = createBrainHandlers({
+          ...deps,
+          runs: { record: (run) => recorded.push(run) },
+        });
+      });
+
+      it('logs a refresh that changed the mirror as a wiki run by hand, with its counts', async () => {
+        const v = await h['brain:create']({ ...NEW, wiki });
+        await h['brain:refresh'](v.id);
+        expect(recorded).toEqual([
+          {
+            id: expect.any(String),
+            brainId: v.id,
+            channel: 'wiki',
+            outcome: 'changed',
+            startedAt: expect.any(String),
+            sessionId: null,
+            byHand: true,
+            counts: { added: 1, changed: 0, removed: 0, pictures: 0 },
+          },
+        ]);
+        // Nothing new the second time: a run that changed nothing.
+        await h['brain:refresh'](v.id);
+        expect(recorded[1]).toMatchObject({
+          channel: 'wiki',
+          outcome: 'nothing',
+          counts: { added: 0, changed: 0, removed: 0, pictures: 0 },
+        });
+        expect(recorded[1].id).not.toBe(recorded[0].id);
+      });
+
+      it("logs the scheduler's refresh as not by hand", async () => {
+        const v = await h['brain:create']({ ...NEW, wiki });
+        await h['brain:refresh'](v.id, true);
+        expect(recorded).toEqual([
+          expect.objectContaining({ outcome: 'changed', byHand: false }),
+        ]);
+      });
+
+      it('logs a failed refresh', async () => {
+        const v = await h['brain:create']({ ...NEW, wiki });
+        pages = [];
+        await h['brain:refresh'](v.id);
+        expect(recorded).toEqual([
+          expect.objectContaining({
+            channel: 'wiki',
+            outcome: 'failed',
+            counts: {},
+          }),
+        ]);
+      });
+
+      it('logs a refresh whose lock could not be taken as failed', async () => {
+        const v = await h['brain:create']({ ...NEW, wiki });
+        // A folder where the lock file goes: taking the lock throws.
+        await fs.mkdir(path.join(v.path, 'brain', 'lock'), { recursive: true });
+        expect(await h['brain:refresh'](v.id)).toMatchObject({ ok: false });
+        expect(recorded).toEqual([
+          expect.objectContaining({ channel: 'wiki', outcome: 'failed' }),
+        ]);
+      });
+
+      it('busy or archived records nothing', async () => {
+        const v = await h['brain:create']({ ...NEW, wiki });
+        expect(await acquireLock(v.path)).toBe(true);
+        expect(await h['brain:refresh'](v.id)).toMatchObject({ ok: false });
+        await releaseLock(v.path);
+        await h['brain:update'](v.id, { archived: true });
+        expect(await h['brain:refresh'](v.id)).toMatchObject({ ok: false });
+        expect(recorded).toEqual([]);
+      });
+
+      it('a record that throws does not fail the refresh', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        h = createBrainHandlers({
+          ...deps,
+          runs: {
+            record: () => {
+              throw new Error('disk full');
+            },
+          },
+        });
+        const v = await h['brain:create']({ ...NEW, wiki });
+        expect(await h['brain:refresh'](v.id)).toMatchObject({ ok: true });
+        expect(error).toHaveBeenCalled();
+        error.mockRestore();
+      });
     });
   });
 });

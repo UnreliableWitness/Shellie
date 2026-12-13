@@ -29,6 +29,7 @@ import {
 } from './az';
 import { readAzureConfig, writeAzureConfig } from './config';
 import { readAzure } from './read';
+import { recordRun, type RunRecord } from '../runRecorder';
 
 /** Who started a read, for telemetry. */
 export type AzureReadBy = 'button' | 'scheduler';
@@ -63,6 +64,8 @@ export type BrainAzureDeps = {
   /** A read's progress, null when it ended (`brain:azure:progress`). */
   progress: (id: string, progress: AzureProgress | null) => void;
   event: (name: string, props?: TelemetryProps) => void;
+  /** The brain's run log (createRunRecorder); absent in tests that log no runs. */
+  runs?: RunRecord;
   now?: () => Date;
 };
 
@@ -306,6 +309,23 @@ export function createBrainAzure(d: BrainAzureDeps) {
       'brain.azure.read',
       azureReadProps(result, Date.now() - started, by),
     );
+    const sum = (key: 'changed' | 'added' | 'removed') =>
+      result.environments.reduce((n, e) => n + e[key], 0);
+    recordRun(d.runs, {
+      // From the read's own time: the same read saved again is still one run.
+      id: `azure-${result.at}`,
+      brainId: id,
+      channel: 'azure',
+      outcome: !result.ok ? 'failed' : result.committed ? 'changed' : 'nothing',
+      startedAt: at,
+      sessionId: null,
+      byHand: by === 'button',
+      counts: {
+        changed: sum('changed'),
+        added: sum('added'),
+        removed: sum('removed'),
+      },
+    });
     await d.brains.patch(id, { azureLast: trimResult(result) });
     d.changed(id);
     return result;

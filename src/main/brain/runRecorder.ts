@@ -16,6 +16,21 @@ export type RunRecorder = {
   record(run: Omit<BrainRun, 'at'> & { at?: string }): void;
 };
 
+/** What a run's channel gives to log a run: the recorder's `record`. */
+export type RunRecord = Pick<RunRecorder, 'record'>;
+
+/** Logs a run through a recorder that may be absent (tests); a throw is reported, never passed on. */
+export function recordRun(
+  runs: RunRecord | undefined,
+  run: Parameters<RunRecorder['record']>[0],
+): void {
+  try {
+    runs?.record(run);
+  } catch (e) {
+    console.error('[brain] run log', e);
+  }
+}
+
 const outcomeOf = (j: BrainJob): BrainRunOutcome | null => {
   switch (j.status) {
     case 'done':
