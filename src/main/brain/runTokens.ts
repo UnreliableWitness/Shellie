@@ -1,6 +1,6 @@
 import type { BrainRun, BrainRunView } from '../../shared/brainRuns';
 import type { CostRecord } from '../../shared/ledger';
-import { recordTokens } from './health';
+import { tokensOf } from '../../shared/budget';
 
 /** A record may reach the ledger this long after the run that made it ended. */
 const LATE_MS = 2 * 60_000;
@@ -27,7 +27,7 @@ export function withTokens(
   const totals = runs.map(() => ({ tokens: 0, costEur: 0 }));
   const gotSessionRecord = runs.map(() => false);
   const add = (i: number, r: CostRecord) => {
-    totals[i].tokens += recordTokens(r);
+    totals[i].tokens += tokensOf(r);
     totals[i].costEur += r.costEur ?? 0;
   };
 

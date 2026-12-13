@@ -4,6 +4,7 @@ import {
   type BrainRun,
   type BrainRunOutcome,
 } from '../../shared/brainRuns';
+import { dayKey } from '../../shared/time';
 import { NOTHING_TO_REEVALUATE, NOTHING_TO_TIDY } from './jobResults';
 import type { RunLog } from './runLog';
 
@@ -46,10 +47,6 @@ const outcomeOf = (j: BrainJob): BrainRunOutcome | null => {
       return null;
   }
 };
-
-/** The local day as yyyy-mm-dd. */
-export const localDay = (d: Date): string =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 /**
  * Turns the brain's jobs into runs of its run log. Every call returns at once and never throws: a failure is
@@ -112,7 +109,7 @@ export function createRunRecorder(d: {
     waited(j) {
       write(() => {
         const t = now();
-        const day = localDay(t);
+        const day = dayKey(t);
         if (waitedOn.get(j.id) === day) return null;
         waitedOn.set(j.id, day);
         return {

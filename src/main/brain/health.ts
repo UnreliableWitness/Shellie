@@ -20,6 +20,7 @@ import { readState } from './state';
 import { lastTidy } from './takeBack';
 import { readTidy, sortFindings } from './tidy';
 import { tokensOf } from '../../shared/budget';
+import { dayStart } from '../../shared/time';
 
 /** Commits Shellie makes in a brain: 'Brain: …', and the scaffold's first one. */
 const isBrainCommit = (subject: string) =>
@@ -223,9 +224,6 @@ export async function brainHealth(
   };
 }
 
-/** One record's tokens, all kinds (cache included): the one definition of "tokens" for a brain's figures. */
-export const recordTokens = (r: CostRecord): number => tokensOf(r);
-
 /** The brain's ledger records of today's local date: all tokens (cache included) and the euros that are priced. */
 export function ledgerToday(
   records: Iterable<CostRecord>,
@@ -233,16 +231,8 @@ export function ledgerToday(
   now: Date = new Date(),
 ): { tokens: number; costEur: number } {
   // The local day's bounds, once: each record is then one parse and two comparisons.
-  const start = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-  ).getTime();
-  const end = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate() + 1,
-  ).getTime();
+  const start = dayStart(now).getTime();
+  const end = dayStart(now, 1).getTime();
   let tokens = 0;
   let costEur = 0;
   for (const r of records) {
@@ -250,7 +240,7 @@ export function ledgerToday(
       continue;
     const t = Date.parse(r.at);
     if (!(t >= start && t < end)) continue;
-    tokens += recordTokens(r);
+    tokens += tokensOf(r);
     costEur += r.costEur ?? 0;
   }
   return { tokens, costEur };

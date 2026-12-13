@@ -10,6 +10,7 @@ import { errorMessage } from '../../../shared/errors';
 import type { Brain, BrainJob, BrainSharing } from '../../../shared/brain';
 import { isAzureFile } from '../../../shared/brainAzure';
 import type { TelemetryProps } from '../../../shared/telemetry';
+import { dayKey } from '../../../shared/time';
 import { samePath } from '../../paths';
 import { GitAuthError, type GitClient } from '../../services/GitClient';
 import { PENDING } from '../bookPass';
@@ -25,7 +26,7 @@ import type { BrainJobRunner } from '../jobs';
 import { TICK_MS } from '../scheduler';
 import { absPath } from '../paths';
 import { READS_RECORD } from '../reads';
-import { localDay, recordRun, type RunRecord } from '../runRecorder';
+import { recordRun, type RunRecord } from '../runRecorder';
 import { readState, withBrainLock } from '../state';
 import { readShared } from './files';
 import {
@@ -218,7 +219,7 @@ export class BrainSync {
     if (!failed && r.outcome === 'held') return;
     let runId = randomUUID();
     if (failed) {
-      const day = localDay(this.now());
+      const day = dayKey(this.now());
       const key = `${id} ${kind}`;
       if (this.failedOn.get(key) === day) return;
       this.failedOn.set(key, day);

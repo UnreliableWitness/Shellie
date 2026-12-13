@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { BrainJobKind } from './brain';
+import { dayStart } from './time';
 
 /** Where a run came from, as the person sees it in the brain's run log. */
 export const BRAIN_RUN_CHANNELS = [
@@ -87,10 +88,6 @@ export function channelOfJob(
 }
 
 export type DayMark = 'none' | 'nothing' | 'changed' | 'failed';
-
-/** The local day's start. */
-const dayStart = (d: Date, shift = 0): Date =>
-  new Date(d.getFullYear(), d.getMonth(), d.getDate() + shift);
 
 const MARK_RANK: Record<DayMark, number> = {
   none: 0,
