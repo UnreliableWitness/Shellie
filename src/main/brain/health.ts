@@ -223,6 +223,9 @@ export async function brainHealth(
   };
 }
 
+/** One record's tokens, all kinds (cache included): the one definition of "tokens" for a brain's figures. */
+export const recordTokens = (r: CostRecord): number => tokensOf(r);
+
 /** The brain's ledger records of today's local date: all tokens (cache included) and the euros that are priced. */
 export function ledgerToday(
   records: Iterable<CostRecord>,
@@ -247,7 +250,7 @@ export function ledgerToday(
       continue;
     const t = Date.parse(r.at);
     if (!(t >= start && t < end)) continue;
-    tokens += tokensOf(r);
+    tokens += recordTokens(r);
     costEur += r.costEur ?? 0;
   }
   return { tokens, costEur };
