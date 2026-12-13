@@ -71,8 +71,13 @@ export function channelOfJob(
       return 'pictures';
     case 'settle':
       return 'settle';
-    default:
+    case 'retract':
       return 'other';
+    default: {
+      // A new job kind is a compile error here until it is given a channel.
+      const unknown: never = kind;
+      return unknown;
+    }
   }
 }
 

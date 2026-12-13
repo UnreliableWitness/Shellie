@@ -78,6 +78,38 @@ describe('dayStrip', () => {
     };
     expect(dayStrip([r], 'wiki', now).slice(-2)).toEqual(['none', 'changed']);
   });
+  it('skips a run whose time does not parse', () =>
+    expect(
+      dayStrip([{ ...run(0, 'changed'), at: 'not a date' }], 'wiki', now).every(
+        (m) => m === 'none',
+      ),
+    ).toBe(true));
+  it('holds across the spring daylight-saving change in Brussels', () => {
+    const tz = process.env.TZ;
+    process.env.TZ = 'Europe/Brussels';
+    try {
+      // The clocks went forward on 2026-03-29: that day has 23 hours.
+      const after = new Date(2026, 2, 30, 12, 0);
+      expect(after.getTimezoneOffset()).toBe(-120);
+      const at = (d: number, h: number) =>
+        new Date(2026, 2, d, h, 30).toISOString();
+      const runs: BrainRun[] = [
+        { ...run(0, 'changed'), id: 'a', at: at(28, 23) },
+        { ...run(0, 'failed'), id: 'b', at: at(29, 0) },
+        { ...run(0, 'nothing'), id: 'c', at: at(29, 23) },
+        { ...run(0, 'changed'), id: 'd', at: at(30, 0) },
+      ];
+      expect(dayStrip(runs, 'wiki', after, 4)).toEqual([
+        'none',
+        'changed',
+        'failed',
+        'changed',
+      ]);
+    } finally {
+      if (tz === undefined) delete process.env.TZ;
+      else process.env.TZ = tz;
+    }
+  });
 });
 
 describe('sumCounts and weekRuns', () => {
@@ -96,6 +128,17 @@ describe('sumCounts and weekRuns', () => {
         now,
       ).map((r) => r.id),
     ).toEqual(['0-changed', '6-changed']));
+  it('weekRuns leaves out a run dated in the future and one whose time does not parse', () =>
+    expect(
+      weekRuns(
+        [
+          run(0, 'changed'),
+          run(-1, 'changed'),
+          { ...run(1, 'changed'), at: 'not a date' },
+        ],
+        now,
+      ).map((r) => r.id),
+    ).toEqual(['0-changed']));
 });
 
 describe('BrainRunSchema', () => {
