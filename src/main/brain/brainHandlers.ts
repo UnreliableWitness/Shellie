@@ -121,7 +121,7 @@ import type { Rasterize } from './convert';
 import { SCRUB_MIN_LENGTH, scrubBrain } from './scrub';
 import { secretValues } from './secrets';
 import { addSource, countSources, listSources, removeSource } from './sources';
-import { recordRun, type RunRecord } from './runRecorder';
+import { recordRun, type RunRecorder } from './runRecorder';
 import type { RunLog } from './runLog';
 import { withTokens } from './runTokens';
 import type { CostRecord } from '../../shared/ledger';
@@ -274,7 +274,7 @@ export type BrainHandlerDeps = {
   /** Keeps shared brains in step with their server (BrainSync); absent in tests that do not share. */
   sync?: Pick<BrainSync, 'pull' | 'push' | 'squashUnsent'>;
   /** The brain's run log (createRunRecorder); absent in tests that log no runs. */
-  runs?: RunRecord;
+  runs?: Pick<RunRecorder, 'record'>;
   /** The run log's files, read for `brain:runs` and removed with the brain; absent in tests that read no runs. */
   runLog?: Pick<RunLog, 'read' | 'remove'>;
   /** The ledger's records once loaded, and a record's session (LedgerService.lookup); absent: runs cost nothing. */
@@ -829,7 +829,6 @@ export function createBrainHandlers(
     const logRun = (r: RefreshResult | null) =>
       b.wiki &&
       recordRun(d.runs, {
-        id: randomUUID(),
         brainId: id,
         channel: 'wiki',
         outcome: !r?.ok
@@ -838,9 +837,7 @@ export function createBrainHandlers(
             ? 'changed'
             : 'nothing',
         startedAt,
-        sessionId: null,
         byHand,
-        agent: false,
         counts: r?.ok
           ? {
               added: r.added,

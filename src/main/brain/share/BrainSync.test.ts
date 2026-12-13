@@ -7,7 +7,7 @@ import {
   type BrainJob,
   type BrainJobKind,
 } from '../../../shared/brain';
-import type { BrainRun } from '../../../shared/brainRuns';
+import type { RunInput } from '../runRecorder';
 import { GitAuthError, GitClient } from '../../services/GitClient';
 import { BrainStore } from '../BrainStore';
 import { commitJobOutput, OUTSIDE_EDIT_MESSAGE } from '../brainHandlers';
@@ -854,7 +854,7 @@ describe('BrainSync telemetry', () => {
 });
 
 describe('BrainSync run log', () => {
-  let recorded: Omit<BrainRun, 'at'>[];
+  let recorded: RunInput[];
   const logged = (
     over: Partial<ConstructorParameters<typeof BrainSync>[0]> = {},
   ) => sync({ runs: { record: (r) => recorded.push(r) }, ...over });
@@ -875,14 +875,11 @@ describe('BrainSync run log', () => {
     await s.push('a');
     expect(recorded).toEqual([
       {
-        id: expect.any(String),
         brainId: 'a',
         channel: 'team',
         outcome: 'changed',
         startedAt: expect.any(String),
-        sessionId: null,
         byHand: false,
-        agent: false,
         counts: { sent: 2 },
       },
     ]);

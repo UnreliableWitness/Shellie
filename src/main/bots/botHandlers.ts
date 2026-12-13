@@ -75,9 +75,8 @@ import {
 import type { DreamUsage } from '../../shared/dreams';
 import type { Handlers } from '../../shared/ipc';
 import type { Connection } from '../../shared/types';
-import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { recordRun, type RunRecord } from '../brain/runRecorder';
+import { recordRun, type RunRecorder } from '../brain/runRecorder';
 import type { BotItem } from '../services/AdoClient';
 import type { GitClient } from '../services/GitClient';
 import type { Tracker } from '../trackers/Tracker';
@@ -171,7 +170,7 @@ export type BotHandlerDeps = {
   /** A page or the runners file was committed to the brain: a shared brain sends it. */
   afterBrainCommit: (brainId: string) => void;
   /** The brain's run log (createRunRecorder): a keeper proposal answered. Absent in tests that log no runs. */
-  runs?: RunRecord;
+  runs?: Pick<RunRecorder, 'record'>;
   changed: () => void;
   progress: (p: {
     project: string;
@@ -974,14 +973,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         d.afterBrainCommit(brain.id);
         // Only an accepted proposal changes a page; a declined one is the keeper's file alone.
         recordRun(d.runs, {
-          id: randomUUID(),
           brainId: brain.id,
           channel: 'keeper',
           outcome: accept ? 'changed' : 'nothing',
           startedAt: at,
-          sessionId: null,
           byHand: true,
-          agent: false,
           counts: accept ? { accepted: 1 } : { declined: 1 },
         });
       }

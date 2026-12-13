@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { BrainJob } from '../../shared/brain';
 import {
   channelOfJob,
@@ -8,22 +9,28 @@ import { dayKey } from '../../shared/time';
 import { NOTHING_TO_REEVALUATE, NOTHING_TO_TIDY } from './jobResults';
 import type { RunLog } from './runLog';
 
+type Defaulted = 'id' | 'at' | 'sessionId' | 'byHand' | 'agent' | 'counts';
+
+/**
+ * A run that is not a job, as its channel gives it. Left out: `id` is a fresh UUID, `at` now, `sessionId` null, and
+ * `byHand`, `agent` false and `counts` empty.
+ */
+export type RunInput = Omit<BrainRun, Defaulted> &
+  Partial<Pick<BrainRun, Defaulted>>;
+
 export type RunRecorder = {
   /** Logs a job that ended (done, failed or stopped); any other job is ignored. */
   job(j: BrainJob): void;
   /** Logs a job paused at the daily budget, once per job per day. */
   waited(j: BrainJob): void;
-  /** Logs a run that is not a job (a refresh, a dream, a team pass); `at` is now when left out. */
-  record(run: Omit<BrainRun, 'at'> & { at?: string }): void;
+  /** Logs a run that is not a job (a refresh, a dream, a team pass). */
+  record(run: RunInput): void;
 };
-
-/** What a run's channel gives to log a run: the recorder's `record`. */
-export type RunRecord = Pick<RunRecorder, 'record'>;
 
 /** Logs a run through a recorder that may be absent (tests); a throw is reported, never passed on. */
 export function recordRun(
-  runs: RunRecord | undefined,
-  run: Parameters<RunRecorder['record']>[0],
+  runs: Pick<RunRecorder, 'record'> | undefined,
+  run: RunInput,
 ): void {
   try {
     runs?.record(run);
@@ -124,7 +131,15 @@ export function createRunRecorder(d: {
       });
     },
     record(run) {
-      write(() => ({ ...run, at: run.at ?? now().toISOString() }));
+      write(() => ({
+        ...run,
+        id: run.id ?? randomUUID(),
+        at: run.at ?? now().toISOString(),
+        sessionId: run.sessionId ?? null,
+        byHand: run.byHand ?? false,
+        agent: run.agent ?? false,
+        counts: run.counts ?? {},
+      }));
     },
   };
 }

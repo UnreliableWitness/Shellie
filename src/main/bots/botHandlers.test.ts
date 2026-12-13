@@ -17,7 +17,7 @@ import {
   type BotsSettings,
 } from '../../shared/bots';
 import { BOT_REFUSALS } from '../../shared/botView';
-import type { BrainRun } from '../../shared/brainRuns';
+import type { RunInput } from '../brain/runRecorder';
 import type { Connection } from '../../shared/types';
 import { AdoClient } from '../services/AdoClient';
 import { GitClient } from '../services/GitClient';
@@ -1446,8 +1446,8 @@ describe('the Brain keeper on the screens', () => {
   });
 
   it('logs an accepted proposal as a keeper run that changed the brain, a declined one as nothing, once each', async () => {
-    const recorded: Omit<BrainRun, 'at'>[] = [];
-    const runs = { record: (r: Omit<BrainRun, 'at'>) => recorded.push(r) };
+    const recorded: RunInput[] = [];
+    const runs = { record: (r: RunInput) => recorded.push(r) };
     await note(proposal());
     await note(proposal({ id: 'p2', section: 'Other', itemId: 8, prs: [] }));
     expect(await h({ runs })['bot:proposal'](P, 'p1', { accept: true })).toBe(
@@ -1465,14 +1465,11 @@ describe('the Brain keeper on the screens', () => {
     );
     expect(recorded).toEqual([
       {
-        id: expect.any(String),
         brainId: 'b1',
         channel: 'keeper',
         outcome: 'changed',
         startedAt: new Date(NOW).toISOString(),
-        sessionId: null,
         byHand: true,
-        agent: false,
         counts: { accepted: 1 },
       },
       expect.objectContaining({

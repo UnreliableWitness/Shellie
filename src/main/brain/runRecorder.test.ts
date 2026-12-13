@@ -203,6 +203,32 @@ describe('createRunRecorder', () => {
     ]);
   });
 
+  it('record fills in a fresh id, no session, not by hand, no agent and no counts when left out', async () => {
+    const runs = createRunRecorder({ log, now: () => now, known });
+    const run = {
+      brainId: 'b',
+      channel: 'dreams',
+      outcome: 'nothing',
+      startedAt: null,
+    } as const;
+    runs.record(run);
+    runs.record(run);
+    const read = await log.read('b');
+    expect(read).toEqual([
+      {
+        ...run,
+        id: expect.any(String),
+        at: NOW.toISOString(),
+        sessionId: null,
+        byHand: false,
+        agent: false,
+        counts: {},
+      },
+      expect.objectContaining({ channel: 'dreams' }),
+    ]);
+    expect(read[1].id).not.toBe(read[0].id);
+  });
+
   it('logs nothing for a brain that is not on this computer', async () => {
     const append = vi.spyOn(log, 'append');
     const runs = createRunRecorder({ log, now: () => now, known });

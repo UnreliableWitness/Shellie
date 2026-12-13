@@ -4,7 +4,7 @@ import { BrainRunSchema, type BrainRun } from '../../shared/brainRuns';
 import { readTextIfExists, writeAtomic } from '../fsRetry';
 
 /** How many days of runs the log keeps. */
-export const RUN_LOG_DAYS = 90;
+const RUN_LOG_DAYS = 90;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PLAIN_ID = /^[\w-]+$/;
 
@@ -24,6 +24,13 @@ export class RunLog {
   constructor(d: { dir: string; now?: () => Date }) {
     this.dir = d.dir;
     this.now = d.now ?? (() => new Date());
+  }
+
+  /** Whether the brain id is a plain file name; one that is not is reported and refused. */
+  private plain(brainId: string): boolean {
+    if (PLAIN_ID.test(brainId)) return true;
+    console.error('[brain] run log', new Error(`bad brain id: ${brainId}`));
+    return false;
   }
 
   private file(brainId: string): string {
@@ -68,10 +75,7 @@ export class RunLog {
   /** Adds one line. Never rejects. */
   async append(run: BrainRun): Promise<void> {
     const id = run.brainId;
-    if (!PLAIN_ID.test(id)) {
-      console.error('[brain] run log', new Error(`bad brain id: ${id}`));
-      return;
-    }
+    if (!this.plain(id)) return;
     const gen = this.generation.get(id) ?? 0;
     try {
       await this.queue(id, async () => {
@@ -107,7 +111,7 @@ export class RunLog {
 
   /** The brain's runs, oldest first; the last line of a repeated id wins. */
   async read(brainId: string): Promise<BrainRun[]> {
-    if (!PLAIN_ID.test(brainId)) return [];
+    if (!this.plain(brainId)) return [];
     try {
       const text = await this.queue(brainId, () =>
         readTextIfExists(this.file(brainId)),
@@ -127,10 +131,7 @@ export class RunLog {
 
   /** Deletes the brain's log. Appends already waiting are dropped; later ones start a new file. */
   async remove(brainId: string): Promise<void> {
-    if (!PLAIN_ID.test(brainId)) {
-      console.error('[brain] run log', new Error(`bad brain id: ${brainId}`));
-      return;
-    }
+    if (!this.plain(brainId)) return;
     this.generation.set(brainId, (this.generation.get(brainId) ?? 0) + 1);
     try {
       await this.queue(brainId, async () => {

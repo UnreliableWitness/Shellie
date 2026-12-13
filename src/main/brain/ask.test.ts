@@ -6,7 +6,7 @@ import { BRAIN_JOB_TITLE } from '../../shared/brain';
 import { ASK_CAP_MESSAGE } from '../../shared/brainAsk';
 import type { Command } from '../platform/Platform';
 import type { AskProgress } from '../../shared/askProgress';
-import type { BrainRun } from '../../shared/brainRuns';
+import type { RunInput } from './runRecorder';
 import {
   askClaudeFlags,
   askOpencodeArgs,
@@ -530,7 +530,7 @@ describe('BrainAsks', () => {
 });
 
 describe('BrainAsks run log', () => {
-  let recorded: Omit<BrainRun, 'at'>[];
+  let recorded: RunInput[];
   const logged = (over: Partial<BrainAsksDeps> = {}) =>
     asks({ runs: { record: (r) => recorded.push(r) }, ...over });
   beforeEach(() => {
@@ -541,7 +541,6 @@ describe('BrainAsks run log', () => {
     await logged().ask('t1', 'b1', 'Why?', null);
     expect(recorded).toEqual([
       {
-        id: expect.any(String),
         brainId: 'b1',
         channel: 'ask',
         outcome: 'nothing',
@@ -549,7 +548,6 @@ describe('BrainAsks run log', () => {
         sessionId: 's1',
         byHand: true,
         agent: true,
-        counts: {},
       },
     ]);
   });

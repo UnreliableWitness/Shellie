@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { errorMessage } from '../../shared/errors';
 import os from 'node:os';
@@ -29,7 +28,7 @@ import { parseJsonc } from '../jsonc';
 import { programMissing } from '../services/prSummary';
 import { opencodeFailure, type BrainJobDeps } from './jobs';
 import { opencodeResultWithSession } from './opencodeResult';
-import { recordRun, type RunRecord } from './runRecorder';
+import { recordRun, type RunRecorder } from './runRecorder';
 import { brainOpencodePermission } from './templates';
 
 /** The only tools an ask run has on Claude Code: it can read the brain and nothing else. */
@@ -213,7 +212,7 @@ export type BrainAsksDeps = BrainRunDeps & {
   /** The folder's state (its commit and uncommitted changes) as one string, to tell whether a question left it as it was. */
   snapshot: (brainDir: string) => Promise<string>;
   /** The brain's run log (createRunRecorder); absent in tests that log no runs. */
-  runs?: RunRecord;
+  runs?: Pick<RunRecorder, 'record'>;
 };
 
 /**
@@ -243,7 +242,6 @@ export class BrainAsks {
     /** A question in the brain's run log: it only reads, so an answer changed nothing. */
     const logRun = (outcome: BrainRunOutcome, sessionId: string | null) =>
       recordRun(d.runs, {
-        id: randomUUID(),
         brainId,
         channel: 'ask',
         outcome,
@@ -252,7 +250,6 @@ export class BrainAsks {
         byHand: true,
         // Refused at the budget, the agent never started.
         agent: outcome !== 'waited',
-        counts: {},
       });
     if (d.tokensToday(brainId) >= d.cap(brainId)) {
       logRun('waited', null);

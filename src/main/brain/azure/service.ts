@@ -29,7 +29,7 @@ import {
 } from './az';
 import { readAzureConfig, writeAzureConfig } from './config';
 import { readAzure } from './read';
-import { recordRun, type RunRecord } from '../runRecorder';
+import { recordRun, type RunRecorder } from '../runRecorder';
 import type { BrainRunOutcome } from '../../../shared/brainRuns';
 
 /** Who started a read, for telemetry. */
@@ -66,7 +66,7 @@ export type BrainAzureDeps = {
   progress: (id: string, progress: AzureProgress | null) => void;
   event: (name: string, props?: TelemetryProps) => void;
   /** The brain's run log (createRunRecorder); absent in tests that log no runs. */
-  runs?: RunRecord;
+  runs?: Pick<RunRecorder, 'record'>;
   now?: () => Date;
 };
 
@@ -261,9 +261,7 @@ export function createBrainAzure(d: BrainAzureDeps) {
       channel: 'azure',
       outcome,
       startedAt,
-      sessionId: null,
       byHand: by === 'button',
-      agent: false,
       counts,
     });
 

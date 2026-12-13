@@ -28,7 +28,7 @@ import {
   type DreamResult,
 } from '../../shared/dreams';
 import type { AskProgress } from '../../shared/askProgress';
-import type { BrainRun } from '../../shared/brainRuns';
+import type { RunInput } from '../brain/runRecorder';
 import type { Brain } from '../../shared/brain';
 import { GitClient } from '../services/GitClient';
 import { ExitError } from '../services/prSummary';
@@ -3177,7 +3177,7 @@ describe('the brain side of a dream', () => {
   });
 
   it("logs the brain side's close as a dreams run by hand in the dream's brain, with its counts", async () => {
-    const recorded: Omit<BrainRun, 'at'>[] = [];
+    const recorded: RunInput[] = [];
     deps.runs = { record: (r) => recorded.push(r) };
     await withBrain();
     const a = api();
@@ -3185,21 +3185,18 @@ describe('the brain side of a dream', () => {
     await a.handlers['dream:toBrain']('r1');
     expect(recorded).toEqual([
       {
-        id: expect.any(String),
         brainId: 'b1',
         channel: 'dreams',
         outcome: 'changed',
         startedAt: expect.any(String),
-        sessionId: null,
         byHand: true,
-        agent: false,
         counts: { added: 1, skipped: 0 },
       },
     ]);
   });
 
   it('logs a brain side closed with nothing added as nothing, and none while a skipped page waits', async () => {
-    const recorded: Omit<BrainRun, 'at'>[] = [];
+    const recorded: RunInput[] = [];
     deps.runs = { record: (r) => recorded.push(r) };
     await withBrain();
     writeFileSync(path.join(brainDir, 'wiki', 'billing.md'), 'Per order\n');

@@ -4,7 +4,6 @@
  * whose output lost a clash with a colleague's change. Only fetches, merges and adds commits; the one exception is
  * `squashUnsent`, which folds commits that never left the machine into one after a scrub.
  */
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { errorMessage } from '../../../shared/errors';
 import type { Brain, BrainJob, BrainSharing } from '../../../shared/brain';
@@ -26,7 +25,7 @@ import type { BrainJobRunner } from '../jobs';
 import { TICK_MS } from '../scheduler';
 import { absPath } from '../paths';
 import { READS_RECORD } from '../reads';
-import { recordRun, type RunRecord } from '../runRecorder';
+import { recordRun, type RunRecorder } from '../runRecorder';
 import { readState, withBrainLock } from '../state';
 import { readShared } from './files';
 import {
@@ -78,7 +77,7 @@ type BrainSyncDeps = {
   /** Telemetry: one `brain.sync` per pull or push that merged, sent, held or failed on the server. Absent: none. */
   event?: (name: string, props?: TelemetryProps) => void;
   /** The brain's run log (createRunRecorder): a pull or push that moved commits, or failed. Absent: none. */
-  runs?: RunRecord;
+  runs?: Pick<RunRecorder, 'record'>;
   now?: () => Date;
   pushDelayMs?: number;
   tickMs?: number;
@@ -217,7 +216,7 @@ export class BrainSync {
   ) {
     const failed = r === 'failed';
     if (!failed && r.outcome === 'held') return;
-    let runId = randomUUID();
+    let runId: string | undefined;
     if (failed) {
       const day = dayKey(this.now());
       const key = `${id} ${kind}`;
@@ -231,9 +230,7 @@ export class BrainSync {
       channel: 'team',
       outcome: failed ? 'failed' : 'changed',
       startedAt,
-      sessionId: null,
       byHand,
-      agent: false,
       counts: failed
         ? {}
         : kind === 'pull'

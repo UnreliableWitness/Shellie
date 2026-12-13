@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { updateConflicts } from './conflicts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RunInput } from './runRecorder';
 import type { BrainRun } from '../../shared/brainRuns';
 import type {
   AdoWikiPage,
@@ -480,7 +481,7 @@ describe('brain handlers', () => {
     describe('run log', () => {
       const withRuns = (
         read: BrainAzureDeps['read'],
-        record: (run: Omit<BrainRun, 'at'>) => void,
+        record: (run: RunInput) => void,
       ) =>
         createBrainAzure({
           brains,
@@ -503,7 +504,7 @@ describe('brain handlers', () => {
       };
 
       it('logs a read that committed as an azure run by hand, its counts summed, once per read', async () => {
-        const recorded: Omit<BrainRun, 'at'>[] = [];
+        const recorded: RunInput[] = [];
         const svc = withRuns(
           vi.fn(async () => two),
           (r) => recorded.push(r),
@@ -518,16 +519,14 @@ describe('brain handlers', () => {
             channel: 'azure',
             outcome: 'changed',
             startedAt: expect.any(String),
-            sessionId: null,
             byHand: true,
-            agent: false,
             counts: { changed: 4, added: 4, removed: 4 },
           },
         ]);
       });
 
       it('logs a daily read that committed nothing as nothing, not by hand', async () => {
-        const recorded: Omit<BrainRun, 'at'>[] = [];
+        const recorded: RunInput[] = [];
         const svc = withRuns(
           vi.fn(async () => result),
           (r) => recorded.push(r),
@@ -545,7 +544,7 @@ describe('brain handlers', () => {
       });
 
       it('logs a failed read as failed', async () => {
-        const recorded: Omit<BrainRun, 'at'>[] = [];
+        const recorded: RunInput[] = [];
         const svc = withRuns(
           vi.fn(async () => {
             throw new Error('az broke');
@@ -567,7 +566,7 @@ describe('brain handlers', () => {
       });
 
       it('logs a read the person stopped as stopped, by hand as it was started', async () => {
-        const recorded: Omit<BrainRun, 'at'>[] = [];
+        const recorded: RunInput[] = [];
         const read = vi.fn(
           (o: Parameters<NonNullable<BrainAzureDeps['read']>>[0]) =>
             new Promise<AzureReadResult>((_r, reject) =>
@@ -593,16 +592,14 @@ describe('brain handlers', () => {
             channel: 'azure',
             outcome: 'stopped',
             startedAt: expect.any(String),
-            sessionId: null,
             byHand: true,
-            agent: false,
             counts: {},
           },
         ]);
       });
 
       it('logs a read stopped while its config was read as stopped', async () => {
-        const recorded: Omit<BrainRun, 'at'>[] = [];
+        const recorded: RunInput[] = [];
         const svc = withRuns(vi.fn(), (r) => recorded.push(r));
         const v = await h['brain:create'](NEW);
         await svc.save(v.id, { environments: [env] });
@@ -2606,7 +2603,7 @@ describe('brain handlers', () => {
     });
 
     describe('run log', () => {
-      let recorded: Omit<BrainRun, 'at'>[];
+      let recorded: RunInput[];
       beforeEach(() => {
         recorded = [];
         h = createBrainHandlers({
@@ -2620,14 +2617,11 @@ describe('brain handlers', () => {
         await h['brain:refresh'](v.id);
         expect(recorded).toEqual([
           {
-            id: expect.any(String),
             brainId: v.id,
             channel: 'wiki',
             outcome: 'changed',
             startedAt: expect.any(String),
-            sessionId: null,
             byHand: true,
-            agent: false,
             counts: { added: 1, changed: 0, removed: 0, pictures: 0 },
           },
         ]);
@@ -2638,7 +2632,6 @@ describe('brain handlers', () => {
           outcome: 'nothing',
           counts: { added: 0, changed: 0, removed: 0, pictures: 0 },
         });
-        expect(recorded[1].id).not.toBe(recorded[0].id);
       });
 
       it("logs the scheduler's refresh as not by hand", async () => {
