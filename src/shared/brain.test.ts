@@ -8,6 +8,7 @@ import {
   findingKey,
   TIDY_KINDS,
   tidyReady,
+  azureReady,
   askPrompt,
   brainIdOf,
   brainTaskId,
@@ -135,6 +136,13 @@ describe('findingKey', () => {
     expect(findingKey(a)).not.toBe(
       findingKey({ ...a, detail: 'y.md does not exist' }),
     );
+  });
+});
+
+describe('azure', () => {
+  it('needs skills v17: older skills fold sources/azure/ into wiki pages', () => {
+    expect(azureReady({ templatesVersion: 16 })).toBe(false);
+    expect(azureReady({ templatesVersion: 17 })).toBe(true);
   });
 });
 

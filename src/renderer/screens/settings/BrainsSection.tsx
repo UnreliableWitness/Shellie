@@ -27,6 +27,7 @@ import { useReaderStatus } from '../../components/PhoneSection';
 import { useBrains } from '../../hooks/useBrains';
 import { useStore } from '../../store';
 import { track } from '../../telemetry';
+import { BrainAzureSection } from './BrainAzureSection';
 
 type Action =
   | 'create'
@@ -382,6 +383,11 @@ function BrainCard({ brain }: { brain: BrainView }) {
         archived: !brain.archived,
       }),
     );
+  /** What Update skills would change, shown below the row's actions to apply. */
+  const showSkillsDiff = () =>
+    void run(null, async () =>
+      setDiff(await api().invoke('brain:templateDiff', brain.id)),
+    );
   const toApply = (diff ?? [])
     .filter((d) => d.status !== 'same')
     .map((d) => d.path);
@@ -398,6 +404,7 @@ function BrainCard({ brain }: { brain: BrainView }) {
           ? `${brain.wiki.wikiName}, ${brain.wiki.rootPath === '/' ? 'whole wiki' : brain.wiki.rootPath}`
           : 'No wiki'}
       </div>
+      <BrainAzureSection brain={brain} onUpdateSkills={showSkillsDiff} />
       {TOGGLES.filter(
         // A switch that does nothing is not offered: until the skills are updated, or without a phone connected
         // (one that is on stays, so it can be switched off).
@@ -503,11 +510,7 @@ function BrainCard({ brain }: { brain: BrainView }) {
         <button
           type="button"
           className="btn btn-ghost btn-sm"
-          onClick={() =>
-            void run(null, async () =>
-              setDiff(await api().invoke('brain:templateDiff', brain.id)),
-            )
-          }
+          onClick={showSkillsDiff}
         >
           Update skills
         </button>

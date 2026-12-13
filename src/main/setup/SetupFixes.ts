@@ -61,7 +61,7 @@ export type SetupFixesDeps = {
   event: (
     name: 'setup.fix',
     props: {
-      check: 'git' | 'node' | 'agent' | 'sign-in' | 'identity';
+      check: 'git' | 'node' | 'az' | 'agent' | 'sign-in' | 'identity';
       way: string;
       outcome: SetupFixOutcome;
       seconds: number;
@@ -72,7 +72,7 @@ export type SetupFixesDeps = {
 const telemetryCheck = (fix: SetupFix) =>
   fix.kind === 'sign-in'
     ? ('sign-in' as const)
-    : fix.checkId === 'git' || fix.checkId === 'node'
+    : fix.checkId === 'git' || fix.checkId === 'node' || fix.checkId === 'az'
       ? fix.checkId
       : ('agent' as const);
 

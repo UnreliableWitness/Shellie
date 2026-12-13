@@ -5,6 +5,7 @@
 import fs from 'node:fs/promises';
 import { errorMessage } from '../../../shared/errors';
 import type { BrainSharing } from '../../../shared/brain';
+import { AZURE_DIR } from '../../../shared/brainAzure';
 import {
   isKeeper,
   joinLink,
@@ -115,6 +116,9 @@ export type ShareResult =
 const realAdo: NonNullable<ShareDeps['ado']> = (org, token) =>
   new AdoClient(org, token);
 
+/** What /sync reads: sources/ and wiki/, not the Azure files (Shellie's own facts, never folded into pages). */
+const SYNC_PATHS = ['sources/', 'wiki/', `:(exclude)${AZURE_DIR}/`];
+
 /**
  * True when a /sync must run before the share: outside edits Health lists, or commits to sources/ or wiki/ since
  * `lastSyncCommit` other than a /sync's own (any capture at all when there is none). The shared history starts
@@ -131,7 +135,7 @@ async function needsSync(
 ): Promise<boolean> {
   if (syncedAt !== null && !(await uncommittedWikiEdits(dir, git)).length) {
     const last = await git
-      .run(dir, ['log', '-1', '--format=%ct', '--', 'sources/', 'wiki/'])
+      .run(dir, ['log', '-1', '--format=%ct', '--', ...SYNC_PATHS])
       .catch(() => '');
     const at = Number(last.trim()) * 1000;
     if (Number.isFinite(at) && at <= syncedAt) return false;
@@ -141,14 +145,7 @@ async function needsSync(
   const last = state?.lastSyncCommit ?? null;
   if (!last) return Object.keys(state?.captured ?? {}).length > 0;
   const log = await git
-    .run(dir, [
-      'log',
-      '--format=%s',
-      `${last}..HEAD`,
-      '--',
-      'sources/',
-      'wiki/',
-    ])
+    .run(dir, ['log', '--format=%s', `${last}..HEAD`, '--', ...SYNC_PATHS])
     .catch(() => null);
   // A lastSyncCommit git does not know: a /sync sets a good one.
   if (log === null) return true;

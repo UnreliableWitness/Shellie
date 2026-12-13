@@ -161,7 +161,34 @@ describe('runProbe', () => {
       },
       5000,
     );
-    expect(r).toEqual({ code: 3, stdout: '/x\n' });
+    expect(r).toEqual({ code: 3, stdout: '/x\n', stderr: '' });
+  });
+
+  it('returns what the command wrote to stderr', async () => {
+    const r = await runProbe(
+      {
+        command: process.execPath,
+        args: ['-e', "process.stderr.write('boom'); process.exit(2)"],
+        env: { ELECTRON_RUN_AS_NODE: '1' },
+      },
+      5000,
+    );
+    expect(r).toEqual({ code: 2, stdout: '', stderr: 'boom' });
+  });
+
+  it('rejects when its signal is aborted', async () => {
+    const ctl = new AbortController();
+    const run = runProbe(
+      {
+        command: process.execPath,
+        args: ['-e', 'setTimeout(() => {}, 10000)'],
+        env: { ELECTRON_RUN_AS_NODE: '1' },
+      },
+      5000,
+      { signal: ctl.signal },
+    );
+    ctl.abort();
+    await expect(run).rejects.toThrow();
   });
 
   it('rejects when the command cannot start', async () => {

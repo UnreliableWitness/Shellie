@@ -11,6 +11,7 @@ import { AdoError } from '../services/AdoClient';
 import { TokenUnavailableError } from '../services/ConnectionStore';
 import {
   probeAgentSignIn,
+  probeAz,
   probeGit,
   probeGitIdentity,
   probeNode,
@@ -26,6 +27,8 @@ export type SetupCheckDeps = ProbeDeps & {
    * unreachable.
    */
   verify: (connectionId: string) => Promise<void>;
+  /** Whether a live brain has Azure environments: only then is the Azure CLI listed. Absent: never listed. */
+  azure?: () => Promise<boolean>;
   now: () => number;
   onChanged: (r: SetupReport) => void;
   event: (
@@ -99,6 +102,14 @@ export function createSetupCheck(d: SetupCheckDeps) {
     return safe('git-identity', () => probeGitIdentity(d, path));
   };
 
+  /** The Azure CLI's line, or null for someone with no brain that reads Azure (it is never a problem for them). */
+  const azLine = async (): Promise<Line | null> => {
+    const wanted = await (d.azure?.() ?? Promise.resolve(false)).catch(
+      () => false,
+    );
+    return wanted ? safe('az', () => probeAz(d)) : null;
+  };
+
   const finish = (lines: Line[]): SetupReport => ({
     checkedAt: new Date(d.now()).toISOString(),
     checks: withNeeded(lines),
@@ -119,14 +130,22 @@ export function createSetupCheck(d: SetupCheckDeps) {
         return [];
       }
     })().map((c) => safe(`ado:${c.id}`, () => adoLine(c)));
-    const [g, i, a, n, c] = await Promise.all([
+    const [g, i, a, n, c, az] = await Promise.all([
       git,
       identity,
       Promise.all(agents),
       node,
       Promise.all(connections),
+      azLine(),
     ]);
-    const report = finish([g, ...(i ? [i] : []), ...a, n, ...c]);
+    const report = finish([
+      g,
+      ...(i ? [i] : []),
+      ...a,
+      n,
+      ...c,
+      ...(az ? [az] : []),
+    ]);
     cached = report;
     d.onChanged(report);
     sendEvent(report);
@@ -181,6 +200,8 @@ export function createSetupCheck(d: SetupCheckDeps) {
       changes.push([id, git ? await gitIdentityLine(git) : null]);
     } else if (id === 'node') {
       changes.push([id, await safe(id, () => probeNode(d))]);
+    } else if (id === 'az') {
+      changes.push([id, await azLine()]);
     } else if (id.startsWith('ado:')) {
       let list: ReturnType<typeof d.connections> = [];
       try {

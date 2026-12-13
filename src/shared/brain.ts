@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AzureReadResultSchema } from './brainAzure';
 import { TerminalDefSchema } from './types';
 
 /** Usage and terminals for a brain are attributed to this pseudo task id. */
@@ -158,6 +159,12 @@ export const BrainSchema = z.object({
     })
     .nullable()
     .default(null),
+  /**
+   * The last read of the brain's Azure environments on this computer (lists of names cut at 50), for the Azure
+   * section and the daily read. Machine-local like the other pass records: never in the brain. A stopped read is not
+   * kept. Null until the first read, and when a stored one does not read.
+   */
+  azureLast: AzureReadResultSchema.nullable().default(null).catch(null),
 });
 export type Brain = z.infer<typeof BrainSchema>;
 
@@ -202,6 +209,11 @@ export const TIDY_TEMPLATES = 11;
 /** Whether the brain's skills can tidy (templates v11 or later). */
 export const tidyReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= TIDY_TEMPLATES;
+/** The skills version that knows `sources/azure/`: older skills fold the Azure files into wiki pages on `/sync`. */
+export const AZURE_TEMPLATES = 17;
+/** Whether the brain may read Azure (templates v17 or later). */
+export const azureReady = (brain: Pick<Brain, 'templatesVersion'>) =>
+  brain.templatesVersion >= AZURE_TEMPLATES;
 /** The job that makes a brain's first book: a sync in the background lane, run with the `book` argument. */
 export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
   j.kind === 'sync' && j.background;

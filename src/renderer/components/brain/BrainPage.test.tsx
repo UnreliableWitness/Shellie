@@ -207,6 +207,43 @@ describe('BrainPage', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('an Azure overview opens its resource files in the Read view', async () => {
+    installFakeApi({
+      'brain:read': () => ({
+        text: '# Azure: dev\n\nRead on 2026-12-12 09:05 UTC\n\n## Resources\n\n### microsoft.app/containerapps\n\n- [ca-orders-api](containerapps-ca-orders-api.md)\n',
+      }),
+    });
+    const onOpen = vi.fn();
+    render(
+      page('sources/azure/dev/overview.md', {
+        layout: 'rail',
+        onOpen,
+      }),
+    );
+    await userEvent.click(
+      await screen.findByRole('link', { name: 'ca-orders-api' }),
+    );
+    expect(onOpen).toHaveBeenCalledWith(
+      'sources/azure/dev/containerapps-ca-orders-api.md',
+      undefined,
+    );
+  });
+
+  it('with the rail: a file of Shellie\u2019s Azure read cannot be removed', async () => {
+    fake();
+    const azure = 'sources/azure/production/ca-orders-api.md';
+    render(
+      page(azure, {
+        layout: 'rail',
+        sources: [...sources, source(azure)],
+      }),
+    );
+    expect(await screen.findByText('Kickoff body.')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Remove…' }),
+    ).not.toBeInTheDocument();
+  });
+
   it('a source with pictures not interpreted gets a warn tag and the Pictures panel above its text', async () => {
     const counts = {
       total: 3,

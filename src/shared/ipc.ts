@@ -24,6 +24,12 @@ import type {
 } from './brain';
 import type { AskOutcome, AskThread } from './brainAsk';
 import type {
+  AzureConfig,
+  AzureProgress,
+  AzureReadResult,
+  AzureStatus,
+} from './brainAzure';
+import type {
   BrainActivityEntry,
   BrainHome,
   BrainHomeInput,
@@ -922,6 +928,32 @@ export type Channels = {
   };
   /** Mirrors the wiki; queues a sync when `syncAfterRefresh` is on and pages changed. */
   'brain:refresh': { args: [brainId: string]; result: RefreshResult };
+  /**
+   * The Azure section: `az` here and signed in (asked at most once a minute; for a brain with no environments only when
+   * `askAz`), the environments, the last read, a read's progress.
+   */
+  'brain:azure:status': {
+    args: [brainId: string, askAz?: boolean];
+    result: AzureStatus;
+  };
+  /** What the signed-in `az` can see: its subscriptions, and the resource groups of one when given. */
+  'brain:azure:choices': {
+    args: [brainId: string, subscriptionId: string | null];
+    result: { subscriptions: { id: string; name: string }[]; groups: string[] };
+  };
+  /** Saves the environments to `brain/azure.json` and commits it alone (`Brain: Azure environments`). */
+  'brain:azure:save': {
+    args: [brainId: string, config: AzureConfig];
+    result: AzureStatus;
+  };
+  /**
+   * Reads the environments from Azure into `sources/azure/` (one commit, only when something changed; no AI run
+   * after it). One read per brain at a time: a second call gets the running one. A stopped read answers not ok with
+   * no problem, and is not kept as the last read.
+   */
+  'brain:azure:read': { args: [brainId: string]; result: AzureReadResult };
+  /** Stops the brain's running Azure read; nothing of it is written. */
+  'brain:azure:stop': { args: [brainId: string]; result: void };
   'brain:run': {
     args: [
       brainId: string,
@@ -1423,6 +1455,8 @@ export type Events = {
   'window:fullScreen': boolean;
   /** A brain's store entry, jobs, state, files or mirror changed; the renderer fetches `brain:get` again. */
   'brain:changed': { brainId: string };
+  /** A brain's Azure read in progress: the environment and how far; null when it ended. */
+  'brain:azure:progress': { id: string; progress: AzureProgress | null };
   /** A share in progress: its step, and how far the upload is when git says so. */
   'brain:shareProgress': {
     brainId: string;

@@ -77,6 +77,19 @@ describe('brainHealth', () => {
     expect(h.queuePaused).toBe('cap');
   });
 
+  it('never counts or lists a file under sources/azure/ as not captured', async () => {
+    // A file there that looks like a source (written by hand): still Shellie's read of Azure, never captured.
+    await write(
+      'sources/azure/prod/notes.md',
+      '---\ntitle: Notes\nsource_url: notes\ningested_at: 2026-11-03T09:00:00.000Z\ncontent_type: note\nsha256: x\n---\n\nNotes\n',
+    );
+    await write('sources/azure/prod/overview.md', '# Azure: prod\n');
+    await commit('Brain: Azure read');
+    const h = await brainHealth(dir, git, today, false);
+    expect(h.uncaptured).toBe(0);
+    expect(h.findings.some((f) => f.kind === 'uncaptured')).toBe(false);
+  });
+
   it('a raised conflict shows in Health findings, once, until settled', async () => {
     const at = '2026-11-10T08:00:00.000Z';
     const conflict = {

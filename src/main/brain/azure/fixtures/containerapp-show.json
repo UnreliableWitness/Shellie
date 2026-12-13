@@ -1,0 +1,77 @@
+{
+  "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders-dev/providers/Microsoft.App/containerApps/ca-orders-api",
+  "identity": {
+    "principalId": "aaaaaaaa-0000-0000-0000-000000000001",
+    "tenantId": "00000000-0000-0000-0000-000000000000",
+    "type": "SystemAssigned"
+  },
+  "location": "West Europe",
+  "name": "ca-orders-api",
+  "properties": {
+    "configuration": {
+      "activeRevisionsMode": "Single",
+      "ingress": {
+        "allowInsecure": false,
+        "external": true,
+        "fqdn": "ca-orders-api.example.westeurope.azurecontainerapps.io",
+        "targetPort": 8080,
+        "traffic": [{ "latestRevision": true, "weight": 100 }],
+        "transport": "Auto"
+      },
+      "registries": [
+        {
+          "identity": "system",
+          "passwordSecretRef": "",
+          "server": "acrorders.azurecr.io",
+          "username": ""
+        }
+      ],
+      "secrets": [{ "name": "db-password" }]
+    },
+    "environmentId": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders-dev/providers/Microsoft.App/managedEnvironments/cae-orders-dev",
+    "latestRevisionName": "ca-orders-api--abc123",
+    "managedEnvironmentId": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders-dev/providers/Microsoft.App/managedEnvironments/cae-orders-dev",
+    "provisioningState": "Succeeded",
+    "runningStatus": "Running",
+    "template": {
+      "containers": [
+        {
+          "env": [
+            {
+              "name": "ORDERS_DB",
+              "value": "Server=sql-orders-dev.database.windows.net;Password=hunter2secret;"
+            },
+            { "name": "DB_PASSWORD", "secretRef": "db-password" },
+            {
+              "name": "SERVICEBUS__NS",
+              "value": "sb-orders-dev.servicebus.windows.net"
+            }
+          ],
+          "image": "acrorders.azurecr.io/orders-api:1.4.2",
+          "name": "orders-api",
+          "resources": { "cpu": 0.5, "memory": "1Gi" }
+        }
+      ],
+      "scale": {
+        "maxReplicas": 5,
+        "minReplicas": 1,
+        "rules": [
+          {
+            "http": { "metadata": { "concurrentRequests": "50" } },
+            "name": "http-scale"
+          },
+          {
+            "custom": {
+              "metadata": { "queueName": "orders" },
+              "type": "azure-servicebus"
+            },
+            "name": "queue-scale"
+          }
+        ]
+      }
+    }
+  },
+  "resourceGroup": "rg-orders-dev",
+  "tags": { "team": "orders" },
+  "type": "Microsoft.App/containerApps"
+}

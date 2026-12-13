@@ -7,6 +7,7 @@
 import fs from 'node:fs/promises';
 import { errorMessage } from '../../../shared/errors';
 import type { Brain, BrainJob, BrainSharing } from '../../../shared/brain';
+import { isAzureFile } from '../../../shared/brainAzure';
 import type { TelemetryProps } from '../../../shared/telemetry';
 import { samePath } from '../../paths';
 import { GitAuthError, type GitClient } from '../../services/GitClient';
@@ -371,7 +372,7 @@ export class BrainSync {
   }
 
   /**
-   * On the keeper's machine: sources (not the wiki mirror) still uncaptured an hour after their last commit, with no
+   * On the keeper's machine: sources (not the wiki mirror, not the Azure files) still uncaptured an hour after their last commit, with no
    * job of this runner on them (queued, running, or one that failed: a person retries that), are captured in the
    * background.
    */
@@ -386,7 +387,12 @@ export class BrainSync {
       await this.d.git.run(dir, [...raw, 'ls-files', '-z', '--', 'sources'])
     )
       .split('\0')
-      .filter((p) => p.endsWith('.md') && !p.startsWith('sources/wiki/'));
+      .filter(
+        (p) =>
+          p.endsWith('.md') &&
+          !p.startsWith('sources/wiki/') &&
+          !isAzureFile(p),
+      );
     const runner = this.d.runner();
     const jobs = runner.jobs(id);
     const waiting = files.filter(

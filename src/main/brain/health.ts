@@ -7,6 +7,7 @@ import type {
   SourcePictures,
 } from '../../shared/brain';
 import { CONFLICT_KINDS, conflictIdOf, TIDY_KINDS } from '../../shared/brain';
+import { isAzureFile } from '../../shared/brainAzure';
 import type { CostRecord } from '../../shared/ledger';
 import type { GitClient } from '../services/GitClient';
 import { CREATED_MESSAGE } from './brainCommits';
@@ -209,6 +210,7 @@ export async function brainHealth(
       (s) =>
         !s.captured &&
         !s.path.startsWith('sources/wiki/') &&
+        !isAzureFile(s.path) &&
         !answers.has(s.path),
     ).length,
     mirrorPages: mirror.length,

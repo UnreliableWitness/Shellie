@@ -1,4 +1,5 @@
 import type { BrainJob } from '../../shared/brain';
+import type { AzureReadResult } from '../../shared/brainAzure';
 import type { TelemetryProps } from '../../shared/telemetry';
 import { AdoError } from '../services/AdoClient';
 import { NoConnectionError } from './share/join';
@@ -53,4 +54,23 @@ export function joinOutcome(e: unknown): 'noConnection' | 'denied' | 'failed' {
   if (e instanceof NoConnectionError) return 'noConnection';
   if (e instanceof AdoError && e.kind === 'unauthorized') return 'denied';
   return 'failed';
+}
+
+/** `brain.azure.read`: how a read went, in counts only (never an environment, subscription, group or resource name). */
+export function azureReadProps(
+  r: AzureReadResult,
+  ms: number,
+  by: 'button' | 'scheduler',
+): TelemetryProps {
+  const sum = (f: (e: AzureReadResult['environments'][number]) => number) =>
+    r.environments.reduce((n, e) => n + f(e), 0);
+  return {
+    ok: r.ok,
+    problem: r.problem ?? 'none',
+    environments: r.environments.length,
+    resources: sum((e) => e.resources),
+    changed: sum((e) => e.changed + e.added + e.removed),
+    ms,
+    by,
+  };
 }

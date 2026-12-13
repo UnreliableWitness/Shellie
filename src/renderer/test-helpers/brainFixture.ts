@@ -31,6 +31,7 @@ export const brainView = (over: Partial<BrainView> = {}): BrainView => ({
   picturePass: null,
   bookPass: null,
   readsPass: null,
+  azureLast: null,
   health: {
     state: {
       schemaVersion: 1,

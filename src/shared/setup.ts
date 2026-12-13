@@ -5,6 +5,8 @@ export type SetupCheckId =
   | 'git-identity'
   | AgentId
   | 'node'
+  /** The Azure CLI: listed only when a brain has Azure environments, and never needed. */
+  | 'az'
   | `ado:${string}`;
 
 export type SetupState =
@@ -36,7 +38,7 @@ export type SetupSummary =
 export const isProblem = (s: SetupState): boolean =>
   s === 'missing' || s === 'signed-out' || s === 'refused';
 
-/** Marks `needed`: git, git-identity, and the agents as a group. `node` and `ado:*` are never needed. */
+/** Marks `needed`: git, git-identity, and the agents as a group. `node`, `az` and `ado:*` are never needed. */
 export function withNeeded(checks: Omit<SetupCheck, 'needed'>[]): SetupCheck[] {
   const agents = checks.filter((c) => isAgentKind(c.id));
   const installed = agents.filter((c) => c.state !== 'missing');
@@ -87,17 +89,18 @@ export function summarize(r: SetupReport): SetupSummary {
 }
 
 export const SETUP_TITLES: Record<
-  'git' | 'git-identity' | AgentId | 'node',
+  'git' | 'git-identity' | AgentId | 'node' | 'az',
   string
 > = {
   git: 'Git',
   'git-identity': 'Your name and email in git',
   ...AGENT_LABELS,
   node: 'Node.js',
+  az: 'Azure CLI',
 };
 
 export const SETUP_WHY: Record<
-  'git' | 'git-identity' | AgentId | 'node',
+  'git' | 'git-identity' | AgentId | 'node' | 'az',
   string
 > = {
   git: 'Every task is a git worktree and branch, so Shellie needs git.',
@@ -106,6 +109,7 @@ export const SETUP_WHY: Record<
   copilot: 'GitHub Copilot CLI runs in a task’s tabs.',
   opencode: 'OpenCode runs in a task’s tabs.',
   node: 'A repository’s setup commands use it, and so does the install of some agents.',
+  az: 'A brain reads its Azure environments with it, signed in as you.',
 };
 
 /** How the git-missing error starts (main's `GIT_MISSING`): the renderer adds an Open setup action to it. */

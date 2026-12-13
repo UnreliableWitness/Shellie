@@ -30,7 +30,7 @@ const KINDS = [
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(16);
+    expect(TEMPLATES_VERSION).toBe(17);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(WRITE_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(SETTLE_TEMPLATES);
@@ -240,6 +240,26 @@ describe('templates v10: long reads', () => {
     expect(write).toContain('Edit nothing else');
     expect(content('.opencode/command/write.md')).toContain(
       'Load the `write` skill',
+    );
+  });
+});
+
+describe('templates v17: Azure facts', () => {
+  const AZURE =
+    "For how something is deployed or configured (sign-in, ingress, identities, settings, networking), read `sources/azure/` first: start at the environment's `overview.md`, then the resource's file. These files are read from Azure by Shellie. They outrank any page in `wiki/` or `sources/wiki/` on configuration; when a page disagrees with them, say so in the answer. Cite the resource file and the read date from its environment's `overview.md`. Never edit them, and `/sync` and `/capture` skip `sources/azure/`.";
+  it('the shared rules and the ask skill send agents to the Azure files first', () => {
+    const rules = content('SCHEMA.md').split('## Rules')[1].split('\n## ')[0];
+    expect(rules).toContain(AZURE);
+    expect(content('.claude/skills/ask/SKILL.md')).toContain(AZURE);
+  });
+  it('OpenCode gets the same text: its ask command loads the ask skill', () => {
+    expect(content('.opencode/command/ask.md')).toContain(
+      'Load the `ask` skill and follow it exactly.',
+    );
+  });
+  it("sync's diff leaves the Azure files out", () => {
+    expect(content('.claude/skills/sync/SKILL.md')).toContain(
+      "git diff --stat <lastSyncCommit> HEAD -- sources/ wiki/ ':(exclude)sources/azure/'",
     );
   });
 });

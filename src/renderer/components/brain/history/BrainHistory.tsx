@@ -100,6 +100,16 @@ export function BrainHistory({
                       </button>
                     )}
                   </div>
+                  {e.kind === 'azure' && e.lines && e.lines.length > 0 && (
+                    <ul
+                      className="brain-history-lines small muted"
+                      aria-label="What the read changed"
+                    >
+                      {e.lines.map((l, i) => (
+                        <li key={i}>{l}</li>
+                      ))}
+                    </ul>
+                  )}
                   {e.pages.length > 0 && (
                     <div className="brain-history-pages small">
                       {e.pages.map((p) => (
