@@ -69,15 +69,46 @@ describe('RunLog', () => {
     expect((await log.read('b')).map((r) => r.id)).toEqual(['good', 'after']);
   });
 
+  it('a half line with no newline never swallows the next runs, even after the prune ran', async () => {
+    await log.append(run('good'));
+    await fs.appendFile(file('b'), '{"id":"x","brai', 'utf8');
+    await log.append(run('n1'));
+    await log.append(run('n2'));
+    expect((await log.read('b')).map((r) => r.id)).toEqual([
+      'good',
+      'n1',
+      'n2',
+    ]);
+  });
+
+  it('a prune that fails is tried again on the next append', async () => {
+    const old = run('old', {
+      at: new Date(NOW.getTime() - 91 * DAY).toISOString(),
+    });
+    await fs.writeFile(file('b'), `${JSON.stringify(old)}\n`, 'utf8');
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const rename = vi
+      .spyOn(fs, 'rename')
+      .mockRejectedValueOnce(Object.assign(new Error('io'), { code: 'EIO' }));
+    await log.append(run('n1'));
+    expect(await fs.readFile(file('b'), 'utf8')).toContain('"old"');
+    await log.append(run('n2'));
+    rename.mockRestore();
+    expect(await fs.readFile(file('b'), 'utf8')).not.toContain('"old"');
+    expect((await log.read('b')).map((r) => r.id)).toEqual(['n1', 'n2']);
+  });
+
   it('twenty appends at once all land as whole lines', async () => {
     const ids = Array.from({ length: 20 }, (_, i) => `r${i}`);
     await Promise.all(ids.map((id) => log.append(run(id))));
     expect((await log.read('b')).map((r) => r.id).sort()).toEqual(
       [...ids].sort(),
     );
-    const lines = (await fs.readFile(file('b'), 'utf8')).split('\n');
-    expect(lines.pop()).toBe('');
+    const lines = (await fs.readFile(file('b'), 'utf8'))
+      .split('\n')
+      .filter(Boolean);
     expect(lines).toHaveLength(20);
+    for (const l of lines) expect(() => JSON.parse(l)).not.toThrow();
   });
 
   it('leaves out runs older than 90 days and drops them from the file on the next append', async () => {

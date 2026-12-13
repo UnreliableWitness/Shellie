@@ -81,18 +81,24 @@ export class RunLog {
         const t = this.now().getTime();
         const last = this.pruned.get(id);
         if (last === undefined || t - last >= DAY_MS) {
-          this.pruned.set(id, t);
-          const text = await readTextIfExists(file);
-          if (text !== null) {
-            const kept = this.parse(text);
-            await writeAtomic(
-              file,
-              kept.map((r) => `${JSON.stringify(r)}\n`).join(''),
-              `.${process.pid}.tmp`,
-            );
+          try {
+            const text = await readTextIfExists(file);
+            if (text !== null) {
+              const kept = this.parse(text);
+              await writeAtomic(
+                file,
+                kept.map((r) => `${JSON.stringify(r)}\n`).join(''),
+                `.${process.pid}.tmp`,
+              );
+            }
+            // Marked only when it worked, so a failed prune is tried again on the next append.
+            this.pruned.set(id, t);
+          } catch (e) {
+            console.error('[brain] run log', e);
           }
         }
-        await fs.appendFile(file, `${JSON.stringify(run)}\n`, 'utf8');
+        // The leading newline ends a half line a crash left, so it cannot swallow this run.
+        await fs.appendFile(file, `\n${JSON.stringify(run)}\n`, 'utf8');
       });
     } catch (e) {
       console.error('[brain] run log', e);
