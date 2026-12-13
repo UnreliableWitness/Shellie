@@ -43,6 +43,7 @@ describe('createRunRecorder', () => {
   it.each([
     ['done', 'Captured 2 sources', 'changed'],
     ['done', 'Nothing to tidy', 'nothing'],
+    ['done', 'Nothing to re-evaluate', 'nothing'],
     ['failed', null, 'failed'],
     ['stopped', null, 'stopped'],
   ] as const)(

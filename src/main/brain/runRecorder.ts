@@ -4,10 +4,8 @@ import {
   type BrainRun,
   type BrainRunOutcome,
 } from '../../shared/brainRuns';
+import { NOTHING_TO_REEVALUATE, NOTHING_TO_TIDY } from './jobs';
 import type { RunLog } from './runLog';
-
-/** What a tidy with nothing to do says (`jobs.ts`): its run changed nothing. */
-const NOTHING_TO_TIDY = 'Nothing to tidy';
 
 export type RunRecorder = {
   /** Logs a job that ended (done, failed or stopped); any other job is ignored. */
@@ -21,7 +19,10 @@ export type RunRecorder = {
 const outcomeOf = (j: BrainJob): BrainRunOutcome | null => {
   switch (j.status) {
     case 'done':
-      return j.result === NOTHING_TO_TIDY ? 'nothing' : 'changed';
+      // A job whose agent had nothing to do changed nothing.
+      return j.result === NOTHING_TO_TIDY || j.result === NOTHING_TO_REEVALUATE
+        ? 'nothing'
+        : 'changed';
     case 'failed':
       return 'failed';
     case 'stopped':

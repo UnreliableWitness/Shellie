@@ -32,6 +32,10 @@ import { opencodeResultWithSession } from './opencodeResult';
 import { acquireLock, releaseLock, writeState } from './state';
 import { brainOpencodePermission } from './templates';
 
+/** A job's result when its agent had nothing to do: a tidy, or any other kind (pictures, settle, write). */
+export const NOTHING_TO_TIDY = 'Nothing to tidy';
+export const NOTHING_TO_REEVALUATE = 'Nothing to re-evaluate';
+
 const MAX_JOBS = 50;
 const JOB_TIMEOUT_MS = 600_000;
 /** A long read is read from many pages and written in one go: it gets twice the time of another job. */
@@ -562,7 +566,7 @@ export class BrainJobRunner {
         if (input === null) {
           // Nothing for the agent to do: nothing changed, so there is nothing to commit.
           job.result =
-            job.kind === 'tidy' ? 'Nothing to tidy' : 'Nothing to re-evaluate';
+            job.kind === 'tidy' ? NOTHING_TO_TIDY : NOTHING_TO_REEVALUATE;
         } else {
           agentRan = true;
           await this.runSkill(
