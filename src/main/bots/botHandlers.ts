@@ -981,6 +981,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           startedAt: at,
           sessionId: null,
           byHand: true,
+          agent: false,
           counts: accept ? { accepted: 1 } : { declined: 1 },
         });
       }

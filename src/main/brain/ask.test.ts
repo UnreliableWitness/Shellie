@@ -548,6 +548,7 @@ describe('BrainAsks run log', () => {
         startedAt: new Date(1000).toISOString(),
         sessionId: 's1',
         byHand: true,
+        agent: true,
         counts: {},
       },
     ]);
@@ -562,6 +563,7 @@ describe('BrainAsks run log', () => {
         outcome: 'failed',
         sessionId: 's0',
         byHand: true,
+        agent: true,
       }),
     ]);
   });
@@ -575,6 +577,8 @@ describe('BrainAsks run log', () => {
         outcome: 'waited',
         sessionId: null,
         byHand: true,
+        // Refused before anything ran.
+        agent: false,
       }),
     ]);
   });
@@ -590,7 +594,11 @@ describe('BrainAsks run log', () => {
     a.stop('t1');
     await p;
     expect(recorded).toEqual([
-      expect.objectContaining({ channel: 'ask', outcome: 'stopped' }),
+      expect.objectContaining({
+        channel: 'ask',
+        outcome: 'stopped',
+        agent: true,
+      }),
     ]);
   });
 

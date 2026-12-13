@@ -1194,6 +1194,19 @@ describe('a model of its own', () => {
     expect(book.background).toBe(true);
     await idle(r, 'b1');
   });
+
+  it('markByHand marks a waiting or running job by hand, never one that ended', async () => {
+    const r = runner();
+    const first = r.enqueue('b1', 'digest');
+    const waiting = r.enqueue('b1', 'tidy');
+    expect(r.markByHand('b1', waiting.id)).toBe(true);
+    expect(waiting.byHand).toBe(true);
+    await idle(r, 'b1');
+    expect(first.status).toBe('done');
+    expect(r.markByHand('b1', first.id)).toBe(false);
+    expect(first.byHand).toBeUndefined();
+    expect(r.markByHand('b1', 'nope')).toBe(false);
+  });
 });
 
 describe('stopJob', () => {

@@ -24,6 +24,7 @@ const run = (
   at: new Date(2026, 11, 13 - daysAgo, 9, 0).toISOString(),
   sessionId: null,
   byHand: false,
+  agent: false,
   counts: {},
 });
 
@@ -149,12 +150,13 @@ describe('BrainRunSchema', () => {
     outcome: 'nothing',
     at: '2026-12-13T09:00:00.000Z',
   };
-  it('fills the defaults', () =>
+  it('fills the defaults; a line written before agent was kept reads as no agent', () =>
     expect(BrainRunSchema.parse(minimal)).toEqual({
       ...minimal,
       startedAt: null,
       sessionId: null,
       byHand: false,
+      agent: false,
       counts: {},
     }));
   it('rejects an unknown channel', () =>

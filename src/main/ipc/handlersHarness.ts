@@ -312,6 +312,7 @@ export async function brainServices() {
       held: () => false,
       release: () => undefined,
       stopJob: () => false,
+      markByHand: () => false,
     },
     ledgerToday: () => ({ tokens: 0, costEur: 0 }),
     userData,

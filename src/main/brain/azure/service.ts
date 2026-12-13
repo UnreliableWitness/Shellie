@@ -263,6 +263,7 @@ export function createBrainAzure(d: BrainAzureDeps) {
       startedAt,
       sessionId: null,
       byHand: by === 'button',
+      agent: false,
       counts,
     });
 

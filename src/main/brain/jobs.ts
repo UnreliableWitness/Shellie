@@ -365,6 +365,23 @@ export class BrainJobRunner {
     return true;
   }
 
+  /**
+   * Marks a waiting or running job by hand (`BrainJob.byHand`): a person asked for a job that was already pending, so
+   * nothing new was queued. False when the job is not waiting or running.
+   */
+  markByHand(brainId: string, jobId: string): boolean {
+    const job = this.lane(brainId).list.find((j) => j.id === jobId);
+    if (
+      !job ||
+      (job.status !== 'queued' &&
+        job.status !== 'paused' &&
+        job.status !== 'running')
+    )
+      return false;
+    job.byHand = true;
+    return true;
+  }
+
   /** Marks a finished job failed with `error` (a job that clashed too often to run again); false when it is not one. */
   fail(brainId: string, jobId: string, error: string): boolean {
     const job = this.lane(brainId).list.find((j) => j.id === jobId);

@@ -882,6 +882,7 @@ describe('BrainSync run log', () => {
         startedAt: expect.any(String),
         sessionId: null,
         byHand: false,
+        agent: false,
         counts: { sent: 2 },
       },
     ]);

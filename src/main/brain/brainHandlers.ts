@@ -226,6 +226,7 @@ export type BrainRunner = Pick<
   | 'held'
   | 'release'
   | 'stopJob'
+  | 'markByHand'
 >;
 
 export type BrainHandlerDeps = {
@@ -574,17 +575,21 @@ export function createBrainHandlers(
   d: BrainHandlerDeps,
 ): Pick<Handlers, BrainChannels> {
   const now = d.now ?? (() => new Date());
-  /** Queues a conflict's settle (the person's decision or Retry: by hand), unless one for it is queued, running or paused already. */
+  /**
+   * Queues a conflict's settle (the person's decision or Retry: by hand), unless one for it is queued, running or
+   * paused already: that one becomes the person's.
+   */
   const queueSettle = (id: string, conflictId: string) => {
     const waiting = d.runner
       .jobs(id)
-      .some(
+      .find(
         (j) =>
           j.kind === 'settle' &&
           j.conflict === conflictId &&
           PENDING.has(j.status),
       );
-    if (!waiting)
+    if (waiting) d.runner.markByHand(id, waiting.id);
+    else
       d.runner.enqueue(id, 'settle', null, {
         conflict: conflictId,
         byHand: true,
@@ -835,6 +840,7 @@ export function createBrainHandlers(
         startedAt,
         sessionId: null,
         byHand,
+        agent: false,
         counts: r?.ok
           ? {
               added: r.added,
@@ -1064,11 +1070,14 @@ export function createBrainHandlers(
         arrange = pages.length > 0 && !(await readBook(b.path, pages));
       }
       // Judged last, in the turn that queues: a book job queued while the reads were in flight is seen.
-      if (
+      const book =
         arrange &&
-        d.runner.jobs(id).some((j) => isBookJob(j) && PENDING.has(j.status))
-      )
+        d.runner.jobs(id).find((j) => isBookJob(j) && PENDING.has(j.status));
+      if (book) {
+        // The book job already waiting becomes the person's.
+        d.runner.markByHand(id, book.id);
         arrange = false;
+      }
       const job = d.runner.enqueue(id, kind, source ?? null, { byHand: true });
       // The book job waits in the background lane, and is still the person's.
       if (arrange)
@@ -1416,8 +1425,10 @@ export function createBrainHandlers(
       }
       const pending = d.runner
         .jobs(id)
-        .some((j) => j.kind === 'tidy' && PENDING.has(j.status));
-      if (!pending) d.runner.enqueue(id, 'tidy', null, { byHand: true });
+        .find((j) => j.kind === 'tidy' && PENDING.has(j.status));
+      // A tidy already waiting (the automatic one) becomes the person's.
+      if (pending) d.runner.markByHand(id, pending.id);
+      else d.runner.enqueue(id, 'tidy', null, { byHand: true });
     },
     'brain:tidyRetry': async (id) => {
       const b = live(id);
@@ -1478,10 +1489,11 @@ export function createBrainHandlers(
         .find(
           (j) => j.kind === 'write' && j.target === t && PENDING.has(j.status),
         );
-      return (
-        waiting ??
-        d.runner.enqueue(id, 'write', null, { target: t, byHand: true })
-      );
+      if (waiting) {
+        d.runner.markByHand(id, waiting.id);
+        return waiting;
+      }
+      return d.runner.enqueue(id, 'write', null, { target: t, byHand: true });
     },
     'brain:search': async (id, query) => searchBrain(brainOf(id).path, query),
     'brain:relevant': async (id, taskId) => {

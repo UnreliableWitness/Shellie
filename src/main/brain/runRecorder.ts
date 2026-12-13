@@ -83,12 +83,14 @@ export function createRunRecorder(d: {
     j: BrainJob,
   ): Pick<
     BrainRun,
-    'brainId' | 'channel' | 'sessionId' | 'byHand' | 'counts'
+    'brainId' | 'channel' | 'sessionId' | 'byHand' | 'agent' | 'counts'
   > => ({
     brainId: j.brainId,
     channel: channelOfJob(j.kind, j.cause === 'refresh'),
     sessionId: j.sessionId,
     byHand: j.byHand === true,
+    // Every job that ends ran (or tried to run) its agent.
+    agent: true,
     counts: {},
   });
 
@@ -117,6 +119,8 @@ export function createRunRecorder(d: {
           ...ofJob(j),
           id: `${j.id}-waited-${day}`,
           outcome: 'waited',
+          // Paused before its agent started.
+          agent: false,
           startedAt: j.startedAt,
           at: t.toISOString(),
         };

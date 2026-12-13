@@ -232,6 +232,7 @@ export class BrainSync {
       startedAt,
       sessionId: null,
       byHand,
+      agent: false,
       counts: failed
         ? {}
         : kind === 'pull'

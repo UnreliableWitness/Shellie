@@ -86,6 +86,7 @@ describe('brain handlers', () => {
   let tasks: Task[];
   let asked: unknown[][];
   let stopped: string[];
+  let marked: string[];
   let h: ReturnType<typeof createBrainHandlers>;
   let deps: BrainHandlerDeps;
 
@@ -127,6 +128,7 @@ describe('brain handlers', () => {
     tasks = [];
     asked = [];
     stopped = [];
+    marked = [];
     deps = {
       brains,
       git,
@@ -144,6 +146,10 @@ describe('brain handlers', () => {
           released.push(id);
         },
         stopJob: (_id, jobId) => jobId === 'j-running',
+        markByHand: (_id, jobId) => {
+          marked.push(jobId);
+          return true;
+        },
       },
       asks: {
         ask: async (...args) => {
@@ -514,6 +520,7 @@ describe('brain handlers', () => {
             startedAt: expect.any(String),
             sessionId: null,
             byHand: true,
+            agent: false,
             counts: { changed: 4, added: 4, removed: 4 },
           },
         ]);
@@ -588,6 +595,7 @@ describe('brain handlers', () => {
             startedAt: expect.any(String),
             sessionId: null,
             byHand: true,
+            agent: false,
             counts: {},
           },
         ]);
@@ -1740,6 +1748,7 @@ describe('brain handlers', () => {
       at: new Date().toISOString(),
       sessionId: null,
       byHand: true,
+      agent: false,
       counts: {},
       ...over,
     });
@@ -1761,7 +1770,12 @@ describe('brain handlers', () => {
       const first = new Date(Date.now() - 60_000).toISOString();
       await log.append(logged(v.id, { id: 'a', at: first }));
       await log.append(
-        logged(v.id, { id: 'b', channel: 'files', sessionId: 's1' }),
+        logged(v.id, {
+          id: 'b',
+          channel: 'files',
+          sessionId: 's1',
+          agent: true,
+        }),
       );
       records = [
         {
@@ -1859,6 +1873,12 @@ describe('brain handlers', () => {
     const v = await h['brain:create'](NEW);
     await h['brain:tidy'](v.id);
     expect(enqueued).toEqual([[v.id, 'tidy', null, { byHand: true }]]);
+    // A tidy already waiting (the automatic one): none is queued, the waiting one becomes the person's.
+    pending = [{ ...job(v.id, 'tidy', null), id: 'auto-tidy' }];
+    await h['brain:tidy'](v.id);
+    expect(enqueued).toHaveLength(1);
+    expect(marked).toEqual(['auto-tidy']);
+    pending = [];
 
     // Skills from before /tidy: updated in the same click.
     await brains.patch(v.id, { templatesVersion: 10 });
@@ -2607,6 +2627,7 @@ describe('brain handlers', () => {
             startedAt: expect.any(String),
             sessionId: null,
             byHand: true,
+            agent: false,
             counts: { added: 1, changed: 0, removed: 0, pictures: 0 },
           },
         ]);

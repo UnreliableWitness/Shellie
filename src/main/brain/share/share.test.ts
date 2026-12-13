@@ -83,6 +83,11 @@ function deps(over: Partial<ShareDeps> = {}): ShareDeps {
       },
       jobs: () => jobs,
       running: () => false,
+      markByHand: (_id, jobId) => {
+        const j = jobs.find((x) => x.id === jobId);
+        if (j) j.byHand = true;
+        return !!j;
+      },
     },
     installId: async () => INSTALL,
     ado: (org, token) => ({

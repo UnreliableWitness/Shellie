@@ -3192,6 +3192,7 @@ describe('the brain side of a dream', () => {
         startedAt: expect.any(String),
         sessionId: null,
         byHand: true,
+        agent: false,
         counts: { added: 1, skipped: 0 },
       },
     ]);

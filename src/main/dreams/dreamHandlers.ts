@@ -1927,6 +1927,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
               startedAt,
               sessionId: null,
               byHand: true,
+              agent: false,
               counts: { added: counts.added, skipped: counts.skipped },
             });
             await closeIfDone(repoId, openResult(repoId), dir);

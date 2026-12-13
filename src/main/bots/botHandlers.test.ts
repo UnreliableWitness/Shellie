@@ -1472,6 +1472,7 @@ describe('the Brain keeper on the screens', () => {
         startedAt: new Date(NOW).toISOString(),
         sessionId: null,
         byHand: true,
+        agent: false,
         counts: { accepted: 1 },
       },
       expect.objectContaining({

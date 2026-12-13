@@ -250,6 +250,8 @@ export class BrainAsks {
         startedAt: new Date(since).toISOString(),
         sessionId,
         byHand: true,
+        // Refused at the budget, the agent never started.
+        agent: outcome !== 'waited',
         counts: {},
       });
     if (d.tokensToday(brainId) >= d.cap(brainId)) {

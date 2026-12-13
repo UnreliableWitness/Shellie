@@ -63,6 +63,7 @@ describe('createRunRecorder', () => {
           at: '2026-12-13T11:59:00.000Z',
           sessionId: 'sess-1',
           byHand: false,
+          agent: true,
           counts: {},
         },
       ]);
@@ -123,7 +124,11 @@ describe('createRunRecorder', () => {
     runs.job(j);
     const read = await log.read('b');
     expect(read).toHaveLength(1);
-    expect(read[0]).toMatchObject({ id: 'b:job-1:1', outcome: 'failed' });
+    expect(read[0]).toMatchObject({
+      id: 'b:job-1:1',
+      outcome: 'failed',
+      agent: true,
+    });
   });
 
   it('waited is logged once per job per day however often the queue is pumped', async () => {
@@ -151,6 +156,8 @@ describe('createRunRecorder', () => {
         at: NOW.toISOString(),
         sessionId: null,
         byHand: false,
+        // A job paused at the budget ran no agent.
+        agent: false,
         counts: {},
       },
     ]);
@@ -174,6 +181,7 @@ describe('createRunRecorder', () => {
       startedAt: null,
       sessionId: null,
       byHand: true,
+      agent: false,
       counts: { pages: 3 },
     });
     runs.record({
@@ -184,6 +192,7 @@ describe('createRunRecorder', () => {
       startedAt: null,
       sessionId: null,
       byHand: false,
+      agent: false,
       counts: {},
       at: '2026-12-13T10:00:00.000Z',
     });
@@ -208,6 +217,7 @@ describe('createRunRecorder', () => {
       startedAt: null,
       sessionId: null,
       byHand: true,
+      agent: false,
       counts: {},
     });
     expect(append).not.toHaveBeenCalled();
@@ -256,6 +266,7 @@ describe('createRunRecorder', () => {
         startedAt: null,
         sessionId: null,
         byHand: false,
+        agent: false,
         counts: {},
       }),
     ).not.toThrow();

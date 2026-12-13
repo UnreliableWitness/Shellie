@@ -36,6 +36,7 @@ const run = (id: string, over: Partial<BrainRun> = {}): BrainRun => ({
   at: iso(T0 + 5 * MIN),
   sessionId: null,
   byHand: false,
+  agent: true,
   counts: {},
   ...over,
 });
@@ -139,12 +140,20 @@ describe('withTokens', () => {
     expect(out[0].costEur).toBe(0);
   });
 
-  it('a run with no agent never takes records by time, even with a start: the job beside it gets them', () => {
+  it('a run with no agent never takes records, by time or by session, whatever its channel: the job beside it gets them', () => {
     const job = run('job', { startedAt: iso(T0), at: iso(T0 + 5 * MIN) });
-    const noAgent = ['wiki', 'azure', 'team', 'keeper', 'dreams'] as const;
+    const noAgent = [
+      'wiki',
+      'azure',
+      'team',
+      'keeper',
+      'dreams',
+      'files',
+    ] as const;
     const others = noAgent.map((channel) =>
       run(channel, {
         channel,
+        agent: false,
         // Started after the job, so it would win a shared record by the window rule.
         startedAt: iso(T0 + MIN),
         at: iso(T0 + 4 * MIN),
@@ -156,7 +165,35 @@ describe('withTokens', () => {
       noSession,
     );
     expect(out[0].tokens).toBe(2 * PER);
-    expect(out.slice(1).map((r) => r.tokens)).toEqual([0, 0, 0, 0, 0]);
+    expect(out.slice(1).map((r) => r.tokens)).toEqual([0, 0, 0, 0, 0, 0]);
+    const bySession = withTokens(
+      [run('wiki', { channel: 'wiki', agent: false, sessionId: 's1' })],
+      [rec('a', T0)],
+      () => 's1',
+    );
+    expect(bySession[0].tokens).toBe(0);
+  });
+
+  it("a refresh's sync that failed with no session takes the records of its window; the refresh line before it gets 0", () => {
+    const refresh = run('refresh', {
+      channel: 'wiki',
+      agent: false,
+      startedAt: iso(T0),
+      at: iso(T0 + 2 * MIN),
+    });
+    // The sync the refresh queued, an agent job logged on the wiki; it failed, so it has no session.
+    const sync = run('sync', {
+      channel: 'wiki',
+      outcome: 'failed',
+      startedAt: iso(T0 + 2 * MIN),
+      at: iso(T0 + 9 * MIN),
+    });
+    const out = withTokens(
+      [refresh, sync],
+      [rec('a', T0 + 3 * MIN), rec('b', T0 + 8 * MIN)],
+      noSession,
+    );
+    expect(out.map((r) => r.tokens)).toEqual([0, 2 * PER]);
   });
 
   it('a waited run never gets tokens, by window or by session; an Ask that ran does', () => {
@@ -203,11 +240,13 @@ describe('withTokens', () => {
         run('job', { startedAt: iso(T0), at: iso(T0 + 5 * MIN) }),
         run('wiki', {
           channel: 'wiki',
+          agent: false,
           startedAt: iso(T0 + MIN),
           at: iso(T0 + 31 * MIN),
         }),
         run('team', {
           channel: 'team',
+          agent: false,
           startedAt: iso(T0 + 29 * MIN),
           at: iso(T0 + 31 * MIN),
         }),
