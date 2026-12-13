@@ -121,6 +121,10 @@ import type { Rasterize } from './convert';
 import { SCRUB_MIN_LENGTH, scrubBrain } from './scrub';
 import { secretValues } from './secrets';
 import { addSource, countSources, listSources, removeSource } from './sources';
+import { recordRun, type RunRecorder } from './runRecorder';
+import type { RunLog } from './runLog';
+import { withTokens } from './runTokens';
+import type { CostRecord } from '../../shared/ledger';
 import { acquireLock, readState, releaseLock } from './state';
 import { TEMPLATES_VERSION } from './templates';
 import { rootGitItemPath, wikiPageUrl } from './wikiAccess';
@@ -163,6 +167,7 @@ type BrainChannels =
   | 'brain:share'
   | 'brain:joinLink'
   | 'brain:activity'
+  | 'brain:runs'
   | 'brain:stopSharing'
   | 'brain:leave'
   | 'brain:handOver'
@@ -221,6 +226,7 @@ export type BrainRunner = Pick<
   | 'held'
   | 'release'
   | 'stopJob'
+  | 'markByHand'
 >;
 
 export type BrainHandlerDeps = {
@@ -267,6 +273,15 @@ export type BrainHandlerDeps = {
   azure?: BrainAzure;
   /** Keeps shared brains in step with their server (BrainSync); absent in tests that do not share. */
   sync?: Pick<BrainSync, 'pull' | 'push' | 'squashUnsent'>;
+  /** The brain's run log (createRunRecorder); absent in tests that log no runs. */
+  runs?: Pick<RunRecorder, 'record'>;
+  /** The run log's files, read for `brain:runs` and removed with the brain; absent in tests that read no runs. */
+  runLog?: Pick<RunLog, 'read' | 'remove'>;
+  /** The ledger's records once loaded, and a record's session (LedgerService.lookup); absent: runs cost nothing. */
+  runLedger?: () => Promise<{
+    records: Iterable<CostRecord>;
+    sessionOf: (recordId: string) => string | null;
+  }>;
   /** Creates the repo a brain is shared to, and reads one to join; tests pass a fake (default: AdoClient). */
   ado?: (
     organizationUrl: string,
@@ -560,26 +575,37 @@ export function createBrainHandlers(
   d: BrainHandlerDeps,
 ): Pick<Handlers, BrainChannels> {
   const now = d.now ?? (() => new Date());
-  /** Queues a conflict's settle, unless one for it is queued, running or paused already. */
+  /**
+   * Queues a conflict's settle (the person's decision or Retry: by hand), unless one for it is queued, running or
+   * paused already: that one becomes the person's.
+   */
   const queueSettle = (id: string, conflictId: string) => {
     const waiting = d.runner
       .jobs(id)
-      .some(
+      .find(
         (j) =>
           j.kind === 'settle' &&
           j.conflict === conflictId &&
           PENDING.has(j.status),
       );
-    if (!waiting)
-      d.runner.enqueue(id, 'settle', null, { conflict: conflictId });
+    if (waiting) d.runner.markByHand(id, waiting.id);
+    else
+      d.runner.enqueue(id, 'settle', null, {
+        conflict: conflictId,
+        byHand: true,
+      });
   };
-  /** Queues a capture on the model asked for (Capture with), checked before anything is written; none is the brain's. */
+  /**
+   * Queues a capture the person asked for (by hand), on the model asked for (Capture with), checked before anything
+   * is written; none is the brain's.
+   */
   const captureWith = (model: string | undefined) => {
     const m = model ? checkModel(model) : null;
     return (id: string, source: string) =>
-      m
-        ? d.runner.enqueue(id, 'capture', source, { model: m })
-        : d.runner.enqueue(id, 'capture', source);
+      d.runner.enqueue(id, 'capture', source, {
+        ...(m && { model: m }),
+        byHand: true,
+      });
   };
   const changed = (brainId: string) =>
     d.broadcast('brain:changed', { brainId });
@@ -601,6 +627,8 @@ export function createBrainHandlers(
     // Queued jobs of the brain stay in the runner; they fail on the missing folder or brain.
     await d.brains.remove(id);
     forgetBrainActivity(b.path);
+    // Archiving keeps the log; only a brain gone from this computer loses it.
+    await d.runLog?.remove(id);
     if (deleteFolder) await fs.rm(b.path, { recursive: true, force: true });
     d.event('brain.deleted', { folder: deleteFolder });
     changed(id);
@@ -788,15 +816,43 @@ export function createBrainHandlers(
   };
   // One refresh per brain at a time (the button and the scheduler share it).
   const refreshing = new Map<string, Promise<RefreshResult>>();
-  const refresh = async (id: string): Promise<RefreshResult> => {
+  /** `byHand`: the Refresh button, not the scheduler or a task being set up. */
+  const refresh = async (
+    id: string,
+    byHand = false,
+  ): Promise<RefreshResult> => {
     const b = brainOf(id);
     // An archived brain's mirror stays as it is; the scheduler skips it, a click gets the answer.
     if (b.archived) return { ok: false, message: ARCHIVED };
+    const startedAt = now().toISOString();
+    // A brain with no wiki chosen has no wiki runs: the page shows it as not set up.
+    const logRun = (r: RefreshResult | null) =>
+      b.wiki &&
+      recordRun(d.runs, {
+        brainId: id,
+        channel: 'wiki',
+        outcome: !r?.ok
+          ? 'failed'
+          : r.added + r.changed + r.removed > 0
+            ? 'changed'
+            : 'nothing',
+        startedAt,
+        byHand,
+        counts: r?.ok
+          ? {
+              added: r.added,
+              changed: r.changed,
+              removed: r.removed,
+              pictures: r.attachments,
+            }
+          : {},
+      });
     // The mirror commits in the brain folder: never while a job runs there (the runner retries its lock).
     let locked: boolean;
     try {
       locked = await acquireLock(b.path);
     } catch (e) {
+      logRun(null);
       return { ok: false, message: errorMessage(e) };
     }
     if (!locked) return { ok: false, message: BUSY };
@@ -804,9 +860,13 @@ export function createBrainHandlers(
     let r: RefreshResult;
     try {
       r = await mirror(b);
+    } catch (e) {
+      logRun(null);
+      throw e;
     } finally {
       await releaseLock(b.path).catch(() => undefined);
     }
+    logRun(r);
     d.event('brain.refresh', {
       outcome: r.ok ? 'ok' : 'failed',
       pages: pagesBucket(r.ok ? r.pages : 0),
@@ -821,7 +881,8 @@ export function createBrainHandlers(
         b.options.syncAfterRefresh &&
         r.added + r.changed + r.removed > 0
       )
-        d.runner.enqueue(id, 'sync');
+        // Marked as the refresh's, so the run log shows it on the wiki.
+        d.runner.enqueue(id, 'sync', null, { cause: 'refresh' });
       // New or changed pictures: one re-evaluation of the mirror, which checks for gaps when it starts.
       if (automatic && r.attachments > 0 && picturesReady(b))
         d.runner.enqueue(id, 'pictures', MIRROR_SOURCE);
@@ -969,10 +1030,12 @@ export function createBrainHandlers(
       changed(id);
       return r;
     },
-    'brain:refresh': (id) => {
+    'brain:refresh': (id, background) => {
       const pending = refreshing.get(id);
       if (pending) return pending;
-      const p = refresh(id).finally(() => refreshing.delete(id));
+      const p = refresh(id, background !== true).finally(() =>
+        refreshing.delete(id),
+      );
       refreshing.set(id, p);
       return p;
     },
@@ -1004,13 +1067,18 @@ export function createBrainHandlers(
         arrange = pages.length > 0 && !(await readBook(b.path, pages));
       }
       // Judged last, in the turn that queues: a book job queued while the reads were in flight is seen.
-      if (
+      const book =
         arrange &&
-        d.runner.jobs(id).some((j) => isBookJob(j) && PENDING.has(j.status))
-      )
+        d.runner.jobs(id).find((j) => isBookJob(j) && PENDING.has(j.status));
+      if (book) {
+        // The book job already waiting becomes the person's.
+        d.runner.markByHand(id, book.id);
         arrange = false;
-      const job = d.runner.enqueue(id, kind, source ?? null);
-      if (arrange) d.runner.enqueue(id, 'sync', null, { background: true });
+      }
+      const job = d.runner.enqueue(id, kind, source ?? null, { byHand: true });
+      // The book job waits in the background lane, and is still the person's.
+      if (arrange)
+        d.runner.enqueue(id, 'sync', null, { background: true, byHand: true });
       return job;
     },
     'brain:conflicts': async (id) => {
@@ -1150,8 +1218,9 @@ export function createBrainHandlers(
     },
     'brain:syncNow': async (id) => {
       if (!live(id).sharing || !d.sync) return;
-      await d.sync.pull(id);
-      await d.sync.push(id);
+      // The person's Sync now: both are logged by hand.
+      await d.sync.pull(id, { byHand: true });
+      await d.sync.push(id, { byHand: true });
     },
     'brain:share': async (input) => {
       // Only the three fixed homes reach telemetry, whatever the window sent.
@@ -1184,6 +1253,25 @@ export function createBrainHandlers(
       return brainActivity(d.git, b.path, {
         installId: b.sharing ? await myInstall() : null,
       });
+    },
+    'brain:runs': async (id) => {
+      brainOf(id);
+      // The log read and the ledger's readiness, together.
+      const [logged = [], ledger] = await Promise.all([
+        d.runLog?.read(id),
+        d.runLedger?.(),
+      ]);
+      // By end time: a rewritten line (a job turned failed) sits at the end of the file.
+      const byEnd = logged
+        .map((r) => ({ r, t: Date.parse(r.at) }))
+        .sort((a, b) => a.t - b.t)
+        .map((x) => x.r);
+      const runs = withTokens(
+        byEnd,
+        ledger?.records ?? [],
+        ledger?.sessionOf ?? (() => null),
+      );
+      return { since: runs[0]?.at ?? null, runs };
     },
     'brain:stopSharing': async (id) => {
       brainOf(id);
@@ -1275,7 +1363,7 @@ export function createBrainHandlers(
       d.runner.dropQueued(id, source);
       await removeSource(d.git, b.path, source);
       // Its claims come out of the pages; the Health check lists any link left to it meanwhile.
-      d.runner.enqueue(id, 'retract', source);
+      d.runner.enqueue(id, 'retract', source, { byHand: true });
       changed(id);
     },
     'brain:scrub': async (id, value) => {
@@ -1337,8 +1425,10 @@ export function createBrainHandlers(
       }
       const pending = d.runner
         .jobs(id)
-        .some((j) => j.kind === 'tidy' && PENDING.has(j.status));
-      if (!pending) d.runner.enqueue(id, 'tidy', null);
+        .find((j) => j.kind === 'tidy' && PENDING.has(j.status));
+      // A tidy already waiting (the automatic one) becomes the person's.
+      if (pending) d.runner.markByHand(id, pending.id);
+      else d.runner.enqueue(id, 'tidy', null, { byHand: true });
     },
     'brain:tidyRetry': async (id) => {
       const b = live(id);
@@ -1399,7 +1489,11 @@ export function createBrainHandlers(
         .find(
           (j) => j.kind === 'write' && j.target === t && PENDING.has(j.status),
         );
-      return waiting ?? d.runner.enqueue(id, 'write', null, { target: t });
+      if (waiting) {
+        d.runner.markByHand(id, waiting.id);
+        return waiting;
+      }
+      return d.runner.enqueue(id, 'write', null, { target: t, byHand: true });
     },
     'brain:search': async (id, query) => searchBrain(brainOf(id).path, query),
     'brain:relevant': async (id, taskId) => {

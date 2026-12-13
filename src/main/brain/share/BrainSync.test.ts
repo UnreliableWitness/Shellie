@@ -7,6 +7,7 @@ import {
   type BrainJob,
   type BrainJobKind,
 } from '../../../shared/brain';
+import type { RunInput } from '../runRecorder';
 import { GitAuthError, GitClient } from '../../services/GitClient';
 import { BrainStore } from '../BrainStore';
 import { commitJobOutput, OUTSIDE_EDIT_MESSAGE } from '../brainHandlers';
@@ -288,6 +289,27 @@ describe('BrainSync', () => {
       ['capture', 'sources/a.md', { front: true, replays: 1 }],
     ]);
     expect(await serverHead()).toBe(await head(a));
+  });
+
+  it('a job queued again after a clash keeps who queued it and why', async () => {
+    fake.ran('capture', 'sources/a.md', 0).byHand = true;
+    fake.ran('sync', null, 0).cause = 'refresh';
+    await write(a, 'wiki/x.md', PAGE('TWO by A'));
+    await commit(a, 'Brain: capture sources/a.md');
+    await write(a, 'wiki/y.md', PAGE('Y by A'));
+    await commit(a, 'Brain: sync');
+    await write(b, 'wiki/x.md', PAGE('TWO by B'));
+    await write(b, 'wiki/y.md', PAGE('Y by B'));
+    await commit(b, 'Brain: capture sources/b.md');
+    await pushB();
+    await sync().push('a');
+    expect(fake.queued).toEqual(
+      expect.arrayContaining([
+        ['capture', 'sources/a.md', { front: true, replays: 1, byHand: true }],
+        ['sync', null, { front: true, replays: 1, cause: 'refresh' }],
+      ]),
+    );
+    expect(fake.queued).toHaveLength(2);
   });
 
   it('queues a clashing write again by its target', async () => {
@@ -828,5 +850,148 @@ describe('BrainSync telemetry', () => {
       ['brain.sync', { outcome: 'unreachable', replays: 0 }],
       ['brain.sync', { outcome: 'unauthorized', replays: 0 }],
     ]);
+  });
+});
+
+describe('BrainSync run log', () => {
+  let recorded: RunInput[];
+  const logged = (
+    over: Partial<ConstructorParameters<typeof BrainSync>[0]> = {},
+  ) => sync({ runs: { record: (r) => recorded.push(r) }, ...over });
+  beforeEach(() => {
+    recorded = [];
+  });
+
+  it('logs a push that sent commits as a team run, with how many it sent', async () => {
+    const s = logged();
+    // The first pull commits the clone's outside edits; that commit goes out with the next push.
+    await s.pull('a');
+    await s.push('a');
+    recorded = [];
+    await write(a, 'sources/n.md', 'a note\n');
+    await commit(a, 'Brain: add source n.md');
+    await write(a, 'sources/m.md', 'another\n');
+    await commit(a, 'Brain: add source m.md');
+    await s.push('a');
+    expect(recorded).toEqual([
+      {
+        brainId: 'a',
+        channel: 'team',
+        outcome: 'changed',
+        startedAt: expect.any(String),
+        byHand: false,
+        counts: { sent: 2 },
+      },
+    ]);
+  });
+
+  it('logs a pull that brought commits in', async () => {
+    await write(b, 'wiki/x.md', PAGE('TWO by B'));
+    await commit(b, 'Brain: capture sources/b.md');
+    await pushB();
+    await logged().pull('a');
+    expect(recorded).toEqual([
+      expect.objectContaining({
+        channel: 'team',
+        outcome: 'changed',
+        byHand: false,
+        counts: { received: 1 },
+      }),
+    ]);
+  });
+
+  it('a pull and a push started by hand (Sync now) are logged by hand', async () => {
+    const s = logged();
+    await write(b, 'wiki/x.md', PAGE('TWO by B'));
+    await commit(b, 'Brain: capture sources/b.md');
+    await pushB();
+    await s.pull('a', { byHand: true });
+    await write(a, 'sources/n.md', 'a note\n');
+    await commit(a, 'Brain: add source n.md');
+    await s.push('a', { byHand: true });
+    expect(recorded.map((r) => [r.counts, r.byHand])).toEqual([
+      [{ received: 1 }, true],
+      [expect.objectContaining({ sent: expect.any(Number) }), true],
+    ]);
+  });
+
+  it('a pull or push with nothing new records nothing', async () => {
+    const s = logged();
+    await s.pull('a');
+    await s.push('a');
+    recorded = [];
+    await s.pull('a');
+    await s.push('a');
+    expect(recorded).toEqual([]);
+  });
+
+  it('logs a pull and a push that failed', async () => {
+    await write(a, 'sources/n.md', 'a note\n');
+    await commit(a, 'Brain: add source n.md');
+    const away = `${server}-away`;
+    await fs.rename(server, away);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await logged().pull('a');
+    await logged().push('a');
+    error.mockRestore();
+    await fs.rename(away, server);
+    expect(recorded).toEqual([
+      expect.objectContaining({
+        channel: 'team',
+        outcome: 'failed',
+        counts: {},
+      }),
+      expect.objectContaining({
+        channel: 'team',
+        outcome: 'failed',
+        counts: {},
+      }),
+    ]);
+  });
+
+  it('logs a failing sync at most once per brain, day and direction, with a stable id', async () => {
+    let clock = new Date(2026, 11, 13, 9, 0);
+    const s = logged({ now: () => clock });
+    await write(a, 'sources/n.md', 'a note\n');
+    await commit(a, 'Brain: add source n.md');
+    const away = `${server}-away`;
+    await fs.rename(server, away);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await s.pull('a');
+    await s.push('a');
+    clock = new Date(2026, 11, 13, 9, 15);
+    await s.pull('a');
+    await s.push('a');
+    // A good pull in between does not start the day again.
+    await fs.rename(away, server);
+    await s.pull('a');
+    await fs.rename(server, away);
+    await s.pull('a');
+    clock = new Date(2026, 11, 14, 9, 0);
+    await s.pull('a');
+    error.mockRestore();
+    await fs.rename(away, server);
+    const failed = recorded.filter((r) => r.outcome === 'failed');
+    expect(failed.map((r) => r.id)).toEqual([
+      'team-pull-failed-a-2026-12-13',
+      'team-push-failed-a-2026-12-13',
+      'team-pull-failed-a-2026-12-14',
+    ]);
+  });
+
+  it('a record that throws does not fail the sync', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await write(a, 'sources/n.md', 'a note\n');
+    await commit(a, 'Brain: add source n.md');
+    await logged({
+      runs: {
+        record: () => {
+          throw new Error('disk full');
+        },
+      },
+    }).push('a');
+    expect(sharing()?.lastPushAt).not.toBeNull();
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
   });
 });

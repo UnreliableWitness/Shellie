@@ -57,6 +57,8 @@ import { createReadsHooks } from './main/brain/readsHooks';
 import { saveConflicts } from './main/brain/conflicts';
 import { createSettleHooks } from './main/brain/settleHooks';
 import { createTidyHooks } from './main/brain/tidyHooks';
+import { RunLog } from './main/brain/runLog';
+import { createRunRecorder } from './main/brain/runRecorder';
 import { saveTidy } from './main/brain/tidy';
 import { createPictureHooks } from './main/brain/pictures';
 import { BrainHomeStore } from './main/brain/share/BrainHomeStore';
@@ -1382,6 +1384,13 @@ async function boot(): Promise<void> {
       git,
       tokensToday: (id) => brainToday(id).tokens,
     });
+    // The brain's run log, in Shellie's data folder (never the brain's, so it makes no commit).
+    const runLog = new RunLog({ dir: path.join(userData, 'brain-runs') });
+    // A run of a brain no longer in the store is dropped: a deleted brain's log does not come back.
+    const brainRuns = createRunRecorder({
+      log: runLog,
+      known: (id) => brains.get(id) !== undefined,
+    });
     // Shared brains: pull before each job and every 15 minutes, push after each brain commit.
     const installIdHere = await getInstallId(userData);
     const brainSync = new BrainSync({
@@ -1397,6 +1406,7 @@ async function boot(): Promise<void> {
       signInEnded: (brain) =>
         signInEnded({ store: githubStore, api: githubCalls }, brain),
       event: (name, props) => telemetry.event(name, props),
+      runs: brainRuns,
     });
     const stopSyncListener = onBrainGitIdle((dir) => brainSync.afterGit(dir));
     // What a job and a question from a task share: how the brain's agent is run, and when it may not be.
@@ -1450,6 +1460,7 @@ async function boot(): Promise<void> {
         brainCostSince(ledgerStore.values(), id, since),
       snapshot: async (dir) =>
         `${await git.run(dir, ['rev-parse', 'HEAD'])}\n${await git.run(dir, ['status', '--porcelain'])}`,
+      runs: brainRuns,
     });
     const brainRunner = new BrainJobRunner({
       ...brainRunDeps,
@@ -1477,6 +1488,7 @@ async function boot(): Promise<void> {
               ? tidyHooks.promptFor(j)
               : pictureHooks.promptFor(j),
       afterJob: (j) => {
+        brainRuns.job(j);
         pictureHooks.afterJob(j);
         bookHooks.afterJob(j);
         readsHooks.afterJob(j);
@@ -1488,6 +1500,9 @@ async function boot(): Promise<void> {
           .catch((err) => console.error('[brain] tidy record', err));
         runnerEvents.ended(j);
       },
+      waited: (j) => brainRuns.waited(j),
+      // A finished job failed by the shared-brain sync (it clashed too often): its run ends failed.
+      failedAfter: (j) => brainRuns.job(j),
       onChange: (brainId, jobs) => {
         brainJobEvents(jobs);
         runnerEvents.changed(brainId);
@@ -1601,6 +1616,7 @@ async function boot(): Promise<void> {
     // Dreams' IPC: reads answer at once; changes to the dream store wait for the scheduler (the store loads with it).
     const dreamApi = createDreamHandlers({
       brainOf: dreamBrainOf,
+      runs: brainRuns,
       settings,
       store: dreamStore,
       scheduler: () => dreams,
@@ -1656,6 +1672,7 @@ async function boot(): Promise<void> {
     const botUsage = botUse.usage;
     const botApi = createBotHandlers({
       store: botStore,
+      runs: brainRuns,
       settings,
       bots: () => bots,
       drafts: createDraftStore(botsDirOf(userData)),
@@ -1716,6 +1733,7 @@ async function boot(): Promise<void> {
       progress: (id, progress) =>
         broadcast('brain:azure:progress', { id, progress }),
       event: (name, props) => telemetry.event(name, props),
+      runs: brainRuns,
     });
     /** The tasks as the last `tasks:changed` left them, to tell which repos' tasks changed. */
     const tasksSeen: Parameters<typeof changedTaskRepos>[0] = new Map();
@@ -1745,6 +1763,8 @@ async function boot(): Promise<void> {
         asks: brainAsks,
         askThreads,
         azure: brainAzure,
+        runs: brainRuns,
+        runLog,
         ledgerToday: brainToday,
         userData,
         installId: installIdHere,
@@ -2166,7 +2186,7 @@ async function boot(): Promise<void> {
       stopBrainSync = brainSync.start();
       stopBrainScheduler = startBrainScheduler({
         brains: () => brains.list(),
-        refresh: (id) => handlers['brain:refresh'](id),
+        refresh: (id) => handlers['brain:refresh'](id, true),
         digest: (id) => {
           brainRunner.enqueue(id, 'digest');
           const at = new Date();

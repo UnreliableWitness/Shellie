@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { updateConflicts } from './conflicts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RunInput } from './runRecorder';
+import type { BrainRun } from '../../shared/brainRuns';
 import type {
   AdoWikiPage,
   BrainJob,
@@ -44,6 +46,8 @@ import { NEWER_SHELLIE } from '../../shared/brainShare';
 import { SHARED_FACTS_MESSAGE } from './brainCommits';
 import { createBrainAzure, type BrainAzureDeps } from './azure/service';
 import type { AzureReadResult } from '../../shared/brainAzure';
+import { RunLog } from './runLog';
+import type { CostRecord } from '../../shared/ledger';
 
 const NEW = {
   name: 'Acme',
@@ -71,7 +75,7 @@ describe('brain handlers', () => {
     string,
     BrainJobKind,
     string | null,
-    { background?: boolean; target?: string }?,
+    { background?: boolean; target?: string; byHand?: boolean }?,
   ][];
   let pending: BrainJob[];
   let released: string[];
@@ -83,6 +87,7 @@ describe('brain handlers', () => {
   let tasks: Task[];
   let asked: unknown[][];
   let stopped: string[];
+  let marked: string[];
   let h: ReturnType<typeof createBrainHandlers>;
   let deps: BrainHandlerDeps;
 
@@ -124,6 +129,7 @@ describe('brain handlers', () => {
     tasks = [];
     asked = [];
     stopped = [];
+    marked = [];
     deps = {
       brains,
       git,
@@ -141,6 +147,10 @@ describe('brain handlers', () => {
           released.push(id);
         },
         stopJob: (_id, jobId) => jobId === 'j-running',
+        markByHand: (_id, jobId) => {
+          marked.push(jobId);
+          return true;
+        },
       },
       asks: {
         ask: async (...args) => {
@@ -468,6 +478,160 @@ describe('brain handlers', () => {
       ]);
     });
 
+    describe('run log', () => {
+      const withRuns = (
+        read: BrainAzureDeps['read'],
+        record: (run: RunInput) => void,
+      ) =>
+        createBrainAzure({
+          brains,
+          git,
+          run: async () => ({ code: 0, stdout: '{}', stderr: '' }),
+          read,
+          jobRunning: () => false,
+          changed: () => undefined,
+          progress: () => undefined,
+          event: deps.event,
+          runs: { record },
+        });
+      const two: AzureReadResult = {
+        ...result,
+        committed: true,
+        environments: [
+          result.environments[0],
+          { ...result.environments[0], name: 'qa', changed: 3, removed: 4 },
+        ],
+      };
+
+      it('logs a read that committed as an azure run by hand, its counts summed, once per read', async () => {
+        const recorded: RunInput[] = [];
+        const svc = withRuns(
+          vi.fn(async () => two),
+          (r) => recorded.push(r),
+        );
+        const v = await h['brain:create'](NEW);
+        await svc.save(v.id, { environments: [env] });
+        await svc.read(v.id);
+        expect(recorded).toEqual([
+          {
+            id: 'azure-2026-12-12T09:00:00.000Z',
+            brainId: v.id,
+            channel: 'azure',
+            outcome: 'changed',
+            startedAt: expect.any(String),
+            byHand: true,
+            counts: { changed: 4, added: 4, removed: 4 },
+          },
+        ]);
+      });
+
+      it('logs a daily read that committed nothing as nothing, not by hand', async () => {
+        const recorded: RunInput[] = [];
+        const svc = withRuns(
+          vi.fn(async () => result),
+          (r) => recorded.push(r),
+        );
+        const v = await h['brain:create'](NEW);
+        await svc.save(v.id, { environments: [env] });
+        await svc.pass(v.id);
+        expect(recorded).toEqual([
+          expect.objectContaining({
+            channel: 'azure',
+            outcome: 'nothing',
+            byHand: false,
+          }),
+        ]);
+      });
+
+      it('logs a failed read as failed', async () => {
+        const recorded: RunInput[] = [];
+        const svc = withRuns(
+          vi.fn(async () => {
+            throw new Error('az broke');
+          }),
+          (r) => recorded.push(r),
+        );
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const v = await h['brain:create'](NEW);
+        await svc.save(v.id, { environments: [env] });
+        await svc.read(v.id);
+        error.mockRestore();
+        expect(recorded).toEqual([
+          expect.objectContaining({
+            channel: 'azure',
+            outcome: 'failed',
+            counts: { changed: 0, added: 0, removed: 0 },
+          }),
+        ]);
+      });
+
+      it('logs a read the person stopped as stopped, by hand as it was started', async () => {
+        const recorded: RunInput[] = [];
+        const read = vi.fn(
+          (o: Parameters<NonNullable<BrainAzureDeps['read']>>[0]) =>
+            new Promise<AzureReadResult>((_r, reject) =>
+              o.signal?.addEventListener('abort', () =>
+                reject(new Error('aborted')),
+              ),
+            ),
+        );
+        const svc = withRuns(read, (r) => recorded.push(r));
+        const v = await h['brain:create'](NEW);
+        await svc.save(v.id, { environments: [env] });
+        const p = svc.read(v.id);
+        await vi.waitFor(() => expect(read).toHaveBeenCalled());
+        svc.stop(v.id);
+        const out = await p;
+        // Stopped before it started reading: a run too, not by the scheduler.
+        const early = svc.pass(v.id);
+        expect(await early).toBeNull();
+        expect(recorded).toEqual([
+          {
+            id: `azure-${out.at}`,
+            brainId: v.id,
+            channel: 'azure',
+            outcome: 'stopped',
+            startedAt: expect.any(String),
+            byHand: true,
+            counts: {},
+          },
+        ]);
+      });
+
+      it('logs a read stopped while its config was read as stopped', async () => {
+        const recorded: RunInput[] = [];
+        const svc = withRuns(vi.fn(), (r) => recorded.push(r));
+        const v = await h['brain:create'](NEW);
+        await svc.save(v.id, { environments: [env] });
+        const p = svc.read(v.id);
+        svc.stop(v.id);
+        await p;
+        expect(recorded).toEqual([
+          expect.objectContaining({
+            channel: 'azure',
+            outcome: 'stopped',
+            byHand: true,
+          }),
+        ]);
+      });
+
+      it('a record that throws does not fail the read', async () => {
+        const svc = withRuns(
+          vi.fn(async () => result),
+          () => {
+            throw new Error('disk full');
+          },
+        );
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const v = await h['brain:create'](NEW);
+        await svc.save(v.id, { environments: [env] });
+        expect(await svc.read(v.id)).toMatchObject({ ok: true });
+        expect(brains.get(v.id)?.azureLast).not.toBeNull();
+        expect(error).toHaveBeenCalled();
+        error.mockRestore();
+      });
+    });
+
     it('refuses a read without environments', async () => {
       const read = vi.fn();
       const ha = azure(read);
@@ -553,11 +717,11 @@ describe('brain handlers', () => {
     const hs = createBrainHandlers({
       ...deps,
       sync: {
-        pull: async (id) => {
-          calls.push(`pull ${id}`);
+        pull: async (id, o) => {
+          calls.push(`pull ${id}${o?.byHand ? ' by hand' : ''}`);
         },
-        push: async (id) => {
-          calls.push(`push ${id}`);
+        push: async (id, o) => {
+          calls.push(`push ${id}${o?.byHand ? ' by hand' : ''}`);
         },
         squashUnsent: async (id) => {
           calls.push(`squash ${id}`);
@@ -584,7 +748,8 @@ describe('brain handlers', () => {
       },
     });
     await hs['brain:syncNow'](v.id);
-    expect(calls).toEqual([`pull ${v.id}`, `push ${v.id}`]);
+    // Sync now is the person's: its pull and push are logged by hand.
+    expect(calls).toEqual([`pull ${v.id} by hand`, `push ${v.id} by hand`]);
     // A scrub of a brain whose push is held folds the unsent commits, then sends.
     calls.length = 0;
     await hs['brain:scrub'](v.id, 'not-in-this-brain-1234');
@@ -663,6 +828,8 @@ describe('brain handlers', () => {
     expect([id, kind]).toEqual([v.id, 'capture']);
     expect(source).toMatch(/^sources\/.+\.md$/);
     expect(source).toBe(r.ok ? r.path : null);
+    // The person added it: the capture is by hand.
+    expect(enqueued[0][3]).toEqual({ byHand: true });
     expect(broadcasts).toContainEqual(['brain:changed', { brainId: v.id }]);
     expect(events).toContainEqual([
       'brain.source.added',
@@ -736,10 +903,15 @@ describe('brain handlers', () => {
     await h['brain:run'](v.id, 'capture', t.path, 'anthropic/claude-opus');
     await h['brain:run'](v.id, 'lint', undefined, 'opus');
     expect(enqueued).toEqual([
-      [v.id, 'capture', t.path, { model: 'opus' }],
-      [v.id, 'capture', f.path, { model: 'haiku' }],
-      [v.id, 'capture', t.path, { model: 'anthropic/claude-opus' }],
-      [v.id, 'lint', null],
+      [v.id, 'capture', t.path, { model: 'opus', byHand: true }],
+      [v.id, 'capture', f.path, { model: 'haiku', byHand: true }],
+      [
+        v.id,
+        'capture',
+        t.path,
+        { model: 'anthropic/claude-opus', byHand: true },
+      ],
+      [v.id, 'lint', null, { byHand: true }],
     ]);
   });
 
@@ -1033,7 +1205,7 @@ describe('brain handlers', () => {
   it('run queues a job and terminal opens the brain terminal', async () => {
     const v = await h['brain:create'](NEW);
     expect((await h['brain:run'](v.id, 'lint')).kind).toBe('lint');
-    expect(enqueued).toEqual([[v.id, 'lint', null]]);
+    expect(enqueued).toEqual([[v.id, 'lint', null, { byHand: true }]]);
     expect((await h['brain:terminal'](v.id)).kind).toBe('claude');
     expect(opened).toEqual([v.id]);
     await h['brain:terminal'](v.id, 'sess', 'What is in scope?');
@@ -1064,8 +1236,9 @@ describe('brain handlers', () => {
       const v = await setup();
       await h['brain:run'](v.id, 'sync');
       expect(enqueued).toEqual([
-        [v.id, 'sync', null],
-        [v.id, 'sync', null, { background: true }],
+        [v.id, 'sync', null, { byHand: true }],
+        // Run now's book job waits in the background lane, and is still by hand.
+        [v.id, 'sync', null, { background: true, byHand: true }],
       ]);
     });
 
@@ -1085,13 +1258,13 @@ describe('brain handlers', () => {
       } finally {
         spy.mockRestore();
       }
-      expect(enqueued).toEqual([[v.id, 'sync', null]]);
+      expect(enqueued).toEqual([[v.id, 'sync', null, { byHand: true }]]);
     });
 
     it('queues no book job with a valid book, with one pending, for an empty wiki, on old skills, or for other kinds', async () => {
       const withBook = await setup({ book: true });
       await h['brain:run'](withBook.id, 'sync');
-      expect(enqueued).toEqual([[withBook.id, 'sync', null]]);
+      expect(enqueued).toEqual([[withBook.id, 'sync', null, { byHand: true }]]);
 
       const busy = await setup();
       pending = [{ ...job(busy.id, 'sync', null), background: true }];
@@ -1099,22 +1272,22 @@ describe('brain handlers', () => {
         pending[0].status = status;
         enqueued.length = 0;
         await h['brain:run'](busy.id, 'sync');
-        expect(enqueued).toEqual([[busy.id, 'sync', null]]);
+        expect(enqueued).toEqual([[busy.id, 'sync', null, { byHand: true }]]);
       }
       pending = [];
 
       const empty = await setup({ page: false });
       await h['brain:run'](empty.id, 'sync');
-      expect(enqueued).toEqual([[empty.id, 'sync', null]]);
+      expect(enqueued).toEqual([[empty.id, 'sync', null, { byHand: true }]]);
 
       const old = await setup();
       await brains.patch(old.id, { templatesVersion: 7 });
       await h['brain:run'](old.id, 'sync');
-      expect(enqueued).toEqual([[old.id, 'sync', null]]);
+      expect(enqueued).toEqual([[old.id, 'sync', null, { byHand: true }]]);
 
       const lint = await setup();
       await h['brain:run'](lint.id, 'lint');
-      expect(enqueued).toEqual([[lint.id, 'lint', null]]);
+      expect(enqueued).toEqual([[lint.id, 'lint', null, { byHand: true }]]);
     });
   });
 
@@ -1127,7 +1300,9 @@ describe('brain handlers', () => {
     expect(enqueued).toEqual([]);
     await brains.patch(v.id, { templatesVersion: 6 });
     await h['brain:run'](v.id, 'pictures', 'sources/a.md');
-    expect(enqueued).toEqual([[v.id, 'pictures', 'sources/a.md']]);
+    expect(enqueued).toEqual([
+      [v.id, 'pictures', 'sources/a.md', { byHand: true }],
+    ]);
   });
 
   it('removes a source and queues a retract; refuses while a job runs', async () => {
@@ -1136,7 +1311,7 @@ describe('brain handlers', () => {
     if (!r.ok) throw new Error(r.message);
     enqueued.length = 0;
     await h['brain:removeSource'](v.id, r.path);
-    expect(enqueued).toEqual([[v.id, 'retract', r.path]]);
+    expect(enqueued).toEqual([[v.id, 'retract', r.path, { byHand: true }]]);
     expect((await h['brain:sources'](v.id)).map((s) => s.path)).toEqual([]);
     expect((await git.run(v.path, ['log', '-1', '--format=%s'])).trim()).toBe(
       `Brain: remove source ${r.path}`,
@@ -1555,6 +1730,130 @@ describe('brain handlers', () => {
     expect(brains.list()).toEqual([]);
   });
 
+  describe('brain:runs', () => {
+    let log: RunLog;
+    let records: CostRecord[];
+    const logged = (
+      brainId: string,
+      over: Partial<BrainRun> = {},
+    ): BrainRun => ({
+      id: 'r1',
+      brainId,
+      channel: 'wiki',
+      outcome: 'changed',
+      startedAt: null,
+      at: new Date().toISOString(),
+      sessionId: null,
+      byHand: true,
+      agent: false,
+      counts: {},
+      ...over,
+    });
+    beforeEach(() => {
+      log = new RunLog({ dir: path.join(userData, 'brain-runs') });
+      records = [];
+      h = createBrainHandlers({
+        ...deps,
+        runLog: log,
+        runLedger: async () => ({
+          records,
+          sessionOf: (id) => (id === 'c1' ? 's1' : null),
+        }),
+      });
+    });
+
+    it('brain:runs gives the runs with their tokens and since', async () => {
+      const v = await h['brain:create'](NEW);
+      const first = new Date(Date.now() - 60_000).toISOString();
+      await log.append(logged(v.id, { id: 'a', at: first }));
+      await log.append(
+        logged(v.id, {
+          id: 'b',
+          channel: 'files',
+          sessionId: 's1',
+          agent: true,
+        }),
+      );
+      records = [
+        {
+          id: 'c1',
+          at: new Date().toISOString(),
+          inputTokens: 10,
+          outputTokens: 5,
+          cacheReadTokens: 0,
+          cacheWrite5mTokens: 0,
+          cacheWrite1hTokens: 0,
+          costEur: 0.25,
+          attribution: {
+            level: 'brain',
+            brainId: v.id,
+            organization: 'o',
+            project: 'p',
+          },
+        } as CostRecord,
+      ];
+      const view = await h['brain:runs'](v.id);
+      expect(view.since).toBe(first);
+      expect(view.runs).toEqual([
+        { ...logged(v.id, { id: 'a', at: first }), tokens: 0, costEur: 0 },
+        expect.objectContaining({ id: 'b', tokens: 15, costEur: 0.25 }),
+      ]);
+    });
+
+    it('brain:runs gives the runs by end time, and since is the earliest, whatever the line order', async () => {
+      const v = await h['brain:create'](NEW);
+      const base = Date.now();
+      const t = (min: number) => new Date(base - min * 60_000).toISOString();
+      await log.append(logged(v.id, { id: 'early', at: t(30) }));
+      await log.append(logged(v.id, { id: 'late', at: t(1) }));
+      await log.append(logged(v.id, { id: 'mid', at: t(10) }));
+      // A rewritten line (a job turned failed) moves to the end of the file.
+      await log.append(
+        logged(v.id, { id: 'early', at: t(30), outcome: 'failed' }),
+      );
+      const view = await h['brain:runs'](v.id);
+      expect(view.runs.map((r) => r.id)).toEqual(['early', 'mid', 'late']);
+      expect(view.since).toBe(t(30));
+    });
+
+    it('a refresh of a brain with no wiki chosen is not a run', async () => {
+      const recorded: unknown[] = [];
+      const hr = createBrainHandlers({
+        ...deps,
+        runs: { record: (r) => recorded.push(r) },
+      });
+      const v = await hr['brain:create'](NEW);
+      expect(await hr['brain:refresh'](v.id)).toMatchObject({ ok: false });
+      expect(recorded).toEqual([]);
+    });
+
+    it('brain:runs of an unknown brain throws like the other brain calls', async () => {
+      await expect(h['brain:get']('nope')).rejects.toThrow(
+        'Unknown brain nope',
+      );
+      await expect(h['brain:runs']('nope')).rejects.toThrow(
+        'Unknown brain nope',
+      );
+    });
+
+    it('brain:runs is empty with since null for a brain that never ran', async () => {
+      const v = await h['brain:create'](NEW);
+      expect(await h['brain:runs'](v.id)).toEqual({ since: null, runs: [] });
+    });
+
+    it('deleting a brain removes its run log, archiving does not', async () => {
+      const kept = await h['brain:create'](NEW);
+      const gone = await h['brain:create'](NEW);
+      await log.append(logged(kept.id));
+      await log.append(logged(gone.id));
+      await h['brain:update'](kept.id, { archived: true });
+      await h['brain:delete'](gone.id, false);
+      const dir = path.join(userData, 'brain-runs');
+      expect(await fs.readdir(dir)).toEqual([`${kept.id}.jsonl`]);
+      expect((await log.read(kept.id)).map((r) => r.id)).toEqual(['r1']);
+    });
+  });
+
   it('update merges options and keeps the rest', async () => {
     const v = await h['brain:create'](NEW);
     const u = await h['brain:update'](v.id, {
@@ -1570,7 +1869,13 @@ describe('brain handlers', () => {
   it('tidy queues a tidy, once, and on older skills updates them first', async () => {
     const v = await h['brain:create'](NEW);
     await h['brain:tidy'](v.id);
-    expect(enqueued).toEqual([[v.id, 'tidy', null]]);
+    expect(enqueued).toEqual([[v.id, 'tidy', null, { byHand: true }]]);
+    // A tidy already waiting (the automatic one): none is queued, the waiting one becomes the person's.
+    pending = [{ ...job(v.id, 'tidy', null), id: 'auto-tidy' }];
+    await h['brain:tidy'](v.id);
+    expect(enqueued).toHaveLength(1);
+    expect(marked).toEqual(['auto-tidy']);
+    pending = [];
 
     // Skills from before /tidy: updated in the same click.
     await brains.patch(v.id, { templatesVersion: 10 });
@@ -1588,7 +1893,7 @@ describe('brain handlers', () => {
         'utf8',
       ),
     ).toContain('tidied: <n>');
-    expect(enqueued.at(-1)).toEqual([v.id, 'tidy', null]);
+    expect(enqueued.at(-1)).toEqual([v.id, 'tidy', null, { byHand: true }]);
   });
 
   it('tidyRetry gives the set-aside findings back to the next tidy', async () => {
@@ -1847,9 +2152,9 @@ describe('brain handlers', () => {
       await h['brain:write'](v.id, 'topic: Credit notes ');
       await h['brain:write'](v.id, 'reads/order.md');
       expect(enqueued).toEqual([
-        [v.id, 'write', null, { target: 'chapter:Orders' }],
-        [v.id, 'write', null, { target: 'topic:Credit notes' }],
-        [v.id, 'write', null, { target: 'reads/order.md' }],
+        [v.id, 'write', null, { target: 'chapter:Orders', byHand: true }],
+        [v.id, 'write', null, { target: 'topic:Credit notes', byHand: true }],
+        [v.id, 'write', null, { target: 'reads/order.md', byHand: true }],
       ]);
     });
 
@@ -1984,7 +2289,7 @@ describe('brain handlers', () => {
       broadcasts = [];
       await h['brain:settle'](v.id, decision);
       expect(enqueued).toEqual([
-        [v.id, 'settle', null, { conflict: conflict.id }],
+        [v.id, 'settle', null, { conflict: conflict.id, byHand: true }],
       ]);
       const c = await h['brain:conflicts'](v.id);
       expect(c.open).toEqual([]);
@@ -2033,7 +2338,7 @@ describe('brain handlers', () => {
       }));
       await h['brain:settleRetry'](v.id, conflict.id);
       expect(enqueued).toEqual([
-        [v.id, 'settle', null, { conflict: conflict.id }],
+        [v.id, 'settle', null, { conflict: conflict.id, byHand: true }],
       ]);
       expect((await h['brain:conflicts'](v.id)).settled[0]).toMatchObject({
         status: 'pending',
@@ -2167,7 +2472,8 @@ describe('brain handlers', () => {
       const r = await h['brain:refresh'](v.id);
       expect(r).toMatchObject({ ok: true, added: 1, pages: 1 });
       expect(brains.get(v.id)?.lastRefreshAt).not.toBeNull();
-      expect(enqueued).toEqual([[v.id, 'sync', null]]);
+      // The sync follows the refresh by itself: not by hand, even when the Refresh button was pressed.
+      expect(enqueued).toEqual([[v.id, 'sync', null, { cause: 'refresh' }]]);
       const text = await fs.readFile(
         path.join(v.path, 'sources', 'wiki', 'Home.md'),
         'utf8',
@@ -2197,7 +2503,7 @@ describe('brain handlers', () => {
         attachments: 1,
       });
       expect(enqueued).toEqual([
-        [v.id, 'sync', null],
+        [v.id, 'sync', null, { cause: 'refresh' }],
         [v.id, 'pictures', 'sources/wiki'],
       ]);
       // The same attachment again: nothing queued.
@@ -2294,6 +2600,96 @@ describe('brain handlers', () => {
     it('fails without a wiki', async () => {
       const v = await h['brain:create'](NEW);
       expect(await h['brain:refresh'](v.id)).toMatchObject({ ok: false });
+    });
+
+    describe('run log', () => {
+      let recorded: RunInput[];
+      beforeEach(() => {
+        recorded = [];
+        h = createBrainHandlers({
+          ...deps,
+          runs: { record: (run) => recorded.push(run) },
+        });
+      });
+
+      it('logs a refresh that changed the mirror as a wiki run by hand, with its counts', async () => {
+        const v = await h['brain:create']({ ...NEW, wiki });
+        await h['brain:refresh'](v.id);
+        expect(recorded).toEqual([
+          {
+            brainId: v.id,
+            channel: 'wiki',
+            outcome: 'changed',
+            startedAt: expect.any(String),
+            byHand: true,
+            counts: { added: 1, changed: 0, removed: 0, pictures: 0 },
+          },
+        ]);
+        // Nothing new the second time: a run that changed nothing.
+        await h['brain:refresh'](v.id);
+        expect(recorded[1]).toMatchObject({
+          channel: 'wiki',
+          outcome: 'nothing',
+          counts: { added: 0, changed: 0, removed: 0, pictures: 0 },
+        });
+      });
+
+      it("logs the scheduler's refresh as not by hand", async () => {
+        const v = await h['brain:create']({ ...NEW, wiki });
+        await h['brain:refresh'](v.id, true);
+        expect(recorded).toEqual([
+          expect.objectContaining({ outcome: 'changed', byHand: false }),
+        ]);
+      });
+
+      it('logs a failed refresh', async () => {
+        const v = await h['brain:create']({ ...NEW, wiki });
+        pages = [];
+        await h['brain:refresh'](v.id);
+        expect(recorded).toEqual([
+          expect.objectContaining({
+            channel: 'wiki',
+            outcome: 'failed',
+            counts: {},
+          }),
+        ]);
+      });
+
+      it('logs a refresh whose lock could not be taken as failed', async () => {
+        const v = await h['brain:create']({ ...NEW, wiki });
+        // A folder where the lock file goes: taking the lock throws.
+        await fs.mkdir(path.join(v.path, 'brain', 'lock'), { recursive: true });
+        expect(await h['brain:refresh'](v.id)).toMatchObject({ ok: false });
+        expect(recorded).toEqual([
+          expect.objectContaining({ channel: 'wiki', outcome: 'failed' }),
+        ]);
+      });
+
+      it('busy or archived records nothing', async () => {
+        const v = await h['brain:create']({ ...NEW, wiki });
+        expect(await acquireLock(v.path)).toBe(true);
+        expect(await h['brain:refresh'](v.id)).toMatchObject({ ok: false });
+        await releaseLock(v.path);
+        await h['brain:update'](v.id, { archived: true });
+        expect(await h['brain:refresh'](v.id)).toMatchObject({ ok: false });
+        expect(recorded).toEqual([]);
+      });
+
+      it('a record that throws does not fail the refresh', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        h = createBrainHandlers({
+          ...deps,
+          runs: {
+            record: () => {
+              throw new Error('disk full');
+            },
+          },
+        });
+        const v = await h['brain:create']({ ...NEW, wiki });
+        expect(await h['brain:refresh'](v.id)).toMatchObject({ ok: true });
+        expect(error).toHaveBeenCalled();
+        error.mockRestore();
+      });
     });
   });
 });

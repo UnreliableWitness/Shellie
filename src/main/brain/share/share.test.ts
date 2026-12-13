@@ -33,7 +33,7 @@ let root: string;
 let server: string;
 let dir: string;
 let brains: BrainStore;
-let enqueued: [string, string][];
+let enqueued: [string, string, unknown?][];
 let made: { org: string; token: string; project: string; name: string }[];
 let remoteUrl: string;
 
@@ -75,14 +75,19 @@ function deps(over: Partial<ShareDeps> = {}): ShareDeps {
       token: async () => 'customer-token',
     },
     runner: {
-      enqueue: (id, kind) => {
-        enqueued.push([id, kind]);
+      enqueue: (id, kind, _source, opts) => {
+        enqueued.push(opts ? [id, kind, opts] : [id, kind]);
         const job = { id: 'j1', brainId: id, kind, status: 'queued' };
         jobs.push(job as BrainJob);
         return job as BrainJob;
       },
       jobs: () => jobs,
       running: () => false,
+      markByHand: (_id, jobId) => {
+        const j = jobs.find((x) => x.id === jobId);
+        if (j) j.byHand = true;
+        return !!j;
+      },
     },
     installId: async () => INSTALL,
     ado: (org, token) => ({
@@ -348,7 +353,7 @@ describe('shareBrain', () => {
     expect(
       await shareBrain(d, { brainId: 'a', home: 'company', repoName: 'x' }),
     ).toEqual({ status: 'syncing' });
-    expect(enqueued).toEqual([['a', 'sync']]);
+    expect(enqueued).toEqual([['a', 'sync', { byHand: true }]]);
   });
 
   it('needs no sync for a scrub after the last sync', async () => {
@@ -459,7 +464,8 @@ describe('shareBrain', () => {
       repoName: 'Acme brain',
     });
     expect(r).toEqual({ status: 'syncing' });
-    expect(enqueued).toEqual([['a', 'sync']]);
+    // The person's Share queued it: by hand.
+    expect(enqueued).toEqual([['a', 'sync', { byHand: true }]]);
     expect(made).toEqual([]);
     // Asked again while that sync waits: no second one.
     await shareBrain(d, { brainId: 'a', home: 'company', repoName: 'x' });
@@ -815,7 +821,7 @@ describe('the sync before a share', () => {
     job.status = 'done';
     job.endedAt = new Date(Date.now() + 1000).toISOString();
     expect((await shareBrain(d, input)).status).toBe('shared');
-    expect(enqueued).toEqual([['a', 'sync']]);
+    expect(enqueued).toEqual([['a', 'sync', { byHand: true }]]);
   });
 
   it('is not asked for again for an Azure read after that /sync', async () => {

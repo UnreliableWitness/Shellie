@@ -69,7 +69,7 @@ export type ShareDeps = {
     get(id: string): Pick<Connection, 'organizationUrl' | 'user'>;
     token(id: string): Promise<string>;
   };
-  runner: Pick<BrainJobRunner, 'enqueue' | 'jobs' | 'running'>;
+  runner: Pick<BrainJobRunner, 'enqueue' | 'jobs' | 'running' | 'markByHand'>;
   installId: () => Promise<string>;
   /** The Azure DevOps client of an organization; tests pass a fake. */
   ado?: (
@@ -229,8 +229,10 @@ export async function shareBrain(
   if (await needsSync(d.git, dir, lastSyncDone(d, b.id))) {
     const waiting = d.runner
       .jobs(b.id)
-      .some((j) => j.kind === 'sync' && PENDING.has(j.status));
-    if (!waiting) d.runner.enqueue(b.id, 'sync');
+      .find((j) => j.kind === 'sync' && PENDING.has(j.status));
+    // The person's Share asked for it: by hand, also a sync already waiting.
+    if (waiting) d.runner.markByHand(b.id, waiting.id);
+    else d.runner.enqueue(b.id, 'sync', null, { byHand: true });
     return { status: 'syncing' };
   }
   const scanned = await headOf(d.git, dir);

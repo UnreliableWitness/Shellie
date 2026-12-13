@@ -20,6 +20,7 @@ import { readState } from './state';
 import { lastTidy } from './takeBack';
 import { readTidy, sortFindings } from './tidy';
 import { tokensOf } from '../../shared/budget';
+import { dayStart } from '../../shared/time';
 
 /** Commits Shellie makes in a brain: 'Brain: …', and the scaffold's first one. */
 const isBrainCommit = (subject: string) =>
@@ -230,16 +231,8 @@ export function ledgerToday(
   now: Date = new Date(),
 ): { tokens: number; costEur: number } {
   // The local day's bounds, once: each record is then one parse and two comparisons.
-  const start = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-  ).getTime();
-  const end = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate() + 1,
-  ).getTime();
+  const start = dayStart(now).getTime();
+  const end = dayStart(now, 1).getTime();
   let tokens = 0;
   let costEur = 0;
   for (const r of records) {

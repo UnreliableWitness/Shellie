@@ -599,6 +599,60 @@ describe('pictures jobs and the runner hooks', () => {
     expect(seen).toEqual([]);
   });
 
+  it('calls waited when the daily budget is reached, and not afterJob', async () => {
+    tokens = 600_000;
+    const waited: string[] = [];
+    const ended: string[] = [];
+    const r = runner({
+      waited: (job) => waited.push(`${job.kind}:${job.status}`),
+      afterJob: (job) => ended.push(job.status),
+    });
+    r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    expect(waited).toEqual(['sync:paused']);
+    expect(ended).toEqual([]);
+    // Resumed while still over the budget: it waits again, and is told again.
+    r.resume('b1');
+    await idle(r, 'b1');
+    expect(waited).toEqual(['sync:paused', 'sync:paused']);
+    tokens = 0;
+    r.resume('b1');
+    await vi.waitFor(() => expect(ended).toEqual(['done']));
+    expect(waited).toHaveLength(2);
+  });
+
+  it('a waited that throws does not break the queue', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    tokens = 600_000;
+    const r = runner({
+      waited: () => {
+        throw new Error('listener broke');
+      },
+    });
+    r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    expect(r.jobs('b1')[0].status).toBe('paused');
+    expect(err).toHaveBeenCalled();
+    err.mockRestore();
+  });
+
+  it('does not call waited for a job held back for skills', async () => {
+    const waited = vi.fn();
+    const r = runner({ ready: () => false, waited });
+    r.enqueue('b1', 'sync');
+    expect(r.held('b1')).toBe(true);
+    // Held during beforeJob too: the job goes back to the queue, not to the budget.
+    let checks = 0;
+    const r2 = runner({
+      ready: () => ++checks < 2,
+      waited,
+    });
+    r2.enqueue('b2', 'sync');
+    await vi.waitFor(() => expect(r2.held('b2')).toBe(true));
+    expect(r2.jobs('b2')[0].status).toBe('queued');
+    expect(waited).not.toHaveBeenCalled();
+  });
+
   it('a pictures job needs a source', async () => {
     const r = runner();
     expect(() => r.enqueue('b1', 'pictures')).toThrow(/needs a source/);
@@ -1087,6 +1141,71 @@ describe('a model of its own', () => {
     expect(changes.at(-1)).toBe('failed');
     expect(ended).toEqual(['done']);
     expect(r.fail('b1', 'gone', 'x')).toBe(false);
+  });
+
+  it('tells failedAfter once when a finished job is turned to failed', async () => {
+    const later: string[] = [];
+    const r = runner({ failedAfter: (j) => later.push(`${j.id}:${j.status}`) });
+    const job = r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    expect(later).toEqual([]);
+    expect(r.fail('b1', job.id, 'Ran again')).toBe(true);
+    expect(later).toEqual([`${job.id}:failed`]);
+    expect(r.fail('b1', 'gone', 'x')).toBe(false);
+    expect(later).toHaveLength(1);
+  });
+
+  it('a failedAfter that throws does not break fail', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const r = runner({
+      failedAfter: () => {
+        throw new Error('listener broke');
+      },
+    });
+    const job = r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    expect(r.fail('b1', job.id, 'Ran again')).toBe(true);
+    expect(err).toHaveBeenCalled();
+    err.mockRestore();
+  });
+
+  it('keeps why a job was queued', async () => {
+    const r = runner();
+    const refresh = r.enqueue('b1', 'sync', null, { cause: 'refresh' });
+    const plain = r.enqueue('b1', 'sync');
+    expect(refresh.cause).toBe('refresh');
+    expect(plain.cause).toBeUndefined();
+    await idle(r, 'b1');
+    // The prompt does not change.
+    expect(calls.map((c) => c.input)).toEqual(['/sync', '/sync']);
+  });
+
+  it('a job is by hand only when queued so, whatever its lane', async () => {
+    const r = runner();
+    // The scheduler's digest: queued without the flag, not by hand.
+    const digest = r.enqueue('b1', 'digest');
+    // Run now's book job: a person's action in the background lane.
+    const book = r.enqueue('b1', 'sync', null, {
+      background: true,
+      byHand: true,
+    });
+    expect(digest.byHand).toBeUndefined();
+    expect(book.byHand).toBe(true);
+    expect(book.background).toBe(true);
+    await idle(r, 'b1');
+  });
+
+  it('markByHand marks a waiting or running job by hand, never one that ended', async () => {
+    const r = runner();
+    const first = r.enqueue('b1', 'digest');
+    const waiting = r.enqueue('b1', 'tidy');
+    expect(r.markByHand('b1', waiting.id)).toBe(true);
+    expect(waiting.byHand).toBe(true);
+    await idle(r, 'b1');
+    expect(first.status).toBe('done');
+    expect(r.markByHand('b1', first.id)).toBe(false);
+    expect(first.byHand).toBeUndefined();
+    expect(r.markByHand('b1', 'nope')).toBe(false);
   });
 });
 

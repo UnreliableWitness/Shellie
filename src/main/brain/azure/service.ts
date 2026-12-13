@@ -29,6 +29,7 @@ import {
 } from './az';
 import { readAzureConfig, writeAzureConfig } from './config';
 import { readAzure } from './read';
+import { recordRun, type RunRecorder } from '../runRecorder';
 
 /** Who started a read, for telemetry. */
 export type AzureReadBy = 'button' | 'scheduler';
@@ -63,6 +64,8 @@ export type BrainAzureDeps = {
   /** A read's progress, null when it ended (`brain:azure:progress`). */
   progress: (id: string, progress: AzureProgress | null) => void;
   event: (name: string, props?: TelemetryProps) => void;
+  /** The brain's run log (createRunRecorder); absent in tests that log no runs. */
+  runs?: Pick<RunRecorder, 'record'>;
   now?: () => Date;
 };
 
@@ -242,6 +245,37 @@ export function createBrainAzure(d: BrainAzureDeps) {
     return status(id);
   };
 
+  /**
+   * A read in the brain's run log, under the read's own time: the same read saved again is still one run. A stopped
+   * read (not ok, no problem) is logged as stopped, without counts.
+   */
+  const logRun = (id: string, by: AzureReadBy, result: AzureReadResult) => {
+    const stopped = !result.ok && result.problem === null;
+    const sum = (key: 'changed' | 'added' | 'removed') =>
+      result.environments.reduce((n, e) => n + e[key], 0);
+    recordRun(d.runs, {
+      id: `azure-${result.at}`,
+      brainId: id,
+      channel: 'azure',
+      outcome: stopped
+        ? 'stopped'
+        : !result.ok
+          ? 'failed'
+          : result.committed
+            ? 'changed'
+            : 'nothing',
+      startedAt: result.at,
+      byHand: by === 'button',
+      counts: stopped
+        ? {}
+        : {
+            changed: sum('changed'),
+            added: sum('added'),
+            removed: sum('removed'),
+          },
+    });
+  };
+
   /** The stopped result: nothing was written, and nothing is kept as the last read. */
   const stoppedResult = (id: string, at: string): AzureReadResult => {
     stoppedAt.set(id, now().getTime());
@@ -315,10 +349,15 @@ export function createBrainAzure(d: BrainAzureDeps) {
   const pass = (id: string, by: AzureReadBy) => {
     const pending = reads.get(id);
     if (pending) return pending;
-    const p = run(id, by).finally(() => {
-      reads.delete(id);
-      stopping.delete(id);
-    });
+    const p = run(id, by)
+      .then((r) => {
+        if (r) logRun(id, by, r);
+        return r;
+      })
+      .finally(() => {
+        reads.delete(id);
+        stopping.delete(id);
+      });
     reads.set(id, p);
     return p;
   };
