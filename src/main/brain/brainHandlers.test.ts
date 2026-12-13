@@ -2167,7 +2167,7 @@ describe('brain handlers', () => {
       const r = await h['brain:refresh'](v.id);
       expect(r).toMatchObject({ ok: true, added: 1, pages: 1 });
       expect(brains.get(v.id)?.lastRefreshAt).not.toBeNull();
-      expect(enqueued).toEqual([[v.id, 'sync', null]]);
+      expect(enqueued).toEqual([[v.id, 'sync', null, { cause: 'refresh' }]]);
       const text = await fs.readFile(
         path.join(v.path, 'sources', 'wiki', 'Home.md'),
         'utf8',
@@ -2197,7 +2197,7 @@ describe('brain handlers', () => {
         attachments: 1,
       });
       expect(enqueued).toEqual([
-        [v.id, 'sync', null],
+        [v.id, 'sync', null, { cause: 'refresh' }],
         [v.id, 'pictures', 'sources/wiki'],
       ]);
       // The same attachment again: nothing queued.

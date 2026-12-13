@@ -57,6 +57,8 @@ import { createReadsHooks } from './main/brain/readsHooks';
 import { saveConflicts } from './main/brain/conflicts';
 import { createSettleHooks } from './main/brain/settleHooks';
 import { createTidyHooks } from './main/brain/tidyHooks';
+import { RunLog } from './main/brain/runLog';
+import { createRunRecorder } from './main/brain/runRecorder';
 import { saveTidy } from './main/brain/tidy';
 import { createPictureHooks } from './main/brain/pictures';
 import { BrainHomeStore } from './main/brain/share/BrainHomeStore';
@@ -1451,6 +1453,9 @@ async function boot(): Promise<void> {
       snapshot: async (dir) =>
         `${await git.run(dir, ['rev-parse', 'HEAD'])}\n${await git.run(dir, ['status', '--porcelain'])}`,
     });
+    // The brain's run log, in Shellie's data folder (never the brain's, so it makes no commit).
+    const runLog = new RunLog({ dir: path.join(userData, 'brain-runs') });
+    const brainRuns = createRunRecorder({ log: runLog });
     const brainRunner = new BrainJobRunner({
       ...brainRunDeps,
       discard: (id) => discardJobOutput(git, brainOf(id).path),
@@ -1477,6 +1482,7 @@ async function boot(): Promise<void> {
               ? tidyHooks.promptFor(j)
               : pictureHooks.promptFor(j),
       afterJob: (j) => {
+        brainRuns.job(j);
         pictureHooks.afterJob(j);
         bookHooks.afterJob(j);
         readsHooks.afterJob(j);
@@ -1488,6 +1494,9 @@ async function boot(): Promise<void> {
           .catch((err) => console.error('[brain] tidy record', err));
         runnerEvents.ended(j);
       },
+      waited: (j) => brainRuns.waited(j),
+      // A finished job failed by the shared-brain sync (it clashed too often): its run ends failed.
+      failedAfter: (j) => brainRuns.job(j),
       onChange: (brainId, jobs) => {
         brainJobEvents(jobs);
         runnerEvents.changed(brainId);

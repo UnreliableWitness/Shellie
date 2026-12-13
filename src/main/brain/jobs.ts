@@ -152,6 +152,10 @@ export type BrainJobDeps = {
   promptFor?: (job: BrainJob) => Promise<string | null | undefined>;
   /** Called once per finished job (done or failed); a throw is logged, never breaks the queue. */
   afterJob?: (job: BrainJob) => void;
+  /** Called each time a job is paused at the daily budget; a throw is logged, never breaks the queue. */
+  waited?: (job: BrainJob) => void;
+  /** Called when a finished job is turned to failed (`fail`); a throw is logged. */
+  failedAfter?: (job: BrainJob) => void;
   /**
    * Puts the brain's folder back as its last commit left it: what a stopped job had written is not kept (the next
    * job's beforeJob would otherwise commit it as an outside edit). Runs with the lock held. Absent: nothing is done.
@@ -291,6 +295,8 @@ export class BrainJobRunner {
       front?: boolean;
       /** How many times this job has run again after a clash. */
       replays?: number;
+      /** Why it was queued (`BrainJob.cause`). */
+      cause?: 'refresh';
     },
   ): BrainJob {
     const withSource = SOURCE_JOB_KINDS.has(kind);
@@ -306,6 +312,7 @@ export class BrainJobRunner {
     if (opts?.conflict) job.conflict = opts.conflict;
     if (opts?.target) job.target = opts.target;
     if (opts?.replays) job.replays = opts.replays;
+    if (opts?.cause) job.cause = opts.cause;
     // A pictures job queued by hand replaces a background one still waiting for the same source: one run, not two.
     if (kind === 'pictures' && !job.background) {
       const gone = l.queue.filter(
@@ -362,6 +369,11 @@ export class BrainJobRunner {
     job.status = 'failed';
     job.error = error;
     this.changed(brainId);
+    try {
+      this.deps.failedAfter?.(job);
+    } catch (e) {
+      console.error('brain failedAfter failed', e);
+    }
     return true;
   }
 
@@ -492,6 +504,11 @@ export class BrainJobRunner {
         job.status = 'paused';
         l.paused = true;
         this.changed(brainId);
+        try {
+          d.waited?.(job);
+        } catch (e) {
+          console.error('brain waited failed', e);
+        }
         return;
       }
     } catch (e) {

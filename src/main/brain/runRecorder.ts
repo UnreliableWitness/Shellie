@@ -1,0 +1,110 @@
+import type { BrainJob } from '../../shared/brain';
+import {
+  channelOfJob,
+  type BrainRun,
+  type BrainRunOutcome,
+} from '../../shared/brainRuns';
+import type { RunLog } from './runLog';
+
+/** What a tidy with nothing to do says (`jobs.ts`): its run changed nothing. */
+const NOTHING_TO_TIDY = 'Nothing to tidy';
+
+export type RunRecorder = {
+  /** Logs a job that ended (done, failed or stopped); any other job is ignored. */
+  job(j: BrainJob): void;
+  /** Logs a job paused at the daily budget, once per job per day. */
+  waited(j: BrainJob): void;
+  /** Logs a run that is not a job (a refresh, a dream, a team pass); `at` is now when left out. */
+  record(run: Omit<BrainRun, 'at'> & { at?: string }): void;
+};
+
+const outcomeOf = (j: BrainJob): BrainRunOutcome | null => {
+  switch (j.status) {
+    case 'done':
+      return j.result === NOTHING_TO_TIDY ? 'nothing' : 'changed';
+    case 'failed':
+      return 'failed';
+    case 'stopped':
+      return 'stopped';
+    default:
+      return null;
+  }
+};
+
+/** The local day as yyyy-mm-dd. */
+const localDay = (d: Date): string =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/**
+ * Turns the brain's jobs into runs of its run log. Every call returns at once and never throws: a failure is
+ * reported with console.error, never into the job.
+ */
+export function createRunRecorder(d: {
+  log: Pick<RunLog, 'append'>;
+  now?: () => Date;
+}): RunRecorder {
+  const now = d.now ?? (() => new Date());
+  /** Per waiting job, the day its waited run was logged. */
+  const waitedOn = new Map<string, string>();
+
+  /** `fn` gives the run to log, or null for none. */
+  const write = (fn: () => BrainRun | null) => {
+    try {
+      const run = fn();
+      if (run)
+        void d.log
+          .append(run)
+          .catch((e: unknown) => console.error('[brain] run log', e));
+    } catch (e) {
+      console.error('[brain] run log', e);
+    }
+  };
+
+  const ofJob = (
+    j: BrainJob,
+  ): Pick<
+    BrainRun,
+    'brainId' | 'channel' | 'sessionId' | 'byHand' | 'counts'
+  > => ({
+    brainId: j.brainId,
+    channel: channelOfJob(j.kind, j.cause === 'refresh'),
+    sessionId: j.sessionId,
+    byHand: !j.background,
+    counts: {},
+  });
+
+  return {
+    job(j) {
+      write(() => {
+        const outcome = outcomeOf(j);
+        if (!outcome) return null;
+        waitedOn.delete(j.id);
+        return {
+          ...ofJob(j),
+          id: j.id,
+          outcome,
+          startedAt: j.startedAt,
+          at: j.endedAt ?? now().toISOString(),
+        };
+      });
+    },
+    waited(j) {
+      write(() => {
+        const t = now();
+        const day = localDay(t);
+        if (waitedOn.get(j.id) === day) return null;
+        waitedOn.set(j.id, day);
+        return {
+          ...ofJob(j),
+          id: `${j.id}-waited-${day}`,
+          outcome: 'waited',
+          startedAt: j.startedAt,
+          at: t.toISOString(),
+        };
+      });
+    },
+    record(run) {
+      write(() => ({ ...run, at: run.at ?? now().toISOString() }));
+    },
+  };
+}

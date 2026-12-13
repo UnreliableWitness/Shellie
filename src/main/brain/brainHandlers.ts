@@ -821,7 +821,8 @@ export function createBrainHandlers(
         b.options.syncAfterRefresh &&
         r.added + r.changed + r.removed > 0
       )
-        d.runner.enqueue(id, 'sync');
+        // Marked as the refresh's, so the run log shows it on the wiki.
+        d.runner.enqueue(id, 'sync', null, { cause: 'refresh' });
       // New or changed pictures: one re-evaluation of the mirror, which checks for gaps when it starts.
       if (automatic && r.attachments > 0 && picturesReady(b))
         d.runner.enqueue(id, 'pictures', MIRROR_SOURCE);
