@@ -30,7 +30,7 @@ const rec = (id: string, at: number, over: Partial<CostRecord> = {}) =>
 const run = (id: string, over: Partial<BrainRun> = {}): BrainRun => ({
   id,
   brainId: 'b1',
-  channel: 'wiki',
+  channel: 'files',
   outcome: 'changed',
   startedAt: null,
   at: iso(T0 + 5 * MIN),
@@ -137,6 +137,89 @@ describe('withTokens', () => {
     const out = withTokens([run('r1')], [rec('a', T0 + MIN)], noSession);
     expect(out[0].tokens).toBe(0);
     expect(out[0].costEur).toBe(0);
+  });
+
+  it('a run with no agent never takes records by time, even with a start: the job beside it gets them', () => {
+    const job = run('job', { startedAt: iso(T0), at: iso(T0 + 5 * MIN) });
+    const noAgent = ['wiki', 'azure', 'team', 'keeper', 'dreams'] as const;
+    const others = noAgent.map((channel) =>
+      run(channel, {
+        channel,
+        // Started after the job, so it would win a shared record by the window rule.
+        startedAt: iso(T0 + MIN),
+        at: iso(T0 + 4 * MIN),
+      }),
+    );
+    const out = withTokens(
+      [job, ...others],
+      [rec('a', T0 + 2 * MIN), rec('b', T0 + 3 * MIN)],
+      noSession,
+    );
+    expect(out[0].tokens).toBe(2 * PER);
+    expect(out.slice(1).map((r) => r.tokens)).toEqual([0, 0, 0, 0, 0]);
+  });
+
+  it('a waited run never gets tokens, by window or by session; an Ask that ran does', () => {
+    const waited = run('waited', {
+      channel: 'ask',
+      outcome: 'waited',
+      startedAt: iso(T0),
+      sessionId: 's1',
+    });
+    const paused = run('paused', {
+      channel: 'files',
+      outcome: 'waited',
+      startedAt: iso(T0),
+    });
+    expect(
+      withTokens([waited, paused], [rec('a', T0 + MIN)], () => 's1').map(
+        (r) => r.tokens,
+      ),
+    ).toEqual([0, 0]);
+    expect(
+      withTokens([waited, paused], [rec('a', T0 + MIN)], noSession).map(
+        (r) => r.tokens,
+      ),
+    ).toEqual([0, 0]);
+    const asked = run('asked', {
+      channel: 'ask',
+      outcome: 'nothing',
+      startedAt: iso(T0),
+    });
+    expect(withTokens([asked], [rec('a', T0 + MIN)], noSession)[0].tokens).toBe(
+      PER,
+    );
+  });
+
+  it('with runs of no agent present, the runs never hold more than the ledger; what no agent run took stays unassigned', () => {
+    const records = [
+      rec('a', T0 + MIN),
+      rec('b', T0 + 2 * MIN),
+      // Only inside the wiki run's time: no agent run's.
+      rec('c', T0 + 30 * MIN),
+    ];
+    const out = withTokens(
+      [
+        run('job', { startedAt: iso(T0), at: iso(T0 + 5 * MIN) }),
+        run('wiki', {
+          channel: 'wiki',
+          startedAt: iso(T0 + MIN),
+          at: iso(T0 + 31 * MIN),
+        }),
+        run('team', {
+          channel: 'team',
+          startedAt: iso(T0 + 29 * MIN),
+          at: iso(T0 + 31 * MIN),
+        }),
+      ],
+      records,
+      noSession,
+    );
+    const total = ledgerToday(records, 'b1', new Date(T0)).tokens;
+    const held = out.reduce((n, r) => n + r.tokens, 0);
+    expect(total).toBe(3 * PER);
+    expect(held).toBe(2 * PER);
+    expect(total - held).toBe(PER);
   });
 
   it('uses the same token sum as ledgerToday', () => {

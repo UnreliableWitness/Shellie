@@ -1,4 +1,8 @@
-import type { BrainRun, BrainRunView } from '../../shared/brainRuns';
+import {
+  AGENT_CHANNELS,
+  type BrainRun,
+  type BrainRunView,
+} from '../../shared/brainRuns';
 import type { CostRecord } from '../../shared/ledger';
 import { recordTokens } from './health';
 
@@ -14,9 +18,10 @@ const timeOf = (iso: string | null): number =>
  * The runs with the tokens and euros of the ledger records that belong to them, each record to at most one run.
  * A run with a session gets the brain's records of that session; when several runs share a session (an Ask resumes
  * its thread's agent), a record goes to the run that started last at or before it, or to the earliest run when it
- * lies before every start. A run with a start and no record of its session gets the records no session claimed that
- * lie between its start and two minutes after its end; a record in the windows of two runs goes to the run that
- * started last. A run with neither gets 0.
+ * lies before every start. A run on an agent channel (`AGENT_CHANNELS`) with a start and no record of its session
+ * gets the records no session claimed that lie between its start and two minutes after its end; a record in the
+ * windows of two runs goes to the run that started last. Any other run gets 0, and so does a run that waited at the
+ * budget (no agent ran). A record no run takes stays unassigned.
  */
 export function withTokens(
   runs: BrainRun[],
@@ -30,12 +35,17 @@ export function withTokens(
     totals[i].costEur += r.costEur ?? 0;
   };
 
-  // The runs of one session in one brain, in the order a record is shared out: started first, no start last.
+  // A run that waited at the budget ran no agent: it takes nothing.
+  const ran = (run: BrainRun) => run.outcome !== 'waited';
+
+  // The runs of one session in one brain.
   const sessionGroups = new Map<string, number[]>();
   runs.forEach((run, i) => {
-    if (!run.sessionId) return;
+    if (!run.sessionId || !ran(run)) return;
     const key = JSON.stringify([run.brainId, run.sessionId]);
-    sessionGroups.set(key, [...(sessionGroups.get(key) ?? []), i]);
+    const group = sessionGroups.get(key);
+    if (group) group.push(i);
+    else sessionGroups.set(key, [i]);
   });
 
   const ownerInGroup = (group: number[], t: number): number => {
@@ -71,10 +81,12 @@ export function withTokens(
     gotSessionRecord[owner] = true;
   }
 
-  // Window runs per brain: a start, and no record of their session. Sorted by start, with the longest end so far.
+  // Window runs per brain: an agent's, a start, and no record of their session. Sorted by start, with the longest end
+  // so far.
   const windows = new Map<string, Window[]>();
   runs.forEach((run, i) => {
     if (gotSessionRecord[i] || !run.startedAt) return;
+    if (!AGENT_CHANNELS.has(run.channel) || !ran(run)) return;
     const from = Date.parse(run.startedAt);
     const to = Date.parse(run.at) + LATE_MS;
     if (!Number.isFinite(from) || !Number.isFinite(to)) return;

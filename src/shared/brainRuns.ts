@@ -20,6 +20,22 @@ export const BRAIN_RUN_CHANNELS = [
 ] as const;
 export type BrainRunChannel = (typeof BRAIN_RUN_CHANNELS)[number];
 
+/**
+ * The channels whose runs start an AI agent: only their runs may take the ledger's records by time. A wiki refresh,
+ * an Azure read, a sync with colleagues, a keeper answer and a dream run none.
+ */
+export const AGENT_CHANNELS: ReadonlySet<BrainRunChannel> = new Set([
+  'files',
+  'sessions',
+  'tidy',
+  'longreads',
+  'digest',
+  'pictures',
+  'settle',
+  'other',
+  'ask',
+]);
+
 /** How a run ended: `waited` stopped at the daily budget, `stopped` by the person. */
 export const BRAIN_RUN_OUTCOMES = [
   'changed',
