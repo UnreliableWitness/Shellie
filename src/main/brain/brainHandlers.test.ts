@@ -45,6 +45,8 @@ import { NEWER_SHELLIE } from '../../shared/brainShare';
 import { SHARED_FACTS_MESSAGE } from './brainCommits';
 import { createBrainAzure, type BrainAzureDeps } from './azure/service';
 import type { AzureReadResult } from '../../shared/brainAzure';
+import { RunLog } from './runLog';
+import type { CostRecord } from '../../shared/ledger';
 
 const NEW = {
   name: 'Acme',
@@ -1710,6 +1712,97 @@ describe('brain handlers', () => {
     await h['brain:delete'](v.id, false);
     expect(await isBrainFolder(v.path)).toBe(true);
     expect(brains.list()).toEqual([]);
+  });
+
+  describe('brain:runs', () => {
+    let log: RunLog;
+    let records: CostRecord[];
+    const logged = (
+      brainId: string,
+      over: Partial<BrainRun> = {},
+    ): BrainRun => ({
+      id: 'r1',
+      brainId,
+      channel: 'wiki',
+      outcome: 'changed',
+      startedAt: null,
+      at: new Date().toISOString(),
+      sessionId: null,
+      byHand: true,
+      counts: {},
+      ...over,
+    });
+    beforeEach(() => {
+      log = new RunLog({ dir: path.join(userData, 'brain-runs') });
+      records = [];
+      h = createBrainHandlers({
+        ...deps,
+        runLog: log,
+        runLedger: async () => ({
+          records,
+          sessionOf: (id) => (id === 'c1' ? 's1' : null),
+        }),
+      });
+    });
+
+    it('brain:runs gives the runs with their tokens and since', async () => {
+      const v = await h['brain:create'](NEW);
+      const first = new Date(Date.now() - 60_000).toISOString();
+      await log.append(logged(v.id, { id: 'a', at: first }));
+      await log.append(
+        logged(v.id, { id: 'b', channel: 'files', sessionId: 's1' }),
+      );
+      records = [
+        {
+          id: 'c1',
+          at: new Date().toISOString(),
+          inputTokens: 10,
+          outputTokens: 5,
+          cacheReadTokens: 0,
+          cacheWrite5mTokens: 0,
+          cacheWrite1hTokens: 0,
+          costEur: 0.25,
+          attribution: {
+            level: 'brain',
+            brainId: v.id,
+            organization: 'o',
+            project: 'p',
+          },
+        } as CostRecord,
+      ];
+      const view = await h['brain:runs'](v.id);
+      expect(view.since).toBe(first);
+      expect(view.runs).toEqual([
+        { ...logged(v.id, { id: 'a', at: first }), tokens: 0, costEur: 0 },
+        expect.objectContaining({ id: 'b', tokens: 15, costEur: 0.25 }),
+      ]);
+    });
+
+    it('brain:runs of an unknown brain throws like the other brain calls', async () => {
+      await expect(h['brain:get']('nope')).rejects.toThrow(
+        'Unknown brain nope',
+      );
+      await expect(h['brain:runs']('nope')).rejects.toThrow(
+        'Unknown brain nope',
+      );
+    });
+
+    it('brain:runs is empty with since null for a brain that never ran', async () => {
+      const v = await h['brain:create'](NEW);
+      expect(await h['brain:runs'](v.id)).toEqual({ since: null, runs: [] });
+    });
+
+    it('deleting a brain removes its run log, archiving does not', async () => {
+      const kept = await h['brain:create'](NEW);
+      const gone = await h['brain:create'](NEW);
+      await log.append(logged(kept.id));
+      await log.append(logged(gone.id));
+      await h['brain:update'](kept.id, { archived: true });
+      await h['brain:delete'](gone.id, false);
+      const dir = path.join(userData, 'brain-runs');
+      expect(await fs.readdir(dir)).toEqual([`${kept.id}.jsonl`]);
+      expect((await log.read(kept.id)).map((r) => r.id)).toEqual(['r1']);
+    });
   });
 
   it('update merges options and keeps the rest', async () => {

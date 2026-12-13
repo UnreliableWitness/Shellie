@@ -37,6 +37,7 @@ import type {
   JoinPreview,
   ShareStep,
 } from './brainShare';
+import type { BrainRunsView } from './brainRuns';
 import type { ColorScheme } from './theme';
 import type {
   DreamFileDiff,
@@ -1008,6 +1009,8 @@ export type Channels = {
   'brain:joinLink': { args: [brainId: string]; result: string };
   /** The brain's history, newest first: who added, wrote or changed what (read from its git log). */
   'brain:activity': { args: [brainId: string]; result: BrainActivityEntry[] };
+  /** The brain's runs on this computer (its run log, 90 days), oldest first, with what each cost; `since`: the first run's time. */
+  'brain:runs': { args: [brainId: string]; result: BrainRunsView };
   /** Makes a shared brain local again; its folder, history and origin.json stay. */
   'brain:stopSharing': { args: [brainId: string]; result: void };
   /**

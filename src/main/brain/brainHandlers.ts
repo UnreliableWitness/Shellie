@@ -122,6 +122,9 @@ import { SCRUB_MIN_LENGTH, scrubBrain } from './scrub';
 import { secretValues } from './secrets';
 import { addSource, countSources, listSources, removeSource } from './sources';
 import { recordRun, type RunRecord } from './runRecorder';
+import type { RunLog } from './runLog';
+import { withTokens } from './runTokens';
+import type { CostRecord } from '../../shared/ledger';
 import { acquireLock, readState, releaseLock } from './state';
 import { TEMPLATES_VERSION } from './templates';
 import { rootGitItemPath, wikiPageUrl } from './wikiAccess';
@@ -164,6 +167,7 @@ type BrainChannels =
   | 'brain:share'
   | 'brain:joinLink'
   | 'brain:activity'
+  | 'brain:runs'
   | 'brain:stopSharing'
   | 'brain:leave'
   | 'brain:handOver'
@@ -270,6 +274,13 @@ export type BrainHandlerDeps = {
   sync?: Pick<BrainSync, 'pull' | 'push' | 'squashUnsent'>;
   /** The brain's run log (createRunRecorder); absent in tests that log no runs. */
   runs?: RunRecord;
+  /** The run log's files, read for `brain:runs` and removed with the brain; absent in tests that read no runs. */
+  runLog?: Pick<RunLog, 'read' | 'remove'>;
+  /** The ledger's records once loaded, and a record's session (LedgerService.lookup); absent: runs cost nothing. */
+  runLedger?: () => Promise<{
+    records: Iterable<CostRecord>;
+    sessionOf: (recordId: string) => string | null;
+  }>;
   /** Creates the repo a brain is shared to, and reads one to join; tests pass a fake (default: AdoClient). */
   ado?: (
     organizationUrl: string,
@@ -604,6 +615,8 @@ export function createBrainHandlers(
     // Queued jobs of the brain stay in the runner; they fail on the missing folder or brain.
     await d.brains.remove(id);
     forgetBrainActivity(b.path);
+    // Archiving keeps the log; only a brain gone from this computer loses it.
+    await d.runLog?.remove(id);
     if (deleteFolder) await fs.rm(b.path, { recursive: true, force: true });
     d.event('brain.deleted', { folder: deleteFolder });
     changed(id);
@@ -1222,6 +1235,17 @@ export function createBrainHandlers(
       return brainActivity(d.git, b.path, {
         installId: b.sharing ? await myInstall() : null,
       });
+    },
+    'brain:runs': async (id) => {
+      brainOf(id);
+      const logged = (await d.runLog?.read(id)) ?? [];
+      const ledger = logged.length ? await d.runLedger?.() : undefined;
+      const runs = withTokens(
+        logged,
+        ledger?.records ?? [],
+        ledger?.sessionOf ?? (() => null),
+      );
+      return { since: runs[0]?.at ?? null, runs };
     },
     'brain:stopSharing': async (id) => {
       brainOf(id);

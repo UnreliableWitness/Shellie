@@ -346,6 +346,7 @@ export type Services = {
     takePendingJoin?: BrainHandlerDeps['takePendingJoin'];
     azure?: BrainHandlerDeps['azure'];
     runs?: BrainHandlerDeps['runs'];
+    runLog?: BrainHandlerDeps['runLog'];
   };
   /** What needs the developer's attention (main); absent in tests. */
   attention?: Pick<AttentionHub, 'setView' | 'snapshot'> &
@@ -1161,6 +1162,16 @@ export function createHandlers(s: Services): Handlers {
     takePendingJoin: brain.takePendingJoin,
     azure: brain.azure,
     runs: brain.runs,
+    runLog: brain.runLog,
+    runLedger: s.ledgerRecords
+      ? async () => {
+          await s.ledgerReady?.();
+          return {
+            records: s.ledgerRecords?.() ?? [],
+            sessionOf: s.ledgerLookup?.().sessionOf ?? (() => null),
+          };
+        }
+      : undefined,
   });
   /**
    * The brain a new task's summary names: by the work item's project when it is known, else the connection's

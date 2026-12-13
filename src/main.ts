@@ -1760,6 +1760,7 @@ async function boot(): Promise<void> {
         askThreads,
         azure: brainAzure,
         runs: brainRuns,
+        runLog,
         ledgerToday: brainToday,
         userData,
         installId: installIdHere,
