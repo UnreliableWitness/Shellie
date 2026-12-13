@@ -7,6 +7,8 @@ import { RunLog } from './runLog';
 import { createRunRecorder } from './runRecorder';
 
 const NOW = new Date('2026-12-13T12:00:00.000Z');
+/** Brain b is on this computer; any other is not. */
+const known = (id: string) => id === 'b';
 
 let dir: string;
 let log: RunLog;
@@ -49,7 +51,7 @@ describe('createRunRecorder', () => {
   ] as const)(
     'a %s job (%s) is logged as %s',
     async (status, result, outcome) => {
-      const runs = createRunRecorder({ log, now: () => now });
+      const runs = createRunRecorder({ log, now: () => now, known });
       runs.job(job({ status, result }));
       expect(await log.read('b')).toEqual([
         {
@@ -68,14 +70,14 @@ describe('createRunRecorder', () => {
   );
 
   it('logs nothing for a job that has not ended', async () => {
-    const runs = createRunRecorder({ log, now: () => now });
+    const runs = createRunRecorder({ log, now: () => now, known });
     runs.job(job({ status: 'running', endedAt: null }));
     runs.job(job({ status: 'queued', endedAt: null }));
     expect(await log.read('b')).toEqual([]);
   });
 
   it('a job is by hand when it was queued by hand, whatever its lane', async () => {
-    const runs = createRunRecorder({ log, now: () => now });
+    const runs = createRunRecorder({ log, now: () => now, known });
     // Run now's book job: background, by hand.
     runs.job(
       job({
@@ -98,7 +100,7 @@ describe('createRunRecorder', () => {
   });
 
   it('a sync queued by a wiki refresh lands on the wiki channel, another on files', async () => {
-    const runs = createRunRecorder({ log, now: () => now });
+    const runs = createRunRecorder({ log, now: () => now, known });
     runs.job(
       job({ id: 'refresh', kind: 'sync', source: null, cause: 'refresh' }),
     );
@@ -113,7 +115,7 @@ describe('createRunRecorder', () => {
   });
 
   it('a job turned to failed after it finished ends as one failed run', async () => {
-    const runs = createRunRecorder({ log, now: () => now });
+    const runs = createRunRecorder({ log, now: () => now, known });
     const j = job();
     runs.job(j);
     j.status = 'failed';
@@ -126,7 +128,7 @@ describe('createRunRecorder', () => {
 
   it('waited is logged once per job per day however often the queue is pumped', async () => {
     const append = vi.spyOn(log, 'append');
-    const runs = createRunRecorder({ log, now: () => now });
+    const runs = createRunRecorder({ log, now: () => now, known });
     const paused = job({
       status: 'paused',
       startedAt: null,
@@ -163,7 +165,7 @@ describe('createRunRecorder', () => {
   });
 
   it('record fills in the time when none is given and keeps one that is', async () => {
-    const runs = createRunRecorder({ log, now: () => now });
+    const runs = createRunRecorder({ log, now: () => now, known });
     runs.record({
       id: 'refresh-1',
       brainId: 'b',
@@ -192,6 +194,43 @@ describe('createRunRecorder', () => {
     ]);
   });
 
+  it('logs nothing for a brain that is not on this computer', async () => {
+    const append = vi.spyOn(log, 'append');
+    const runs = createRunRecorder({ log, now: () => now, known });
+    const gone = { brainId: 'gone', id: 'gone:job:1' };
+    runs.job(job(gone));
+    runs.waited(job({ ...gone, status: 'paused' }));
+    runs.record({
+      id: 'refresh-gone',
+      brainId: 'gone',
+      channel: 'wiki',
+      outcome: 'changed',
+      startedAt: null,
+      sessionId: null,
+      byHand: true,
+      counts: {},
+    });
+    expect(append).not.toHaveBeenCalled();
+    await expect(fs.readdir(dir)).resolves.toEqual([]);
+  });
+
+  it('a job of a deleted brain that ends late leaves no file', async () => {
+    let here = true;
+    const runs = createRunRecorder({ log, now: () => now, known: () => here });
+    const running = job({ status: 'running', endedAt: null });
+    runs.job(job({ id: 'earlier' }));
+    expect(await log.read('b')).toHaveLength(1);
+    // The brain is deleted: its record goes, then its log.
+    here = false;
+    await log.remove('b');
+    // Its running job fails on the missing folder, then the runner turns a finished one failed (failedAfter).
+    runs.job({ ...running, status: 'failed', endedAt: NOW.toISOString() });
+    runs.job({ ...job({ id: 'earlier' }), status: 'failed' });
+    runs.waited(job({ id: 'queued', status: 'paused' }));
+    await log.read('b');
+    await expect(fs.readdir(dir)).resolves.toEqual([]);
+  });
+
   it('a log that cannot be written does not throw into the caller', () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const broken = {
@@ -201,6 +240,7 @@ describe('createRunRecorder', () => {
     } as unknown as RunLog;
     const runs = createRunRecorder({
       log: broken,
+      known,
       now: () => {
         throw new Error('no clock');
       },

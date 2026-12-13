@@ -1386,7 +1386,11 @@ async function boot(): Promise<void> {
     });
     // The brain's run log, in Shellie's data folder (never the brain's, so it makes no commit).
     const runLog = new RunLog({ dir: path.join(userData, 'brain-runs') });
-    const brainRuns = createRunRecorder({ log: runLog });
+    // A run of a brain no longer in the store is dropped: a deleted brain's log does not come back.
+    const brainRuns = createRunRecorder({
+      log: runLog,
+      known: (id) => brains.get(id) !== undefined,
+    });
     // Shared brains: pull before each job and every 15 minutes, push after each brain commit.
     const installIdHere = await getInstallId(userData);
     const brainSync = new BrainSync({

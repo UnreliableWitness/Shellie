@@ -53,10 +53,13 @@ export const localDay = (d: Date): string =>
 
 /**
  * Turns the brain's jobs into runs of its run log. Every call returns at once and never throws: a failure is
- * reported with console.error, never into the job.
+ * reported with console.error, never into the job. A run of a brain that is not on this computer (deleted while its
+ * job ran or waited, or a dream closing on it) is dropped, so a deleted brain's log never comes back.
  */
 export function createRunRecorder(d: {
   log: Pick<RunLog, 'append'>;
+  /** Whether the brain is on this computer (the brain store has it). */
+  known: (brainId: string) => boolean;
   now?: () => Date;
 }): RunRecorder {
   const now = d.now ?? (() => new Date());
@@ -67,7 +70,7 @@ export function createRunRecorder(d: {
   const write = (fn: () => BrainRun | null) => {
     try {
       const run = fn();
-      if (run)
+      if (run && d.known(run.brainId))
         void d.log
           .append(run)
           .catch((e: unknown) => console.error('[brain] run log', e));
