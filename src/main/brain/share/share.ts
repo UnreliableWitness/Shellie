@@ -230,7 +230,8 @@ export async function shareBrain(
     const waiting = d.runner
       .jobs(b.id)
       .some((j) => j.kind === 'sync' && PENDING.has(j.status));
-    if (!waiting) d.runner.enqueue(b.id, 'sync');
+    // The person's Share asked for it: by hand.
+    if (!waiting) d.runner.enqueue(b.id, 'sync', null, { byHand: true });
     return { status: 'syncing' };
   }
   const scanned = await headOf(d.git, dir);

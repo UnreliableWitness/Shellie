@@ -298,6 +298,8 @@ export class BrainJobRunner {
       replays?: number;
       /** Why it was queued (`BrainJob.cause`). */
       cause?: 'refresh';
+      /** A person's own action queued it (`BrainJob.byHand`); left out, Shellie did. */
+      byHand?: boolean;
     },
   ): BrainJob {
     const withSource = SOURCE_JOB_KINDS.has(kind);
@@ -314,6 +316,7 @@ export class BrainJobRunner {
     if (opts?.target) job.target = opts.target;
     if (opts?.replays) job.replays = opts.replays;
     if (opts?.cause) job.cause = opts.cause;
+    if (opts?.byHand) job.byHand = true;
     // A pictures job queued by hand replaces a background one still waiting for the same source: one run, not two.
     if (kind === 'pictures' && !job.background) {
       const gone = l.queue.filter(

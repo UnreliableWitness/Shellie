@@ -291,6 +291,27 @@ describe('BrainSync', () => {
     expect(await serverHead()).toBe(await head(a));
   });
 
+  it('a job queued again after a clash keeps who queued it and why', async () => {
+    fake.ran('capture', 'sources/a.md', 0).byHand = true;
+    fake.ran('sync', null, 0).cause = 'refresh';
+    await write(a, 'wiki/x.md', PAGE('TWO by A'));
+    await commit(a, 'Brain: capture sources/a.md');
+    await write(a, 'wiki/y.md', PAGE('Y by A'));
+    await commit(a, 'Brain: sync');
+    await write(b, 'wiki/x.md', PAGE('TWO by B'));
+    await write(b, 'wiki/y.md', PAGE('Y by B'));
+    await commit(b, 'Brain: capture sources/b.md');
+    await pushB();
+    await sync().push('a');
+    expect(fake.queued).toEqual(
+      expect.arrayContaining([
+        ['capture', 'sources/a.md', { front: true, replays: 1, byHand: true }],
+        ['sync', null, { front: true, replays: 1, cause: 'refresh' }],
+      ]),
+    );
+    expect(fake.queued).toHaveLength(2);
+  });
+
   it('queues a clashing write again by its target', async () => {
     await write(a, 'reads/r.md', 'A\n');
     await commit(a, 'Brain: write reads/r.md');
@@ -878,6 +899,21 @@ describe('BrainSync run log', () => {
         byHand: false,
         counts: { received: 1 },
       }),
+    ]);
+  });
+
+  it('a pull and a push started by hand (Sync now) are logged by hand', async () => {
+    const s = logged();
+    await write(b, 'wiki/x.md', PAGE('TWO by B'));
+    await commit(b, 'Brain: capture sources/b.md');
+    await pushB();
+    await s.pull('a', { byHand: true });
+    await write(a, 'sources/n.md', 'a note\n');
+    await commit(a, 'Brain: add source n.md');
+    await s.push('a', { byHand: true });
+    expect(recorded.map((r) => [r.counts, r.byHand])).toEqual([
+      [{ received: 1 }, true],
+      [expect.objectContaining({ sent: expect.any(Number) }), true],
     ]);
   });
 

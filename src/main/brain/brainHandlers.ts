@@ -574,7 +574,7 @@ export function createBrainHandlers(
   d: BrainHandlerDeps,
 ): Pick<Handlers, BrainChannels> {
   const now = d.now ?? (() => new Date());
-  /** Queues a conflict's settle, unless one for it is queued, running or paused already. */
+  /** Queues a conflict's settle (the person's decision or Retry: by hand), unless one for it is queued, running or paused already. */
   const queueSettle = (id: string, conflictId: string) => {
     const waiting = d.runner
       .jobs(id)
@@ -585,15 +585,22 @@ export function createBrainHandlers(
           PENDING.has(j.status),
       );
     if (!waiting)
-      d.runner.enqueue(id, 'settle', null, { conflict: conflictId });
+      d.runner.enqueue(id, 'settle', null, {
+        conflict: conflictId,
+        byHand: true,
+      });
   };
-  /** Queues a capture on the model asked for (Capture with), checked before anything is written; none is the brain's. */
+  /**
+   * Queues a capture the person asked for (by hand), on the model asked for (Capture with), checked before anything
+   * is written; none is the brain's.
+   */
   const captureWith = (model: string | undefined) => {
     const m = model ? checkModel(model) : null;
     return (id: string, source: string) =>
-      m
-        ? d.runner.enqueue(id, 'capture', source, { model: m })
-        : d.runner.enqueue(id, 'capture', source);
+      d.runner.enqueue(id, 'capture', source, {
+        ...(m && { model: m }),
+        byHand: true,
+      });
   };
   const changed = (brainId: string) =>
     d.broadcast('brain:changed', { brainId });
@@ -1060,8 +1067,10 @@ export function createBrainHandlers(
         d.runner.jobs(id).some((j) => isBookJob(j) && PENDING.has(j.status))
       )
         arrange = false;
-      const job = d.runner.enqueue(id, kind, source ?? null);
-      if (arrange) d.runner.enqueue(id, 'sync', null, { background: true });
+      const job = d.runner.enqueue(id, kind, source ?? null, { byHand: true });
+      // The book job waits in the background lane, and is still the person's.
+      if (arrange)
+        d.runner.enqueue(id, 'sync', null, { background: true, byHand: true });
       return job;
     },
     'brain:conflicts': async (id) => {
@@ -1201,8 +1210,9 @@ export function createBrainHandlers(
     },
     'brain:syncNow': async (id) => {
       if (!live(id).sharing || !d.sync) return;
-      await d.sync.pull(id);
-      await d.sync.push(id);
+      // The person's Sync now: both are logged by hand.
+      await d.sync.pull(id, { byHand: true });
+      await d.sync.push(id, { byHand: true });
     },
     'brain:share': async (input) => {
       // Only the three fixed homes reach telemetry, whatever the window sent.
@@ -1337,7 +1347,7 @@ export function createBrainHandlers(
       d.runner.dropQueued(id, source);
       await removeSource(d.git, b.path, source);
       // Its claims come out of the pages; the Health check lists any link left to it meanwhile.
-      d.runner.enqueue(id, 'retract', source);
+      d.runner.enqueue(id, 'retract', source, { byHand: true });
       changed(id);
     },
     'brain:scrub': async (id, value) => {
@@ -1400,7 +1410,7 @@ export function createBrainHandlers(
       const pending = d.runner
         .jobs(id)
         .some((j) => j.kind === 'tidy' && PENDING.has(j.status));
-      if (!pending) d.runner.enqueue(id, 'tidy', null);
+      if (!pending) d.runner.enqueue(id, 'tidy', null, { byHand: true });
     },
     'brain:tidyRetry': async (id) => {
       const b = live(id);
@@ -1461,7 +1471,10 @@ export function createBrainHandlers(
         .find(
           (j) => j.kind === 'write' && j.target === t && PENDING.has(j.status),
         );
-      return waiting ?? d.runner.enqueue(id, 'write', null, { target: t });
+      return (
+        waiting ??
+        d.runner.enqueue(id, 'write', null, { target: t, byHand: true })
+      );
     },
     'brain:search': async (id, query) => searchBrain(brainOf(id).path, query),
     'brain:relevant': async (id, taskId) => {

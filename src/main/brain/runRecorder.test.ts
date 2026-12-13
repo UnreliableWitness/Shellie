@@ -60,7 +60,7 @@ describe('createRunRecorder', () => {
           startedAt: '2026-12-13T11:58:00.000Z',
           at: '2026-12-13T11:59:00.000Z',
           sessionId: 'sess-1',
-          byHand: true,
+          byHand: false,
           counts: {},
         },
       ]);
@@ -74,13 +74,25 @@ describe('createRunRecorder', () => {
     expect(await log.read('b')).toEqual([]);
   });
 
-  it('a background job is not by hand, one the person started is', async () => {
+  it('a job is by hand when it was queued by hand, whatever its lane', async () => {
     const runs = createRunRecorder({ log, now: () => now });
-    runs.job(job({ id: 'bg', kind: 'sync', source: null, background: true }));
-    runs.job(job({ id: 'hand', kind: 'sync', source: null }));
+    // Run now's book job: background, by hand.
+    runs.job(
+      job({
+        id: 'book',
+        kind: 'sync',
+        source: null,
+        background: true,
+        byHand: true,
+      }),
+    );
+    // The scheduler's digest: not background, not by hand.
+    runs.job(job({ id: 'digest', kind: 'digest', source: null }));
+    runs.job(job({ id: 'hand', kind: 'tidy', source: null, byHand: true }));
     const read = await log.read('b');
     expect(read.map((r) => [r.id, r.byHand])).toEqual([
-      ['bg', false],
+      ['book', true],
+      ['digest', false],
       ['hand', true],
     ]);
   });

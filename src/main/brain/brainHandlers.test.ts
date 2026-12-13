@@ -74,7 +74,7 @@ describe('brain handlers', () => {
     string,
     BrainJobKind,
     string | null,
-    { background?: boolean; target?: string }?,
+    { background?: boolean; target?: string; byHand?: boolean }?,
   ][];
   let pending: BrainJob[];
   let released: string[];
@@ -712,11 +712,11 @@ describe('brain handlers', () => {
     const hs = createBrainHandlers({
       ...deps,
       sync: {
-        pull: async (id) => {
-          calls.push(`pull ${id}`);
+        pull: async (id, o) => {
+          calls.push(`pull ${id}${o?.byHand ? ' by hand' : ''}`);
         },
-        push: async (id) => {
-          calls.push(`push ${id}`);
+        push: async (id, o) => {
+          calls.push(`push ${id}${o?.byHand ? ' by hand' : ''}`);
         },
         squashUnsent: async (id) => {
           calls.push(`squash ${id}`);
@@ -743,7 +743,8 @@ describe('brain handlers', () => {
       },
     });
     await hs['brain:syncNow'](v.id);
-    expect(calls).toEqual([`pull ${v.id}`, `push ${v.id}`]);
+    // Sync now is the person's: its pull and push are logged by hand.
+    expect(calls).toEqual([`pull ${v.id} by hand`, `push ${v.id} by hand`]);
     // A scrub of a brain whose push is held folds the unsent commits, then sends.
     calls.length = 0;
     await hs['brain:scrub'](v.id, 'not-in-this-brain-1234');
@@ -822,6 +823,8 @@ describe('brain handlers', () => {
     expect([id, kind]).toEqual([v.id, 'capture']);
     expect(source).toMatch(/^sources\/.+\.md$/);
     expect(source).toBe(r.ok ? r.path : null);
+    // The person added it: the capture is by hand.
+    expect(enqueued[0][3]).toEqual({ byHand: true });
     expect(broadcasts).toContainEqual(['brain:changed', { brainId: v.id }]);
     expect(events).toContainEqual([
       'brain.source.added',
@@ -895,10 +898,15 @@ describe('brain handlers', () => {
     await h['brain:run'](v.id, 'capture', t.path, 'anthropic/claude-opus');
     await h['brain:run'](v.id, 'lint', undefined, 'opus');
     expect(enqueued).toEqual([
-      [v.id, 'capture', t.path, { model: 'opus' }],
-      [v.id, 'capture', f.path, { model: 'haiku' }],
-      [v.id, 'capture', t.path, { model: 'anthropic/claude-opus' }],
-      [v.id, 'lint', null],
+      [v.id, 'capture', t.path, { model: 'opus', byHand: true }],
+      [v.id, 'capture', f.path, { model: 'haiku', byHand: true }],
+      [
+        v.id,
+        'capture',
+        t.path,
+        { model: 'anthropic/claude-opus', byHand: true },
+      ],
+      [v.id, 'lint', null, { byHand: true }],
     ]);
   });
 
@@ -1192,7 +1200,7 @@ describe('brain handlers', () => {
   it('run queues a job and terminal opens the brain terminal', async () => {
     const v = await h['brain:create'](NEW);
     expect((await h['brain:run'](v.id, 'lint')).kind).toBe('lint');
-    expect(enqueued).toEqual([[v.id, 'lint', null]]);
+    expect(enqueued).toEqual([[v.id, 'lint', null, { byHand: true }]]);
     expect((await h['brain:terminal'](v.id)).kind).toBe('claude');
     expect(opened).toEqual([v.id]);
     await h['brain:terminal'](v.id, 'sess', 'What is in scope?');
@@ -1223,8 +1231,9 @@ describe('brain handlers', () => {
       const v = await setup();
       await h['brain:run'](v.id, 'sync');
       expect(enqueued).toEqual([
-        [v.id, 'sync', null],
-        [v.id, 'sync', null, { background: true }],
+        [v.id, 'sync', null, { byHand: true }],
+        // Run now's book job waits in the background lane, and is still by hand.
+        [v.id, 'sync', null, { background: true, byHand: true }],
       ]);
     });
 
@@ -1244,13 +1253,13 @@ describe('brain handlers', () => {
       } finally {
         spy.mockRestore();
       }
-      expect(enqueued).toEqual([[v.id, 'sync', null]]);
+      expect(enqueued).toEqual([[v.id, 'sync', null, { byHand: true }]]);
     });
 
     it('queues no book job with a valid book, with one pending, for an empty wiki, on old skills, or for other kinds', async () => {
       const withBook = await setup({ book: true });
       await h['brain:run'](withBook.id, 'sync');
-      expect(enqueued).toEqual([[withBook.id, 'sync', null]]);
+      expect(enqueued).toEqual([[withBook.id, 'sync', null, { byHand: true }]]);
 
       const busy = await setup();
       pending = [{ ...job(busy.id, 'sync', null), background: true }];
@@ -1258,22 +1267,22 @@ describe('brain handlers', () => {
         pending[0].status = status;
         enqueued.length = 0;
         await h['brain:run'](busy.id, 'sync');
-        expect(enqueued).toEqual([[busy.id, 'sync', null]]);
+        expect(enqueued).toEqual([[busy.id, 'sync', null, { byHand: true }]]);
       }
       pending = [];
 
       const empty = await setup({ page: false });
       await h['brain:run'](empty.id, 'sync');
-      expect(enqueued).toEqual([[empty.id, 'sync', null]]);
+      expect(enqueued).toEqual([[empty.id, 'sync', null, { byHand: true }]]);
 
       const old = await setup();
       await brains.patch(old.id, { templatesVersion: 7 });
       await h['brain:run'](old.id, 'sync');
-      expect(enqueued).toEqual([[old.id, 'sync', null]]);
+      expect(enqueued).toEqual([[old.id, 'sync', null, { byHand: true }]]);
 
       const lint = await setup();
       await h['brain:run'](lint.id, 'lint');
-      expect(enqueued).toEqual([[lint.id, 'lint', null]]);
+      expect(enqueued).toEqual([[lint.id, 'lint', null, { byHand: true }]]);
     });
   });
 
@@ -1286,7 +1295,9 @@ describe('brain handlers', () => {
     expect(enqueued).toEqual([]);
     await brains.patch(v.id, { templatesVersion: 6 });
     await h['brain:run'](v.id, 'pictures', 'sources/a.md');
-    expect(enqueued).toEqual([[v.id, 'pictures', 'sources/a.md']]);
+    expect(enqueued).toEqual([
+      [v.id, 'pictures', 'sources/a.md', { byHand: true }],
+    ]);
   });
 
   it('removes a source and queues a retract; refuses while a job runs', async () => {
@@ -1295,7 +1306,7 @@ describe('brain handlers', () => {
     if (!r.ok) throw new Error(r.message);
     enqueued.length = 0;
     await h['brain:removeSource'](v.id, r.path);
-    expect(enqueued).toEqual([[v.id, 'retract', r.path]]);
+    expect(enqueued).toEqual([[v.id, 'retract', r.path, { byHand: true }]]);
     expect((await h['brain:sources'](v.id)).map((s) => s.path)).toEqual([]);
     expect((await git.run(v.path, ['log', '-1', '--format=%s'])).trim()).toBe(
       `Brain: remove source ${r.path}`,
@@ -1820,7 +1831,7 @@ describe('brain handlers', () => {
   it('tidy queues a tidy, once, and on older skills updates them first', async () => {
     const v = await h['brain:create'](NEW);
     await h['brain:tidy'](v.id);
-    expect(enqueued).toEqual([[v.id, 'tidy', null]]);
+    expect(enqueued).toEqual([[v.id, 'tidy', null, { byHand: true }]]);
 
     // Skills from before /tidy: updated in the same click.
     await brains.patch(v.id, { templatesVersion: 10 });
@@ -1838,7 +1849,7 @@ describe('brain handlers', () => {
         'utf8',
       ),
     ).toContain('tidied: <n>');
-    expect(enqueued.at(-1)).toEqual([v.id, 'tidy', null]);
+    expect(enqueued.at(-1)).toEqual([v.id, 'tidy', null, { byHand: true }]);
   });
 
   it('tidyRetry gives the set-aside findings back to the next tidy', async () => {
@@ -2097,9 +2108,9 @@ describe('brain handlers', () => {
       await h['brain:write'](v.id, 'topic: Credit notes ');
       await h['brain:write'](v.id, 'reads/order.md');
       expect(enqueued).toEqual([
-        [v.id, 'write', null, { target: 'chapter:Orders' }],
-        [v.id, 'write', null, { target: 'topic:Credit notes' }],
-        [v.id, 'write', null, { target: 'reads/order.md' }],
+        [v.id, 'write', null, { target: 'chapter:Orders', byHand: true }],
+        [v.id, 'write', null, { target: 'topic:Credit notes', byHand: true }],
+        [v.id, 'write', null, { target: 'reads/order.md', byHand: true }],
       ]);
     });
 
@@ -2234,7 +2245,7 @@ describe('brain handlers', () => {
       broadcasts = [];
       await h['brain:settle'](v.id, decision);
       expect(enqueued).toEqual([
-        [v.id, 'settle', null, { conflict: conflict.id }],
+        [v.id, 'settle', null, { conflict: conflict.id, byHand: true }],
       ]);
       const c = await h['brain:conflicts'](v.id);
       expect(c.open).toEqual([]);
@@ -2283,7 +2294,7 @@ describe('brain handlers', () => {
       }));
       await h['brain:settleRetry'](v.id, conflict.id);
       expect(enqueued).toEqual([
-        [v.id, 'settle', null, { conflict: conflict.id }],
+        [v.id, 'settle', null, { conflict: conflict.id, byHand: true }],
       ]);
       expect((await h['brain:conflicts'](v.id)).settled[0]).toMatchObject({
         status: 'pending',
@@ -2417,6 +2428,7 @@ describe('brain handlers', () => {
       const r = await h['brain:refresh'](v.id);
       expect(r).toMatchObject({ ok: true, added: 1, pages: 1 });
       expect(brains.get(v.id)?.lastRefreshAt).not.toBeNull();
+      // The sync follows the refresh by itself: not by hand, even when the Refresh button was pressed.
       expect(enqueued).toEqual([[v.id, 'sync', null, { cause: 'refresh' }]]);
       const text = await fs.readFile(
         path.join(v.path, 'sources', 'wiki', 'Home.md'),

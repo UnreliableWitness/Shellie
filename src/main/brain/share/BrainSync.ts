@@ -212,6 +212,7 @@ export class BrainSync {
     startedAt: string,
     kind: 'pull' | 'push',
     r: SyncOutcome | 'failed',
+    byHand: boolean,
   ) {
     const failed = r === 'failed';
     if (!failed && r.outcome === 'held') return;
@@ -230,7 +231,7 @@ export class BrainSync {
       outcome: failed ? 'failed' : 'changed',
       startedAt,
       sessionId: null,
-      byHand: false,
+      byHand,
       counts: failed
         ? {}
         : kind === 'pull'
@@ -243,6 +244,7 @@ export class BrainSync {
   private guarded(
     id: string,
     kind: 'pull' | 'push',
+    byHand: boolean,
     work: () => Promise<SyncOutcome | null>,
   ): Promise<void> {
     return this.serial(id, () => {
@@ -251,10 +253,10 @@ export class BrainSync {
         (r) => {
           if (!r) return;
           this.report(r);
-          this.logRun(id, startedAt, kind, r);
+          this.logRun(id, startedAt, kind, r, byHand);
         },
         (e: unknown) => {
-          this.logRun(id, startedAt, kind, 'failed');
+          this.logRun(id, startedAt, kind, 'failed', byHand);
           return this.fail(id, e);
         },
       );
@@ -264,17 +266,23 @@ export class BrainSync {
   /**
    * Fetches and merges the server's changes, queues again the jobs that lost a clash, and (on the keeper) captures
    * colleagues' sources left uncaptured. Skipped while a job holds the brain lock, unless the caller is that job
-   * (`lockHeld`). Never throws: a sync error never blocks local work.
+   * (`lockHeld`). Never throws: a sync error never blocks local work. `byHand`: the person's Sync now (the run log).
    */
-  pull(id: string, o: { lockHeld?: boolean } = {}): Promise<void> {
-    return this.guarded(id, 'pull', () =>
+  pull(
+    id: string,
+    o: { lockHeld?: boolean; byHand?: boolean } = {},
+  ): Promise<void> {
+    return this.guarded(id, 'pull', o.byHand ?? false, () =>
       this.pullNow(id, o.lockHeld ?? false),
     );
   }
 
-  /** Sends the commits the server lacks, unless their added text holds a possible secret. Never throws. */
-  push(id: string): Promise<void> {
-    return this.guarded(id, 'push', () => this.pushNow(id));
+  /**
+   * Sends the commits the server lacks, unless their added text holds a possible secret. Never throws. `byHand`: the
+   * person's Sync now (the run log).
+   */
+  push(id: string, o: { byHand?: boolean } = {}): Promise<void> {
+    return this.guarded(id, 'push', o.byHand ?? false, () => this.pushNow(id));
   }
 
   /** After git writes to a brain folder: a shared brain pushes once the writes have been quiet for the debounce. */
@@ -405,6 +413,9 @@ export class BrainSync {
         front: true,
         replays: replays + 1,
         ...jobTargetOpts(ref.kind, ref.target),
+        // The run log keeps who queued it first and why (a sync of a refresh stays on the wiki).
+        ...(last?.byHand && { byHand: true }),
+        ...(last?.cause && { cause: last.cause }),
       });
       queued++;
     }

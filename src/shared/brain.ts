@@ -459,8 +459,14 @@ export type BrainJob = {
   /** What a write job writes (`writeTarget`): a chapter, a topic, or the long read it brings up to date. */
   target?: string;
   /** How many times the job ran again because its output clashed with a colleague's change (shared brains). */
-  replays: number /** Why it was queued, when the run log needs to know: `refresh`, a sync after a wiki refresh (its wiki channel). */;
+  replays: number;
+  /** Why it was queued, when the run log needs to know: `refresh`, a sync after a wiki refresh (its wiki channel). */
   cause?: 'refresh';
+  /**
+   * True when a person's own action queued it (Run now, adding a source, Tidy, Write, Settle, Remove, Share); absent
+   * when Shellie queued it by itself. Not the background lane: a job of either lane can be either.
+   */
+  byHand?: boolean;
 };
 
 /** Whether the path is a long read (`reads/<name>.md`), not a letter. No backslash: on Windows it is a separator. */

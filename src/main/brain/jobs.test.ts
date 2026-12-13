@@ -1179,6 +1179,21 @@ describe('a model of its own', () => {
     // The prompt does not change.
     expect(calls.map((c) => c.input)).toEqual(['/sync', '/sync']);
   });
+
+  it('a job is by hand only when queued so, whatever its lane', async () => {
+    const r = runner();
+    // The scheduler's digest: queued without the flag, not by hand.
+    const digest = r.enqueue('b1', 'digest');
+    // Run now's book job: a person's action in the background lane.
+    const book = r.enqueue('b1', 'sync', null, {
+      background: true,
+      byHand: true,
+    });
+    expect(digest.byHand).toBeUndefined();
+    expect(book.byHand).toBe(true);
+    expect(book.background).toBe(true);
+    await idle(r, 'b1');
+  });
 });
 
 describe('stopJob', () => {

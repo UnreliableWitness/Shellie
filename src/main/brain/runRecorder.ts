@@ -85,7 +85,7 @@ export function createRunRecorder(d: {
     brainId: j.brainId,
     channel: channelOfJob(j.kind, j.cause === 'refresh'),
     sessionId: j.sessionId,
-    byHand: !j.background,
+    byHand: j.byHand === true,
     counts: {},
   });
 
