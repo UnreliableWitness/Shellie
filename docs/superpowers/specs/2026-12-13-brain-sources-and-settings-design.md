@@ -1,6 +1,6 @@
 # Brain: Sources and Settings pages
 
-Date: 2026-12-13. Status: design, waiting for the owner's approval.
+Date: 2026-12-13. Status: approved by the owner on 2026-12-13 ("Approved"), including approximate tokens per kind and the run log per computer.
 Mocks (approved layout): https://claude.ai/artifact/4kz2SY2MMtaRfw5E8nKpuq, boards "Brain › Sources" and "Brain › Settings".
 Follows `2026-12-12-azure-facts-in-brain-design.md` (step 3 of its list: the Sources view).
 
@@ -46,12 +46,12 @@ Found in the code (2026-12-13): `BrainJob` has no token fields and jobs are kept
 - `at` (end time), `channel` (one of the rows below: `wiki`, `files`, `dreams`, `team`, `sessions`, `keeper`, `azure`, `tidy`, `longreads`, `digest`, `pictures`, `ask`, `settle`, `other`),
 - `outcome`: `changed` | `nothing` | `failed` | `waited` (stopped at the budget) | `stopped` (by the person),
 - `counts`: a small map of plain numbers the channel knows (pages added/changed/removed, files captured, findings fixed, resources changed, changes received/sent),
-- `tokens`: the brain-attributed ledger tokens used by this run (0 for runs with no agent),
+- `startedAt` and `sessionId` (null for runs with no agent), from which the run's tokens are worked out when asked,
 - `byHand`: whether the person started it.
 
 Written at the single place each kind of run ends: the job runner when a job reaches a final status or is paused at the cap, the wiki refresh, a sync with colleagues that moved something, an Azure read, a dream that wrote to the brain, an accepted or declined keeper proposal, an Ask. Kept for 90 days. Days before the log existed show as "nothing" in the strips, and the page says "Recorded since <date>" until 14 days exist.
 
-**Tokens per run.** The cost ledger stays as it is. Found in the builder check: a stored `CostRecord` has no session id, so a run's tokens are the brain-attributed ledger records whose time falls between the run's start and end. This is approximate: an Ask or a wiki refresh can overlap a job, and ledger records arrive a little late. So per-kind figures are shown as "about", day totals always come from the ledger itself (`ledgerToday` and its like) and stay exact, and what could not be placed shows as "other". (Open with the owner: accept "about", or add the session id to the stored record.)
+**Tokens per run.** The cost ledger stays as it is. Found in the builder check: a stored `CostRecord` has no session id, so a run's tokens are the brain-attributed ledger records whose time falls between the run's start and end. This is approximate: an Ask or a wiki refresh can overlap a job, and ledger records arrive a little late. So per-kind figures are shown as "about", day totals always come from the ledger itself (`ledgerToday` and its like) and stay exact, and what could not be placed shows as "other". The owner accepted "about" (2026-12-13). Found while planning: `LedgerService.lookup().sessionOf(recordId)` gives a record's agent session while its input line is known, so a run is matched by its session first and by time only when that gives nothing; tokens are worked out when the page asks, not when the run ends, so late records are counted.
 
 **Where a run ends** (from the builder check; each needs its own hook, and one small lock of its own guards the appends, since not all of these are queued jobs):
 
@@ -61,7 +61,7 @@ Written at the single place each kind of run ends: the job runner when a job rea
 - Azure: `readAzure`. Colleagues: the builder finds the one place a pull or push completes and logs only when something moved or it failed. Dreams, keeper proposals and Ask: each in its own service.
 - `counts` holds what the channel already knows (a refresh's added/changed/removed, an Azure read's changed/new/removed). Capture and tidy report none today; their rows then show runs and outcome only, and the builder adds a count only where the job's result already has it.
 
-**Shared brains.** The log is this computer's. On a member's computer, a channel that runs on the keeper's Shellie shows "Runs on <keeper>'s Shellie", its last result as far as the brain's own history shows it (History's entries), and no strip. This is Claude's call, see below.
+**Shared brains.** The log is this computer's. On a member's computer, a channel that runs on the keeper's Shellie shows "Runs on <keeper>'s Shellie", its last result as far as the brain's own history shows it (History's entries), and no strip. The owner accepted this (2026-12-13).
 
 ## Sources page
 
