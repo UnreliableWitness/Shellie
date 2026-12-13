@@ -820,7 +820,9 @@ export function createBrainHandlers(
     // An archived brain's mirror stays as it is; the scheduler skips it, a click gets the answer.
     if (b.archived) return { ok: false, message: ARCHIVED };
     const startedAt = now().toISOString();
+    // A brain with no wiki chosen has no wiki runs: the page shows it as not set up.
     const logRun = (r: RefreshResult | null) =>
+      b.wiki &&
       recordRun(d.runs, {
         id: randomUUID(),
         brainId: id,
@@ -1250,8 +1252,13 @@ export function createBrainHandlers(
       brainOf(id);
       const logged = (await d.runLog?.read(id)) ?? [];
       const ledger = logged.length ? await d.runLedger?.() : undefined;
+      // By end time: a rewritten line (a job turned failed) sits at the end of the file.
+      const byEnd = logged
+        .map((r) => ({ r, t: Date.parse(r.at) }))
+        .sort((a, b) => a.t - b.t)
+        .map((x) => x.r);
       const runs = withTokens(
-        logged,
+        byEnd,
         ledger?.records ?? [],
         ledger?.sessionOf ?? (() => null),
       );

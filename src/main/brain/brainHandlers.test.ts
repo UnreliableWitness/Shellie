@@ -1789,6 +1789,33 @@ describe('brain handlers', () => {
       ]);
     });
 
+    it('brain:runs gives the runs by end time, and since is the earliest, whatever the line order', async () => {
+      const v = await h['brain:create'](NEW);
+      const base = Date.now();
+      const t = (min: number) => new Date(base - min * 60_000).toISOString();
+      await log.append(logged(v.id, { id: 'early', at: t(30) }));
+      await log.append(logged(v.id, { id: 'late', at: t(1) }));
+      await log.append(logged(v.id, { id: 'mid', at: t(10) }));
+      // A rewritten line (a job turned failed) moves to the end of the file.
+      await log.append(
+        logged(v.id, { id: 'early', at: t(30), outcome: 'failed' }),
+      );
+      const view = await h['brain:runs'](v.id);
+      expect(view.runs.map((r) => r.id)).toEqual(['early', 'mid', 'late']);
+      expect(view.since).toBe(t(30));
+    });
+
+    it('a refresh of a brain with no wiki chosen is not a run', async () => {
+      const recorded: unknown[] = [];
+      const hr = createBrainHandlers({
+        ...deps,
+        runs: { record: (r) => recorded.push(r) },
+      });
+      const v = await hr['brain:create'](NEW);
+      expect(await hr['brain:refresh'](v.id)).toMatchObject({ ok: false });
+      expect(recorded).toEqual([]);
+    });
+
     it('brain:runs of an unknown brain throws like the other brain calls', async () => {
       await expect(h['brain:get']('nope')).rejects.toThrow(
         'Unknown brain nope',
