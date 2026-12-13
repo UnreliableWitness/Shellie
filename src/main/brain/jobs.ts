@@ -28,13 +28,10 @@ import {
   progressLog,
 } from '../ask/steps';
 import { jobSubject } from './brainCommits';
+import { NOTHING_TO_REEVALUATE, NOTHING_TO_TIDY } from './jobResults';
 import { opencodeResultWithSession } from './opencodeResult';
 import { acquireLock, releaseLock, writeState } from './state';
 import { brainOpencodePermission } from './templates';
-
-/** A job's result when its agent had nothing to do: a tidy, or any other kind (pictures, settle, write). */
-export const NOTHING_TO_TIDY = 'Nothing to tidy';
-export const NOTHING_TO_REEVALUATE = 'Nothing to re-evaluate';
 
 const MAX_JOBS = 50;
 const JOB_TIMEOUT_MS = 600_000;

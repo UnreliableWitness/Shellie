@@ -557,6 +557,57 @@ describe('brain handlers', () => {
         ]);
       });
 
+      it('logs a read the person stopped as stopped, by hand as it was started', async () => {
+        const recorded: Omit<BrainRun, 'at'>[] = [];
+        const read = vi.fn(
+          (o: Parameters<NonNullable<BrainAzureDeps['read']>>[0]) =>
+            new Promise<AzureReadResult>((_r, reject) =>
+              o.signal?.addEventListener('abort', () =>
+                reject(new Error('aborted')),
+              ),
+            ),
+        );
+        const svc = withRuns(read, (r) => recorded.push(r));
+        const v = await h['brain:create'](NEW);
+        await svc.save(v.id, { environments: [env] });
+        const p = svc.read(v.id);
+        await vi.waitFor(() => expect(read).toHaveBeenCalled());
+        svc.stop(v.id);
+        const out = await p;
+        // Stopped before it started reading: a run too, not by the scheduler.
+        const early = svc.pass(v.id);
+        expect(await early).toBeNull();
+        expect(recorded).toEqual([
+          {
+            id: `azure-${out.at}`,
+            brainId: v.id,
+            channel: 'azure',
+            outcome: 'stopped',
+            startedAt: expect.any(String),
+            sessionId: null,
+            byHand: true,
+            counts: {},
+          },
+        ]);
+      });
+
+      it('logs a read stopped while its config was read as stopped', async () => {
+        const recorded: Omit<BrainRun, 'at'>[] = [];
+        const svc = withRuns(vi.fn(), (r) => recorded.push(r));
+        const v = await h['brain:create'](NEW);
+        await svc.save(v.id, { environments: [env] });
+        const p = svc.read(v.id);
+        svc.stop(v.id);
+        await p;
+        expect(recorded).toEqual([
+          expect.objectContaining({
+            channel: 'azure',
+            outcome: 'stopped',
+            byHand: true,
+          }),
+        ]);
+      });
+
       it('a record that throws does not fail the read', async () => {
         const svc = withRuns(
           vi.fn(async () => result),

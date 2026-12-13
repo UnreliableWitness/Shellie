@@ -25,7 +25,7 @@ import type { BrainJobRunner } from '../jobs';
 import { TICK_MS } from '../scheduler';
 import { absPath } from '../paths';
 import { READS_RECORD } from '../reads';
-import { recordRun, type RunRecord } from '../runRecorder';
+import { localDay, recordRun, type RunRecord } from '../runRecorder';
 import { readState, withBrainLock } from '../state';
 import { readShared } from './files';
 import {
@@ -129,6 +129,8 @@ export class BrainSync {
     string,
     ReturnType<typeof setTimeout>
   >();
+  /** Per brain and direction (`<id> pull`), the local day its failed sync was logged: once a day, while it keeps failing. */
+  private readonly failedOn = new Map<string, string>();
   /** Per brain, the unsent commits the secrets scan already found clean: a later push scans only new ones. */
   private readonly scannedClean = new Map<string, Set<string>>();
 
@@ -201,7 +203,9 @@ export class BrainSync {
 
   /**
    * A pull or push in the brain's run log: one that moved commits, or failed. A pull counts one received, whatever
-   * it merged: counting the commits would ask git once more on every pull.
+   * it merged: counting the commits would ask git once more on every pull. A failure is logged once per local day
+   * and direction (a server away all day would add one every tick), under an id of that day, so a restart the same
+   * day still reads as one run.
    */
   private logRun(
     id: string,
@@ -211,8 +215,16 @@ export class BrainSync {
   ) {
     const failed = r === 'failed';
     if (!failed && r.outcome === 'held') return;
+    let runId = randomUUID();
+    if (failed) {
+      const day = localDay(this.now());
+      const key = `${id} ${kind}`;
+      if (this.failedOn.get(key) === day) return;
+      this.failedOn.set(key, day);
+      runId = `team-${kind}-failed-${id}-${day}`;
+    }
     recordRun(this.d.runs, {
-      id: randomUUID(),
+      id: runId,
       brainId: id,
       channel: 'team',
       outcome: failed ? 'failed' : 'changed',

@@ -915,6 +915,36 @@ describe('BrainSync run log', () => {
     ]);
   });
 
+  it('logs a failing sync at most once per brain, day and direction, with a stable id', async () => {
+    let clock = new Date(2026, 11, 13, 9, 0);
+    const s = logged({ now: () => clock });
+    await write(a, 'sources/n.md', 'a note\n');
+    await commit(a, 'Brain: add source n.md');
+    const away = `${server}-away`;
+    await fs.rename(server, away);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await s.pull('a');
+    await s.push('a');
+    clock = new Date(2026, 11, 13, 9, 15);
+    await s.pull('a');
+    await s.push('a');
+    // A good pull in between does not start the day again.
+    await fs.rename(away, server);
+    await s.pull('a');
+    await fs.rename(server, away);
+    await s.pull('a');
+    clock = new Date(2026, 11, 14, 9, 0);
+    await s.pull('a');
+    error.mockRestore();
+    await fs.rename(away, server);
+    const failed = recorded.filter((r) => r.outcome === 'failed');
+    expect(failed.map((r) => r.id)).toEqual([
+      'team-pull-failed-a-2026-12-13',
+      'team-push-failed-a-2026-12-13',
+      'team-pull-failed-a-2026-12-14',
+    ]);
+  });
+
   it('a record that throws does not fail the sync', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     await write(a, 'sources/n.md', 'a note\n');

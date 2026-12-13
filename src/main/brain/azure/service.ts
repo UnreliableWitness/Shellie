@@ -30,6 +30,7 @@ import {
 import { readAzureConfig, writeAzureConfig } from './config';
 import { readAzure } from './read';
 import { recordRun, type RunRecord } from '../runRecorder';
+import type { BrainRunOutcome } from '../../../shared/brainRuns';
 
 /** Who started a read, for telemetry. */
 export type AzureReadBy = 'button' | 'scheduler';
@@ -245,10 +246,42 @@ export function createBrainAzure(d: BrainAzureDeps) {
     return status(id);
   };
 
-  /** The stopped result: nothing was written, and nothing is kept as the last read. */
-  const stoppedResult = (id: string, at: string): AzureReadResult => {
+  /** A read in the brain's run log, under the read's own time: the same read saved again is still one run. */
+  const logRun = (
+    id: string,
+    by: AzureReadBy,
+    startedAt: string,
+    outcome: BrainRunOutcome,
+    result: AzureReadResult,
+    counts: Record<string, number>,
+  ) =>
+    recordRun(d.runs, {
+      id: `azure-${result.at}`,
+      brainId: id,
+      channel: 'azure',
+      outcome,
+      startedAt,
+      sessionId: null,
+      byHand: by === 'button',
+      counts,
+    });
+
+  /** The stopped result: nothing was written, and nothing is kept as the last read; the run log says it was stopped. */
+  const stoppedResult = (
+    id: string,
+    by: AzureReadBy,
+    at: string,
+  ): AzureReadResult => {
     stoppedAt.set(id, now().getTime());
-    return { ok: false, problem: null, at, environments: [], committed: false };
+    const result = {
+      ok: false,
+      problem: null,
+      at,
+      environments: [],
+      committed: false,
+    };
+    logRun(id, by, at, 'stopped', result, {});
+    return result;
   };
 
   /** One read; null when the brain has no environments (nothing asked of `az`). */
@@ -262,7 +295,7 @@ export function createBrainAzure(d: BrainAzureDeps) {
     // A stop while the config was read is not lost.
     const stopEarly = stopping.delete(id);
     if (config.environments.length === 0) return null;
-    if (stopEarly) return stoppedResult(id, now().toISOString());
+    if (stopEarly) return stoppedResult(id, by, now().toISOString());
     const controller = new AbortController();
     controllers.set(id, controller);
     const started = Date.now();
@@ -285,7 +318,7 @@ export function createBrainAzure(d: BrainAzureDeps) {
         },
       });
     } catch (e) {
-      if (controller.signal.aborted) return stoppedResult(id, at);
+      if (controller.signal.aborted) return stoppedResult(id, by, at);
       // Not its own error's words: they may be raw az output. Kept as a failed read, so the hour's wait applies.
       console.error(
         '[brain] Azure read failed',
@@ -311,21 +344,14 @@ export function createBrainAzure(d: BrainAzureDeps) {
     );
     const sum = (key: 'changed' | 'added' | 'removed') =>
       result.environments.reduce((n, e) => n + e[key], 0);
-    recordRun(d.runs, {
-      // From the read's own time: the same read saved again is still one run.
-      id: `azure-${result.at}`,
-      brainId: id,
-      channel: 'azure',
-      outcome: !result.ok ? 'failed' : result.committed ? 'changed' : 'nothing',
-      startedAt: at,
-      sessionId: null,
-      byHand: by === 'button',
-      counts: {
-        changed: sum('changed'),
-        added: sum('added'),
-        removed: sum('removed'),
-      },
-    });
+    logRun(
+      id,
+      by,
+      at,
+      !result.ok ? 'failed' : result.committed ? 'changed' : 'nothing',
+      result,
+      { changed: sum('changed'), added: sum('added'), removed: sum('removed') },
+    );
     await d.brains.patch(id, { azureLast: trimResult(result) });
     d.changed(id);
     return result;

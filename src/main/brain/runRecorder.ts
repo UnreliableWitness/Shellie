@@ -4,7 +4,7 @@ import {
   type BrainRun,
   type BrainRunOutcome,
 } from '../../shared/brainRuns';
-import { NOTHING_TO_REEVALUATE, NOTHING_TO_TIDY } from './jobs';
+import { NOTHING_TO_REEVALUATE, NOTHING_TO_TIDY } from './jobResults';
 import type { RunLog } from './runLog';
 
 export type RunRecorder = {
@@ -48,7 +48,7 @@ const outcomeOf = (j: BrainJob): BrainRunOutcome | null => {
 };
 
 /** The local day as yyyy-mm-dd. */
-const localDay = (d: Date): string =>
+export const localDay = (d: Date): string =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 /**
