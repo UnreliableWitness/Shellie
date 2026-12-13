@@ -1256,8 +1256,11 @@ export function createBrainHandlers(
     },
     'brain:runs': async (id) => {
       brainOf(id);
-      const logged = (await d.runLog?.read(id)) ?? [];
-      const ledger = logged.length ? await d.runLedger?.() : undefined;
+      // The log read and the ledger's readiness, together.
+      const [logged = [], ledger] = await Promise.all([
+        d.runLog?.read(id),
+        d.runLedger?.(),
+      ]);
       // By end time: a rewritten line (a job turned failed) sits at the end of the file.
       const byEnd = logged
         .map((r) => ({ r, t: Date.parse(r.at) }))

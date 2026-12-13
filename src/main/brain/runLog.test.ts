@@ -131,6 +131,17 @@ describe('RunLog', () => {
     expect(lines.map((l) => JSON.parse(l).id)).toEqual(['recent', 'new']);
   });
 
+  it('does not rewrite the file when the prune drops nothing', async () => {
+    const recent = run('recent', {
+      at: new Date(NOW.getTime() - 89 * DAY).toISOString(),
+    });
+    await fs.writeFile(file('b'), `${JSON.stringify(recent)}\n`, 'utf8');
+    const rename = vi.spyOn(fs, 'rename');
+    await log.append(run('new'));
+    expect(rename).not.toHaveBeenCalled();
+    expect((await log.read('b')).map((r) => r.id)).toEqual(['recent', 'new']);
+  });
+
   it('prunes at most once a day per brain', async () => {
     let now = NOW;
     const l = new RunLog({ dir, now: () => now });

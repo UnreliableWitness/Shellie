@@ -34,11 +34,13 @@ export function withTokens(
   // Only a run whose agent ran takes records (a waited line is never one, also an old one).
   const ran = (run: BrainRun) => run.agent && run.outcome !== 'waited';
 
-  // The runs of one session in one brain.
+  // The runs of one session in one brain, by brain id and session (a brain id is a plain name, without a space).
+  const groupKey = (brainId: string, session: string) =>
+    `${brainId} ${session}`;
   const sessionGroups = new Map<string, number[]>();
   runs.forEach((run, i) => {
     if (!run.sessionId || !ran(run)) return;
-    const key = JSON.stringify([run.brainId, run.sessionId]);
+    const key = groupKey(run.brainId, run.sessionId);
     const group = sessionGroups.get(key);
     if (group) group.push(i);
     else sessionGroups.set(key, [i]);
@@ -61,12 +63,15 @@ export function withTokens(
     );
   };
 
+  // A record of a brain with no run here goes to none: its session is not looked up.
+  const brains = new Set(runs.map((run) => run.brainId));
   const unclaimed: CostRecord[] = [];
   for (const r of records) {
-    if (r.attribution.level !== 'brain') continue;
+    if (r.attribution.level !== 'brain' || !brains.has(r.attribution.brainId))
+      continue;
     const session = sessionOf(r.id);
     const group = session
-      ? sessionGroups.get(JSON.stringify([r.attribution.brainId, session]))
+      ? sessionGroups.get(groupKey(r.attribution.brainId, session))
       : undefined;
     if (!group) {
       unclaimed.push(r);

@@ -53,23 +53,30 @@ export class RunLog {
     return this.now().getTime() - RUN_LOG_DAYS * DAY_MS;
   }
 
-  /** The runs on the lines of `text` that parse and are not too old, in line order. */
-  private parse(text: string): BrainRun[] {
+  /**
+   * The runs on the lines of `text` that parse and are not too old, in line order; `dropped` when a line was left out
+   * (malformed or too old).
+   */
+  private parse(text: string): { runs: BrainRun[]; dropped: boolean } {
     const cutoff = this.cutoff();
-    const out: BrainRun[] = [];
+    const runs: BrainRun[] = [];
+    let dropped = false;
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
       let parsed;
       try {
         parsed = BrainRunSchema.safeParse(JSON.parse(line));
       } catch {
+        dropped = true;
         continue;
       }
-      if (!parsed.success) continue;
-      if (!(new Date(parsed.data.at).getTime() >= cutoff)) continue;
-      out.push(parsed.data);
+      if (!parsed.success || !(new Date(parsed.data.at).getTime() >= cutoff)) {
+        dropped = true;
+        continue;
+      }
+      runs.push(parsed.data);
     }
-    return out;
+    return { runs, dropped };
   }
 
   /** Adds one line. Never rejects. */
@@ -87,14 +94,14 @@ export class RunLog {
         if (last === undefined || t - last >= DAY_MS) {
           try {
             const text = await readTextIfExists(file);
-            if (text !== null) {
-              const kept = this.parse(text);
+            const kept = text === null ? null : this.parse(text);
+            // Rewritten only when a line goes.
+            if (kept?.dropped)
               await writeAtomic(
                 file,
-                kept.map((r) => `${JSON.stringify(r)}\n`).join(''),
+                kept.runs.map((r) => `${JSON.stringify(r)}\n`).join(''),
                 `.${process.pid}.tmp`,
               );
-            }
             // Marked only when it worked, so a failed prune is tried again on the next append.
             this.pruned.set(id, t);
           } catch (e) {
@@ -118,7 +125,7 @@ export class RunLog {
       );
       if (text === null) return [];
       const byId = new Map<string, BrainRun>();
-      for (const r of this.parse(text)) {
+      for (const r of this.parse(text).runs) {
         byId.delete(r.id);
         byId.set(r.id, r);
       }
