@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode, type Ref } from 'react';
+import { Fragment, useEffect, useState, type ReactNode, type Ref } from 'react';
 import { KindIcon } from '../system/KindIcon';
 import type { MapArrow, MapCard, MapLayout } from '../system/systemLayout';
 
@@ -19,6 +19,17 @@ export function useMapWidth() {
     return () => observer.disconnect();
   }, [box]);
   return { ref: setBox, width: width > 0 ? width : FALLBACK_WIDTH };
+}
+
+/** A card's name with a break allowed between camel-case words (`field|Mapping`), so a long name wraps between words. */
+function wordBreaks(name: string): ReactNode {
+  const parts = name.split(/(?<=[a-z0-9])(?=[A-Z])/);
+  return parts.map((p, i) => (
+    <Fragment key={i}>
+      {i > 0 && <wbr />}
+      {p}
+    </Fragment>
+  ));
 }
 
 /** How a card is drawn: its icon (a 24 × 24 stroked path) and the colour family that tints it. */
@@ -154,7 +165,7 @@ export function MapCanvas({
             >
               <KindIcon path={icon} size={28} className="brain-system-icon" />
               <span className="brain-system-card-text">
-                <b>{c.name}</b>{' '}
+                <b>{wordBreaks(c.name)}</b>{' '}
                 <span className="brain-system-card-sub">{c.sub}</span>
                 {c.warn && (
                   <span className="brain-system-card-warn">{c.warn}</span>
