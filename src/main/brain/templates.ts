@@ -32,7 +32,7 @@ This file is the contract for everything that writes in this brain. Read it firs
 - \`brain/book.json\`: the book, which orders the wiki pages into chapters, described below. Skills write it; Shellie only reads it.
 - \`brain/conflicts.json\`: Shellie's record of what the person did with each conflict (asked someone, or settled it). Only Shellie writes it: never touch it.
 - \`brain/tidy.json\`: Shellie's record of the small problems a \`/tidy\` could not fix. Only Shellie writes it: never touch it.
-- \`ontology/\`: the modules that say which page types, records and relations this brain uses, described below. \`ontology/core.yaml\` is Shellie's and nobody edits it; no skill edits anything here.
+- \`ontology/\`: the modules that say which page types, records and relations this brain uses, described below. \`ontology/core.yaml\` is Shellie's and nobody edits it. A job never edits a file here; a module of this brain is changed only when a person asks for it (for example in the brain terminal).
 - \`reads/\`: long reads and, under \`reads/letters/\`, letters: prose written from the wiki for a person to read from start to end, described below. Only \`/write\` reads or edits them. They are never evidence: no other skill reads them, cites them or answers from them.
 - \`brain/reads.json\`: Shellie's record of which pages each long read was written from. Only Shellie writes it: never touch it.
 
@@ -68,12 +68,12 @@ The summary is repeated as the first paragraph under the title. \`title\` and \`
 
 - Read every \`ontology/*.yaml\` before you write a page.
 - Give a new page a \`type:\` in its frontmatter when its file name does not already say it (\`meeting-*\` is a \`meeting\`; a page of a type of this brain's own needs \`type:\`).
-- Write relations and records exactly as the modules declare them. A relation to a page is that page's path from the brain folder (\`wiki/meeting-2026-10-20-steerco.md\`): one value for a relation of one, a list for many. A record is an item of its type's \`list\` in the frontmatter; give it an \`id\` (lower case, hyphens, unique on its page) only when something points at it, and point at it as \`<page path>#<id>\`.
+- Write relations and records exactly as the modules declare them. A relation to a page is that page's path from the brain folder (\`wiki/meeting-2026-10-20-steerco.md\`): one value for a relation of one, a list for many. A record is an item of its type's \`list\` in the frontmatter; a record needs an \`id\` only when something points at it (lower case, hyphens, unique on its page), and point at it as \`<page path>#<id>\`.
 - Keep a record's list entry and the page's text in step: the body still says in prose what the records say.
 - Never invent a type, a relation, a field or a value. A fact that fits no type stays plain text, and the takeaways say so. A required value the source does not give is left out, never guessed: Shellie reports the gap.
-- Keys Shellie owns (\`title\`, \`summary\`, \`sources\`, \`last_updated\`, \`confidence\`, \`verified\`, \`type\`) are never declared by a module; follow their own rules above.
+- Keys Shellie owns (\`title\`, \`summary\`, \`sources\`, \`last_updated\`, \`confidence\`, \`verified\`) are never declared by a module; follow their own rules above.
 - People are roles here too: \`raisedBy\` and \`ownedBy\` hold a role as text, never a name.
-- Never edit a file under \`ontology/\`, not even to make a page fit. A page that does not fit is reported, not changed to fit.
+- A job never edits a file under \`ontology/\`, not even to make a page fit. \`ontology/core.yaml\` is Shellie's and nobody edits it. A module of this brain changes only when a person asks for it. A page that does not fit is reported, not changed to fit.
 
 A page with records and relations:
 
@@ -243,6 +243,8 @@ description: Use after Shellie removed a source to take its claims out of the pa
 The source named in the argument was removed from \`sources/\`. Take what came only from it out of the wiki.
 
 1. Read \`SCHEMA.md\`. Follow it for every step.
+   Read every \`ontology/*.yaml\` and follow the schema's Ontology section.
+   When you take a claim out of a page, also remove a record in that page's front matter that only the removed source backed, so the list and the text stay in step.
 2. Grep \`wiki/\` for the source's path: every page citing it in \`sources:\` or in a link.
 3. In each page, remove the claims that only this source backed. Keep a claim another source backs, and point its citation at that source. Take the path out of \`sources:\`; set \`last_updated\` to today; lower \`confidence\` when the remaining sources are weaker.
 4. A page left without facts is deleted. Fix links to it in other pages.
@@ -404,6 +406,7 @@ description: Use once a week to summarise the week's log entries into a digest p
 Write the weekly digest.
 
 1. Read \`SCHEMA.md\`. Follow it for every step.
+   Read every \`ontology/*.yaml\` and follow the schema's Ontology section.
 2. Read \`log.md\` and take the entries from the last 7 days.
 3. Open the pages they mention. Check what changed, not only what the log says.
 4. Write \`wiki/digests/<year>-w<nn>.md\` (ISO week) as a \`digest\` page with frontmatter, a summary at the top, and these sections: decisions, actions, open questions, changes to scope.

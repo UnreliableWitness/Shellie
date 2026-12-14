@@ -373,6 +373,12 @@ describe('the core module', () => {
     const ontology = schema.split('\n## Ontology\n')[1].split('\n## ')[0];
     expect(ontology).toContain('type: meeting');
     expect(ontology).toContain('Never invent a type');
+    expect(ontology).toContain('A job never edits a file under `ontology/`');
+    expect(ontology).toContain('only when a person asks for it');
+    expect(ontology).toContain(
+      'needs an `id` only when something points at it',
+    );
+    expect(ontology).not.toContain('`verified`, `type`');
   });
 
   it('is denied to every editing tool, in Claude and OpenCode', () => {
@@ -391,10 +397,15 @@ describe('the core module', () => {
       'tidy',
       'lessons',
       'pictures',
+      'retract',
+      'digest',
     ])
       expect(content(`.claude/skills/${kind}/SKILL.md`)).toContain(
         "Read every `ontology/*.yaml` and follow the schema's Ontology section",
       );
+    expect(content('.claude/skills/retract/SKILL.md')).toContain(
+      "remove a record in that page's front matter that only the removed source backed",
+    );
     expect(content('.claude/skills/tidy/SKILL.md')).toContain(
       'never change a page to satisfy the ontology',
     );
