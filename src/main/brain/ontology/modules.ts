@@ -138,8 +138,21 @@ export async function loadOntology(
         );
         continue;
       }
-      ontology.relations[rName] = { ...r, name: rName, module: m.module };
-      for (const end of [r.from, r.to])
+      // `to: [text]` is the word written as a list, as a person or an agent may: it means `to: text`.
+      const toText = Array.isArray(r.to) && r.to.includes('text');
+      if (toText && r.to.length > 1) {
+        problem(
+          `The relation "${rName}" mixes text with kinds; use one or the other.`,
+        );
+        continue;
+      }
+      ontology.relations[rName] = {
+        ...r,
+        ...(toText ? { to: 'text' as const } : {}),
+        name: rName,
+        module: m.module,
+      };
+      for (const end of [r.from, toText ? 'text' : r.to])
         if (Array.isArray(end))
           refs.push({ file, names: end, what: `relation "${rName}"` });
     }

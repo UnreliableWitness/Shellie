@@ -181,6 +181,26 @@ describe('loadOntology', () => {
     expect((await loadOntology(dir)).problems).toEqual([]);
   });
 
+  it('to: [text] means to: text; text mixed with kinds is a problem in words', async () => {
+    await write(
+      'a.yaml',
+      mod(
+        'a',
+        `types:\n  meeting: { kind: page, description: A meeting., file: meeting-* }\nrelations:\n  attendedBy: { from: [meeting], to: [text] }\n  heldBy: { from: [meeting], to: [text, meeting] }\n`,
+      ),
+    );
+    const { ontology, problems } = await loadOntology(dir);
+    expect(ontology.relations.attendedBy.to).toBe('text');
+    expect(ontology.relations.heldBy).toBeUndefined();
+    expect(problems).toEqual([
+      {
+        file: 'ontology/a.yaml',
+        detail:
+          'The relation "heldBy" mixes text with kinds; use one or the other.',
+      },
+    ]);
+  });
+
   it('a record type without list is a problem', async () => {
     await write(
       'a.yaml',
