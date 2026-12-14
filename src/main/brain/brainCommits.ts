@@ -33,6 +33,26 @@ export const BOT_RUNNERS_MESSAGE = 'Brain: bot runners';
 /** The Brain keeper noted a pull request it read, a proposal or an answer (`brain/keeper.json`). Housekeeping: not shown in History. */
 export const BOT_KEEPER_MESSAGE = 'Brain: bot keeper record';
 
+/** The commits of the brain's ontology jobs and of Shellie's ontology record start with this. */
+export const ONTOLOGY_PREFIX = 'Brain: ontology ';
+/** A `/ontology propose` job's commit: the proposal file and the record. */
+export const ONTOLOGY_PROPOSAL_MESSAGE = `${ONTOLOGY_PREFIX}proposal`;
+/** Shellie's own commit of `brain/ontology.json` alone. Housekeeping: not shown in History. */
+export const ONTOLOGY_RECORD_MESSAGE = `${ONTOLOGY_PREFIX}record`;
+/** A `/ontology apply` job's commit, by how many pages it was given. */
+export const ontologyApplyMessage = (pages: number) =>
+  `${ONTOLOGY_PREFIX}apply (${pages} pages)`;
+
+/** How many pages an apply job's input (a JSON array) lists; 0 when it is not one. */
+function listed(input: string | undefined): number {
+  try {
+    const v: unknown = JSON.parse(input ?? '');
+    return Array.isArray(v) ? v.length : 0;
+  } catch {
+    return 0;
+  }
+}
+
 /** A job named by its commit subject: its kind, source, and a write's target or a settle's conflict id (`target`). */
 export type JobRef = {
   kind: BrainJobKind;
@@ -70,10 +90,17 @@ export const jobTargetOpts = (
         ? { conflict: target }
         : {};
 
-/** `Brain: <kind>[ <source, target or conflict id>]`; parseJobSubject reads it back. */
+/**
+ * `Brain: <kind>[ <source, target or conflict id>]`; parseJobSubject reads it back. An ontology job's is its own
+ * (`Brain: ontology proposal`, `Brain: ontology apply (<n> pages)`): never run again after a clash.
+ */
 export const jobSubject = (
-  j: Pick<BrainJob, 'kind' | 'source' | 'target' | 'conflict'>,
+  j: Pick<BrainJob, 'kind' | 'source' | 'target' | 'conflict' | 'input'>,
 ): string => {
+  if (j.kind === 'ontology')
+    return j.target === 'apply'
+      ? ontologyApplyMessage(listed(j.input))
+      : ONTOLOGY_PROPOSAL_MESSAGE;
   const arg = jobArg(j);
   return `Brain: ${j.kind}${arg ? ` ${arg}` : ''}`;
 };
@@ -122,5 +149,7 @@ const PERSON_FREE: ReadonlySet<string> = new Set([
 ]);
 export const isPersonFree = (subject: string) =>
   PERSON_FREE.has(subject.trim()) ||
+  // A proposal, the record, and pages' front matter tagged for what they already say: a clash loses no one's text.
+  subject.startsWith(ONTOLOGY_PREFIX) ||
   subject.startsWith(VERIFIED_PREFIX) ||
   subject.startsWith(DREAM_PREFIX);

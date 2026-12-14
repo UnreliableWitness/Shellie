@@ -32,6 +32,8 @@ export const BrainOptionsSchema = z.object({
   writeLongReads: z.boolean().default(false),
   /** Missing page headers, broken links and stale pages are fixed in the background (skills v11). */
   tidyByItself: z.boolean().default(true),
+  /** Shellie proposes the brain's own ontology module from its pages, and additions later (skills v18). Not the back-fill of an accepted one. */
+  proposeOntology: z.boolean().default(true),
   /** Its long reads, letters and what they cite go to the person's phone reading site, encrypted (src/main/reader). */
   sendToPhone: z.boolean().default(false),
   dailyTokenCap: z.number().int().positive().default(500_000),
@@ -464,8 +466,13 @@ export type BrainJob = {
   model: string | null;
   /** A settle job's conflict id. */
   conflict?: string;
-  /** What a write job writes (`writeTarget`): a chapter, a topic, or the long read it brings up to date. */
+  /**
+   * What a write job writes (`writeTarget`): a chapter, a topic, or the long read it brings up to date. An ontology
+   * job's mode: `propose` or `apply`.
+   */
   target?: string;
+  /** An ontology job's argument after its mode, a JSON array: the pages to tag (`apply`), the questions (`propose`). */
+  input?: string;
   /** How many times the job ran again because its output clashed with a colleague's change (shared brains). */
   replays: number;
   /** Why it was queued, when the run log needs to know: `refresh`, a sync after a wiki refresh (its wiki channel). */

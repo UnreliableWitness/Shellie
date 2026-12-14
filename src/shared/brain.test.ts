@@ -63,6 +63,7 @@ describe('brain shared types', () => {
       weeklyDigest: false,
       writeLongReads: false,
       tidyByItself: true,
+      proposeOntology: true,
       sendToPhone: false,
       dailyTokenCap: 500000,
       openBrainTerminalOnStart: false,

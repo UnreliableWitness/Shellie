@@ -1259,6 +1259,73 @@ describe('stopJob', () => {
     expect(discarded).toEqual(['b']);
   });
 
+  it('runs an ontology job with its mode and input, under its own commit subject', async () => {
+    const r = runner();
+    r.enqueue('b1', 'ontology', null, { background: true, target: 'propose' });
+    const apply = r.enqueue('b1', 'ontology', null, {
+      background: true,
+      target: 'apply',
+      input: '["wiki/a.md","wiki/b c.md"]',
+    });
+    expect(apply).toMatchObject({
+      target: 'apply',
+      input: '["wiki/a.md","wiki/b c.md"]',
+      source: null,
+    });
+    await idle(r, 'b1');
+    expect(calls.map((c) => c.input)).toEqual([
+      '/ontology propose',
+      '/ontology apply ["wiki/a.md","wiki/b c.md"]',
+    ]);
+    expect(commits.map((c) => c[1])).toEqual([
+      'Brain: ontology proposal',
+      'Brain: ontology apply (2 pages)',
+    ]);
+  });
+
+  it('an ontology job on OpenCode gets its mode and input as the command’s argument', async () => {
+    const r = runner({ agent: () => 'opencode' });
+    run = async () =>
+      JSON.stringify({
+        type: 'text',
+        sessionID: 's1',
+        part: { type: 'text', text: 'done' },
+      });
+    r.enqueue('b1', 'ontology', null, {
+      target: 'apply',
+      input: '["wiki/a.md"]',
+    });
+    await idle(r, 'b1');
+    expect(calls[0].cmd.args).toEqual(
+      expect.arrayContaining(['--command', 'ontology']),
+    );
+    expect(calls[0].input).toBe('apply ["wiki/a.md"]');
+  });
+
+  it('an ontology job that fails after its agent started is put back, as a tidy is', async () => {
+    dirs = { b: await mk('b') };
+    const discarded: string[] = [];
+    const r = runner({
+      discard: async (id) => {
+        discarded.push(id);
+      },
+      commit: () =>
+        Promise.reject(
+          new Error(
+            'The ontology run changed the text of wiki/a.md; nothing was kept.',
+          ),
+        ),
+    });
+    const j = r.enqueue('b', 'ontology', null, { target: 'propose' });
+    await idle(r, 'b');
+    expect(r.jobs('b').find((x) => x.id === j.id)).toMatchObject({
+      status: 'failed',
+      error:
+        'The ontology run changed the text of wiki/a.md; nothing was kept.',
+    });
+    expect(discarded).toEqual(['b']);
+  });
+
   it('a tidy that fails before its agent started puts nothing back: a hand edit not yet committed stays', async () => {
     dirs = { b: await mk('b') };
     const discarded: string[] = [];

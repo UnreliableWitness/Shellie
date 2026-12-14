@@ -1,0 +1,342 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { BrainJob } from '../../../shared/brain';
+import { GitClient } from '../../services/GitClient';
+import { jobSubject, ONTOLOGY_RECORD_MESSAGE } from '../brainCommits';
+import { scaffoldBrain } from '../scaffold';
+import {
+  createOntologyHooks,
+  saveRecord,
+  UNSURE_UNREAD,
+  unsureOf,
+} from './hooks';
+import { PROPOSAL_FILE, readRecord, RECORD_FILE } from './proposal';
+
+const git = new GitClient();
+let dir: string;
+
+const write = async (rel: string, text: string) => {
+  const abs = path.join(dir, ...rel.split('/'));
+  await fs.mkdir(path.dirname(abs), { recursive: true });
+  await fs.writeFile(abs, text);
+};
+const read = (rel: string) =>
+  fs.readFile(path.join(dir, ...rel.split('/')), 'utf8');
+const exists = (rel: string) =>
+  fs.access(path.join(dir, ...rel.split('/'))).then(
+    () => true,
+    () => false,
+  );
+const commitAll = async (message: string) => {
+  await git.run(dir, ['add', '-A']);
+  await git.run(dir, ['commit', '-q', '-m', message]);
+};
+const head = async () =>
+  (await git.run(dir, ['log', '-1', '--format=%s'])).trim();
+const headFiles = async () =>
+  (await git.run(dir, ['show', '--name-only', '--format=', 'HEAD']))
+    .split('\n')
+    .filter(Boolean)
+    .sort();
+const status = async () =>
+  (await git.run(dir, ['status', '--porcelain'])).trim();
+
+const page = (title: string, body: string, extra = '') =>
+  `---\ntitle: ${title}\nsummary: About ${title}.\nsources: []\n${extra}---\n${body}`;
+
+const job = (over: Partial<BrainJob>): BrainJob =>
+  ({
+    id: `j-${Math.random()}`,
+    brainId: 'b1',
+    kind: 'ontology',
+    source: null,
+    status: 'running',
+    result: null,
+    ...over,
+  }) as BrainJob;
+const proposeJob = () => job({ target: 'propose' });
+const applyJob = (pages: string[]) =>
+  job({ target: 'apply', input: JSON.stringify(pages) });
+
+const make = () =>
+  createOntologyHooks({
+    git,
+    brainDir: () => dir,
+    now: () => new Date('2026-12-14T12:00:00.000Z'),
+  });
+
+/** Runs a job as the runner does: the note before, the agent's writes, the commit (its error, or null). */
+async function run(
+  h: ReturnType<typeof make>,
+  j: BrainJob,
+  agent: () => Promise<void>,
+): Promise<string | null> {
+  await h.promptFor(j);
+  await agent();
+  try {
+    await h.commit(j, jobSubject(j));
+    return null;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+const proposal = (candidates: number, relations: number) =>
+  JSON.stringify({
+    format: 1,
+    at: '2026-12-14T11:00:00Z',
+    pagesRead: 20,
+    questions: [],
+    candidates: Array.from({ length: candidates }, (_, i) => ({
+      name: `kind${i}`,
+      kind: 'page',
+      description: 'A kind.',
+      count: 4,
+      pages: ['wiki/a.md'],
+      examples: [],
+      sameAs: null,
+    })),
+    relations: Array.from({ length: relations }, (_, i) => ({
+      name: `rel${i}`,
+      from: ['kind0'],
+      to: 'text',
+      count: 3,
+    })),
+  });
+
+beforeEach(async () => {
+  dir = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-ontology-hooks-')),
+  );
+  await scaffoldBrain(git, dir, 'Acme');
+  await write('wiki/a.md', page('A', '# A\n\nThe first page.\n'));
+  await write('wiki/b.md', page('B', '# B\n\nThe second page.\n'));
+  await write('wiki/c.md', page('C', '# C\n\nThe third page.\n'));
+  await commitAll('Brain: capture sources/x.md');
+});
+afterEach(() => fs.rm(dir, { recursive: true, force: true }));
+
+describe('a propose run', () => {
+  it('commits only the proposal and the record, stamped', async () => {
+    const h = make();
+    const error = await run(h, proposeJob(), () =>
+      write(PROPOSAL_FILE, proposal(2, 1)),
+    );
+    expect(error).toBeNull();
+    expect(await head()).toBe('Brain: ontology proposal');
+    expect(await headFiles()).toEqual([PROPOSAL_FILE, RECORD_FILE]);
+    expect(await status()).toBe('');
+    const record = await readRecord(dir);
+    expect(record.lastProposalAt).toBe('2026-12-14T12:00:00.000Z');
+    expect(record.pagesAtLastProposal).toBe(3);
+  });
+
+  it('keeps its log line', async () => {
+    const h = make();
+    await run(h, proposeJob(), async () => {
+      await write(PROPOSAL_FILE, proposal(1, 0));
+      await write('log.md', `${await read('log.md')}\n- ontology proposal\n`);
+    });
+    expect(await headFiles()).toEqual([PROPOSAL_FILE, RECORD_FILE, 'log.md']);
+  });
+
+  it.each([['wiki/a.md'], ['ontology/acme.yaml'], ['index.md']])(
+    'is refused when it wrote %s: everything put back, nothing committed',
+    async (rel) => {
+      const before = (await exists(rel)) ? await read(rel) : null;
+      const h = make();
+      const error = await run(h, proposeJob(), async () => {
+        await write(PROPOSAL_FILE, proposal(1, 0));
+        await write(rel, 'module: acme\nversion: 1\n');
+      });
+      expect(error).toBe(
+        `The ontology proposal changed ${rel}, which it may not; nothing was kept.`,
+      );
+      expect(await head()).toBe('Brain: capture sources/x.md');
+      expect(await status()).toBe('');
+      expect(await exists(PROPOSAL_FILE)).toBe(false);
+      expect((await exists(rel)) ? await read(rel) : null).toBe(before);
+      expect((await readRecord(dir)).lastProposalAt).toBeNull();
+    },
+  );
+
+  it('with no candidate and no relation is removed, the record still stamped, nothing shown', async () => {
+    const h = make();
+    expect(
+      await run(h, proposeJob(), () => write(PROPOSAL_FILE, proposal(0, 0))),
+    ).toBeNull();
+    expect(await exists(PROPOSAL_FILE)).toBe(false);
+    expect(await headFiles()).toEqual([RECORD_FILE]);
+    expect((await readRecord(dir)).lastProposalAt).toBe(
+      '2026-12-14T12:00:00.000Z',
+    );
+  });
+
+  it('that is not a valid proposal fails with why, commits nothing, and the file is as it was before', async () => {
+    await write(PROPOSAL_FILE, proposal(1, 0));
+    await commitAll('Brain: ontology proposal');
+    const before = await read(PROPOSAL_FILE);
+    const h = make();
+    const error = await run(h, proposeJob(), () =>
+      write(PROPOSAL_FILE, '{"format": 1'),
+    );
+    expect(error).toBe('The proposal is not valid JSON.');
+    expect(await read(PROPOSAL_FILE)).toBe(before);
+    expect(await status()).toBe('');
+    expect((await readRecord(dir)).lastProposalAt).toBeNull();
+  });
+
+  it('puts back a file that differed from the last commit before the run as it was then, not as committed', async () => {
+    await write('sources/note.md', 'committed\n');
+    await commitAll('Brain: add source sources/note.md');
+    await write('sources/note.md', 'edited by hand, not committed\n');
+    const h = make();
+    const error = await run(h, proposeJob(), () =>
+      write('sources/note.md', 'changed by the agent\n'),
+    );
+    expect(error).toMatch(/changed sources\/note\.md/);
+    expect(await read('sources/note.md')).toBe(
+      'edited by hand, not committed\n',
+    );
+  });
+
+  it('a failed or stopped run is put back by discard', async () => {
+    const h = make();
+    const j = proposeJob();
+    await h.promptFor(j);
+    await write(PROPOSAL_FILE, '{"half');
+    await write('wiki/a.md', 'gone');
+    await h.discard('b1');
+    expect(await exists(PROPOSAL_FILE)).toBe(false);
+    expect(await status()).toBe('');
+    // Nothing is left to put back a second time.
+    await h.discard('b1');
+    h.afterJob({ ...j, status: 'failed' });
+  });
+});
+
+describe('an apply run', () => {
+  const tagged = (text: string, type: string) =>
+    text.replace('sources: []\n', `sources: []\ntype: ${type}\n`);
+
+  it('is committed with its pages and the record: the pages offered, its unsure ones stored', async () => {
+    const h = make();
+    const j = applyJob(['wiki/a.md', 'wiki/b.md']);
+    const error = await run(h, j, async () => {
+      await write('wiki/a.md', tagged(await read('wiki/a.md'), 'meeting'));
+      await write('log.md', `${await read('log.md')}\n- ontology apply\n`);
+      j.result =
+        'a: meeting\nb: left\nUNSURE: [{"page": "wiki/b.md", "reason": "It fits two kinds"}]';
+    });
+    expect(error).toBeNull();
+    expect(await head()).toBe('Brain: ontology apply (2 pages)');
+    expect(await headFiles()).toEqual([RECORD_FILE, 'log.md', 'wiki/a.md']);
+    const record = await readRecord(dir);
+    expect(record.offered).toEqual(['wiki/a.md', 'wiki/b.md']);
+    expect(record.unsure).toEqual([
+      { page: 'wiki/b.md', reason: 'It fits two kinds' },
+    ]);
+    expect(j.result).not.toContain(UNSURE_UNREAD);
+  });
+
+  it('is refused when it changed a listed page’s text after the front matter', async () => {
+    const h = make();
+    const before = await read('wiki/a.md');
+    const error = await run(h, applyJob(['wiki/a.md']), async () => {
+      await write(
+        'wiki/a.md',
+        tagged(before, 'meeting').replace('first page', 'first  page'),
+      );
+    });
+    expect(error).toBe(
+      'The ontology run changed the text of wiki/a.md; nothing was kept.',
+    );
+    expect(await read('wiki/a.md')).toBe(before);
+    expect(await head()).toBe('Brain: capture sources/x.md');
+    expect(await status()).toBe('');
+    expect((await readRecord(dir)).offered).toEqual([]);
+  });
+
+  it('is refused when it changed a header field Shellie owns', async () => {
+    const h = make();
+    const error = await run(h, applyJob(['wiki/a.md']), async () => {
+      await write(
+        'wiki/a.md',
+        tagged(await read('wiki/a.md'), 'meeting').replace(
+          'summary: About A.',
+          'summary: Something else.',
+        ),
+      );
+    });
+    expect(error).toBe(
+      "The ontology run changed Shellie's own header fields of wiki/a.md; nothing was kept.",
+    );
+    expect(await status()).toBe('');
+  });
+
+  it('is refused when it touched a page outside its list', async () => {
+    const h = make();
+    const error = await run(h, applyJob(['wiki/a.md']), async () => {
+      await write('wiki/a.md', tagged(await read('wiki/a.md'), 'meeting'));
+      await write('wiki/c.md', tagged(await read('wiki/c.md'), 'meeting'));
+    });
+    expect(error).toBe(
+      'The ontology run changed wiki/c.md, which was not in its list; nothing was kept.',
+    );
+    expect(await status()).toBe('');
+    expect(await head()).toBe('Brain: capture sources/x.md');
+  });
+
+  it('without a readable UNSURE line is still committed, its pages offered, and its result says so', async () => {
+    const h = make();
+    const j = applyJob(['wiki/a.md']);
+    const error = await run(h, j, async () => {
+      await write('wiki/a.md', tagged(await read('wiki/a.md'), 'meeting'));
+      j.result = 'a: meeting';
+    });
+    expect(error).toBeNull();
+    expect((await readRecord(dir)).offered).toEqual(['wiki/a.md']);
+    expect(j.result).toBe(`a: meeting\n\n${UNSURE_UNREAD}`);
+  });
+
+  it('with a list that cannot be handed over fails before the agent runs', async () => {
+    const h = make();
+    await expect(h.promptFor(applyJob(['wiki/`x`.md']))).rejects.toThrow(
+      'The pages to tag could not be read.',
+    );
+    await expect(
+      h.promptFor(job({ target: 'apply', input: 'not json' })),
+    ).rejects.toThrow('The pages to tag could not be read.');
+  });
+});
+
+describe('unsureOf', () => {
+  const pages = new Set(['wiki/a.md']);
+  it('reads the last line only, for the listed pages', () => {
+    expect(
+      unsureOf(
+        'done\nUNSURE: [{"page":"wiki/a.md","reason":"r"},{"page":"wiki/z.md","reason":"r"}]\n',
+        pages,
+      ),
+    ).toEqual([{ page: 'wiki/a.md', reason: 'r' }]);
+    expect(unsureOf('UNSURE: []', pages)).toEqual([]);
+  });
+  it('is null when the line is missing, not last, or not a list', () => {
+    expect(unsureOf(null, pages)).toBeNull();
+    expect(unsureOf('UNSURE: []\nmore', pages)).toBeNull();
+    expect(unsureOf('UNSURE: [{"page": 1}]', pages)).toBeNull();
+    expect(unsureOf('UNSURE: nope', pages)).toBeNull();
+  });
+});
+
+describe('saveRecord', () => {
+  it('commits the record alone', async () => {
+    await write('wiki/d.md', 'by hand');
+    await saveRecord(git, dir, (r) => ({ ...r, offered: ['wiki/x.md'] }));
+    expect(await head()).toBe(ONTOLOGY_RECORD_MESSAGE);
+    expect(await headFiles()).toEqual([RECORD_FILE]);
+    expect((await readRecord(dir)).offered).toEqual(['wiki/x.md']);
+  });
+});

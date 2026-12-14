@@ -4,6 +4,7 @@ import {
   AZURE_CONFIG_MESSAGE,
   AZURE_MESSAGE,
   isPersonFree,
+  ONTOLOGY_RECORD_MESSAGE,
   jobSubject,
   jobTarget,
   jobTargetOpts,
@@ -73,5 +74,22 @@ describe('dream commits', () => {
     });
     // The take back's own commit is no job to run again.
     expect(parseJobSubject('Brain: tidy taken back')).toBeNull();
+  });
+
+  it('an ontology job has its own subject: Shellie’s own commit, never run again after a clash', () => {
+    const propose = jobSubject(job({ kind: 'ontology', target: 'propose' }));
+    const apply = jobSubject(
+      job({
+        kind: 'ontology',
+        target: 'apply',
+        input: '["wiki/a.md","wiki/b.md"]',
+      }),
+    );
+    expect(propose).toBe('Brain: ontology proposal');
+    expect(apply).toBe('Brain: ontology apply (2 pages)');
+    for (const s of [propose, apply, ONTOLOGY_RECORD_MESSAGE]) {
+      expect(parseJobSubject(s)).toBeNull();
+      expect(isPersonFree(s)).toBe(true);
+    }
   });
 });
