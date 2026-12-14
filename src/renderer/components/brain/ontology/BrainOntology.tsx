@@ -402,8 +402,29 @@ export function BrainOntology({
     focusNext.current = { card: null };
     setState(START);
   };
+  // A job of this machine queued or running; the back-fill's own flag covers one on any machine.
+  const ontologyJob = (mode: 'propose' | 'apply') =>
+    jobs.some(
+      (j) =>
+        j.kind === 'ontology' &&
+        (j.status === 'queued' || j.status === 'running') &&
+        (j.target ?? 'propose') === mode,
+    );
+  // Held by the brain's daily token cap: it waits for tomorrow (or a higher cap), nothing runs meanwhile.
+  const pausedJob = (mode: 'propose' | 'apply') =>
+    jobs.some(
+      (j) =>
+        j.kind === 'ontology' &&
+        j.status === 'paused' &&
+        (j.target ?? 'propose') === mode,
+    );
+  const proposePaused = pausedJob('propose');
+  const applyPaused = pausedJob('apply');
+  const proposing = ontologyJob('propose');
   const at = map.proposal?.at ?? null;
-  const locked = busy || (at !== null && doneWith === at);
+  // A new proposal on its way: the waiting one stays on the map, its review locked until the new one is there.
+  const asking = proposing || proposePaused;
+  const locked = busy || asking || (at !== null && doneWith === at);
   const accept = () => {
     if (locked || at === null) return;
     setSkipped([]);
@@ -458,25 +479,6 @@ export function BrainOntology({
   const continueTagging = () =>
     act('continue', () => api().invoke('brain:ontology:continue', brainId));
 
-  // A job of this machine queued or running; the back-fill's own flag covers one on any machine.
-  const ontologyJob = (mode: 'propose' | 'apply') =>
-    jobs.some(
-      (j) =>
-        j.kind === 'ontology' &&
-        (j.status === 'queued' || j.status === 'running') &&
-        (j.target ?? 'propose') === mode,
-    );
-  // Held by the brain's daily token cap: it waits for tomorrow (or a higher cap), nothing runs meanwhile.
-  const pausedJob = (mode: 'propose' | 'apply') =>
-    jobs.some(
-      (j) =>
-        j.kind === 'ontology' &&
-        j.status === 'paused' &&
-        (j.target ?? 'propose') === mode,
-    );
-  const proposePaused = pausedJob('propose');
-  const applyPaused = pausedJob('apply');
-  const proposing = ontologyJob('propose');
   const backfill = map.backfill;
   const tagging = !!backfill?.running || ontologyJob('apply') || applyPaused;
   const untagged = backfill && !tagging ? backfill.total - backfill.offered : 0;
@@ -546,6 +548,7 @@ export function BrainOntology({
             type="button"
             className="btn btn-ghost btn-sm"
             aria-expanded={questions !== null}
+            disabled={asking}
             onClick={openEditor}
           >
             Propose again
@@ -616,6 +619,7 @@ export function BrainOntology({
             type="button"
             className="btn btn-sm"
             aria-expanded={questions !== null}
+            disabled={asking}
             onClick={openEditor}
           >
             Propose again
@@ -763,6 +767,7 @@ export function BrainOntology({
         onBack={back}
         decision={candidate ? (decisions[candidate] ?? null) : null}
         onDecide={candidate ? (d) => decide(candidate, d) : null}
+        locked={asking}
       />
     </div>
   );

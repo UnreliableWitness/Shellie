@@ -314,6 +314,46 @@ describe('a propose run', () => {
     ).rejects.toThrow();
   });
 
+  describe('asked for again with a proposal waiting (Propose again leaves it in place)', () => {
+    const waiting = () =>
+      proposal(1, 0).replace('2026-12-14T11:00:00Z', '2026-12-10T09:00:00Z');
+    beforeEach(async () => {
+      await write(PROPOSAL_FILE, waiting());
+      await commitAll('Brain: ontology proposal');
+    });
+
+    it('a good run replaces it with its own', async () => {
+      const error = await run(make(), proposeJob(), () =>
+        write(PROPOSAL_FILE, proposal(2, 1)),
+      );
+      expect(error).toBeNull();
+      expect(await read(PROPOSAL_FILE)).toBe(proposal(2, 1));
+    });
+
+    it('a refused run leaves the waiting one as it was, the run’s copy set aside', async () => {
+      const error = await run(make(), proposeJob(), async () => {
+        await write(PROPOSAL_FILE, proposal(2, 1));
+        await write('wiki/a.md', 'gone');
+      });
+      expect(error).toMatch(/changed wiki\/a\.md/);
+      expect(await read(PROPOSAL_FILE)).toBe(waiting());
+      expect(await status()).toBe('');
+      expect(await git.run(dir, ['show', `stash@{0}:${PROPOSAL_FILE}`])).toBe(
+        proposal(2, 1),
+      );
+    });
+
+    it('a stopped or failed run leaves the waiting one as it was', async () => {
+      const h = make();
+      const j = proposeJob();
+      await h.promptFor(j);
+      await write(PROPOSAL_FILE, '{"half');
+      await h.discard('b1');
+      expect(await read(PROPOSAL_FILE)).toBe(waiting());
+      expect(await status()).toBe('');
+    });
+  });
+
   it('when its commit fails, the record is put back as it was', async () => {
     const failing = {
       run: (d: string, args: string[]) =>

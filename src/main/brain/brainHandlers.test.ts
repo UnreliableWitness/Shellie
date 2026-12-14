@@ -463,11 +463,21 @@ describe('brain handlers', () => {
       ]);
     });
 
-    it('proposeAgain sets the proposal aside and queues a proposal with the questions, even with the option off', async () => {
+    it('proposeAgain leaves the waiting proposal in place and queues a proposal with the questions, even with the option off', async () => {
       const v = await proposed();
       await h['brain:update'](v.id, { options: { proposeOntology: false } });
+      const head = await subject(v.path);
       await h['brain:ontology:proposeAgain'](v.id, [' Who owns it? ', '']);
-      expect(await subject(v.path)).toBe('Brain: ontology asked again');
+      // The new job writes its own over it; until then (or when it fails, is stopped or refused) it stays.
+      expect(await subject(v.path)).toBe(head);
+      expect(
+        JSON.parse(
+          await fs.readFile(
+            path.join(v.path, 'brain', 'ontology-proposal.json'),
+            'utf8',
+          ),
+        ),
+      ).toEqual(PROPOSAL);
       expect(enqueued.at(-1)).toEqual([
         v.id,
         'ontology',
@@ -515,6 +525,10 @@ describe('brain handlers', () => {
       await expect(
         h['brain:ontology:accept'](v.id, { vendor: 'keep' }, PROPOSAL.at),
       ).rejects.toThrow('Shellie is working on the ontology');
+      // A proposal being made would land on top of a dismissal.
+      await expect(h['brain:ontology:dismiss'](v.id)).rejects.toThrow(
+        'Shellie is working on the ontology',
+      );
       pending = [];
       await brains.patch(v.id, { templatesVersion: 17 });
       await expect(h['brain:ontology:proposeAgain'](v.id, [])).rejects.toThrow(

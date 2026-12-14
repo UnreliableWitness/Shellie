@@ -3,19 +3,12 @@ import type { OntologyModule } from '../../../shared/brainOntology';
 import type { GitClient } from '../../services/GitClient';
 import {
   ONTOLOGY_ACCEPTED_MESSAGE,
-  ONTOLOGY_ASKED_AGAIN_MESSAGE,
   ONTOLOGY_DISMISSED_MESSAGE,
 } from '../brainCommits';
 import { withBrainGit } from '../gitMutex';
 import { absPath } from '../paths';
 import { slugify } from '../sourceFile';
-import {
-  commitPaths,
-  commitWithRecord,
-  putBytes,
-  readOrNull,
-  unsafePage,
-} from './hooks';
+import { commitWithRecord, putBytes, readOrNull, unsafePage } from './hooks';
 import { loadOntology, readModule } from './modules';
 import {
   moduleFromProposal,
@@ -210,25 +203,4 @@ export function cleanQuestions(questions: unknown): string[] {
   if (out.some(unsafePage))
     throw new Error('A question may not contain a backtick or an @.');
   return out;
-}
-
-/** Removes the waiting proposal before another is asked for, in a commit of its own; nothing when none waits. */
-export function setProposalAside(dir: string, git: Git): Promise<void> {
-  return withBrainGit(dir, async () => {
-    const file = absPath(dir, PROPOSAL_FILE);
-    const was = await readOrNull(file);
-    if (was === null) return;
-    await putBytes(file, null);
-    try {
-      await commitPaths(
-        git,
-        dir,
-        [PROPOSAL_FILE],
-        ONTOLOGY_ASKED_AGAIN_MESSAGE,
-      );
-    } catch (e) {
-      await putBytes(file, was);
-      throw e;
-    }
-  });
 }

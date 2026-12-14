@@ -48,6 +48,7 @@ export function OntologyDetails({
   onBack,
   decision = null,
   onDecide = null,
+  locked = false,
 }: {
   map: OntologyMap;
   subject: OntologySubject;
@@ -59,6 +60,8 @@ export function OntologyDetails({
   /** The choice made on the proposed kind shown; null for any other subject. */
   decision?: OntologyDecision | null;
   onDecide?: ((d: OntologyDecision) => void) | null;
+  /** The choices are shown but cannot be made (a new proposal is on its way). */
+  locked?: boolean;
 }) {
   let title: string;
   let kind: string;
@@ -153,6 +156,7 @@ export function OntologyDetails({
               type="button"
               className={`btn${decision === d ? ' btn-primary' : ''}`}
               aria-pressed={decision === d}
+              disabled={locked}
               onClick={() => onDecide(d)}
             >
               {label}

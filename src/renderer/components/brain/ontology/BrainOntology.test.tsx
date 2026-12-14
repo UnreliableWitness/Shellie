@@ -343,6 +343,31 @@ describe('BrainOntology, a proposal', () => {
     expect(accept()).toBeEnabled();
   });
 
+  it.each(['queued', 'running', 'paused'] as const)(
+    'while a new proposal is %s, the waiting one stays on the map with its review locked',
+    (status) => {
+      setup(proposal(), {
+        jobs: [brainJob({ kind: 'ontology', status, target: 'propose' })],
+      });
+      expect(card('mapping')).toHaveClass('is-dashed');
+      expect(
+        screen.getByText(/^Shellie read 21 pages and proposes/),
+      ).toBeInTheDocument();
+      expect(accept()).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Dismiss' })).toBeDisabled();
+      expect(choice('Keep')).toBeDisabled();
+      expect(choice('Drop')).toBeDisabled();
+      expect(
+        screen.getByRole('button', { name: 'Propose again' }),
+      ).toBeDisabled();
+      expect(
+        screen
+          .getAllByRole('status')
+          .some((s) => /Reading the pages/.test(s.textContent ?? '')),
+      ).toBe(true);
+    },
+  );
+
   it('Keep and Drop are reached by keyboard', async () => {
     setup(proposal());
     await userEvent.click(card('gap'));

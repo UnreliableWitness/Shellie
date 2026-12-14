@@ -84,7 +84,6 @@ import {
   acceptProposal,
   cleanQuestions,
   dismissProposal,
-  setProposalAside,
 } from './ontology/accept';
 import type { createOntologyPass } from './ontology/pass';
 import { readProposal, readRecord } from './ontology/proposal';
@@ -1124,6 +1123,8 @@ export function createBrainHandlers(
     },
     'brain:ontology:dismiss': async (id) => {
       const b = live(id);
+      // A proposal being made would land on top of the dismissal.
+      if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
       await dismissProposal(b.path, d.git, now());
       d.event('brain.ontology', { action: 'dismissed' });
       changed(id);
@@ -1142,7 +1143,8 @@ export function createBrainHandlers(
         );
       }
       if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
-      await setProposalAside(b.path, d.git);
+      // The waiting proposal stays until the new job writes its own: one that fails, is stopped or is refused puts
+      // the file back as it was (the propose guard), so nothing a person was reviewing is lost.
       // A person asked: Shellie may propose by itself again after this.
       if ((await readRecord(b.path)).proposeFailures)
         await saveRecord(d.git, b.path, (r) => ({ ...r, proposeFailures: 0 }));

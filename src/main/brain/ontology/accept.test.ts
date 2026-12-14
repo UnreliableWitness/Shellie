@@ -7,7 +7,6 @@ import type { OntologyProposal } from '../../../shared/brainOntology';
 import { GitClient } from '../../services/GitClient';
 import {
   ONTOLOGY_ACCEPTED_MESSAGE,
-  ONTOLOGY_ASKED_AGAIN_MESSAGE,
   ONTOLOGY_DISMISSED_MESSAGE,
 } from '../brainCommits';
 import { scaffoldBrain } from '../scaffold';
@@ -16,7 +15,6 @@ import {
   cleanQuestions,
   dismissProposal,
   ownModuleName,
-  setProposalAside,
 } from './accept';
 import { loadOntology } from './modules';
 import {
@@ -310,22 +308,5 @@ describe('cleanQuestions', () => {
     expect(() => cleanQuestions([3])).toThrow(
       'The questions could not be read.',
     );
-  });
-});
-
-describe('setProposalAside', () => {
-  it('removes a waiting proposal through a commit of its own', async () => {
-    await propose();
-    await write('wiki/mine.md', 'my edit\n');
-    await setProposalAside(dir, git);
-    expect(await exists(PROPOSAL_FILE)).toBe(false);
-    expect(await head()).toBe(ONTOLOGY_ASKED_AGAIN_MESSAGE);
-    expect(await headFiles()).toEqual([PROPOSAL_FILE]);
-  });
-
-  it('makes no commit when no proposal waits', async () => {
-    const before = await head();
-    await setProposalAside(dir, git);
-    expect(await head()).toBe(before);
   });
 });
