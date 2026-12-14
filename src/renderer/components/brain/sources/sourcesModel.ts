@@ -727,19 +727,17 @@ function azureRow(input: SourcesInput, log: Log): SourceRow {
     ),
     last: status.last ? when(status.last.at, now) : '',
   };
-  const needs = (state: string, text: string, update = false): SourceRow => ({
+  // No button here: the Azure section in the panel offers each step itself (Update skills too).
+  const needs = (state: string, text: string): SourceRow => ({
     ...base,
     tone: 'warn',
     state,
-    needs: update
-      ? { text, button: 'Update skills', action: 'update-skills' }
-      : { text, button: '', action: 'none' },
+    needs: { text, button: '', action: 'none' },
   });
   if (!azureReady(brain))
     return needs(
       'Skills need an update',
       "This brain's skills are older than reading Azure needs.",
-      true,
     );
   if (status.az === 'missing')
     return needs(

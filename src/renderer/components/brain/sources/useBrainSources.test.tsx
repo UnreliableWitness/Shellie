@@ -108,22 +108,37 @@ describe('useBrainSources', () => {
     expect(fetched()).toHaveLength(8);
   });
 
-  it('refetches when an Azure read ends, not while it runs', async () => {
+  it('refetches once when an Azure read starts and again when it ends', async () => {
     const { fetched, emit } = start();
     renderHook(() => useBrainSources(brainView({ id: 'b1' }), true));
     await flush();
-    emit('brain:azure:progress', {
-      id: 'b1',
-      progress: { step: 'x' } as never,
-    });
-    await flush();
-    expect(fetched()).toHaveLength(4);
-    emit('brain:azure:progress', { id: 'other', progress: null });
-    await flush();
-    expect(fetched()).toHaveLength(4);
-    emit('brain:azure:progress', { id: 'b1', progress: null });
+    const step = { id: 'b1', progress: { step: 'x' } as never };
+    emit('brain:azure:progress', step);
     await flush();
     expect(fetched()).toHaveLength(8);
+    emit('brain:azure:progress', step);
+    emit('brain:azure:progress', { ...step, id: 'other' });
+    await flush();
+    expect(fetched()).toHaveLength(8);
+    emit('brain:azure:progress', { id: 'other', progress: null });
+    await flush();
+    expect(fetched()).toHaveLength(8);
+    emit('brain:azure:progress', { id: 'b1', progress: null });
+    await flush();
+    expect(fetched()).toHaveLength(12);
+    // The next read is a new read: its first progress refetches again.
+    emit('brain:azure:progress', step);
+    await flush();
+    expect(fetched()).toHaveLength(16);
+  });
+
+  it('does nothing on brain:changed while not active', async () => {
+    const { fetched, emit } = start();
+    renderHook(() => useBrainSources(brainView({ id: 'b1' }), false));
+    emit('brain:changed', { brainId: 'b1' });
+    emit('brain:changed', { brainId: 'other' });
+    await flush();
+    expect(fetched()).toHaveLength(0);
   });
 
   it('a slow answer of an earlier fetch does not overwrite a newer one', async () => {

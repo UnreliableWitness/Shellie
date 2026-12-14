@@ -22,11 +22,14 @@ const settled = <T>(r: PromiseSettledResult<T>): Loaded<T> =>
 
 /**
  * The four inputs of the Sources page, fetched together when the tab is shown (`active`) and again when the
- * brain changes or an Azure read ends. `null` is still loading; an input that failed is `{ ok: false }`.
+ * brain changes, an Azure read starts (its first progress, so the row says it reads) or ends. `null` is still
+ * loading; an input that failed is `{ ok: false }`.
  */
 export function useBrainSources(brain: BrainView | null, active: boolean) {
   const [answers, setAnswers] = useState<Answers | null>(null);
   const asked = useRef(0);
+  /** An Azure read of this brain is under way and was already fetched for. */
+  const reading = useRef(false);
   const brainId = brain?.id ?? null;
   const connectionId = brain?.connectionId ?? null;
   const on = active && brainId !== null && connectionId !== null;
@@ -57,9 +60,13 @@ export function useBrainSources(brain: BrainView | null, active: boolean) {
       asked.current++;
       return;
     }
+    reading.current = false;
     load();
     const off = api().on('brain:azure:progress', (e) => {
-      if (e.id === brainId && !e.progress) load();
+      if (e.id !== brainId) return;
+      if (e.progress && reading.current) return;
+      reading.current = Boolean(e.progress);
+      load();
     });
     return () => {
       off();
@@ -67,7 +74,8 @@ export function useBrainSources(brain: BrainView | null, active: boolean) {
     };
   }, [on, brainId, load]);
 
-  useBrainChanged(on ? brainId : null, () => {
+  // Null would mean every brain: the hook listens to this brain, and does nothing while the page is not on.
+  useBrainChanged(brainId, () => {
     if (on) load();
   });
 

@@ -37,7 +37,11 @@ export function SourceDetail({
     </button>
   );
   return (
-    <section className="brain-sources-detail" aria-label={row.name}>
+    // "Source: Azure": the Azure section inside is a region of its own, named Azure.
+    <section
+      className="brain-sources-detail"
+      aria-label={`Source: ${row.name}`}
+    >
       <div className="brain-sources-detail-head">
         <span
           className={`brain-sources-dot is-${row.tone}`}

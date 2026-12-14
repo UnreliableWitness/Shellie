@@ -2800,6 +2800,7 @@ button.brain-reads-row:hover {
   font-weight: 600;
 }
 .brain-sources-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 14px;
@@ -2834,6 +2835,7 @@ button.brain-reads-row:hover {
   flex: 0 1 165px;
   min-width: 0;
   text-align: right;
+  overflow-wrap: anywhere;
 }
 .brain-sources-state {
   flex: 0 1 230px;
@@ -2889,6 +2891,7 @@ button.brain-reads-row:hover {
 .brain-sources-detail {
   flex: 1 1 380px;
   min-width: 0;
+  overflow-wrap: anywhere;
   padding: 20px;
   display: flex;
   flex-direction: column;
@@ -2948,6 +2951,9 @@ button.brain-reads-row:hover {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+.brain-sources-line-label {
+  min-width: 0;
 }
 .brain-sources-line .muted {
   text-align: right;

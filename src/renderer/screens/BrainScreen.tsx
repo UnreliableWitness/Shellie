@@ -267,7 +267,9 @@ export function BrainScreen({
   const refreshAll = async () => {
     trackBrain('sources-refresh-all');
     const steps: Promise<unknown>[] = [];
-    if (brain.wiki) steps.push(refreshWiki(brain.id, notify));
+    // An archived brain is not refreshed: neither its wiki nor Azure.
+    if (brain.wiki && !brain.archived)
+      steps.push(refreshWiki(brain.id, notify));
     if (brain.sharing)
       steps.push(
         tryInvoke(() => api().invoke('brain:syncNow', brain.id), notify),
@@ -281,8 +283,9 @@ export function BrainScreen({
     switch (action) {
       case 'refresh-wiki':
         return refreshWiki(brain.id, notify);
-      case 'capture':
-        return captureWaiting(
+      case 'capture': {
+        // The button counts the brain's health; the list may have moved on since (captured meanwhile).
+        const queued = await captureWaiting(
           brain.id,
           activityRows(
             brain.jobs,
@@ -292,6 +295,9 @@ export function BrainScreen({
           ),
           notify,
         );
+        if (queued === 0) notify('info', 'Nothing waits to be captured now.');
+        return;
+      }
       case 'add-files':
         setSettle(null);
         return choose('add');

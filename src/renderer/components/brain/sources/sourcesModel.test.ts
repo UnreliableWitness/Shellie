@@ -898,11 +898,14 @@ describe('azure row', () => {
     expect(r.lines).toEqual([]);
   });
 
-  it('skills below 17 need an update', () => {
+  it('skills below 17 need an update, with no button (the Azure section offers it)', () => {
     const r = rowOf({}, 'azure');
     expect(r.tone).toBe('warn');
-    expect(r.needs?.action).toBe('update-skills');
-    expect(r.needs?.button).toBe('Update skills');
+    expect(r.needs).toEqual({
+      text: "This brain's skills are older than reading Azure needs.",
+      button: '',
+      action: 'none',
+    });
   });
 
   it.each([

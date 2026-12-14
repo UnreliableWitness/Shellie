@@ -98,7 +98,8 @@ export function BrainSources({
   const { run, pending } = useOnce();
   const bandTitle = useId();
 
-  // The last full answers of this brain stay on screen while the tab is hidden and shown again, so nothing flickers.
+  // The last full answers of this brain stay on screen while newer ones are on their way, so nothing flickers. The
+  // view is unmounted when another tab is chosen, so it says Reading… again when the tab is shown again.
   const last = useRef<Inputs | null>(null);
   const { runs, dreams, bots, azure } = fetched;
   if (runs && dreams && bots && azure) {

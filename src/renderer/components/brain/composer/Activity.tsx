@@ -44,15 +44,19 @@ const captureSource = (
     notify,
   );
 
-/** Capture all: queues a capture for every source under Needs you, one after another. */
+/** Capture all: queues a capture for every source under Needs you, one after another. Returns how many it queued. */
 export const captureWaiting = async (
   brainId: string,
   rows: ActivityRow[],
   notify: Notify,
-) => {
+): Promise<number> => {
+  let queued = 0;
   for (const r of rows)
-    if (r.group === 'needs' && r.source)
+    if (r.group === 'needs' && r.source) {
       await captureSource(brainId, r.source, r.job?.model ?? null, notify);
+      queued++;
+    }
+  return queued;
 };
 
 /**

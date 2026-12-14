@@ -148,7 +148,7 @@ describe('BrainSources', () => {
       'aria-pressed',
       'false',
     );
-    expect(panel()).toHaveAccessibleName('Files and notes you add');
+    expect(panel()).toHaveAccessibleName('Source: Files and notes you add');
     expect(within(panel()).getByText('Needs you')).toBeInTheDocument();
     expect(
       within(panel()).getByText(
@@ -161,7 +161,7 @@ describe('BrainSources', () => {
     setup({ lessonPages: 4 });
     await userEvent.click(await findRow('Task sessions'));
     expect(rowButton('Task sessions')).toHaveAttribute('aria-pressed', 'true');
-    expect(panel()).toHaveAccessibleName('Task sessions');
+    expect(panel()).toHaveAccessibleName('Source: Task sessions');
     expect(panel()).toHaveTextContent(
       'When a task finishes, Shellie reads what was said in its Claude Code and OpenCode sessions and writes the lessons.',
     );
@@ -179,7 +179,7 @@ describe('BrainSources', () => {
     );
     await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(rowButton('Task sessions')).toHaveAttribute('aria-pressed', 'true');
-    expect(panel()).toHaveAccessibleName('Task sessions');
+    expect(panel()).toHaveAccessibleName('Source: Task sessions');
   });
 
   it('the needs-you button calls onAction with the row action and is disabled until it settles', async () => {
@@ -265,7 +265,7 @@ describe('BrainSources', () => {
     const onAction = vi.fn();
     setup({ onAction });
     await userEvent.click(await findRow('Azure'));
-    expect(panel()).toHaveAccessibleName('Azure');
+    expect(panel()).toHaveAccessibleName('Source: Azure');
     expect(within(panel()).getByTestId('azure-section')).toBeInTheDocument();
     expect(panel()).not.toHaveTextContent('In the brain');
     await userEvent.click(
