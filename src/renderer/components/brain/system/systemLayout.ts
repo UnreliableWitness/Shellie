@@ -51,8 +51,11 @@ export type MapArrow = {
   /** One of its ends is selected. */
   hot: boolean;
   label: string;
+  /** The label's box: centred on `lx`, its first line's middle at `ly`, `lw` wide and `lh` high. */
   lx: number;
   ly: number;
+  lw: number;
+  lh: number;
   aria: string;
 };
 
@@ -71,16 +74,22 @@ export function groupId(name: string): string {
 
 const GROUP_TYPE = 'microsoft.resources/resourcegroups';
 
-const GROUP_CARD = { w: 320, h: 110 };
-const RESOURCE_CARD = { w: 200, h: 88 };
-const OUTSIDE_W = 190;
+/** Card sizes: the least a card may be, and how far it grows when a row has room to spare. */
+const GROUP_CARD = { min: 280, max: 320, h: 110 };
+/** Between two group cards, room for the label of the straight arrows that cross it. */
+const GROUP_GAP = { min: 60, max: 160 };
+const RESOURCE_CARD = { min: 200, max: 260, h: 88 };
+/** Below this width resource cards may shrink to `SMALL_CARD`, so three columns still fit. */
+const SMALL_FROM = 700;
+const SMALL_CARD = 180;
+const OUTSIDE_CARD = { min: 190, max: 230 };
 const PART_CARD = { w: 220, h: 88 };
 
 /** Room around the map, and the least room between rows (for lanes) and columns (gutters). */
 const MARGIN = 40;
 const ROW_GAP = 64;
 const GUTTER = 40;
-/** The room left and right of the grid: small, so three columns fit a 700 wide window; it grows when lanes run there. */
+/** The room left and right of the grid: small, so three columns fit the smallest window; it grows when lanes run there. */
 const EDGE = 10;
 /** Lanes in one gap are this far apart; a gap carrying more than four grows by as much per lane. */
 const LANE = 10;
@@ -96,16 +105,31 @@ const FRAME_SIDE = 8;
 
 /** Outside cards in the right column, from this width on; below it they go in a last row. */
 const RIGHT_COLUMN_FROM = 1000;
-const RIGHT_STEP = RESOURCE_CARD.h + 32;
+const RIGHT_SPACE = 32;
+
+/** An arrow label: as wide as this, lines this high, this far from its card and from the next label. */
+const LABEL_W = 200;
+const LABEL_LINE = 16;
+const LABEL_GAP = 2;
+
+/** The two heights the straight arrows between group cards side by side run at (the mock's, on a 110 high card). */
+const SIDE_UPPER = 36;
+const SIDE_LOWER = 78;
 
 /** "1 resource", "8 resources". */
 export const plural = (n: number, one: string, many: string) =>
   `${n} ${n === 1 ? one : many}`;
 
+/** The height a label of `text` takes at `width`: 30 characters a line at 200px. */
+export function labelHeight(text: string, width: number): number {
+  const perLine = Math.max(1, Math.floor((width * 30) / LABEL_W));
+  return LABEL_LINE * Math.max(1, Math.ceil(text.length / perLine));
+}
+
 const familyRank = (f: Family) => FAMILY_ORDER.indexOf(f);
 
-/** One thing to place in the grid. */
-type Item = Omit<MapCard, 'x' | 'y'> & { family: Family };
+/** One thing to place in the grid; its size comes from the grid. */
+type Item = Omit<MapCard, 'x' | 'y' | 'w' | 'h'> & { family: Family };
 
 function byFamilyThenName(a: Item, b: Item): number {
   return (
@@ -127,15 +151,19 @@ type Edge = {
   aria: string;
 };
 
+type Box = { x: number; y: number; w: number; h: number };
+
 /** A thing an arrow can start or end on, by its place in the grid. */
 type Node = {
+  id: string;
   row0: number;
   row1: number;
   col0: number;
   col1: number;
   /** Index in the right column, or -1 for the grid. */
   right: number;
-  box: { x: number; y: number; w: number; h: number };
+  frame: boolean;
+  box: Box;
 };
 
 type Plan = {
@@ -143,42 +171,67 @@ type Plan = {
   index: number;
   s: Node;
   t: Node;
+  /** Overview only: straight between neighbours, side by side or one above the other. */
+  straight: 'side' | 'down' | 'up' | null;
   /** Gap (by index: 0 above the first row) the arrow runs in after leaving, and before entering. */
   gapA: number | null;
   gapB: number | null;
-  /** The gutters it may run in, nearest first; one once chosen. */
+  /** The gutters it may run in, best first; one once chosen. */
   gutters: number[];
   laneA: number;
   laneB: number;
   laneG: number;
 };
 
+/**
+ * Where a label stands: above a card's top edge, below its bottom edge, or (right column) above the card. Labels
+ * at one spot stack; `key` is the card whose selection shows them, so only labels of one key are ever seen together.
+ */
+type Spot = { node: Node; side: 'top' | 'bottom'; key: string };
+
+type GridSpec = {
+  bands: Band[];
+  right: Item[];
+  edges: Edge[];
+  h: number;
+  card: { min: number; max: number };
+  outside: { min: number; max: number };
+  /** Between two columns: at least, and as wide as it grows before the cards do. */
+  gutter: { min: number; max: number };
+  overview: boolean;
+  selected: string | null;
+};
+
 const laneRoom = (n: number, least: number, pad: number, lane = LANE) =>
   n === 0 ? least : Math.max(least, (n - 1) * lane + 2 * pad);
+
+/** Positions along an edge for `n` ports: never at a third, where the straight overview arrows run. */
+const spread = (i: number, n: number, length: number) =>
+  Math.round(((i + 0.5) * length) / n);
 
 /**
  * Cards in a grid of `cols` columns, frames around the bands that have one, outside cards in a right column, and
  * arrows routed only through the gaps between rows and the gutters between columns: leave the source's bottom, run
- * in the gap below it, take the gutter next to the target on the source's side, run in the gap above the target,
- * enter its top. An outside card in the right column is left and entered on its left edge, from the last gutter.
- * Null when it does not fit `width`.
+ * in the gap below it, take a gutter next to the target, run in the gap above the target, enter its top. An outside
+ * card in the right column is left and entered on its left edge, from the last gutter. On the overview, group cards
+ * side by side or one above the other get straight arrows. Labels stand at an arrow's far end (from the selected
+ * card), in room kept for them above and below each row; on the overview, at the target, or in the gap between two
+ * cards side by side. Null when it does not fit `width`.
  */
 function placeGrid(
-  bands: Band[],
-  rightItems: Item[],
-  edges: Edge[],
+  spec: GridSpec,
   cols: number,
-  card: { w: number; h: number },
   width: number,
   force: boolean,
   track = LANE,
 ): MapLayout | null {
+  const { h } = spec;
   // Rows.
   const cells = new Map<string, { row: number; col: number; item: Item }>();
   const frameRows: { row0: number; row1: number; id: string; label: string }[] =
     [];
   let rows = 0;
-  for (const band of bands) {
+  for (const band of spec.bands) {
     if (!band.items.length) continue;
     const row0 = rows;
     band.items.forEach((item, i) => {
@@ -191,42 +244,43 @@ function placeGrid(
     rows += Math.ceil(band.items.length / cols);
     if (band.frame) frameRows.push({ row0, row1: rows - 1, ...band.frame });
   }
-  const opens = new Set(frameRows.map((f) => f.row0));
-  const closes = new Set(frameRows.map((f) => f.row1));
-  const rightIndex = new Map(rightItems.map((item, i) => [item.id, i]));
-  const hasRight = rightItems.length > 0;
-
+  const hasRight = spec.right.length > 0;
   const isEdge = (g: number) => g === 0 || (g === cols && !hasRight);
 
   const nodes = new Map<string, Node>();
-  const box = { x: 0, y: 0, w: 0, h: 0 };
+  const none = { x: 0, y: 0, w: 0, h: 0 };
+  const node = (n: Omit<Node, 'box'>) => nodes.set(n.id, { ...n, box: none });
   for (const [id, c] of cells)
-    nodes.set(id, {
+    node({
+      id,
       row0: c.row,
       row1: c.row,
       col0: c.col,
       col1: c.col,
       right: -1,
-      box: { ...box },
+      frame: false,
     });
   for (const f of frameRows)
-    nodes.set(f.id, {
+    node({
+      id: f.id,
       row0: f.row0,
       row1: f.row1,
       col0: 0,
       col1: cols - 1,
       right: -1,
-      box: { ...box },
+      frame: true,
     });
-  for (const [id, i] of rightIndex)
-    nodes.set(id, {
+  spec.right.forEach((item, i) =>
+    node({
+      id: item.id,
       row0: -1,
       row1: -1,
       col0: cols,
       col1: cols,
       right: i,
-      box: { ...box },
-    });
+      frame: false,
+    }),
+  );
 
   // Plans: the gaps each arrow runs in. Its gutter is chosen once the rows have their heights.
   const gapUse: { plan: Plan; end: 'A' | 'B'; order: number }[][] = Array.from(
@@ -234,7 +288,7 @@ function placeGrid(
     () => [],
   );
   const plans: Plan[] = [];
-  edges.forEach((edge, index) => {
+  spec.edges.forEach((edge, index) => {
     const s = nodes.get(edge.from);
     const t = nodes.get(edge.to);
     if (!s || !t) return;
@@ -243,6 +297,7 @@ function placeGrid(
       index,
       s,
       t,
+      straight: null,
       gapA: null,
       gapB: null,
       gutters: [],
@@ -250,6 +305,15 @@ function placeGrid(
       laneB: 0,
       laneG: 0,
     };
+    plans.push(plan);
+    if (spec.overview && s.row0 === t.row0 && Math.abs(s.col0 - t.col0) === 1) {
+      plan.straight = 'side';
+      return;
+    }
+    if (spec.overview && s.col0 === t.col0 && Math.abs(s.row0 - t.row0) === 1) {
+      plan.straight = t.row0 > s.row0 ? 'down' : 'up';
+      return;
+    }
     if (s.right >= 0) {
       plan.gutters = [cols];
       plan.gapB = t.row0;
@@ -285,24 +349,97 @@ function placeGrid(
       gapUse[plan.gapA].push({ plan, end: 'A', order: direct ? 1 : 0 });
     if (plan.gapB !== null)
       gapUse[plan.gapB].push({ plan, end: 'B', order: 2 });
-    plans.push(plan);
   });
 
-  // Rows, each gap as high as its lanes need.
+  // Between two group cards: as wide as the width allows, up to the mock's 160, before the cards grow.
+  const inner =
+    cols > 1
+      ? Math.max(
+          spec.gutter.min,
+          Math.min(
+            spec.gutter.max,
+            Math.floor((width - 2 * EDGE - cols * spec.card.min) / (cols - 1)),
+          ),
+        )
+      : spec.gutter.min;
+  const sideLabelW = inner - 8;
+
+  // Label spots, and the room each needs: the most any one selection stacks there.
+  const spotsOf = (p: Plan): Spot[] => {
+    const entry = (key: string): Spot => ({
+      node: p.t,
+      side: p.t.right >= 0 || p.straight !== 'up' ? 'top' : 'bottom',
+      key,
+    });
+    if (spec.overview) return p.straight === 'side' ? [] : [entry('')];
+    const exit: Spot = {
+      node: p.s,
+      side: p.s.right >= 0 ? 'top' : 'bottom',
+      key: p.t.id,
+    };
+    return [entry(p.s.id), exit];
+  };
+  const spotKey = (s: Spot) => `${s.node.id}\n${s.side}`;
+  const stacked = new Map<string, Map<string, number>>();
+  for (const p of plans)
+    for (const s of spotsOf(p)) {
+      const byKey = stacked.get(spotKey(s)) ?? new Map<string, number>();
+      byKey.set(
+        s.key,
+        (byKey.get(s.key) ?? 0) +
+          labelHeight(p.edge.label, LABEL_W) +
+          LABEL_GAP,
+      );
+      stacked.set(spotKey(s), byKey);
+    }
+  const need = (n: Node, side: Spot['side']) =>
+    Math.max(0, ...(stacked.get(`${n.id}\n${side}`)?.values() ?? []));
+  const above: number[] = Array(rows).fill(0);
+  const below: number[] = Array(rows).fill(0);
+  for (const n of nodes.values()) {
+    if (n.frame || n.right >= 0) continue;
+    above[n.row0] = Math.max(above[n.row0], need(n, 'top'));
+    below[n.row0] = Math.max(below[n.row0], need(n, 'bottom'));
+  }
+  for (const p of plans)
+    if (p.straight === 'side') {
+      // A label in the gap may reach past the card's top (upper arrow) or bottom (lower arrow).
+      const lh = labelHeight(p.edge.label, sideLabelW);
+      const r = p.s.row0;
+      if (p.s.col0 < p.t.col0)
+        above[r] = Math.max(above[r], lh + 3 - SIDE_UPPER);
+      else below[r] = Math.max(below[r], SIDE_LOWER + 3 + lh - h);
+    }
+  const frameAt = new Map(frameRows.map((f) => [f.row0, nodes.get(f.id)!]));
+  const frameEnd = new Map(frameRows.map((f) => [f.row1, nodes.get(f.id)!]));
+
+  // Rows, each gap as high as its lanes need, each row with its labels' room above and below.
   const gapH = gapUse.map((u, r) =>
     laneRoom(u.length, r === 0 || r === rows ? MARGIN : ROW_GAP, ROW_PAD),
   );
   const gapTop: number[] = [];
   const rowY: number[] = [];
+  const frameY = new Map<string, [number, number]>();
   let y = 0;
   for (let r = 0; r <= rows; r++) {
     gapTop.push(y);
     y += gapH[r];
     if (r === rows) break;
-    if (opens.has(r)) y += FRAME_TOP;
+    const opens = frameAt.get(r);
+    if (opens) {
+      y += need(opens, 'top');
+      frameY.set(opens.id, [y, 0]);
+      y += FRAME_TOP;
+    }
+    y += above[r];
     rowY.push(y);
-    y += card.h;
-    if (closes.has(r)) y += FRAME_BOTTOM;
+    y += h + below[r];
+    const closes = frameEnd.get(r);
+    if (closes) {
+      y += FRAME_BOTTOM;
+      frameY.get(closes.id)![1] = y;
+      y += need(closes, 'bottom');
+    }
   }
   gapUse.forEach((uses, r) => {
     const first =
@@ -314,11 +451,17 @@ function placeGrid(
         else u.plan.laneB = first + i * LANE;
       });
   });
-  const rightTop = gapH[0];
-  const rightY = (i: number) => rightTop + i * RIGHT_STEP;
+  const rightY: number[] = [];
+  let ry = gapH[0];
+  for (const item of spec.right) {
+    ry += need(nodes.get(item.id)!, 'top');
+    rightY.push(ry);
+    ry += h + RIGHT_SPACE;
+  }
 
   // Gutters: a run takes the first track that is free over its height, in the gutter where that adds the least
   // width (four tracks fit any gutter between columns as it is); on a tie, the first in the plan's order.
+  const base = (g: number) => (isEdge(g) ? EDGE : inner);
   const tracks: [number, number][][][] = Array.from(
     { length: cols + 1 },
     () => [],
@@ -333,13 +476,12 @@ function placeGrid(
     if (!p.gutters.length) continue;
     const ends: number[] = [];
     for (const n of [p.s, p.t])
-      if (n.right >= 0)
-        ends.push(rightY(n.right), rightY(n.right) + rightItems[n.right].h);
+      if (n.right >= 0) ends.push(rightY[n.right], rightY[n.right] + h);
     if (p.gapA !== null) ends.push(p.laneA);
     if (p.gapB !== null) ends.push(p.laneB);
     const span: [number, number] = [Math.min(...ends), Math.max(...ends)];
     const room = (g: number, n: number) =>
-      laneRoom(n, isEdge(g) ? EDGE : GUTTER, GUTTER_PAD, track);
+      laneRoom(n, base(g), GUTTER_PAD, track);
     const cost = (g: number) =>
       room(g, Math.max(tracks[g].length, trackFor(g, span) + 1)) -
       room(g, tracks[g].length);
@@ -352,23 +494,30 @@ function placeGrid(
     p.laneG = i;
   }
 
-  // Columns, each gutter as wide as its tracks need.
+  // Columns: each gutter as wide as its tracks need; room to spare goes to the cards, then to the outside cards.
   const gutterW = tracks.map((t, g) =>
-    laneRoom(t.length, isEdge(g) ? EDGE : GUTTER, GUTTER_PAD, track),
+    laneRoom(t.length, base(g), GUTTER_PAD, track),
   );
+  const fixed = gutterW.reduce((a, b) => a + b, 0) + (hasRight ? EDGE : 0);
+  const least =
+    fixed + cols * spec.card.min + (hasRight ? spec.outside.min : 0);
+  if (least > width && !force) return null;
+  let spare = Math.max(0, width - least);
+  const cw = Math.min(spec.card.max, spec.card.min + Math.floor(spare / cols));
+  spare -= cols * (cw - spec.card.min);
+  const ow = Math.min(spec.outside.max, spec.outside.min + spare);
   const colX: number[] = [];
   let x = gutterW[0];
   for (let c = 0; c < cols; c++) {
     colX.push(x);
-    x += card.w + gutterW[c + 1];
+    x += cw + gutterW[c + 1];
   }
   const rightX = x;
-  const needed = hasRight ? rightX + OUTSIDE_W + EDGE : x;
-  if (needed > width && !force) return null;
+  const needed = hasRight ? rightX + ow + EDGE : x;
   for (const p of plans)
     if (p.gutters.length) {
       const g = p.gutters[0];
-      const left = g === 0 ? 0 : colX[g - 1] + card.w;
+      const left = g === 0 ? 0 : colX[g - 1] + cw;
       p.laneG =
         left +
         Math.round((gutterW[g] - (tracks[g].length - 1) * track) / 2) +
@@ -377,25 +526,29 @@ function placeGrid(
 
   // Cards and frames.
   const cards: MapCard[] = [];
-  for (const [id, c] of cells) {
-    const { family: _family, ...rest } = c.item;
-    const placed = { ...rest, x: colX[c.col], y: rowY[c.row] };
-    cards.push(placed);
-    nodes.get(id)!.box = { x: placed.x, y: placed.y, w: placed.w, h: placed.h };
-  }
-  for (const [id, i] of rightIndex) {
-    const { family: _family, ...rest } = rightItems[i];
-    const placed = { ...rest, x: rightX, y: rightY(i) };
-    cards.push(placed);
-    nodes.get(id)!.box = { x: placed.x, y: placed.y, w: placed.w, h: placed.h };
-  }
+  const put = (id: string, item: Item, box: Box) => {
+    const { family: _family, ...rest } = item;
+    cards.push({ ...rest, ...box });
+    nodes.get(id)!.box = box;
+  };
+  for (const [id, c] of cells)
+    put(id, c.item, {
+      x: colX[c.col],
+      y: rowY[c.row],
+      w: c.item.outside ? Math.min(spec.outside.max, cw - 10) : cw,
+      h,
+    });
+  spec.right.forEach((item, i) =>
+    put(item.id, item, { x: rightX, y: rightY[i], w: ow, h }),
+  );
   const frames: MapFrame[] = frameRows.map((f) => {
+    const [top, bottom] = frameY.get(f.id)!;
     const frame = {
       id: f.id,
       x: colX[0] - FRAME_SIDE,
-      y: rowY[f.row0] - FRAME_TOP,
-      w: colX[cols - 1] + card.w + 2 * FRAME_SIDE - colX[0],
-      h: rowY[f.row1] + card.h + FRAME_BOTTOM - (rowY[f.row0] - FRAME_TOP),
+      y: top,
+      w: colX[cols - 1] + cw + 2 * FRAME_SIDE - colX[0],
+      h: bottom - top,
       label: f.label,
     };
     nodes.get(f.id)!.box = { x: frame.x, y: frame.y, w: frame.w, h: frame.h };
@@ -409,8 +562,9 @@ function placeGrid(
   >();
   const along = (n: Node) => (n.col0 + n.col1) / 2;
   for (const p of plans) {
+    if (p.straight) continue;
     const add = (n: Node, side: string, end: 's' | 't', other: Node) => {
-      const k = `${p.edge[end === 's' ? 'from' : 'to']}|${side}`;
+      const k = `${n.id}|${side}`;
       const list = ports.get(k) ?? [];
       list.push({
         plan: p,
@@ -428,56 +582,114 @@ function placeGrid(
     const left = k.endsWith('|left');
     list.forEach((u, i) => {
       const b = (u.end === 's' ? u.plan.s : u.plan.t).box;
-      const pos = left
-        ? b.y + Math.round(((i + 1) * b.h) / (list.length + 1))
-        : b.x + Math.round(((i + 1) * b.w) / (list.length + 1));
-      at.set(`${u.plan.index}${u.end}`, pos);
+      at.set(
+        `${u.plan.index}${u.end}`,
+        left
+          ? b.y + spread(i, list.length, b.h)
+          : b.x + spread(i, list.length, b.w),
+      );
     });
   }
 
+  // Labels stack at their spot in plan order.
+  const offsets = new Map<string, number>();
+  const labelBox = (
+    p: Plan,
+    spot: Spot,
+    anchor: number,
+  ): { lx: number; ly: number; lw: number; lh: number } => {
+    const n = spot.node.box;
+    const lh = labelHeight(p.edge.label, LABEL_W);
+    const k = `${spotKey(spot)}\n${spot.key}`;
+    const offset = offsets.get(k) ?? 0;
+    offsets.set(k, offset + lh + LABEL_GAP);
+    const lx =
+      LABEL_W >= n.w
+        ? n.x + n.w / 2
+        : Math.min(
+            Math.max(anchor, n.x + LABEL_W / 2),
+            n.x + n.w - LABEL_W / 2,
+          );
+    const top =
+      spot.side === 'top'
+        ? n.y - LABEL_GAP - offset - lh
+        : n.y + n.h + LABEL_GAP + offset;
+    return { lx, ly: top + 9, lw: LABEL_W, lh };
+  };
+
   const arrows: MapArrow[] = plans.map((p) => {
-    const pts: [number, number][] = [];
-    const sp = at.get(`${p.index}s`)!;
-    const tp = at.get(`${p.index}t`)!;
-    let head: string;
-    if (p.s.right >= 0) pts.push([p.s.box.x, sp], [p.laneG, sp]);
-    else pts.push([sp, p.s.box.y + p.s.box.h]);
-    if (p.gapA !== null) pts.push([pts[pts.length - 1][0], p.laneA]);
-    if (p.t.right >= 0) {
-      pts.push(
-        [p.laneG, pts[pts.length - 1][1]],
-        [p.laneG, tp],
-        [p.t.box.x, tp],
-      );
-      head = ` M ${p.t.box.x - 8} ${tp - 5} L ${p.t.box.x} ${tp} L ${p.t.box.x - 8} ${tp + 5}`;
+    const s = p.s.box;
+    const t = p.t.box;
+    let d: string;
+    let label: { lx: number; ly: number; lw: number; lh: number };
+    if (p.straight === 'side') {
+      const ltr = s.x < t.x;
+      const yy = s.y + (ltr ? SIDE_UPPER : SIDE_LOWER);
+      const x1 = ltr ? s.x + s.w : s.x;
+      const x2 = ltr ? t.x : t.x + t.w;
+      const back = ltr ? -8 : 8;
+      d = `M ${x1} ${yy} H ${x2} M ${x2 + back} ${yy - 5} L ${x2} ${yy} L ${x2 + back} ${yy + 5}`;
+      const lw = Math.abs(x2 - x1) - 8;
+      const lh = labelHeight(p.edge.label, lw);
+      const top = ltr ? yy - 3 - lh : yy + 3;
+      label = { lx: (x1 + x2) / 2, ly: top + 9, lw, lh };
+    } else if (p.straight) {
+      const down = p.straight === 'down';
+      const xx = s.x + Math.round(((down ? 1 : 2) * s.w) / 3);
+      const y1 = down ? s.y + s.h : s.y;
+      const y2 = down ? t.y : t.y + t.h;
+      const back = down ? -8 : 8;
+      d = `M ${xx} ${y1} V ${y2} M ${xx - 5} ${y2 + back} L ${xx} ${y2} L ${xx + 5} ${y2 + back}`;
+      label = labelBox(p, spotsOf(p)[0], xx);
     } else {
-      if (p.gutters.length && p.s.right < 0)
-        pts.push([p.laneG, pts[pts.length - 1][1]]);
-      if (p.gapB !== null) pts.push([pts[pts.length - 1][0], p.laneB]);
-      pts.push([tp, pts[pts.length - 1][1]], [tp, p.t.box.y]);
-      head = ` M ${tp - 5} ${p.t.box.y - 8} L ${tp} ${p.t.box.y} L ${tp + 5} ${p.t.box.y - 8}`;
+      const pts: [number, number][] = [];
+      const sp = at.get(`${p.index}s`)!;
+      const tp = at.get(`${p.index}t`)!;
+      let head: string;
+      if (p.s.right >= 0) pts.push([s.x, sp], [p.laneG, sp]);
+      else pts.push([sp, s.y + s.h]);
+      if (p.gapA !== null) pts.push([pts[pts.length - 1][0], p.laneA]);
+      if (p.t.right >= 0) {
+        pts.push([p.laneG, pts[pts.length - 1][1]], [p.laneG, tp], [t.x, tp]);
+        head = ` M ${t.x - 8} ${tp - 5} L ${t.x} ${tp} L ${t.x - 8} ${tp + 5}`;
+      } else {
+        if (p.gutters.length && p.s.right < 0)
+          pts.push([p.laneG, pts[pts.length - 1][1]]);
+        if (p.gapB !== null) pts.push([pts[pts.length - 1][0], p.laneB]);
+        pts.push([tp, pts[pts.length - 1][1]], [tp, t.y]);
+        head = ` M ${tp - 5} ${t.y - 8} L ${tp} ${t.y} L ${tp + 5} ${t.y - 8}`;
+      }
+      const route = pts.filter(
+        (q, i) => i === 0 || q[0] !== pts[i - 1][0] || q[1] !== pts[i - 1][1],
+      );
+      d = `M ${route[0][0]} ${route[0][1]}`;
+      for (let i = 1; i < route.length; i++)
+        d +=
+          route[i][1] === route[i - 1][1]
+            ? ` H ${route[i][0]}`
+            : ` V ${route[i][1]}`;
+      d += head;
+      const [entry, exit] = spotsOf(p);
+      const atExit = !spec.overview && spec.selected === p.t.id;
+      label = atExit
+        ? labelBox(p, exit, p.s.right >= 0 ? s.x + s.w / 2 : route[0][0])
+        : labelBox(p, entry, p.t.right >= 0 ? t.x + t.w / 2 : tp);
     }
-    const route = pts.filter(
-      (q, i) => i === 0 || q[0] !== pts[i - 1][0] || q[1] !== pts[i - 1][1],
-    );
-    let d = `M ${route[0][0]} ${route[0][1]}`;
-    for (let i = 1; i < route.length; i++)
-      d +=
-        route[i][1] === route[i - 1][1]
-          ? ` H ${route[i][0]}`
-          : ` V ${route[i][1]}`;
-    const { lx, ly } = labelAt(route);
     return {
       key: `${p.edge.from}|${p.edge.to}|${p.edge.kind}|${p.edge.text}`,
-      d: d + head,
+      d,
       kind: p.edge.kind,
       hot: false,
       label: p.edge.label,
-      lx,
-      ly,
+      ...label,
       aria: p.edge.aria,
     };
   });
+
+  // Labels stay inside the map.
+  const mapW = Math.max(width, needed);
+  for (const a of arrows)
+    a.lx = Math.min(Math.max(a.lx, a.lw / 2), mapW - a.lw / 2);
 
   const lowest = Math.max(
     gapTop[rows],
@@ -488,55 +700,26 @@ function placeGrid(
     cards,
     frames,
     arrows,
-    width: Math.max(width, needed),
-    height: Math.max(lowest + MARGIN, gapTop[rows] + gapH[rows]),
+    width: mapW,
+    height: Math.max(
+      lowest + MARGIN,
+      gapTop[rows] + gapH[rows],
+      ...arrows.map((a) => a.ly - 9 + a.lh + EDGE),
+    ),
   };
-}
-
-/** The middle of the longest horizontal run, else of the longest run. */
-function labelAt(route: [number, number][]): { lx: number; ly: number } {
-  let best: [[number, number], [number, number]] | null = null;
-  const len = (a: [number, number], b: [number, number]) =>
-    Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]);
-  for (const flat of [true, false]) {
-    for (let i = 1; i < route.length; i++) {
-      const [a, b] = [route[i - 1], route[i]];
-      if (flat && a[1] !== b[1]) continue;
-      if (!best || len(a, b) > len(best[0], best[1])) best = [a, b];
-    }
-    if (best) break;
-  }
-  const [a, b] = best ?? [route[0], route[0]];
-  return { lx: (a[0] + b[0]) / 2, ly: (a[1] + b[1]) / 2 };
 }
 
 /**
  * Tries the most columns first, down to `least`, then `least` with the gutter tracks closer together; that last try
  * is placed even when it is wider than `width`.
  */
-function fitGrid(
-  bands: Band[],
-  rightItems: Item[],
-  edges: Edge[],
-  card: { w: number; h: number },
-  width: number,
-  least: number,
-): MapLayout {
-  const most = Math.max(least, ...bands.map((b) => b.items.length));
+function fitGrid(spec: GridSpec, width: number, least: number): MapLayout {
+  const most = Math.max(least, ...spec.bands.map((b) => b.items.length));
   for (let cols = most; cols >= least; cols--) {
-    const got = placeGrid(bands, rightItems, edges, cols, card, width, false);
+    const got = placeGrid(spec, cols, width, false);
     if (got) return got;
   }
-  return placeGrid(
-    bands,
-    rightItems,
-    edges,
-    least,
-    card,
-    width,
-    true,
-    TIGHT_LANE,
-  )!;
+  return placeGrid(spec, least, width, true, TIGHT_LANE)!;
 }
 
 const byLine = (a: SystemLine, b: SystemLine) => {
@@ -556,8 +739,6 @@ function overview(env: SystemEnvironment, width: number): MapLayout {
   const kind = kindOf(GROUP_TYPE);
   const items: Item[] = groups.map((g) => ({
     id: groupId(g),
-    w: GROUP_CARD.w,
-    h: GROUP_CARD.h,
     name: g,
     sub: plural(count.get(g) ?? 0, 'resource', 'resources'),
     kindKey: GROUP_TYPE,
@@ -600,15 +781,27 @@ function overview(env: SystemEnvironment, width: number): MapLayout {
         aria: `${c.from} to ${c.to}: ${label}`,
       };
     });
-  return fitGrid([{ items }], [], edges, GROUP_CARD, width, 1);
+  return fitGrid(
+    {
+      bands: [{ items }],
+      right: [],
+      edges,
+      h: GROUP_CARD.h,
+      card: GROUP_CARD,
+      outside: GROUP_CARD,
+      gutter: GROUP_GAP,
+      overview: true,
+      selected: null,
+    },
+    width,
+    1,
+  );
 }
 
 function resourceItem(r: SystemResource, outside: boolean): Item {
   const k = kindOf(r.type);
   return {
     id: r.key,
-    w: outside ? OUTSIDE_W : RESOURCE_CARD.w,
-    h: RESOURCE_CARD.h,
     name: r.name,
     sub: outside ? `${k.label} · in ${r.group}` : k.label,
     kindKey: r.type,
@@ -623,6 +816,7 @@ function groupLevel(
   group: string,
   width: number,
   expanded: ReadonlySet<string>,
+  selected: string | null,
 ): MapLayout {
   const byKey = new Map(env.resources.map((r) => [r.key, r]));
   const mine = env.resources.filter((r) => r.group === group);
@@ -665,8 +859,6 @@ function groupLevel(
       const k = kindOf(type);
       bundles.push({
         id,
-        w: RESOURCE_CARD.w,
-        h: RESOURCE_CARD.h,
         name: kindCount(rs.length, type),
         sub: k.label,
         kindKey: type,
@@ -739,10 +931,20 @@ function groupLevel(
     edges.set(`${from}|${to}|${l.kind}|${l.text}`, edge);
   }
   return fitGrid(
-    bands,
-    wide ? outside : [],
-    [...edges.values()],
-    RESOURCE_CARD,
+    {
+      bands,
+      right: wide ? outside : [],
+      edges: [...edges.values()],
+      h: RESOURCE_CARD.h,
+      card: {
+        min: width < SMALL_FROM ? SMALL_CARD : RESOURCE_CARD.min,
+        max: RESOURCE_CARD.max,
+      },
+      outside: OUTSIDE_CARD,
+      gutter: { min: GUTTER, max: GUTTER },
+      overview: false,
+      selected,
+    },
     width,
     2,
   );
@@ -828,7 +1030,7 @@ export function layoutMap(
     layout = r
       ? resourceLevel(r, width)
       : { cards: [], frames: [], arrows: [], width, height: 2 * MARGIN };
-  } else layout = groupLevel(env, level.group, width, expanded);
+  } else layout = groupLevel(env, level.group, width, expanded, selected);
   for (const a of layout.arrows) {
     const [from, to] = a.key.split('|');
     a.hot = selected !== null && (selected === from || selected === to);

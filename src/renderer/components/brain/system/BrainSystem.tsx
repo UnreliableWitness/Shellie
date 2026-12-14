@@ -83,9 +83,6 @@ function settleLevel(env: SystemEnvironment, level: Level): Level {
 /** Where the focus goes after a level change: the level's heading, or a card when it is there. */
 type FocusTarget = { card: string | null };
 
-/** A label is this wide, centred on its arrow, and kept inside the map. */
-const LABEL_W = 200;
-
 /** A part by its card id, '<resource key>#<index>.<index>…'. */
 function partOf(parts: SystemPart[], path: string): SystemPart | null {
   let list = parts;
@@ -519,10 +516,10 @@ export function BrainSystem({
               style={{
                 left: Math.max(
                   0,
-                  Math.min(a.lx - LABEL_W / 2, layout.width - LABEL_W),
+                  Math.min(a.lx - a.lw / 2, layout.width - a.lw),
                 ),
                 top: a.ly - 9,
-                width: LABEL_W,
+                width: a.lw,
               }}
             >
               <span>{a.label}</span>

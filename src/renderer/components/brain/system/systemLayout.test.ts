@@ -391,14 +391,21 @@ function checkGeometry(l: MapLayout, width: number) {
 
     const start = route[0];
     const end = route[route.length - 1];
-    if (rightColumn(from!))
+    if (a.kind === 'between-groups') {
+      // Straight arrows between neighbours leave and enter on any side.
+      expect(onAnyEdge(start, from!), `${a.key} start`).toBe(true);
+      expect(onAnyEdge(end, to!), `${a.key} end`).toBe(true);
+    } else if (rightColumn(from!))
       expect(onLeft(start, from!), `${a.key} start`).toBe(true);
     else
       expect(
         onBottom(start, from!),
         `${a.key} start ${start} on ${JSON.stringify(from)}`,
       ).toBe(true);
-    if (rightColumn(to!)) expect(onLeft(end, to!), `${a.key} end`).toBe(true);
+    if (a.kind === 'between-groups') {
+      // checked above
+    } else if (rightColumn(to!))
+      expect(onLeft(end, to!), `${a.key} end`).toBe(true);
     else
       expect(
         onTop(end, to!),
@@ -453,6 +460,36 @@ function checkGeometry(l: MapLayout, width: number) {
           Math.abs(a.x - b.x),
           `gutter runs of ${a.arrow} and ${b.arrow}`,
         ).toBeGreaterThanOrEqual(8);
+}
+
+/** The label boxes the view shows: the hot arrows' and, on the overview, all. */
+const labelBoxes = (l: MapLayout) =>
+  l.arrows
+    .filter((a) => a.hot || a.kind === 'between-groups')
+    .map((a) => ({
+      key: a.key,
+      x: a.lx - a.lw / 2,
+      y: a.ly - 9,
+      w: a.lw,
+      h: a.lh,
+    }));
+
+const meets = (a: Box, b: Box) =>
+  a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/** Shown labels stay inside the map, off every card and off one another. */
+function checkLabels(l: MapLayout) {
+  const boxes = labelBoxes(l);
+  for (const a of boxes) {
+    expect(a.x, `${a.key} label left`).toBeGreaterThanOrEqual(0);
+    expect(a.x + a.w, `${a.key} label right`).toBeLessThanOrEqual(l.width);
+    expect(a.y + a.h, `${a.key} label bottom`).toBeLessThanOrEqual(l.height);
+    for (const c of l.cards)
+      expect(meets(a, c), `label of ${a.key} on card ${c.id}`).toBe(false);
+    for (const b of boxes)
+      if (a !== b)
+        expect(meets(a, b), `labels of ${a.key} and ${b.key}`).toBe(false);
+  }
 }
 
 // ---------------------------------------------------------------- tests
@@ -525,12 +562,54 @@ describe('layoutMap, overview', () => {
     );
   });
 
-  it('puts two group cards side by side at 700', () => {
-    const l = layoutMap(orders(), OVERVIEW, null, 700, NONE);
+  it('puts two group cards side by side at 656', () => {
+    const l = layoutMap(orders(), OVERVIEW, null, 656, NONE);
     expect(l.cards).toHaveLength(2);
     expect(l.cards[0].y).toBe(l.cards[1].y);
-    expect(l.cards[1].x).toBeGreaterThanOrEqual(l.cards[0].x + 320);
-    expect(l.width).toBe(700);
+    expect(l.cards[0].w).toBeGreaterThanOrEqual(280);
+    expect(l.cards[1].x - (l.cards[0].x + l.cards[0].w)).toBeGreaterThanOrEqual(
+      60,
+    );
+    expect(l.width).toBe(656);
+  });
+
+  it('draws straight arrows between group cards side by side, the label in the gap', () => {
+    const l = layoutMap(orders(), OVERVIEW, null, 1400, NONE);
+    const [a, b] = l.cards;
+    expect(a).toMatchObject({ w: 320, h: 110 });
+    expect(b.x - (a.x + a.w)).toBe(160);
+    const [there, back] = l.arrows;
+    expect(subpaths(there.d)[0]).toEqual([
+      [a.x + a.w, a.y + 36],
+      [b.x, a.y + 36],
+    ]);
+    expect(subpaths(back.d)[0]).toEqual([
+      [b.x, a.y + 78],
+      [a.x + a.w, a.y + 78],
+    ]);
+    for (const arrow of l.arrows) {
+      expect(arrow.lx).toBe((a.x + a.w + b.x) / 2);
+      expect(arrow.lw).toBeLessThanOrEqual(160);
+    }
+    expect(there.ly - 9 + there.lh).toBeLessThanOrEqual(a.y + 36);
+    expect(back.ly - 9).toBeGreaterThanOrEqual(a.y + 78);
+  });
+
+  it('draws straight arrows between group cards one above the other', () => {
+    const e = env([res('kv-a', KV, 'rg-a'), res('kv-b', KV, 'rg-b')], []);
+    e.lines.push(line(e, 'may', 'kv-a', 'kv-b', 'Reader'));
+    e.lines.push(line(e, 'may', 'kv-b', 'kv-a', 'Contributor'));
+    const l = layoutMap(e, OVERVIEW, null, 400, NONE);
+    const [a, b] = l.cards;
+    expect(b.y).toBeGreaterThan(a.y + a.h);
+    const [down, up] = l.arrows.map((x) => subpaths(x.d)[0]);
+    expect(down).toHaveLength(2);
+    expect(down[0]).toEqual([down[1][0], a.y + a.h]);
+    expect(down[1]).toEqual([down[0][0], b.y]);
+    expect(up[0]).toEqual([up[1][0], b.y]);
+    expect(up[1]).toEqual([up[0][0], a.y + a.h]);
+    expect(up[0][0]).not.toBe(down[0][0]);
+    checkLabels(l);
   });
 
   it('puts the group cards in rows that fit the width', () => {
@@ -540,7 +619,7 @@ describe('layoutMap, overview', () => {
       ),
       [],
     );
-    for (const width of [700, 720, 1000, 1400]) {
+    for (const width of [656, 700, 720, 1000, 1400]) {
       const l = layoutMap(e, OVERVIEW, null, width, NONE);
       for (const c of l.cards) expect(c.x + c.w).toBeLessThanOrEqual(width);
     }
@@ -573,7 +652,7 @@ describe('layoutMap, a group', () => {
       (n) => card(l, keyOf(e, n)),
     );
     for (const m of members) {
-      expect(m).toMatchObject({ w: 200, h: 88, outside: false });
+      expect(m).toMatchObject({ w: members[0].w, h: 88, outside: false });
       expect(m.x).toBeGreaterThan(f.x);
       expect(m.x + m.w).toBeLessThan(f.x + f.w);
       expect(m.y).toBeGreaterThan(f.y);
@@ -628,8 +707,9 @@ describe('layoutMap, a group', () => {
       'apim-shop-dev',
     ]);
     const apim = card(l, keyOf(e, 'apim-shop-dev'));
+    expect(apim.w).toBeGreaterThanOrEqual(190);
+    expect(apim.w).toBeLessThanOrEqual(230);
     expect(apim).toMatchObject({
-      w: 190,
       h: 88,
       sub: 'API Management · in rg-shared-dev',
       opens: false,
@@ -664,13 +744,27 @@ describe('layoutMap, a group', () => {
     expect(perRow(layoutMap(e, O, null, 300, NONE))).toBe(2);
   });
 
-  it('fits three columns at the smallest window, 700 wide', () => {
-    const l = layoutMap(orders(), O, null, 700, NONE);
-    expect(l.cards.filter((c) => c.outside && c.x >= 600)).toEqual([]);
+  it('fits three columns at the smallest window, 656 wide', () => {
+    const l = layoutMap(orders(), O, null, 656, NONE);
     const rows = new Map<number, number>();
     for (const c of l.cards) rows.set(c.y, (rows.get(c.y) ?? 0) + 1);
     expect(Math.max(...rows.values())).toBe(3);
-    expect(l.width).toBe(700);
+    for (const c of l.cards) expect(c.w).toBeGreaterThanOrEqual(170);
+    expect(l.width).toBe(656);
+  });
+
+  it('gives spare width to the cards, up to 260, the same for all, then to the outside cards up to 230', () => {
+    for (const width of [1000, 1400]) {
+      const l = layoutMap(orders(), O, null, width, NONE);
+      const sizes = new Set(l.cards.filter((c) => !c.outside).map((c) => c.w));
+      expect(sizes.size).toBe(1);
+      const [w] = sizes;
+      expect(w).toBeGreaterThan(200);
+      expect(w).toBeLessThanOrEqual(260);
+    }
+    const wide = layoutMap(orders(), O, null, 2400, NONE);
+    for (const c of wide.cards) expect(c.w).toBe(c.outside ? 230 : 260);
+    expect(wide.width).toBe(2400);
   });
 
   it('draws no arrow for running in a frame, one for every other line', () => {
@@ -698,7 +792,6 @@ describe('layoutMap, a group', () => {
     expect(shared.frames).toEqual([]);
     expect(card(shared, keyOf(e, 'cae-orders-dev'))).toMatchObject({
       outside: false,
-      w: 200,
     });
     expect(shared.arrows.filter((a) => a.kind === 'runs-in')).toHaveLength(3);
   });
@@ -712,27 +805,47 @@ describe('layoutMap, a group', () => {
     ]);
   });
 
-  it('places a label at the middle of the arrow’s longest horizontal run', () => {
-    const l = layoutMap(orders(), O, null, 1400, NONE);
-    for (const a of l.arrows) {
-      const route = subpaths(a.d)[0];
-      let best: [Pt, Pt] | null = null;
-      for (let i = 1; i < route.length; i++)
-        if (
-          route[i][1] === route[i - 1][1] &&
-          (!best ||
-            Math.abs(route[i][0] - route[i - 1][0]) >
-              Math.abs(best[1][0] - best[0][0]))
-        )
-          best = [route[i - 1], route[i]];
-      if (!best) continue;
-      expect(a.lx).toBe((best[0][0] + best[1][0]) / 2);
-      expect(a.ly).toBe(best[0][1]);
+  it('puts a hot label at the far end: above the target when the source is selected', () => {
+    const e = orders();
+    const api = keyOf(e, 'ca-orders-api');
+    const l = layoutMap(e, O, api, 1400, NONE);
+    const kv = card(l, keyOf(e, 'kv-orders-dev'));
+    const toKv = l.arrows.find((a) => a.key.startsWith(`${api}|${kv.id}|`))!;
+    expect(toKv.hot).toBe(true);
+    expect(toKv.ly - 9 + toKv.lh).toBe(kv.y - 2);
+    expect(toKv.lx - toKv.lw / 2).toBeGreaterThanOrEqual(kv.x - 10);
+    expect(toKv.lx + toKv.lw / 2).toBeLessThanOrEqual(kv.x + kv.w + 10);
+  });
+
+  it('puts a hot label below the source when the target is selected', () => {
+    const e = orders();
+    const kv = keyOf(e, 'kv-orders-dev');
+    const l = layoutMap(e, O, kv, 1400, NONE);
+    const hot = l.arrows.filter((a) => a.hot);
+    expect(hot).toHaveLength(2);
+    for (const a of hot) {
+      const src = card(l, a.key.split('|')[0]);
+      expect(a.ly - 9).toBe(src.y + src.h + 2);
     }
   });
 
+  it('stacks the labels of one selection at one card', () => {
+    const e = orders();
+    e.lines.push(
+      line(e, 'may', 'ca-orders-api', 'kv-orders-dev', 'Key Vault Reader'),
+    );
+    const api = keyOf(e, 'ca-orders-api');
+    const l = layoutMap(e, O, api, 1400, NONE);
+    const kv = card(l, keyOf(e, 'kv-orders-dev'));
+    const at = l.arrows.filter((a) => a.key.startsWith(`${api}|${kv.id}|`));
+    expect(at).toHaveLength(2);
+    const tops = at.map((a) => a.ly - 9).sort((x, y) => x - y);
+    expect(tops[1] - tops[0]).toBe(18);
+    checkLabels(l);
+  });
+
   it('is as wide as asked and as high as its lowest card plus 40', () => {
-    for (const width of [700, 720, 1000, 1400]) {
+    for (const width of [656, 700, 720, 1000, 1400]) {
       const l = layoutMap(orders(), O, null, width, NONE);
       expect(l.width).toBe(width);
       expect(l.height).toBeGreaterThanOrEqual(bottom(l) + 40);
@@ -861,7 +974,7 @@ describe('layoutMap, arrow routing', () => {
   ];
 
   for (const [name, e] of fixtures)
-    for (const width of [700, 720, 1000, 1400])
+    for (const width of [656, 700, 720, 1000, 1400])
       it(`keeps every arrow out of the cards: ${name} at ${width}`, () => {
         for (const [, level] of levels(e))
           for (const expanded of [
@@ -873,8 +986,30 @@ describe('layoutMap, arrow routing', () => {
           }
       });
 
+  for (const [name, e] of fixtures.slice(0, 23))
+    for (const width of [656, 700, 1000, 1400])
+      it(`keeps the labels apart with each card selected: ${name} at ${width}`, () => {
+        for (const [, level] of levels(e))
+          for (const expanded of [
+            NONE,
+            new Set(e.resources.map((r) => r.type)),
+          ]) {
+            const ids = [
+              null,
+              ...layoutMap(e, level, null, width, expanded).cards.map(
+                (c) => c.id,
+              ),
+              ...layoutMap(e, level, null, width, expanded).frames.map(
+                (f) => f.id,
+              ),
+            ];
+            for (const id of ids)
+              checkLabels(layoutMap(e, level, id, width, expanded));
+          }
+      });
+
   it('draws arrows in the twenty-group at every width', () => {
-    for (const width of [700, 720, 1000, 1400])
+    for (const width of [656, 700, 720, 1000, 1400])
       expect(
         layoutMap(twenty(), inGroup('rg-big'), null, width, NONE).arrows.length,
       ).toBeGreaterThan(10);
