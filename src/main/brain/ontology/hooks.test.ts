@@ -476,6 +476,123 @@ describe('an apply run', () => {
     expect(await status()).toBe('');
   });
 
+  describe('on pages dated before today', () => {
+    const dated = (title: string) =>
+      page(
+        title,
+        `# ${title}\n\nRisk: the go-live may slip.\n`,
+        'last_updated: 2026-10-20\nconfidence: medium\nverified: 2026-10-21\n',
+      );
+    beforeEach(async () => {
+      await write('wiki/a.md', dated('A'));
+      await write('wiki/b.md', dated('B'));
+      await commitAll('Brain: capture sources/y.md');
+    });
+    const bumpAndTag = (text: string) =>
+      text
+        .replace('last_updated: 2026-10-20', 'last_updated: 2026-12-14')
+        .replace(
+          'verified: 2026-10-21\n',
+          'verified: 2026-10-21\ntype: meeting\nrisks:\n  - text: The go-live may slip\n    ownedBy: programme manager\n',
+        );
+
+    it('keeps a run that set last_updated to today, with the old date put back in the commit', async () => {
+      const h = make();
+      const j = applyJob(['wiki/a.md', 'wiki/b.md']);
+      const error = await run(h, j, async () => {
+        await write('wiki/a.md', bumpAndTag(await read('wiki/a.md')));
+        await write('wiki/b.md', bumpAndTag(await read('wiki/b.md')));
+        j.result = 'UNSURE: []';
+      });
+      expect(error).toBeNull();
+      expect(await head()).toBe('Brain: ontology apply (2 pages)');
+      for (const p of ['wiki/a.md', 'wiki/b.md']) {
+        const committed = await git.run(dir, ['show', `HEAD:${p}`]);
+        expect(committed).toContain('last_updated: 2026-10-20\n');
+        expect(committed).toContain('type: meeting\n');
+        expect(committed).toContain('ownedBy: programme manager');
+      }
+      expect(await status()).toBe('');
+    });
+
+    it('still refuses a run that changed verified', async () => {
+      const h = make();
+      const before = await read('wiki/a.md');
+      const error = await run(h, applyJob(['wiki/a.md']), async () => {
+        await write(
+          'wiki/a.md',
+          bumpAndTag(before).replace(
+            'verified: 2026-10-21',
+            'verified: 2026-12-14',
+          ),
+        );
+      });
+      expect(error).toBe(
+        "The ontology run changed Shellie's own header fields of wiki/a.md; nothing was kept.",
+      );
+      expect(await read('wiki/a.md')).toBe(before);
+    });
+
+    it('puts back a last_updated the agent removed or added', async () => {
+      await write(
+        'wiki/c.md',
+        page('C', '# C\n\nThe third page.\n', 'confidence: low\n'),
+      );
+      await commitAll('Brain: capture sources/z.md');
+      const h = make();
+      const j = applyJob(['wiki/a.md', 'wiki/c.md']);
+      const error = await run(h, j, async () => {
+        await write(
+          'wiki/a.md',
+          bumpAndTag(await read('wiki/a.md')).replace(
+            'last_updated: 2026-12-14\n',
+            '',
+          ),
+        );
+        await write(
+          'wiki/c.md',
+          (await read('wiki/c.md')).replace(
+            'confidence: low\n',
+            'confidence: low\nlast_updated: 2026-12-14\ntype: meeting\n',
+          ),
+        );
+      });
+      expect(error).toBeNull();
+      expect(await git.run(dir, ['show', 'HEAD:wiki/a.md'])).toContain(
+        'last_updated: 2026-10-20\n',
+      );
+      const c = await git.run(dir, ['show', 'HEAD:wiki/c.md']);
+      expect(c).not.toContain('last_updated');
+      expect(c).toContain('type: meeting\n');
+    });
+  });
+
+  it('passes the guard when it edits a page exactly as the apply steps say', async () => {
+    // A page carrying every key Shellie owns; the agent follows steps 10 to 12: it keeps every key, adds `type:`,
+    // the records the text holds and a relation, and (as an older skill or the schema's general rule would have it)
+    // sets `last_updated` to today.
+    const full = `---\ntitle: Steering committee\nsummary: The October steering committee.\nsources: [sources/2026-10-20-steerco.md]\nlast_updated: 2026-10-20\nconfidence: medium\nverified: 2026-10-22\ntype: meeting\nabout: [wiki/b.md]\n---\n# Steering committee\n\nThe go-live may slip; the programme manager follows it up.\n`;
+    await write('wiki/steerco.md', full);
+    await commitAll('Brain: capture sources/2026-10-20-steerco.md');
+    const tagged = full
+      .replace('last_updated: 2026-10-20', 'last_updated: 2026-12-14')
+      .replace(
+        'about: [wiki/b.md]\n',
+        'about: [wiki/b.md]\nrisks:\n  - id: go-live-slips\n    text: The go-live may slip\n    ownedBy: programme manager\n    status: open\n',
+      );
+    const h = make();
+    const j = applyJob(['wiki/steerco.md']);
+    const error = await run(h, j, async () => {
+      await write('wiki/steerco.md', tagged);
+      await write('log.md', `${await read('log.md')}\n- ontology apply\n`);
+      j.result = 'steerco: risks\nUNSURE: []';
+    });
+    expect(error).toBeNull();
+    expect(await git.run(dir, ['show', 'HEAD:wiki/steerco.md'])).toBe(
+      tagged.replace('last_updated: 2026-12-14', 'last_updated: 2026-10-20'),
+    );
+  });
+
   it('is refused when it touched a page outside its list', async () => {
     const h = make();
     const error = await run(h, applyJob(['wiki/a.md']), async () => {

@@ -492,6 +492,13 @@ describe('templates v18: the /ontology skill', () => {
     expect(skill).toContain('UNSURE: <JSON array of {page, reason}>');
     expect(skill).toContain('UNSURE: []');
   });
+  it('apply never changes last_updated or verified, whatever the schema says of a change', () => {
+    const apply = skill.split('**apply.**')[1];
+    expect(apply).toContain(
+      'Never change `last_updated`, `verified` or any other key Shellie owns, although the schema says to set `last_updated` on a change: tagging changes no fact.',
+    );
+    expect(apply).not.toContain('Set `last_updated` to today');
+  });
   it('keeps people as roles and the agent out of ontology.json', () => {
     expect(skill).toContain('People are roles, never names');
     expect(skill).toContain('Never touch `brain/ontology.json`');

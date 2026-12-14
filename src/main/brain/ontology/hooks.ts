@@ -354,21 +354,88 @@ export function unsureOf(
   return r.success ? r.data.filter((u) => pages.has(u.page)) : null;
 }
 
-/** Why an apply run is refused: the first listed page it changed more than the front matter's tags of. */
-function pageOffence(
+const LAST_UPDATED = 'last_updated';
+/** The front matter block of a page: where its inner text starts and the text itself; null without one. */
+const FRONT = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+/** A top-level `last_updated:` line (its line ending not included). */
+const LAST_UPDATED_LINE = /^last_updated[ \t]*:.*$/m;
+
+/**
+ * `after` with its `last_updated` line as `before` had it (put back, replaced or removed), everything else of it
+ * kept; null when the line cannot be put back by itself (no front matter, or a value over several lines).
+ */
+function withOldLastUpdated(before: string, after: string): string | null {
+  const fb = FRONT.exec(before);
+  const fa = FRONT.exec(after);
+  if (!fb || !fa) return null;
+  const old = LAST_UPDATED_LINE.exec(fb[1])?.[0] ?? null;
+  const block = fa[1];
+  const cur = LAST_UPDATED_LINE.exec(block);
+  const eol = fa[0].includes('\r\n') ? '\r\n' : '\n';
+  let next: string;
+  if (cur && old !== null)
+    next =
+      block.slice(0, cur.index) + old + block.slice(cur.index + cur[0].length);
+  else if (cur) {
+    // Removed with its line ending: the one after it, or the one before when it is the last line.
+    const end = cur.index + cur[0].length;
+    const trail = /^\r?\n/.exec(block.slice(end))?.[0] ?? '';
+    const lead = trail
+      ? ''
+      : (/\r?\n$/.exec(block.slice(0, cur.index))?.[0] ?? '');
+    next =
+      block.slice(0, cur.index - lead.length) + block.slice(end + trail.length);
+  } else if (old !== null) next = `${block}${eol}${old}`;
+  else return null;
+  const start = fa.index + fa[0].indexOf(block);
+  return after.slice(0, start) + next + after.slice(start + block.length);
+}
+
+const ownedChanged = (
+  b: Record<string, unknown> | null,
+  a: Record<string, unknown> | null,
+) => KEPT_KEYS.filter((k) => !isDeepStrictEqual(b?.[k], a?.[k]));
+
+/**
+ * How an apply run left a listed page: an offence (it changed more than the front matter's tags: the run is
+ * refused), or the text to keep. A run that only moved `last_updated` among the keys Shellie owns (the schema's
+ * general rule to date a change) is kept with the old line put back: tagging changes no fact. `keep` is null when
+ * the page stays as the agent left it.
+ */
+function pageCheck(
   page: string,
   before: string | null,
   after: string | null,
-): string | null {
+): { offence: string } | { keep: string | null } {
   if (before === null || after === null)
-    return `The ontology run removed or created ${page}; nothing was kept.`;
+    return {
+      offence: `The ontology run removed or created ${page}; nothing was kept.`,
+    };
   const b = splitFrontmatter(before);
   const a = splitFrontmatter(after);
+  const owned = `The ontology run changed Shellie's own header fields of ${page}; nothing was kept.`;
   if (a.body !== b.body)
-    return `The ontology run changed the text of ${page}; nothing was kept.`;
-  if (KEPT_KEYS.some((k) => !isDeepStrictEqual(b.data?.[k], a.data?.[k])))
-    return `The ontology run changed Shellie's own header fields of ${page}; nothing was kept.`;
-  return null;
+    return {
+      offence: `The ontology run changed the text of ${page}; nothing was kept.`,
+    };
+  const changed = ownedChanged(b.data, a.data);
+  if (!changed.length) return { keep: null };
+  if (changed.length > 1 || changed[0] !== LAST_UPDATED)
+    return { offence: owned };
+  const fixed = withOldLastUpdated(before, after);
+  if (fixed === null) return { offence: owned };
+  // The line surgery must leave exactly the old keys and the same text, or the run is refused as before.
+  const f = splitFrontmatter(fixed);
+  if (
+    f.body !== b.body ||
+    ownedChanged(b.data, f.data).length ||
+    !isDeepStrictEqual(
+      { ...f.data, [LAST_UPDATED]: null },
+      { ...a.data, [LAST_UPDATED]: null },
+    )
+  )
+    return { offence: owned };
+  return { keep: fixed };
 }
 
 /**
@@ -436,19 +503,25 @@ export function createOntologyHooks(d: {
     let offence = outside
       ? `The ontology run changed ${outside}, which was not in its list; nothing was kept.`
       : null;
+    const fixes = new Map<string, string>();
     for (const p of pages) {
       if (offence) break;
       if (!touched.paths.includes(p)) continue;
-      offence = pageOffence(
+      const c = pageCheck(
         p,
         s.pages.get(p) ?? null,
         (await readOrNull(absPath(s.dir, p)))?.toString('utf8') ?? null,
       );
+      if ('offence' in c) offence = c.offence;
+      else if (c.keep !== null) fixes.set(p, c.keep);
     }
     if (offence) {
       await restore(d.git, s, touched);
       throw new Error(offence);
     }
+    // `last_updated` as it was before the run, the agent's tags kept.
+    for (const [p, text] of fixes)
+      await fs.writeFile(absPath(s.dir, p), text, 'utf8');
     const unsure = unsureOf(job.result, listed);
     // A missing list does not undo good work: the pages count as offered.
     if (!unsure) job.result = `${job.result ?? ''}\n\n${UNSURE_UNREAD}`.trim();
