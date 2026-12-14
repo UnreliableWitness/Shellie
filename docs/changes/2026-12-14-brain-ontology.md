@@ -81,14 +81,33 @@ The markdown stays the source of truth; nothing of a proposal reaches `wiki/` or
 - Health's rows under "Doesn't fit the ontology" and "Not tagged, Shellie was unsure" spilled long page names past
   both edges of the column; they wrap now.
 
+After the coordinator's rulings on what the check left open:
+
+- **The questions row** stood on the canvas and was wider than the map at 960 × 600 (the third question and the
+  answer were cut off). It now stands in the map's scroll area above the canvas with the same look, wraps within the
+  width the map shows, and the answer stands under it. The frames start at the margin with or without questions.
+- **Pages written after the accept** (by a capture, which already follows the module) are not the back-fill's: the
+  pass and the map's counts leave out pages whose file was first committed after the record's `acceptedAt` (author
+  time of the adding commit, `pagesAddedSince` in `hooks.ts`). Before, the tab said "2 pages are not tagged yet" with
+  Continue after the check's capture.
+- **History** shows the ontology's commits in the words of its other rows: "proposed an ontology for the brain",
+  "accepted the ontology", "tagged 15 pages against the ontology", "dismissed the ontology proposal", "asked for
+  another ontology proposal", "took the ontology back". The record's own commits stay hidden.
+- **A waiting proposal opens in view**: on opening the tab with one, or when one arrives while it is open, the map
+  returns to the kinds, the first candidate is selected (details bar with "Shellie found" and Keep, Drop) and, until
+  the person picks a card, the proposed frame is scrolled into view.
+- **A module's `to: [text]`** (a list whose only entry is `text`) loads as `to: text`; a list mixing `text` with
+  kinds is a problem on the module file: "The relation x mixes text with kinds; use one or the other".
+
 ## Verified
 
 - Unit and component tests for each part (modules, validator, map data, layout geometry at several widths and on
   random brains, proposal file and record, pass, hooks and guards, accept, take back, Health, the tab).
-- Checks on 2026-12-14, macOS: `npm run typecheck` and `npm run lint` clean. The full `npm test` times out on this
-  machine, so the tests ran in parts: `npx vitest run src/main` 5,099 passed and 4 failed in unrelated files
-  (`pictures`, `scrub`, `custom` bots, `BrainSync`), which passed when run again alone (4 files, 110 tests); then
-  `npx vitest run src/renderer src/shared reader tools` 307 files, 4,264 tests passed.
+- Checks, macOS: `npm run typecheck` and `npm run lint` clean. The full `npm test` times out on this machine, so the
+  tests ran in parts. On 2026-12-14 `npx vitest run src/main` had 4 failures in unrelated files (`pictures`, `scrub`,
+  `custom` bots, `BrainSync`) that passed when run again alone. After the rulings (2026-12-15):
+  `npx vitest run src/main` 319 files, 5,107 tests passed (7 files, 40 tests skipped); `npx vitest run src/renderer
+  src/shared reader tools` 307 files, 4,267 tests passed.
 - **The real app with the real agent** (Claude Code on the owner's subscription), a fresh data folder, the sample
   brain of the spec (six made-up sources, 21 pages by real `/capture` runs) added as a brain from its folder:
   - **Update skills** brought the v17 brain to v18 (applied with the same call as Settings' Apply, `brain:updateTemplates`:
@@ -114,18 +133,28 @@ The markdown stays the source of truth; nothing of a proposal reaches `wiki/` or
   - **Take back**: on the brain after the capture it was refused, naming the four pages the capture changed. On a copy
     of the brain taken right after the back-fill it put the module, all 16 tagged pages and the proposal back exactly
     as before the accept (no difference to the commit before the accept); the proposal waited again.
+- Re-checked in the dev app after the rulings, no agent run (the same data folder, the same brain and a copy with a
+  proposal waiting): the questions row with three questions at 1440 × 900 and 960 × 600, nothing cut off, the answer
+  under it; the "not tagged yet" line gone after the capture's two pages; History with the proposal, the accept and
+  both batches; a waiting proposal opened at both sizes with `fieldMapping` selected, Keep and Drop shown and its
+  frame in view.
 - Screenshots of each step are in the session's scratch folder (not in the repository).
 
 ## Not verified
 
 - Windows. A shared brain on two machines (the keeper's pass, a member's accept, the record's merge, a clash on a
   module). OpenCode running `/ontology` or the v18 skills.
-- A proposal of additions after 15 changed pages, a proposal with questions from Propose again, Dismiss, Continue,
-  a batch that fails and is retried page by page, and Stop during a back-fill: none ran with the real agent.
+- Dismiss, Propose again (with or without questions), Continue, Stop during a back-fill, a batch that fails and is
+  retried page by page, and a proposal of additions after 15 changed pages: none ran in the app.
+- A proposal arriving while the tab is open (unit test only; in the app the tab was opened on one already waiting).
+- The History rows for a dismissal, a new proposal asked for and a take back (unit test only).
 - A Take back that restores a renamed page.
 
 ## Known gaps
 
+- **Token cap.** One proposal on the 21-page sample brain used about 503,000 tokens (cache reads counted) against the
+  default daily cap of 500,000, so tagging after Accept waits for the next day unless the brain's cap is raised. The
+  tab says the job is paused at the daily token cap.
 - Whether a record's list entry and the page's text say the same is not checked; only the agent keeps them in step.
 - A proposal is the agent's reading of the pages: its counts are its own tally, and the view says "about".
 - Renaming or removing a type of an accepted module is done in the file; pages tagged with a removed type then show
@@ -136,16 +165,14 @@ The markdown stays the source of truth; nothing of a proposal reaches `wiki/` or
   took it out, or turn a stopped back-fill on again; a page can be in `failed` and `offered` at once (one extra try).
 - A member who takes back while the keeper's batch runs: the batch lands after, and its pages keep tags of a module
   that is gone (shown as findings).
-- Pages a capture writes after the accept count as "not tagged yet" and are offered to `/ontology apply` by Continue,
-  although the capture already followed the module.
 - `changedSince` counts a tidy that touches 15 pages as 15 changed pages.
 - A module file the agent commits itself during a run is not refused (the skills forbid it). There is no deny rule
   for the brain's own module (a person may ask the brain terminal to change it).
-- A hand-written `to: [text]` (a word inside a list) loads without a problem and is checked as type names.
+- A page first written after the accept is never offered to the back-fill, also when the skill that wrote it did not
+  tag it (an older skill on another machine of a shared brain).
+- With a proposal waiting at 1440 × 900 the line "Shellie read … and proposes …" scrolls out of view as the frame is
+  brought in.
 - A non-string `type:` falls back to the file pattern silently; a duplicate record id shares an address.
-- Nothing is pre-selected when the tab opens; with a proposal at 1440 × 900 the proposed frame is below the fold.
-- At 960 × 600 the questions row is wider than the map: the third question and the answer are cut off.
-- History shows no ontology commits (proposal, accept, batches, take back).
 - Health offers Take back after a later change, and then refuses it with the reason.
 - An arrow's head entering a card from below is half under the card's shadow (as in the mock).
 - Examples copied from a table keep the table's `|` characters.
