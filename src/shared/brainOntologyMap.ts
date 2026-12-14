@@ -37,6 +37,10 @@ export type OntologyQuestion = {
   kinds: string[];
   /** Relation names to light on the map. */
   lines: string[];
+  /** The question's rule: instances that miss `about`, or that nothing points at by `about`. */
+  rule: 'missing' | 'incoming';
+  /** The field or relation the rule is about. */
+  about: string;
   total: number;
   failing: number;
 };

@@ -137,6 +137,8 @@ function question(
     text: q.text,
     kinds: [...kinds],
     lines: [...lit],
+    rule: 'missing' in q.rule ? 'missing' : 'incoming',
+    about: relation,
     total: answer?.total ?? 0,
     failing: answer?.failing.length ?? 0,
   };

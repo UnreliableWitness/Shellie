@@ -76,13 +76,24 @@ const CAP_PAUSE = 'paused: this brain reached its daily token cap';
 /** Where a refusal is said: beside the header's buttons, in the questions editor, or by Continue. */
 type Problem = { at: 'head' | 'editor' | 'continue'; text: string };
 
-/** `15 of 23 mapping items`: the answer to a question, from the validator's count. */
+/**
+ * The answer to a question, from the validator's count, saying what it counts by the question's rule: `15 of 23
+ * mapping items have no decidedBy` (missing), `9 of 58 field items have none` (incoming: nothing points at them),
+ * `All 5 risk items have one.` when none fails. Names come from the data.
+ */
 export function answerWords(map: OntologyMap, q: OntologyQuestion): string {
-  const k = map.kinds.find((x) => x.name === q.kinds[0]);
-  const what = `${q.kinds[0] ?? ''} ${k?.kind === 'page' ? 'pages' : 'items'}`;
-  return q.total === 0
-    ? `No ${what} yet`
-    : `${q.failing} of ${q.total} ${what}`;
+  const name = q.kinds[0] ?? '';
+  const page = map.kinds.find((x) => x.name === name)?.kind === 'page';
+  const unit = (n: number) =>
+    `${name} ${page ? 'page' : 'item'}${n === 1 ? '' : 's'}`;
+  if (q.total === 0) return `No ${unit(2)} yet`;
+  if (q.failing === 0)
+    return q.total === 1
+      ? `The one ${unit(1)} has one.`
+      : `All ${q.total} ${unit(q.total)} have one.`;
+  const verb = q.failing === 1 ? 'has' : 'have';
+  const what = q.rule === 'missing' ? `no ${q.about}` : 'none';
+  return `${q.failing} of ${q.total} ${unit(q.total)} ${verb} ${what}`;
 }
 
 /**

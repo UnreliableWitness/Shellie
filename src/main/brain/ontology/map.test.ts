@@ -172,6 +172,8 @@ describe('buildOntologyMap', () => {
         text: 'Is it covered?',
         kinds: ['component', 'meeting'],
         lines: ['covers'],
+        rule: 'incoming',
+        about: 'covers',
         total: 2,
         failing: 1,
       },
@@ -179,6 +181,8 @@ describe('buildOntologyMap', () => {
         text: 'Where was it found?',
         kinds: ['finding', 'component'],
         lines: ['foundIn'],
+        rule: 'missing',
+        about: 'foundIn',
         total: 2,
         failing: 1,
       },
@@ -197,6 +201,8 @@ questions:
     expect(m.questions[0]).toMatchObject({
       kinds: ['a'],
       lines: [],
+      rule: 'missing',
+      about: 'when',
       total: 1,
       failing: 1,
     });

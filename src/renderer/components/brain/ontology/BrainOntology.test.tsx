@@ -10,7 +10,7 @@ import {
   type FakeHandlers,
 } from '../../../test-helpers/fakeApi';
 import { sample } from '../../../test-helpers/ontologySample';
-import { BrainOntology, scrollToShow } from './BrainOntology';
+import { answerWords, BrainOntology, scrollToShow } from './BrainOntology';
 import { useOntologyMap } from './useOntologyMap';
 
 function setup(
@@ -83,12 +83,16 @@ describe('BrainOntology', () => {
     ]);
     await userEvent.click(buttons[0]);
     expect(buttons[0]).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText(/^15 of 23 /)).toBeInTheDocument();
+    expect(
+      screen.getByText('15 of 23 mapping items have no decidedBy'),
+    ).toBeInTheDocument();
     expect(card('risk')).toHaveClass('is-faded');
     expect(card('mapping')).not.toHaveClass('is-faded');
     // A second click lets it go.
     await userEvent.click(buttons[0]);
-    expect(screen.queryByText(/^15 of 23 /)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('15 of 23 mapping items have no decidedBy'),
+    ).not.toBeInTheDocument();
     expect(card('risk')).not.toHaveClass('is-faded');
   });
 
@@ -894,6 +898,44 @@ describe('useOntologyMap', () => {
     expect(
       fake.calls.filter((c) => c.channel === 'brain:ontology:map'),
     ).toEqual([]);
+  });
+});
+
+describe('answerWords', () => {
+  const m = sample();
+  const q = (over: Partial<OntologyMap['questions'][number]>) => ({
+    ...m.questions[0],
+    ...over,
+  });
+  it('says what the figure counts, from the question’s rule', () => {
+    expect(answerWords(m, q({}))).toBe(
+      '15 of 23 mapping items have no decidedBy',
+    );
+    expect(answerWords(m, m.questions[1])).toBe(
+      '9 of 58 field items have none',
+    );
+    expect(
+      answerWords(m, q({ kinds: ['decision'], total: 8, failing: 6 })),
+    ).toBe('6 of 8 decision pages have no decidedBy');
+  });
+  it('agrees in number', () => {
+    expect(answerWords(m, q({ failing: 1 }))).toBe(
+      '1 of 23 mapping items has no decidedBy',
+    );
+    expect(answerWords(m, q({ total: 1, failing: 1 }))).toBe(
+      '1 of 1 mapping item has no decidedBy',
+    );
+  });
+  it('with none failing says all have one; with none at all, none yet', () => {
+    expect(answerWords(m, q({ total: 5, failing: 0 }))).toBe(
+      'All 5 mapping items have one.',
+    );
+    expect(
+      answerWords(m, q({ kinds: ['decision'], total: 1, failing: 0 })),
+    ).toBe('The one decision page has one.');
+    expect(answerWords(m, q({ total: 0, failing: 0 }))).toBe(
+      'No mapping items yet',
+    );
   });
 });
 
