@@ -2560,43 +2560,11 @@ button.brain-reads-row:hover {
 
 /* System: what the Azure read wrote, as a flat map (design/mockups/brain-system-map/Flat.dc.html). The mock's
    values are the dark ones; the light ones keep 3:1 or more on the white card. The family colours also colour the
-   icons of a page's Runs on chips in Read. */
-.brain-view-system,
-.brain-runs-on {
-  --system-compute: #5fb0f0;
-  --system-data: #4cc2a8;
-  --system-messaging: #e89a6c;
-  --system-security: #e0b04f;
-  --system-api: #c4d86a;
-  --system-monitoring: #b79bf5;
-  --system-neutral: #c9d6ea;
-  --system-selected: #4aa3e8;
-  --system-may: #a3a19c;
-  --system-points-at: #6fd0bd;
-  --system-label: #9fd0fa;
+   icons of a page's Runs on chips in Read. The values are in tokens.css. */
+.brain-view-system {
   /* Flat, so an arrow label's patch of the same colour does not show as a box (the mock's ground was a soft
      radial gradient). */
   --system-ground: var(--bg-page);
-  --system-frame: rgba(255, 255, 255, 0.03);
-  --system-shadow: 0 6px 0 #161514, 0 14px 24px rgba(0, 0, 0, 0.35);
-}
-@media (prefers-color-scheme: light) {
-  .brain-view-system,
-  .brain-runs-on {
-    --system-compute: #2b7bb9;
-    --system-data: #00827a;
-    --system-messaging: #ca5010;
-    --system-security: #8a6100;
-    --system-api: #5f6e00;
-    --system-monitoring: #8764b8;
-    --system-neutral: #605e5c;
-    --system-selected: #0078d4;
-    --system-may: #8a8886;
-    --system-points-at: #00827a;
-    --system-label: #0063b1;
-    --system-frame: rgba(0, 0, 0, 0.02);
-    --system-shadow: 0 4px 0 rgba(0, 0, 0, 0.08), 0 8px 16px rgba(0, 0, 0, 0.1);
-  }
 }
 .brain-system {
   flex: 1 0 auto;
