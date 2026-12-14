@@ -223,12 +223,13 @@ function checkGeometry(l: MapLayout) {
 
 describe('layoutOntology, the map of kinds', () => {
   it('draws the mock: three frames in its order with its labels, the cards where the mock has them', () => {
+    // The mock's questions row is now above the canvas (it wraps at 960 × 600): everything stands 30 higher than there.
     const l = layoutOntology(sample(), { inside: null }, null, null, {});
     expect(l.frames).toEqual([
       {
         id: null,
         x: 40,
-        y: 70,
+        y: 40,
         w: 1120,
         h: 150,
         label:
@@ -237,7 +238,7 @@ describe('layoutOntology, the map of kinds', () => {
       {
         id: null,
         x: 40,
-        y: 250,
+        y: 220,
         w: 1120,
         h: 150,
         label: 'FACTS INSIDE PAGES · CORE',
@@ -245,7 +246,7 @@ describe('layoutOntology, the map of kinds', () => {
       {
         id: null,
         x: 40,
-        y: 430,
+        y: 400,
         w: 1120,
         h: 150,
         label: 'THIS BRAIN’S OWN · ERP-SYNC',
@@ -257,13 +258,13 @@ describe('layoutOntology, the map of kinds', () => {
     };
     const gx = (i: number) => 56 + i * 184;
     ['account', 'meeting', 'decision', 'component', 'subject', 'scope'].forEach(
-      (id, i) => expect(at(id)).toEqual([gx(i), 110, 168, 88]),
+      (id, i) => expect(at(id)).toEqual([gx(i), 80, 168, 88]),
     );
     ['action', 'risk', 'question', 'request'].forEach((id, i) =>
-      expect(at(id)).toEqual([gx(i + 1), 290, 168, 88]),
+      expect(at(id)).toEqual([gx(i + 1), 260, 168, 88]),
     );
     ['gap', 'mapping', 'field'].forEach((id, i) =>
-      expect(at(id)).toEqual([gx(i + 1), 470, 168, 88]),
+      expect(at(id)).toEqual([gx(i + 1), 440, 168, 88]),
     );
     expect(l.width).toBe(1200);
     checkGeometry(l);
@@ -286,7 +287,7 @@ describe('layoutOntology, the map of kinds', () => {
       'PAGES · CORE, IN EVERY BRAIN · LESSON, GLOSSARY AND DIGEST NOT SHOWN',
       'FACTS INSIDE PAGES · CORE',
     ]);
-    // No questions row: the first frame starts higher.
+    // Questions or not, the first frame starts at the margin: the questions row is above the canvas.
     expect(l.frames[0].y).toBe(40);
     checkGeometry(l);
   });

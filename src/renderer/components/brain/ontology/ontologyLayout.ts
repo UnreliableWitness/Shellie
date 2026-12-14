@@ -37,8 +37,11 @@ const LEAST_COLS = 3;
 /** A gutter holds its runs 8px apart and 8px from the cards: one run in the mock's 16. */
 const TRACK = 8;
 const GUTTER = 2 * TRACK;
-/** The first frame's top: below the questions row, or the proposal's line in its place, when there is one. */
-const TOP_WITH_QUESTIONS = 70;
+/**
+ * The first frame's top: below the proposal's line when one waits. The questions row stands above the canvas (it wraps
+ * in a narrow window), so it takes no room here.
+ */
+const TOP_WITH_PROPOSAL = 70;
 const TOP = MARGIN;
 /** A frame's label room above its first row of cards. */
 const FRAME_LABEL = 40;
@@ -427,10 +430,7 @@ function placeKinds(
   const lanes = (zone: string) => laneCount.get(zone) ?? 0;
 
   // Rows top to bottom: frames, cards, the lanes under each row and between rows.
-  const top =
-    map.questions.length > 0 || map.proposal !== null
-      ? TOP_WITH_QUESTIONS
-      : TOP;
+  const top = map.proposal !== null ? TOP_WITH_PROPOSAL : TOP;
   const rowY: number[] = [];
   const firstLane = new Map<string, number>();
   const frameBox = new Map<number, [number, number]>();

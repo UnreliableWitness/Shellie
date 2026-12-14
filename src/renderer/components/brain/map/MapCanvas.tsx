@@ -49,6 +49,7 @@ export function MapCanvas({
   onSelectFrame,
   mapRef,
   canvasRef,
+  above,
   children,
 }: {
   layout: MapLayout;
@@ -63,6 +64,8 @@ export function MapCanvas({
   onSelectFrame: (id: string) => void;
   mapRef: Ref<HTMLDivElement>;
   canvasRef: Ref<HTMLDivElement>;
+  /** Drawn in the map's scroll area above the canvas, as wide as the map shows (so it can wrap). */
+  above?: ReactNode;
   children?: ReactNode;
 }) {
   // The selected card's arrows last, so they lie on top.
@@ -84,6 +87,7 @@ export function MapCanvas({
 
   return (
     <div className="brain-system-map" ref={mapRef}>
+      {above}
       <div
         ref={canvasRef}
         className="brain-system-canvas"

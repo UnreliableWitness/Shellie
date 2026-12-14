@@ -432,6 +432,34 @@ export function BrainOntology({
       </p>
     ) : null;
 
+  const questionsRow =
+    inside === null && !review && map.questions.length > 0 ? (
+      <div className="brain-ontology-questions">
+        <span className="brain-ontology-questions-label" aria-hidden="true">
+          This brain answers
+        </span>
+        <div
+          className="brain-ontology-question-list"
+          role="group"
+          aria-label="This brain answers"
+        >
+          {map.questions.map((q, i) => (
+            <button
+              key={`${i}:${q.text}`}
+              type="button"
+              aria-pressed={question === i}
+              onClick={() => choose(i)}
+            >
+              {q.text}
+            </button>
+          ))}
+        </div>
+        <span className="brain-ontology-answer" aria-live="polite">
+          {chosen ? answerWords(map, chosen) : ''}
+        </span>
+      </div>
+    ) : null;
+
   return (
     <div className="brain-system brain-ontology">
       <div className="brain-system-head">
@@ -617,6 +645,7 @@ export function BrainOntology({
         </form>
       )}
       <MapCanvas
+        above={questionsRow}
         layout={layout}
         selected={selected}
         look={(c) => {
@@ -643,32 +672,6 @@ export function BrainOntology({
             </b>{' '}
             <span className="muted">Nothing changes until you accept.</span>
           </p>
-        )}
-        {inside === null && !review && map.questions.length > 0 && (
-          <div className="brain-ontology-questions">
-            <span className="brain-ontology-questions-label" aria-hidden="true">
-              This brain answers
-            </span>
-            <div
-              className="brain-ontology-question-list"
-              role="group"
-              aria-label="This brain answers"
-            >
-              {map.questions.map((q, i) => (
-                <button
-                  key={`${i}:${q.text}`}
-                  type="button"
-                  aria-pressed={question === i}
-                  onClick={() => choose(i)}
-                >
-                  {q.text}
-                </button>
-              ))}
-            </div>
-            <span className="brain-ontology-answer" aria-live="polite">
-              {chosen ? answerWords(map, chosen) : ''}
-            </span>
-          </div>
         )}
       </MapCanvas>
 

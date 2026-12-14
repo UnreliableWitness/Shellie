@@ -61,6 +61,17 @@ describe('BrainOntology', () => {
     expect(heading()).toHaveTextContent('Ontology');
   });
 
+  it('the questions row stands in the map’s scroll area above the canvas, so it can wrap to the width the map shows', () => {
+    // At 960 × 600 the row on the canvas was wider than the map: the third question and the answer were cut off.
+    setup();
+    const row = screen
+      .getByRole('group', { name: 'This brain answers' })
+      .closest('.brain-ontology-questions')!;
+    expect(row.parentElement).toHaveClass('brain-system-map');
+    expect(row.closest('.brain-system-canvas')).toBeNull();
+    expect(row.nextElementSibling).toHaveClass('brain-system-canvas');
+  });
+
   it('shows one button per question, and the answer of the one chosen', async () => {
     setup();
     const row = screen.getByRole('group', { name: 'This brain answers' });
