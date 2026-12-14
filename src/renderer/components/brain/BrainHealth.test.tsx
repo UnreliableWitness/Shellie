@@ -368,6 +368,7 @@ describe('BrainHealth', () => {
       proposeGaveUp: false,
       backfill: {
         running: false,
+        waitingUntil: null,
         unsure: [
           { page: 'wiki/tessera.md', reason: 'it names two systems' },
           { page: 'wiki/kickoff.md', reason: 'no field it could place' },

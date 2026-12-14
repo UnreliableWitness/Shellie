@@ -1,4 +1,5 @@
 import {
+  backfillWaitsUntil,
   proposeGaveUp,
   type Ontology,
   type OntologyProposal,
@@ -148,7 +149,34 @@ export type Decided = {
   canTakeBack: boolean;
   /** Pages first written after the accept (`pagesAddedSince`): not the back-fill's, so not counted. */
   addedAfterAccept?: ReadonlySet<string>;
+} & BackfillHere;
+
+/** What only this machine knows of the back-fill: its jobs, whether it keeps the brain, the time. */
+export type BackfillHere = {
+  /** An apply job of the brain is queued, running or paused here (absent: none). */
+  applyPending?: boolean;
+  /** This machine runs the brain's automatic work (absent: it does, as a local brain). */
+  keptHere?: boolean;
+  /** On a member's machine, the name of the person whose Shellie keeps the brain. */
+  keeper?: string | null;
+  /** Now, in ms (absent: the clock). */
+  now?: number;
 };
+
+/** The back-fill's state as the tab says it: running, waiting after a failed batch, and who runs it. */
+export function backfillState(
+  r: OntologyRecord,
+  here: BackfillHere,
+): { running: boolean; waitingUntil: string | null } {
+  const waitingUntil = backfillWaitsUntil(r, here.now ?? Date.now());
+  const keptHere = here.keptHere ?? true;
+  return {
+    running:
+      !!here.applyPending || (!keptHere && r.backfill && waitingUntil === null),
+    waitingUntil,
+  };
+}
+
 const UNDECIDED: Decided = {
   proposalInvalid: null,
   record: EMPTY_RECORD,
@@ -158,17 +186,21 @@ const UNDECIDED: Decided = {
 function backfillOf(
   o: Ontology,
   pages: WikiPage[],
-  r: OntologyRecord,
-  added: ReadonlySet<string> = new Set(),
+  decided: Decided,
 ): OntologyMap['backfill'] {
   if (!o.modules.some((m) => m.name !== 'core')) return null;
+  const r = decided.record;
+  const added = decided.addedAfterAccept ?? new Set<string>();
   const all = new Set(
     pages
       .map((p) => p.path)
       .filter((p) => p !== 'wiki/index.md' && !added.has(p)),
   );
+  const keptHere = decided.keptHere ?? true;
   return {
-    running: r.backfill,
+    ...backfillState(r, decided),
+    keptHere,
+    keeper: keptHere ? null : (decided.keeper ?? null),
     offered: new Set(r.offered.filter((p) => all.has(p))).size,
     total: all.size,
     unsure: r.unsure,
@@ -220,7 +252,7 @@ export function buildOntologyMap(
       : null,
     hiddenCoreKinds,
     proposalInvalid: decided.proposalInvalid,
-    backfill: backfillOf(o, pages, decided.record, decided.addedAfterAccept),
+    backfill: backfillOf(o, pages, decided),
     canTakeBack: decided.canTakeBack,
     proposeGaveUp: proposeGaveUp(decided.record),
   };
@@ -240,7 +272,7 @@ export type MapState = {
   record: OntologyRecord;
   canTakeBack: boolean;
   addedAfterAccept?: ReadonlySet<string>;
-};
+} & BackfillHere;
 const NOTHING_READ: MapState = {
   proposal: { status: 'none' },
   record: EMPTY_RECORD,
@@ -253,11 +285,9 @@ export async function ontologyMapOf(
   state: MapState = NOTHING_READ,
 ): Promise<OntologyMap> {
   const decided: Decided = {
+    ...state,
     proposalInvalid:
       state.proposal.status === 'invalid' ? state.proposal.detail : null,
-    record: state.record,
-    canTakeBack: state.canTakeBack,
-    addedAfterAccept: state.addedAfterAccept,
   };
   const proposal =
     state.proposal.status === 'ok' ? state.proposal.proposal : null;
@@ -300,7 +330,7 @@ export async function ontologyStatusOf(
       state.proposal.status === 'invalid' ? state.proposal.detail : null,
     canTakeBack: state.canTakeBack,
     backfill: own
-      ? { running: state.record.backfill, unsure: state.record.unsure }
+      ? { ...backfillState(state.record, state), unsure: state.record.unsure }
       : null,
     proposeGaveUp: proposeGaveUp(state.record),
   };

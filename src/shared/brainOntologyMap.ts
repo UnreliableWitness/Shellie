@@ -51,11 +51,22 @@ export type OntologyMap = {
   /** Why the proposal file there cannot be used (one sentence); null when there is none or it is fine. */
   proposalInvalid: string | null;
   /**
-   * Tagging the pages against the brain's own module: whether it runs (on any machine), the wiki pages offered so far
-   * of all of them (the wiki's index left out), and the pages it was unsure about. Null without a module of its own.
+   * Tagging the pages against the brain's own module: whether it runs, until when it waits after a failed batch, who
+   * runs it, the wiki pages offered so far of all of them (the wiki's index left out), and the pages it was unsure
+   * about. Null without a module of its own.
    */
   backfill: {
+    /**
+     * A batch is queued or running on this machine; or, on a member's machine of a shared brain, the record says a
+     * back-fill runs and no wait is recorded.
+     */
     running: boolean;
+    /** After a failed batch: until when Shellie waits before it tries again (ISO); null when it does not wait. */
+    waitingUntil: string | null;
+    /** This machine runs the brain's automatic work (a local brain, or the keeper of a shared one). */
+    keptHere: boolean;
+    /** On a member's machine: the name of the person whose Shellie keeps the brain, when known. */
+    keeper: string | null;
     offered: number;
     total: number;
     unsure: { page: string; reason: string }[];
@@ -77,6 +88,7 @@ export type OntologyStatus = {
   canTakeBack: boolean;
   backfill: {
     running: boolean;
+    waitingUntil: string | null;
     unsure: { page: string; reason: string }[];
   } | null;
   /** As the map's. */

@@ -332,12 +332,75 @@ questions:
     };
 
     it('gives the back-fill of the own module: offered among the pages there, of all but the index', async () => {
-      const m = await state({ core: CORE, acme: OWN });
+      const m = await state({ core: CORE, acme: OWN }, { applyPending: true });
       expect(m.backfill).toEqual({
         running: true,
+        waitingUntil: null,
+        keptHere: true,
+        keeper: null,
         offered: 1,
         total: PAGES().length,
         unsure: [{ page: 'wiki/meeting-a.md', reason: 'Fits two kinds' }],
+      });
+    });
+
+    describe('whether it runs', () => {
+      const NOW = Date.parse('2026-12-14T12:00:00.000Z');
+      const waitingSince = (failedAt: string) => ({
+        record: { ...EMPTY_RECORD, backfill: true, failedAt },
+        now: NOW,
+      });
+
+      it('here: only while a batch is queued or running here, not on the flag alone', async () => {
+        expect(
+          (await state({ core: CORE, acme: OWN }, { applyPending: false }))
+            .backfill?.running,
+        ).toBe(false);
+      });
+
+      it('on a member’s machine: on the flag, naming the keeper, while no wait is recorded', async () => {
+        const m = await state(
+          { core: CORE, acme: OWN },
+          { keptHere: false, keeper: 'Ann', now: NOW },
+        );
+        expect(m.backfill).toMatchObject({
+          running: true,
+          waitingUntil: null,
+          keptHere: false,
+          keeper: 'Ann',
+        });
+      });
+
+      it('during the day after a failed batch: waiting until then, not running, here and elsewhere', async () => {
+        for (const over of [{}, { keptHere: false, keeper: 'Ann' }]) {
+          const m = await state(
+            { core: CORE, acme: OWN },
+            { ...waitingSince('2026-12-14T08:00:00.000Z'), ...over },
+          );
+          expect(m.backfill).toMatchObject({
+            running: false,
+            waitingUntil: '2026-12-15T08:00:00.000Z',
+          });
+        }
+      });
+
+      it('once the day is over, no wait', async () => {
+        const m = await state(
+          { core: CORE, acme: OWN },
+          waitingSince('2026-12-13T08:00:00.000Z'),
+        );
+        expect(m.backfill?.waitingUntil).toBeNull();
+      });
+
+      it('a wait without a back-fill (a failed proposal) is not the back-fill’s', async () => {
+        const m = await state(
+          { core: CORE, acme: OWN },
+          {
+            record: { ...EMPTY_RECORD, failedAt: '2026-12-14T08:00:00.000Z' },
+            now: NOW,
+          },
+        );
+        expect(m.backfill?.waitingUntil).toBeNull();
       });
     });
 
@@ -396,7 +459,11 @@ questions:
       const m = await build(PAGES());
       expect(m.proposalInvalid).toBeNull();
       expect(m.canTakeBack).toBe(false);
-      expect(m.backfill).toMatchObject({ running: false, offered: 0 });
+      expect(m.backfill).toMatchObject({
+        running: false,
+        waitingUntil: null,
+        offered: 0,
+      });
     });
   });
 });
@@ -532,13 +599,14 @@ describe('ontologyStatusOf', () => {
         state({
           record: { ...EMPTY_RECORD, backfill: true, unsure },
           canTakeBack: true,
+          applyPending: true,
         }),
       ),
     ).toEqual({
       proposalWaits: false,
       proposalInvalid: null,
       canTakeBack: true,
-      backfill: { running: true, unsure },
+      backfill: { running: true, waitingUntil: null, unsure },
       proposeGaveUp: false,
     });
   });

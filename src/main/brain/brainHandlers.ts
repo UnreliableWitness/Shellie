@@ -79,7 +79,11 @@ import { INDEX_MESSAGE, VERIFIED_PREFIX } from './brainCommits';
 import type { BrainStore } from './BrainStore';
 import type { BrainAzure } from './azure/service';
 import { pagesAddedSince, saveRecord } from './ontology/hooks';
-import { ontologyMapOf, ontologyStatusOf } from './ontology/map';
+import {
+  ontologyMapOf,
+  ontologyStatusOf,
+  type BackfillHere,
+} from './ontology/map';
 import {
   acceptProposal,
   cleanQuestions,
@@ -724,6 +728,26 @@ export function createBrainHandlers(
     d.runner
       .jobs(id)
       .some((j) => j.kind === 'ontology' && PENDING.has(j.status));
+  /** What only this machine knows of a brain's back-fill: its apply jobs here, and who keeps the brain. */
+  const backfillHere = async (b: Brain): Promise<BackfillHere> => {
+    const keptHere = isAutomatic(b, await myInstall());
+    return {
+      applyPending: d.runner
+        .jobs(b.id)
+        .some(
+          (j) =>
+            j.kind === 'ontology' &&
+            j.target === 'apply' &&
+            PENDING.has(j.status),
+        ),
+      keptHere,
+      keeper: keptHere
+        ? null
+        : ((await keeperOf(b.path, await myInstall()).catch(() => null))
+            ?.name ?? null),
+      now: now().getTime(),
+    };
+  };
   /** A brain that takes work: an archived one is read-only until restored. */
   const live = (id: string): Brain => {
     const b = brainOf(id);
@@ -1065,11 +1089,13 @@ export function createBrainHandlers(
     'brain:azure:status': (id, askAz) => azure().status(id, askAz === true),
     'brain:azure:map': (id) => azure().map(id),
     'brain:ontology:map': async (id) => {
-      const dir = brainOf(id).path;
-      const [proposal, record, canTakeBack] = await Promise.all([
+      const b = brainOf(id);
+      const dir = b.path;
+      const [proposal, record, canTakeBack, here] = await Promise.all([
         readProposal(dir),
         readRecord(dir),
         canTakeBackOntology(d.git, dir),
+        backfillHere(b),
       ]);
       const addedAfterAccept = await pagesAddedSince(
         d.git,
@@ -1081,16 +1107,24 @@ export function createBrainHandlers(
         record,
         canTakeBack,
         addedAfterAccept,
+        ...here,
       });
     },
     'brain:ontology:status': async (id) => {
-      const dir = brainOf(id).path;
-      const [proposal, record, canTakeBack] = await Promise.all([
+      const b = brainOf(id);
+      const dir = b.path;
+      const [proposal, record, canTakeBack, here] = await Promise.all([
         readProposal(dir),
         readRecord(dir),
         canTakeBackOntology(d.git, dir),
+        backfillHere(b),
       ]);
-      return ontologyStatusOf(dir, { proposal, record, canTakeBack });
+      return ontologyStatusOf(dir, {
+        proposal,
+        record,
+        canTakeBack,
+        ...here,
+      });
     },
     'brain:ontology:accept': async (id, decisions, at) => {
       const b = live(id);
@@ -1167,7 +1201,13 @@ export function createBrainHandlers(
       changed(id);
     },
     'brain:ontology:continue': async (id) => {
-      live(id);
+      const b = live(id);
+      // By hand: the day's wait after a failed batch ends here (the keeper's wait is the keeper's to end).
+      if (
+        isAutomatic(b, await myInstall()) &&
+        (await readRecord(b.path)).failedAt !== null
+      )
+        await saveRecord(d.git, b.path, (r) => ({ ...r, failedAt: null }));
       await d.ontology?.queueBackfill(id);
       changed(id);
     },

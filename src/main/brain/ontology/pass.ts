@@ -4,6 +4,7 @@ import {
   type BrainJob,
 } from '../../../shared/brain';
 import {
+  ONTOLOGY_RETRY_MS,
   proposeGaveUp,
   type OntologyRecord,
 } from '../../../shared/brainOntology';
@@ -34,8 +35,7 @@ export const AGAIN_AFTER = 15;
 export const APPLY_BATCH = 15;
 /** Why a page whose own apply job failed is not tried again. */
 export const UNTAGGED_REASON = 'Shellie could not tag this page';
-/** After a failed ontology job, none starts by itself for this long. */
-export const ONTOLOGY_RETRY_MS = 24 * 3600 * 1000;
+export { ONTOLOGY_RETRY_MS };
 
 /**
  * Whether a failed job failed on its pages: a refusal of its output (the guard) or the agent's own failure on that

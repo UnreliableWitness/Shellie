@@ -481,7 +481,10 @@ export function BrainOntology({
 
   const backfill = map.backfill;
   const tagging = !!backfill?.running || ontologyJob('apply') || applyPaused;
-  const untagged = backfill && !tagging ? backfill.total - backfill.offered : 0;
+  // A failed batch: Shellie waits a day before it tries again; Continue (where this machine keeps the brain) goes on now.
+  const waiting = !!backfill?.waitingUntil && !tagging;
+  const untagged =
+    backfill && !tagging && !waiting ? backfill.total - backfill.offered : 0;
   const problemAt = (at: Problem['at']) =>
     problem?.at === at ? (
       <p className="brain-error small" role="alert">
@@ -624,6 +627,28 @@ export function BrainOntology({
           >
             Propose again
           </button>
+        </div>
+      )}
+      {waiting && (
+        <div role="status" className="brain-ontology-note small">
+          <span className="muted">
+            Tagging stopped after a problem.{' '}
+            {backfill!.keptHere
+              ? 'Shellie tries again tomorrow.'
+              : backfill!.keeper
+                ? `${backfill!.keeper}’s Shellie keeps this brain and tries again tomorrow.`
+                : 'The Shellie that keeps this brain tries again tomorrow.'}
+          </span>
+          {backfill!.keptHere && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={busy}
+              onClick={() => void continueTagging()}
+            >
+              Continue
+            </button>
+          )}
         </div>
       )}
       {untagged > 0 && (

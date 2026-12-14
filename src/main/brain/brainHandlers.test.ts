@@ -425,7 +425,7 @@ describe('brain handlers', () => {
         proposalWaits: false,
         proposalInvalid: null,
         canTakeBack: true,
-        backfill: { running: false, unsure: [] },
+        backfill: { running: false, waitingUntil: null, unsure: [] },
         proposeGaveUp: false,
       });
       await fs.writeFile(
@@ -570,6 +570,57 @@ describe('brain handlers', () => {
       const v = await h['brain:create'](NEW);
       await h['brain:ontology:continue'](v.id);
       expect(queued).toEqual([v.id]);
+    });
+
+    it('continue by hand ends the day’s wait after a failed batch before it queues the next', async () => {
+      const v = await h['brain:create'](NEW);
+      await fs.writeFile(
+        path.join(v.path, 'brain', 'ontology.json'),
+        JSON.stringify({
+          ...EMPTY_RECORD,
+          backfill: true,
+          failedAt: new Date().toISOString(),
+        }),
+      );
+      await git.run(v.path, ['add', '-A']);
+      await git.run(v.path, ['commit', '-q', '-m', 'Brain: ontology record']);
+      let waited: string | null = 'unread';
+      h = createBrainHandlers({
+        ...deps,
+        ontology: {
+          queueBackfill: async () => {
+            waited = (await readRecord(v.path)).failedAt;
+          },
+        },
+      });
+      await h['brain:ontology:continue'](v.id);
+      expect(waited).toBeNull();
+      expect((await git.run(v.path, ['status', '--porcelain'])).trim()).toBe(
+        '',
+      );
+    });
+
+    it('the map says a batch is tagging only while one is queued or running here', async () => {
+      const v = await proposed();
+      await h['brain:ontology:accept'](v.id, { vendor: 'keep' }, PROPOSAL.at);
+      await fs.writeFile(
+        path.join(v.path, 'brain', 'ontology.json'),
+        JSON.stringify({ ...(await readRecord(v.path)), backfill: true }),
+      );
+      expect((await h['brain:ontology:map'](v.id)).backfill).toMatchObject({
+        running: false,
+        keptHere: true,
+      });
+      pending = [
+        {
+          ...job(v.id, 'ontology', null),
+          status: 'queued',
+          target: 'apply',
+        },
+      ];
+      expect((await h['brain:ontology:map'](v.id)).backfill?.running).toBe(
+        true,
+      );
     });
   });
 

@@ -162,6 +162,24 @@ export const OntologyRecordSchema = z.object({
 });
 export type OntologyRecord = z.infer<typeof OntologyRecordSchema>;
 
+/** After a failed ontology job, none starts by itself for this long. */
+export const ONTOLOGY_RETRY_MS = 24 * 3600 * 1000;
+
+/**
+ * Until when the back-fill waits after a failed batch (the record's `failedAt` and a day), as an ISO time; null when
+ * no back-fill runs, nothing failed, or the day is over.
+ */
+export function backfillWaitsUntil(
+  r: Pick<OntologyRecord, 'backfill' | 'failedAt'>,
+  now: number,
+): string | null {
+  if (!r.backfill || r.failedAt === null) return null;
+  const until = Date.parse(r.failedAt) + ONTOLOGY_RETRY_MS;
+  return Number.isFinite(until) && now < until
+    ? new Date(until).toISOString()
+    : null;
+}
+
 /** After this many of its own proposals failed in a row, Shellie proposes nothing by itself until a person asks. */
 export const PROPOSE_GIVE_UP = 2;
 

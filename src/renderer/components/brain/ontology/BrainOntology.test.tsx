@@ -676,7 +676,15 @@ describe('BrainOntology, a proposal', () => {
 
   it('a tagging batch queued here shows the tagging line, and no Continue', () => {
     const m = sample();
-    m.backfill = { running: false, offered: 30, total: 120, unsure: [] };
+    m.backfill = {
+      running: false,
+      waitingUntil: null,
+      keptHere: true,
+      keeper: null,
+      offered: 30,
+      total: 120,
+      unsure: [],
+    };
     setup(m, {
       jobs: [brainJob({ kind: 'ontology', status: 'queued', target: 'apply' })],
     });
@@ -691,7 +699,15 @@ describe('BrainOntology, a proposal', () => {
   it('a batch paused at the daily token cap says so, not busy', () => {
     // In the app the proposal alone used the day's 500,000 tokens: the first batch waited while the bar moved on.
     const m = sample();
-    m.backfill = { running: true, offered: 0, total: 21, unsure: [] };
+    m.backfill = {
+      running: true,
+      waitingUntil: null,
+      keptHere: true,
+      keeper: null,
+      offered: 0,
+      total: 21,
+      unsure: [],
+    };
     setup(m, {
       jobs: [brainJob({ kind: 'ontology', status: 'paused', target: 'apply' })],
     });
@@ -714,7 +730,15 @@ describe('BrainOntology, a proposal', () => {
 
   it('a refused Continue is said even when the line is gone after the map is read again', async () => {
     const m = sample();
-    m.backfill = { running: false, offered: 30, total: 120, unsure: [] };
+    m.backfill = {
+      running: false,
+      waitingUntil: null,
+      keptHere: true,
+      keeper: null,
+      offered: 30,
+      total: 120,
+      unsure: [],
+    };
     installFakeApi({
       'brain:ontology:continue': () => {
         throw new Error(
@@ -748,7 +772,15 @@ describe('BrainOntology, a proposal', () => {
 
   it('while the pages are tagged, the busy bar counts them and there is nothing to continue', () => {
     const m = sample();
-    m.backfill = { running: true, offered: 30, total: 120, unsure: [] };
+    m.backfill = {
+      running: true,
+      waitingUntil: null,
+      keptHere: true,
+      keeper: null,
+      offered: 30,
+      total: 120,
+      unsure: [],
+    };
     setup(m);
     expect(screen.getByRole('status')).toHaveTextContent(
       'Tagging pages, 30 of 120',
@@ -758,9 +790,72 @@ describe('BrainOntology, a proposal', () => {
     ).not.toBeInTheDocument();
   });
 
+  describe('after a failed batch, during the day’s wait', () => {
+    const waiting = (
+      over: Partial<NonNullable<OntologyMap['backfill']>> = {},
+    ) => {
+      const m = sample();
+      m.backfill = {
+        running: false,
+        waitingUntil: '2026-12-16T08:00:00.000Z',
+        keptHere: true,
+        keeper: null,
+        offered: 30,
+        total: 120,
+        unsure: [],
+        ...over,
+      };
+      return m;
+    };
+
+    it('says tagging stopped, still, with Continue, which asks for the next batch', async () => {
+      const p = setup(
+        waiting(),
+        {},
+        { 'brain:ontology:continue': () => undefined },
+      );
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Tagging stopped after a problem. Shellie tries again tomorrow.',
+      );
+      expect(document.querySelector('.brain-share-bar.is-busy')).toBeNull();
+      expect(
+        screen.queryByText(/pages are not tagged yet/),
+      ).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+      expect(
+        p.fake.calls.filter((c) => c.channel === 'brain:ontology:continue'),
+      ).toHaveLength(1);
+    });
+
+    it('on a member’s machine names whose Shellie keeps the brain, and offers no Continue', () => {
+      setup(waiting({ keptHere: false, keeper: 'Ann' }));
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Tagging stopped after a problem. Ann’s Shellie keeps this brain and tries again tomorrow.',
+      );
+      expect(
+        screen.queryByRole('button', { name: 'Continue' }),
+      ).not.toBeInTheDocument();
+    });
+
+    it('on a member’s machine with the keeper unknown says the Shellie that keeps it', () => {
+      setup(waiting({ keptHere: false, keeper: null }));
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Tagging stopped after a problem. The Shellie that keeps this brain tries again tomorrow.',
+      );
+    });
+  });
+
   it('a back-fill that stopped says how many pages wait, and Continue picks it up', async () => {
     const m = sample();
-    m.backfill = { running: false, offered: 30, total: 120, unsure: [] };
+    m.backfill = {
+      running: false,
+      waitingUntil: null,
+      keptHere: true,
+      keeper: null,
+      offered: 30,
+      total: 120,
+      unsure: [],
+    };
     const p = setup(m, {}, { 'brain:ontology:continue': () => undefined });
     expect(
       screen.getByText('90 pages are not tagged yet.'),
