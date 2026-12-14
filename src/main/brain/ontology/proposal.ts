@@ -213,13 +213,19 @@ export function moduleFromProposal(
       skip(r.name, 'It names no kind at one end.');
       continue;
     }
+    // `["text"]` is how an agent writes the word: in a module a list names types, so it becomes `to: text`.
+    const toText = to.includes('text');
+    if (toText && to.length > 1) {
+      skip(r.name, 'It points at a free value and at kinds at once.');
+      continue;
+    }
     if (![...r.from, ...to].every(usableType)) {
       skip(r.name, 'It names a kind that is not kept.');
       continue;
     }
     relations.set(r.name, {
       from: r.from,
-      to: r.to,
+      to: toText ? 'text' : to,
       ...(r.cardinality ? { cardinality: r.cardinality } : {}),
     });
   }

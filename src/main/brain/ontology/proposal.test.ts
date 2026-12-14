@@ -256,6 +256,28 @@ describe('moduleFromProposal', () => {
     expect(skipped.some((x) => x.name === 'component')).toBe(false);
   });
 
+  it('a relation to a free value written as ["text"] becomes `to: text`; one mixing text with kinds is left out', () => {
+    // The real agent wrote `"to": ["text"]` for decidedBy and attendedBy; the module then said `to: [text]`, a type
+    // named text, and every role on a page was reported as pointing at a page that does not exist.
+    const p = proposal();
+    p.relations.push(
+      { name: 'decidedBy', from: ['finding'], to: ['text'], count: 4 },
+      { name: 'mixed', from: ['finding'], to: ['text', 'meeting'], count: 2 },
+    );
+    const { module: m, skipped } = moduleFromProposal(
+      p,
+      KEEP,
+      'acme',
+      null,
+      known(),
+    );
+    expect(m.relations.decidedBy).toEqual({ from: ['finding'], to: 'text' });
+    expect(m.relations.mixed).toBeUndefined();
+    expect(skipped.find((x) => x.name === 'mixed')?.reason).toMatch(
+      /free value/,
+    );
+  });
+
   it('extends an existing module without removing anything and raises its version', () => {
     const existing: OntologyModule = {
       module: 'acme',
