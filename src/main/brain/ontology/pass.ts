@@ -19,7 +19,7 @@ import {
   unsafePage,
   wikiPages,
 } from './hooks';
-import { loadOntology } from './modules';
+import { hasOwnModule } from './modules';
 import { readProposal, readRecord } from './proposal';
 
 /** A brain gets its first proposal from this many wiki pages. */
@@ -108,16 +108,13 @@ export async function pagesChangedByJobs(
   return pages.size;
 }
 
-const hasOwnModule = async (dir: string) =>
-  (await loadOntology(dir)).ontology.modules.some((m) => m.name !== 'core');
-
 /**
  * The ontology's background work, its state in `brain/ontology.json` so it survives a restart and syncs to the
  * keeper. `ontologyPass` is the scheduler's: the next back-fill batch while `backfill` is set, else a proposal when
  * `shouldPropose` says so; nothing for a day after a failed or stopped job (`failedAt`). `queueBackfill` sets
  * `backfill` on any machine and queues the first batch where this machine runs the brain's automatic work;
- * `afterJob` queues the next when one is done. A batch that failed is offered again one page per job; a page whose
- * own job fails is left unsure. `runner` is read late: the runner is built with these hooks.
+ * `afterJob` queues the next when one is done. A batch that failed is offered again one page per job; a page that
+ * failed twice, the last time alone, is left unsure. A person who stops an apply ends the back-fill. `runner` is read late: the runner is built with these hooks.
  */
 export function createOntologyPass(d: {
   brains: { get: (id: string) => Brain | undefined };
@@ -190,10 +187,16 @@ export function createOntologyPass(d: {
     if (runsHere(b)) await next(b);
   };
 
-  /** What a failed or stopped job leaves in the record: the wait, and for a failed apply its pages. */
+  /**
+   * What a failed or stopped job leaves in the record. A stopped apply ends the back-fill (a person stopped it), with
+   * no wait. Any other ends in the one-day wait; a failed apply's pages are tried again alone, and a page that
+   * already failed once (in a batch or alone) and fails alone is left unsure.
+   */
   const failed = (job: BrainJob): Promise<unknown> => {
     const b = d.brains.get(job.brainId);
     if (!b) return Promise.resolve();
+    if (job.target === 'apply' && job.status === 'stopped')
+      return saveRecord(d.git, b.path, (r) => ({ ...r, backfill: false }));
     let pages: string[] = [];
     if (job.target === 'apply' && job.status === 'failed')
       try {
@@ -202,24 +205,25 @@ export function createOntologyPass(d: {
         pages = [];
       }
     const at = new Date(now()).toISOString();
-    return saveRecord(d.git, b.path, (r) =>
-      pages.length === 1
-        ? {
-            ...r,
-            failedAt: at,
-            failed: r.failed.filter((p) => p !== pages[0]),
-            offered: [...new Set([...r.offered, pages[0]])],
-            unsure: [
-              ...r.unsure.filter((u) => u.page !== pages[0]),
-              { page: pages[0], reason: UNTAGGED_REASON },
-            ],
-          }
-        : {
-            ...r,
-            failedAt: at,
-            failed: [...new Set([...r.failed, ...pages])],
-          },
-    );
+    return saveRecord(d.git, b.path, (r) => {
+      const page = pages.length === 1 ? pages[0] : null;
+      if (page === null || !r.failed.includes(page))
+        return {
+          ...r,
+          failedAt: at,
+          failed: [...new Set([...r.failed, ...pages])],
+        };
+      return {
+        ...r,
+        failedAt: at,
+        failed: r.failed.filter((p) => p !== page),
+        offered: [...new Set([...r.offered, page])],
+        unsure: [
+          ...r.unsure.filter((u) => u.page !== page),
+          { page, reason: UNTAGGED_REASON },
+        ],
+      };
+    });
   };
 
   const propose = async (

@@ -305,6 +305,48 @@ describe('the back-fill', () => {
     expect(inputOf(jobs[0])).toHaveLength(5);
   });
 
+  it('a person who stops an apply ends the back-fill, with no wait; queueBackfill picks up from there', async () => {
+    await pages(0, 20, 'Brain: capture sources/a.md');
+    await ownModule();
+    const p = make();
+    await p.queueBackfill('b1');
+    await end(p, jobs[0], 'done');
+    expect(inputOf(jobs[0])).toEqual([15, 16, 17, 18, 19].map(pageName));
+    await end(p, jobs[0], 'stopped');
+    const r = await readRecord(dir);
+    expect(r.backfill).toBe(false);
+    expect(r.failedAt).toBeNull();
+    expect(r.failed).toEqual([]);
+    // Not picked up again by the pass (the option off keeps a proposal out of this test).
+    brain.options = { ...brain.options, proposeOntology: false };
+    await p.ontologyPass('b1');
+    expect(jobs.filter((j) => j.status === 'queued')).toEqual([]);
+    await p.queueBackfill('b1');
+    expect(jobs[0]).toMatchObject({ status: 'queued', target: 'apply' });
+    expect(inputOf(jobs[0])).toEqual([15, 16, 17, 18, 19].map(pageName));
+  });
+
+  it('a page that is a batch of its own from the start gets one retry before it is left unsure', async () => {
+    await pages(0, 1, 'Brain: capture sources/a.md');
+    await ownModule();
+    const p = make();
+    await p.queueBackfill('b1');
+    expect(inputOf(jobs[0])).toEqual([pageName(0)]);
+    await end(p, jobs[0], 'failed');
+    let r = await readRecord(dir);
+    expect(r.unsure).toEqual([]);
+    expect(r.failed).toEqual([pageName(0)]);
+    now += ONTOLOGY_RETRY_MS;
+    await p.ontologyPass('b1');
+    expect(jobs).toHaveLength(2);
+    expect(inputOf(jobs[0])).toEqual([pageName(0)]);
+    await end(p, jobs[0], 'failed');
+    r = await readRecord(dir);
+    expect(r.unsure).toEqual([{ page: pageName(0), reason: UNTAGGED_REASON }]);
+    expect(r.offered).toEqual([pageName(0)]);
+    expect(r.failed).toEqual([]);
+  });
+
   it('survives a restart: a new pass with the flag in the record queues the next batch', async () => {
     await pages(0, 20, 'Brain: capture sources/a.md');
     await ownModule();

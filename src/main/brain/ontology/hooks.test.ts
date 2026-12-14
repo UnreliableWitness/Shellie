@@ -50,23 +50,23 @@ const stashes = async () =>
 const handEdits = {
   before: async () => {
     await write('sources/note.md', 'committed\n');
+    await write('ontology/own.yaml', 'module: own\nversion: 1\n');
     await commitAll('Brain: add source sources/note.md');
     await write('sources/note.md', 'edited by hand before the run\n');
   },
   during: async () => {
-    await write('ontology/own.yaml', 'module: own\nversion: 1\n');
+    await write('ontology/own.yaml', 'module: own\nversion: 2\n');
     await write('sources/note.md', 'edited by hand during the run\n');
   },
   expectKept: async () => {
-    expect(await read('ontology/own.yaml')).toBe('module: own\nversion: 1\n');
+    expect(await read('ontology/own.yaml')).toBe('module: own\nversion: 2\n');
     expect(await read('sources/note.md')).toBe(
       'edited by hand during the run\n',
     );
-    // Never in a commit, and the source's hand edit still not committed.
-    expect(
-      await git.run(dir, ['log', '--format=%s', '--', 'ontology/own.yaml']),
-    ).toBe('');
-    expect(await status()).toContain('sources/note.md');
+    // Neither is committed by the run: both hand edits still wait.
+    const st = await status();
+    expect(st).toContain('ontology/own.yaml');
+    expect(st).toContain('sources/note.md');
   },
 };
 
@@ -189,6 +189,22 @@ describe('a propose run', () => {
     },
   );
 
+  it('is refused when it created a module file, which is set aside', async () => {
+    const h = make();
+    const error = await run(h, proposeJob(), async () => {
+      await write(PROPOSAL_FILE, proposal(1, 0));
+      await write('ontology/acme.yaml', 'module: acme\nversion: 1\n');
+    });
+    expect(error).toBe(
+      'The ontology proposal changed ontology/acme.yaml, which it may not; nothing was kept.',
+    );
+    expect(await exists('ontology/acme.yaml')).toBe(false);
+    expect(await status()).toBe('');
+    expect(await git.run(dir, ['show', 'stash@{0}^3:ontology/acme.yaml'])).toBe(
+      'module: acme\nversion: 1\n',
+    );
+  });
+
   it('with no candidate and no relation is removed, the record still stamped, nothing shown', async () => {
     const h = make();
     expect(
@@ -217,11 +233,14 @@ describe('a propose run', () => {
     expect(await stashes()).toEqual([]);
   });
 
-  it('a new invalid proposal is removed, with no copy kept', async () => {
+  it('a new invalid proposal is removed with its log line, with no copy kept', async () => {
+    const log = await read('log.md');
     const h = make();
-    const error = await run(h, proposeJob(), () =>
-      write(PROPOSAL_FILE, '{"format": 1'),
-    );
+    const error = await run(h, proposeJob(), async () => {
+      await write(PROPOSAL_FILE, '{"format": 1');
+      await write('log.md', `${log}\n- ontology proposal\n`);
+    });
+    expect(await read('log.md')).toBe(log);
     expect(error).toBe('The proposal is not valid JSON.');
     expect(await exists(PROPOSAL_FILE)).toBe(false);
     expect(await stashes()).toEqual([]);
@@ -368,6 +387,19 @@ describe('an apply run', () => {
     expect(r.failedAt).toBeNull();
   });
 
+  it('is refused when it created a module file', async () => {
+    const h = make();
+    const error = await run(h, applyJob(['wiki/a.md']), async () => {
+      await write('wiki/a.md', tagged(await read('wiki/a.md'), 'meeting'));
+      await write('ontology/acme.yaml', 'module: acme\nversion: 1\n');
+    });
+    expect(error).toBe(
+      'The ontology run changed ontology/acme.yaml, which was not in its list; nothing was kept.',
+    );
+    expect(await exists('ontology/acme.yaml')).toBe(false);
+    expect(await status()).toBe('');
+  });
+
   it('is refused when it changed a header field Shellie owns', async () => {
     const h = make();
     const error = await run(h, applyJob(['wiki/a.md']), async () => {
@@ -447,5 +479,19 @@ describe('saveRecord', () => {
     expect(await head()).toBe(ONTOLOGY_RECORD_MESSAGE);
     expect(await headFiles()).toEqual([RECORD_FILE]);
     expect((await readRecord(dir)).offered).toEqual(['wiki/x.md']);
+  });
+  it('puts the record back when its commit fails', async () => {
+    await saveRecord(git, dir, (r) => ({ ...r, offered: ['wiki/x.md'] }));
+    const before = await read(RECORD_FILE);
+    const failing = {
+      run: (d: string, args: string[]) =>
+        args.includes('commit')
+          ? Promise.reject(new Error('git broke'))
+          : git.run(d, args),
+    };
+    await expect(
+      saveRecord(failing, dir, (r) => ({ ...r, offered: [] })),
+    ).rejects.toThrow('git broke');
+    expect(await read(RECORD_FILE)).toBe(before);
   });
 });

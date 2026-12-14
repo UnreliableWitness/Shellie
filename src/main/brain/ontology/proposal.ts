@@ -62,6 +62,46 @@ export async function readRecord(dir: string): Promise<OntologyRecord> {
   return r.success ? r.data : EMPTY_RECORD;
 }
 
+const later = (a: string | null, b: string | null): string | null =>
+  a === null ? b : b === null ? a : Date.parse(b) > Date.parse(a) ? b : a;
+
+/**
+ * A shared brain's merge of two records: offered, unsure (by page, an entry with a reason first) and failed are
+ * unions, the back-fill runs when either side runs it, each time is the later one, and the page count comes with
+ * the later proposal. A side that does not parse loses to one that does; null when neither does.
+ */
+export function mergeRecord(
+  ours: unknown,
+  theirs: unknown,
+): OntologyRecord | null {
+  const o = OntologyRecordSchema.safeParse(ours);
+  const t = OntologyRecordSchema.safeParse(theirs);
+  if (!o.success || !t.success)
+    return o.success ? o.data : t.success ? t.data : null;
+  const a = o.data;
+  const b = t.data;
+  const unsure = new Map<string, OntologyRecord['unsure'][number]>();
+  for (const u of [...a.unsure, ...b.unsure]) {
+    const had = unsure.get(u.page);
+    if (!had || (!had.reason && u.reason)) unsure.set(u.page, u);
+  }
+  const lastProposalAt = later(a.lastProposalAt, b.lastProposalAt);
+  return {
+    format: 1,
+    lastProposalAt,
+    pagesAtLastProposal:
+      lastProposalAt === b.lastProposalAt && b.lastProposalAt !== null
+        ? b.pagesAtLastProposal
+        : a.pagesAtLastProposal,
+    dismissedAt: later(a.dismissedAt, b.dismissedAt),
+    offered: [...new Set([...a.offered, ...b.offered])],
+    unsure: [...unsure.values()],
+    backfill: a.backfill || b.backfill,
+    failed: [...new Set([...a.failed, ...b.failed])],
+    failedAt: later(a.failedAt, b.failedAt),
+  };
+}
+
 export async function writeRecord(
   dir: string,
   record: OntologyRecord,

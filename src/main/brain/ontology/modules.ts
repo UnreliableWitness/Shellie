@@ -174,3 +174,9 @@ export async function loadOntology(
   }
   return { ontology, problems };
 }
+
+/** Whether the brain has a module of its own: one other than Shellie's `core`. */
+export const hasOwnModule = async (brainDir: string): Promise<boolean> =>
+  (await loadOntology(brainDir)).ontology.modules.some(
+    (m) => m.name !== 'core',
+  );

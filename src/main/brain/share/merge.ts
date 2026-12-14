@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrainStateSchema, type BrainBook } from '../../../shared/brain';
 import { isAzureFile } from '../../../shared/brainAzure';
+import { OntologyRecordSchema } from '../../../shared/brainOntology';
 import { MembersSchema, SharedFactsSchema } from '../../../shared/brainShare';
 import type { GitClient } from '../../services/GitClient';
 import {
@@ -19,7 +20,8 @@ import {
 } from '../brainCommits';
 import type { ConflictsFile } from '../conflicts';
 import { rebuildIndex } from '../indexPage';
-import { readRecord, RECORD_FILE, writeRecord } from '../ontology/proposal';
+import { hasOwnModule } from '../ontology/modules';
+import { mergeRecord, RECORD_FILE, writeRecord } from '../ontology/proposal';
 import { pathExists } from '../../fsRetry';
 import { absPath } from '../paths';
 import { REDACTED } from '../scrub';
@@ -159,6 +161,8 @@ const JSON_RULES: Record<string, JsonRule> = {
     });
     return mergeConflicts(file(ours), file(theirs));
   },
+  // Written on several machines (an Accept anywhere, the back-fill on the keeper's): neither side's work is lost.
+  [RECORD_FILE]: ({ ours, theirs }) => mergeRecord(ours, theirs) ?? theirs,
   [TIDY_FILE]: ({ ours, theirs }) => {
     const file = (v: unknown): TidyFile => ({
       version: 1,
@@ -325,11 +329,21 @@ async function resolveConflicts(
 
 /**
  * The pages whose tags lost a clash leave the ontology record's offered and unsure lists and the back-fill is set
- * going, so the keeper's Shellie tags them again on the merged page. Staged with the merge.
+ * going, so the keeper's Shellie tags them again on the merged page. Staged with the merge. Runs on the merged
+ * record; a record that cannot be read, or a brain with no module of its own, is left alone.
  */
 async function offerAgain(git: GitClient, dir: string, pages: string[]) {
+  if (!(await hasOwnModule(dir))) return;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(await fs.readFile(absPath(dir, RECORD_FILE), 'utf8'));
+  } catch {
+    return;
+  }
+  const parsed = OntologyRecordSchema.safeParse(raw);
+  if (!parsed.success) return;
+  const r = parsed.data;
   const lost = new Set(pages);
-  const r = await readRecord(dir);
   await writeRecord(dir, {
     ...r,
     offered: r.offered.filter((p) => !lost.has(p)),

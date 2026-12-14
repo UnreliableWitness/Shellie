@@ -54,14 +54,15 @@ export async function wikiPages(dir: string): Promise<string[]> {
 
 /**
  * What an ontology run may produce at all, and so what its checks judge and put back: a job's output paths and the
- * proposal. A change anywhere else while it runs (a person editing a module, a source, SCHEMA.md) is left as it is.
+ * proposal. A change anywhere else while it runs (a person editing a module, a source, SCHEMA.md) is left as it is;
+ * only a module file that was not there before the run is the run's (`newModules`).
  */
 const SCOPE = [...JOB_OUTPUT, PROPOSAL_FILE];
 const inScope = (p: string) =>
   SCOPE.some((e) => p === e || p.startsWith(`${e}/`));
 
-/** The paths in scope git sees changed in the working tree, untracked files one by one. */
-async function dirtyPaths(git: Git, dir: string): Promise<string[]> {
+/** The paths git sees changed in the working tree, untracked files one by one. */
+async function changedPaths(git: Git, dir: string): Promise<string[]> {
   return (
     await git.run(dir, [
       'status',
@@ -73,8 +74,31 @@ async function dirtyPaths(git: Git, dir: string): Promise<string[]> {
   )
     .split('\0')
     .filter((e) => e.length > 3)
-    .map((e) => e.slice(3))
-    .filter(inScope);
+    .map((e) => e.slice(3));
+}
+
+/** The paths in scope git sees changed. */
+const dirtyPaths = async (git: Git, dir: string) =>
+  (await changedPaths(git, dir)).filter(inScope);
+
+/** Every file under `ontology/`, brain-relative with forward slashes. */
+async function moduleFiles(dir: string): Promise<Set<string>> {
+  const found = new Set<string>();
+  const walk = async (rel: string): Promise<void> => {
+    let entries;
+    try {
+      entries = await fs.readdir(absPath(dir, rel), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const next = `${rel}/${e.name}`;
+      if (e.isDirectory()) await walk(next);
+      else found.add(next);
+    }
+  };
+  await walk('ontology');
+  return found;
 }
 
 const readOrNull = (file: string): Promise<Buffer | null> =>
@@ -93,6 +117,8 @@ type Snapshot = {
   dirty: Map<string, Buffer | null>;
   /** An apply's pages, with their text then (null: there was none). */
   pages: Map<string, string | null>;
+  /** The files under `ontology/` then. */
+  modules: ReadonlySet<string>;
 };
 
 async function snapshot(
@@ -106,21 +132,36 @@ async function snapshot(
   const texts = new Map<string, string | null>();
   for (const p of pages)
     texts.set(p, (await readOrNull(absPath(dir, p)))?.toString('utf8') ?? null);
-  return { dir, dirty, pages: texts };
+  return { dir, dirty, pages: texts, modules: await moduleFiles(dir) };
 }
 
-/** What the run changed in scope: the paths it wrote, deleted or created (sorted), and those that differ from HEAD now. */
-type Touched = { paths: string[]; dirtyNow: ReadonlySet<string> };
+/**
+ * What the run changed: the paths in scope it wrote, deleted or created and the module files it created (sorted),
+ * the latter also in `created`; `dirtyNow` holds those of them that differ from HEAD now.
+ */
+type Touched = {
+  paths: string[];
+  dirtyNow: ReadonlySet<string>;
+  created: ReadonlySet<string>;
+};
 
 async function touchedPaths(git: Git, s: Snapshot): Promise<Touched> {
-  const dirtyNow = new Set(await dirtyPaths(git, s.dir));
-  const touched: string[] = [];
+  const created = new Set(
+    [...(await moduleFiles(s.dir))].filter((p) => !s.modules.has(p)),
+  );
+  const dirtyNow = new Set(
+    (await changedPaths(git, s.dir)).filter(
+      (p) => inScope(p) || created.has(p),
+    ),
+  );
+  const touched: string[] = [...created];
   for (const p of new Set([...s.dirty.keys(), ...dirtyNow])) {
+    if (created.has(p)) continue;
     if (!s.dirty.has(p)) touched.push(p);
     else if (!same(s.dirty.get(p) ?? null, await readOrNull(absPath(s.dir, p))))
       touched.push(p);
   }
-  return { paths: touched.sort(), dirtyNow };
+  return { paths: touched.sort(), dirtyNow, created };
 }
 
 /** Writes the bytes back, or removes the file when there were none. */
@@ -178,7 +219,9 @@ async function restore(
           p,
         ]);
       else await fs.rm(file, { force: true });
-    }
+    } else if (t.created.has(p) && !t.dirtyNow.has(p))
+      // A module the run wrote as the last commit has it (it was deleted before): the commit is its copy.
+      await fs.rm(file, { force: true });
   }
 }
 
@@ -245,8 +288,7 @@ export function saveRecord(
 ): Promise<OntologyRecord> {
   return withBrainGit(dir, async () => {
     const next = change(await readRecord(dir));
-    await writeRecord(dir, next);
-    await commitPaths(git, dir, [RECORD_FILE], ONTOLOGY_RECORD_MESSAGE);
+    await commitWithRecord(git, dir, next, [], ONTOLOGY_RECORD_MESSAGE);
     return next;
   });
 }
@@ -316,7 +358,8 @@ export function createOntologyHooks(d: {
     }
     const read = await readProposal(s.dir);
     if (read.status === 'invalid') {
-      await restore(d.git, s, touched, new Set([PROPOSAL_FILE]));
+      // Purely the agent's output, the proposal and its log line: put back with no copy kept.
+      await restore(d.git, s, touched, new Set([PROPOSAL_FILE, LOG]));
       throw new Error(read.detail);
     }
     // Nothing found to add: nothing is shown.
