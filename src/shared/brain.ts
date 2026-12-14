@@ -214,6 +214,11 @@ export const AZURE_TEMPLATES = 17;
 /** Whether the brain may read Azure (templates v17 or later). */
 export const azureReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= AZURE_TEMPLATES;
+/** The skills version that follows `ontology/*.yaml`: older skills write pages without knowing the modules. */
+export const ONTOLOGY_TEMPLATES = 18;
+/** Whether the brain's skills follow the ontology (templates v18 or later). */
+export const ontologyReady = (brain: Pick<Brain, 'templatesVersion'>) =>
+  brain.templatesVersion >= ONTOLOGY_TEMPLATES;
 /** The job that makes a brain's first book: a sync in the background lane, run with the `book` argument. */
 export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
   j.kind === 'sync' && j.background;

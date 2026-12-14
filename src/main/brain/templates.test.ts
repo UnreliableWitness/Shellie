@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
+import { ModuleSchema } from '../../shared/brainOntology';
 import {
   BOOK_TEMPLATES,
+  ONTOLOGY_TEMPLATES,
   OPENCODE_TEMPLATES,
   SETTLE_TEMPLATES,
   TIDY_TEMPLATES,
@@ -30,7 +33,8 @@ const KINDS = [
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(17);
+    expect(TEMPLATES_VERSION).toBe(18);
+    expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(ONTOLOGY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(WRITE_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(SETTLE_TEMPLATES);
@@ -54,9 +58,11 @@ describe('templates v8', () => {
       'brain/conflicts.json',
       'brain/reads.json',
       'brain/tidy.json',
+      'ontology/core.yaml',
     ]);
     expect(Object.values(p.edit)).toEqual([
       'allow',
+      'deny',
       'deny',
       'deny',
       'deny',
@@ -291,5 +297,109 @@ describe('templates v11: tidy', () => {
     expect(content('.claude/settings.json')).toContain('Edit(brain/tidy.json)');
     expect(brainOpencodePermission().edit['brain/tidy.json']).toBe('deny');
     expect(content('SCHEMA.md')).toContain('`brain/tidy.json`');
+  });
+});
+
+describe('the core module', () => {
+  const core = ModuleSchema.parse(parse(content('ontology/core.yaml')));
+  const typesOf = (kind: 'page' | 'record') =>
+    Object.entries(core.types).filter(([, t]) => t.kind === kind);
+
+  it('is a managed file that parses as a module named core, version 1', () => {
+    expect(files.find((f) => f.path === 'ontology/core.yaml')?.managed).toBe(
+      true,
+    );
+    expect(core.module).toBe('core');
+    expect(core.version).toBe(1);
+  });
+
+  it('declares the page types with their file patterns', () => {
+    expect(
+      Object.fromEntries(typesOf('page').map(([n, t]) => [n, t.file])),
+    ).toEqual({
+      account: 'account',
+      subject: 'subject-*',
+      scope: 'scope-*',
+      component: 'component-*',
+      decision: 'decision-*',
+      meeting: 'meeting-*',
+      lesson: 'lesson-*',
+      glossary: 'glossary',
+      digest: 'digests/*',
+    });
+  });
+
+  it('declares the record types with their lists and statuses, requiring only text', () => {
+    expect(
+      Object.fromEntries(typesOf('record').map(([n, t]) => [n, t.list])),
+    ).toEqual({
+      action: 'actions',
+      risk: 'risks',
+      question: 'questions',
+      request: 'requests',
+    });
+    const status = (n: string) => core.types[n].fields?.status?.values;
+    expect(status('action')).toEqual(['open', 'done']);
+    expect(status('risk')).toEqual(['open', 'closed']);
+    expect(status('question')).toEqual(['open', 'answered']);
+    expect(status('request')).toEqual(['asked', 'agreed', 'declined']);
+    for (const [, t] of typesOf('record')) {
+      expect(t.in).toBeUndefined();
+      expect(t.fields?.text?.required).toBe(true);
+      expect(t.fields?.status?.required).toBeFalsy();
+      expect(t.required ?? []).toEqual([]);
+    }
+  });
+
+  it('declares its relations', () => {
+    expect(core.relations).toEqual({
+      decidedIn: { from: ['decision'], to: ['meeting'], cardinality: 'one' },
+      about: { from: 'any', to: 'page', cardinality: 'many' },
+      supersedes: {
+        from: ['decision'],
+        to: ['decision'],
+        cardinality: 'many',
+      },
+      raisedBy: { from: 'record', to: 'text', cardinality: 'one' },
+      ownedBy: { from: 'record', to: 'text', cardinality: 'one' },
+    });
+  });
+
+  it('puts the Ontology section in SCHEMA.md and points Page types at the core module', () => {
+    const schema = content('SCHEMA.md');
+    expect(schema).toContain('\n## Ontology\n');
+    const pageTypes = schema.split('## Page types')[1].split('\n## ')[0];
+    expect(pageTypes).toContain('ontology/core.yaml');
+    const ontology = schema.split('\n## Ontology\n')[1].split('\n## ')[0];
+    expect(ontology).toContain('type: meeting');
+    expect(ontology).toContain('Never invent a type');
+  });
+
+  it('is denied to every editing tool, in Claude and OpenCode', () => {
+    const deny = JSON.parse(content('.claude/settings.json')).permissions
+      .deny as string[];
+    for (const tool of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+      expect(deny).toContain(`${tool}(ontology/core.yaml)`);
+    expect(brainOpencodePermission().edit['ontology/core.yaml']).toBe('deny');
+  });
+
+  it('has the skills that write pages read the modules', () => {
+    for (const kind of [
+      'capture',
+      'sync',
+      'settle',
+      'tidy',
+      'lessons',
+      'pictures',
+    ])
+      expect(content(`.claude/skills/${kind}/SKILL.md`)).toContain(
+        "Read every `ontology/*.yaml` and follow the schema's Ontology section",
+      );
+    expect(content('.claude/skills/tidy/SKILL.md')).toContain(
+      'never change a page to satisfy the ontology',
+    );
+    expect(content('.claude/skills/ask/SKILL.md')).toContain(
+      'Grep front matter under `wiki/`',
+    );
   });
 });

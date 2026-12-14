@@ -9,6 +9,7 @@ import {
   TIDY_KINDS,
   tidyReady,
   azureReady,
+  ontologyReady,
   askPrompt,
   brainIdOf,
   brainTaskId,
@@ -22,6 +23,11 @@ import {
 } from './brain';
 
 describe('brain shared types', () => {
+  it('knows the ontology from templates v18', () => {
+    expect(ontologyReady({ templatesVersion: 17 })).toBe(false);
+    expect(ontologyReady({ templatesVersion: 18 })).toBe(true);
+  });
+
   it("'dream' parses as a source type and is no document", () => {
     expect(SourceTypeSchema.parse('dream')).toBe('dream');
     expect(DOCUMENT_SOURCE_TYPES.has('dream')).toBe(false);

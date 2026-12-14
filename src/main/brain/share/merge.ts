@@ -45,6 +45,7 @@ const RAW = ['-c', 'core.quotepath=off'];
 /** The template files the skills live in: the side with the higher `templatesVersion` wins them. */
 const isSkillsPath = (p: string) =>
   p === 'SCHEMA.md' ||
+  p === 'ontology/core.yaml' ||
   p === 'opencode.json' ||
   p === '.gitignore' ||
   p.startsWith('.claude/') ||

@@ -719,6 +719,46 @@ describe('mergeServer', () => {
     await expectCleanTree(a);
   });
 
+  it('resolves a clash on ontology/core.yaml like SCHEMA.md', async () => {
+    const shared = (v: number) =>
+      JSON.stringify({
+        format: 1,
+        wiki: null,
+        lastRefreshAt: null,
+        lastDigestAt: null,
+        templatesVersion: v,
+        updatedAt: {
+          wiki: '1970-01-01T00:00:00.000Z',
+          lastRefreshAt: '1970-01-01T00:00:00.000Z',
+          lastDigestAt: '1970-01-01T00:00:00.000Z',
+          templatesVersion: `2026-11-1${v - 9}T00:00:00.000Z`,
+        },
+      }) + '\n';
+    await write(a, 'ontology/core.yaml', 'module: core\nversion: 2\n');
+    await write(a, 'brain/shared.json', shared(18));
+    await commit(a, 'Brain: update skills to v18');
+    await write(b, 'ontology/core.yaml', 'module: core\nversion: 1\n');
+    await write(b, 'brain/shared.json', shared(17));
+    await commit(b, 'Brain: update skills to v17');
+    await serverThenMerge();
+    expect(await read(a, 'ontology/core.yaml')).toBe(
+      'module: core\nversion: 2\n',
+    );
+    await expectCleanTree(a);
+  });
+
+  it('takes theirs on a clash on another module', async () => {
+    await write(a, 'ontology/other.yaml', 'module: other\nversion: 1\n');
+    await commit(a, 'Brain: module');
+    await write(b, 'ontology/other.yaml', 'module: other\nversion: 2\n');
+    await commit(b, 'Brain: module');
+    await serverThenMerge();
+    expect(await read(a, 'ontology/other.yaml')).toBe(
+      'module: other\nversion: 2\n',
+    );
+    await expectCleanTree(a);
+  });
+
   it('rebuilds index.md after taking the server side', async () => {
     await write(a, 'index.md', '# Acme brain\n\nA index\n');
     await commit(a, 'Brain: index');

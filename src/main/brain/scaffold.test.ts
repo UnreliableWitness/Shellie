@@ -29,7 +29,7 @@ describe('templates v4', () => {
     const schema = content('SCHEMA.md');
     expect(schema).toContain('`confidence`');
     expect(schema).toContain('Only a person writes it');
-    expect(schema).toContain('`lesson-*`');
+    expect(content('ontology/core.yaml')).toContain('file: lesson-*');
     expect(content('.claude/skills/capture/SKILL.md')).toContain(
       'never touch `verified`',
     );
