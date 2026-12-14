@@ -2701,3 +2701,306 @@ button.brain-reads-row:hover {
   flex-wrap: wrap;
   padding: 6px 10px;
 }
+
+/* The Sources page: the list in three groups, the selected source beside it (under it below 1100 px), the band of tiles below. */
+.brain-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+.brain-sources-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+.brain-sources-title {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.brain-sources-title h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+.brain-sources-title p {
+  margin: 0;
+  max-width: 640px;
+}
+.brain-sources-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+}
+.brain-sources-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.brain-sources-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  background: var(--muted);
+}
+.brain-sources-dot.is-ok {
+  background: var(--green);
+}
+.brain-sources-dot.is-run {
+  background: var(--accent);
+}
+.brain-sources-dot.is-warn {
+  background: var(--warn);
+}
+.brain-sources-dot.is-bad {
+  background: var(--red);
+}
+.brain-sources-dot.is-off {
+  background: transparent;
+  border: 1.5px solid var(--muted);
+}
+.brain-sources-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 24px;
+}
+.brain-sources-list {
+  flex: 999 1 560px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.brain-sources-group,
+.brain-sources-detail,
+.brain-sources-tile {
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+.brain-sources-group {
+  overflow: hidden;
+}
+.brain-sources-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 12px 14px;
+}
+.brain-sources-group-title {
+  font-weight: 600;
+}
+.brain-sources-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 56px;
+  padding: 12px 14px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.brain-sources-row:hover {
+  background: var(--bg-hover);
+}
+.brain-sources-row[aria-pressed='true'] {
+  background: var(--accent-bg);
+}
+.brain-sources-what {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+.brain-sources-name {
+  font-weight: 600;
+}
+.brain-sources-where {
+  flex: 0 1 165px;
+  min-width: 0;
+  text-align: right;
+}
+.brain-sources-state {
+  flex: 0 1 230px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+/* The 14 days: a quiet bar for nothing, a brighter one for a check without change, the accent for something
+   brought in, a red dot for a failure. */
+.brain-sources-strip {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 18px;
+}
+.brain-sources-mark {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 18px;
+  border-radius: 2px;
+}
+.brain-sources-mark.is-none {
+  background: var(--line);
+}
+.brain-sources-mark.is-nothing {
+  background: var(--muted);
+  opacity: 0.5;
+}
+.brain-sources-mark.is-changed {
+  background: var(--accent);
+}
+.brain-sources-mark.is-failed {
+  align-self: center;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--red);
+}
+.brain-sources-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+}
+.brain-sources-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.brain-sources-detail {
+  flex: 1 1 380px;
+  min-width: 0;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.brain-sources-detail p {
+  margin: 0;
+}
+.brain-sources-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.brain-sources-detail-head h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+.brain-sources-elsewhere {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--bg-hover);
+}
+.brain-sources-needs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-card);
+  background: var(--warn-bg);
+}
+.brain-sources-needs-title {
+  font-weight: 600;
+}
+.brain-sources-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.brain-sources-caption {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.brain-sources-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+.brain-sources-line-label,
+.brain-sources-tile-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.brain-sources-line .muted {
+  text-align: right;
+}
+.brain-sources-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+/* The Azure section brings its own top line; inside the panel the panel is the frame. */
+.brain-sources-detail .brain-azure {
+  margin: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.brain-sources-band {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.brain-sources-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 16px;
+}
+.brain-sources-tile {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.brain-sources-tile-label {
+  font-size: 13px;
+}
+.brain-sources-tile-value {
+  font-size: 20px;
+  font-weight: 600;
+}
+.brain-sources-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line-strong);
+  overflow: hidden;
+}
+.brain-sources-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+/* One column below 1100 px: the detail panel goes under the list. */
+@media (max-width: 1099px) {
+  .brain-sources-detail {
+    flex-basis: 100%;
+  }
+}
