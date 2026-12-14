@@ -318,7 +318,9 @@ async function resolveConflicts(
       else await c.put(jsonText(await json(s, git, dir)));
     } else {
       const rule = PATH_RULES.find(([match]) => match(p));
-      // Not in the rule table (brain/origin.json, anything new): the server's side.
+      // Not in the rule table (brain/origin.json, anything new): the server's side. So are the ontology proposal and
+      // a brain's own module (both sides changed them: the server's; an accept and a dismissal both remove the
+      // proposal, so git merges them cleanly and the module stays).
       if (rule) await rule[1](p, c);
       else await c.take('theirs');
     }

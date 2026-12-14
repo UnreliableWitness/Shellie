@@ -43,6 +43,9 @@ function generated(): OntologyMap {
     questions: [],
     proposal: null,
     hiddenCoreKinds: [],
+    proposalInvalid: null,
+    backfill: null,
+    canTakeBack: false,
   };
 }
 
@@ -68,7 +71,16 @@ function random(seed: number): OntologyMap {
       kinds[n(kinds.length - 1)].name,
     ),
   );
-  return { kinds, lines, questions: [], proposal: null, hiddenCoreKinds: [] };
+  return {
+    kinds,
+    lines,
+    questions: [],
+    proposal: null,
+    hiddenCoreKinds: [],
+    proposalInvalid: null,
+    backfill: null,
+    canTakeBack: false,
+  };
 }
 
 const card = (l: MapLayout, id: string): MapCard => {
@@ -365,6 +377,9 @@ describe('layoutOntology, the map of kinds', () => {
       questions: [],
       proposal: null,
       hiddenCoreKinds: [],
+      proposalInvalid: null,
+      backfill: null,
+      canTakeBack: false,
     };
     checkGeometry(layoutOntology(m, { inside: null }, null, null, {}));
     m.lines = [line('a', 'R4', 'P2'), line('b', 'R2', 'P0')];

@@ -948,7 +948,34 @@ export type Channels = {
    * name their resources. Only files are read; works for an archived brain.
    */
   'brain:azure:map': { args: [brainId: string]; result: SystemMap };
+  /** What the Ontology tab draws: the modules, the validator's result, a waiting proposal, the back-fill, Take back. */
   'brain:ontology:map': { args: [brainId: string]; result: OntologyMap };
+  /**
+   * Accepts the waiting proposal with a choice per candidate: Shellie writes or extends the brain's own module, removes
+   * the proposal and starts tagging the pages. `skipped`: what was kept but could not be added, with why. Throws with
+   * one sentence when nothing kept can be added.
+   */
+  'brain:ontology:accept': {
+    args: [
+      brainId: string,
+      decisions: Record<string, 'keep' | 'drop' | 'same'>,
+    ];
+    result: { skipped: { name: string; reason: string }[] };
+  };
+  /** Dismisses the waiting proposal. */
+  'brain:ontology:dismiss': { args: [brainId: string]; result: void };
+  /**
+   * Removes the waiting proposal and asks for another, with the person's questions (at most 5, 200 characters each);
+   * on a shared brain only on the computer that keeps it.
+   */
+  'brain:ontology:proposeAgain': {
+    args: [brainId: string, questions: string[]];
+    result: void;
+  };
+  /** Puts back the latest accepted ontology and the pages tagged after it; throws with the reason when it cannot. */
+  'brain:ontology:takeBack': { args: [brainId: string]; result: void };
+  /** Continues tagging the pages against the brain's own module after it was stopped. */
+  'brain:ontology:continue': { args: [brainId: string]; result: void };
   /** The environment folders of `sources/azure/` that hold an overview, by slug. Files only: never runs `az`. */
   'brain:azure:overviews': { args: [brainId: string]; result: string[] };
   /** What the signed-in `az` can see: its subscriptions, and the resource groups of one when given. */

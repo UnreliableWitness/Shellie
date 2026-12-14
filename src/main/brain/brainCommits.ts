@@ -39,6 +39,14 @@ export const ONTOLOGY_PREFIX = 'Brain: ontology ';
 export const ONTOLOGY_PROPOSAL_MESSAGE = `${ONTOLOGY_PREFIX}proposal`;
 /** Shellie's own commit of `brain/ontology.json` alone. Housekeeping: not shown in History. */
 export const ONTOLOGY_RECORD_MESSAGE = `${ONTOLOGY_PREFIX}record`;
+/** A person accepted the proposal: the brain's own module written, the proposal removed, the record. */
+export const ONTOLOGY_ACCEPTED_MESSAGE = `${ONTOLOGY_PREFIX}accepted`;
+/** A person dismissed the proposal: it is removed and the record stamped. */
+export const ONTOLOGY_DISMISSED_MESSAGE = `${ONTOLOGY_PREFIX}dismissed`;
+/** A person asked for another proposal: the waiting one is removed before the job runs. */
+export const ONTOLOGY_ASKED_AGAIN_MESSAGE = `${ONTOLOGY_PREFIX}asked again`;
+/** The latest accept and the back-fill after it put back (Take back). */
+export const ONTOLOGY_TAKEN_BACK_MESSAGE = `${ONTOLOGY_PREFIX}taken back`;
 /** A `/ontology apply` job's commit, by how many pages it was given. */
 export const ontologyApplyMessage = (pages: number) =>
   `${ONTOLOGY_PREFIX}apply (${pages} ${pages === 1 ? 'page' : 'pages'})`;

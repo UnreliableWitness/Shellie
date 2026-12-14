@@ -845,6 +845,132 @@ describe('mergeServer', () => {
     });
   });
 
+  describe('an accept, a dismissal and proposals', () => {
+    const PROPOSAL = (by: string) => `{"format":1,"by":"${by}"}\n`;
+    const rec = (o: Record<string, unknown>) =>
+      `${JSON.stringify({
+        format: 1,
+        lastProposalAt: '2026-12-01T10:00:00.000Z',
+        pagesAtLastProposal: 20,
+        dismissedAt: null,
+        offered: [],
+        unsure: [],
+        backfill: false,
+        failed: [],
+        failedAt: null,
+        ...o,
+      })}\n`;
+    const exists = (dir: string, rel: string) =>
+      fs.access(path.join(dir, rel)).then(
+        () => true,
+        () => false,
+      );
+    /** A proposal both machines have, from the server. */
+    const waiting = async () => {
+      await write(b, 'brain/ontology-proposal.json', PROPOSAL('seed'));
+      await write(b, 'brain/ontology.json', rec({ offered: ['wiki/old.md'] }));
+      await commit(b, 'Brain: ontology proposal');
+      await push(b);
+      await fetch(a);
+      await git.run(a, ['merge', '-q', '--ff-only', 'origin/main']);
+    };
+    const accept = async (dir: string) => {
+      await fs.rm(path.join(dir, 'brain/ontology-proposal.json'));
+      await write(
+        dir,
+        'ontology/acme.yaml',
+        'module: acme\nversion: 1\ntypes: {}\n',
+      );
+      await write(
+        dir,
+        'brain/ontology.json',
+        rec({ offered: [], backfill: true }),
+      );
+      await commit(dir, 'Brain: ontology accepted');
+    };
+    const dismiss = async (dir: string) => {
+      await fs.rm(path.join(dir, 'brain/ontology-proposal.json'));
+      await write(
+        dir,
+        'brain/ontology.json',
+        rec({
+          offered: ['wiki/old.md'],
+          dismissedAt: '2026-12-02T10:00:00.000Z',
+        }),
+      );
+      await commit(dir, 'Brain: ontology dismissed');
+    };
+
+    it('one side accepted and the other dismissed: the module, no proposal, the record merged (server accepted)', async () => {
+      await waiting();
+      await accept(b);
+      await dismiss(a);
+      expect(await serverThenMerge()).toEqual({
+        merged: true,
+        rerun: [],
+        notes: [],
+      });
+      expect(await read(a, 'ontology/acme.yaml')).toContain('module: acme');
+      expect(await exists(a, 'brain/ontology-proposal.json')).toBe(false);
+      const r = await json(a, 'brain/ontology.json');
+      expect(r.dismissedAt).toBe('2026-12-02T10:00:00.000Z');
+      expect(r.offered).toEqual(['wiki/old.md']);
+      expect(r.backfill).toBe(true);
+      await expectCleanTree(a);
+    });
+
+    it('the same the other way round (server dismissed)', async () => {
+      await waiting();
+      await accept(a);
+      await dismiss(b);
+      await serverThenMerge();
+      expect(await read(a, 'ontology/acme.yaml')).toContain('module: acme');
+      expect(await exists(a, 'brain/ontology-proposal.json')).toBe(false);
+      expect((await json(a, 'brain/ontology.json')).backfill).toBe(true);
+      await expectCleanTree(a);
+    });
+
+    it('both sides hold a proposal: theirs', async () => {
+      await write(a, 'brain/ontology-proposal.json', PROPOSAL('a'));
+      await commit(a, 'Brain: ontology proposal');
+      await write(b, 'brain/ontology-proposal.json', PROPOSAL('b'));
+      await commit(b, 'Brain: ontology proposal');
+      expect(await serverThenMerge()).toEqual({
+        merged: true,
+        rerun: [],
+        notes: [],
+      });
+      expect(await read(a, 'brain/ontology-proposal.json')).toBe(PROPOSAL('b'));
+      await expectCleanTree(a);
+    });
+
+    it('both sides changed the waiting proposal: theirs', async () => {
+      await waiting();
+      await write(a, 'brain/ontology-proposal.json', PROPOSAL('a'));
+      await commit(a, 'Brain: ontology proposal');
+      await write(b, 'brain/ontology-proposal.json', PROPOSAL('b'));
+      await commit(b, 'Brain: ontology proposal');
+      await serverThenMerge();
+      expect(await read(a, 'brain/ontology-proposal.json')).toBe(PROPOSAL('b'));
+      await expectCleanTree(a);
+    });
+
+    it("both sides accepted: the server's module", async () => {
+      await waiting();
+      const module = (t: string) =>
+        `module: acme\nversion: 1\ntypes: { ${t}: { kind: page, description: A ${t}. } }\n`;
+      await accept(a);
+      await write(a, 'ontology/acme.yaml', module('vendor'));
+      await commit(a, 'Brain: ontology accepted');
+      await accept(b);
+      await write(b, 'ontology/acme.yaml', module('service'));
+      await commit(b, 'Brain: ontology accepted');
+      await serverThenMerge();
+      expect(await read(a, 'ontology/acme.yaml')).toBe(module('service'));
+      await expectCleanTree(a);
+    });
+  });
+
   it('offers a page again whose ontology tags lost a clash, with no note', async () => {
     await write(
       a,

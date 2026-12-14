@@ -101,7 +101,7 @@ async function moduleFiles(dir: string): Promise<Set<string>> {
   return found;
 }
 
-const readOrNull = (file: string): Promise<Buffer | null> =>
+export const readOrNull = (file: string): Promise<Buffer | null> =>
   fs.readFile(file).catch((e: NodeJS.ErrnoException) => {
     if (e.code === 'ENOENT') return null;
     throw e;
@@ -171,7 +171,7 @@ async function touchedPaths(git: Git, s: Snapshot): Promise<Touched> {
 }
 
 /** Writes the bytes back, or removes the file when there were none. */
-async function putBytes(file: string, bytes: Buffer | null) {
+export async function putBytes(file: string, bytes: Buffer | null) {
   if (bytes === null) await fs.rm(file, { force: true });
   else {
     await fs.mkdir(path.dirname(file), { recursive: true });
@@ -234,7 +234,7 @@ async function restore(
  * Writes the record and commits it with the other paths; when the commit fails the record is put back as it was,
  * so no page counts as offered without its tags.
  */
-async function commitWithRecord(
+export async function commitWithRecord(
   git: Git,
   dir: string,
   record: OntologyRecord,
@@ -253,7 +253,7 @@ async function commitWithRecord(
 }
 
 /** Stages the paths (those on disk or tracked) and commits them alone when anything changed. */
-async function commitPaths(
+export async function commitPaths(
   git: Git,
   dir: string,
   paths: string[],

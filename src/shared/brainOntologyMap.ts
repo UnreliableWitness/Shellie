@@ -48,4 +48,18 @@ export type OntologyMap = {
   proposal: { at: string; pagesRead: number } | null;
   /** Core page kinds with no instance and no line: not drawn. */
   hiddenCoreKinds: string[];
+  /** Why the proposal file there cannot be used (one sentence); null when there is none or it is fine. */
+  proposalInvalid: string | null;
+  /**
+   * Tagging the pages against the brain's own module: whether it runs (on any machine), the wiki pages offered so far
+   * of all of them (the wiki's index left out), and the pages it was unsure about. Null without a module of its own.
+   */
+  backfill: {
+    running: boolean;
+    offered: number;
+    total: number;
+    unsure: { page: string; reason: string }[];
+  } | null;
+  /** Whether Take back can put back the latest accepted ontology. */
+  canTakeBack: boolean;
 };

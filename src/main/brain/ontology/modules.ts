@@ -56,7 +56,7 @@ async function ontologyFiles(brainDir: string): Promise<string[]> {
   }
 }
 
-async function readModule(
+export async function readModule(
   brainDir: string,
   file: string,
 ): Promise<{ module: OntologyModule } | { problem: string }> {

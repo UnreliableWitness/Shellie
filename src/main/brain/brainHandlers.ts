@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
 import { errorMessage } from '../../shared/errors';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   BrainOptionsSchema,
   BrainSchema,
+  ontologyReady,
   BrainWikiSchema,
   picturesReady,
   tidyReady,
@@ -77,12 +79,21 @@ import { INDEX_MESSAGE, VERIFIED_PREFIX } from './brainCommits';
 import type { BrainStore } from './BrainStore';
 import type { BrainAzure } from './azure/service';
 import { ontologyMapOf } from './ontology/map';
+import {
+  acceptProposal,
+  cleanQuestions,
+  dismissProposal,
+  setProposalAside,
+} from './ontology/accept';
+import type { createOntologyPass } from './ontology/pass';
+import { readProposal, readRecord } from './ontology/proposal';
 import type { BrainAsks } from './ask';
 import type { AskThreadStore } from './askThreads';
 import type { createBrainTerminals } from './brainTerminal';
 import {
   imagesBucket,
   joinOutcome,
+  ontologyAcceptProps,
   pagesBucket,
   sizeBucket,
 } from './brainTelemetry';
@@ -98,7 +109,11 @@ import {
 } from './context';
 import { withBrainGit } from './gitMutex';
 import { brainHealth, ownFindings } from './health';
-import { takeBackTidy } from './takeBack';
+import {
+  canTakeBackOntology,
+  takeBackOntology,
+  takeBackTidy,
+} from './takeBack';
 import { prune, readTidy, saveTidy, sortFindings } from './tidy';
 import { rebuildIndex } from './indexPage';
 import { listPageFiles, readPages } from './pages';
@@ -159,6 +174,11 @@ type BrainChannels =
   | 'brain:azure:status'
   | 'brain:azure:map'
   | 'brain:ontology:map'
+  | 'brain:ontology:accept'
+  | 'brain:ontology:dismiss'
+  | 'brain:ontology:proposeAgain'
+  | 'brain:ontology:takeBack'
+  | 'brain:ontology:continue'
   | 'brain:azure:overviews'
   | 'brain:azure:choices'
   | 'brain:azure:save'
@@ -293,6 +313,8 @@ export type BrainHandlerDeps = {
   ) => ReturnType<NonNullable<ShareDeps['ado']>> &
     ReturnType<NonNullable<JoinDeps['ado']>>;
   now?: () => Date;
+  /** The ontology's pass (createOntologyPass): an accept and Continue start the back-fill; absent in tests. */
+  ontology?: Pick<ReturnType<typeof createOntologyPass>, 'queueBackfill'>;
   /** Returns and clears the join link opened before the renderer asked (main); absent in tests. */
   takePendingJoin?: () => string | null;
 };
@@ -322,6 +344,9 @@ const OPENABLE = new Set([
   '.wmf',
 ]);
 const BUSY = 'A brain job is running; try again later';
+const ONTOLOGY_BUSY =
+  'Shellie is working on the ontology; try again when that is done.';
+const DecisionsSchema = z.record(z.string(), z.enum(['keep', 'drop', 'same']));
 const ARCHIVED =
   'This brain is archived; restore it in Settings › Project › Brains first';
 
@@ -693,6 +718,11 @@ export function createBrainHandlers(
     }
     changed(id);
   };
+  /** Whether an ontology job of the brain is queued, running or paused here. */
+  const ontologyPending = (id: string) =>
+    d.runner
+      .jobs(id)
+      .some((j) => j.kind === 'ontology' && PENDING.has(j.status));
   /** A brain that takes work: an archived one is read-only until restored. */
   const live = (id: string): Brain => {
     const b = brainOf(id);
@@ -1033,8 +1063,79 @@ export function createBrainHandlers(
     },
     'brain:azure:status': (id, askAz) => azure().status(id, askAz === true),
     'brain:azure:map': (id) => azure().map(id),
-    // The proposal file is read in a later step; until then the map has none.
-    'brain:ontology:map': (id) => ontologyMapOf(brainOf(id).path, null),
+    'brain:ontology:map': async (id) => {
+      const dir = brainOf(id).path;
+      const [proposal, record, canTakeBack] = await Promise.all([
+        readProposal(dir),
+        readRecord(dir),
+        canTakeBackOntology(d.git, dir),
+      ]);
+      return ontologyMapOf(dir, { proposal, record, canTakeBack });
+    },
+    'brain:ontology:accept': async (id, decisions) => {
+      const b = live(id);
+      const parsed = DecisionsSchema.safeParse(decisions);
+      if (!parsed.success) throw new Error('The choices could not be read.');
+      const { skipped } = await acceptProposal(
+        b.path,
+        d.git,
+        b.name,
+        parsed.data,
+      );
+      d.event('brain.ontology', ontologyAcceptProps(parsed.data, skipped));
+      changed(id);
+      // The module is committed whatever happens next: the back-fill can be continued by hand.
+      await d.ontology
+        ?.queueBackfill(id)
+        .catch((e: unknown) =>
+          console.error('[brain] ontology back-fill', errorMessage(e)),
+        );
+      return { skipped };
+    },
+    'brain:ontology:dismiss': async (id) => {
+      const b = live(id);
+      await dismissProposal(b.path, d.git, now());
+      d.event('brain.ontology', { action: 'dismissed' });
+      changed(id);
+    },
+    'brain:ontology:proposeAgain': async (id, questions) => {
+      const b = live(id);
+      const asked = cleanQuestions(questions);
+      if (!ontologyReady(b))
+        throw new Error('Update skills to propose an ontology');
+      if (b.sharing && !isAutomatic(b, await myInstall())) {
+        const keeper = await keeperOf(b.path, await myInstall());
+        throw new Error(
+          keeper
+            ? `${keeper.name}'s Shellie keeps this brain and proposes its ontology; ask there.`
+            : 'The Shellie that keeps this brain proposes its ontology; ask there.',
+        );
+      }
+      if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
+      await setProposalAside(b.path, d.git);
+      d.runner.enqueue(id, 'ontology', null, {
+        target: 'propose',
+        ...(asked.length ? { input: JSON.stringify(asked) } : {}),
+        byHand: true,
+      });
+      changed(id);
+    },
+    'brain:ontology:takeBack': async (id) => {
+      const b = live(id);
+      if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
+      const r = await takeBackOntology(d.git, b.path);
+      if (!r.ok) throw new Error(r.reason);
+      d.event('brain.ontology', {
+        action: 'takenBack',
+        pages: r.pages.length,
+      });
+      changed(id);
+    },
+    'brain:ontology:continue': async (id) => {
+      live(id);
+      await d.ontology?.queueBackfill(id);
+      changed(id);
+    },
     'brain:azure:overviews': (id) => azure().overviews(id),
     'brain:azure:choices': (id, subscriptionId) =>
       azure().choices(id, subscriptionId),

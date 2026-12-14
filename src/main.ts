@@ -49,7 +49,7 @@ import { BrainStore } from './main/brain/BrainStore';
 import { BrainJobRunner, brainJobEnv } from './main/brain/jobs';
 import { BrainAsks, type BrainRunDeps } from './main/brain/ask';
 import { brainCostSince, ledgerToday, ownFindings } from './main/brain/health';
-import { jobTelemetry } from './main/brain/brainTelemetry';
+import { jobTelemetry, ontologyJobProps } from './main/brain/brainTelemetry';
 import { broadcastEvent, jobEvents } from './main/brain/brainEvents';
 import { createRasterizer } from './main/brain/convert/raster';
 import { createBookHooks } from './main/brain/bookPass';
@@ -1524,6 +1524,8 @@ async function boot(): Promise<void> {
           .afterJob(j)
           .catch((err) => console.error('[brain] tidy record', err));
         ontologyHooks.afterJob(j);
+        const ontologyEvent = ontologyJobProps(j);
+        if (ontologyEvent) telemetry.event('brain.ontology', ontologyEvent);
         void ontologyPass
           .afterJob(j)
           .catch((err) => console.error('[brain] ontology record', err));
@@ -1794,6 +1796,7 @@ async function boot(): Promise<void> {
         azure: brainAzure,
         runs: brainRuns,
         runLog,
+        ontology: ontologyPass,
         ledgerToday: brainToday,
         userData,
         installId: installIdHere,

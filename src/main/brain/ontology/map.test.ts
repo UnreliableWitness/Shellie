@@ -6,6 +6,7 @@ import type { OntologyProposal } from '../../../shared/brainOntology';
 import { parsePage } from '../pages';
 import { buildOntologyMap, ontologyMapOf } from './map';
 import { loadOntology } from './modules';
+import { EMPTY_RECORD } from './proposal';
 import { validateOntology } from './validate';
 
 let dir: string;
@@ -301,6 +302,68 @@ questions:
   it('no proposal gives proposal null', async () => {
     expect((await build(PAGES())).proposal).toBeNull();
   });
+
+  describe('what a person decides on', () => {
+    const state = async (
+      files: Record<string, string>,
+      over: Partial<Parameters<typeof buildOntologyMap>[4]> = {},
+    ) => {
+      for (const [name, text] of Object.entries(files))
+        await fs.writeFile(path.join(dir, 'ontology', `${name}.yaml`), text);
+      const { ontology, problems } = await loadOntology(dir);
+      const pages = [...PAGES(), page('index', '')];
+      return buildOntologyMap(
+        ontology,
+        validateOntology(ontology, problems, pages),
+        pages,
+        null,
+        {
+          proposalInvalid: null,
+          record: {
+            ...EMPTY_RECORD,
+            backfill: true,
+            offered: ['wiki/component-x.md', 'wiki/gone.md'],
+            unsure: [{ page: 'wiki/meeting-a.md', reason: 'Fits two kinds' }],
+          },
+          canTakeBack: false,
+          ...over,
+        },
+      );
+    };
+
+    it('gives the back-fill of the own module: offered among the pages there, of all but the index', async () => {
+      const m = await state({ core: CORE, acme: OWN });
+      expect(m.backfill).toEqual({
+        running: true,
+        offered: 1,
+        total: PAGES().length,
+        unsure: [{ page: 'wiki/meeting-a.md', reason: 'Fits two kinds' }],
+      });
+    });
+
+    it('has no back-fill without a module of the brain', async () => {
+      expect((await state({ core: CORE })).backfill).toBeNull();
+    });
+
+    it('passes on an unusable proposal and whether Take back is offered', async () => {
+      const m = await state(
+        { core: CORE, acme: OWN },
+        {
+          proposalInvalid: 'The proposal is not valid JSON.',
+          canTakeBack: true,
+        },
+      );
+      expect(m.proposalInvalid).toBe('The proposal is not valid JSON.');
+      expect(m.canTakeBack).toBe(true);
+    });
+
+    it('without what was decided: nothing invalid, no Take back, a back-fill not running', async () => {
+      const m = await build(PAGES());
+      expect(m.proposalInvalid).toBeNull();
+      expect(m.canTakeBack).toBe(false);
+      expect(m.backfill).toMatchObject({ running: false, offered: 0 });
+    });
+  });
 });
 
 describe('ontologyMapOf', () => {
@@ -324,6 +387,48 @@ describe('ontologyMapOf', () => {
       questions: [],
       proposal: null,
       hiddenCoreKinds: [],
+      proposalInvalid: null,
+      backfill: null,
+      canTakeBack: false,
     });
+  });
+
+  it('draws a waiting proposal and says why one cannot be read', async () => {
+    await fs.writeFile(path.join(dir, 'ontology', 'core.yaml'), CORE);
+    const proposal: OntologyProposal = {
+      format: 1,
+      at: '2026-12-14T10:00:00Z',
+      pagesRead: 22,
+      questions: [],
+      candidates: [
+        {
+          name: 'vendor',
+          kind: 'page',
+          description: 'A vendor.',
+          count: 2,
+          pages: [],
+          examples: [],
+          sameAs: null,
+        },
+      ],
+      relations: [],
+    };
+    const m = await ontologyMapOf(dir, {
+      proposal: { status: 'ok', proposal },
+      record: EMPTY_RECORD,
+      canTakeBack: false,
+    });
+    expect(m.proposal).toEqual({ at: proposal.at, pagesRead: 22 });
+    expect(m.kinds.find((k) => k.name === 'vendor')?.proposed).toBe(true);
+    const bad = await ontologyMapOf(dir, {
+      proposal: {
+        status: 'invalid',
+        detail: 'The proposal is not valid JSON.',
+      },
+      record: EMPTY_RECORD,
+      canTakeBack: false,
+    });
+    expect(bad.proposal).toBeNull();
+    expect(bad.proposalInvalid).toBe('The proposal is not valid JSON.');
   });
 });

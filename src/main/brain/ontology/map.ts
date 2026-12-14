@@ -1,6 +1,7 @@
 import type {
   Ontology,
   OntologyProposal,
+  OntologyRecord,
   OntologyRelation,
 } from '../../../shared/brainOntology';
 import type {
@@ -11,6 +12,7 @@ import type {
 } from '../../../shared/brainOntologyMap';
 import { readPages, type WikiPage } from '../pages';
 import { loadOntology } from './modules';
+import { EMPTY_RECORD, type ProposalRead } from './proposal';
 import { validateOntology, type OntologyCheck } from './validate';
 
 const MAX_ISSUES = 3;
@@ -137,12 +139,42 @@ function question(
   };
 }
 
-/** The data the Ontology tab draws: pure, from the modules, the validator's result and a waiting proposal. */
+/** What a person decides on, read by the caller: an unusable proposal, Shellie's record, whether Take back is offered. */
+export type Decided = {
+  proposalInvalid: string | null;
+  record: OntologyRecord;
+  canTakeBack: boolean;
+};
+const UNDECIDED: Decided = {
+  proposalInvalid: null,
+  record: EMPTY_RECORD,
+  canTakeBack: false,
+};
+
+function backfillOf(
+  o: Ontology,
+  pages: WikiPage[],
+  r: OntologyRecord,
+): OntologyMap['backfill'] {
+  if (!o.modules.some((m) => m.name !== 'core')) return null;
+  const all = new Set(
+    pages.map((p) => p.path).filter((p) => p !== 'wiki/index.md'),
+  );
+  return {
+    running: r.backfill,
+    offered: new Set(r.offered.filter((p) => all.has(p))).size,
+    total: all.size,
+    unsure: r.unsure,
+  };
+}
+
+/** The data the Ontology tab draws: pure, from the modules, the validator's result, a waiting proposal and what was decided. */
 export function buildOntologyMap(
   o: Ontology,
   check: OntologyCheck,
   pages: WikiPage[],
   proposal: OntologyProposal | null,
+  decided: Decided = UNDECIDED,
 ): OntologyMap {
   const byPath = new Map(pages.map((p) => [p.path, p]));
   const lines = moduleLines(o, check);
@@ -180,6 +212,9 @@ export function buildOntologyMap(
       ? { at: proposal.at, pagesRead: proposal.pagesRead }
       : null,
     hiddenCoreKinds,
+    proposalInvalid: decided.proposalInvalid,
+    backfill: backfillOf(o, pages, decided.record),
+    canTakeBack: decided.canTakeBack,
   };
 }
 
@@ -191,11 +226,31 @@ const EMPTY_CHECK: OntologyCheck = {
   used: [],
 };
 
+/** What the caller read for the map: the proposal file, Shellie's record, whether Take back is offered. */
+export type MapState = {
+  proposal: ProposalRead;
+  record: OntologyRecord;
+  canTakeBack: boolean;
+};
+const NOTHING_READ: MapState = {
+  proposal: { status: 'none' },
+  record: EMPTY_RECORD,
+  canTakeBack: false,
+};
+
 /** The map of a brain folder, from what loads. A broken module or an unreadable folder gives a smaller map, never an error. */
 export async function ontologyMapOf(
   brainDir: string,
-  proposal: OntologyProposal | null = null,
+  state: MapState = NOTHING_READ,
 ): Promise<OntologyMap> {
+  const decided: Decided = {
+    proposalInvalid:
+      state.proposal.status === 'invalid' ? state.proposal.detail : null,
+    record: state.record,
+    canTakeBack: state.canTakeBack,
+  };
+  const proposal =
+    state.proposal.status === 'ok' ? state.proposal.proposal : null;
   try {
     const { ontology, problems } = await loadOntology(brainDir);
     const pages = await readPages(brainDir);
@@ -204,6 +259,7 @@ export async function ontologyMapOf(
       validateOntology(ontology, problems, pages),
       pages,
       proposal,
+      decided,
     );
   } catch (e) {
     console.error('[brain] ontology map failed', e);
@@ -212,6 +268,7 @@ export async function ontologyMapOf(
       EMPTY_CHECK,
       [],
       null,
+      decided,
     );
   }
 }

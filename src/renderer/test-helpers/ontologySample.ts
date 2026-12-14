@@ -147,5 +147,8 @@ export function sample(): OntologyMap {
     ],
     proposal: null,
     hiddenCoreKinds: ['lesson', 'glossary', 'digest'],
+    proposalInvalid: null,
+    backfill: null,
+    canTakeBack: false,
   };
 }

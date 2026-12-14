@@ -74,3 +74,33 @@ export function azureReadProps(
     by,
   };
 }
+
+/** `brain.ontology` for an accept: candidates added (`kept`) and not added (`dropped`, skipped ones too). Counts only. */
+export function ontologyAcceptProps(
+  decisions: Record<string, string>,
+  skipped: { name: string; reason: string }[],
+): TelemetryProps {
+  const keep = new Set(
+    Object.keys(decisions).filter((n) => decisions[n] === 'keep'),
+  );
+  const notAdded = skipped.filter((s) => keep.has(s.name)).length;
+  return {
+    action: 'accepted',
+    kept: keep.size - notAdded,
+    dropped: Object.keys(decisions).length - keep.size + notAdded,
+  };
+}
+
+/** `brain.ontology` for a finished ontology job: `proposed`, or `applied` with the pages it was given; null otherwise. */
+export function ontologyJobProps(j: BrainJob): TelemetryProps | null {
+  if (j.kind !== 'ontology' || j.status !== 'done') return null;
+  if (j.target !== 'apply') return { action: 'proposed' };
+  let pages = 0;
+  try {
+    const v: unknown = JSON.parse(j.input ?? '');
+    pages = Array.isArray(v) ? v.length : 0;
+  } catch {
+    pages = 0;
+  }
+  return { action: 'applied', pages };
+}
