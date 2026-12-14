@@ -597,6 +597,30 @@ describe('BrainOntology, a proposal', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('a batch paused at the daily token cap says so, not busy', () => {
+    // In the app the proposal alone used the day's 500,000 tokens: the first batch waited while the bar moved on.
+    const m = sample();
+    m.backfill = { running: true, offered: 0, total: 21, unsure: [] };
+    setup(m, {
+      jobs: [brainJob({ kind: 'ontology', status: 'paused', target: 'apply' })],
+    });
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Tagging pages, 0 of 21 · paused: this brain reached its daily token cap',
+    );
+    expect(document.querySelector('.brain-share-bar.is-busy')).toBeNull();
+  });
+
+  it('a proposal paused at the daily token cap says so', () => {
+    setup(sample(), {
+      jobs: [
+        brainJob({ kind: 'ontology', status: 'paused', target: 'propose' }),
+      ],
+    });
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Reading the pages · paused: this brain reached its daily token cap',
+    );
+  });
+
   it('a refused Continue is said even when the line is gone after the map is read again', async () => {
     const m = sample();
     m.backfill = { running: false, offered: 30, total: 120, unsure: [] };

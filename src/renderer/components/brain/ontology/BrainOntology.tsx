@@ -70,6 +70,9 @@ export function questionsProblem(text: string): string | null {
   return `${which} a backtick or @, which Shellie cannot pass on.`;
 }
 
+/** Why an ontology job waits: the runner pauses the brain's jobs once its tokens today reach its cap. */
+const CAP_PAUSE = 'paused: this brain reached its daily token cap';
+
 /** Where a refusal is said: beside the header's buttons, in the questions editor, or by Continue. */
 type Problem = { at: 'head' | 'editor' | 'continue'; text: string };
 
@@ -408,9 +411,19 @@ export function BrainOntology({
         (j.status === 'queued' || j.status === 'running') &&
         (j.target ?? 'propose') === mode,
     );
+  // Held by the brain's daily token cap: it waits for tomorrow (or a higher cap), nothing runs meanwhile.
+  const pausedJob = (mode: 'propose' | 'apply') =>
+    jobs.some(
+      (j) =>
+        j.kind === 'ontology' &&
+        j.status === 'paused' &&
+        (j.target ?? 'propose') === mode,
+    );
+  const proposePaused = pausedJob('propose');
+  const applyPaused = pausedJob('apply');
   const proposing = ontologyJob('propose');
   const backfill = map.backfill;
-  const tagging = !!backfill?.running || ontologyJob('apply');
+  const tagging = !!backfill?.running || ontologyJob('apply') || applyPaused;
   const untagged = backfill && !tagging ? backfill.total - backfill.offered : 0;
   const problemAt = (at: Problem['at']) =>
     problem?.at === at ? (
@@ -480,15 +493,28 @@ export function BrainOntology({
 
       {failed && <Stale what="the Ontology map" at={mapAt} onRetry={onRetry} />}
       {proposing && <BusyBar text="Reading the pages…" />}
-      {tagging && (
-        <BusyBar
-          text={
-            backfill
-              ? `Tagging pages, ${backfill.offered} of ${backfill.total}`
-              : 'Tagging pages…'
-          }
-        />
+      {proposePaused && !proposing && (
+        <div role="status" className="brain-ontology-note small">
+          Reading the pages · {CAP_PAUSE}
+        </div>
       )}
+      {tagging &&
+        (applyPaused && !ontologyJob('apply') ? (
+          <div role="status" className="brain-ontology-note small">
+            {backfill
+              ? `Tagging pages, ${backfill.offered} of ${backfill.total}`
+              : 'Tagging pages'}{' '}
+            · {CAP_PAUSE}
+          </div>
+        ) : (
+          <BusyBar
+            text={
+              backfill
+                ? `Tagging pages, ${backfill.offered} of ${backfill.total}`
+                : 'Tagging pages…'
+            }
+          />
+        ))}
       {map.proposalInvalid !== null && (
         <div className="brain-ontology-note small">
           <span>{map.proposalInvalid}</span>
