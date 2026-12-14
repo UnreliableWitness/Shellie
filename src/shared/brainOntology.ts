@@ -75,6 +75,12 @@ export type Ontology = {
 
 const ProposalExample = z.object({ page: z.string(), text: z.string() });
 
+/** A proposal is agent output: a key it adds that no module knows is dropped, not a failure (a module itself stays strict). */
+const ProposalField = z.object({
+  required: z.boolean().optional(),
+  values: z.array(z.string()).optional(),
+});
+
 /** `brain/ontology-proposal.json`: what Shellie found in the pages and suggests as the brain's own module. */
 export const OntologyProposalSchema = z.object({
   format: z.literal(1),
@@ -84,8 +90,16 @@ export const OntologyProposalSchema = z.object({
     z.object({ text: z.string(), rule: QuestionRuleSchema.nullable() }),
   ),
   candidates: z.array(
-    TypeSchema.omit({ file: true }).extend({
+    z.object({
       name: z.string(),
+      kind: z.enum(['page', 'record']),
+      description: z.string(),
+      icon: z.string().optional(),
+      list: z.string().optional(),
+      in: z.array(z.string()).optional(),
+      fields: z.record(z.string(), ProposalField).optional(),
+      required: z.array(z.string()).optional(),
+      incoming: z.array(z.string()).optional(),
       count: z.number().int(),
       pages: z.array(z.string()),
       examples: z.array(ProposalExample).max(3),

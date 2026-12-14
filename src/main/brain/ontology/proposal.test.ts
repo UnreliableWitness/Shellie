@@ -8,6 +8,8 @@ import {
   type OntologyModule,
   type OntologyProposal,
 } from '../../../shared/brainOntology';
+import { templateFiles } from '../templates';
+import { loadOntology } from './modules';
 import {
   EMPTY_RECORD,
   moduleFromProposal,
@@ -93,20 +95,38 @@ const proposal = (): OntologyProposal => ({
 });
 
 describe('readProposal', () => {
-  it('is null for a missing file, bad JSON and the wrong shape', async () => {
-    expect(await readProposal(dir)).toBeNull();
-    const file = path.join(dir, 'brain', 'ontology-proposal.json');
-    await fs.writeFile(file, '{ nope');
-    expect(await readProposal(dir)).toBeNull();
-    await fs.writeFile(file, JSON.stringify({ format: 1 }));
-    expect(await readProposal(dir)).toBeNull();
+  const file = () => path.join(dir, 'brain', 'ontology-proposal.json');
+  it('says none for a missing file', async () => {
+    expect(await readProposal(dir)).toEqual({ status: 'none' });
+  });
+  it('says invalid, in a sentence, for bad JSON and the wrong shape', async () => {
+    await fs.writeFile(file(), '{ nope');
+    expect(await readProposal(dir)).toEqual({
+      status: 'invalid',
+      detail: 'The proposal is not valid JSON.',
+    });
+    await fs.writeFile(file(), JSON.stringify({ format: 1 }));
+    const r = await readProposal(dir);
+    expect(r.status).toBe('invalid');
+    if (r.status === 'invalid') expect(r.detail).toMatch(/wrong shape/);
   });
   it('reads a valid proposal, with or without a relation cardinality', async () => {
-    await fs.writeFile(
-      path.join(dir, 'brain', 'ontology-proposal.json'),
-      JSON.stringify(proposal()),
-    );
-    expect(await readProposal(dir)).toEqual(proposal());
+    await fs.writeFile(file(), JSON.stringify(proposal()));
+    expect(await readProposal(dir)).toEqual({
+      status: 'ok',
+      proposal: proposal(),
+    });
+  });
+  it('drops keys it does not know on candidates, fields and relations', async () => {
+    const raw = JSON.parse(JSON.stringify(proposal()));
+    raw.candidates[0].colour = 'red';
+    raw.candidates[0].fields.text.hint = 'x';
+    raw.relations[0].weight = 3;
+    await fs.writeFile(file(), JSON.stringify(raw));
+    expect(await readProposal(dir)).toEqual({
+      status: 'ok',
+      proposal: proposal(),
+    });
   });
 });
 
@@ -127,18 +147,28 @@ describe('the record', () => {
   });
 });
 
-describe('moduleFromProposal', () => {
-  const decisions = {
-    finding: 'keep',
-    component: 'keep',
-    waiver: 'drop',
-    issue: 'same',
-  } as const;
+const known = (): { types: Set<string>; relations: Set<string> } => ({
+  types: new Set(['meeting']),
+  relations: new Set(),
+});
+const KEEP = {
+  finding: 'keep',
+  component: 'keep',
+  waiver: 'drop',
+  issue: 'same',
+} as const;
 
-  it('keeps only kept candidates and the relations whose ends are all kept', () => {
-    const m = moduleFromProposal(proposal(), decisions, 'acme', null);
+describe('moduleFromProposal', () => {
+  it('keeps only kept candidates and the relations whose ends are all usable', () => {
+    const { module: m, skipped } = moduleFromProposal(
+      proposal(),
+      KEEP,
+      'acme',
+      null,
+      known(),
+    );
     expect(Object.keys(m.types)).toEqual(['finding', 'component']);
-    expect(Object.keys(m.relations)).toEqual(['foundIn', 'note']);
+    expect(Object.keys(m.relations)).toEqual(['foundIn', 'raisedIn', 'note']);
     expect(m.relations.foundIn).toEqual({
       from: ['finding'],
       to: ['component'],
@@ -146,46 +176,66 @@ describe('moduleFromProposal', () => {
     });
     expect(m.module).toBe('acme');
     expect(m.version).toBe(1);
+    expect(skipped.map((x) => x.name).sort()).toEqual([
+      'Which findings have no owner?',
+      'Which waivers are open?',
+      'sameThing',
+      'waivedBy',
+    ]);
   });
 
-  it('carries the icon and trims what points at a dropped type or an unknown relation', () => {
-    const m = moduleFromProposal(proposal(), decisions, 'acme', null);
+  it('carries the icon, keeps a known type in `in`, trims what names nothing', () => {
+    const { module: m } = moduleFromProposal(
+      proposal(),
+      KEEP,
+      'acme',
+      null,
+      known(),
+    );
     expect(m.types.finding.icon).toBe('warning');
-    expect(m.types.finding.in).toBeUndefined();
+    expect(m.types.finding.in).toEqual(['meeting']);
     expect(m.types.finding.required).toEqual(['text', 'foundIn']);
     expect(m.types.finding.incoming).toEqual(['foundIn']);
   });
 
-  it('keeps a relation to a type of another module only when it is known', () => {
-    const without = moduleFromProposal(proposal(), decisions, 'acme', null);
-    expect(without.relations.raisedIn).toBeUndefined();
-    const withKnown = moduleFromProposal(
-      proposal(),
-      decisions,
-      'acme',
-      null,
-      new Set(['meeting']),
-    );
-    expect(withKnown.relations.raisedIn).toEqual({
-      from: ['finding'],
-      to: ['meeting'],
+  it('a relation to a type nobody knows is skipped', () => {
+    const { module: m } = moduleFromProposal(proposal(), KEEP, 'acme', null, {
+      types: new Set(),
+      relations: new Set(),
     });
-    expect(withKnown.types.finding.in).toEqual(['meeting']);
+    expect(m.relations.raisedIn).toBeUndefined();
   });
 
-  it('keeps questions whose type was kept', () => {
-    const m = moduleFromProposal(proposal(), decisions, 'acme', null);
-    expect(m.questions).toEqual([
-      {
-        text: 'Which findings have no owner?',
-        rule: { type: 'finding', missing: 'ownedBy' },
-      },
+  it('keeps questions whose type and target exist, and skips the rest with a reason', () => {
+    const { module: m, skipped } = moduleFromProposal(
+      proposal(),
+      KEEP,
+      'acme',
+      null,
+      known(),
+    );
+    expect(m.questions).toBeUndefined();
+    expect(
+      skipped.some((x) => x.name === 'Which findings have no owner?'),
+    ).toBe(true);
+    const p = proposal();
+    p.questions[0].rule = { type: 'finding', missing: 'foundIn' };
+    const ok = moduleFromProposal(p, KEEP, 'acme', null, known()).module;
+    expect(ok.questions?.map((q) => q.text)).toEqual([
+      'Which findings have no owner?',
     ]);
   });
 
-  it('a candidate without a decision is dropped', () => {
-    const m = moduleFromProposal(proposal(), { finding: 'keep' }, 'acme', null);
+  it('a candidate without a decision is dropped silently', () => {
+    const { module: m, skipped } = moduleFromProposal(
+      proposal(),
+      { finding: 'keep' },
+      'acme',
+      null,
+      known(),
+    );
     expect(Object.keys(m.types)).toEqual(['finding']);
+    expect(skipped.some((x) => x.name === 'component')).toBe(false);
   });
 
   it('extends an existing module without removing anything and raises its version', () => {
@@ -193,49 +243,188 @@ describe('moduleFromProposal', () => {
       module: 'acme',
       version: 2,
       types: {
-        meeting: { kind: 'page', description: 'A meeting.', file: 'meeting-*' },
+        audit: { kind: 'page', description: 'An audit.', file: 'audit-*' },
       },
-      relations: { heldIn: { from: ['meeting'], to: 'text' } },
-      questions: [
-        { text: 'Old?', rule: { type: 'meeting', missing: 'heldIn' } },
-      ],
+      relations: { heldIn: { from: ['audit'], to: 'text' } },
+      questions: [{ text: 'Old?', rule: { type: 'audit', missing: 'heldIn' } }],
     };
-    const m = moduleFromProposal(proposal(), decisions, 'other-name', existing);
-    expect(Object.keys(m.types)).toEqual(['meeting', 'finding', 'component']);
-    expect(m.types.finding.in).toEqual(['meeting']);
+    const { module: m } = moduleFromProposal(
+      proposal(),
+      KEEP,
+      'other-name',
+      existing,
+      known(),
+    );
+    expect(Object.keys(m.types)).toEqual(['audit', 'finding', 'component']);
     expect(Object.keys(m.relations)).toEqual([
       'heldIn',
       'foundIn',
       'raisedIn',
       'note',
     ]);
-    expect(m.questions?.map((q) => q.text)).toEqual([
-      'Old?',
-      'Which findings have no owner?',
-    ]);
+    expect(m.questions?.[0].text).toBe('Old?');
     expect(m.module).toBe('acme');
     expect(m.version).toBe(3);
   });
 
-  it('does not overwrite a type the module already has', () => {
+  it('never redefines a type of the module or of another module', () => {
     const existing: OntologyModule = {
       module: 'acme',
       version: 1,
-      types: { finding: { kind: 'record', description: 'Mine.' } },
+      types: {
+        finding: { kind: 'record', description: 'Mine.', list: 'findings' },
+      },
       relations: {},
     };
-    const m = moduleFromProposal(proposal(), decisions, 'acme', existing);
-    expect(m.types.finding.description).toBe('Mine.');
+    const r = moduleFromProposal(proposal(), KEEP, 'acme', existing, known());
+    expect(r.module.types.finding.description).toBe('Mine.');
+    expect(r.skipped.some((x) => x.name === 'finding')).toBe(true);
+    const core = moduleFromProposal(
+      proposal(),
+      { ...KEEP, component: 'keep' },
+      'acme',
+      null,
+      {
+        types: new Set(['component']),
+        relations: new Set(),
+      },
+    );
+    expect(core.module.types.component).toBeUndefined();
   });
+
+  it('never widens an `in` list', () => {
+    const p = proposal();
+    p.candidates[0].in = ['waiver'];
+    const r = moduleFromProposal(p, KEEP, 'acme', null, known());
+    expect(r.module.types.finding).toBeUndefined();
+    expect(r.skipped.find((x) => x.name === 'finding')?.reason).toMatch(
+      /only allowed on kinds that were dropped/,
+    );
+  });
+
+  it('skips a record without a list or with a list Shellie owns, and the second of a duplicate name', () => {
+    const p = proposal();
+    p.candidates.push(
+      candidate('nolist', { list: undefined }),
+      candidate('src', { list: 'sources' }),
+      candidate('component', { kind: 'page', description: 'Again.' }),
+    );
+    const r = moduleFromProposal(
+      p,
+      { ...KEEP, nolist: 'keep', src: 'keep' },
+      'acme',
+      null,
+      known(),
+    );
+    expect(r.module.types.nolist).toBeUndefined();
+    expect(r.module.types.src).toBeUndefined();
+    expect(r.module.types.component.description).toBe('A component.');
+    expect(r.skipped.filter((x) => x.name === 'component')).toHaveLength(1);
+  });
+
+  it('an agent-chosen name like __proto__ stays an ordinary key', () => {
+    const p = proposal();
+    p.candidates.push(candidate('__proto__', { list: 'protos' }));
+    const { module: m } = moduleFromProposal(
+      p,
+      { ...KEEP, __proto__: 'keep' } as never,
+      'acme',
+      null,
+      known(),
+    );
+    expect(Object.getPrototypeOf(m.types)).toBe(Object.prototype);
+    expect(Object.keys(m.types)).not.toContain('polluted');
+  });
+});
+
+describe('a proposal module always loads clean beside core', () => {
+  const awkward = (): OntologyProposal[] => {
+    const base = proposal();
+    const mk = (f: (p: OntologyProposal) => void) => {
+      const p = JSON.parse(JSON.stringify(base)) as OntologyProposal;
+      f(p);
+      return p;
+    };
+    return [
+      base,
+      mk((p) => p.candidates.push(candidate('risk', { list: 'risks' }))),
+      mk((p) =>
+        p.relations.push({
+          name: 'ownedBy',
+          from: ['finding'],
+          to: 'text',
+          count: 1,
+        }),
+      ),
+      mk((p) =>
+        p.relations.push({
+          name: 'toCore',
+          from: ['finding'],
+          to: ['decision'],
+          count: 1,
+        }),
+      ),
+      mk(
+        (p) => (p.candidates[0].required = ['ownedBy', 'raisedBy', 'nonsense']),
+      ),
+      mk((p) => (p.candidates[0].in = ['waiver'])),
+      mk((p) => p.candidates.push(candidate('plain', { list: undefined }))),
+      mk((p) => p.candidates.push(candidate('plain2', { list: 'sources' }))),
+      mk((p) =>
+        p.candidates.push(
+          candidate('finding'),
+          candidate('finding', { kind: 'page' }),
+        ),
+      ),
+      mk((p) =>
+        p.candidates.push(
+          candidate('needs: "quoting" # here', { list: 'odd list' }),
+        ),
+      ),
+      mk((p) => (p.candidates[0].incoming = ['about', 'foundIn', 'nothing'])),
+      mk(
+        (p) =>
+          (p.candidates[0].fields = { title: { required: true }, text: {} }),
+      ),
+    ];
+  };
+
+  it.each(awkward().map((p, i) => [i, p] as const))(
+    'proposal %i',
+    async (_i, p) => {
+      await fs.mkdir(path.join(dir, 'ontology'), { recursive: true });
+      const core = templateFiles('Acme').find(
+        (f) => f.path === 'ontology/core.yaml',
+      )!.content;
+      await fs.writeFile(path.join(dir, 'ontology', 'core.yaml'), core);
+      const coreOnly = await loadOntology(dir);
+      expect(coreOnly.problems).toEqual([]);
+      const known = {
+        types: new Set(Object.keys(coreOnly.ontology.types)),
+        relations: new Set(Object.keys(coreOnly.ontology.relations)),
+      };
+      const every = Object.fromEntries(
+        p.candidates.map((c) => [c.name, 'keep' as const]),
+      );
+      const { module: m } = moduleFromProposal(p, every, 'acme', null, known);
+      await fs.writeFile(
+        path.join(dir, 'ontology', 'acme.yaml'),
+        moduleYaml(m),
+      );
+      const { problems } = await loadOntology(dir);
+      expect(problems).toEqual([]);
+    },
+  );
 });
 
 describe('moduleYaml', () => {
   it('parses back to the same module and is stable', () => {
-    const m = moduleFromProposal(
+    const { module: m } = moduleFromProposal(
       proposal(),
-      { finding: 'keep', component: 'keep', waiver: 'drop', issue: 'drop' },
+      KEEP,
       'acme',
       null,
+      known(),
     );
     const text = moduleYaml(m);
     expect(moduleYaml(m)).toBe(text);

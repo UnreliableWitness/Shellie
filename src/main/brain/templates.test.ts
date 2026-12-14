@@ -468,12 +468,22 @@ describe('templates v18: the /ontology skill', () => {
     expect(skill).toContain('copied from that page as it stands');
     expect(skill).toContain('sameAs');
     expect(skill).toContain('"format": 1');
+    expect(skill).toContain(
+      'needs a `list` that is none of the keys Shellie owns',
+    );
+    expect(skill).toContain('Use only the keys shown');
+    expect(skill).toContain('names no person');
+    expect(skill).toContain('is the time you write it');
+    expect(skill).not.toContain('"incoming": []');
+    expect(skill).toContain(
+      'Keep every key, record and relation the page already has',
+    );
     for (const icon of ['shield-check', 'dashed-square', 'check-square'])
       expect(skill).toContain(icon);
   });
   it('apply edits only front matter, guesses nothing and ends with UNSURE', () => {
     expect(skill).toContain(
-      'Edit the front matter of each listed page and nothing else',
+      'Edit only the front matter of the listed pages, plus the one `log.md` line',
     );
     expect(skill).toContain('Change no prose');
     expect(skill).toContain(

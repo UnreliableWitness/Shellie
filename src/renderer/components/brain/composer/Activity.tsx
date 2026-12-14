@@ -259,7 +259,7 @@ function ActivityLine({
       );
       return;
     }
-    // An ontology job is queued by Shellie from its own state; there is nothing to run again from here yet.
+    // No Try again is offered for an ontology job yet; this only narrows the kind.
     if (kind === 'ontology') return;
     void tryInvoke(
       () =>
@@ -357,11 +357,14 @@ function ActivityLine({
           Stop
         </button>
       )}
-      {(failed || stopped) && job && !isBookJob(job) && (
-        <button type="button" className="btn btn-sm" onClick={retry}>
-          Try again
-        </button>
-      )}
+      {(failed || stopped) &&
+        job &&
+        !isBookJob(job) &&
+        job.kind !== 'ontology' && (
+          <button type="button" className="btn btn-sm" onClick={retry}>
+            Try again
+          </button>
+        )}
       {!job && source && (
         <button
           type="button"

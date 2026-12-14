@@ -488,6 +488,25 @@ describe('Activity', () => {
     expect(runs(a)).toEqual([]);
   });
 
+  it('offers no Try again on a failed ontology job', () => {
+    installFakeApi();
+    show(
+      brainView({
+        jobs: [
+          brainJob({
+            id: 'o',
+            kind: 'ontology',
+            source: null,
+            status: 'failed',
+            error: 'it broke',
+          }),
+        ],
+      }),
+    );
+    expect(screen.getByText('it broke')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
   it('says so when nothing happened yet', () => {
     installFakeApi();
     show(brainView({ jobs: [] }));
