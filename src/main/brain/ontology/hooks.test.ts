@@ -284,17 +284,25 @@ describe('a propose run', () => {
     expect(await stashes()).toEqual([]);
   });
 
-  it('a new invalid proposal is removed with its log line, with no copy kept', async () => {
+  it('a new invalid proposal is removed with no copy; the log is put back, its lines set aside', async () => {
     const log = await read('log.md');
     const h = make();
+    const changed = `${log}\n- a person's line\n- ontology proposal\n`;
     const error = await run(h, proposeJob(), async () => {
       await write(PROPOSAL_FILE, '{"format": 1');
-      await write('log.md', `${log}\n- ontology proposal\n`);
+      // A person adds a line while the run goes; the agent adds its own.
+      await write('log.md', changed);
     });
-    expect(await read('log.md')).toBe(log);
     expect(error).toBe('The proposal is not valid JSON.');
+    expect(await read('log.md')).toBe(log);
     expect(await exists(PROPOSAL_FILE)).toBe(false);
-    expect(await stashes()).toEqual([]);
+    expect(await status()).toBe('');
+    // The log's bytes, both lines, are in the one stash entry; the proposal is not.
+    expect(await stashes()).toHaveLength(1);
+    expect(await git.run(dir, ['show', 'stash@{0}:log.md'])).toBe(changed);
+    await expect(
+      git.run(dir, ['show', `stash@{0}^3:${PROPOSAL_FILE}`]),
+    ).rejects.toThrow();
   });
 
   it('when its commit fails, the record is put back as it was', async () => {

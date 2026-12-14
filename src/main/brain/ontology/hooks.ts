@@ -170,19 +170,6 @@ async function touchedPaths(git: Git, s: Snapshot): Promise<Touched> {
   return { paths: touched.sort(), dirtyNow, created };
 }
 
-/** Whether the run only added to the end of the file: its bytes now start with those before it (or HEAD's). */
-async function onlyAdded(git: Git, s: Snapshot, rel: string): Promise<boolean> {
-  const now = await readOrNull(absPath(s.dir, rel));
-  const before = s.dirty.has(rel)
-    ? (s.dirty.get(rel) ?? null)
-    : await git.run(s.dir, ['show', `HEAD:${rel}`]).then(
-        (t) => Buffer.from(t, 'utf8'),
-        () => null,
-      );
-  if (now === null) return before === null;
-  return before !== null && now.subarray(0, before.length).equals(before);
-}
-
 /** Writes the bytes back, or removes the file when there were none. */
 async function putBytes(file: string, bytes: Buffer | null) {
   if (bytes === null) await fs.rm(file, { force: true });
@@ -376,17 +363,9 @@ export function createOntologyHooks(d: {
     }
     const read = await readProposal(s.dir);
     if (read.status === 'invalid') {
-      // The proposal is purely the agent's output: put back with no copy kept. So is the log when the run only
-      // added to it; any other change to it is set aside like the rest.
-      await restore(
-        d.git,
-        s,
-        touched,
-        new Set([
-          PROPOSAL_FILE,
-          ...((await onlyAdded(d.git, s, LOG)) ? [LOG] : []),
-        ]),
-      );
+      // The proposal is purely the agent's output: put back with no copy kept. The log, like the rest, is set aside
+      // first (a person may have added to it meanwhile).
+      await restore(d.git, s, touched, new Set([PROPOSAL_FILE]));
       throw new Error(read.detail);
     }
     // Nothing found to add: nothing is shown.
