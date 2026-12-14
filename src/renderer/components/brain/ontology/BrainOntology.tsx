@@ -85,6 +85,22 @@ export function answerWords(map: OntologyMap, q: OntologyQuestion): string {
     : `${q.failing} of ${q.total} ${what}`;
 }
 
+/**
+ * Where the map's scroll area goes so a box (`top`, `height` in its content) is in view: unchanged when it already is,
+ * else its bottom just in view, its top first when it is taller than the view; 16px of room around it.
+ */
+export function scrollToShow(
+  top: number,
+  height: number,
+  scrollTop: number,
+  view: number,
+): number {
+  const room = 16;
+  if (top >= scrollTop && top + height <= scrollTop + view) return scrollTop;
+  const bottomIn = top + height + room - view;
+  return Math.max(0, Math.min(top - room, bottomIn));
+}
+
 /** The state still fits the map (after a new read): a kind gone or empty is left, a question gone is let go. */
 function settle(map: OntologyMap, s: State): State {
   let next = s;
@@ -183,6 +199,19 @@ export function BrainOntology({
   }, []);
 
   const review = !!map && map.proposal !== null && map.proposalInvalid === null;
+  // A proposal newly on the map (on opening the tab, or arriving while it is open) starts as the mock's first state:
+  // the map of kinds, its first candidate selected and its frame scrolled into view.
+  const proposalAt = review ? map.proposal!.at : null;
+  const seenProposal = useRef<string | null>(null);
+  if (proposalAt !== seenProposal.current) {
+    seenProposal.current = proposalAt;
+    if (proposalAt !== null) {
+      if (current !== START) {
+        current = START;
+        setState(START);
+      }
+    }
+  }
   const decisions = useMemo(() => {
     if (!map || !review) return {};
     const mine = choices.at === map.proposal!.at ? choices.by : {};
@@ -223,6 +252,32 @@ export function BrainOntology({
     current = { ...current, selected: null };
     setState(current);
   }
+
+  // Until the person picks a card, the proposed frame is kept in view: the layout changes once the map's width is
+  // measured and the details bar takes its height, so this runs again then, after the browser has laid it out.
+  const keepProposalInView =
+    proposalAt !== null && current.selected === null && current.inside === null;
+  useEffect(() => {
+    if (!keepProposalInView || !layout) return;
+    const frame = layout.frames.find((f) => f.dashed);
+    if (!frame) return;
+    const raf = requestAnimationFrame(() => {
+      const canvas = canvasRef.current;
+      const scroller = canvas?.parentElement;
+      if (!canvas || !scroller) return;
+      const canvasTop =
+        canvas.getBoundingClientRect().top -
+        scroller.getBoundingClientRect().top +
+        scroller.scrollTop;
+      scroller.scrollTop = scrollToShow(
+        canvasTop + frame.y,
+        frame.h,
+        scroller.scrollTop,
+        scroller.clientHeight,
+      );
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [keepProposalInView, layout]);
 
   useEffect(() => {
     const target = focusNext.current;

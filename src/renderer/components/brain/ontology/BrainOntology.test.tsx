@@ -10,7 +10,7 @@ import {
   type FakeHandlers,
 } from '../../../test-helpers/fakeApi';
 import { sample } from '../../../test-helpers/ontologySample';
-import { BrainOntology } from './BrainOntology';
+import { BrainOntology, scrollToShow } from './BrainOntology';
 import { useOntologyMap } from './useOntologyMap';
 
 function setup(
@@ -272,6 +272,36 @@ describe('BrainOntology, a proposal', () => {
     expect(
       screen.queryByText('icon colour: pages, facts, this brain’s own'),
     ).not.toBeInTheDocument();
+  });
+
+  it('a proposal that arrives while the tab is open replaces the selection with its first candidate', async () => {
+    // In the app `decision` stayed selected when the proposal came: the details bar showed no Keep or Drop.
+    const props = {
+      brainId: 'b1',
+      jobs: [] as BrainJob[],
+      onChanged: vi.fn(),
+      templatesVersion: 18,
+      failed: false,
+      onRetry: vi.fn(),
+      onOpenPage: vi.fn(),
+      onUpdateSkills: vi.fn(),
+    };
+    installFakeApi({});
+    const core = sample();
+    core.kinds = core.kinds.filter((k) => !k.own);
+    core.lines = [];
+    core.questions = [];
+    const { rerender } = render(<BrainOntology {...props} map={core} />);
+    await userEvent.click(card('decision'));
+    expect(card('decision')).toHaveAttribute('aria-pressed', 'true');
+    const m = proposal();
+    rerender(<BrainOntology {...props} map={m} />);
+    const first = m.kinds.find((k) => k.proposed)!.name;
+    expect(card(first)).toHaveAttribute('aria-pressed', 'true');
+    expect(card('decision')).toHaveAttribute('aria-pressed', 'false');
+    expect(details()).toHaveTextContent('Shellie found:');
+    expect(choice('Keep')).toBeInTheDocument();
+    expect(choice('Drop')).toBeInTheDocument();
   });
 
   it('the details bar shows what Shellie found with Keep and Drop; Same as only with a kind it looks like', async () => {
@@ -719,5 +749,15 @@ describe('useOntologyMap', () => {
     expect(
       fake.calls.filter((c) => c.channel === 'brain:ontology:map'),
     ).toEqual([]);
+  });
+});
+
+describe('scrollToShow', () => {
+  it('leaves a box in view alone, brings one below up to its bottom, and a tall one to its top', () => {
+    expect(scrollToShow(100, 150, 50, 300)).toBe(50);
+    // The proposed frame below a 280px map at 960 × 600: its bottom just in view.
+    expect(scrollToShow(560, 150, 0, 280)).toBe(446);
+    expect(scrollToShow(560, 400, 0, 280)).toBe(544);
+    expect(scrollToShow(0, 100, 300, 280)).toBe(0);
   });
 });
