@@ -1479,6 +1479,58 @@ describe('BrainScreen System', () => {
     );
   });
 
+  it('asks for the map only when the brain has Azure overviews', async () => {
+    const a = setup(brainView(), {
+      'brain:azure:status': status([]),
+      'brain:azure:map': map,
+    });
+    render(<BrainScreen brainId="b1" />);
+    await waitFor(() => expect(names(a)).toContain('brain:azure:status'));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(names(a)).not.toContain('brain:azure:map');
+  });
+
+  it('a page that names a resource has a Runs on chip that opens the map on it', async () => {
+    const a = setup(brainView(), {
+      'brain:azure:status': status(['dev']),
+      'brain:azure:map': map,
+      'brain:pages': () => [page('wiki/secrets.md', 'Secrets')],
+      'brain:read': () => ({ text: '---\ntitle: Secrets\n---\n\nBody.\n' }),
+    });
+    // The route's resource reaches the screen as a prop, as App passes it.
+    function Routed() {
+      const route = useStore((st) => st.screen);
+      return (
+        <BrainScreen
+          brainId="b1"
+          open={{ path: 'wiki/secrets.md', n: 1 }}
+          focus={route.kind === 'brain' ? route.focus : undefined}
+          resource={route.kind === 'brain' ? route.resource : undefined}
+        />
+      );
+    }
+    render(<Routed />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'kv-orders-dev' }),
+    );
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain',
+      brainId: 'b1',
+      focus: 'system',
+      resource: 'dev/vaults-kv-orders-dev',
+    });
+    const card = await screen.findByRole('button', {
+      name: /^kv-orders-dev\b/,
+    });
+    expect(card).toHaveAttribute('aria-pressed', 'true');
+    expect(a.tracked).toContainEqual(
+      expect.objectContaining({
+        name: 'brain.screen.action',
+        props: { action: 'system-from-page' },
+      }),
+    );
+  });
+
   it('a route to System on a brain never read shows the one line and goes to Sources › Azure', async () => {
     setup(brainView(), {
       'brain:azure:status': status([]),

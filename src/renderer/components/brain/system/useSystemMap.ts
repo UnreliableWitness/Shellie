@@ -5,9 +5,12 @@ import { useBrainChanged } from '../../../hooks/useBrains';
 
 /**
  * What the System map draws, asked on mount and again when this brain changes. A failed ask keeps the map shown
- * before it and sets `failed`; `null` is still loading.
+ * before it and sets `failed`; `null` is still loading. While `enabled` is false nothing is asked.
  */
-export function useSystemMap(brainId: string): {
+export function useSystemMap(
+  brainId: string,
+  enabled = true,
+): {
   map: SystemMap | null;
   failed: boolean;
   reload: () => void;
@@ -39,12 +42,15 @@ export function useSystemMap(brainId: string): {
   }, [brainId]);
 
   useEffect(() => {
+    if (!enabled) return;
     load();
     return () => {
       asked.current++;
     };
-  }, [load]);
-  useBrainChanged(brainId, load);
+  }, [load, enabled]);
+  useBrainChanged(brainId, () => {
+    if (enabled) load();
+  });
 
   const mine = got?.brainId === brainId ? got : null;
   return {

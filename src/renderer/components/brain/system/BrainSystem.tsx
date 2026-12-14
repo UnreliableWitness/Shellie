@@ -9,7 +9,9 @@ import { local } from '../../../localStorage';
 import { HelpTip } from '../../ui';
 import { Failed, Loading } from '../../ui/LoadState';
 import { trackBrain } from '../brainActions';
+import { KindIcon } from './KindIcon';
 import { SystemDetails, type SystemSubject } from './SystemDetails';
+import { lastSystemEnv, SYSTEM_ENV_KEY } from './runsOn';
 import { kindCount, kindOf } from './systemKinds';
 import {
   groupId,
@@ -18,9 +20,7 @@ import {
   type MapArrow,
   type MapCard,
 } from './systemLayout';
-import { useSystemMap } from './useSystemMap';
 
-const ENV_KEY = (brainId: string) => `shellie.brain.system.env.${brainId}`;
 /** The map's width before the first measure (and in tests, where nothing is measured). */
 const FALLBACK_WIDTH = 960;
 const HELP =
@@ -43,14 +43,6 @@ type State = {
 
 const OVERVIEW: Level = { group: null, resource: null };
 
-function remembered(brainId: string): string | null {
-  try {
-    return local()?.getItem(ENV_KEY(brainId)) ?? null;
-  } catch {
-    return null;
-  }
-}
-
 /** Where the view opens: on the asked resource, selected in its group; else the remembered environment, else the first. */
 function initialState(
   map: SystemMap,
@@ -68,7 +60,7 @@ function initialState(
         expanded: empty,
       };
   }
-  const last = remembered(brainId);
+  const last = lastSystemEnv(brainId);
   const env =
     map.environments.find((e) => e.slug === last) ?? map.environments[0];
   return { env: env.slug, level: OVERVIEW, selected: null, expanded: empty };
@@ -133,6 +125,9 @@ function useWidth() {
  */
 export function BrainSystem({
   brainId,
+  map,
+  failed,
+  onRetry,
   pages,
   resource,
   onOpenPage,
@@ -140,6 +135,10 @@ export function BrainSystem({
   onOpenAzure,
 }: {
   brainId: string;
+  /** The map, loaded by the screen (`useSystemMap`); null while loading. */
+  map: SystemMap | null;
+  failed: boolean;
+  onRetry: () => void;
   pages: BrainPageRow[];
   /** A resource key to open on, selected in its group. */
   resource: string | undefined;
@@ -147,7 +146,6 @@ export function BrainSystem({
   onOpenSource: (path: string) => void;
   onOpenAzure: () => void;
 }) {
-  const { map, failed, reload } = useSystemMap(brainId);
   const [state, setState] = useState<State | null>(null);
   const { ref: mapRef, width } = useWidth();
   const titles = useMemo(
@@ -172,7 +170,7 @@ export function BrainSystem({
   useEffect(() => {
     if (!env) return;
     try {
-      local()?.setItem(ENV_KEY(brainId), env.slug);
+      local()?.setItem(SYSTEM_ENV_KEY(brainId), env.slug);
     } catch {
       // A convenience: the first environment opens next time.
     }
@@ -211,7 +209,7 @@ export function BrainSystem({
 
   if (!map)
     return failed ? (
-      <Failed what="The System map could not be read." onRetry={reload} />
+      <Failed what="The System map could not be read." onRetry={onRetry} />
     ) : (
       <Loading />
     );
@@ -412,15 +410,11 @@ export function BrainSystem({
                   }
                 }}
               >
-                <svg
-                  aria-hidden="true"
-                  width="28"
-                  height="28"
-                  viewBox="0 0 24 24"
+                <KindIcon
+                  path={family.icon}
+                  size={28}
                   className="brain-system-icon"
-                >
-                  <path d={family.icon} />
-                </svg>
+                />
                 <span className="brain-system-card-text">
                   <b>{c.name}</b>{' '}
                   <span className="brain-system-card-sub">{c.sub}</span>

@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -186,7 +187,7 @@ function setup({
   const onOpenSource = vi.fn();
   const onOpenAzure = vi.fn();
   const view = render(
-    <BrainSystem
+    <WithMap
       brainId="b1"
       pages={PAGES}
       resource={resource}
@@ -215,6 +216,14 @@ async function openOrdersGroup() {
 beforeEach(() => {
   localStorage.clear();
 });
+
+/** What the Brain screen does: loads the map once and hands it down. */
+function WithMap(
+  props: Omit<ComponentProps<typeof BrainSystem>, 'map' | 'failed' | 'onRetry'>,
+) {
+  const { map, failed, reload } = useSystemMap(props.brainId);
+  return <BrainSystem {...props} map={map} failed={failed} onRetry={reload} />;
+}
 
 describe('BrainSystem', () => {
   it('opens on the overview of the first environment, with one switch button per environment', async () => {
@@ -507,6 +516,21 @@ describe('useSystemMap', () => {
     act(() => fake.emit('brain:changed', { brainId: 'b1' }));
     await act(() => vi.advanceTimersByTimeAsync(1000));
     await waitFor(() => expect(n).toBe(2));
+  });
+
+  it('asks for nothing while it is not enabled, and asks once it is', async () => {
+    const fake = installFakeApi({ 'brain:azure:map': () => sample() });
+    function Off({ on }: { on: boolean }) {
+      const { map } = useSystemMap('b1', on);
+      return <span>{map ? 'loaded' : 'none'}</span>;
+    }
+    const { rerender } = render(<Off on={false} />);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fake.calls.filter((c) => c.channel === 'brain:azure:map')).toEqual(
+      [],
+    );
+    rerender(<Off on />);
+    expect(await screen.findByText('loaded')).toBeInTheDocument();
   });
 
   it('says when the map could not be read', async () => {

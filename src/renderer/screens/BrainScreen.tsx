@@ -41,6 +41,12 @@ import type {
 } from '../components/brain/sources/sourcesModel';
 import { useBrainConflicts } from '../components/brain/settle/useBrainConflicts';
 import { BrainSystem } from '../components/brain/system/BrainSystem';
+import {
+  lastSystemEnv,
+  resourceKeyFor,
+  runsOnOf,
+} from '../components/brain/system/runsOn';
+import { useSystemMap } from '../components/brain/system/useSystemMap';
 import { badgeCount } from '../components/brain/waiting';
 import { PageHeader, PopupMenu } from '../components/ui';
 import { Failed, Loading, Stale } from '../components/ui/LoadState';
@@ -186,6 +192,8 @@ export function BrainScreen({
   const pages = useBrainPages(brainId);
   const { conflicts } = useBrainConflicts(brainId);
   const hasAzureMap = useHasAzureMap(brainId);
+  // The map serves the System view and the "Runs on" chips in Read: asked only for a brain Azure was read for.
+  const systemMap = useSystemMap(brainId, hasAzureMap || view === 'system');
   // The Settle view, shown in place of Add: at one conflict (target) or its list (null).
   const [settle, setSettle] = useState<{ target: string | null } | null>(null);
   // Open again while a share waits on its sync, so leaving the page does not lose it.
@@ -257,6 +265,17 @@ export function BrainScreen({
   const openPage = (path: string) => {
     choose('read');
     setOpenRequest((r) => ({ path, n: (r?.n ?? 0) + 1 }));
+  };
+  // A page's resource chip: the System view, on that resource in the environment last shown when it has one of that name.
+  const openResource = (name: string) => {
+    const key =
+      systemMap.map &&
+      resourceKeyFor(systemMap.map, name, lastSystemEnv(brainId));
+    if (!key) return;
+    trackBrain('system-from-page');
+    setSettle(null);
+    setView('system');
+    go({ kind: 'brain', brainId, focus: 'system', resource: key });
   };
   const closeTerminal = async (id: string) => {
     trackBrain('close-terminal');
@@ -614,6 +633,10 @@ export function BrainScreen({
             skillsReady={picturesReady(brain)}
             canWrite={writeReady(brain)}
             shared={brain.sharing !== null}
+            runsOn={
+              systemMap.map ? (p) => runsOnOf(systemMap.map!, p) : undefined
+            }
+            onOpenResource={openResource}
             conflicts={conflicts.open}
             onSettle={(id) => openSettle(id, 'read')}
             onExplore={() => {
@@ -695,6 +718,9 @@ export function BrainScreen({
           <div className="brain-view brain-view-system">
             <BrainSystem
               brainId={brain.id}
+              map={systemMap.map}
+              failed={systemMap.failed}
+              onRetry={systemMap.reload}
               pages={pages.rows}
               resource={resource}
               onOpenPage={openPage}

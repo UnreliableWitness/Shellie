@@ -17,6 +17,9 @@ import { PageTags } from './PageCards';
 import { PageRail, type RailHeading } from './PageRail';
 import { folderOf, shortDay, sourceLabel } from './recent';
 import { SourceBar } from './SourceBar';
+import { KindIcon } from './system/KindIcon';
+import type { RunsOn } from './system/runsOn';
+import { kindOf } from './system/systemKinds';
 import {
   MIRROR_PICTURES,
   pictureGaps,
@@ -28,6 +31,8 @@ import { usePageMedia } from './usePageMedia';
 import { VerifiedBar } from './VerifiedBar';
 import { stripFrontmatter } from '../../../shared/readParts';
 
+/** Resources shown as chips under a page's title; the rest are counted. */
+const MAX_RUNS_ON = 6;
 const NOTHING_SHOWN: ReadonlySet<string> = new Set();
 
 /**
@@ -52,6 +57,8 @@ export function BrainPage({
   jobs = [],
   skillsReady = true,
   shared = false,
+  runsOn = [],
+  onOpenResource,
 }: {
   brainId: string;
   path: string;
@@ -73,6 +80,9 @@ export function BrainPage({
   skillsReady?: boolean;
   /** The brain is shared (Remove warns that the server keeps the file). */
   shared?: boolean;
+  /** The resources of the System map this page names; each is a chip that opens the map on it. */
+  runsOn?: RunsOn[];
+  onOpenResource?: (name: string) => void;
 }) {
   const notify = useStore((s) => s.notify);
   const { asset, openFile, view, onBodyClick, lightbox } =
@@ -253,6 +263,31 @@ export function BrainPage({
           <h2>{row.title}</h2>
           {row.summary && <p className="brain-page-lead">{row.summary}</p>}
           <PageTags row={row} />
+          {runsOn.length > 0 && onOpenResource && (
+            <div className="brain-chips">
+              <span className="muted small">Runs on</span>
+              {runsOn.slice(0, MAX_RUNS_ON).map((r) => (
+                <button
+                  key={r.name}
+                  type="button"
+                  className="tag tag-muted brain-chip brain-runs-on"
+                  onClick={() => onOpenResource(r.name)}
+                >
+                  <KindIcon
+                    path={kindOf(r.kindKey).icon}
+                    size={14}
+                    className="brain-runs-on-icon"
+                  />
+                  {r.name}
+                </button>
+              ))}
+              {runsOn.length > MAX_RUNS_ON && (
+                <span className="muted small">
+                  and {runsOn.length - MAX_RUNS_ON} more
+                </span>
+              )}
+            </div>
+          )}
           {!rail && row.sources.length > 0 && (
             <div className="brain-chips">
               <span className="muted small">Sources</span>
