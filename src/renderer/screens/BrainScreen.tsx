@@ -1,6 +1,12 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { TerminalDef } from '../../shared/types';
-import { brainTaskId, picturesReady, writeReady } from '../../shared/brain';
+import {
+  azureReady,
+  brainTaskId,
+  picturesReady,
+  writeReady,
+} from '../../shared/brain';
+import { problemWords } from '../../shared/brainAzure';
 import { api, tryInvoke } from '../api';
 import { BrainAsk } from '../components/brain/BrainAsk';
 import { BrainAdd } from '../components/brain/BrainAdd';
@@ -11,9 +17,20 @@ import { BrainHistory } from '../components/brain/history/BrainHistory';
 import { useBrainActivity } from '../components/brain/history/useBrainActivity';
 import { ShareDialog, shareWaiting } from '../components/brain/ShareDialog';
 import { SharedStatus } from '../components/brain/SharedStatus';
-import { trackBrain, trackSettleOpen } from '../components/brain/brainActions';
+import {
+  refreshWiki,
+  trackBrain,
+  trackSettleOpen,
+} from '../components/brain/brainActions';
+import { captureWaiting } from '../components/brain/composer/Activity';
+import { activityRows } from '../components/brain/composer/activityRows';
 import { useBrainPages } from '../components/brain/BrainWiki';
 import { SettleView } from '../components/brain/settle/SettleView';
+import { BrainSources } from '../components/brain/sources/BrainSources';
+import type {
+  SourceAction,
+  SourceId,
+} from '../components/brain/sources/sourcesModel';
 import { useBrainConflicts } from '../components/brain/settle/useBrainConflicts';
 import { badgeCount } from '../components/brain/waiting';
 import { PageHeader, PopupMenu } from '../components/ui';
@@ -26,10 +43,10 @@ import { useContributeCommands } from '../commands/registry';
 import type { Command } from '../commands/types';
 import { brainAskKey } from '../../shared/askProgress';
 import { askOwner } from '../../shared/brainAsk';
-import { useStore } from '../store';
+import { useStore, type Screen } from '../store';
 
-type View = 'read' | 'ask' | 'add' | 'explore' | 'history';
-type Focus = 'ask' | 'wiki' | 'drop' | 'explore';
+type View = 'read' | 'ask' | 'add' | 'explore' | 'history' | 'sources';
+type Focus = 'ask' | 'wiki' | 'drop' | 'explore' | 'sources';
 
 // The sky and three.js load when Explore is first chosen, not with the brain page.
 const BrainSky = lazy(() =>
@@ -62,6 +79,7 @@ function useLastOpened(brainId: string): string | null {
  */
 function initialView(brainId: string, focus?: Focus): View {
   if (focus === 'explore') return 'explore';
+  if (focus === 'sources') return 'sources';
   if (focus === 'ask') return 'ask';
   if (focus === 'wiki') return 'read';
   if (focus === 'drop') return 'add';
@@ -76,10 +94,13 @@ function initialView(brainId: string, focus?: Focus): View {
 export function BrainScreen({
   brainId,
   focus,
+  source,
   open,
 }: {
   brainId: string;
   focus?: Focus;
+  /** With `focus: 'sources'`: the source the Sources view selects on open. */
+  source?: SourceId;
   /** A page, long read or letter the route asks the Read view to open; another `n` opens it again. */
   open?: { path: string; n: number };
 }) {
@@ -178,7 +199,8 @@ export function BrainScreen({
       activity.markSeen();
       return;
     }
-    if (next === 'explore') return;
+    // Like Explore, Sources is never the remembered view.
+    if (next === 'explore' || next === 'sources') return;
     try {
       local()?.setItem(VIEW(brain.id), next);
     } catch {
@@ -196,11 +218,96 @@ export function BrainScreen({
   };
   const openSettle = (
     target: string | null,
-    from: 'add' | 'health' | 'read',
+    from: 'add' | 'health' | 'read' | 'sources',
   ) => {
     trackSettleOpen(from);
     setSettle({ target });
     choose('add');
+  };
+  const openBrainSettings = () =>
+    go({
+      kind: 'settings',
+      scope: 'project',
+      connectionId: brain.connectionId,
+      section: 'project-brains',
+    });
+  /** Dreams and Bots show the active project: this brain's project is made the active one first. */
+  const openForProject = (screen: Screen) => {
+    const store = useStore.getState();
+    if (store.connectionId !== brain.connectionId)
+      store.setConnectionId(brain.connectionId);
+    go(screen);
+  };
+  /** The Azure read of Refresh all: only when environments are chosen, Azure CLI is signed in and no read runs. */
+  const readAzure = async () => {
+    const status = await tryInvoke(
+      () => api().invoke('brain:azure:status', brain.id, false),
+      notify,
+      'The Azure environments could not be read.',
+    );
+    if (
+      !status ||
+      status.config.environments.length === 0 ||
+      status.az !== 'ok' ||
+      status.reading !== null
+    )
+      return;
+    const r = await tryInvoke(
+      () => api().invoke('brain:azure:read', brain.id),
+      notify,
+      'The Azure read did not start.',
+    );
+    if (r && !r.ok && r.problem)
+      notify(
+        'error',
+        `The Azure read did not get through: ${problemWords(r.problem)}.`,
+      );
+  };
+  /** Refresh all: the wiki refresh, the sync with colleagues and the Azure read together; never an agent job. */
+  const refreshAll = async () => {
+    trackBrain('sources-refresh-all');
+    const steps: Promise<unknown>[] = [];
+    if (brain.wiki) steps.push(refreshWiki(brain.id, notify));
+    if (brain.sharing)
+      steps.push(
+        tryInvoke(() => api().invoke('brain:syncNow', brain.id), notify),
+      );
+    if (azureReady(brain) && !brain.archived) steps.push(readAzure());
+    await Promise.allSettled(steps);
+  };
+  const sourceAction = async (action: SourceAction, row: SourceId) => {
+    if (action === 'none') return;
+    trackBrain('sources-action', { step: action, source: row });
+    switch (action) {
+      case 'refresh-wiki':
+        return refreshWiki(brain.id, notify);
+      case 'capture':
+        return captureWaiting(
+          brain.id,
+          activityRows(
+            brain.jobs,
+            pages.sources,
+            brain.health?.queuePaused ?? null,
+            conflicts.answers,
+          ),
+          notify,
+        );
+      case 'add-files':
+        setSettle(null);
+        return choose('add');
+      case 'open-dreams':
+        return openForProject({ kind: 'dreams' });
+      case 'open-bots':
+        return openForProject({ kind: 'bots' });
+      case 'sync':
+        await tryInvoke(() => api().invoke('brain:syncNow', brain.id), notify);
+        return;
+      case 'open-settle':
+        return openSettle(null, 'sources');
+      case 'update-skills':
+      case 'open-settings':
+        return openBrainSettings();
+    }
   };
   const waiting =
     badgeCount(pages.sources, brain.jobs, conflicts.answers) +
@@ -292,6 +399,18 @@ export function BrainScreen({
               >
                 History
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === 'sources'}
+                className={view === 'sources' ? 'is-on' : undefined}
+                onClick={() => {
+                  setSettle(null);
+                  choose('sources');
+                }}
+              >
+                Sources
+              </button>
             </div>
           </>
         }
@@ -363,12 +482,7 @@ export function BrainScreen({
                 className="menu-item"
                 onClick={() => {
                   setMenuOpen(false);
-                  go({
-                    kind: 'settings',
-                    scope: 'project',
-                    connectionId: brain.connectionId,
-                    section: 'project-brains',
-                  });
+                  openBrainSettings();
                 }}
               >
                 Brain settings
@@ -493,6 +607,19 @@ export function BrainScreen({
                   notify,
                 );
               }}
+            />
+          </div>
+        )}
+        {view === 'sources' && (
+          <div className="brain-view brain-view-sources">
+            <BrainSources
+              brain={brain}
+              lessonPages={pages.rows.filter((r) => r.type === 'lesson').length}
+              conflicts={conflicts.open.length}
+              active
+              initial={source}
+              onAction={sourceAction}
+              onRefreshAll={refreshAll}
             />
           </div>
         )}

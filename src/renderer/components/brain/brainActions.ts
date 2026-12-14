@@ -62,11 +62,15 @@ export type BrainAction =
   | 'sync'
   | 'help'
   | 'option'
-  /** The Read or Add view chosen. */
+  /** The Read, Add, Explore, History or Sources view chosen. */
   | 'view-read'
   | 'view-add'
   | 'view-explore'
   | 'view-history'
+  | 'view-sources'
+  /** The Sources page: Refresh all, and a step of a source's panel (with `step` and `source`, fixed ids). */
+  | 'sources-refresh-all'
+  | 'sources-action'
   /** Pictures: a re-evaluation queued (source panel or Health), a drop accepted with Fine, I know. */
   | 'reevaluate'
   | 'accept-drop'
@@ -169,7 +173,7 @@ export const trackSettle = (p: {
 }) => track('brain.screen.action', { action: 'settle', ...p });
 
 /** Where the Settle view was opened from. */
-export const trackSettleOpen = (from: 'add' | 'health' | 'read') =>
+export const trackSettleOpen = (from: 'add' | 'health' | 'read' | 'sources') =>
   track('brain.screen.action', { action: 'settle-open', from });
 
 /** A long read or a letter opened in the reader. */

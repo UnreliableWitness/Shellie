@@ -130,7 +130,8 @@ export function BrainSources({
     return { rows: sourceRows(input), tiles: tiles(input), now: input.now };
   }, [inputs, brain, lessonPages, conflicts]);
 
-  // The selection is kept by id (and per brain) across refetches; chosen once, when the rows first arrive.
+  // The selection is kept by id (and per brain) across refetches; chosen once, when the rows first arrive: the row a
+  // link asked for, else the first that needs you, else the first.
   const [picked, setPicked] = useState<{
     brainId: string;
     id: SourceId;
@@ -141,7 +142,7 @@ export function BrainSources({
     const id =
       picked?.brainId === brain.id
         ? picked.id
-        : (rows.find(needsYou)?.id ?? initial ?? rows[0].id);
+        : (initial ?? rows.find(needsYou)?.id ?? rows[0].id);
     if (picked?.brainId !== brain.id) setPicked({ brainId: brain.id, id });
     selected = rows.find((r) => r.id === id) ?? rows[0];
   }
