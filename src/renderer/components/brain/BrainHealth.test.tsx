@@ -273,4 +273,58 @@ describe('BrainHealth', () => {
       within(needs).getByRole('button', { name: /^Capture/ }),
     ).toBeInTheDocument();
   });
+
+  describe('ontology findings', () => {
+    const onto = (page: string, detail: string): BrainFinding => ({
+      kind: 'ontology',
+      page,
+      detail,
+      at,
+    });
+    const withOntology = (found: BrainFinding[], version = 18): BrainView => {
+      const b = brainWith();
+      b.templatesVersion = version;
+      b.health = { ...b.health!, ontology: found };
+      return b;
+    };
+    const three = [
+      onto('wiki/a.md', 'no type called "x"'),
+      onto('wiki/a.md', 'f1: missing text'),
+      onto('ontology/core.yaml', 'a name is defined twice'),
+    ];
+
+    it('shows its own section with a row per page and the details under it, and opens the page on a click', async () => {
+      installFakeApi({});
+      const onOpen = vi.fn();
+      render(<BrainHealth brain={withOntology(three)} onOpen={onOpen} />);
+      expect(
+        within(health()).getByText("Doesn't fit the ontology · 3"),
+      ).toBeInTheDocument();
+      const list = within(health()).getByRole('list', {
+        name: "Health: doesn't fit the ontology",
+      });
+      expect(list).toHaveTextContent('f1: missing text');
+      expect(list).toHaveTextContent('a name is defined twice');
+      expect(within(health()).queryByText(/Needs you/)).not.toBeInTheDocument();
+      await userEvent.click(
+        within(list).getByRole('button', { name: 'Open wiki/a.md' }),
+      );
+      expect(onOpen).toHaveBeenCalledWith('wiki/a.md');
+      expect(
+        within(list).getAllByRole('button', { name: /^Open / }),
+      ).toHaveLength(2);
+    });
+
+    it('shows no section when there are none', () => {
+      installFakeApi({});
+      render(<BrainHealth brain={withOntology([])} />);
+      expect(health()).not.toHaveTextContent("Doesn't fit the ontology");
+    });
+
+    it('shows no section on a brain below templates 18', () => {
+      installFakeApi({});
+      render(<BrainHealth brain={withOntology(three, 17)} />);
+      expect(health()).not.toHaveTextContent("Doesn't fit the ontology");
+    });
+  });
 });

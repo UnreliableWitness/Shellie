@@ -54,6 +54,42 @@ describe('citedSources', () => {
   });
 });
 
+describe('checkBrain ontology findings', () => {
+  it('makes one ontology finding per issue, the record in front of its detail', async () => {
+    const out = await checkBrain(
+      {
+        brainDir: os.tmpdir(),
+        pages: [],
+        sources: [],
+        indexMd: null,
+        ontology: {
+          issues: [
+            { page: 'wiki/a.md', record: null, detail: 'no such type' },
+            { page: 'wiki/a.md', record: 'f1', detail: 'missing text' },
+          ],
+          counts: {},
+          answers: {},
+        },
+      },
+      new Date('2026-11-04T10:00:00Z'),
+    );
+    expect(out).toEqual([
+      {
+        kind: 'ontology',
+        page: 'wiki/a.md',
+        detail: 'no such type',
+        at: '2026-11-04T10:00:00.000Z',
+      },
+      {
+        kind: 'ontology',
+        page: 'wiki/a.md',
+        detail: 'f1: missing text',
+        at: '2026-11-04T10:00:00.000Z',
+      },
+    ]);
+  });
+});
+
 describe('checkBrain', () => {
   let dir: string;
   const now = new Date('2026-11-04T10:00:00Z');

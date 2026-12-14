@@ -273,6 +273,7 @@ export const BrainFindingSchema = z.object({
     'scope-change',
     'frontmatter',
     'picture',
+    'ontology',
   ]),
   page: z.string(),
   detail: z.string(),
@@ -586,6 +587,8 @@ export type BrainHealth = {
   stateError: string | null;
   /** Shellie's own findings (computed now), then the lint's from state (`contradiction`, `scope-change`). */
   findings: BrainFinding[];
+  /** Where the pages and modules do not fit the ontology (kind `ontology`): report only, apart from `findings`. */
+  ontology: BrainFinding[];
   /** Pages under wiki/. */
   pages: number;
   uncaptured: number;

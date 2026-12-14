@@ -74,6 +74,7 @@ export const brainView = (over: Partial<BrainView> = {}): BrainView => ({
         at: '2026-11-02T10:00:00.000Z',
       },
     ],
+    ontology: [],
     pages: 7,
     uncaptured: 3,
     mirrorPages: 12,

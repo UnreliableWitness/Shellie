@@ -3,12 +3,13 @@ import type { BrainFinding, BrainSourceRow } from '../../shared/brain';
 import { isAzureFile } from '../../shared/brainAzure';
 import { dayKey } from '../../shared/time';
 import { pathExists } from '../fsRetry';
+import type { OntologyCheck } from './ontology/validate';
 import { linkTargets, type WikiPage } from './pages';
 import { absPath } from './paths';
 
 /** The finding kinds Shellie computes itself; `/lint` owns the others. */
 export const SHELLIE_FINDING_KINDS: ReadonlySet<BrainFinding['kind']> = new Set(
-  ['broken-link', 'stale', 'uncaptured', 'frontmatter', 'picture'],
+  ['broken-link', 'stale', 'uncaptured', 'frontmatter', 'picture', 'ontology'],
 );
 
 const isUrl = (target: string) => /^[a-z][a-z0-9+.-]*:/i.test(target);
@@ -69,6 +70,8 @@ type CheckInput = {
   indexMd: string | null;
   /** Sources with a capture queued or running: not uncaptured, a job is on it. */
   inFlight?: string[];
+  /** What the brain's ontology found: each issue becomes a finding of kind `ontology`. */
+  ontology?: OntologyCheck;
 };
 
 /**
@@ -76,7 +79,7 @@ type CheckInput = {
  * frontmatter gaps. Contradictions and scope changes stay with /lint.
  */
 export async function checkBrain(
-  { brainDir, pages, sources, indexMd, inFlight = [] }: CheckInput,
+  { brainDir, pages, sources, indexMd, inFlight = [], ontology }: CheckInput,
   now: Date = new Date(),
 ): Promise<BrainFinding[]> {
   const at = now.toISOString();
@@ -175,6 +178,9 @@ export async function checkBrain(
       !isAzureFile(s.path)
     )
       add('uncaptured', s.path, 'not captured yet');
+
+  for (const i of ontology?.issues ?? [])
+    add('ontology', i.page, i.record ? `${i.record}: ${i.detail}` : i.detail);
 
   return out;
 }

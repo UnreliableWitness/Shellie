@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import {
   CONFLICT_KINDS,
   conflictIdOf,
+  ontologyReady,
   picturesReady,
   tidyReady,
   type BrainFinding,
@@ -15,7 +16,7 @@ import { api, tryInvoke } from '../../api';
 import { dateTime } from '../../format';
 import { useStore } from '../../store';
 import { trackBrain } from './brainActions';
-import { findingSentence, tidyCount } from './findingWords';
+import { findingSentence, pageName, tidyCount } from './findingWords';
 import { keeperElsewhere, SHARED_WARNING } from './sharing';
 import { interpreted, picturesJobComing } from './SourcePictures';
 import { plural } from '../../../shared/text';
@@ -217,6 +218,9 @@ export function BrainHealth({
           {findings.length - shown.length} more not shown
         </p>
       )}
+      {ontologyReady(brain) && h.ontology.length > 0 && (
+        <OntologyFindings findings={h.ontology} onOpen={onOpen} />
+      )}
       {h.tidy.setAside.length > 0 && (
         <SetAside brainId={brain.id} findings={h.tidy.setAside} />
       )}
@@ -233,6 +237,61 @@ const PENDING: ReadonlySet<BrainJob['status']> = new Set([
 /** The tidy that is queued, running or paused; null when none is. `jobs` is newest first. */
 const tidyJob = (brain: BrainView): BrainJob | null =>
   brain.jobs.find((j) => j.kind === 'tidy' && PENDING.has(j.status)) ?? null;
+
+/** What does not fit the ontology, apart from Needs you: one row per page (or module file), its details under it. */
+function OntologyFindings({
+  findings,
+  onOpen,
+}: {
+  findings: BrainFinding[];
+  onOpen?: (path: string) => void;
+}) {
+  const byPage = new Map<string, BrainFinding[]>();
+  for (const f of findings)
+    byPage.set(f.page, [...(byPage.get(f.page) ?? []), f]);
+  const pages = [...byPage.entries()];
+  return (
+    <>
+      <h3 id="brain-ontology-h">
+        Doesn&apos;t fit the ontology · {findings.length}
+      </h3>
+      <ul
+        className="list brain-findings"
+        aria-label="Health: doesn't fit the ontology"
+      >
+        {pages.slice(0, MAX_SHOWN).map(([page, found]) => (
+          <li key={page} className="list-row">
+            <div className="grow">
+              {onOpen ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  aria-label={`Open ${page}`}
+                  onClick={() => {
+                    trackBrain('open-page');
+                    onOpen(page);
+                  }}
+                >
+                  {pageName(page)}
+                </button>
+              ) : (
+                <strong className="small">{pageName(page)}</strong>
+              )}
+              <ul className="small">
+                {found.map((f, i) => (
+                  <li key={i}>{f.detail}</li>
+                ))}
+              </ul>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {pages.length > MAX_SHOWN && (
+        <p className="muted small">{pages.length - MAX_SHOWN} more not shown</p>
+      )}
+    </>
+  );
+}
 
 /** A folded list of findings in plain words. */
 function Sentences({
