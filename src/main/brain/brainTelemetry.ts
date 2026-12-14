@@ -2,6 +2,7 @@ import type { BrainJob } from '../../shared/brain';
 import type { AzureReadResult } from '../../shared/brainAzure';
 import type { TelemetryProps } from '../../shared/telemetry';
 import { AdoError } from '../services/AdoClient';
+import { listedPages } from './brainCommits';
 import { NoConnectionError } from './share/join';
 
 /** A size in kB as a coarse bucket, never the exact number. */
@@ -95,12 +96,5 @@ export function ontologyAcceptProps(
 export function ontologyJobProps(j: BrainJob): TelemetryProps | null {
   if (j.kind !== 'ontology' || j.status !== 'done') return null;
   if (j.target !== 'apply') return { action: 'proposed' };
-  let pages = 0;
-  try {
-    const v: unknown = JSON.parse(j.input ?? '');
-    pages = Array.isArray(v) ? v.length : 0;
-  } catch {
-    pages = 0;
-  }
-  return { action: 'applied', pages };
+  return { action: 'applied', pages: listedPages(j.input)?.length ?? 0 };
 }

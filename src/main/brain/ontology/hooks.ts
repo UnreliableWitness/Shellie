@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { BrainJob } from '../../../shared/brain';
 import { OWNED_KEYS, type OntologyRecord } from '../../../shared/brainOntology';
 import type { GitClient } from '../../services/GitClient';
-import { ONTOLOGY_RECORD_MESSAGE } from '../brainCommits';
+import { listedPages, ONTOLOGY_RECORD_MESSAGE } from '../brainCommits';
 import { withBrainGit } from '../gitMutex';
 import { listPageFiles, splitFrontmatter } from '../pages';
 import { absPath, JOB_OUTPUT } from '../paths';
@@ -33,16 +33,10 @@ export const UNSAFE_REASON = 'its file name cannot be passed to the agent';
 
 /** The pages an apply job lists; a throw when its input is not a JSON array of page paths that may be handed over. */
 export function applyPages(job: Pick<BrainJob, 'input'>): string[] {
-  let v: unknown;
-  try {
-    v = JSON.parse(job.input ?? '');
-  } catch {
-    v = null;
-  }
-  const r = z.array(z.string()).safeParse(v);
-  if (!r.success || !r.data.length || r.data.some(unsafePage))
+  const pages = listedPages(job.input);
+  if (!pages?.length || pages.some(unsafePage))
     throw new Error('The pages to tag could not be read.');
-  return r.data;
+  return pages;
 }
 
 /** The wiki pages of a brain as brain-relative paths (`wiki/x.md`), without the wiki's own index. */
@@ -52,10 +46,15 @@ export async function wikiPages(dir: string): Promise<string[]> {
     .map((p) => `wiki/${p}`);
 }
 
+/** A wiki page's path, matched as `listPageFiles` does (`.md` in any case). */
+const isPagePath = (f: string) =>
+  f.startsWith('wiki/') && f.toLowerCase().endsWith('.md');
+
 /**
  * Wiki pages first committed after `at` (the record's `acceptedAt`): a skill that already follows the module wrote
  * them, so they are not the back-fill's. Judged by the author time of the commit that added the file, so a sync that
- * rebases an older page does not make it new; `--since` (committer time, never earlier) only narrows the log.
+ * rebases an older page does not make it new; `--since` (committer time, never earlier) only narrows the log. A page
+ * renamed after the accept is followed, not new. A read: no git lock (as the History's reads).
  */
 export async function pagesAddedSince(
   git: Git,
@@ -65,26 +64,23 @@ export async function pagesAddedSince(
   const from = at ? Date.parse(at) : NaN;
   if (!Number.isFinite(from)) return new Set();
   const secs = Math.floor(from / 1000);
-  const out = await withBrainGit(dir, () =>
-    git.run(dir, [
-      '-c',
-      'core.quotePath=false',
-      'log',
-      '--diff-filter=A',
-      '--no-renames',
-      '--format=%x00%at',
-      '--name-only',
-      `--since=@${secs}`,
-      '--',
-      'wiki',
-    ]),
-  );
+  const out = await git.run(dir, [
+    '-c',
+    'core.quotePath=false',
+    'log',
+    '--diff-filter=A',
+    '--find-renames',
+    '--format=%x00%at',
+    '--name-only',
+    `--since=@${secs}`,
+    '--',
+    'wiki',
+  ]);
   const added = new Set<string>();
   for (const chunk of out.split('\0')) {
     const [time = '', ...files] = chunk.split('\n');
     if (!(Number(time) > secs)) continue;
-    for (const f of files.map((x) => x.trim()))
-      if (f.startsWith('wiki/') && f.endsWith('.md')) added.add(f);
+    for (const f of files.map((x) => x.trim())) if (isPagePath(f)) added.add(f);
   }
   return added;
 }
@@ -100,7 +96,7 @@ const inScope = (p: string) =>
   SCOPE.some((e) => p === e || p.startsWith(`${e}/`));
 
 /** The paths git sees changed in the working tree, untracked files one by one. */
-async function changedPaths(git: Git, dir: string): Promise<string[]> {
+export async function changedPaths(git: Git, dir: string): Promise<string[]> {
   return (
     await git.run(dir, [
       'status',
@@ -383,7 +379,15 @@ export function unsureOf(
     return null;
   }
   const r = UnsureLine.safeParse(v);
-  return r.success ? r.data.filter((u) => pages.has(u.page)) : null;
+  if (!r.success) return null;
+  // A page named without `wiki/` is the listed page of that name.
+  return r.data.flatMap((u) =>
+    pages.has(u.page)
+      ? [u]
+      : pages.has(`wiki/${u.page}`)
+        ? [{ ...u, page: `wiki/${u.page}` }]
+        : [],
+  );
 }
 
 const LAST_UPDATED = 'last_updated';

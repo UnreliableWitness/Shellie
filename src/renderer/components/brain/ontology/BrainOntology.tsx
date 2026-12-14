@@ -168,7 +168,7 @@ export function BrainOntology({
   useEffect(() => {
     if (map) setMapAt(new Date());
   }, [map]);
-  // The person's choices on the proposal made at `at`; another proposal starts from its first choices.
+  // The person's choices on the proposal `at` (its id); another proposal starts from its first choices.
   const [choices, setChoices] = useState<{
     at: string | null;
     by: Record<string, OntologyDecision>;
@@ -178,7 +178,7 @@ export function BrainOntology({
   );
   const [problem, setProblem] = useState<Problem | null>(null);
   const [busy, setBusy] = useState(false);
-  // The proposal (its `at`) an Accept or Dismiss went through for: its buttons stay locked until a map without it.
+  // The proposal (its id) an Accept or Dismiss went through for: its buttons stay locked until a map without it.
   const [doneWith, setDoneWith] = useState<string | null>(null);
   // The questions editor's text; null while it is closed.
   const [questions, setQuestions] = useState<string | null>(null);
@@ -213,7 +213,8 @@ export function BrainOntology({
   const review = !!map && map.proposal !== null && map.proposalInvalid === null;
   // A proposal newly on the map (on opening the tab, or arriving while it is open) starts as the mock's first state:
   // the map of kinds, its first candidate selected and its frame scrolled into view.
-  const proposalAt = review ? map.proposal!.at : null;
+  // A proposal is known by its id (a hash of its file): a new one may carry the same time.
+  const proposalAt = review ? map.proposal!.id : null;
   const seenProposal = useRef<string | null>(null);
   // The map a proposal was first seen on: its frame is scrolled into view while that map is drawn (its layout changes
   // once the width is measured), once per proposal; a map read again does not scroll back to it.
@@ -230,7 +231,7 @@ export function BrainOntology({
   }
   const decisions = useMemo(() => {
     if (!map || !review) return {};
-    const mine = choices.at === map.proposal!.at ? choices.by : {};
+    const mine = choices.at === map.proposal!.id ? choices.by : {};
     return Object.fromEntries(
       map.kinds
         .filter((k) => k.proposed)
@@ -406,7 +407,7 @@ export function BrainOntology({
   const kept = candidates.filter((n) => decisions[n] === 'keep').length;
   const decide = (name: string, d: OntologyDecision) =>
     setChoices({
-      at: map.proposal?.at ?? null,
+      at: map.proposal?.id ?? null,
       by: { ...decisions, [name]: d },
     });
 
@@ -447,7 +448,7 @@ export function BrainOntology({
   const proposePaused = pausedJob('propose');
   const applyPaused = pausedJob('apply');
   const proposing = ontologyJob('propose');
-  const at = map.proposal?.at ?? null;
+  const at = map.proposal?.id ?? null;
   // A new proposal on its way: the waiting one stays on the map, its review locked until the new one is there.
   const asking = proposing || proposePaused;
   const locked = busy || asking || (at !== null && doneWith === at);

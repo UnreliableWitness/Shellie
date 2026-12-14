@@ -812,6 +812,8 @@ describe('mergeServer', () => {
       failedAt: '2026-12-02T10:00:00.000Z',
       // Neither side carries a generation (records from before it): the same one, so the lists union.
       acceptedAt: null,
+      // Neither side counts a failed proposal (records from before it): 0, the larger.
+      proposeFailures: 0,
     };
 
     it('merges an Accept and a finished batch: every offered page kept, the back-fill on (server first: B)', async () => {

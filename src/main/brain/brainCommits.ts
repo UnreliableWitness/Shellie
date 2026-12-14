@@ -55,13 +55,15 @@ export const ontologyApplyMessage = (pages: number) =>
 export const isOntologyApply = (subject: string) =>
   subject.startsWith(`${ONTOLOGY_PREFIX}apply (`);
 
-/** How many pages an apply job's input (a JSON array) lists; 0 when it is not one. */
-function listed(input: string | undefined): number {
+/** The pages an apply job's input lists (a JSON array of paths); null when it is not one. */
+export function listedPages(input: string | undefined): string[] | null {
   try {
     const v: unknown = JSON.parse(input ?? '');
-    return Array.isArray(v) ? v.length : 0;
+    return Array.isArray(v) && v.every((x) => typeof x === 'string')
+      ? (v as string[])
+      : null;
   } catch {
-    return 0;
+    return null;
   }
 }
 
@@ -111,7 +113,7 @@ export const jobSubject = (
 ): string => {
   if (j.kind === 'ontology')
     return j.target === 'apply'
-      ? ontologyApplyMessage(listed(j.input))
+      ? ontologyApplyMessage(listedPages(j.input)?.length ?? 0)
       : ONTOLOGY_PROPOSAL_MESSAGE;
   const arg = jobArg(j);
   return `Brain: ${j.kind}${arg ? ` ${arg}` : ''}`;

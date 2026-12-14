@@ -90,7 +90,7 @@ import {
   cleanQuestions,
   dismissProposal,
 } from './ontology/accept';
-import type { createOntologyPass } from './ontology/pass';
+import { ontologyJobPending, type createOntologyPass } from './ontology/pass';
 import { readProposal, readRecord } from './ontology/proposal';
 import type { BrainAsks } from './ask';
 import type { AskThreadStore } from './askThreads';
@@ -725,22 +725,12 @@ export function createBrainHandlers(
     changed(id);
   };
   /** Whether an ontology job of the brain is queued, running or paused here. */
-  const ontologyPending = (id: string) =>
-    d.runner
-      .jobs(id)
-      .some((j) => j.kind === 'ontology' && PENDING.has(j.status));
+  const ontologyPending = (id: string) => ontologyJobPending(d.runner.jobs(id));
   /** What only this machine knows of a brain's back-fill: its apply jobs here, and who keeps the brain. */
   const backfillHere = async (b: Brain): Promise<BackfillHere> => {
     const keptHere = isAutomatic(b, await myInstall());
     return {
-      applyPending: d.runner
-        .jobs(b.id)
-        .some(
-          (j) =>
-            j.kind === 'ontology' &&
-            j.target === 'apply' &&
-            PENDING.has(j.status),
-        ),
+      applyPending: ontologyJobPending(d.runner.jobs(b.id), 'apply'),
       keptHere,
       keeper: keptHere
         ? null
@@ -1127,11 +1117,11 @@ export function createBrainHandlers(
         ...here,
       });
     },
-    'brain:ontology:accept': async (id, decisions, at) => {
+    'brain:ontology:accept': async (id, decisions, proposalId) => {
       const b = live(id);
       const parsed = DecisionsSchema.safeParse(decisions);
       if (!parsed.success) throw new Error('The choices could not be read.');
-      if (typeof at !== 'string')
+      if (typeof proposalId !== 'string')
         throw new Error('The choices could not be read.');
       // A batch running here would tag its pages against the module as it was and count them as offered under the
       // new one; a proposal running would land on top of the decision. Only this computer's jobs are seen: a shared
@@ -1143,7 +1133,7 @@ export function createBrainHandlers(
         d.git,
         b.name,
         parsed.data,
-        at,
+        proposalId,
         now(),
       );
       d.event('brain.ontology', ontologyAcceptProps(parsed.data, skipped));

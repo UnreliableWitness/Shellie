@@ -12,7 +12,7 @@ import {
   TIDY_TAKEN_BACK_MESSAGE,
 } from './brainCommits';
 import { withBrainGit } from './gitMutex';
-import { putBytes, readOrNull } from './ontology/hooks';
+import { changedPaths, putBytes, readOrNull } from './ontology/hooks';
 import {
   PROPOSAL_FILE,
   readRecord,
@@ -283,7 +283,7 @@ export function takeBackOntology(
     const proposal = ours.delete(PROPOSAL_FILE);
     const paths = [...ours].sort();
 
-    const dirty = await changedInTree(git, dir);
+    const dirty = new Set(await changedPaths(git, dir));
     const changed = paths.filter((p) => dirty.has(p) || others.has(p));
     if (changed.length)
       return {
@@ -422,26 +422,5 @@ async function commitFiles(
       commit,
     ]),
     '\0',
-  );
-}
-
-/** The paths with an edit not committed yet, untracked files one by one. */
-async function changedInTree(
-  git: Pick<GitClient, 'run'>,
-  dir: string,
-): Promise<Set<string>> {
-  return new Set(
-    (
-      await git.run(dir, [
-        'status',
-        '--porcelain',
-        '-z',
-        '--no-renames',
-        '--untracked-files=all',
-      ])
-    )
-      .split('\0')
-      .filter((e) => e.length > 3)
-      .map((e) => e.slice(3)),
   );
 }

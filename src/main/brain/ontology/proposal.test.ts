@@ -116,10 +116,26 @@ describe('readProposal', () => {
   });
   it('reads a valid proposal, with or without a relation cardinality', async () => {
     await fs.writeFile(file(), JSON.stringify(proposal()));
-    expect(await readProposal(dir)).toEqual({
+    expect(await readProposal(dir)).toMatchObject({
       status: 'ok',
       proposal: proposal(),
     });
+  });
+  it('names a proposal by a hash of its bytes: another file with the same time in it is another proposal', async () => {
+    await fs.writeFile(file(), JSON.stringify(proposal()));
+    const a = await readProposal(dir);
+    await fs.writeFile(
+      file(),
+      JSON.stringify({ ...proposal(), pagesRead: 31 }),
+    );
+    const b = await readProposal(dir);
+    expect(a.status === 'ok' && a.id).toMatch(/^[0-9a-f]{16}$/);
+    expect(a.status === 'ok' && b.status === 'ok' && a.id !== b.id).toBe(true);
+    await fs.writeFile(file(), JSON.stringify(proposal()));
+    const again = await readProposal(dir);
+    expect(
+      again.status === 'ok' && a.status === 'ok' && again.id === a.id,
+    ).toBe(true);
   });
   it('drops keys it does not know on candidates, fields and relations', async () => {
     const raw = JSON.parse(JSON.stringify(proposal()));
@@ -127,7 +143,7 @@ describe('readProposal', () => {
     raw.candidates[0].fields.text.hint = 'x';
     raw.relations[0].weight = 3;
     await fs.writeFile(file(), JSON.stringify(raw));
-    expect(await readProposal(dir)).toEqual({
+    expect(await readProposal(dir)).toMatchObject({
       status: 'ok',
       proposal: proposal(),
     });

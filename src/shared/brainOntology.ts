@@ -13,6 +13,14 @@ export const OWNED_KEYS = [
 
 const EndpointWord = z.enum(['page', 'record', 'any']);
 
+/** The words a relation's end may be instead of a list of types: every page, record or type, or free text. */
+export const RELATION_WORDS: ReadonlySet<string> = new Set([
+  'page',
+  'record',
+  'any',
+  'text',
+]);
+
 const FieldSchema = z.strictObject({
   required: z.boolean().optional(),
   values: z.array(z.string()).optional(),

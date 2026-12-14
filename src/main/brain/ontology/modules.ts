@@ -5,13 +5,12 @@ import { readTextIfExists } from '../../fsRetry';
 import {
   ModuleSchema,
   OWNED_KEYS,
+  RELATION_WORDS,
   type Ontology,
   type OntologyModule,
 } from '../../../shared/brainOntology';
 
 export type OntologyProblem = { file: string; detail: string };
-
-const WORDS = new Set(['page', 'record', 'any', 'text']);
 
 /** A `file` pattern on the page's path under `wiki/` without `.md`; `*` is any run without `/`. */
 export function filePattern(pattern: string): (wikiRel: string) => boolean {
@@ -163,7 +162,7 @@ export async function loadOntology(
   // Modules may use each other's types, so unknown names are judged once every module is in.
   for (const ref of refs)
     for (const n of ref.names)
-      if (!Object.hasOwn(ontology.types, n) && !WORDS.has(n))
+      if (!Object.hasOwn(ontology.types, n) && !RELATION_WORDS.has(n))
         problems.push({
           file: ref.file,
           detail: `The ${ref.what} names the unknown type "${n}".`,

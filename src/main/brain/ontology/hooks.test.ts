@@ -8,6 +8,7 @@ import { jobSubject, ONTOLOGY_RECORD_MESSAGE } from '../brainCommits';
 import { scaffoldBrain } from '../scaffold';
 import {
   createOntologyHooks,
+  pagesAddedSince,
   saveRecord,
   UNSURE_UNREAD,
   unsureOf,
@@ -760,11 +761,42 @@ describe('unsureOf', () => {
     ).toEqual([{ page: 'wiki/a.md', reason: 'r' }]);
     expect(unsureOf('UNSURE: []', pages)).toEqual([]);
   });
+  it('takes a page given without wiki/ as the listed page', () => {
+    expect(
+      unsureOf('UNSURE: [{"page": "a.md", "reason": "r"}]', pages),
+    ).toEqual([{ page: 'wiki/a.md', reason: 'r' }]);
+  });
   it('is null when the line is missing, not last, or not a list', () => {
     expect(unsureOf(null, pages)).toBeNull();
     expect(unsureOf('UNSURE: []\nmore', pages)).toBeNull();
     expect(unsureOf('UNSURE: [{"page": 1}]', pages)).toBeNull();
     expect(unsureOf('UNSURE: nope', pages)).toBeNull();
+  });
+});
+
+describe('pagesAddedSince', () => {
+  const commitAt = async (message: string, when: string) => {
+    await git.run(dir, ['add', '-A']);
+    await git.run(dir, [
+      'commit',
+      '-q',
+      '--allow-empty',
+      `--date=${when}`,
+      '-m',
+      message,
+    ]);
+  };
+  it('follows a page renamed after the accept (not new), and matches .md as the page list does', async () => {
+    // The fixture's pages were committed just now: the accept is this second, the later commits a minute apart.
+    const t0 = Math.floor(Date.now() / 1000);
+    const at = (s: number) => new Date((t0 + s) * 1000).toISOString();
+    await commitAt('Brain: ontology accepted', at(0));
+    await git.run(dir, ['mv', 'wiki/a.md', 'wiki/a-renamed.md']);
+    await commitAt('Moved by hand', at(60));
+    await write('wiki/NEW.MD', page('New', '# New\n'));
+    await commitAt('Brain: capture sources/n.md', at(120));
+    const added = await pagesAddedSince(git, dir, at(0));
+    expect([...added]).toEqual(['wiki/NEW.MD']);
   });
 });
 

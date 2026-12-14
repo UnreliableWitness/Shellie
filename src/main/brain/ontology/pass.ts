@@ -55,6 +55,18 @@ const ENDED: ReadonlySet<BrainJob['status']> = new Set([
   'stopped',
 ]);
 
+/** Whether an ontology job (of a mode, or any) is queued, running or paused among `jobs`. */
+export const ontologyJobPending = (
+  jobs: readonly BrainJob[],
+  mode?: 'propose' | 'apply',
+) =>
+  jobs.some(
+    (j) =>
+      j.kind === 'ontology' &&
+      PENDING.has(j.status) &&
+      (mode === undefined || (j.target ?? 'propose') === mode),
+  );
+
 /** Whether Shellie proposes the brain's own ontology now. */
 export function shouldPropose(i: {
   pages: number;
@@ -151,10 +163,7 @@ export function createOntologyPass(d: {
       .jobs(id)
       .some((j) => PENDING.has(j.status));
   const ontologyPending = (id: string) =>
-    d
-      .runner()
-      .jobs(id)
-      .some((j) => j.kind === 'ontology' && PENDING.has(j.status));
+    ontologyJobPending(d.runner().jobs(id));
   const waits = (r: OntologyRecord) =>
     r.failedAt !== null && now() - Date.parse(r.failedAt) < ONTOLOGY_RETRY_MS;
   const runsHere = (b: Brain | undefined): b is Brain =>

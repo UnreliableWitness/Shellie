@@ -260,7 +260,12 @@ questions:
       ],
     };
     const m = await build(PAGES(), proposal);
-    expect(m.proposal).toEqual({ at: '2026-12-14T10:00:00Z', pagesRead: 12 });
+    // Without the file's id (a pure build), its time stands in.
+    expect(m.proposal).toEqual({
+      id: '2026-12-14T10:00:00Z',
+      at: '2026-12-14T10:00:00Z',
+      pagesRead: 12,
+    });
     const risk = m.kinds.filter((k) => k.proposed);
     expect(risk).toHaveLength(1);
     expect(risk[0]).toMatchObject({
@@ -523,11 +528,15 @@ describe('ontologyMapOf', () => {
       relations: [],
     };
     const m = await ontologyMapOf(dir, {
-      proposal: { status: 'ok', proposal },
+      proposal: { status: 'ok', proposal, id: 'abc' },
       record: EMPTY_RECORD,
       canTakeBack: false,
     });
-    expect(m.proposal).toEqual({ at: proposal.at, pagesRead: 22 });
+    expect(m.proposal).toEqual({
+      id: 'abc',
+      at: proposal.at,
+      pagesRead: 22,
+    });
     expect(m.kinds.find((k) => k.name === 'vendor')?.proposed).toBe(true);
     const bad = await ontologyMapOf(dir, {
       proposal: {
@@ -577,7 +586,7 @@ describe('ontologyStatusOf', () => {
     expect(
       await ontologyStatusOf(
         dir,
-        state({ proposal: { status: 'ok', proposal: VALID } }),
+        state({ proposal: { status: 'ok', proposal: VALID, id: 'abc' } }),
       ),
     ).toMatchObject({ proposalWaits: true, proposalInvalid: null });
     expect(

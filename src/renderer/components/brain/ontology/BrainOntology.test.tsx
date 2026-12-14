@@ -250,7 +250,11 @@ function proposal(): OntologyMap {
     ['gap', 'mapping', 'field'].includes(l.from) ? { ...l, proposed: true } : l,
   );
   m.questions = [];
-  m.proposal = { at: '2026-12-14T09:00:00.000Z', pagesRead: 21 };
+  m.proposal = {
+    id: 'p1',
+    at: '2026-12-14T09:00:00.000Z',
+    pagesRead: 21,
+  };
   return m;
 }
 const accept = () =>
@@ -407,11 +411,7 @@ describe('BrainOntology, a proposal', () => {
     ).toEqual([
       {
         channel: 'brain:ontology:accept',
-        args: [
-          'b1',
-          { gap: 'keep', mapping: 'drop', field: 'same' },
-          '2026-12-14T09:00:00.000Z',
-        ],
+        args: ['b1', { gap: 'keep', mapping: 'drop', field: 'same' }, 'p1'],
       },
     ]);
     expect(
@@ -462,7 +462,11 @@ describe('BrainOntology, a proposal', () => {
         {...props}
         map={{
           ...m,
-          proposal: { at: '2026-12-15T09:00:00.000Z', pagesRead: 30 },
+          proposal: {
+            id: 'p2',
+            at: '2026-12-15T09:00:00.000Z',
+            pagesRead: 30,
+          },
         }}
       />,
     );

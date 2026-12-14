@@ -351,7 +351,11 @@ describe('layoutOntology, the map of kinds', () => {
   it('a proposal’s line takes the questions row: the first frame starts below it', () => {
     const m = coreOnly();
     m.kinds.push(own('gap', { module: 'proposal', proposed: true }));
-    m.proposal = { at: '2026-12-14T09:00:00.000Z', pagesRead: 21 };
+    m.proposal = {
+      id: 'p1',
+      at: '2026-12-14T09:00:00.000Z',
+      pagesRead: 21,
+    };
     const l = layoutOntology(m, { inside: null }, null, null, {});
     expect(l.frames[0].y).toBe(70);
     checkGeometry(l);
@@ -472,7 +476,11 @@ describe('layoutOntology, the map of kinds', () => {
       line('settledBy', 'question', 'decision'),
       line('settledBy', 'gap', 'decision'),
     );
-    m.proposal = { at: '2026-12-14T09:00:00.000Z', pagesRead: 21 };
+    m.proposal = {
+      id: 'p1',
+      at: '2026-12-14T09:00:00.000Z',
+      pagesRead: 21,
+    };
     const brains = [m, sample(), generated()];
     for (const b of brains)
       for (const width of [1136, 960, 656])

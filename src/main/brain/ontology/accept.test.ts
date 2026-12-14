@@ -15,11 +15,13 @@ import {
   cleanQuestions,
   dismissProposal,
   ownModuleName,
+  PROPOSAL_CHANGED,
 } from './accept';
 import { loadOntology } from './modules';
 import {
   EMPTY_RECORD,
   PROPOSAL_FILE,
+  readProposal,
   readRecord,
   RECORD_FILE,
   writeRecord,
@@ -112,10 +114,33 @@ describe('ownModuleName', () => {
 });
 
 describe('acceptProposal', () => {
-  const accept = (
+  /** The id of the proposal on disk: a hash of its bytes, as the map carries it. */
+  const onDisk = async () => {
+    const r = await readProposal(dir);
+    return r.status === 'ok' ? r.id : '';
+  };
+  const accept = async (
     decisions: Record<string, 'keep' | 'drop' | 'same'>,
-    at = proposal().at,
-  ) => acceptProposal(dir, git, 'Acme Corp', decisions, at, NOW);
+    id?: string,
+  ) =>
+    acceptProposal(
+      dir,
+      git,
+      'Acme Corp',
+      decisions,
+      id ?? (await onDisk()),
+      NOW,
+    );
+
+  it('refuses a proposal rewritten under the person with the same time in it', async () => {
+    await propose();
+    const id = await onDisk();
+    // The agent wrote another proposal and kept its `at`.
+    await propose(proposal({ pagesRead: 31 }));
+    await expect(accept({ service: 'keep' }, id)).rejects.toThrow(
+      PROPOSAL_CHANGED,
+    );
+  });
 
   it('writes a module loadOntology reads without a problem, removes the proposal and commits exactly that with the record', async () => {
     await propose();

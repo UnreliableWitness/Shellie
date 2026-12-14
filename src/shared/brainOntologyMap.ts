@@ -49,7 +49,8 @@ export type OntologyMap = {
   kinds: OntologyKind[];
   lines: OntologyLine[];
   questions: OntologyQuestion[];
-  proposal: { at: string; pagesRead: number } | null;
+  /** The waiting proposal: `id` is a hash of its file (what Accept names), `at` when the agent wrote it. */
+  proposal: { id: string; at: string; pagesRead: number } | null;
   /** Core page kinds with no instance and no line: not drawn. */
   hiddenCoreKinds: string[];
   /** Why the proposal file there cannot be used (one sentence); null when there is none or it is fine. */

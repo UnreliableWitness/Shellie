@@ -151,6 +151,8 @@ export type Decided = {
   canTakeBack: boolean;
   /** Pages first written after the accept (`pagesAddedSince`): not the back-fill's, so not counted. */
   addedAfterAccept?: ReadonlySet<string>;
+  /** The waiting proposal's id (`proposalId`); absent, its `at` stands in. */
+  proposalId?: string;
 } & BackfillHere;
 
 /** What only this machine knows of the back-fill: its jobs, whether it keeps the brain, the time. */
@@ -247,7 +249,11 @@ export function buildOntologyMap(
     lines,
     questions,
     proposal: proposal
-      ? { at: proposal.at, pagesRead: proposal.pagesRead }
+      ? {
+          id: decided.proposalId ?? proposal.at,
+          at: proposal.at,
+          pagesRead: proposal.pagesRead,
+        }
       : null,
     hiddenCoreKinds,
     proposalInvalid: decided.proposalInvalid,
@@ -288,6 +294,7 @@ export async function ontologyMapOf(
 ): Promise<OntologyMap> {
   const decided: Decided = {
     ...state,
+    proposalId: state.proposal.status === 'ok' ? state.proposal.id : undefined,
     proposalInvalid:
       state.proposal.status === 'invalid' ? state.proposal.detail : null,
   };

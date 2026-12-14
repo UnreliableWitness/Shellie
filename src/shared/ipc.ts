@@ -961,8 +961,8 @@ export type Channels = {
     args: [
       brainId: string,
       decisions: Record<string, 'keep' | 'drop' | 'same'>,
-      /** The `at` of the proposal decided on: refused when the one waiting is another. */
-      at: string,
+      /** The id of the proposal decided on (the map's `proposal.id`): refused when the one waiting is another. */
+      id: string,
     ];
     result: { skipped: { name: string; reason: string }[] };
   };

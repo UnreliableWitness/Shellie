@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { stringify } from 'yaml';
 import {
   OntologyProposalSchema,
   OntologyRecordSchema,
   OWNED_KEYS,
+  RELATION_WORDS,
   type OntologyModule,
   type OntologyProposal,
   type OntologyRecord,
@@ -32,8 +34,15 @@ export type Decision = 'keep' | 'drop' | 'same';
 
 export type ProposalRead =
   | { status: 'none' }
-  | { status: 'ok'; proposal: OntologyProposal }
+  | { status: 'ok'; proposal: OntologyProposal; id: string }
   | { status: 'invalid'; detail: string };
+
+/**
+ * A proposal's id: a hash of the file's text. The agent writes its `at`, which a new proposal may repeat; the id
+ * changes with any change to the file.
+ */
+export const proposalId = (text: string) =>
+  createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 16);
 
 /** What a person reads about a proposal file that is there but cannot be used. */
 export const PROPOSAL_UNREADABLE =
@@ -51,7 +60,8 @@ export async function readProposal(dir: string): Promise<ProposalRead> {
     return { status: 'invalid', detail: PROPOSAL_UNREADABLE };
   }
   const r = OntologyProposalSchema.safeParse(raw);
-  if (r.success) return { status: 'ok', proposal: r.data };
+  if (r.success)
+    return { status: 'ok', proposal: r.data, id: proposalId(text) };
   // Why, for whoever looks into it; the person reads one plain sentence.
   console.warn(
     '[brain] ontology proposal unreadable at',
@@ -125,8 +135,6 @@ export async function writeRecord(
   );
 }
 
-const WORDS: ReadonlySet<string> = new Set(['page', 'record', 'any', 'text']);
-
 /** The names every other module of the brain defines (core included): a module of this brain never defines them again. */
 export type KnownNames = {
   types: ReadonlySet<string>;
@@ -183,7 +191,7 @@ export function moduleFromProposal(
     eligible.has(t) ||
     own(existing?.types, t) ||
     known.types.has(t) ||
-    WORDS.has(t);
+    RELATION_WORDS.has(t);
 
   // A type only allowed on kinds that were all dropped goes too, and that can take others with it.
   for (let changed = true; changed;) {
