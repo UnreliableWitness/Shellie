@@ -115,6 +115,10 @@ const logOf = (input: SourcesInput): Log =>
 const weekOf = (log: NonNullable<Log>, channel: BrainRunChannel) =>
   log.week.filter((r) => r.channel === channel);
 
+/** A run that did its work, whatever it found: not failed, not stopped, not waiting at the budget. */
+const ran = (r: BrainRunView) =>
+  r.outcome === 'changed' || r.outcome === 'nothing';
+
 type Base = Pick<SourceRow, 'id' | 'group' | 'name' | 'story'>;
 
 /** A row with nothing to say yet: filled in by each row's function. */
@@ -191,7 +195,18 @@ function wikiRow(input: SourcesInput, log: Log): SourceRow {
     .join(' / ');
   const changed = (counts: Record<string, number>) =>
     (counts.added ?? 0) + (counts.changed ?? 0) + (counts.removed ?? 0);
-  const last = log ? lastRun(log.all, 'wiki') : null;
+  // The wiki channel holds the refreshes and the agent jobs a changing refresh queues: the figures are the refreshes'.
+  const refreshes = log ? log.all.filter((r) => !r.agent) : [];
+  const last = lastRun(refreshes, 'wiki');
+  const lastAgent = log
+    ? lastRun(
+        log.all.filter((r) => r.agent),
+        'wiki',
+      )
+    : null;
+  const readFailed =
+    lastAgent?.outcome === 'failed' &&
+    (!last || Date.parse(lastAgent.at) > Date.parse(last.at));
   const lines: SourceLine[] = [];
   if (health)
     lines.push({
@@ -200,7 +215,7 @@ function wikiRow(input: SourcesInput, log: Log): SourceRow {
       help: "Wiki pages in the brain's copy of the wiki, counted in its folder now.",
     });
   if (log) {
-    const week = weekOf(log, 'wiki');
+    const week = weekOf(log, 'wiki').filter((r) => !r.agent);
     lines.push(
       {
         label: 'Changed this week',
@@ -209,7 +224,7 @@ function wikiRow(input: SourcesInput, log: Log): SourceRow {
       },
       {
         label: 'Refreshes',
-        value: String(week.length),
+        value: String(week.filter(ran).length),
         help: `How many times the wiki was refreshed ${WEEK_HELP}`,
       },
     );
@@ -219,6 +234,7 @@ function wikiRow(input: SourcesInput, log: Log): SourceRow {
     {
       ...row,
       sub: joined(start, health ? plural(health.mirrorPages, 'page') : null),
+      strip: log ? dayStrip(refreshes, 'wiki', now) : null,
       ...(failed
         ? {
             tone: 'bad' as const,
@@ -229,9 +245,19 @@ function wikiRow(input: SourcesInput, log: Log): SourceRow {
               action: 'refresh-wiki' as const,
             },
           }
-        : brain.lastRefreshAt
-          ? {}
-          : { state: 'Not refreshed yet' }),
+        : readFailed
+          ? {
+              tone: 'warn' as const,
+              state: 'Reading the changes failed',
+              needs: {
+                text: 'The wiki was refreshed, but reading the changes into the brain failed.',
+                button: '',
+                action: 'none' as const,
+              },
+            }
+          : brain.lastRefreshAt
+            ? {}
+            : { state: 'Not refreshed yet' }),
       last: joined(
         brain.lastRefreshAt ? when(brain.lastRefreshAt, now) : null,
         last && !failed
@@ -281,7 +307,7 @@ function filesRow(input: SourcesInput, log: Log): SourceRow {
   if (log)
     lines.push({
       label: 'Captures this week',
-      value: String(weekOf(log, 'files').length),
+      value: String(weekOf(log, 'files').filter(ran).length),
       help: `How many times files were read into pages ${WEEK_HELP}`,
     });
   const base: SourceRow = {
@@ -291,7 +317,11 @@ function filesRow(input: SourcesInput, log: Log): SourceRow {
     lines,
     action: { button: 'Add files', action: 'add-files' },
   };
-  if (brain.jobs.some((j) => j.kind === 'capture' && isActive(j.status)))
+  if (
+    brain.jobs.some(
+      (j) => (j.kind === 'capture' || j.kind === 'sync') && isActive(j.status),
+    )
+  )
     return { ...base, tone: 'run', state: 'Reading into pages now' };
   if (!health) return { ...base, state: 'Not counted yet' };
   const n = health.uncaptured;
@@ -366,38 +396,63 @@ function dreamsRow(input: SourcesInput, log: Log): SourceRow {
   };
 }
 
+type Needs = NonNullable<SourceRow['needs']>;
+
+/** A shared brain's trouble, worded as the brain's header (SharedStatus) words it; null when there is none. */
 function teamProblem(
   sharing: NonNullable<BrainView['sharing']>,
-): { tone: SourceTone; state: string; text: string } | null {
+): { tone: SourceTone; state: string; needs: Needs } | null {
   const org = orgName(sharing.homeOrganizationUrl);
+  // A brain signed in through Shellie's own GitHub sign-in: main asked GitHub why the sign-in is refused.
+  const shellie =
+    sharing.signIn?.kind === 'shellie' ? sharing.signIn.user : null;
+  const settings = (text: string): Needs => ({
+    text,
+    button: 'Open settings',
+    action: 'open-settings',
+  });
+  const told = (text: string): Needs => ({ text, button: '', action: 'none' });
   switch (sharing.status) {
     case 'held':
       return {
         tone: 'warn',
         state: 'Sending is held',
-        text:
+        needs: told(
           sharing.heldReason === 'unchecked'
-            ? 'Sending is held: the changes could not be checked for secrets.'
-            : `Sending is held: ${sharing.heldFile ?? 'a file'} may hold a secret.`,
+            ? "Sending is held: the changes couldn't be checked for secrets."
+            : `Sending is held: possible secret in ${sharing.heldFile ?? 'a file'}. Open Health to scrub it.`,
+        ),
       };
     case 'unreachable':
       return {
         tone: 'bad',
         state: `Can't reach ${org}`,
-        text: `Shellie can't reach ${org}; ${plural(sharing.ahead ?? 0, 'change')} wait to be sent.`,
+        needs: {
+          text: `Shellie can't reach ${org}; ${plural(sharing.ahead ?? 0, 'change')} wait to be sent.`,
+          button: 'Sync now',
+          action: 'sync',
+        },
       };
     case 'unauthorized':
-      return sharing.signInEnded === true
-        ? {
-            tone: 'bad',
-            state: 'Sign-in ended',
-            text: 'Your GitHub sign-in ended; sign in again to keep in sync.',
-          }
-        : {
-            tone: 'bad',
-            state: `Can't sign in to ${org}`,
-            text: `Shellie can't sign in to ${org}.`,
-          };
+      if (shellie !== null && sharing.signInEnded === true)
+        return {
+          tone: 'bad',
+          state: 'Your GitHub sign-in ended',
+          needs: told(
+            'Your GitHub sign-in ended. Use Sign in again at the top of this brain.',
+          ),
+        };
+      if (shellie !== null && sharing.signInEnded === false)
+        return {
+          tone: 'bad',
+          state: `${shellie} can no longer open this repo`,
+          needs: settings(`${shellie} can no longer open this repo.`),
+        };
+      return {
+        tone: 'bad',
+        state: `Can't sign in to ${org}`,
+        needs: settings(`Shellie can't sign in to ${org}.`),
+      };
     default:
       return null;
   }
@@ -482,7 +537,7 @@ function teamRow(input: SourcesInput, log: Log): SourceRow {
       ...base,
       tone: problem.tone,
       state: problem.state,
-      needs: { text: problem.text, button: 'Sync now', action: 'sync' },
+      needs: problem.needs,
     };
   if (input.conflicts > 0)
     return {
@@ -525,7 +580,7 @@ function sessionsRow(input: SourcesInput, log: Log): SourceRow {
   if (log)
     lines.push({
       label: 'Sessions read this week',
-      value: String(weekOf(log, 'sessions').length),
+      value: String(weekOf(log, 'sessions').filter(ran).length),
       help: `How many times a finished task's sessions were read for lessons ${WEEK_HELP}`,
     });
   const base: SourceRow = {
@@ -576,6 +631,8 @@ function keeperRow(input: SourcesInput, log: Log): SourceRow {
     !bots.bots.some((c) => c.bot.kind === 'keeper')
   )
     return { ...row, tone: 'off', state: 'Not set up' };
+  // The keeper's file was written by a newer Shellie: this one reads none of its work.
+  if (bots.keeperUnreadable) return unread(row);
   const last = log ? lastRun(log.all, 'keeper') : null;
   const lines: SourceLine[] = [];
   if (log) {
@@ -583,7 +640,7 @@ function keeperRow(input: SourcesInput, log: Log): SourceRow {
     const counts = sumCounts(week);
     lines.push(
       {
-        label: 'Proposals this week',
+        label: 'Answered this week',
         value: String(week.length),
         help: `Proposals of the Brain keeper that someone answered ${WEEK_HELP}`,
       },
@@ -605,6 +662,20 @@ function keeperRow(input: SourcesInput, log: Log): SourceRow {
     lines,
   };
   const open = bots.proposals.filter((p) => p.state === 'open').length;
+  const asked = bots.questions.filter((q) => q.state === 'open').length;
+  if (asked > 0) {
+    const waiting = `${open + asked} proposals and questions wait for you`;
+    return {
+      ...base,
+      tone: 'warn',
+      state: waiting,
+      needs: {
+        text: `${waiting}.`,
+        button: 'Review and answer',
+        action: 'open-bots',
+      },
+    };
+  }
   if (open > 0)
     return {
       ...base,
@@ -640,10 +711,14 @@ function azureRow(input: SourcesInput, log: Log): SourceRow {
   const status = input.azure.value;
   const envs = status.config.environments.length;
   if (envs === 0) return { ...row, tone: 'off', state: 'Not set up' };
-  const resources = status.last?.environments.reduce(
-    (n, e) => n + e.resources,
-    0,
-  );
+  const unreadEnvs =
+    status.last?.environments.filter((e) => e.notRefreshed !== null).length ??
+    0;
+  // A count is only whole when the last read went through for every environment.
+  const resources =
+    status.last?.ok && unreadEnvs === 0
+      ? status.last.environments.reduce((n, e) => n + e.resources, 0)
+      : undefined;
   const base: SourceRow = {
     ...row,
     sub: joined(
@@ -687,6 +762,10 @@ function azureRow(input: SourcesInput, log: Log): SourceRow {
       state: 'Last read failed',
       needs: { text: 'The last read failed.', button: '', action: 'none' },
     };
+  if (status.last?.ok && unreadEnvs > 0) {
+    const words = `${plural(unreadEnvs, 'environment')} could not be read`;
+    return needs(words, `${words}.`);
+  }
   return base;
 }
 

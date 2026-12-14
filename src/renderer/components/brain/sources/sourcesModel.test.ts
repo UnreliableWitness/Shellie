@@ -47,6 +47,17 @@ const run = (
   tokens: 0,
   costEur: 0,
 });
+/** The agent job a changing refresh (or another job) queued: same channel, `agent` true. */
+const agentRun = (
+  channel: BrainRunChannel,
+  daysAgo: number,
+  outcome: BrainRunOutcome = 'changed',
+  hour = 10,
+): BrainRunView => ({
+  ...run(channel, daysAgo, outcome),
+  at: at(daysAgo, hour),
+  agent: true,
+});
 const runs = (...list: BrainRunView[]) =>
   ok({ since: list.length ? list[0].at : null, runs: list });
 
@@ -75,6 +86,8 @@ const bots = (over: Partial<BotsView> = {}) =>
     brain: { id: 'b1', name: 'Acme', shared: false },
     bots: [keeperCard],
     proposals: [],
+    questions: [],
+    keeperUnreadable: false,
     ...over,
   } as unknown as BotsView);
 
@@ -269,6 +282,66 @@ describe('wiki row', () => {
     });
   });
 
+  it("a refresh followed by its agent run shows the refresh's page count", () => {
+    const r = rowOf(
+      {
+        runs: runs(
+          run('wiki', 0, 'changed', { added: 2, changed: 3 }),
+          agentRun('wiki', 0, 'changed'),
+        ),
+      },
+      'wiki',
+    );
+    expect(r.tone).toBe('ok');
+    expect(r.last).toBe('Today 07:12 · 5 pages changed');
+    expect(line(r, 'Changed this week')).toBe('5 pages');
+    expect(line(r, 'Refreshes')).toBe('1');
+  });
+
+  it('a failed agent run after the last refresh needs you, with no button', () => {
+    const r = rowOf(
+      {
+        runs: runs(
+          run('wiki', 0, 'changed', { added: 2 }),
+          agentRun('wiki', 0, 'failed'),
+        ),
+      },
+      'wiki',
+    );
+    expect(r.tone).toBe('warn');
+    expect(r.needs).toEqual({
+      text: 'The wiki was refreshed, but reading the changes into the brain failed.',
+      button: '',
+      action: 'none',
+    });
+    expect(r.last).toBe('Today 07:12 · 2 pages changed');
+  });
+
+  it('a failed agent run before the last refresh, or one that waited, changes nothing', () => {
+    const earlier = rowOf(
+      {
+        runs: runs(agentRun('wiki', 1, 'failed'), run('wiki', 0, 'nothing')),
+      },
+      'wiki',
+    );
+    expect(earlier.tone).toBe('ok');
+    expect(earlier.needs).toBeNull();
+    const waited = rowOf(
+      { runs: runs(run('wiki', 0, 'changed'), agentRun('wiki', 0, 'waited')) },
+      'wiki',
+    );
+    expect(waited.tone).toBe('ok');
+    expect(waited.needs).toBeNull();
+  });
+
+  it('a failed agent run is not a failed refresh', () => {
+    const r = rowOf(
+      { runs: runs(run('wiki', 1, 'changed'), agentRun('wiki', 1, 'failed')) },
+      'wiki',
+    );
+    expect(r.state).not.toBe('Last refresh failed');
+  });
+
   it('otherwise up to date, with the refresh time and what the last run changed', () => {
     const r = rowOf(
       {
@@ -297,6 +370,8 @@ describe('wiki row', () => {
           run('wiki', 3, 'changed', { added: 4, pictures: 2 }),
           run('wiki', 1, 'nothing'),
           run('wiki', 0, 'changed', { changed: 2, removed: 1 }),
+          run('wiki', 0, 'stopped'),
+          agentRun('wiki', 0, 'changed'),
         ),
       },
       'wiki',
@@ -353,11 +428,16 @@ describe('files row', () => {
     expect(r.needs?.button).toBe('Capture 1 file');
   });
 
-  it('running while a capture is queued or running', () => {
-    for (const status of ['queued', 'running'] as const) {
+  it('running while a capture or a sync is queued or running', () => {
+    for (const [kind, status] of [
+      ['capture', 'queued'],
+      ['capture', 'running'],
+      ['sync', 'queued'],
+      ['sync', 'running'],
+    ] as const) {
       const r = rowOf(
         {
-          brain: brainView({ jobs: [brainJob({ kind: 'capture', status })] }),
+          brain: brainView({ jobs: [brainJob({ kind, status })] }),
         },
         'files',
       );
@@ -377,14 +457,22 @@ describe('files row', () => {
     const r = rowOf(
       {
         brain: { ...brain, health: { ...brain.health!, pictures } },
-        runs: runs(run('files', 10), run('files', 2), run('files', 0)),
+        runs: runs(
+          run('files', 10),
+          run('files', 2),
+          run('files', 1, 'nothing'),
+          run('files', 1, 'failed'),
+          run('files', 0, 'waited'),
+          run('files', 0, 'stopped'),
+          run('files', 0),
+        ),
       },
       'files',
     );
     expect(r.lines.map((l) => [l.label, l.value])).toEqual([
       ['Not captured', '3'],
       ['Pictures described', '212 of 240'],
-      ['Captures this week', '2'],
+      ['Captures this week', '3'],
     ]);
   });
 });
@@ -451,9 +539,27 @@ describe('team row', () => {
   });
 
   it.each([
-    ['held', { status: 'held', heldFile: 'sources/keys.md' }, 'warn'],
-    ['unreachable', { status: 'unreachable', ahead: 2 }, 'bad'],
-    ['unauthorized', { status: 'unauthorized' }, 'bad'],
+    [
+      'held',
+      { status: 'held', heldFile: 'sources/keys.md' },
+      'warn',
+      '',
+      'none',
+    ],
+    [
+      'unreachable',
+      { status: 'unreachable', ahead: 2 },
+      'bad',
+      'Sync now',
+      'sync',
+    ],
+    [
+      'unauthorized',
+      { status: 'unauthorized' },
+      'bad',
+      'Open settings',
+      'open-settings',
+    ],
     [
       'sign-in ended',
       {
@@ -462,15 +568,29 @@ describe('team row', () => {
         signInEnded: true,
       },
       'bad',
+      '',
+      'none',
     ],
-  ] as const)('needs you when %s', (_, over, tone) => {
+    [
+      'the account lost the repo',
+      {
+        status: 'unauthorized',
+        signIn: { kind: 'shellie', user: 'dries' },
+        signInEnded: false,
+      },
+      'bad',
+      'Open settings',
+      'open-settings',
+    ],
+  ] as const)('needs you when %s', (_, over, tone, button, action) => {
     const r = rowOf(
       { brain: brainView({ sharing: sharing(over as never) }) },
       'team',
     );
     expect(r.tone).toBe(tone);
     expect(r.needs?.text).toMatch(/\.$/);
-    expect(r.needs?.action).toBe('sync');
+    expect(r.needs?.button).toBe(button);
+    expect(r.needs?.action).toBe(action);
   });
 
   it('the sentences of each problem', () => {
@@ -478,10 +598,10 @@ describe('team row', () => {
       rowOf({ brain: brainView({ sharing: sharing(over as never) }) }, 'team')
         .needs?.text;
     expect(text({ status: 'held', heldFile: 'sources/keys.md' })).toBe(
-      'Sending is held: sources/keys.md may hold a secret.',
+      'Sending is held: possible secret in sources/keys.md. Open Health to scrub it.',
     );
     expect(text({ status: 'held', heldReason: 'unchecked' })).toBe(
-      'Sending is held: the changes could not be checked for secrets.',
+      "Sending is held: the changes couldn't be checked for secrets.",
     );
     expect(text({ status: 'unreachable', ahead: 2 })).toBe(
       "Shellie can't reach acme; 2 changes wait to be sent.",
@@ -495,7 +615,16 @@ describe('team row', () => {
         signIn: { kind: 'shellie', user: 'dries' },
         signInEnded: true,
       }),
-    ).toBe('Your GitHub sign-in ended; sign in again to keep in sync.');
+    ).toBe(
+      'Your GitHub sign-in ended. Use Sign in again at the top of this brain.',
+    );
+    expect(
+      text({
+        status: 'unauthorized',
+        signIn: { kind: 'shellie', user: 'dries' },
+        signInEnded: false,
+      }),
+    ).toBe('dries can no longer open this repo.');
   });
 
   it('needs you when differences wait to be settled', () => {
@@ -596,7 +725,13 @@ describe('sessions row', () => {
     const r = rowOf(
       {
         lessonPages: 23,
-        runs: runs(run('sessions', 12), run('sessions', 1), run('sessions', 0)),
+        runs: runs(
+          run('sessions', 12),
+          run('sessions', 1),
+          run('sessions', 1, 'failed'),
+          run('sessions', 0, 'waited'),
+          run('sessions', 0, 'nothing'),
+        ),
       },
       'sessions',
     );
@@ -638,6 +773,26 @@ describe('keeper row', () => {
     });
   });
 
+  it('open questions count with the proposals', () => {
+    const proposals = [{ state: 'open' }] as unknown as BotsView['proposals'];
+    const questions = [
+      { state: 'open' },
+      { state: 'answered' },
+      { state: 'open' },
+    ] as unknown as BotsView['questions'];
+    const r = rowOf({ bots: bots({ proposals, questions }) }, 'keeper');
+    expect(r.tone).toBe('warn');
+    expect(r.state).toBe('3 proposals and questions wait for you');
+    expect(r.needs?.text).toBe('3 proposals and questions wait for you.');
+    expect(r.needs?.action).toBe('open-bots');
+  });
+
+  it('a keeper file this Shellie cannot read', () => {
+    const r = rowOf({ bots: bots({ keeperUnreadable: true }) }, 'keeper');
+    expect(r.tone).toBe('bad');
+    expect(r.state).toBe('Could not be read');
+  });
+
   it('otherwise up to date with this week’s answers', () => {
     const r = rowOf(
       {
@@ -654,7 +809,7 @@ describe('keeper row', () => {
     expect(r.state).toBe('Up to date');
     expect(r.action).toEqual({ button: 'Open bots', action: 'open-bots' });
     expect(r.lines.map((l) => [l.label, l.value])).toEqual([
-      ['Proposals this week', '3'],
+      ['Answered this week', '3'],
       ['Accepted', '2'],
       ['Declined', '1'],
     ]);
@@ -663,6 +818,72 @@ describe('keeper row', () => {
 
 describe('azure row', () => {
   const ready = brainView({ templatesVersion: 17 });
+  const env = (
+    name: string,
+    resources: number,
+    notRefreshed: 'forbidden' | null = null,
+  ) => ({
+    name,
+    resources,
+    changed: 0,
+    added: 0,
+    removed: 0,
+    notRefreshed,
+    failed: [],
+    notReadable: [],
+    genericOnly: [],
+  });
+  const lastRead = (ok: boolean, environments: ReturnType<typeof env>[]) => ({
+    ok,
+    problem: ok ? null : ('forbidden' as const),
+    at: at(0, 7, 30),
+    environments,
+    committed: ok,
+  });
+
+  it('environments that could not be read need you, with no button and no resource count', () => {
+    const r = rowOf(
+      {
+        brain: ready,
+        azure: azureStatus({
+          last: lastRead(true, [env('dev', 41), env('QA', 0, 'forbidden')]),
+        }),
+      },
+      'azure',
+    );
+    expect(r.tone).toBe('warn');
+    expect(r.state).toBe('1 environment could not be read');
+    expect(r.needs).toEqual({
+      text: '1 environment could not be read.',
+      button: '',
+      action: 'none',
+    });
+    expect(r.sub).toBe('1 environment');
+    const two = rowOf(
+      {
+        brain: ready,
+        azure: azureStatus({
+          last: lastRead(true, [
+            env('dev', 0, 'forbidden'),
+            env('QA', 0, 'forbidden'),
+          ]),
+        }),
+      },
+      'azure',
+    );
+    expect(two.state).toBe('2 environments could not be read');
+  });
+
+  it('a failed read shows no resource count', () => {
+    const r = rowOf(
+      {
+        brain: ready,
+        azure: azureStatus({ last: lastRead(false, [env('dev', 41)]) }),
+      },
+      'azure',
+    );
+    expect(r.sub).toBe('1 environment');
+  });
 
   it('not set up without environments', () => {
     const r = rowOf(
@@ -730,17 +951,6 @@ describe('azure row', () => {
   });
 
   it('otherwise up to date with environments and resources', () => {
-    const env = (name: string, resources: number) => ({
-      name,
-      resources,
-      changed: 0,
-      added: 0,
-      removed: 0,
-      notRefreshed: null,
-      failed: [],
-      notReadable: [],
-      genericOnly: [],
-    });
     const r = rowOf(
       {
         brain: ready,
