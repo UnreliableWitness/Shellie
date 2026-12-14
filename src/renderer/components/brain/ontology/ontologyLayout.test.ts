@@ -442,6 +442,52 @@ describe('layoutOntology, the map of kinds', () => {
     }
   });
 
+  it('never sets a relation’s name on a card', () => {
+    // The real proposal on the sample brain: core's seven page kinds (a second row), and a relation from a core record
+    // kind and a proposed one to `decision`. Its label stood on the vertical beside `glossary`, over the card.
+    const m = coreOnly();
+    m.kinds.push(kind('glossary'));
+    m.kinds.push(
+      own('fieldMapping', { module: 'proposal', proposed: true }),
+      own('gap', { module: 'proposal', proposed: true }),
+      own('change', { module: 'proposal', proposed: true }),
+    );
+    m.lines.push(
+      line('supersedes', 'decision', 'decision'),
+      line('mapsTo', 'fieldMapping', 'component'),
+      line('missingIn', 'gap', 'component'),
+      line('settledBy', 'question', 'decision'),
+      line('settledBy', 'gap', 'decision'),
+    );
+    m.proposal = { at: '2026-12-14T09:00:00.000Z', pagesRead: 21 };
+    const brains = [m, sample(), generated()];
+    for (const b of brains)
+      for (const width of [1136, 960, 656])
+        for (const k of b.kinds) {
+          const l = layoutOntology(
+            b,
+            { inside: null },
+            k.name,
+            null,
+            {},
+            width,
+          );
+          for (const a of l.arrows.filter((x) => x.hot)) {
+            // The words' own box: about 7px a letter and the 6px padding each side, centred on lx.
+            const w = a.label.length * 7 + 12;
+            const box = { x: a.lx - w / 2, y: a.ly - a.lh / 2, w, h: a.lh };
+            for (const c of l.cards)
+              expect(
+                box.x + box.w <= c.x ||
+                  c.x + c.w <= box.x ||
+                  box.y + box.h <= c.y ||
+                  c.y + c.h <= box.y,
+                `${width}, ${k.name} selected: "${a.label}" on ${c.id}`,
+              ).toBe(true);
+          }
+        }
+  });
+
   it('wraps page kinds to further rows of six and keeps every card in its frame', () => {
     const l = layoutOntology(generated(), { inside: null }, null, null, {});
     const rows = new Set(

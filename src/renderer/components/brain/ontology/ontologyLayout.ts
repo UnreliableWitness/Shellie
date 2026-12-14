@@ -510,6 +510,24 @@ function placeKinds(
   };
 }
 
+/** Whether a relation's words centred on `at` would stand on a card: about 7px a letter and 6px padding each side. */
+function onACard(
+  [x, y]: [number, number],
+  words: string,
+  cards: Iterable<{ x: number; y: number; w: number }>,
+): boolean {
+  const half = (words.length * 7 + 12) / 2;
+  for (const c of cards)
+    if (
+      x + half > c.x &&
+      x - half < c.x + c.w &&
+      y + LABEL_H / 2 > c.y &&
+      y - LABEL_H / 2 < c.y + CARD.h
+    )
+      return true;
+  return false;
+}
+
 function kindsLayout(
   map: OntologyMap,
   selected: string | null,
@@ -576,13 +594,23 @@ function kindsLayout(
           : ` V ${route[i][1]}`;
     const back = p.tEdge === 'top' ? -8 : 8;
     d += ` M ${p.tx - 5} ${ty + back} L ${p.tx} ${ty} L ${p.tx + 5} ${ty + back}`;
-    // The label on the middle of the longest stretch.
-    let best = 1;
+    const words = relationWords(p.line.name);
+    // The label on the middle of the longest stretch where its words stand on no card; the longest when none is free.
     const len = (i: number) =>
       Math.abs(route[i][0] - route[i - 1][0]) +
       Math.abs(route[i][1] - route[i - 1][1]);
-    for (let i = 2; i < route.length; i++) if (len(i) > len(best)) best = i;
-    const [a, b] = [route[best - 1], route[best]];
+    const middle = (i: number): [number, number] => [
+      (route[i - 1][0] + route[i][0]) / 2,
+      (route[i - 1][1] + route[i][1]) / 2,
+    ];
+    const stretches = route
+      .map((_, i) => i)
+      .slice(1)
+      .sort((i, j) => len(j) - len(i));
+    const [mx, my] = middle(
+      stretches.find((i) => !onACard(middle(i), words, boxes.values())) ??
+        stretches[0],
+    );
     const from = byName.get(p.line.from)!;
     const to = byName.get(p.line.to)!;
     // A dropped candidate's arrows stay faded, its own card selected or not.
@@ -595,7 +623,6 @@ function kindsLayout(
           lit!.has(p.line.to)
         : selected !== null &&
           (selected === p.line.from || selected === p.line.to));
-    const words = relationWords(p.line.name);
     const self = p.s === p.t;
     return {
       key: p.key,
@@ -603,8 +630,8 @@ function kindsLayout(
       kind: 'relation',
       hot,
       label: words,
-      lx: (a[0] + b[0]) / 2,
-      ly: self ? route[1][1] + SELF_LABEL_GAP + LABEL_H / 2 : (a[1] + b[1]) / 2,
+      lx: mx,
+      ly: self ? route[1][1] + SELF_LABEL_GAP + LABEL_H / 2 : my,
       lw: LABEL_W,
       lh: LABEL_H,
       aria: `${p.line.from} ${words} ${p.line.to}`,
