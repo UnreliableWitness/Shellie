@@ -145,6 +145,23 @@ describe('the record', () => {
     await writeRecord(dir, r);
     expect(await readRecord(dir)).toEqual(r);
   });
+  it('reads an older record without the back-fill fields as no back-fill and nothing failed', async () => {
+    await fs.writeFile(
+      path.join(dir, 'brain', 'ontology.json'),
+      JSON.stringify({
+        format: 1,
+        lastProposalAt: null,
+        pagesAtLastProposal: 0,
+        dismissedAt: null,
+        offered: ['wiki/a.md'],
+        unsure: [],
+      }),
+    );
+    expect(await readRecord(dir)).toEqual({
+      ...EMPTY_RECORD,
+      offered: ['wiki/a.md'],
+    });
+  });
 });
 
 const known = (): { types: Set<string>; relations: Set<string> } => ({

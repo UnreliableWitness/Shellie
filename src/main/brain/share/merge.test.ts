@@ -759,6 +759,46 @@ describe('mergeServer', () => {
     await expectCleanTree(a);
   });
 
+  it('offers a page again whose ontology tags lost a clash, with no note', async () => {
+    const record = (offered: string[]) =>
+      `${JSON.stringify({
+        format: 1,
+        lastProposalAt: null,
+        pagesAtLastProposal: 0,
+        dismissedAt: null,
+        offered,
+        unsure: [{ page: 'wiki/x.md', reason: 'Fits two kinds' }],
+      })}\n`;
+    await write(a, 'brain/ontology.json', record(['wiki/x.md', 'wiki/y.md']));
+    await commit(a, 'Brain: ontology record');
+    await write(
+      a,
+      'wiki/x.md',
+      PAGE(['one', 'two', 'three', 'four', 'five']).replace(
+        'type: topic',
+        'type: meeting',
+      ),
+    );
+    await commit(a, 'Brain: ontology apply (1 page)');
+    await write(
+      b,
+      'wiki/x.md',
+      PAGE(['one', 'two', 'three', 'four', 'five']).replace(
+        'type: topic',
+        'type: decision',
+      ),
+    );
+    await commit(b, 'Brain: capture sources/b.md');
+    const r = await serverThenMerge();
+    expect(r).toEqual({ merged: true, rerun: [], notes: [] });
+    expect(await read(a, 'wiki/x.md')).toContain('type: decision');
+    const merged = await json(a, 'brain/ontology.json');
+    expect(merged.offered).toEqual(['wiki/y.md']);
+    expect(merged.unsure).toEqual([]);
+    expect(merged.backfill).toBe(true);
+    await expectCleanTree(a);
+  });
+
   it('rebuilds index.md after taking the server side', async () => {
     await write(a, 'index.md', '# Acme brain\n\nA index\n');
     await commit(a, 'Brain: index');

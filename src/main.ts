@@ -1524,7 +1524,9 @@ async function boot(): Promise<void> {
           .afterJob(j)
           .catch((err) => console.error('[brain] tidy record', err));
         ontologyHooks.afterJob(j);
-        ontologyPass.afterJob(j);
+        void ontologyPass
+          .afterJob(j)
+          .catch((err) => console.error('[brain] ontology record', err));
         runnerEvents.ended(j);
       },
       waited: (j) => brainRuns.waited(j),

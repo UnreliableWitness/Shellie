@@ -8,7 +8,7 @@ import type { GitClient } from '../../services/GitClient';
 import { ONTOLOGY_RECORD_MESSAGE } from '../brainCommits';
 import { withBrainGit } from '../gitMutex';
 import { listPageFiles, splitFrontmatter } from '../pages';
-import { absPath } from '../paths';
+import { absPath, JOB_OUTPUT } from '../paths';
 import {
   PROPOSAL_FILE,
   readProposal,
@@ -52,7 +52,15 @@ export async function wikiPages(dir: string): Promise<string[]> {
     .map((p) => `wiki/${p}`);
 }
 
-/** The paths git sees changed in the working tree, untracked files one by one. */
+/**
+ * What an ontology run may produce at all, and so what its checks judge and put back: a job's output paths and the
+ * proposal. A change anywhere else while it runs (a person editing a module, a source, SCHEMA.md) is left as it is.
+ */
+const SCOPE = [...JOB_OUTPUT, PROPOSAL_FILE];
+const inScope = (p: string) =>
+  SCOPE.some((e) => p === e || p.startsWith(`${e}/`));
+
+/** The paths in scope git sees changed in the working tree, untracked files one by one. */
 async function dirtyPaths(git: Git, dir: string): Promise<string[]> {
   return (
     await git.run(dir, [
@@ -65,7 +73,8 @@ async function dirtyPaths(git: Git, dir: string): Promise<string[]> {
   )
     .split('\0')
     .filter((e) => e.length > 3)
-    .map((e) => e.slice(3));
+    .map((e) => e.slice(3))
+    .filter(inScope);
 }
 
 const readOrNull = (file: string): Promise<Buffer | null> =>
@@ -100,29 +109,42 @@ async function snapshot(
   return { dir, dirty, pages: texts };
 }
 
-/** The paths the run changed, sorted: a file it wrote, deleted or created, compared with the snapshot. */
-async function touchedPaths(git: Git, s: Snapshot): Promise<string[]> {
-  const candidates = new Set([
-    ...s.dirty.keys(),
-    ...(await dirtyPaths(git, s.dir)),
-  ]);
+/** What the run changed in scope: the paths it wrote, deleted or created (sorted), and those that differ from HEAD now. */
+type Touched = { paths: string[]; dirtyNow: ReadonlySet<string> };
+
+async function touchedPaths(git: Git, s: Snapshot): Promise<Touched> {
+  const dirtyNow = new Set(await dirtyPaths(git, s.dir));
   const touched: string[] = [];
-  for (const p of candidates) {
+  for (const p of new Set([...s.dirty.keys(), ...dirtyNow])) {
     if (!s.dirty.has(p)) touched.push(p);
     else if (!same(s.dirty.get(p) ?? null, await readOrNull(absPath(s.dir, p))))
       touched.push(p);
   }
-  return touched.sort();
+  return { paths: touched.sort(), dirtyNow };
+}
+
+/** Writes the bytes back, or removes the file when there were none. */
+async function putBytes(file: string, bytes: Buffer | null) {
+  if (bytes === null) await fs.rm(file, { force: true });
+  else {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, bytes);
+  }
 }
 
 /**
- * Puts back what the run touched: a file that matched the last commit is set aside in the brain's git (a stash, as a
- * stopped job's output is, so a hand edit made meanwhile can be got back); one that already differed gets its
- * content from before the run.
+ * Puts each touched path back as it was before the run. What is on disk now is set aside first in the brain's git (a
+ * stash, as a stopped job's output is), so nothing is discarded without a copy: a person's edit made meanwhile can
+ * be got back. `drop` names paths that are purely the agent's output: put back with no copy kept.
  */
-async function restore(git: Git, s: Snapshot, touched: string[]) {
-  const clean = touched.filter((p) => !s.dirty.has(p));
-  if (clean.length)
+async function restore(
+  git: Git,
+  s: Snapshot,
+  t: Touched,
+  drop: ReadonlySet<string> = new Set(),
+) {
+  const kept = t.paths.filter((p) => !drop.has(p) && t.dirtyNow.has(p));
+  if (kept.length)
     await git.run(s.dir, [
       '-c',
       'core.autocrlf=false',
@@ -134,17 +156,51 @@ async function restore(git: Git, s: Snapshot, touched: string[]) {
       '-m',
       'Shellie: what a refused ontology run wrote',
       '--',
-      ...clean,
+      ...kept,
     ]);
-  for (const p of touched) {
-    if (!s.dirty.has(p)) continue;
-    const before = s.dirty.get(p) ?? null;
+  for (const p of t.paths) {
     const file = absPath(s.dir, p);
-    if (before === null) await fs.rm(file, { force: true });
-    else {
-      await fs.mkdir(path.dirname(file), { recursive: true });
-      await fs.writeFile(file, before);
+    if (s.dirty.has(p)) await putBytes(file, s.dirty.get(p) ?? null);
+    else if (drop.has(p)) {
+      // As the last commit has it, or gone when it has none.
+      const inHead = await git.run(s.dir, ['cat-file', '-e', `HEAD:${p}`]).then(
+        () => true,
+        () => false,
+      );
+      if (inHead)
+        await git.run(s.dir, [
+          '-c',
+          'core.autocrlf=false',
+          '--literal-pathspecs',
+          'checkout',
+          'HEAD',
+          '--',
+          p,
+        ]);
+      else await fs.rm(file, { force: true });
     }
+  }
+}
+
+/**
+ * Writes the record and commits it with the other paths; when the commit fails the record is put back as it was,
+ * so no page counts as offered without its tags.
+ */
+async function commitWithRecord(
+  git: Git,
+  dir: string,
+  record: OntologyRecord,
+  paths: string[],
+  message: string,
+) {
+  const file = absPath(dir, RECORD_FILE);
+  const was = await readOrNull(file);
+  await writeRecord(dir, record);
+  try {
+    await commitPaths(git, dir, [...paths, RECORD_FILE], message);
+  } catch (e) {
+    await putBytes(file, was);
+    throw e;
   }
 }
 
@@ -232,10 +288,11 @@ function pageOffence(
 }
 
 /**
- * The ontology job's hooks. `promptFor` notes the working tree before the run (the prompt stays the runner's);
- * `commit` replaces the runner's commit for the job: it refuses a run that did more than it may (every file it
+ * The ontology job's hooks. `promptFor` notes the job's output paths before the run (the prompt stays the runner's);
+ * `commit` replaces the runner's commit for the job: it refuses a run that did more than it may there (every file it
  * touched put back, nothing committed, the job failed with one sentence), then commits the proposal or the tagged
- * pages with `brain/ontology.json`. `discard` puts back what a stopped or failed run wrote.
+ * pages with `brain/ontology.json`. `discard` puts back what a stopped or failed run wrote. Changes outside the job's
+ * output paths are never judged, put back or committed.
  */
 export function createOntologyHooks(d: {
   git: Git;
@@ -250,7 +307,7 @@ export function createOntologyHooks(d: {
 
   const proposeCommit = async (s: Snapshot, message: string) => {
     const touched = await touchedPaths(d.git, s);
-    const off = touched.find((p) => p !== PROPOSAL_FILE && p !== LOG);
+    const off = touched.paths.find((p) => p !== PROPOSAL_FILE && p !== LOG);
     if (off) {
       await restore(d.git, s, touched);
       throw new Error(
@@ -259,7 +316,7 @@ export function createOntologyHooks(d: {
     }
     const read = await readProposal(s.dir);
     if (read.status === 'invalid') {
-      await restore(d.git, s, touched);
+      await restore(d.git, s, touched, new Set([PROPOSAL_FILE]));
       throw new Error(read.detail);
     }
     // Nothing found to add: nothing is shown.
@@ -271,25 +328,31 @@ export function createOntologyHooks(d: {
       await fs.rm(absPath(s.dir, PROPOSAL_FILE), { force: true });
     const pages = (await wikiPages(s.dir)).length;
     const record = await readRecord(s.dir);
-    await writeRecord(s.dir, {
-      ...record,
-      lastProposalAt: now().toISOString(),
-      pagesAtLastProposal: pages,
-    });
-    await commitPaths(d.git, s.dir, [PROPOSAL_FILE, RECORD_FILE, LOG], message);
+    await commitWithRecord(
+      d.git,
+      s.dir,
+      {
+        ...record,
+        lastProposalAt: now().toISOString(),
+        pagesAtLastProposal: pages,
+        failedAt: null,
+      },
+      [PROPOSAL_FILE, LOG],
+      message,
+    );
   };
 
   const applyCommit = async (job: BrainJob, s: Snapshot, message: string) => {
     const pages = [...s.pages.keys()];
     const listed = new Set(pages);
     const touched = await touchedPaths(d.git, s);
-    const outside = touched.find((p) => !listed.has(p) && p !== LOG);
+    const outside = touched.paths.find((p) => !listed.has(p) && p !== LOG);
     let offence = outside
       ? `The ontology run changed ${outside}, which was not in its list; nothing was kept.`
       : null;
     for (const p of pages) {
       if (offence) break;
-      if (!touched.includes(p)) continue;
+      if (!touched.paths.includes(p)) continue;
       offence = pageOffence(
         p,
         s.pages.get(p) ?? null,
@@ -304,15 +367,22 @@ export function createOntologyHooks(d: {
     // A missing list does not undo good work: the pages count as offered.
     if (!unsure) job.result = `${job.result ?? ''}\n\n${UNSURE_UNREAD}`.trim();
     const record = await readRecord(s.dir);
-    await writeRecord(s.dir, {
-      ...record,
-      offered: [...new Set([...record.offered, ...pages])],
-      unsure: [
-        ...record.unsure.filter((u) => !listed.has(u.page)),
-        ...(unsure ?? []),
-      ],
-    });
-    await commitPaths(d.git, s.dir, [...pages, RECORD_FILE, LOG], message);
+    await commitWithRecord(
+      d.git,
+      s.dir,
+      {
+        ...record,
+        offered: [...new Set([...record.offered, ...pages])],
+        unsure: [
+          ...record.unsure.filter((u) => !listed.has(u.page)),
+          ...(unsure ?? []),
+        ],
+        failed: record.failed.filter((p) => !listed.has(p)),
+        failedAt: null,
+      },
+      [...pages, LOG],
+      message,
+    );
   };
 
   return {

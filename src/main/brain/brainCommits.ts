@@ -41,7 +41,11 @@ export const ONTOLOGY_PROPOSAL_MESSAGE = `${ONTOLOGY_PREFIX}proposal`;
 export const ONTOLOGY_RECORD_MESSAGE = `${ONTOLOGY_PREFIX}record`;
 /** A `/ontology apply` job's commit, by how many pages it was given. */
 export const ontologyApplyMessage = (pages: number) =>
-  `${ONTOLOGY_PREFIX}apply (${pages} pages)`;
+  `${ONTOLOGY_PREFIX}apply (${pages} ${pages === 1 ? 'page' : 'pages'})`;
+
+/** Whether the subject is an `/ontology apply` job's commit. */
+export const isOntologyApply = (subject: string) =>
+  subject.startsWith(`${ONTOLOGY_PREFIX}apply (`);
 
 /** How many pages an apply job's input (a JSON array) lists; 0 when it is not one. */
 function listed(input: string | undefined): number {
@@ -92,7 +96,7 @@ export const jobTargetOpts = (
 
 /**
  * `Brain: <kind>[ <source, target or conflict id>]`; parseJobSubject reads it back. An ontology job's is its own
- * (`Brain: ontology proposal`, `Brain: ontology apply (<n> pages)`): never run again after a clash.
+ * (`Brain: ontology proposal`, `Brain: ontology apply (<n> pages)`, one page `(1 page)`): never run again after a clash.
  */
 export const jobSubject = (
   j: Pick<BrainJob, 'kind' | 'source' | 'target' | 'conflict' | 'input'>,

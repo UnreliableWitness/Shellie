@@ -43,6 +43,33 @@ const headFiles = async () =>
 const status = async () =>
   (await git.run(dir, ['status', '--porcelain'])).trim();
 
+const stashes = async () =>
+  (await git.run(dir, ['stash', 'list'])).split('\n').filter(Boolean);
+
+/** A person's edits made while a run goes: a module of their own, and a source, one of them already edited before. */
+const handEdits = {
+  before: async () => {
+    await write('sources/note.md', 'committed\n');
+    await commitAll('Brain: add source sources/note.md');
+    await write('sources/note.md', 'edited by hand before the run\n');
+  },
+  during: async () => {
+    await write('ontology/own.yaml', 'module: own\nversion: 1\n');
+    await write('sources/note.md', 'edited by hand during the run\n');
+  },
+  expectKept: async () => {
+    expect(await read('ontology/own.yaml')).toBe('module: own\nversion: 1\n');
+    expect(await read('sources/note.md')).toBe(
+      'edited by hand during the run\n',
+    );
+    // Never in a commit, and the source's hand edit still not committed.
+    expect(
+      await git.run(dir, ['log', '--format=%s', '--', 'ontology/own.yaml']),
+    ).toBe('');
+    expect(await status()).toContain('sources/note.md');
+  },
+};
+
 const page = (title: string, body: string, extra = '') =>
   `---\ntitle: ${title}\nsummary: About ${title}.\nsources: []\n${extra}---\n${body}`;
 
@@ -142,7 +169,7 @@ describe('a propose run', () => {
     expect(await headFiles()).toEqual([PROPOSAL_FILE, RECORD_FILE, 'log.md']);
   });
 
-  it.each([['wiki/a.md'], ['ontology/acme.yaml'], ['index.md']])(
+  it.each([['wiki/a.md'], ['index.md'], ['brain/state.json']])(
     'is refused when it wrote %s: everything put back, nothing committed',
     async (rel) => {
       const before = (await exists(rel)) ? await read(rel) : null;
@@ -186,20 +213,56 @@ describe('a propose run', () => {
     expect(await read(PROPOSAL_FILE)).toBe(before);
     expect(await status()).toBe('');
     expect((await readRecord(dir)).lastProposalAt).toBeNull();
+    // Purely the agent's output: put back with no copy kept.
+    expect(await stashes()).toEqual([]);
   });
 
-  it('puts back a file that differed from the last commit before the run as it was then, not as committed', async () => {
-    await write('sources/note.md', 'committed\n');
-    await commitAll('Brain: add source sources/note.md');
-    await write('sources/note.md', 'edited by hand, not committed\n');
+  it('a new invalid proposal is removed, with no copy kept', async () => {
     const h = make();
     const error = await run(h, proposeJob(), () =>
-      write('sources/note.md', 'changed by the agent\n'),
+      write(PROPOSAL_FILE, '{"format": 1'),
     );
-    expect(error).toMatch(/changed sources\/note\.md/);
-    expect(await read('sources/note.md')).toBe(
-      'edited by hand, not committed\n',
+    expect(error).toBe('The proposal is not valid JSON.');
+    expect(await exists(PROPOSAL_FILE)).toBe(false);
+    expect(await stashes()).toEqual([]);
+  });
+
+  it('when its commit fails, the record is put back as it was', async () => {
+    const failing = {
+      run: (d: string, args: string[]) =>
+        args.includes('commit')
+          ? Promise.reject(new Error('git broke'))
+          : git.run(d, args),
+    };
+    const h = createOntologyHooks({ git: failing, brainDir: () => dir });
+    const error = await run(h, proposeJob(), () =>
+      write(PROPOSAL_FILE, proposal(1, 0)),
     );
+    expect(error).toBe('git broke');
+    expect(await exists(RECORD_FILE)).toBe(false);
+  });
+
+  it('leaves a person’s edits outside the job’s output paths as they are: not refused, not committed', async () => {
+    await handEdits.before();
+    const h = make();
+    const error = await run(h, proposeJob(), async () => {
+      await write(PROPOSAL_FILE, proposal(1, 0));
+      await handEdits.during();
+    });
+    expect(error).toBeNull();
+    await handEdits.expectKept();
+    expect(await headFiles()).toEqual([PROPOSAL_FILE, RECORD_FILE]);
+  });
+
+  it('leaves a person’s edits outside the job’s output paths as they are when it is refused', async () => {
+    await handEdits.before();
+    const h = make();
+    const error = await run(h, proposeJob(), async () => {
+      await handEdits.during();
+      await write('wiki/a.md', 'gone');
+    });
+    expect(error).toMatch(/changed wiki\/a\.md/);
+    await handEdits.expectKept();
   });
 
   it('a failed or stopped run is put back by discard', async () => {
@@ -257,6 +320,52 @@ describe('an apply run', () => {
     expect(await head()).toBe('Brain: capture sources/x.md');
     expect(await status()).toBe('');
     expect((await readRecord(dir)).offered).toEqual([]);
+  });
+
+  it('leaves a person’s edits outside the job’s output paths as they are: not refused, not committed', async () => {
+    await handEdits.before();
+    const h = make();
+    const error = await run(h, applyJob(['wiki/a.md']), async () => {
+      await write('wiki/a.md', tagged(await read('wiki/a.md'), 'meeting'));
+      await handEdits.during();
+    });
+    expect(error).toBeNull();
+    await handEdits.expectKept();
+    expect(await headFiles()).toEqual([RECORD_FILE, 'wiki/a.md']);
+  });
+
+  it('refused, puts a listed page that differed before the run back as it was then, the run’s bytes kept aside', async () => {
+    const dirtyBefore = page('A', '# A\n\nEdited by hand, not committed.\n');
+    await write('wiki/a.md', dirtyBefore);
+    const h = make();
+    const byRun = `${dirtyBefore}More.\n`;
+    const error = await run(h, applyJob(['wiki/a.md']), () =>
+      write('wiki/a.md', byRun),
+    );
+    expect(error).toBe(
+      'The ontology run changed the text of wiki/a.md; nothing was kept.',
+    );
+    expect(await read('wiki/a.md')).toBe(dirtyBefore);
+    expect(await stashes()).toHaveLength(1);
+    expect(await git.run(dir, ['show', 'stash@{0}:wiki/a.md'])).toBe(byRun);
+  });
+
+  it('a good run takes its pages out of a failed batch and ends the wait', async () => {
+    await saveRecord(git, dir, (r) => ({
+      ...r,
+      failed: ['wiki/a.md', 'wiki/b.md'],
+      failedAt: '2026-12-13T12:00:00.000Z',
+    }));
+    const h = make();
+    const j = applyJob(['wiki/a.md']);
+    await run(h, j, async () => {
+      await write('wiki/a.md', tagged(await read('wiki/a.md'), 'meeting'));
+      j.result = 'UNSURE: []';
+    });
+    expect(await head()).toBe('Brain: ontology apply (1 page)');
+    const r = await readRecord(dir);
+    expect(r.failed).toEqual(['wiki/b.md']);
+    expect(r.failedAt).toBeNull();
   });
 
   it('is refused when it changed a header field Shellie owns', async () => {

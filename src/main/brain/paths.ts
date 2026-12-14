@@ -1,5 +1,17 @@
 import path from 'node:path';
 
+/** What a skill run writes; committed after a job succeeds so Health does not count it as an outside edit. */
+export const JOB_OUTPUT = [
+  'wiki',
+  'index.md',
+  'log.md',
+  'brain/state.json',
+  'brain/pictures-skipped.json',
+  'brain/book.json',
+  'reads',
+  'brain/reads.json',
+];
+
 /** The native path of a brain page or source given as a posix-relative path (`notes/a.md`). */
 export const absPath = (brainDir: string, rel: string): string =>
   path.join(brainDir, ...rel.split('/').filter(Boolean));

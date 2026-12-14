@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   BrainOptionsSchema,
   type Brain,
@@ -19,6 +19,7 @@ import {
   ONTOLOGY_RETRY_MS,
   pagesChangedByJobs,
   shouldPropose,
+  UNTAGGED_REASON,
 } from './pass';
 import {
   EMPTY_RECORD,
@@ -128,7 +129,7 @@ const make = () =>
     now: () => now,
   });
 
-/** The job ends as the runner ends it; a done apply's pages are offered, as its commit records them. */
+/** The job ends as the runner ends it; a done apply's record is changed as its commit changes it. */
 async function end(
   p: ReturnType<typeof make>,
   j: BrainJob,
@@ -136,14 +137,18 @@ async function end(
 ) {
   j.status = status;
   if (status === 'done' && j.target === 'apply') {
+    const listed = JSON.parse(j.input ?? '[]') as string[];
     const r = await readRecord(dir);
     await writeRecord(dir, {
       ...r,
-      offered: [...r.offered, ...(JSON.parse(j.input ?? '[]') as string[])],
+      offered: [...r.offered, ...listed],
+      failed: r.failed.filter((x) => !listed.includes(x)),
+      failedAt: null,
     });
   }
-  p.afterJob(j);
+  await p.afterJob(j);
 }
+const inputOf = (j: BrainJob) => JSON.parse(j.input ?? '[]') as string[];
 
 beforeEach(async () => {
   dir = await fs.realpath(
@@ -171,6 +176,11 @@ describe('pagesChangedByJobs', () => {
     await commitAll('Brain: ontology apply (1 pages)');
     await write(pageName(1), '---\ntitle: P1\n---\n# P1 again\n');
     await commitAll('Brain: sync');
+    // Neither the fold of changes nor a tidy taken back is a job's work.
+    await write(pageName(3), '---\ntitle: P3\n---\n# P3 folded\n');
+    await commitAll('Brain: changes since the last send');
+    await write(pageName(4), '---\ntitle: P4\n---\n# P4 back\n');
+    await commitAll('Brain: tidy taken back');
     expect(await pagesChangedByJobs(git, dir, null)).toBe(3);
     const later = new Date(Date.now() + 3600_000).toISOString();
     expect(await pagesChangedByJobs(git, dir, later)).toBe(0);
@@ -216,9 +226,22 @@ describe('the ontology pass', () => {
     await end(p, jobs[0], 'failed');
     await p.ontologyPass('b1');
     expect(jobs).toHaveLength(1);
+    // The wait is in the record: a restart does not try again at once.
+    await make().ontologyPass('b1');
+    expect(jobs).toHaveLength(1);
     now += ONTOLOGY_RETRY_MS;
     await p.ontologyPass('b1');
     expect(jobs).toHaveLength(2);
+  });
+
+  it('a proposal a person stopped waits a day like a failed one', async () => {
+    await pages(0, FIRST_AT, 'Brain: capture sources/a.md');
+    const p = make();
+    await p.ontologyPass('b1');
+    await end(p, jobs[0], 'stopped');
+    await p.ontologyPass('b1');
+    expect(jobs).toHaveLength(1);
+    expect((await readRecord(dir)).failedAt).not.toBeNull();
   });
 });
 
@@ -238,11 +261,8 @@ describe('the back-fill', () => {
     for (let i = 0; i < 5 && jobs[0]?.status === 'queued'; i++) {
       const j = jobs[0];
       expect(j).toMatchObject({ kind: 'ontology', target: 'apply' });
-      batches.push(JSON.parse(j.input ?? '[]') as string[]);
+      batches.push(inputOf(j));
       await end(p, j, 'done');
-      // The next batch is queued once the record is read again, while any page is left.
-      if (batches.flat().length < 31)
-        await vi.waitFor(() => expect(jobs[0]).not.toBe(j));
     }
     expect(batches.map((b) => b.length)).toEqual([15, 15, 1]);
     expect(batches.flat()).not.toContain(pageName(0));
@@ -256,33 +276,89 @@ describe('the back-fill', () => {
     expect((await git.run(dir, ['log', '--format=%s'])).split('\n')).toContain(
       'Brain: ontology record',
     );
+    // Every page offered: the flag is cleared.
+    expect(record.backfill).toBe(false);
   });
 
-  it('does nothing without a module of the brain’s own, or on a machine that is not the keeper', async () => {
+  it('does nothing without a module of the brain’s own', async () => {
     await pages(0, 5, 'Brain: capture sources/a.md');
     const p = make();
     await p.queueBackfill('b1');
     expect(jobs).toEqual([]);
+    expect((await readRecord(dir)).backfill).toBe(false);
+  });
+
+  it('on a machine that is not the keeper sets the flag and queues nothing; the keeper’s pass picks it up', async () => {
+    await pages(0, 5, 'Brain: capture sources/a.md');
     await ownModule();
+    await commitAll('Brain: ontology accept');
     automatic = false;
-    await p.queueBackfill('b1');
+    await make().queueBackfill('b1');
     expect(jobs).toEqual([]);
+    expect((await readRecord(dir)).backfill).toBe(true);
+    expect((await git.run(dir, ['log', '-1', '--format=%s'])).trim()).toBe(
+      'Brain: ontology record',
+    );
+    automatic = true;
+    await make().ontologyPass('b1');
+    expect(jobs).toMatchObject([{ target: 'apply' }]);
+    expect(inputOf(jobs[0])).toHaveLength(5);
   });
 
-  it('after a failed batch, the pass picks it up again a day later; a stopped one ends it', async () => {
-    await pages(0, 5, 'Brain: capture sources/a.md');
+  it('survives a restart: a new pass with the flag in the record queues the next batch', async () => {
+    await pages(0, 20, 'Brain: capture sources/a.md');
+    await ownModule();
+    await writeRecord(dir, {
+      ...EMPTY_RECORD,
+      backfill: true,
+      offered: Array.from({ length: 15 }, (_, i) => pageName(i)),
+    });
+    await make().ontologyPass('b1');
+    expect(inputOf(jobs[0])).toEqual([15, 16, 17, 18, 19].map(pageName));
+  });
+
+  it('a failed batch is offered again one page per job; a page that fails alone is left unsure, and the next batch moves on', async () => {
+    await pages(0, 20, 'Brain: capture sources/a.md');
     await ownModule();
     const p = make();
     await p.queueBackfill('b1');
+    const batch = inputOf(jobs[0]);
+    expect(batch).toHaveLength(15);
     await end(p, jobs[0], 'failed');
-    await p.ontologyPass('b1');
-    expect(jobs).toHaveLength(1);
+    expect((await readRecord(dir)).failed).toEqual(batch);
+    // A day later, from a new pass (a restart): the first page alone.
     now += ONTOLOGY_RETRY_MS;
-    await p.ontologyPass('b1');
-    expect(jobs).toHaveLength(2);
-    expect(jobs[0]).toMatchObject({ target: 'apply' });
-    await end(p, jobs[0], 'stopped');
-    await p.ontologyPass('b1');
-    expect(jobs).toHaveLength(2);
+    const q = make();
+    await q.ontologyPass('b1');
+    expect(inputOf(jobs[0])).toEqual([batch[0]]);
+    // It is tagged: the next page of the failed batch follows at once, alone.
+    await end(q, jobs[0], 'done');
+    expect(inputOf(jobs[0])).toEqual([batch[1]]);
+    // That one fails alone: unsure and offered, never tried again.
+    await end(q, jobs[0], 'failed');
+    const r = await readRecord(dir);
+    expect(r.unsure).toEqual([{ page: batch[1], reason: UNTAGGED_REASON }]);
+    expect(r.offered).toContain(batch[1]);
+    expect(r.failed).toEqual(batch.slice(2));
+    now += ONTOLOGY_RETRY_MS;
+    await q.ontologyPass('b1');
+    expect(inputOf(jobs[0])).toEqual([batch[2]]);
+    // The rest of the failed batch, one by one, then the pages never tried, as a batch.
+    for (const page of batch.slice(3)) {
+      await end(q, jobs[0], 'done');
+      expect(inputOf(jobs[0])).toEqual([page]);
+    }
+    await end(q, jobs[0], 'done');
+    expect(inputOf(jobs[0])).toEqual([15, 16, 17, 18, 19].map(pageName));
+    // Every page offered: the back-fill ends.
+    await end(q, jobs[0], 'done');
+    expect(jobs[0].status).toBe('done');
+    const last = await readRecord(dir);
+    expect(last.backfill).toBe(false);
+    expect(last.failed).toEqual([]);
+    await q.ontologyPass('b1');
+    expect(
+      jobs.filter((j) => j.status === 'queued' && j.target === 'apply'),
+    ).toEqual([]);
   });
 });

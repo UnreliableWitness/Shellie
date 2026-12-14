@@ -128,5 +128,11 @@ export const OntologyRecordSchema = z.object({
   /** Pages already offered to `/ontology apply`. */
   offered: z.array(z.string()),
   unsure: z.array(z.object({ page: z.string(), reason: z.string() })),
+  /** A back-fill of the module is under way: the keeper's Shellie offers the pages left (an older record: none). */
+  backfill: z.boolean().default(false),
+  /** Pages of an apply batch that failed: each is offered again alone. */
+  failed: z.array(z.string()).default([]),
+  /** When the last ontology job failed or was stopped: none starts by itself for a day after. */
+  failedAt: z.string().nullable().default(null),
 });
 export type OntologyRecord = z.infer<typeof OntologyRecordSchema>;

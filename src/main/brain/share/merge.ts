@@ -10,6 +10,7 @@ import { isAzureFile } from '../../../shared/brainAzure';
 import { MembersSchema, SharedFactsSchema } from '../../../shared/brainShare';
 import type { GitClient } from '../../services/GitClient';
 import {
+  isOntologyApply,
   isPersonFree,
   MERGE_MESSAGE,
   parseJobSubject,
@@ -18,6 +19,7 @@ import {
 } from '../brainCommits';
 import type { ConflictsFile } from '../conflicts';
 import { rebuildIndex } from '../indexPage';
+import { readRecord, RECORD_FILE, writeRecord } from '../ontology/proposal';
 import { pathExists } from '../../fsRetry';
 import { absPath } from '../paths';
 import { REDACTED } from '../scrub';
@@ -213,6 +215,8 @@ type Conflict = {
   skillsWinner: () => Promise<'ours' | 'theirs'>;
   rerun: JobRef[];
   notes: string[];
+  /** Pages whose ontology tags of ours lost a clash: offered to `/ontology apply` again. */
+  retag: string[];
 };
 
 /** The other paths, by prefix or test, in order: the first that matches resolves it. */
@@ -246,6 +250,7 @@ async function resolveConflicts(
 ): Promise<{ rerun: JobRef[]; notes: string[] }> {
   const rerun: JobRef[] = [];
   const notes: string[] = [];
+  const retag: string[] = [];
   const conflicted = await unmerged(git, dir);
   if (!conflicted.size) return { rerun, notes };
 
@@ -292,6 +297,7 @@ async function resolveConflicts(
       skillsWinner,
       rerun,
       notes,
+      retag,
     };
     const json = JSON_RULES[p];
     if (p === 'log.md') {
@@ -313,7 +319,24 @@ async function resolveConflicts(
       else await c.take('theirs');
     }
   }
+  if (retag.length) await offerAgain(git, dir, retag);
   return { rerun, notes };
+}
+
+/**
+ * The pages whose tags lost a clash leave the ontology record's offered and unsure lists and the back-fill is set
+ * going, so the keeper's Shellie tags them again on the merged page. Staged with the merge.
+ */
+async function offerAgain(git: GitClient, dir: string, pages: string[]) {
+  const lost = new Set(pages);
+  const r = await readRecord(dir);
+  await writeRecord(dir, {
+    ...r,
+    offered: r.offered.filter((p) => !lost.has(p)),
+    unsure: r.unsure.filter((u) => !lost.has(u.page)),
+    backfill: true,
+  });
+  await git.run(dir, ['add', '--', RECORD_FILE]);
 }
 
 /**
@@ -359,6 +382,8 @@ async function resolvePage(p: string, c: Conflict): Promise<void> {
     return;
   }
   await c.take('theirs');
+  // Our tags of this page lost: it is offered again (an ontology commit is person-free, so no note is made).
+  if (log.some((x) => isOntologyApply(x.subject))) c.retag.push(p);
   let outsideEdit = false;
   for (const { subject } of log) {
     const job = parseJobSubject(subject);

@@ -87,6 +87,11 @@ describe('dream commits', () => {
     );
     expect(propose).toBe('Brain: ontology proposal');
     expect(apply).toBe('Brain: ontology apply (2 pages)');
+    expect(
+      jobSubject(
+        job({ kind: 'ontology', target: 'apply', input: '["wiki/a.md"]' }),
+      ),
+    ).toBe('Brain: ontology apply (1 page)');
     for (const s of [propose, apply, ONTOLOGY_RECORD_MESSAGE]) {
       expect(parseJobSubject(s)).toBeNull();
       expect(isPersonFree(s)).toBe(true);

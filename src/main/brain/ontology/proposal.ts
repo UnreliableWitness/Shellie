@@ -20,6 +20,9 @@ export const EMPTY_RECORD: OntologyRecord = {
   dismissedAt: null,
   offered: [],
   unsure: [],
+  backfill: false,
+  failed: [],
+  failedAt: null,
 };
 
 /** What a person chose for a candidate on the review: `same` means it is an existing type under another name. */
