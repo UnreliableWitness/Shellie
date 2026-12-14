@@ -56,6 +56,77 @@ describe('loadOntology', () => {
     expect(problems[0].file).toBe('ontology/b.yaml');
   });
 
+  it('a relation defined in two modules is a problem on the later file and the first stays', async () => {
+    await write(
+      'a.yaml',
+      mod('a', `relations:\n  r: { from: any, to: text }\n`),
+    );
+    await write(
+      'b.yaml',
+      mod('b', `relations:\n  r: { from: any, to: page }\n`),
+    );
+    const { ontology, problems } = await loadOntology(dir);
+    expect(ontology.relations.r.module).toBe('a');
+    expect(ontology.relations.r.to).toBe('text');
+    expect(problems).toHaveLength(1);
+    expect(problems[0].file).toBe('ontology/b.yaml');
+    expect(problems[0].detail).toContain('"r"');
+  });
+
+  it('a misspelled key is a problem on its file', async () => {
+    await write(
+      'a.yaml',
+      mod(
+        'a',
+        `types:\n  t: { kind: page, description: T. }\nrelations:\n  r: { from: [t], to: [t], cardinalty: one }\n`,
+      ),
+    );
+    const { problems } = await loadOntology(dir);
+    expect(problems).toHaveLength(1);
+    expect(problems[0].file).toBe('ontology/a.yaml');
+    expect(problems[0].detail).toContain('cardinalty');
+  });
+
+  it('a required or incoming entry naming nothing is a problem on the module file', async () => {
+    await write(
+      'a.yaml',
+      mod(
+        'a',
+        `types:\n  t: { kind: page, description: T., fields: { f: {} }, required: [f, r, ghost], incoming: [r, f] }\nrelations:\n  r: { from: any, to: any }\n`,
+      ),
+    );
+    const { problems } = await loadOntology(dir);
+    expect(problems.map((p) => p.file)).toEqual([
+      'ontology/a.yaml',
+      'ontology/a.yaml',
+    ]);
+    expect(problems[0].detail).toContain('"ghost"');
+    expect(problems[1].detail).toContain('"f"');
+  });
+
+  it('names such as constructor are not types or relations', async () => {
+    await write(
+      'a.yaml',
+      mod('a', `types:\n  t: { kind: page, description: T. }\n`),
+    );
+    const { ontology, problems } = await loadOntology(dir);
+    expect(
+      typeOfPage(ontology, { path: 'wiki/x.md', type: 'constructor' }),
+    ).toBeNull();
+    // Defining a type with such a name is not a clash with the object's own members.
+    await write(
+      'b.yaml',
+      mod(
+        'b',
+        `types:\n  constructor: { kind: page, description: C. }\nrelations:\n  toString: { from: any, to: text }\n`,
+      ),
+    );
+    const again = await loadOntology(dir);
+    expect(problems).toEqual([]);
+    expect(again.problems).toEqual([]);
+    expect(again.ontology.types['constructor'].module).toBe('b');
+  });
+
   it('invalid YAML is a problem on that file and the other module still loads', async () => {
     await write('a.yaml', 'module: [unclosed\n');
     await write(

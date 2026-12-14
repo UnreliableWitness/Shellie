@@ -28,7 +28,8 @@ export function typeOfPage(
   o: Ontology,
   page: { path: string; type: string | null },
 ): string | null {
-  if (page.type !== null) return page.type in o.types ? page.type : null;
+  if (page.type !== null)
+    return Object.hasOwn(o.types, page.type) ? page.type : null;
   const rel = page.path.replace(/^wiki\//, '').replace(/\.md$/, '');
   let best: { name: string; length: number } | null = null;
   for (const t of Object.values(o.types)) {
@@ -71,7 +72,11 @@ async function readModule(
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     const where = issue.path.length > 0 ? ` at ${issue.path.join('.')}` : '';
-    return { problem: `The module has the wrong shape${where}.` };
+    const keys =
+      issue.code === 'unrecognized_keys'
+        ? `, it does not know ${issue.keys.map((k) => `"${k}"`).join(', ')}`
+        : '';
+    return { problem: `The module has the wrong shape${where}${keys}.` };
   }
   return { module: parsed.data };
 }
@@ -106,7 +111,7 @@ export async function loadOntology(
     ontology.modules.push({ name: m.module, version: m.version, file });
 
     for (const [tName, t] of Object.entries(m.types)) {
-      if (tName in ontology.types) {
+      if (Object.hasOwn(ontology.types, tName)) {
         problem(
           `The type "${tName}" is already defined in ${ontology.types[tName].module}.`,
         );
@@ -127,7 +132,7 @@ export async function loadOntology(
       if (t.in) refs.push({ file, names: t.in, what: `"in" of "${tName}"` });
     }
     for (const [rName, r] of Object.entries(m.relations)) {
-      if (rName in ontology.relations) {
+      if (Object.hasOwn(ontology.relations, rName)) {
         problem(
           `The relation "${rName}" is already defined in ${ontology.relations[rName].module}.`,
         );
@@ -145,10 +150,27 @@ export async function loadOntology(
   // Modules may use each other's types, so unknown names are judged once every module is in.
   for (const ref of refs)
     for (const n of ref.names)
-      if (!(n in ontology.types) && !WORDS.has(n))
+      if (!Object.hasOwn(ontology.types, n) && !WORDS.has(n))
         problems.push({
           file: ref.file,
           detail: `The ${ref.what} names the unknown type "${n}".`,
         });
+  // `required` and `incoming` name fields and relations; one that is neither can never be checked.
+  for (const t of Object.values(ontology.types)) {
+    const file = `ontology/${t.module}.yaml`;
+    const isRelation = (n: string) => Object.hasOwn(ontology.relations, n);
+    for (const n of t.required ?? [])
+      if (!isRelation(n) && !Object.hasOwn(t.fields ?? {}, n))
+        problems.push({
+          file,
+          detail: `The "required" of "${t.name}" names "${n}", which is neither a field of it nor a relation.`,
+        });
+    for (const n of t.incoming ?? [])
+      if (!isRelation(n))
+        problems.push({
+          file,
+          detail: `The "incoming" of "${t.name}" names "${n}", which is not a relation.`,
+        });
+  }
   return { ontology, problems };
 }

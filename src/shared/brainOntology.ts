@@ -13,12 +13,12 @@ export const OWNED_KEYS = [
 
 const EndpointWord = z.enum(['page', 'record', 'any']);
 
-const FieldSchema = z.object({
+const FieldSchema = z.strictObject({
   required: z.boolean().optional(),
   values: z.array(z.string()).optional(),
 });
 
-const TypeSchema = z.object({
+const TypeSchema = z.strictObject({
   kind: z.enum(['page', 'record']),
   description: z.string(),
   file: z.string().optional(),
@@ -29,7 +29,7 @@ const TypeSchema = z.object({
   incoming: z.array(z.string()).optional(),
 });
 
-const RelationSchema = z.object({
+const RelationSchema = z.strictObject({
   from: z.union([z.array(z.string()), EndpointWord]),
   to: z.union([z.array(z.string()), EndpointWord, z.literal('text')]),
   cardinality: z.enum(['one', 'many']).optional(),
@@ -37,19 +37,19 @@ const RelationSchema = z.object({
 
 /** A question a module asks of the brain: instances of `type` that miss a relation, or are not the target of one. */
 export const QuestionRuleSchema = z.union([
-  z.object({ type: z.string(), missing: z.string() }),
-  z.object({ type: z.string(), incoming: z.string() }),
+  z.strictObject({ type: z.string(), missing: z.string() }),
+  z.strictObject({ type: z.string(), incoming: z.string() }),
 ]);
 export type QuestionRule = z.infer<typeof QuestionRuleSchema>;
 
 /** One `ontology/<name>.yaml` file. */
-export const ModuleSchema = z.object({
+export const ModuleSchema = z.strictObject({
   module: z.string().min(1),
   version: z.number().int().min(1),
   types: z.record(z.string(), TypeSchema).default({}),
   relations: z.record(z.string(), RelationSchema).default({}),
   questions: z
-    .array(z.object({ text: z.string(), rule: QuestionRuleSchema }))
+    .array(z.strictObject({ text: z.string(), rule: QuestionRuleSchema }))
     .optional(),
 });
 export type OntologyModule = z.infer<typeof ModuleSchema>;
