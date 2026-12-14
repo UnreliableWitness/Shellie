@@ -9,20 +9,12 @@ import { local } from '../../../localStorage';
 import { HelpTip } from '../../ui';
 import { Failed, Loading, Stale } from '../../ui/LoadState';
 import { trackBrain } from '../brainActions';
-import { KindIcon } from './KindIcon';
+import { MapCanvas, MapLegend, useMapWidth } from '../map/MapCanvas';
 import { SystemDetails, type SystemSubject } from './SystemDetails';
 import { lastSystemEnv, SYSTEM_ENV_KEY } from './runsOn';
 import { kindCount, kindOf } from './systemKinds';
-import {
-  groupId,
-  layoutMap,
-  type Level,
-  type MapArrow,
-  type MapCard,
-} from './systemLayout';
+import { groupId, layoutMap, type Level, type MapCard } from './systemLayout';
 
-/** The map's width before the first measure (and in tests, where nothing is measured). */
-const FALLBACK_WIDTH = 960;
 const HELP =
   'Drawn from the files Shellie wrote when it last read Azure. Arrows are role assignments and addresses that were read; nothing is inferred.';
 const LEGEND = [
@@ -119,22 +111,6 @@ function subjectOf(
   return { kind: 'environment' };
 }
 
-/** The map area's width, from the window. */
-function useWidth() {
-  const [box, setBox] = useState<HTMLDivElement | null>(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    if (!box) return;
-    const measure = () => setWidth(box.clientWidth);
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(box);
-    return () => observer.disconnect();
-  }, [box]);
-  return { ref: setBox, width: width > 0 ? width : FALLBACK_WIDTH };
-}
-
 /**
  * The brain's System view: what the Azure read wrote, drawn as a flat map of cards and arrows, one level at a time
  * (an environment's resource groups, a group's resources, a resource's parts), with a details strip below. Only
@@ -164,7 +140,7 @@ export function BrainSystem({
   onOpenAzure: () => void;
 }) {
   const [state, setState] = useState<State | null>(null);
-  const { ref: mapRef, width } = useWidth();
+  const { ref: mapRef, width } = useMapWidth();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   // Set with a change that removes the focused element; carried out once it has rendered.
@@ -359,23 +335,6 @@ export function BrainSystem({
       ? { name: level.group, kind: 'resource group' }
       : { name: env.name, kind: 'what Azure runs' };
 
-  // The selected card's arrows last, so they lie on top.
-  const arrows = [
-    ...layout.arrows.filter((a) => !a.hot),
-    ...layout.arrows.filter((a) => a.hot),
-  ];
-  const arrowClass = (a: MapArrow) =>
-    [
-      'brain-system-arrow',
-      `is-${a.kind}`,
-      a.hot ? 'is-hot' : selected !== null ? 'is-dim' : '',
-    ]
-      .filter(Boolean)
-      .join(' ');
-  const labels = layout.arrows.filter(
-    (a) => a.label && (a.hot || a.kind === 'between-groups'),
-  );
-
   return (
     <div className="brain-system">
       <div className="brain-system-head">
@@ -425,108 +384,19 @@ export function BrainSystem({
       </div>
 
       {failed && <Stale what="the System map" at={mapAt} onRetry={onRetry} />}
-      <div className="brain-system-map" ref={mapRef}>
-        <div
-          ref={canvasRef}
-          className="brain-system-canvas"
-          style={{ width: layout.width, height: layout.height }}
-        >
-          <svg
-            className="brain-system-arrows"
-            aria-hidden="true"
-            width={layout.width}
-            height={layout.height}
-            viewBox={`0 0 ${layout.width} ${layout.height}`}
-          >
-            {arrows.map((a) => (
-              <path key={a.key} className={arrowClass(a)} d={a.d} />
-            ))}
-          </svg>
-          {layout.frames.map((f, i) => {
-            const id = f.id;
-            return (
-              <div key={id ?? `frame-${i}`}>
-                <div
-                  className={`brain-system-frame${id !== null && id === selected ? ' is-selected' : ''}`}
-                  style={{ left: f.x, top: f.y, width: f.w, height: f.h }}
-                />
-                {id !== null ? (
-                  <button
-                    type="button"
-                    className="brain-system-frame-label"
-                    style={{ left: f.x + 12, top: f.y + 6 }}
-                    aria-pressed={id === selected}
-                    onClick={() => select(id)}
-                  >
-                    {f.label}
-                  </button>
-                ) : (
-                  <span
-                    className="brain-system-frame-label"
-                    style={{ left: f.x + 12, top: f.y + 6 }}
-                  >
-                    {f.label}
-                  </span>
-                )}
-              </div>
-            );
-          })}
-          {layout.cards.map((c) => {
-            const family = kindOf(c.kindKey);
-            return (
-              <button
-                key={c.id}
-                type="button"
-                data-card={c.id}
-                className={[
-                  'brain-system-card',
-                  `is-${family.family}`,
-                  c.outside ? 'is-outside' : '',
-                  c.bundle ? 'is-bundle' : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-                style={{ left: c.x, top: c.y, width: c.w, height: c.h }}
-                aria-pressed={c.bundle ? undefined : c.id === selected}
-                aria-expanded={c.bundle ? false : undefined}
-                onClick={() => pick(c)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && c.opens) {
-                    e.preventDefault();
-                    goIn(c);
-                  }
-                }}
-              >
-                <KindIcon
-                  path={family.icon}
-                  size={28}
-                  className="brain-system-icon"
-                />
-                <span className="brain-system-card-text">
-                  <b>{c.name}</b>{' '}
-                  <span className="brain-system-card-sub">{c.sub}</span>
-                </span>
-              </button>
-            );
-          })}
-          {labels.map((a) => (
-            <div
-              key={a.key}
-              className={`brain-system-label${a.hot ? ' is-hot' : ''}`}
-              style={{
-                left: Math.max(
-                  0,
-                  Math.min(a.lx - a.lw / 2, layout.width - a.lw),
-                ),
-                top: a.ly - 9,
-                width: a.lw,
-              }}
-            >
-              <span>{a.label}</span>
-            </div>
-          ))}
-        </div>
-      </div>
+      <MapCanvas
+        layout={layout}
+        selected={selected}
+        look={(c) => {
+          const kind = kindOf(c.kindKey);
+          return { icon: kind.icon, family: kind.family };
+        }}
+        onPick={pick}
+        onOpen={goIn}
+        onSelectFrame={select}
+        mapRef={mapRef}
+        canvasRef={canvasRef}
+      />
       {shownResource && shownResource.moreNotListed.length > 0 && (
         <div className="brain-system-more muted small">
           {shownResource.moreNotListed.map((k) => (
@@ -539,14 +409,7 @@ export function BrainSystem({
       )}
 
       {/* The legend and the read's state share one wrapping row, so the map keeps the height. */}
-      <div className="brain-system-foot muted small">
-        <div className="brain-system-legend">
-          {LEGEND.map(([k, words]) => (
-            <span key={k} className={`brain-system-legend-item is-${k}`}>
-              {words}
-            </span>
-          ))}
-        </div>
+      <MapLegend items={LEGEND}>
         <div className="brain-system-read">
           {env.readOn && <span>Read on {env.readOn}</span>}
           {env.notRefreshed && <span>Not refreshed on the last read</span>}
@@ -560,7 +423,7 @@ export function BrainSystem({
             Read now in Sources
           </button>
         </div>
-      </div>
+      </MapLegend>
 
       <SystemDetails
         env={env}
