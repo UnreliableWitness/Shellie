@@ -440,6 +440,38 @@ describe('the core module', () => {
   });
 });
 
+describe('templates v18: names, record lists and relations to a page that goes', () => {
+  const skill = content('.claude/skills/ontology/SKILL.md');
+  it('names a type in camel case starting lower case, and a relation end always as a list', () => {
+    expect(skill).toContain(
+      'A type is camel case starting with a lower-case letter (`auditFinding`)',
+    );
+    expect(skill).not.toContain('A type is lower case');
+    expect(skill).toContain(
+      "A relation's `from` and `to` are always a JSON array of type names",
+    );
+  });
+  it('says no record list is named like a key Shellie owns, type included', () => {
+    const ontology = content('SCHEMA.md')
+      .split('\n## Ontology\n')[1]
+      .split('\n## ')[0];
+    expect(ontology).toContain(
+      "A record type's `list` is never named like one of these keys, nor `type`",
+    );
+  });
+  it('has retract and sync fix front matter relations to a page they delete or rename', () => {
+    expect(content('.claude/skills/retract/SKILL.md')).toContain(
+      'and every front matter relation that points at it',
+    );
+    expect(content('.claude/skills/sync/SKILL.md')).toContain(
+      'the front matter relations that point at it',
+    );
+    expect(content('SCHEMA.md')).toContain(
+      'fix the links to it and the front matter relations that point at it',
+    );
+  });
+});
+
 describe('templates v18: the /ontology skill', () => {
   const skill = content('.claude/skills/ontology/SKILL.md');
   it('exists for Claude Code and OpenCode and names both arguments', () => {
