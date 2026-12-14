@@ -414,6 +414,34 @@ describe('layoutOntology, the map of kinds', () => {
     checkGeometry(layoutOntology(m, { inside: null }, null, null, {}));
   });
 
+  it('names a kind’s relation to itself below its loop, inside the frame, so the label never hides the loop', () => {
+    // As core's `supersedes` (decision to decision), on the last row of its frame and on a row with one below it.
+    for (const width of [1200, 720]) {
+      const m = coreOnly();
+      m.lines.push(line('supersedes', 'decision', 'decision'));
+      const l = layoutOntology(
+        m,
+        { inside: null },
+        'decision',
+        null,
+        {},
+        width,
+      );
+      const a = l.arrows.find((x) => x.label === 'supersedes')!;
+      const loop = subpaths(a.d)[0];
+      const lane = Math.max(...loop.map((p) => p[1]));
+      expect(a.ly - a.lh / 2, `${width}: label below the loop`).toBeGreaterThan(
+        lane,
+      );
+      const c = card(l, 'decision');
+      const f = l.frames.find((x) => c.y >= x.y && c.y + c.h <= x.y + x.h)!;
+      expect(a.ly + a.lh / 2, `${width}: label in the frame`).toBeLessThan(
+        f.y + f.h,
+      );
+      checkGeometry(l);
+    }
+  });
+
   it('wraps page kinds to further rows of six and keeps every card in its frame', () => {
     const l = layoutOntology(generated(), { inside: null }, null, null, {});
     const rows = new Set(

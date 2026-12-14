@@ -57,6 +57,9 @@ const ROW_LAST = 14;
 const TIP = 3;
 const LABEL_W = 200;
 const LABEL_H = 16;
+/** A kind's relation to itself is a short loop its label would hide: the label stands this far below the loop, in two lanes kept free for it. */
+const SELF_LABEL_GAP = 2;
+const SELF_LANES = 2;
 /** Look inside: four cards of 220 to a row, 255 apart, rows 140 apart, in one frame. */
 const INSIDE = {
   frameY: 56,
@@ -416,6 +419,11 @@ function placeKinds(
   }
   const laneCount = new Map<string, number>();
   for (const [zone, runs] of zoneRuns) laneCount.set(zone, assignLanes(runs));
+  for (const p of plans)
+    if (p.s === p.t) {
+      const zone = p.runs[0].zone;
+      laneCount.set(zone, (laneCount.get(zone) ?? 0) + SELF_LANES);
+    }
   const lanes = (zone: string) => laneCount.get(zone) ?? 0;
 
   // Rows top to bottom: frames, cards, the lanes under each row and between rows.
@@ -588,6 +596,7 @@ function kindsLayout(
         : selected !== null &&
           (selected === p.line.from || selected === p.line.to));
     const words = relationWords(p.line.name);
+    const self = p.s === p.t;
     return {
       key: p.key,
       d,
@@ -595,7 +604,7 @@ function kindsLayout(
       hot,
       label: words,
       lx: (a[0] + b[0]) / 2,
-      ly: (a[1] + b[1]) / 2,
+      ly: self ? route[1][1] + SELF_LABEL_GAP + LABEL_H / 2 : (a[1] + b[1]) / 2,
       lw: LABEL_W,
       lh: LABEL_H,
       aria: `${p.line.from} ${words} ${p.line.to}`,
