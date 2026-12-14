@@ -76,6 +76,7 @@ import { getInstallId } from '../installId';
 import { INDEX_MESSAGE, VERIFIED_PREFIX } from './brainCommits';
 import type { BrainStore } from './BrainStore';
 import type { BrainAzure } from './azure/service';
+import { ontologyMapOf } from './ontology/map';
 import type { BrainAsks } from './ask';
 import type { AskThreadStore } from './askThreads';
 import type { createBrainTerminals } from './brainTerminal';
@@ -157,6 +158,7 @@ type BrainChannels =
   | 'brain:refresh'
   | 'brain:azure:status'
   | 'brain:azure:map'
+  | 'brain:ontology:map'
   | 'brain:azure:overviews'
   | 'brain:azure:choices'
   | 'brain:azure:save'
@@ -1043,6 +1045,8 @@ export function createBrainHandlers(
     },
     'brain:azure:status': (id, askAz) => azure().status(id, askAz === true),
     'brain:azure:map': (id) => azure().map(id),
+    // The proposal file is read in a later step; until then the map has none.
+    'brain:ontology:map': (id) => ontologyMapOf(brainOf(id).path, null),
     'brain:azure:overviews': (id) => azure().overviews(id),
     'brain:azure:choices': (id, subscriptionId) =>
       azure().choices(id, subscriptionId),

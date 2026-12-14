@@ -70,3 +70,34 @@ export type Ontology = {
   relations: Record<string, OntologyRelation>;
   questions: { text: string; rule: QuestionRule; module: string }[];
 };
+
+const ProposalExample = z.object({ page: z.string(), text: z.string() });
+
+/** `brain/ontology-proposal.json`: what Shellie found in the pages and suggests as the brain's own module. */
+export const OntologyProposalSchema = z.object({
+  format: z.literal(1),
+  at: z.string(),
+  pagesRead: z.number().int(),
+  questions: z.array(
+    z.object({ text: z.string(), rule: QuestionRuleSchema.nullable() }),
+  ),
+  candidates: z.array(
+    TypeSchema.omit({ file: true }).extend({
+      name: z.string(),
+      count: z.number().int(),
+      pages: z.array(z.string()),
+      examples: z.array(ProposalExample).max(3),
+      sameAs: z.string().nullable(),
+    }),
+  ),
+  relations: z.array(
+    z.object({
+      name: z.string(),
+      from: z.array(z.string()),
+      to: z.union([z.array(z.string()), z.literal('text')]),
+      cardinality: z.enum(['one', 'many']),
+      count: z.number().int(),
+    }),
+  ),
+});
+export type OntologyProposal = z.infer<typeof OntologyProposalSchema>;

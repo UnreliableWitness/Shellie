@@ -69,6 +69,8 @@ describe('checkBrain ontology findings', () => {
           ],
           counts: {},
           answers: {},
+          kindIssues: {},
+          used: [],
         },
       },
       new Date('2026-11-04T10:00:00Z'),

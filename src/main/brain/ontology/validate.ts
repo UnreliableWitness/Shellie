@@ -24,6 +24,10 @@ export type OntologyCheck = {
   counts: Record<string, TypeCount>;
   /** Rule answers keyed by JSON.stringify(rule); `failing` holds instance addresses. */
   answers: Record<string, { total: number; failing: string[] }>;
+  /** Type name -> distinct details of the issues on that type's instances, in the order found. */
+  kindIssues: Record<string, string[]>;
+  /** The type pairs a relation is used between, from values that passed the relation's own check. */
+  used: { relation: string; from: string; to: string }[];
 };
 
 /** One thing the ontology can type: a page, or an item of a record list on a page. */
@@ -102,6 +106,8 @@ export function validateOntology(
   const byAddress = new Map<string, Instance>();
   const pageByPath = new Map<string, Instance>();
   const lists: RecordList[] = [];
+  const kindIssues = new Map<string, string[]>();
+  const used = new Map<string, OntologyCheck['used'][number]>();
   const recordTypes = Object.values(o.types).filter((t) => t.kind === 'record');
 
   const issue = (
@@ -112,6 +118,11 @@ export function validateOntology(
   ) => {
     inst.bad = true;
     issues.push({ page, record, detail });
+    if (inst.type !== null) {
+      const list = kindIssues.get(inst.type) ?? [];
+      if (!list.includes(detail)) list.push(detail);
+      kindIssues.set(inst.type, list);
+    }
   };
 
   // Pass 1: every instance and its address, so a relation can be resolved whatever the page order.
@@ -265,6 +276,15 @@ export function validateOntology(
           let set = targeted.get(name);
           if (!set) targeted.set(name, (set = new Set()));
           set.add(target.address);
+          if (inst.type !== null && target.type !== null) {
+            const key = JSON.stringify([name, inst.type, target.type]);
+            if (!used.has(key))
+              used.set(key, {
+                relation: name,
+                from: inst.type,
+                to: target.type,
+              });
+          }
         }
       } else {
         issue(
@@ -379,5 +399,11 @@ export function validateOntology(
     answers[key] = { total: of.length, failing: failing.map((i) => i.address) };
   }
 
-  return { issues, counts, answers };
+  return {
+    issues,
+    counts,
+    answers,
+    kindIssues: Object.fromEntries(kindIssues),
+    used: [...used.values()],
+  };
 }

@@ -240,6 +240,46 @@ describe('brain handlers', () => {
     expect(remembered).toEqual(expect.arrayContaining(['Acme', v.path]));
   });
 
+  describe('brain:ontology:map', () => {
+    it('returns the map of a brain: its kinds, counts and no proposal yet', async () => {
+      const v = await h['brain:create'](NEW);
+      await fs.mkdir(path.join(v.path, 'wiki'), { recursive: true });
+      await fs.writeFile(
+        path.join(v.path, 'ontology', 'acme.yaml'),
+        'module: acme\nversion: 1\ntypes:\n  thing: { kind: page, description: A thing., file: thing-* }\n',
+      );
+      await fs.writeFile(
+        path.join(v.path, 'wiki', 'thing-a.md'),
+        '---\ntitle: A\n---\n\nBody\n',
+      );
+      const m = await h['brain:ontology:map'](v.id);
+      expect(m.kinds.find((k) => k.name === 'thing')).toMatchObject({
+        module: 'acme',
+        own: true,
+        count: 1,
+      });
+      expect(m.proposal).toBeNull();
+    });
+
+    it('returns an empty map for a brain without ontology/, and what loaded for a broken module', async () => {
+      const v = await h['brain:create'](NEW);
+      await fs.writeFile(
+        path.join(v.path, 'ontology', 'bad.yaml'),
+        'module: [',
+      );
+      const broken = await h['brain:ontology:map'](v.id);
+      expect(broken.kinds.length).toBeGreaterThan(0);
+      await fs.rm(path.join(v.path, 'ontology'), { recursive: true });
+      expect(await h['brain:ontology:map'](v.id)).toEqual({
+        kinds: [],
+        lines: [],
+        questions: [],
+        proposal: null,
+        hiddenCoreKinds: [],
+      });
+    });
+  });
+
   describe('Azure', () => {
     const env = {
       name: 'dev',

@@ -1,0 +1,49 @@
+/** What the Ontology tab draws: the brain's kinds, the relations between them, and the answers to the modules' questions. */
+export type OntologyKind = {
+  name: string;
+  kind: 'page' | 'record';
+  /** The module that declares it, or `proposal` for a candidate that is not declared yet. */
+  module: string;
+  /** True for every module but `core`. */
+  own: boolean;
+  proposed: boolean;
+  description: string;
+  /** Instances in the brain: pages for a page kind, items for a record kind. */
+  count: number;
+  /** Pages that hold them. */
+  pages: number;
+  /** Instances with at least one issue of their own. */
+  missing: number;
+  inside: { page: string; title: string; count: number; missing: number }[];
+  /** Up to 3 plain sentences of what is missing for this kind. */
+  issues: string[];
+  /** Quotes from pages; only a proposal candidate has any. */
+  examples: { page: string; text: string }[];
+  sameAs: string | null;
+};
+
+export type OntologyLine = {
+  name: string;
+  from: string;
+  to: string;
+  proposed: boolean;
+};
+
+export type OntologyQuestion = {
+  text: string;
+  /** Kind names to light on the map. */
+  kinds: string[];
+  /** Relation names to light on the map. */
+  lines: string[];
+  total: number;
+  failing: number;
+};
+
+export type OntologyMap = {
+  kinds: OntologyKind[];
+  lines: OntologyLine[];
+  questions: OntologyQuestion[];
+  proposal: { at: string; pagesRead: number } | null;
+  /** Core page kinds with no instance and no line: not drawn. */
+  hiddenCoreKinds: string[];
+};

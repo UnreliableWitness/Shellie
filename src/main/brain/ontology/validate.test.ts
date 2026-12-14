@@ -383,6 +383,32 @@ describe('validateOntology: counts and answers', () => {
   });
 });
 
+describe('validateOntology: what the map draws', () => {
+  it('lists the type pairs a relation is used between, once each, and the details per type', async () => {
+    const out = await check([
+      page('component-x', ''),
+      page(
+        'meeting-a',
+        'covers: wiki/area-a.md\nfindings:\n  - { id: f1, text: a, foundIn: wiki/component-x.md }\n  - { id: f2, text: b, foundIn: wiki/component-x.md }\n  - { id: f3, text: c }\n',
+      ),
+      page('area-a', 'owner: r\n'),
+      page('area-b', 'owner: r\nrefersTo: wiki/meeting-a.md\n'),
+    ]);
+    expect(out.used).toEqual(
+      expect.arrayContaining([
+        { relation: 'foundIn', from: 'finding', to: 'component' },
+        { relation: 'covers', from: 'meeting', to: 'area' },
+      ]),
+    );
+    expect(out.used.filter((u) => u.relation === 'foundIn')).toHaveLength(1);
+    // refersTo points at a page, not a record: not allowed there, so not used.
+    expect(out.used.some((u) => u.relation === 'refersTo')).toBe(false);
+    expect(out.kindIssues.finding).toEqual([
+      '"foundIn" is required for "finding" and missing.',
+    ]);
+  });
+});
+
 describe('validateOntology: existing brains', () => {
   it('the core module over existing-style pages gives no issue', async () => {
     const core = managedTemplateFiles('Acme').find(

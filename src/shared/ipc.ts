@@ -30,6 +30,7 @@ import type {
   AzureStatus,
 } from './brainAzure';
 import type { SystemMap } from './brainSystemMap';
+import type { OntologyMap } from './brainOntologyMap';
 import type {
   BrainActivityEntry,
   BrainHome,
@@ -947,6 +948,7 @@ export type Channels = {
    * name their resources. Only files are read; works for an archived brain.
    */
   'brain:azure:map': { args: [brainId: string]; result: SystemMap };
+  'brain:ontology:map': { args: [brainId: string]; result: OntologyMap };
   /** The environment folders of `sources/azure/` that hold an overview, by slug. Files only: never runs `az`. */
   'brain:azure:overviews': { args: [brainId: string]; result: string[] };
   /** What the signed-in `az` can see: its subscriptions, and the resource groups of one when given. */
