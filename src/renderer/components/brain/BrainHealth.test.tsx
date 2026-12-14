@@ -5,6 +5,7 @@ import type { BrainFinding, BrainView } from '../../../shared/brain';
 import { useStore } from '../../store';
 import { brainJob, brainView } from '../../test-helpers/brainFixture';
 import { installFakeApi } from '../../test-helpers/fakeApi';
+import { sample as ontologySample } from '../../test-helpers/ontologySample';
 import { BrainHealth } from './BrainHealth';
 
 const at = '2026-12-10T10:00:00.000Z';
@@ -352,6 +353,124 @@ describe('BrainHealth', () => {
       installFakeApi({});
       render(<BrainHealth brain={withOntology(three, 17)} />);
       expect(health()).not.toHaveTextContent("Doesn't fit the ontology");
+    });
+  });
+  describe('the ontology Shellie tagged pages for', () => {
+    const ready = () => {
+      const b = brainWith();
+      b.templatesVersion = 18;
+      return b;
+    };
+    const tagged = (over: { canTakeBack?: boolean } = {}) => {
+      const m = ontologySample();
+      m.backfill = {
+        running: false,
+        offered: 120,
+        total: 120,
+        unsure: [
+          { page: 'wiki/tessera.md', reason: 'it names two systems' },
+          { page: 'wiki/kickoff.md', reason: 'no field it could place' },
+        ],
+      };
+      m.canTakeBack = over.canTakeBack ?? false;
+      return m;
+    };
+
+    it('lists the pages Shellie was unsure about with why, each opening its page', async () => {
+      installFakeApi({});
+      const onOpen = vi.fn();
+      render(
+        <BrainHealth brain={ready()} ontology={tagged()} onOpen={onOpen} />,
+      );
+      const list = within(health()).getByRole('list', {
+        name: 'Health: not tagged, Shellie was unsure',
+      });
+      expect(health()).toHaveTextContent('Not tagged, Shellie was unsure · 2');
+      expect(list).toHaveTextContent('it names two systems');
+      expect(list).toHaveTextContent('no field it could place');
+      expect(health()).not.toHaveTextContent('Nothing to do');
+      await userEvent.click(
+        within(list).getByRole('button', { name: 'Open wiki/tessera.md' }),
+      );
+      expect(onOpen).toHaveBeenCalledWith('wiki/tessera.md');
+      // Nothing to take back.
+      expect(
+        within(health()).queryByRole('button', { name: /Take back/ }),
+      ).not.toBeInTheDocument();
+    });
+
+    it('Take back asks once in place; Keep leaves it, Take back puts it back', async () => {
+      const a = installFakeApi({ 'brain:ontology:takeBack': () => undefined });
+      const changed = vi.fn();
+      render(
+        <BrainHealth
+          brain={ready()}
+          ontology={tagged({ canTakeBack: true })}
+          onOntologyChanged={changed}
+        />,
+      );
+      await userEvent.click(
+        within(health()).getByRole('button', {
+          name: 'Take back the ontology',
+        }),
+      );
+      expect(health()).toHaveTextContent(
+        'Take back the ontology and the tags Shellie added?',
+      );
+      await userEvent.click(
+        within(health()).getByRole('button', { name: 'Keep' }),
+      );
+      expect(health()).not.toHaveTextContent('and the tags Shellie added?');
+      expect(calls(a, 'brain:ontology:takeBack')).toEqual([]);
+
+      await userEvent.click(
+        within(health()).getByRole('button', {
+          name: 'Take back the ontology',
+        }),
+      );
+      await userEvent.click(
+        within(health()).getByRole('button', { name: 'Take back' }),
+      );
+      expect(calls(a, 'brain:ontology:takeBack')).toEqual([['b1']]);
+      await waitFor(() => expect(changed).toHaveBeenCalled());
+    });
+
+    it('a refused Take back says why in place', async () => {
+      installFakeApi({
+        'brain:ontology:takeBack': () => {
+          throw new Error('A colleague changed the module since.');
+        },
+      });
+      render(
+        <BrainHealth
+          brain={ready()}
+          ontology={tagged({ canTakeBack: true })}
+        />,
+      );
+      await userEvent.click(
+        within(health()).getByRole('button', {
+          name: 'Take back the ontology',
+        }),
+      );
+      await userEvent.click(
+        within(health()).getByRole('button', { name: 'Take back' }),
+      );
+      expect(await within(health()).findByRole('alert')).toHaveTextContent(
+        'A colleague changed the module since.',
+      );
+    });
+
+    it('shows nothing of it below templates 18', () => {
+      installFakeApi({});
+      const b = brainWith();
+      b.templatesVersion = 17;
+      render(
+        <BrainHealth brain={b} ontology={tagged({ canTakeBack: true })} />,
+      );
+      expect(health()).not.toHaveTextContent('Shellie was unsure');
+      expect(
+        within(health()).queryByRole('button', { name: /Take back/ }),
+      ).not.toBeInTheDocument();
     });
   });
 });

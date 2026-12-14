@@ -1593,19 +1593,39 @@ describe('BrainScreen System', () => {
 });
 
 describe('BrainScreen Ontology', () => {
-  it('the Ontology tab, after System, asks the map only once chosen and draws it', async () => {
+  it('the Ontology tab, after System, draws the map; a brain below templates 18 is never asked for one', async () => {
     const a = setup(brainView({ templatesVersion: 18 }), {
       'brain:ontology:map': () => ontologySample(),
     });
     render(<BrainScreen brainId="b1" />);
     const tab = await screen.findByRole('tab', { name: 'Ontology' });
-    expect(names(a)).not.toContain('brain:ontology:map');
     await userEvent.click(tab);
     expect(tab).toHaveAttribute('aria-selected', 'true');
     expect(
       await screen.findByText('FACTS INSIDE PAGES · CORE'),
     ).toBeInTheDocument();
     expect(names(a)).toContain('brain:ontology:map');
+    cleanup();
+
+    const old = setup(brainView({ templatesVersion: 17 }), {
+      'brain:ontology:map': () => ontologySample(),
+    });
+    render(<BrainScreen brainId="b1" />);
+    await screen.findByRole('tab', { name: 'Ontology' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(names(old)).not.toContain('brain:ontology:map');
+  });
+
+  it('marks the Ontology tab while a proposal waits, as Add is marked for what waits', async () => {
+    const m = ontologySample();
+    m.proposal = { at: '2026-12-14T09:00:00.000Z', pagesRead: 21 };
+    setup(brainView({ templatesVersion: 18 }), {
+      'brain:ontology:map': () => m,
+    });
+    render(<BrainScreen brainId="b1" />);
+    expect(
+      await screen.findByRole('tab', { name: 'Ontology, a proposal waits' }),
+    ).toBeInTheDocument();
   });
 
   it('a route with focus ontology opens on it; below templates 18 it says to update skills', async () => {

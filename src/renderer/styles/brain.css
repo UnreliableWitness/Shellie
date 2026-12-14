@@ -2971,6 +2971,39 @@ button.brain-system-frame-label:hover {
 .brain-system-legend-item.is-missing {
   color: var(--ontology-missing);
 }
+.brain-ontology-proposal {
+  position: absolute;
+  left: 40px;
+  right: 40px;
+  top: 24px;
+  z-index: 2;
+  margin: 0;
+  font-size: 14px;
+}
+/* One quiet line each: a proposal that cannot be used, pages not tagged yet, what an accept left out. */
+.brain-ontology-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.brain-ontology-skipped {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.brain-ontology-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 640px;
+}
+.brain-ontology-editor > p {
+  margin: 0;
+}
+.brain-ontology-editor textarea[aria-invalid='true'] {
+  border-color: var(--red);
+}
 .brain-ontology-strip-links {
   color: var(--muted);
 }

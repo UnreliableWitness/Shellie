@@ -20,8 +20,12 @@ import type {
 /** Inside a kind (its name), or the map of kinds (null). */
 export type OntologyLevel = { inside: string | null };
 
-/** What a person chose for a proposed kind; a later step shows the choice. */
+/** What a person chose for a proposed kind. */
 export type OntologyDecision = 'keep' | 'drop' | 'same';
+
+/** A candidate's first choice: the same as the kind it looks like, else keep. */
+export const firstDecision = (k: OntologyKind): OntologyDecision =>
+  k.sameAs ? 'same' : 'keep';
 
 /** The mock's map width: frames 1120 wide at 40 from the left, six cards of 168 with 16 between. */
 export const MAP_WIDTH = 1200;
@@ -33,7 +37,7 @@ const LEAST_COLS = 3;
 /** A gutter holds its runs 8px apart and 8px from the cards: one run in the mock's 16. */
 const TRACK = 8;
 const GUTTER = 2 * TRACK;
-/** The first frame's top: below the questions row when there is one. */
+/** The first frame's top: below the questions row, or the proposal's line in its place, when there is one. */
 const TOP_WITH_QUESTIONS = 70;
 const TOP = MARGIN;
 /** A frame's label room above its first row of cards. */
@@ -415,7 +419,10 @@ function placeKinds(
   const lanes = (zone: string) => laneCount.get(zone) ?? 0;
 
   // Rows top to bottom: frames, cards, the lanes under each row and between rows.
-  const top = map.questions.length > 0 ? TOP_WITH_QUESTIONS : TOP;
+  const top =
+    map.questions.length > 0 || map.proposal !== null
+      ? TOP_WITH_QUESTIONS
+      : TOP;
   const rowY: number[] = [];
   const firstLane = new Map<string, number>();
   const frameBox = new Map<number, [number, number]>();
@@ -509,7 +516,7 @@ function kindsLayout(
   const q = question !== null ? (map.questions[question] ?? null) : null;
   const lit = q ? new Set(q.kinds) : null;
   const decision = (k: OntologyKind): OntologyDecision =>
-    decisions[k.name] ?? 'keep';
+    decisions[k.name] ?? firstDecision(k);
   const dropped = (k: OntologyKind) => k.proposed && decision(k) !== 'keep';
 
   const cards: MapCard[] = [];
@@ -570,12 +577,16 @@ function kindsLayout(
     const [a, b] = [route[best - 1], route[best]];
     const from = byName.get(p.line.from)!;
     const to = byName.get(p.line.to)!;
-    const hot = q
-      ? q.lines.includes(p.line.name) &&
-        lit!.has(p.line.from) &&
-        lit!.has(p.line.to)
-      : selected !== null &&
-        (selected === p.line.from || selected === p.line.to);
+    // A dropped candidate's arrows stay faded, its own card selected or not.
+    const gone = dropped(from) || dropped(to);
+    const hot =
+      !gone &&
+      (q
+        ? q.lines.includes(p.line.name) &&
+          lit!.has(p.line.from) &&
+          lit!.has(p.line.to)
+        : selected !== null &&
+          (selected === p.line.from || selected === p.line.to));
     const words = relationWords(p.line.name);
     return {
       key: p.key,
@@ -588,7 +599,7 @@ function kindsLayout(
       lw: LABEL_W,
       lh: LABEL_H,
       aria: `${p.line.from} ${words} ${p.line.to}`,
-      dim: dropped(from) || dropped(to) || (q !== null && !hot),
+      dim: gone || (q !== null && !hot),
     };
   });
   for (const a of arrows)
@@ -650,7 +661,7 @@ function insideLayout(kind: OntologyKind, width: number): MapLayout {
 /**
  * The cards, frames and arrows of the Ontology tab at `width`. On the map of kinds `selected` (a kind's name) lights
  * its arrows; a chosen `question` (its index) lights its kinds and lines and fades the rest instead. `decisions` are
- * the choices made on proposed kinds (keep when absent). Inside a kind, one card per page that holds it.
+ * the choices made on proposed kinds (`firstDecision` when absent). Inside a kind, one card per page that holds it.
  */
 export function layoutOntology(
   map: OntologyMap,

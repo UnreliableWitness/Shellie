@@ -11,6 +11,7 @@ import {
   type BrainView,
   type PictureCounts,
 } from '../../../shared/brain';
+import type { OntologyMap } from '../../../shared/brainOntologyMap';
 import { errorMessage } from '../../../shared/errors';
 import { api, tryInvoke } from '../../api';
 import { dateTime } from '../../format';
@@ -51,8 +52,14 @@ export function BrainHealth({
   onSettle,
   onHistory,
   onOntology,
+  ontology = null,
+  onOntologyChanged,
 }: {
   brain: BrainView;
+  /** The Ontology map (`brain:ontology:map`): the pages tagging was unsure about, and whether Take back can run. */
+  ontology?: OntologyMap | null;
+  /** Reads the map again after Take back. */
+  onOntologyChanged?: () => void;
   /** Opens a source in Read (a picture finding's Open source). */
   onOpen?: (path: string) => void;
   /** Opens the Ontology tab (a finding on a module file, which Read cannot show). */
@@ -98,8 +105,15 @@ export function BrainHealth({
     h.tidy.fixable.length > 0 ||
     h.tidy.last !== null ||
     tidyJob(brain) !== null;
+  const unsure =
+    ontologyReady(brain) && ontology?.backfill ? ontology.backfill.unsure : [];
+  const canTakeBack = ontologyReady(brain) && !!ontology?.canTakeBack;
   const quiet =
-    !tidying && findings.length === 0 && h.tidy.setAside.length === 0;
+    !tidying &&
+    findings.length === 0 &&
+    h.tidy.setAside.length === 0 &&
+    unsure.length === 0 &&
+    !canTakeBack;
 
   return (
     <section className="brain-card" aria-labelledby="brain-health-h">
@@ -228,6 +242,15 @@ export function BrainHealth({
           onOntology={onOntology}
         />
       )}
+      {(unsure.length > 0 || canTakeBack) && (
+        <OntologyTagging
+          brainId={brain.id}
+          unsure={unsure}
+          canTakeBack={canTakeBack}
+          onOpen={onOpen}
+          onChanged={onOntologyChanged}
+        />
+      )}
       {h.tidy.setAside.length > 0 && (
         <SetAside brainId={brain.id} findings={h.tidy.setAside} />
       )}
@@ -307,6 +330,126 @@ function OntologyFindings({
       </ul>
       {pages.length > MAX_SHOWN && (
         <p className="muted small">{pages.length - MAX_SHOWN} more not shown</p>
+      )}
+    </>
+  );
+}
+
+/**
+ * What tagging the pages against the brain's own ontology left: the pages Shellie was unsure about, with why, each
+ * opening its page; and Take back of the latest accept and its tags, asked once in place.
+ */
+function OntologyTagging({
+  brainId,
+  unsure,
+  canTakeBack,
+  onOpen,
+  onChanged,
+}: {
+  brainId: string;
+  unsure: { page: string; reason: string }[];
+  canTakeBack: boolean;
+  onOpen?: (path: string) => void;
+  onChanged?: () => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const takeBack = async () => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await api().invoke('brain:ontology:takeBack', brainId);
+      setAsking(false);
+    } catch (e) {
+      setProblem(errorMessage(e));
+    } finally {
+      setBusy(false);
+      onChanged?.();
+    }
+  };
+  return (
+    <>
+      {unsure.length > 0 && (
+        <>
+          <h3>Not tagged, Shellie was unsure · {unsure.length}</h3>
+          <ul
+            className="list brain-findings"
+            aria-label="Health: not tagged, Shellie was unsure"
+          >
+            {unsure.slice(0, MAX_SHOWN).map((u) => (
+              <li key={u.page} className="list-row">
+                <div className="grow">
+                  {onOpen ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      aria-label={`Open ${u.page}`}
+                      onClick={() => {
+                        trackBrain('open-page');
+                        onOpen(u.page);
+                      }}
+                    >
+                      {pageName(u.page)}
+                    </button>
+                  ) : (
+                    <strong className="small">{pageName(u.page)}</strong>
+                  )}
+                  <div className="small">{u.reason}</div>
+                </div>
+              </li>
+            ))}
+          </ul>
+          {unsure.length > MAX_SHOWN && (
+            <p className="muted small">
+              {unsure.length - MAX_SHOWN} more not shown
+            </p>
+          )}
+        </>
+      )}
+      {canTakeBack && (
+        <div className="brain-tidy-line small">
+          {asking ? (
+            <>
+              <span>Take back the ontology and the tags Shellie added?</span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={busy}
+                onClick={() => void takeBack()}
+              >
+                Take back
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  setAsking(false);
+                  setProblem(null);
+                }}
+              >
+                Keep
+              </button>
+            </>
+          ) : (
+            <>
+              <span>This brain’s own ontology was accepted</span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                aria-label="Take back the ontology"
+                onClick={() => setAsking(true)}
+              >
+                Take back
+              </button>
+            </>
+          )}
+          {problem && (
+            <span className="brain-error small" role="alert">
+              {problem}
+            </span>
+          )}
+        </div>
       )}
     </>
   );

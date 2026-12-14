@@ -320,6 +320,34 @@ describe('layoutOntology, the map of kinds', () => {
     });
   });
 
+  it('a candidate like a kind already there starts as the same, and a dropped one fades its arrows, lit or not', () => {
+    const m = sample();
+    for (const k of m.kinds)
+      if (k.own) Object.assign(k, { module: 'proposal', proposed: true });
+    m.kinds.find((k) => k.name === 'field')!.sameAs = 'request';
+    const l = layoutOntology(m, { inside: null }, 'gap', null, {
+      gap: 'drop',
+    });
+    expect(card(l, 'field')).toMatchObject({
+      sub: 'same as request',
+      faded: true,
+    });
+    expect(card(l, 'gap')).toMatchObject({ sub: 'dropped', faded: true });
+    expect(card(l, 'mapping').faded).toBeUndefined();
+    expect(
+      l.arrows.find((a) => a.key === 'gap|mapping|relation|about'),
+    ).toMatchObject({ hot: false, dim: true });
+  });
+
+  it('a proposal’s line takes the questions row: the first frame starts below it', () => {
+    const m = coreOnly();
+    m.kinds.push(own('gap', { module: 'proposal', proposed: true }));
+    m.proposal = { at: '2026-12-14T09:00:00.000Z', pagesRead: 21 };
+    const l = layoutOntology(m, { inside: null }, null, null, {});
+    expect(l.frames[0].y).toBe(70);
+    checkGeometry(l);
+  });
+
   it('lights a selected kind’s arrows and names them; the others stay as they are', () => {
     const l = layoutOntology(sample(), { inside: null }, 'decision', null, {});
     const hot = l.arrows.filter((a) => a.hot).map((a) => a.label);

@@ -11,6 +11,7 @@ import type { TerminalDef } from '../../shared/types';
 import {
   azureReady,
   brainTaskId,
+  ontologyReady,
   picturesReady,
   writeReady,
 } from '../../shared/brain';
@@ -205,8 +206,12 @@ export function BrainScreen({
   const hasAzureMap = useHasAzureMap(brainId);
   // The map serves the System view and the "Runs on" chips in Read: asked only for a brain Azure was read for.
   const systemMap = useSystemMap(brainId, hasAzureMap || view === 'system');
-  // Asked only while the Ontology view is shown.
-  const ontologyMap = useOntologyMap(brainId, view === 'ontology');
+  // Asked for a brain whose skills follow the ontology: the tab draws it, the navigation marks a waiting proposal,
+  // Health lists what tagging was unsure about and offers Take back.
+  const ontologyMap = useOntologyMap(
+    brainId,
+    view === 'ontology' || (!!brain && ontologyReady(brain)),
+  );
   // The Settle view, shown in place of Add: at one conflict (target) or its list (null).
   const [settle, setSettle] = useState<{ target: string | null } | null>(null);
   // Open again while a share waits on its sync, so leaving the page does not lose it.
@@ -410,6 +415,11 @@ export function BrainScreen({
   const waiting =
     badgeCount(pages.sources, brain.jobs, conflicts.answers) +
     conflicts.open.length;
+  // Marked the way Add marks what waits: a proposal to review (one that cannot be used is not one).
+  const proposalWaits =
+    ontologyReady(brain) &&
+    !!ontologyMap.map?.proposal &&
+    ontologyMap.map.proposalInvalid === null;
 
   return (
     <div className="page brain-page">
@@ -528,6 +538,9 @@ export function BrainScreen({
                 type="button"
                 role="tab"
                 aria-selected={view === 'ontology'}
+                aria-label={
+                  proposalWaits ? 'Ontology, a proposal waits' : 'Ontology'
+                }
                 className={view === 'ontology' ? 'is-on' : undefined}
                 onClick={() => {
                   setSettle(null);
@@ -535,6 +548,7 @@ export function BrainScreen({
                 }}
               >
                 Ontology
+                {proposalWaits && <span className="brain-switch-badge">1</span>}
               </button>
             </div>
           </>
@@ -783,10 +797,13 @@ export function BrainScreen({
         {view === 'ontology' && (
           <div className="brain-view brain-view-ontology">
             <BrainOntology
+              brainId={brain.id}
+              jobs={brain.jobs}
               templatesVersion={brain.templatesVersion}
               map={ontologyMap.map}
               failed={ontologyMap.failed}
               onRetry={ontologyMap.reload}
+              onChanged={ontologyMap.reload}
               onOpenPage={openPage}
               onUpdateSkills={openBrainSettings}
             />
@@ -820,6 +837,8 @@ export function BrainScreen({
                 setSettle(null);
                 choose('ontology');
               }}
+              ontology={ontologyMap.map}
+              onOntologyChanged={ontologyMap.reload}
             />
           </div>
         </div>

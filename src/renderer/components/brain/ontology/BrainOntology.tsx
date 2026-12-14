@@ -1,18 +1,26 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ontologyReady } from '../../../../shared/brain';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { ontologyReady, type BrainJob } from '../../../../shared/brain';
 import type {
   OntologyKind,
   OntologyMap,
   OntologyQuestion,
 } from '../../../../shared/brainOntologyMap';
+import { errorMessage } from '../../../../shared/errors';
+import { plural } from '../../../../shared/text';
+import { api } from '../../../api';
 import { HelpTip } from '../../ui';
 import { Failed, Loading, Stale } from '../../ui/LoadState';
 import { trackBrain } from '../brainActions';
+import { BusyBar } from '../BusyBar';
 import { MapCanvas, MapLegend, useMapWidth } from '../map/MapCanvas';
 import type { MapCard } from '../system/systemLayout';
 import { ontologyLook } from './ontologyIcons';
 import { OntologyDetails, type OntologySubject } from './OntologyDetails';
-import { layoutOntology } from './ontologyLayout';
+import {
+  firstDecision,
+  layoutOntology,
+  type OntologyDecision,
+} from './ontologyLayout';
 
 const HELP =
   'Drawn from the brain’s ontology modules (ontology/*.yaml) and Shellie’s check of its pages; no AI runs to draw it. A page kind counts the pages of that type; a fact kind counts the entries listed in pages’ front matter. Missing counts those that break a rule of their module.';
@@ -27,6 +35,34 @@ type State = {
 };
 
 const START: State = { inside: null, selected: null, question: null };
+
+/** What main's Propose again takes (`cleanQuestions` in src/main/brain/ontology/accept.ts): checked here first. */
+const MAX_QUESTIONS = 5;
+const MAX_QUESTION_LENGTH = 200;
+
+/** The editor's text kept to five lines of 200 characters, cut as typed. */
+const fitQuestions = (text: string) =>
+  text
+    .split('\n')
+    .slice(0, MAX_QUESTIONS)
+    .map((l) => l.slice(0, MAX_QUESTION_LENGTH))
+    .join('\n');
+
+/** Why the questions cannot be sent (a backtick or `@` on a line), or null when they can. */
+export function questionsProblem(text: string): string | null {
+  const bad = text
+    .split('\n')
+    .flatMap((l, i) => (/[`@]/.test(l) ? [i + 1] : []));
+  if (!bad.length) return null;
+  const which =
+    bad.length === 1
+      ? `Line ${bad[0]} has`
+      : `Lines ${bad.slice(0, -1).join(', ')} and ${bad[bad.length - 1]} have`;
+  return `${which} a backtick or @, which Shellie cannot pass on.`;
+}
+
+/** Where a refusal is said: beside the header's buttons, in the questions editor, or by Continue. */
+type Problem = { at: 'head' | 'editor' | 'continue'; text: string };
 
 /** `15 of 23 mapping items`: the answer to a question, from the validator's count. */
 export function answerWords(map: OntologyMap, q: OntologyQuestion): string {
@@ -53,21 +89,31 @@ function settle(map: OntologyMap, s: State): State {
 /**
  * The brain's Ontology tab: its kinds in frames (core pages, core facts inside pages, the brain's own module), the
  * relations between them, the module's questions as a row of buttons, and inside a kind the pages that hold it, with
- * a details bar below. Built on the System map's canvas. Only reads: it opens pages through `onOpenPage`.
+ * a details bar below. Built on the System map's canvas. A waiting proposal is drawn on the same map
+ * (design/mockups/brain-ontology/Proposal.dc.html): its candidates as dashed cards, Keep, Drop or Same as in the
+ * details bar, Dismiss and Accept in the header. The choices stay here until Accept.
  */
 export function BrainOntology({
+  brainId,
+  jobs,
   templatesVersion,
   map,
   failed,
   onRetry,
+  onChanged,
   onOpenPage,
   onUpdateSkills,
 }: {
+  brainId: string;
+  /** The brain's jobs, newest first: a proposal being made shows as busy. */
+  jobs: BrainJob[];
   templatesVersion: number;
   /** The map, loaded by the screen (`useOntologyMap`); null while loading. */
   map: OntologyMap | null;
   failed: boolean;
   onRetry: () => void;
+  /** Reads the map again, after an action. */
+  onChanged: () => void;
   onOpenPage: (path: string) => void;
   /** Where the brain's skills are updated. */
   onUpdateSkills: () => void;
@@ -82,6 +128,19 @@ export function BrainOntology({
   useEffect(() => {
     if (map) setMapAt(new Date());
   }, [map]);
+  // The person's choices on the proposal made at `at`; another proposal starts from its first choices.
+  const [choices, setChoices] = useState<{
+    at: string | null;
+    by: Record<string, OntologyDecision>;
+  }>({ at: null, by: {} });
+  const [skipped, setSkipped] = useState<{ name: string; reason: string }[]>(
+    [],
+  );
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [busy, setBusy] = useState(false);
+  // The questions editor's text; null while it is closed.
+  const [questions, setQuestions] = useState<string | null>(null);
+  const openerRef = useRef<HTMLButtonElement>(null);
 
   let current = state;
   if (map) {
@@ -109,19 +168,36 @@ export function BrainOntology({
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
+  const review = !!map && map.proposal !== null && map.proposalInvalid === null;
+  const decisions = useMemo(() => {
+    if (!map || !review) return {};
+    const mine = choices.at === map.proposal!.at ? choices.by : {};
+    return Object.fromEntries(
+      map.kinds
+        .filter((k) => k.proposed)
+        .map((k) => [k.name, mine[k.name] ?? firstDecision(k)]),
+    ) as Record<string, OntologyDecision>;
+  }, [map, review, choices]);
+  // While a proposal waits, the first candidate is selected until the person picks a card (as the mock opens).
+  const shownSelected =
+    current.selected ??
+    (review && current.inside === null
+      ? (Object.keys(decisions)[0] ?? null)
+      : null);
+
   const layout = useMemo(
     () =>
       map
         ? layoutOntology(
             map,
             { inside: current.inside },
-            current.selected,
+            shownSelected,
             current.question,
-            {},
+            decisions,
             width,
           )
         : null,
-    [map, current, width],
+    [map, current.inside, current.question, shownSelected, decisions, width],
   );
 
   // A selected card a new read took away is let go.
@@ -175,7 +251,8 @@ export function BrainOntology({
       </div>
     );
 
-  const { inside, selected, question } = current;
+  const { inside, question } = current;
+  const selected = shownSelected;
   const byName = (name: string | null) =>
     name === null ? undefined : map.kinds.find((k) => k.name === name);
   const insideKind = byName(inside);
@@ -225,7 +302,96 @@ export function BrainOntology({
       ? subject.of
       : null;
   const chosen = question !== null ? map.questions[question] : null;
-  const proposed = map.kinds.some((k) => k.proposed);
+  // The proposed kind the details bar is about, when there is one to choose for.
+  const candidate =
+    review && subject.kind === 'kind' && subject.of.proposed
+      ? subject.of.name
+      : null;
+  const candidates = Object.keys(decisions);
+  const kept = candidates.filter((n) => decisions[n] === 'keep').length;
+  const decide = (name: string, d: OntologyDecision) =>
+    setChoices({
+      at: map.proposal?.at ?? null,
+      by: { ...decisions, [name]: d },
+    });
+
+  /** One of the proposal's calls: a refusal is said in place at `at`; the map is read again whatever happened. */
+  const act = async (at: Problem['at'], call: () => Promise<void>) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await call();
+    } catch (e) {
+      setProblem({ at, text: errorMessage(e) });
+    } finally {
+      setBusy(false);
+      onChanged();
+    }
+  };
+  /** After an action that takes its button away: back to the map, the heading focused. */
+  const toHeading = () => {
+    focusNext.current = { card: null };
+    setState(START);
+  };
+  const accept = () => {
+    setSkipped([]);
+    return act('head', async () => {
+      const r = await api().invoke('brain:ontology:accept', brainId, decisions);
+      setSkipped(r.skipped);
+      toHeading();
+    });
+  };
+  const dismiss = () =>
+    act('head', async () => {
+      await api().invoke('brain:ontology:dismiss', brainId);
+      toHeading();
+    });
+  const asked = (questions ?? '')
+    .split('\n')
+    .map((q) => q.trim())
+    .filter(Boolean);
+  const questionsWrong =
+    questions === null ? null : questionsProblem(questions);
+  const proposeAgain = (e: FormEvent) => {
+    e.preventDefault();
+    if (busy || questionsWrong) return;
+    void act('editor', async () => {
+      await api().invoke('brain:ontology:proposeAgain', brainId, asked);
+      setQuestions(null);
+      toHeading();
+    });
+  };
+  const openEditor = () => {
+    setProblem(null);
+    setQuestions((q) =>
+      q !== null
+        ? null
+        : fitQuestions(map.questions.map((x) => x.text).join('\n')),
+    );
+  };
+  const closeEditor = () => {
+    setQuestions(null);
+    setProblem(null);
+    openerRef.current?.focus();
+  };
+  const continueTagging = () =>
+    act('continue', () => api().invoke('brain:ontology:continue', brainId));
+
+  const proposing = jobs.some(
+    (j) =>
+      j.kind === 'ontology' &&
+      j.status === 'running' &&
+      (j.target ?? 'propose') === 'propose',
+  );
+  const backfill = map.backfill;
+  const untagged =
+    backfill && !backfill.running ? backfill.total - backfill.offered : 0;
+  const problemAt = (at: Problem['at']) =>
+    problem?.at === at ? (
+      <p className="brain-error small" role="alert">
+        {problem.text}
+      </p>
+    ) : null;
 
   return (
     <div className="brain-system brain-ontology">
@@ -245,15 +411,154 @@ export function BrainOntology({
           <span className="brain-system-here-kind">
             {inside !== null
               ? 'look inside'
-              : map.proposal
+              : review
                 ? 'a proposal is waiting'
                 : 'what this brain holds, and how it hangs together'}
           </span>
         </nav>
         <HelpTip label="what the map shows">{HELP}</HelpTip>
+        <span className="brain-system-spacer" />
+        {inside === null && map.proposalInvalid === null && (
+          <button
+            ref={openerRef}
+            type="button"
+            className="btn btn-ghost btn-sm"
+            aria-expanded={questions !== null}
+            onClick={openEditor}
+          >
+            Propose again
+          </button>
+        )}
+        {inside === null && review && (
+          <>
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() => void dismiss()}
+            >
+              Dismiss
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy || kept === 0}
+              onClick={() => void accept()}
+            >
+              Accept {kept}
+            </button>
+          </>
+        )}
       </div>
+      {problemAt('head')}
 
       {failed && <Stale what="the Ontology map" at={mapAt} onRetry={onRetry} />}
+      {proposing && <BusyBar text="Reading the pages…" />}
+      {backfill?.running && (
+        <BusyBar
+          text={`Tagging pages, ${backfill.offered} of ${backfill.total}`}
+        />
+      )}
+      {map.proposalInvalid !== null && (
+        <div className="brain-ontology-note small">
+          <span>{map.proposalInvalid}</span>
+          <button
+            ref={openerRef}
+            type="button"
+            className="btn btn-sm"
+            aria-expanded={questions !== null}
+            onClick={openEditor}
+          >
+            Propose again
+          </button>
+        </div>
+      )}
+      {untagged > 0 && (
+        <div className="brain-ontology-note small">
+          <span className="muted">
+            {untagged === 1
+              ? '1 page is not tagged yet.'
+              : `${untagged} pages are not tagged yet.`}
+          </span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={busy}
+            onClick={() => void continueTagging()}
+          >
+            Continue
+          </button>
+          {problemAt('continue')}
+        </div>
+      )}
+      {skipped.length > 0 && (
+        <div className="brain-ontology-note small">
+          <ul className="brain-ontology-skipped">
+            {skipped.map((x) => (
+              <li key={x.name}>
+                Left out: {x.name} ({x.reason})
+              </li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => setSkipped([])}
+          >
+            Hide
+          </button>
+        </div>
+      )}
+      {questions !== null && (
+        <form
+          className="brain-ontology-editor"
+          aria-label="Propose again"
+          onSubmit={proposeAgain}
+        >
+          <label className="small" htmlFor="brain-ontology-questions">
+            Questions this brain should answer
+          </label>
+          <textarea
+            id="brain-ontology-questions"
+            className="field"
+            rows={3}
+            value={questions}
+            aria-invalid={questionsWrong !== null}
+            aria-describedby="brain-ontology-questions-hint"
+            onChange={(e) => setQuestions(fitQuestions(e.target.value))}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                closeEditor();
+              }
+            }}
+          />
+          <p
+            id="brain-ontology-questions-hint"
+            className={`small ${questionsWrong ? 'brain-error' : 'muted'}`}
+          >
+            {questionsWrong ??
+              `One per line, at most ${MAX_QUESTIONS}. With questions, Shellie proposes only what they need.`}
+          </p>
+          {problemAt('editor')}
+          <div className="actions">
+            <button
+              type="submit"
+              className="btn btn-primary btn-sm"
+              disabled={busy || questionsWrong !== null}
+            >
+              Propose again
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={closeEditor}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
       <MapCanvas
         layout={layout}
         selected={selected}
@@ -272,7 +577,17 @@ export function BrainOntology({
         mapRef={mapRef}
         canvasRef={canvasRef}
       >
-        {inside === null && map.questions.length > 0 && (
+        {inside === null && review && (
+          <p className="brain-ontology-proposal">
+            <b>
+              Shellie read {plural(map.proposal!.pagesRead, 'page')} and
+              proposes {plural(candidates.length, 'kind')} of its own for this
+              brain.
+            </b>{' '}
+            <span className="muted">Nothing changes until you accept.</span>
+          </p>
+        )}
+        {inside === null && !review && map.questions.length > 0 && (
           <div className="brain-ontology-questions">
             <span className="brain-ontology-questions-label" aria-hidden="true">
               This brain answers
@@ -304,10 +619,9 @@ export function BrainOntology({
         items={[
           ['relation', 'a relation one kind may have to another'],
           ['missing', 'missing: a rule of the ontology is not met'],
-          ['own', 'icon colour: pages, facts, this brain’s own'],
-          ...(proposed
-            ? ([['proposed', 'dashed card: proposed']] as const)
-            : []),
+          review
+            ? ['proposed', 'dashed card: proposed']
+            : ['own', 'icon colour: pages, facts, this brain’s own'],
           ['twice', 'click a card twice to look inside'],
         ]}
       />
@@ -322,6 +636,8 @@ export function BrainOntology({
           onOpenPage(path);
         }}
         onBack={back}
+        decision={candidate ? (decisions[candidate] ?? null) : null}
+        onDecide={candidate ? (d) => decide(candidate, d) : null}
       />
     </div>
   );

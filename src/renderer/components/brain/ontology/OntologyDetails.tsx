@@ -3,7 +3,7 @@ import type {
   OntologyMap,
 } from '../../../../shared/brainOntologyMap';
 import { plural } from '../../../../shared/text';
-import { relationWords } from './ontologyLayout';
+import { relationWords, type OntologyDecision } from './ontologyLayout';
 
 /** What the details bar is about: the map, a kind (on the map or looked inside), or a page inside a kind. */
 export type OntologySubject =
@@ -36,7 +36,8 @@ function kindWords(k: OntologyKind): string {
 
 /**
  * The bar under the map: what the selected kind is, where it is declared, its relations and what is missing; for a
- * page inside a kind, the page and what on it is missing. Its buttons go inside, open the page or go back.
+ * page inside a kind, the page and what on it is missing. Its buttons go inside, open the page or go back; for a
+ * proposed kind they are the person's choice: Keep, Drop, or Same as the kind it looks like.
  */
 export function OntologyDetails({
   map,
@@ -45,6 +46,8 @@ export function OntologyDetails({
   onLookInside,
   onOpenPage,
   onBack,
+  decision = null,
+  onDecide = null,
 }: {
   map: OntologyMap;
   subject: OntologySubject;
@@ -53,6 +56,9 @@ export function OntologyDetails({
   onLookInside: (() => void) | null;
   onOpenPage: (path: string) => void;
   onBack: () => void;
+  /** The choice made on the proposed kind shown; null for any other subject. */
+  decision?: OntologyDecision | null;
+  onDecide?: ((d: OntologyDecision) => void) | null;
 }) {
   let title: string;
   let kind: string;
@@ -61,6 +67,7 @@ export function OntologyDetails({
   let links: string;
   let missing = false;
   let page: string | null = null;
+  let choices: [OntologyDecision, string][] = [];
   switch (subject.kind) {
     case 'map': {
       const files = [
@@ -85,6 +92,17 @@ export function OntologyDetails({
       facts = [k.description.trim(), ...(subject.inside ? [] : rel)]
         .filter(Boolean)
         .join('  ·  ');
+      if (k.proposed && !subject.inside)
+        choices = [
+          ['keep', 'Keep'],
+          ['drop', 'Drop'],
+          ...(k.sameAs
+            ? ([['same', `Same as ${k.sameAs}`]] as [
+                OntologyDecision,
+                string,
+              ][])
+            : []),
+        ];
       if (k.proposed)
         links = k.examples.length
           ? `Shellie found: ${k.examples.map((e) => `"${e.text}"`).join(' · ')}`
@@ -128,6 +146,18 @@ export function OntologyDetails({
         </div>
       </div>
       <div className="brain-system-strip-actions">
+        {onDecide &&
+          choices.map(([d, label]) => (
+            <button
+              key={d}
+              type="button"
+              className={`btn${decision === d ? ' btn-primary' : ''}`}
+              aria-pressed={decision === d}
+              onClick={() => onDecide(d)}
+            >
+              {label}
+            </button>
+          ))}
         {onLookInside && (
           <button
             type="button"
