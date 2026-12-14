@@ -176,12 +176,8 @@ describe('buildEnvironment, parts', () => {
       ['setting', 'DB_PASSWORD'],
       ['setting', 'SERVICEBUS__NS'],
     ]);
-    // A secret value and a secret reference give no Value fact; a plain value does.
-    expect(settings[0].facts).toEqual([]);
-    expect(settings[1].facts).toEqual([]);
-    expect(settings[2].facts).toEqual([
-      { label: 'Value', text: 'sb-orders-dev.servicebus.windows.net' },
-    ]);
+    // A setting is its name: no value, plain or not.
+    for (const s of settings) expect(s.facts).toEqual([]);
     expect(
       r.parts.filter((p) => p.kind === 'scale rule').map((p) => p.name),
     ).toEqual(['http-scale', 'queue-scale']);
@@ -544,7 +540,9 @@ describe('the service map', () => {
     );
   });
 
+  let azRuns = 0;
   async function service(archived = false) {
+    azRuns = 0;
     const dir = await fs.mkdtemp(join(os.tmpdir(), 'shellie-map-'));
     dirs.push(dir);
     const brain = { id: 'b1', path: dir, archived } as unknown as Brain;
@@ -555,6 +553,7 @@ describe('the service map', () => {
       },
       git: {} as GitClient,
       run: async () => {
+        azRuns++;
         throw new Error('az must not run');
       },
       jobRunning: () => false,
@@ -631,6 +630,56 @@ describe('the service map', () => {
     expect((await svc.map('b1')).environments.map((e) => e.slug)).toEqual([
       'dev',
     ]);
+  });
+
+  it('overviews lists the read environments from files alone, never running az', async () => {
+    const { dir, svc } = await service();
+    await write(
+      dir,
+      'brain/azure.json',
+      JSON.stringify({
+        environments: [
+          { ...env, subscriptionId: '11111111-2222-3333-4444-555555555555' },
+        ],
+      }),
+    );
+    expect(await svc.overviews('b1')).toEqual([]);
+    await environment(dir, 'dev', env, [vault]);
+    await environment(dir, 'prod', { ...env, name: 'Prod' }, [vault]);
+    expect(await svc.overviews('b1')).toEqual(['dev', 'prod']);
+    expect(azRuns).toBe(0);
+  });
+
+  it('keeps the map until a file of it changes in size or time', async () => {
+    const { dir, svc } = await service();
+    await environment(dir, 'dev', env, [vault]);
+    await write(
+      dir,
+      'wiki/orders.md',
+      '# Orders\nSecrets live in kv-orders-dev.\n',
+    );
+    const first = await svc.map('b1');
+    expect(await svc.map('b1')).toBe(first);
+    // A new wiki page that names the vault: a new, correct map.
+    await write(dir, 'wiki/more.md', '# More\nAlso kv-orders-dev.\n');
+    const second = await svc.map('b1');
+    expect(second).not.toBe(first);
+    expect(second.pagesByResource['kv-orders-dev']).toEqual([
+      'wiki/more.md',
+      'wiki/orders.md',
+    ]);
+    expect(await svc.map('b1')).toBe(second);
+    // A rewrite with the same size but a later time.
+    const file1 = join(dir, 'wiki/more.md');
+    const later = new Date(Date.now() + 60_000);
+    await fs.utimes(file1, later, later);
+    expect(await svc.map('b1')).not.toBe(second);
+    // A resource file that goes away.
+    const third = await svc.map('b1');
+    await fs.rm(join(dir, 'sources/azure/dev', file(vault).name));
+    const fourth = await svc.map('b1');
+    expect(fourth).not.toBe(third);
+    expect(fourth.environments[0].resources).toEqual([]);
   });
 
   it('throws for an unknown brain', async () => {

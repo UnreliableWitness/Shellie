@@ -120,10 +120,10 @@ function useHasAzureMap(brainId: string): boolean {
   const load = useCallback(() => {
     const n = ++asked.current;
     api()
-      .invoke('brain:azure:status', brainId, false)
+      .invoke('brain:azure:overviews', brainId)
       .then(
-        (s) => {
-          if (n === asked.current) setHas(s.overviews.length > 0);
+        (overviews) => {
+          if (n === asked.current) setHas(overviews.length > 0);
         },
         // A failed ask keeps the tab as it was.
         () => undefined,

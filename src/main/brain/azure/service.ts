@@ -114,6 +114,8 @@ export function createBrainAzure(d: BrainAzureDeps) {
   const now = d.now ?? (() => new Date());
   const read = d.read ?? readAzure;
   const reads = new Map<string, Promise<AzureReadResult | null>>();
+  // brain id -> the last System map and the sizes and times of the files it was built from.
+  const maps = new Map<string, { signature: string; map: SystemMap }>();
   const controllers = new Map<string, AbortController>();
   const progress = new Map<string, AzureProgress>();
   // brain id -> when the person last stopped its read (this app run).
@@ -185,6 +187,29 @@ export function createBrainAzure(d: BrainAzureDeps) {
     return out.sort();
   };
 
+  /** A file's path, size and time, or null when it cannot be read. */
+  const statOf = (file: string): Promise<string | null> =>
+    fs.stat(file).then(
+      (st) => `${file}\t${st.size}\t${st.mtimeMs}`,
+      () => null,
+    );
+
+  /** What `buildMap` would read, by size and time only (no file is opened). */
+  const mapSignature = async (dir: string): Promise<string> => {
+    const parts: (string | null)[] = [];
+    for (const slug of await overviewsOf(dir)) {
+      const folder = path.join(dir, AZURE_DIR, slug);
+      parts.push(await statOf(path.join(folder, AZURE_OVERVIEW)));
+      const names = await fs.readdir(folder).catch(() => [] as string[]);
+      for (const name of names.sort())
+        if (name !== AZURE_OVERVIEW && name.endsWith('.md'))
+          parts.push(await statOf(path.join(folder, name)));
+    }
+    for (const rel of await listPageFiles(dir))
+      parts.push(await statOf(path.join(dir, 'wiki', rel)));
+    return parts.join('\n');
+  };
+
   /** A file's text, or null when it cannot be read. */
   const textOf = (file: string): Promise<string | null> =>
     fs.readFile(file, 'utf8').then(
@@ -198,6 +223,15 @@ export function createBrainAzure(d: BrainAzureDeps) {
    */
   const map = async (id: string): Promise<SystemMap> => {
     const b = brainOf(id);
+    const signature = await mapSignature(b.path);
+    const kept = maps.get(id);
+    if (kept && kept.signature === signature) return kept.map;
+    const built = await buildMap(b);
+    maps.set(id, { signature, map: built });
+    return built;
+  };
+
+  const buildMap = async (b: Brain): Promise<SystemMap> => {
     const environments: SystemMap['environments'] = [];
     for (const slug of await overviewsOf(b.path)) {
       const folder = path.join(b.path, AZURE_DIR, slug);
@@ -414,6 +448,8 @@ export function createBrainAzure(d: BrainAzureDeps) {
 
   return {
     status,
+    /** The environment folders that hold an overview (files only; no `az`). */
+    overviews: (id: string) => overviewsOf(brainOf(id).path),
     map,
     choices,
     save,

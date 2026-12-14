@@ -20,7 +20,7 @@ the brain.
   (`src/main/brain/azure/map.ts`, pure) turns the files into resources, parts and lines. For that
   `parseResourceFile` now also returns the `## Properties` object and `parseOverview` the subscription, the groups
   and the "not readable" and "failed" lists.
-- **Parts** per type: container app (containers with their setting names, scale rules), SQL server (databases,
+- **Parts** per type: container app (containers with their setting names, no values, scale rules), SQL server (databases,
   firewall rules), storage account (blob containers, queues), Service Bus (queues, topics with subscriptions),
   API Management (APIs, backends). Other types have none.
 - **Lines**, three kinds, all read:
@@ -39,8 +39,11 @@ the brain.
   given width; group-level arrows run only through the gaps between rows and columns, and a test checks on generated
   groups that no arrow passes through a card. A group with more than twelve resources shows a kind with four or
   more as one card that opens in place. `BrainSystem.tsx` draws buttons and one SVG; `SystemDetails.tsx` the strip.
-- **Tab and route.** The tab shows when the brain has Azure overviews. Route:
+- **Tab and route.** The tab shows when the brain has Azure overviews (`brain:azure:overviews`, files only, so
+  opening a brain never starts `az`). Route:
   `go({ kind: 'brain', brainId, focus: 'system', resource: '<environment folder>/<file name without .md>' })`.
+- **Read.** The chips under a page's head in Read (Sources, Linked from, Original, Runs on) are now small tags (a
+  rule of the Add composer's file cards used to leak onto them).
 - **Telemetry:** `view-system`, `system-look-inside`, `system-open-page`, `system-from-page` on
   `brain.screen.action`, no names (`docs/telemetry.md`).
 
@@ -65,5 +68,5 @@ the brain.
   workspace: the spec allows three kinds of line.
 - No pan or zoom; a very large group scrolls.
 - Web apps have no parts (their settings are not listed as parts).
-- The map is read again whenever the brain changes; each call reads every wiki page.
+- The map is kept in main until the size or time of one of its files changes (the files are listed and their sizes and times read on each call, not their text).
 - Nothing on Windows was run.

@@ -47,14 +47,7 @@ function containerAppParts(p: unknown): SystemPart[] {
         'container',
         name,
         image ? [{ label: 'Image', text: image }] : [],
-        listed(c.env, 'setting', (e, setting) => {
-          const value = plain(e.value);
-          return part(
-            'setting',
-            setting,
-            value ? [{ label: 'Value', text: value }] : [],
-          );
-        }),
+        listed(c.env, 'setting', (_e, setting) => part('setting', setting, [])),
       );
     },
   );

@@ -1328,8 +1328,8 @@ describe('BrainScreen Sources', () => {
     render(<BrainScreen brainId="b1" />);
     await screen.findByRole('tab', { name: 'Sources' });
     expect(names(a)).not.toContain('brain:runs');
-    // The one Azure status ask on mount is the System tab's (whether Azure was read), not the Sources page's.
-    expect(names(a).filter((n) => n === 'brain:azure:status')).toHaveLength(1);
+    // The System tab asks the files whether Azure was read; the Sources page's status (which runs `az`) waits.
+    expect(names(a)).not.toContain('brain:azure:status');
     await openSources();
     expect(names(a)).toContain('brain:runs');
   });
@@ -1353,14 +1353,6 @@ describe('BrainScreen Sources', () => {
 });
 
 describe('BrainScreen System', () => {
-  const status = (overviews: string[]) => () => ({
-    az: 'unknown' as const,
-    account: null,
-    config: { environments: [] },
-    overviews,
-    last: null,
-    reading: null,
-  });
   const kv = {
     key: 'dev/vaults-kv-orders-dev',
     file: 'sources/azure/dev/vaults-kv-orders-dev.md',
@@ -1393,20 +1385,18 @@ describe('BrainScreen System', () => {
   });
 
   it('has no System tab for a brain without Azure overviews', async () => {
-    const a = setup(brainView(), { 'brain:azure:status': status([]) });
+    const a = setup(brainView(), { 'brain:azure:overviews': () => [] });
     render(<BrainScreen brainId="b1" />);
     await screen.findByRole('tab', { name: 'Sources' });
-    await waitFor(() => expect(names(a)).toContain('brain:azure:status'));
+    await waitFor(() => expect(names(a)).toContain('brain:azure:overviews'));
     expect(screen.queryByRole('tab', { name: 'System' })).toBeNull();
-    // Asked without `az`.
-    expect(
-      a.calls.find((c) => c.channel === 'brain:azure:status')?.args,
-    ).toEqual(['b1', false]);
+    // Asked from files, never through `az`.
+    expect(names(a)).not.toContain('brain:azure:status');
   });
 
   it('shows the System tab after Sources when Azure was read, and opens the map', async () => {
     const a = setup(brainView(), {
-      'brain:azure:status': status(['dev']),
+      'brain:azure:overviews': () => ['dev'],
       'brain:azure:map': map,
     });
     render(<BrainScreen brainId="b1" />);
@@ -1431,12 +1421,12 @@ describe('BrainScreen System', () => {
   it('the tab appears when the brain changes and Azure has been read since', async () => {
     let overviews: string[] = [];
     const a = setup(brainView(), {
-      'brain:azure:status': () => status(overviews)(),
+      'brain:azure:overviews': () => overviews,
       'brain:azure:map': map,
     });
     render(<BrainScreen brainId="b1" />);
     await screen.findByRole('tab', { name: 'Sources' });
-    await waitFor(() => expect(names(a)).toContain('brain:azure:status'));
+    await waitFor(() => expect(names(a)).toContain('brain:azure:overviews'));
     expect(screen.queryByRole('tab', { name: 'System' })).toBeNull();
     overviews = ['dev'];
     act(() => a.emit('brain:changed', { brainId: 'b1' }));
@@ -1447,7 +1437,7 @@ describe('BrainScreen System', () => {
 
   it('a resource from the route is not selected again after leaving System and coming back', async () => {
     setup(brainView(), {
-      'brain:azure:status': status(['dev']),
+      'brain:azure:overviews': () => ['dev'],
       'brain:azure:map': map,
     });
     useStore.setState({
@@ -1490,7 +1480,7 @@ describe('BrainScreen System', () => {
 
   it('a route with focus system and a resource opens the map on it, its page opens in Read', async () => {
     const a = setup(brainView(), {
-      'brain:azure:status': status(['dev']),
+      'brain:azure:overviews': () => ['dev'],
       'brain:azure:map': map,
       'brain:pages': () => [page('wiki/secrets.md', 'Secrets')],
     });
@@ -1524,18 +1514,18 @@ describe('BrainScreen System', () => {
 
   it('asks for the map only when the brain has Azure overviews', async () => {
     const a = setup(brainView(), {
-      'brain:azure:status': status([]),
+      'brain:azure:overviews': () => [],
       'brain:azure:map': map,
     });
     render(<BrainScreen brainId="b1" />);
-    await waitFor(() => expect(names(a)).toContain('brain:azure:status'));
+    await waitFor(() => expect(names(a)).toContain('brain:azure:overviews'));
     await new Promise((r) => setTimeout(r, 30));
     expect(names(a)).not.toContain('brain:azure:map');
   });
 
   it('a page that names a resource has a Runs on chip that opens the map on it', async () => {
     const a = setup(brainView(), {
-      'brain:azure:status': status(['dev']),
+      'brain:azure:overviews': () => ['dev'],
       'brain:azure:map': map,
       'brain:pages': () => [page('wiki/secrets.md', 'Secrets')],
       'brain:read': () => ({ text: '---\ntitle: Secrets\n---\n\nBody.\n' }),
@@ -1576,7 +1566,7 @@ describe('BrainScreen System', () => {
 
   it('a route to System on a brain never read shows the one line and goes to Sources › Azure', async () => {
     setup(brainView(), {
-      'brain:azure:status': status([]),
+      'brain:azure:overviews': () => [],
       'brain:azure:map': () => ({
         environments: [],
         pagesByResource: {},
