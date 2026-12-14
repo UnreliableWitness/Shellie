@@ -97,9 +97,22 @@ export const OntologyProposalSchema = z.object({
       name: z.string(),
       from: z.array(z.string()),
       to: z.union([z.array(z.string()), z.literal('text')]),
-      cardinality: z.enum(['one', 'many']),
+      /** Absent means `many`, as in a module. */
+      cardinality: z.enum(['one', 'many']).optional(),
       count: z.number().int(),
     }),
   ),
 });
 export type OntologyProposal = z.infer<typeof OntologyProposalSchema>;
+
+/** `brain/ontology.json`: Shellie's own record of proposals and of the pages `/ontology apply` was unsure about. */
+export const OntologyRecordSchema = z.object({
+  format: z.literal(1),
+  lastProposalAt: z.string().nullable(),
+  pagesAtLastProposal: z.number().int(),
+  dismissedAt: z.string().nullable(),
+  /** Pages already offered to `/ontology apply`. */
+  offered: z.array(z.string()),
+  unsure: z.array(z.object({ page: z.string(), reason: z.string() })),
+});
+export type OntologyRecord = z.infer<typeof OntologyRecordSchema>;

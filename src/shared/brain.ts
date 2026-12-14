@@ -434,6 +434,8 @@ export const BRAIN_JOB_KINDS = [
   'write',
   /** Shellie's own fixable findings repaired: runs `/tidy` with the findings as its input. */
   'tidy',
+  /** The brain's own ontology proposed (`/ontology propose`) or applied to listed pages (`/ontology apply`). */
+  'ontology',
 ] as const;
 export type BrainJobKind = (typeof BRAIN_JOB_KINDS)[number];
 export const SOURCE_JOB_KINDS: ReadonlySet<BrainJobKind> = new Set([

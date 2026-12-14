@@ -259,6 +259,8 @@ function ActivityLine({
       );
       return;
     }
+    // An ontology job is queued by Shellie from its own state; there is nothing to run again from here yet.
+    if (kind === 'ontology') return;
     void tryInvoke(
       () =>
         job.source
