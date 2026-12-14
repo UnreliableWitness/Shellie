@@ -201,11 +201,16 @@ export type Screen =
       brainId: string;
       /**
        * Where the page puts the cursor on open: the Ask box, the Wiki tab or the drop zone; `explore` opens its Explore
-       * view, `sources` its Sources view.
+       * view, `sources` its Sources view, `system` its System view.
        */
-      focus?: 'ask' | 'wiki' | 'drop' | 'explore' | 'sources';
+      focus?: 'ask' | 'wiki' | 'drop' | 'explore' | 'sources' | 'system';
       /** With `focus: 'sources'`: the source selected on open. */
       source?: SourceId;
+      /**
+       * With `focus: 'system'`: the resource the map opens on, selected in its group, as its key
+       * ('<environment folder>/<file name without .md>').
+       */
+      resource?: string;
       /** A page, long read or letter to open in the Read view; another `n` opens it again. */
       open?: { path: string; n: number };
     }

@@ -2527,11 +2527,376 @@ button.brain-reads-row:hover {
   }
 }
 
-/* History: who added what, by day. Sources scrolls the same way. */
+/* History: who added what, by day. Sources and System scroll the same way. */
 .brain-view-history,
-.brain-view-sources {
+.brain-view-sources,
+.brain-view-system {
   overflow: auto;
   padding: 16px 32px 32px;
+}
+
+/* System: what the Azure read wrote, as a flat map (design/mockups/brain-system-map/Flat.dc.html). The mock's
+   values are the dark ones; the light ones keep 3:1 or more on the white card. */
+.brain-view-system {
+  --system-compute: #5fb0f0;
+  --system-data: #4cc2a8;
+  --system-messaging: #e89a6c;
+  --system-security: #e0b04f;
+  --system-api: #c4d86a;
+  --system-monitoring: #b79bf5;
+  --system-neutral: #c9d6ea;
+  --system-selected: #4aa3e8;
+  --system-may: #a3a19c;
+  --system-points-at: #6fd0bd;
+  --system-label: #9fd0fa;
+  --system-ground: radial-gradient(
+    circle at 50% 40%,
+    #262523 0,
+    var(--bg-page) 70%
+  );
+  --system-frame: rgba(255, 255, 255, 0.03);
+  --system-shadow: 0 6px 0 #161514, 0 14px 24px rgba(0, 0, 0, 0.35);
+}
+@media (prefers-color-scheme: light) {
+  .brain-view-system {
+    --system-compute: #2b7bb9;
+    --system-data: #00827a;
+    --system-messaging: #ca5010;
+    --system-security: #8a6100;
+    --system-api: #5f6e00;
+    --system-monitoring: #8764b8;
+    --system-neutral: #605e5c;
+    --system-selected: #0078d4;
+    --system-may: #8a8886;
+    --system-points-at: #00827a;
+    --system-label: #0063b1;
+    --system-ground: var(--bg-page);
+    --system-frame: rgba(0, 0, 0, 0.02);
+    --system-shadow: 0 4px 0 rgba(0, 0, 0, 0.08), 0 8px 16px rgba(0, 0, 0, 0.1);
+  }
+}
+.brain-system {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.brain-system-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.brain-system-trail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.brain-system-trail-step {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 20px;
+  color: var(--muted);
+}
+.brain-system-trail-step > button {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.brain-system-trail-step > button:hover {
+  text-decoration: underline;
+}
+.brain-system-trail h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.brain-system-here-kind {
+  color: var(--muted);
+}
+.brain-system-spacer {
+  flex: 1;
+}
+.brain-system-env-label {
+  font-size: 13px;
+  color: var(--muted);
+}
+.brain-system-envs {
+  display: inline-flex;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.brain-system-envs > button {
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-right: 1px solid var(--line-strong);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.brain-system-envs > button:last-child {
+  border-right: 0;
+}
+.brain-system-envs > button:hover {
+  background: var(--bg-hover);
+}
+.brain-system-envs > button[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+/* The map scrolls in its own box when it is wider or taller than the room; the gutter is kept so a scrollbar
+   coming and going does not change the width the layout is made for. */
+.brain-system-map {
+  flex: 1 1 0;
+  min-height: 240px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  border-radius: var(--radius-card);
+  background: var(--system-ground);
+}
+.brain-system-canvas {
+  position: relative;
+}
+.brain-system-arrows {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.brain-system-arrow {
+  stroke: var(--system-may);
+  stroke-dasharray: 10 6;
+  animation: brain-system-flow 1.1s linear infinite;
+}
+.brain-system-arrow.is-points-at {
+  stroke: var(--system-points-at);
+}
+.brain-system-arrow.is-hot {
+  stroke: var(--system-selected);
+}
+.brain-system-arrow.is-dim {
+  opacity: 0.35;
+}
+@keyframes brain-system-flow {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .brain-system-arrow {
+    animation: none;
+  }
+}
+.brain-system-frame {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--system-frame);
+}
+.brain-system-frame.is-selected {
+  border-color: var(--system-selected);
+}
+.brain-system-frame-label {
+  position: absolute;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  line-height: 28px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+button.brain-system-frame-label {
+  cursor: pointer;
+}
+button.brain-system-frame-label:hover {
+  color: var(--text);
+}
+.brain-system-card {
+  --system-ink: var(--system-neutral);
+  position: absolute;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  background: var(--bg-card);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  color: var(--text);
+  font: inherit;
+  box-shadow: var(--system-shadow);
+  cursor: pointer;
+}
+.brain-system-card:hover {
+  border-color: var(--muted);
+}
+.brain-system-card[aria-pressed='true'] {
+  border-color: var(--system-selected);
+}
+.brain-system-card.is-outside {
+  border-style: dashed;
+  opacity: 0.75;
+}
+.brain-system-card.is-compute {
+  --system-ink: var(--system-compute);
+}
+.brain-system-card.is-data {
+  --system-ink: var(--system-data);
+}
+.brain-system-card.is-messaging {
+  --system-ink: var(--system-messaging);
+}
+.brain-system-card.is-security {
+  --system-ink: var(--system-security);
+}
+.brain-system-card.is-api {
+  --system-ink: var(--system-api);
+}
+.brain-system-card.is-monitoring {
+  --system-ink: var(--system-monitoring);
+}
+.brain-system-icon {
+  flex: none;
+  fill: none;
+  stroke: var(--system-ink);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.brain-system-card-text {
+  min-width: 0;
+}
+.brain-system-card-text > b {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.brain-system-card-sub {
+  display: block;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.brain-system-label {
+  position: absolute;
+  width: 200px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.brain-system-label.is-hot {
+  color: var(--system-label);
+}
+.brain-system-label > span {
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--bg-page);
+}
+.brain-system-more p {
+  margin: 0;
+}
+.brain-system-legend,
+.brain-system-read {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 20px;
+}
+.brain-system-legend-item.is-may::before,
+.brain-system-legend-item.is-points-at::before {
+  content: '━━ ';
+  color: var(--system-may);
+}
+.brain-system-legend-item.is-points-at::before {
+  color: var(--system-points-at);
+}
+.brain-system-strip {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 32px;
+  margin: 0 -32px -32px;
+  padding: 14px 32px;
+  background: var(--bg-chrome);
+  border-top: 1px solid var(--line);
+}
+.brain-system-strip-text {
+  flex: 1 1 320px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 19px;
+}
+.brain-system-strip-title {
+  margin: 0;
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.brain-system-strip-kind {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.brain-system-strip-where {
+  font-family: var(--font-code);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.brain-system-strip-links,
+.brain-system-strip-pages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  color: var(--muted);
+}
+.brain-system-strip-pages > .link {
+  font: inherit;
+}
+.brain-system-strip-actions {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.brain-system-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.brain-system-empty p {
+  margin: 0;
 }
 .brain-history {
   display: flex;

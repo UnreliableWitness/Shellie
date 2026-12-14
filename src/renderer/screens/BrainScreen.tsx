@@ -1,4 +1,12 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { TerminalDef } from '../../shared/types';
 import {
   azureReady,
@@ -32,11 +40,12 @@ import type {
   SourceId,
 } from '../components/brain/sources/sourcesModel';
 import { useBrainConflicts } from '../components/brain/settle/useBrainConflicts';
+import { BrainSystem } from '../components/brain/system/BrainSystem';
 import { badgeCount } from '../components/brain/waiting';
 import { PageHeader, PopupMenu } from '../components/ui';
 import { Failed, Loading, Stale } from '../components/ui/LoadState';
 import { TerminalView } from '../components/TerminalView';
-import { useBrainState } from '../hooks/useBrains';
+import { useBrainChanged, useBrainState } from '../hooks/useBrains';
 import { local } from '../localStorage';
 import { askFocusCommand } from '../components/ask';
 import { useContributeCommands } from '../commands/registry';
@@ -45,8 +54,15 @@ import { brainAskKey } from '../../shared/askProgress';
 import { askOwner } from '../../shared/brainAsk';
 import { useStore, type Screen } from '../store';
 
-type View = 'read' | 'ask' | 'add' | 'explore' | 'history' | 'sources';
-type Focus = 'ask' | 'wiki' | 'drop' | 'explore' | 'sources';
+type View =
+  | 'read'
+  | 'ask'
+  | 'add'
+  | 'explore'
+  | 'history'
+  | 'sources'
+  | 'system';
+type Focus = 'ask' | 'wiki' | 'drop' | 'explore' | 'sources' | 'system';
 
 // The sky and three.js load when Explore is first chosen, not with the brain page.
 const BrainSky = lazy(() =>
@@ -80,6 +96,7 @@ function useLastOpened(brainId: string): string | null {
 function initialView(brainId: string, focus?: Focus): View {
   if (focus === 'explore') return 'explore';
   if (focus === 'sources') return 'sources';
+  if (focus === 'system') return 'system';
   if (focus === 'ask') return 'ask';
   if (focus === 'wiki') return 'read';
   if (focus === 'drop') return 'add';
@@ -90,17 +107,46 @@ function initialView(brainId: string, focus?: Focus): View {
   }
 }
 
+/** Whether the brain has environments read from Azure (an overview file): asked on mount and when the brain changes. */
+function useHasAzureMap(brainId: string): boolean {
+  const [has, setHas] = useState(false);
+  const asked = useRef(0);
+  const load = useCallback(() => {
+    const n = ++asked.current;
+    api()
+      .invoke('brain:azure:status', brainId, false)
+      .then(
+        (s) => {
+          if (n === asked.current) setHas(s.overviews.length > 0);
+        },
+        // A failed ask keeps the tab as it was.
+        () => undefined,
+      );
+  }, [brainId]);
+  useEffect(() => {
+    load();
+    return () => {
+      asked.current++;
+    };
+  }, [load]);
+  useBrainChanged(brainId, load);
+  return has;
+}
+
 /** One brain: a Read | Add switch over its pages and its feeding, the Ask box, and its terminal below. */
 export function BrainScreen({
   brainId,
   focus,
   source,
+  resource,
   open,
 }: {
   brainId: string;
   focus?: Focus;
   /** With `focus: 'sources'`: the source the Sources view selects on open. */
   source?: SourceId;
+  /** With `focus: 'system'`: the resource key the System view opens on, selected. */
+  resource?: string;
   /** A page, long read or letter the route asks the Read view to open; another `n` opens it again. */
   open?: { path: string; n: number };
 }) {
@@ -139,6 +185,7 @@ export function BrainScreen({
   const since = useLastOpened(brainId);
   const pages = useBrainPages(brainId);
   const { conflicts } = useBrainConflicts(brainId);
+  const hasAzureMap = useHasAzureMap(brainId);
   // The Settle view, shown in place of Add: at one conflict (target) or its list (null).
   const [settle, setSettle] = useState<{ target: string | null } | null>(null);
   // Open again while a share waits on its sync, so leaving the page does not lose it.
@@ -199,8 +246,8 @@ export function BrainScreen({
       activity.markSeen();
       return;
     }
-    // Like Explore, Sources is never the remembered view.
-    if (next === 'explore' || next === 'sources') return;
+    // Like Explore, Sources and System are never the remembered view.
+    if (next === 'explore' || next === 'sources' || next === 'system') return;
     try {
       local()?.setItem(VIEW(brain.id), next);
     } catch {
@@ -417,6 +464,21 @@ export function BrainScreen({
               >
                 Sources
               </button>
+              {/* Only for a brain Azure was read for, or when a link opened it. */}
+              {(hasAzureMap || view === 'system') && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={view === 'system'}
+                  className={view === 'system' ? 'is-on' : undefined}
+                  onClick={() => {
+                    setSettle(null);
+                    choose('system');
+                  }}
+                >
+                  System
+                </button>
+              )}
             </div>
           </>
         }
@@ -626,6 +688,30 @@ export function BrainScreen({
               initial={source}
               onAction={sourceAction}
               onRefreshAll={refreshAll}
+            />
+          </div>
+        )}
+        {view === 'system' && (
+          <div className="brain-view brain-view-system">
+            <BrainSystem
+              brainId={brain.id}
+              pages={pages.rows}
+              resource={resource}
+              onOpenPage={openPage}
+              onOpenSource={(path) =>
+                void tryInvoke(
+                  () => api().invoke('brain:openSource', brain.id, path),
+                  notify,
+                )
+              }
+              onOpenAzure={() =>
+                go({
+                  kind: 'brain',
+                  brainId: brain.id,
+                  focus: 'sources',
+                  source: 'azure',
+                })
+              }
             />
           </div>
         )}
