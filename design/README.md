@@ -48,3 +48,11 @@ The mockups show layout and wording in the instrument palette above; the app was
 **System map in the brain** (2026-12-14), canvas "Brain Explore: the running system": https://claude.ai/artifact/KAmhwUQeqaVPuydbfqqp66.
 Snapshot of the approved board in `mockups/brain-system-map/Flat.dc.html` (the canvas's second board, 3D spheres, was dropped);
 spec `docs/superpowers/specs/2026-12-14-brain-system-map-design.md`.
+
+**Ontology in the brain** (2026-12-14), canvas "Shellie brain ontology": https://claude.ai/artifact/S1Vgthnr3N9NNUf6hFx8Wf. Snapshot in
+`mockups/brain-ontology/`, same format, with its own `canvas.json`; spec `docs/superpowers/specs/2026-12-14-brain-ontology-design.md`.
+
+| File | Screen |
+|---|---|
+| `brain-ontology/Main.dc.html` | 1. The Ontology tab: the brain's kinds as cards in three frames, relations as arrows, the questions row, look inside, the details bar |
+| `brain-ontology/Proposal.dc.html` | 2. Shellie's proposal, waiting for review: dashed candidate cards, Keep, Drop or Same as, Dismiss and Accept |
