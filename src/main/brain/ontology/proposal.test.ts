@@ -131,6 +131,43 @@ describe('readProposal', () => {
   });
 });
 
+describe('readProposal is lenient with optional keys', () => {
+  const file = () => path.join(dir, 'brain', 'ontology-proposal.json');
+  it('reads a missing sameAs as null, missing pages and questions as empty, keeps three examples, and a single from or to as a list', async () => {
+    const raw = JSON.parse(JSON.stringify(proposal()));
+    delete raw.questions;
+    delete raw.candidates[0].sameAs;
+    delete raw.candidates[0].pages;
+    raw.candidates[1].examples = [1, 2, 3, 4, 5].map((i) => ({
+      page: `wiki/p${i}.md`,
+      text: `quote ${i}`,
+    }));
+    raw.relations[0].from = 'finding';
+    raw.relations[0].to = 'component';
+    await fs.writeFile(file(), JSON.stringify(raw));
+    const r = await readProposal(dir);
+    expect(r.status).toBe('ok');
+    if (r.status !== 'ok') return;
+    expect(r.proposal.questions).toEqual([]);
+    expect(r.proposal.candidates[0].sameAs).toBeNull();
+    expect(r.proposal.candidates[0].pages).toEqual([]);
+    expect(r.proposal.candidates[1].examples.map((e) => e.text)).toEqual([
+      'quote 1',
+      'quote 2',
+      'quote 3',
+    ]);
+    expect(r.proposal.relations[0].from).toEqual(['finding']);
+    expect(r.proposal.relations[0].to).toEqual(['component']);
+  });
+  it('keeps the word text as it is for a relation to a free value', async () => {
+    const raw = JSON.parse(JSON.stringify(proposal()));
+    raw.relations[0].to = 'text';
+    await fs.writeFile(file(), JSON.stringify(raw));
+    const r = await readProposal(dir);
+    expect(r.status === 'ok' && r.proposal.relations[0].to).toBe('text');
+  });
+});
+
 describe('the record', () => {
   it('reads as empty when missing or invalid and round-trips what is written', async () => {
     expect(await readRecord(dir)).toEqual(EMPTY_RECORD);
@@ -162,6 +199,7 @@ describe('the record', () => {
       ...EMPTY_RECORD,
       offered: ['wiki/a.md'],
     });
+    expect((await readRecord(dir)).proposeFailures).toBe(0);
   });
 });
 
@@ -565,6 +603,17 @@ describe('mergeRecord', () => {
     );
     expect(r?.offered).toEqual(['wiki/d.md']);
     expect(r?.acceptedAt).toBe(newer.acceptedAt);
+  });
+
+  it('takes the larger count of failed proposals', () => {
+    expect(
+      mergeRecord(side({ proposeFailures: 2 }), side({ proposeFailures: 1 }))
+        ?.proposeFailures,
+    ).toBe(2);
+    expect(
+      mergeRecord(side({ proposeFailures: 0 }), side({ proposeFailures: 1 }))
+        ?.proposeFailures,
+    ).toBe(1);
   });
 
   it('the same accept on both sides: unions, the back-fill when either runs it', () => {

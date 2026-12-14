@@ -1615,6 +1615,7 @@ describe('BrainScreen Ontology', () => {
         proposalInvalid: null,
         canTakeBack: false,
         backfill: null,
+        proposeGaveUp: false,
       }),
     });
     render(<BrainScreen brainId="b1" />);

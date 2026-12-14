@@ -160,6 +160,15 @@ describe('a propose run', () => {
     expect(record.pagesAtLastProposal).toBe(3);
   });
 
+  it('a good one clears the count of failed proposals', async () => {
+    await saveRecord(git, dir, (r) => ({ ...r, proposeFailures: 1 }));
+    const error = await run(make(), proposeJob(), () =>
+      write(PROPOSAL_FILE, proposal(2, 1)),
+    );
+    expect(error).toBeNull();
+    expect((await readRecord(dir)).proposeFailures).toBe(0);
+  });
+
   it('keeps its log line', async () => {
     const h = make();
     await run(h, proposeJob(), async () => {

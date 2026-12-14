@@ -78,7 +78,7 @@ import { getInstallId } from '../installId';
 import { INDEX_MESSAGE, VERIFIED_PREFIX } from './brainCommits';
 import type { BrainStore } from './BrainStore';
 import type { BrainAzure } from './azure/service';
-import { pagesAddedSince } from './ontology/hooks';
+import { pagesAddedSince, saveRecord } from './ontology/hooks';
 import { ontologyMapOf, ontologyStatusOf } from './ontology/map';
 import {
   acceptProposal,
@@ -1143,6 +1143,9 @@ export function createBrainHandlers(
       }
       if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
       await setProposalAside(b.path, d.git);
+      // A person asked: Shellie may propose by itself again after this.
+      if ((await readRecord(b.path)).proposeFailures)
+        await saveRecord(d.git, b.path, (r) => ({ ...r, proposeFailures: 0 }));
       d.runner.enqueue(id, 'ontology', null, {
         target: 'propose',
         ...(asked.length ? { input: JSON.stringify(asked) } : {}),

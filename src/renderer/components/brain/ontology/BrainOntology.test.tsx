@@ -606,6 +606,31 @@ describe('BrainOntology, a proposal', () => {
     ).toHaveLength(1);
   });
 
+  it('after Shellie gave up proposing by itself, says so in place, beside Propose again', () => {
+    const m = sample();
+    m.proposeGaveUp = true;
+    setup(m);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Shellie could not propose an ontology. Propose again when you want it to try.',
+    );
+    expect(
+      screen.getByRole('button', { name: 'Propose again' }),
+    ).toBeInTheDocument();
+  });
+
+  it('says nothing of giving up while a proposal is being made', () => {
+    const m = sample();
+    m.proposeGaveUp = true;
+    setup(m, {
+      jobs: [
+        brainJob({ kind: 'ontology', status: 'running', target: 'propose' }),
+      ],
+    });
+    expect(
+      screen.queryByText(/Shellie could not propose an ontology/),
+    ).not.toBeInTheDocument();
+  });
+
   it('while a proposal is made, the busy bar says Shellie reads the pages', () => {
     setup(sample(), {
       jobs: [

@@ -7,7 +7,10 @@ import {
   type Brain,
   type BrainJob,
 } from '../../../shared/brain';
-import type { OntologyRecord } from '../../../shared/brainOntology';
+import {
+  PROPOSE_GIVE_UP,
+  type OntologyRecord,
+} from '../../../shared/brainOntology';
 import { GitClient } from '../../services/GitClient';
 import { scaffoldBrain } from '../scaffold';
 import { UNSAFE_REASON } from './hooks';
@@ -68,6 +71,27 @@ describe('shouldPropose', () => {
     expect(shouldPropose({ ...m, changedSince: 15 })).toBe(true);
     // A module written by hand, never proposed: the same 15.
     expect(shouldPropose({ ...m, record: null, changedSince: 14 })).toBe(false);
+  });
+  it('gives up after two failed proposals of its own until a person asks again', () => {
+    expect(PROPOSE_GIVE_UP).toBe(2);
+    const failing = (proposeFailures: number) => ({
+      ...base,
+      record: { ...EMPTY_RECORD, proposeFailures },
+    });
+    expect(shouldPropose(failing(1))).toBe(true);
+    expect(shouldPropose(failing(2))).toBe(false);
+    expect(
+      shouldPropose({
+        ...failing(2),
+        hasOwnModule: true,
+        changedSince: 40,
+        record: {
+          ...EMPTY_RECORD,
+          lastProposalAt: '2026-12-01T10:00:00.000Z',
+          proposeFailures: 2,
+        },
+      }),
+    ).toBe(false);
   });
   it('after a dismissal or a proposal that found nothing, waits for the same 15', () => {
     for (const record of [dismissed, proposed]) {
@@ -134,8 +158,14 @@ async function end(
   p: ReturnType<typeof make>,
   j: BrainJob,
   status: BrainJob['status'],
+  /** How a failed job failed: by default its output was refused (the guard). */
+  how: Pick<BrainJob, 'failedIn' | 'error'> = {
+    failedIn: 'output',
+    error: 'The ontology run changed the text of wiki/x.md; nothing was kept.',
+  },
 ) {
   j.status = status;
+  if (status === 'failed') Object.assign(j, how);
   if (status === 'done' && j.target === 'apply') {
     const listed = JSON.parse(j.input ?? '[]') as string[];
     const r = await readRecord(dir);
@@ -234,14 +264,56 @@ describe('the ontology pass', () => {
     expect(jobs).toHaveLength(2);
   });
 
-  it('a proposal a person stopped waits a day like a failed one', async () => {
+  it('a proposal a person stopped counts as a dismissal: no wait, back only after 15 changed pages', async () => {
     await pages(0, FIRST_AT, 'Brain: capture sources/a.md');
+    // The pages' commits are before the dismissal: only pages changed after it count.
+    now = Date.now() + 1000;
     const p = make();
     await p.ontologyPass('b1');
     await end(p, jobs[0], 'stopped');
+    const r = await readRecord(dir);
+    expect(r.failedAt).toBeNull();
+    expect(r.proposeFailures).toBe(0);
+    expect(r.dismissedAt).toBe(new Date(now).toISOString());
+    now += ONTOLOGY_RETRY_MS * 3;
     await p.ontologyPass('b1');
     expect(jobs).toHaveLength(1);
-    expect((await readRecord(dir)).failedAt).not.toBeNull();
+  });
+
+  it('after two failed proposals of its own proposes nothing by itself until a person asks', async () => {
+    await pages(0, FIRST_AT, 'Brain: capture sources/a.md');
+    const p = make();
+    const agentFailed = {
+      failedIn: 'agent' as const,
+      error: 'Claude Code stopped (error_during_execution)',
+    };
+    await p.ontologyPass('b1');
+    await end(p, jobs[0], 'failed', agentFailed);
+    expect((await readRecord(dir)).proposeFailures).toBe(1);
+    now += ONTOLOGY_RETRY_MS;
+    await p.ontologyPass('b1');
+    expect(jobs).toHaveLength(2);
+    await end(p, jobs[0], 'failed', agentFailed);
+    expect((await readRecord(dir)).proposeFailures).toBe(2);
+    now += ONTOLOGY_RETRY_MS * 5;
+    await p.ontologyPass('b1');
+    expect(jobs).toHaveLength(2);
+  });
+
+  it('a failed proposal a person asked for, or one that failed before its agent ran, does not count', async () => {
+    await pages(0, FIRST_AT, 'Brain: capture sources/a.md');
+    const p = make();
+    await p.ontologyPass('b1');
+    await end(p, jobs[0], 'failed', {
+      failedIn: 'start',
+      error: 'The pull failed',
+    });
+    jobs[0].byHand = true;
+    const byHand = { ...jobs[0], id: 'hand', byHand: true } as BrainJob;
+    await end(p, byHand, 'failed', { failedIn: 'agent', error: 'it broke' });
+    const r = await readRecord(dir);
+    expect(r.proposeFailures).toBe(0);
+    expect(r.failedAt).not.toBeNull();
   });
 });
 
@@ -384,6 +456,64 @@ describe('the back-fill', () => {
     });
     await make().ontologyPass('b1');
     expect(inputOf(jobs[0])).toEqual([15, 16, 17, 18, 19].map(pageName));
+  });
+
+  it.each([
+    [
+      'before its agent ran',
+      { failedIn: 'start' as const, error: 'The pull failed' },
+    ],
+    [
+      'when its agent timed out',
+      { failedIn: 'agent' as const, error: 'timed out after 600 s' },
+    ],
+    [
+      'at the usage limit',
+      {
+        failedIn: 'agent' as const,
+        error: 'Claude AI usage limit reached|1765800000',
+      },
+    ],
+    [
+      'with the agent missing',
+      {
+        failedIn: 'agent' as const,
+        error: 'Claude Code (claude) was not found',
+      },
+    ],
+  ])(
+    'a batch that failed %s only waits a day: no page changes state',
+    async (_, how) => {
+      await pages(0, 20, 'Brain: capture sources/a.md');
+      await ownModule();
+      const p = make();
+      await p.queueBackfill('b1');
+      const batch = inputOf(jobs[0]);
+      await end(p, jobs[0], 'failed', how);
+      const r = await readRecord(dir);
+      expect(r.failed).toEqual([]);
+      expect(r.unsure).toEqual([]);
+      expect(r.offered).toEqual([]);
+      expect(r.failedAt).toBe(new Date(now).toISOString());
+      expect(r.backfill).toBe(true);
+      now += ONTOLOGY_RETRY_MS;
+      await p.ontologyPass('b1');
+      // The same batch again, whole.
+      expect(inputOf(jobs[0])).toEqual(batch);
+    },
+  );
+
+  it('a batch the agent itself failed on is split like a refused one', async () => {
+    await pages(0, 20, 'Brain: capture sources/a.md');
+    await ownModule();
+    const p = make();
+    await p.queueBackfill('b1');
+    const batch = inputOf(jobs[0]);
+    await end(p, jobs[0], 'failed', {
+      failedIn: 'agent',
+      error: 'Claude Code stopped (error_max_turns)',
+    });
+    expect((await readRecord(dir)).failed).toEqual(batch);
   });
 
   it('a failed batch is offered again one page per job; a page that fails alone is left unsure, and the next batch moves on', async () => {

@@ -24,6 +24,7 @@ export const EMPTY_RECORD: OntologyRecord = {
   failed: [],
   failedAt: null,
   acceptedAt: null,
+  proposeFailures: 0,
 };
 
 /** What a person chose for a candidate on the review: `same` means it is an existing type under another name. */
@@ -71,7 +72,7 @@ const later = (a: string | null, b: string | null): string | null =>
  * offered, unsure (by page, an entry with a reason first) and failed are unions and the back-fill runs when either
  * side runs it. When not, those four come from the side with the later `acceptedAt` (null is the earliest): an older
  * module's offered pages would keep the newer one's kinds from them. Each time is the later one, and the page count
- * comes with the later proposal. A side that does not parse loses to one that does; null when neither does.
+ * comes with the later proposal; the count of failed proposals is the larger. A side that does not parse loses to one that does; null when neither does.
  */
 export function mergeRecord(
   ours: unknown,
@@ -106,6 +107,7 @@ export function mergeRecord(
     failed: newer ? newer.failed : [...new Set([...a.failed, ...b.failed])],
     failedAt: later(a.failedAt, b.failedAt),
     acceptedAt,
+    proposeFailures: Math.max(a.proposeFailures, b.proposeFailures),
   };
 }
 

@@ -3,7 +3,10 @@ import {
   type Brain,
   type BrainJob,
 } from '../../../shared/brain';
-import type { OntologyRecord } from '../../../shared/brainOntology';
+import {
+  proposeGaveUp,
+  type OntologyRecord,
+} from '../../../shared/brainOntology';
 import type { GitClient } from '../../services/GitClient';
 import {
   ONTOLOGY_PREFIX,
@@ -34,6 +37,19 @@ export const UNTAGGED_REASON = 'Shellie could not tag this page';
 /** After a failed ontology job, none starts by itself for this long. */
 export const ONTOLOGY_RETRY_MS = 24 * 3600 * 1000;
 
+/**
+ * Whether a failed job failed on its pages: a refusal of its output (the guard) or the agent's own failure on that
+ * run. Not when it failed before the agent ran, ran out of time, hit a usage or rate limit, or the agent program is
+ * missing: those say nothing about the pages.
+ */
+export function failedOnItsPages(job: Pick<BrainJob, 'failedIn' | 'error'>) {
+  if (job.failedIn === 'output') return true;
+  if (job.failedIn !== 'agent') return false;
+  return !/timed out|usage limit|rate limit|limit reached|overloaded|was not found|not recognized as/i.test(
+    job.error ?? '',
+  );
+}
+
 const ENDED: ReadonlySet<BrainJob['status']> = new Set([
   'done',
   'failed',
@@ -56,6 +72,7 @@ export function shouldPropose(i: {
   keeper: boolean;
 }): boolean {
   if (!i.option || !i.ready || !i.keeper || i.proposalWaiting) return false;
+  if (proposeGaveUp(i.record)) return false;
   if (i.pages < FIRST_AT) return false;
   const stamped = !!(i.record?.lastProposalAt || i.record?.dismissedAt);
   if (!stamped && !i.hasOwnModule) return true;
@@ -194,22 +211,36 @@ export function createOntologyPass(d: {
 
   /**
    * What a failed or stopped job leaves in the record. A stopped apply ends the back-fill (a person stopped it), with
-   * no wait. Any other ends in the one-day wait; a failed apply's pages are tried again alone, and a page that
-   * already failed once (in a batch or alone) and fails alone is left unsure.
+   * no wait; a stopped proposal counts as a dismissal (`dismissedAt`), with no wait either. Any other ends in the
+   * one-day wait. A proposal Shellie started by itself whose agent ran counts towards `PROPOSE_GIVE_UP`. A failed
+   * apply's pages are tried again alone, and a page that already failed once (in a batch or alone) and fails alone is
+   * left unsure; only when it failed on its pages (`failedOnItsPages`): otherwise no page changes state.
    */
   const failed = (job: BrainJob): Promise<unknown> => {
     const b = d.brains.get(job.brainId);
     if (!b) return Promise.resolve();
-    if (job.target === 'apply' && job.status === 'stopped')
-      return saveRecord(d.git, b.path, (r) => ({ ...r, backfill: false }));
+    const at = new Date(now()).toISOString();
+    if (job.status === 'stopped')
+      return saveRecord(d.git, b.path, (r) =>
+        job.target === 'apply'
+          ? { ...r, backfill: false }
+          : { ...r, dismissedAt: at },
+      );
+    if (job.target !== 'apply') {
+      const counts = !job.byHand && job.failedIn !== 'start';
+      return saveRecord(d.git, b.path, (r) => ({
+        ...r,
+        failedAt: at,
+        ...(counts ? { proposeFailures: r.proposeFailures + 1 } : {}),
+      }));
+    }
     let pages: string[] = [];
-    if (job.target === 'apply' && job.status === 'failed')
+    if (failedOnItsPages(job))
       try {
         pages = applyPages(job);
       } catch {
         pages = [];
       }
-    const at = new Date(now()).toISOString();
     return saveRecord(d.git, b.path, (r) => {
       const page = pages.length === 1 ? pages[0] : null;
       if (page === null || !r.failed.includes(page))

@@ -376,6 +376,22 @@ questions:
       expect(m.canTakeBack).toBe(true);
     });
 
+    it('says when Shellie gave up proposing by itself', async () => {
+      const m = await state(
+        { core: CORE },
+        { record: { ...EMPTY_RECORD, proposeFailures: 2 } },
+      );
+      expect(m.proposeGaveUp).toBe(true);
+      expect(
+        (
+          await state(
+            { core: CORE },
+            { record: { ...EMPTY_RECORD, proposeFailures: 1 } },
+          )
+        ).proposeGaveUp,
+      ).toBe(false);
+    });
+
     it('without what was decided: nothing invalid, no Take back, a back-fill not running', async () => {
       const m = await build(PAGES());
       expect(m.proposalInvalid).toBeNull();
@@ -409,6 +425,7 @@ describe('ontologyMapOf', () => {
       proposalInvalid: null,
       backfill: null,
       canTakeBack: false,
+      proposeGaveUp: false,
     });
   });
 
@@ -477,6 +494,7 @@ describe('ontologyStatusOf', () => {
       proposalInvalid: null,
       canTakeBack: false,
       backfill: null,
+      proposeGaveUp: false,
     });
   });
 
@@ -521,7 +539,19 @@ describe('ontologyStatusOf', () => {
       proposalInvalid: null,
       canTakeBack: true,
       backfill: { running: true, unsure },
+      proposeGaveUp: false,
     });
+  });
+
+  it('says when Shellie gave up proposing by itself', async () => {
+    expect(
+      (
+        await ontologyStatusOf(
+          dir,
+          state({ record: { ...EMPTY_RECORD, proposeFailures: 2 } }),
+        )
+      ).proposeGaveUp,
+    ).toBe(true);
   });
 
   it('a folder without ontology/ has no back-fill', async () => {

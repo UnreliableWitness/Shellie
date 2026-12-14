@@ -75,20 +75,29 @@ export type Ontology = {
 
 const ProposalExample = z.object({ page: z.string(), text: z.string() });
 
+/** A relation end the agent wrote as one name instead of a list of one: read as the list (the word `text` stays). */
+const asList = (v: unknown) =>
+  typeof v === 'string' && v !== 'text' ? [v] : v;
+
 /** A proposal is agent output: a key it adds that no module knows is dropped, not a failure (a module itself stays strict). */
 const ProposalField = z.object({
   required: z.boolean().optional(),
   values: z.array(z.string()).optional(),
 });
 
-/** `brain/ontology-proposal.json`: what Shellie found in the pages and suggests as the brain's own module. */
+/**
+ * `brain/ontology-proposal.json`: what Shellie found in the pages and suggests as the brain's own module. Lenient where
+ * a key is optional in meaning: a missing `sameAs` is null, missing `pages` and `questions` are empty, `examples`
+ * past the third are cut, and a relation end given as one name is a list of one. A proposal is never thrown away
+ * for those.
+ */
 export const OntologyProposalSchema = z.object({
   format: z.literal(1),
   at: z.string(),
   pagesRead: z.number().int(),
-  questions: z.array(
-    z.object({ text: z.string(), rule: QuestionRuleSchema.nullable() }),
-  ),
+  questions: z
+    .array(z.object({ text: z.string(), rule: QuestionRuleSchema.nullable() }))
+    .default([]),
   candidates: z.array(
     z.object({
       name: z.string(),
@@ -101,16 +110,22 @@ export const OntologyProposalSchema = z.object({
       required: z.array(z.string()).optional(),
       incoming: z.array(z.string()).optional(),
       count: z.number().int(),
-      pages: z.array(z.string()),
-      examples: z.array(ProposalExample).max(3),
-      sameAs: z.string().nullable(),
+      pages: z.array(z.string()).default([]),
+      examples: z
+        .array(ProposalExample)
+        .default([])
+        .transform((e) => e.slice(0, 3)),
+      sameAs: z.string().nullable().default(null),
     }),
   ),
   relations: z.array(
     z.object({
       name: z.string(),
-      from: z.array(z.string()),
-      to: z.union([z.array(z.string()), z.literal('text')]),
+      from: z.preprocess(asList, z.array(z.string())),
+      to: z.preprocess(
+        asList,
+        z.union([z.array(z.string()), z.literal('text')]),
+      ),
       /** Absent means `many`, as in a module. */
       cardinality: z.enum(['one', 'many']).optional(),
       count: z.number().int(),
@@ -139,5 +154,18 @@ export const OntologyRecordSchema = z.object({
    * (an older record: null, the earliest).
    */
   acceptedAt: z.string().nullable().default(null),
+  /**
+   * Proposals Shellie started by itself that failed in a row; from `PROPOSE_GIVE_UP` it proposes nothing by itself
+   * until a person asks (Propose again). Back to 0 on a good proposal or a person's Propose again (an older record: 0).
+   */
+  proposeFailures: z.number().int().min(0).default(0),
 });
 export type OntologyRecord = z.infer<typeof OntologyRecordSchema>;
+
+/** After this many of its own proposals failed in a row, Shellie proposes nothing by itself until a person asks. */
+export const PROPOSE_GIVE_UP = 2;
+
+/** Whether Shellie gave up proposing by itself (`PROPOSE_GIVE_UP` failures in a row). */
+export const proposeGaveUp = (
+  r: Pick<OntologyRecord, 'proposeFailures'> | null,
+) => (r?.proposeFailures ?? 0) >= PROPOSE_GIVE_UP;

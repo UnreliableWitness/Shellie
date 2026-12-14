@@ -482,6 +482,12 @@ export type BrainJob = {
    * when Shellie queued it by itself. Not the background lane: a job of either lane can be either.
    */
   byHand?: boolean;
+  /**
+   * Where a failed job failed: `start` before its agent ran (the brain's folder, the pull and the commit of outside
+   * edits, the job's own preparation), `agent` in the agent's run (its process, the time limit, its result), `output`
+   * while its output was kept (the commit and a job's own checks of it). Absent on any other job.
+   */
+  failedIn?: 'start' | 'agent' | 'output';
 };
 
 /** Whether the path is a long read (`reads/<name>.md`), not a letter. No backslash: on Windows it is a separator. */

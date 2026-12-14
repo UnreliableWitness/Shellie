@@ -46,6 +46,7 @@ function generated(): OntologyMap {
     proposalInvalid: null,
     backfill: null,
     canTakeBack: false,
+    proposeGaveUp: false,
   };
 }
 
@@ -80,6 +81,7 @@ function random(seed: number): OntologyMap {
     proposalInvalid: null,
     backfill: null,
     canTakeBack: false,
+    proposeGaveUp: false,
   };
 }
 
@@ -409,6 +411,7 @@ describe('layoutOntology, the map of kinds', () => {
       proposalInvalid: null,
       backfill: null,
       canTakeBack: false,
+      proposeGaveUp: false,
     };
     checkGeometry(layoutOntology(m, { inside: null }, null, null, {}));
     m.lines = [line('a', 'R4', 'P2'), line('b', 'R2', 'P0')];

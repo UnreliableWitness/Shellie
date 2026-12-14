@@ -365,6 +365,7 @@ describe('BrainHealth', () => {
       proposalWaits: false,
       proposalInvalid: null,
       canTakeBack: over.canTakeBack ?? false,
+      proposeGaveUp: false,
       backfill: {
         running: false,
         unsure: [

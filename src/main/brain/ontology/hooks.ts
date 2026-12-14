@@ -489,6 +489,7 @@ export function createOntologyHooks(d: {
         lastProposalAt: now().toISOString(),
         pagesAtLastProposal: pages,
         failedAt: null,
+        proposeFailures: 0,
       },
       [PROPOSAL_FILE, LOG],
       message,

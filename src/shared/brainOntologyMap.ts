@@ -62,6 +62,8 @@ export type OntologyMap = {
   } | null;
   /** Whether Take back can put back the latest accepted ontology. */
   canTakeBack: boolean;
+  /** Shellie's own proposals failed too often: it proposes nothing by itself until a person asks (Propose again). */
+  proposeGaveUp: boolean;
 };
 
 /**
@@ -77,4 +79,6 @@ export type OntologyStatus = {
     running: boolean;
     unsure: { page: string; reason: string }[];
   } | null;
+  /** As the map's. */
+  proposeGaveUp: boolean;
 };

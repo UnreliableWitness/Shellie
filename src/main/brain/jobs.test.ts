@@ -208,6 +208,7 @@ describe('BrainJobRunner', () => {
     expect(r.jobs('b1')[0]).toMatchObject({
       status: 'failed',
       error: 'index.lock exists',
+      failedIn: 'start',
     });
     expect(calls).toHaveLength(0);
     expect(existsSync(path.join(dirs.b1, 'brain', 'lock'))).toBe(false);
@@ -225,6 +226,7 @@ describe('BrainJobRunner', () => {
     expect(r.jobs('b1')[0]).toMatchObject({
       status: 'failed',
       error: 'index.lock exists',
+      failedIn: 'output',
     });
     expect(existsSync(path.join(dirs.b1, 'brain', 'lock'))).toBe(false);
   });
@@ -252,6 +254,7 @@ describe('BrainJobRunner', () => {
     expect(r.jobs('b1')[0]).toMatchObject({
       status: 'failed',
       error: 'exit 1: boom',
+      failedIn: 'agent',
     });
     expect(commits).toEqual([]);
     expect(existsSync(path.join(dirs.b1, 'brain', 'lock'))).toBe(false);
@@ -561,6 +564,7 @@ describe('pictures jobs and the runner hooks', () => {
     expect(r.jobs('b1')[0]).toMatchObject({
       status: 'failed',
       error: 'no statuses',
+      failedIn: 'start',
     });
     expect(calls).toHaveLength(0);
     expect(existsSync(path.join(dirs.b1, 'brain', 'lock'))).toBe(false);

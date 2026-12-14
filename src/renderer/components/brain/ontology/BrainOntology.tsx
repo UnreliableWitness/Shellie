@@ -598,6 +598,16 @@ export function BrainOntology({
             }
           />
         ))}
+      {map.proposeGaveUp &&
+        !review &&
+        !proposing &&
+        !proposePaused &&
+        map.proposalInvalid === null && (
+          <div role="status" className="brain-ontology-note small">
+            Shellie could not propose an ontology. Propose again when you want
+            it to try.
+          </div>
+        )}
       {map.proposalInvalid !== null && (
         <div className="brain-ontology-note small">
           <span>{map.proposalInvalid}</span>

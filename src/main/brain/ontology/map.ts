@@ -1,8 +1,9 @@
-import type {
-  Ontology,
-  OntologyProposal,
-  OntologyRecord,
-  OntologyRelation,
+import {
+  proposeGaveUp,
+  type Ontology,
+  type OntologyProposal,
+  type OntologyRecord,
+  type OntologyRelation,
 } from '../../../shared/brainOntology';
 import type {
   OntologyKind,
@@ -221,6 +222,7 @@ export function buildOntologyMap(
     proposalInvalid: decided.proposalInvalid,
     backfill: backfillOf(o, pages, decided.record, decided.addedAfterAccept),
     canTakeBack: decided.canTakeBack,
+    proposeGaveUp: proposeGaveUp(decided.record),
   };
 }
 
@@ -300,5 +302,6 @@ export async function ontologyStatusOf(
     backfill: own
       ? { running: state.record.backfill, unsure: state.record.unsure }
       : null,
+    proposeGaveUp: proposeGaveUp(state.record),
   };
 }

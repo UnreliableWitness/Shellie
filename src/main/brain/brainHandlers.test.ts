@@ -47,6 +47,7 @@ import { SHARED_FACTS_MESSAGE } from './brainCommits';
 import { createBrainAzure, type BrainAzureDeps } from './azure/service';
 import type { AzureReadResult } from '../../shared/brainAzure';
 import { RunLog } from './runLog';
+import { EMPTY_RECORD, readRecord } from './ontology/proposal';
 import type { CostRecord } from '../../shared/ledger';
 
 const NEW = {
@@ -279,6 +280,7 @@ describe('brain handlers', () => {
         proposalInvalid: null,
         backfill: null,
         canTakeBack: false,
+        proposeGaveUp: false,
       });
     });
   });
@@ -406,6 +408,7 @@ describe('brain handlers', () => {
         proposalInvalid: null,
         canTakeBack: false,
         backfill: null,
+        proposeGaveUp: false,
       });
       await fs.writeFile(
         path.join(v.path, 'brain', 'ontology-proposal.json'),
@@ -423,6 +426,7 @@ describe('brain handlers', () => {
         proposalInvalid: null,
         canTakeBack: true,
         backfill: { running: false, unsure: [] },
+        proposeGaveUp: false,
       });
       await fs.writeFile(
         path.join(v.path, 'brain', 'ontology-proposal.json'),
@@ -475,6 +479,25 @@ describe('brain handlers', () => {
         target: 'propose',
         byHand: true,
       });
+    });
+
+    it('proposeAgain by a person clears the count of failed proposals, so Shellie proposes by itself again', async () => {
+      const v = await proposed();
+      await fs.writeFile(
+        path.join(v.path, 'brain', 'ontology.json'),
+        JSON.stringify({ ...EMPTY_RECORD, proposeFailures: 2 }),
+      );
+      await git.run(v.path, ['add', '-A']);
+      await git.run(v.path, ['commit', '-q', '-m', 'Brain: ontology record']);
+      expect((await h['brain:ontology:status'](v.id)).proposeGaveUp).toBe(true);
+      await h['brain:ontology:proposeAgain'](v.id, []);
+      expect((await readRecord(v.path)).proposeFailures).toBe(0);
+      expect((await h['brain:ontology:status'](v.id)).proposeGaveUp).toBe(
+        false,
+      );
+      expect((await git.run(v.path, ['status', '--porcelain'])).trim()).toBe(
+        '',
+      );
     });
 
     it('proposeAgain refuses unsafe questions, old skills, a busy ontology and a brain kept elsewhere', async () => {

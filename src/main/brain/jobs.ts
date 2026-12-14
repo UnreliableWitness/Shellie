@@ -540,6 +540,7 @@ export class BrainJobRunner {
     } catch (e) {
       job.status = 'failed';
       job.error = errorMessage(e);
+      job.failedIn = 'start';
       job.endedAt = this.now().toISOString();
       done();
       this.changed(brainId);
@@ -574,6 +575,8 @@ export class BrainJobRunner {
     let heldBack = false;
     // The agent was started: from here the folder can hold its work.
     let agentRan = false;
+    // Its run ended and its output is being kept (the commit and its checks).
+    let keeping = false;
     try {
       job.status = 'running';
       job.startedAt = this.now().toISOString();
@@ -600,6 +603,7 @@ export class BrainJobRunner {
             // Its result is being kept from here: a Stop now would say nothing was changed while it was.
             () => {
               l.stop = null;
+              keeping = true;
             },
           );
         }
@@ -622,6 +626,7 @@ export class BrainJobRunner {
       } else {
         job.status = 'failed';
         job.error = errorMessage(e);
+        job.failedIn = keeping ? 'output' : agentRan ? 'agent' : 'start';
         // A tidy or an ontology job runs unattended and what it changes can be taken back: half of one would
         // instead be committed by the next job as a hand edit, with no Take back.
         if ((job.kind === 'tidy' || job.kind === 'ontology') && agentRan)

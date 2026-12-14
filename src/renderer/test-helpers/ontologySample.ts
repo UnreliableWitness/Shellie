@@ -150,5 +150,6 @@ export function sample(): OntologyMap {
     proposalInvalid: null,
     backfill: null,
     canTakeBack: false,
+    proposeGaveUp: false,
   };
 }
