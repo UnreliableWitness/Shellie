@@ -405,7 +405,7 @@ function BrainCard({ brain }: { brain: BrainView }) {
           : 'No wiki'}
       </div>
       <div className="row small">
-        <span>Azure is on this brain&apos;s Sources page.</span>
+        <span>Azure is on this brain&apos;s Sources page.</span>{' '}
         <button
           type="button"
           className="link"

@@ -338,6 +338,15 @@ describe('BrainSources', () => {
     expect(panel()).toHaveTextContent("Runs on Anna's Shellie");
   });
 
+  it('a row that is not set up draws no strip but keeps its place', async () => {
+    setup();
+    const row = await findRow('Colleagues');
+    expect(row).toHaveTextContent('Not shared');
+    expect(row.querySelector('.brain-sources-strip')).toBeNull();
+    expect(row.querySelector('.brain-sources-nostrip')).not.toBeNull();
+    expect(row).not.toHaveTextContent('Last 14 days');
+  });
+
   it('says Reading… under the header until all four inputs have answered', async () => {
     setup({ handlers: { 'bot:get': () => new Promise<never>(() => {}) } });
     expect(await screen.findByText('Reading…')).toBeInTheDocument();

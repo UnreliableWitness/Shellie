@@ -204,6 +204,14 @@ describe('sourceRows', () => {
     expect(row(rows, 'wiki').strip).toHaveLength(14);
   });
 
+  it('a row that is not set up has no strip', () => {
+    const rows = sourceRows(input());
+    const off = rows.filter((r) => r.tone === 'off');
+    expect(off.map((r) => r.id)).toEqual(['dreams', 'team', 'sessions']);
+    for (const r of off) expect(r.strip).toBeNull();
+    expect(row(rows, 'wiki').strip).toHaveLength(14);
+  });
+
   it('runs not loaded: no strip anywhere, health lines stay', () => {
     const rows = sourceRows(input({ runs: failed }));
     for (const r of rows) expect(r.strip).toBeNull();
@@ -239,7 +247,7 @@ describe('sourceRows', () => {
       sharing: sharing(),
       keeper: { installId: 'i1', name: 'Me', me: true, members: [] },
     });
-    const rows = sourceRows(input({ brain }));
+    const rows = sourceRows(input({ brain, lessonPages: 2 }));
     expect(row(rows, 'wiki').elsewhere).toBeNull();
     expect(row(rows, 'sessions').strip).toHaveLength(14);
   });
@@ -315,6 +323,16 @@ describe('wiki row', () => {
       action: 'none',
     });
     expect(r.last).toBe('Today 07:12 · 2 pages changed');
+  });
+
+  it('a last refresh that found nothing says nothing changed, one page is singular', () => {
+    const none = rowOf({ runs: runs(run('wiki', 0, 'nothing')) }, 'wiki');
+    expect(none.last).toBe('Today 07:12 · nothing changed');
+    const one = rowOf(
+      { runs: runs(run('wiki', 0, 'changed', { changed: 1 })) },
+      'wiki',
+    );
+    expect(one.last).toBe('Today 07:12 · 1 page changed');
   });
 
   it('a failed agent run before the last refresh, or one that waited, changes nothing', () => {
@@ -492,7 +510,7 @@ describe('dreams row', () => {
       'dreams',
     );
     expect(r.tone).toBe('off');
-    expect(r.state).toBe('No dream has changed this brain yet');
+    expect(r.state).toBe('Nothing from dreams yet');
     expect(r.needs).toBeNull();
     expect(r.action).toEqual({ button: 'Open dreams', action: 'open-dreams' });
   });
@@ -536,6 +554,9 @@ describe('team row', () => {
     expect(r.state).toBe('Not shared');
     expect(r.action).toBeNull();
     expect(r.needs).toBeNull();
+    expect(r.story).toBe(
+      'Shared, this brain gets what your colleagues add and sends them what you add: use Share with colleagues at the top of this brain.',
+    );
   });
 
   it.each([
@@ -696,7 +717,7 @@ describe('sessions row', () => {
   it('not set up while no task has taught the brain', () => {
     const r = rowOf({}, 'sessions');
     expect(r.tone).toBe('off');
-    expect(r.state).toBe('No task has taught this brain yet');
+    expect(r.state).toBe('Nothing from tasks yet');
   });
 
   it('a sessions run alone is enough to be set up', () => {

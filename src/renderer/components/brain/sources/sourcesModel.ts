@@ -60,7 +60,7 @@ export type SourceRow = {
   tone: SourceTone;
   state: string;
   last: string;
-  /** Null: no strip (runs elsewhere, or the run log did not load). */
+  /** Null: no strip (not set up, runs elsewhere, or the run log did not load). */
   strip: DayMark[] | null;
   /** "Runs on Anna's Shellie" */
   elsewhere: string | null;
@@ -261,7 +261,9 @@ function wikiRow(input: SourcesInput, log: Log): SourceRow {
       last: joined(
         brain.lastRefreshAt ? when(brain.lastRefreshAt, now) : null,
         last && !failed
-          ? `${plural(changed(last.counts), 'page')} changed`
+          ? changed(last.counts) === 0
+            ? 'nothing changed'
+            : `${plural(changed(last.counts), 'page')} changed`
           : null,
       ),
       lines,
@@ -370,7 +372,7 @@ function dreamsRow(input: SourcesInput, log: Log): SourceRow {
     return {
       ...row,
       tone: 'off',
-      state: 'No dream has changed this brain yet',
+      state: 'Nothing from dreams yet',
     };
   const added = changed.reduce((n, e) => n + (e.closed?.brain?.added ?? 0), 0);
   const latest = changed[0];
@@ -477,6 +479,8 @@ function teamRow(input: SourcesInput, log: Log): SourceRow {
     return {
       ...row,
       sub: 'Share the brain so colleagues add to it too',
+      story:
+        'Shared, this brain gets what your colleagues add and sends them what you add: use Share with colleagues at the top of this brain.',
       tone: 'off',
       state: 'Not shared',
     };
@@ -599,7 +603,7 @@ function sessionsRow(input: SourcesInput, log: Log): SourceRow {
     running
       ? { ...base, tone: 'run', state: 'Reading sessions now' }
       : lessonPages === 0 && !last
-        ? { ...base, tone: 'off', state: 'No task has taught this brain yet' }
+        ? { ...base, tone: 'off', state: 'Nothing from tasks yet' }
         : base,
     brain,
   );
@@ -767,10 +771,10 @@ function azureRow(input: SourcesInput, log: Log): SourceRow {
   return base;
 }
 
-/** The page's seven rows, always in this order. */
+/** The page's seven rows, always in this order. A row that is not set up has no strip. */
 export function sourceRows(input: SourcesInput): SourceRow[] {
   const log = logOf(input);
-  return [
+  const rows = [
     wikiRow(input, log),
     filesRow(input, log),
     dreamsRow(input, log),
@@ -779,6 +783,7 @@ export function sourceRows(input: SourcesInput): SourceRow[] {
     keeperRow(input, log),
     azureRow(input, log),
   ];
+  return rows.map((r) => (r.tone === 'off' ? { ...r, strip: null } : r));
 }
 
 export function headerCounts(rows: SourceRow[]): {

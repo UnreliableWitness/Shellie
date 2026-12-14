@@ -227,8 +227,14 @@ export function BrainSources({
                           <span className="brain-sources-where muted small">
                             {r.elsewhere}
                           </span>
-                        ) : (
+                        ) : r.strip ? (
                           <SourceStrip marks={r.strip} label={STRIP_LABEL} />
+                        ) : (
+                          // No strip: its place is kept so the states line up.
+                          <span
+                            className="brain-sources-nostrip"
+                            aria-hidden="true"
+                          />
                         )}
                         <span className="brain-sources-state">
                           <span>{r.state}</span>
