@@ -91,6 +91,10 @@ function dev(): SystemEnvironment {
           text: 'Key Vault Secrets User on kv-orders-dev (resource)',
         },
         { label: 'May', text: 'Reader on kv-twice (resource)' },
+        {
+          label: 'May',
+          text: 'Secrets Reader on kv-twice/db-pass (part of a resource)',
+        },
       ],
     ),
     r('ca-orders-worker', CA, O, [P('container', 'orders-worker')]),
@@ -312,6 +316,8 @@ describe('BrainSystem', () => {
       'backend x of apim-shop-dev points at this',
       // A role whose target was not drawn (its name is not one resource of the environment) still shows.
       'may use kv-twice as Reader',
+      // In the same words as a drawn one.
+      'may use kv-twice as Secrets Reader on db-pass',
     ])
       expect(s.getByText(words)).toBeInTheDocument();
     expect(s.getByText('Pages that name this resource:')).toBeInTheDocument();
@@ -541,5 +547,153 @@ describe('useSystemMap', () => {
     });
     render(<Probe brainId="b1" />);
     expect(await screen.findByText('failed')).toBeInTheDocument();
+  });
+});
+
+describe('BrainSystem focus, reload and labels', () => {
+  const noop = () => undefined;
+  const view = (map: SystemMap | null, failed = false) => (
+    <BrainSystem
+      brainId="b1"
+      map={map}
+      failed={failed}
+      onRetry={noop}
+      pages={PAGES}
+      resource={undefined}
+      onOpenPage={noop}
+      onOpenSource={noop}
+      onOpenAzure={noop}
+    />
+  );
+  const heading = () => within(trail()).getByRole('heading');
+
+  it('going in puts the focus on the level heading; going back on the card just left', async () => {
+    installFakeApi();
+    render(view(sample()));
+    await userEvent.click(card('rg-orders-dev'));
+    await userEvent.click(card('rg-orders-dev'));
+    await waitFor(() => expect(heading()).toHaveFocus());
+    expect(heading()).toHaveTextContent('rg-orders-dev');
+    await userEvent.click(card('sb-orders-dev'));
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(heading()).toHaveTextContent('sb-orders-dev'));
+    expect(heading()).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(card('sb-orders-dev')).toHaveFocus());
+    // The trail back to the overview: the group card left.
+    await userEvent.click(within(trail()).getByRole('button', { name: 'Dev' }));
+    await waitFor(() => expect(card('rg-orders-dev')).toHaveFocus());
+  });
+
+  it('expanding a bundle focuses its first card, showing it as one card again focuses the bundle', async () => {
+    installFakeApi();
+    const map = sample();
+    const d = map.environments[0];
+    for (const n of ['stora1', 'stora2', 'stora3', 'stora4', 'stora5'])
+      d.resources.push(res('dev', n, ST, 'rg-orders-dev'));
+    render(view(map));
+    await userEvent.click(card('rg-orders-dev'));
+    await userEvent.click(card('rg-orders-dev'));
+    await userEvent.click(card(/^6 storage accounts/));
+    await waitFor(() => expect(card('stora1')).toHaveFocus());
+    await userEvent.click(card('stora1'));
+    await userEvent.click(
+      within(strip()).getByRole('button', { name: 'Show them as one card' }),
+    );
+    await waitFor(() => expect(card(/^6 storage accounts/)).toHaveFocus());
+  });
+
+  it('a new map without the open group falls back to the overview', async () => {
+    installFakeApi();
+    const { rerender } = render(view(sample()));
+    await userEvent.click(card('rg-orders-dev'));
+    await userEvent.click(card('rg-orders-dev'));
+    await userEvent.click(card('sb-orders-dev'));
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(heading()).toHaveTextContent('sb-orders-dev'));
+    const next = sample();
+    const d = next.environments[0];
+    d.resources = d.resources.filter((r) => r.group !== 'rg-orders-dev');
+    d.lines = [];
+    d.groups = ['rg-shared-dev'];
+    rerender(view(next));
+    expect(heading()).toHaveTextContent('Dev');
+    expect(within(trail()).queryAllByRole('button')).toHaveLength(0);
+    expect(card('rg-shared-dev')).toBeInTheDocument();
+  });
+
+  it('a new map without the open resource goes to its group; a gone selection is cleared', async () => {
+    installFakeApi();
+    const { rerender } = render(view(sample()));
+    await userEvent.click(card('rg-orders-dev'));
+    await userEvent.click(card('rg-orders-dev'));
+    await userEvent.click(card('sb-orders-dev'));
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(heading()).toHaveTextContent('sb-orders-dev'));
+    const without = (names: string[]) => {
+      const next = sample();
+      const d = next.environments[0];
+      d.resources = d.resources.filter((r) => !names.includes(r.name));
+      d.lines = d.lines.filter(
+        (l) =>
+          d.resources.some((r) => r.key === l.from) &&
+          d.resources.some((r) => r.key === l.to),
+      );
+      return next;
+    };
+    rerender(view(without(['sb-orders-dev'])));
+    expect(heading()).toHaveTextContent('rg-orders-dev');
+    await userEvent.click(card('kv-orders-dev'));
+    expect(within(strip()).getByText('kv-orders-dev')).toBeInTheDocument();
+    rerender(view(without(['sb-orders-dev', 'kv-orders-dev'])));
+    expect(screen.queryByRole('button', { name: /^kv-orders-dev/ })).toBeNull();
+    expect(
+      screen
+        .getAllByRole('button', { pressed: true })
+        .filter((b) => b.classList.contains('brain-system-card')),
+    ).toHaveLength(0);
+    expect(within(strip()).getByText('resource group')).toBeInTheDocument();
+  });
+
+  it('Escape with a help tip open closes the tip and stays on the level', async () => {
+    installFakeApi();
+    render(view(sample()));
+    await userEvent.click(card('rg-orders-dev'));
+    await userEvent.click(card('rg-orders-dev'));
+    await userEvent.hover(screen.getByRole('button', { name: /^Help: / }));
+    await screen.findByRole('tooltip');
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
+    expect(heading()).toHaveTextContent('rg-orders-dev');
+  });
+
+  it('a reload that fails after a map was shown keeps the map and says so', async () => {
+    installFakeApi();
+    const map = sample();
+    const { rerender } = render(view(map));
+    expect(screen.queryByRole('status')).toBeNull();
+    rerender(view(map, true));
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'It could not be read again.',
+    );
+    expect(card('rg-orders-dev')).toBeInTheDocument();
+  });
+
+  it('keeps arrow labels inside the map', async () => {
+    installFakeApi();
+    const { container } = render(view(sample()));
+    const canvas = container.querySelector(
+      '.brain-system-canvas',
+    ) as HTMLElement;
+    const width = parseFloat(canvas.style.width);
+    const labels = [
+      ...container.querySelectorAll<HTMLElement>('.brain-system-label'),
+    ];
+    expect(labels.length).toBeGreaterThan(0);
+    for (const l of labels) {
+      const left = parseFloat(l.style.left);
+      expect(left).toBeGreaterThanOrEqual(0);
+      expect(left + parseFloat(l.style.width)).toBeLessThanOrEqual(width);
+    }
   });
 });

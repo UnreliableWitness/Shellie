@@ -2549,11 +2549,9 @@ button.brain-reads-row:hover {
   --system-may: #a3a19c;
   --system-points-at: #6fd0bd;
   --system-label: #9fd0fa;
-  --system-ground: radial-gradient(
-    circle at 50% 40%,
-    #262523 0,
-    var(--bg-page) 70%
-  );
+  /* Flat, so an arrow label's patch of the same colour does not show as a box (the mock's ground was a soft
+     radial gradient). */
+  --system-ground: var(--bg-page);
   --system-frame: rgba(255, 255, 255, 0.03);
   --system-shadow: 0 6px 0 #161514, 0 14px 24px rgba(0, 0, 0, 0.35);
 }
@@ -2570,7 +2568,6 @@ button.brain-reads-row:hover {
     --system-may: #8a8886;
     --system-points-at: #00827a;
     --system-label: #0063b1;
-    --system-ground: var(--bg-page);
     --system-frame: rgba(0, 0, 0, 0.02);
     --system-shadow: 0 4px 0 rgba(0, 0, 0, 0.08), 0 8px 16px rgba(0, 0, 0, 0.1);
   }
@@ -2816,7 +2813,7 @@ button.brain-system-frame-label:hover {
 .brain-system-label > span {
   padding: 1px 6px;
   border-radius: 3px;
-  background: var(--bg-page);
+  background: var(--system-ground);
 }
 .brain-system-more p {
   margin: 0;

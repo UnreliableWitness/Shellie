@@ -69,7 +69,7 @@ export function connectionWords(
     const name = slash < 0 ? target : target.slice(0, slash);
     const text = slash < 0 ? role : `${role} on ${target.slice(slash + 1)}`;
     if (!drawn.has(`${name.toLowerCase()}\n${text}`))
-      words.push(`may use ${target} as ${role}`);
+      words.push(`may use ${name} as ${text}`);
   }
   return words;
 }

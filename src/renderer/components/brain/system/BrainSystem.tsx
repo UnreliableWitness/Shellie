@@ -7,7 +7,7 @@ import type {
 } from '../../../../shared/brainSystemMap';
 import { local } from '../../../localStorage';
 import { HelpTip } from '../../ui';
-import { Failed, Loading } from '../../ui/LoadState';
+import { Failed, Loading, Stale } from '../../ui/LoadState';
 import { trackBrain } from '../brainActions';
 import { KindIcon } from './KindIcon';
 import { SystemDetails, type SystemSubject } from './SystemDetails';
@@ -65,6 +65,26 @@ function initialState(
     map.environments.find((e) => e.slug === last) ?? map.environments[0];
   return { env: env.slug, level: OVERVIEW, selected: null, expanded: empty };
 }
+
+/** The level itself when it is still in `env`, else the nearest one above it that is (after a new read). */
+function settleLevel(env: SystemEnvironment, level: Level): Level {
+  if (level.group === null || !env.groups.includes(level.group))
+    return OVERVIEW;
+  if (
+    level.resource !== null &&
+    !env.resources.some(
+      (r) => r.key === level.resource && r.group === level.group,
+    )
+  )
+    return { group: level.group, resource: null };
+  return level;
+}
+
+/** Where the focus goes after a level change: the level's heading, or a card when it is there. */
+type FocusTarget = { card: string | null };
+
+/** A label is this wide, centred on its arrow, and kept inside the map. */
+const LABEL_W = 200;
 
 /** A part by its card id, '<resource key>#<index>.<index>…'. */
 function partOf(parts: SystemPart[], path: string): SystemPart | null {
@@ -148,6 +168,15 @@ export function BrainSystem({
 }) {
   const [state, setState] = useState<State | null>(null);
   const { ref: mapRef, width } = useWidth();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
+  // Set with a change that removes the focused element; carried out once it has rendered.
+  const focusNext = useRef<FocusTarget | null>(null);
+  // When the map shown was read: a reload that fails says from when.
+  const [mapAt, setMapAt] = useState(() => new Date());
+  useEffect(() => {
+    if (map) setMapAt(new Date());
+  }, [map]);
   const titles = useMemo(
     () => new Map(pages.map((p) => [p.path, p.title])),
     [pages],
@@ -163,9 +192,19 @@ export function BrainSystem({
     current = initialState(map, brainId, resource);
     setState(current);
   }
-  const env = current
-    ? (map?.environments.find((e) => e.slug === current.env) ?? null)
-    : null;
+  const envSlug = current?.env;
+  const env =
+    (envSlug !== undefined &&
+      map?.environments.find((e) => e.slug === envSlug)) ||
+    null;
+  // A new read may have dropped the group or resource shown.
+  if (env && current) {
+    const level = settleLevel(env, current.level);
+    if (level !== current.level) {
+      current = { ...current, level, selected: null, expanded: new Set() };
+      setState(current);
+    }
+  }
 
   useEffect(() => {
     if (!env) return;
@@ -187,6 +226,8 @@ export function BrainSystem({
         t?.closest?.('input, textarea, select, [role="dialog"], [role="menu"]')
       )
         return;
+      // An open help tip takes this Escape to close itself.
+      if (document.querySelector('[role="tooltip"]')) return;
       backRef.current();
     };
     document.addEventListener('keydown', onKey);
@@ -207,6 +248,32 @@ export function BrainSystem({
     [env, current, width],
   );
 
+  // A selected card a new read took away (or that is no longer drawn) is let go.
+  if (
+    layout &&
+    current?.selected != null &&
+    !layout.cards.some((c) => c.id === current?.selected) &&
+    !layout.frames.some((f) => f.id === current?.selected)
+  ) {
+    current = { ...current, selected: null };
+    setState(current);
+  }
+
+  useEffect(() => {
+    const target = focusNext.current;
+    if (!target) return;
+    focusNext.current = null;
+    const card =
+      target.card === null
+        ? undefined
+        : [
+            ...(canvasRef.current?.querySelectorAll<HTMLElement>(
+              '[data-card]',
+            ) ?? []),
+          ].find((el) => el.dataset.card === target.card);
+    (card ?? headingRef.current)?.focus();
+  });
+
   if (!map)
     return failed ? (
       <Failed what="The System map could not be read." onRetry={onRetry} />
@@ -226,8 +293,11 @@ export function BrainSystem({
   const { level, selected } = current;
   const byKey = (key: string) => env.resources.find((r) => r.key === key);
   const shownResource = level.resource !== null ? byKey(level.resource) : null;
-  const toLevel = (next: Level) =>
+  /** `focus`: the card to focus once the level is shown, null for its heading. */
+  const toLevel = (next: Level, focus: string | null) => {
+    focusNext.current = { card: focus };
     setState({ ...current, level: next, selected: null, expanded: new Set() });
+  };
   const select = (id: string | null) => setState({ ...current, selected: id });
   const cardOf = (id: string) => layout.cards.find((c) => c.id === id);
 
@@ -236,19 +306,26 @@ export function BrainSystem({
     trackBrain('system-look-inside');
     if (level.group === null) {
       const group = env.groups.find((g) => groupId(g) === card.id);
-      if (group !== undefined) toLevel({ group, resource: null });
-    } else toLevel({ group: level.group, resource: card.id });
+      if (group !== undefined) toLevel({ group, resource: null }, null);
+    } else toLevel({ group: level.group, resource: card.id }, null);
   };
+  /** One level up, the focus on the card just left. */
   const back = () => {
     if (level.resource !== null)
-      toLevel({ group: level.group, resource: null });
-    else if (level.group !== null) toLevel(OVERVIEW);
+      toLevel({ group: level.group, resource: null }, level.resource);
+    else if (level.group !== null) toLevel(OVERVIEW, groupId(level.group));
   };
   backRef.current = back;
   const pick = (card: MapCard) => {
     if (card.bundle) {
+      const type = card.bundle.kind;
       const expanded = new Set(current.expanded);
-      expanded.add(card.bundle.kind);
+      expanded.add(type);
+      // The first of its resources, as they will be placed.
+      const first = layoutMap(env, level, null, width, expanded).cards.find(
+        (c) => c.kindKey === type && !c.outside,
+      );
+      focusNext.current = { card: first?.id ?? null };
       setState({ ...current, expanded, selected: null });
     } else if (selected === card.id && card.opens) goIn(card);
     else select(card.id);
@@ -265,11 +342,19 @@ export function BrainSystem({
       : null;
 
   const trail: { label: string; go: () => void }[] = [];
-  if (level.group !== null)
-    trail.push({ label: env.name, go: () => toLevel(OVERVIEW) });
-  if (level.resource !== null && level.group !== null) {
+  if (level.group !== null) {
     const group = level.group;
-    trail.push({ label: group, go: () => toLevel({ group, resource: null }) });
+    trail.push({
+      label: env.name,
+      go: () => toLevel(OVERVIEW, groupId(group)),
+    });
+    if (level.resource !== null) {
+      const left = level.resource;
+      trail.push({
+        label: group,
+        go: () => toLevel({ group, resource: null }, left),
+      });
+    }
   }
   const here = shownResource
     ? { name: shownResource.name, kind: kindOf(shownResource.type).label }
@@ -306,7 +391,9 @@ export function BrainSystem({
               <span aria-hidden="true">›</span>
             </span>
           ))}
-          <h2>{here.name}</h2>
+          <h2 ref={headingRef} tabIndex={-1}>
+            {here.name}
+          </h2>
           <span className="brain-system-here-kind">{here.kind}</span>
         </nav>
         <HelpTip label="what the map shows">{HELP}</HelpTip>
@@ -340,8 +427,10 @@ export function BrainSystem({
         </div>
       </div>
 
+      {failed && <Stale what="the System map" at={mapAt} onRetry={onRetry} />}
       <div className="brain-system-map" ref={mapRef}>
         <div
+          ref={canvasRef}
           className="brain-system-canvas"
           style={{ width: layout.width, height: layout.height }}
         >
@@ -391,6 +480,7 @@ export function BrainSystem({
               <button
                 key={c.id}
                 type="button"
+                data-card={c.id}
                 className={[
                   'brain-system-card',
                   `is-${family.family}`,
@@ -426,7 +516,14 @@ export function BrainSystem({
             <div
               key={a.key}
               className={`brain-system-label${a.hot ? ' is-hot' : ''}`}
-              style={{ left: a.lx - 100, top: a.ly - 9 }}
+              style={{
+                left: Math.max(
+                  0,
+                  Math.min(a.lx - LABEL_W / 2, layout.width - LABEL_W),
+                ),
+                top: a.ly - 9,
+                width: LABEL_W,
+              }}
             >
               <span>{a.label}</span>
             </div>
@@ -479,6 +576,7 @@ export function BrainSystem({
             ? () => {
                 const expanded = new Set(current.expanded);
                 expanded.delete(regroupType);
+                focusNext.current = { card: `bundle:${regroupType}` };
                 setState({ ...current, expanded, selected: null });
               }
             : null
