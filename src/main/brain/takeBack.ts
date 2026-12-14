@@ -4,7 +4,10 @@ import {
   isOntologyApply,
   jobSubject,
   ONTOLOGY_ACCEPTED_MESSAGE,
+  ONTOLOGY_ASKED_AGAIN_MESSAGE,
+  ONTOLOGY_DISMISSED_MESSAGE,
   ONTOLOGY_PREFIX,
+  ONTOLOGY_PROPOSAL_MESSAGE,
   ONTOLOGY_TAKEN_BACK_MESSAGE,
   TIDY_TAKEN_BACK_MESSAGE,
 } from './brainCommits';
@@ -206,6 +209,13 @@ async function acceptToTakeBack(
   return null;
 }
 
+/** Commits after an accept that decide on a proposal of their own: the accepted one is not brought back over them. */
+const PROPOSAL_DECIDED: ReadonlySet<string> = new Set([
+  ONTOLOGY_PROPOSAL_MESSAGE,
+  ONTOLOGY_DISMISSED_MESSAGE,
+  ONTOLOGY_ASKED_AGAIN_MESSAGE,
+]);
+
 /** Whether the brain has an accepted ontology that Take back can put back. */
 export async function canTakeBackOntology(
   git: Pick<GitClient, 'run'>,
@@ -220,13 +230,15 @@ const shortName = (p: string) => (p.startsWith('wiki/') ? pageName(p) : p);
 /**
  * Takes back the latest accepted ontology: one new commit (`Brain: ontology taken back`, nothing rewritten) that puts
  * the module file and every page the accept and the `/ontology apply` commits after it changed back as they were
- * before the accept, and empties the record's back-fill (offered, unsure, failed; `backfill` off). The proposal it
- * accepted waits again unless a newer one does. The log stays. Refused, nothing changed, when a commit after the
+ * before the accept, and starts the record's back-fill afresh (offered, unsure, failed emptied, `backfill` off,
+ * `acceptedAt` now). The proposal it accepted waits again unless one was proposed, dismissed or asked for since, or
+ * one waits now. The log stays. Refused, nothing changed, when a commit after the
  * accept that is not an ontology commit, or an edit not committed yet, changed one of those paths.
  */
 export function takeBackOntology(
   git: Pick<GitClient, 'run'>,
   dir: string,
+  now: Date,
 ): Promise<TakeBack> {
   return withBrainGit(dir, async () => {
     const accept = await acceptToTakeBack(git, dir);
@@ -238,6 +250,7 @@ export function takeBackOntology(
     const ours = new Set<string>();
     // What commits that are not the ontology's changed after the accept.
     const others = new Set<string>();
+    let proposalSince = false;
     const add = (files: string[]) => files.forEach((f) => ours.add(f));
     add(await commitFiles(git, dir, accept));
     for (const chunk of (
@@ -261,6 +274,7 @@ export function takeBackOntology(
         isOntologyApply(subject)
       )
         add(changed);
+      else if (PROPOSAL_DECIDED.has(subject)) proposalSince = true;
       else if (!subject.startsWith(ONTOLOGY_PREFIX))
         for (const f of changed) others.add(f);
     }
@@ -291,15 +305,32 @@ export function takeBackOntology(
         '\0',
       ),
     );
-    // The proposal the accept removed waits again, unless a newer one waits now.
+    // The proposal the accept removed waits again, unless another was decided on since or one waits now.
     const restoreProposal =
       proposal &&
+      !proposalSince &&
       before.has(PROPOSAL_FILE) &&
       (await readOrNull(absPath(dir, PROPOSAL_FILE))) === null;
     const touched = restoreProposal ? [...paths, PROPOSAL_FILE] : paths;
     const restore = touched.filter((p) => before.has(p));
     const remove = touched.filter((p) => !before.has(p));
-    const staged = [...touched, RECORD_FILE];
+    const inHeadNow = new Set(
+      lines(
+        await git.run(dir, [
+          '-c',
+          'core.quotepath=off',
+          'ls-tree',
+          '-r',
+          '-z',
+          '--name-only',
+          'HEAD',
+        ]),
+        '\0',
+      ),
+    );
+    // Only what git can stage: a path in neither the last commit nor the folder afterwards would fail `add` each time.
+    const stageable = (p: string) => inHeadNow.has(p) || before.has(p);
+    const staged = [...touched.filter(stageable), RECORD_FILE];
     // A long list is committed without naming it: only when nothing else is staged, so nothing else goes with it.
     const named = staged.length <= CHUNK;
     if (!named) {
@@ -331,6 +362,7 @@ export function takeBackOntology(
         failed: [],
         failedAt: null,
         backfill: false,
+        acceptedAt: now.toISOString(),
       });
       await inChunks(staged, (c) =>
         git.run(dir, [...literal, 'add', '-A', '--', ...c]),
@@ -345,12 +377,7 @@ export function takeBackOntology(
       ]);
     } catch (e) {
       // Put back as the last commit has them: none had an edit of its own (checked above), but the record.
-      const inHead = new Set(
-        lines(
-          await git.run(dir, ['ls-tree', '-r', '-z', '--name-only', 'HEAD']),
-          '\0',
-        ),
-      );
+      const inHead = inHeadNow;
       await inChunks(
         staged.filter((p) => inHead.has(p)),
         (c) => git.run(dir, [...literal, 'checkout', 'HEAD', '--', ...c]),

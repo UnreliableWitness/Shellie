@@ -810,6 +810,8 @@ describe('mergeServer', () => {
       backfill: true,
       failed: ['wiki/f.md'],
       failedAt: '2026-12-02T10:00:00.000Z',
+      // Neither side carries a generation (records from before it): the same one, so the lists union.
+      acceptedAt: null,
     };
 
     it('merges an Accept and a finished batch: every offered page kept, the back-fill on (server first: B)', async () => {
@@ -830,6 +832,27 @@ describe('mergeServer', () => {
       expect(r).toEqual(expected);
       expect(r.offered).toHaveLength(3);
       await expectCleanTree(b);
+    });
+
+    it('two sides of the same accept still union their offered pages', async () => {
+      const gen = { acceptedAt: '2026-12-01T09:00:00.000Z', backfill: true };
+      await write(
+        a,
+        'brain/ontology.json',
+        rec({ ...gen, offered: ['wiki/a.md'] }),
+      );
+      await commit(a, 'Brain: ontology apply (1 page)');
+      await write(
+        b,
+        'brain/ontology.json',
+        rec({ ...gen, offered: ['wiki/b.md'] }),
+      );
+      await commit(b, 'Brain: ontology apply (1 page)');
+      await serverThenMerge();
+      const r = await json(a, 'brain/ontology.json');
+      expect(r.offered).toEqual(['wiki/a.md', 'wiki/b.md']);
+      expect(r.acceptedAt).toBe(gen.acceptedAt);
+      await expectCleanTree(a);
     });
 
     it('a side that does not fit the record loses to the one that does', async () => {
@@ -884,7 +907,11 @@ describe('mergeServer', () => {
       await write(
         dir,
         'brain/ontology.json',
-        rec({ offered: [], backfill: true }),
+        rec({
+          offered: [],
+          backfill: true,
+          acceptedAt: '2026-12-02T09:00:00.000Z',
+        }),
       );
       await commit(dir, 'Brain: ontology accepted');
     };
@@ -914,8 +941,10 @@ describe('mergeServer', () => {
       expect(await exists(a, 'brain/ontology-proposal.json')).toBe(false);
       const r = await json(a, 'brain/ontology.json');
       expect(r.dismissedAt).toBe('2026-12-02T10:00:00.000Z');
-      expect(r.offered).toEqual(['wiki/old.md']);
+      // The accept started the lists afresh: the older generation's offered pages are not kept.
+      expect(r.offered).toEqual([]);
       expect(r.backfill).toBe(true);
+      expect(r.acceptedAt).toBe('2026-12-02T09:00:00.000Z');
       await expectCleanTree(a);
     });
 
@@ -952,6 +981,21 @@ describe('mergeServer', () => {
       await commit(b, 'Brain: ontology proposal');
       await serverThenMerge();
       expect(await read(a, 'brain/ontology-proposal.json')).toBe(PROPOSAL('b'));
+      await expectCleanTree(a);
+    });
+
+    it('the keeper proposed again while a member accepted: the proposal stays beside the module', async () => {
+      await waiting();
+      await accept(a);
+      await write(b, 'brain/ontology-proposal.json', PROPOSAL('again'));
+      await commit(b, 'Brain: ontology proposal');
+      await serverThenMerge();
+      // Modify/delete takes the server's side. Acceptable: the module is kept, and the newer proposal only waits to
+      // be reviewed again as additions to it (what it repeats is skipped on accept, or it is dismissed).
+      expect(await read(a, 'brain/ontology-proposal.json')).toBe(
+        PROPOSAL('again'),
+      );
+      expect(await read(a, 'ontology/acme.yaml')).toContain('module: acme');
       await expectCleanTree(a);
     });
 

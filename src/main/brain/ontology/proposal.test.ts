@@ -13,6 +13,7 @@ import { loadOntology } from './modules';
 import {
   EMPTY_RECORD,
   moduleFromProposal,
+  mergeRecord,
   moduleYaml,
   readProposal,
   readRecord,
@@ -505,5 +506,59 @@ describe('moduleYaml', () => {
     expect(inner).toEqual(sorted(inner));
     expect(inner.every((i) => i >= 0)).toBe(true);
     expect(ModuleSchema.parse(parse(text))).toEqual(ModuleSchema.parse(m));
+  });
+});
+
+describe('mergeRecord', () => {
+  const side = (o: Partial<typeof EMPTY_RECORD>) => ({ ...EMPTY_RECORD, ...o });
+  const older = side({
+    acceptedAt: '2026-12-01T10:00:00.000Z',
+    offered: ['wiki/a.md', 'wiki/b.md'],
+    unsure: [{ page: 'wiki/b.md', reason: 'Fits two kinds' }],
+    failed: ['wiki/c.md'],
+    backfill: false,
+    dismissedAt: '2026-12-03T10:00:00.000Z',
+  });
+  const newer = side({
+    acceptedAt: '2026-12-02T10:00:00.000Z',
+    offered: ['wiki/d.md'],
+    backfill: true,
+  });
+
+  it('takes the lists and the back-fill of the later accept, whichever side it is on; other fields keep their rules', () => {
+    for (const [ours, theirs] of [
+      [older, newer],
+      [newer, older],
+    ])
+      expect(mergeRecord(ours, theirs)).toEqual({
+        ...newer,
+        dismissedAt: '2026-12-03T10:00:00.000Z',
+      });
+  });
+
+  it('an older record (acceptedAt null) is the earliest', () => {
+    const r = mergeRecord(
+      side({ offered: ['wiki/a.md'], backfill: true }),
+      newer,
+    );
+    expect(r?.offered).toEqual(['wiki/d.md']);
+    expect(r?.acceptedAt).toBe(newer.acceptedAt);
+  });
+
+  it('the same accept on both sides: unions, the back-fill when either runs it', () => {
+    const r = mergeRecord(older, {
+      ...older,
+      offered: ['wiki/e.md'],
+      unsure: [],
+      failed: ['wiki/f.md'],
+      backfill: true,
+    });
+    expect(r).toMatchObject({
+      offered: ['wiki/a.md', 'wiki/b.md', 'wiki/e.md'],
+      unsure: [{ page: 'wiki/b.md', reason: 'Fits two kinds' }],
+      failed: ['wiki/c.md', 'wiki/f.md'],
+      backfill: true,
+      acceptedAt: older.acceptedAt,
+    });
   });
 });

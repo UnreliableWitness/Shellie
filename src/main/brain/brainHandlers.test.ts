@@ -436,6 +436,9 @@ describe('brain handlers', () => {
       await expect(h['brain:ontology:takeBack'](v.id)).rejects.toThrow(
         'Shellie is working on the ontology',
       );
+      await expect(
+        h['brain:ontology:accept'](v.id, { vendor: 'keep' }),
+      ).rejects.toThrow('Shellie is working on the ontology');
       pending = [];
       await brains.patch(v.id, { templatesVersion: 17 });
       await expect(h['brain:ontology:proposeAgain'](v.id, [])).rejects.toThrow(

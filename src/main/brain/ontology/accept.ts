@@ -43,16 +43,17 @@ const moduleFile = (name: string) => `ontology/${name}.yaml`;
 
 /**
  * Accepts the waiting proposal: Shellie (no agent) writes or extends `ontology/<slug of the brain's name>.yaml` from
- * the kept candidates, removes the proposal and empties the record's offered and unsure lists for the back-fill, in
+ * the kept candidates, removes the proposal and starts the record's lists afresh (`acceptedAt`) for the back-fill, in
  * one commit (`Brain: ontology accepted`) of exactly those three paths. Refused with one sentence, nothing changed,
- * when there is no usable proposal, the module file there does not load, or nothing kept can be added. `skipped`
- * says what was left out and why.
+ * when there is no usable proposal, the module file has a change not committed or does not load, or nothing kept
+ * can be added. `skipped` says what was left out and why.
  */
 export function acceptProposal(
   dir: string,
   git: Git,
   brainName: string,
   decisions: Record<string, Decision>,
+  now: Date,
 ): Promise<{ module: OntologyModule; skipped: Skipped[] }> {
   return withBrainGit(dir, async () => {
     const read = await readProposal(dir);
@@ -63,6 +64,18 @@ export function acceptProposal(
     const name = ownModuleName(brainName);
     const file = moduleFile(name);
     const abs = absPath(dir, file);
+    // A person's change to the module not committed yet would be committed as the accept, and a take back would undo it.
+    const edited = await git.run(dir, [
+      '--literal-pathspecs',
+      'status',
+      '--porcelain',
+      '--',
+      file,
+    ]);
+    if (edited.trim())
+      throw new Error(
+        `${file} has a change that is not committed; keep or undo it first.`,
+      );
     const was = await readOrNull(abs);
     let existing: OntologyModule | null = null;
     if (was !== null) {
@@ -108,12 +121,13 @@ export function acceptProposal(
       await putBytes(proposalFile, proposalWas);
     };
     await putBytes(abs, Buffer.from(moduleYaml(module), 'utf8'));
-    // Only a problem the new text brings: one the file had already is the person's to fix.
-    const known = new Set(
-      before.problems.filter((p) => p.file === file).map((p) => p.detail),
-    );
+    // Only a problem the new text brings, in any module (another may name a type it now defines): one there was
+    // already is the person's to fix.
+    const key = (p: { file: string; detail: string }) =>
+      `${p.file}\n${p.detail}`;
+    const known = new Set(before.problems.map(key));
     const fresh = (await loadOntology(dir)).problems.find(
-      (p) => p.file === file && !known.has(p.detail),
+      (p) => !known.has(key(p)),
     );
     if (fresh) {
       await putBack();
@@ -125,7 +139,14 @@ export function acceptProposal(
       await commitWithRecord(
         git,
         dir,
-        { ...record, offered: [], unsure: [], failed: [], failedAt: null },
+        {
+          ...record,
+          offered: [],
+          unsure: [],
+          failed: [],
+          failedAt: null,
+          acceptedAt: now.toISOString(),
+        },
         [file, PROPOSAL_FILE],
         ONTOLOGY_ACCEPTED_MESSAGE,
       );

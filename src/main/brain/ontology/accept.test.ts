@@ -114,9 +114,12 @@ describe('ownModuleName', () => {
 });
 
 describe('acceptProposal', () => {
+  const accept = (decisions: Record<string, 'keep' | 'drop' | 'same'>) =>
+    acceptProposal(dir, git, 'Acme Corp', decisions, NOW);
+
   it('writes a module loadOntology reads without a problem, removes the proposal and commits exactly that with the record', async () => {
     await propose();
-    const r = await acceptProposal(dir, git, 'Acme Corp', {
+    const r = await accept({
       service: 'keep',
       waiver: 'keep',
       dup: 'same',
@@ -137,27 +140,28 @@ describe('acceptProposal', () => {
     expect(record.offered).toEqual([]);
     expect(record.unsure).toEqual([]);
     expect(record.lastProposalAt).toBe('2026-12-14T10:00:00.000Z');
+    expect(record.acceptedAt).toBe(NOW.toISOString());
     expect(await status()).toBe('');
   });
 
   it('commits only its own paths: a hand edit elsewhere stays uncommitted', async () => {
     await propose();
     await write('wiki/mine.md', 'my edit\n');
-    await acceptProposal(dir, git, 'Acme Corp', { service: 'keep' });
+    await accept({ service: 'keep' });
     expect(await headFiles()).not.toContain('wiki/mine.md');
     expect(await status()).toContain('wiki/mine.md');
   });
 
   it('a second accept extends the same module and raises its version', async () => {
     await propose();
-    await acceptProposal(dir, git, 'Acme Corp', { service: 'keep' });
+    await accept({ service: 'keep' });
     await propose(
       proposal({
         candidates: [candidate('vendor')],
         relations: [],
       }),
     );
-    await acceptProposal(dir, git, 'Acme Corp', { vendor: 'keep' });
+    await accept({ vendor: 'keep' });
     const m = parse(await read('ontology/acme-corp.yaml')) as {
       version: number;
       types: Record<string, unknown>;
@@ -171,7 +175,7 @@ describe('acceptProposal', () => {
     await propose(
       proposal({ candidates: [candidate('service'), candidate('meeting')] }),
     );
-    const r = await acceptProposal(dir, git, 'Acme Corp', {
+    const r = await accept({
       service: 'keep',
       meeting: 'keep',
     });
@@ -185,7 +189,7 @@ describe('acceptProposal', () => {
     await propose();
     const before = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
     await expect(
-      acceptProposal(dir, git, 'Acme Corp', {
+      accept({
         service: 'drop',
         waiver: 'drop',
         dup: 'same',
@@ -196,9 +200,9 @@ describe('acceptProposal', () => {
       proposal({ candidates: [candidate('meeting')], relations: [] }),
     );
     const again = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
-    await expect(
-      acceptProposal(dir, git, 'Acme Corp', { meeting: 'keep' }),
-    ).rejects.toThrow(/^Keep at least one/);
+    await expect(accept({ meeting: 'keep' })).rejects.toThrow(
+      /^Keep at least one/,
+    );
     expect((await git.run(dir, ['rev-parse', 'HEAD'])).trim()).toBe(again);
     expect(again).not.toBe(before);
     expect(await exists('ontology/acme-corp.yaml')).toBe(false);
@@ -207,23 +211,40 @@ describe('acceptProposal', () => {
   });
 
   it('is refused when there is no proposal or it cannot be read', async () => {
-    await expect(acceptProposal(dir, git, 'Acme Corp', {})).rejects.toThrow(
-      'There is no proposal to accept.',
-    );
+    await expect(accept({})).rejects.toThrow('There is no proposal to accept.');
     await write(PROPOSAL_FILE, '{ nope');
     await commitAll('Brain: ontology proposal');
-    await expect(acceptProposal(dir, git, 'Acme Corp', {})).rejects.toThrow(
-      'The proposal is not valid JSON.',
+    await expect(accept({})).rejects.toThrow('The proposal is not valid JSON.');
+  });
+
+  it('is refused while the module file has a change not committed, leaving it and HEAD as they are', async () => {
+    await propose();
+    await accept({ service: 'keep' });
+    await propose(
+      proposal({ candidates: [candidate('vendor')], relations: [] }),
     );
+    const committed = await read('ontology/acme-corp.yaml');
+    const head = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
+    const mine = `${committed}# my note\n`;
+    await write('ontology/acme-corp.yaml', mine);
+    await expect(accept({ vendor: 'keep' })).rejects.toThrow(
+      'ontology/acme-corp.yaml has a change that is not committed; keep or undo it first.',
+    );
+    expect(await read('ontology/acme-corp.yaml')).toBe(mine);
+    expect((await git.run(dir, ['rev-parse', 'HEAD'])).trim()).toBe(head);
+    expect(await git.run(dir, ['show', 'HEAD:ontology/acme-corp.yaml'])).toBe(
+      committed,
+    );
+    expect(await exists(PROPOSAL_FILE)).toBe(true);
   });
 
   it('refuses to extend a module of that name that does not load', async () => {
     await write('ontology/acme-corp.yaml', 'module: [');
     await commitAll('Edited outside a capture');
     await propose();
-    await expect(
-      acceptProposal(dir, git, 'Acme Corp', { service: 'keep' }),
-    ).rejects.toThrow(/acme-corp\.yaml/);
+    await expect(accept({ service: 'keep' })).rejects.toThrow(
+      /acme-corp\.yaml/,
+    );
     expect(await read('ontology/acme-corp.yaml')).toBe('module: [');
     expect(await exists(PROPOSAL_FILE)).toBe(true);
   });

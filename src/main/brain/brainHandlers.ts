@@ -1076,11 +1076,17 @@ export function createBrainHandlers(
       const b = live(id);
       const parsed = DecisionsSchema.safeParse(decisions);
       if (!parsed.success) throw new Error('The choices could not be read.');
+      // A batch running here would tag its pages against the module as it was and count them as offered under the
+      // new one; a proposal running would land on top of the decision. Only this computer's jobs are seen: a shared
+      // brain's keeper may be running one: its batch counts under the older accept, so the merge keeps the newer lists and
+      // those pages are offered again.
+      if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
       const { skipped } = await acceptProposal(
         b.path,
         d.git,
         b.name,
         parsed.data,
+        now(),
       );
       d.event('brain.ontology', ontologyAcceptProps(parsed.data, skipped));
       changed(id);
@@ -1123,7 +1129,7 @@ export function createBrainHandlers(
     'brain:ontology:takeBack': async (id) => {
       const b = live(id);
       if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
-      const r = await takeBackOntology(d.git, b.path);
+      const r = await takeBackOntology(d.git, b.path, now());
       if (!r.ok) throw new Error(r.reason);
       d.event('brain.ontology', {
         action: 'takenBack',

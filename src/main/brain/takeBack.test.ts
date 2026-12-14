@@ -6,6 +6,7 @@ import { GitClient } from '../services/GitClient';
 import { scaffoldBrain } from './scaffold';
 import {
   ONTOLOGY_ACCEPTED_MESSAGE,
+  ONTOLOGY_DISMISSED_MESSAGE,
   ONTOLOGY_PROPOSAL_MESSAGE,
   ONTOLOGY_RECORD_MESSAGE,
   ONTOLOGY_TAKEN_BACK_MESSAGE,
@@ -155,6 +156,7 @@ describe('takeBackTidy', () => {
 });
 
 describe('takeBackOntology', () => {
+  const NOW = new Date('2026-12-15T09:00:00.000Z');
   const git = new GitClient();
   let dir: string;
   const write = async (rel: string, text: string) => {
@@ -245,7 +247,7 @@ describe('takeBackOntology', () => {
     await accepted();
     const log = await read('log.md');
     expect(await canTakeBackOntology(git, dir)).toBe(true);
-    expect(await takeBackOntology(git, dir)).toEqual({
+    expect(await takeBackOntology(git, dir, NOW)).toEqual({
       ok: true,
       pages: ['wiki/a.md', 'wiki/b.md'],
     });
@@ -261,6 +263,7 @@ describe('takeBackOntology', () => {
       failed: [],
       backfill: false,
       lastProposalAt: '2026-12-14T10:00:00.000Z',
+      acceptedAt: NOW.toISOString(),
     });
     expect(await headSubject()).toBe(ONTOLOGY_TAKEN_BACK_MESSAGE);
     expect(
@@ -279,7 +282,7 @@ describe('takeBackOntology', () => {
     );
     expect((await git.run(dir, ['status', '--porcelain'])).trim()).toBe('');
     expect(await canTakeBackOntology(git, dir)).toBe(false);
-    expect((await takeBackOntology(git, dir)).ok).toBe(false);
+    expect((await takeBackOntology(git, dir, NOW)).ok).toBe(false);
   });
 
   it('puts an extended module back as it was, and leaves a newer proposal alone', async () => {
@@ -293,7 +296,7 @@ describe('takeBackOntology', () => {
     await commit(ontologyApplyMessage(1));
     await write('brain/ontology-proposal.json', '{"newer":true}\n');
     await commit(ONTOLOGY_PROPOSAL_MESSAGE);
-    expect((await takeBackOntology(git, dir)).ok).toBe(true);
+    expect((await takeBackOntology(git, dir, NOW)).ok).toBe(true);
     expect(await read('ontology/acme.yaml')).toBe(MODULE(1, ['service']));
     expect(await read('wiki/c.md')).toBe(PAGE());
     // Pages the first accept's back-fill tagged keep their tags.
@@ -301,7 +304,7 @@ describe('takeBackOntology', () => {
     expect(await read('brain/ontology-proposal.json')).toBe('{"newer":true}\n');
     // The earlier accept can be taken back in its turn.
     expect(await canTakeBackOntology(git, dir)).toBe(true);
-    expect((await takeBackOntology(git, dir)).ok).toBe(true);
+    expect((await takeBackOntology(git, dir, NOW)).ok).toBe(true);
     expect(await exists('ontology/acme.yaml')).toBe(false);
     expect(await read('wiki/a.md')).toBe(PAGE());
     expect(await canTakeBackOntology(git, dir)).toBe(false);
@@ -314,7 +317,7 @@ describe('takeBackOntology', () => {
       `${PAGE('type: service\n')}A line a colleague added.\n`,
     );
     const head = await commit('Brain: capture sources/b.md');
-    expect(await takeBackOntology(git, dir)).toEqual({
+    expect(await takeBackOntology(git, dir, NOW)).toEqual({
       ok: false,
       reason: 'These changed since the ontology was accepted: a',
     });
@@ -323,13 +326,13 @@ describe('takeBackOntology', () => {
 
     await write('ontology/acme.yaml', MODULE(1, ['service', 'mine']));
     await commit('Edited outside a capture');
-    expect((await takeBackOntology(git, dir)).ok).toBe(false);
+    expect((await takeBackOntology(git, dir, NOW)).ok).toBe(false);
   });
 
   it('is refused when one of its pages has an edit not committed yet', async () => {
     await accepted();
     await write('wiki/b.md', `${PAGE('type: service\n')}Not committed yet.\n`);
-    expect(await takeBackOntology(git, dir)).toEqual({
+    expect(await takeBackOntology(git, dir, NOW)).toEqual({
       ok: false,
       reason: 'These changed since the ontology was accepted: b',
     });
@@ -340,13 +343,38 @@ describe('takeBackOntology', () => {
     await accepted();
     await write('wiki/d.md', PAGE());
     await commit('Brain: capture sources/d.md');
-    expect((await takeBackOntology(git, dir)).ok).toBe(true);
+    expect((await takeBackOntology(git, dir, NOW)).ok).toBe(true);
     expect(await exists('wiki/d.md')).toBe(true);
+  });
+
+  it('does not bring the accepted proposal back over one dismissed since', async () => {
+    await accepted();
+    await write('brain/ontology-proposal.json', '{"newer":true}\n');
+    await commit(ONTOLOGY_PROPOSAL_MESSAGE);
+    await fs.rm(path.join(dir, 'brain/ontology-proposal.json'));
+    await commit(ONTOLOGY_DISMISSED_MESSAGE);
+    expect((await takeBackOntology(git, dir, NOW)).ok).toBe(true);
+    expect(await exists('brain/ontology-proposal.json')).toBe(false);
+    expect((await git.run(dir, ['status', '--porcelain'])).trim()).toBe('');
+  });
+
+  it('a path in neither the last commit nor the folder does not stop it', async () => {
+    await accepted();
+    // The module is gone by a commit of Shellie's own: the path is the accept's, yet nowhere now.
+    await git.run(dir, ['rm', '-q', '--', 'ontology/acme.yaml']);
+    await git.run(dir, ['commit', '-q', '-m', ONTOLOGY_RECORD_MESSAGE]);
+    expect(await takeBackOntology(git, dir, NOW)).toEqual({
+      ok: true,
+      pages: ['wiki/a.md', 'wiki/b.md'],
+    });
+    expect(await read('wiki/a.md')).toBe(PAGE());
+    expect(await exists('ontology/acme.yaml')).toBe(false);
+    expect(await headSubject()).toBe(ONTOLOGY_TAKEN_BACK_MESSAGE);
   });
 
   it('is refused when nothing was accepted', async () => {
     expect(await canTakeBackOntology(git, dir)).toBe(false);
-    expect(await takeBackOntology(git, dir)).toEqual({
+    expect(await takeBackOntology(git, dir, NOW)).toEqual({
       ok: false,
       reason: 'There is no accepted ontology to take back.',
     });

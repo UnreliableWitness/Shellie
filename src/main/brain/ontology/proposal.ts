@@ -23,6 +23,7 @@ export const EMPTY_RECORD: OntologyRecord = {
   backfill: false,
   failed: [],
   failedAt: null,
+  acceptedAt: null,
 };
 
 /** What a person chose for a candidate on the review: `same` means it is an existing type under another name. */
@@ -66,9 +67,11 @@ const later = (a: string | null, b: string | null): string | null =>
   a === null ? b : b === null ? a : Date.parse(b) > Date.parse(a) ? b : a;
 
 /**
- * A shared brain's merge of two records: offered, unsure (by page, an entry with a reason first) and failed are
- * unions, the back-fill runs when either side runs it, each time is the later one, and the page count comes with
- * the later proposal. A side that does not parse loses to one that does; null when neither does.
+ * A shared brain's merge of two records. When both sides started their lists at the same accept (`acceptedAt`):
+ * offered, unsure (by page, an entry with a reason first) and failed are unions and the back-fill runs when either
+ * side runs it. When not, those four come from the side with the later `acceptedAt` (null is the earliest): an older
+ * module's offered pages would keep the newer one's kinds from them. Each time is the later one, and the page count
+ * comes with the later proposal. A side that does not parse loses to one that does; null when neither does.
  */
 export function mergeRecord(
   ours: unknown,
@@ -86,6 +89,9 @@ export function mergeRecord(
     if (!had || (!had.reason && u.reason)) unsure.set(u.page, u);
   }
   const lastProposalAt = later(a.lastProposalAt, b.lastProposalAt);
+  const acceptedAt = later(a.acceptedAt, b.acceptedAt);
+  const newer =
+    a.acceptedAt === b.acceptedAt ? null : acceptedAt === a.acceptedAt ? a : b;
   return {
     format: 1,
     lastProposalAt,
@@ -94,11 +100,12 @@ export function mergeRecord(
         ? b.pagesAtLastProposal
         : a.pagesAtLastProposal,
     dismissedAt: later(a.dismissedAt, b.dismissedAt),
-    offered: [...new Set([...a.offered, ...b.offered])],
-    unsure: [...unsure.values()],
-    backfill: a.backfill || b.backfill,
-    failed: [...new Set([...a.failed, ...b.failed])],
+    offered: newer ? newer.offered : [...new Set([...a.offered, ...b.offered])],
+    unsure: newer ? newer.unsure : [...unsure.values()],
+    backfill: newer ? newer.backfill : a.backfill || b.backfill,
+    failed: newer ? newer.failed : [...new Set([...a.failed, ...b.failed])],
     failedAt: later(a.failedAt, b.failedAt),
+    acceptedAt,
   };
 }
 

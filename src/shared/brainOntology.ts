@@ -134,5 +134,10 @@ export const OntologyRecordSchema = z.object({
   failed: z.array(z.string()).default([]),
   /** When the last ontology job failed or was stopped: none starts by itself for a day after. */
   failedAt: z.string().nullable().default(null),
+  /**
+   * When the lists above were last started afresh (an accept or a take back): on a merge the later side's lists win
+   * (an older record: null, the earliest).
+   */
+  acceptedAt: z.string().nullable().default(null),
 });
 export type OntologyRecord = z.infer<typeof OntologyRecordSchema>;
