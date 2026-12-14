@@ -181,7 +181,7 @@ describe('acceptProposal', () => {
     });
     expect(r.skipped).toContainEqual({
       name: 'meeting',
-      reason: 'A type of that name is already defined.',
+      reason: 'A kind of that name is already there.',
     });
   });
 
@@ -227,7 +227,9 @@ describe('acceptProposal', () => {
     await expect(accept({})).rejects.toThrow('There is no proposal to accept.');
     await write(PROPOSAL_FILE, '{ nope');
     await commitAll('Brain: ontology proposal');
-    await expect(accept({})).rejects.toThrow('The proposal is not valid JSON.');
+    await expect(accept({})).rejects.toThrow(
+      'The proposal Shellie wrote cannot be read. Propose again.',
+    );
   });
 
   it('is refused while the module file has a change not committed, leaving it and HEAD as they are', async () => {

@@ -322,7 +322,9 @@ describe('a propose run', () => {
       await write(PROPOSAL_FILE, '{"format": 1');
       await write('log.md', '# Log rewritten\n');
     });
-    expect(error).toBe('The proposal is not valid JSON.');
+    expect(error).toBe(
+      'The proposal Shellie wrote cannot be read. Propose again.',
+    );
     expect(await exists(PROPOSAL_FILE)).toBe(false);
     expect(await status()).toBe('');
     expect(await git.run(dir, ['show', 'stash@{0}:log.md'])).toBe(
@@ -350,7 +352,9 @@ describe('a propose run', () => {
     const error = await run(h, proposeJob(), () =>
       write(PROPOSAL_FILE, '{"format": 1'),
     );
-    expect(error).toBe('The proposal is not valid JSON.');
+    expect(error).toBe(
+      'The proposal Shellie wrote cannot be read. Propose again.',
+    );
     expect(await read(PROPOSAL_FILE)).toBe(before);
     expect(await status()).toBe('');
     expect((await readRecord(dir)).lastProposalAt).toBeNull();
@@ -367,7 +371,9 @@ describe('a propose run', () => {
       // A person adds a line while the run goes; the agent adds its own.
       await write('log.md', changed);
     });
-    expect(error).toBe('The proposal is not valid JSON.');
+    expect(error).toBe(
+      'The proposal Shellie wrote cannot be read. Propose again.',
+    );
     expect(await read('log.md')).toBe(log);
     expect(await exists(PROPOSAL_FILE)).toBe(false);
     expect(await status()).toBe('');

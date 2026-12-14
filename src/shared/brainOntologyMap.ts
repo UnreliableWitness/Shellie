@@ -67,10 +67,6 @@ export type OntologyMap = {
     running: boolean;
     /** After a failed batch: until when Shellie waits before it tries again (ISO); null when it does not wait. */
     waitingUntil: string | null;
-    /** This machine runs the brain's automatic work (a local brain, or the keeper of a shared one). */
-    keptHere: boolean;
-    /** On a member's machine: the name of the person whose Shellie keeps the brain, when known. */
-    keeper: string | null;
     offered: number;
     total: number;
     unsure: { page: string; reason: string }[];
@@ -79,6 +75,12 @@ export type OntologyMap = {
   canTakeBack: boolean;
   /** Shellie's own proposals failed too often: it proposes nothing by itself until a person asks (Propose again). */
   proposeGaveUp: boolean;
+  /** A proposal was made for this brain before (whatever became of it). */
+  proposedBefore: boolean;
+  /** This machine runs the brain's automatic work (a local brain, or the keeper of a shared one): it proposes and tags. */
+  keptHere: boolean;
+  /** On a member's machine: the name of the person whose Shellie keeps the brain, when known. */
+  keeper: string | null;
 };
 
 /**

@@ -111,6 +111,36 @@ describe('Activity', () => {
     );
   });
 
+  it('names an ontology job by what it does, not by its kind', () => {
+    installFakeApi({});
+    show(
+      brainView({
+        jobs: [
+          brainJob({
+            id: 'o1',
+            kind: 'ontology',
+            source: null,
+            target: 'propose',
+            startedAt: '2026-11-01T10:00:00.000Z',
+          }),
+          brainJob({
+            id: 'o2',
+            kind: 'ontology',
+            source: null,
+            target: 'apply',
+            input: '["wiki/a.md"]',
+            startedAt: '2026-11-02T10:00:00.000Z',
+          }),
+        ],
+      }),
+    );
+    const rows = within(
+      screen.getByRole('list', { name: 'Earlier' }),
+    ).getAllByRole('listitem');
+    expect(rows[0]).toHaveTextContent('Tagging pages');
+    expect(rows[1]).toHaveTextContent('Proposing an ontology');
+  });
+
   it('stops a job that is running or waiting', async () => {
     const a = installFakeApi({ 'brain:stopJob': () => true });
     show(

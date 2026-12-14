@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ontologyReady, type BrainJob } from '../../../../shared/brain';
+import { FIRST_AT } from '../../../../shared/brainOntology';
 import type {
   OntologyKind,
   OntologyMap,
@@ -22,8 +23,8 @@ import {
   type OntologyDecision,
 } from './ontologyLayout';
 
-const HELP =
-  'Drawn from the brain’s ontology modules (ontology/*.yaml) and Shellie’s check of its pages; no AI runs to draw it. A page kind counts the pages of that type; a fact kind counts the entries listed in pages’ front matter. Missing counts those that break a rule of their module.';
+export const ONTOLOGY_HELP =
+  'Drawn from what this brain says it holds (its ontology) and Shellie’s check of its pages; no AI runs to draw it. A kind of page counts the pages of that kind; a kind of fact counts the facts the pages list. Missing counts those that break one of the ontology’s rules.';
 
 type State = {
   /** The kind looked inside, or null for the map of kinds. */
@@ -214,8 +215,12 @@ export function BrainOntology({
   // the map of kinds, its first candidate selected and its frame scrolled into view.
   const proposalAt = review ? map.proposal!.at : null;
   const seenProposal = useRef<string | null>(null);
+  // The map a proposal was first seen on: its frame is scrolled into view while that map is drawn (its layout changes
+  // once the width is measured), once per proposal; a map read again does not scroll back to it.
+  const scrollFor = useRef<OntologyMap | null>(null);
   if (proposalAt !== seenProposal.current) {
     seenProposal.current = proposalAt;
+    scrollFor.current = proposalAt !== null ? map : null;
     if (proposalAt !== null) {
       if (current !== START) {
         current = START;
@@ -265,9 +270,13 @@ export function BrainOntology({
   }
 
   // Until the person picks a card, the proposed frame is kept in view: the layout changes once the map's width is
-  // measured and the details bar takes its height, so this runs again then, after the browser has laid it out.
+  // measured and the details bar takes its height, so this runs again then, after the browser has laid it out. Only
+  // on the map the proposal arrived with: a map read again leaves the scroll where the person has it.
   const keepProposalInView =
-    proposalAt !== null && current.selected === null && current.inside === null;
+    proposalAt !== null &&
+    current.selected === null &&
+    current.inside === null &&
+    scrollFor.current === map;
   useEffect(() => {
     if (!keepProposalInView || !layout) return;
     const frame = layout.frames.find((f) => f.dashed);
@@ -327,7 +336,13 @@ export function BrainOntology({
   if (map.kinds.length === 0)
     return (
       <div className="brain-system-empty">
-        <p>This brain has no ontology module Shellie could read.</p>
+        <p>This brain has no ontology Shellie could read.</p>
+        <p className="muted small">
+          Update skills brings the ontology that ships with Shellie.
+        </p>
+        <button type="button" className="btn" onClick={onUpdateSkills}>
+          Update skills
+        </button>
       </div>
     );
 
@@ -488,7 +503,15 @@ export function BrainOntology({
     openerRef.current?.focus();
   };
   const continueTagging = () =>
-    act('continue', () => api().invoke('brain:ontology:continue', brainId));
+    act('continue', async () => {
+      await api().invoke('brain:ontology:continue', brainId);
+      // Its line goes once the map is read again: the heading takes the focus.
+      focusNext.current = { card: null };
+    });
+  // Never proposed and nothing of its own: the first proposal is still to come.
+  const firstTime =
+    !map.proposedBefore && !review && !map.kinds.some((k) => k.own);
+  const proposeLabel = firstTime ? 'Propose an ontology' : 'Propose again';
 
   const backfill = map.backfill;
   const tagging = !!backfill?.running || ontologyJob('apply') || applyPaused;
@@ -554,7 +577,7 @@ export function BrainOntology({
                 : 'what this brain holds, and how it hangs together'}
           </span>
         </nav>
-        <HelpTip label="what the map shows">{HELP}</HelpTip>
+        <HelpTip label="what the map shows">{ONTOLOGY_HELP}</HelpTip>
         <span className="brain-system-spacer" />
         {inside === null && map.proposalInvalid === null && (
           <button
@@ -565,7 +588,7 @@ export function BrainOntology({
             disabled={asking}
             onClick={openEditor}
           >
-            Propose again
+            {proposeLabel}
           </button>
         )}
         {inside === null && review && (
@@ -578,6 +601,9 @@ export function BrainOntology({
             >
               Dismiss
             </button>
+            {kept === 0 && (
+              <span className="muted small">Keep at least one kind</span>
+            )}
             <button
               type="button"
               className="btn btn-primary"
@@ -625,32 +651,50 @@ export function BrainOntology({
             it to try.
           </div>
         )}
+      {firstTime && !asking && (
+        <p className="brain-ontology-note muted small">
+          Shellie proposes kinds of its own once this brain has {FIRST_AT}{' '}
+          pages.
+        </p>
+      )}
       {map.proposalInvalid !== null && (
-        <div className="brain-ontology-note small">
-          <span>{map.proposalInvalid}</span>
-          <button
-            ref={openerRef}
-            type="button"
-            className="btn btn-sm"
-            aria-expanded={questions !== null}
-            disabled={asking}
-            onClick={openEditor}
-          >
-            Propose again
-          </button>
+        <div role="status" className="brain-ontology-note small">
+          {map.keptHere ? (
+            <>
+              <span>{map.proposalInvalid}</span>
+              <button
+                ref={openerRef}
+                type="button"
+                className="btn btn-sm"
+                aria-expanded={questions !== null}
+                disabled={asking}
+                onClick={openEditor}
+              >
+                Propose again
+              </button>
+            </>
+          ) : (
+            // Only the Shellie that keeps the brain proposes: no button that would be refused.
+            <span>
+              {map.proposalInvalid.replace(/ Propose again\.$/, '')}{' '}
+              {map.keeper
+                ? `${map.keeper}’s Shellie keeps this brain and can propose again.`
+                : 'The Shellie that keeps this brain can propose again.'}
+            </span>
+          )}
         </div>
       )}
       {waiting && (
         <div role="status" className="brain-ontology-note small">
           <span className="muted">
             Tagging stopped after a problem.{' '}
-            {backfill!.keptHere
+            {map.keptHere
               ? 'Shellie tries again tomorrow.'
-              : backfill!.keeper
-                ? `${backfill!.keeper}’s Shellie keeps this brain and tries again tomorrow.`
+              : map.keeper
+                ? `${map.keeper}’s Shellie keeps this brain and tries again tomorrow.`
                 : 'The Shellie that keeps this brain tries again tomorrow.'}
           </span>
-          {backfill!.keptHere && (
+          {map.keptHere && (
             <button
               type="button"
               className="btn btn-ghost btn-sm"
@@ -663,7 +707,7 @@ export function BrainOntology({
         </div>
       )}
       {untagged > 0 && (
-        <div className="brain-ontology-note small">
+        <div role="status" className="brain-ontology-note small">
           <span className="muted">
             {untagged === 1
               ? '1 page is not tagged yet.'
@@ -682,7 +726,7 @@ export function BrainOntology({
       {/* Said whether or not the line is still there once the map is read again. */}
       {problemAt('continue')}
       {skipped.length > 0 && (
-        <div className="brain-ontology-note small">
+        <div role="status" className="brain-ontology-note small">
           <ul className="brain-ontology-skipped">
             {skipped.map((x) => (
               <li key={x.name}>
@@ -693,7 +737,10 @@ export function BrainOntology({
           <button
             type="button"
             className="btn btn-ghost btn-sm"
-            onClick={() => setSkipped([])}
+            onClick={() => {
+              focusNext.current = { card: null };
+              setSkipped([]);
+            }}
           >
             Hide
           </button>
@@ -751,6 +798,7 @@ export function BrainOntology({
       )}
       <MapCanvas
         above={questionsRow}
+        wordBreaks
         layout={layout}
         selected={selected}
         look={(c) => {

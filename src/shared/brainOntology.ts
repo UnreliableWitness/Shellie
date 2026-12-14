@@ -162,6 +162,9 @@ export const OntologyRecordSchema = z.object({
 });
 export type OntologyRecord = z.infer<typeof OntologyRecordSchema>;
 
+/** A brain gets its first proposal from this many wiki pages. */
+export const FIRST_AT = 20;
+
 /** After a failed ontology job, none starts by itself for this long. */
 export const ONTOLOGY_RETRY_MS = 24 * 3600 * 1000;
 

@@ -104,12 +104,15 @@ describe('readProposal', () => {
     await fs.writeFile(file(), '{ nope');
     expect(await readProposal(dir)).toEqual({
       status: 'invalid',
-      detail: 'The proposal is not valid JSON.',
+      detail: 'The proposal Shellie wrote cannot be read. Propose again.',
     });
     await fs.writeFile(file(), JSON.stringify({ format: 1 }));
     const r = await readProposal(dir);
     expect(r.status).toBe('invalid');
-    if (r.status === 'invalid') expect(r.detail).toMatch(/wrong shape/);
+    if (r.status === 'invalid')
+      expect(r.detail).toBe(
+        'The proposal Shellie wrote cannot be read. Propose again.',
+      );
   });
   it('reads a valid proposal, with or without a relation cardinality', async () => {
     await fs.writeFile(file(), JSON.stringify(proposal()));
@@ -398,6 +401,32 @@ describe('moduleFromProposal', () => {
     expect(r.module.types.src).toBeUndefined();
     expect(r.module.types.component.description).toBe('A component.');
     expect(r.skipped.filter((x) => x.name === 'component')).toHaveLength(1);
+  });
+
+  it('says why in a person’s words: kind, list of items, name; never type, record, key or module', () => {
+    const p = proposal();
+    p.candidates.push(
+      candidate('nolist', { list: undefined }),
+      candidate('src', { list: 'sources' }),
+      candidate('meeting', { kind: 'page' }),
+    );
+    p.relations.push(
+      { name: 'about', from: ['finding'], to: ['component'], count: 1 },
+      { name: 'x', from: [], to: ['component'], count: 1 },
+    );
+    const r = moduleFromProposal(
+      p,
+      { ...KEEP, nolist: 'keep', src: 'keep', meeting: 'keep' },
+      'acme',
+      null,
+      { types: new Set(['meeting']), relations: new Set(['about']) },
+    );
+    expect(r.skipped.length).toBeGreaterThan(4);
+    for (const x of r.skipped)
+      expect(x.reason).not.toMatch(/\b(types?|records?|keys?|modules?)\b/i);
+    expect(r.skipped.find((x) => x.name === 'src')?.reason).toBe(
+      'Its list of items is called "sources", a name Shellie keeps for itself.',
+    );
   });
 
   it('an agent-chosen name like __proto__ stays an ordinary key', () => {

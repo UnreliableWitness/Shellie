@@ -16,9 +16,10 @@ const card = (name: string): MapCard => ({
   opens: false,
 });
 
-function draw(names: string[]) {
+function draw(names: string[], wordBreaks = false) {
   return render(
     <MapCanvas
+      wordBreaks={wordBreaks}
       layout={{
         cards: names.map(card),
         frames: [],
@@ -40,9 +41,14 @@ function draw(names: string[]) {
 describe('MapCanvas', () => {
   it('lets a camel-case card name wrap between its words, not inside one', () => {
     // In the app `fieldMapping` broke as `fieldMappi` / `ng` on a 157px card.
-    draw(['fieldMapping', 'gap']);
+    draw(['fieldMapping', 'gap'], true);
     const name = screen.getByText('fieldMapping');
     expect(name.innerHTML).toBe('field<wbr>Mapping');
     expect(screen.getByText('gap').innerHTML).toBe('gap');
+  });
+
+  it('draws a name as it is unless asked to (the System map’s markup is as before)', () => {
+    draw(['fieldMapping']);
+    expect(screen.getByText('fieldMapping').innerHTML).toBe('fieldMapping');
   });
 });

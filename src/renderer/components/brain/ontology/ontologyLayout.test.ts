@@ -47,6 +47,9 @@ function generated(): OntologyMap {
     backfill: null,
     canTakeBack: false,
     proposeGaveUp: false,
+    proposedBefore: false,
+    keptHere: true,
+    keeper: null,
   };
 }
 
@@ -82,6 +85,9 @@ function random(seed: number): OntologyMap {
     backfill: null,
     canTakeBack: false,
     proposeGaveUp: false,
+    proposedBefore: false,
+    keptHere: true,
+    keeper: null,
   };
 }
 
@@ -235,7 +241,7 @@ describe('layoutOntology, the map of kinds', () => {
         w: 1120,
         h: 150,
         label:
-          'PAGES · CORE, IN EVERY BRAIN · LESSON, GLOSSARY AND DIGEST NOT SHOWN',
+          'Pages · core, in every brain · lesson, glossary and digest not shown',
       },
       {
         id: null,
@@ -243,7 +249,7 @@ describe('layoutOntology, the map of kinds', () => {
         y: 220,
         w: 1120,
         h: 150,
-        label: 'FACTS INSIDE PAGES · CORE',
+        label: 'Facts inside pages · core',
       },
       {
         id: null,
@@ -251,7 +257,7 @@ describe('layoutOntology, the map of kinds', () => {
         y: 400,
         w: 1120,
         h: 150,
-        label: 'THIS BRAIN’S OWN · ERP-SYNC',
+        label: 'This brain’s own · erp-sync',
       },
     ]);
     const at = (id: string) => {
@@ -286,8 +292,8 @@ describe('layoutOntology, the map of kinds', () => {
   it('draws no third frame for a brain with only the core module', () => {
     const l = layoutOntology(coreOnly(), { inside: null }, null, null, {});
     expect(l.frames.map((f) => f.label)).toEqual([
-      'PAGES · CORE, IN EVERY BRAIN · LESSON, GLOSSARY AND DIGEST NOT SHOWN',
-      'FACTS INSIDE PAGES · CORE',
+      'Pages · core, in every brain · lesson, glossary and digest not shown',
+      'Facts inside pages · core',
     ]);
     // Questions or not, the first frame starts at the margin: the questions row is above the canvas.
     expect(l.frames[0].y).toBe(40);
@@ -309,7 +315,7 @@ describe('layoutOntology, the map of kinds', () => {
       mapping: 'same',
     });
     expect(l.frames[2]).toMatchObject({
-      label: 'PROPOSED FOR THIS BRAIN',
+      label: 'Proposed for this brain',
       dashed: true,
     });
     expect(card(l, 'gap')).toMatchObject({
@@ -412,6 +418,9 @@ describe('layoutOntology, the map of kinds', () => {
       backfill: null,
       canTakeBack: false,
       proposeGaveUp: false,
+      proposedBefore: false,
+      keptHere: true,
+      keeper: null,
     };
     checkGeometry(layoutOntology(m, { inside: null }, null, null, {}));
     m.lines = [line('a', 'R4', 'P2'), line('b', 'R2', 'P0')];
@@ -533,7 +542,7 @@ describe('layoutOntology, inside a kind', () => {
     }));
     const l = layoutOntology(m, { inside: 'decision' }, null, null, {});
     expect(l.frames).toEqual([
-      { id: null, x: 40, y: 56, w: 1120, h: 560, label: 'DECISION · 8 PAGES' },
+      { id: null, x: 40, y: 56, w: 1120, h: 560, label: 'decision · 8 pages' },
     ]);
     expect(l.cards.map((c) => [c.x, c.y, c.w])).toEqual([
       [100, 140, 220],
@@ -552,7 +561,7 @@ describe('layoutOntology, inside a kind', () => {
 
   it('a record kind’s frame says on how many pages, its cards how many each holds', () => {
     const l = layoutOntology(sample(), { inside: 'mapping' }, null, null, {});
-    expect(l.frames[0].label).toBe('MAPPING · 23 ON 3 PAGES');
+    expect(l.frames[0].label).toBe('mapping · 23 on 3 pages');
     expect(card(l, 'wiki/tessera.md')).toMatchObject({
       name: 'Tessera',
       sub: '7 on this page',

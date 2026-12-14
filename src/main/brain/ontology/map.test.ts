@@ -342,8 +342,6 @@ questions:
       expect(m.backfill).toEqual({
         running: true,
         waitingUntil: null,
-        keptHere: true,
-        keeper: null,
         offered: 1,
         total: PAGES().length,
         unsure: [{ page: 'wiki/meeting-a.md', reason: 'Fits two kinds' }],
@@ -369,12 +367,8 @@ questions:
           { core: CORE, acme: OWN },
           { keptHere: false, keeper: 'Ann', now: NOW },
         );
-        expect(m.backfill).toMatchObject({
-          running: true,
-          waitingUntil: null,
-          keptHere: false,
-          keeper: 'Ann',
-        });
+        expect(m.backfill).toMatchObject({ running: true, waitingUntil: null });
+        expect(m).toMatchObject({ keptHere: false, keeper: 'Ann' });
       });
 
       it('during the day after a failed batch: waiting until then, not running, here and elsewhere', async () => {
@@ -437,11 +431,14 @@ questions:
       const m = await state(
         { core: CORE, acme: OWN },
         {
-          proposalInvalid: 'The proposal is not valid JSON.',
+          proposalInvalid:
+            'The proposal Shellie wrote cannot be read. Propose again.',
           canTakeBack: true,
         },
       );
-      expect(m.proposalInvalid).toBe('The proposal is not valid JSON.');
+      expect(m.proposalInvalid).toBe(
+        'The proposal Shellie wrote cannot be read. Propose again.',
+      );
       expect(m.canTakeBack).toBe(true);
     });
 
@@ -499,6 +496,9 @@ describe('ontologyMapOf', () => {
       backfill: null,
       canTakeBack: false,
       proposeGaveUp: false,
+      proposedBefore: false,
+      keptHere: true,
+      keeper: null,
     });
   });
 
@@ -532,13 +532,15 @@ describe('ontologyMapOf', () => {
     const bad = await ontologyMapOf(dir, {
       proposal: {
         status: 'invalid',
-        detail: 'The proposal is not valid JSON.',
+        detail: 'The proposal Shellie wrote cannot be read. Propose again.',
       },
       record: EMPTY_RECORD,
       canTakeBack: false,
     });
     expect(bad.proposal).toBeNull();
-    expect(bad.proposalInvalid).toBe('The proposal is not valid JSON.');
+    expect(bad.proposalInvalid).toBe(
+      'The proposal Shellie wrote cannot be read. Propose again.',
+    );
   });
 });
 
@@ -584,13 +586,14 @@ describe('ontologyStatusOf', () => {
         state({
           proposal: {
             status: 'invalid',
-            detail: 'The proposal is not valid JSON.',
+            detail: 'The proposal Shellie wrote cannot be read. Propose again.',
           },
         }),
       ),
     ).toMatchObject({
       proposalWaits: false,
-      proposalInvalid: 'The proposal is not valid JSON.',
+      proposalInvalid:
+        'The proposal Shellie wrote cannot be read. Propose again.',
     });
   });
 

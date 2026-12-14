@@ -4,6 +4,7 @@ import {
   type BrainJob,
 } from '../../../shared/brain';
 import {
+  FIRST_AT,
   ONTOLOGY_RETRY_MS,
   proposeGaveUp,
   type OntologyRecord,
@@ -27,15 +28,13 @@ import {
 import { hasOwnModule } from './modules';
 import { readProposal, readRecord } from './proposal';
 
-/** A brain gets its first proposal from this many wiki pages. */
-export const FIRST_AT = 20;
 /** Another proposal after this many pages were created or changed by jobs since the last proposal or dismissal. */
 export const AGAIN_AFTER = 15;
 /** The pages one `/ontology apply` job is given. */
 export const APPLY_BATCH = 15;
 /** Why a page whose own apply job failed is not tried again. */
 export const UNTAGGED_REASON = 'Shellie could not tag this page';
-export { ONTOLOGY_RETRY_MS };
+export { FIRST_AT, ONTOLOGY_RETRY_MS };
 
 /**
  * Whether a failed job failed on its pages: a refusal of its output (the guard) or the agent's own failure on that

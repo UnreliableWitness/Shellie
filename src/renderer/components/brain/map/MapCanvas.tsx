@@ -50,6 +50,7 @@ export function MapCanvas({
   mapRef,
   canvasRef,
   above,
+  wordBreaks: breakWords = false,
   children,
 }: {
   layout: MapLayout;
@@ -66,6 +67,8 @@ export function MapCanvas({
   canvasRef: Ref<HTMLDivElement>;
   /** Drawn in the map's scroll area above the canvas, as wide as the map shows (so it can wrap). */
   above?: ReactNode;
+  /** Lets a camel-case card name wrap between its words (`<wbr>`); off, a name is drawn as it is. */
+  wordBreaks?: boolean;
   children?: ReactNode;
 }) {
   // The selected card's arrows last, so they lie on top.
@@ -169,7 +172,7 @@ export function MapCanvas({
             >
               <KindIcon path={icon} size={28} className="brain-system-icon" />
               <span className="brain-system-card-text">
-                <b>{wordBreaks(c.name)}</b>{' '}
+                <b>{breakWords ? wordBreaks(c.name) : c.name}</b>{' '}
                 <span className="brain-system-card-sub">{c.sub}</span>
                 {c.warn && (
                   <span className="brain-system-card-warn">{c.warn}</span>

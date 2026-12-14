@@ -1603,7 +1603,7 @@ describe('BrainScreen Ontology', () => {
     await userEvent.click(tab);
     expect(tab).toHaveAttribute('aria-selected', 'true');
     expect(
-      await screen.findByText('FACTS INSIDE PAGES · CORE'),
+      await screen.findByText('Facts inside pages · core'),
     ).toBeInTheDocument();
     expect(names(a)).toContain('brain:ontology:map');
   });

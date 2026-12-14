@@ -157,5 +157,8 @@ export function sample(): OntologyMap {
     backfill: null,
     canTakeBack: false,
     proposeGaveUp: false,
+    proposedBefore: true,
+    keptHere: true,
+    keeper: null,
   };
 }

@@ -284,6 +284,9 @@ describe('brain handlers', () => {
         backfill: null,
         canTakeBack: false,
         proposeGaveUp: false,
+        proposedBefore: false,
+        keptHere: true,
+        keeper: null,
       });
     });
   });
@@ -353,7 +356,9 @@ describe('brain handlers', () => {
       );
       const bad = await h['brain:ontology:map'](v.id);
       expect(bad.proposal).toBeNull();
-      expect(bad.proposalInvalid).toBe('The proposal is not valid JSON.');
+      expect(bad.proposalInvalid).toBe(
+        'The proposal Shellie wrote cannot be read. Propose again.',
+      );
     });
 
     it('accept writes the module, says what it left out, starts the back-fill and offers Take back', async () => {
@@ -364,7 +369,7 @@ describe('brain handlers', () => {
         PROPOSAL.at,
       );
       expect(r.skipped).toEqual([
-        { name: 'meeting', reason: 'A type of that name is already defined.' },
+        { name: 'meeting', reason: 'A kind of that name is already there.' },
       ]);
       expect(await subject(v.path)).toBe('Brain: ontology accepted');
       expect(queued).toEqual([v.id]);
@@ -437,7 +442,8 @@ describe('brain handlers', () => {
       );
       expect(await h['brain:ontology:status'](v.id)).toMatchObject({
         proposalWaits: false,
-        proposalInvalid: 'The proposal is not valid JSON.',
+        proposalInvalid:
+          'The proposal Shellie wrote cannot be read. Propose again.',
       });
     });
 
@@ -644,10 +650,9 @@ describe('brain handlers', () => {
         path.join(v.path, 'brain', 'ontology.json'),
         JSON.stringify({ ...(await readRecord(v.path)), backfill: true }),
       );
-      expect((await h['brain:ontology:map'](v.id)).backfill).toMatchObject({
-        running: false,
-        keptHere: true,
-      });
+      const m = await h['brain:ontology:map'](v.id);
+      expect(m.backfill).toMatchObject({ running: false });
+      expect(m.keptHere).toBe(true);
       pending = [
         {
           ...job(v.id, 'ontology', null),

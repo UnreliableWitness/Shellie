@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   isBookJob,
+  type BrainJob,
   type BrainPageRow,
   type BrainSourceRow,
   type BrainView,
@@ -307,7 +308,7 @@ function ActivityLine({
       </span>
       <div className="grow">
         <span>
-          {source ? fileName(source) : <strong>{job?.kind}</strong>}
+          {source ? fileName(source) : <strong>{job && jobTitle(job)}</strong>}
           {source && job && job.kind !== 'capture' && (
             <span className="muted"> · {job.kind}</span>
           )}
@@ -398,4 +399,10 @@ function LiveStep({ brainId, jobId }: { brainId: string; jobId: string }) {
       {plural(stepCount(p), 'step')} · {last.label}
     </span>
   );
+}
+
+/** What a row without a source is called: its kind, or for an ontology job what it does. */
+function jobTitle(job: BrainJob): string {
+  if (job.kind !== 'ontology') return job.kind;
+  return job.target === 'apply' ? 'Tagging pages' : 'Proposing an ontology';
 }

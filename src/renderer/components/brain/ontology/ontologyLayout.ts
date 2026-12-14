@@ -188,26 +188,25 @@ function bandsOf(map: OntologyMap): Band[] {
   const pages = map.kinds.filter((k) => !k.own && k.kind === 'page');
   const records = map.kinds.filter((k) => !k.own && k.kind === 'record');
   const own = map.kinds.filter((k) => k.own);
-  const hidden = map.hiddenCoreKinds.map((n) => n.toUpperCase());
+  const hidden = map.hiddenCoreKinds;
   const ownModules = [
     ...new Set(own.filter((k) => !k.proposed).map((k) => k.module)),
   ];
   return [
     {
       kinds: pages,
+      // In words; the style puts a frame's label in capitals.
       label:
-        'PAGES · CORE, IN EVERY BRAIN' +
-        (hidden.length
-          ? ` · ${listWords(hidden).toUpperCase()} NOT SHOWN`
-          : ''),
+        'Pages · core, in every brain' +
+        (hidden.length ? ` · ${listWords(hidden)} not shown` : ''),
       dashed: false,
     },
-    { kinds: records, label: 'FACTS INSIDE PAGES · CORE', dashed: false },
+    { kinds: records, label: 'Facts inside pages · core', dashed: false },
     {
       kinds: own,
       label: ownModules.length
-        ? `THIS BRAIN’S OWN · ${ownModules.join(', ').toUpperCase()}`
-        : 'PROPOSED FOR THIS BRAIN',
+        ? `This brain’s own · ${ownModules.join(', ')}`
+        : 'Proposed for this brain',
       dashed: ownModules.length === 0,
     },
   ];
@@ -679,10 +678,10 @@ function insideLayout(kind: OntologyKind, width: number): MapLayout {
     y: INSIDE.frameY,
     w: Math.max(width - 2 * MARGIN, used),
     h: Math.max(INSIDE.least, INSIDE.y0 - INSIDE.frameY + rows * INSIDE.pitchY),
-    label: `${kind.name.toUpperCase()} · ${
+    label: `${kind.name} · ${
       kind.kind === 'page'
-        ? plural(kind.count, 'PAGE', 'PAGES')
-        : `${kind.count} ON ${plural(kind.pages, 'PAGE', 'PAGES')}`
+        ? plural(kind.count, 'page')
+        : `${kind.count} on ${plural(kind.pages, 'page')}`
     }`,
   };
   return {

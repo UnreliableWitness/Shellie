@@ -198,11 +198,8 @@ function backfillOf(
       .map((p) => p.path)
       .filter((p) => p !== 'wiki/index.md' && !added.has(p)),
   );
-  const keptHere = decided.keptHere ?? true;
   return {
     ...backfillState(r, decided),
-    keptHere,
-    keeper: keptHere ? null : (decided.keeper ?? null),
     offered: new Set(r.offered.filter((p) => all.has(p))).size,
     total: all.size,
     unsure: r.unsure,
@@ -257,6 +254,9 @@ export function buildOntologyMap(
     backfill: backfillOf(o, pages, decided),
     canTakeBack: decided.canTakeBack,
     proposeGaveUp: proposeGaveUp(decided.record),
+    proposedBefore: decided.record.lastProposalAt !== null,
+    keptHere: decided.keptHere ?? true,
+    keeper: (decided.keptHere ?? true) ? null : (decided.keeper ?? null),
   };
 }
 

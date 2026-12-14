@@ -435,6 +435,59 @@ describe('BrainHealth', () => {
       await waitFor(() => expect(changed).toHaveBeenCalled());
     });
 
+    it('an accepted ontology that can be taken back is no finding: Health still says Nothing to do', () => {
+      installFakeApi({});
+      const t = tagged({ canTakeBack: true });
+      t.backfill = { ...t.backfill!, unsure: [] };
+      render(<BrainHealth brain={ready()} ontology={t} />);
+      expect(health()).toHaveTextContent('Nothing to do');
+      expect(
+        within(health()).getByRole('button', {
+          name: 'Take back the ontology',
+        }),
+      ).toBeInTheDocument();
+    });
+
+    it('moves the focus with each step of Take back', async () => {
+      installFakeApi({ 'brain:ontology:takeBack': () => undefined });
+      render(
+        <BrainHealth
+          brain={ready()}
+          ontology={tagged({ canTakeBack: true })}
+        />,
+      );
+      await userEvent.click(
+        within(health()).getByRole('button', {
+          name: 'Take back the ontology',
+        }),
+      );
+      // Asked: the focus is on the answer that takes it back.
+      expect(
+        within(health()).getByRole('button', { name: 'Take back' }),
+      ).toHaveFocus();
+      await userEvent.click(
+        within(health()).getByRole('button', { name: 'Keep' }),
+      );
+      // Kept: back on the button that asked.
+      expect(
+        within(health()).getByRole('button', {
+          name: 'Take back the ontology',
+        }),
+      ).toHaveFocus();
+      await userEvent.click(
+        within(health()).getByRole('button', {
+          name: 'Take back the ontology',
+        }),
+      );
+      await userEvent.click(
+        within(health()).getByRole('button', { name: 'Take back' }),
+      );
+      // Done: the line goes once the status is read again; the focus is on Health's heading.
+      await waitFor(() =>
+        expect(screen.getByRole('heading', { name: 'Health' })).toHaveFocus(),
+      );
+    });
+
     it('a refused Take back says why in place', async () => {
       installFakeApi({
         'brain:ontology:takeBack': () => {

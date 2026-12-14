@@ -2985,6 +2985,10 @@ button.brain-system-frame-label:hover {
   margin: 0;
   font-size: 14px;
 }
+/* The Ontology tab's frame labels are words; capitals are their look. */
+.brain-ontology .brain-system-frame-label {
+  text-transform: uppercase;
+}
 /* One quiet line each: a proposal that cannot be used, pages not tagged yet, what an accept left out. */
 .brain-ontology-note {
   display: flex;
@@ -3572,7 +3576,7 @@ button.brain-system-frame-label:hover {
 }
 
 /* Health's ontology rows: a long page name wraps from its start in the narrow column, never spilling past both edges. */
-.brain-findings .btn {
+.brain-findings.is-ontology .btn {
   height: auto;
   min-height: 24px;
   max-width: 100%;

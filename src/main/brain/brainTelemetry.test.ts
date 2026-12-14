@@ -29,7 +29,7 @@ describe('brain.ontology', () => {
         [
           {
             name: 'service',
-            reason: 'A type of that name is already defined.',
+            reason: 'A kind of that name is already there.',
           },
         ],
       ),

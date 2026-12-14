@@ -35,7 +35,11 @@ export type ProposalRead =
   | { status: 'ok'; proposal: OntologyProposal }
   | { status: 'invalid'; detail: string };
 
-/** The waiting proposal: none, a valid one, or a file that is there but not usable (with one plain sentence on why). */
+/** What a person reads about a proposal file that is there but cannot be used. */
+export const PROPOSAL_UNREADABLE =
+  'The proposal Shellie wrote cannot be read. Propose again.';
+
+/** The waiting proposal: none, a valid one, or a file that is there but not usable (with one plain sentence). */
 export async function readProposal(dir: string): Promise<ProposalRead> {
   const file = path.join(dir, PROPOSAL_FILE);
   const text = await readTextIfExists(file).catch(() => null);
@@ -44,16 +48,16 @@ export async function readProposal(dir: string): Promise<ProposalRead> {
   try {
     raw = JSON.parse(text);
   } catch {
-    return { status: 'invalid', detail: 'The proposal is not valid JSON.' };
+    return { status: 'invalid', detail: PROPOSAL_UNREADABLE };
   }
   const r = OntologyProposalSchema.safeParse(raw);
   if (r.success) return { status: 'ok', proposal: r.data };
-  const issue = r.error.issues[0];
-  const where = issue.path.length > 0 ? ` at ${issue.path.join('.')}` : '';
-  return {
-    status: 'invalid',
-    detail: `The proposal has the wrong shape${where}.`,
-  };
+  // Why, for whoever looks into it; the person reads one plain sentence.
+  console.warn(
+    '[brain] ontology proposal unreadable at',
+    r.error.issues[0]?.path.join('.') ?? '',
+  );
+  return { status: 'invalid', detail: PROPOSAL_UNREADABLE };
 }
 
 /** Shellie's record of proposals; a missing or unreadable file reads as nothing proposed yet. */
@@ -164,13 +168,13 @@ export function moduleFromProposal(
     if (decisions[c.name] !== 'keep') continue;
     if (c.name.trim() === '') skip(c.name, 'It has no name.');
     else if (known.types.has(c.name) || own(existing?.types, c.name))
-      skip(c.name, 'A type of that name is already defined.');
+      skip(c.name, 'A kind of that name is already there.');
     else if (c.kind === 'record' && (!c.list || owned.includes(c.list)))
       skip(
         c.name,
         c.list
-          ? `Its list "${c.list}" is a key Shellie owns.`
-          : 'A record needs a list.',
+          ? `Its list of items is called "${c.list}", a name Shellie keeps for itself.`
+          : 'A kind of fact needs a name for its list of items.',
       );
     else eligible.set(c.name, c);
   }
@@ -207,7 +211,7 @@ export function moduleFromProposal(
       owned.includes(r.name) ||
       r.name.trim() === ''
     ) {
-      skip(r.name, 'A relation of that name is already defined.');
+      skip(r.name, 'A relation of that name is already there.');
       continue;
     }
     const to = r.to === 'text' ? ['text'] : r.to;
@@ -269,7 +273,7 @@ export function moduleFromProposal(
         ? isRelation(target) || own(type?.fields, target)
         : isRelation(target);
     if (typeOk && targetOk) questions.push({ text: q.text, rule });
-    else skip(q.text, 'Its rule names something this module does not have.');
+    else skip(q.text, 'Its rule names something this ontology does not have.');
   }
 
   return {

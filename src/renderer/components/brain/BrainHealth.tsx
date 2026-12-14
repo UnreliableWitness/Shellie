@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   CONFLICT_KINDS,
   conflictIdOf,
@@ -108,16 +108,18 @@ export function BrainHealth({
   const unsure =
     ontologyReady(brain) && ontology?.backfill ? ontology.backfill.unsure : [];
   const canTakeBack = ontologyReady(brain) && !!ontology?.canTakeBack;
+  // An accepted ontology that can be taken back is no finding: Health still has nothing to do.
   const quiet =
     !tidying &&
     findings.length === 0 &&
     h.tidy.setAside.length === 0 &&
-    unsure.length === 0 &&
-    !canTakeBack;
+    unsure.length === 0;
 
   return (
     <section className="brain-card" aria-labelledby="brain-health-h">
-      <h2 id="brain-health-h">Health</h2>
+      <h2 id="brain-health-h" tabIndex={-1}>
+        Health
+      </h2>
       {h.stateError && <p className="brain-error small">{h.stateError}</p>}
       {h.queueHeld && (
         <p className="small">
@@ -291,7 +293,7 @@ function OntologyFindings({
         Doesn&apos;t fit the ontology · {findings.length}
       </h3>
       <ul
-        className="list brain-findings"
+        className="list brain-findings is-ontology"
         aria-label="Health: doesn't fit the ontology"
       >
         {pages.slice(0, MAX_SHOWN).map(([page, found]) => {
@@ -355,11 +357,25 @@ function OntologyTagging({
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // Where the focus goes once a step of Take back has rendered: the answer that takes it back, the button that asked,
+  // or Health's heading once it is done (the line goes when the status is read again).
+  const focusNext = useRef<'confirm' | 'ask' | 'heading' | null>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const askRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const to = focusNext.current;
+    if (!to) return;
+    focusNext.current = null;
+    if (to === 'confirm') confirmRef.current?.focus();
+    else if (to === 'ask') askRef.current?.focus();
+    else document.getElementById('brain-health-h')?.focus();
+  });
   const takeBack = async () => {
     setBusy(true);
     setProblem(null);
     try {
       await api().invoke('brain:ontology:takeBack', brainId);
+      focusNext.current = 'heading';
       setAsking(false);
     } catch (e) {
       setProblem(errorMessage(e));
@@ -374,7 +390,7 @@ function OntologyTagging({
         <>
           <h3>Not tagged, Shellie was unsure · {unsure.length}</h3>
           <ul
-            className="list brain-findings"
+            className="list brain-findings is-ontology"
             aria-label="Health: not tagged, Shellie was unsure"
           >
             {unsure.slice(0, MAX_SHOWN).map((u) => (
@@ -413,6 +429,7 @@ function OntologyTagging({
             <>
               <span>Take back the ontology and the tags Shellie added?</span>
               <button
+                ref={confirmRef}
                 type="button"
                 className="btn btn-sm"
                 disabled={busy}
@@ -424,6 +441,7 @@ function OntologyTagging({
                 type="button"
                 className="btn btn-ghost btn-sm"
                 onClick={() => {
+                  focusNext.current = 'ask';
                   setAsking(false);
                   setProblem(null);
                 }}
@@ -435,10 +453,14 @@ function OntologyTagging({
             <>
               <span>This brain’s own ontology was accepted</span>
               <button
+                ref={askRef}
                 type="button"
                 className="btn btn-ghost btn-sm"
                 aria-label="Take back the ontology"
-                onClick={() => setAsking(true)}
+                onClick={() => {
+                  focusNext.current = 'confirm';
+                  setAsking(true);
+                }}
               >
                 Take back
               </button>
