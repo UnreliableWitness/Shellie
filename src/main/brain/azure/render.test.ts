@@ -243,7 +243,7 @@ describe('overview', () => {
       resources,
       result: ok,
     });
-    expect(parseOverview(out)).toEqual({
+    expect(parseOverview(out)).toMatchObject({
       name: 'Prod | *1*',
       readOn: '2026-12-12 09:05 UTC',
       resources: 2,
@@ -268,7 +268,7 @@ describe('overview', () => {
     );
     expect(n).toBeGreaterThan(-1);
     expect(lines[n + 1]).toBe('Read on 2026-12-12 09:05 UTC');
-    expect(parseOverview(out)).toEqual({
+    expect(parseOverview(out)).toMatchObject({
       name: 'Prod | *1*',
       readOn: '2026-12-12 09:05 UTC',
       resources: 2,
@@ -299,6 +299,46 @@ describe('overview', () => {
   });
 });
 
+describe('parseOverview, lists', () => {
+  it('reads back the subscription, groups and problem lists', () => {
+    const out = renderOverview({
+      environment: env,
+      at: AT,
+      resources: [],
+      result: {
+        ...ok,
+        notReadable: ['sql | x', 'api'],
+        failed: ['b', 'a'],
+      },
+    });
+    expect(parseOverview(out)).toMatchObject({
+      subscription: 'Main',
+      groups: ['rg-a', 'rg-b'],
+      notReadable: ['api', 'sql | x'],
+      failed: ['a', 'b'],
+    });
+  });
+  it('gives empty lists when the overview has none', () => {
+    const out = renderOverview({
+      environment: { ...env, resourceGroups: [] },
+      at: AT,
+      resources: [],
+      result: ok,
+    });
+    expect(parseOverview(out)).toMatchObject({
+      groups: [],
+      notReadable: [],
+      failed: [],
+    });
+    expect(parseOverview('# Azure: x\n')).toMatchObject({
+      subscription: '',
+      groups: [],
+      notReadable: [],
+      failed: [],
+    });
+  });
+});
+
 describe('parseResourceFile', () => {
   it('reads back what renderResource wrote', () => {
     const r = res('ca | <x>');
@@ -325,7 +365,36 @@ describe('parseResourceFile', () => {
       lines,
       kept,
       deep: null,
+      props: { properties: { a: '| Fact | x |' } },
     });
+  });
+  it('reads back the properties as rendered, keys sorted', () => {
+    const props = { properties: { z: [1, { b: 2, a: '```' }], a: null } };
+    const text = renderResource({
+      res: res('ca'),
+      environment: 'dev',
+      group: 'rg-a',
+      lines: [],
+      props,
+      kept: [],
+      deep: { x: 1 },
+    });
+    expect(parseResourceFile(text)?.props).toEqual(props);
+    expect(parseResourceFile(text)?.deep).toEqual({ x: 1 });
+  });
+  it('gives props null for broken Properties JSON and keeps the rest', () => {
+    const text = renderResource({
+      res: res('ca'),
+      environment: 'dev',
+      group: 'rg-a',
+      lines: [{ label: 'Sign-in', text: 'off' }],
+      props: { properties: { a: 1 } },
+      kept: [],
+    }).replace('"a": 1', '"a": ');
+    const parsed = parseResourceFile(text);
+    expect(parsed?.props).toBeNull();
+    expect(parsed?.res.name).toBe('ca');
+    expect(parsed?.lines).toEqual([{ label: 'Sign-in', text: 'off' }]);
   });
   it('writes the deep read between the summary and the properties, and reads it back', () => {
     const deep = { authConfigs: { platform: { enabled: true } }, b: '```' };

@@ -126,6 +126,8 @@ function frontmatter(
 /** The heading of what a deep reader read beyond the resource itself (child resources, sign-in, settings names). */
 const DEEP_READ = '## Deep read';
 
+const PROPERTIES = '## Properties';
+
 export function renderResource(o: {
   res: AzResource;
   environment: string;
@@ -174,7 +176,7 @@ export function renderResource(o: {
           : []),
       ].join('\n\n'),
     );
-  parts.push(`## Properties\n\n${jsonBlock(o.props)}`);
+  parts.push(`${PROPERTIES}\n\n${jsonBlock(o.props)}`);
   return `${parts.join('\n\n')}\n`;
 }
 
@@ -194,6 +196,8 @@ export function parseResourceFile(text: string): {
   lines: SummaryLine[];
   kept: { label: string; text: string; readOn: string }[];
   deep: Record<string, unknown> | null;
+  /** The `## Properties` block: the cleaned `az resource show` answer (ARM `properties` sits under `properties`). */
+  props: Record<string, unknown> | null;
 } | null {
   const all = text.split('\n');
   if (all[0] !== '---') return null;
@@ -221,10 +225,12 @@ export function parseResourceFile(text: string): {
   const lines: SummaryLine[] = [];
   const kept: { label: string; text: string; readOn: string }[] = [];
   const deepLines: string[] = [];
+  const propLines: string[] = [];
   let part = '';
   for (const line of body) {
     if (line.startsWith('## ')) part = line;
     else if (part === DEEP_READ) deepLines.push(line);
+    else if (part === PROPERTIES) propLines.push(line);
     else if (part === '') {
       const m = ROW.exec(line);
       if (m && !(m[1] === 'Fact' && m[2] === 'Detail') && m[1] !== '---')
@@ -251,6 +257,7 @@ export function parseResourceFile(text: string): {
     lines,
     kept,
     deep: parseJsonBlock(deepLines),
+    props: parseJsonBlock(propLines),
   };
 }
 
@@ -372,15 +379,34 @@ export function markNotRefreshed(
   return lines.join('\n');
 }
 
+/** The items of a `section` list in an overview, as written (already sorted); none when the section is missing. */
+function listUnder(lines: string[], title: string): string[] {
+  const start = lines.indexOf(`## ${title}`);
+  if (start < 0) return [];
+  let end = lines.findIndex((l, i) => i > start && l.startsWith('## '));
+  if (end < 0) end = lines.length;
+  return lines
+    .slice(start + 1, end)
+    .filter((l) => l.startsWith('- '))
+    .map((l) => unesc(l.slice(2)));
+}
+
 /**
- * The inverse of what `renderOverview` writes: environment name, the last "Read on" text, the link count and whether
- * the last read could not refresh it (a "Not refreshed" line).
+ * The inverse of what `renderOverview` writes: environment name, the last "Read on" text, the link count, whether
+ * the last read could not refresh it (a "Not refreshed" line), the subscription, the resource groups and the "Not
+ * readable" and "Failed" lists.
  */
 export function parseOverview(text: string): {
   name: string;
   readOn: string | null;
   resources: number;
   notRefreshed: boolean;
+  /** The subscription's name (or id) as written. */
+  subscription: string;
+  /** The `Resource groups:` list; empty when there is none. */
+  groups: string[];
+  notReadable: string[];
+  failed: string[];
 } | null {
   const lines = text.split('\n');
   const first = lines.find((l) => l.trim() !== '');
@@ -401,5 +427,19 @@ export function parseOverview(text: string): {
     readOn: read ? read.slice('Read on '.length).trim() : null,
     resources,
     notRefreshed: lines.some((l) => l.startsWith('Not refreshed on ')),
+    subscription: unesc(
+      (lines.find((l) => l.startsWith('Subscription: ')) ?? 'Subscription: ')
+        .slice('Subscription: '.length)
+        .trim(),
+    ),
+    groups: unesc(
+      (lines.find((l) => l.startsWith('Resource groups: ')) ?? '')
+        .slice('Resource groups: '.length)
+        .trim(),
+    )
+      .split(', ')
+      .filter((g) => g !== ''),
+    notReadable: listUnder(lines, "Not readable with the reader's rights"),
+    failed: listUnder(lines, 'Failed on the last read'),
   };
 }
