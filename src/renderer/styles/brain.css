@@ -59,6 +59,29 @@
     row-gap: 8px;
   }
 }
+/* Below 1100 px (a 960 px window) seven tabs, the name and the commands stay on one row: the tabs are tighter still,
+   the name and project shorten with an ellipsis, and "Share with colleagues" says "Share" (its name stays whole). */
+@media (max-width: 1099px) {
+  .brain-switch {
+    margin-left: 4px;
+  }
+  .brain-switch > button {
+    padding: 4px 7px;
+    font-size: 13px;
+  }
+  .page.brain-page > .pagehead-inline .pagehead-title {
+    flex-wrap: nowrap;
+  }
+  .page.brain-page > .pagehead-inline .pagehead-title > .muted {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .brain-share-more {
+    display: none;
+  }
+}
 .brain-switch-badge {
   min-width: 18px;
   padding: 0 5px;
@@ -2536,8 +2559,10 @@ button.brain-reads-row:hover {
 }
 
 /* System: what the Azure read wrote, as a flat map (design/mockups/brain-system-map/Flat.dc.html). The mock's
-   values are the dark ones; the light ones keep 3:1 or more on the white card. */
-.brain-view-system {
+   values are the dark ones; the light ones keep 3:1 or more on the white card. The family colours also colour the
+   icons of a page's Runs on chips in Read. */
+.brain-view-system,
+.brain-runs-on {
   --system-compute: #5fb0f0;
   --system-data: #4cc2a8;
   --system-messaging: #e89a6c;
@@ -2556,7 +2581,8 @@ button.brain-reads-row:hover {
   --system-shadow: 0 6px 0 #161514, 0 14px 24px rgba(0, 0, 0, 0.35);
 }
 @media (prefers-color-scheme: light) {
-  .brain-view-system {
+  .brain-view-system,
+  .brain-runs-on {
     --system-compute: #2b7bb9;
     --system-data: #00827a;
     --system-messaging: #ca5010;
@@ -2576,7 +2602,7 @@ button.brain-reads-row:hover {
   flex: 1 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
 }
 .brain-system-head {
@@ -2658,7 +2684,8 @@ button.brain-reads-row:hover {
    coming and going does not change the width the layout is made for. */
 .brain-system-map {
   flex: 1 1 0;
-  min-height: 240px;
+  /* At a 960 × 600 window the map keeps this much; the view scrolls before it gets less. */
+  min-height: 250px;
   overflow: auto;
   scrollbar-gutter: stable;
   border-radius: var(--radius-card);
@@ -2717,7 +2744,11 @@ button.brain-reads-row:hover {
   padding: 0 8px;
   border: 0;
   border-radius: var(--radius);
-  background: transparent;
+  /* The frame's own tint on the ground, so an arrow into a framed card passes behind the text. */
+  z-index: 1;
+  background:
+    linear-gradient(var(--system-frame), var(--system-frame)),
+    var(--system-ground);
   color: var(--muted);
   font: inherit;
   font-size: 13px;
@@ -2818,12 +2849,13 @@ button.brain-system-frame-label:hover {
 .brain-system-more p {
   margin: 0;
 }
+.brain-system-foot,
 .brain-system-legend,
 .brain-system-read {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 6px 20px;
+  gap: 4px 16px;
 }
 .brain-system-legend-item.is-may::before,
 .brain-system-legend-item.is-points-at::before {
@@ -2837,9 +2869,12 @@ button.brain-system-frame-label:hover {
   flex: none;
   display: flex;
   flex-wrap: wrap;
-  gap: 16px 32px;
+  gap: 8px 32px;
+  /* About a third of the view at most (the view is the window less the header); the rest scrolls in the strip. */
+  max-height: 30vh;
+  overflow: auto;
   margin: 0 -32px -32px;
-  padding: 14px 32px;
+  padding: 12px 32px;
   background: var(--bg-chrome);
   border-top: 1px solid var(--line);
 }
@@ -3397,15 +3432,46 @@ button.brain-system-frame-label:hover {
     flex-basis: 100%;
   }
 }
-.brain-runs-on {
+/* A page head's chips are small tags: `.brain-chip` is also the Add composer's 340 px file card (a column), which
+   would otherwise make each one a full-width block (as `.sky-panel` already undoes for the sky). */
+.brain-page-head .brain-chips {
+  padding: 0;
+}
+.brain-page-head .brain-chips .brain-chip {
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
   gap: 6px;
+  width: auto;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  background: var(--bg-selected);
+}
+.brain-runs-on {
+  --system-ink: var(--system-neutral);
+}
+.brain-runs-on.is-compute {
+  --system-ink: var(--system-compute);
+}
+.brain-runs-on.is-data {
+  --system-ink: var(--system-data);
+}
+.brain-runs-on.is-messaging {
+  --system-ink: var(--system-messaging);
+}
+.brain-runs-on.is-security {
+  --system-ink: var(--system-security);
+}
+.brain-runs-on.is-api {
+  --system-ink: var(--system-api);
+}
+.brain-runs-on.is-monitoring {
+  --system-ink: var(--system-monitoring);
 }
 .brain-runs-on-icon {
   flex: none;
   fill: none;
-  stroke: currentColor;
+  stroke: var(--system-ink);
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;

@@ -101,7 +101,13 @@ describe('BrainPage', () => {
           Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
       expect(within(row).getAllByRole('button')).toHaveLength(2);
-      expect(row.querySelector('svg path')).not.toBeNull();
+      // Each chip: a 14px icon in its kind's colour family, left of the name.
+      const chip = within(row).getByRole('button', { name: 'kv-orders-dev' });
+      expect(chip).toHaveClass('brain-chip', 'brain-runs-on', 'is-security');
+      const icon = chip.firstElementChild as Element;
+      expect(icon.tagName.toLowerCase()).toBe('svg');
+      expect(icon).toHaveAttribute('width', '14');
+      expect(icon.nextSibling?.textContent).toBe('kv-orders-dev');
       await userEvent.click(
         within(row).getByRole('button', { name: 'ca-orders-api' }),
       );

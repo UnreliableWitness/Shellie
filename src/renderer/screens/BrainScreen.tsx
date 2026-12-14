@@ -249,6 +249,13 @@ export function BrainScreen({
     if (next === view) return;
     trackBrain(`view-${next}`);
     setView(next);
+    // A resource the route asked for was shown once: coming back to System does not select it again. Same focus, so
+    // the screen stays mounted.
+    const route = useStore.getState().screen;
+    if (route.kind === 'brain' && route.resource !== undefined) {
+      const { resource: _shown, ...rest } = route;
+      go(rest);
+    }
     if (next === 'history') {
       setFresh(new Set(activity.unseen.map((e) => e.id)));
       activity.markSeen();
@@ -527,9 +534,10 @@ export function BrainScreen({
               <button
                 type="button"
                 className="btn btn-sm"
+                aria-label="Share with colleagues"
                 onClick={() => setSharing(true)}
               >
-                Share with colleagues
+                Share<span className="brain-share-more"> with colleagues</span>
               </button>
             )}
             <button

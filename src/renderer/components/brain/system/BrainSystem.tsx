@@ -541,25 +541,28 @@ export function BrainSystem({
         </div>
       )}
 
-      <div className="brain-system-legend muted small">
-        {LEGEND.map(([k, words]) => (
-          <span key={k} className={`brain-system-legend-item is-${k}`}>
-            {words}
-          </span>
-        ))}
-      </div>
-      <div className="brain-system-read muted small">
-        {env.readOn && <span>Read on {env.readOn}</span>}
-        {env.notRefreshed && <span>Not refreshed on the last read</span>}
-        {env.notReadable.length > 0 && (
-          <span>Not readable: {env.notReadable.join(', ')}</span>
-        )}
-        {env.failed.length > 0 && (
-          <span>Failed on the last read: {env.failed.join(', ')}</span>
-        )}
-        <button type="button" className="link" onClick={onOpenAzure}>
-          Read now in Sources
-        </button>
+      {/* The legend and the read's state share one wrapping row, so the map keeps the height. */}
+      <div className="brain-system-foot muted small">
+        <div className="brain-system-legend">
+          {LEGEND.map(([k, words]) => (
+            <span key={k} className={`brain-system-legend-item is-${k}`}>
+              {words}
+            </span>
+          ))}
+        </div>
+        <div className="brain-system-read">
+          {env.readOn && <span>Read on {env.readOn}</span>}
+          {env.notRefreshed && <span>Not refreshed on the last read</span>}
+          {env.notReadable.length > 0 && (
+            <span>Not readable: {env.notReadable.join(', ')}</span>
+          )}
+          {env.failed.length > 0 && (
+            <span>Failed on the last read: {env.failed.join(', ')}</span>
+          )}
+          <button type="button" className="link" onClick={onOpenAzure}>
+            Read now in Sources
+          </button>
+        </div>
       </div>
 
       <SystemDetails

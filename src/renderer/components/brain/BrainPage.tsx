@@ -270,7 +270,7 @@ export function BrainPage({
                 <button
                   key={r.name}
                   type="button"
-                  className="tag tag-muted brain-chip brain-runs-on"
+                  className={`tag tag-muted brain-chip brain-runs-on is-${kindOf(r.kindKey).family}`}
                   onClick={() => onOpenResource(r.name)}
                 >
                   <KindIcon

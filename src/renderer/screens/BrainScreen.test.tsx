@@ -1445,6 +1445,49 @@ describe('BrainScreen System', () => {
     ).toBeInTheDocument();
   });
 
+  it('a resource from the route is not selected again after leaving System and coming back', async () => {
+    setup(brainView(), {
+      'brain:azure:status': status(['dev']),
+      'brain:azure:map': map,
+    });
+    useStore.setState({
+      screen: {
+        kind: 'brain',
+        brainId: 'b1',
+        focus: 'system',
+        resource: 'dev/vaults-kv-orders-dev',
+      },
+    });
+    /** What App does: the screen's props come from the route. */
+    function Routed() {
+      const s = useStore((st) => st.screen);
+      return s.kind === 'brain' ? (
+        <BrainScreen
+          brainId={s.brainId}
+          focus={s.focus}
+          resource={s.resource}
+        />
+      ) : null;
+    }
+    render(<Routed />);
+    expect(
+      await screen.findByRole('button', { name: /^kv-orders-dev\b/ }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(screen.getByRole('tab', { name: 'Read' }));
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain',
+      brainId: 'b1',
+      focus: 'system',
+    });
+    await userEvent.click(screen.getByRole('tab', { name: 'System' }));
+    expect(
+      await screen.findByRole('button', { name: /^rg-orders-dev\b/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /^kv-orders-dev\b/ }),
+    ).toBeNull();
+  });
+
   it('a route with focus system and a resource opens the map on it, its page opens in Read', async () => {
     const a = setup(brainView(), {
       'brain:azure:status': status(['dev']),
