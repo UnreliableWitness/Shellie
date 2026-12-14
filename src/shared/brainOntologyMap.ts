@@ -63,3 +63,18 @@ export type OntologyMap = {
   /** Whether Take back can put back the latest accepted ontology. */
   canTakeBack: boolean;
 };
+
+/**
+ * What the Brain screen shows outside the Ontology tab (the tab's mark, Health), read without the pages: whether a
+ * usable proposal waits, why one cannot be used, whether Take back can run, and the back-fill's state with the pages
+ * it was unsure about (null without a module of the brain's own).
+ */
+export type OntologyStatus = {
+  proposalWaits: boolean;
+  proposalInvalid: string | null;
+  canTakeBack: boolean;
+  backfill: {
+    running: boolean;
+    unsure: { page: string; reason: string }[];
+  } | null;
+};

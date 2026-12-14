@@ -353,10 +353,11 @@ describe('brain handlers', () => {
 
     it('accept writes the module, says what it left out, starts the back-fill and offers Take back', async () => {
       const v = await proposed();
-      const r = await h['brain:ontology:accept'](v.id, {
-        vendor: 'keep',
-        meeting: 'keep',
-      });
+      const r = await h['brain:ontology:accept'](
+        v.id,
+        { vendor: 'keep', meeting: 'keep' },
+        PROPOSAL.at,
+      );
       expect(r.skipped).toEqual([
         { name: 'meeting', reason: 'A type of that name is already defined.' },
       ]);
@@ -383,15 +384,67 @@ describe('brain handlers', () => {
       );
     });
 
+    it('accept refuses a proposal other than the one decided on', async () => {
+      const v = await proposed();
+      await expect(
+        h['brain:ontology:accept'](
+          v.id,
+          { vendor: 'keep' },
+          '2026-12-13T08:00:00Z',
+        ),
+      ).rejects.toThrow(
+        'The proposal changed. Look at it again before you accept.',
+      );
+      expect(await subject(v.path)).toBe('Brain: ontology proposal');
+      expect(queued).toEqual([]);
+    });
+
+    it('status says what waits without the map: no proposal, a valid one, one that cannot be used, Take back', async () => {
+      const v = await h['brain:create'](NEW);
+      expect(await h['brain:ontology:status'](v.id)).toEqual({
+        proposalWaits: false,
+        proposalInvalid: null,
+        canTakeBack: false,
+        backfill: null,
+      });
+      await fs.writeFile(
+        path.join(v.path, 'brain', 'ontology-proposal.json'),
+        JSON.stringify(PROPOSAL),
+      );
+      await git.run(v.path, ['add', '-A']);
+      await git.run(v.path, ['commit', '-q', '-m', 'Brain: ontology proposal']);
+      expect(await h['brain:ontology:status'](v.id)).toMatchObject({
+        proposalWaits: true,
+        proposalInvalid: null,
+      });
+      await h['brain:ontology:accept'](v.id, { vendor: 'keep' }, PROPOSAL.at);
+      expect(await h['brain:ontology:status'](v.id)).toEqual({
+        proposalWaits: false,
+        proposalInvalid: null,
+        canTakeBack: true,
+        backfill: { running: false, unsure: [] },
+      });
+      await fs.writeFile(
+        path.join(v.path, 'brain', 'ontology-proposal.json'),
+        '{ nope',
+      );
+      expect(await h['brain:ontology:status'](v.id)).toMatchObject({
+        proposalWaits: false,
+        proposalInvalid: 'The proposal is not valid JSON.',
+      });
+    });
+
     it('accept refuses nothing kept, and choices it cannot read', async () => {
       const v = await proposed();
       await expect(
-        h['brain:ontology:accept'](v.id, { vendor: 'drop' }),
+        h['brain:ontology:accept'](v.id, { vendor: 'drop' }, PROPOSAL.at),
       ).rejects.toThrow('Keep at least one candidate Shellie can add.');
       await expect(
-        h['brain:ontology:accept'](v.id, {
-          vendor: 'maybe',
-        } as unknown as Record<string, 'keep'>),
+        h['brain:ontology:accept'](
+          v.id,
+          { vendor: 'maybe' } as unknown as Record<string, 'keep'>,
+          PROPOSAL.at,
+        ),
       ).rejects.toThrow('The choices could not be read.');
       expect(queued).toEqual([]);
     });
@@ -437,7 +490,7 @@ describe('brain handlers', () => {
         'Shellie is working on the ontology',
       );
       await expect(
-        h['brain:ontology:accept'](v.id, { vendor: 'keep' }),
+        h['brain:ontology:accept'](v.id, { vendor: 'keep' }, PROPOSAL.at),
       ).rejects.toThrow('Shellie is working on the ontology');
       pending = [];
       await brains.patch(v.id, { templatesVersion: 17 });
@@ -472,7 +525,7 @@ describe('brain handlers', () => {
       );
       expect(enqueued).toEqual([]);
       // Any member may accept.
-      await h['brain:ontology:accept'](v.id, { vendor: 'keep' });
+      await h['brain:ontology:accept'](v.id, { vendor: 'keep' }, PROPOSAL.at);
       expect(queued).toEqual([v.id]);
     });
 

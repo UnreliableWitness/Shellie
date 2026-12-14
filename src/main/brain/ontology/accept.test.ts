@@ -114,8 +114,10 @@ describe('ownModuleName', () => {
 });
 
 describe('acceptProposal', () => {
-  const accept = (decisions: Record<string, 'keep' | 'drop' | 'same'>) =>
-    acceptProposal(dir, git, 'Acme Corp', decisions, NOW);
+  const accept = (
+    decisions: Record<string, 'keep' | 'drop' | 'same'>,
+    at = proposal().at,
+  ) => acceptProposal(dir, git, 'Acme Corp', decisions, at, NOW);
 
   it('writes a module loadOntology reads without a problem, removes the proposal and commits exactly that with the record', async () => {
     await propose();
@@ -208,6 +210,19 @@ describe('acceptProposal', () => {
     expect(await exists('ontology/acme-corp.yaml')).toBe(false);
     expect(await exists(PROPOSAL_FILE)).toBe(true);
     expect(await status()).toBe('');
+  });
+
+  it('is refused when the proposal waiting is not the one decided on, and changes nothing', async () => {
+    await propose();
+    const before = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
+    await expect(
+      accept({ service: 'keep' }, '2026-12-13T08:00:00Z'),
+    ).rejects.toThrow(
+      'The proposal changed. Look at it again before you accept.',
+    );
+    expect((await git.run(dir, ['rev-parse', 'HEAD'])).trim()).toBe(before);
+    expect(await exists(PROPOSAL_FILE)).toBe(true);
+    expect(await exists('ontology/acme-corp.yaml')).toBe(false);
   });
 
   it('is refused when there is no proposal or it cannot be read', async () => {

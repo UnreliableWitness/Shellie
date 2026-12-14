@@ -40,13 +40,22 @@ const START: State = { inside: null, selected: null, question: null };
 const MAX_QUESTIONS = 5;
 const MAX_QUESTION_LENGTH = 200;
 
-/** The editor's text kept to five lines of 200 characters, cut as typed. */
-const fitQuestions = (text: string) =>
-  text
-    .split('\n')
-    .slice(0, MAX_QUESTIONS)
-    .map((l) => l.slice(0, MAX_QUESTION_LENGTH))
-    .join('\n');
+/**
+ * The editor's text kept to five questions of 200 characters, cut as typed. As in main, a question is a line that is
+ * not blank once trimmed: blank lines between them cost nothing; a sixth question and what follows it is cut.
+ */
+function fitQuestions(text: string): string {
+  const out: string[] = [];
+  let asked = 0;
+  for (const line of text.split('\n')) {
+    if (line.trim()) {
+      if (asked === MAX_QUESTIONS) break;
+      asked++;
+    }
+    out.push(line.slice(0, MAX_QUESTION_LENGTH));
+  }
+  return out.join('\n');
+}
 
 /** Why the questions cannot be sent (a backtick or `@` on a line), or null when they can. */
 export function questionsProblem(text: string): string | null {
@@ -138,6 +147,8 @@ export function BrainOntology({
   );
   const [problem, setProblem] = useState<Problem | null>(null);
   const [busy, setBusy] = useState(false);
+  // The proposal (its `at`) an Accept or Dismiss went through for: its buttons stay locked until a map without it.
+  const [doneWith, setDoneWith] = useState<string | null>(null);
   // The questions editor's text; null while it is closed.
   const [questions, setQuestions] = useState<string | null>(null);
   const openerRef = useRef<HTMLButtonElement>(null);
@@ -333,19 +344,31 @@ export function BrainOntology({
     focusNext.current = { card: null };
     setState(START);
   };
+  const at = map.proposal?.at ?? null;
+  const locked = busy || (at !== null && doneWith === at);
   const accept = () => {
+    if (locked || at === null) return;
     setSkipped([]);
     return act('head', async () => {
-      const r = await api().invoke('brain:ontology:accept', brainId, decisions);
+      const r = await api().invoke(
+        'brain:ontology:accept',
+        brainId,
+        decisions,
+        at,
+      );
+      setDoneWith(at);
       setSkipped(r.skipped);
       toHeading();
     });
   };
-  const dismiss = () =>
-    act('head', async () => {
+  const dismiss = () => {
+    if (locked || at === null) return;
+    return act('head', async () => {
       await api().invoke('brain:ontology:dismiss', brainId);
+      setDoneWith(at);
       toHeading();
     });
+  };
   const asked = (questions ?? '')
     .split('\n')
     .map((q) => q.trim())
@@ -377,15 +400,18 @@ export function BrainOntology({
   const continueTagging = () =>
     act('continue', () => api().invoke('brain:ontology:continue', brainId));
 
-  const proposing = jobs.some(
-    (j) =>
-      j.kind === 'ontology' &&
-      j.status === 'running' &&
-      (j.target ?? 'propose') === 'propose',
-  );
+  // A job of this machine queued or running; the back-fill's own flag covers one on any machine.
+  const ontologyJob = (mode: 'propose' | 'apply') =>
+    jobs.some(
+      (j) =>
+        j.kind === 'ontology' &&
+        (j.status === 'queued' || j.status === 'running') &&
+        (j.target ?? 'propose') === mode,
+    );
+  const proposing = ontologyJob('propose');
   const backfill = map.backfill;
-  const untagged =
-    backfill && !backfill.running ? backfill.total - backfill.offered : 0;
+  const tagging = !!backfill?.running || ontologyJob('apply');
+  const untagged = backfill && !tagging ? backfill.total - backfill.offered : 0;
   const problemAt = (at: Problem['at']) =>
     problem?.at === at ? (
       <p className="brain-error small" role="alert">
@@ -434,7 +460,7 @@ export function BrainOntology({
             <button
               type="button"
               className="btn"
-              disabled={busy}
+              disabled={locked}
               onClick={() => void dismiss()}
             >
               Dismiss
@@ -442,7 +468,7 @@ export function BrainOntology({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy || kept === 0}
+              disabled={locked || kept === 0}
               onClick={() => void accept()}
             >
               Accept {kept}
@@ -454,9 +480,13 @@ export function BrainOntology({
 
       {failed && <Stale what="the Ontology map" at={mapAt} onRetry={onRetry} />}
       {proposing && <BusyBar text="Reading the pages…" />}
-      {backfill?.running && (
+      {tagging && (
         <BusyBar
-          text={`Tagging pages, ${backfill.offered} of ${backfill.total}`}
+          text={
+            backfill
+              ? `Tagging pages, ${backfill.offered} of ${backfill.total}`
+              : 'Tagging pages…'
+          }
         />
       )}
       {map.proposalInvalid !== null && (
@@ -488,9 +518,10 @@ export function BrainOntology({
           >
             Continue
           </button>
-          {problemAt('continue')}
         </div>
       )}
+      {/* Said whether or not the line is still there once the map is read again. */}
+      {problemAt('continue')}
       {skipped.length > 0 && (
         <div className="brain-ontology-note small">
           <ul className="brain-ontology-skipped">

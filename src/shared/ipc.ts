@@ -30,7 +30,7 @@ import type {
   AzureStatus,
 } from './brainAzure';
 import type { SystemMap } from './brainSystemMap';
-import type { OntologyMap } from './brainOntologyMap';
+import type { OntologyMap, OntologyStatus } from './brainOntologyMap';
 import type {
   BrainActivityEntry,
   BrainHome,
@@ -950,8 +950,10 @@ export type Channels = {
   'brain:azure:map': { args: [brainId: string]; result: SystemMap };
   /** What the Ontology tab draws: the modules, the validator's result, a waiting proposal, the back-fill, Take back. */
   'brain:ontology:map': { args: [brainId: string]; result: OntologyMap };
+  /** The ontology's state without reading pages: a waiting proposal, Take back, the back-fill's unsure pages. */
+  'brain:ontology:status': { args: [brainId: string]; result: OntologyStatus };
   /**
-   * Accepts the waiting proposal with a choice per candidate: Shellie writes or extends the brain's own module, removes
+   * Accepts the waiting proposal (the one made at `at`) with a choice per candidate: Shellie writes or extends the brain's own module, removes
    * the proposal and starts tagging the pages. `skipped`: what was kept but could not be added, with why. Throws with
    * one sentence when nothing kept can be added.
    */
@@ -959,6 +961,8 @@ export type Channels = {
     args: [
       brainId: string,
       decisions: Record<string, 'keep' | 'drop' | 'same'>,
+      /** The `at` of the proposal decided on: refused when the one waiting is another. */
+      at: string,
     ];
     result: { skipped: { name: string; reason: string }[] };
   };

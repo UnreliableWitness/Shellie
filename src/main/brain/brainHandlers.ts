@@ -78,7 +78,7 @@ import { getInstallId } from '../installId';
 import { INDEX_MESSAGE, VERIFIED_PREFIX } from './brainCommits';
 import type { BrainStore } from './BrainStore';
 import type { BrainAzure } from './azure/service';
-import { ontologyMapOf } from './ontology/map';
+import { ontologyMapOf, ontologyStatusOf } from './ontology/map';
 import {
   acceptProposal,
   cleanQuestions,
@@ -174,6 +174,7 @@ type BrainChannels =
   | 'brain:azure:status'
   | 'brain:azure:map'
   | 'brain:ontology:map'
+  | 'brain:ontology:status'
   | 'brain:ontology:accept'
   | 'brain:ontology:dismiss'
   | 'brain:ontology:proposeAgain'
@@ -1072,10 +1073,21 @@ export function createBrainHandlers(
       ]);
       return ontologyMapOf(dir, { proposal, record, canTakeBack });
     },
-    'brain:ontology:accept': async (id, decisions) => {
+    'brain:ontology:status': async (id) => {
+      const dir = brainOf(id).path;
+      const [proposal, record, canTakeBack] = await Promise.all([
+        readProposal(dir),
+        readRecord(dir),
+        canTakeBackOntology(d.git, dir),
+      ]);
+      return ontologyStatusOf(dir, { proposal, record, canTakeBack });
+    },
+    'brain:ontology:accept': async (id, decisions, at) => {
       const b = live(id);
       const parsed = DecisionsSchema.safeParse(decisions);
       if (!parsed.success) throw new Error('The choices could not be read.');
+      if (typeof at !== 'string')
+        throw new Error('The choices could not be read.');
       // A batch running here would tag its pages against the module as it was and count them as offered under the
       // new one; a proposal running would land on top of the decision. Only this computer's jobs are seen: a shared
       // brain's keeper may be running one: its batch counts under the older accept, so the merge keeps the newer lists and
@@ -1086,6 +1098,7 @@ export function createBrainHandlers(
         d.git,
         b.name,
         parsed.data,
+        at,
         now(),
       );
       d.event('brain.ontology', ontologyAcceptProps(parsed.data, skipped));

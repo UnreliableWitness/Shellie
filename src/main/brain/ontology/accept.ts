@@ -41,11 +41,15 @@ export function ownModuleName(brainName: string): string {
 
 const moduleFile = (name: string) => `ontology/${name}.yaml`;
 
+/** Accept's refusal when the proposal on disk is not the one the person decided on. */
+export const PROPOSAL_CHANGED =
+  'The proposal changed. Look at it again before you accept.';
+
 /**
  * Accepts the waiting proposal: Shellie (no agent) writes or extends `ontology/<slug of the brain's name>.yaml` from
  * the kept candidates, removes the proposal and starts the record's lists afresh (`acceptedAt`) for the back-fill, in
  * one commit (`Brain: ontology accepted`) of exactly those three paths. Refused with one sentence, nothing changed,
- * when there is no usable proposal, the module file has a change not committed or does not load, or nothing kept
+ * when there is no usable proposal, the one waiting is not the one the person decided on (`at`), the module file has a change not committed or does not load, or nothing kept
  * can be added. `skipped` says what was left out and why.
  */
 export function acceptProposal(
@@ -53,6 +57,7 @@ export function acceptProposal(
   git: Git,
   brainName: string,
   decisions: Record<string, Decision>,
+  at: string,
   now: Date,
 ): Promise<{ module: OntologyModule; skipped: Skipped[] }> {
   return withBrainGit(dir, async () => {
@@ -60,6 +65,8 @@ export function acceptProposal(
     if (read.status === 'none')
       throw new Error('There is no proposal to accept.');
     if (read.status === 'invalid') throw new Error(read.detail);
+    // Choices made on another proposal (a newer one arrived, by a sync or a run) are not applied to this one by name.
+    if (read.proposal.at !== at) throw new Error(PROPOSAL_CHANGED);
 
     const name = ownModuleName(brainName);
     const file = moduleFile(name);

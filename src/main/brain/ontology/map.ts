@@ -9,9 +9,10 @@ import type {
   OntologyLine,
   OntologyMap,
   OntologyQuestion,
+  OntologyStatus,
 } from '../../../shared/brainOntologyMap';
 import { readPages, type WikiPage } from '../pages';
-import { loadOntology } from './modules';
+import { loadOntology, ontologyFiles } from './modules';
 import { EMPTY_RECORD, type ProposalRead } from './proposal';
 import { validateOntology, type OntologyCheck } from './validate';
 
@@ -271,4 +272,26 @@ export async function ontologyMapOf(
       decided,
     );
   }
+}
+
+/**
+ * The brain's ontology status from what the caller read and a listing of `ontology/` (a module file other than
+ * `core.yaml` is a module of the brain's own): no page and no module is read.
+ */
+export async function ontologyStatusOf(
+  brainDir: string,
+  state: MapState,
+): Promise<OntologyStatus> {
+  const own = (await ontologyFiles(brainDir).catch(() => [])).some(
+    (f) => f !== 'core.yaml',
+  );
+  return {
+    proposalWaits: state.proposal.status === 'ok',
+    proposalInvalid:
+      state.proposal.status === 'invalid' ? state.proposal.detail : null,
+    canTakeBack: state.canTakeBack,
+    backfill: own
+      ? { running: state.record.backfill, unsure: state.record.unsure }
+      : null,
+  };
 }

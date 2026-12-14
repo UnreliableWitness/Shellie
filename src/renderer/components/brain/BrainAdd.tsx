@@ -1,6 +1,6 @@
 import { type DragEvent, useState } from 'react';
 import type { BrainConflicts, BrainView } from '../../../shared/brain';
-import type { OntologyMap } from '../../../shared/brainOntologyMap';
+import type { OntologyStatus } from '../../../shared/brainOntologyMap';
 import type { TerminalDef } from '../../../shared/types';
 import { AutoRuns } from './AutoRuns';
 import { BrainHealth } from './BrainHealth';
@@ -47,8 +47,8 @@ export function BrainAdd({
   onHistory?: () => void;
   /** Switches to the Ontology tab (a Health finding on a module file). */
   onOntology?: () => void;
-  /** The Ontology map, for Health: the pages tagging was unsure about, and Take back. */
-  ontology?: OntologyMap | null;
+  /** The ontology's status, for Health: the pages tagging was unsure about, and Take back. */
+  ontology?: OntologyStatus | null;
   onOntologyChanged?: () => void;
 }) {
   const composer = useComposer(brain);

@@ -41,7 +41,7 @@ export function typeOfPage(
   return best?.name ?? null;
 }
 
-async function ontologyFiles(brainDir: string): Promise<string[]> {
+export async function ontologyFiles(brainDir: string): Promise<string[]> {
   try {
     const entries = await fs.readdir(path.join(brainDir, 'ontology'), {
       withFileTypes: true,

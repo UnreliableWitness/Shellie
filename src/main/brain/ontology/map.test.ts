@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { OntologyProposal } from '../../../shared/brainOntology';
 import { parsePage } from '../pages';
-import { buildOntologyMap, ontologyMapOf } from './map';
+import { buildOntologyMap, ontologyMapOf, ontologyStatusOf } from './map';
 import { loadOntology } from './modules';
 import { EMPTY_RECORD } from './proposal';
 import { validateOntology } from './validate';
@@ -430,5 +430,83 @@ describe('ontologyMapOf', () => {
     });
     expect(bad.proposal).toBeNull();
     expect(bad.proposalInvalid).toBe('The proposal is not valid JSON.');
+  });
+});
+
+describe('ontologyStatusOf', () => {
+  const VALID: OntologyProposal = {
+    format: 1,
+    at: '2026-12-14T10:00:00Z',
+    pagesRead: 22,
+    questions: [],
+    candidates: [],
+    relations: [],
+  };
+  const state = (
+    over: Partial<Parameters<typeof ontologyStatusOf>[1]> = {},
+  ) => ({
+    proposal: { status: 'none' as const },
+    record: EMPTY_RECORD,
+    canTakeBack: false,
+    ...over,
+  });
+
+  it('no proposal and no module of its own: nothing waits, no back-fill', async () => {
+    await fs.writeFile(path.join(dir, 'ontology', 'core.yaml'), CORE);
+    expect(await ontologyStatusOf(dir, state())).toEqual({
+      proposalWaits: false,
+      proposalInvalid: null,
+      canTakeBack: false,
+      backfill: null,
+    });
+  });
+
+  it('a valid proposal waits; one that cannot be used says why and does not wait', async () => {
+    expect(
+      await ontologyStatusOf(
+        dir,
+        state({ proposal: { status: 'ok', proposal: VALID } }),
+      ),
+    ).toMatchObject({ proposalWaits: true, proposalInvalid: null });
+    expect(
+      await ontologyStatusOf(
+        dir,
+        state({
+          proposal: {
+            status: 'invalid',
+            detail: 'The proposal is not valid JSON.',
+          },
+        }),
+      ),
+    ).toMatchObject({
+      proposalWaits: false,
+      proposalInvalid: 'The proposal is not valid JSON.',
+    });
+  });
+
+  it('with a module of its own, the record’s back-fill and unsure pages, and Take back', async () => {
+    await fs.writeFile(path.join(dir, 'ontology', 'core.yaml'), CORE);
+    // Listed, not read: a module that does not load still counts as the brain's own.
+    await fs.writeFile(path.join(dir, 'ontology', 'acme.yaml'), 'module: [');
+    const unsure = [{ page: 'wiki/a.md', reason: 'Fits two kinds' }];
+    expect(
+      await ontologyStatusOf(
+        dir,
+        state({
+          record: { ...EMPTY_RECORD, backfill: true, unsure },
+          canTakeBack: true,
+        }),
+      ),
+    ).toEqual({
+      proposalWaits: false,
+      proposalInvalid: null,
+      canTakeBack: true,
+      backfill: { running: true, unsure },
+    });
+  });
+
+  it('a folder without ontology/ has no back-fill', async () => {
+    await fs.rm(path.join(dir, 'ontology'), { recursive: true });
+    expect((await ontologyStatusOf(dir, state())).backfill).toBeNull();
   });
 });

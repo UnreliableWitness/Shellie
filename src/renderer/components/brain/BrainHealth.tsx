@@ -11,7 +11,7 @@ import {
   type BrainView,
   type PictureCounts,
 } from '../../../shared/brain';
-import type { OntologyMap } from '../../../shared/brainOntologyMap';
+import type { OntologyStatus } from '../../../shared/brainOntologyMap';
 import { errorMessage } from '../../../shared/errors';
 import { api, tryInvoke } from '../../api';
 import { dateTime } from '../../format';
@@ -56,9 +56,9 @@ export function BrainHealth({
   onOntologyChanged,
 }: {
   brain: BrainView;
-  /** The Ontology map (`brain:ontology:map`): the pages tagging was unsure about, and whether Take back can run. */
-  ontology?: OntologyMap | null;
-  /** Reads the map again after Take back. */
+  /** The ontology's status (`brain:ontology:status`): the pages tagging was unsure about, and whether Take back can run. */
+  ontology?: OntologyStatus | null;
+  /** Reads the status again after Take back. */
   onOntologyChanged?: () => void;
   /** Opens a source in Read (a picture finding's Open source). */
   onOpen?: (path: string) => void;

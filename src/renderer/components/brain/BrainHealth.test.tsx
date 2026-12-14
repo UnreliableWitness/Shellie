@@ -2,10 +2,10 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrainFinding, BrainView } from '../../../shared/brain';
+import type { OntologyStatus } from '../../../shared/brainOntologyMap';
 import { useStore } from '../../store';
 import { brainJob, brainView } from '../../test-helpers/brainFixture';
 import { installFakeApi } from '../../test-helpers/fakeApi';
-import { sample as ontologySample } from '../../test-helpers/ontologySample';
 import { BrainHealth } from './BrainHealth';
 
 const at = '2026-12-10T10:00:00.000Z';
@@ -361,20 +361,18 @@ describe('BrainHealth', () => {
       b.templatesVersion = 18;
       return b;
     };
-    const tagged = (over: { canTakeBack?: boolean } = {}) => {
-      const m = ontologySample();
-      m.backfill = {
+    const tagged = (over: { canTakeBack?: boolean } = {}): OntologyStatus => ({
+      proposalWaits: false,
+      proposalInvalid: null,
+      canTakeBack: over.canTakeBack ?? false,
+      backfill: {
         running: false,
-        offered: 120,
-        total: 120,
         unsure: [
           { page: 'wiki/tessera.md', reason: 'it names two systems' },
           { page: 'wiki/kickoff.md', reason: 'no field it could place' },
         ],
-      };
-      m.canTakeBack = over.canTakeBack ?? false;
-      return m;
-    };
+      },
+    });
 
     it('lists the pages Shellie was unsure about with why, each opening its page', async () => {
       installFakeApi({});

@@ -332,7 +332,11 @@ describe('BrainOntology, a proposal', () => {
     ).toEqual([
       {
         channel: 'brain:ontology:accept',
-        args: ['b1', { gap: 'keep', mapping: 'drop', field: 'same' }],
+        args: [
+          'b1',
+          { gap: 'keep', mapping: 'drop', field: 'same' },
+          '2026-12-14T09:00:00.000Z',
+        ],
       },
     ]);
     expect(
@@ -342,6 +346,66 @@ describe('BrainOntology, a proposal', () => {
     expect(heading()).toHaveFocus();
     await userEvent.click(screen.getByRole('button', { name: 'Hide' }));
     expect(screen.queryByText(/^Left out:/)).not.toBeInTheDocument();
+  });
+
+  it('Accept and Dismiss stay locked once done until the map no longer has that proposal', async () => {
+    const m = proposal();
+    let accepted = 0;
+    installFakeApi({
+      'brain:ontology:accept': () => {
+        accepted++;
+        return { skipped: [{ name: 'gap', reason: 'it exists' }] };
+      },
+    });
+    const props = {
+      brainId: 'b1',
+      jobs: [] as BrainJob[],
+      onChanged: vi.fn(),
+      templatesVersion: 18,
+      failed: false,
+      onRetry: vi.fn(),
+      onOpenPage: vi.fn(),
+      onUpdateSkills: vi.fn(),
+    };
+    const { rerender } = render(<BrainOntology {...props} map={m} />);
+    await userEvent.click(accept());
+    await screen.findByText('Left out: gap (it exists)');
+    expect(accept()).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeDisabled();
+    await userEvent.click(accept());
+    expect(accepted).toBe(1);
+    expect(screen.getByText('Left out: gap (it exists)')).toBeInTheDocument();
+    // A new proposal arrives: its buttons work again.
+    rerender(
+      <BrainOntology
+        {...props}
+        map={{
+          ...m,
+          proposal: { at: '2026-12-15T09:00:00.000Z', pagesRead: 30 },
+        }}
+      />,
+    );
+    expect(accept()).toBeEnabled();
+  });
+
+  it('a proposal that changed under the person is refused in place and the map is read again', async () => {
+    const p = setup(
+      proposal(),
+      {},
+      {
+        'brain:ontology:accept': () => {
+          throw new Error(
+            'The proposal changed. Look at it again before you accept.',
+          );
+        },
+      },
+    );
+    await userEvent.click(accept());
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The proposal changed. Look at it again before you accept.',
+    );
+    expect(p.onChanged).toHaveBeenCalled();
+    expect(accept()).toBeEnabled();
   });
 
   it('a refused Accept says why in place, never as a dialog', async () => {
@@ -435,11 +499,21 @@ describe('BrainOntology, a proposal', () => {
     await userEvent.clear(box);
     await userEvent.type(
       box,
-      `${'x'.repeat(210)}{Enter}b{Enter}c{Enter}d{Enter}e{Enter}f`,
+      `${'x'.repeat(210)}{Enter}{Enter}b{Enter}  {Enter}c{Enter}d{Enter}e{Enter}f`,
     );
+    // Blank lines cost nothing; a sixth question is cut.
     const lines = box.value.split('\n');
-    expect(lines).toHaveLength(5);
-    expect(lines[0]).toHaveLength(200);
+    expect(lines.filter((l) => l.trim())).toEqual([
+      'x'.repeat(200),
+      'b',
+      'c',
+      'd',
+      'e',
+    ]);
+    expect(lines.slice(0, 4)).toEqual(['x'.repeat(200), '', 'b', '  ']);
+    await userEvent.clear(box);
+    await userEvent.type(box, 'Which `field` is it?');
+    expect(box).toHaveAttribute('aria-invalid', 'true');
     await userEvent.clear(box);
     await userEvent.type(box, 'Who owns @this?');
     const form = screen.getByRole('form', { name: 'Propose again' });
@@ -498,6 +572,63 @@ describe('BrainOntology, a proposal', () => {
       ],
     });
     expect(screen.getByRole('status')).toHaveTextContent('Reading the pages…');
+  });
+
+  it('a proposal queued but not started yet shows as busy as well', () => {
+    setup(sample(), {
+      jobs: [
+        brainJob({ kind: 'ontology', status: 'queued', target: 'propose' }),
+      ],
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('Reading the pages…');
+  });
+
+  it('a tagging batch queued here shows the tagging line, and no Continue', () => {
+    const m = sample();
+    m.backfill = { running: false, offered: 30, total: 120, unsure: [] };
+    setup(m, {
+      jobs: [brainJob({ kind: 'ontology', status: 'queued', target: 'apply' })],
+    });
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Tagging pages, 30 of 120',
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Continue' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('a refused Continue is said even when the line is gone after the map is read again', async () => {
+    const m = sample();
+    m.backfill = { running: false, offered: 30, total: 120, unsure: [] };
+    installFakeApi({
+      'brain:ontology:continue': () => {
+        throw new Error(
+          'Shellie is working on the ontology; try again when that is done.',
+        );
+      },
+    });
+    const props = {
+      brainId: 'b1',
+      jobs: [] as BrainJob[],
+      onChanged: vi.fn(),
+      templatesVersion: 18,
+      failed: false,
+      onRetry: vi.fn(),
+      onOpenPage: vi.fn(),
+      onUpdateSkills: vi.fn(),
+    };
+    const { rerender } = render(<BrainOntology {...props} map={m} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await screen.findByRole('alert');
+    rerender(
+      <BrainOntology
+        {...props}
+        map={{ ...m, backfill: { ...m.backfill!, running: true } }}
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Shellie is working on the ontology',
+    );
   });
 
   it('while the pages are tagged, the busy bar counts them and there is nothing to continue', () => {

@@ -50,6 +50,7 @@ import {
 import { useSystemMap } from '../components/brain/system/useSystemMap';
 import { BrainOntology } from '../components/brain/ontology/BrainOntology';
 import { useOntologyMap } from '../components/brain/ontology/useOntologyMap';
+import { useOntologyStatus } from '../components/brain/ontology/useOntologyStatus';
 import { badgeCount } from '../components/brain/waiting';
 import { PageHeader, PopupMenu } from '../components/ui';
 import { Failed, Loading, Stale } from '../components/ui/LoadState';
@@ -206,12 +207,17 @@ export function BrainScreen({
   const hasAzureMap = useHasAzureMap(brainId);
   // The map serves the System view and the "Runs on" chips in Read: asked only for a brain Azure was read for.
   const systemMap = useSystemMap(brainId, hasAzureMap || view === 'system');
-  // Asked for a brain whose skills follow the ontology: the tab draws it, the navigation marks a waiting proposal,
-  // Health lists what tagging was unsure about and offers Take back.
-  const ontologyMap = useOntologyMap(
+  // The map is asked only while the Ontology view is shown; the status (no page read) for a brain whose skills follow
+  // the ontology: the navigation marks a waiting proposal, Health lists what tagging was unsure about and Take back.
+  const ontologyMap = useOntologyMap(brainId, view === 'ontology');
+  const ontologyStatus = useOntologyStatus(
     brainId,
-    view === 'ontology' || (!!brain && ontologyReady(brain)),
+    !!brain && ontologyReady(brain),
   );
+  const ontologyChanged = () => {
+    ontologyMap.reload();
+    ontologyStatus.reload();
+  };
   // The Settle view, shown in place of Add: at one conflict (target) or its list (null).
   const [settle, setSettle] = useState<{ target: string | null } | null>(null);
   // Open again while a share waits on its sync, so leaving the page does not lose it.
@@ -417,9 +423,7 @@ export function BrainScreen({
     conflicts.open.length;
   // Marked the way Add marks what waits: a proposal to review (one that cannot be used is not one).
   const proposalWaits =
-    ontologyReady(brain) &&
-    !!ontologyMap.map?.proposal &&
-    ontologyMap.map.proposalInvalid === null;
+    ontologyReady(brain) && !!ontologyStatus.status?.proposalWaits;
 
   return (
     <div className="page brain-page">
@@ -803,7 +807,7 @@ export function BrainScreen({
               map={ontologyMap.map}
               failed={ontologyMap.failed}
               onRetry={ontologyMap.reload}
-              onChanged={ontologyMap.reload}
+              onChanged={ontologyChanged}
               onOpenPage={openPage}
               onUpdateSkills={openBrainSettings}
             />
@@ -837,8 +841,8 @@ export function BrainScreen({
                 setSettle(null);
                 choose('ontology');
               }}
-              ontology={ontologyMap.map}
-              onOntologyChanged={ontologyMap.reload}
+              ontology={ontologyStatus.status}
+              onOntologyChanged={ontologyStatus.reload}
             />
           </div>
         </div>
