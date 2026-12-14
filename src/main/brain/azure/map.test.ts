@@ -1,6 +1,11 @@
 import { readFileSync } from 'node:fs';
+import fs from 'node:fs/promises';
+import os from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { Brain } from '../../../shared/brain';
+import type { GitClient } from '../../services/GitClient';
+import { createBrainAzure } from './service';
 import type {
   AzureEnvironment,
   AzureEnvironmentResult,
@@ -528,5 +533,108 @@ describe('buildEnvironment, a file with broken Properties JSON', () => {
     ]);
     expect(built.resources[0].parts).toEqual([]);
     expect(built.resources[1].parts.length).toBeGreaterThan(0);
+  });
+});
+
+describe('the service map', () => {
+  const dirs: string[] = [];
+  afterEach(async () => {
+    await Promise.all(
+      dirs.splice(0).map((d) => fs.rm(d, { recursive: true, force: true })),
+    );
+  });
+
+  async function service(archived = false) {
+    const dir = await fs.mkdtemp(join(os.tmpdir(), 'shellie-map-'));
+    dirs.push(dir);
+    const brain = { id: 'b1', path: dir, archived } as unknown as Brain;
+    const svc = createBrainAzure({
+      brains: {
+        get: (id) => (id === 'b1' ? brain : undefined),
+        patch: async () => brain,
+      },
+      git: {} as GitClient,
+      run: async () => {
+        throw new Error('az must not run');
+      },
+      jobRunning: () => false,
+      changed: () => undefined,
+      progress: () => undefined,
+      event: () => undefined,
+    });
+    return { dir, svc };
+  }
+
+  async function write(dir: string, rel: string, text: string) {
+    await fs.mkdir(join(dir, rel, '..'), { recursive: true });
+    await fs.writeFile(join(dir, rel), text);
+  }
+
+  async function environment(
+    dir: string,
+    slug: string,
+    e: AzureEnvironment,
+    made: Made[],
+  ) {
+    const files = made.map(file);
+    await write(
+      dir,
+      `sources/azure/${slug}/overview.md`,
+      renderOverview({
+        environment: e,
+        at: '2026-12-12T09:05:59Z',
+        resources: files.map((f) => ({ res: f.res, file: f.name })),
+        result: { ...ok, name: e.name },
+      }),
+    );
+    for (const f of files)
+      await write(dir, `sources/azure/${slug}/${f.name}`, f.text);
+  }
+
+  it('gives an empty map for a brain without Azure files', async () => {
+    const { svc } = await service();
+    expect(await svc.map('b1')).toEqual({
+      environments: [],
+      pagesByResource: {},
+      resourcesByPage: {},
+    });
+  });
+
+  it('reads two environments and the wiki pages that name a resource', async () => {
+    const { dir, svc } = await service(true);
+    await environment(dir, 'dev', env, [app, vault]);
+    await environment(dir, 'prod', { ...env, name: 'Prod' }, [vault]);
+    await write(
+      dir,
+      'wiki/orders.md',
+      '---\ntitle: Orders\nlast_updated: 2026-12-01\n---\n# Orders\nSecrets live in kv-orders-dev.\n',
+    );
+    await write(dir, 'wiki/other.md', '# Other\nNothing here.\n');
+    const map = await svc.map('b1');
+    expect(map.environments.map((e) => e.slug)).toEqual(['dev', 'prod']);
+    expect(map.environments[0].resources.map((r) => r.name)).toContain(
+      'ca-orders-api',
+    );
+    expect(map.pagesByResource).toEqual({
+      'kv-orders-dev': ['wiki/orders.md'],
+    });
+    expect(map.resourcesByPage).toEqual({
+      'wiki/orders.md': ['kv-orders-dev'],
+    });
+  });
+
+  it('skips a folder that has no overview and one that is not an overview', async () => {
+    const { dir, svc } = await service();
+    await environment(dir, 'dev', env, [vault]);
+    await write(dir, 'sources/azure/stray/kv-x.md', 'text');
+    await write(dir, 'sources/azure/odd/overview.md', '# Not an overview\n');
+    expect((await svc.map('b1')).environments.map((e) => e.slug)).toEqual([
+      'dev',
+    ]);
+  });
+
+  it('throws for an unknown brain', async () => {
+    const { svc } = await service();
+    await expect(svc.map('nope')).rejects.toThrow('Unknown brain');
   });
 });

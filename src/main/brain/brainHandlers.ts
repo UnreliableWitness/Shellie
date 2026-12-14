@@ -156,6 +156,7 @@ type BrainChannels =
   | 'brain:addText'
   | 'brain:refresh'
   | 'brain:azure:status'
+  | 'brain:azure:map'
   | 'brain:azure:choices'
   | 'brain:azure:save'
   | 'brain:azure:read'
@@ -1040,6 +1041,7 @@ export function createBrainHandlers(
       return p;
     },
     'brain:azure:status': (id, askAz) => azure().status(id, askAz === true),
+    'brain:azure:map': (id) => azure().map(id),
     'brain:azure:choices': (id, subscriptionId) =>
       azure().choices(id, subscriptionId),
     'brain:azure:save': (id, config) => azure().save(id, config),
