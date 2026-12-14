@@ -205,6 +205,57 @@ describe('a propose run', () => {
     );
   });
 
+  it('is not refused for a module file that arrived by a commit during the run, which stays', async () => {
+    const h = make();
+    const error = await run(h, proposeJob(), async () => {
+      await write(PROPOSAL_FILE, proposal(1, 0));
+      await write('ontology/acme.yaml', 'module: acme\nversion: 1\n');
+      await git.run(dir, ['add', '--', 'ontology/acme.yaml']);
+      await git.run(dir, [
+        'commit',
+        '-q',
+        '-m',
+        'Brain: merge from colleagues',
+      ]);
+    });
+    expect(error).toBeNull();
+    expect(await read('ontology/acme.yaml')).toBe('module: acme\nversion: 1\n');
+  });
+
+  it('is refused for a new module file git ignores, which is left on disk', async () => {
+    await write(
+      '.gitignore',
+      `${await read('.gitignore')}ontology/ignored.yaml\n`,
+    );
+    await commitAll('Ignore a module');
+    const h = make();
+    const error = await run(h, proposeJob(), async () => {
+      await write(PROPOSAL_FILE, proposal(1, 0));
+      await write('ontology/ignored.yaml', 'module: ignored\nversion: 1\n');
+    });
+    expect(error).toBe(
+      'The ontology proposal changed ontology/ignored.yaml, which it may not; nothing was kept.',
+    );
+    expect(await read('ontology/ignored.yaml')).toBe(
+      'module: ignored\nversion: 1\n',
+    );
+    expect(await exists(PROPOSAL_FILE)).toBe(false);
+  });
+
+  it('an invalid proposal whose run changed the log other than adding to it sets the log aside', async () => {
+    const h = make();
+    const error = await run(h, proposeJob(), async () => {
+      await write(PROPOSAL_FILE, '{"format": 1');
+      await write('log.md', '# Log rewritten\n');
+    });
+    expect(error).toBe('The proposal is not valid JSON.');
+    expect(await exists(PROPOSAL_FILE)).toBe(false);
+    expect(await status()).toBe('');
+    expect(await git.run(dir, ['show', 'stash@{0}:log.md'])).toBe(
+      '# Log rewritten\n',
+    );
+  });
+
   it('with no candidate and no relation is removed, the record still stamped, nothing shown', async () => {
     const h = make();
     expect(

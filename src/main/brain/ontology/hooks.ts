@@ -146,14 +146,20 @@ type Touched = {
 };
 
 async function touchedPaths(git: Git, s: Snapshot): Promise<Touched> {
-  const created = new Set(
-    [...(await moduleFiles(s.dir))].filter((p) => !s.modules.has(p)),
+  const changed = await changedPaths(git, s.dir);
+  const changedSet = new Set(changed);
+  const tracked = new Set(
+    (await git.run(s.dir, ['ls-files', '-z', '--', 'ontology']))
+      .split('\0')
+      .filter(Boolean),
   );
-  const dirtyNow = new Set(
-    (await changedPaths(git, s.dir)).filter(
-      (p) => inScope(p) || created.has(p),
+  // A new module file that is tracked and clean came by a commit (a sync, a person's own), not from the run.
+  const created = new Set(
+    [...(await moduleFiles(s.dir))].filter(
+      (p) => !s.modules.has(p) && (changedSet.has(p) || !tracked.has(p)),
     ),
   );
+  const dirtyNow = new Set(changed.filter((p) => inScope(p) || created.has(p)));
   const touched: string[] = [...created];
   for (const p of new Set([...s.dirty.keys(), ...dirtyNow])) {
     if (created.has(p)) continue;
@@ -162,6 +168,19 @@ async function touchedPaths(git: Git, s: Snapshot): Promise<Touched> {
       touched.push(p);
   }
   return { paths: touched.sort(), dirtyNow, created };
+}
+
+/** Whether the run only added to the end of the file: its bytes now start with those before it (or HEAD's). */
+async function onlyAdded(git: Git, s: Snapshot, rel: string): Promise<boolean> {
+  const now = await readOrNull(absPath(s.dir, rel));
+  const before = s.dirty.has(rel)
+    ? (s.dirty.get(rel) ?? null)
+    : await git.run(s.dir, ['show', `HEAD:${rel}`]).then(
+        (t) => Buffer.from(t, 'utf8'),
+        () => null,
+      );
+  if (now === null) return before === null;
+  return before !== null && now.subarray(0, before.length).equals(before);
 }
 
 /** Writes the bytes back, or removes the file when there were none. */
@@ -219,9 +238,8 @@ async function restore(
           p,
         ]);
       else await fs.rm(file, { force: true });
-    } else if (t.created.has(p) && !t.dirtyNow.has(p))
-      // A module the run wrote as the last commit has it (it was deleted before): the commit is its copy.
-      await fs.rm(file, { force: true });
+    }
+    // A new module file git ignores is not in the stash: it stays where it is (the run is still refused).
   }
 }
 
@@ -358,8 +376,17 @@ export function createOntologyHooks(d: {
     }
     const read = await readProposal(s.dir);
     if (read.status === 'invalid') {
-      // Purely the agent's output, the proposal and its log line: put back with no copy kept.
-      await restore(d.git, s, touched, new Set([PROPOSAL_FILE, LOG]));
+      // The proposal is purely the agent's output: put back with no copy kept. So is the log when the run only
+      // added to it; any other change to it is set aside like the rest.
+      await restore(
+        d.git,
+        s,
+        touched,
+        new Set([
+          PROPOSAL_FILE,
+          ...((await onlyAdded(d.git, s, LOG)) ? [LOG] : []),
+        ]),
+      );
       throw new Error(read.detail);
     }
     // Nothing found to add: nothing is shown.
