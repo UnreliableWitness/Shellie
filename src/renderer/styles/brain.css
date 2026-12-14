@@ -3565,3 +3565,14 @@ button.brain-system-frame-label:hover {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+
+/* Health's ontology rows: a long page name wraps from its start in the narrow column, never spilling past both edges. */
+.brain-findings .btn {
+  height: auto;
+  min-height: 24px;
+  max-width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
