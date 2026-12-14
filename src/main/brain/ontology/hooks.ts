@@ -91,8 +91,9 @@ export async function pagesAddedSince(
 
 /**
  * What an ontology run may produce at all, and so what its checks judge and put back: a job's output paths and the
- * proposal. A change anywhere else while it runs (a person editing a module, a source, SCHEMA.md) is left as it is;
- * only a module file that was not there before the run is the run's (`newModules`).
+ * proposal. A change anywhere else while it runs (a source, SCHEMA.md) is left as it is. Under `ontology/`, a file the
+ * run created, or one that was as the last commit has it before the run and differs now, is the run's and refuses it
+ * (`runModules`); one that already had a change before the run is a person's work in progress and is not judged.
  */
 const SCOPE = [...JOB_OUTPUT, PROPOSAL_FILE];
 const inScope = (p: string) =>
@@ -113,10 +114,6 @@ async function changedPaths(git: Git, dir: string): Promise<string[]> {
     .filter((e) => e.length > 3)
     .map((e) => e.slice(3));
 }
-
-/** The paths in scope git sees changed. */
-const dirtyPaths = async (git: Git, dir: string) =>
-  (await changedPaths(git, dir)).filter(inScope);
 
 /** Every file under `ontology/`, brain-relative with forward slashes. */
 async function moduleFiles(dir: string): Promise<Set<string>> {
@@ -154,57 +151,92 @@ type Snapshot = {
   dirty: Map<string, Buffer | null>;
   /** An apply's pages, with their text then (null: there was none). */
   pages: Map<string, string | null>;
-  /** The files under `ontology/` then. */
-  modules: ReadonlySet<string>;
+  /** The files under `ontology/` then, with their bytes. */
+  modules: ReadonlyMap<string, Buffer | null>;
+  /** The files under `ontology/` that differed from the last commit then: a person's work in progress. */
+  modulesEdited: ReadonlySet<string>;
 };
+
+const underOntology = (p: string) => p.startsWith('ontology/');
 
 async function snapshot(
   git: Git,
   dir: string,
   pages: string[],
 ): Promise<Snapshot> {
+  const changed = await changedPaths(git, dir);
   const dirty = new Map<string, Buffer | null>();
-  for (const p of await dirtyPaths(git, dir))
+  for (const p of changed.filter(inScope))
     dirty.set(p, await readOrNull(absPath(dir, p)));
   const texts = new Map<string, string | null>();
   for (const p of pages)
     texts.set(p, (await readOrNull(absPath(dir, p)))?.toString('utf8') ?? null);
-  return { dir, dirty, pages: texts, modules: await moduleFiles(dir) };
+  const modules = new Map<string, Buffer | null>();
+  for (const p of await moduleFiles(dir))
+    modules.set(p, await readOrNull(absPath(dir, p)));
+  return {
+    dir,
+    dirty,
+    pages: texts,
+    modules,
+    modulesEdited: new Set(changed.filter(underOntology)),
+  };
 }
 
 /**
- * What the run changed: the paths in scope it wrote, deleted or created and the module files it created (sorted),
- * the latter also in `created`; `dirtyNow` holds those of them that differ from HEAD now.
+ * What the run changed: the paths in scope it wrote, deleted or created and the module files that are the run's
+ * (sorted); `dirtyNow` holds those of them that differ from HEAD now.
  */
 type Touched = {
   paths: string[];
   dirtyNow: ReadonlySet<string>;
-  created: ReadonlySet<string>;
 };
 
-async function touchedPaths(git: Git, s: Snapshot): Promise<Touched> {
-  const changed = await changedPaths(git, s.dir);
-  const changedSet = new Set(changed);
+/**
+ * The files under `ontology/` the run wrote: one it created (unless it is tracked and clean: it came by a commit), or
+ * one that was as the last commit had it before the run and differs from HEAD now (changed or removed). A file that
+ * already had a change before the run is a person's work in progress: never the run's.
+ */
+async function runModules(
+  git: Git,
+  s: Snapshot,
+  changed: ReadonlySet<string>,
+): Promise<string[]> {
   const tracked = new Set(
     (await git.run(s.dir, ['ls-files', '-z', '--', 'ontology']))
       .split('\0')
       .filter(Boolean),
   );
-  // A new module file that is tracked and clean came by a commit (a sync, a person's own), not from the run.
-  const created = new Set(
-    [...(await moduleFiles(s.dir))].filter(
-      (p) => !s.modules.has(p) && (changedSet.has(p) || !tracked.has(p)),
-    ),
-  );
-  const dirtyNow = new Set(changed.filter((p) => inScope(p) || created.has(p)));
-  const touched: string[] = [...created];
+  const out: string[] = [];
+  for (const p of new Set([
+    ...(await moduleFiles(s.dir)),
+    ...s.modules.keys(),
+  ])) {
+    if (s.modulesEdited.has(p)) continue;
+    if (!s.modules.has(p)) {
+      if (changed.has(p) || !tracked.has(p)) out.push(p);
+    } else if (
+      changed.has(p) &&
+      !same(s.modules.get(p) ?? null, await readOrNull(absPath(s.dir, p)))
+    )
+      out.push(p);
+  }
+  return out;
+}
+
+async function touchedPaths(git: Git, s: Snapshot): Promise<Touched> {
+  const changed = await changedPaths(git, s.dir);
+  const changedSet = new Set(changed);
+  const modules = new Set(await runModules(git, s, changedSet));
+  const dirtyNow = new Set(changed.filter((p) => inScope(p) || modules.has(p)));
+  const touched: string[] = [...modules];
   for (const p of new Set([...s.dirty.keys(), ...dirtyNow])) {
-    if (created.has(p)) continue;
+    if (modules.has(p)) continue;
     if (!s.dirty.has(p)) touched.push(p);
     else if (!same(s.dirty.get(p) ?? null, await readOrNull(absPath(s.dir, p))))
       touched.push(p);
   }
-  return { paths: touched.sort(), dirtyNow, created };
+  return { paths: touched.sort(), dirtyNow };
 }
 
 /** Writes the bytes back, or removes the file when there were none. */

@@ -46,13 +46,17 @@ const status = async () =>
 const stashes = async () =>
   (await git.run(dir, ['stash', 'list'])).split('\n').filter(Boolean);
 
-/** A person's edits made while a run goes: a module of their own, and a source, one of them already edited before. */
+/**
+ * A person's edits made while a run goes: a module of their own already being edited before the run (work in
+ * progress, which a run never judges), and a source.
+ */
 const handEdits = {
   before: async () => {
     await write('sources/note.md', 'committed\n');
     await write('ontology/own.yaml', 'module: own\nversion: 1\n');
     await commitAll('Brain: add source sources/note.md');
     await write('sources/note.md', 'edited by hand before the run\n');
+    await write('ontology/own.yaml', 'module: own\nversion: 1\n# wip\n');
   },
   during: async () => {
     await write('ontology/own.yaml', 'module: own\nversion: 2\n');
@@ -212,6 +216,67 @@ describe('a propose run', () => {
     expect(await git.run(dir, ['show', 'stash@{0}^3:ontology/acme.yaml'])).toBe(
       'module: acme\nversion: 1\n',
     );
+  });
+
+  describe('and the brain’s existing module', () => {
+    const OWN = 'module: own\nversion: 1\n';
+    beforeEach(async () => {
+      await write('ontology/own.yaml', OWN);
+      await commitAll('Brain: ontology accepted');
+    });
+
+    it('is refused when it changed a module that was clean before: set aside, put back', async () => {
+      const error = await run(make(), proposeJob(), async () => {
+        await write(PROPOSAL_FILE, proposal(1, 0));
+        await write('ontology/own.yaml', `${OWN}types: {}\n`);
+      });
+      expect(error).toBe(
+        'The ontology proposal changed ontology/own.yaml, which it may not; nothing was kept.',
+      );
+      expect(await read('ontology/own.yaml')).toBe(OWN);
+      expect(await status()).toBe('');
+      expect(await git.run(dir, ['show', 'stash@{0}:ontology/own.yaml'])).toBe(
+        `${OWN}types: {}\n`,
+      );
+    });
+
+    it('is refused when it removed a module that was clean before: put back', async () => {
+      const error = await run(make(), applyJob(['wiki/a.md']), () =>
+        fs.rm(path.join(dir, 'ontology', 'own.yaml')),
+      );
+      expect(error).toBe(
+        'The ontology run changed ontology/own.yaml, which was not in its list; nothing was kept.',
+      );
+      expect(await read('ontology/own.yaml')).toBe(OWN);
+      expect(await status()).toBe('');
+    });
+
+    it('leaves a module that was already being edited before the run alone, whatever happens to it', async () => {
+      await write('ontology/own.yaml', `${OWN}# wip\n`);
+      const error = await run(make(), proposeJob(), async () => {
+        await write(PROPOSAL_FILE, proposal(1, 0));
+        await write('ontology/own.yaml', `${OWN}# wip, more\n`);
+      });
+      expect(error).toBeNull();
+      expect(await read('ontology/own.yaml')).toBe(`${OWN}# wip, more\n`);
+      expect(await headFiles()).toEqual([PROPOSAL_FILE, RECORD_FILE]);
+    });
+
+    it('is not refused for a module change that arrived by a commit during the run', async () => {
+      const error = await run(make(), proposeJob(), async () => {
+        await write(PROPOSAL_FILE, proposal(1, 0));
+        await write('ontology/own.yaml', `${OWN}types: {}\n`);
+        await git.run(dir, ['add', '--', 'ontology/own.yaml']);
+        await git.run(dir, [
+          'commit',
+          '-q',
+          '-m',
+          'Brain: merge from colleagues',
+        ]);
+      });
+      expect(error).toBeNull();
+      expect(await read('ontology/own.yaml')).toBe(`${OWN}types: {}\n`);
+    });
   });
 
   it('is not refused for a module file that arrived by a commit during the run, which stays', async () => {
