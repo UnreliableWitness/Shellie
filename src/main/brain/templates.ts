@@ -466,26 +466,32 @@ version: 1
 types:
   account:
     kind: page
+    icon: house
     description: "Who the customer is, roles, contracts in outline."
     file: account
   subject:
     kind: page
+    icon: document
     description: "A subject of the project that fits no other type: its mission, who is on board, how the work runs."
     file: subject-*
   scope:
     kind: page
+    icon: target
     description: "What was agreed to deliver. The only place rates and prices may appear."
     file: scope-*
   component:
     kind: page
+    icon: cube
     description: "One part of the system."
     file: component-*
   decision:
     kind: page
+    icon: shield-check
     description: "One decision, its context and who (by role) took it."
     file: decision-*
   meeting:
     kind: page
+    icon: people
     description: "Decisions, actions and open questions from one meeting."
     file: meeting-*
   lesson:
@@ -502,6 +508,7 @@ types:
     file: digests/*
   action:
     kind: record
+    icon: check-square
     description: "Something somebody is to do."
     list: actions
     fields:
@@ -509,6 +516,7 @@ types:
       status: { values: [open, done] }
   risk:
     kind: record
+    icon: warning
     description: "Something that may go wrong."
     list: risks
     fields:
@@ -516,6 +524,7 @@ types:
       status: { values: [open, closed] }
   question:
     kind: record
+    icon: question
     description: "Something nobody has answered yet."
     list: questions
     fields:
@@ -523,6 +532,7 @@ types:
       status: { values: [open, answered] }
   request:
     kind: record
+    icon: speech
     description: "Something somebody asked for, whether the source calls it a requirement, a feature request, a change request or a wish."
     list: requests
     fields:

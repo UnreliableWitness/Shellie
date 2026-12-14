@@ -329,6 +329,28 @@ describe('the core module', () => {
     });
   });
 
+  it('gives the core types the mock’s icons, and lesson, glossary and digest none', () => {
+    expect(
+      Object.fromEntries(
+        Object.entries(core.types).map(([n, t]) => [n, t.icon]),
+      ),
+    ).toEqual({
+      account: 'house',
+      subject: 'document',
+      scope: 'target',
+      component: 'cube',
+      decision: 'shield-check',
+      meeting: 'people',
+      lesson: undefined,
+      glossary: undefined,
+      digest: undefined,
+      action: 'check-square',
+      risk: 'warning',
+      question: 'question',
+      request: 'speech',
+    });
+  });
+
   it('declares the record types with their lists and statuses, requiring only text', () => {
     expect(
       Object.fromEntries(typesOf('record').map(([n, t]) => [n, t.list])),

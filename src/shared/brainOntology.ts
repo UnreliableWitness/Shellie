@@ -21,6 +21,8 @@ const FieldSchema = z.strictObject({
 const TypeSchema = z.strictObject({
   kind: z.enum(['page', 'record']),
   description: z.string(),
+  /** The icon its card shows on the Ontology tab: one of Shellie's icon names; any other name gets its family's. */
+  icon: z.string().optional(),
   file: z.string().optional(),
   list: z.string().optional(),
   in: z.array(z.string()).optional(),

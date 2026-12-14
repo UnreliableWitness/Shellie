@@ -82,9 +82,9 @@ export function OntologyDetails({
       title = k.name;
       kind = subject.inside ? 'where this brain holds them' : kindWords(k);
       where = moduleFile(k);
-      facts =
-        k.description +
-        (!subject.inside && rel.length ? `  ·  ${rel.join('  ·  ')}` : '');
+      facts = [k.description.trim(), ...(subject.inside ? [] : rel)]
+        .filter(Boolean)
+        .join('  ·  ');
       if (k.proposed)
         links = k.examples.length
           ? `Shellie found: ${k.examples.map((e) => `"${e.text}"`).join(' · ')}`
@@ -120,7 +120,7 @@ export function OntologyDetails({
           <span className="brain-system-strip-kind">{kind}</span>
         </h3>
         <div className="brain-system-strip-where">{where}</div>
-        <div className="brain-system-strip-facts">{facts}</div>
+        {facts && <div className="brain-system-strip-facts">{facts}</div>}
         <div
           className={`brain-ontology-strip-links${missing ? ' is-missing' : ''}`}
         >

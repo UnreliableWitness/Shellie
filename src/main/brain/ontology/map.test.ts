@@ -86,6 +86,7 @@ describe('buildOntologyMap', () => {
       missing: 0,
       examples: [],
       sameAs: null,
+      icon: null,
     });
     expect(by('component')).toMatchObject({
       module: 'acme',
@@ -211,6 +212,7 @@ questions:
           name: 'risk',
           kind: 'record',
           description: 'A risk.',
+          icon: 'warning',
           count: 4,
           pages: ['wiki/meeting-a.md'],
           examples: [{ page: 'wiki/meeting-a.md', text: 'Risk: slow' }],
@@ -260,10 +262,40 @@ questions:
       pages: 1,
       sameAs: 'finding',
       examples: [{ page: 'wiki/meeting-a.md', text: 'Risk: slow' }],
+      icon: 'warning',
     });
     expect(m.lines.filter((l) => l.proposed)).toEqual([
       { name: 'threatens', from: 'risk', to: 'component', proposed: true },
     ]);
+  });
+
+  it('a type carries its icon name, an unknown one too and without a problem; none gives null', async () => {
+    const text = CORE.replace(
+      'meeting: { kind: page, description: A meeting., file: meeting-* }',
+      'meeting: { kind: page, icon: people, description: A meeting., file: meeting-* }',
+    ).replace(
+      'account: { kind: page, description: An account., file: account-* }',
+      'account: { kind: page, icon: no-such-icon, description: An account., file: account-* }',
+    );
+    for (const [name, t] of Object.entries({ core: text, acme: OWN }))
+      await fs.writeFile(path.join(dir, 'ontology', `${name}.yaml`), t);
+    const { ontology, problems } = await loadOntology(dir);
+    expect(problems).toEqual([]);
+    const m = buildOntologyMap(
+      ontology,
+      validateOntology(ontology, problems, PAGES()),
+      PAGES(),
+      null,
+    );
+    const icon = (n: string) => m.kinds.find((k) => k.name === n)?.icon;
+    expect(icon('meeting')).toBe('people');
+    expect(icon('account')).toBe('no-such-icon');
+    expect(icon('component')).toBeNull();
+    expect(
+      validateOntology(ontology, problems, PAGES()).issues.filter((i) =>
+        i.page.startsWith('ontology/'),
+      ),
+    ).toEqual([]);
   });
 
   it('no proposal gives proposal null', async () => {

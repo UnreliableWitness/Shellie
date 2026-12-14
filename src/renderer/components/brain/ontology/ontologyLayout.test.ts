@@ -153,6 +153,7 @@ function checkGeometry(l: MapLayout) {
           `${a.id} overlaps ${b.id}`,
         ).toBe(true);
   const runs: { y: number; x0: number; x1: number; arrow: string }[] = [];
+  const stems: { x: number; y0: number; y1: number; arrow: string }[] = [];
   for (const a of l.arrows) {
     const [fromId, toId] = a.key.split('|');
     const from = card(l, fromId);
@@ -179,8 +180,23 @@ function checkGeometry(l: MapLayout) {
           x1: Math.max(p[0], q[0]),
           arrow: a.key,
         });
+      if (p[0] === q[0] && p[1] !== q[1])
+        stems.push({
+          x: p[0],
+          y0: Math.min(p[1], q[1]),
+          y1: Math.max(p[1], q[1]),
+          arrow: a.key,
+        });
     }
   }
+  // No two arrows share a stretch of a vertical line: that would draw a connection that does not exist.
+  for (const a of stems)
+    for (const b of stems)
+      if (a.arrow !== b.arrow && a.x === b.x)
+        expect(
+          a.y1 <= b.y0 || b.y1 <= a.y0,
+          `${a.arrow} and ${b.arrow} overlap at x ${a.x}`,
+        ).toBe(true);
   // Two arrows never run on top of one another.
   for (const a of runs)
     for (const b of runs)
@@ -335,6 +351,24 @@ describe('layoutOntology, the map of kinds', () => {
         checkGeometry(
           layoutOntology(random(seed), { inside: null }, null, null, {}, width),
         );
+  });
+
+  it('keeps a bottom stub of one row off a top stub of the next in the same column', () => {
+    const m: OntologyMap = {
+      kinds: [
+        ...Array.from({ length: 6 }, (_, i) => kind(`P${i}`)),
+        ...Array.from({ length: 6 }, (_, i) =>
+          kind(`R${i}`, { kind: 'record' }),
+        ),
+      ],
+      lines: [line('a', 'P2', 'R4'), line('b', 'P0', 'R2')],
+      questions: [],
+      proposal: null,
+      hiddenCoreKinds: [],
+    };
+    checkGeometry(layoutOntology(m, { inside: null }, null, null, {}));
+    m.lines = [line('a', 'R4', 'P2'), line('b', 'R2', 'P0')];
+    checkGeometry(layoutOntology(m, { inside: null }, null, null, {}));
   });
 
   it('wraps page kinds to further rows of six and keeps every card in its frame', () => {

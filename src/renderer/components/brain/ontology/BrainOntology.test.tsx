@@ -97,6 +97,17 @@ describe('BrainOntology', () => {
     expect(missing).toHaveClass('is-missing');
   });
 
+  it('a kind without a description starts its facts with its relations, not a separator', async () => {
+    const m = sample();
+    m.kinds.find((k) => k.name === 'decision')!.description = '';
+    setup(m);
+    await userEvent.click(card('decision'));
+    const facts = details().querySelector('.brain-system-strip-facts');
+    expect(facts?.textContent).toMatch(
+      /^decided in meeting {2}· {2}about component/,
+    );
+  });
+
   it('a second click on a selected kind goes inside; the trail and Back one level return', async () => {
     setup();
     await userEvent.click(card('decision'));
@@ -166,7 +177,16 @@ describe('BrainOntology', () => {
     expect(props.onUpdateSkills).toHaveBeenCalled();
   });
 
-  it('says when the map could not be read, and while it loads', () => {
+  it('says while the map loads', async () => {
+    setup(null);
+    expect(await screen.findByText('Reading…')).toBeInTheDocument();
+    expect(screen.queryByText(/PAGES · CORE/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('The Ontology map could not be read.'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('says when the map could not be read', () => {
     setup(null, { failed: true });
     expect(
       screen.getByText('The Ontology map could not be read.'),

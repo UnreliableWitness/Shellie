@@ -17,6 +17,7 @@ export function kind(
     own: false,
     proposed: false,
     description: `What a ${name} is.`,
+    icon: null,
     count: 1,
     pages: 1,
     missing: 0,
@@ -42,11 +43,12 @@ export const own = (name: string, over: Partial<OntologyKind> = {}) =>
 export function sample(): OntologyMap {
   return {
     kinds: [
-      kind('account'),
-      kind('subject'),
-      kind('scope'),
-      kind('component', { count: 5, pages: 5 }),
+      kind('account', { icon: 'house' }),
+      kind('subject', { icon: 'document' }),
+      kind('scope', { icon: 'target' }),
+      kind('component', { icon: 'cube', count: 5, pages: 5 }),
       kind('decision', {
+        icon: 'shield-check',
         count: 8,
         pages: 8,
         inside: [
@@ -64,19 +66,32 @@ export function sample(): OntologyMap {
           },
         ],
       }),
-      kind('meeting', { count: 4, pages: 4 }),
-      kind('action', { kind: 'record', count: 9, pages: 4, missing: 2 }),
+      kind('meeting', { icon: 'people', count: 4, pages: 4 }),
+      kind('action', {
+        icon: 'check-square',
+        kind: 'record',
+        count: 9,
+        pages: 4,
+        missing: 2,
+      }),
       kind('risk', {
+        icon: 'warning',
         kind: 'record',
         count: 4,
         pages: 3,
         missing: 1,
         issues: ['1 has no owner'],
       }),
-      kind('question', { kind: 'record', count: 7, pages: 4 }),
-      kind('request', { kind: 'record', count: 5, pages: 3 }),
-      own('gap', { count: 6, pages: 2 }),
+      kind('question', {
+        icon: 'question',
+        kind: 'record',
+        count: 7,
+        pages: 4,
+      }),
+      kind('request', { icon: 'speech', kind: 'record', count: 5, pages: 3 }),
+      own('gap', { icon: 'dashed-square', count: 6, pages: 2 }),
       own('mapping', {
+        icon: 'arrows',
         count: 23,
         pages: 3,
         missing: 3,
@@ -97,7 +112,7 @@ export function sample(): OntologyMap {
           },
         ],
       }),
-      own('field', { count: 58, pages: 4, missing: 9 }),
+      own('field', { icon: 'rows', count: 58, pages: 4, missing: 9 }),
     ],
     lines: [
       line('decidedIn', 'decision', 'meeting'),

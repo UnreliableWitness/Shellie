@@ -358,7 +358,9 @@ function placeKinds(
   const gutterX = (g: number, track: number) =>
     gutterLeft[g] + TRACK + track * TRACK;
 
-  // Ports: spread along an edge, ordered by where the arrow goes next.
+  // Ports: spread along an edge, ordered by where the arrow goes next. The bottom edge of a card and the top edge
+  // of the card below it in the same column share one list: their stubs meet in the gap between the rows, and on
+  // one x they would draw a connection that does not exist.
   const ports = new Map<
     string,
     { p: Plan; end: 's' | 't'; toward: number }[]
@@ -369,7 +371,7 @@ function placeKinds(
     const next = (to: Cell) =>
       p.gutter !== null ? gutterX(p.gutter, p.track) : centre(to);
     const add = (c: Cell, edge: string, end: 's' | 't', toward: number) => {
-      const k = `${c.kind.name}|${edge}`;
+      const k = `${c.col}|${edge === 'bottom' ? c.row : c.row - 1}`;
       ports.set(k, [...(ports.get(k) ?? []), { p, end, toward }]);
     };
     const self = p.s === p.t;

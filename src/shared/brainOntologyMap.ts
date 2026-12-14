@@ -8,6 +8,8 @@ export type OntologyKind = {
   own: boolean;
   proposed: boolean;
   description: string;
+  /** The module's icon name for it, null when it gives none; an unknown name draws as none. */
+  icon: string | null;
   /** Instances in the brain: pages for a page kind, items for a record kind. */
   count: number;
   /** Pages that hold them. */
