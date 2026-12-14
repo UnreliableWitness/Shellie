@@ -1,0 +1,154 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { parse } from 'yaml';
+import { readTextIfExists } from '../../fsRetry';
+import {
+  ModuleSchema,
+  OWNED_KEYS,
+  type Ontology,
+  type OntologyModule,
+} from '../../../shared/brainOntology';
+
+export type OntologyProblem = { file: string; detail: string };
+
+const WORDS = new Set(['page', 'record', 'any', 'text']);
+
+/** A `file` pattern on the page's path under `wiki/` without `.md`; `*` is any run without `/`. */
+export function filePattern(pattern: string): (wikiRel: string) => boolean {
+  const source = pattern
+    .split('*')
+    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+    .join('[^/]*');
+  const re = new RegExp(`^${source}$`);
+  return (wikiRel) => re.test(wikiRel);
+}
+
+/** The type a page has: its `type:` when that names a type, else the type with the longest matching `file` pattern. */
+export function typeOfPage(
+  o: Ontology,
+  page: { path: string; type: string | null },
+): string | null {
+  if (page.type !== null) return page.type in o.types ? page.type : null;
+  const rel = page.path.replace(/^wiki\//, '').replace(/\.md$/, '');
+  let best: { name: string; length: number } | null = null;
+  for (const t of Object.values(o.types)) {
+    if (t.kind !== 'page' || t.file === undefined) continue;
+    if (!filePattern(t.file)(rel)) continue;
+    if (best === null || t.file.length > best.length)
+      best = { name: t.name, length: t.file.length };
+  }
+  return best?.name ?? null;
+}
+
+async function ontologyFiles(brainDir: string): Promise<string[]> {
+  try {
+    const entries = await fs.readdir(path.join(brainDir, 'ontology'), {
+      withFileTypes: true,
+    });
+    return entries
+      .filter((e) => e.isFile() && e.name.endsWith('.yaml'))
+      .map((e) => e.name)
+      .sort();
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw e;
+  }
+}
+
+async function readModule(
+  brainDir: string,
+  file: string,
+): Promise<{ module: OntologyModule } | { problem: string }> {
+  const text = await readTextIfExists(path.join(brainDir, file));
+  if (text === null) return { problem: 'The file could not be read.' };
+  let raw: unknown;
+  try {
+    raw = parse(text);
+  } catch {
+    return { problem: 'The file is not valid YAML.' };
+  }
+  const parsed = ModuleSchema.safeParse(raw);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const where = issue.path.length > 0 ? ` at ${issue.path.join('.')}` : '';
+    return { problem: `The module has the wrong shape${where}.` };
+  }
+  return { module: parsed.data };
+}
+
+/** Reads every `ontology/*.yaml` of a brain into one ontology; what does not fit is a problem, not an exception. */
+export async function loadOntology(
+  brainDir: string,
+): Promise<{ ontology: Ontology; problems: OntologyProblem[] }> {
+  const ontology: Ontology = {
+    modules: [],
+    types: {},
+    relations: {},
+    questions: [],
+  };
+  const problems: OntologyProblem[] = [];
+  const refs: { file: string; names: string[]; what: string }[] = [];
+
+  for (const name of await ontologyFiles(brainDir)) {
+    const file = `ontology/${name}`;
+    const problem = (detail: string) => problems.push({ file, detail });
+    const read = await readModule(brainDir, file);
+    if ('problem' in read) {
+      problem(read.problem);
+      continue;
+    }
+    const m = read.module;
+    const stem = name.slice(0, -'.yaml'.length);
+    if (m.module !== stem) {
+      problem(`The module is called "${m.module}" but its file is "${stem}".`);
+      continue;
+    }
+    ontology.modules.push({ name: m.module, version: m.version, file });
+
+    for (const [tName, t] of Object.entries(m.types)) {
+      if (tName in ontology.types) {
+        problem(
+          `The type "${tName}" is already defined in ${ontology.types[tName].module}.`,
+        );
+        continue;
+      }
+      if (t.kind === 'record' && t.list === undefined) {
+        problem(`The record type "${tName}" has no list.`);
+        continue;
+      }
+      if (
+        t.list !== undefined &&
+        (OWNED_KEYS as readonly string[]).includes(t.list)
+      ) {
+        problem(`The list "${t.list}" of "${tName}" is a key Shellie owns.`);
+        continue;
+      }
+      ontology.types[tName] = { ...t, name: tName, module: m.module };
+      if (t.in) refs.push({ file, names: t.in, what: `"in" of "${tName}"` });
+    }
+    for (const [rName, r] of Object.entries(m.relations)) {
+      if (rName in ontology.relations) {
+        problem(
+          `The relation "${rName}" is already defined in ${ontology.relations[rName].module}.`,
+        );
+        continue;
+      }
+      ontology.relations[rName] = { ...r, name: rName, module: m.module };
+      for (const end of [r.from, r.to])
+        if (Array.isArray(end))
+          refs.push({ file, names: end, what: `relation "${rName}"` });
+    }
+    for (const q of m.questions ?? [])
+      ontology.questions.push({ ...q, module: m.module });
+  }
+
+  // Modules may use each other's types, so unknown names are judged once every module is in.
+  for (const ref of refs)
+    for (const n of ref.names)
+      if (!(n in ontology.types) && !WORDS.has(n))
+        problems.push({
+          file: ref.file,
+          detail: `The ${ref.what} names the unknown type "${n}".`,
+        });
+  return { ontology, problems };
+}

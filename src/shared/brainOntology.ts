@@ -1,0 +1,72 @@
+import { z } from 'zod';
+
+/** Front matter keys Shellie owns; a module never declares them and no record list may use one. */
+export const OWNED_KEYS = [
+  'title',
+  'summary',
+  'sources',
+  'last_updated',
+  'confidence',
+  'verified',
+  'type',
+] as const;
+
+const EndpointWord = z.enum(['page', 'record', 'any']);
+
+const FieldSchema = z.object({
+  required: z.boolean().optional(),
+  values: z.array(z.string()).optional(),
+});
+
+const TypeSchema = z.object({
+  kind: z.enum(['page', 'record']),
+  description: z.string(),
+  file: z.string().optional(),
+  list: z.string().optional(),
+  in: z.array(z.string()).optional(),
+  fields: z.record(z.string(), FieldSchema).optional(),
+  required: z.array(z.string()).optional(),
+  incoming: z.array(z.string()).optional(),
+});
+
+const RelationSchema = z.object({
+  from: z.union([z.array(z.string()), EndpointWord]),
+  to: z.union([z.array(z.string()), EndpointWord, z.literal('text')]),
+  cardinality: z.enum(['one', 'many']).optional(),
+});
+
+/** A question a module asks of the brain: instances of `type` that miss a relation, or are not the target of one. */
+export const QuestionRuleSchema = z.union([
+  z.object({ type: z.string(), missing: z.string() }),
+  z.object({ type: z.string(), incoming: z.string() }),
+]);
+export type QuestionRule = z.infer<typeof QuestionRuleSchema>;
+
+/** One `ontology/<name>.yaml` file. */
+export const ModuleSchema = z.object({
+  module: z.string().min(1),
+  version: z.number().int().min(1),
+  types: z.record(z.string(), TypeSchema).default({}),
+  relations: z.record(z.string(), RelationSchema).default({}),
+  questions: z
+    .array(z.object({ text: z.string(), rule: QuestionRuleSchema }))
+    .optional(),
+});
+export type OntologyModule = z.infer<typeof ModuleSchema>;
+
+export type OntologyType = z.infer<typeof TypeSchema> & {
+  name: string;
+  module: string;
+};
+export type OntologyRelation = z.infer<typeof RelationSchema> & {
+  name: string;
+  module: string;
+};
+
+/** Every module of a brain merged: a name is defined in exactly one module. */
+export type Ontology = {
+  modules: { name: string; version: number; file: string }[];
+  types: Record<string, OntologyType>;
+  relations: Record<string, OntologyRelation>;
+  questions: { text: string; rule: QuestionRule; module: string }[];
+};
