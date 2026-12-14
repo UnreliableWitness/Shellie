@@ -58,9 +58,26 @@ const has = (obj: object, key: string): boolean => Object.hasOwn(obj, key);
 function present(v: unknown): boolean {
   if (v === undefined || v === null) return false;
   if (typeof v === 'string') return v.trim() !== '';
-  if (Array.isArray(v)) return v.some(present);
+  // One level only: a self-referencing anchor in the YAML makes a circular value.
+  if (Array.isArray(v))
+    return v.some(
+      (x) =>
+        x !== undefined &&
+        x !== null &&
+        (typeof x !== 'string' || x.trim() !== ''),
+    );
   return true;
 }
+
+/** A front matter value by its own key, so a name such as `toString` is not found on the prototype. */
+const get = (data: Record<string, unknown>, key: string): unknown =>
+  has(data, key) ? data[key] : undefined;
+
+/** A value for a message: the text itself, else its kind. */
+const show = (v: unknown): string =>
+  typeof v === 'string'
+    ? JSON.stringify(v)
+    : `a ${Array.isArray(v) ? 'list' : typeof v}`;
 
 /** A relation's values as written (one text or a list of texts), or null when it is anything else. */
 function relationValues(v: unknown): string[] | null {
@@ -87,9 +104,14 @@ export function validateOntology(
   const lists: RecordList[] = [];
   const recordTypes = Object.values(o.types).filter((t) => t.kind === 'record');
 
-  const issue = (inst: Instance | null, page: string, detail: string) => {
-    if (inst) inst.bad = true;
-    issues.push({ page, record: inst?.label ?? null, detail });
+  const issue = (
+    inst: Instance,
+    page: string,
+    detail: string,
+    record: string | null = inst.label,
+  ) => {
+    inst.bad = true;
+    issues.push({ page, record, detail });
   };
 
   // Pass 1: every instance and its address, so a relation can be resolved whatever the page order.
@@ -131,25 +153,23 @@ export function validateOntology(
       const own: RecordList = { type: t.name, list, page, items: [] };
       lists.push(own);
       if (!Array.isArray(raw)) {
-        issues.push({
-          page: page.path,
-          record: null,
-          detail: `The list "${list}" is not a list of records.`,
-        });
+        issue(inst, page.path, `The list "${list}" is not a list of records.`);
         continue;
       }
       raw.forEach((item, index) => {
         if (!isMapping(item)) {
-          issues.push({
-            page: page.path,
-            record: `${list}[${index}]`,
-            detail: `The entry of "${list}" is not a record.`,
-          });
+          issue(
+            inst,
+            page.path,
+            `The entry of "${list}" is not a record.`,
+            `${list}[${index}]`,
+          );
           return;
         }
         own.items.push({ index, item });
-        const id = typeof item.id === 'string' ? item.id.trim() : '';
         const position = `${list}[${index}]`;
+        const idBad = has(item, 'id') && typeof item.id !== 'string';
+        const id = typeof item.id === 'string' ? item.id.trim() : '';
         const rec: Instance = {
           address: `${page.path}#${id || position}`,
           page,
@@ -160,6 +180,12 @@ export function validateOntology(
           bad: false,
         };
         instances.push(rec);
+        if (idBad)
+          issue(
+            rec,
+            page.path,
+            `The id of a record in "${list}" must be text.`,
+          );
         if (id === '') return;
         if (ids.has(id)) {
           issue(
@@ -178,16 +204,8 @@ export function validateOntology(
   const relationsOf = (data: Record<string, unknown>) =>
     Object.keys(data).filter((k) => has(o.relations, k));
 
-  // Which instances each relation points at, for `incoming`.
+  // Which instances each relation points at, from values that passed the relation's own check.
   const targeted = new Map<string, Set<string>>();
-  for (const inst of instances)
-    for (const key of relationsOf(inst.data)) {
-      const values = relationValues(inst.data[key]);
-      if (!values) continue;
-      let set = targeted.get(key);
-      if (!set) targeted.set(key, (set = new Set()));
-      for (const v of values) set.add(v);
-    }
 
   const endpointAllows = (
     end: OntologyRelation['from'] | OntologyRelation['to'],
@@ -209,7 +227,7 @@ export function validateOntology(
   const checkRelation = (inst: Instance, name: string) => {
     const rel = o.relations[name];
     const where = inst.page.path;
-    const raw = inst.data[name];
+    const raw = get(inst.data, name);
     const values = relationValues(raw);
     if (values === null) {
       issue(
@@ -220,7 +238,8 @@ export function validateOntology(
       return;
     }
     if (values.length === 0) return;
-    if (!endpointAllows(rel.from, inst))
+    const fromOk = endpointAllows(rel.from, inst);
+    if (!fromOk)
       issue(
         inst,
         where,
@@ -241,7 +260,13 @@ export function validateOntology(
           where,
           `The relation "${name}" points at "${v}", which does not exist.`,
         );
-      } else if (!endpointAllows(rel.to, target)) {
+      } else if (endpointAllows(rel.to, target)) {
+        if (fromOk) {
+          let set = targeted.get(name);
+          if (!set) targeted.set(name, (set = new Set()));
+          set.add(target.address);
+        }
+      } else {
         issue(
           inst,
           where,
@@ -255,13 +280,15 @@ export function validateOntology(
   const incomingFailing = (inst: Instance, relation: string): boolean =>
     !targeted.get(relation)?.has(inst.address);
 
+  for (const inst of instances)
+    for (const key of relationsOf(inst.data)) checkRelation(inst, key);
+
   for (const inst of instances) {
     const where = inst.page.path;
-    for (const key of relationsOf(inst.data)) checkRelation(inst, key);
     if (inst.type === null) continue;
     const t = o.types[inst.type];
     for (const [field, spec] of Object.entries(t.fields ?? {})) {
-      const value = inst.data[field];
+      const value = get(inst.data, field);
       if (!present(value)) {
         if (spec.required)
           issue(
@@ -278,14 +305,14 @@ export function validateOntology(
         issue(
           inst,
           where,
-          `The field "${field}" is ${JSON.stringify(value)}, which is not one of ${spec.values.join(', ')}.`,
+          `The field "${field}" is ${show(value)}, which is not one of ${spec.values.join(', ')}.`,
         );
     }
     for (const name of t.required ?? []) {
       // An entry naming neither a field nor a relation is a problem on the module file, not here.
       if (!has(t.fields ?? {}, name) && !has(o.relations, name)) continue;
       if (t.fields && has(t.fields, name) && t.fields[name].required) continue;
-      if (!present(inst.data[name]))
+      if (!present(get(inst.data, name)))
         issue(
           inst,
           where,
@@ -309,11 +336,11 @@ export function validateOntology(
     if (!t.in) continue;
     const page = pageByPath.get(l.page.path) as Instance;
     if (page.type === null || !t.in.includes(page.type))
-      issues.push({
-        page: l.page.path,
-        record: null,
-        detail: `The list "${l.list}" (${t.name}) is not allowed on a page ${describe(page)}.`,
-      });
+      issue(
+        page,
+        l.page.path,
+        `The list "${l.list}" (${t.name}) is not allowed on a page ${describe(page)}.`,
+      );
   }
 
   // Counts.
@@ -346,7 +373,7 @@ export function validateOntology(
     const of = instances.filter((i) => i.type === q.rule.type);
     const failing = of.filter((i) =>
       'missing' in q.rule
-        ? !present(i.data[q.rule.missing])
+        ? !present(get(i.data, q.rule.missing))
         : incomingFailing(i, q.rule.incoming),
     );
     answers[key] = { total: of.length, failing: failing.map((i) => i.address) };

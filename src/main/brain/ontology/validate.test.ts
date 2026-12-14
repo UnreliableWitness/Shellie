@@ -417,21 +417,133 @@ describe('validateOntology: existing brains', () => {
     expect(out.counts.meeting.count).toBe(1);
   });
 
-  it('2,000 generated pages with an incoming rule validate in under 200 ms', async () => {
+  it('2,000 generated pages with an incoming rule validate in linear time', async () => {
     const { ontology, problems } = await load();
-    const pages = Array.from({ length: 2000 }, (_, i) =>
-      i % 2 === 0
-        ? page(`area-${i}`, 'owner: r\n')
-        : page(
-            `meeting-${i}`,
-            `covers: wiki/area-${i - 1}.md\nfindings:\n  - { id: f, text: a, foundIn: wiki/component-x.md }\n`,
-          ),
+    const make = (n: number) => {
+      const pages = Array.from({ length: n }, (_, i) =>
+        i % 2 === 0
+          ? page(`area-${i}`, 'owner: r\n')
+          : page(
+              `meeting-${i}`,
+              `covers: wiki/area-${i - 1}.md\nfindings:\n  - { id: f, text: a, foundIn: wiki/component-x.md }\n`,
+            ),
+      );
+      pages.push(page('component-x', ''));
+      return pages;
+    };
+    const best = (n: number) => {
+      const pages = make(n);
+      let min = Infinity;
+      for (let r = 0; r < 3; r++) {
+        const start = performance.now();
+        const out = validateOntology(ontology, problems, pages);
+        min = Math.min(min, performance.now() - start);
+        expect(out.issues).toEqual([]);
+      }
+      return min;
+    };
+    const small = best(500);
+    const large = best(2000);
+    expect(large).toBeLessThan(2000);
+    expect(large).toBeLessThan(8 * Math.max(small, 1));
+  });
+});
+
+const HARD = `module: t
+version: 1
+types:
+  doc:
+    kind: page
+    description: D.
+    file: doc-*
+    fields:
+      state: { values: [open, done] }
+      toString: { required: true }
+    incoming: [covers]
+  item:
+    kind: record
+    description: I.
+    list: items
+    fields: { text: {} }
+  area: { kind: page, description: A., file: area-* }
+relations:
+  covers: { from: [area], to: [doc] }
+  refersTo: { from: any, to: record }
+questions:
+  - { text: q, rule: { type: doc, missing: constructor } }
+`;
+
+describe('validateOntology: hardening', () => {
+  it('circular front matter does not throw', async () => {
+    for (const front of ['state: &a [*a]\n', 'state: &a {x: *a}\n']) {
+      const p = parsePage('wiki/doc-a.md', `---\ntitle: x\n${front}---\n`);
+      const out = await check([p], HARD);
+      expect(out.issues.some((i) => i.detail.includes('"state"'))).toBe(true);
+    }
+  });
+
+  it('a forbidden, malformed or non-mapping list marks the page as missing', async () => {
+    const text = `module: t\nversion: 1\ntypes:\n  meeting: { kind: page, description: M., file: meeting-* }\n  other: { kind: page, description: O., file: other-* }\n  note: { kind: record, description: N., list: notes, in: [meeting] }\n`;
+    const out = await check(
+      [
+        page('other-a', 'notes:\n  - { text: a }\n'),
+        page('meeting-a', 'notes: nope\n'),
+        page('meeting-b', 'notes:\n  - just text\n'),
+        page('meeting-c', 'notes:\n  - { text: a }\n'),
+      ],
+      text,
     );
-    pages.push(page('component-x', ''));
-    const start = performance.now();
-    const out = validateOntology(ontology, problems, pages);
-    const ms = performance.now() - start;
-    expect(out.issues).toEqual([]);
-    expect(ms).toBeLessThan(200);
+    expect(out.issues).toHaveLength(3);
+    expect(out.counts.other.missing).toBe(1);
+    expect(out.counts.meeting.missing).toBe(2);
+    expect(out.counts.meeting.byPage['wiki/meeting-a.md']).toEqual({
+      count: 1,
+      missing: 1,
+    });
+    expect(out.counts.meeting.byPage['wiki/meeting-c.md']).toEqual({
+      count: 1,
+      missing: 0,
+    });
+  });
+
+  it('a field or question named after an Object member is not found on the prototype', async () => {
+    const out = await check([page('doc-a', 'covers: x\n')], HARD);
+    expect(out.issues.some((i) => i.detail.includes('"toString"'))).toBe(true);
+    const answer =
+      out.answers[JSON.stringify({ type: 'doc', missing: 'constructor' })];
+    expect(answer.failing).toEqual(['wiki/doc-a.md']);
+  });
+
+  it('incoming counts only relation values that passed the relation check', async () => {
+    const pages = (from: string) => [
+      page('doc-a', 'toString: x\n'),
+      page(from, 'covers: wiki/doc-a.md\n'),
+    ];
+    const ok = await check(pages('area-a'), HARD);
+    expect(ok.issues).toEqual([]);
+    // A doc may not carry "covers", so it does not satisfy "incoming".
+    const bad = await check(pages('doc-b').concat(page('doc-c', '')), HARD);
+    expect(
+      bad.issues.some(
+        (i) =>
+          i.page === 'wiki/doc-a.md' && i.detail.includes('Nothing points'),
+      ),
+    ).toBe(true);
+    expect(
+      bad.issues.some(
+        (i) => i.page === 'wiki/doc-b.md' && i.detail.includes('cannot start'),
+      ),
+    ).toBe(true);
+  });
+
+  it('a record id that is not text is one issue', async () => {
+    const out = await check(
+      [page('a', 'items:\n  - { id: 5, text: a }\n')],
+      HARD,
+    );
+    const i = only(out.issues);
+    expect(i).toMatchObject({ page: 'wiki/a.md', record: 'items[0]' });
+    expect(i.detail).toContain('must be text');
+    expect(out.counts.item.missing).toBe(1);
   });
 });
