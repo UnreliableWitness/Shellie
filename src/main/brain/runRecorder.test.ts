@@ -115,6 +115,21 @@ describe('createRunRecorder', () => {
     ]);
   });
 
+  it('a finished lint (the check after a capture) changed nothing; a tidy that fixed something did', async () => {
+    const runs = createRunRecorder({ log, now: () => now, known });
+    runs.job(job({ id: 'lint', kind: 'lint', source: null, result: 'ok' }));
+    runs.job(job({ id: 'tidy', kind: 'tidy', source: null, result: 'ok' }));
+    runs.job(
+      job({ id: 'lint-failed', kind: 'lint', source: null, status: 'failed' }),
+    );
+    const read = await log.read('b');
+    expect(read.map((r) => [r.id, r.channel, r.outcome])).toEqual([
+      ['lint', 'tidy', 'nothing'],
+      ['tidy', 'tidy', 'changed'],
+      ['lint-failed', 'tidy', 'failed'],
+    ]);
+  });
+
   it('a job turned to failed after it finished ends as one failed run', async () => {
     const runs = createRunRecorder({ log, now: () => now, known });
     const j = job();

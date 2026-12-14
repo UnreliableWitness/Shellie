@@ -42,6 +42,8 @@ const setup = (brain = brainView(), over: FakeHandlers = {}) =>
     'brain:run': (brainId, kind) => brainJob({ brainId, kind }),
     'brain:terminal': () => def,
     'terminals:write': () => undefined,
+    // The Sources page's inputs; dream:get, bot:get and brain:azure:status answer from the shared defaults.
+    'brain:runs': () => ({ since: '2026-11-01T09:00:00.000Z', runs: [] }),
     ...over,
   });
 const names = (a: { calls: { channel: string }[] }) =>
@@ -1047,5 +1049,304 @@ describe('BrainScreen sharing', () => {
       await screen.findByRole('button', { name: 'Scrub a value…' }),
     );
     expect(screen.queryByText(warning)).not.toBeInTheDocument();
+  });
+});
+
+describe('BrainScreen Sources', () => {
+  const wiki = {
+    wikiId: 'w1',
+    wikiName: 'Shellie.wiki',
+    type: 'projectWiki' as const,
+    repositoryId: 'r1',
+    gitUrl: 'https://dev.azure.com/x/_git/w',
+    version: 'wikiMaster',
+    mappedPath: '/',
+    rootPath: '/',
+  };
+  const refreshed = () => ({
+    ok: true as const,
+    added: 0,
+    changed: 0,
+    removed: 0,
+    pages: 4,
+    attachments: 0,
+  });
+  const azureWith =
+    (az: 'ok' | 'missing' = 'ok') =>
+    () => ({
+      az,
+      account: null,
+      config: {
+        environments: [
+          {
+            name: 'dev',
+            subscriptionId: 's',
+            subscriptionName: '',
+            resourceGroups: ['rg'],
+          },
+        ],
+      },
+      overviews: [],
+      last: null,
+      reading: null,
+    });
+  const azureRead = () => ({
+    ok: true,
+    problem: null,
+    at: '2026-12-14T10:00:00.000Z',
+    environments: [],
+    committed: false,
+  });
+  const openSources = async () => {
+    await userEvent.click(await screen.findByRole('tab', { name: 'Sources' }));
+    return screen.findByText('Azure DevOps wiki', {
+      selector: '.brain-sources-name',
+    });
+  };
+  const row = (name: string) =>
+    screen
+      .getByText(name, { selector: '.brain-sources-name' })
+      .closest('button') as HTMLElement;
+
+  it('has a Sources tab that shows the page', async () => {
+    const a = setup();
+    render(<BrainScreen brainId="b1" />);
+    await openSources();
+    expect(screen.getByRole('tab', { name: 'Sources' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.getByRole('heading', { name: 'Sources' })).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Refresh all' }),
+    ).toBeInTheDocument();
+    expect(a.tracked).toContainEqual(
+      expect.objectContaining({
+        name: 'brain.screen.action',
+        props: { action: 'view-sources' },
+      }),
+    );
+    // Only Add is remembered as the view to open on.
+    expect(localStorage.getItem('shellie.brain.view.b1')).toBeNull();
+  });
+
+  it('a link with focus sources and source azure opens it on the Azure row', async () => {
+    // Files wait to be captured (a row that needs you): the link still opens on Azure.
+    setup();
+    render(<BrainScreen brainId="b1" focus="sources" source="azure" />);
+    await screen.findByText('Azure', { selector: '.brain-sources-name' });
+    expect(screen.getByRole('tab', { name: 'Sources' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(row('Azure')).toHaveAttribute('aria-pressed', 'true');
+    expect(row('Files and notes you add')).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+  });
+
+  it('Refresh now on the wiki row calls brain:refresh', async () => {
+    const a = setup(brainView({ wiki }), { 'brain:refresh': refreshed });
+    render(<BrainScreen brainId="b1" />);
+    await openSources();
+    await userEvent.click(row('Azure DevOps wiki'));
+    await userEvent.click(
+      within(
+        screen.getByRole('region', { name: 'Source: Azure DevOps wiki' }),
+      ).getByRole('button', { name: 'Refresh now' }),
+    );
+    await waitFor(() =>
+      expect(a.calls).toContainEqual({
+        channel: 'brain:refresh',
+        args: ['b1'],
+      }),
+    );
+    expect(a.tracked).toContainEqual(
+      expect.objectContaining({
+        name: 'brain.screen.action',
+        props: {
+          action: 'sources-action',
+          step: 'refresh-wiki',
+          source: 'wiki',
+        },
+      }),
+    );
+  });
+
+  it('Capture N files queues one capture per uncaptured source', async () => {
+    const a = setup(brainView(), {
+      'brain:sources': () => [
+        source('sources/2026-11-04-deck.md'),
+        source('sources/2026-11-05-notes.md'),
+        { ...source('sources/2026-11-01-old.md'), captured: true },
+      ],
+    });
+    render(<BrainScreen brainId="b1" />);
+    await openSources();
+    await userEvent.click(row('Files and notes you add'));
+    await userEvent.click(
+      within(
+        screen.getByRole('region', { name: 'Source: Files and notes you add' }),
+      ).getByRole('button', { name: /^Capture \d+ files$/ }),
+    );
+    await waitFor(() =>
+      expect(a.calls.filter((c) => c.channel === 'brain:run')).toEqual([
+        {
+          channel: 'brain:run',
+          args: ['b1', 'capture', 'sources/2026-11-04-deck.md'],
+        },
+        {
+          channel: 'brain:run',
+          args: ['b1', 'capture', 'sources/2026-11-05-notes.md'],
+        },
+      ]),
+    );
+    // It stays on the page.
+    expect(screen.getByRole('tab', { name: 'Sources' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
+
+  it('Capture N files with nothing left to queue says so', async () => {
+    // The count comes from the brain's health; the sources list is already empty (captured meanwhile).
+    const a = setup(brainView(), { 'brain:sources': () => [] });
+    render(<BrainScreen brainId="b1" />);
+    await openSources();
+    await userEvent.click(row('Files and notes you add'));
+    await userEvent.click(
+      within(
+        screen.getByRole('region', { name: 'Source: Files and notes you add' }),
+      ).getByRole('button', { name: /^Capture \d+ files$/ }),
+    );
+    await waitFor(() =>
+      expect(useStore.getState().notices.map((n) => n.message)).toContain(
+        'Nothing waits to be captured now.',
+      ),
+    );
+    expect(names(a)).not.toContain('brain:run');
+  });
+
+  it('Refresh all on an archived brain refreshes neither the wiki nor Azure', async () => {
+    const a = setup(brainView({ wiki, templatesVersion: 99, archived: true }), {
+      'brain:refresh': refreshed,
+      'brain:azure:status': azureWith('ok'),
+      'brain:azure:read': azureRead,
+    });
+    render(<BrainScreen brainId="b1" />);
+    await openSources();
+    const button = screen.getByRole('button', { name: 'Refresh all' });
+    await userEvent.click(button);
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(names(a)).not.toContain('brain:refresh');
+    expect(names(a)).not.toContain('brain:azure:read');
+  });
+
+  it('Refresh all starts the wiki refresh, the sync and the Azure read and no brain:run', async () => {
+    const a = setup(sharedBrain({ wiki, templatesVersion: 99 }), {
+      'brain:refresh': refreshed,
+      'brain:azure:status': azureWith('ok'),
+      'brain:azure:read': azureRead,
+    });
+    render(<BrainScreen brainId="b1" />);
+    await openSources();
+    const syncs = () => names(a).filter((c) => c === 'brain:syncNow').length;
+    const before = syncs();
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh all' }));
+    await waitFor(() => {
+      expect(names(a)).toContain('brain:refresh');
+      expect(names(a)).toContain('brain:azure:read');
+      expect(syncs()).toBe(before + 1);
+    });
+    expect(names(a)).not.toContain('brain:run');
+    expect(a.tracked).toContainEqual(
+      expect.objectContaining({
+        name: 'brain.screen.action',
+        props: { action: 'sources-refresh-all' },
+      }),
+    );
+  });
+
+  it('Refresh all reports a failure in its own words and still starts the others', async () => {
+    const a = setup(brainView({ wiki, templatesVersion: 99 }), {
+      'brain:refresh': () => Promise.reject(new Error('offline')),
+      'brain:azure:status': azureWith('ok'),
+      'brain:azure:read': () => ({
+        ...azureRead(),
+        ok: false,
+        problem: 'signed-out' as const,
+      }),
+    });
+    render(<BrainScreen brainId="b1" />);
+    await openSources();
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh all' }));
+    await waitFor(() => expect(names(a)).toContain('brain:azure:read'));
+    await waitFor(() =>
+      expect(useStore.getState().notices.map((n) => n.message)).toEqual(
+        expect.arrayContaining([
+          'offline',
+          'The Azure read did not get through: not signed in to Azure.',
+        ]),
+      ),
+    );
+  });
+
+  it('Refresh all does not read Azure while Azure CLI is missing', async () => {
+    const a = setup(brainView({ templatesVersion: 99 }), {
+      'brain:azure:status': azureWith('missing'),
+      'brain:azure:read': azureRead,
+    });
+    render(<BrainScreen brainId="b1" />);
+    await openSources();
+    const button = screen.getByRole('button', { name: 'Refresh all' });
+    await userEvent.click(button);
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(names(a)).not.toContain('brain:azure:read');
+  });
+
+  it('Refresh all on a brain with no wiki, not shared and no Azure calls nothing', async () => {
+    const a = setup();
+    render(<BrainScreen brainId="b1" />);
+    await openSources();
+    const button = screen.getByRole('button', { name: 'Refresh all' });
+    const before = a.calls.length;
+    await userEvent.click(button);
+    await waitFor(() => expect(button).toBeEnabled());
+    const after = a.calls.slice(before).map((c) => c.channel);
+    for (const channel of [
+      'brain:refresh',
+      'brain:syncNow',
+      'brain:azure:read',
+      'brain:run',
+    ])
+      expect(after).not.toContain(channel);
+  });
+
+  it('opening the tab does not fetch its inputs before it is chosen', async () => {
+    const a = setup();
+    render(<BrainScreen brainId="b1" />);
+    await screen.findByRole('tab', { name: 'Sources' });
+    expect(names(a)).not.toContain('brain:runs');
+    expect(names(a)).not.toContain('brain:azure:status');
+    await openSources();
+    expect(names(a)).toContain('brain:runs');
+  });
+
+  it('Brain settings in the panel goes to the brain settings of its project', async () => {
+    setup(brainView({ templatesVersion: 6 }));
+    render(<BrainScreen brainId="b1" />);
+    await openSources();
+    await userEvent.click(row('Azure DevOps wiki'));
+    const panel = within(
+      screen.getByRole('region', { name: 'Source: Azure DevOps wiki' }),
+    );
+    await userEvent.click(panel.getByRole('button', { name: 'Open settings' }));
+    expect(useStore.getState().screen).toEqual({
+      kind: 'settings',
+      scope: 'project',
+      connectionId: 'c1',
+      section: 'project-brains',
+    });
   });
 });

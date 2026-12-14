@@ -31,6 +31,7 @@ import {
   type ComposerDraft,
 } from './components/brain/composer/draftStorage';
 import type { RepoFold } from './review/repoGroups';
+import type { SourceId } from './components/brain/sources/sourcesModel';
 import { track, trackScreen } from './telemetry';
 import {
   clampNavWidth,
@@ -198,8 +199,13 @@ export type Screen =
   | {
       kind: 'brain';
       brainId: string;
-      /** Where the page puts the cursor on open: the Ask box, the Wiki tab or the drop zone; `explore` opens its Explore view. */
-      focus?: 'ask' | 'wiki' | 'drop' | 'explore';
+      /**
+       * Where the page puts the cursor on open: the Ask box, the Wiki tab or the drop zone; `explore` opens its Explore
+       * view, `sources` its Sources view.
+       */
+      focus?: 'ask' | 'wiki' | 'drop' | 'explore' | 'sources';
+      /** With `focus: 'sources'`: the source selected on open. */
+      source?: SourceId;
       /** A page, long read or letter to open in the Read view; another `n` opens it again. */
       open?: { path: string; n: number };
     }

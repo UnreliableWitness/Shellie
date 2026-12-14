@@ -3,6 +3,8 @@ import {
   BrainRunSchema,
   channelOfJob,
   dayStrip,
+  lastRun,
+  recordedDays,
   sumCounts,
   weekRuns,
   type BrainRun,
@@ -170,5 +172,37 @@ describe('BrainRunSchema', () => {
     expect(
       BrainRunSchema.safeParse({ ...minimal, counts: { a: 'x' } }).success,
     ).toBe(false);
+  });
+});
+
+describe('lastRun', () => {
+  it('is the latest run of the channel, whatever the order', () => {
+    const newest = run(1, 'changed');
+    const runs = [
+      run(3, 'nothing'),
+      newest,
+      run(5, 'failed'),
+      run(0, 'changed', 'azure'),
+    ];
+    expect(lastRun(runs, 'wiki')).toBe(newest);
+  });
+  it('is null without a run of that channel', () =>
+    expect(lastRun([run(0, 'changed', 'azure')], 'wiki')).toBeNull());
+  it('ignores a run whose at does not parse', () => {
+    const good = run(4, 'nothing');
+    const broken = { ...run(0, 'changed'), id: 'broken', at: 'not a date' };
+    expect(lastRun([broken, good], 'wiki')).toBe(good);
+    expect(lastRun([broken], 'wiki')).toBeNull();
+  });
+});
+
+describe('recordedDays', () => {
+  it('counts today as 1 and thirteen days ago as 14', () => {
+    expect(recordedDays(run(0, 'nothing').at, now)).toBe(1);
+    expect(recordedDays(run(13, 'nothing').at, now)).toBe(14);
+  });
+  it('is 0 for null and for a date that does not parse', () => {
+    expect(recordedDays(null, now)).toBe(0);
+    expect(recordedDays('not a date', now)).toBe(0);
   });
 });

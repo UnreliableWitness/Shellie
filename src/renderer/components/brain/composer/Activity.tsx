@@ -27,6 +27,38 @@ const GROUPS: { group: ActivityRow['group']; title: string; filter: Filter }[] =
 
 const fileName = (path: string) => path.replace(/^sources\//, '');
 
+type Notify = (level: 'error', message: string) => void;
+
+/** Queues a capture of one source, on `model` when given (Try again keeps the failed capture's model). */
+const captureSource = (
+  brainId: string,
+  path: string,
+  model: string | null,
+  notify: Notify,
+) =>
+  tryInvoke(
+    () =>
+      model
+        ? api().invoke('brain:run', brainId, 'capture', path, model)
+        : api().invoke('brain:run', brainId, 'capture', path),
+    notify,
+  );
+
+/** Capture all: queues a capture for every source under Needs you, one after another. Returns how many it queued. */
+export const captureWaiting = async (
+  brainId: string,
+  rows: ActivityRow[],
+  notify: Notify,
+): Promise<number> => {
+  let queued = 0;
+  for (const r of rows)
+    if (r.group === 'needs' && r.source) {
+      await captureSource(brainId, r.source, r.job?.model ?? null, notify);
+      queued++;
+    }
+  return queued;
+};
+
 /**
  * What happened to what was added: captures and other jobs that run, the sources that need you (the Add badge's
  * number) and what finished, newest first, each with its actions.
@@ -73,18 +105,10 @@ export function Activity({
   const running = count('running');
 
   const capture = (path: string, model: string | null) =>
-    tryInvoke(
-      () =>
-        model
-          ? api().invoke('brain:run', brain.id, 'capture', path, model)
-          : api().invoke('brain:run', brain.id, 'capture', path),
-      notify,
-    );
+    captureSource(brain.id, path, model, notify);
   const captureAll = async () => {
     trackBrain('capture');
-    for (const r of rows)
-      if (r.group === 'needs' && r.source)
-        await capture(r.source, r.job?.model ?? null);
+    await captureWaiting(brain.id, rows, notify);
   };
 
   const tabs: { id: Filter; label: string }[] = [

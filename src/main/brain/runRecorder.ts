@@ -42,8 +42,10 @@ export function recordRun(
 const outcomeOf = (j: BrainJob): BrainRunOutcome | null => {
   switch (j.status) {
     case 'done':
-      // A job whose agent had nothing to do changed nothing.
-      return j.result === NOTHING_TO_TIDY || j.result === NOTHING_TO_REEVALUATE
+      // A job whose agent had nothing to do changed nothing; a lint only checks (a fix is a tidy job).
+      return j.kind === 'lint' ||
+        j.result === NOTHING_TO_TIDY ||
+        j.result === NOTHING_TO_REEVALUATE
         ? 'nothing'
         : 'changed';
     case 'failed':
