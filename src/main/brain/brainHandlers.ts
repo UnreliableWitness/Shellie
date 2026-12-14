@@ -79,6 +79,7 @@ import { INDEX_MESSAGE, VERIFIED_PREFIX } from './brainCommits';
 import type { BrainStore } from './BrainStore';
 import type { BrainAzure } from './azure/service';
 import { pagesAddedSince, saveRecord } from './ontology/hooks';
+import { PrivateMessageError } from '../telemetry/helpers';
 import {
   ontologyMapOf,
   ontologyStatusOf,
@@ -950,7 +951,7 @@ export function createBrainHandlers(
     changed(id);
   };
 
-  return {
+  return privateOntologyErrors({
     'brainHome:get': async () => d.home.get(),
     'brainHome:save': async (input) => d.home.save(input),
     'brainHome:remove': async () => d.home.remove(),
@@ -1756,5 +1757,36 @@ export function createBrainHandlers(
       await acceptDrop(d.git, b.path, source, where, now());
       changed(id);
     },
-  };
+  });
+}
+
+/** What telemetry gets when a `brain:ontology:*` call fails, with its channel: never the reason itself. */
+export const ONTOLOGY_FAILED_PUBLIC =
+  'An ontology call failed; its reason can name pages, kinds or people, so it is not sent.';
+
+/**
+ * The `brain:ontology:*` handlers' failures as `PrivateMessageError`: their reasons name pages, kinds, the module file
+ * (the brain's slug) or a colleague. The person is shown the full sentence; telemetry gets a fixed one.
+ */
+function privateOntologyErrors<H extends object>(handlers: H): H {
+  const out = handlers as Record<string, unknown>;
+  for (const [channel, fn] of Object.entries(out)) {
+    if (!channel.startsWith('brain:ontology:') || typeof fn !== 'function')
+      continue;
+    const call = fn as (...args: unknown[]) => Promise<unknown>;
+    out[channel] = async (...args: unknown[]) => {
+      try {
+        return await call(...args);
+      } catch (e) {
+        const err = new PrivateMessageError(
+          errorMessage(e),
+          ONTOLOGY_FAILED_PUBLIC,
+          { cause: e },
+        );
+        if (e instanceof Error && e.stack) err.stack = e.stack;
+        throw err;
+      }
+    };
+  }
+  return handlers;
 }

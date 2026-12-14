@@ -47,6 +47,9 @@ import { SHARED_FACTS_MESSAGE } from './brainCommits';
 import { createBrainAzure, type BrainAzureDeps } from './azure/service';
 import type { AzureReadResult } from '../../shared/brainAzure';
 import { RunLog } from './runLog';
+import { NoopTelemetry } from '../telemetry/AppInsightsClient';
+import { trackHandlerFailures } from '../telemetry/helpers';
+import type { Handlers } from '../../shared/ipc';
 import { EMPTY_RECORD, readRecord } from './ontology/proposal';
 import type { CostRecord } from '../../shared/ledger';
 
@@ -564,6 +567,40 @@ describe('brain handlers', () => {
       // Any member may accept.
       await h['brain:ontology:accept'](v.id, { vendor: 'keep' }, PROPOSAL.at);
       expect(queued).toEqual([v.id]);
+    });
+
+    it('a refused take back sends telemetry no page name; the person reads it whole', async () => {
+      const v = await proposed();
+      await h['brain:ontology:accept'](v.id, { vendor: 'keep' }, PROPOSAL.at);
+      const page = path.join(v.path, 'wiki', 'steering-committee.md');
+      await fs.mkdir(path.dirname(page), { recursive: true });
+      await fs.writeFile(page, '---\ntitle: Steering committee\n---\n# S\n');
+      await git.run(v.path, ['add', '-A']);
+      await git.run(v.path, [
+        'commit',
+        '-q',
+        '-m',
+        'Brain: ontology apply (1 page)',
+      ]);
+      await fs.writeFile(page, '---\ntitle: Steering committee\n---\n# S2\n');
+      await git.run(v.path, ['commit', '-q', '-am', 'Edited by hand']);
+      const sent: unknown[] = [];
+      const wrapped = trackHandlerFailures(h as unknown as Handlers, {
+        ...NoopTelemetry,
+        exception: (e, props) =>
+          sent.push({
+            message: (e as Error).message,
+            stack: (e as Error).stack,
+            props,
+          }),
+        exceptionParts: (parts, props) => sent.push({ ...parts, props }),
+      });
+      await expect(wrapped['brain:ontology:takeBack'](v.id)).rejects.toThrow(
+        /These changed since the ontology was accepted: .*steering/i,
+      );
+      expect(sent).toHaveLength(1);
+      expect(JSON.stringify(sent)).not.toMatch(/steering/i);
+      expect(JSON.stringify(sent)).toContain('brain:ontology:takeBack');
     });
 
     it('continue starts the back-fill again', async () => {
