@@ -41,14 +41,20 @@ The markdown stays the source of truth; nothing of a proposal reaches `wiki/` or
   minutes, not at launch) queues a proposal when the brain is on v18, has at least 20 pages, no own module, no proposal
   waiting, "Propose an ontology" is on, nothing else runs, and this machine runs the brain's automatic work (a local
   brain or the keeper of a shared one). After a module exists, a proposal of additions comes after 15 pages changed by
-  jobs. The guards restore anything a job wrote outside its own output and refuse a run that adds a module file.
-  `brain/ontology.json` keeps when it proposed, which pages were offered, which the agent was unsure of, failed pages
-  and whether a back-fill runs; it merges on sync (later accept generation wins, union within one).
+  jobs. Two failed proposals of its own in a row and Shellie proposes nothing by itself until a person asks (Propose
+  again); a proposal a person stops counts as a dismissal. The guards restore anything a job wrote outside its own
+  output and refuse a run that adds a module file or changes one that had no change before the run (a module already
+  being edited is a person's work in progress and is not judged). An apply that only moved `last_updated` among the
+  keys Shellie owns is kept with the old date put back. `brain/ontology.json` keeps when it proposed, which pages were
+  offered, which the agent was unsure of, failed pages, failed proposals in a row and whether a back-fill runs; it
+  merges on sync (later accept generation wins, union within one, the larger count of failed proposals).
 - **Accept** (`accept.ts`, no agent): writes or extends the own module from the kept candidates (a candidate that
   would redefine a name, or a relation to kinds not kept, is left out and said), removes the proposal, commits
   `Brain: ontology accepted`, then queues `/ontology apply` batches of 15 pages, one commit each
-  (`Brain: ontology apply (n pages)`). A failed batch is retried one page at a time; a page that fails alone is left
-  unsure. **Dismiss** removes the proposal; **Take back** (Health, asks first) puts the module, the pages and the
+  (`Brain: ontology apply (n pages)`). Accept names the proposal by a hash of its file, so a newer one is never
+  accepted with choices made on another. A batch the guard refused, or that the agent itself failed on, is retried one
+  page at a time a day later; a page that fails alone is left unsure. A batch that failed before the agent ran, ran
+  out of time, hit a usage limit or found no agent only waits a day, its pages untouched. **Dismiss** removes the proposal; **Take back** (Health, asks first) puts the module, the pages and the
   proposal back as they were before the accept in one commit, and refuses with the pages' names when something else
   changed them since.
 - **The tab** (`src/renderer/components/brain/ontology/`): three frames (core page kinds, core record kinds, the
@@ -56,8 +62,10 @@ The markdown stays the source of truth; nothing of a proposal reaches `wiki/` or
   is selected, look inside (the pages that hold a kind, each with Open in the brain), the module's questions as a row
   of buttons that light what they run over and answer with exact counts, and a details bar. A waiting proposal is
   drawn on the same map as dashed cards with Keep, Drop or Same as, Dismiss and Accept in the header, and the tab is
-  marked like Settle. Propose again takes up to five questions. A back-fill shows its progress, and Continue when it
-  stopped. The map is the modules plus the validator's result; no AI draws it.
+  marked like Settle. Propose again takes up to five questions and leaves the waiting proposal in place, locked, until
+  the new one is written (a new run that fails, is stopped or refused leaves it as it was). A back-fill shows its
+  progress, Continue when it stopped, and during the day's wait after a failed batch "Tagging stopped after a
+  problem" with Continue (which ends the wait) where this machine keeps the brain. The map is the modules plus the validator's result; no AI draws it.
 - **Sharing.** The proposal, the own module and `brain/ontology.json` sync like any brain file; `core.yaml` merges
   like the skills; the own module takes the server's version on a clash. Any member may review and accept.
 - **Telemetry**: `brain.ontology` (`proposed`, `applied` with pages, `accepted` with kept and dropped, `dismissed`,
@@ -99,6 +107,23 @@ After the coordinator's rulings on what the check left open:
 - **A module's `to: [text]`** (a list whose only entry is `text`) loads as `to: text`; a list mixing `text` with
   kinds is a problem on the module file: "The relation x mixes text with kinds; use one or the other".
 
+## Departures from the mocks
+
+The mocks are `Main.dc.html` and `Proposal.dc.html`; the tab differs from them in these ways, each decided during the
+build or the reviews:
+
+- Propose again stands in the header beside Dismiss and Accept (the mock had it below the candidates); before any
+  proposal it reads "Propose an ontology".
+- On Main nothing is selected when the tab opens (the mock showed a kind selected); with a proposal waiting, its first
+  candidate is selected, as in the Proposal mock.
+- The questions row stands above the map, in the map's scroll area (the mock drew it on the canvas), so it wraps
+  within the width the map shows.
+- Look inside works while a proposal waits, for the kinds already declared.
+- A question's answer says what it counts ("15 of 23 mapping items have no decidedBy", "All 5 risk items have
+  one.") instead of the mock's bare figure.
+- Take back (in Health) asks first, in place.
+- Frame labels are words put in capitals by the style; a disabled Accept 0 says "Keep at least one kind".
+
 ## Verified
 
 - Unit and component tests for each part (modules, validator, map data, layout geometry at several widths and on
@@ -107,7 +132,9 @@ After the coordinator's rulings on what the check left open:
   tests ran in parts. On 2026-12-14 `npx vitest run src/main` had 4 failures in unrelated files (`pictures`, `scrub`,
   `custom` bots, `BrainSync`) that passed when run again alone. After the rulings (2026-12-15):
   `npx vitest run src/main` 319 files, 5,107 tests passed (7 files, 40 tests skipped); `npx vitest run src/renderer
-  src/shared reader tools` 307 files, 4,267 tests passed.
+  src/shared reader tools` 307 files, 4,267 tests passed. After the final wave (2026-12-15): `npx vitest run src/main` 319 files,
+  5,150 tests passed (7 files, 40 skipped); `npx vitest run src/renderer src/shared reader tools` 307 files, 4,293
+  tests passed; typecheck and lint clean. The final wave was not run in the app.
 - **The real app with the real agent** (Claude Code on the owner's subscription), a fresh data folder, the sample
   brain of the spec (six made-up sources, 21 pages by real `/capture` runs) added as a brain from its folder:
   - **Update skills** brought the v17 brain to v18 (applied with the same call as Settings' Apply, `brain:updateTemplates`:
@@ -152,9 +179,20 @@ After the coordinator's rulings on what the check left open:
 
 ## Known gaps
 
-- **Token cap.** One proposal on the 21-page sample brain used about 503,000 tokens (cache reads counted) against the
-  default daily cap of 500,000, so tagging after Accept waits for the next day unless the brain's cap is raised. The
-  tab says the job is paused at the daily token cap.
+- **The first proposal is on by default and costs more as the brain grows.** One proposal on the 21-page sample brain
+  used about 503,000 tokens (cache reads counted) against the default daily cap of 500,000, so tagging after Accept
+  waits for the next day unless the brain's cap is raised. The tab says the job is paused at the daily token cap.
+- A brain adopted from other tools whose pages already use `type:` or a list named like one of the core's (`actions`,
+  `risks`, `questions`, `requests`) gets findings once the core module arrives with Update skills.
+- The back-fill was seen in the app only on pages dated the same day as the run; with older pages every batch was
+  refused (fixed in the final wave below, not yet re-checked in the app).
+- A failed tagging batch costs a day per try: Shellie tries again the next day, page by page when the pages were at
+  fault, the whole batch again when they were not.
+- What a refused or stopped run wrote is kept aside in the brain's git (a stash entry each); those entries are never
+  cleaned up.
+- Quitting the app while an ontology job runs leaves its half-done work in the folder; the next job commits it as an
+  edit made outside a job, unchecked (as for tidy).
+- Whether the check that a page's text is unchanged holds with Windows line endings is not verified.
 - Whether a record's list entry and the page's text say the same is not checked; only the agent keeps them in step.
 - A proposal is the agent's reading of the pages: its counts are its own tally, and the view says "about".
 - Renaming or removing a type of an accepted module is done in the file; pages tagged with a removed type then show
@@ -167,7 +205,8 @@ After the coordinator's rulings on what the check left open:
   that is gone (shown as findings).
 - `changedSince` counts a tidy that touches 15 pages as 15 changed pages.
 - A module file the agent commits itself during a run is not refused (the skills forbid it). There is no deny rule
-  for the brain's own module (a person may ask the brain terminal to change it).
+  for the brain's own module (a person may ask the brain terminal to change it). A person's change to a module that
+  had no change before a run, made while the run goes, is taken for the run's: set aside and the run refused.
 - A page first written after the accept is never offered to the back-fill, also when the skill that wrote it did not
   tag it (an older skill on another machine of a shared brain).
 - With a proposal waiting at 1440 × 900 the line "Shellie read … and proposes …" scrolls out of view as the frame is
@@ -179,7 +218,38 @@ After the coordinator's rulings on what the check left open:
 - The question limits are duplicated in the renderer; the status counts a module file that does not load as a module
   of the brain's own, the map does not.
 - The back-fill progress survives a restart only through `brain/ontology.json`; the scheduler waits a day after any
-  failed ontology job.
+  failed ontology job. On the machine that keeps the brain, between a restart and the next tick (up to 15 minutes) a
+  back-fill under way shows its pages as not tagged yet, with Continue.
+- A propose run that succeeds but finds nothing to add removes the waiting proposal it was asked to replace.
+- A refused tidy Take back still sends its reason, which names pages, to telemetry.
+
+## The final wave (2026-12-15)
+
+After the whole-branch review, before release (one commit each):
+
+- **`last_updated`**: apply's steps told the agent to date a changed page while the guard refused any change to a key
+  Shellie owns, so every batch on pages not written today was refused. Apply now never changes `last_updated` or
+  `verified` ("tagging changes no fact"), and the guard puts back an old `last_updated` the agent moved anyway.
+- **Unattended spend**: failed proposals of its own are counted and stop after two until a person asks; a stopped
+  proposal is a dismissal; the runner records where a job failed (`failedIn`: start, agent, output) and only a
+  failure on the pages splits a batch; a proposal reads leniently (missing `sameAs`, `pages`, `questions`, too many
+  examples, one name for a relation end).
+- **Propose again** keeps the waiting proposal until the new one is written; the review is locked meanwhile; Dismiss
+  waits for a running ontology job.
+- **The brain's own module**: a run that changes a module that had no change before is refused and the module put back.
+- **The back-fill's wait**: the map and status carry `waitingUntil`; `running` is a batch here (or, on a member's
+  machine, the flag without a wait); the tab says tagging stopped, with Continue that ends the wait.
+- **Answers** say what they count, from the question's rule.
+- **Telemetry**: a failed `brain:ontology:*` call sends a fixed sentence (`PrivateMessageError`), never its reason.
+- **Skills and schema**: type names in camel case, relation ends always lists, no record list named like a key Shellie
+  owns, retract and sync fix front matter relations to a page they delete or rename.
+- **Plain words and states**: help tip, left-out reasons, one sentence for an unreadable proposal, Activity rows,
+  "Propose an ontology" before the first, a scroll once per proposal, who can propose again on a member's machine,
+  focus after Continue, Hide and Take back, status roles, the Accept 0 reason, Health's "Nothing to do" with Take back
+  offered, `<wbr>` only on the Ontology tab, Health's wrapping rule scoped to its ontology lists.
+- **Main-process points**: renames followed and `.md` matched in any case after the accept, `unsureOf` with or without
+  `wiki/`, the proposal's id a hash of its file, duplicated helpers merged, and the map and status read without the
+  git lock.
 
 ## Repeating the app check
 
