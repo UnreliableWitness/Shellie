@@ -55,7 +55,8 @@ export type MapArrow = {
   key: string;
   /** Right angles only, then the arrowhead as its own `M`. */
   d: string;
-  kind: SystemLine['kind'] | 'between-groups';
+  /** `relation`: a relation between two kinds on the Ontology tab. */
+  kind: SystemLine['kind'] | 'between-groups' | 'relation';
   /** One of its ends is selected. */
   hot: boolean;
   label: string;

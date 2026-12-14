@@ -50,10 +50,13 @@ export function BrainHealth({
   onOpen,
   onSettle,
   onHistory,
+  onOntology,
 }: {
   brain: BrainView;
   /** Opens a source in Read (a picture finding's Open source). */
   onOpen?: (path: string) => void;
+  /** Opens the Ontology tab (a finding on a module file, which Read cannot show). */
+  onOntology?: () => void;
   /** Opens the Settle view at a contradiction or scope change. */
   onSettle?: (conflictId: string) => void;
   /** Opens History (a tidy's What changed). */
@@ -219,7 +222,11 @@ export function BrainHealth({
         </p>
       )}
       {ontologyReady(brain) && h.ontology.length > 0 && (
-        <OntologyFindings findings={h.ontology} onOpen={onOpen} />
+        <OntologyFindings
+          findings={h.ontology}
+          onOpen={onOpen}
+          onOntology={onOntology}
+        />
       )}
       {h.tidy.setAside.length > 0 && (
         <SetAside brainId={brain.id} findings={h.tidy.setAside} />
@@ -238,13 +245,18 @@ const PENDING: ReadonlySet<BrainJob['status']> = new Set([
 const tidyJob = (brain: BrainView): BrainJob | null =>
   brain.jobs.find((j) => j.kind === 'tidy' && PENDING.has(j.status)) ?? null;
 
+/** `ontology/<name>.yaml`: a module file, brain-relative with forward slashes. */
+const isModuleFile = (path: string) => /^ontology\/[^/]+\.yaml$/.test(path);
+
 /** What does not fit the ontology, apart from Needs you: one row per page (or module file), its details under it. */
 function OntologyFindings({
   findings,
   onOpen,
+  onOntology,
 }: {
   findings: BrainFinding[];
   onOpen?: (path: string) => void;
+  onOntology?: () => void;
 }) {
   const byPage = new Map<string, BrainFinding[]>();
   for (const f of findings)
@@ -259,32 +271,39 @@ function OntologyFindings({
         className="list brain-findings"
         aria-label="Health: doesn't fit the ontology"
       >
-        {pages.slice(0, MAX_SHOWN).map(([page, found]) => (
-          <li key={page} className="list-row">
-            <div className="grow">
-              {onOpen ? (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  aria-label={`Open ${page}`}
-                  onClick={() => {
-                    trackBrain('open-page');
-                    onOpen(page);
-                  }}
-                >
-                  {pageName(page)}
-                </button>
-              ) : (
-                <strong className="small">{pageName(page)}</strong>
-              )}
-              <ul className="small">
-                {found.map((f, i) => (
-                  <li key={i}>{f.detail}</li>
-                ))}
-              </ul>
-            </div>
-          </li>
-        ))}
+        {pages.slice(0, MAX_SHOWN).map(([page, found]) => {
+          // A module file is not a page Read shows: its row opens the Ontology tab.
+          const open = isModuleFile(page)
+            ? onOntology && (() => onOntology())
+            : onOpen &&
+              (() => {
+                trackBrain('open-page');
+                onOpen(page);
+              });
+          return (
+            <li key={page} className="list-row">
+              <div className="grow">
+                {open ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    aria-label={`Open ${page}`}
+                    onClick={open}
+                  >
+                    {pageName(page)}
+                  </button>
+                ) : (
+                  <strong className="small">{pageName(page)}</strong>
+                )}
+                <ul className="small">
+                  {found.map((f, i) => (
+                    <li key={i}>{f.detail}</li>
+                  ))}
+                </ul>
+              </div>
+            </li>
+          );
+        })}
       </ul>
       {pages.length > MAX_SHOWN && (
         <p className="muted small">{pages.length - MAX_SHOWN} more not shown</p>

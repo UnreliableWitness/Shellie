@@ -2553,7 +2553,8 @@ button.brain-reads-row:hover {
 /* History: who added what, by day. Sources and System scroll the same way. */
 .brain-view-history,
 .brain-view-sources,
-.brain-view-system {
+.brain-view-system,
+.brain-view-ontology {
   overflow: auto;
   padding: 16px 32px 32px;
 }
@@ -2561,7 +2562,8 @@ button.brain-reads-row:hover {
 /* System: what the Azure read wrote, as a flat map (design/mockups/brain-system-map/Flat.dc.html). The mock's
    values are the dark ones; the light ones keep 3:1 or more on the white card. The family colours also colour the
    icons of a page's Runs on chips in Read. The values are in tokens.css. */
-.brain-view-system {
+.brain-view-system,
+.brain-view-ontology {
   /* Flat, so an arrow label's patch of the same colour does not show as a box (the mock's ground was a soft
      radial gradient). */
   --system-ground: var(--bg-page);
@@ -2888,6 +2890,92 @@ button.brain-system-frame-label:hover {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+/* Ontology: the System map's canvas with the kinds of design/mockups/brain-ontology/Main.dc.html. */
+.brain-system-frame.is-dashed {
+  border-style: dashed;
+}
+.brain-system-card.is-dashed {
+  border-style: dashed;
+}
+.brain-system-card.is-faded {
+  opacity: 0.35;
+}
+.brain-system-card-warn {
+  display: block;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ontology-missing);
+}
+.brain-system-card.is-ontology-page {
+  --system-ink: var(--ontology-page);
+}
+.brain-system-card.is-ontology-record {
+  --system-ink: var(--ontology-record);
+}
+.brain-system-card.is-ontology-own {
+  --system-ink: var(--ontology-own);
+}
+.brain-system-arrow.is-relation.is-dim {
+  opacity: 0.3;
+}
+.brain-ontology-questions {
+  position: absolute;
+  left: 40px;
+  top: 16px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+}
+.brain-ontology-questions-label {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.brain-ontology-question-list {
+  display: inline-flex;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.brain-ontology-question-list > button {
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-right: 1px solid var(--line-strong);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.brain-ontology-question-list > button:last-child {
+  border-right: 0;
+}
+.brain-ontology-question-list > button:hover {
+  background: var(--bg-hover);
+}
+.brain-ontology-question-list > button[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.brain-ontology-answer {
+  color: var(--system-label);
+  white-space: nowrap;
+}
+.brain-system-legend-item.is-relation::before {
+  content: '━━ ';
+  color: var(--system-may);
+}
+.brain-system-legend-item.is-missing {
+  color: var(--ontology-missing);
+}
+.brain-ontology-strip-links {
+  color: var(--muted);
+}
+.brain-ontology-strip-links.is-missing {
+  color: var(--ontology-missing);
 }
 .brain-system-empty {
   display: flex;

@@ -115,21 +115,21 @@ function question(
 ): OntologyQuestion {
   const answer = check.answers[JSON.stringify(q.rule)];
   const kinds = new Set<string>([q.rule.type]);
-  const names = new Set<string>();
+  const lit = new Set<string>();
   const relation = 'missing' in q.rule ? q.rule.missing : q.rule.incoming;
   if (Object.hasOwn(o.relations, relation)) {
     for (const l of lines) {
       if (l.name !== relation) continue;
       const near = 'missing' in q.rule ? l.from : l.to;
       if (near !== q.rule.type) continue;
-      names.add(l.name);
+      lit.add(l.name);
       kinds.add('missing' in q.rule ? l.to : l.from);
     }
   }
   return {
     text: q.text,
     kinds: [...kinds],
-    lines: [...names],
+    lines: [...lit],
     total: answer?.total ?? 0,
     failing: answer?.failing.length ?? 0,
   };
@@ -144,27 +144,36 @@ export function buildOntologyMap(
 ): OntologyMap {
   const byPath = new Map(pages.map((p) => [p.path, p]));
   const lines = moduleLines(o, check);
-  let kinds = Object.keys(o.types).map((n) =>
+  const kinds = Object.keys(o.types).map((n) =>
     existingKind(o, check, byPath, n),
   );
-  const hiddenCoreKinds: string[] = [];
-  kinds = kinds.filter((k) => {
-    const touched = lines.some((l) => l.from === k.name || l.to === k.name);
-    if (k.module === 'core' && k.kind === 'page' && k.count === 0 && !touched) {
-      hiddenCoreKinds.push(k.name);
-      return false;
-    }
-    return true;
-  });
   if (proposal) {
     const extra = proposed(o, proposal);
     kinds.push(...extra.kinds);
     lines.push(...extra.lines);
   }
+  const questions = o.questions.map((q) => question(o, check, lines, q));
+  // A kind a question lights is drawn, so choosing the question never lights a card that is not there.
+  const asked = new Set(questions.flatMap((q) => q.kinds));
+  const hiddenCoreKinds: string[] = [];
+  const shown = kinds.filter((k) => {
+    const touched = lines.some((l) => l.from === k.name || l.to === k.name);
+    if (
+      k.module === 'core' &&
+      k.kind === 'page' &&
+      k.count === 0 &&
+      !touched &&
+      !asked.has(k.name)
+    ) {
+      hiddenCoreKinds.push(k.name);
+      return false;
+    }
+    return true;
+  });
   return {
-    kinds,
+    kinds: shown,
     lines,
-    questions: o.questions.map((q) => question(o, check, lines, q)),
+    questions,
     proposal: proposal
       ? { at: proposal.at, pagesRead: proposal.pagesRead }
       : null,

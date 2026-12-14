@@ -147,6 +147,19 @@ describe('buildOntologyMap', () => {
     expect(m.kinds.map((k) => k.name)).toContain('finding');
   });
 
+  it('an empty core page kind a question names is drawn, not hidden', async () => {
+    const text = CORE.replace(
+      'questions:\n',
+      'questions:\n  - { text: Which digests?, rule: { type: digest, missing: about } }\n',
+    );
+    const m = await build(PAGES(), null, { core: text, acme: OWN });
+    expect(m.hiddenCoreKinds).toEqual([]);
+    expect(m.kinds.map((k) => k.name)).toContain('digest');
+    expect(m.questions.find((q) => q.text === 'Which digests?')!.kinds).toEqual(
+      ['digest'],
+    );
+  });
+
   it('a question lists the kinds and lines of its rule, with total and failing', async () => {
     const m = await build(PAGES());
     expect(m.questions).toHaveLength(2);

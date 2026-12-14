@@ -296,7 +296,13 @@ describe('BrainHealth', () => {
     it('shows its own section with a row per page and the details under it, and opens the page on a click', async () => {
       installFakeApi({});
       const onOpen = vi.fn();
-      render(<BrainHealth brain={withOntology(three)} onOpen={onOpen} />);
+      render(
+        <BrainHealth
+          brain={withOntology(three)}
+          onOpen={onOpen}
+          onOntology={() => undefined}
+        />,
+      );
       expect(
         within(health()).getByText("Doesn't fit the ontology · 3"),
       ).toBeInTheDocument();
@@ -313,6 +319,27 @@ describe('BrainHealth', () => {
       expect(
         within(list).getAllByRole('button', { name: /^Open / }),
       ).toHaveLength(2);
+    });
+
+    it('a module file row opens the Ontology tab, not Read', async () => {
+      installFakeApi({});
+      const onOpen = vi.fn();
+      const onOntology = vi.fn();
+      render(
+        <BrainHealth
+          brain={withOntology(three)}
+          onOpen={onOpen}
+          onOntology={onOntology}
+        />,
+      );
+      const list = within(health()).getByRole('list', {
+        name: "Health: doesn't fit the ontology",
+      });
+      await userEvent.click(
+        within(list).getByRole('button', { name: 'Open ontology/core.yaml' }),
+      );
+      expect(onOntology).toHaveBeenCalledTimes(1);
+      expect(onOpen).not.toHaveBeenCalled();
     });
 
     it('shows no section when there are none', () => {

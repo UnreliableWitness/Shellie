@@ -26,6 +26,7 @@ export function BrainAdd({
   conflicts = NO_CONFLICTS,
   onSettle,
   onHistory,
+  onOntology,
 }: {
   brain: BrainView;
   /** The brain's pages, sources and log, loaded once by the screen. */
@@ -41,6 +42,8 @@ export function BrainAdd({
   onSettle?: (id: string | null, from: 'add' | 'health') => void;
   /** Switches to History (what a tidy changed). */
   onHistory?: () => void;
+  /** Switches to the Ontology tab (a Health finding on a module file). */
+  onOntology?: () => void;
 }) {
   const composer = useComposer(brain);
   const [expanded, setExpanded] = useState(true);
@@ -97,6 +100,7 @@ export function BrainAdd({
           brain={brain}
           onOpen={onOpenPage}
           onHistory={onHistory}
+          onOntology={onOntology}
           onSettle={onSettle ? (id) => onSettle(id, 'health') : undefined}
         />
       </div>
