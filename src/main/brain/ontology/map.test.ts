@@ -341,6 +341,25 @@ questions:
       });
     });
 
+    it('a page written after the accept is not the back-fill’s: not in its total, so nothing waits for Continue', async () => {
+      // In the app a capture after the accept wrote two pages and the tab said "2 pages are not tagged yet. Continue".
+      const all = PAGES().map((p) => p.path);
+      const m = await state(
+        { core: CORE, acme: OWN },
+        {
+          record: {
+            ...EMPTY_RECORD,
+            offered: all.filter((p) => p !== 'wiki/meeting-a.md'),
+          },
+          addedAfterAccept: new Set(['wiki/meeting-a.md']),
+        },
+      );
+      expect(m.backfill).toMatchObject({
+        offered: all.length - 1,
+        total: all.length - 1,
+      });
+    });
+
     it('has no back-fill without a module of the brain', async () => {
       expect((await state({ core: CORE })).backfill).toBeNull();
     });

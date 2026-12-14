@@ -280,6 +280,33 @@ describe('the back-fill', () => {
     expect(record.backfill).toBe(false);
   });
 
+  it('a page first written after the accept is not queued; one written before is', async () => {
+    const commitAt = async (message: string, when: string) => {
+      await git.run(dir, ['add', '-A']);
+      await git.run(dir, ['commit', '-q', `--date=${when}`, '-m', message]);
+    };
+    for (let i = 0; i < 3; i++)
+      await write(pageName(i), `---\ntitle: P${i}\n---\n# P${i}\n`);
+    await commitAt('Brain: capture sources/a.md', '2026-12-01T10:00:00Z');
+    await ownModule();
+    await commitAt('Brain: ontology accepted', '2026-12-10T10:00:00Z');
+    await write(pageName(3), `---\ntitle: P3\n---\n# P3\n`);
+    await commitAt('Brain: capture sources/b.md', '2026-12-12T10:00:00Z');
+    await writeRecord(dir, {
+      ...EMPTY_RECORD,
+      acceptedAt: '2026-12-10T10:00:00.000Z',
+      offered: [pageName(0)],
+    });
+    const p = make();
+    await p.queueBackfill('b1');
+    expect(jobs).toHaveLength(1);
+    expect(inputOf(jobs[0])).toEqual([pageName(1), pageName(2)]);
+    await end(p, jobs[0], 'done');
+    // Nothing is left: the page written after the accept is never offered, and the back-fill ends.
+    expect(jobs[0].status).toBe('done');
+    expect((await readRecord(dir)).backfill).toBe(false);
+  });
+
   it('does nothing without a module of the brain’s own', async () => {
     await pages(0, 5, 'Brain: capture sources/a.md');
     const p = make();

@@ -78,6 +78,7 @@ import { getInstallId } from '../installId';
 import { INDEX_MESSAGE, VERIFIED_PREFIX } from './brainCommits';
 import type { BrainStore } from './BrainStore';
 import type { BrainAzure } from './azure/service';
+import { pagesAddedSince } from './ontology/hooks';
 import { ontologyMapOf, ontologyStatusOf } from './ontology/map';
 import {
   acceptProposal,
@@ -1071,7 +1072,17 @@ export function createBrainHandlers(
         readRecord(dir),
         canTakeBackOntology(d.git, dir),
       ]);
-      return ontologyMapOf(dir, { proposal, record, canTakeBack });
+      const addedAfterAccept = await pagesAddedSince(
+        d.git,
+        dir,
+        record.acceptedAt,
+      );
+      return ontologyMapOf(dir, {
+        proposal,
+        record,
+        canTakeBack,
+        addedAfterAccept,
+      });
     },
     'brain:ontology:status': async (id) => {
       const dir = brainOf(id).path;

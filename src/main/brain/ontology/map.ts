@@ -145,6 +145,8 @@ export type Decided = {
   proposalInvalid: string | null;
   record: OntologyRecord;
   canTakeBack: boolean;
+  /** Pages first written after the accept (`pagesAddedSince`): not the back-fill's, so not counted. */
+  addedAfterAccept?: ReadonlySet<string>;
 };
 const UNDECIDED: Decided = {
   proposalInvalid: null,
@@ -156,10 +158,13 @@ function backfillOf(
   o: Ontology,
   pages: WikiPage[],
   r: OntologyRecord,
+  added: ReadonlySet<string> = new Set(),
 ): OntologyMap['backfill'] {
   if (!o.modules.some((m) => m.name !== 'core')) return null;
   const all = new Set(
-    pages.map((p) => p.path).filter((p) => p !== 'wiki/index.md'),
+    pages
+      .map((p) => p.path)
+      .filter((p) => p !== 'wiki/index.md' && !added.has(p)),
   );
   return {
     running: r.backfill,
@@ -214,7 +219,7 @@ export function buildOntologyMap(
       : null,
     hiddenCoreKinds,
     proposalInvalid: decided.proposalInvalid,
-    backfill: backfillOf(o, pages, decided.record),
+    backfill: backfillOf(o, pages, decided.record, decided.addedAfterAccept),
     canTakeBack: decided.canTakeBack,
   };
 }
@@ -232,6 +237,7 @@ export type MapState = {
   proposal: ProposalRead;
   record: OntologyRecord;
   canTakeBack: boolean;
+  addedAfterAccept?: ReadonlySet<string>;
 };
 const NOTHING_READ: MapState = {
   proposal: { status: 'none' },
@@ -249,6 +255,7 @@ export async function ontologyMapOf(
       state.proposal.status === 'invalid' ? state.proposal.detail : null,
     record: state.record,
     canTakeBack: state.canTakeBack,
+    addedAfterAccept: state.addedAfterAccept,
   };
   const proposal =
     state.proposal.status === 'ok' ? state.proposal.proposal : null;

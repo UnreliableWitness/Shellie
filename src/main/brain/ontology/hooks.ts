@@ -53,6 +53,43 @@ export async function wikiPages(dir: string): Promise<string[]> {
 }
 
 /**
+ * Wiki pages first committed after `at` (the record's `acceptedAt`): a skill that already follows the module wrote
+ * them, so they are not the back-fill's. Judged by the author time of the commit that added the file, so a sync that
+ * rebases an older page does not make it new; `--since` (committer time, never earlier) only narrows the log.
+ */
+export async function pagesAddedSince(
+  git: Git,
+  dir: string,
+  at: string | null,
+): Promise<Set<string>> {
+  const from = at ? Date.parse(at) : NaN;
+  if (!Number.isFinite(from)) return new Set();
+  const secs = Math.floor(from / 1000);
+  const out = await withBrainGit(dir, () =>
+    git.run(dir, [
+      '-c',
+      'core.quotePath=false',
+      'log',
+      '--diff-filter=A',
+      '--no-renames',
+      '--format=%x00%at',
+      '--name-only',
+      `--since=@${secs}`,
+      '--',
+      'wiki',
+    ]),
+  );
+  const added = new Set<string>();
+  for (const chunk of out.split('\0')) {
+    const [time = '', ...files] = chunk.split('\n');
+    if (!(Number(time) > secs)) continue;
+    for (const f of files.map((x) => x.trim()))
+      if (f.startsWith('wiki/') && f.endsWith('.md')) added.add(f);
+  }
+  return added;
+}
+
+/**
  * What an ontology run may produce at all, and so what its checks judge and put back: a job's output paths and the
  * proposal. A change anywhere else while it runs (a person editing a module, a source, SCHEMA.md) is left as it is;
  * only a module file that was not there before the run is the run's (`newModules`).

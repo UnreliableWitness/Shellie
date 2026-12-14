@@ -14,6 +14,7 @@ import { PENDING } from '../bookPass';
 import type { BrainJobRunner } from '../jobs';
 import {
   applyPages,
+  pagesAddedSince,
   saveRecord,
   UNSAFE_REASON,
   unsafePage,
@@ -153,7 +154,11 @@ export function createOntologyPass(d: {
       return;
     }
     const offered = new Set(record.offered);
-    const left = (await wikiPages(b.path)).filter((p) => !offered.has(p));
+    // A page written after the accept followed the module already: it is not the back-fill's.
+    const added = await pagesAddedSince(d.git, b.path, record.acceptedAt);
+    const left = (await wikiPages(b.path)).filter(
+      (p) => !offered.has(p) && !added.has(p),
+    );
     const unsafe = left.filter(unsafePage);
     const safe = left.filter((p) => !unsafePage(p));
     // A page of a failed batch goes alone; otherwise the next batch.
