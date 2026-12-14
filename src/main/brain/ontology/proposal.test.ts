@@ -372,6 +372,20 @@ describe('a proposal module always loads clean beside core', () => {
       mk((p) => p.candidates.push(candidate('plain2', { list: 'sources' }))),
       mk((p) =>
         p.candidates.push(
+          candidate('pageList', {
+            kind: 'page',
+            list: 'sources',
+            in: ['waiver', 'nothing'],
+          }),
+          candidate('pageList2', {
+            kind: 'page',
+            list: 'items',
+            in: ['meeting'],
+          }),
+        ),
+      ),
+      mk((p) =>
+        p.candidates.push(
           candidate('finding'),
           candidate('finding', { kind: 'page' }),
         ),

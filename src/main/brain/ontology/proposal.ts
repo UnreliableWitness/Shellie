@@ -133,7 +133,7 @@ export function moduleFromProposal(
   for (let changed = true; changed;) {
     changed = false;
     for (const [n, c] of eligible) {
-      if (c.in?.length && !c.in.some(usableType)) {
+      if (c.kind === 'record' && c.in?.length && !c.in.some(usableType)) {
         skip(n, 'It is only allowed on kinds that were dropped.');
         eligible.delete(n);
         changed = true;
@@ -180,7 +180,9 @@ export function moduleFromProposal(
     const fields = Object.entries(c.fields ?? {}).filter(
       ([f]) => !owned.includes(f),
     );
-    const inTypes = c.in?.filter(usableType);
+    // `list` and `in` belong to records: a page type never carries them (the loader checks any list's key).
+    const isRecord = c.kind === 'record';
+    const inTypes = isRecord ? c.in?.filter(usableType) : undefined;
     const required = c.required?.filter(
       (r) => fields.some(([f]) => f === r) || isRelation(r),
     );
@@ -189,7 +191,7 @@ export function moduleFromProposal(
       kind: c.kind,
       description: c.description,
       ...(c.icon ? { icon: c.icon } : {}),
-      ...(c.list ? { list: c.list } : {}),
+      ...(isRecord && c.list ? { list: c.list } : {}),
       ...(inTypes?.length ? { in: inTypes } : {}),
       ...(fields.length ? { fields: Object.fromEntries(fields) } : {}),
       ...(required?.length ? { required } : {}),
