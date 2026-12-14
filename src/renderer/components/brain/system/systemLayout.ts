@@ -80,21 +80,26 @@ const PART_CARD = { w: 220, h: 88 };
 const MARGIN = 40;
 const ROW_GAP = 64;
 const GUTTER = 40;
+/** The room left and right of the grid: small, so three columns fit a 700 wide window; it grows when lanes run there. */
+const EDGE = 10;
 /** Lanes in one gap are this far apart; a gap carrying more than four grows by as much per lane. */
 const LANE = 10;
+/** Gutter tracks squeezed this close only when nothing else fits the width. */
+const TIGHT_LANE = 8;
 const ROW_PAD = (ROW_GAP - 3 * LANE) / 2;
 const GUTTER_PAD = (GUTTER - 3 * LANE) / 2;
 
 /** A frame's room for its label above its cards, below them, and at the sides. */
 const FRAME_TOP = 40;
 const FRAME_BOTTOM = 20;
-const FRAME_SIDE = 12;
+const FRAME_SIDE = 8;
 
 /** Outside cards in the right column, from this width on; below it they go in a last row. */
 const RIGHT_COLUMN_FROM = 1000;
 const RIGHT_STEP = RESOURCE_CARD.h + 32;
 
-const plural = (n: number, one: string, many: string) =>
+/** "1 resource", "8 resources". */
+export const plural = (n: number, one: string, many: string) =>
   `${n} ${n === 1 ? one : many}`;
 
 const familyRank = (f: Family) => FAMILY_ORDER.indexOf(f);
@@ -148,8 +153,8 @@ type Plan = {
   laneG: number;
 };
 
-const laneRoom = (n: number, least: number, pad: number) =>
-  n === 0 ? least : Math.max(least, (n - 1) * LANE + 2 * pad);
+const laneRoom = (n: number, least: number, pad: number, lane = LANE) =>
+  n === 0 ? least : Math.max(least, (n - 1) * lane + 2 * pad);
 
 /**
  * Cards in a grid of `cols` columns, frames around the bands that have one, outside cards in a right column, and
@@ -166,6 +171,7 @@ function placeGrid(
   card: { w: number; h: number },
   width: number,
   force: boolean,
+  track = LANE,
 ): MapLayout | null {
   // Rows.
   const cells = new Map<string, { row: number; col: number; item: Item }>();
@@ -189,6 +195,8 @@ function placeGrid(
   const closes = new Set(frameRows.map((f) => f.row1));
   const rightIndex = new Map(rightItems.map((item, i) => [item.id, i]));
   const hasRight = rightItems.length > 0;
+
+  const isEdge = (g: number) => g === 0 || (g === cols && !hasRight);
 
   const nodes = new Map<string, Node>();
   const box = { x: 0, y: 0, w: 0, h: 0 };
@@ -254,10 +262,21 @@ function placeGrid(
       plan.gapA = s.row1 + 1;
       plan.gapB = t.row0;
       const sc = (s.col0 + s.col1) / 2;
-      plan.gutters =
+      const near =
         sc - (t.col0 - 0.5) <= t.col1 + 0.5 - sc
           ? [t.col0, t.col1 + 1]
           : [t.col1 + 1, t.col0];
+      // The target's own gutters first, one between columns before the grid's edge, then the others by distance.
+      const own =
+        isEdge(near[0]) && !isEdge(near[1]) ? [near[1], near[0]] : near;
+      const from = (g: number) =>
+        Math.min(Math.abs(g - t.col0), Math.abs(g - t.col1 - 1));
+      plan.gutters = [
+        ...own,
+        ...Array.from({ length: cols + 1 }, (_, g) => g)
+          .filter((g) => !own.includes(g))
+          .sort((a, b) => from(a) - from(b) || a - b),
+      ];
     }
     // In a gap, lanes that leave come first, then those that cross straight over, then those that enter, so the
     // short runs from a card to its lane do not lie on one another.
@@ -298,8 +317,8 @@ function placeGrid(
   const rightTop = gapH[0];
   const rightY = (i: number) => rightTop + i * RIGHT_STEP;
 
-  // Gutters: a run takes the first track that is free over its height. The gutter next to the target on the
-  // source's side is taken, unless it already has four tracks and the target's other gutter has room sooner.
+  // Gutters: a run takes the first track that is free over its height, in the gutter where that adds the least
+  // width (four tracks fit any gutter between columns as it is); on a tie, the first in the plan's order.
   const tracks: [number, number][][][] = Array.from(
     { length: cols + 1 },
     () => [],
@@ -319,11 +338,13 @@ function placeGrid(
     if (p.gapA !== null) ends.push(p.laneA);
     if (p.gapB !== null) ends.push(p.laneB);
     const span: [number, number] = [Math.min(...ends), Math.max(...ends)];
+    const room = (g: number, n: number) =>
+      laneRoom(n, isEdge(g) ? EDGE : GUTTER, GUTTER_PAD, track);
+    const cost = (g: number) =>
+      room(g, Math.max(tracks[g].length, trackFor(g, span) + 1)) -
+      room(g, tracks[g].length);
     let g = p.gutters[0];
-    if (p.gutters.length > 1) {
-      const near = trackFor(g, span);
-      if (near >= 4 && trackFor(p.gutters[1], span) < near) g = p.gutters[1];
-    }
+    for (const other of p.gutters) if (cost(other) < cost(g)) g = other;
     const i = trackFor(g, span);
     if (i === tracks[g].length) tracks[g].push([]);
     tracks[g][i].push(span);
@@ -332,7 +353,9 @@ function placeGrid(
   }
 
   // Columns, each gutter as wide as its tracks need.
-  const gutterW = tracks.map((t) => laneRoom(t.length, GUTTER, GUTTER_PAD));
+  const gutterW = tracks.map((t, g) =>
+    laneRoom(t.length, isEdge(g) ? EDGE : GUTTER, GUTTER_PAD, track),
+  );
   const colX: number[] = [];
   let x = gutterW[0];
   for (let c = 0; c < cols; c++) {
@@ -340,7 +363,7 @@ function placeGrid(
     x += card.w + gutterW[c + 1];
   }
   const rightX = x;
-  const needed = hasRight ? rightX + OUTSIDE_W + MARGIN : x;
+  const needed = hasRight ? rightX + OUTSIDE_W + EDGE : x;
   if (needed > width && !force) return null;
   for (const p of plans)
     if (p.gutters.length) {
@@ -348,8 +371,8 @@ function placeGrid(
       const left = g === 0 ? 0 : colX[g - 1] + card.w;
       p.laneG =
         left +
-        Math.round((gutterW[g] - (tracks[g].length - 1) * LANE) / 2) +
-        p.laneG * LANE;
+        Math.round((gutterW[g] - (tracks[g].length - 1) * track) / 2) +
+        p.laneG * track;
     }
 
   // Cards and frames.
@@ -487,7 +510,10 @@ function labelAt(route: [number, number][]): { lx: number; ly: number } {
   return { lx: (a[0] + b[0]) / 2, ly: (a[1] + b[1]) / 2 };
 }
 
-/** Tries the most columns first, down to `least`; the last try is placed even when it is wider than `width`. */
+/**
+ * Tries the most columns first, down to `least`, then `least` with the gutter tracks closer together; that last try
+ * is placed even when it is wider than `width`.
+ */
 function fitGrid(
   bands: Band[],
   rightItems: Item[],
@@ -498,18 +524,19 @@ function fitGrid(
 ): MapLayout {
   const most = Math.max(least, ...bands.map((b) => b.items.length));
   for (let cols = most; cols >= least; cols--) {
-    const got = placeGrid(
-      bands,
-      rightItems,
-      edges,
-      cols,
-      card,
-      width,
-      cols === least,
-    );
+    const got = placeGrid(bands, rightItems, edges, cols, card, width, false);
     if (got) return got;
   }
-  throw new Error('unreachable');
+  return placeGrid(
+    bands,
+    rightItems,
+    edges,
+    least,
+    card,
+    width,
+    true,
+    TIGHT_LANE,
+  )!;
 }
 
 const byLine = (a: SystemLine, b: SystemLine) => {

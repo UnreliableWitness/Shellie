@@ -525,6 +525,14 @@ describe('layoutMap, overview', () => {
     );
   });
 
+  it('puts two group cards side by side at 700', () => {
+    const l = layoutMap(orders(), OVERVIEW, null, 700, NONE);
+    expect(l.cards).toHaveLength(2);
+    expect(l.cards[0].y).toBe(l.cards[1].y);
+    expect(l.cards[1].x).toBeGreaterThanOrEqual(l.cards[0].x + 320);
+    expect(l.width).toBe(700);
+  });
+
   it('puts the group cards in rows that fit the width', () => {
     const e = env(
       ['rg-1', 'rg-2', 'rg-3', 'rg-4', 'rg-5'].map((g) =>
@@ -532,7 +540,7 @@ describe('layoutMap, overview', () => {
       ),
       [],
     );
-    for (const width of [720, 1000, 1400]) {
+    for (const width of [700, 720, 1000, 1400]) {
       const l = layoutMap(e, OVERVIEW, null, width, NONE);
       for (const c of l.cards) expect(c.x + c.w).toBeLessThanOrEqual(width);
     }
@@ -652,9 +660,17 @@ describe('layoutMap, a group', () => {
         if (!c.outside) rows.set(c.y, (rows.get(c.y) ?? 0) + 1);
       return Math.max(...rows.values());
     };
-    expect(perRow(layoutMap(e, O, null, 720, NONE))).toBe(2);
     expect(perRow(layoutMap(e, O, null, 1400, NONE))).toBe(4);
     expect(perRow(layoutMap(e, O, null, 300, NONE))).toBe(2);
+  });
+
+  it('fits three columns at the smallest window, 700 wide', () => {
+    const l = layoutMap(orders(), O, null, 700, NONE);
+    expect(l.cards.filter((c) => c.outside && c.x >= 600)).toEqual([]);
+    const rows = new Map<number, number>();
+    for (const c of l.cards) rows.set(c.y, (rows.get(c.y) ?? 0) + 1);
+    expect(Math.max(...rows.values())).toBe(3);
+    expect(l.width).toBe(700);
   });
 
   it('draws no arrow for running in a frame, one for every other line', () => {
@@ -716,7 +732,7 @@ describe('layoutMap, a group', () => {
   });
 
   it('is as wide as asked and as high as its lowest card plus 40', () => {
-    for (const width of [720, 1000, 1400]) {
+    for (const width of [700, 720, 1000, 1400]) {
       const l = layoutMap(orders(), O, null, width, NONE);
       expect(l.width).toBe(width);
       expect(l.height).toBeGreaterThanOrEqual(bottom(l) + 40);
@@ -845,7 +861,7 @@ describe('layoutMap, arrow routing', () => {
   ];
 
   for (const [name, e] of fixtures)
-    for (const width of [720, 1000, 1400])
+    for (const width of [700, 720, 1000, 1400])
       it(`keeps every arrow out of the cards: ${name} at ${width}`, () => {
         for (const [, level] of levels(e))
           for (const expanded of [
@@ -858,7 +874,7 @@ describe('layoutMap, arrow routing', () => {
       });
 
   it('draws arrows in the twenty-group at every width', () => {
-    for (const width of [720, 1000, 1400])
+    for (const width of [700, 720, 1000, 1400])
       expect(
         layoutMap(twenty(), inGroup('rg-big'), null, width, NONE).arrows.length,
       ).toBeGreaterThan(10);
