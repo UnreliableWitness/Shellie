@@ -62,12 +62,20 @@ export type BrainAction =
   | 'sync'
   | 'help'
   | 'option'
-  /** The Read, Add, Explore, History or Sources view chosen. */
+  /** The Read, Add, Explore, History, Sources or System view chosen. */
   | 'view-read'
   | 'view-add'
   | 'view-explore'
   | 'view-history'
   | 'view-sources'
+  | 'view-system'
+  /**
+   * The System map: a level in (a second click, Enter or Look inside), a page that names a resource opened, a
+   * resource opened on the map from a page's Runs on.
+   */
+  | 'system-look-inside'
+  | 'system-open-page'
+  | 'system-from-page'
   /** The Sources page: Refresh all, and a step of a source's panel (with `step` and `source`, fixed ids). */
   | 'sources-refresh-all'
   | 'sources-action'

@@ -29,6 +29,7 @@ import type {
   AzureReadResult,
   AzureStatus,
 } from './brainAzure';
+import type { SystemMap } from './brainSystemMap';
 import type {
   BrainActivityEntry,
   BrainHome,
@@ -941,6 +942,13 @@ export type Channels = {
     args: [brainId: string, askAz?: boolean];
     result: AzureStatus;
   };
+  /**
+   * What the System map draws: the environments as the files of `sources/azure/` give them, and the wiki pages that
+   * name their resources. Only files are read; works for an archived brain.
+   */
+  'brain:azure:map': { args: [brainId: string]; result: SystemMap };
+  /** The environment folders of `sources/azure/` that hold an overview, by slug. Files only: never runs `az`. */
+  'brain:azure:overviews': { args: [brainId: string]; result: string[] };
   /** What the signed-in `az` can see: its subscriptions, and the resource groups of one when given. */
   'brain:azure:choices': {
     args: [brainId: string, subscriptionId: string | null];

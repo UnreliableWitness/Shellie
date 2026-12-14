@@ -75,6 +75,82 @@ const page = (
 );
 
 describe('BrainPage', () => {
+  describe('Runs on', () => {
+    const on = (names: string[]) =>
+      names.map((name) => ({
+        name,
+        kindKey: 'microsoft.keyvault/vaults',
+      }));
+
+    it('shows a row after the summary and tags, one button per resource, and asks for its map', async () => {
+      fake();
+      const onOpenResource = vi.fn();
+      render(
+        page('wiki/decision-eu.md', {
+          layout: 'rail',
+          runsOn: on(['kv-orders-dev', 'ca-orders-api']),
+          onOpenResource,
+        }),
+      );
+      const head = (await screen.findByRole('banner')) as HTMLElement;
+      const label = within(head).getByText('Runs on');
+      const row = label.parentElement as HTMLElement;
+      expect(row).toHaveClass('brain-chips');
+      expect(
+        head.querySelector('.brain-page-lead')!.compareDocumentPosition(row) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(within(row).getAllByRole('button')).toHaveLength(2);
+      // Each chip: a 14px icon in its kind's colour family, left of the name.
+      const chip = within(row).getByRole('button', { name: 'kv-orders-dev' });
+      expect(chip).toHaveClass('brain-chip', 'brain-runs-on', 'is-security');
+      const icon = chip.firstElementChild as Element;
+      expect(icon.tagName.toLowerCase()).toBe('svg');
+      expect(icon).toHaveAttribute('width', '14');
+      expect(icon.nextSibling?.textContent).toBe('kv-orders-dev');
+      await userEvent.click(
+        within(row).getByRole('button', { name: 'ca-orders-api' }),
+      );
+      expect(onOpenResource).toHaveBeenCalledWith('ca-orders-api');
+    });
+
+    it('shows six and says how many more as text', async () => {
+      fake();
+      render(
+        page('wiki/decision-eu.md', {
+          runsOn: on([
+            'a-1',
+            'a-2',
+            'a-3',
+            'a-4',
+            'a-5',
+            'a-6',
+            'a-7',
+            'a-8',
+            'a-9',
+          ]),
+          onOpenResource: () => undefined,
+        }),
+      );
+      const label = await screen.findByText('Runs on');
+      const row = label.parentElement as HTMLElement;
+      expect(within(row).getAllByRole('button')).toHaveLength(6);
+      expect(within(row).getByText('and 3 more')).toBeInTheDocument();
+      expect(within(row).queryByRole('button', { name: 'a-7' })).toBeNull();
+    });
+
+    it('has no row when the page runs on nothing, or when nothing was passed', async () => {
+      fake();
+      const { rerender } = render(
+        page('wiki/decision-eu.md', { runsOn: [], onOpenResource: vi.fn() }),
+      );
+      await screen.findByText('The API moves.');
+      expect(screen.queryByText('Runs on')).toBeNull();
+      rerender(page('wiki/decision-eu.md'));
+      expect(screen.queryByText('Runs on')).toBeNull();
+    });
+  });
+
   it('goes to the top of the page when the place a search hit names is not in the body', async () => {
     fake();
     const scrolled: Element[] = [];

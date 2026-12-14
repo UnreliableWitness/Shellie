@@ -14,12 +14,14 @@ import {
   type AzureReadResult,
   type AzureStatus,
 } from '../../../shared/brainAzure';
+import { matchPages, type SystemMap } from '../../../shared/brainSystemMap';
 import type { TelemetryProps } from '../../../shared/telemetry';
 import type { GitClient } from '../../services/GitClient';
 import { AZURE_CONFIG_MESSAGE } from '../brainCommits';
 import { azureReadProps } from '../brainTelemetry';
 import type { BrainStore } from '../BrainStore';
 import { withBrainGit } from '../gitMutex';
+import { listPageFiles, parsePage } from '../pages';
 import {
   AzError,
   azAccount,
@@ -28,6 +30,7 @@ import {
   type AzRun,
 } from './az';
 import { readAzureConfig, writeAzureConfig } from './config';
+import { buildEnvironment } from './map';
 import { readAzure } from './read';
 import { recordRun, type RunRecorder } from '../runRecorder';
 
@@ -111,6 +114,8 @@ export function createBrainAzure(d: BrainAzureDeps) {
   const now = d.now ?? (() => new Date());
   const read = d.read ?? readAzure;
   const reads = new Map<string, Promise<AzureReadResult | null>>();
+  // brain id -> the last System map and the sizes and times of the files it was built from.
+  const maps = new Map<string, { signature: string; map: SystemMap }>();
   const controllers = new Map<string, AbortController>();
   const progress = new Map<string, AzureProgress>();
   // brain id -> when the person last stopped its read (this app run).
@@ -180,6 +185,85 @@ export function createBrainAzure(d: BrainAzureDeps) {
       )
         out.push(e.name);
     return out.sort();
+  };
+
+  /** A file's path, size and time, or null when it cannot be read. */
+  const statOf = (file: string): Promise<string | null> =>
+    fs.stat(file).then(
+      (st) => `${file}\t${st.size}\t${st.mtimeMs}`,
+      () => null,
+    );
+
+  /** What `buildMap` would read, by size and time only (no file is opened). */
+  const mapSignature = async (dir: string): Promise<string> => {
+    const parts: (string | null)[] = [];
+    for (const slug of await overviewsOf(dir)) {
+      const folder = path.join(dir, AZURE_DIR, slug);
+      parts.push(await statOf(path.join(folder, AZURE_OVERVIEW)));
+      const names = await fs.readdir(folder).catch(() => [] as string[]);
+      for (const name of names.sort())
+        if (name !== AZURE_OVERVIEW && name.endsWith('.md'))
+          parts.push(await statOf(path.join(folder, name)));
+    }
+    for (const rel of await listPageFiles(dir))
+      parts.push(await statOf(path.join(dir, 'wiki', rel)));
+    return parts.join('\n');
+  };
+
+  /** A file's text, or null when it cannot be read. */
+  const textOf = (file: string): Promise<string | null> =>
+    fs.readFile(file, 'utf8').then(
+      (t) => t,
+      () => null,
+    );
+
+  /**
+   * What the System map draws: the environments from the files a read wrote, and which wiki pages name their
+   * resources. Only files are read (no `az`); an archived brain works too; a file that cannot be read is skipped.
+   */
+  const map = async (id: string): Promise<SystemMap> => {
+    const b = brainOf(id);
+    const signature = await mapSignature(b.path);
+    const kept = maps.get(id);
+    if (kept && kept.signature === signature) return kept.map;
+    const built = await buildMap(b);
+    maps.set(id, { signature, map: built });
+    return built;
+  };
+
+  const buildMap = async (b: Brain): Promise<SystemMap> => {
+    const environments: SystemMap['environments'] = [];
+    for (const slug of await overviewsOf(b.path)) {
+      const folder = path.join(b.path, AZURE_DIR, slug);
+      const overview = await textOf(path.join(folder, AZURE_OVERVIEW));
+      if (overview === null) continue;
+      const names = await fs.readdir(folder).catch(() => [] as string[]);
+      const files: { name: string; text: string }[] = [];
+      for (const name of names.sort()) {
+        if (name === AZURE_OVERVIEW || !name.endsWith('.md')) continue;
+        const text = await textOf(path.join(folder, name));
+        if (text !== null) files.push({ name, text });
+      }
+      const built = buildEnvironment(slug, overview, files);
+      if (built) environments.push(built);
+    }
+
+    const pages: { path: string; text: string; lastUpdated: string | null }[] =
+      [];
+    for (const rel of await listPageFiles(b.path)) {
+      const text = await textOf(path.join(b.path, 'wiki', rel));
+      if (text === null) continue;
+      const wikiPath = `wiki/${rel}`;
+      pages.push({
+        path: wikiPath,
+        text,
+        lastUpdated: parsePage(wikiPath, text).lastUpdated,
+      });
+    }
+    const resourceNames = environments.flatMap((e) =>
+      e.resources.map((r) => r.name),
+    );
+    return { environments, ...matchPages(resourceNames, pages) };
   };
 
   /** `askAz`: ask `az` even for a brain with no environments (the section's Add environment or Check again). */
@@ -364,6 +448,9 @@ export function createBrainAzure(d: BrainAzureDeps) {
 
   return {
     status,
+    /** The environment folders that hold an overview (files only; no `az`). */
+    overviews: (id: string) => overviewsOf(brainOf(id).path),
+    map,
     choices,
     save,
     /** The button's read: the running one when there is one; refuses a brain without environments. */
