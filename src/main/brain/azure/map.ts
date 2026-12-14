@@ -150,10 +150,10 @@ function mayLine(
 ): SystemLine | null {
   const m = /^(.*) \((resource|part of a resource)\)$/.exec(text);
   if (!m) return null;
-  const at = m[1].lastIndexOf(' on ');
-  if (at < 0) return null;
-  const role = m[1].slice(0, at);
-  const target = m[1].slice(at + ' on '.length);
+  const on = m[1].lastIndexOf(' on ');
+  if (on < 0) return null;
+  const role = m[1].slice(0, on);
+  const target = m[1].slice(on + ' on '.length);
   const slash = target.indexOf('/');
   const name = slash < 0 ? target : target.slice(0, slash);
   const found = byName.get(name.toLowerCase());
@@ -221,13 +221,13 @@ export function buildEnvironment(
   }
 
   const byName = new Map<string, SystemResource[]>();
-  const byId = new Map<string, SystemResource>();
+  const byId = new Map<string, SystemResource[]>();
   for (const r of resources) {
     byName.set(r.name.toLowerCase(), [
       ...(byName.get(r.name.toLowerCase()) ?? []),
       r,
     ]);
-    byId.set(r.id.toLowerCase(), r);
+    byId.set(r.id.toLowerCase(), [...(byId.get(r.id.toLowerCase()) ?? []), r]);
   }
   const byHost = new Map<string, SystemResource[]>();
   const hostOwner = (r: SystemResource, host: string | undefined) => {
@@ -252,8 +252,10 @@ export function buildEnvironment(
       home = str(p.serverFarmId);
       hostOwner(r, str(p.defaultHostName));
     }
-    const target =
+    // An id held by two files is ambiguous: no line.
+    const held =
       typeof home === 'string' ? byId.get(home.toLowerCase()) : undefined;
+    const target = held?.length === 1 ? held[0] : undefined;
     if (target)
       lines.push({
         kind: 'runs-in',
@@ -269,13 +271,15 @@ export function buildEnvironment(
       const url = plain(at(b, 'properties', 'url'));
       const host = url === undefined ? undefined : hostOf(url);
       if (name === undefined || host === undefined) continue;
-      for (const t of byHost.get(host) ?? [])
-        lines.push({
-          kind: 'points-at',
-          from: r.key,
-          to: t.key,
-          text: `backend ${name} points at`,
-        });
+      // A host held by two resources is ambiguous: no line.
+      const owners = byHost.get(host) ?? [];
+      if (owners.length !== 1) continue;
+      lines.push({
+        kind: 'points-at',
+        from: r.key,
+        to: owners[0].key,
+        text: `backend ${name} points at`,
+      });
     }
   }
 

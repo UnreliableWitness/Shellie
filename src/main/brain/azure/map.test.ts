@@ -454,6 +454,39 @@ describe('buildEnvironment, lines', () => {
       },
     ]);
   });
+  it('draws no points-at line when two resources hold the backend host', () => {
+    const apim: Made = {
+      name: 'apim1',
+      type: 'Microsoft.ApiManagement/service',
+      deep: {
+        backends: [
+          { name: 'web', properties: { url: 'https://shared.example.net' } },
+        ],
+      },
+    };
+    const site = (name: string): Made => ({
+      name,
+      type: 'Microsoft.Web/sites',
+      props: { properties: { defaultHostName: 'shared.example.net' } },
+    });
+    expect(linesOf([apim, site('web1'), site('web2')])).toEqual([]);
+    expect(linesOf([apim, site('web1')])).toHaveLength(1);
+  });
+  it('draws no runs-in line when two files hold the id it points to', () => {
+    const planId = ids('plan1', 'Microsoft.Web/serverfarms');
+    const site: Made = {
+      name: 'web1',
+      type: 'Microsoft.Web/sites',
+      props: { properties: { serverFarmId: planId } },
+    };
+    const plan = (name: string): Made => ({
+      name,
+      type: 'Microsoft.Web/serverfarms',
+      id: planId,
+    });
+    expect(linesOf([site, plan('plan1')])).toHaveLength(1);
+    expect(linesOf([site, plan('plan1'), plan('plan1-copy')])).toEqual([]);
+  });
   it('lists lines sorted by kind, from, to, text, without repeats', () => {
     const a = linesOf([app, vault]);
     const b = linesOf([vault, app]);
@@ -467,5 +500,33 @@ describe('buildEnvironment, lines', () => {
       ],
     };
     expect(linesOf([two, vault]).map((l) => l.text)).toEqual(['Alpha', 'Zed']);
+  });
+});
+
+describe('buildEnvironment, a file with broken Properties JSON', () => {
+  it('lists the resource with no parts next to a valid one', () => {
+    const good = file(app);
+    const bad = file({ ...app, name: 'ca-broken', id: undefined });
+    const text = bad.text.replace(
+      /(## Properties[\s\S]*?```json\n)[\s\S]*?(\n```)/,
+      '$1{ not json$2',
+    );
+    expect(text).not.toBe(bad.text);
+    const overview = renderOverview({
+      environment: env,
+      at: '2026-12-12T09:05:59Z',
+      resources: [good, bad].map((f) => ({ res: f.res, file: f.name })),
+      result: ok,
+    });
+    const built = buildEnvironment('dev', overview, [
+      { name: good.name, text: good.text },
+      { name: bad.name, text },
+    ])!;
+    expect(built.resources.map((r) => r.name)).toEqual([
+      'ca-broken',
+      'ca-orders-api',
+    ]);
+    expect(built.resources[0].parts).toEqual([]);
+    expect(built.resources[1].parts.length).toBeGreaterThan(0);
   });
 });
