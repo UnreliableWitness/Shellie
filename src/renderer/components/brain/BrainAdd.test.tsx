@@ -317,6 +317,40 @@ describe('BrainAdd right column', () => {
     );
   });
 
+  it('Propose an ontology is a switch, on by default, with when it runs, once the skills know the ontology', async () => {
+    const a = installFakeApi({ 'brain:update': () => brainView() });
+    const { unmount } = render(
+      <BrainAdd
+        brain={{ ...withOptions({}), templatesVersion: 17 }}
+        onOpenPage={() => undefined}
+      />,
+    );
+    expect(
+      screen.queryByRole('switch', { name: 'Propose an ontology' }),
+    ).toBeNull();
+    unmount();
+    render(
+      <BrainAdd
+        brain={{ ...withOptions({}), templatesVersion: 18 }}
+        onOpenPage={() => undefined}
+      />,
+    );
+    const ontology = screen.getByRole('switch', {
+      name: 'Propose an ontology',
+    });
+    expect(ontology).toBeChecked();
+    expect(ontology.closest('li')).toHaveTextContent(
+      'from 20 pages, and again after 15 more changed',
+    );
+    await userEvent.click(ontology);
+    await waitFor(() =>
+      expect(a.calls).toContainEqual({
+        channel: 'brain:update',
+        args: ['b1', { options: { proposeOntology: false } }],
+      }),
+    );
+  });
+
   it('a paused queue shows paused and Resume on the token cap row', async () => {
     const a = installFakeApi({ 'brain:resumeQueue': () => undefined });
     const brain = withOptions({});

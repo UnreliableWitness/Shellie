@@ -1,5 +1,6 @@
 import { type DragEvent, useState } from 'react';
 import type { BrainConflicts, BrainView } from '../../../shared/brain';
+import type { OntologyStatus } from '../../../shared/brainOntologyMap';
 import type { TerminalDef } from '../../../shared/types';
 import { AutoRuns } from './AutoRuns';
 import { BrainHealth } from './BrainHealth';
@@ -26,6 +27,9 @@ export function BrainAdd({
   conflicts = NO_CONFLICTS,
   onSettle,
   onHistory,
+  onOntology,
+  ontology = null,
+  onOntologyChanged,
 }: {
   brain: BrainView;
   /** The brain's pages, sources and log, loaded once by the screen. */
@@ -41,6 +45,11 @@ export function BrainAdd({
   onSettle?: (id: string | null, from: 'add' | 'health') => void;
   /** Switches to History (what a tidy changed). */
   onHistory?: () => void;
+  /** Switches to the Ontology tab (a Health finding on a module file). */
+  onOntology?: () => void;
+  /** The ontology's status, for Health: the pages tagging was unsure about, and Take back. */
+  ontology?: OntologyStatus | null;
+  onOntologyChanged?: () => void;
 }) {
   const composer = useComposer(brain);
   const [expanded, setExpanded] = useState(true);
@@ -97,6 +106,9 @@ export function BrainAdd({
           brain={brain}
           onOpen={onOpenPage}
           onHistory={onHistory}
+          onOntology={onOntology}
+          ontology={ontology}
+          onOntologyChanged={onOntologyChanged}
           onSettle={onSettle ? (id) => onSettle(id, 'health') : undefined}
         />
       </div>

@@ -25,8 +25,15 @@ import {
   BOT_KEEPER_MESSAGE,
   BOT_RUNNERS_MESSAGE,
   CREATED_MESSAGE,
+  isOntologyApply,
   JOIN_MESSAGE,
   LEAVE_MESSAGE,
+  ONTOLOGY_ACCEPTED_MESSAGE,
+  ONTOLOGY_ASKED_AGAIN_MESSAGE,
+  ONTOLOGY_DISMISSED_MESSAGE,
+  ONTOLOGY_PREFIX,
+  ONTOLOGY_PROPOSAL_MESSAGE,
+  ONTOLOGY_TAKEN_BACK_MESSAGE,
   parseJobSubject,
   SCRUB_MESSAGE,
   SHARE_MESSAGE,
@@ -58,6 +65,25 @@ const isPage = (rel: string) =>
   rel !== 'wiki/index.md';
 
 type Kinded = { kind: BrainActivityKind; subject: string | null } | null;
+
+const ONTOLOGY_KINDS: Record<string, BrainActivityKind> = {
+  [ONTOLOGY_PROPOSAL_MESSAGE]: 'ontologyProposed',
+  [ONTOLOGY_ACCEPTED_MESSAGE]: 'ontologyAccepted',
+  [ONTOLOGY_DISMISSED_MESSAGE]: 'ontologyDismissed',
+  [ONTOLOGY_ASKED_AGAIN_MESSAGE]: 'ontologyAskedAgain',
+  [ONTOLOGY_TAKEN_BACK_MESSAGE]: 'ontologyTakenBack',
+};
+
+/** An ontology commit as a row (a batch says how many pages it tagged); null for the record alone; undefined for any other commit. */
+function ontologyKind(s: string): Kinded | undefined {
+  if (!s.startsWith(ONTOLOGY_PREFIX)) return undefined;
+  if (isOntologyApply(s)) {
+    const n = /\((\d+ pages?)\)$/.exec(s);
+    return { kind: 'ontologyTagged', subject: n ? n[1] : null };
+  }
+  const kind = ONTOLOGY_KINDS[s];
+  return kind ? { kind, subject: null } : null;
+}
 
 /** What a commit is, by its subject; null for housekeeping. `pages`: whether it touched a page. */
 function kindOf(subject: string, pages: boolean, sources: boolean): Kinded {
@@ -109,6 +135,8 @@ function kindOf(subject: string, pages: boolean, sources: boolean): Kinded {
   if (s === BOT_RUNNERS_MESSAGE || s === BOT_KEEPER_MESSAGE) return null;
   if (s.startsWith(BOT_COMMIT_PREFIX))
     return { kind: 'bot', subject: s.slice(BOT_COMMIT_PREFIX.length) };
+  const ontology = ontologyKind(s);
+  if (ontology !== undefined) return ontology;
   if (s.startsWith('Brain:')) return null;
   // A commit Shellie did not make (someone used git by hand).
   return pages || sources ? { kind: 'edited', subject: null } : null;

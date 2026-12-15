@@ -30,6 +30,12 @@ export type MapCard = {
   opens: boolean;
   /** Several resources of one type drawn as one card. */
   bundle?: { kind: string; count: number };
+  /** Drawn with a dashed border (the Ontology tab: a proposed kind). */
+  dashed?: boolean;
+  /** Drawn faint: not part of what is lit (the Ontology tab: a chosen question). */
+  faded?: boolean;
+  /** A third line in the warning colour (the Ontology tab: how many miss something). */
+  warn?: string;
 };
 
 /** `id` is the host resource's key, so the frame can be selected; null when it selects nothing. */
@@ -40,6 +46,8 @@ export type MapFrame = {
   w: number;
   h: number;
   label: string;
+  /** Drawn with a dashed border. */
+  dashed?: boolean;
 };
 
 export type MapArrow = {
@@ -47,7 +55,8 @@ export type MapArrow = {
   key: string;
   /** Right angles only, then the arrowhead as its own `M`. */
   d: string;
-  kind: SystemLine['kind'] | 'between-groups';
+  /** `relation`: a relation between two kinds on the Ontology tab. */
+  kind: SystemLine['kind'] | 'between-groups' | 'relation';
   /** One of its ends is selected. */
   hot: boolean;
   label: string;
@@ -57,6 +66,8 @@ export type MapArrow = {
   lw: number;
   lh: number;
   aria: string;
+  /** Drawn faint; when absent, every arrow that is not hot is faint while something is selected. */
+  dim?: boolean;
 };
 
 export type MapLayout = {

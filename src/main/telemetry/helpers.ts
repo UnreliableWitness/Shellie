@@ -132,8 +132,23 @@ export function timedFetch(
 }
 
 /**
+ * An error whose message names what never leaves the machine (pages, kinds, a module file, a colleague): the person is
+ * shown `message`, telemetry gets `publicMessage`, a fixed sentence, in the message and in the stack.
+ */
+export class PrivateMessageError extends Error {
+  constructor(
+    message: string,
+    readonly publicMessage: string,
+    options?: { cause?: unknown },
+  ) {
+    super(message, options);
+  }
+}
+
+/**
  * Times every IPC call into `stats` under its channel (metric `ipc.ms`), and records a rejected one as an
- * exception tagged with its channel (never its arguments), then rethrows.
+ * exception tagged with its channel (never its arguments), then rethrows. A `PrivateMessageError` is recorded with its
+ * public sentence only.
  */
 export function trackHandlerFailures(
   handlers: Handlers,
@@ -153,6 +168,17 @@ export function trackHandlerFailures(
         return result;
       } catch (e) {
         stats.record('ipc.ms', channel, performance.now() - t0, 'failed');
+        if (e instanceof PrivateMessageError) {
+          telemetry.exceptionParts(
+            {
+              errorType: e.name,
+              message: e.publicMessage,
+              stack: e.stack?.split(e.message).join(e.publicMessage),
+            },
+            { source: 'ipc', channel },
+          );
+          throw e;
+        }
         telemetry.exception(
           e,
           e instanceof TokenUnavailableError && e.reason

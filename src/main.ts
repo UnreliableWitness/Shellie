@@ -49,7 +49,7 @@ import { BrainStore } from './main/brain/BrainStore';
 import { BrainJobRunner, brainJobEnv } from './main/brain/jobs';
 import { BrainAsks, type BrainRunDeps } from './main/brain/ask';
 import { brainCostSince, ledgerToday, ownFindings } from './main/brain/health';
-import { jobTelemetry } from './main/brain/brainTelemetry';
+import { jobTelemetry, ontologyJobProps } from './main/brain/brainTelemetry';
 import { broadcastEvent, jobEvents } from './main/brain/brainEvents';
 import { createRasterizer } from './main/brain/convert/raster';
 import { createBookHooks } from './main/brain/bookPass';
@@ -57,6 +57,8 @@ import { createReadsHooks } from './main/brain/readsHooks';
 import { saveConflicts } from './main/brain/conflicts';
 import { createSettleHooks } from './main/brain/settleHooks';
 import { createTidyHooks } from './main/brain/tidyHooks';
+import { createOntologyHooks } from './main/brain/ontology/hooks';
+import { createOntologyPass } from './main/brain/ontology/pass';
 import { RunLog } from './main/brain/runLog';
 import { createRunRecorder } from './main/brain/runRecorder';
 import { saveTidy } from './main/brain/tidy';
@@ -1391,8 +1393,24 @@ async function boot(): Promise<void> {
       log: runLog,
       known: (id) => brains.get(id) !== undefined,
     });
-    // Shared brains: pull before each job and every 15 minutes, push after each brain commit.
+    // Whose machine this is: a shared brain's automatic work runs on its keeper's.
     const installIdHere = await getInstallId(userData);
+    // Ontology jobs: the tree noted before a run, the checks and the commit after it, and the pass that queues
+    // a proposal or the next back-fill batch.
+    const ontologyHooks = createOntologyHooks({
+      git,
+      brainDir: (id) => brainOf(id).path,
+    });
+    const ontologyPass = createOntologyPass({
+      brains,
+      runner: () => brainRunner,
+      git,
+      automatic: (id) => {
+        const b = brains.get(id);
+        return !!b && isAutomatic(b, installIdHere);
+      },
+    });
+    // Shared brains: pull before each job and every 15 minutes, push after each brain commit.
     const brainSync = new BrainSync({
       brains,
       git,
@@ -1464,10 +1482,15 @@ async function boot(): Promise<void> {
     });
     const brainRunner = new BrainJobRunner({
       ...brainRunDeps,
-      discard: (id) => discardJobOutput(git, brainOf(id).path),
+      discard: async (id) => {
+        await ontologyHooks.discard(id);
+        await discardJobOutput(git, brainOf(id).path);
+      },
       progress: (brainId, jobId, p) =>
         broadcast('brain:jobProgress', { brainId, jobId, ...p }),
       commit: async (id, message, job) => {
+        // Its own checks and its own files: never the runner's output paths.
+        if (job.kind === 'ontology') return ontologyHooks.commit(job, message);
         const b = brainOf(id);
         // Before the commit, so what a long read was written from is part of it.
         await readsHooks.stamp(job);
@@ -1486,7 +1509,9 @@ async function boot(): Promise<void> {
             ? readsHooks.promptFor(j)
             : j.kind === 'tidy'
               ? tidyHooks.promptFor(j)
-              : pictureHooks.promptFor(j),
+              : j.kind === 'ontology'
+                ? ontologyHooks.promptFor(j)
+                : pictureHooks.promptFor(j),
       afterJob: (j) => {
         brainRuns.job(j);
         pictureHooks.afterJob(j);
@@ -1498,6 +1523,12 @@ async function boot(): Promise<void> {
         void tidyHooks
           .afterJob(j)
           .catch((err) => console.error('[brain] tidy record', err));
+        ontologyHooks.afterJob(j);
+        const ontologyEvent = ontologyJobProps(j);
+        if (ontologyEvent) telemetry.event('brain.ontology', ontologyEvent);
+        void ontologyPass
+          .afterJob(j)
+          .catch((err) => console.error('[brain] ontology record', err));
         runnerEvents.ended(j);
       },
       waited: (j) => brainRuns.waited(j),
@@ -1765,6 +1796,7 @@ async function boot(): Promise<void> {
         azure: brainAzure,
         runs: brainRuns,
         runLog,
+        ontology: ontologyPass,
         ledgerToday: brainToday,
         userData,
         installId: installIdHere,
@@ -2207,6 +2239,8 @@ async function boot(): Promise<void> {
         readsPassRunning: readsHooks.passRunning,
         tidyPass: tidyHooks.tidyPass,
         tidyPassRunning: tidyHooks.passRunning,
+        ontologyPass: ontologyPass.ontologyPass,
+        ontologyPassRunning: ontologyPass.passRunning,
         azurePass: brainAzure.pass,
         azurePassRunning: brainAzure.running,
         automatic: (id) => {

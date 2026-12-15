@@ -347,6 +347,7 @@ export type Services = {
     azure?: BrainHandlerDeps['azure'];
     runs?: BrainHandlerDeps['runs'];
     runLog?: BrainHandlerDeps['runLog'];
+    ontology?: BrainHandlerDeps['ontology'];
   };
   /** What needs the developer's attention (main); absent in tests. */
   attention?: Pick<AttentionHub, 'setView' | 'snapshot'> &
@@ -1164,6 +1165,7 @@ export function createHandlers(s: Services): Handlers {
     azure: brain.azure,
     runs: brain.runs,
     runLog: brain.runLog,
+    ontology: brain.ontology,
     runLedger: s.ledgerRecords
       ? async () => {
           await s.ledgerReady?.();

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   isBookJob,
+  type BrainJob,
   type BrainPageRow,
   type BrainSourceRow,
   type BrainView,
@@ -259,6 +260,8 @@ function ActivityLine({
       );
       return;
     }
+    // No Try again is offered for an ontology job yet; this only narrows the kind.
+    if (kind === 'ontology') return;
     void tryInvoke(
       () =>
         job.source
@@ -305,7 +308,7 @@ function ActivityLine({
       </span>
       <div className="grow">
         <span>
-          {source ? fileName(source) : <strong>{job?.kind}</strong>}
+          {source ? fileName(source) : <strong>{job && jobTitle(job)}</strong>}
           {source && job && job.kind !== 'capture' && (
             <span className="muted"> · {job.kind}</span>
           )}
@@ -355,11 +358,14 @@ function ActivityLine({
           Stop
         </button>
       )}
-      {(failed || stopped) && job && !isBookJob(job) && (
-        <button type="button" className="btn btn-sm" onClick={retry}>
-          Try again
-        </button>
-      )}
+      {(failed || stopped) &&
+        job &&
+        !isBookJob(job) &&
+        job.kind !== 'ontology' && (
+          <button type="button" className="btn btn-sm" onClick={retry}>
+            Try again
+          </button>
+        )}
       {!job && source && (
         <button
           type="button"
@@ -393,4 +399,10 @@ function LiveStep({ brainId, jobId }: { brainId: string; jobId: string }) {
       {plural(stepCount(p), 'step')} · {last.label}
     </span>
   );
+}
+
+/** What a row without a source is called: its kind, or for an ontology job what it does. */
+function jobTitle(job: BrainJob): string {
+  if (job.kind !== 'ontology') return job.kind;
+  return job.target === 'apply' ? 'Tagging pages' : 'Proposing an ontology';
 }

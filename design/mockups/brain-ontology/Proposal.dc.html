@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Brain ontology: Shellie's proposal</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+button{font:inherit}
+button:focus-visible{outline:2px solid #6cb8f6;outline-offset:2px}
+@keyframes flow{to{stroke-dashoffset:-16}}
+@media (prefers-reduced-motion: reduce){svg{animation:none !important}}
+</style>
+</helmet>
+<div style="position: relative; width: 1440px; height: 900px; background: #201f1e; color: rgba(255,255,255,0.9); font-family: 'Segoe UI', system-ui, sans-serif; font-size: 14px; overflow: hidden">
+<div style="position: absolute; left: 0; top: 0; width: 240px; height: 900px; box-sizing: border-box; background: #1b1a19; border-right: 1px solid rgba(255,255,255,0.08); padding-top: 56px">
+<div style="padding: 8px 16px; color: rgba(255,255,255,0.6)">Home</div><div style="padding: 8px 16px; color: rgba(255,255,255,0.6)">Sprint</div>
+<div style="padding: 8px 16px; color: rgba(255,255,255,0.9); background: rgba(255,255,255,0.08)">ERP sync brain</div>
+<div style="padding: 8px 16px; color: rgba(255,255,255,0.6)">Bots</div>
+</div>
+<div style="position: absolute; left: 240px; top: 0; width: 1200px; height: 64px; box-sizing: border-box; padding: 0 32px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid rgba(255,255,255,0.08)">
+<sc-for list="{{ trail }}" as="t" hint-placeholder-count="1"><button onClick="{{ t.go }}" style="border: 0; background: transparent; color: rgba(255,255,255,0.9); font-size: 20px; font-weight: 600; padding: 8px 0; cursor: pointer">{{ t.label }}</button><span aria-hidden="true" style="font-size: 20px; color: rgba(255,255,255,0.6)">›</span></sc-for>
+<span style="font-size: 20px; font-weight: 600">{{ here }}</span>
+<span style="font-size: 14px; color: rgba(255,255,255,0.6)">{{ hereKind }}</span>
+<span style="flex: 1"></span>
+<sc-if value="{{ isProposal }}" hint-placeholder-val="{{ false }}">
+<button style="height: 36px; padding: 0 14px; border: 1px solid rgba(255,255,255,0.16); border-radius: 4px; background: transparent; color: #ffffff; font-size: 13px; cursor: pointer">Dismiss</button>
+<button style="height: 36px; padding: 0 16px; border: 0; border-radius: 4px; background: #0a6fc2; color: #ffffff; font-size: 13px; cursor: pointer">{{ acceptLabel }}</button>
+</sc-if>
+</div>
+<div style="position: absolute; left: 240px; top: 64px; width: 1200px; height: 676px; background: radial-gradient(circle at 50% 40%, #262523 0, #201f1e 70%)">
+<sc-if value="{{ showQuestions }}" hint-placeholder-val="{{ true }}">
+<div style="position: absolute; left: 40px; top: 16px; display: flex; align-items: center; gap: 12px">
+<span style="font-size: 13px; color: rgba(255,255,255,0.6)">This brain answers</span>
+<div style="display: flex; border: 1px solid rgba(255,255,255,0.16); border-radius: 4px; overflow: hidden"><sc-for list="{{ questions }}" as="q" hint-placeholder-count="3"><button onClick="{{ q.pick }}" aria-pressed="{{ q.on }}" style="height: 36px; padding: 0 14px; border: 0; border-right: 1px solid rgba(255,255,255,0.16); background: {{ q.bg }}; color: #ffffff; font-size: 13px; cursor: pointer">{{ q.text }}</button></sc-for></div>
+<span style="font-size: 13px; color: #9fd0fa">{{ answer }}</span>
+</div>
+</sc-if>
+<sc-if value="{{ isProposal }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; left: 40px; top: 24px; font-size: 14px"><b>Shellie read 21 pages and proposes 3 kinds of its own for this brain.</b> <span style="color: rgba(255,255,255,0.6)">Nothing changes until you accept.</span></div>
+</sc-if>
+<sc-for list="{{ frames }}" as="f" hint-placeholder-count="3">
+<div style="position: absolute; left: {{ f.x }}px; top: {{ f.y }}px; width: {{ f.w }}px; height: {{ f.h }}px; box-sizing: border-box; border: 1px {{ f.line }} {{ f.border }}; border-radius: 12px; background: rgba(255,255,255,0.03)"></div>
+<div style="position: absolute; left: {{ f.lx }}px; top: {{ f.ly }}px; height: 28px; padding: 0 8px; color: rgba(255,255,255,0.7); font-size: 13px; letter-spacing: 0.04em; line-height: 28px">{{ f.label }}</div>
+</sc-for>
+<sc-for list="{{ arrows }}" as="a" hint-placeholder-count="6">
+<svg role="img" aria-label="{{ a.aria }}" width="1200" height="676" viewBox="0 0 1200 676" style="position: absolute; left: 0; top: 0; width: 1200px; height: 676px; pointer-events: none; fill: none; stroke: {{ a.color }}; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 10 6; opacity: {{ a.o }}; animation: flow 1.1s linear infinite"><path d="{{ a.d }}"></path></svg>
+</sc-for>
+<sc-for list="{{ cards }}" as="c" hint-placeholder-count="12">
+<button onClick="{{ c.pick }}" style="position: absolute; left: {{ c.x }}px; top: {{ c.y }}px; width: {{ c.w }}px; height: 88px; box-sizing: border-box; padding: 12px 14px; display: flex; align-items: center; gap: 12px; text-align: left; background: #2b2a28; border: 1px {{ c.line }} {{ c.border }}; border-radius: 8px; color: rgba(255,255,255,0.9); opacity: {{ c.o }}; box-shadow: 0 6px 0 #161514, 0 14px 24px rgba(0,0,0,0.35); cursor: pointer"><svg aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" style="flex: none; fill: none; stroke: {{ c.color }}; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round"><path d="{{ c.icon }}"></path></svg><span style="min-width: 0"><b style="font-size: 15px; overflow-wrap: anywhere">{{ c.name }}</b><br><span style="font-size: 12px; line-height: 18px; color: rgba(255,255,255,0.6)">{{ c.sub }}</span><br><span style="font-size: 12px; line-height: 18px; color: #f2a03d">{{ c.warn }}</span></span></button>
+</sc-for>
+<sc-for list="{{ labels }}" as="l" hint-placeholder-count="2">
+<div style="position: absolute; left: {{ l.x }}px; top: {{ l.y }}px; width: 200px; text-align: center; font-size: 12px; line-height: 16px; color: #9fd0fa; pointer-events: none"><span style="background: #201f1e; padding: 1px 6px; border-radius: 3px">{{ l.text }}</span></div>
+</sc-for>
+<div style="position: absolute; left: 32px; top: 640px; display: flex; gap: 20px; font-size: 12px; line-height: 16px; color: rgba(255,255,255,0.6)"><span>━━ a relation one kind may have to another</span><span style="color: #f2a03d">missing: a rule of the ontology is not met</span><span>{{ legendOwn }}</span><span>click a card twice to look inside</span><span>sample data</span></div>
+</div>
+<div style="position: absolute; left: 240px; top: 740px; width: 1200px; height: 160px; box-sizing: border-box; padding: 14px 32px; display: flex; gap: 32px; background: #1b1a19; border-top: 1px solid rgba(255,255,255,0.08)">
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px">
+<div style="font-size: 18px; font-weight: 600">{{ s.title }} <span style="font-size: 13px; font-weight: 400; color: rgba(255,255,255,0.6)">{{ s.kind }}</span></div>
+<div style="font-size: 13px; font-family: Consolas, Menlo, monospace; color: rgba(255,255,255,0.75)">{{ s.where }}</div>
+<div style="font-size: 13px; line-height: 19px; color: rgba(255,255,255,0.75)">{{ s.facts }}</div>
+<div style="font-size: 13px; line-height: 19px; color: {{ s.linksColor }}">{{ s.links }}</div>
+</div>
+<div style="display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; justify-content: flex-end; width: 420px">
+<sc-for list="{{ choices }}" as="ch" hint-placeholder-count="0"><button onClick="{{ ch.pick }}" aria-pressed="{{ ch.on }}" style="height: 44px; padding: 0 16px; border: 1px solid {{ ch.border }}; border-radius: 4px; background: {{ ch.bg }}; color: #ffffff; cursor: pointer">{{ ch.label }}</button></sc-for>
+<sc-if value="{{ s.inside }}" hint-placeholder-val="{{ true }}"><button onClick="{{ into }}" style="height: 44px; padding: 0 16px; border: 0; border-radius: 4px; background: #0a6fc2; color: #ffffff; cursor: pointer">Look inside</button></sc-if>
+<sc-if value="{{ s.file }}" hint-placeholder-val="{{ false }}"><button style="height: 44px; padding: 0 16px; border: 1px solid rgba(255,255,255,0.16); border-radius: 4px; background: transparent; color: rgba(255,255,255,0.9); cursor: pointer">Open in the brain</button></sc-if>
+<sc-if value="{{ canBack }}" hint-placeholder-val="{{ false }}"><button onClick="{{ back }}" style="height: 44px; padding: 0 16px; border: 1px solid rgba(255,255,255,0.16); border-radius: 4px; background: transparent; color: rgba(255,255,255,0.9); cursor: pointer">Back one level</button></sc-if>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const MODE = 'proposal';
+const isProposal = MODE === 'proposal';
+const st = this.state || {};
+const SEL = '#4aa3e8', LINE = 'rgba(255,255,255,0.16)';
+const COL = { page: '#5fb0f0', record: '#4cc2a8', own: '#b79bf5' };
+const ICON = {
+account: 'M4 20V10l8-6 8 6v10 M9 20v-6h6v6',
+meeting: 'M8 9a3 3 0 1 0 0.01 0 M17 10a2.5 2.5 0 1 0 0.01 0 M2 20c0-3 3-5 6-5s6 2 6 5 M15 15c3 0 6 1.5 6 5',
+decision: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z M8.5 12l2.5 2.5 4.5-5',
+component: 'M12 3l8 4.5v9L12 21l-8-4.5v-9z M12 12l8-4.5 M12 12v9 M12 12L4 7.5',
+subject: 'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5',
+scope: 'M12 3a9 9 0 1 0 0.01 0 M12 8a4 4 0 1 0 0.01 0 M12 12h.01',
+action: 'M4 4h16v16H4z M8 12l3 3 5-6',
+risk: 'M12 3l10 18H2z M12 10v5 M12 18h.01',
+question: 'M12 3a9 9 0 1 0 0.01 0 M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7 M12 17h.01',
+request: 'M4 5h16v11H9l-5 4z M8 9h8 M8 12h5',
+gap: 'M4 4h6 M14 4h6v6 M20 14v6h-6 M10 20H4v-6 M4 10V4',
+mapping: 'M4 8h13 M13 4l4 4-4 4 M20 16H7 M11 12l-4 4 4 4',
+field: 'M3 5h18v4H3z M3 10h18v4H3z M3 15h18v4H3z M6 7h.01 M6 12h.01 M6 17h.01',
+doc: 'M6 3h9l4 4v14H6z M15 3v4h4 M9 12h7 M9 16h7'
+};
+const gx = (i) => 56 + i * 184;
+const T = {
+account: { i: 0, row: 0, n: 1, fam: 'page', desc: 'Who the customer is, roles, contracts in outline.' },
+meeting: { i: 1, row: 0, n: 4, fam: 'page', desc: 'Decisions, actions and open questions from one meeting.', inside: [['Kick-off, 14 September', '3 actions · 1 risk'], ['SAP customer mapping, 2 October', '1 action · 1 risk'], ['Tessera customer mapping, 9 October', '2 actions · 2 questions'], ['Steering committee, 20 October', '3 decisions · 1 risk']] },
+decision: { i: 2, row: 0, n: 8, fam: 'page', desc: 'One decision, its context and who (by role) took it.', inside: [['AX is master', 'decided in Kick-off'], ['SAP customer number', 'decided in SAP mapping'], ['Ship-to partners in SAP', 'decided in SAP mapping'], ['VAT number to SAP', 'decided in SAP mapping'], ['Tessera keeps its key', 'decided in Tessera mapping'], ['Legal name never truncated', 'decided in Steering committee'], ['SAP sales area default', 'decided in Steering committee'], ['Tessera blocked flag', 'decided in Steering committee']] },
+component: { i: 3, row: 0, n: 5, fam: 'page', desc: 'One part of the system.' },
+subject: { i: 4, row: 0, n: 1, fam: 'page', desc: 'A subject of the project that fits no other kind.' },
+scope: { i: 5, row: 0, n: 1, fam: 'page', desc: 'What was agreed to deliver.' },
+action: { i: 1, row: 1, n: 9, on: 4, bad: 2, fam: 'record', desc: 'Something someone agreed to do.', miss: '2 have no owner' },
+risk: { i: 2, row: 1, n: 4, on: 3, bad: 1, fam: 'record', desc: 'Something that may go wrong.', miss: '1 has no owner: "The ship-to suffix fails past 99 addresses"' },
+question: { i: 3, row: 1, n: 7, on: 4, fam: 'record', desc: 'Something nobody has answered yet.' },
+request: { i: 4, row: 1, n: 5, on: 3, fam: 'record', desc: 'Something someone asked for: a requirement, a change request or a wish.' },
+gap: { i: 1, row: 2, n: 6, on: 2, fam: 'own', desc: 'Something one system has no place for.', found: '"Tessera has no credit limit" · "No canonical field for the SAP sales area"', same: 'question' },
+mapping: { i: 2, row: 2, n: 23, on: 3, bad: 3, fam: 'own', desc: 'How one field of the shared model lands in one system.', miss: '3 point at a field that does not exist, such as REGION', found: '"customerId to KLIENT.EXT_REF" · "vatNumber to DFKKBPTAXNUM-TAXNUM"', same: 'request', inside: [['Tessera', '7 mappings', '2 missing'], ['SAP S/4HANA', '9 mappings', '1 missing'], ['Dynamics AX 2012', '7 mappings', '']] },
+field: { i: 3, row: 2, n: 58, on: 4, bad: 9, fam: 'own', desc: 'One field of a system or of the shared model.', miss: '9 are mapped by nothing, such as CustTable.DlvMode and productGroup', found: '"CustTable.AccountNum" · "customerId" · "KLIENT.EXT_REF"', same: 'request', inside: [['Canonical model', '21 fields', '4 missing'], ['Dynamics AX 2012', '15 fields', '2 missing'], ['SAP S/4HANA', '12 fields', '1 missing'], ['Tessera', '10 fields', '2 missing']] }
+};
+const ROWY = [110, 290, 470];
+const up = (x, y) => ' M ' + (x - 5) + ' ' + (y + 8) + ' L ' + x + ' ' + y + ' L ' + (x + 5) + ' ' + (y + 8);
+const R = [
+{ id: 'decidedIn', from: 'decision', to: 'meeting', text: 'decided in', d: 'M 480 198 V 210 H 324 V 201' + up(324, 201), lx: 302, ly: 202 },
+{ id: 'about', from: 'decision', to: 'component', text: 'about', d: 'M 536 198 V 210 H 692 V 201' + up(692, 201), lx: 514, ly: 202 },
+{ id: 'answeredBy', from: 'question', to: 'decision', text: 'answered by', d: 'M 692 290 V 236 H 500 V 201' + up(500, 201), lx: 496, ly: 228 },
+{ id: 'decidedBy', from: 'mapping', to: 'decision', text: 'decided by', d: 'M 540 470 V 414 H 600 V 246 H 516 V 201' + up(516, 201), lx: 500, ly: 330 },
+{ id: 'gapAbout', from: 'gap', to: 'mapping', text: 'about', d: 'M 324 558 V 570 H 480 V 561' + up(480, 561), lx: 302, ly: 562 },
+{ id: 'mapTo', from: 'mapping', to: 'field', text: 'from, to', d: 'M 536 558 V 570 H 692 V 561' + up(692, 561), lx: 514, ly: 562 }
+];
+const Q = [
+{ text: 'Which mappings have no decision?', lit: ['mapping', 'decision', 'decidedBy'], a: '15 of 23 mappings have no decision behind them' },
+{ text: 'Which fields does nothing map?', lit: ['field', 'mapping', 'mapTo'], a: '9 of 58 fields are mapped by nothing' },
+{ text: 'Which risks have no owner?', lit: ['risk'], a: '1 of 4 risks has no owner' }
+];
+const dec = Object.assign({ gap: 'keep', mapping: 'keep', field: 'keep' }, st.dec || {});
+const inId = isProposal ? null : (st.inside || null);
+const selId = st.sel || (inId ? null : isProposal ? 'mapping' : 'decision');
+const qi = isProposal || inId || st.q === undefined ? null : st.q;
+const q = qi === null ? null : Q[qi];
+const dropped = (id) => isProposal && T[id].fam === 'own' && dec[id] !== 'keep';
+const cards = [], arrows = [], labels = [], frames = [];
+let s, choices = [];
+const where = (t) => (t.fam === 'own' ? (isProposal ? 'proposed, not written yet' : 'ontology/erp-sync.yaml') : 'ontology/core.yaml');
+if (!inId) {
+frames.push({ x: 40, y: 70, w: 1120, h: 150, lx: 52, ly: 74, line: 'solid', border: LINE, label: 'PAGES · CORE, IN EVERY BRAIN · GLOSSARY, LESSON AND DIGEST NOT SHOWN' });
+frames.push({ x: 40, y: 250, w: 1120, h: 150, lx: 52, ly: 254, line: 'solid', border: LINE, label: 'FACTS INSIDE PAGES · CORE' });
+frames.push({ x: 40, y: 430, w: 1120, h: 150, lx: 52, ly: 434, line: isProposal ? 'dashed' : 'solid', border: isProposal ? 'rgba(255,255,255,0.3)' : LINE, label: isProposal ? 'PROPOSED FOR THIS BRAIN' : 'THIS BRAIN’S OWN · ERP-SYNC' });
+Object.keys(T).forEach((id) => { const t = T[id]; const prop = isProposal && t.fam === 'own';
+cards.push({ x: gx(t.i), y: ROWY[t.row], w: 168, name: id, icon: ICON[id], color: COL[t.fam],
+sub: prop ? (dec[id] === 'keep' ? 'about ' + t.n + ' found' : dec[id] === 'drop' ? 'dropped' : 'same as ' + t.same) : t.fam === 'page' ? t.n + (t.n === 1 ? ' page' : ' pages') : t.n + ' on ' + t.on + ' pages',
+warn: !prop && t.bad ? t.bad + ' missing' : '', line: prop ? 'dashed' : 'solid',
+border: selId === id ? SEL : prop ? 'rgba(255,255,255,0.3)' : LINE,
+o: dropped(id) ? 0.35 : q && q.lit.indexOf(id) < 0 ? 0.35 : 1,
+pick: () => (selId === id && t.inside && !isProposal ? this.setState({ inside: id, sel: null, q: undefined }) : this.setState({ sel: id, q: undefined })) }); });
+R.forEach((r) => { const hot = q ? q.lit.indexOf(r.id) >= 0 : selId === r.from || selId === r.to; const gone = dropped(r.from) || dropped(r.to);
+arrows.push({ d: r.d, color: hot ? SEL : '#a3a19c', o: gone ? 0.15 : q && !hot ? 0.3 : 1, aria: r.from + ' ' + r.text + ' ' + r.to });
+if (hot && !gone) labels.push({ x: r.lx, y: r.ly, text: r.text }); });
+const t = T[selId]; const prop = isProposal && t.fam === 'own';
+const rel = R.filter((r) => r.from === selId).map((r) => r.text + ' ' + r.to).concat(R.filter((r) => r.to === selId).map((r) => r.from + ' ' + r.text + ' this'));
+s = { title: selId, kind: (t.fam === 'page' ? 'a kind of page' : 'a kind of fact inside a page') + (t.fam === 'own' ? (isProposal ? ' · proposed' : ' · this brain’s own') : ' · core'), where: where(t), facts: t.desc + (rel.length ? '  ·  ' + rel.join('  ·  ') : ''),
+links: prop ? 'Shellie found: ' + t.found : t.miss ? 'Missing: ' + t.miss : 'Everything of this kind fits.', linksColor: !prop && t.miss ? '#f2a03d' : 'rgba(255,255,255,0.6)', inside: !isProposal && !!t.inside, file: false };
+if (prop) choices = [['keep', 'Keep'], ['drop', 'Drop'], ['same', 'Same as ' + t.same]].map((c) => ({ label: c[1], on: dec[selId] === c[0] ? 'true' : 'false', border: dec[selId] === c[0] ? SEL : LINE, bg: dec[selId] === c[0] ? '#0a6fc2' : 'transparent', pick: () => this.setState({ dec: Object.assign({}, dec, { [selId]: c[0] }) }) }));
+} else {
+const t = T[inId];
+frames.push({ x: 40, y: 56, w: 1120, h: 560, lx: 56, ly: 66, line: 'solid', border: LINE, label: inId.toUpperCase() + ' · ' + t.n + (t.fam === 'page' ? ' PAGES' : ' ON ' + t.inside.length + ' PAGES') });
+t.inside.forEach((p, k) => cards.push({ x: 100 + (k % 4) * 255, y: 140 + Math.floor(k / 4) * 140, w: 220, name: p[0], sub: p[1], warn: p[2] || '', icon: ICON.doc, color: COL[t.fam], line: 'solid', border: st.sel === 'p' + k ? SEL : LINE, o: 1, pick: () => this.setState({ sel: 'p' + k }) }));
+const k = st.sel ? Number(String(st.sel).slice(1)) : -1; const p = k >= 0 ? t.inside[k] : null;
+s = p ? { title: p[0], kind: t.fam === 'page' ? inId : 'a page holding ' + p[1], where: 'wiki/…', facts: p[1], links: p[2] ? 'Missing: ' + p[2].replace(' missing', '') + ' of them do not meet a rule' : 'Everything on this page fits.', linksColor: p[2] ? '#f2a03d' : 'rgba(255,255,255,0.6)', inside: false, file: true }
+: { title: inId, kind: 'where this brain holds them', where: where(t), facts: t.desc, links: t.miss ? 'Missing: ' + t.miss : 'Everything of this kind fits.', linksColor: t.miss ? '#f2a03d' : 'rgba(255,255,255,0.6)', inside: false, file: false };
+}
+const kept = ['gap', 'mapping', 'field'].filter((id) => dec[id] === 'keep').length;
+return { isProposal: isProposal, showQuestions: !isProposal && !inId, cards: cards, arrows: arrows, labels: labels, frames: frames, s: s, choices: choices,
+trail: inId ? [{ label: 'Ontology', go: () => this.setState({ inside: null, sel: inId }) }] : [],
+here: inId || 'Ontology', hereKind: inId ? 'look inside' : isProposal ? 'a proposal is waiting' : 'what this brain holds, and how it hangs together',
+acceptLabel: 'Accept ' + kept, legendOwn: isProposal ? 'dashed card: proposed' : 'icon colour: pages, facts, this brain’s own',
+questions: Q.map((x, i) => ({ text: x.text, on: qi === i ? 'true' : 'false', bg: qi === i ? '#0a6fc2' : 'transparent', pick: () => this.setState({ q: qi === i ? undefined : i }) })),
+answer: q ? q.a : '',
+into: () => this.setState({ inside: selId, sel: null, q: undefined }), canBack: !!inId, back: () => this.setState({ inside: null, sel: inId }) };
+}
+}
+</script>
+</body>
+</html>

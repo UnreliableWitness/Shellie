@@ -88,6 +88,19 @@ describe('findingSentence', () => {
   });
 });
 
+describe('ontology findings', () => {
+  it('names the page and says the detail', () => {
+    expect(
+      findingSentence({
+        kind: 'ontology',
+        page: 'wiki/order-flow.md',
+        detail: 'f1: missing text',
+        at: '2026-12-10T10:00:00.000Z',
+      }),
+    ).toBe('order-flow: f1: missing text');
+  });
+});
+
 describe('names and counts', () => {
   it('names a page as people say it', () => {
     expect(pageName('wiki/digests/2026-w44.md')).toBe('digests/2026-w44');
