@@ -939,6 +939,12 @@ fieldset.group legend {
   font: inherit;
   cursor: pointer;
 }
+/* A narrow window has no room for the share bar beside the hour columns: the names need it more. */
+@media (max-width: 1100px) {
+  .cost-table .cost-share-cell {
+    display: none;
+  }
+}
 .cost-share {
   display: block;
   width: 120px;

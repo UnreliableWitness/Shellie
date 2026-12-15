@@ -145,7 +145,7 @@ function Row({
         <td className="num">{row.tasks || '–'}</td>
         <td className="num">{row.requests.toLocaleString('en-GB')}</td>
         <HourCells time={row.time} />
-        <td>
+        <td className="cost-share-cell">
           <span className="cost-share" aria-hidden="true">
             <i
               style={{
@@ -478,7 +478,9 @@ export function CostReport() {
                       {AGENT_HOURS_INFO}
                     </HelpTip>
                   </th>
-                  <th scope="col">Share</th>
+                  <th scope="col" className="cost-share-cell">
+                    Share
+                  </th>
                   <th scope="col" className="num">
                     Cost
                     <HelpTip label="what the cost is">{COST_INFO}</HelpTip>
@@ -505,7 +507,7 @@ export function CostReport() {
                       {rep.totals.notLinkedRequests.toLocaleString('en-GB')}
                     </td>
                     <HourCells time={null} />
-                    <td />
+                    <td className="cost-share-cell" />
                     <td className="num">{eur(rep.totals.notLinkedEur)}</td>
                   </tr>
                 )}
@@ -523,7 +525,7 @@ export function CostReport() {
                       {rep.totals.unpriced.requests.toLocaleString('en-GB')}
                     </td>
                     <HourCells time={null} />
-                    <td />
+                    <td className="cost-share-cell" />
                     <td className="num text-warn">no price</td>
                   </tr>
                 )}
