@@ -165,6 +165,18 @@ build or the reviews:
   under it; the "not tagged yet" line gone after the capture's two pages; History with the proposal, the accept and
   both batches; a waiting proposal opened at both sizes with `fieldMapping` selected, Keep and Drop shown and its
   frame in view.
+- **2026-12-15, tagging on pages with old dates**, with the real agent, after the final wave's `last_updated` fix: a
+  copy of the check brain at its accepted state (before any tagging), every page's `last_updated` set back to
+  2026-11-20 and `verified: 2026-11-21` added to three pages as a hand edit, then Update skills (the copy's
+  `/ontology` skill now says apply never changes `last_updated` or `verified`), on a fresh data folder. Continue on the
+  tab queued the back-fill; both batches were kept (`Brain: ontology apply (15 pages)`, then `(6 pages)`). In both
+  commits no `last_updated`, `verified` or other key Shellie owns changed: all 21 pages still say 2026-11-20 and the
+  three still say verified 2026-11-21; the diffs only add lines. Neither job's output says it moved a date (the
+  second says its edits only inserted lines; the first left the verified page's mark and dates as they were), so
+  whether the guard would have had to put one back was not seen. 17 pages were tagged, 3 were left unchanged as
+  nothing on them fit (account, glossary, one component), 1 was unsure (the scope page, as in the first check).
+  Tokens per batch from the run log: 671,872 and 412,726. The second batch started although the first had already
+  passed the daily cap of 500,000; Add then said "877,462 of 500,000 tokens".
 - Screenshots of each step are in the session's scratch folder (not in the repository).
 
 ## Not verified
@@ -184,8 +196,6 @@ build or the reviews:
   waits for the next day unless the brain's cap is raised. The tab says the job is paused at the daily token cap.
 - A brain adopted from other tools whose pages already use `type:` or a list named like one of the core's (`actions`,
   `risks`, `questions`, `requests`) gets findings once the core module arrives with Update skills.
-- The back-fill was seen in the app only on pages dated the same day as the run; with older pages every batch was
-  refused (fixed in the final wave below, not yet re-checked in the app).
 - A failed tagging batch costs a day per try: Shellie tries again the next day, page by page when the pages were at
   fault, the whole batch again when they were not.
 - What a refused or stopped run wrote is kept aside in the brain's git (a stash entry each); those entries are never
