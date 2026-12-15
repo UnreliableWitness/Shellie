@@ -110,7 +110,7 @@ import {
   connectionProject,
   contextBrain,
   taskBrainOf,
-  withoutContext,
+  taskWordsText,
 } from './context';
 import { withBrainGit } from './gitMutex';
 import { brainHealth, ownFindings } from './health';
@@ -1666,10 +1666,7 @@ export function createBrainHandlers(
       const taskMd = await fs
         .readFile(path.join(task.worktreePath, '.shellie', 'task.md'), 'utf8')
         .catch(() => '');
-      if (taskMd)
-        texts.push(
-          withoutContext(taskMd).split(/\r?\n/).slice(0, 200).join('\n'),
-        );
+      if (taskMd) texts.push(taskWordsText(taskMd));
       return relevantPages(await pageRows(b.path), taskWords(texts));
     },
     'brain:ask': async (id, taskId, question, resume, key, resumeAgent) => {

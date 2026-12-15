@@ -266,14 +266,13 @@ import {
 import { createRasterizer } from '../brain/convert/raster';
 import { mirrorAuthFor } from '../brain/wikiAccess';
 import {
-  appendContext,
+  appendBrainContext,
   appendLog,
   connectionProject,
   contextBrain,
   taskBrainOf,
   withoutContext,
   closeLine,
-  contextSection,
 } from '../brain/context';
 import { sessionDigest, type Turn } from '../brain/sessionDigest';
 import {
@@ -2437,7 +2436,7 @@ export function createHandlers(s: Services): Handlers {
     b: NonNullable<SetupPlan['brain']>,
     worktreePath: string,
   ): Promise<{ detail: string; warn: boolean }> => {
-    let detail = `context from ${b.name}`;
+    let detail: string | null = null;
     let warn = false;
     if (brain.store.get(b.id)?.wiki) {
       const r = await withTimeout<RefreshResult>(
@@ -2454,9 +2453,11 @@ export function createHandlers(s: Services): Handlers {
       }
     }
     const indexMd = await fs.readFile(path.join(b.path, 'index.md'), 'utf8');
-    await appendContext(
+    detail = await appendBrainContext(
+      b,
       path.join(worktreePath, '.shellie', 'task.md'),
-      contextSection(b.name, b.path, indexMd),
+      indexMd,
+      detail,
     );
     return { detail, warn };
   };

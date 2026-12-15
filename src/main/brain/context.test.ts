@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitClient } from '../services/GitClient';
 import {
+  appendBrainContext,
   appendContext,
   appendLog,
   CONTEXT_MAX_LINES,
@@ -13,6 +14,7 @@ import {
   contextBrain,
   contextSection,
   taskBrainOf,
+  withoutContext,
 } from './context';
 import type { BrainStore } from './BrainStore';
 import type { Brain } from '../../shared/brain';
@@ -103,6 +105,72 @@ describe('brain context', () => {
     );
     expect(s).toContain('- [Scope](wiki/scope.md)');
     expect(s).not.toContain('more in index.md');
+  });
+
+  it('contextSection puts related text before the index and withoutContext still removes all of it', () => {
+    const before = '# Task\n\nDo it.\n';
+    const related = '### Closest to this work\n- /b/wiki/billing.md\n';
+    const section = contextSection('Acme', '/b', '# Index\n- a', related);
+    expect(section.indexOf('### Closest to this work')).toBeLessThan(
+      section.indexOf('- a'),
+    );
+    expect(section).toContain('\n\n### Index\n');
+    expect(withoutContext(before + '\n' + section)).toBe(before);
+    expect(contextSection('Acme', '/b', '- a', '')).toBe(
+      contextSection('Acme', '/b', '- a'),
+    );
+  });
+
+  describe('appendBrainContext', () => {
+    let dir: string;
+    beforeEach(async () => {
+      dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ctx-brief-'));
+      await fs.mkdir(path.join(dir, 'brain', 'wiki'), { recursive: true });
+      await fs.writeFile(path.join(dir, 'brain', 'index.md'), '- index\n');
+      await fs.writeFile(
+        path.join(dir, 'brain', 'wiki', 'billing.md'),
+        '---\ntitle: "Invoice billing"\n---\n\nBody\n',
+      );
+    });
+    afterEach(() => fs.rm(dir, { recursive: true, force: true }));
+    const run = async (taskMd: string | null) => {
+      const file = path.join(dir, 'task.md');
+      if (taskMd !== null) await fs.writeFile(file, taskMd);
+      const b = { name: 'Acme', path: path.join(dir, 'brain') };
+      const detail = await appendBrainContext(b, file, '- index\n');
+      return { detail, md: await fs.readFile(file, 'utf8').catch(() => '') };
+    };
+
+    it('names the closest pages and counts them in the detail', async () => {
+      const { detail, md } = await run('# Task\n\nFix the invoice export\n');
+      expect(md).toContain('### Closest to this work');
+      expect(md).toContain(path.join(dir, 'brain', 'wiki', 'billing.md'));
+      expect(detail).toBe('context from Acme, 1 related page');
+    });
+
+    it('is as before when nothing is close', async () => {
+      const taskMd = '# Task\n\nPaint the shed\n';
+      const { detail, md } = await run(taskMd);
+      expect(md).toBe(
+        taskMd +
+          '\n' +
+          contextSection('Acme', path.join(dir, 'brain'), '- index\n'),
+      );
+      expect(detail).toBe('context from Acme');
+    });
+
+    it('keeps a refresh warning as the detail, with no count', async () => {
+      const file = path.join(dir, 'task.md');
+      await fs.writeFile(file, '# Task\n\nFix the invoice export\n');
+      const detail = await appendBrainContext(
+        { name: 'Acme', path: path.join(dir, 'brain') },
+        file,
+        '- index\n',
+        'brain not refreshed: timed out',
+      );
+      expect(detail).toBe('brain not refreshed: timed out');
+      expect(await fs.readFile(file, 'utf8')).toContain('### Closest');
+    });
   });
 
   it('closeLine formats the spec line', () => {
