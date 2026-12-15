@@ -144,7 +144,8 @@ describe('brain context', () => {
     it('names the closest pages and counts them in the detail', async () => {
       const { detail, md } = await run('# Task\n\nFix the invoice export\n');
       expect(md).toContain('### Closest to this work');
-      expect(md).toContain(path.join(dir, 'brain', 'wiki', 'billing.md'));
+      // The brain's folder as the machine writes it, then the page's path with `/` (on Windows the two mix).
+      expect(md).toContain(`${path.join(dir, 'brain')}/wiki/billing.md`);
       expect(detail).toBe('context from Acme, 1 related page');
     });
 
