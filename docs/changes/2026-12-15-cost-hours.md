@@ -67,3 +67,19 @@ check passed arrays, which can be walked again. The new report code had the same
   check; the second had a removed task only. Windows by CI only.
 - The Every request file has no time: time is not known per request.
 - The hours refresh when the report is read again (period, grouping, filter), not while a task is being worked.
+
+## After the review of the whole branch
+
+A fresh review found nothing critical or important. Left as they are (minor):
+
+- A period in which a task was only booked: the Work items file's `Total` has 0.00 hours, the page and the Summary
+  have none (a dash, empty cells). No hour figure differs.
+- Agent h on the page can differ by a hundredth or two from the sum of a file's per-agent columns: each is rounded
+  by itself.
+- A task whose requests are on an earlier work item and that has no time in the period shows a dash there, not
+  0.00.
+- Under 1100 px the share's text for a screen reader is hidden with the bar.
+- The Time tile's help text says "every task": it does not say that tasks without a connection and removed tasks
+  are not in it (the Person hours text does say "tasks that still exist").
+- "Person h" and "Agent h" are spelled out only in their help buttons' names.
+- `ledger()` in the handlers still hands out records that can be walked once; nothing says so at that spot.
