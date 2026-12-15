@@ -10,6 +10,9 @@ import {
 } from '../../shared/costReport';
 import { readyBot } from '../../shared/bots';
 import { csvField } from '../../shared/csv';
+import type { PeriodTime } from '../../shared/time';
+import { addTime, countedTasks, noTime, worked } from './taskTime';
+import type { WorkItemTask } from './workItemsCsv';
 
 /**
  * Names the report shows for task, brain, bot and dream ids (a bot not named here shows its ready-made name or its
@@ -217,6 +220,7 @@ const acc = (key: string, label: string): Acc => ({
   requests: 0,
   costEur: 0,
   unpriced: 0,
+  time: null,
   children: [],
   taskSet: new Set(),
   byKey: new Map(),
@@ -235,6 +239,7 @@ function finish(a: Acc): CostReportRow {
     requests: a.requests,
     costEur: round2(a.costEur),
     unpriced: a.unpriced,
+    time: a.time,
     children,
     ...(a.path ? { path: a.path } : {}),
   };
@@ -250,11 +255,17 @@ export const taken = (records: Iterable<CostRecord>, q: CostReportQuery) =>
  * The invoicing report: the period's records grouped from `groupBy` down to the task (customer → project → work
  * item → task), ranked by cost; totals with the billable and own work apart, what has no price, and the cost of
  * records not linked to a customer.
+ *
+ * `tasks` are the tasks that still exist with their time in the period (`workItemTasks`): each row carries the time
+ * of the tasks in it, never merged with cost or with each other's kind. A task that worked in the period without
+ * an AI request gets a row at 0, so the hours add up to the Work items file's; the tasks counted are the same
+ * (`countedTasks`).
  */
 export function costReport(
   records: Iterable<CostRecord>,
   q: CostReportQuery,
   names: ReportNames,
+  tasks: WorkItemTask[] = [],
 ): CostReport {
   const top = new Map<string, Acc>();
   const levels = LEVELS.slice(LEVELS.indexOf(q.groupBy));
@@ -323,6 +334,45 @@ export function costReport(
       map = node.byKey;
     }
   }
+  let time: PeriodTime | null = null;
+  for (const t of countedTasks(records, q, tasks)) {
+    const path = pathOf({
+      ...taskPlace(t),
+      row: { key: t.taskId, label: names.tasks[t.taskId] ?? 'A task' },
+    });
+    // A task that did nothing in the period and has no request in it is not in the report.
+    if (!worked(t.time)) {
+      let at: Acc | undefined;
+      let map = top;
+      for (const level of levels) {
+        at = map.get(path[level].key);
+        if (!at) break;
+        map = at.byKey;
+      }
+      if (!at) continue;
+    }
+    addTime((time ??= noTime()), t.time);
+    let map = top;
+    for (const level of levels) {
+      const { key, label } = path[level];
+      let node = map.get(key);
+      if (!node) {
+        node = acc(key, label);
+        map.set(key, node);
+      }
+      node.taskSet.add(t.taskId);
+      addTime((node.time ??= noTime()), t.time);
+      if (level === 'task')
+        node.path ??= {
+          customer: path.customer.label,
+          project: path.project.label,
+          workItem: path.workItem.label,
+          task: path.task.label,
+          kind: 'person',
+        };
+      map = node.byKey;
+    }
+  }
   return {
     query: q,
     totals: {
@@ -347,6 +397,7 @@ export function costReport(
       notLinkedEur: round2(notLinkedEur),
       notLinkedRequests,
       notLinkedUnpriced,
+      time,
     },
     rows: [...top.values()]
       .map(finish)

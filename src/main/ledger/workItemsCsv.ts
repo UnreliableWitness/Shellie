@@ -4,8 +4,7 @@ import {
   type CostReportQuery,
 } from '../../shared/costReport';
 import type { CostRecord } from '../../shared/ledger';
-import { AGENT_TOOLS } from '../../shared/time';
-import type { PeriodTime } from '../time/periodTime';
+import type { PeriodTime } from '../../shared/time';
 import {
   countedOf,
   customerName,
@@ -18,6 +17,7 @@ import {
   type Place,
   type ReportNames,
 } from './report';
+import { addTime, countedTasks, noTime, worked } from './taskTime';
 
 /** A task that still exists, with its time in the report's period, for the Work items export. */
 export type WorkItemTask = {
@@ -76,14 +76,6 @@ type Figures = {
   estimateHours: number | null;
 };
 
-const noTime = (): PeriodTime => ({
-  activeSeconds: 0,
-  agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
-});
-const addTime = (to: PeriodTime, t: PeriodTime) => {
-  to.activeSeconds += t.activeSeconds;
-  for (const tool of AGENT_TOOLS) to.agentSeconds[tool] += t.agentSeconds[tool];
-};
 const hours = (seconds: number) => (seconds / 3600).toFixed(2);
 
 const noFigures = (): Figures => ({
@@ -150,17 +142,6 @@ export function workItemsCsv(
     return l;
   };
   const notLinked = noFigures();
-  // A task whose AI use in the period is all own work (every session marked not billable): with "Billable only"
-  // its hours leave the file with its cost. Shellie marks sessions, never a whole task, so this is how a task is
-  // known to be own work; a task with some billable use keeps all its hours.
-  const used = new Set<string>();
-  const usedBillable = new Set<string>();
-  for (const r of records) {
-    if (r.at < q.from || r.at >= q.to || r.attribution.level !== 'task')
-      continue;
-    used.add(r.attribution.taskId);
-    if (r.billable) usedBillable.add(r.attribution.taskId);
-  }
   for (const r of taken(records, q)) {
     const place = placeOf(r, names);
     const l = place ? lineOf(place) : notLinked;
@@ -173,16 +154,11 @@ export function workItemsCsv(
       if (run !== null) l.runs.add(run);
     }
   }
-  for (const t of tasks) {
-    if (q.billableOnly && used.has(t.taskId) && !usedBillable.has(t.taskId))
-      continue;
+  for (const t of countedTasks(records, q, tasks)) {
     const place = taskPlace(t);
-    const worked =
-      t.time.activeSeconds > 0 ||
-      AGENT_TOOLS.some((tool) => t.time.agentSeconds[tool] > 0);
     // A task that did nothing in the period is not on the line: not counted, and it makes no time known.
     if (
-      !worked &&
+      !worked(t.time) &&
       t.bookedSeconds === null &&
       !lines.get(keyOf(place))?.tasks.has(t.taskId)
     )

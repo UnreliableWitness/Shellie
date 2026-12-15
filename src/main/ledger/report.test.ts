@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Attribution, CostRecord } from '../../shared/ledger';
+import type { CostReportRow } from '../../shared/costReport';
+import type { PeriodTime } from '../../shared/time';
 import { costReport, kindOf, reportCsv, requestsCsv } from './report';
+import type { WorkItemTask } from './workItemsCsv';
 
 const task = (
   taskId: string,
@@ -474,5 +477,194 @@ describe('costReport', () => {
     expect(sum).toContain(
       'acme,Shop,413 Token refresh,Bot: Triage,1,8.00,0,bot',
     );
+  });
+});
+
+describe('costReport: time', () => {
+  const time = (
+    activeSeconds: number,
+    claude = 0,
+    opencode = 0,
+  ): PeriodTime => ({
+    activeSeconds,
+    agentSeconds: { 'claude-code': claude, 'copilot-cli': 0, opencode },
+  });
+  const wt = (
+    taskId: string,
+    org: string,
+    project: string,
+    workItemId: number | null,
+    t: PeriodTime,
+  ): WorkItemTask => ({
+    taskId,
+    organization: `https://dev.azure.com/${org}`,
+    project,
+    workItemId,
+    workItemTitle: workItemId === null ? null : `Item ${workItemId}`,
+    workItemType: 'Issue',
+    time: t,
+    bookedSeconds: null,
+    estimateHours: null,
+  });
+  const q = { ...nov, groupBy: 'customer' as const, billableOnly: false };
+  const tn = { tasks: { t1: 'Token refresh', t2: 'Cost chip' }, brains: {} };
+  /** The first row at each level, from the top down. */
+  const chain = (row: CostReportRow): CostReportRow[] =>
+    row.children[0] ? [row, ...chain(row.children[0])] : [row];
+
+  it("puts a task's time on its row and on every level above it", () => {
+    const t = time(3600, 7200, 1800);
+    const rep = costReport([r(task('t1', 'acme', 'Shop', 412), 2)], q, tn, [
+      wt('t1', 'acme', 'Shop', 412, t),
+    ]);
+    const rows = chain(rep.rows[0]);
+    expect(rows).toHaveLength(4);
+    for (const row of rows) expect(row.time).toEqual(t);
+    expect(rep.totals.time).toEqual(t);
+  });
+
+  it("adds its children's time on a row", () => {
+    const rep = costReport(
+      [
+        r(task('t1', 'acme', 'Shop', 412), 2),
+        r(task('t2', 'acme', 'Shop', 412), 1),
+      ],
+      { ...q, groupBy: 'workItem' },
+      tn,
+      [
+        wt('t1', 'acme', 'Shop', 412, time(600, 60)),
+        wt('t2', 'acme', 'Shop', 412, time(300, 30)),
+      ],
+    );
+    expect(rep.rows[0].time).toEqual(time(900, 90));
+    expect(rep.rows[0].children.map((c) => c.time?.activeSeconds)).toEqual([
+      600, 300,
+    ]);
+  });
+
+  it('has no time on a row without a task that still exists', () => {
+    const rep = costReport(
+      [
+        r(task('t1', 'acme', 'Shop', 412), 5),
+        r(task('gone', 'acme', 'Shop', 412), 3),
+        r(
+          {
+            level: 'bot',
+            bot: 'triage',
+            organization: 'https://dev.azure.com/acme',
+            project: 'Shop',
+            workItemId: 412,
+            workItemTitle: null,
+            repo: 'web',
+          } as Attribution,
+          2,
+        ),
+        r(
+          {
+            level: 'dream',
+            repo: 'web',
+            dreamId: 'd1',
+            organization: 'https://dev.azure.com/acme',
+            project: 'Shop',
+          } as Attribution,
+          1,
+        ),
+      ],
+      { ...q, groupBy: 'workItem' },
+      tn,
+      [wt('t1', 'acme', 'Shop', 412, time(600))],
+    );
+    const item = rep.rows.find((x) => x.label.startsWith('412'));
+    expect(item?.time).toEqual(time(600));
+    expect(item?.children.map((c) => c.time)).toEqual([time(600), null, null]);
+    const dreams = rep.rows.find((x) => x.label === 'Dreams');
+    expect(dreams?.time).toBeNull();
+    expect(dreams?.children[0].time).toBeNull();
+  });
+
+  it('gives a task with time and no request a row at 0', () => {
+    const rep = costReport([], q, tn, [
+      wt('t1', 'acme', 'Shop', 412, time(600)),
+    ]);
+    expect(rep.rows).toHaveLength(1);
+    expect(rep.rows[0]).toMatchObject({
+      label: 'acme',
+      requests: 0,
+      costEur: 0,
+      tasks: 1,
+      time: time(600),
+    });
+    const leaf = chain(rep.rows[0])[3];
+    expect(leaf.label).toBe('Token refresh');
+    expect(leaf.path).toEqual({
+      customer: 'acme',
+      project: 'Shop',
+      workItem: '412 Item 412',
+      task: 'Token refresh',
+      kind: 'person',
+    });
+  });
+
+  it('gives a task that did nothing no row', () => {
+    const rep = costReport([], q, tn, [wt('t1', 'acme', 'Shop', 412, time(0))]);
+    expect(rep.rows).toEqual([]);
+    expect(rep.totals.time).toBeNull();
+  });
+
+  it('shows zero, not nothing, for a task with requests and no time', () => {
+    const rep = costReport([r(task('t1', 'acme', 'Shop', 412), 2)], q, tn, [
+      wt('t1', 'acme', 'Shop', 412, time(0)),
+    ]);
+    expect(chain(rep.rows[0])[3].time).toEqual(time(0));
+    expect(rep.totals.time).toEqual(time(0));
+  });
+
+  it('drops the hours of a task whose use is all own work when billable only', () => {
+    const recs = [r(task('t1', 'acme', 'Shop', 412), 2, { billable: false })];
+    const tasks = [wt('t1', 'acme', 'Shop', 412, time(3600))];
+    const only = costReport(recs, { ...q, billableOnly: true }, tn, tasks);
+    expect(only.rows).toEqual([]);
+    expect(only.totals.time).toBeNull();
+    const all = costReport(recs, q, tn, tasks);
+    expect(all.rows[0].time).toEqual(time(3600));
+  });
+
+  it('keeps a task with time and no request when billable only', () => {
+    const rep = costReport([], { ...q, billableOnly: true }, tn, [
+      wt('t1', 'acme', 'Shop', 412, time(600)),
+    ]);
+    expect(rep.rows[0].time).toEqual(time(600));
+  });
+
+  it("puts the time on the task's current work item when it changed", () => {
+    const rep = costReport(
+      [r(task('t1', 'acme', 'Shop', 10), 2)],
+      { ...q, groupBy: 'workItem' },
+      tn,
+      [wt('t1', 'acme', 'Shop', 11, time(600))],
+    );
+    const by = (n: string) => rep.rows.find((x) => x.label.startsWith(n));
+    expect(by('10')).toMatchObject({ costEur: 2, time: null });
+    expect(by('11')).toMatchObject({ costEur: 0, time: time(600) });
+    expect(rep.totals.time).toEqual(time(600));
+  });
+
+  it("keeps two customers' tasks apart when grouped by task", () => {
+    const rep = costReport(
+      [
+        r(task('t1', 'acme', 'Shop', 412), 2),
+        r(task('t2', 'fab', 'Shop', 412), 1),
+      ],
+      { ...q, groupBy: 'task' },
+      tn,
+      [
+        wt('t1', 'acme', 'Shop', 412, time(600)),
+        wt('t2', 'fab', 'Shop', 412, time(300)),
+      ],
+    );
+    expect(rep.rows.map((x) => [x.label, x.time?.activeSeconds])).toEqual([
+      ['Token refresh', 600],
+      ['Cost chip', 300],
+    ]);
   });
 });

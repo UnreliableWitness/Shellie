@@ -32,6 +32,7 @@ const report = (q: CostReportQuery): CostReport => ({
     notLinkedEur: 41.4,
     notLinkedRequests: 1768,
     notLinkedUnpriced: 0,
+    time: null,
   },
   rows: [
     {
@@ -41,6 +42,7 @@ const report = (q: CostReportQuery): CostReport => ({
       requests: 9810,
       costEur: 268.2,
       unpriced: 0,
+      time: null,
       children: [
         {
           key: 'shop',
@@ -49,6 +51,7 @@ const report = (q: CostReportQuery): CostReport => ({
           requests: 9810,
           costEur: 268.2,
           unpriced: 0,
+          time: null,
           children: [],
         },
       ],
@@ -60,6 +63,7 @@ const report = (q: CostReportQuery): CostReport => ({
       requests: 4120,
       costEur: 103.2,
       unpriced: 12,
+      time: null,
       children: [],
     },
   ],
@@ -127,6 +131,7 @@ describe('CostScreen', () => {
           notLinkedEur: 234.81,
           notLinkedRequests: 7859,
           notLinkedUnpriced: 0,
+          time: null,
         },
         rows: [],
       }),
@@ -155,6 +160,7 @@ describe('CostScreen', () => {
         notLinkedEur: 10,
         notLinkedRequests: 40,
         notLinkedUnpriced: 0,
+        time: null,
       },
       rows: [],
     });
@@ -170,6 +176,7 @@ describe('CostScreen', () => {
             requests: 10,
             costEur: 0,
             unpriced: 0,
+            time: null,
             children: [],
           },
         ],
