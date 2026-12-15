@@ -1,6 +1,21 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { TerminalDef } from '../../shared/types';
-import { brainTaskId, picturesReady, writeReady } from '../../shared/brain';
+import {
+  azureReady,
+  brainTaskId,
+  ontologyReady,
+  picturesReady,
+  writeReady,
+} from '../../shared/brain';
+import { problemWords } from '../../shared/brainAzure';
 import { api, tryInvoke } from '../api';
 import { BrainAsk } from '../components/brain/BrainAsk';
 import { BrainAdd } from '../components/brain/BrainAdd';
@@ -11,25 +26,61 @@ import { BrainHistory } from '../components/brain/history/BrainHistory';
 import { useBrainActivity } from '../components/brain/history/useBrainActivity';
 import { ShareDialog, shareWaiting } from '../components/brain/ShareDialog';
 import { SharedStatus } from '../components/brain/SharedStatus';
-import { trackBrain, trackSettleOpen } from '../components/brain/brainActions';
+import {
+  refreshWiki,
+  trackBrain,
+  trackSettleOpen,
+} from '../components/brain/brainActions';
+import { captureWaiting } from '../components/brain/composer/Activity';
+import { activityRows } from '../components/brain/composer/activityRows';
 import { useBrainPages } from '../components/brain/BrainWiki';
 import { SettleView } from '../components/brain/settle/SettleView';
+import { BrainSources } from '../components/brain/sources/BrainSources';
+import type {
+  SourceAction,
+  SourceId,
+} from '../components/brain/sources/sourcesModel';
 import { useBrainConflicts } from '../components/brain/settle/useBrainConflicts';
+import { BrainSystem } from '../components/brain/system/BrainSystem';
+import {
+  lastSystemEnv,
+  resourceKeyFor,
+  runsOnOf,
+} from '../components/brain/system/runsOn';
+import { useSystemMap } from '../components/brain/system/useSystemMap';
+import { BrainOntology } from '../components/brain/ontology/BrainOntology';
+import { useOntologyMap } from '../components/brain/ontology/useOntologyMap';
+import { useOntologyStatus } from '../components/brain/ontology/useOntologyStatus';
 import { badgeCount } from '../components/brain/waiting';
 import { PageHeader, PopupMenu } from '../components/ui';
 import { Failed, Loading, Stale } from '../components/ui/LoadState';
 import { TerminalView } from '../components/TerminalView';
-import { useBrainState } from '../hooks/useBrains';
+import { useBrainChanged, useBrainState } from '../hooks/useBrains';
 import { local } from '../localStorage';
 import { askFocusCommand } from '../components/ask';
 import { useContributeCommands } from '../commands/registry';
 import type { Command } from '../commands/types';
 import { brainAskKey } from '../../shared/askProgress';
 import { askOwner } from '../../shared/brainAsk';
-import { useStore } from '../store';
+import { useStore, type Screen } from '../store';
 
-type View = 'read' | 'ask' | 'add' | 'explore' | 'history';
-type Focus = 'ask' | 'wiki' | 'drop' | 'explore';
+type View =
+  | 'read'
+  | 'ask'
+  | 'add'
+  | 'explore'
+  | 'history'
+  | 'sources'
+  | 'system'
+  | 'ontology';
+type Focus =
+  | 'ask'
+  | 'wiki'
+  | 'drop'
+  | 'explore'
+  | 'sources'
+  | 'system'
+  | 'ontology';
 
 // The sky and three.js load when Explore is first chosen, not with the brain page.
 const BrainSky = lazy(() =>
@@ -62,6 +113,9 @@ function useLastOpened(brainId: string): string | null {
  */
 function initialView(brainId: string, focus?: Focus): View {
   if (focus === 'explore') return 'explore';
+  if (focus === 'sources') return 'sources';
+  if (focus === 'system') return 'system';
+  if (focus === 'ontology') return 'ontology';
   if (focus === 'ask') return 'ask';
   if (focus === 'wiki') return 'read';
   if (focus === 'drop') return 'add';
@@ -72,14 +126,46 @@ function initialView(brainId: string, focus?: Focus): View {
   }
 }
 
+/** Whether the brain has environments read from Azure (an overview file): asked on mount and when the brain changes. */
+function useHasAzureMap(brainId: string): boolean {
+  const [has, setHas] = useState(false);
+  const asked = useRef(0);
+  const load = useCallback(() => {
+    const n = ++asked.current;
+    api()
+      .invoke('brain:azure:overviews', brainId)
+      .then(
+        (overviews) => {
+          if (n === asked.current) setHas(overviews.length > 0);
+        },
+        // A failed ask keeps the tab as it was.
+        () => undefined,
+      );
+  }, [brainId]);
+  useEffect(() => {
+    load();
+    return () => {
+      asked.current++;
+    };
+  }, [load]);
+  useBrainChanged(brainId, load);
+  return has;
+}
+
 /** One brain: a Read | Add switch over its pages and its feeding, the Ask box, and its terminal below. */
 export function BrainScreen({
   brainId,
   focus,
+  source,
+  resource,
   open,
 }: {
   brainId: string;
   focus?: Focus;
+  /** With `focus: 'sources'`: the source the Sources view selects on open. */
+  source?: SourceId;
+  /** With `focus: 'system'`: the resource key the System view opens on, selected. */
+  resource?: string;
   /** A page, long read or letter the route asks the Read view to open; another `n` opens it again. */
   open?: { path: string; n: number };
 }) {
@@ -118,6 +204,20 @@ export function BrainScreen({
   const since = useLastOpened(brainId);
   const pages = useBrainPages(brainId);
   const { conflicts } = useBrainConflicts(brainId);
+  const hasAzureMap = useHasAzureMap(brainId);
+  // The map serves the System view and the "Runs on" chips in Read: asked only for a brain Azure was read for.
+  const systemMap = useSystemMap(brainId, hasAzureMap || view === 'system');
+  // The map is asked only while the Ontology view is shown; the status (no page read) for a brain whose skills follow
+  // the ontology: the navigation marks a waiting proposal, Health lists what tagging was unsure about and Take back.
+  const ontologyMap = useOntologyMap(brainId, view === 'ontology');
+  const ontologyStatus = useOntologyStatus(
+    brainId,
+    !!brain && ontologyReady(brain),
+  );
+  const ontologyChanged = () => {
+    ontologyMap.reload();
+    ontologyStatus.reload();
+  };
   // The Settle view, shown in place of Add: at one conflict (target) or its list (null).
   const [settle, setSettle] = useState<{ target: string | null } | null>(null);
   // Open again while a share waits on its sync, so leaving the page does not lose it.
@@ -173,12 +273,26 @@ export function BrainScreen({
     if (next === view) return;
     trackBrain(`view-${next}`);
     setView(next);
+    // A resource the route asked for was shown once: coming back to System does not select it again. Same focus, so
+    // the screen stays mounted.
+    const route = useStore.getState().screen;
+    if (route.kind === 'brain' && route.resource !== undefined) {
+      const { resource: _shown, ...rest } = route;
+      go(rest);
+    }
     if (next === 'history') {
       setFresh(new Set(activity.unseen.map((e) => e.id)));
       activity.markSeen();
       return;
     }
-    if (next === 'explore') return;
+    // Like Explore, Sources, System and Ontology are never the remembered view.
+    if (
+      next === 'explore' ||
+      next === 'sources' ||
+      next === 'system' ||
+      next === 'ontology'
+    )
+      return;
     try {
       local()?.setItem(VIEW(brain.id), next);
     } catch {
@@ -189,6 +303,17 @@ export function BrainScreen({
     choose('read');
     setOpenRequest((r) => ({ path, n: (r?.n ?? 0) + 1 }));
   };
+  // A page's resource chip: the System view, on that resource in the environment last shown when it has one of that name.
+  const openResource = (name: string) => {
+    const key =
+      systemMap.map &&
+      resourceKeyFor(systemMap.map, name, lastSystemEnv(brainId));
+    if (!key) return;
+    trackBrain('system-from-page');
+    setSettle(null);
+    setView('system');
+    go({ kind: 'brain', brainId, focus: 'system', resource: key });
+  };
   const closeTerminal = async (id: string) => {
     trackBrain('close-terminal');
     setTerminal(null);
@@ -196,15 +321,109 @@ export function BrainScreen({
   };
   const openSettle = (
     target: string | null,
-    from: 'add' | 'health' | 'read',
+    from: 'add' | 'health' | 'read' | 'sources',
   ) => {
     trackSettleOpen(from);
     setSettle({ target });
     choose('add');
   };
+  const openBrainSettings = () =>
+    go({
+      kind: 'settings',
+      scope: 'project',
+      connectionId: brain.connectionId,
+      section: 'project-brains',
+    });
+  /** Dreams and Bots show the active project: this brain's project is made the active one first. */
+  const openForProject = (screen: Screen) => {
+    const store = useStore.getState();
+    if (store.connectionId !== brain.connectionId)
+      store.setConnectionId(brain.connectionId);
+    go(screen);
+  };
+  /** The Azure read of Refresh all: only when environments are chosen, Azure CLI is signed in and no read runs. */
+  const readAzure = async () => {
+    const status = await tryInvoke(
+      () => api().invoke('brain:azure:status', brain.id, false),
+      notify,
+      'The Azure environments could not be read.',
+    );
+    if (
+      !status ||
+      status.config.environments.length === 0 ||
+      status.az !== 'ok' ||
+      status.reading !== null
+    )
+      return;
+    const r = await tryInvoke(
+      () => api().invoke('brain:azure:read', brain.id),
+      notify,
+      'The Azure read did not start.',
+    );
+    if (r && !r.ok && r.problem)
+      notify(
+        'error',
+        `The Azure read did not get through: ${problemWords(r.problem)}.`,
+      );
+  };
+  /** Refresh all: the wiki refresh, the sync with colleagues and the Azure read together; never an agent job. */
+  const refreshAll = async () => {
+    trackBrain('sources-refresh-all');
+    const steps: Promise<unknown>[] = [];
+    // An archived brain is not refreshed: neither its wiki nor Azure.
+    if (brain.wiki && !brain.archived)
+      steps.push(refreshWiki(brain.id, notify));
+    if (brain.sharing)
+      steps.push(
+        tryInvoke(() => api().invoke('brain:syncNow', brain.id), notify),
+      );
+    if (azureReady(brain) && !brain.archived) steps.push(readAzure());
+    await Promise.allSettled(steps);
+  };
+  const sourceAction = async (action: SourceAction, row: SourceId) => {
+    if (action === 'none') return;
+    trackBrain('sources-action', { step: action, source: row });
+    switch (action) {
+      case 'refresh-wiki':
+        return refreshWiki(brain.id, notify);
+      case 'capture': {
+        // The button counts the brain's health; the list may have moved on since (captured meanwhile).
+        const queued = await captureWaiting(
+          brain.id,
+          activityRows(
+            brain.jobs,
+            pages.sources,
+            brain.health?.queuePaused ?? null,
+            conflicts.answers,
+          ),
+          notify,
+        );
+        if (queued === 0) notify('info', 'Nothing waits to be captured now.');
+        return;
+      }
+      case 'add-files':
+        setSettle(null);
+        return choose('add');
+      case 'open-dreams':
+        return openForProject({ kind: 'dreams' });
+      case 'open-bots':
+        return openForProject({ kind: 'bots' });
+      case 'sync':
+        await tryInvoke(() => api().invoke('brain:syncNow', brain.id), notify);
+        return;
+      case 'open-settle':
+        return openSettle(null, 'sources');
+      case 'update-skills':
+      case 'open-settings':
+        return openBrainSettings();
+    }
+  };
   const waiting =
     badgeCount(pages.sources, brain.jobs, conflicts.answers) +
     conflicts.open.length;
+  // Marked the way Add marks what waits: a proposal to review (one that cannot be used is not one).
+  const proposalWaits =
+    ontologyReady(brain) && !!ontologyStatus.status?.proposalWaits;
 
   return (
     <div className="page brain-page">
@@ -212,7 +431,11 @@ export function BrainScreen({
         title={brain.name}
         after={
           <>
-            <span className="muted">{brain.project}</span>
+            {/* A brain named after its project (the default) does not say the name twice. */}
+            {brain.project.trim().toLowerCase() !==
+              brain.name.trim().toLowerCase() && (
+              <span className="muted">{brain.project}</span>
+            )}
             <SharedStatus brain={brain} />
             {view !== 'history' && (
               <ArrivedChip
@@ -288,6 +511,49 @@ export function BrainScreen({
               >
                 History
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === 'sources'}
+                className={view === 'sources' ? 'is-on' : undefined}
+                onClick={() => {
+                  setSettle(null);
+                  choose('sources');
+                }}
+              >
+                Sources
+              </button>
+              {/* Only for a brain Azure was read for, or when a link opened it. */}
+              {(hasAzureMap || view === 'system') && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={view === 'system'}
+                  className={view === 'system' ? 'is-on' : undefined}
+                  onClick={() => {
+                    setSettle(null);
+                    choose('system');
+                  }}
+                >
+                  System
+                </button>
+              )}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === 'ontology'}
+                aria-label={
+                  proposalWaits ? 'Ontology, a proposal waits' : 'Ontology'
+                }
+                className={view === 'ontology' ? 'is-on' : undefined}
+                onClick={() => {
+                  setSettle(null);
+                  choose('ontology');
+                }}
+              >
+                Ontology
+                {proposalWaits && <span className="brain-switch-badge">1</span>}
+              </button>
             </div>
           </>
         }
@@ -317,9 +583,10 @@ export function BrainScreen({
               <button
                 type="button"
                 className="btn btn-sm"
+                aria-label="Share with colleagues"
                 onClick={() => setSharing(true)}
               >
-                Share with colleagues
+                Share<span className="brain-share-more"> with colleagues</span>
               </button>
             )}
             <button
@@ -359,12 +626,7 @@ export function BrainScreen({
                 className="menu-item"
                 onClick={() => {
                   setMenuOpen(false);
-                  go({
-                    kind: 'settings',
-                    scope: 'project',
-                    connectionId: brain.connectionId,
-                    section: 'project-brains',
-                  });
+                  openBrainSettings();
                 }}
               >
                 Brain settings
@@ -428,6 +690,10 @@ export function BrainScreen({
             skillsReady={picturesReady(brain)}
             canWrite={writeReady(brain)}
             shared={brain.sharing !== null}
+            runsOn={
+              systemMap.map ? (p) => runsOnOf(systemMap.map!, p) : undefined
+            }
+            onOpenResource={openResource}
             conflicts={conflicts.open}
             onSettle={(id) => openSettle(id, 'read')}
             onExplore={() => {
@@ -482,6 +748,68 @@ export function BrainScreen({
               titles={titles}
               shared={brain.sharing !== null}
               onOpenPage={openPage}
+              onTakeBack={(commit) => {
+                trackBrain('tidy-take-back');
+                void tryInvoke(
+                  () => api().invoke('brain:tidyTakeBack', brain.id, commit),
+                  notify,
+                );
+              }}
+            />
+          </div>
+        )}
+        {view === 'sources' && (
+          <div className="brain-view brain-view-sources">
+            <BrainSources
+              brain={brain}
+              lessonPages={pages.rows.filter((r) => r.type === 'lesson').length}
+              conflicts={conflicts.open.length}
+              active
+              initial={source}
+              onAction={sourceAction}
+              onRefreshAll={refreshAll}
+            />
+          </div>
+        )}
+        {view === 'system' && (
+          <div className="brain-view brain-view-system">
+            <BrainSystem
+              brainId={brain.id}
+              map={systemMap.map}
+              failed={systemMap.failed}
+              onRetry={systemMap.reload}
+              pages={pages.rows}
+              resource={resource}
+              onOpenPage={openPage}
+              onOpenSource={(path) =>
+                void tryInvoke(
+                  () => api().invoke('brain:openSource', brain.id, path),
+                  notify,
+                )
+              }
+              onOpenAzure={() =>
+                go({
+                  kind: 'brain',
+                  brainId: brain.id,
+                  focus: 'sources',
+                  source: 'azure',
+                })
+              }
+            />
+          </div>
+        )}
+        {view === 'ontology' && (
+          <div className="brain-view brain-view-ontology">
+            <BrainOntology
+              brainId={brain.id}
+              jobs={brain.jobs}
+              templatesVersion={brain.templatesVersion}
+              map={ontologyMap.map}
+              failed={ontologyMap.failed}
+              onRetry={ontologyMap.reload}
+              onChanged={ontologyChanged}
+              onOpenPage={openPage}
+              onUpdateSkills={openBrainSettings}
             />
           </div>
         )}
@@ -507,6 +835,14 @@ export function BrainScreen({
               focusChoose={focus === 'drop'}
               conflicts={conflicts}
               onSettle={(id, from) => openSettle(id, from)}
+              onHistory={() => choose('history')}
+              onOntology={() => {
+                trackBrain('ontology-from-health');
+                setSettle(null);
+                choose('ontology');
+              }}
+              ontology={ontologyStatus.status}
+              onOntologyChanged={ontologyStatus.reload}
             />
           </div>
         </div>

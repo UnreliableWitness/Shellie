@@ -271,7 +271,13 @@ export function BotScreen({ botId }: { botId: string }) {
   const back = <BotBack to={{ kind: 'bots' }} label="Bots" />;
   if (project === null || view === null)
     return (
-      <BotsLoading title="Bot" failed={failed} retry={retry} before={back} />
+      <BotsLoading
+        noProject={project === null}
+        title="Bot"
+        failed={failed}
+        retry={retry}
+        before={back}
+      />
     );
   const card = view.bots.find((b) => b.bot.id === botId);
   if (!card)

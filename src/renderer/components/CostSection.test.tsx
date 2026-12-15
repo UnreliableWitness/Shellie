@@ -53,6 +53,7 @@ const settings = {
     tracker: null,
     brain: null,
     migrated: false,
+    setupDismissed: [],
   },
   defaultTerminals: {
     claude: true,
@@ -147,6 +148,7 @@ describe('CostSection', () => {
         tracker: null,
         brain: null,
         migrated: false,
+        setupDismissed: [],
       },
       defaultTerminals: {
         claude: true,

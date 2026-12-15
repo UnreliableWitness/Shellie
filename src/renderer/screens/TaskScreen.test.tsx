@@ -1364,7 +1364,13 @@ describe('the quiet task bar', () => {
     const { calls } = setup({}, { 'brain:forTask': () => listedBrain() });
     render(<Shell />);
     await waitFor(() =>
-      expect(tabNames()).toEqual(['Claude Code', 'zsh', 'Changes', 'Brain']),
+      expect(tabNames()).toEqual([
+        'Claude Code',
+        'zsh',
+        'Changes',
+        'Usage',
+        'Brain',
+      ]),
     );
     expect(screen.getByRole('tab', { name: /Claude Code/ })).toHaveAttribute(
       'aria-selected',
@@ -1384,15 +1390,21 @@ describe('the quiet task bar', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: 'Close Brain' }),
     );
-    expect(tabNames()).toEqual(['Claude Code', 'zsh', 'Changes']);
+    expect(tabNames()).toEqual(['Claude Code', 'zsh', 'Changes', 'Usage']);
     unmount();
     render(<Shell />);
     await screen.findByTestId('term-c1');
     await new Promise((r) => setTimeout(r, 50));
-    expect(tabNames()).toEqual(['Claude Code', 'zsh', 'Changes']);
+    expect(tabNames()).toEqual(['Claude Code', 'zsh', 'Changes', 'Usage']);
     act(() => useStore.getState().openTab('a', 'brain'));
     await waitFor(() =>
-      expect(tabNames()).toEqual(['Claude Code', 'zsh', 'Changes', 'Brain']),
+      expect(tabNames()).toEqual([
+        'Claude Code',
+        'zsh',
+        'Changes',
+        'Usage',
+        'Brain',
+      ]),
     );
   });
 
@@ -1401,7 +1413,7 @@ describe('the quiet task bar', () => {
     const { unmount } = render(<Shell />);
     await screen.findByTestId('term-c1');
     await new Promise((r) => setTimeout(r, 50));
-    expect(tabNames()).toEqual(['Claude Code', 'zsh', 'Changes']);
+    expect(tabNames()).toEqual(['Claude Code', 'zsh', 'Changes', 'Usage']);
     unmount();
     setup({ worktreeMissing: true }, { 'brain:forTask': () => listedBrain() });
     render(<Shell />);
@@ -1414,7 +1426,7 @@ describe('the quiet task bar', () => {
     setup();
     render(<Shell />);
     await screen.findByTestId('term-c1');
-    expect(tabNames()).toEqual(['Claude Code', 'zsh', 'Changes']);
+    expect(tabNames()).toEqual(['Claude Code', 'zsh', 'Changes', 'Usage']);
     for (const name of ['Open folder', 'Open in an editor', 'Focus'])
       expect(screen.queryByRole('button', { name })).toBeNull();
     expect(screen.queryByRole('button', { name: /Development/ })).toBeNull();
@@ -1468,7 +1480,7 @@ describe('the quiet task bar', () => {
     await userEvent.click(
       await screen.findByRole('menuitem', { name: /Show changes/ }),
     );
-    expect(tabNames()).toEqual(['Claude Code', 'zsh', 'Changes']);
+    expect(tabNames()).toEqual(['Claude Code', 'zsh', 'Changes', 'Usage']);
     expect(screen.getByRole('tab', { name: /Changes/ })).toHaveAttribute(
       'aria-selected',
       'true',
@@ -1493,13 +1505,19 @@ describe('the quiet task bar', () => {
       await screen.findByRole('menuitem', { name: /Show docs/ }),
     );
     expect(screen.queryByRole('menu')).toBeNull();
-    expect(tabNames()).toEqual(['Claude Code', 'zsh', 'Changes', 'Docs']);
+    expect(tabNames()).toEqual([
+      'Claude Code',
+      'zsh',
+      'Changes',
+      'Usage',
+      'Docs',
+    ]);
     expect(screen.getByRole('tab', { name: /Docs/ })).toHaveAttribute(
       'aria-selected',
       'true',
     );
     await userEvent.click(screen.getByRole('button', { name: 'Close Docs' }));
-    expect(tabNames()).toEqual(['Claude Code', 'zsh', 'Changes']);
+    expect(tabNames()).toEqual(['Claude Code', 'zsh', 'Changes', 'Usage']);
     expect(screen.getByTestId('term-c1')).toHaveAttribute(
       'data-active',
       'true',
@@ -1509,12 +1527,43 @@ describe('the quiet task bar', () => {
   it('keeps an opened view tab while another tab is selected', async () => {
     setup();
     render(<Shell />);
+    await openMenu();
     await userEvent.click(
-      await screen.findByRole('button', { name: /AI cost/ }),
+      await screen.findByRole('menuitem', { name: /Show docs/ }),
     );
-    expect(tabNames()).toEqual(['Claude Code', 'zsh', 'Changes', 'Usage']);
+    expect(tabNames()).toEqual([
+      'Claude Code',
+      'zsh',
+      'Changes',
+      'Usage',
+      'Docs',
+    ]);
     await userEvent.click(screen.getByRole('tab', { name: 'zsh' }));
-    expect(tabNames()).toEqual(['Claude Code', 'zsh', 'Changes', 'Usage']);
+    expect(tabNames()).toEqual([
+      'Claude Code',
+      'zsh',
+      'Changes',
+      'Usage',
+      'Docs',
+    ]);
+  });
+
+  it('keeps Usage in the row, with no close button, also for a task with no repo', async () => {
+    setup({ repoId: null });
+    render(<Shell />);
+    await screen.findByRole('tablist', { name: 'Terminals' });
+    expect(screen.getByRole('tab', { name: 'Usage' })).toHaveAttribute(
+      'aria-selected',
+      'false',
+    );
+    expect(screen.queryByRole('button', { name: 'Close Usage' })).toBeNull();
+    // The cost button only selects it: still one Usage tab.
+    await userEvent.click(screen.getByRole('button', { name: /AI cost/ }));
+    expect(screen.getAllByRole('tab', { name: 'Usage' })).toHaveLength(1);
+    expect(screen.getByRole('tab', { name: 'Usage' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
   });
 
   it('offers the run entries in the new terminal menu', async () => {

@@ -26,6 +26,10 @@ export type WikiPage = {
   heading: string | null;
   /** The first paragraph line of the body (not a heading, list, table, image or blank), or null. */
   firstLine: string | null;
+  /** The parsed front matter, or null when there is none or it is not a mapping. */
+  data: Record<string, unknown> | null;
+  /** The `type:` field as text, or null. */
+  type: string | null;
 };
 
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
@@ -160,6 +164,8 @@ export function parsePage(relPath: string, text: string): WikiPage {
     links: linkTargets(body),
     heading,
     firstLine,
+    data,
+    type: str(data?.type),
   };
 }
 

@@ -93,6 +93,8 @@ const OnboardingSchema = z.object({
   brain: z.enum(['none']).nullable().default(null),
   /** Set on the first start of the version with the first-run page, so its migration for existing installs runs once. */
   migrated: z.boolean().default(false),
+  /** Home's setup line dismissed, one key per set of failing needed checks (their ids sorted and joined). */
+  setupDismissed: z.array(z.string()).default([]),
 });
 
 export const AppSettingsSchema = z.object({
@@ -151,6 +153,7 @@ export const AppSettingsSchema = z.object({
     tracker: null,
     brain: null,
     migrated: false,
+    setupDismissed: [],
   }),
   /** The version whose What's new card on Home was dismissed (or a fresh install's first version); unset before #126. */
   whatsNewSeen: z.string().nullable().optional(),

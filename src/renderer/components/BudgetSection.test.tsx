@@ -37,6 +37,7 @@ const base: AppSettings = {
     tracker: null,
     brain: null,
     migrated: false,
+    setupDismissed: [],
   },
   defaultTerminals: {
     claude: true,

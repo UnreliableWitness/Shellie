@@ -15,6 +15,7 @@ import {
 } from '../shared/brainAsk';
 import type { NewReviewComment, ReviewScope } from '../shared/review';
 import type { ReadingBrain } from '../shared/reading';
+import { GIT_MISSING_START } from '../shared/setup';
 import type { AppSettings } from '../shared/usage';
 import type {
   Connection,
@@ -34,6 +35,7 @@ import {
   type ComposerDraft,
 } from './components/brain/composer/draftStorage';
 import type { RepoFold } from './review/repoGroups';
+import type { SourceId } from './components/brain/sources/sourcesModel';
 import { track, trackScreen } from './telemetry';
 import {
   clampNavWidth,
@@ -163,6 +165,8 @@ export type Screen =
   | { kind: 'get-started' }
   /** The Agents step as a page (from Get started; Settings shows the same section inline). */
   | { kind: 'agents'; from: 'settings' | 'get-started' }
+  /** The first step as a page: what this computer has and is missing (from Get started or Home's setup line). */
+  | { kind: 'computer'; from: 'get-started' | 'home' }
   /** The brain step as a page (from Get started). */
   | { kind: 'brain-new'; from: 'get-started' }
   /** Dreams: what dreaming did and what it waits for. */
@@ -199,8 +203,25 @@ export type Screen =
   | {
       kind: 'brain';
       brainId: string;
-      /** Where the page puts the cursor on open: the Ask box, the Wiki tab or the drop zone; `explore` opens its Explore view. */
-      focus?: 'ask' | 'wiki' | 'drop' | 'explore';
+      /**
+       * Where the page puts the cursor on open: the Ask box, the Wiki tab or the drop zone; `explore` opens its Explore
+       * view, `sources` its Sources view, `system` its System view, `ontology` its Ontology view.
+       */
+      focus?:
+        | 'ask'
+        | 'wiki'
+        | 'drop'
+        | 'explore'
+        | 'sources'
+        | 'system'
+        | 'ontology';
+      /** With `focus: 'sources'`: the source selected on open. */
+      source?: SourceId;
+      /**
+       * With `focus: 'system'`: the resource the map opens on, selected in its group, as its key
+       * ('<environment folder>/<file name without .md>').
+       */
+      resource?: string;
       /** A page, long read or letter to open in the Read view; another `n` opens it again. */
       open?: { path: string; n: number };
     }
@@ -488,6 +509,7 @@ const TRANSIENT = new Set<Screen['kind']>([
   'add-repo',
   'connect',
   'agents',
+  'computer',
   'brain-new',
   'dream-setup',
   'bot-setup',
@@ -635,7 +657,19 @@ export const useStore = create<Store>((set, get) => ({
         : {}),
     });
   },
-  notify: (level, message, action, details) => {
+  notify: (level, message, rawAction, details) => {
+    // Git missing, wherever it came from: offer the setup list.
+    const action =
+      rawAction ??
+      (`${message} ${details ?? ''}`.includes(GIT_MISSING_START)
+        ? {
+            label: 'Open setup',
+            key: 'setup',
+            // Home's setup line says it for as long as it is true.
+            fades: true,
+            run: () => get().go({ kind: 'settings', section: 'user-computer' }),
+          }
+        : undefined);
     // The same notice while it is up counts instead of stacking (Home's poll offline came every 5 minutes).
     const same = get().notices.find(
       (n) =>

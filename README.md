@@ -16,8 +16,12 @@ project that your agents read before they start.
 ![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/license-MIT-122f5c)](LICENSE)
 
-[**Download for Windows**](https://github.com/UnreliableWitness/Shellie/releases/latest/download/Shellie-Setup.exe) ·
-[**macOS (Apple Silicon)**](https://github.com/UnreliableWitness/Shellie/releases/latest/download/Shellie.dmg) ·
+[![Download Shellie for Windows](https://img.shields.io/badge/Download-Shellie%20for%20Windows-1f56a8?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/UnreliableWitness/Shellie/releases/latest/download/Shellie-Setup.exe)
+[![Download Shellie for macOS](https://img.shields.io/badge/Download-Shellie%20for%20macOS-122f5c?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/UnreliableWitness/Shellie/releases/latest/download/Shellie.dmg)
+
+Both downloads are always the newest version. The Windows installer is signed by "Hoebeke, Dries"; the macOS app is
+signed and notarized (Apple Silicon).
+
 [Features](#features) ·
 [Brain](#a-brain-per-project) ·
 [Getting started](#getting-started) ·
@@ -251,11 +255,13 @@ the brain and save what the task taught as lesson pages, from the task's own age
 
 | Platform | How |
 | --- | --- |
-| **Windows** | Download [`Shellie-Setup.exe`](https://github.com/UnreliableWitness/Shellie/releases/latest/download/Shellie-Setup.exe) from the [latest release](https://github.com/UnreliableWitness/Shellie/releases/latest). Shellie updates itself after that. |
+| **Windows** | Download [`Shellie-Setup.exe`](https://github.com/UnreliableWitness/Shellie/releases/latest/download/Shellie-Setup.exe) and run it. The installer is signed: Windows shows **Hoebeke, Dries** as the publisher. Shellie updates itself after that. |
 | **macOS** (Apple Silicon) | Open [`Shellie.dmg`](https://github.com/UnreliableWitness/Shellie/releases/latest/download/Shellie.dmg) and drag Shellie to Applications. The build is signed and notarized, and updates itself from Applications ([docs/macos-release.md](docs/macos-release.md)). |
 
 > [!NOTE]
-> The Windows installer is not signed yet, so SmartScreen may warn about it. Choose **More info → Run anyway**.
+> The Windows installer is signed since v1.183.0 (2026-12-12). SmartScreen may still warn for a while, because it also
+> counts how many people have installed a new publisher's app. Check that the publisher is **Hoebeke, Dries**, then
+> choose **More info → Run anyway**.
 
 After an update, Home shows **What's new**: the changes in each release since you last looked.
 

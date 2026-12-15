@@ -48,6 +48,40 @@
   background: var(--accent);
   color: var(--on-accent);
 }
+/* Below 1280 px the six tabs are tighter, and the header wraps rather than cut the name or push the buttons out:
+   the commands (Share with colleagues, the ⋯ menu) go to a second row, on the right. */
+@media (max-width: 1279px) {
+  .brain-switch > button {
+    padding: 4px 10px;
+  }
+  .page.brain-page > .pagehead-inline .pagehead-title {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+}
+/* Below 1100 px (a 960 px window) seven tabs, the name and the commands stay on one row: the tabs are tighter still,
+   the name and project shorten with an ellipsis, and "Share with colleagues" says "Share" (its name stays whole). */
+@media (max-width: 1099px) {
+  .brain-switch {
+    margin-left: 4px;
+  }
+  .brain-switch > button {
+    padding: 4px 7px;
+    font-size: 13px;
+  }
+  .page.brain-page > .pagehead-inline .pagehead-title {
+    flex-wrap: nowrap;
+  }
+  .page.brain-page > .pagehead-inline .pagehead-title > .muted {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .brain-share-more {
+    display: none;
+  }
+}
 .brain-switch-badge {
   min-width: 18px;
   padding: 0 5px;
@@ -612,14 +646,18 @@
 .brain-terminal {
   flex: none;
   margin: 0 32px 16px;
+  /* Never more than half the page: in a small window (1366×768 at 150%) 360px left the page above it 70px,
+     and the brain looked gone. The bar with Close does not shrink. */
   height: 360px;
-  min-height: 200px;
+  max-height: 50%;
+  min-height: 0;
   border-radius: var(--radius-card);
   overflow: hidden;
   display: flex;
   flex-direction: column;
 }
 .brain-terminal-bar {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2512,10 +2550,483 @@ button.brain-reads-row:hover {
   }
 }
 
-/* History: who added what, by day. */
-.brain-view-history {
+/* History: who added what, by day. Sources and System scroll the same way. */
+.brain-view-history,
+.brain-view-sources,
+.brain-view-system,
+.brain-view-ontology {
   overflow: auto;
   padding: 16px 32px 32px;
+}
+
+/* System: what the Azure read wrote, as a flat map (design/mockups/brain-system-map/Flat.dc.html). The mock's
+   values are the dark ones; the light ones keep 3:1 or more on the white card. The family colours also colour the
+   icons of a page's Runs on chips in Read. The values are in tokens.css. */
+.brain-view-system,
+.brain-view-ontology {
+  /* Flat, so an arrow label's patch of the same colour does not show as a box (the mock's ground was a soft
+     radial gradient). */
+  --system-ground: var(--bg-page);
+}
+.brain-system {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.brain-system-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.brain-system-trail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.brain-system-trail-step {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 20px;
+  color: var(--muted);
+}
+.brain-system-trail-step > button {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.brain-system-trail-step > button:hover {
+  text-decoration: underline;
+}
+.brain-system-trail h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.brain-system-here-kind {
+  color: var(--muted);
+}
+.brain-system-spacer {
+  flex: 1;
+}
+.brain-system-env-label {
+  font-size: 13px;
+  color: var(--muted);
+}
+.brain-system-envs {
+  display: inline-flex;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.brain-system-envs > button {
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-right: 1px solid var(--line-strong);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.brain-system-envs > button:last-child {
+  border-right: 0;
+}
+.brain-system-envs > button:hover {
+  background: var(--bg-hover);
+}
+.brain-system-envs > button[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+/* The map scrolls in its own box when it is wider or taller than the room; the gutter is kept so a scrollbar
+   coming and going does not change the width the layout is made for. */
+.brain-system-map {
+  flex: 1 1 0;
+  /* At a 960 × 600 window the map keeps this much; the view scrolls before it gets less. */
+  min-height: 250px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  border-radius: var(--radius-card);
+  background: var(--system-ground);
+}
+.brain-system-canvas {
+  position: relative;
+}
+.brain-system-arrows {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.brain-system-arrow {
+  stroke: var(--system-may);
+  stroke-dasharray: 10 6;
+  animation: brain-system-flow 1.1s linear infinite;
+}
+.brain-system-arrow.is-points-at {
+  stroke: var(--system-points-at);
+}
+.brain-system-arrow.is-hot {
+  stroke: var(--system-selected);
+}
+.brain-system-arrow.is-dim {
+  opacity: 0.35;
+}
+@keyframes brain-system-flow {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .brain-system-arrow {
+    animation: none;
+  }
+}
+.brain-system-frame {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--system-frame);
+}
+.brain-system-frame.is-selected {
+  border-color: var(--system-selected);
+}
+.brain-system-frame-label {
+  position: absolute;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius);
+  /* The frame's own tint on the ground, so an arrow into a framed card passes behind the text. */
+  z-index: 1;
+  background:
+    linear-gradient(var(--system-frame), var(--system-frame)),
+    var(--system-ground);
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  line-height: 28px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+button.brain-system-frame-label {
+  cursor: pointer;
+}
+button.brain-system-frame-label:hover {
+  color: var(--text);
+}
+.brain-system-card {
+  --system-ink: var(--system-neutral);
+  position: absolute;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  background: var(--bg-card);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  color: var(--text);
+  font: inherit;
+  box-shadow: var(--system-shadow);
+  cursor: pointer;
+}
+.brain-system-card:hover {
+  border-color: var(--muted);
+}
+.brain-system-card[aria-pressed='true'] {
+  border-color: var(--system-selected);
+}
+.brain-system-card.is-outside {
+  border-style: dashed;
+  opacity: 0.75;
+}
+.brain-system-card.is-compute {
+  --system-ink: var(--system-compute);
+}
+.brain-system-card.is-data {
+  --system-ink: var(--system-data);
+}
+.brain-system-card.is-messaging {
+  --system-ink: var(--system-messaging);
+}
+.brain-system-card.is-security {
+  --system-ink: var(--system-security);
+}
+.brain-system-card.is-api {
+  --system-ink: var(--system-api);
+}
+.brain-system-card.is-monitoring {
+  --system-ink: var(--system-monitoring);
+}
+.brain-system-icon {
+  flex: none;
+  fill: none;
+  stroke: var(--system-ink);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.brain-system-card-text {
+  min-width: 0;
+}
+.brain-system-card-text > b {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.brain-system-card-sub {
+  display: block;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.brain-system-label {
+  position: absolute;
+  width: 200px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.brain-system-label.is-hot {
+  color: var(--system-label);
+}
+.brain-system-label > span {
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--system-ground);
+}
+.brain-system-more p {
+  margin: 0;
+}
+.brain-system-foot,
+.brain-system-legend,
+.brain-system-read {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+.brain-system-legend-item.is-may::before,
+.brain-system-legend-item.is-points-at::before {
+  content: '━━ ';
+  color: var(--system-may);
+}
+.brain-system-legend-item.is-points-at::before {
+  color: var(--system-points-at);
+}
+.brain-system-strip {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 32px;
+  /* About a third of the view at most (the view is the window less the header); the rest scrolls in the strip. */
+  max-height: 30vh;
+  overflow: auto;
+  margin: 0 -32px -32px;
+  padding: 12px 32px;
+  background: var(--bg-chrome);
+  border-top: 1px solid var(--line);
+}
+.brain-system-strip-text {
+  flex: 1 1 320px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 19px;
+}
+.brain-system-strip-title {
+  margin: 0;
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.brain-system-strip-kind {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.brain-system-strip-where {
+  font-family: var(--font-code);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.brain-system-strip-links,
+.brain-system-strip-pages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  color: var(--muted);
+}
+.brain-system-strip-pages > .link {
+  font: inherit;
+}
+.brain-system-strip-actions {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+/* Ontology: the System map's canvas with the kinds of design/mockups/brain-ontology/Main.dc.html. */
+.brain-system-frame.is-dashed {
+  border-style: dashed;
+}
+.brain-system-card.is-dashed {
+  border-style: dashed;
+}
+.brain-system-card.is-faded {
+  opacity: 0.35;
+}
+.brain-system-card-warn {
+  display: block;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ontology-missing);
+}
+.brain-system-card.is-ontology-page {
+  --system-ink: var(--ontology-page);
+}
+.brain-system-card.is-ontology-record {
+  --system-ink: var(--ontology-record);
+}
+.brain-system-card.is-ontology-own {
+  --system-ink: var(--ontology-own);
+}
+.brain-system-arrow.is-relation.is-dim {
+  opacity: 0.3;
+}
+/* Above the canvas, in the map's scroll area: as wide as the map shows, so in a narrow window it wraps, answer last. */
+.brain-ontology-questions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 16px 40px 0;
+  font-size: 13px;
+}
+.brain-ontology-questions-label {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.brain-ontology-question-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.brain-ontology-question-list > button {
+  min-height: 36px;
+  max-width: 100%;
+  padding: 0 14px;
+  border: 0;
+  border-right: 1px solid var(--line-strong);
+  /* A button that wraps to a further line keeps a line between it and the one above. */
+  box-shadow: 0 -1px 0 var(--line-strong);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.brain-ontology-question-list > button:last-child {
+  border-right: 0;
+}
+.brain-ontology-question-list > button:hover {
+  background: var(--bg-hover);
+}
+.brain-ontology-question-list > button[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.brain-ontology-answer {
+  flex-basis: 100%;
+  min-height: 18px;
+  color: var(--system-label);
+}
+.brain-system-legend-item.is-relation::before {
+  content: '━━ ';
+  color: var(--system-may);
+}
+.brain-system-legend-item.is-missing {
+  color: var(--ontology-missing);
+}
+.brain-ontology-proposal {
+  position: absolute;
+  left: 40px;
+  right: 40px;
+  top: 24px;
+  z-index: 2;
+  margin: 0;
+  font-size: 14px;
+}
+/* The Ontology tab's frame labels are words; capitals are their look. */
+.brain-ontology .brain-system-frame-label {
+  text-transform: uppercase;
+}
+/* One quiet line each: a proposal that cannot be used, pages not tagged yet, what an accept left out. */
+.brain-ontology-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.brain-ontology-skipped {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.brain-ontology-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 640px;
+}
+.brain-ontology-editor > p {
+  margin: 0;
+}
+.brain-ontology-editor textarea[aria-invalid='true'] {
+  border-color: var(--red);
+}
+.brain-ontology-strip-links {
+  color: var(--muted);
+}
+.brain-ontology-strip-links.is-missing {
+  color: var(--ontology-missing);
+}
+.brain-system-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.brain-system-empty p {
+  margin: 0;
 }
 .brain-history {
   display: flex;
@@ -2584,6 +3095,12 @@ button.brain-reads-row:hover {
   flex-wrap: wrap;
   gap: 2px 12px;
 }
+/* What an Azure read changed, one plain line each under its entry. */
+.brain-history-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 
 /* The Share and Join link cards sit above the view, in line with it. */
 .brain-share {
@@ -2606,4 +3123,465 @@ button.brain-reads-row:hover {
 /* What a question is about, under it: as wide as the answer column. */
 .brain-qa > .ask-chip-text {
   max-width: 640px;
+}
+
+/* Health: what Shellie tidies by itself, and what it left as it is. */
+.brain-tidy {
+  padding: 4px 0 8px;
+}
+.brain-tidy-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 2px 0;
+}
+.brain-tidy-line > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.brain-tidy-list summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.brain-tidy-list ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.brain-tidy-list li {
+  padding: 1px 0;
+  overflow-wrap: anywhere;
+}
+
+/* A brain's Azure environments in its settings card: a titled block, one row per environment, the form inline. */
+.brain-azure {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.brain-azure-head {
+  font-weight: 600;
+}
+.brain-azure-envs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.brain-azure-env {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.brain-azure-env .grow {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.brain-azure .conn-form {
+  padding: 12px 0;
+}
+.brain-azure-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.brain-azure-wide {
+  grid-column: 1 / -1;
+}
+.brain-azure-last {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.brain-azure-confirm {
+  flex-wrap: wrap;
+  padding: 6px 10px;
+}
+
+/* The Sources page: the list in three groups, the selected source beside it (under it below 1100 px), the band of tiles below. */
+.brain-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+.brain-sources-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+.brain-sources-title {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.brain-sources-title h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+.brain-sources-title p {
+  margin: 0;
+  max-width: 640px;
+}
+.brain-sources-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+}
+.brain-sources-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.brain-sources-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  background: var(--muted);
+}
+.brain-sources-dot.is-ok {
+  background: var(--green);
+}
+.brain-sources-dot.is-run {
+  background: var(--accent);
+}
+.brain-sources-dot.is-warn {
+  background: var(--warn);
+}
+.brain-sources-dot.is-bad {
+  background: var(--red);
+}
+.brain-sources-dot.is-off {
+  background: transparent;
+  border: 1.5px solid var(--muted);
+}
+.brain-sources-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 24px;
+}
+.brain-sources-list {
+  flex: 999 1 560px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.brain-sources-group,
+.brain-sources-detail,
+.brain-sources-tile {
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+.brain-sources-group {
+  overflow: hidden;
+}
+.brain-sources-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 12px 14px;
+}
+.brain-sources-group-title {
+  font-weight: 600;
+}
+.brain-sources-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 56px;
+  padding: 12px 14px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.brain-sources-row:hover {
+  background: var(--bg-hover);
+}
+.brain-sources-row[aria-pressed='true'] {
+  background: var(--accent-bg);
+}
+.brain-sources-what {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+.brain-sources-name {
+  font-weight: 600;
+}
+.brain-sources-where {
+  flex: 0 1 165px;
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.brain-sources-state {
+  flex: 0 1 230px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+/* The 14 days: a quiet bar for nothing, a brighter one for a check without change, the accent for something
+   brought in, a red dot for a failure. */
+.brain-sources-strip {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 18px;
+}
+/* A row with no strip keeps the strip's width (14 marks and their gaps), so the states line up. */
+.brain-sources-nostrip {
+  flex: none;
+  width: 165px;
+}
+.brain-sources-mark {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 18px;
+  border-radius: 2px;
+}
+.brain-sources-mark.is-none {
+  background: var(--line);
+}
+.brain-sources-mark.is-nothing {
+  background: var(--muted);
+  opacity: 0.5;
+}
+.brain-sources-mark.is-changed {
+  background: var(--accent);
+}
+.brain-sources-mark.is-failed {
+  align-self: center;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--red);
+}
+.brain-sources-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+}
+.brain-sources-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.brain-sources-detail {
+  flex: 1 1 380px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.brain-sources-detail p {
+  margin: 0;
+}
+.brain-sources-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.brain-sources-detail-head h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+.brain-sources-elsewhere {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--bg-hover);
+}
+.brain-sources-needs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-card);
+  background: var(--warn-bg);
+}
+.brain-sources-needs-title {
+  font-weight: 600;
+}
+.brain-sources-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.brain-sources-caption {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.brain-sources-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+.brain-sources-line-label,
+.brain-sources-tile-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.brain-sources-line-label {
+  min-width: 0;
+}
+.brain-sources-line .muted {
+  text-align: right;
+}
+.brain-sources-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+/* The Azure section brings its own top line; inside the panel the panel is the frame. */
+.brain-sources-detail .brain-azure {
+  margin: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.brain-sources-band {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.brain-sources-tiles {
+  display: grid;
+  /* Four tiles in a row from 880 px of room, else two (never three and one), one below 416 px: the column's
+     least width is a quarter of the room above 880 px and half of it under, and never under 200 px. */
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(
+      max(200px, clamp(25% - 12.5px, (880px - 100%) * 999, 50% - 8.5px)),
+      1fr
+    )
+  );
+  gap: 16px;
+}
+.brain-sources-tile {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.brain-sources-tile-label {
+  font-size: 13px;
+}
+.brain-sources-tile-value {
+  font-size: 20px;
+  font-weight: 600;
+}
+.brain-sources-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line-strong);
+  overflow: hidden;
+}
+.brain-sources-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+/* One column below 1100 px: the detail panel goes under the list. */
+@media (max-width: 1099px) {
+  .brain-sources-detail {
+    flex-basis: 100%;
+  }
+}
+/* A page head's chips are small tags: `.brain-chip` is also the Add composer's 340 px file card (a column), which
+   would otherwise make each one a full-width block (as `.sky-panel` already undoes for the sky). */
+.brain-page-head .brain-chips {
+  padding: 0;
+}
+.brain-page-head .brain-chips .brain-chip {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  background: var(--bg-selected);
+}
+.brain-runs-on {
+  --system-ink: var(--system-neutral);
+}
+.brain-runs-on.is-compute {
+  --system-ink: var(--system-compute);
+}
+.brain-runs-on.is-data {
+  --system-ink: var(--system-data);
+}
+.brain-runs-on.is-messaging {
+  --system-ink: var(--system-messaging);
+}
+.brain-runs-on.is-security {
+  --system-ink: var(--system-security);
+}
+.brain-runs-on.is-api {
+  --system-ink: var(--system-api);
+}
+.brain-runs-on.is-monitoring {
+  --system-ink: var(--system-monitoring);
+}
+.brain-runs-on-icon {
+  flex: none;
+  fill: none;
+  stroke: var(--system-ink);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Health's ontology rows: a long page name wraps from its start in the narrow column, never spilling past both edges. */
+.brain-findings.is-ontology .btn {
+  height: auto;
+  min-height: 24px;
+  max-width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

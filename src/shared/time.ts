@@ -11,6 +11,10 @@ export function dayKey(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+/** The start of `d`'s local day, `shift` days on; built from the calendar date, so daylight-saving days hold. */
+export const dayStart = (d: Date, shift = 0): Date =>
+  new Date(d.getFullYear(), d.getMonth(), d.getDate() + shift);
+
 /** [startMs, endMs] as epoch milliseconds. */
 export type Interval = [startMs: number, endMs: number];
 

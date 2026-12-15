@@ -1,24 +1,34 @@
-import type { CostRecord } from '../../shared/ledger';
-import type {
-  CostGroupBy,
-  CostReport,
-  CostReportQuery,
-  CostReportRow,
+import { dreamKey, type CostRecord } from '../../shared/ledger';
+import {
+  COST_KINDS,
+  type CostGroupBy,
+  type CostKind,
+  type CostKindTotal,
+  type CostReport,
+  type CostReportQuery,
+  type CostReportRow,
 } from '../../shared/costReport';
 import { readyBot } from '../../shared/bots';
 import { csvField } from '../../shared/csv';
 
-/** Names the report shows for task, brain and bot ids (a bot not named here shows its ready-made name or its id). */
+/**
+ * Names the report shows for task, brain, bot and dream ids (a bot not named here shows its ready-made name or its
+ * id, a dream its id alone; `dreams` is keyed by `dreamKey`), and what it asks about a record that the record leaves out: its session and its task
+ * (`LedgerService.lookup`; absent: no session is known and a repo-level record is no task's).
+ */
 export type ReportNames = {
   tasks: Record<string, string>;
   brains: Record<string, string>;
   bots?: Record<string, string>;
+  dreams?: Record<string, string>;
+  sessionOf?: (recordId: string) => string | null;
+  taskOf?: (recordId: string) => string | null;
 };
 
 const LEVELS: CostGroupBy[] = ['customer', 'project', 'workItem', 'task'];
 
 /** An organization URL's name ("https://dev.azure.com/acme" → "acme"). */
-const customerName = (organization: string): string =>
+export const customerName = (organization: string): string =>
   organization.replace(/\/+$/, '').split('/').pop() || organization;
 
 /** The work item a record is on (a task's, or a bot's run on one), else null. */
@@ -27,30 +37,83 @@ const workItemOf = (a: CostRecord['attribution']) =>
     ? { id: a.workItemId, title: a.workItemTitle }
     : null;
 
-/** A record's place at each level, or null for one not linked to a customer (none, repo, dream, a bot's run with no work item or connection). */
-function pathOf(
-  r: CostRecord,
-  names: ReportNames,
-): Record<CostGroupBy, { key: string; label: string }> | null {
+/**
+ * What kind of work a record was. A task without a connection is stored at repo level: it is a person's work when
+ * the ledger still knows its task (`names.taskOf`).
+ */
+export function kindOf(r: CostRecord, names: ReportNames): CostKind {
   const a = r.attribution;
-  if (a.level === 'task') {
-    const item =
-      a.workItemId === null
-        ? { key: 'none', label: 'No work item' }
-        : {
-            key: String(a.workItemId),
-            label: [a.workItemId, a.workItemTitle]
-              .filter((x) => x !== null)
-              .join(' '),
-          };
+  if (a.level === 'task') return 'person';
+  if (a.level === 'bot' || a.level === 'dream' || a.level === 'brain')
+    return a.level;
+  return a.level === 'repo' && (names.taskOf?.(r.id) ?? null) !== null
+    ? 'person'
+    : 'other';
+}
+
+/** The bot's name as the report says it. */
+const botName = (bot: string, names: ReportNames) =>
+  names.bots?.[bot] ?? readyBot(bot)?.name ?? (bot || 'a bot');
+
+/** The bot or the dream of a record, for the requests CSV: the bot's name, the dream's id and name; '' for neither. */
+function agentOf(r: CostRecord, names: ReportNames): string {
+  const a = r.attribution;
+  if (a.level === 'bot') return a.bot === '' ? '' : botName(a.bot, names);
+  if (a.level !== 'dream' || a.dreamId === undefined) return '';
+  const name = names.dreams?.[dreamKey(a.repo, a.dreamId)];
+  const id = a.repo === '' ? a.dreamId : `${a.repo} ${a.dreamId}`;
+  return name ? `${id}: ${name}` : id;
+}
+
+/** A project's lines that are no work item: tasks without one, bot runs on pull requests and builds, dreams, a brain. */
+export type PlaceItem = number | 'none' | 'overhead' | 'dreams' | 'brain';
+
+/**
+ * Where a record belongs: its customer and project, its line in the project (a work item or one of the others)
+ * and its row below that. The report's rows and the Work items file both follow this one rule, which is what
+ * makes them add up to each other.
+ */
+export type Place = {
+  /** The organization's URL. */
+  organization: string;
+  project: string;
+  item: PlaceItem;
+  /** The line's key within its project: a brain's is its own, so two brains of a project stay apart. */
+  itemKey: string;
+  /** The work item's title ('' when it has none), else the line's name. */
+  title: string;
+  /** The work item's type; '' for the other lines. */
+  type: string;
+  /** The row below the line: the task, the bot, the dream, the brain. `key` is unique within the line. */
+  row: { key: string; label: string };
+};
+
+/** A task's place by its work item: a record's (the attribution) and a task's own (the Work items file) are the same. */
+export const taskPlace = (t: {
+  organization: string;
+  project: string;
+  workItemId: number | null;
+  workItemTitle: string | null;
+  workItemType: string | null;
+}): Omit<Place, 'row'> => ({
+  organization: t.organization,
+  project: t.project,
+  item: t.workItemId ?? 'none',
+  itemKey: String(t.workItemId ?? 'none'),
+  title: t.workItemId === null ? 'No work item' : (t.workItemTitle ?? ''),
+  type: t.workItemId === null ? '' : (t.workItemType ?? ''),
+});
+
+/**
+ * A record's place, or null for one not linked to a customer: none, repo, and a dream or a bot's run whose project
+ * is not known (a bot not known either).
+ */
+export function placeOf(r: CostRecord, names: ReportNames): Place | null {
+  const a = r.attribution;
+  if (a.level === 'task')
     return {
-      customer: { key: a.organization, label: customerName(a.organization) },
-      project: { key: `${a.organization}\u0000${a.project}`, label: a.project },
-      workItem: {
-        key: `${a.organization}\u0000${a.project}\u0000${item.key}`,
-        label: item.label,
-      },
-      task: {
+      ...taskPlace(a),
+      row: {
         key: a.taskId,
         // A task discarded or cancelled since: its work item's title says what it was.
         label:
@@ -58,32 +121,91 @@ function pathOf(
           `${a.workItemTitle ?? 'A task'} (removed task)`,
       },
     };
-  }
-  if (a.level === 'bot' && a.organization !== '' && a.workItemId !== null) {
-    // A bot's run counts on its work item, beside the tasks on it (bot cost is billable, owner 2026-12-07).
-    const label = `Bot: ${names.bots?.[a.bot] ?? readyBot(a.bot)?.name ?? (a.bot || 'a bot')}`;
+  if (a.level === 'bot' && a.organization !== '' && a.bot !== '') {
+    // A bot's run counts on its work item, beside the tasks on it (bot cost is billable, owner 2026-12-07); a run
+    // on a pull request or a build has no work item and counts as its project's (owner, 2026-12-12).
+    const on =
+      a.workItemId === null
+        ? {
+            item: 'overhead' as const,
+            itemKey: 'bot-overhead',
+            title: 'Pull requests and builds',
+          }
+        : { ...taskPlace({ ...a, workItemType: null }) };
     return {
-      customer: { key: a.organization, label: customerName(a.organization) },
-      project: { key: `${a.organization}\u0000${a.project}`, label: a.project },
-      workItem: {
-        key: `${a.organization}\u0000${a.project}\u0000${a.workItemId}`,
-        label: [a.workItemId, a.workItemTitle]
-          .filter((x) => x !== null)
-          .join(' '),
-      },
-      task: { key: `bot:${a.bot}`, label },
+      organization: a.organization,
+      project: a.project,
+      type: '',
+      ...on,
+      row: { key: `bot:${a.bot}`, label: `Bot: ${botName(a.bot, names)}` },
+    };
+  }
+  if (a.level === 'dream' && a.organization !== undefined) {
+    // A dream is its project's cost (owner, 2026-12-12): one line "Dreams" with a row per dream (see `dreamKey`).
+    const name =
+      a.dreamId === undefined
+        ? undefined
+        : names.dreams?.[dreamKey(a.repo, a.dreamId)];
+    return {
+      organization: a.organization,
+      project: a.project ?? '',
+      item: 'dreams',
+      itemKey: 'dreams',
+      title: 'Dreams',
+      type: '',
+      row:
+        a.dreamId === undefined
+          ? { key: 'dreams', label: 'Dreams' }
+          : {
+              key: `dream:${dreamKey(a.repo, a.dreamId)}`,
+              label: `Dream ${a.dreamId}${a.repo === '' ? '' : ` (${a.repo})`}${name ? `: ${name}` : ''}`,
+            },
     };
   }
   if (a.level === 'brain') {
     const label = `Brain: ${names.brains[a.brainId] ?? a.brainId}`;
     return {
-      customer: { key: a.organization, label: customerName(a.organization) },
-      project: { key: `${a.organization}\u0000${a.project}`, label: a.project },
-      workItem: { key: `brain:${a.brainId}`, label },
-      task: { key: `brain:${a.brainId}`, label },
+      organization: a.organization,
+      project: a.project,
+      item: 'brain',
+      itemKey: `brain:${a.brainId}`,
+      title: label,
+      type: '',
+      row: { key: `brain:${a.brainId}`, label },
     };
   }
   return null;
+}
+
+/**
+ * What a record counts as one of: a bot's run (the session of a billable request; a try or an ask is not billable)
+ * or a dream (its customer, repo and id). Null for the other kinds, and when neither is known.
+ */
+export function countedOf(r: CostRecord, names: ReportNames): string | null {
+  const a = r.attribution;
+  if (a.level === 'bot')
+    return r.billable ? (names.sessionOf?.(r.id) ?? null) : null;
+  return a.level === 'dream' && a.dreamId !== undefined
+    ? `${a.organization ?? ''}\u0000${dreamKey(a.repo, a.dreamId)}`
+    : null;
+}
+
+/** A place as the report's rows key and name it at each level. Each key holds its parents', so a level is unique at the top too. */
+function pathOf(p: Place): Record<CostGroupBy, { key: string; label: string }> {
+  const project = `${p.organization}\u0000${p.project}`;
+  const workItem = `${project}\u0000${p.itemKey}`;
+  return {
+    customer: { key: p.organization, label: customerName(p.organization) },
+    project: { key: project, label: p.project },
+    workItem: {
+      key: workItem,
+      label:
+        typeof p.item === 'number'
+          ? [p.item, p.title].filter((x) => x !== '').join(' ')
+          : p.title,
+    },
+    task: { key: `${workItem}\u0000${p.row.key}`, label: p.row.label },
+  };
 }
 
 type Acc = CostReportRow & { taskSet: Set<string>; byKey: Map<string, Acc> };
@@ -100,7 +222,7 @@ const acc = (key: string, label: string): Acc => ({
   byKey: new Map(),
 });
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
+export const round2 = (n: number) => Math.round(n * 100) / 100;
 
 function finish(a: Acc): CostReportRow {
   const children = [...a.byKey.values()]
@@ -119,7 +241,7 @@ function finish(a: Acc): CostReportRow {
 }
 
 /** The records a query takes: in the period, and billable when it asks for billable only. */
-const taken = (records: Iterable<CostRecord>, q: CostReportQuery) =>
+export const taken = (records: Iterable<CostRecord>, q: CostReportQuery) =>
   [...records].filter(
     (r) => r.at >= q.from && r.at < q.to && (!q.billableOnly || r.billable),
   );
@@ -146,6 +268,10 @@ export function costReport(
   let ownWorkEur = 0;
   let billableEur = 0;
   const models = new Set<string>();
+  const kinds = new Map<
+    CostKind,
+    { costEur: number; requests: number; ids: Set<string> }
+  >();
   for (const r of records) {
     if (r.at < q.from || r.at >= q.to) continue;
     if (r.billable) billableEur += r.costEur ?? 0;
@@ -158,13 +284,21 @@ export function costReport(
       unpriced++;
       models.add(r.model);
     }
-    const path = pathOf(r, names);
-    if (!path) {
+    const kind = kindOf(r, names);
+    let k = kinds.get(kind);
+    if (!k) kinds.set(kind, (k = { costEur: 0, requests: 0, ids: new Set() }));
+    k.costEur += cost;
+    k.requests++;
+    const counted = countedOf(r, names);
+    if (counted !== null) k.ids.add(counted);
+    const place = placeOf(r, names);
+    if (!place) {
       notLinkedEur += cost;
       notLinkedRequests++;
       if (r.costEur === null) notLinkedUnpriced++;
       continue;
     }
+    const path = pathOf(place);
     let map = top;
     for (const level of levels) {
       const { key, label } = path[level];
@@ -184,6 +318,7 @@ export function costReport(
           project: path.project.label,
           workItem: path.workItem.label,
           task: path.task.label,
+          kind,
         };
       map = node.byKey;
     }
@@ -196,6 +331,19 @@ export function costReport(
       ownWorkEur: round2(ownWorkEur),
       requests,
       unpriced: { requests: unpriced, models: [...models].sort() },
+      kinds: COST_KINDS.flatMap((kind): CostKindTotal[] => {
+        const k = kinds.get(kind);
+        return k
+          ? [
+              {
+                kind,
+                costEur: round2(k.costEur),
+                requests: k.requests,
+                count: k.ids.size > 0 ? k.ids.size : null,
+              },
+            ]
+          : [];
+      }),
       notLinkedEur: round2(notLinkedEur),
       notLinkedRequests,
       notLinkedUnpriced,
@@ -206,7 +354,8 @@ export function costReport(
   };
 }
 
-const line = (vs: (string | number | null)[]) => vs.map(csvField).join(',');
+export const line = (vs: (string | number | null)[]) =>
+  vs.map(csvField).join(',');
 
 /** The summary CSV: a line per task (the report's leaves) with its customer, project and work item. */
 export function reportCsv(rep: CostReport): string {
@@ -219,6 +368,7 @@ export function reportCsv(rep: CostReport): string {
       'requests',
       'cost EUR',
       'not priced',
+      'kind',
     ]),
   ];
   const walk = (row: CostReportRow) => {
@@ -232,6 +382,7 @@ export function reportCsv(rep: CostReport): string {
           row.requests,
           row.costEur.toFixed(2),
           row.unpriced,
+          row.path.kind,
         ]),
       );
     for (const c of row.children) walk(c);
@@ -248,6 +399,7 @@ export function reportCsv(rep: CostReport): string {
       t.notLinkedRequests,
       t.notLinkedEur.toFixed(2),
       t.notLinkedUnpriced,
+      '',
     ]),
   );
   out.push(
@@ -259,6 +411,7 @@ export function reportCsv(rep: CostReport): string {
       t.requests,
       t.costEur.toFixed(2),
       t.unpriced.requests,
+      '',
     ]),
   );
   return out.join('\n');
@@ -287,11 +440,16 @@ export function requestsCsv(
       'rate',
       'cost EUR',
       'billable',
+      'kind',
+      'bot or dream',
+      'session',
+      'developer',
     ]),
   ];
   for (const r of taken(records, q).sort((a, b) => a.at.localeCompare(b.at))) {
     const a = r.attribution;
-    const p = pathOf(r, names);
+    const place = placeOf(r, names);
+    const p = place ? pathOf(place) : null;
     out.push(
       line([
         r.at,
@@ -309,6 +467,10 @@ export function requestsCsv(
         r.rateId ?? '',
         r.costEur === null ? '' : r.costEur.toFixed(4),
         r.billable ? 'yes' : 'no',
+        kindOf(r, names),
+        agentOf(r, names),
+        names.sessionOf?.(r.id) ?? '',
+        r.developer ?? '',
       ]),
     );
   }

@@ -736,7 +736,8 @@ describe('the bot scheduler', () => {
     results = [() => new Promise<TriageResult>((resolve) => (done = resolve))];
     const s = start();
     const first = tick();
-    await new Promise((r) => setTimeout(r, 20));
+    // Until the run has really started: a fixed wait was too short on a loaded machine.
+    await vi.waitFor(() => expect(jobs).toHaveLength(1), 5000);
     expect(s.running()).toMatchObject({ project: 'c1', itemId: 7 });
     expect(s.status('c1').wait).toBe('running');
     await Promise.race([tick(), new Promise((r) => setTimeout(r, 20))]);
@@ -781,7 +782,8 @@ describe('the bot scheduler', () => {
     results = [() => new Promise<TriageResult>((resolve) => (done = resolve))];
     const s = start();
     const first = tick();
-    await new Promise((r) => setTimeout(r, 20));
+    // Until the run has really started: a fixed wait was too short on a loaded machine.
+    await vi.waitFor(() => expect(jobs).toHaveLength(1), 5000);
     const tried = s.tryItem('c1', 'triage', 9);
     await new Promise((r) => setTimeout(r, 20));
     expect(jobs.map((j) => j.itemId)).toEqual([7]);
@@ -808,7 +810,8 @@ describe('the bot scheduler', () => {
     results = [() => new Promise<TriageResult>((resolve) => (done = resolve))];
     const s = start();
     const first = tick();
-    await new Promise((r) => setTimeout(r, 20));
+    // Until the run has really started: a fixed wait was too short on a loaded machine.
+    await vi.waitFor(() => expect(jobs).toHaveLength(1), 5000);
     let asked = false;
     let end!: () => void;
     const ask = s.alone('c1', new AbortController(), () => {
@@ -819,8 +822,7 @@ describe('the bot scheduler', () => {
     expect(asked).toBe(false);
     done({ outcome: 'posted', runId: 'r' });
     await first;
-    await new Promise((r) => setTimeout(r, 20));
-    expect(asked).toBe(true);
+    await vi.waitFor(() => expect(asked).toBe(true), 5000);
     // An ask is nobody's item: nothing shows as running, and no run starts beside it.
     expect(s.running()).toBeNull();
     expect(s.busy()).toBe(true);
@@ -830,8 +832,7 @@ describe('the bot scheduler', () => {
     expect(jobs.map((j) => j.itemId)).toEqual([7]);
     end();
     expect(await ask).toBe('said');
-    await new Promise((r) => setTimeout(r, 0));
-    expect(s.busy()).toBe(false);
+    await vi.waitFor(() => expect(s.busy()).toBe(false), 5000);
   });
   it('an ask or a try that waited through a quit starts nothing', async () => {
     candidates = [7];
@@ -855,15 +856,18 @@ describe('the bot scheduler', () => {
   it('sleep stops an ask as it stops a run', async () => {
     const s = start();
     const abort = new AbortController();
+    let asking = false;
     const ask = s.alone(
       'c1',
       abort,
       () =>
-        new Promise<string>((resolve) =>
-          abort.signal.addEventListener('abort', () => resolve('stopped')),
-        ),
+        new Promise<string>((resolve) => {
+          asking = true;
+          abort.signal.addEventListener('abort', () => resolve('stopped'));
+        }),
     );
-    await new Promise((r) => setTimeout(r, 10));
+    // Until the ask has really started: a sleep before it would abort nothing it listens for.
+    await vi.waitFor(() => expect(asking).toBe(true), 5000);
     s.suspend();
     expect(await ask).toBe('stopped');
   });

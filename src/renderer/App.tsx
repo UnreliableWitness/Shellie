@@ -35,6 +35,7 @@ import { BotSetupScreen } from './screens/BotSetupScreen';
 import { BotTeamWeekScreen } from './screens/BotTeamWeekScreen';
 import { BotsScreen } from './screens/BotsScreen';
 import { BotTryScreen } from './screens/BotTryScreen';
+import { ComputerScreen } from './screens/ComputerScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { ProjectScreen } from './screens/ProjectScreen';
 import { SetupScreen } from './screens/SetupScreen';
@@ -56,6 +57,8 @@ function Page() {
       return <GetStartedScreen />;
     case 'agents':
       return <AgentsScreen />;
+    case 'computer':
+      return <ComputerScreen />;
     case 'dreams':
       return <DreamsScreen />;
     case 'dream':
@@ -108,9 +111,11 @@ function Page() {
     case 'brain':
       return (
         <BrainScreen
-          key={`${screen.brainId}:${screen.focus ?? ''}`}
+          key={`${screen.brainId}:${screen.focus ?? ''}:${screen.source ?? ''}`}
           brainId={screen.brainId}
           focus={screen.focus}
+          source={screen.source}
+          resource={screen.resource}
           open={screen.open}
         />
       );
@@ -186,7 +191,10 @@ export function Shell() {
   );
 }
 
-/** A notice from main's target as its button. */
+/**
+ * A notice from main's target as its button. What main reports this way also stands on the page it leads to (the
+ * setup page, the Done page, Settings), so the notice leaves by itself instead of staying over a page's buttons.
+ */
 function noticeAction(go: NoticeGo | undefined): Notice['action'] {
   if (!go) return undefined;
   const st = () => useStore.getState();
@@ -194,18 +202,21 @@ function noticeAction(go: NoticeGo | undefined): Notice['action'] {
     case 'setup':
       return {
         label: 'Open setup',
+        fades: true,
         key: `setup:${go.taskId}`,
         run: () => st().go({ kind: 'setup', taskId: go.taskId }),
       };
     case 'task':
       return {
         label: 'Open the task',
+        fades: true,
         key: `task:${go.taskId}`,
         run: () => st().openTask(go.taskId),
       };
     case 'settings':
       return {
         label: 'Open Settings',
+        fades: true,
         run: () =>
           st().go(
             go.section

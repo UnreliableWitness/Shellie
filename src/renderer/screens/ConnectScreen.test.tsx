@@ -179,10 +179,10 @@ describe('ConnectScreen', () => {
       'Shellie',
     );
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    // Agents is still to do, so Continue goes there rather than back to Get started.
+    // This computer is still to do, so Continue goes there rather than back to Get started.
     await waitFor(() =>
       expect(useStore.getState().screen).toEqual({
-        kind: 'agents',
+        kind: 'computer',
         from: 'get-started',
       }),
     );

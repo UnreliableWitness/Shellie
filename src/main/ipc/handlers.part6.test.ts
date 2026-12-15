@@ -1566,3 +1566,52 @@ describe('handlers: brain terminals', () => {
     expect(brainTerminals.restart).toHaveBeenCalledWith('nope');
   });
 });
+
+describe('handlers: the setup terminal', () => {
+  const runner = () => ({
+    fixes: vi.fn(async () => []),
+    run: vi.fn(),
+    stop: vi.fn(async () => undefined),
+    kill: vi.fn(async (id: string) => id === 'setup-fix'),
+    identity: vi.fn(),
+    forgetInstallers: vi.fn(),
+  });
+
+  it('terminals:kill and terminals:stop of the setup terminal go to the fix runner', async () => {
+    const setupFixes = runner();
+    const brainTerminals = {
+      kill: vi.fn(async () => false),
+      restart: vi.fn(async () => false),
+    };
+    const hx = await harness(fakeCrypto(), {
+      setupFixes: setupFixes as unknown as Services['setupFixes'],
+      brainTerminals: brainTerminals as unknown as Services['brainTerminals'],
+    });
+    await hx.h['terminals:kill']('setup-fix');
+    await hx.h['terminals:stop']('setup-fix');
+    expect(setupFixes.kill.mock.calls).toEqual([['setup-fix'], ['setup-fix']]);
+    expect(brainTerminals.kill).not.toHaveBeenCalled();
+  });
+
+  it('a forced setup:check forgets the installers found', async () => {
+    const setupFixes = runner();
+    const hx = await harness(fakeCrypto(), {
+      setupFixes: setupFixes as unknown as Services['setupFixes'],
+    });
+    await hx.h['setup:check']();
+    expect(setupFixes.forgetInstallers).not.toHaveBeenCalled();
+    await hx.h['setup:check'](true);
+    expect(setupFixes.forgetInstallers).toHaveBeenCalledTimes(1);
+  });
+
+  it('terminals:restart of the setup terminal is refused', async () => {
+    const setupFixes = runner();
+    const hx = await harness(fakeCrypto(), {
+      setupFixes: setupFixes as unknown as Services['setupFixes'],
+    });
+    await expect(hx.h['terminals:restart']('setup-fix')).rejects.toThrow(
+      'Use Try again on the setup page',
+    );
+    expect(setupFixes.run).not.toHaveBeenCalled();
+  });
+});

@@ -42,11 +42,31 @@ describe('detectAgents', () => {
     expect(r.agents.opencode.version).toBe('1.19.3-beta.2');
   });
 
-  it('treats a timeout as not found', async () => {
+  it('treats a run that threw as not found, marked timed out', async () => {
     const r = await detectAgents(platform, async () => {
       throw new Error('timed out');
     });
-    expect(r.agents.claude.found).toBe(false);
+    expect(r.agents.claude).toEqual({
+      found: false,
+      version: null,
+      path: null,
+      timedOut: true,
+    });
+  });
+
+  it('marks a timeout that printed no path as timed out, and a plain miss not', async () => {
+    const r = await detectAgents(platform, async (cmd) =>
+      cmd.args[0] === 'claude'
+        ? { code: -1, stdout: 'banner\n' }
+        : { code: 1, stdout: '' },
+    );
+    expect(r.agents.claude).toEqual({
+      found: false,
+      version: null,
+      path: null,
+      timedOut: true,
+    });
+    expect(r.agents.copilot.timedOut).toBeUndefined();
   });
 
   it('runs the probes in parallel with a 5 s timeout', async () => {
@@ -141,7 +161,34 @@ describe('runProbe', () => {
       },
       5000,
     );
-    expect(r).toEqual({ code: 3, stdout: '/x\n' });
+    expect(r).toEqual({ code: 3, stdout: '/x\n', stderr: '' });
+  });
+
+  it('returns what the command wrote to stderr', async () => {
+    const r = await runProbe(
+      {
+        command: process.execPath,
+        args: ['-e', "process.stderr.write('boom'); process.exit(2)"],
+        env: { ELECTRON_RUN_AS_NODE: '1' },
+      },
+      5000,
+    );
+    expect(r).toEqual({ code: 2, stdout: '', stderr: 'boom' });
+  });
+
+  it('rejects when its signal is aborted', async () => {
+    const ctl = new AbortController();
+    const run = runProbe(
+      {
+        command: process.execPath,
+        args: ['-e', 'setTimeout(() => {}, 10000)'],
+        env: { ELECTRON_RUN_AS_NODE: '1' },
+      },
+      5000,
+      { signal: ctl.signal },
+    );
+    ctl.abort();
+    await expect(run).rejects.toThrow();
   });
 
   it('rejects when the command cannot start', async () => {

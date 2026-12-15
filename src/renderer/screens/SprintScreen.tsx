@@ -305,7 +305,7 @@ function Row({
       <span role="cell">
         <StateDot state={w.state} type={w.type} connectionId={connectionId} />
       </span>
-      <span role="cell" className="grid-muted">
+      <span role="cell" className="grid-muted sprint-assigned">
         {w.assignedTo ?? ''}
       </span>
       <span role="cell" className="sprint-num">
@@ -373,7 +373,9 @@ function SprintGrid({
         <span role="columnheader" aria-label="Expand" />
         <span role="columnheader">Title</span>
         <span role="columnheader">State</span>
-        <span role="columnheader">Assigned to</span>
+        <span role="columnheader" className="sprint-assigned">
+          Assigned to
+        </span>
         <span role="columnheader" className="sprint-num">
           Remaining work
         </span>
@@ -382,7 +384,7 @@ function SprintGrid({
           role="columnheader"
           title="The item's task in Shellie: its status and AI cost, or Start to make one"
         >
-          Shellie
+          Task
         </span>
       </div>
       <div role="rowgroup" className="grid-body">

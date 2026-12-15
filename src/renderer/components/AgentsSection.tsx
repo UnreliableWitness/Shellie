@@ -8,12 +8,8 @@ import {
   type AgentsDetected,
 } from '../../shared/agents';
 import type { DefaultTerminals } from '../../shared/terminals';
-import {
-  type AppSettings,
-  defaultSettings,
-  type TerminalsOnQuit,
-} from '../../shared/usage';
-import { pretick } from '../agentsPretick';
+import { defaultSettings, type TerminalsOnQuit } from '../../shared/usage';
+import { agentsCheckedPatch } from '../agentsPretick';
 import type { PrSummaryModel } from '../../shared/prDraft';
 import { api, saveSettings, tryInvoke } from '../api';
 import { useStore } from '../store';
@@ -34,6 +30,7 @@ const COST: Record<AgentId, string> = {
 /** Settings, and the body of the Agents step: what is installed and which tabs a new task opens. */
 export function AgentsSection({ embedded }: { embedded?: boolean }) {
   const notify = useStore((s) => s.notify);
+  const go = useStore((s) => s.go);
   const [tabs, setTabs] = useState<DefaultTerminals | null>(null);
   const [detected, setDetected] = useState<AgentsDetected | null>(null);
   const [checking, setChecking] = useState(false);
@@ -53,20 +50,10 @@ export function AgentsSection({ embedded }: { embedded?: boolean }) {
       setPrModel(s.prSummaryModel ?? 'sonnet');
       setOnQuit(s.terminalsOnQuit);
       if (d) setDetected(d);
-      if (d && s.onboarding.agentsCheckedAt === null) {
-        const ticks = pretick(d);
-        setTabs(ticks);
-        await tryInvoke(
-          () =>
-            saveSettings({
-              defaultTerminals: ticks,
-              onboarding: {
-                ...s.onboarding,
-                agentsCheckedAt: new Date().toISOString(),
-              },
-            } satisfies Partial<AppSettings>),
-          notify,
-        );
+      const patch = d ? agentsCheckedPatch(s, d) : null;
+      if (patch) {
+        setTabs(patch.defaultTerminals ?? s.defaultTerminals);
+        await tryInvoke(() => saveSettings(patch), notify);
       } else {
         setTabs(s.defaultTerminals);
       }
@@ -217,7 +204,14 @@ export function AgentsSection({ embedded }: { embedded?: boolean }) {
       {detected && AGENT_IDS.every((id) => !detected.agents[id].found) && (
         <div className="small muted" style={{ marginTop: 6 }}>
           No agent CLI found. Shellie works with a shell; install one and Check
-          again.
+          again.{' '}
+          <button
+            type="button"
+            className="link"
+            onClick={() => go({ kind: 'settings', section: 'user-computer' })}
+          >
+            Open setup
+          </button>
         </div>
       )}
       {AGENT_IDS.filter(foundAndTicked).length > 1 && (

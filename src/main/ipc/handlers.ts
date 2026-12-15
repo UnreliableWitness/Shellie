@@ -155,6 +155,11 @@ import {
   runProbe,
   type ProbeRunner,
 } from '../services/agentDetector';
+import { findGit } from '../services/gitBinary';
+import type { SetupFake } from '../setup/fake';
+import { refreshPath } from '../setup/refreshPath';
+import { createSetupCheck } from '../setup/SetupCheck';
+import { createSetupFixes, isSetupTerminal } from '../setup/SetupFixes';
 import { inspectCopyEntries } from '../services/envFiles';
 import {
   configDiffYaml,
@@ -190,6 +195,9 @@ import {
   type ReportNames,
 } from '../ledger/report';
 import type { CostRecord } from '../../shared/ledger';
+import type { RecordLookup } from '../ledger/LedgerService';
+import { workItemsCsv } from '../ledger/workItemsCsv';
+import { workItemTasks } from '../ledger/workItemTasks';
 import { AdoClient, AdoError } from '../services/AdoClient';
 import { readApmYmlTargets } from '../services/apmYml';
 import type { TrackerRegistry } from '../trackers/TrackerRegistry';
@@ -247,6 +255,7 @@ import { dayKey, type TimeBooking } from '../../shared/time';
 import { errorMessage } from '../../shared/errors';
 import type { createBrainTerminals } from '../brain/brainTerminal';
 import { BrainStore } from '../brain/BrainStore';
+import { anyAzureEnvironments } from '../brain/azure/config';
 import { BrainHomeStore } from '../brain/share/BrainHomeStore';
 import type { RepoSignInDeps } from '../brain/share/repoSignIn';
 import {
@@ -335,6 +344,10 @@ export type Services = {
     asks?: BrainHandlerDeps['asks'];
     askThreads?: BrainHandlerDeps['askThreads'];
     takePendingJoin?: BrainHandlerDeps['takePendingJoin'];
+    azure?: BrainHandlerDeps['azure'];
+    runs?: BrainHandlerDeps['runs'];
+    runLog?: BrainHandlerDeps['runLog'];
+    ontology?: BrainHandlerDeps['ontology'];
   };
   /** What needs the developer's attention (main); absent in tests. */
   attention?: Pick<AttentionHub, 'setView' | 'snapshot'> &
@@ -403,6 +416,20 @@ export type Services = {
   launch: (cmd: Command) => Promise<void>;
   /** Runs an agent probe with a timeout; defaults to `execFile` (tests inject a fake). */
   runProbe?: ProbeRunner;
+  /** Dev hand checks of setup fixes (`SHELLIE_SETUP_FAKE`): stand-ins instead of installs; absent or null: real fixes. */
+  setupFake?: SetupFake | null;
+  /** The setup fix runner; built here when absent (tests pass a stub). */
+  setupFixes?: Pick<
+    ReturnType<typeof createSetupFixes>,
+    | 'fixes'
+    | 'run'
+    | 'stop'
+    | 'kill'
+    | 'identity'
+    | 'status'
+    | 'clear'
+    | 'forgetInstallers'
+  >;
   /** Editor detection and launch; handlers build one from platform, settings and launch when absent (tests). */
   editors?: EditorService;
   broadcast: <K extends keyof Events>(event: K, payload: Events[K]) => void;
@@ -451,6 +478,10 @@ export type Services = {
   budget?: BudgetService;
   /** The ledger's records, for the prices it lacks; absent in tests that don't care. */
   ledgerRecords?: () => Iterable<CostRecord>;
+  /** A record's session and task for the cost report (`LedgerService.lookup`), a new one per report. */
+  ledgerLookup?: () => RecordLookup;
+  /** A dream (`dreamKey`: its repo's name and its id) → the name of the task made from it, for the cost report; a dream without one shows its id alone. */
+  dreamNames?: () => Record<string, string>;
   /** Resolves once the ledger has loaded its stored records (readers wait for it after a launch). */
   ledgerReady?: () => Promise<void>;
   /** Settings › Cost server: the saved connection and the background sender; absent in tests that don't care. */
@@ -629,6 +660,9 @@ export async function pruneDanglingConnectionLinks(
   }
   return cleared;
 }
+
+const NO_ORGANIZATION =
+  'Azure DevOps has no organization with that name. Check the organization URL.';
 
 export function createHandlers(s: Services): Handlers {
   const tel = s.telemetry ?? NoopTelemetry;
@@ -828,6 +862,45 @@ export function createHandlers(s: Services): Handlers {
     return result;
   };
 
+  const setupCheck = createSetupCheck({
+    platform: s.platform,
+    run: s.runProbe ?? runProbe,
+    findGit: () => findGit(),
+    readFile: (p) => fs.readFile(p, 'utf8').catch(() => null),
+    home: os.homedir(),
+    detect: () => detectAgents(s.platform, s.runProbe ?? runProbe),
+    connections: () =>
+      s.connections.list().map((c) => ({
+        id: c.id,
+        name: c.name,
+        project: c.project,
+      })),
+    // Read only, unlike verifyConnection: the check never writes connections.json or broadcasts a change.
+    verify: async (id) => {
+      await s.trackers.client(id).whoAmI();
+    },
+    now: () => Date.now(),
+    // The Azure CLI is listed only for someone with a brain that reads Azure.
+    azure: () => anyAzureEnvironments(s.brain?.store.list() ?? []),
+    onChanged: (r) => s.broadcast('setup:changed', r),
+    event: (name, props) => tel.event(name, props),
+  });
+  const setupFixes =
+    s.setupFixes ??
+    createSetupFixes({
+      platform: s.platform,
+      run: s.runProbe ?? runProbe,
+      terminals: s.terminals,
+      check: setupCheck,
+      home: os.homedir(),
+      git: (args) => s.git.run(os.homedir(), args),
+      refreshPath: () => refreshPath(s.platform, s.runProbe ?? runProbe),
+      fake: s.setupFake ?? null,
+      now: () => Date.now(),
+      onState: (state) => s.broadcast('setup:fixState', state),
+      event: (name, props) => tel.event(name, props),
+    });
+
   const home =
     s.home ??
     new HomeService({
@@ -871,7 +944,21 @@ export function createHandlers(s: Services): Handlers {
     await s.connections.assertCanSave(input);
     const organizationUrl = s.connections.normalizeUrl(input.organizationUrl);
     const probe = new AdoClient(organizationUrl, async () => input.pat.trim());
-    const { user, uniqueName } = await probe.verify(input.project.trim());
+    const { user, uniqueName } = await probe
+      .verify(input.project.trim())
+      .catch((e: unknown) => {
+        // A 404 says which of the two is not there by its route: say that in words, not the route.
+        if (e instanceof AdoError && e.status === 404)
+          throw new AdoError(
+            e.kind,
+            e.path,
+            e.path.includes('/_apis/projects/')
+              ? `Azure DevOps has no project named "${input.project.trim()}" in that organization. Check the name.`
+              : NO_ORGANIZATION,
+            404,
+          );
+        throw e;
+      });
     const saved = await s.connections.save(input);
     s.trackers.invalidate(saved.id);
     dropTypes(saved.id);
@@ -980,7 +1067,7 @@ export function createHandlers(s: Services): Handlers {
   const patchTask = (id: string, patch: Partial<Task>) =>
     mutateTask(id, (t) => Object.assign(t, patch));
 
-  const brain = s.brain ?? {
+  const brain: NonNullable<Services['brain']> = s.brain ?? {
     store: new BrainStore(path.join(s.usageDir, 'brains.json')),
     home: new BrainHomeStore(
       path.join(s.usageDir, 'brain-home.json'),
@@ -1002,6 +1089,7 @@ export function createHandlers(s: Services): Handlers {
       held: () => false,
       release: () => undefined,
       stopJob: () => false,
+      markByHand: () => false,
     },
     ledgerToday: () => ({ tokens: 0, costEur: 0 }),
     userData: s.usageDir,
@@ -1074,6 +1162,19 @@ export function createHandlers(s: Services): Handlers {
     asks: brain.asks,
     askThreads: brain.askThreads,
     takePendingJoin: brain.takePendingJoin,
+    azure: brain.azure,
+    runs: brain.runs,
+    runLog: brain.runLog,
+    ontology: brain.ontology,
+    runLedger: s.ledgerRecords
+      ? async () => {
+          await s.ledgerReady?.();
+          return {
+            records: s.ledgerRecords?.() ?? [],
+            sessionOf: s.ledgerLookup?.().sessionOf ?? (() => null),
+          };
+        }
+      : undefined,
   });
   /**
    * The brain a new task's summary names: by the work item's project when it is known, else the connection's
@@ -1947,12 +2048,14 @@ export function createHandlers(s: Services): Handlers {
     }
     return byTask;
   };
-  /** The names the cost report shows for task and brain ids. */
+  /** The names the cost report shows for task, brain and dream ids, and each record's session and task. */
   const reportNames = (): ReportNames => ({
     tasks: Object.fromEntries(
       s.store.state.tasks.map((t) => [t.id, t.name || t.branch]),
     ),
     brains: Object.fromEntries(brain.store.list().map((b) => [b.id, b.name])),
+    dreams: s.dreamNames?.() ?? {},
+    ...s.ledgerLookup?.(),
   });
   /** Asks where to save a CSV and writes it; null when the dialog is cancelled. */
   const saveCsv = async (name: string, text: string) => {
@@ -2338,7 +2441,7 @@ export function createHandlers(s: Services): Handlers {
     let warn = false;
     if (brain.store.get(b.id)?.wiki) {
       const r = await withTimeout<RefreshResult>(
-        brainHandlers['brain:refresh'](b.id).catch((e: unknown) => ({
+        brainHandlers['brain:refresh'](b.id, true).catch((e: unknown) => ({
           ok: false,
           message: errorMessage(e),
         })),
@@ -3987,6 +4090,18 @@ export function createHandlers(s: Services): Handlers {
       });
       return result;
     },
+    'setup:check': (force) => {
+      // A forced check (Check again) also finds an installer added meanwhile.
+      if (force) setupFixes.forgetInstallers();
+      return setupCheck.check(force);
+    },
+    'setup:cached': async () => setupCheck.cached(),
+    'setup:fixes': () => setupFixes.fixes(),
+    'setup:run': (steps) => setupFixes.run(steps),
+    'setup:stop': () => setupFixes.stop(),
+    'setup:fixStatus': async () => setupFixes.status(),
+    'setup:fixClear': async () => setupFixes.clear(),
+    'setup:identity': (name, email) => setupFixes.identity(name, email),
     'agents:opencodeModels': () => {
       if (opencodeModelsRun) return opencodeModelsRun;
       const run = opencodeModels(s.platform, s.runProbe ?? runProbe);
@@ -4668,6 +4783,8 @@ export function createHandlers(s: Services): Handlers {
       if (s.terminals.has(id)) s.terminals.resize(id, cols, rows);
     },
     'terminals:kill': async (id) => {
+      // The setup terminal belongs to the fix runner: closing it stops the run, so the runner is never left waiting.
+      if (await setupFixes.kill(id)) return;
       if (await s.brainTerminals?.kill(id)) {
         leakWatch.forget(id);
         return;
@@ -4686,6 +4803,9 @@ export function createHandlers(s: Services): Handlers {
       if (def) tel.event('terminal.closed', { kind: def.kind });
     },
     'terminals:restart': async (id, options = {}) => {
+      // A fix runs again only through the runner (setup:run), never as a bare respawn of its last command.
+      if (isSetupTerminal(id))
+        throw new Error('Use Try again on the setup page');
       if (await s.brainTerminals?.restart(id)) {
         leakWatch.forget(id);
         s.terminalFailures?.clear(id);
@@ -4738,6 +4858,7 @@ export function createHandlers(s: Services): Handlers {
       });
     },
     'terminals:stop': async (id) => {
+      if (await setupFixes.kill(id)) return;
       s.runs?.tabGone(id);
       await stopTab(id);
     },
@@ -4894,7 +5015,12 @@ export function createHandlers(s: Services): Handlers {
       if (!pat) throw new Error('Enter a personal access token');
       const client = new AdoClient(organizationUrl, async () => pat);
       try {
-        const who = await client.whoAmI();
+        // A 404 on the sign-in call means the organization itself is not there: say that, not the API route.
+        const who = await client.whoAmI().catch((e: unknown) => {
+          if (e instanceof AdoError && e.status === 404)
+            throw new AdoError(e.kind, e.path, NO_ORGANIZATION, 404);
+          throw e;
+        });
         let projects: { id: string; name: string }[] = [];
         let canListProjects = true;
         try {
@@ -5343,12 +5469,34 @@ export function createHandlers(s: Services): Handlers {
     'cost:saveCsv': async (q, kind) => {
       const records = (await ledger()) ?? [];
       tel.event('cost.export', { kind });
+      const names = reportNames();
+      const workItems = () => {
+        const repos = s.repos.list();
+        return workItemsCsv(
+          records,
+          q,
+          names,
+          workItemTasks(s.store.state.tasks, {
+            connectionOf: (t) =>
+              s.connections.find(taskConnectionId(t, repos)) ?? null,
+            active: (id) => s.time.activeIntervals(id),
+            agent: (id) => s.time.agentIntervals(id),
+            baseline: (key) => s.time.baseline(key),
+            fromMs: Date.parse(q.from),
+            toMs: Date.parse(q.to),
+            now: Date.now(),
+          }),
+        );
+      };
       const text =
         kind === 'summary'
-          ? reportCsv(costReport(records, q, reportNames()))
-          : requestsCsv(records, q, reportNames());
+          ? reportCsv(costReport(records, q, names))
+          : kind === 'requests'
+            ? requestsCsv(records, q, names)
+            : workItems();
       const day = dayKey(new Date(q.from));
-      return saveCsv(`shellie-cost-${day}-${kind}.csv`, text);
+      const file = kind === 'workItems' ? 'work-items' : kind;
+      return saveCsv(`shellie-cost-${day}-${file}.csv`, text);
     },
     'file:saveCsv': (name, text) => saveCsv(name, text),
     'shell:showInFolder': async (path) => {

@@ -259,6 +259,11 @@ export type BrainActivityEntry = {
   /** The wiki pages and long reads it added or changed (at most ACTIVITY_PAGES; `morePages` counts the rest). */
   pages: { path: string; added: boolean }[];
   morePages: number;
+  /**
+   * An Azure read (`azure`): what it changed, in plain words; empty when it only checked and nothing changed, absent
+   * when that could not be read.
+   */
+  lines?: string[];
 };
 const BRAIN_ACTIVITY_KINDS = [
   'created',
@@ -270,6 +275,9 @@ const BRAIN_ACTIVITY_KINDS = [
   'removed',
   'wrote',
   'tidied',
+  /** A tidy fixed small things (page headers, links, stale pages), and one that was taken back. */
+  'fixed',
+  'tookback',
   'digest',
   'settled',
   'answered',
@@ -277,6 +285,15 @@ const BRAIN_ACTIVITY_KINDS = [
   'scrubbed',
   'bot',
   'changed',
+  /** Shellie read the chosen Azure environments into sources/azure/. */
+  'azure',
+  /** The brain's own ontology: a proposal written, accepted, dismissed or asked for again, pages tagged, taken back. */
+  'ontologyProposed',
+  'ontologyAccepted',
+  'ontologyDismissed',
+  'ontologyAskedAgain',
+  'ontologyTagged',
+  'ontologyTakenBack',
 ] as const;
 export type BrainActivityKind = (typeof BRAIN_ACTIVITY_KINDS)[number];
 export const ACTIVITY_PAGES = 6;
@@ -303,6 +320,10 @@ export function activityText(e: BrainActivityEntry): string {
       return s ? `wrote the long read ${s}` : 'wrote a long read';
     case 'tidied':
       return 'brought the wiki up to date';
+    case 'fixed':
+      return 'fixed small things in the wiki';
+    case 'tookback':
+      return 'took a tidy back';
     case 'digest':
       return 'wrote the digest';
     case 'settled':
@@ -317,5 +338,24 @@ export function activityText(e: BrainActivityEntry): string {
       return s ? `changed the ${s} bot` : 'changed a bot';
     case 'changed':
       return 'changed pages';
+    case 'ontologyProposed':
+      return 'proposed an ontology for the brain';
+    case 'ontologyAccepted':
+      return 'accepted the ontology';
+    case 'ontologyDismissed':
+      return 'dismissed the ontology proposal';
+    case 'ontologyAskedAgain':
+      return 'asked for another ontology proposal';
+    case 'ontologyTagged':
+      return s
+        ? `tagged ${s} against the ontology`
+        : 'tagged pages against the ontology';
+    case 'ontologyTakenBack':
+      return 'took the ontology back';
+    case 'azure':
+      // No lines at all: what the read changed could not be told.
+      return e.lines && e.lines.length === 0
+        ? 'checked Azure, nothing changed'
+        : 'read Azure';
   }
 }

@@ -36,6 +36,7 @@ export function TerminalView({
   active,
   resumes = false,
   autoStart = false,
+  exitBar = true,
 }: {
   terminalId: string;
   taskId: string;
@@ -46,6 +47,8 @@ export function TerminalView({
   resumes?: boolean;
   /** Started again by itself when first shown after an app relaunch (its process is gone, not exited). */
   autoStart?: boolean;
+  /** The bar with Restart and Close when the process ends; off where the owner shows its own controls (setup fixes). */
+  exitBar?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
@@ -360,7 +363,7 @@ export function TerminalView({
           go(repoId ? { kind: 'secrets', repoId } : { kind: 'secrets' })
         }
       />
-      {exitCode !== null && (
+      {exitBar && exitCode !== null && (
         <div
           className={failure ? 'term-exit term-exit-failed' : 'term-exit'}
           role="status"

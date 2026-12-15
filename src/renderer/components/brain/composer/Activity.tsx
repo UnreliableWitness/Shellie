@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { brainJobKey } from '../../../../shared/askProgress';
 import {
   isBookJob,
+  type BrainJob,
   type BrainPageRow,
   type BrainSourceRow,
   type BrainView,
@@ -27,6 +28,38 @@ const GROUPS: { group: ActivityRow['group']; title: string; filter: Filter }[] =
   ];
 
 const fileName = (path: string) => path.replace(/^sources\//, '');
+
+type Notify = (level: 'error', message: string) => void;
+
+/** Queues a capture of one source, on `model` when given (Try again keeps the failed capture's model). */
+const captureSource = (
+  brainId: string,
+  path: string,
+  model: string | null,
+  notify: Notify,
+) =>
+  tryInvoke(
+    () =>
+      model
+        ? api().invoke('brain:run', brainId, 'capture', path, model)
+        : api().invoke('brain:run', brainId, 'capture', path),
+    notify,
+  );
+
+/** Capture all: queues a capture for every source under Needs you, one after another. Returns how many it queued. */
+export const captureWaiting = async (
+  brainId: string,
+  rows: ActivityRow[],
+  notify: Notify,
+): Promise<number> => {
+  let queued = 0;
+  for (const r of rows)
+    if (r.group === 'needs' && r.source) {
+      await captureSource(brainId, r.source, r.job?.model ?? null, notify);
+      queued++;
+    }
+  return queued;
+};
 
 /**
  * What happened to what was added: captures and other jobs that run, the sources that need you (the Add badge's
@@ -74,18 +107,10 @@ export function Activity({
   const running = count('running');
 
   const capture = (path: string, model: string | null) =>
-    tryInvoke(
-      () =>
-        model
-          ? api().invoke('brain:run', brain.id, 'capture', path, model)
-          : api().invoke('brain:run', brain.id, 'capture', path),
-      notify,
-    );
+    captureSource(brain.id, path, model, notify);
   const captureAll = async () => {
     trackBrain('capture');
-    for (const r of rows)
-      if (r.group === 'needs' && r.source)
-        await capture(r.source, r.job?.model ?? null);
+    await captureWaiting(brain.id, rows, notify);
   };
 
   const tabs: { id: Filter; label: string }[] = [
@@ -236,6 +261,8 @@ function ActivityLine({
       );
       return;
     }
+    // No Try again is offered for an ontology job yet; this only narrows the kind.
+    if (kind === 'ontology') return;
     void tryInvoke(
       () =>
         job.source
@@ -282,7 +309,7 @@ function ActivityLine({
       </span>
       <div className="grow">
         <span>
-          {source ? fileName(source) : <strong>{job?.kind}</strong>}
+          {source ? fileName(source) : <strong>{job && jobTitle(job)}</strong>}
           {source && job && job.kind !== 'capture' && (
             <span className="muted"> · {job.kind}</span>
           )}
@@ -330,11 +357,14 @@ function ActivityLine({
           Stop
         </button>
       )}
-      {(failed || stopped) && job && !isBookJob(job) && (
-        <button type="button" className="btn btn-sm" onClick={retry}>
-          Try again
-        </button>
-      )}
+      {(failed || stopped) &&
+        job &&
+        !isBookJob(job) &&
+        job.kind !== 'ontology' && (
+          <button type="button" className="btn btn-sm" onClick={retry}>
+            Try again
+          </button>
+        )}
       {!job && source && (
         <button
           type="button"
@@ -368,4 +398,10 @@ function LiveStep({ jobId }: { jobId: string }) {
       {plural(stepCount(p), 'step')} · {last.label}
     </span>
   );
+}
+
+/** What a row without a source is called: its kind, or for an ontology job what it does. */
+function jobTitle(job: BrainJob): string {
+  if (job.kind !== 'ontology') return job.kind;
+  return job.target === 'apply' ? 'Tagging pages' : 'Proposing an ontology';
 }

@@ -1,3 +1,4 @@
+import { dreamKey } from './shared/ledger';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, promises as fs, writeFileSync } from 'node:fs';
@@ -47,14 +48,20 @@ import { capturedSessionIds } from './main/brain/state';
 import { BrainStore } from './main/brain/BrainStore';
 import { BrainJobRunner, brainJobEnv } from './main/brain/jobs';
 import { BrainAsks, type BrainRunDeps } from './main/brain/ask';
-import { brainCostSince, ledgerToday } from './main/brain/health';
-import { jobTelemetry } from './main/brain/brainTelemetry';
+import { brainCostSince, ledgerToday, ownFindings } from './main/brain/health';
+import { jobTelemetry, ontologyJobProps } from './main/brain/brainTelemetry';
 import { broadcastEvent, jobEvents } from './main/brain/brainEvents';
 import { createRasterizer } from './main/brain/convert/raster';
 import { createBookHooks } from './main/brain/bookPass';
 import { createReadsHooks } from './main/brain/readsHooks';
 import { saveConflicts } from './main/brain/conflicts';
 import { createSettleHooks } from './main/brain/settleHooks';
+import { createTidyHooks } from './main/brain/tidyHooks';
+import { createOntologyHooks } from './main/brain/ontology/hooks';
+import { createOntologyPass } from './main/brain/ontology/pass';
+import { RunLog } from './main/brain/runLog';
+import { createRunRecorder } from './main/brain/runRecorder';
+import { saveTidy } from './main/brain/tidy';
 import { createPictureHooks } from './main/brain/pictures';
 import { BrainHomeStore } from './main/brain/share/BrainHomeStore';
 import { BrainSync } from './main/brain/share/BrainSync';
@@ -66,6 +73,8 @@ import {
 import { onBrainGitIdle } from './main/brain/gitMutex';
 import { getInstallId } from './main/installId';
 import { startBrainScheduler } from './main/brain/scheduler';
+import { createBrainAzure } from './main/brain/azure/service';
+import { azRunner } from './main/brain/azure/az';
 import { BotStore } from './main/bots/BotStore';
 import { testClaudeBot } from './main/bots/claudeBot';
 import {
@@ -201,6 +210,8 @@ import {
   stopHostWhenIdle,
 } from './main/terminalHost/quit';
 import { reattach } from './main/terminalHost/reattach';
+import { setupFake } from './main/setup/fake';
+import { isSetupTerminal, SETUP_TERMINAL_ID } from './main/setup/SetupFixes';
 import {
   takeBackUsagePort,
   takeBackUsagePortOnConnect,
@@ -392,6 +403,8 @@ const windowIcon = process.platform === 'darwin' ? undefined : icon;
 
 let mainWindow: BrowserWindow | null = null;
 let splashWin: BrowserWindow | null = null;
+/** How long after the window shows the launch setup check starts. */
+const SETUP_CHECK_DELAY_MS = 20_000;
 /** True until the main window is revealed (stays true after a boot failure). */
 let booting = true;
 /**
@@ -1358,6 +1371,14 @@ async function boot(): Promise<void> {
       runner: () => brainRunner,
       changed: (brainId) => broadcast('brain:changed', { brainId }),
     });
+    // Tidies: the fixable findings as the job's prompt, a run counted for those it left, and the pass that queues one.
+    const tidyHooks = createTidyHooks({
+      brains,
+      runner: () => brainRunner,
+      findings: (b) => ownFindings(b.path),
+      update: (dir, change) => saveTidy(git, dir, change),
+      changed: (brainId) => broadcast('brain:changed', { brainId }),
+    });
     // Long reads: the write job's prompt and record, and the automatic write when the brain has it on.
     const readsHooks = createReadsHooks({
       brains,
@@ -1365,8 +1386,31 @@ async function boot(): Promise<void> {
       git,
       tokensToday: (id) => brainToday(id).tokens,
     });
-    // Shared brains: pull before each job and every 15 minutes, push after each brain commit.
+    // The brain's run log, in Shellie's data folder (never the brain's, so it makes no commit).
+    const runLog = new RunLog({ dir: path.join(userData, 'brain-runs') });
+    // A run of a brain no longer in the store is dropped: a deleted brain's log does not come back.
+    const brainRuns = createRunRecorder({
+      log: runLog,
+      known: (id) => brains.get(id) !== undefined,
+    });
+    // Whose machine this is: a shared brain's automatic work runs on its keeper's.
     const installIdHere = await getInstallId(userData);
+    // Ontology jobs: the tree noted before a run, the checks and the commit after it, and the pass that queues
+    // a proposal or the next back-fill batch.
+    const ontologyHooks = createOntologyHooks({
+      git,
+      brainDir: (id) => brainOf(id).path,
+    });
+    const ontologyPass = createOntologyPass({
+      brains,
+      runner: () => brainRunner,
+      git,
+      automatic: (id) => {
+        const b = brains.get(id);
+        return !!b && isAutomatic(b, installIdHere);
+      },
+    });
+    // Shared brains: pull before each job and every 15 minutes, push after each brain commit.
     const brainSync = new BrainSync({
       brains,
       git,
@@ -1380,6 +1424,7 @@ async function boot(): Promise<void> {
       signInEnded: (brain) =>
         signInEnded({ store: githubStore, api: githubCalls }, brain),
       event: (name, props) => telemetry.event(name, props),
+      runs: brainRuns,
     });
     const stopSyncListener = onBrainGitIdle((dir) => brainSync.afterGit(dir));
     // What a job and a question from a task share: how the brain's agent is run, and when it may not be.
@@ -1433,13 +1478,19 @@ async function boot(): Promise<void> {
         brainCostSince(ledgerStore.values(), id, since),
       snapshot: async (dir) =>
         `${await git.run(dir, ['rev-parse', 'HEAD'])}\n${await git.run(dir, ['status', '--porcelain'])}`,
+      runs: brainRuns,
     });
     const brainRunner = new BrainJobRunner({
       ...brainRunDeps,
-      discard: (id) => discardJobOutput(git, brainOf(id).path),
+      discard: async (id) => {
+        await ontologyHooks.discard(id);
+        await discardJobOutput(git, brainOf(id).path);
+      },
       progress: (_brainId, jobId, p) =>
         broadcast('ask:progress', { key: brainJobKey(jobId), ...p }),
       commit: async (id, message, job) => {
+        // Its own checks and its own files: never the runner's output paths.
+        if (job.kind === 'ontology') return ontologyHooks.commit(job, message);
         const b = brainOf(id);
         // Before the commit, so what a long read was written from is part of it.
         await readsHooks.stamp(job);
@@ -1456,16 +1507,33 @@ async function boot(): Promise<void> {
           ? settleHooks.promptFor(j)
           : j.kind === 'write'
             ? readsHooks.promptFor(j)
-            : pictureHooks.promptFor(j),
+            : j.kind === 'tidy'
+              ? tidyHooks.promptFor(j)
+              : j.kind === 'ontology'
+                ? ontologyHooks.promptFor(j)
+                : pictureHooks.promptFor(j),
       afterJob: (j) => {
+        brainRuns.job(j);
         pictureHooks.afterJob(j);
         bookHooks.afterJob(j);
         readsHooks.afterJob(j);
         void settleHooks
           .afterJob(j)
           .catch((err) => console.error('[brain] settle record', err));
+        void tidyHooks
+          .afterJob(j)
+          .catch((err) => console.error('[brain] tidy record', err));
+        ontologyHooks.afterJob(j);
+        const ontologyEvent = ontologyJobProps(j);
+        if (ontologyEvent) telemetry.event('brain.ontology', ontologyEvent);
+        void ontologyPass
+          .afterJob(j)
+          .catch((err) => console.error('[brain] ontology record', err));
         runnerEvents.ended(j);
       },
+      waited: (j) => brainRuns.waited(j),
+      // A finished job failed by the shared-brain sync (it clashed too often): its run ends failed.
+      failedAfter: (j) => brainRuns.job(j),
       onChange: (brainId, jobs) => {
         brainJobEvents(jobs);
         runnerEvents.changed(brainId);
@@ -1579,6 +1647,7 @@ async function boot(): Promise<void> {
     // Dreams' IPC: reads answer at once; changes to the dream store wait for the scheduler (the store loads with it).
     const dreamApi = createDreamHandlers({
       brainOf: dreamBrainOf,
+      runs: brainRuns,
       settings,
       store: dreamStore,
       scheduler: () => dreams,
@@ -1634,6 +1703,7 @@ async function boot(): Promise<void> {
     const botUsage = botUse.usage;
     const botApi = createBotHandlers({
       store: botStore,
+      runs: brainRuns,
       settings,
       bots: () => bots,
       drafts: createDraftStore(botsDirOf(userData)),
@@ -1683,6 +1753,19 @@ async function boot(): Promise<void> {
       progress: (p) => broadcast('bot:progress', p),
       now: Date.now,
     });
+    // Azure environments in brains: the section's channels and the daily read. A shared brain sends a read's commit
+    // by itself once its git writes are quiet (onBrainGitIdle), as after a refresh; no AI run follows a read.
+    const brainAzure = createBrainAzure({
+      brains,
+      git,
+      run: azRunner(platform),
+      jobRunning: (id) => brainRunner.running(id),
+      changed: (brainId) => broadcast('brain:changed', { brainId }),
+      progress: (id, progress) =>
+        broadcast('brain:azure:progress', { id, progress }),
+      event: (name, props) => telemetry.event(name, props),
+      runs: brainRuns,
+    });
     /** The tasks as the last `tasks:changed` left them, to tell which repos' tasks changed. */
     const tasksSeen: Parameters<typeof changedTaskRepos>[0] = new Map();
     const handlers = createHandlers({
@@ -1690,6 +1773,11 @@ async function boot(): Promise<void> {
       dreams: dreamApi,
       bots: botApi.handlers,
       opencodeModelsRead: (m) => dreamModels.seen(m),
+      setupFake: setupFake({
+        packaged: app.isPackaged,
+        env: process.env,
+        platform,
+      }),
       pulseReady: (f, snapshot) => {
         pulseLastRefreshAt = f;
         pulseSnapshot = snapshot;
@@ -1705,6 +1793,10 @@ async function boot(): Promise<void> {
         runner: brainRunner,
         asks: brainAsks,
         askThreads,
+        azure: brainAzure,
+        runs: brainRuns,
+        runLog,
+        ontology: ontologyPass,
         ledgerToday: brainToday,
         userData,
         installId: installIdHere,
@@ -1719,6 +1811,19 @@ async function boot(): Promise<void> {
       budget,
       ledgerRecords: () => ledgerStore.values(),
       ledgerReady: () => ledger.ready(),
+      ledgerLookup: () => ledger.lookup(),
+      dreamNames: () => {
+        // A dream's id is unique in its repo only: named by the repo's name with it (`dreamKey`).
+        const repoNames = new Map(repos.list().map((r) => [r.id, r.name]));
+        return Object.fromEntries(
+          dreamStore.journal().flatMap((e) => {
+            const repo = repoNames.get(e.repoId) ?? e.repoName;
+            return e.closed?.taskName && repo !== undefined
+              ? [[dreamKey(repo, e.dreamId), e.closed.taskName]]
+              : [];
+          }),
+        );
+      },
       costServer: {
         store: costServer,
         sender,
@@ -2045,7 +2150,8 @@ async function boot(): Promise<void> {
     await reattach({
       client: terminalHost,
       terminals,
-      // Open tabs and brain terminals; a closed tab is not running.
+      // Open tabs and brain terminals; a closed tab is not running. Neither lists the setup terminal: a fix never outlives
+      // the app that ran it.
       claimed: (id) =>
         store.state.tasks.some((t) => t.terminals.some((d) => d.id === id)) ||
         brains.list().some((b) => b.terminal?.id === id),
@@ -2112,7 +2218,7 @@ async function boot(): Promise<void> {
       stopBrainSync = brainSync.start();
       stopBrainScheduler = startBrainScheduler({
         brains: () => brains.list(),
-        refresh: (id) => handlers['brain:refresh'](id),
+        refresh: (id) => handlers['brain:refresh'](id, true),
         digest: (id) => {
           brainRunner.enqueue(id, 'digest');
           const at = new Date();
@@ -2131,6 +2237,12 @@ async function boot(): Promise<void> {
         bookPassRunning: bookHooks.passRunning,
         readsPass: readsHooks.readsPass,
         readsPassRunning: readsHooks.passRunning,
+        tidyPass: tidyHooks.tidyPass,
+        tidyPassRunning: tidyHooks.passRunning,
+        ontologyPass: ontologyPass.ontologyPass,
+        ontologyPassRunning: ontologyPass.passRunning,
+        azurePass: brainAzure.pass,
+        azurePassRunning: brainAzure.running,
         automatic: (id) => {
           const b = brains.get(id);
           return !!b && isAutomatic(b, installIdHere);
@@ -2254,6 +2366,12 @@ async function boot(): Promise<void> {
     revealMain(win);
     booting = false;
     splashWin = null;
+    // Each probe spawns a process (PowerShell on Windows), which stalls the app, so the check waits until it is quiet.
+    setTimeout(() => {
+      void handlers['setup:check']().catch((e: unknown) =>
+        console.error('[setup] the check at launch failed', e),
+      );
+    }, SETUP_CHECK_DELAY_MS);
     void reporter.fadeOut().then(() => reporter.close());
     telemetry.event(
       'app.started',
@@ -2485,6 +2603,8 @@ async function askAboutTerminals(running: number): Promise<'keep' | 'stop'> {
 /** Ends the terminals as decided: handed to the terminal host (they keep running), or killed and waited for. */
 function endTerminals(decision: 'keep' | 'stop'): Promise<unknown> | null {
   if (decision === 'keep') {
+    // A setup fix is never handed over: it ends with the app.
+    void terminals.kill(SETUP_TERMINAL_ID);
     if (quitHooks) return quitHooks.handOver();
     terminals.detachAll();
     return null;
@@ -2506,7 +2626,7 @@ const quitFlow = createQuitFlow({
     // Nothing runs while booting (or on a Squirrel event quit), so nothing is asked then.
     const running = terminals
       .ids()
-      .filter((id) => terminals.isRunning(id)).length;
+      .filter((id) => !isSetupTerminal(id) && terminals.isRunning(id)).length;
     const setting = quitHooks?.setting() ?? 'stop';
     return { action: quitAction({ setting, running, updateRestart }), running };
   },

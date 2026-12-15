@@ -6,9 +6,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrainStateSchema, type BrainBook } from '../../../shared/brain';
+import { isAzureFile } from '../../../shared/brainAzure';
+import { OntologyRecordSchema } from '../../../shared/brainOntology';
 import { MembersSchema, SharedFactsSchema } from '../../../shared/brainShare';
 import type { GitClient } from '../../services/GitClient';
 import {
+  isOntologyApply,
   isPersonFree,
   MERGE_MESSAGE,
   parseJobSubject,
@@ -17,9 +20,12 @@ import {
 } from '../brainCommits';
 import type { ConflictsFile } from '../conflicts';
 import { rebuildIndex } from '../indexPage';
+import { hasOwnModule } from '../ontology/modules';
+import { mergeRecord, RECORD_FILE, writeRecord } from '../ontology/proposal';
 import { pathExists } from '../../fsRetry';
 import { absPath } from '../paths';
 import { REDACTED } from '../scrub';
+import { mergeTidy, TIDY_FILE, type TidyFile } from '../tidy';
 import { renderSource, sha256, slugify, sourceFileName } from '../sourceFile';
 import { isAncestor, isRecord } from './gitUtil';
 import {
@@ -43,6 +49,7 @@ const RAW = ['-c', 'core.quotepath=off'];
 /** The template files the skills live in: the side with the higher `templatesVersion` wins them. */
 const isSkillsPath = (p: string) =>
   p === 'SCHEMA.md' ||
+  p === 'ontology/core.yaml' ||
   p === 'opencode.json' ||
   p === '.gitignore' ||
   p.startsWith('.claude/') ||
@@ -154,6 +161,18 @@ const JSON_RULES: Record<string, JsonRule> = {
     });
     return mergeConflicts(file(ours), file(theirs));
   },
+  // Written on several machines (an Accept anywhere, the back-fill on the keeper's): neither side's work is lost.
+  [RECORD_FILE]: ({ ours, theirs }) => mergeRecord(ours, theirs) ?? theirs,
+  [TIDY_FILE]: ({ ours, theirs }) => {
+    const file = (v: unknown): TidyFile => ({
+      version: 1,
+      findings:
+        isRecord(v) && isRecord(v.findings)
+          ? (v.findings as TidyFile['findings'])
+          : {},
+    });
+    return mergeTidy(file(ours), file(theirs));
+  },
   'brain/reads.json': ({ ours, theirs }) => {
     const reads = (v: unknown) => keyedMap(isRecord(v) ? v.reads : null);
     return {
@@ -200,6 +219,8 @@ type Conflict = {
   skillsWinner: () => Promise<'ours' | 'theirs'>;
   rerun: JobRef[];
   notes: string[];
+  /** Pages whose ontology tags of ours lost a clash: offered to `/ontology apply` again. */
+  retag: string[];
 };
 
 /** The other paths, by prefix or test, in order: the first that matches resolves it. */
@@ -214,6 +235,9 @@ const PATH_RULES: [
   [isSkillsPath, async (_, c) => c.take(await c.skillsWinner())],
   // The mirror: the next refresh brings either side up to date.
   [(p) => p.startsWith('sources/wiki/'), (_, c) => c.take('theirs')],
+  // Read from Azure: the incoming side wins, as for the mirror. That may be an older read than this machine's until
+  // the next read rewrites the file from Azure; the read after a sync that merged puts it right.
+  [isAzureFile, (_, c) => c.take('theirs')],
   [
     (p) => p.startsWith('sources/'),
     (p, c) => keepBothSources(c.git, c.dir, p, c.stages),
@@ -230,6 +254,7 @@ async function resolveConflicts(
 ): Promise<{ rerun: JobRef[]; notes: string[] }> {
   const rerun: JobRef[] = [];
   const notes: string[] = [];
+  const retag: string[] = [];
   const conflicted = await unmerged(git, dir);
   if (!conflicted.size) return { rerun, notes };
 
@@ -276,6 +301,7 @@ async function resolveConflicts(
       skillsWinner,
       rerun,
       notes,
+      retag,
     };
     const json = JSON_RULES[p];
     if (p === 'log.md') {
@@ -292,12 +318,41 @@ async function resolveConflicts(
       else await c.put(jsonText(await json(s, git, dir)));
     } else {
       const rule = PATH_RULES.find(([match]) => match(p));
-      // Not in the rule table (brain/origin.json, anything new): the server's side.
+      // Not in the rule table (brain/origin.json, anything new): the server's side. So are the ontology proposal and
+      // a brain's own module (both sides changed them: the server's; an accept and a dismissal both remove the
+      // proposal, so git merges them cleanly and the module stays).
       if (rule) await rule[1](p, c);
       else await c.take('theirs');
     }
   }
+  if (retag.length) await offerAgain(git, dir, retag);
   return { rerun, notes };
+}
+
+/**
+ * The pages whose tags lost a clash leave the ontology record's offered and unsure lists and the back-fill is set
+ * going, so the keeper's Shellie tags them again on the merged page. Staged with the merge. Runs on the merged
+ * record; a record that cannot be read, or a brain with no module of its own, is left alone.
+ */
+async function offerAgain(git: GitClient, dir: string, pages: string[]) {
+  if (!(await hasOwnModule(dir))) return;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(await fs.readFile(absPath(dir, RECORD_FILE), 'utf8'));
+  } catch {
+    return;
+  }
+  const parsed = OntologyRecordSchema.safeParse(raw);
+  if (!parsed.success) return;
+  const r = parsed.data;
+  const lost = new Set(pages);
+  await writeRecord(dir, {
+    ...r,
+    offered: r.offered.filter((p) => !lost.has(p)),
+    unsure: r.unsure.filter((u) => !lost.has(u.page)),
+    backfill: true,
+  });
+  await git.run(dir, ['add', '--', RECORD_FILE]);
 }
 
 /**
@@ -343,6 +398,8 @@ async function resolvePage(p: string, c: Conflict): Promise<void> {
     return;
   }
   await c.take('theirs');
+  // Our tags of this page lost: it is offered again (an ontology commit is person-free, so no note is made).
+  if (log.some((x) => isOntologyApply(x.subject))) c.retag.push(p);
   let outsideEdit = false;
   for (const { subject } of log) {
     const job = parseJobSubject(subject);

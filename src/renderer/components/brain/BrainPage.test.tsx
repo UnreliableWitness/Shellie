@@ -75,6 +75,100 @@ const page = (
 );
 
 describe('BrainPage', () => {
+  describe('Runs on', () => {
+    const on = (names: string[]) =>
+      names.map((name) => ({
+        name,
+        kindKey: 'microsoft.keyvault/vaults',
+      }));
+
+    it('shows a row after the summary and tags, one button per resource, and asks for its map', async () => {
+      fake();
+      const onOpenResource = vi.fn();
+      render(
+        page('wiki/decision-eu.md', {
+          layout: 'rail',
+          runsOn: on(['kv-orders-dev', 'ca-orders-api']),
+          onOpenResource,
+        }),
+      );
+      const head = (await screen.findByRole('banner')) as HTMLElement;
+      const label = within(head).getByText('Runs on');
+      const row = label.parentElement as HTMLElement;
+      expect(row).toHaveClass('brain-chips');
+      expect(
+        head.querySelector('.brain-page-lead')!.compareDocumentPosition(row) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(within(row).getAllByRole('button')).toHaveLength(2);
+      // Each chip: a 14px icon in its kind's colour family, left of the name.
+      const chip = within(row).getByRole('button', { name: 'kv-orders-dev' });
+      expect(chip).toHaveClass('brain-chip', 'brain-runs-on', 'is-security');
+      const icon = chip.firstElementChild as Element;
+      expect(icon.tagName.toLowerCase()).toBe('svg');
+      expect(icon).toHaveAttribute('width', '14');
+      expect(icon.nextSibling?.textContent).toBe('kv-orders-dev');
+      await userEvent.click(
+        within(row).getByRole('button', { name: 'ca-orders-api' }),
+      );
+      expect(onOpenResource).toHaveBeenCalledWith('ca-orders-api');
+    });
+
+    it('shows six and says how many more as text', async () => {
+      fake();
+      render(
+        page('wiki/decision-eu.md', {
+          runsOn: on([
+            'a-1',
+            'a-2',
+            'a-3',
+            'a-4',
+            'a-5',
+            'a-6',
+            'a-7',
+            'a-8',
+            'a-9',
+          ]),
+          onOpenResource: () => undefined,
+        }),
+      );
+      const label = await screen.findByText('Runs on');
+      const row = label.parentElement as HTMLElement;
+      expect(within(row).getAllByRole('button')).toHaveLength(6);
+      expect(within(row).getByText('and 3 more')).toBeInTheDocument();
+      expect(within(row).queryByRole('button', { name: 'a-7' })).toBeNull();
+    });
+
+    it('has no row when the page runs on nothing, or when nothing was passed', async () => {
+      fake();
+      const { rerender } = render(
+        page('wiki/decision-eu.md', { runsOn: [], onOpenResource: vi.fn() }),
+      );
+      await screen.findByText('The API moves.');
+      expect(screen.queryByText('Runs on')).toBeNull();
+      rerender(page('wiki/decision-eu.md'));
+      expect(screen.queryByText('Runs on')).toBeNull();
+    });
+  });
+
+  it('goes to the top of the page when the place a search hit names is not in the body', async () => {
+    fake();
+    const scrolled: Element[] = [];
+    const before = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    try {
+      // A hit above the first section is anchored to the title, which the header shows (not the body).
+      render(page('wiki/decision-eu.md', { anchor: 'move-invoicing' }));
+      await screen.findByText('The API moves.');
+      await waitFor(() => expect(scrolled.length).toBe(1));
+      expect(scrolled[0].querySelector('h2, h3, p')).toBeNull();
+    } finally {
+      Element.prototype.scrollIntoView = before;
+    }
+  });
+
   it('a page that cannot be read says so with Try again, its raw text behind Details', async () => {
     let fail = true;
     installFakeApi({
@@ -183,6 +277,43 @@ describe('BrainPage', () => {
     ).toEqual([['b1', 'sources/2026-11-01-kickoff.md']]);
 
     rerender(page('sources/wiki/old-page.md', { layout: 'rail', onRemoved }));
+    expect(await screen.findByText('Kickoff body.')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Remove…' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('an Azure overview opens its resource files in the Read view', async () => {
+    installFakeApi({
+      'brain:read': () => ({
+        text: '# Azure: dev\n\nRead on 2026-12-12 09:05 UTC\n\n## Resources\n\n### microsoft.app/containerapps\n\n- [ca-orders-api](containerapps-ca-orders-api.md)\n',
+      }),
+    });
+    const onOpen = vi.fn();
+    render(
+      page('sources/azure/dev/overview.md', {
+        layout: 'rail',
+        onOpen,
+      }),
+    );
+    await userEvent.click(
+      await screen.findByRole('link', { name: 'ca-orders-api' }),
+    );
+    expect(onOpen).toHaveBeenCalledWith(
+      'sources/azure/dev/containerapps-ca-orders-api.md',
+      undefined,
+    );
+  });
+
+  it('with the rail: a file of Shellie\u2019s Azure read cannot be removed', async () => {
+    fake();
+    const azure = 'sources/azure/production/ca-orders-api.md';
+    render(
+      page(azure, {
+        layout: 'rail',
+        sources: [...sources, source(azure)],
+      }),
+    );
     expect(await screen.findByText('Kickoff body.')).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'Remove…' }),

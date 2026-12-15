@@ -1,4 +1,4 @@
-import type { CostReport, CostReportQuery } from './costReport';
+import type { CostExport, CostReport, CostReportQuery } from './costReport';
 import type { GithubSignInState } from './githubApp';
 import type { AskProgress, DreamAskEnded } from './askProgress';
 import type {
@@ -24,6 +24,14 @@ import type {
 } from './brain';
 import type { AskOutcome, AskThread } from './brainAsk';
 import type {
+  AzureConfig,
+  AzureProgress,
+  AzureReadResult,
+  AzureStatus,
+} from './brainAzure';
+import type { SystemMap } from './brainSystemMap';
+import type { OntologyMap, OntologyStatus } from './brainOntologyMap';
+import type {
   BrainActivityEntry,
   BrainHome,
   BrainHomeInput,
@@ -31,6 +39,7 @@ import type {
   JoinPreview,
   ShareStep,
 } from './brainShare';
+import type { BrainRunsView } from './brainRuns';
 import type { ColorScheme } from './theme';
 import type {
   DreamFileDiff,
@@ -109,6 +118,13 @@ import type {
   TaskUsage,
 } from './usage';
 import type { AgentId, AgentsDetected } from './agents';
+import type {
+  SetupFix,
+  SetupFixState,
+  SetupFixStatus,
+  SetupReport,
+  SetupStep,
+} from './setup';
 import type { RepoInspection } from './repoInspection';
 import type { EditorChoice, EditorId, EditorOptions } from './editors';
 import type { RendererTelemetry } from './telemetry';
@@ -155,6 +171,38 @@ export type Channels = {
   'repos:pickFolder': { args: []; result: string | null };
   /** The agent CLIs on this machine; cached per launch unless `force`. */
   'agents:detect': { args: [force?: boolean]; result: AgentsDetected };
+  /** The setup check: the cached report, or a fresh one with `force` (or when there is none). */
+  'setup:check': { args: [force?: boolean]; result: SetupReport };
+  /** The last setup report, or null before the first check; never starts one (Home and the Get started cards). */
+  'setup:cached': { args: []; result: SetupReport | null };
+  /** What can be fixed on this computer now: per problem line, the ways that can run here (installers probed). */
+  'setup:fixes': { args: []; result: SetupFix[] };
+  /**
+   * Runs the ways in order in the setup terminal (one at a time: a second run rejects), stopping at the first that
+   * does not fix its line; resolves when started. Progress comes as `setup:fixState`. It resolves with the terminal
+   * also when nothing was spawned: the last `setup:fixState` then says why (`running: false` with `outcome: 'ok'`
+   * and `checkId: null` when every step's line was already ok; `outcome: 'failed'` when a step's way is not offered
+   * here any more). Kill or stop of the setup terminal stops the run; restart is refused (run it again instead).
+   * Rejects "Nothing to run" when `steps` is not a non-empty list of `{ checkId, wayId }` strings.
+   */
+  'setup:run': {
+    args: [steps: SetupStep[]];
+    result: TerminalDef;
+  };
+  /** Stops a run: its process tree is killed, the run reports cancelled. */
+  'setup:stop': { args: []; result: void };
+  /**
+   * The runner's current run, or the last run's end until a new run or `setup:fixClear`: a page opened mid-run (or
+   * after it) shows it. A run keeps going when its page is left.
+   */
+  'setup:fixStatus': { args: []; result: SetupFixStatus | null };
+  /** Forgets the last run's end (the panel was closed); a running run is kept. */
+  'setup:fixClear': { args: []; result: void };
+  /** Saves git's global name and email (rejects empty or malformed input), then probes the line again. */
+  'setup:identity': {
+    args: [name: string, email: string];
+    result: SetupReport;
+  };
   /** OpenCode's `provider/model` ids from `opencode models` (no model call); cached per launch; null when it cannot be read. */
   'agents:opencodeModels': { args: []; result: string[] | null };
   /** The repo's config with its overrides on top; `sources` per key, `file` the values the file alone gives. */
@@ -646,9 +694,12 @@ export type Channels = {
   'rates:list': { args: []; result: { rates: Rate[]; officialAsOf: string } };
   /** The Cost page's report from the ledger. */
   'cost:report': { args: [query: CostReportQuery]; result: CostReport };
-  /** Saves the report as CSV through a save dialog; the path, or null when cancelled. */
+  /**
+   * Saves the report as CSV through a save dialog; the path, or null when cancelled. `workItems` is the file a
+   * business calculates from: a line per work item with person time, agent time and AI cost by kind.
+   */
   'cost:saveCsv': {
-    args: [query: CostReportQuery, kind: 'summary' | 'requests'];
+    args: [query: CostReportQuery, kind: CostExport];
     result: { path: string } | null;
   };
   /** The models the ledger holds requests of without a price, most first. */
@@ -879,7 +930,76 @@ export type Channels = {
     result: { path: string };
   };
   /** Mirrors the wiki; queues a sync when `syncAfterRefresh` is on and pages changed. */
-  'brain:refresh': { args: [brainId: string]; result: RefreshResult };
+  /** `background`: the scheduler or a task being set up, not the Refresh button (the run log tells them apart). */
+  'brain:refresh': {
+    args: [brainId: string, background?: boolean];
+    result: RefreshResult;
+  };
+  /**
+   * The Azure section: `az` here and signed in (asked at most once a minute; for a brain with no environments only when
+   * `askAz`), the environments, the last read, a read's progress.
+   */
+  'brain:azure:status': {
+    args: [brainId: string, askAz?: boolean];
+    result: AzureStatus;
+  };
+  /**
+   * What the System map draws: the environments as the files of `sources/azure/` give them, and the wiki pages that
+   * name their resources. Only files are read; works for an archived brain.
+   */
+  'brain:azure:map': { args: [brainId: string]; result: SystemMap };
+  /** What the Ontology tab draws: the modules, the validator's result, a waiting proposal, the back-fill, Take back. */
+  'brain:ontology:map': { args: [brainId: string]; result: OntologyMap };
+  /** The ontology's state without reading pages: a waiting proposal, Take back, the back-fill's unsure pages. */
+  'brain:ontology:status': { args: [brainId: string]; result: OntologyStatus };
+  /**
+   * Accepts the waiting proposal (the one made at `at`) with a choice per candidate: Shellie writes or extends the brain's own module, removes
+   * the proposal and starts tagging the pages. `skipped`: what was kept but could not be added, with why. Throws with
+   * one sentence when nothing kept can be added.
+   */
+  'brain:ontology:accept': {
+    args: [
+      brainId: string,
+      decisions: Record<string, 'keep' | 'drop' | 'same'>,
+      /** The id of the proposal decided on (the map's `proposal.id`): refused when the one waiting is another. */
+      id: string,
+    ];
+    result: { skipped: { name: string; reason: string }[] };
+  };
+  /** Dismisses the waiting proposal. */
+  'brain:ontology:dismiss': { args: [brainId: string]; result: void };
+  /**
+   * Removes the waiting proposal and asks for another, with the person's questions (at most 5, 200 characters each);
+   * on a shared brain only on the computer that keeps it.
+   */
+  'brain:ontology:proposeAgain': {
+    args: [brainId: string, questions: string[]];
+    result: void;
+  };
+  /** Puts back the latest accepted ontology and the pages tagged after it; throws with the reason when it cannot. */
+  'brain:ontology:takeBack': { args: [brainId: string]; result: void };
+  /** Continues tagging the pages against the brain's own module after it was stopped. */
+  'brain:ontology:continue': { args: [brainId: string]; result: void };
+  /** The environment folders of `sources/azure/` that hold an overview, by slug. Files only: never runs `az`. */
+  'brain:azure:overviews': { args: [brainId: string]; result: string[] };
+  /** What the signed-in `az` can see: its subscriptions, and the resource groups of one when given. */
+  'brain:azure:choices': {
+    args: [brainId: string, subscriptionId: string | null];
+    result: { subscriptions: { id: string; name: string }[]; groups: string[] };
+  };
+  /** Saves the environments to `brain/azure.json` and commits it alone (`Brain: Azure environments`). */
+  'brain:azure:save': {
+    args: [brainId: string, config: AzureConfig];
+    result: AzureStatus;
+  };
+  /**
+   * Reads the environments from Azure into `sources/azure/` (one commit, only when something changed; no AI run
+   * after it). One read per brain at a time: a second call gets the running one. A stopped read answers not ok with
+   * no problem, and is not kept as the last read.
+   */
+  'brain:azure:read': { args: [brainId: string]; result: AzureReadResult };
+  /** Stops the brain's running Azure read; nothing of it is written. */
+  'brain:azure:stop': { args: [brainId: string]; result: void };
   'brain:run': {
     args: [
       brainId: string,
@@ -890,7 +1010,8 @@ export type Channels = {
         | 'capture'
         | 'retract'
         | 'lessons'
-        | 'pictures',
+        | 'pictures'
+        | 'tidy',
       source?: string,
       /** A capture's own model (a Retry keeps it); ignored for the other kinds. */
       model?: string,
@@ -929,6 +1050,8 @@ export type Channels = {
   'brain:joinLink': { args: [brainId: string]; result: string };
   /** The brain's history, newest first: who added, wrote or changed what (read from its git log). */
   'brain:activity': { args: [brainId: string]; result: BrainActivityEntry[] };
+  /** The brain's runs on this computer (its run log, 90 days), oldest first, with what each cost; `since`: the first run's time. */
+  'brain:runs': { args: [brainId: string]; result: BrainRunsView };
   /** Makes a shared brain local again; its folder, history and origin.json stay. */
   'brain:stopSharing': { args: [brainId: string]; result: void };
   /**
@@ -1022,6 +1145,15 @@ export type Channels = {
   };
   'brain:updateTemplates': {
     args: [brainId: string, paths: string[]];
+    result: void;
+  };
+  /** Tidy now: queues a tidy; on skills older than v11 it updates the skills first. */
+  'brain:tidy': { args: [brainId: string]; result: void };
+  /** Gives the findings Shellie left as they are back to the next tidy. */
+  'brain:tidyRetry': { args: [brainId: string]; result: void };
+  /** Puts the pages a tidy changed back as they were; throws with the reason when it cannot. */
+  'brain:tidyTakeBack': {
+    args: [brainId: string, commit: string];
     result: void;
   };
   'brain:openFolder': { args: [brainId: string]; result: void };
@@ -1324,6 +1456,10 @@ export type Events = {
   'tasks:changed': TaskView[];
   'repos:changed': Repo[];
   'connections:changed': Connection[];
+  /** The setup check ran or one line was probed again. */
+  'setup:changed': SetupReport;
+  /** The fix runner started a step, or a step ended. */
+  'setup:fixState': SetupFixState;
   'secrets:changed': null;
   'usage:changed': { taskId: string };
   'time:changed': { taskId: string };
@@ -1367,6 +1503,8 @@ export type Events = {
   'window:fullScreen': boolean;
   /** A brain's store entry, jobs, state, files or mirror changed; the renderer fetches `brain:get` again. */
   'brain:changed': { brainId: string };
+  /** A brain's Azure read in progress: the environment and how far; null when it ended. */
+  'brain:azure:progress': { id: string; progress: AzureProgress | null };
   /** A share in progress: its step, and how far the upload is when git says so. */
   'brain:shareProgress': {
     brainId: string;

@@ -37,6 +37,26 @@ describe('brain context', () => {
     expect(s.trim().endsWith('… 10 more in index.md')).toBe(true);
   });
 
+  it('contextSection points at the Azure files only when the index lists them', () => {
+    const sentence =
+      'For how the system is deployed and configured, read the Azure files listed in the index.';
+    const plain = contextSection(
+      'Acme',
+      '/b',
+      '# Acme brain\n\n- [A](wiki/a.md): A\n',
+    );
+    expect(plain).not.toContain(sentence);
+    const withAzure = contextSection(
+      'Acme',
+      '/b',
+      '# Acme brain\n\n- [A](wiki/a.md): A\n\n## Azure (read from Azure, not written by anyone)\n\n- [prod](sources/azure/prod/overview.md): 3 resources\n',
+    );
+    expect(withAzure.split('\n')[1]).toBe(
+      `${plain.split('\n')[1]} ${sentence}`,
+    );
+    expect(withAzure).toContain('- [prod](sources/azure/prod/overview.md)');
+  });
+
   describe('taskBrainOf (#370)', () => {
     const acme = { id: 'a', options: { contextInTaskMd: true } } as Brain;
     const hub = { id: 'h', options: { contextInTaskMd: false } } as Brain;

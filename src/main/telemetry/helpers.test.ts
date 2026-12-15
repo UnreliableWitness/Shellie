@@ -14,6 +14,7 @@ import {
   sensitiveValues,
   telemetryOptedOut,
   timedFetch,
+  PrivateMessageError,
   trackHandlerFailures,
 } from './helpers';
 import { PerfStats } from './perf';
@@ -128,6 +129,35 @@ describe('trackHandlerFailures', () => {
     expect(await wrapped['repos:list']()).toEqual([]);
     expect(calls).toHaveLength(1);
     expect(calls[0][2]).toEqual({ source: 'ipc', channel: 'repos:add' });
+  });
+
+  it('sends the fixed sentence of an error whose message names things, never the message itself', async () => {
+    const { t, calls } = recorder();
+    const wrapped = trackHandlerFailures(
+      {
+        'brain:ontology:takeBack': async () => {
+          throw new PrivateMessageError(
+            'These changed since the ontology was accepted: Steering committee',
+            'Take back of the ontology refused.',
+          );
+        },
+      } as unknown as Handlers,
+      t,
+    );
+    // The person still reads the full sentence.
+    await expect(wrapped['brain:ontology:takeBack']('b1')).rejects.toThrow(
+      'These changed since the ontology was accepted: Steering committee',
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0][0]).toBe('exceptionParts');
+    expect(calls[0][1]).toMatchObject({
+      message: 'Take back of the ontology refused.',
+    });
+    expect(JSON.stringify(calls)).not.toContain('Steering');
+    expect(calls[0][2]).toEqual({
+      source: 'ipc',
+      channel: 'brain:ontology:takeBack',
+    });
   });
 
   it('adds why a stored token could not be read', async () => {

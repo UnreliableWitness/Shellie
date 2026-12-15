@@ -153,11 +153,16 @@ export function homeStats(d: HomeStatsInput): HomeStats {
     for (const r of d.ledger) {
       if (r.at < lo || r.at >= hi) continue;
       const a = r.attribution;
-      // A bot's run is billable AI cost on this computer too (owner, 2026-12-07).
-      if (a.level === 'bot' && r.billable && r.costEur !== null) {
+      // A bot's run is billable AI cost on this computer too (owner, 2026-12-07), and so is a dream, on its
+      // project (owner, 2026-12-12).
+      if (
+        (a.level === 'bot' || a.level === 'dream') &&
+        r.billable &&
+        r.costEur !== null
+      ) {
         add(
           null,
-          a.organization ? connectionOf(a.organization, a.project) : null,
+          a.organization ? connectionOf(a.organization, a.project ?? '') : null,
           r.tool as UsageTool,
           r.costEur,
         );

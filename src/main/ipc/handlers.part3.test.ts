@@ -212,6 +212,23 @@ describe('handlers: connections', () => {
     ).rejects.toThrow(/rejected the token/);
     expect(await h['connections:list']()).toEqual([]);
   });
+  it('says in words that the project is not in the organization, and saves nothing', async () => {
+    const { h, server } = await harness();
+    server.route('GET', '/uw/_apis/connectionData', {
+      body: { authenticatedUser: { providerDisplayName: 'Dries' } },
+    });
+    server.route('GET', '/uw/_apis/projects/Shelie', { status: 404, body: {} });
+    await expect(
+      h['connections:save']({
+        organizationUrl: `${server.url}/uw`,
+        project: 'Shelie',
+        pat: 'p',
+      }),
+    ).rejects.toThrow(
+      'Azure DevOps has no project named "Shelie" in that organization. Check the name.',
+    );
+    expect(await h['connections:list']()).toEqual([]);
+  });
   it('connections:update patches without a PAT and broadcasts connections:changed', async () => {
     const { h, server, broadcasts } = await harness();
     routeHealthyOrg(server);
@@ -247,6 +264,32 @@ describe('handlers: connections', () => {
     expect((await h['connections:list']())[0].status).toBe('unauthorized');
     routeHealthyOrg(server);
     expect((await h['connections:verify'](c.id)).status).toBe('ok');
+  });
+  it('setup:check reads a connection without writing it', async () => {
+    const { h, server, broadcasts } = await harness(fakeCrypto(), {
+      runProbe: async () => ({ code: 1, stdout: '' }),
+    });
+    routeHealthyOrg(server);
+    const c = await h['connections:save']({
+      organizationUrl: `${server.url}/unreliablewitness`,
+      project: 'Shellie',
+      pat: 'p',
+    });
+    server.route('GET', '/unreliablewitness/_apis/connectionData', {
+      status: 401,
+      body: {},
+    });
+    broadcasts.length = 0;
+    const refused = await h['setup:check'](true);
+    expect(refused.checks.find((x) => x.id === `ado:${c.id}`)?.state).toBe(
+      'refused',
+    );
+    expect((await h['connections:list']())[0].status).toBe('ok');
+    routeHealthyOrg(server);
+    const ok = await h['setup:check'](true);
+    expect(ok.checks.find((x) => x.id === `ado:${c.id}`)?.state).toBe('ok');
+    expect((await h['connections:list']())[0].status).toBe('ok');
+    expect(broadcasts.map((b) => b.event)).not.toContain('connections:changed');
   });
   it('removing a connection unlinks its repos', async () => {
     const { h, server, added } = await harness();
@@ -374,6 +417,22 @@ describe('handlers: connections:probe and connections:saveMany', () => {
       true,
     );
     expect(await h['connections:list']()).toEqual([]);
+  });
+
+  it('probe says in words that the organization does not exist', async () => {
+    const { h, server } = await harness();
+    server.route('GET', '/nope/_apis/connectionData', {
+      status: 404,
+      body: {},
+    });
+    await expect(
+      h['connections:probe']({
+        organizationUrl: `${server.url}/nope`,
+        pat: 'p',
+      }),
+    ).rejects.toThrow(
+      'Azure DevOps has no organization with that name. Check the organization URL.',
+    );
   });
 
   it('probe signs in but cannot list projects on a 403 for projects alone', async () => {
@@ -1139,6 +1198,15 @@ describe('handlers: usage', () => {
       path: '/Users/me/Downloads/shellie-cost-2026-11-01-summary.csv',
     });
     expect(saved[0].text.startsWith('\ufeffcustomer,project,')).toBe(true);
+    expect(await hx.h['cost:saveCsv'](q, 'workItems')).toEqual({
+      path: '/Users/me/Downloads/shellie-cost-2026-11-01-work-items.csv',
+    });
+    expect(
+      saved[1].text.startsWith(
+        '\ufeffcustomer,project,work item,title,type,person hours,',
+      ),
+    ).toBe(true);
+    expect(saved[1].text.trimEnd().split('\n').at(-1)).toMatch(/^Total,/);
   });
 
   it('gets the budget view for the asked vendor and month', async () => {

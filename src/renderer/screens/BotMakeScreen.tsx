@@ -24,6 +24,7 @@ export function BotMakeScreen() {
   if (project === null || view === null)
     return (
       <BotsLoading
+        noProject={project === null}
         title="Make a bot"
         failed={failed}
         retry={retry}

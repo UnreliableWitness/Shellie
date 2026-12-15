@@ -4,12 +4,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { updateConflicts } from './conflicts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RunInput } from './runRecorder';
+import type { BrainRun } from '../../shared/brainRuns';
 import type {
   AdoWikiPage,
   BrainJob,
   BrainJobKind,
   BrainWiki,
 } from '../../shared/brain';
+import { findingKey } from '../../shared/brain';
+import { updateTidy } from './tidy';
 import type { Repo, Task } from '../../shared/types';
 import { GitClient } from '../services/GitClient';
 import {
@@ -40,6 +44,15 @@ import {
 } from './share/files';
 import { NEWER_SHELLIE } from '../../shared/brainShare';
 import { SHARED_FACTS_MESSAGE } from './brainCommits';
+import { createBrainAzure, type BrainAzureDeps } from './azure/service';
+import type { AzureReadResult } from '../../shared/brainAzure';
+import { RunLog } from './runLog';
+import { onBrainGitIdle } from './gitMutex';
+import { NoopTelemetry } from '../telemetry/AppInsightsClient';
+import { trackHandlerFailures } from '../telemetry/helpers';
+import type { Handlers } from '../../shared/ipc';
+import { EMPTY_RECORD, readRecord } from './ontology/proposal';
+import type { CostRecord } from '../../shared/ledger';
 
 const NEW = {
   name: 'Acme',
@@ -67,7 +80,7 @@ describe('brain handlers', () => {
     string,
     BrainJobKind,
     string | null,
-    { background?: boolean; target?: string }?,
+    { background?: boolean; target?: string; byHand?: boolean }?,
   ][];
   let pending: BrainJob[];
   let released: string[];
@@ -79,6 +92,7 @@ describe('brain handlers', () => {
   let tasks: Task[];
   let asked: unknown[][];
   let stopped: string[];
+  let marked: string[];
   let h: ReturnType<typeof createBrainHandlers>;
   let deps: BrainHandlerDeps;
 
@@ -120,6 +134,7 @@ describe('brain handlers', () => {
     tasks = [];
     asked = [];
     stopped = [];
+    marked = [];
     deps = {
       brains,
       git,
@@ -137,6 +152,10 @@ describe('brain handlers', () => {
           released.push(id);
         },
         stopJob: (_id, jobId) => jobId === 'j-running',
+        markByHand: (_id, jobId) => {
+          marked.push(jobId);
+          return true;
+        },
       },
       asks: {
         ask: async (...args) => {
@@ -226,16 +245,959 @@ describe('brain handlers', () => {
     expect(remembered).toEqual(expect.arrayContaining(['Acme', v.path]));
   });
 
+  describe('brain:ontology:map', () => {
+    it('returns the map of a brain: its kinds, counts and no proposal yet', async () => {
+      const v = await h['brain:create'](NEW);
+      await fs.mkdir(path.join(v.path, 'wiki'), { recursive: true });
+      await fs.writeFile(
+        path.join(v.path, 'ontology', 'acme.yaml'),
+        'module: acme\nversion: 1\ntypes:\n  thing: { kind: page, description: A thing., file: thing-* }\n',
+      );
+      await fs.writeFile(
+        path.join(v.path, 'wiki', 'thing-a.md'),
+        '---\ntitle: A\n---\n\nBody\n',
+      );
+      const m = await h['brain:ontology:map'](v.id);
+      expect(m.kinds.find((k) => k.name === 'thing')).toMatchObject({
+        module: 'acme',
+        own: true,
+        count: 1,
+      });
+      expect(m.proposal).toBeNull();
+    });
+
+    it('returns an empty map for a brain without ontology/, and what loaded for a broken module', async () => {
+      const v = await h['brain:create'](NEW);
+      await fs.writeFile(
+        path.join(v.path, 'ontology', 'bad.yaml'),
+        'module: [',
+      );
+      const broken = await h['brain:ontology:map'](v.id);
+      expect(broken.kinds.length).toBeGreaterThan(0);
+      await fs.rm(path.join(v.path, 'ontology'), { recursive: true });
+      expect(await h['brain:ontology:map'](v.id)).toEqual({
+        kinds: [],
+        lines: [],
+        questions: [],
+        proposal: null,
+        hiddenCoreKinds: [],
+        proposalInvalid: null,
+        backfill: null,
+        canTakeBack: false,
+        proposeGaveUp: false,
+        proposedBefore: false,
+        keptHere: true,
+        keeper: null,
+      });
+    });
+  });
+
+  describe('deciding on the ontology', () => {
+    const PROPOSAL = {
+      format: 1,
+      at: '2026-12-14T10:00:00Z',
+      pagesRead: 22,
+      questions: [],
+      candidates: [
+        {
+          name: 'vendor',
+          kind: 'page',
+          description: 'A vendor.',
+          count: 3,
+          pages: [],
+          examples: [],
+          sameAs: null,
+        },
+        {
+          name: 'meeting',
+          kind: 'page',
+          description: 'A meeting again.',
+          count: 1,
+          pages: [],
+          examples: [],
+          sameAs: null,
+        },
+      ],
+      relations: [],
+    };
+    let queued: string[];
+    const proposed = async () => {
+      const v = await h['brain:create'](NEW);
+      await fs.writeFile(
+        path.join(v.path, 'brain', 'ontology-proposal.json'),
+        JSON.stringify(PROPOSAL),
+      );
+      await git.run(v.path, ['add', '-A']);
+      await git.run(v.path, ['commit', '-q', '-m', 'Brain: ontology proposal']);
+      return v;
+    };
+    const subject = async (dir: string) =>
+      (await git.run(dir, ['log', '-1', '--format=%s'])).trim();
+    /** The waiting proposal's id, as the tab has it from the map. */
+    const idOf = async (id: string) =>
+      (await h['brain:ontology:map'](id)).proposal?.id ?? '';
+    beforeEach(() => {
+      queued = [];
+      h = createBrainHandlers({
+        ...deps,
+        ontology: {
+          queueBackfill: async (id) => {
+            queued.push(id);
+          },
+        },
+      });
+    });
+
+    it('reading the map or the status starts no send of a shared brain (no git lock is taken)', async () => {
+      const v = await proposed();
+      // Accepted: the map reads which pages were added after the accept.
+      await h['brain:ontology:accept'](
+        v.id,
+        { vendor: 'keep' },
+        await idOf(v.id),
+      );
+      await new Promise((r) => setTimeout(r, 20));
+      const idle: string[] = [];
+      const stop = onBrainGitIdle((dir) => idle.push(dir));
+      try {
+        await h['brain:ontology:map'](v.id);
+        await h['brain:ontology:status'](v.id);
+        await new Promise((r) => setTimeout(r, 20));
+      } finally {
+        stop();
+      }
+      expect(idle).toEqual([]);
+    });
+
+    it('the map draws the waiting proposal, and one that cannot be read says why', async () => {
+      const v = await proposed();
+      const m = await h['brain:ontology:map'](v.id);
+      expect(m.proposal).toMatchObject({ at: PROPOSAL.at, pagesRead: 22 });
+      expect(m.proposal?.id).toMatch(/^[0-9a-f]{16}$/);
+      expect(m.kinds.find((k) => k.name === 'vendor')?.proposed).toBe(true);
+      expect(m.canTakeBack).toBe(false);
+      await fs.writeFile(
+        path.join(v.path, 'brain', 'ontology-proposal.json'),
+        '{ nope',
+      );
+      const bad = await h['brain:ontology:map'](v.id);
+      expect(bad.proposal).toBeNull();
+      expect(bad.proposalInvalid).toBe(
+        'The proposal Shellie wrote cannot be read. Propose again.',
+      );
+    });
+
+    it('accept writes the module, says what it left out, starts the back-fill and offers Take back', async () => {
+      const v = await proposed();
+      const r = await h['brain:ontology:accept'](
+        v.id,
+        { vendor: 'keep', meeting: 'keep' },
+        await idOf(v.id),
+      );
+      expect(r.skipped).toEqual([
+        { name: 'meeting', reason: 'A kind of that name is already there.' },
+      ]);
+      expect(await subject(v.path)).toBe('Brain: ontology accepted');
+      expect(queued).toEqual([v.id]);
+      expect(events).toContainEqual([
+        'brain.ontology',
+        { action: 'accepted', kept: 1, dropped: 1 },
+      ]);
+      const m = await h['brain:ontology:map'](v.id);
+      expect(m.canTakeBack).toBe(true);
+      expect(m.backfill).toMatchObject({ running: false, offered: 0 });
+      expect(m.kinds.find((k) => k.name === 'vendor')?.module).toBe('acme');
+
+      await h['brain:ontology:takeBack'](v.id);
+      expect(await subject(v.path)).toBe('Brain: ontology taken back');
+      expect(events).toContainEqual([
+        'brain.ontology',
+        { action: 'takenBack', pages: 0 },
+      ]);
+      expect((await h['brain:ontology:map'](v.id)).canTakeBack).toBe(false);
+      await expect(h['brain:ontology:takeBack'](v.id)).rejects.toThrow(
+        'There is no accepted ontology to take back.',
+      );
+    });
+
+    it('accept refuses a proposal other than the one decided on', async () => {
+      const v = await proposed();
+      await expect(
+        h['brain:ontology:accept'](
+          v.id,
+          { vendor: 'keep' },
+          '2026-12-13T08:00:00Z',
+        ),
+      ).rejects.toThrow(
+        'The proposal changed. Look at it again before you accept.',
+      );
+      expect(await subject(v.path)).toBe('Brain: ontology proposal');
+      expect(queued).toEqual([]);
+    });
+
+    it('status says what waits without the map: no proposal, a valid one, one that cannot be used, Take back', async () => {
+      const v = await h['brain:create'](NEW);
+      expect(await h['brain:ontology:status'](v.id)).toEqual({
+        proposalWaits: false,
+        proposalInvalid: null,
+        canTakeBack: false,
+        backfill: null,
+        proposeGaveUp: false,
+      });
+      await fs.writeFile(
+        path.join(v.path, 'brain', 'ontology-proposal.json'),
+        JSON.stringify(PROPOSAL),
+      );
+      await git.run(v.path, ['add', '-A']);
+      await git.run(v.path, ['commit', '-q', '-m', 'Brain: ontology proposal']);
+      expect(await h['brain:ontology:status'](v.id)).toMatchObject({
+        proposalWaits: true,
+        proposalInvalid: null,
+      });
+      await h['brain:ontology:accept'](
+        v.id,
+        { vendor: 'keep' },
+        await idOf(v.id),
+      );
+      expect(await h['brain:ontology:status'](v.id)).toEqual({
+        proposalWaits: false,
+        proposalInvalid: null,
+        canTakeBack: true,
+        backfill: { running: false, waitingUntil: null, unsure: [] },
+        proposeGaveUp: false,
+      });
+      await fs.writeFile(
+        path.join(v.path, 'brain', 'ontology-proposal.json'),
+        '{ nope',
+      );
+      expect(await h['brain:ontology:status'](v.id)).toMatchObject({
+        proposalWaits: false,
+        proposalInvalid:
+          'The proposal Shellie wrote cannot be read. Propose again.',
+      });
+    });
+
+    it('accept refuses nothing kept, and choices it cannot read', async () => {
+      const v = await proposed();
+      await expect(
+        h['brain:ontology:accept'](v.id, { vendor: 'drop' }, await idOf(v.id)),
+      ).rejects.toThrow('Keep at least one candidate Shellie can add.');
+      await expect(
+        h['brain:ontology:accept'](
+          v.id,
+          { vendor: 'maybe' } as unknown as Record<string, 'keep'>,
+          await idOf(v.id),
+        ),
+      ).rejects.toThrow('The choices could not be read.');
+      expect(queued).toEqual([]);
+    });
+
+    it('dismiss removes the proposal', async () => {
+      const v = await proposed();
+      await h['brain:ontology:dismiss'](v.id);
+      expect(await subject(v.path)).toBe('Brain: ontology dismissed');
+      expect(events).toContainEqual([
+        'brain.ontology',
+        { action: 'dismissed' },
+      ]);
+    });
+
+    it('proposeAgain leaves the waiting proposal in place and queues a proposal with the questions, even with the option off', async () => {
+      const v = await proposed();
+      await h['brain:update'](v.id, { options: { proposeOntology: false } });
+      const head = await subject(v.path);
+      await h['brain:ontology:proposeAgain'](v.id, [' Who owns it? ', '']);
+      // The new job writes its own over it; until then (or when it fails, is stopped or refused) it stays.
+      expect(await subject(v.path)).toBe(head);
+      expect(
+        JSON.parse(
+          await fs.readFile(
+            path.join(v.path, 'brain', 'ontology-proposal.json'),
+            'utf8',
+          ),
+        ),
+      ).toEqual(PROPOSAL);
+      expect(enqueued.at(-1)).toEqual([
+        v.id,
+        'ontology',
+        null,
+        { target: 'propose', input: '["Who owns it?"]', byHand: true },
+      ]);
+      await h['brain:ontology:proposeAgain'](v.id, []);
+      expect(enqueued.at(-1)?.[3]).toEqual({
+        target: 'propose',
+        byHand: true,
+      });
+    });
+
+    it('proposeAgain by a person clears the count of failed proposals, so Shellie proposes by itself again', async () => {
+      const v = await proposed();
+      await fs.writeFile(
+        path.join(v.path, 'brain', 'ontology.json'),
+        JSON.stringify({ ...EMPTY_RECORD, proposeFailures: 2 }),
+      );
+      await git.run(v.path, ['add', '-A']);
+      await git.run(v.path, ['commit', '-q', '-m', 'Brain: ontology record']);
+      expect((await h['brain:ontology:status'](v.id)).proposeGaveUp).toBe(true);
+      await h['brain:ontology:proposeAgain'](v.id, []);
+      expect((await readRecord(v.path)).proposeFailures).toBe(0);
+      expect((await h['brain:ontology:status'](v.id)).proposeGaveUp).toBe(
+        false,
+      );
+      expect((await git.run(v.path, ['status', '--porcelain'])).trim()).toBe(
+        '',
+      );
+    });
+
+    it('proposeAgain refuses unsafe questions, old skills, a busy ontology and a brain kept elsewhere', async () => {
+      const v = await proposed();
+      await expect(
+        h['brain:ontology:proposeAgain'](v.id, ['Who owns `x`?']),
+      ).rejects.toThrow('A question may not contain a backtick or an @.');
+      pending = [{ ...job(v.id, 'ontology', null), status: 'running' }];
+      await expect(h['brain:ontology:proposeAgain'](v.id, [])).rejects.toThrow(
+        'Shellie is working on the ontology; try again when that is done.',
+      );
+      await expect(h['brain:ontology:takeBack'](v.id)).rejects.toThrow(
+        'Shellie is working on the ontology',
+      );
+      await expect(
+        h['brain:ontology:accept'](v.id, { vendor: 'keep' }, await idOf(v.id)),
+      ).rejects.toThrow('Shellie is working on the ontology');
+      // A proposal being made would land on top of a dismissal.
+      await expect(h['brain:ontology:dismiss'](v.id)).rejects.toThrow(
+        'Shellie is working on the ontology',
+      );
+      pending = [];
+      await brains.patch(v.id, { templatesVersion: 17 });
+      await expect(h['brain:ontology:proposeAgain'](v.id, [])).rejects.toThrow(
+        'Update skills to propose an ontology',
+      );
+      await brains.patch(v.id, { templatesVersion: TEMPLATES_VERSION });
+      await writeOrigin(v.path, {
+        format: 1,
+        organizationUrl: 'https://dev.azure.com/org',
+        project: 'Default',
+        name: 'Acme',
+        keeper: { installId: 'someone-else', name: 'Dries' },
+        sharedAt: '2026-11-13T09:00:00.000Z',
+      });
+      await brains.patch(v.id, {
+        sharing: {
+          home: 'company',
+          remoteUrl: 'https://dev.azure.com/org/Default/_git/acme',
+          repositoryId: 'r',
+          homeOrganizationUrl: 'https://dev.azure.com/org',
+          homeProject: 'Default',
+          joinedAt: '2026-11-13T09:00:00.000Z',
+          lastPullAt: null,
+          lastPushAt: null,
+          status: 'ok',
+          heldFile: null,
+        },
+      });
+      await expect(h['brain:ontology:proposeAgain'](v.id, [])).rejects.toThrow(
+        "Dries's Shellie keeps this brain and proposes its ontology; ask there.",
+      );
+      expect(enqueued).toEqual([]);
+      // Any member may accept.
+      await h['brain:ontology:accept'](
+        v.id,
+        { vendor: 'keep' },
+        await idOf(v.id),
+      );
+      expect(queued).toEqual([v.id]);
+    });
+
+    it('a refused take back sends telemetry no page name; the person reads it whole', async () => {
+      const v = await proposed();
+      await h['brain:ontology:accept'](
+        v.id,
+        { vendor: 'keep' },
+        await idOf(v.id),
+      );
+      const page = path.join(v.path, 'wiki', 'steering-committee.md');
+      await fs.mkdir(path.dirname(page), { recursive: true });
+      await fs.writeFile(page, '---\ntitle: Steering committee\n---\n# S\n');
+      await git.run(v.path, ['add', '-A']);
+      await git.run(v.path, [
+        'commit',
+        '-q',
+        '-m',
+        'Brain: ontology apply (1 page)',
+      ]);
+      await fs.writeFile(page, '---\ntitle: Steering committee\n---\n# S2\n');
+      await git.run(v.path, ['commit', '-q', '-am', 'Edited by hand']);
+      const sent: unknown[] = [];
+      const wrapped = trackHandlerFailures(h as unknown as Handlers, {
+        ...NoopTelemetry,
+        exception: (e, props) =>
+          sent.push({
+            message: (e as Error).message,
+            stack: (e as Error).stack,
+            props,
+          }),
+        exceptionParts: (parts, props) => sent.push({ ...parts, props }),
+      });
+      await expect(wrapped['brain:ontology:takeBack'](v.id)).rejects.toThrow(
+        /These changed since the ontology was accepted: .*steering/i,
+      );
+      expect(sent).toHaveLength(1);
+      expect(JSON.stringify(sent)).not.toMatch(/steering/i);
+      expect(JSON.stringify(sent)).toContain('brain:ontology:takeBack');
+    });
+
+    it('continue starts the back-fill again', async () => {
+      const v = await h['brain:create'](NEW);
+      await h['brain:ontology:continue'](v.id);
+      expect(queued).toEqual([v.id]);
+    });
+
+    it('continue by hand ends the day’s wait after a failed batch before it queues the next', async () => {
+      const v = await h['brain:create'](NEW);
+      await fs.writeFile(
+        path.join(v.path, 'brain', 'ontology.json'),
+        JSON.stringify({
+          ...EMPTY_RECORD,
+          backfill: true,
+          failedAt: new Date().toISOString(),
+        }),
+      );
+      await git.run(v.path, ['add', '-A']);
+      await git.run(v.path, ['commit', '-q', '-m', 'Brain: ontology record']);
+      let waited: string | null = 'unread';
+      h = createBrainHandlers({
+        ...deps,
+        ontology: {
+          queueBackfill: async () => {
+            waited = (await readRecord(v.path)).failedAt;
+          },
+        },
+      });
+      await h['brain:ontology:continue'](v.id);
+      expect(waited).toBeNull();
+      expect((await git.run(v.path, ['status', '--porcelain'])).trim()).toBe(
+        '',
+      );
+    });
+
+    it('the map says tagging while a batch is queued or running here, or between batches on the flag', async () => {
+      const v = await proposed();
+      await h['brain:ontology:accept'](
+        v.id,
+        { vendor: 'keep' },
+        await idOf(v.id),
+      );
+      const flag = async (backfill: boolean) =>
+        fs.writeFile(
+          path.join(v.path, 'brain', 'ontology.json'),
+          JSON.stringify({ ...(await readRecord(v.path)), backfill }),
+        );
+      // Between two batches: the next waits for the scheduler's next look.
+      await flag(true);
+      const m = await h['brain:ontology:map'](v.id);
+      expect(m.backfill).toMatchObject({ running: true });
+      expect(m.keptHere).toBe(true);
+      // Stopped: no flag, no batch here.
+      await flag(false);
+      expect((await h['brain:ontology:map'](v.id)).backfill?.running).toBe(
+        false,
+      );
+      pending = [
+        {
+          ...job(v.id, 'ontology', null),
+          status: 'queued',
+          target: 'apply',
+        },
+      ];
+      expect((await h['brain:ontology:map'](v.id)).backfill?.running).toBe(
+        true,
+      );
+    });
+  });
+
+  describe('Azure', () => {
+    const env = {
+      name: 'dev',
+      subscriptionId: '11111111-2222-3333-4444-555555555555',
+      subscriptionName: 'Sub',
+      resourceGroups: ['rg-app'],
+    };
+    const many = Array.from({ length: 80 }, (_, i) => `r${i}`);
+    const result: AzureReadResult = {
+      ok: true,
+      problem: null,
+      at: '2026-12-12T09:00:00.000Z',
+      environments: [
+        {
+          name: 'dev',
+          resources: 80,
+          changed: 1,
+          added: 2,
+          removed: 0,
+          notRefreshed: null,
+          failed: many,
+          notReadable: many,
+          genericOnly: many,
+        },
+      ],
+      committed: false,
+    };
+    let azCalls: string[][];
+    const azure = (read: BrainAzureDeps['read']) =>
+      createBrainHandlers({
+        ...deps,
+        azure: createBrainAzure({
+          brains,
+          git,
+          run: async (args) => {
+            azCalls.push(args);
+            return {
+              code: 0,
+              stdout: '{"user":{"name":"me@example.com"}}',
+              stderr: '',
+            };
+          },
+          read,
+          jobRunning: () => false,
+          changed: (brainId) => deps.broadcast('brain:changed', { brainId }),
+          progress: (id, progress) => broadcasts.push([id, progress]),
+          event: deps.event,
+        }),
+      });
+    beforeEach(() => {
+      azCalls = [];
+    });
+
+    it('runs one read for two calls at once, and keeps a trimmed result on the record', async () => {
+      let finish!: (r: AzureReadResult) => void;
+      const read = vi.fn(
+        (o: Parameters<NonNullable<BrainAzureDeps['read']>>[0]) => {
+          o.onProgress?.({ environment: 'dev', done: 1, total: 80 });
+          return new Promise<AzureReadResult>((r) => (finish = r));
+        },
+      );
+      const ha = azure(read);
+      const v = await h['brain:create'](NEW);
+      await ha['brain:azure:save'](v.id, { environments: [env] });
+      const first = ha['brain:azure:read'](v.id);
+      const second = ha['brain:azure:read'](v.id);
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      expect((await ha['brain:azure:status'](v.id)).reading).toEqual({
+        environment: 'dev',
+        done: 1,
+        total: 80,
+      });
+      finish(result);
+      expect(await first).toBe(await second);
+      expect(read).toHaveBeenCalledTimes(1);
+      const kept = brains.get(v.id)?.azureLast;
+      expect(kept?.environments[0]).toMatchObject({
+        resources: 80,
+        changed: 1,
+        added: 2,
+      });
+      expect(kept?.environments[0].failed).toHaveLength(50);
+      expect(kept?.environments[0].notReadable).toHaveLength(50);
+      expect(kept?.environments[0].genericOnly).toHaveLength(50);
+      expect(broadcasts.at(-2)).toEqual([v.id, null]);
+      expect(events).toContainEqual([
+        'brain.azure.read',
+        expect.objectContaining({
+          ok: true,
+          problem: 'none',
+          environments: 1,
+          resources: 80,
+          changed: 3,
+          by: 'button',
+        }),
+      ]);
+    });
+
+    it('a stopped read resolves not ok and keeps nothing', async () => {
+      const read = vi.fn(
+        (o: Parameters<NonNullable<BrainAzureDeps['read']>>[0]) =>
+          new Promise<AzureReadResult>((_r, reject) =>
+            o.signal?.addEventListener('abort', () =>
+              reject(new Error('aborted')),
+            ),
+          ),
+      );
+      const ha = azure(read);
+      const v = await h['brain:create'](NEW);
+      await ha['brain:azure:save'](v.id, { environments: [env] });
+      const p = ha['brain:azure:read'](v.id);
+      await vi.waitFor(() => expect(read).toHaveBeenCalled());
+      await ha['brain:azure:stop'](v.id);
+      expect(await p).toMatchObject({
+        ok: false,
+        problem: null,
+        committed: false,
+      });
+      expect(brains.get(v.id)?.azureLast).toBeNull();
+    });
+
+    it('status asks az only for a brain with environments, or when asked; lists the read environments', async () => {
+      const ha = azure(vi.fn());
+      const v = await h['brain:create'](NEW);
+      expect(await ha['brain:azure:status'](v.id)).toMatchObject({
+        az: 'unknown',
+        account: null,
+        overviews: [],
+      });
+      expect(azCalls).toEqual([]);
+      expect(await ha['brain:azure:status'](v.id, true)).toMatchObject({
+        az: 'ok',
+      });
+      expect(azCalls).toHaveLength(1);
+      await fs.mkdir(path.join(v.path, 'sources', 'azure', 'dev'), {
+        recursive: true,
+      });
+      await fs.mkdir(path.join(v.path, 'sources', 'azure', 'qa'));
+      await fs.writeFile(
+        path.join(v.path, 'sources', 'azure', 'dev', 'overview.md'),
+        '# Azure: dev\n',
+      );
+      expect((await ha['brain:azure:status'](v.id)).overviews).toEqual(['dev']);
+    });
+
+    it('refuses to save or read on skills before v17', async () => {
+      const read = vi.fn();
+      const ha = azure(read);
+      const v = await h['brain:create'](NEW);
+      await brains.patch(v.id, { templatesVersion: 16 });
+      await expect(
+        ha['brain:azure:save'](v.id, { environments: [env] }),
+      ).rejects.toThrow("Update this brain's skills to read Azure");
+      await expect(ha['brain:azure:read'](v.id)).rejects.toThrow(
+        "Update this brain's skills to read Azure",
+      );
+      expect(read).not.toHaveBeenCalled();
+    });
+
+    it('a brain file with a poisoned group reads as no environments: no read, no az', async () => {
+      const read = vi.fn();
+      const ha = azure(read);
+      const v = await h['brain:create'](NEW);
+      for (const group of ['x&calc', '-x']) {
+        await fs.mkdir(path.join(v.path, 'brain'), { recursive: true });
+        await fs.writeFile(
+          path.join(v.path, 'brain', 'azure.json'),
+          JSON.stringify({
+            environments: [{ ...env, resourceGroups: [group] }],
+          }),
+        );
+        await expect(ha['brain:azure:read'](v.id)).rejects.toThrow(
+          'no Azure environments',
+        );
+        expect((await ha['brain:azure:status'](v.id)).config).toEqual({
+          environments: [],
+        });
+      }
+      expect(read).not.toHaveBeenCalled();
+      // No read started: no progress, not even its end.
+      expect(broadcasts.filter(([k]) => k === v.id)).toEqual([]);
+    });
+
+    it('choices refuses a subscription id that is not a GUID, without running az', async () => {
+      const ha = azure(vi.fn());
+      const v = await h['brain:create'](NEW);
+      await expect(
+        ha['brain:azure:choices'](v.id, 's1 & calc'),
+      ).rejects.toThrow('not an Azure subscription id');
+      await expect(ha['brain:azure:choices'](v.id, '--help')).rejects.toThrow();
+      expect(azCalls).toEqual([]);
+    });
+
+    it('a stop during the config read is not lost, and the daily read leaves the brain alone for an hour', async () => {
+      const read = vi.fn();
+      const svc = createBrainAzure({
+        brains,
+        git,
+        run: async () => ({ code: 0, stdout: '{}', stderr: '' }),
+        read,
+        jobRunning: () => false,
+        changed: () => undefined,
+        progress: () => undefined,
+        event: deps.event,
+      });
+      const v = await h['brain:create'](NEW);
+      await svc.save(v.id, { environments: [env] });
+      const p = svc.read(v.id);
+      svc.stop(v.id);
+      expect(await p).toMatchObject({ ok: false, problem: null });
+      expect(read).not.toHaveBeenCalled();
+      expect(brains.get(v.id)?.azureLast).toBeNull();
+      expect(await svc.pass(v.id)).toBeNull();
+      expect(read).not.toHaveBeenCalled();
+    });
+
+    it('a read that throws is kept as a failed read and counted', async () => {
+      const ha = azure(
+        vi.fn(async () => {
+          throw new Error('ERROR: rg-app secret words');
+        }),
+      );
+      const v = await h['brain:create'](NEW);
+      await ha['brain:azure:save'](v.id, { environments: [env] });
+      expect(await ha['brain:azure:read'](v.id)).toMatchObject({
+        ok: false,
+        problem: 'failed',
+      });
+      expect(brains.get(v.id)?.azureLast).toMatchObject({
+        ok: false,
+        problem: 'failed',
+      });
+      expect(events).toContainEqual([
+        'brain.azure.read',
+        expect.objectContaining({ ok: false, problem: 'failed' }),
+      ]);
+    });
+
+    describe('run log', () => {
+      const withRuns = (
+        read: BrainAzureDeps['read'],
+        record: (run: RunInput) => void,
+      ) =>
+        createBrainAzure({
+          brains,
+          git,
+          run: async () => ({ code: 0, stdout: '{}', stderr: '' }),
+          read,
+          jobRunning: () => false,
+          changed: () => undefined,
+          progress: () => undefined,
+          event: deps.event,
+          runs: { record },
+        });
+      const two: AzureReadResult = {
+        ...result,
+        committed: true,
+        environments: [
+          result.environments[0],
+          { ...result.environments[0], name: 'qa', changed: 3, removed: 4 },
+        ],
+      };
+
+      it('logs a read that committed as an azure run by hand, its counts summed, once per read', async () => {
+        const recorded: RunInput[] = [];
+        const svc = withRuns(
+          vi.fn(async () => two),
+          (r) => recorded.push(r),
+        );
+        const v = await h['brain:create'](NEW);
+        await svc.save(v.id, { environments: [env] });
+        await svc.read(v.id);
+        expect(recorded).toEqual([
+          {
+            id: 'azure-2026-12-12T09:00:00.000Z',
+            brainId: v.id,
+            channel: 'azure',
+            outcome: 'changed',
+            startedAt: expect.any(String),
+            byHand: true,
+            counts: { changed: 4, added: 4, removed: 4 },
+          },
+        ]);
+      });
+
+      it('logs a daily read that committed nothing as nothing, not by hand', async () => {
+        const recorded: RunInput[] = [];
+        const svc = withRuns(
+          vi.fn(async () => result),
+          (r) => recorded.push(r),
+        );
+        const v = await h['brain:create'](NEW);
+        await svc.save(v.id, { environments: [env] });
+        await svc.pass(v.id);
+        expect(recorded).toEqual([
+          expect.objectContaining({
+            channel: 'azure',
+            outcome: 'nothing',
+            byHand: false,
+          }),
+        ]);
+      });
+
+      it('logs a failed read as failed', async () => {
+        const recorded: RunInput[] = [];
+        const svc = withRuns(
+          vi.fn(async () => {
+            throw new Error('az broke');
+          }),
+          (r) => recorded.push(r),
+        );
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const v = await h['brain:create'](NEW);
+        await svc.save(v.id, { environments: [env] });
+        await svc.read(v.id);
+        error.mockRestore();
+        expect(recorded).toEqual([
+          expect.objectContaining({
+            channel: 'azure',
+            outcome: 'failed',
+            counts: { changed: 0, added: 0, removed: 0 },
+          }),
+        ]);
+      });
+
+      it('logs a read the person stopped as stopped, by hand as it was started', async () => {
+        const recorded: RunInput[] = [];
+        const read = vi.fn(
+          (o: Parameters<NonNullable<BrainAzureDeps['read']>>[0]) =>
+            new Promise<AzureReadResult>((_r, reject) =>
+              o.signal?.addEventListener('abort', () =>
+                reject(new Error('aborted')),
+              ),
+            ),
+        );
+        const svc = withRuns(read, (r) => recorded.push(r));
+        const v = await h['brain:create'](NEW);
+        await svc.save(v.id, { environments: [env] });
+        const p = svc.read(v.id);
+        await vi.waitFor(() => expect(read).toHaveBeenCalled());
+        svc.stop(v.id);
+        const out = await p;
+        // Stopped before it started reading: a run too, not by the scheduler.
+        const early = svc.pass(v.id);
+        expect(await early).toBeNull();
+        expect(recorded).toEqual([
+          {
+            id: `azure-${out.at}`,
+            brainId: v.id,
+            channel: 'azure',
+            outcome: 'stopped',
+            startedAt: expect.any(String),
+            byHand: true,
+            counts: {},
+          },
+        ]);
+      });
+
+      it('logs a read stopped while its config was read as stopped', async () => {
+        const recorded: RunInput[] = [];
+        const svc = withRuns(vi.fn(), (r) => recorded.push(r));
+        const v = await h['brain:create'](NEW);
+        await svc.save(v.id, { environments: [env] });
+        const p = svc.read(v.id);
+        svc.stop(v.id);
+        await p;
+        expect(recorded).toEqual([
+          expect.objectContaining({
+            channel: 'azure',
+            outcome: 'stopped',
+            byHand: true,
+          }),
+        ]);
+      });
+
+      it('a record that throws does not fail the read', async () => {
+        const svc = withRuns(
+          vi.fn(async () => result),
+          () => {
+            throw new Error('disk full');
+          },
+        );
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const v = await h['brain:create'](NEW);
+        await svc.save(v.id, { environments: [env] });
+        expect(await svc.read(v.id)).toMatchObject({ ok: true });
+        expect(brains.get(v.id)?.azureLast).not.toBeNull();
+        expect(error).toHaveBeenCalled();
+        error.mockRestore();
+      });
+    });
+
+    it('refuses a read without environments', async () => {
+      const read = vi.fn();
+      const ha = azure(read);
+      const v = await h['brain:create'](NEW);
+      await expect(ha['brain:azure:read'](v.id)).rejects.toThrow(
+        'no Azure environments',
+      );
+      expect(read).not.toHaveBeenCalled();
+    });
+
+    it('save rejects a config that fails the schema, in plain words, and commits a good one alone', async () => {
+      const ha = azure(vi.fn());
+      const v = await h['brain:create'](NEW);
+      await expect(
+        ha['brain:azure:save'](v.id, {
+          environments: [{ ...env, resourceGroups: [] }],
+        }),
+      ).rejects.toThrow(
+        'Each environment needs a name, a subscription and at least one resource group, each a name Azure allows.',
+      );
+      // Never a name in the words (an IPC error's message reaches telemetry), the shape before the folders.
+      for (const config of [
+        { environments: [env, { ...env, name: 'DEV' }] },
+        {
+          environments: [
+            env,
+            { ...env, name: 'DEV', resourceGroups: ['x&calc'] },
+          ],
+        },
+      ]) {
+        const e = (await ha['brain:azure:save'](v.id, config).catch(
+          (x: unknown) => x,
+        )) as Error;
+        expect(e.message).not.toMatch(/dev|rg-app|calc/i);
+      }
+      await expect(
+        ha['brain:azure:save'](v.id, {
+          environments: [env, { ...env, name: 'DEV' }],
+        }),
+      ).rejects.toThrow(
+        'Two environments would share one folder; give them different names.',
+      );
+      // Names a shell could read as its own, or as a flag, are refused.
+      for (const group of ['x&calc', '-x', 'x|y', 'rg.'])
+        await expect(
+          ha['brain:azure:save'](v.id, {
+            environments: [{ ...env, resourceGroups: [group] }],
+          }),
+        ).rejects.toThrow('a name Azure allows');
+      await expect(
+        ha['brain:azure:save'](v.id, {
+          environments: [{ ...env, subscriptionId: 's1&calc' }],
+        }),
+      ).rejects.toThrow('a name Azure allows');
+      expect(
+        await fs
+          .stat(path.join(v.path, 'brain', 'azure.json'))
+          .catch(() => null),
+      ).toBeNull();
+
+      const s = await ha['brain:azure:save'](v.id, { environments: [env] });
+      expect(s.config.environments).toEqual([env]);
+      expect(s).toMatchObject({ az: 'ok', account: 'me@example.com' });
+      expect(
+        (await git.run(v.path, ['log', '-1', '--format=%s', '--name-only']))
+          .trim()
+          .split('\n')
+          .filter(Boolean),
+      ).toEqual(['Brain: Azure environments', 'brain/azure.json']);
+      // The same choice again: no second commit.
+      const head = await git.run(v.path, ['rev-parse', 'HEAD']);
+      await ha['brain:azure:save'](v.id, { environments: [env] });
+      expect(await git.run(v.path, ['rev-parse', 'HEAD'])).toBe(head);
+      // az account show was asked once for the two statuses (once a minute at most).
+      expect(
+        azCalls.filter((a) => a[0] === 'account' && a[1] === 'show'),
+      ).toHaveLength(1);
+    });
+  });
+
   it('syncNow pulls then pushes a shared brain, and leaves a local one alone; a scrub of a held one folds and sends', async () => {
     const calls: string[] = [];
     const hs = createBrainHandlers({
       ...deps,
       sync: {
-        pull: async (id) => {
-          calls.push(`pull ${id}`);
+        pull: async (id, o) => {
+          calls.push(`pull ${id}${o?.byHand ? ' by hand' : ''}`);
         },
-        push: async (id) => {
-          calls.push(`push ${id}`);
+        push: async (id, o) => {
+          calls.push(`push ${id}${o?.byHand ? ' by hand' : ''}`);
         },
         squashUnsent: async (id) => {
           calls.push(`squash ${id}`);
@@ -262,7 +1224,8 @@ describe('brain handlers', () => {
       },
     });
     await hs['brain:syncNow'](v.id);
-    expect(calls).toEqual([`pull ${v.id}`, `push ${v.id}`]);
+    // Sync now is the person's: its pull and push are logged by hand.
+    expect(calls).toEqual([`pull ${v.id} by hand`, `push ${v.id} by hand`]);
     // A scrub of a brain whose push is held folds the unsent commits, then sends.
     calls.length = 0;
     await hs['brain:scrub'](v.id, 'not-in-this-brain-1234');
@@ -341,6 +1304,8 @@ describe('brain handlers', () => {
     expect([id, kind]).toEqual([v.id, 'capture']);
     expect(source).toMatch(/^sources\/.+\.md$/);
     expect(source).toBe(r.ok ? r.path : null);
+    // The person added it: the capture is by hand.
+    expect(enqueued[0][3]).toEqual({ byHand: true });
     expect(broadcasts).toContainEqual(['brain:changed', { brainId: v.id }]);
     expect(events).toContainEqual([
       'brain.source.added',
@@ -414,10 +1379,15 @@ describe('brain handlers', () => {
     await h['brain:run'](v.id, 'capture', t.path, 'anthropic/claude-opus');
     await h['brain:run'](v.id, 'lint', undefined, 'opus');
     expect(enqueued).toEqual([
-      [v.id, 'capture', t.path, { model: 'opus' }],
-      [v.id, 'capture', f.path, { model: 'haiku' }],
-      [v.id, 'capture', t.path, { model: 'anthropic/claude-opus' }],
-      [v.id, 'lint', null],
+      [v.id, 'capture', t.path, { model: 'opus', byHand: true }],
+      [v.id, 'capture', f.path, { model: 'haiku', byHand: true }],
+      [
+        v.id,
+        'capture',
+        t.path,
+        { model: 'anthropic/claude-opus', byHand: true },
+      ],
+      [v.id, 'lint', null, { byHand: true }],
     ]);
   });
 
@@ -711,7 +1681,7 @@ describe('brain handlers', () => {
   it('run queues a job and terminal opens the brain terminal', async () => {
     const v = await h['brain:create'](NEW);
     expect((await h['brain:run'](v.id, 'lint')).kind).toBe('lint');
-    expect(enqueued).toEqual([[v.id, 'lint', null]]);
+    expect(enqueued).toEqual([[v.id, 'lint', null, { byHand: true }]]);
     expect((await h['brain:terminal'](v.id)).kind).toBe('claude');
     expect(opened).toEqual([v.id]);
     await h['brain:terminal'](v.id, 'sess', 'What is in scope?');
@@ -742,8 +1712,9 @@ describe('brain handlers', () => {
       const v = await setup();
       await h['brain:run'](v.id, 'sync');
       expect(enqueued).toEqual([
-        [v.id, 'sync', null],
-        [v.id, 'sync', null, { background: true }],
+        [v.id, 'sync', null, { byHand: true }],
+        // Run now's book job waits in the background lane, and is still by hand.
+        [v.id, 'sync', null, { background: true, byHand: true }],
       ]);
     });
 
@@ -763,13 +1734,13 @@ describe('brain handlers', () => {
       } finally {
         spy.mockRestore();
       }
-      expect(enqueued).toEqual([[v.id, 'sync', null]]);
+      expect(enqueued).toEqual([[v.id, 'sync', null, { byHand: true }]]);
     });
 
     it('queues no book job with a valid book, with one pending, for an empty wiki, on old skills, or for other kinds', async () => {
       const withBook = await setup({ book: true });
       await h['brain:run'](withBook.id, 'sync');
-      expect(enqueued).toEqual([[withBook.id, 'sync', null]]);
+      expect(enqueued).toEqual([[withBook.id, 'sync', null, { byHand: true }]]);
 
       const busy = await setup();
       pending = [{ ...job(busy.id, 'sync', null), background: true }];
@@ -777,22 +1748,22 @@ describe('brain handlers', () => {
         pending[0].status = status;
         enqueued.length = 0;
         await h['brain:run'](busy.id, 'sync');
-        expect(enqueued).toEqual([[busy.id, 'sync', null]]);
+        expect(enqueued).toEqual([[busy.id, 'sync', null, { byHand: true }]]);
       }
       pending = [];
 
       const empty = await setup({ page: false });
       await h['brain:run'](empty.id, 'sync');
-      expect(enqueued).toEqual([[empty.id, 'sync', null]]);
+      expect(enqueued).toEqual([[empty.id, 'sync', null, { byHand: true }]]);
 
       const old = await setup();
       await brains.patch(old.id, { templatesVersion: 7 });
       await h['brain:run'](old.id, 'sync');
-      expect(enqueued).toEqual([[old.id, 'sync', null]]);
+      expect(enqueued).toEqual([[old.id, 'sync', null, { byHand: true }]]);
 
       const lint = await setup();
       await h['brain:run'](lint.id, 'lint');
-      expect(enqueued).toEqual([[lint.id, 'lint', null]]);
+      expect(enqueued).toEqual([[lint.id, 'lint', null, { byHand: true }]]);
     });
   });
 
@@ -805,7 +1776,9 @@ describe('brain handlers', () => {
     expect(enqueued).toEqual([]);
     await brains.patch(v.id, { templatesVersion: 6 });
     await h['brain:run'](v.id, 'pictures', 'sources/a.md');
-    expect(enqueued).toEqual([[v.id, 'pictures', 'sources/a.md']]);
+    expect(enqueued).toEqual([
+      [v.id, 'pictures', 'sources/a.md', { byHand: true }],
+    ]);
   });
 
   it('removes a source and queues a retract; refuses while a job runs', async () => {
@@ -814,7 +1787,7 @@ describe('brain handlers', () => {
     if (!r.ok) throw new Error(r.message);
     enqueued.length = 0;
     await h['brain:removeSource'](v.id, r.path);
-    expect(enqueued).toEqual([[v.id, 'retract', r.path]]);
+    expect(enqueued).toEqual([[v.id, 'retract', r.path, { byHand: true }]]);
     expect((await h['brain:sources'](v.id)).map((s) => s.path)).toEqual([]);
     expect((await git.run(v.path, ['log', '-1', '--format=%s'])).trim()).toBe(
       `Brain: remove source ${r.path}`,
@@ -1233,6 +2206,130 @@ describe('brain handlers', () => {
     expect(brains.list()).toEqual([]);
   });
 
+  describe('brain:runs', () => {
+    let log: RunLog;
+    let records: CostRecord[];
+    const logged = (
+      brainId: string,
+      over: Partial<BrainRun> = {},
+    ): BrainRun => ({
+      id: 'r1',
+      brainId,
+      channel: 'wiki',
+      outcome: 'changed',
+      startedAt: null,
+      at: new Date().toISOString(),
+      sessionId: null,
+      byHand: true,
+      agent: false,
+      counts: {},
+      ...over,
+    });
+    beforeEach(() => {
+      log = new RunLog({ dir: path.join(userData, 'brain-runs') });
+      records = [];
+      h = createBrainHandlers({
+        ...deps,
+        runLog: log,
+        runLedger: async () => ({
+          records,
+          sessionOf: (id) => (id === 'c1' ? 's1' : null),
+        }),
+      });
+    });
+
+    it('brain:runs gives the runs with their tokens and since', async () => {
+      const v = await h['brain:create'](NEW);
+      const first = new Date(Date.now() - 60_000).toISOString();
+      await log.append(logged(v.id, { id: 'a', at: first }));
+      await log.append(
+        logged(v.id, {
+          id: 'b',
+          channel: 'files',
+          sessionId: 's1',
+          agent: true,
+        }),
+      );
+      records = [
+        {
+          id: 'c1',
+          at: new Date().toISOString(),
+          inputTokens: 10,
+          outputTokens: 5,
+          cacheReadTokens: 0,
+          cacheWrite5mTokens: 0,
+          cacheWrite1hTokens: 0,
+          costEur: 0.25,
+          attribution: {
+            level: 'brain',
+            brainId: v.id,
+            organization: 'o',
+            project: 'p',
+          },
+        } as CostRecord,
+      ];
+      const view = await h['brain:runs'](v.id);
+      expect(view.since).toBe(first);
+      expect(view.runs).toEqual([
+        { ...logged(v.id, { id: 'a', at: first }), tokens: 0, costEur: 0 },
+        expect.objectContaining({ id: 'b', tokens: 15, costEur: 0.25 }),
+      ]);
+    });
+
+    it('brain:runs gives the runs by end time, and since is the earliest, whatever the line order', async () => {
+      const v = await h['brain:create'](NEW);
+      const base = Date.now();
+      const t = (min: number) => new Date(base - min * 60_000).toISOString();
+      await log.append(logged(v.id, { id: 'early', at: t(30) }));
+      await log.append(logged(v.id, { id: 'late', at: t(1) }));
+      await log.append(logged(v.id, { id: 'mid', at: t(10) }));
+      // A rewritten line (a job turned failed) moves to the end of the file.
+      await log.append(
+        logged(v.id, { id: 'early', at: t(30), outcome: 'failed' }),
+      );
+      const view = await h['brain:runs'](v.id);
+      expect(view.runs.map((r) => r.id)).toEqual(['early', 'mid', 'late']);
+      expect(view.since).toBe(t(30));
+    });
+
+    it('a refresh of a brain with no wiki chosen is not a run', async () => {
+      const recorded: unknown[] = [];
+      const hr = createBrainHandlers({
+        ...deps,
+        runs: { record: (r) => recorded.push(r) },
+      });
+      const v = await hr['brain:create'](NEW);
+      expect(await hr['brain:refresh'](v.id)).toMatchObject({ ok: false });
+      expect(recorded).toEqual([]);
+    });
+
+    it('brain:runs of an unknown brain throws like the other brain calls', async () => {
+      await expect(h['brain:get']('nope')).rejects.toThrow(
+        'Unknown brain nope',
+      );
+      await expect(h['brain:runs']('nope')).rejects.toThrow(
+        'Unknown brain nope',
+      );
+    });
+
+    it('brain:runs is empty with since null for a brain that never ran', async () => {
+      const v = await h['brain:create'](NEW);
+      expect(await h['brain:runs'](v.id)).toEqual({ since: null, runs: [] });
+    });
+
+    it('deleting a brain removes its run log, archiving does not', async () => {
+      const kept = await h['brain:create'](NEW);
+      const gone = await h['brain:create'](NEW);
+      await log.append(logged(kept.id));
+      await log.append(logged(gone.id));
+      await h['brain:update'](kept.id, { archived: true });
+      await h['brain:delete'](gone.id, false);
+      const dir = path.join(userData, 'brain-runs');
+      expect(await fs.readdir(dir)).toEqual([`${kept.id}.jsonl`]);
+      expect((await log.read(kept.id)).map((r) => r.id)).toEqual(['r1']);
+    });
+  });
+
   it('update merges options and keeps the rest', async () => {
     const v = await h['brain:create'](NEW);
     const u = await h['brain:update'](v.id, {
@@ -1243,6 +2340,87 @@ describe('brain handlers', () => {
     expect(u.options.weeklyDigest).toBe(true);
     expect(u.options.dailyTokenCap).toBe(500_000);
     expect(remembered).toContain('Acme NV');
+  });
+
+  it('tidy queues a tidy, once, and on older skills updates them first', async () => {
+    const v = await h['brain:create'](NEW);
+    await h['brain:tidy'](v.id);
+    expect(enqueued).toEqual([[v.id, 'tidy', null, { byHand: true }]]);
+    // A tidy already waiting (the automatic one): none is queued, the waiting one becomes the person's.
+    pending = [{ ...job(v.id, 'tidy', null), id: 'auto-tidy' }];
+    await h['brain:tidy'](v.id);
+    expect(enqueued).toHaveLength(1);
+    expect(marked).toEqual(['auto-tidy']);
+    pending = [];
+
+    // Skills from before /tidy: updated in the same click.
+    await brains.patch(v.id, { templatesVersion: 10 });
+    await fs.rm(path.join(v.path, '.claude', 'skills', 'tidy'), {
+      recursive: true,
+    });
+    await expect(h['brain:run'](v.id, 'tidy')).rejects.toThrow(
+      'Update skills to tidy',
+    );
+    await h['brain:tidy'](v.id);
+    expect(brains.get(v.id)?.templatesVersion).toBe(TEMPLATES_VERSION);
+    expect(
+      await fs.readFile(
+        path.join(v.path, '.claude', 'skills', 'tidy', 'SKILL.md'),
+        'utf8',
+      ),
+    ).toContain('tidied: <n>');
+    expect(enqueued.at(-1)).toEqual([v.id, 'tidy', null, { byHand: true }]);
+  });
+
+  it('tidyRetry gives the set-aside findings back to the next tidy', async () => {
+    const v = await h['brain:create'](NEW);
+    await fs.writeFile(path.join(v.path, 'wiki', 'bare.md'), '# Bare\n');
+    const key = findingKey({
+      kind: 'frontmatter',
+      page: 'wiki/bare.md',
+      detail: 'no frontmatter',
+    });
+    await updateTidy(v.path, () => ({
+      version: 1,
+      findings: { [key]: { attempts: 2 } },
+    }));
+    expect((await h['brain:get'](v.id)).health?.tidy.setAside).toHaveLength(1);
+    await h['brain:tidyRetry'](v.id);
+    const health = (await h['brain:get'](v.id)).health;
+    expect(health?.tidy.setAside).toEqual([]);
+    expect(health?.tidy.fixable).toHaveLength(1);
+  });
+
+  it('tidyTakeBack puts the pages back and sets their findings aside; a refusal is an error', async () => {
+    const v = await h['brain:create'](NEW);
+    const page = path.join(v.path, 'wiki', 'bare.md');
+    await fs.writeFile(page, '# Bare\n');
+    await git.run(v.path, ['add', '-A']);
+    await git.run(v.path, [
+      'commit',
+      '-q',
+      '-m',
+      'Brain: capture sources/a.md',
+    ]);
+    await fs.writeFile(
+      page,
+      '---\ntitle: Bare\nsummary: A page.\nsources: []\n---\n# Bare\n',
+    );
+    await git.run(v.path, ['add', '-A']);
+    await git.run(v.path, ['commit', '-q', '-m', 'Brain: tidy']);
+    const tidy = (await git.run(v.path, ['rev-parse', 'HEAD'])).trim();
+    expect((await h['brain:get'](v.id)).health?.tidy.last?.commit).toBe(tidy);
+
+    await h['brain:tidyTakeBack'](v.id, tidy);
+    expect(await fs.readFile(page, 'utf8')).toBe('# Bare\n');
+    const health = (await h['brain:get'](v.id)).health;
+    // Not fixed again at the next check: the person took it back.
+    expect(health?.tidy.fixable).toEqual([]);
+    expect(health?.tidy.setAside.map((f) => f.page)).toEqual(['wiki/bare.md']);
+    expect(health?.tidy.last).toBeNull();
+    await expect(h['brain:tidyTakeBack'](v.id, tidy)).rejects.toThrow(
+      'These pages changed since: bare',
+    );
   });
 
   it('updateTemplates rewrites managed files and bumps the version', async () => {
@@ -1450,9 +2628,9 @@ describe('brain handlers', () => {
       await h['brain:write'](v.id, 'topic: Credit notes ');
       await h['brain:write'](v.id, 'reads/order.md');
       expect(enqueued).toEqual([
-        [v.id, 'write', null, { target: 'chapter:Orders' }],
-        [v.id, 'write', null, { target: 'topic:Credit notes' }],
-        [v.id, 'write', null, { target: 'reads/order.md' }],
+        [v.id, 'write', null, { target: 'chapter:Orders', byHand: true }],
+        [v.id, 'write', null, { target: 'topic:Credit notes', byHand: true }],
+        [v.id, 'write', null, { target: 'reads/order.md', byHand: true }],
       ]);
     });
 
@@ -1587,7 +2765,7 @@ describe('brain handlers', () => {
       broadcasts = [];
       await h['brain:settle'](v.id, decision);
       expect(enqueued).toEqual([
-        [v.id, 'settle', null, { conflict: conflict.id }],
+        [v.id, 'settle', null, { conflict: conflict.id, byHand: true }],
       ]);
       const c = await h['brain:conflicts'](v.id);
       expect(c.open).toEqual([]);
@@ -1636,7 +2814,7 @@ describe('brain handlers', () => {
       }));
       await h['brain:settleRetry'](v.id, conflict.id);
       expect(enqueued).toEqual([
-        [v.id, 'settle', null, { conflict: conflict.id }],
+        [v.id, 'settle', null, { conflict: conflict.id, byHand: true }],
       ]);
       expect((await h['brain:conflicts'](v.id)).settled[0]).toMatchObject({
         status: 'pending',
@@ -1770,7 +2948,8 @@ describe('brain handlers', () => {
       const r = await h['brain:refresh'](v.id);
       expect(r).toMatchObject({ ok: true, added: 1, pages: 1 });
       expect(brains.get(v.id)?.lastRefreshAt).not.toBeNull();
-      expect(enqueued).toEqual([[v.id, 'sync', null]]);
+      // The sync follows the refresh by itself: not by hand, even when the Refresh button was pressed.
+      expect(enqueued).toEqual([[v.id, 'sync', null, { cause: 'refresh' }]]);
       const text = await fs.readFile(
         path.join(v.path, 'sources', 'wiki', 'Home.md'),
         'utf8',
@@ -1800,7 +2979,7 @@ describe('brain handlers', () => {
         attachments: 1,
       });
       expect(enqueued).toEqual([
-        [v.id, 'sync', null],
+        [v.id, 'sync', null, { cause: 'refresh' }],
         [v.id, 'pictures', 'sources/wiki'],
       ]);
       // The same attachment again: nothing queued.
@@ -1897,6 +3076,96 @@ describe('brain handlers', () => {
     it('fails without a wiki', async () => {
       const v = await h['brain:create'](NEW);
       expect(await h['brain:refresh'](v.id)).toMatchObject({ ok: false });
+    });
+
+    describe('run log', () => {
+      let recorded: RunInput[];
+      beforeEach(() => {
+        recorded = [];
+        h = createBrainHandlers({
+          ...deps,
+          runs: { record: (run) => recorded.push(run) },
+        });
+      });
+
+      it('logs a refresh that changed the mirror as a wiki run by hand, with its counts', async () => {
+        const v = await h['brain:create']({ ...NEW, wiki });
+        await h['brain:refresh'](v.id);
+        expect(recorded).toEqual([
+          {
+            brainId: v.id,
+            channel: 'wiki',
+            outcome: 'changed',
+            startedAt: expect.any(String),
+            byHand: true,
+            counts: { added: 1, changed: 0, removed: 0, pictures: 0 },
+          },
+        ]);
+        // Nothing new the second time: a run that changed nothing.
+        await h['brain:refresh'](v.id);
+        expect(recorded[1]).toMatchObject({
+          channel: 'wiki',
+          outcome: 'nothing',
+          counts: { added: 0, changed: 0, removed: 0, pictures: 0 },
+        });
+      });
+
+      it("logs the scheduler's refresh as not by hand", async () => {
+        const v = await h['brain:create']({ ...NEW, wiki });
+        await h['brain:refresh'](v.id, true);
+        expect(recorded).toEqual([
+          expect.objectContaining({ outcome: 'changed', byHand: false }),
+        ]);
+      });
+
+      it('logs a failed refresh', async () => {
+        const v = await h['brain:create']({ ...NEW, wiki });
+        pages = [];
+        await h['brain:refresh'](v.id);
+        expect(recorded).toEqual([
+          expect.objectContaining({
+            channel: 'wiki',
+            outcome: 'failed',
+            counts: {},
+          }),
+        ]);
+      });
+
+      it('logs a refresh whose lock could not be taken as failed', async () => {
+        const v = await h['brain:create']({ ...NEW, wiki });
+        // A folder where the lock file goes: taking the lock throws.
+        await fs.mkdir(path.join(v.path, 'brain', 'lock'), { recursive: true });
+        expect(await h['brain:refresh'](v.id)).toMatchObject({ ok: false });
+        expect(recorded).toEqual([
+          expect.objectContaining({ channel: 'wiki', outcome: 'failed' }),
+        ]);
+      });
+
+      it('busy or archived records nothing', async () => {
+        const v = await h['brain:create']({ ...NEW, wiki });
+        expect(await acquireLock(v.path)).toBe(true);
+        expect(await h['brain:refresh'](v.id)).toMatchObject({ ok: false });
+        await releaseLock(v.path);
+        await h['brain:update'](v.id, { archived: true });
+        expect(await h['brain:refresh'](v.id)).toMatchObject({ ok: false });
+        expect(recorded).toEqual([]);
+      });
+
+      it('a record that throws does not fail the refresh', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        h = createBrainHandlers({
+          ...deps,
+          runs: {
+            record: () => {
+              throw new Error('disk full');
+            },
+          },
+        });
+        const v = await h['brain:create']({ ...NEW, wiki });
+        expect(await h['brain:refresh'](v.id)).toMatchObject({ ok: true });
+        expect(error).toHaveBeenCalled();
+        error.mockRestore();
+      });
     });
   });
 });

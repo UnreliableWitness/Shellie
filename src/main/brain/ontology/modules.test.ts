@@ -1,0 +1,320 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { OWNED_KEYS } from '../../../shared/brainOntology';
+import { filePattern, loadOntology, typeOfPage } from './modules';
+
+let dir: string;
+beforeEach(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ontology-'));
+});
+afterEach(async () => {
+  await fs.rm(dir, { recursive: true, force: true });
+});
+
+async function write(name: string, text: string) {
+  await fs.mkdir(path.join(dir, 'ontology'), { recursive: true });
+  await fs.writeFile(path.join(dir, 'ontology', name), text);
+}
+const mod = (name: string, body: string) =>
+  `module: ${name}\nversion: 1\n${body}`;
+
+describe('loadOntology', () => {
+  it('loads two modules into one ontology', async () => {
+    await write(
+      'a.yaml',
+      mod(
+        'a',
+        `types:\n  meeting: { kind: page, description: A meeting., file: meeting-* }\nrelations:\n  heldIn: { from: [meeting], to: text }\n`,
+      ),
+    );
+    await write(
+      'b.yaml',
+      mod(
+        'b',
+        `types:\n  finding: { kind: record, description: Found., list: findings, in: [meeting] }\nrelations:\n  foundIn: { from: [finding], to: [meeting], cardinality: one }\n`,
+      ),
+    );
+    const { ontology, problems } = await loadOntology(dir);
+    expect(problems).toEqual([]);
+    expect(ontology.modules.map((m) => m.name)).toEqual(['a', 'b']);
+    expect(ontology.types.meeting.module).toBe('a');
+    expect(ontology.types.finding.module).toBe('b');
+    expect(ontology.relations.heldIn.module).toBe('a');
+    expect(ontology.relations.foundIn.name).toBe('foundIn');
+  });
+
+  it('a name defined in two modules is a problem on the later file and the first definition stays', async () => {
+    const t = (d: string) =>
+      mod('x', `types:\n  meeting: { kind: page, description: ${d}. }\n`);
+    await write('a.yaml', t('First').replace('module: x', 'module: a'));
+    await write('b.yaml', t('Second').replace('module: x', 'module: b'));
+    const { ontology, problems } = await loadOntology(dir);
+    expect(ontology.types.meeting.description).toBe('First.');
+    expect(problems).toHaveLength(1);
+    expect(problems[0].file).toBe('ontology/b.yaml');
+  });
+
+  it('a relation defined in two modules is a problem on the later file and the first stays', async () => {
+    await write(
+      'a.yaml',
+      mod('a', `relations:\n  r: { from: any, to: text }\n`),
+    );
+    await write(
+      'b.yaml',
+      mod('b', `relations:\n  r: { from: any, to: page }\n`),
+    );
+    const { ontology, problems } = await loadOntology(dir);
+    expect(ontology.relations.r.module).toBe('a');
+    expect(ontology.relations.r.to).toBe('text');
+    expect(problems).toHaveLength(1);
+    expect(problems[0].file).toBe('ontology/b.yaml');
+    expect(problems[0].detail).toContain('"r"');
+  });
+
+  it('a misspelled key is a problem on its file', async () => {
+    await write(
+      'a.yaml',
+      mod(
+        'a',
+        `types:\n  t: { kind: page, description: T. }\nrelations:\n  r: { from: [t], to: [t], cardinalty: one }\n`,
+      ),
+    );
+    const { problems } = await loadOntology(dir);
+    expect(problems).toHaveLength(1);
+    expect(problems[0].file).toBe('ontology/a.yaml');
+    expect(problems[0].detail).toContain('cardinalty');
+  });
+
+  it('a required or incoming entry naming nothing is a problem on the module file', async () => {
+    await write(
+      'a.yaml',
+      mod(
+        'a',
+        `types:\n  t: { kind: page, description: T., fields: { f: {} }, required: [f, r, ghost], incoming: [r, f] }\nrelations:\n  r: { from: any, to: any }\n`,
+      ),
+    );
+    const { problems } = await loadOntology(dir);
+    expect(problems.map((p) => p.file)).toEqual([
+      'ontology/a.yaml',
+      'ontology/a.yaml',
+    ]);
+    expect(problems[0].detail).toContain('"ghost"');
+    expect(problems[1].detail).toContain('"f"');
+  });
+
+  it('names such as constructor are not types or relations', async () => {
+    await write(
+      'a.yaml',
+      mod('a', `types:\n  t: { kind: page, description: T. }\n`),
+    );
+    const { ontology, problems } = await loadOntology(dir);
+    expect(
+      typeOfPage(ontology, { path: 'wiki/x.md', type: 'constructor' }),
+    ).toBeNull();
+    // Defining a type with such a name is not a clash with the object's own members.
+    await write(
+      'b.yaml',
+      mod(
+        'b',
+        `types:\n  constructor: { kind: page, description: C. }\nrelations:\n  toString: { from: any, to: text }\n`,
+      ),
+    );
+    const again = await loadOntology(dir);
+    expect(problems).toEqual([]);
+    expect(again.problems).toEqual([]);
+    expect(again.ontology.types['constructor'].module).toBe('b');
+  });
+
+  it('invalid YAML is a problem on that file and the other module still loads', async () => {
+    await write('a.yaml', 'module: [unclosed\n');
+    await write(
+      'b.yaml',
+      mod('b', `types:\n  t: { kind: page, description: T. }\n`),
+    );
+    const { ontology, problems } = await loadOntology(dir);
+    expect(problems.map((p) => p.file)).toEqual(['ontology/a.yaml']);
+    expect(ontology.types.t).toBeDefined();
+  });
+
+  it('module name must equal the file name', async () => {
+    await write(
+      'a.yaml',
+      mod('b', `types:\n  t: { kind: page, description: T. }\n`),
+    );
+    const { ontology, problems } = await loadOntology(dir);
+    expect(problems).toHaveLength(1);
+    expect(problems[0].file).toBe('ontology/a.yaml');
+    expect(ontology.types.t).toBeUndefined();
+  });
+
+  it('a relation or "in" naming an unknown type is a problem on its file', async () => {
+    await write(
+      'a.yaml',
+      mod(
+        'a',
+        `types:\n  t: { kind: page, description: T. }\n  r: { kind: record, description: R., list: rs, in: [nope] }\nrelations:\n  rel: { from: [t], to: [ghost] }\n`,
+      ),
+    );
+    const { problems } = await loadOntology(dir);
+    expect(problems.map((p) => p.file)).toEqual([
+      'ontology/a.yaml',
+      'ontology/a.yaml',
+    ]);
+    expect(problems.some((p) => p.detail.includes('"nope"'))).toBe(true);
+    expect(problems.some((p) => p.detail.includes('"ghost"'))).toBe(true);
+  });
+
+  it("page, record, any and text are accepted words, and a module may use another module's types", async () => {
+    await write(
+      'a.yaml',
+      mod(
+        'a',
+        `types:\n  t: { kind: page, description: T. }\nrelations:\n  r1: { from: page, to: record }\n  r2: { from: any, to: text }\n`,
+      ),
+    );
+    await write(
+      'b.yaml',
+      mod('b', `relations:\n  r3: { from: [t], to: [t] }\n`),
+    );
+    expect((await loadOntology(dir)).problems).toEqual([]);
+  });
+
+  it('to: [text] means to: text; text mixed with kinds is a problem in words', async () => {
+    await write(
+      'a.yaml',
+      mod(
+        'a',
+        `types:\n  meeting: { kind: page, description: A meeting., file: meeting-* }\nrelations:\n  attendedBy: { from: [meeting], to: [text] }\n  heldBy: { from: [meeting], to: [text, meeting] }\n`,
+      ),
+    );
+    const { ontology, problems } = await loadOntology(dir);
+    expect(ontology.relations.attendedBy.to).toBe('text');
+    expect(ontology.relations.heldBy).toBeUndefined();
+    expect(problems).toEqual([
+      {
+        file: 'ontology/a.yaml',
+        detail:
+          'The relation "heldBy" mixes text with kinds; use one or the other.',
+      },
+    ]);
+  });
+
+  it('a record type without list is a problem', async () => {
+    await write(
+      'a.yaml',
+      mod('a', `types:\n  r: { kind: record, description: R. }\n`),
+    );
+    const { ontology, problems } = await loadOntology(dir);
+    expect(problems).toHaveLength(1);
+    expect(ontology.types.r).toBeUndefined();
+  });
+
+  it('a list key in OWNED_KEYS is a problem', async () => {
+    for (const key of OWNED_KEYS) {
+      await write(
+        'a.yaml',
+        mod(
+          'a',
+          `types:\n  r: { kind: record, description: R., list: ${key} }\n`,
+        ),
+      );
+      const { problems } = await loadOntology(dir);
+      expect(problems, key).toHaveLength(1);
+    }
+  });
+
+  it('no ontology folder gives an empty ontology and no problem', async () => {
+    const { ontology, problems } = await loadOntology(dir);
+    expect(problems).toEqual([]);
+    expect(ontology).toEqual({
+      modules: [],
+      types: {},
+      relations: {},
+      questions: [],
+    });
+  });
+
+  it('ignores subfolders and non-yaml files', async () => {
+    await write('a.yaml', mod('a', ''));
+    await fs.mkdir(path.join(dir, 'ontology', 'proposals'));
+    await fs.writeFile(
+      path.join(dir, 'ontology', 'proposals', 'p.yaml'),
+      'x: [',
+    );
+    await write('notes.md', 'hi');
+    const { ontology, problems } = await loadOntology(dir);
+    expect(problems).toEqual([]);
+    expect(ontology.modules.map((m) => m.name)).toEqual(['a']);
+  });
+});
+
+describe('typeOfPage', () => {
+  async function load() {
+    await write(
+      'a.yaml',
+      mod(
+        'a',
+        `types:
+  meeting: { kind: page, description: M., file: meeting-* }
+  notes: { kind: page, description: N., file: meeting-notes-* }
+  account: { kind: page, description: A., file: account }
+  digest: { kind: page, description: D., file: digests/* }
+  other: { kind: page, description: O. }
+`,
+      ),
+    );
+    return (await loadOntology(dir)).ontology;
+  }
+
+  it('type: wins when declared', async () => {
+    const o = await load();
+    expect(
+      typeOfPage(o, { path: 'wiki/meeting-2026-10-20-x.md', type: 'other' }),
+    ).toBe('other');
+  });
+
+  it('the longest matching file pattern wins', async () => {
+    const o = await load();
+    expect(
+      typeOfPage(o, { path: 'wiki/meeting-2026-10-20-x.md', type: null }),
+    ).toBe('meeting');
+    expect(typeOfPage(o, { path: 'wiki/meeting-notes-x.md', type: null })).toBe(
+      'notes',
+    );
+  });
+
+  it('account matches only wiki/account.md', async () => {
+    const o = await load();
+    expect(typeOfPage(o, { path: 'wiki/account.md', type: null })).toBe(
+      'account',
+    );
+    expect(
+      typeOfPage(o, { path: 'wiki/accounting.md', type: null }),
+    ).toBeNull();
+  });
+
+  it('digests/* matches a page in digests', async () => {
+    const o = await load();
+    expect(
+      typeOfPage(o, { path: 'wiki/digests/2026-w46.md', type: null }),
+    ).toBe('digest');
+  });
+
+  it('nothing matching gives null, and a type: naming no type gives null', async () => {
+    const o = await load();
+    expect(typeOfPage(o, { path: 'wiki/random.md', type: null })).toBeNull();
+    expect(
+      typeOfPage(o, { path: 'wiki/meeting-x.md', type: 'ghost' }),
+    ).toBeNull();
+  });
+});
+
+describe('filePattern', () => {
+  it('* does not cross a slash and other characters are literal', () => {
+    expect(filePattern('a-*')('a-b/c')).toBe(false);
+    expect(filePattern('a.b')('axb')).toBe(false);
+    expect(filePattern('a.b')('a.b')).toBe(true);
+  });
+});

@@ -5,16 +5,21 @@ import type {
   BrainPageRow,
   BrainSourceRow,
 } from '../../../shared/brain';
+import { isAzureFile } from '../../../shared/brainAzure';
 import { errorMessage } from '../../../shared/errors';
 import { plural } from '../../../shared/text';
 import { api } from '../../api';
 import { useStore } from '../../store';
 import { MarkdownView } from '../docs/MarkdownView';
+import { bodyWithoutLead, writtenSummary } from './pageBody';
 import { trackBrain } from './brainActions';
 import { PageTags } from './PageCards';
 import { PageRail, type RailHeading } from './PageRail';
 import { folderOf, shortDay, sourceLabel } from './recent';
 import { SourceBar } from './SourceBar';
+import { KindIcon } from './system/KindIcon';
+import type { RunsOn } from './system/runsOn';
+import { kindOf } from './system/systemKinds';
 import {
   MIRROR_PICTURES,
   pictureGaps,
@@ -26,6 +31,8 @@ import { usePageMedia } from './usePageMedia';
 import { VerifiedBar } from './VerifiedBar';
 import { stripFrontmatter } from '../../../shared/readParts';
 
+/** Resources shown as chips under a page's title; the rest are counted. */
+const MAX_RUNS_ON = 6;
 const NOTHING_SHOWN: ReadonlySet<string> = new Set();
 
 /**
@@ -50,6 +57,8 @@ export function BrainPage({
   jobs = [],
   skillsReady = true,
   shared = false,
+  runsOn = [],
+  onOpenResource,
 }: {
   brainId: string;
   path: string;
@@ -71,6 +80,9 @@ export function BrainPage({
   skillsReady?: boolean;
   /** The brain is shared (Remove warns that the server keeps the file). */
   shared?: boolean;
+  /** The resources of the System map this page names; each is a chip that opens the map on it. */
+  runsOn?: RunsOn[];
+  onOpenResource?: (name: string) => void;
 }) {
   const notify = useStore((s) => s.notify);
   const { asset, openFile, view, onBodyClick, lightbox } =
@@ -110,7 +122,8 @@ export function BrainPage({
       return;
     }
     const el = body.current?.querySelector(`[id="${CSS.escape(anchor)}"]`);
-    el?.scrollIntoView?.({ block: 'start' });
+    // A place that is not in the body (the title, which the header shows) is the top of the page.
+    (el ?? bar.current)?.scrollIntoView?.({ block: 'start' });
   }, [text, anchor, path]);
 
   // The outline is read from the rendered body: the heading ids are the ones MarkdownView gave them.
@@ -197,7 +210,14 @@ export function BrainPage({
           <MarkdownView
             asset={asset}
             path={path}
-            text={stripFrontmatter(text)}
+            // The header above shows the title and the summary: the body does not say them again.
+            text={bodyWithoutLead(
+              stripFrontmatter(text),
+              row && {
+                title: row.title,
+                summary: writtenSummary(text, row.summary),
+              },
+            )}
             onOpenDoc={onOpen}
             onOpenFile={openFile}
             // The Read view of a wiki page shows the pictures its text cites; sources and the chips layout do not.
@@ -243,6 +263,31 @@ export function BrainPage({
           <h2>{row.title}</h2>
           {row.summary && <p className="brain-page-lead">{row.summary}</p>}
           <PageTags row={row} />
+          {runsOn.length > 0 && onOpenResource && (
+            <div className="brain-chips">
+              <span className="muted small">Runs on</span>
+              {runsOn.slice(0, MAX_RUNS_ON).map((r) => (
+                <button
+                  key={r.name}
+                  type="button"
+                  className={`tag tag-muted brain-chip brain-runs-on is-${kindOf(r.kindKey).family}`}
+                  onClick={() => onOpenResource(r.name)}
+                >
+                  <KindIcon
+                    path={kindOf(r.kindKey).icon}
+                    size={14}
+                    className="brain-runs-on-icon"
+                  />
+                  {r.name}
+                </button>
+              ))}
+              {runsOn.length > MAX_RUNS_ON && (
+                <span className="muted small">
+                  and {runsOn.length - MAX_RUNS_ON} more
+                </span>
+              )}
+            </div>
+          )}
           {!rail && row.sources.length > 0 && (
             <div className="brain-chips">
               <span className="muted small">Sources</span>
@@ -330,7 +375,9 @@ export function BrainPage({
           {text !== null &&
             !row &&
             source &&
-            !path.startsWith('sources/wiki/') && (
+            !path.startsWith('sources/wiki/') &&
+            // Shellie's own read of Azure, not a person's source: the Azure section in Settings decides it.
+            !isAzureFile(path) && (
               <SourceBar
                 path={path}
                 shared={shared}

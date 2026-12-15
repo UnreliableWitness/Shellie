@@ -76,6 +76,7 @@ import type { DreamUsage } from '../../shared/dreams';
 import type { Handlers } from '../../shared/ipc';
 import type { Connection } from '../../shared/types';
 import path from 'node:path';
+import { recordRun, type RunRecorder } from '../brain/runRecorder';
 import type { BotItem } from '../services/AdoClient';
 import type { GitClient } from '../services/GitClient';
 import type { Tracker } from '../trackers/Tracker';
@@ -168,6 +169,8 @@ export type BotHandlerDeps = {
   ) => Promise<{ message: string } | null>;
   /** A page or the runners file was committed to the brain: a shared brain sends it. */
   afterBrainCommit: (brainId: string) => void;
+  /** The brain's run log (createRunRecorder): a keeper proposal answered. Absent in tests that log no runs. */
+  runs?: Pick<RunRecorder, 'record'>;
   changed: () => void;
   progress: (p: {
     project: string;
@@ -954,17 +957,30 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         after?: unknown;
         reason?: unknown;
       };
+      const accept = a.accept === true;
+      const at = new Date(d.now()).toISOString();
       const result = await answerProposal(writer(c), brain.dir, {
         id: String(id),
-        accept: a.accept === true,
-        at: new Date(d.now()).toISOString(),
+        accept,
+        at,
         ...(typeof a.after === 'string' ? { after: a.after } : {}),
         ...(typeof a.reason === 'string'
           ? { reason: a.reason.slice(0, 300) }
           : {}),
       });
       // The answer, and an accepted page, go to the colleagues with the brain's next sync.
-      if (result === 'ok') d.afterBrainCommit(brain.id);
+      if (result === 'ok') {
+        d.afterBrainCommit(brain.id);
+        // Only an accepted proposal changes a page; a declined one is the keeper's file alone.
+        recordRun(d.runs, {
+          brainId: brain.id,
+          channel: 'keeper',
+          outcome: accept ? 'changed' : 'nothing',
+          startedAt: at,
+          byHand: true,
+          counts: accept ? { accepted: 1 } : { declined: 1 },
+        });
+      }
       d.changed();
       return result;
     },

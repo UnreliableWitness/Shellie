@@ -202,6 +202,25 @@ describe('BrainsForConnection', () => {
     );
   });
 
+  it('the card no longer shows the Azure section and links to the Sources page', async () => {
+    const { calls } = installFakeApi({
+      'brain:list': () => [{ ...brain, templatesVersion: 99 } as BrainView],
+    });
+    render(<BrainsForConnection connection={conn} />);
+    expect(
+      await screen.findByText("Azure is on this brain's Sources page."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Azure' })).toBeNull();
+    expect(calls.map((c) => c.channel)).not.toContain('brain:azure:status');
+    await userEvent.click(screen.getByRole('button', { name: 'Open Sources' }));
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain',
+      brainId: 'b1',
+      focus: 'sources',
+      source: 'azure',
+    });
+  });
+
   it('updates skills from the template diff', async () => {
     const { calls } = installFakeApi({
       'brain:list': () => [brain],

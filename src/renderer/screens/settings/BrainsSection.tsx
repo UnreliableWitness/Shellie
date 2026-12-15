@@ -329,6 +329,7 @@ function OpenCodeModelControl({
 
 function BrainCard({ brain }: { brain: BrainView }) {
   const [phone] = useReaderStatus();
+  const go = useStore((s) => s.go);
   const id = useId();
   const [error, setError] = useState<string | null>(null);
   const [cap, setCap] = useState<string | null>(null);
@@ -382,6 +383,11 @@ function BrainCard({ brain }: { brain: BrainView }) {
         archived: !brain.archived,
       }),
     );
+  /** What Update skills would change, shown below the row's actions to apply. */
+  const showSkillsDiff = () =>
+    void run(null, async () =>
+      setDiff(await api().invoke('brain:templateDiff', brain.id)),
+    );
   const toApply = (diff ?? [])
     .filter((d) => d.status !== 'same')
     .map((d) => d.path);
@@ -397,6 +403,23 @@ function BrainCard({ brain }: { brain: BrainView }) {
         {brain.wiki
           ? `${brain.wiki.wikiName}, ${brain.wiki.rootPath === '/' ? 'whole wiki' : brain.wiki.rootPath}`
           : 'No wiki'}
+      </div>
+      <div className="row small">
+        <span>Azure is on this brain&apos;s Sources page.</span>{' '}
+        <button
+          type="button"
+          className="link"
+          onClick={() =>
+            go({
+              kind: 'brain',
+              brainId: brain.id,
+              focus: 'sources',
+              source: 'azure',
+            })
+          }
+        >
+          Open Sources
+        </button>
       </div>
       {TOGGLES.filter(
         // A switch that does nothing is not offered: until the skills are updated, or without a phone connected
@@ -503,11 +526,7 @@ function BrainCard({ brain }: { brain: BrainView }) {
         <button
           type="button"
           className="btn btn-ghost btn-sm"
-          onClick={() =>
-            void run(null, async () =>
-              setDiff(await api().invoke('brain:templateDiff', brain.id)),
-            )
-          }
+          onClick={showSkillsDiff}
         >
           Update skills
         </button>

@@ -913,7 +913,7 @@ describe('filterRows', () => {
       within(table).getByRole('columnheader', { name: 'Spent / est.' }),
     ).toBeInTheDocument();
     expect(
-      within(table).getByRole('columnheader', { name: 'Shellie' }),
+      within(table).getByRole('columnheader', { name: 'Task' }),
     ).toHaveAttribute(
       'title',
       "The item's task in Shellie: its status and AI cost, or Start to make one",
