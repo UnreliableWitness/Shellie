@@ -83,6 +83,115 @@ const setup = () => {
 };
 
 describe('CostScreen', () => {
+  describe('hours', () => {
+    const time = (activeSeconds: number, claude: number, opencode: number) => ({
+      activeSeconds,
+      agentSeconds: { 'claude-code': claude, 'copilot-cli': 0, opencode },
+    });
+    const timed = (q: CostReportQuery): CostReport => {
+      const rep = report(q);
+      return {
+        ...rep,
+        totals: { ...rep.totals, time: time(7200, 9000, 1800) },
+        rows: [{ ...rep.rows[0], time: time(3600, 7200, 1800) }, rep.rows[1]],
+      };
+    };
+    const show = async (make: (q: CostReportQuery) => CostReport) => {
+      installFakeApi({ 'cost:report': make });
+      render(<CostScreen />);
+      const region = await screen.findByRole('region', { name: 'Report' });
+      await within(region).findByRole('table');
+      return region;
+    };
+
+    it('shows person and agent hours per row, and a dash where none is measured', async () => {
+      const region = await show(timed);
+      const [head, ...rows] = within(region).getAllByRole('row');
+      expect(
+        within(head)
+          .getAllByRole('columnheader')
+          .map((h) => h.textContent?.replace(/\?.*$/, '').trim()),
+      ).toEqual([
+        'Customer',
+        'Tasks',
+        'Requests',
+        'Person h',
+        'Agent h',
+        'Share',
+        'Cost',
+      ]);
+      const cells = (row: HTMLElement) =>
+        within(row)
+          .getAllByRole('cell')
+          .map((c) => c.textContent);
+      // The agents' hours are added together: 2 h of Claude Code and half an hour of OpenCode.
+      expect(cells(rows[0]).slice(3, 5)).toEqual(['1.00', '2.50']);
+      expect(cells(rows[1]).slice(3, 5)).toEqual(['–', '–']);
+      expect(rows.at(-2)).toHaveTextContent('Not linked to a task');
+      expect(cells(rows.at(-2)!).slice(3, 5)).toEqual(['–', '–']);
+      expect(rows.at(-1)).toHaveTextContent('Not priced');
+      expect(cells(rows.at(-1)!).slice(3, 5)).toEqual(['–', '–']);
+    });
+
+    it('shows the period’s person and agent hours in a Time tile, never added together', async () => {
+      const region = await show(timed);
+      expect(within(region).getByText('2.00 h person')).toBeInTheDocument();
+      expect(within(region).getByText('3.00 h agents')).toBeInTheDocument();
+    });
+
+    it('shows a dash in the Time tile when no task is measured', async () => {
+      const region = await show(report);
+      const tile = within(region).getByText('Time').closest('div')!;
+      expect(within(tile).getByText('–')).toBeInTheDocument();
+      expect(within(region).queryByText(/h person/)).toBeNull();
+    });
+
+    it('says what each figure counts', async () => {
+      const region = await show(timed);
+      for (const name of [
+        'Help: what Time counts',
+        'Help: what Person hours counts',
+        'Help: what Agent hours counts',
+      ])
+        expect(
+          within(region).getByRole('button', { name }),
+        ).toBeInTheDocument();
+    });
+
+    it('shows rows with hours and no request as a table, not as an empty period', async () => {
+      const region = await show((q) => {
+        const rep = report(q);
+        return {
+          ...rep,
+          totals: {
+            ...rep.totals,
+            costEur: 0,
+            requests: 0,
+            unpriced: { requests: 0, models: [] },
+            notLinkedEur: 0,
+            notLinkedRequests: 0,
+            time: time(3600, 0, 0),
+          },
+          rows: [
+            {
+              ...rep.rows[0],
+              requests: 0,
+              costEur: 0,
+              children: [],
+              time: time(3600, 0, 0),
+            },
+          ],
+        };
+      });
+      const rows = within(region).getAllByRole('row');
+      expect(rows).toHaveLength(2);
+      expect(rows[1]).toHaveTextContent('1.00');
+      expect(
+        within(region).queryByText(/Nothing linked to a customer/),
+      ).toBeNull();
+    });
+  });
+
   it('shows the period’s totals and the customers ranked, with what has no price', async () => {
     const { queries } = setup();
     render(<CostScreen />);

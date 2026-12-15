@@ -8,6 +8,7 @@ import {
   type CostReportQuery,
   type CostReportRow,
 } from '../../../shared/costReport';
+import { agentTotalSeconds, type PeriodTime } from '../../../shared/time';
 import { api, tryInvoke } from '../../api';
 import { eur } from '../../format';
 import { useLiveQuery } from '../../hooks/useLiveQuery';
@@ -16,12 +17,15 @@ import { activeConnection, useStore } from '../../store';
 import { track } from '../../telemetry';
 import { Band } from '../home/Band';
 import {
+  AGENT_HOURS_INFO,
   COST_INFO,
   EXPORTS_INFO,
   KIND_INFO,
   NOT_LINKED_INFO,
   NOT_PRICED_INFO,
+  PERSON_HOURS_INFO,
   REQUESTS_INFO,
+  TIME_INFO,
   TOTAL_INFO,
 } from './costInfo';
 import { HelpTip } from '../ui/HelpTip';
@@ -95,6 +99,18 @@ const countOf = (k: CostKindTotal): string => {
   return ` (${k.count.toLocaleString('en-GB')} ${word}${k.count === 1 ? '' : 's'})`;
 };
 
+const hours = (seconds: number) => (seconds / 3600).toFixed(2);
+
+/** A row's person hours and agent hours (the agents' added together); a dash each where no time is measured. */
+function HourCells({ time }: { time: PeriodTime | null }) {
+  return (
+    <>
+      <td className="num">{time ? hours(time.activeSeconds) : '–'}</td>
+      <td className="num">{time ? hours(agentTotalSeconds(time)) : '–'}</td>
+    </>
+  );
+}
+
 /** One row of the report and, opened, the rows under it. */
 function Row({
   row,
@@ -128,6 +144,7 @@ function Row({
         </td>
         <td className="num">{row.tasks || '–'}</td>
         <td className="num">{row.requests.toLocaleString('en-GB')}</td>
+        <HourCells time={row.time} />
         <td>
           <span className="cost-share" aria-hidden="true">
             <i
@@ -345,6 +362,20 @@ export function CostReport() {
             </div>
             <div>
               <span className="cost-caps">
+                Time
+                <HelpTip label="what Time counts">{TIME_INFO}</HelpTip>
+              </span>
+              {rep.totals.time ? (
+                <>
+                  <b>{`${hours(rep.totals.time.activeSeconds)} h person`}</b>
+                  <b>{`${hours(agentTotalSeconds(rep.totals.time))} h agents`}</b>
+                </>
+              ) : (
+                <b>–</b>
+              )}
+            </div>
+            <div>
+              <span className="cost-caps">
                 Requests
                 <HelpTip label="what Requests counts">{REQUESTS_INFO}</HelpTip>
               </span>
@@ -435,6 +466,18 @@ export function CostReport() {
                   <th scope="col" className="num">
                     Requests
                   </th>
+                  <th scope="col" className="num">
+                    Person h
+                    <HelpTip label="what Person hours counts">
+                      {PERSON_HOURS_INFO}
+                    </HelpTip>
+                  </th>
+                  <th scope="col" className="num">
+                    Agent h
+                    <HelpTip label="what Agent hours counts">
+                      {AGENT_HOURS_INFO}
+                    </HelpTip>
+                  </th>
                   <th scope="col">Share</th>
                   <th scope="col" className="num">
                     Cost
@@ -461,6 +504,7 @@ export function CostReport() {
                     <td className="num">
                       {rep.totals.notLinkedRequests.toLocaleString('en-GB')}
                     </td>
+                    <HourCells time={null} />
                     <td />
                     <td className="num">{eur(rep.totals.notLinkedEur)}</td>
                   </tr>
@@ -478,6 +522,7 @@ export function CostReport() {
                     <td className="num">
                       {rep.totals.unpriced.requests.toLocaleString('en-GB')}
                     </td>
+                    <HourCells time={null} />
                     <td />
                     <td className="num text-warn">no price</td>
                   </tr>
