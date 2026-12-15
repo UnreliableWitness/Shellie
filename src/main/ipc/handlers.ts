@@ -196,7 +196,8 @@ import {
 } from '../ledger/report';
 import type { CostRecord } from '../../shared/ledger';
 import type { RecordLookup } from '../ledger/LedgerService';
-import { workItemsCsv } from '../ledger/workItemsCsv';
+import { workItemsCsv, type WorkItemTask } from '../ledger/workItemsCsv';
+import type { CostReportQuery } from '../../shared/costReport';
 import { workItemTasks } from '../ledger/workItemTasks';
 import { AdoClient, AdoError } from '../services/AdoClient';
 import { readApmYmlTargets } from '../services/apmYml';
@@ -2046,6 +2047,20 @@ export function createHandlers(s: Services): Handlers {
       byTask.set(a.taskId, days);
     }
     return byTask;
+  };
+  /** The tasks that still exist with their time in a cost query's period: the report's and the Work items file's. */
+  const costTasks = (q: CostReportQuery): WorkItemTask[] => {
+    const repos = s.repos.list();
+    return workItemTasks(s.store.state.tasks, {
+      connectionOf: (t) =>
+        s.connections.find(taskConnectionId(t, repos)) ?? null,
+      active: (id) => s.time.activeIntervals(id),
+      agent: (id) => s.time.agentIntervals(id),
+      baseline: (key) => s.time.baseline(key),
+      fromMs: Date.parse(q.from),
+      toMs: Date.parse(q.to),
+      now: Date.now(),
+    });
   };
   /** The names the cost report shows for task, brain and dream ids, and each record's session and task. */
   const reportNames = (): ReportNames => ({
@@ -5465,36 +5480,18 @@ export function createHandlers(s: Services): Handlers {
     },
     'usage:receiverStatus': async () => receiverStatus(),
     'cost:report': async (q) => {
-      return costReport((await ledger()) ?? [], q, reportNames());
+      return costReport((await ledger()) ?? [], q, reportNames(), costTasks(q));
     },
     'cost:saveCsv': async (q, kind) => {
       const records = (await ledger()) ?? [];
       tel.event('cost.export', { kind });
       const names = reportNames();
-      const workItems = () => {
-        const repos = s.repos.list();
-        return workItemsCsv(
-          records,
-          q,
-          names,
-          workItemTasks(s.store.state.tasks, {
-            connectionOf: (t) =>
-              s.connections.find(taskConnectionId(t, repos)) ?? null,
-            active: (id) => s.time.activeIntervals(id),
-            agent: (id) => s.time.agentIntervals(id),
-            baseline: (key) => s.time.baseline(key),
-            fromMs: Date.parse(q.from),
-            toMs: Date.parse(q.to),
-            now: Date.now(),
-          }),
-        );
-      };
       const text =
         kind === 'summary'
-          ? reportCsv(costReport(records, q, names))
+          ? reportCsv(costReport(records, q, names, costTasks(q)))
           : kind === 'requests'
             ? requestsCsv(records, q, names)
-            : workItems();
+            : workItemsCsv(records, q, names, costTasks(q));
       const day = dayKey(new Date(q.from));
       const file = kind === 'workItems' ? 'work-items' : kind;
       return saveCsv(`shellie-cost-${day}-${file}.csv`, text);

@@ -10,7 +10,7 @@ import {
 } from '../../shared/costReport';
 import { readyBot } from '../../shared/bots';
 import { csvField } from '../../shared/csv';
-import type { PeriodTime } from '../../shared/time';
+import { AGENT_TOOLS, type PeriodTime } from '../../shared/time';
 import { addTime, countedTasks, noTime, worked } from './taskTime';
 import type { WorkItemTask } from './workItemsCsv';
 
@@ -408,7 +408,26 @@ export function costReport(
 export const line = (vs: (string | number | null)[]) =>
   vs.map(csvField).join(',');
 
-/** The summary CSV: a line per task (the report's leaves) with its customer, project and work item. */
+/** A line's hour cells in the CSV files: the person's and each agent's, never added; empty when not measured. */
+export const hourCells = (t: PeriodTime | null): string[] =>
+  t
+    ? [t.activeSeconds, ...AGENT_TOOLS.map((tool) => t.agentSeconds[tool])].map(
+        (s) => (s / 3600).toFixed(2),
+      )
+    : AGENT_TOOLS.map(() => '').concat('');
+
+/** The hour cells' column names, in `AGENT_TOOLS` order. */
+export const HOUR_COLUMNS = [
+  'person hours',
+  'Claude Code hours',
+  'Copilot CLI hours',
+  'OpenCode est. hours',
+];
+
+/**
+ * The summary CSV: a line per task (the report's leaves) with its customer, project and work item, and at the end
+ * its person and agent hours.
+ */
 export function reportCsv(rep: CostReport): string {
   const out = [
     line([
@@ -420,6 +439,7 @@ export function reportCsv(rep: CostReport): string {
       'cost EUR',
       'not priced',
       'kind',
+      ...HOUR_COLUMNS,
     ]),
   ];
   const walk = (row: CostReportRow) => {
@@ -434,6 +454,7 @@ export function reportCsv(rep: CostReport): string {
           row.costEur.toFixed(2),
           row.unpriced,
           row.path.kind,
+          ...hourCells(row.time),
         ]),
       );
     for (const c of row.children) walk(c);
@@ -451,6 +472,7 @@ export function reportCsv(rep: CostReport): string {
       t.notLinkedEur.toFixed(2),
       t.notLinkedUnpriced,
       '',
+      ...hourCells(null),
     ]),
   );
   out.push(
@@ -463,6 +485,7 @@ export function reportCsv(rep: CostReport): string {
       t.costEur.toFixed(2),
       t.unpriced.requests,
       '',
+      ...hourCells(t.time),
     ]),
   );
   return out.join('\n');

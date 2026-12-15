@@ -8,6 +8,8 @@ import type { PeriodTime } from '../../shared/time';
 import {
   countedOf,
   customerName,
+  HOUR_COLUMNS,
+  hourCells,
   kindOf,
   line,
   placeOf,
@@ -41,10 +43,7 @@ const HEAD = [
   'work item',
   'title',
   'type',
-  'person hours',
-  'Claude Code hours',
-  'Copilot CLI hours',
-  'OpenCode est. hours',
+  ...HOUR_COLUMNS,
   'booked hours',
   'estimate hours',
   'estimate source',
@@ -90,14 +89,7 @@ const noFigures = (): Figures => ({
 
 /** A line's cells after its first five (the names). */
 const figures = (l: Figures) => [
-  ...(l.time
-    ? [
-        hours(l.time.activeSeconds),
-        hours(l.time.agentSeconds['claude-code']),
-        hours(l.time.agentSeconds['copilot-cli']),
-        hours(l.time.agentSeconds.opencode),
-      ]
-    : ['', '', '', '']),
+  ...hourCells(l.time),
   l.bookedSeconds === null ? '' : hours(l.bookedSeconds),
   l.estimateHours === null ? '' : String(l.estimateHours),
   l.estimateHours === null ? '' : 'baseline',

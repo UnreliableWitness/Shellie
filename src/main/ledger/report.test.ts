@@ -142,8 +142,8 @@ describe('costReport', () => {
   it('the summary ends with the cost not linked to a task and the total, so it adds up to the page', () => {
     const q = { ...nov, groupBy: 'customer' as const, billableOnly: true };
     const sum = reportCsv(costReport(records, q, names)).split('\n');
-    expect(sum.at(-2)).toBe('Not linked to a task,,,,1,2.00,0,');
-    expect(sum.at(-1)).toBe('Total,,,,7,28.00,1,');
+    expect(sum.at(-2)).toBe('Not linked to a task,,,,1,2.00,0,,,,,');
+    expect(sum.at(-1)).toBe('Total,,,,7,28.00,1,,,,,');
   });
 
   it('a title that a spreadsheet would run as a formula is written as text', () => {
@@ -170,10 +170,10 @@ describe('costReport', () => {
     const q = { ...nov, groupBy: 'customer' as const, billableOnly: true };
     const sum = reportCsv(costReport(records, q, names)).split('\n');
     expect(sum[0]).toBe(
-      'customer,project,work item,task,requests,cost EUR,not priced,kind',
+      'customer,project,work item,task,requests,cost EUR,not priced,kind,person hours,Claude Code hours,Copilot CLI hours,OpenCode est. hours',
     );
     expect(sum).toContain(
-      'acme,Shop,412 Token refresh,Token refresh,2,15.00,0,person',
+      'acme,Shop,412 Token refresh,Token refresh,2,15.00,0,person,,,,',
     );
     const lines = requestsCsv(records, q, names).split('\n');
     expect(lines[0]).toBe(
@@ -374,12 +374,12 @@ describe('costReport', () => {
     };
     const sum = reportCsv(costReport([a, b, c], q, lookup)).split('\n');
     expect(sum).toContain(
-      'acme,Shop,Dreams,Dream 2026-11-09-1 (web): =SUM(1),1,3.00,0,dream',
+      'acme,Shop,Dreams,Dream 2026-11-09-1 (web): =SUM(1),1,3.00,0,dream,,,,',
     );
     expect(sum).toContain(
-      'acme,Shop,Pull requests and builds,Bot: reviewer,1,1.00,0,bot',
+      'acme,Shop,Pull requests and builds,Bot: reviewer,1,1.00,0,bot,,,,',
     );
-    expect(sum.at(-2)).toBe('Not linked to a task,,,,1,2.00,0,');
+    expect(sum.at(-2)).toBe('Not linked to a task,,,,1,2.00,0,,,,,');
     const lines = requestsCsv([a, b, c], q, lookup).split('\n');
     expect(lines[1]).toContain(
       ',acme,Shop,,,Dream 2026-11-09-1 (web): =SUM(1),',
@@ -457,25 +457,25 @@ describe('costReport', () => {
       ),
     ).split('\n');
     expect(sum).toContain(
-      'acme,Shop,Dreams,Dream 2026-11-09-1 (web),1,3.00,0,dream',
+      'acme,Shop,Dreams,Dream 2026-11-09-1 (web),1,3.00,0,dream,,,,',
     );
     expect(sum).toContain(
-      'fab,Api,Dreams,Dream 2026-11-09-1 (web),1,4.00,0,dream',
+      'fab,Api,Dreams,Dream 2026-11-09-1 (web),1,4.00,0,dream,,,,',
     );
-    expect(sum).toContain('acme,Shop,Dreams,Dreams,1,1.00,0,dream');
-    expect(sum).toContain('fab,Api,Dreams,Dreams,1,2.00,0,dream');
+    expect(sum).toContain('acme,Shop,Dreams,Dreams,1,1.00,0,dream,,,,');
+    expect(sum).toContain('fab,Api,Dreams,Dreams,1,2.00,0,dream,,,,');
     expect(sum).toContain(
-      'acme,Shop,Pull requests and builds,Bot: reviewer,1,5.00,0,bot',
+      'acme,Shop,Pull requests and builds,Bot: reviewer,1,5.00,0,bot,,,,',
     );
     expect(sum).toContain(
-      'fab,Shop,Pull requests and builds,Bot: reviewer,1,6.00,0,bot',
+      'fab,Shop,Pull requests and builds,Bot: reviewer,1,6.00,0,bot,,,,',
     );
     // A bot's runs on two work items are two lines, each under its own.
     expect(sum).toContain(
-      'acme,Shop,412 Token refresh,Bot: Triage,1,7.00,0,bot',
+      'acme,Shop,412 Token refresh,Bot: Triage,1,7.00,0,bot,,,,',
     );
     expect(sum).toContain(
-      'acme,Shop,413 Token refresh,Bot: Triage,1,8.00,0,bot',
+      'acme,Shop,413 Token refresh,Bot: Triage,1,8.00,0,bot,,,,',
     );
   });
 });
@@ -647,6 +647,48 @@ describe('costReport: time', () => {
     expect(by('10')).toMatchObject({ costEur: 2, time: null });
     expect(by('11')).toMatchObject({ costEur: 0, time: time(600) });
     expect(rep.totals.time).toEqual(time(600));
+  });
+
+  it('ends the summary file with the hours, per agent', () => {
+    const rep = costReport(
+      [
+        r(task('t1', 'acme', 'Shop', 412), 2),
+        r(
+          {
+            level: 'bot',
+            bot: 'triage',
+            organization: 'https://dev.azure.com/acme',
+            project: 'Shop',
+            workItemId: 412,
+            workItemTitle: null,
+            repo: 'web',
+          } as Attribution,
+          1,
+        ),
+        r({ level: 'none' }, 3),
+      ],
+      q,
+      tn,
+      [wt('t1', 'acme', 'Shop', 412, time(3600, 7200, 1800))],
+    );
+    const sum = reportCsv(rep).split('\n');
+    expect(sum[0]).toBe(
+      'customer,project,work item,task,requests,cost EUR,not priced,kind,person hours,Claude Code hours,Copilot CLI hours,OpenCode est. hours',
+    );
+    expect(sum[1]).toBe(
+      'acme,Shop,412,Token refresh,1,2.00,0,person,1.00,2.00,0.00,0.50',
+    );
+    expect(sum[2]).toMatch(/,1,1\.00,0,bot,,,,$/);
+    expect(sum.at(-2)).toBe('Not linked to a task,,,,1,3.00,0,,,,,');
+    expect(sum.at(-1)).toBe('Total,,,,3,6.00,0,,1.00,2.00,0.00,0.50');
+  });
+
+  it('leaves the hours of the summary file empty when no task is measured', () => {
+    const sum = reportCsv(
+      costReport([r(task('gone', 'acme', 'Shop', 412), 2)], q, tn),
+    ).split('\n');
+    expect(sum[1]).toMatch(/,person,,,,$/);
+    expect(sum.at(-1)).toBe('Total,,,,1,2.00,0,,,,,');
   });
 
   it("keeps two customers' tasks apart when grouped by task", () => {
