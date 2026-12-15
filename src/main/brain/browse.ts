@@ -294,7 +294,10 @@ export function taskWords(texts: string[]): string[] {
 const RELEVANT_MAX = 5;
 
 /** The pages that mention the task's words: title words count twice, summary words once; the top 5 with a score. */
-export function relevantPages(rows: BrainPageRow[], words: string[]): string[] {
+export function relevantPages(
+  rows: Pick<BrainPageRow, 'path' | 'title' | 'summary'>[],
+  words: string[],
+): string[] {
   if (!words.length) return [];
   const scored = rows
     .map((r) => {

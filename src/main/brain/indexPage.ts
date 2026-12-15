@@ -31,7 +31,7 @@ const datePrefix = (name: string) => name.replace(/\d{4}-.*$/, '');
  * One line of plain text: links and images reduced to their text (a page-relative link would be broken at the
  * root), brackets and backslashes dropped so the line cannot break the index's own link.
  */
-const oneLine = (s: string) =>
+export const oneLine = (s: string) =>
   s
     .replace(/!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
     .replace(/\[([^\]]*)\]\[[^\]]*\]/g, '$1')
