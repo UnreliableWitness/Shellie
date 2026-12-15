@@ -72,6 +72,7 @@ async function computer(name: string, random: () => number) {
     out: path.join(dir, 'out'),
     repos: [],
     notes: [],
+    brain: { ontology: false, related: false },
     hasPage: () => false,
     pageText: () => null,
     prs: [],

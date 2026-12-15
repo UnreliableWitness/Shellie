@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { BotBlocks } from '../../../shared/bots';
 import { PR_LIMITS } from '../../../shared/botPr';
+import { brainReading, NO_BRAIN_FILES, type BrainFiles } from '../brainFolder';
 
 /**
  * What a pull request bot's agent is told. The team's job text is the middle; the rules around it are Shellie's.
@@ -17,6 +18,8 @@ export function prPrompt(o: {
   items: number[];
   /** The change was too long to lay down whole. */
   cut: boolean;
+  /** What of the brain is there beyond `index.md` and `wiki/`. */
+  brain?: BrainFiles;
   /**
    * A later review: the version read last time, and whether `since.diff` (what changed since) is there. Null at
    * the first review.
@@ -39,9 +42,7 @@ export function prPrompt(o: {
         ]
       : []),
     ...(o.reads.includes('brain')
-      ? [
-          '- `brain/index.md` and `brain/wiki/`: what the team knows and decided. Start at the index.',
-        ]
+      ? [brainReading('brain/', o.brain ?? NO_BRAIN_FILES)]
       : []),
     ...(o.items.length > 0
       ? [

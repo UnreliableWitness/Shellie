@@ -351,6 +351,7 @@ function fixPath(
         logs: folder.logs,
         merge: b.prId !== null,
         cut: folder.cut,
+        brain: folder.brain,
       }),
     isReport: isFixReport,
     edit: true,

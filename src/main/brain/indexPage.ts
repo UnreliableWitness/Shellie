@@ -31,7 +31,7 @@ const datePrefix = (name: string) => name.replace(/\d{4}-.*$/, '');
  * One line of plain text: links and images reduced to their text (a page-relative link would be broken at the
  * root), brackets and backslashes dropped so the line cannot break the index's own link.
  */
-const oneLine = (s: string) =>
+export const oneLine = (s: string) =>
   s
     .replace(/!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
     .replace(/\[([^\]]*)\]\[[^\]]*\]/g, '$1')
@@ -45,9 +45,14 @@ export function pageTitle(p: WikiPage): string {
   );
 }
 
-export function pageSummary(p: WikiPage): string {
+/** A page's summary (or first line) as one line, cut; '' when it has none. The Brain tab and an agent's brief use it. */
+export function pageSummaryOrEmpty(p: WikiPage): string {
   const s = oneLine(p.summary ?? p.firstLine ?? '');
-  return s ? clip(s, SUMMARY_LENGTH) : '(no summary)';
+  return s ? clip(s, SUMMARY_LENGTH) : '';
+}
+
+export function pageSummary(p: WikiPage): string {
+  return pageSummaryOrEmpty(p) || '(no summary)';
 }
 
 /** The page path as a link destination: `#`, `?`, `%`, `<` and `>` encoded, angle brackets around spaces or parens. */

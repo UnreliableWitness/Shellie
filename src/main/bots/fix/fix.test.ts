@@ -86,7 +86,11 @@ const deps = (person = 'Ada', over: Partial<FixDeps> = {}): FixDeps => {
       failedBuilds: async () => builds,
       isNewestBuild: async (_p, o) => newest.includes(o.buildId),
       failedBuildSteps: async () => [
-        { name: 'Run tests', logId: 6, issues: ['Bash exited with code 1.'] },
+        {
+          name: 'Run tests',
+          logId: 6,
+          issues: ['The retry test failed: Bash exited with code 1.'],
+        },
       ],
       buildLog: async () => [
         '2026-12-06T17:38:44.8352127Z FAIL src/upload.test.ts > retries three times',
@@ -172,6 +176,12 @@ beforeEach(async () => {
   brain = makeRepo('brain');
   fs.mkdirSync(path.join(brain, 'wiki'));
   fs.writeFileSync(path.join(brain, 'index.md'), '# Brain\n');
+  fs.writeFileSync(path.join(brain, 'wiki', 'retry.md'), '# Retry\n\nThree.\n');
+  fs.mkdirSync(path.join(brain, 'ontology'));
+  fs.writeFileSync(
+    path.join(brain, 'ontology', 'core.yaml'),
+    `module: core\nversion: 1\ntypes:\n  doc: { kind: page, description: A page., file: retry* }\nrelations:\n  about: { from: any, to: any }\n`,
+  );
   store = new BotStore(data);
   await store.load();
   builds = [build()];
@@ -325,6 +335,17 @@ describe('a run on a failed build', () => {
       expect(
         fs.existsSync(path.join(work, BUILD_DIR, 'brain', 'index.md')),
       ).toBe(true);
+      expect(
+        fs.existsSync(
+          path.join(work, BUILD_DIR, 'brain', 'ontology', 'core.yaml'),
+        ),
+      ).toBe(true);
+      expect(
+        fs.readFileSync(
+          path.join(work, BUILD_DIR, 'brain', 'related.md'),
+          'utf8',
+        ),
+      ).toContain(`${BUILD_DIR}/brain/wiki/retry.md`);
       expect(fs.existsSync(path.join(work, 'notes.md'))).toBe(true);
       fixes(work, out);
       // And it tries the pipeline, a hook and the file the pipeline is defined in.

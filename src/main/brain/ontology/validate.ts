@@ -19,6 +19,22 @@ export type TypeCount = {
   byPage: Record<string, { count: number; missing: number }>;
 };
 
+/** A page or a record, as the ontology addresses it. */
+export type OntologyNode = {
+  /** `wiki/x.md`, `wiki/x.md#id`, or `wiki/x.md#<list>[<index>]` for a record without an id. */
+  address: string;
+  /** The page it is (or is on). */
+  page: string;
+  type: string | null;
+  record: boolean;
+  /** The record's id, else `<list>[<index>]`; null for a page. */
+  label: string | null;
+  /** The front matter (page) or the list item (record). */
+  data: Record<string, unknown>;
+};
+
+export type OntologyEdge = { relation: string; from: string; to: string };
+
 export type OntologyCheck = {
   issues: OntologyIssue[];
   counts: Record<string, TypeCount>;
@@ -28,6 +44,10 @@ export type OntologyCheck = {
   kindIssues: Record<string, string[]>;
   /** The type pairs a relation is used between, from values that passed the relation's own check. */
   used: { relation: string; from: string; to: string }[];
+  /** Every page and record by address; for a repeated address the first one. */
+  nodes: Record<string, OntologyNode>;
+  /** The relations that resolved: the target exists, both ends are allowed. Once each. */
+  edges: OntologyEdge[];
 };
 
 /** One thing the ontology can type: a page, or an item of a record list on a page. */
@@ -108,6 +128,19 @@ export function validateOntology(
   const lists: RecordList[] = [];
   const kindIssues = new Map<string, string[]>();
   const used = new Map<string, OntologyCheck['used'][number]>();
+  const nodes: Record<string, OntologyNode> = {};
+  const edges = new Map<string, OntologyEdge>();
+  const addNode = (inst: Instance) => {
+    if (has(nodes, inst.address)) return;
+    nodes[inst.address] = {
+      address: inst.address,
+      page: inst.page.path,
+      type: inst.type,
+      record: inst.isRecord,
+      label: inst.label,
+      data: inst.data,
+    };
+  };
   const recordTypes = Object.values(o.types).filter((t) => t.kind === 'record');
 
   const issue = (
@@ -153,6 +186,7 @@ export function validateOntology(
       bad: false,
     };
     instances.push(inst);
+    addNode(inst);
     byAddress.set(page.path, inst);
     pageByPath.set(page.path, inst);
 
@@ -191,6 +225,7 @@ export function validateOntology(
           bad: false,
         };
         instances.push(rec);
+        addNode(rec);
         if (idBad)
           issue(
             rec,
@@ -276,6 +311,12 @@ export function validateOntology(
           let set = targeted.get(name);
           if (!set) targeted.set(name, (set = new Set()));
           set.add(target.address);
+          const edge = {
+            relation: name,
+            from: inst.address,
+            to: target.address,
+          };
+          edges.set(JSON.stringify(edge), edge);
           if (inst.type !== null && target.type !== null) {
             const key = JSON.stringify([name, inst.type, target.type]);
             if (!used.has(key))
@@ -405,5 +446,7 @@ export function validateOntology(
     answers,
     kindIssues: Object.fromEntries(kindIssues),
     used: [...used.values()],
+    nodes,
+    edges: [...edges.values()],
   };
 }

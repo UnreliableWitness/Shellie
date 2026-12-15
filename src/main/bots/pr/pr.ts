@@ -314,6 +314,7 @@ function prPath(
         repo: folder.repo,
         items: folder.items,
         cut: folder.cut,
+        brain: folder.brain,
         followUp: f.last && {
           version: f.last.id,
           diff: folder.since !== null,
