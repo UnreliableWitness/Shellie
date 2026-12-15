@@ -251,6 +251,27 @@ After the whole-branch review, before release (one commit each):
   `wiki/`, the proposal's id a hash of its file, duplicated helpers merged, and the map and status read without the
   git lock.
 
+### Left open by the re-review of that wave
+
+The one re-review of the wave found nothing that blocks the release, and these four points, which were not fixed:
+
+- **Unknown agent failures count against the pages.** Only failures Shellie recognises as "the agent never ran" (a
+  failed pull, a usage limit it can read, a timeout) leave the pages alone. An expired sign-in, a network error or a
+  limit message in other words splits the batch into single pages and, on a second failure, marks one page a day
+  "Shellie could not tag this page". Such a page can be tagged by hand.
+- **A batch that times out is tried again every day**, never split and never marked, for as long as it times out.
+- **Propose again with a run that finds nothing removes the proposal that was waiting.** It is still in the brain's
+  git history.
+- **Page names can still reach telemetry through logged errors**, not through the refusals: when setting a refused
+  run's files aside fails, git's message lists the pages; a file error while reading the map or Health can end in a
+  page's file name; an unreadable proposal's logged reason can hold a proposed field name.
+
+Smaller ones: a skills update that rewrites `ontology/core.yaml` at the very moment a run is judged is taken for the
+run's change (the run is refused, the update is offered again); a page with invalid UTF-8 that gets its
+`last_updated` put back is written with replacement characters; after a stopped first proposal the tab still says
+"once this brain has 20 pages" although the next one comes after 15 changed pages; a sync with a stale record can
+bring back "Shellie could not propose an ontology" after a good proposal.
+
 ## Repeating the app check
 
 1. Copy a brain of 20 or more pages (the spec's sample brain) to a scratch folder; never use the original.
