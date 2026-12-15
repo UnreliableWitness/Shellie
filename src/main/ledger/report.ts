@@ -11,7 +11,14 @@ import {
 import { readyBot } from '../../shared/bots';
 import { csvField } from '../../shared/csv';
 import { AGENT_TOOLS, type PeriodTime } from '../../shared/time';
-import { addTime, countedTasks, noTime, worked } from './taskTime';
+import {
+  addTime,
+  countedTasks,
+  noTime,
+  noUse,
+  seeUse,
+  worked,
+} from './taskTime';
 import type { WorkItemTask } from './workItemsCsv';
 
 /**
@@ -283,8 +290,10 @@ export function costReport(
     CostKind,
     { costEur: number; requests: number; ids: Set<string> }
   >();
+  const use = noUse();
   for (const r of records) {
     if (r.at < q.from || r.at >= q.to) continue;
+    seeUse(use, r);
     if (r.billable) billableEur += r.costEur ?? 0;
     else ownWorkEur += r.costEur ?? 0;
     if (q.billableOnly && !r.billable) continue;
@@ -335,7 +344,7 @@ export function costReport(
     }
   }
   let time: PeriodTime | null = null;
-  for (const t of countedTasks(records, q, tasks)) {
+  for (const t of countedTasks(use, q, tasks)) {
     const path = pathOf({
       ...taskPlace(t),
       row: { key: t.taskId, label: names.tasks[t.taskId] ?? 'A task' },

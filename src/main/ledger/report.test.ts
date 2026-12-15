@@ -629,6 +629,22 @@ describe('costReport: time', () => {
     expect(all.rows[0].time).toEqual(time(3600));
   });
 
+  it('reads the ledger in one walk: the app hands it records that can be walked once', () => {
+    const recs = [
+      r(task('t1', 'acme', 'Shop', 412), 2, { billable: false }),
+      r(task('t2', 'acme', 'Shop', 413), 3),
+    ];
+    const tasks = [
+      wt('t1', 'acme', 'Shop', 412, time(3600)),
+      wt('t2', 'acme', 'Shop', 413, time(600)),
+    ];
+    const only = { ...q, billableOnly: true };
+    const once = new Map(recs.map((x) => [x.id, x])).values();
+    const rep = costReport(once, only, tn, tasks);
+    expect(rep).toEqual(costReport(recs, only, tn, tasks));
+    expect(rep.totals.time).toEqual(time(600));
+  });
+
   it('keeps a task with time and no request when billable only', () => {
     const rep = costReport([], { ...q, billableOnly: true }, tn, [
       wt('t1', 'acme', 'Shop', 412, time(600)),

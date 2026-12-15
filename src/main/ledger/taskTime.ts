@@ -17,25 +17,33 @@ export const addTime = (to: PeriodTime, t: PeriodTime): void => {
 export const worked = (t: PeriodTime): boolean =>
   t.activeSeconds > 0 || AGENT_TOOLS.some((tool) => t.agentSeconds[tool] > 0);
 
+/** Which tasks used AI in a period, and which of them had billable use: gathered while the ledger is walked. */
+export type TaskUse = { used: Set<string>; billable: Set<string> };
+
+export const noUse = (): TaskUse => ({ used: new Set(), billable: new Set() });
+
+/** Notes a record of the period (billable or not) on its task. */
+export const seeUse = (use: TaskUse, r: CostRecord): void => {
+  if (r.attribution.level !== 'task') return;
+  use.used.add(r.attribution.taskId);
+  if (r.billable) use.billable.add(r.attribution.taskId);
+};
+
 /**
  * The tasks whose time a query counts, for the report and the Work items file alike. With "Billable only", a task
  * whose AI use in the period is all own work (every session marked not billable) is left out, so its hours leave
  * with its cost. Shellie marks sessions, never a whole task, so this is how a task is known to be own work; a task
  * with some billable use, or with no AI use at all, keeps its hours.
+ *
+ * `use` comes from the caller's own walk over the ledger (`seeUse` on every record of the period): the app hands
+ * the ledger over as records that can be walked once, so nothing here walks it again.
  */
 export function countedTasks(
-  records: Iterable<CostRecord>,
+  use: TaskUse,
   q: CostReportQuery,
   tasks: WorkItemTask[],
 ): WorkItemTask[] {
-  if (!q.billableOnly) return tasks;
-  const used = new Set<string>();
-  const usedBillable = new Set<string>();
-  for (const r of records) {
-    if (r.at < q.from || r.at >= q.to || r.attribution.level !== 'task')
-      continue;
-    used.add(r.attribution.taskId);
-    if (r.billable) usedBillable.add(r.attribution.taskId);
-  }
-  return tasks.filter((t) => !used.has(t.taskId) || usedBillable.has(t.taskId));
+  return q.billableOnly
+    ? tasks.filter((t) => !use.used.has(t.taskId) || use.billable.has(t.taskId))
+    : tasks;
 }

@@ -14,12 +14,18 @@ import {
   line,
   placeOf,
   round2,
-  taken,
   taskPlace,
   type Place,
   type ReportNames,
 } from './report';
-import { addTime, countedTasks, noTime, worked } from './taskTime';
+import {
+  addTime,
+  countedTasks,
+  noTime,
+  noUse,
+  seeUse,
+  worked,
+} from './taskTime';
 
 /** A task that still exists, with its time in the report's period, for the Work items export. */
 export type WorkItemTask = {
@@ -134,7 +140,12 @@ export function workItemsCsv(
     return l;
   };
   const notLinked = noFigures();
-  for (const r of taken(records, q)) {
+  // One walk: the app's ledger can be walked once. Every record of the period says which tasks used AI.
+  const use = noUse();
+  for (const r of records) {
+    if (r.at < q.from || r.at >= q.to) continue;
+    seeUse(use, r);
+    if (q.billableOnly && !r.billable) continue;
     const place = placeOf(r, names);
     const l = place ? lineOf(place) : notLinked;
     l.cost[kindOf(r, names)] += r.costEur ?? 0;
@@ -146,7 +157,7 @@ export function workItemsCsv(
       if (run !== null) l.runs.add(run);
     }
   }
-  for (const t of countedTasks(records, q, tasks)) {
+  for (const t of countedTasks(use, q, tasks)) {
     const place = taskPlace(t);
     // A task that did nothing in the period is not on the line: not counted, and it makes no time known.
     if (

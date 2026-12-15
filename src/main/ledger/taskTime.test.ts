@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CostRecord } from '../../shared/ledger';
 import type { PeriodTime } from '../../shared/time';
-import { countedTasks, worked } from './taskTime';
+import { countedTasks, noUse, seeUse, worked } from './taskTime';
 import type { WorkItemTask } from './workItemsCsv';
 
 const time = (activeSeconds: number, opencode = 0): PeriodTime => ({
@@ -19,19 +19,14 @@ const wt = (taskId: string): WorkItemTask => ({
   bookedSeconds: null,
   estimateHours: null,
 });
-const rec = (taskId: string, billable: boolean, at: string) =>
-  ({
-    at,
-    billable,
-    attribution: { level: 'task', taskId },
-  }) as CostRecord;
+const rec = (taskId: string, billable: boolean) =>
+  ({ billable, attribution: { level: 'task', taskId } }) as CostRecord;
 const q = {
   from: '2026-11-01T00:00:00.000Z',
   to: '2026-12-01T00:00:00.000Z',
   groupBy: 'customer' as const,
   billableOnly: true,
 };
-const IN = '2026-11-10T10:00:00.000Z';
 const ids = (ts: WorkItemTask[]) => ts.map((t) => t.taskId);
 
 describe('worked', () => {
@@ -44,21 +39,18 @@ describe('worked', () => {
 
 describe('countedTasks', () => {
   const tasks = [wt('own'), wt('mixed'), wt('quiet')];
-  const records = [
-    rec('own', false, IN),
-    rec('mixed', false, IN),
-    rec('mixed', true, IN),
-    // Outside the period: says nothing about the task in it.
-    rec('quiet', false, '2026-10-10T10:00:00.000Z'),
-  ];
+  // 'quiet' has no AI use in the period.
+  const use = noUse();
+  for (const r of [rec('own', false), rec('mixed', false), rec('mixed', true)])
+    seeUse(use, r);
 
   it('leaves out a task whose use in the period is all own work, when billable only', () => {
-    expect(ids(countedTasks(records, q, tasks))).toEqual(['mixed', 'quiet']);
+    expect(ids(countedTasks(use, q, tasks))).toEqual(['mixed', 'quiet']);
   });
 
   it('takes every task otherwise', () => {
     expect(
-      ids(countedTasks(records, { ...q, billableOnly: false }, tasks)),
+      ids(countedTasks(use, { ...q, billableOnly: false }, tasks)),
     ).toEqual(['own', 'mixed', 'quiet']);
   });
 });
