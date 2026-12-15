@@ -271,6 +271,8 @@ const EMPTY_CHECK: OntologyCheck = {
   answers: {},
   kindIssues: {},
   used: [],
+  nodes: {},
+  edges: [],
 };
 
 /** What the caller read for the map: the proposal file, Shellie's record, whether Take back is offered. */
