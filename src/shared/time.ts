@@ -1,8 +1,18 @@
 import { z } from 'zod';
-import { TOOL_NAME, type AgentTool } from './agentTools';
+import { AGENT_TOOLS, TOOL_NAME, type AgentTool } from './agentTools';
 import type { Task } from './types';
 
 export { AGENT_TOOLS, type AgentTool } from './agentTools';
+
+/** A task's own time in a period: the person's, and each agent's. The two are never merged. */
+export type PeriodTime = {
+  activeSeconds: number;
+  agentSeconds: Record<AgentTool, number>;
+};
+
+/** The agents' seconds added together: two agents working at once count twice. */
+export const agentTotalSeconds = (t: PeriodTime): number =>
+  AGENT_TOOLS.reduce((sum, tool) => sum + t.agentSeconds[tool], 0);
 
 const pad = (n: number) => String(n).padStart(2, '0');
 

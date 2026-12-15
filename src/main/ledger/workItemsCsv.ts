@@ -4,20 +4,28 @@ import {
   type CostReportQuery,
 } from '../../shared/costReport';
 import type { CostRecord } from '../../shared/ledger';
-import { AGENT_TOOLS } from '../../shared/time';
-import type { PeriodTime } from '../time/periodTime';
+import type { PeriodTime } from '../../shared/time';
 import {
   countedOf,
   customerName,
+  HOUR_COLUMNS,
+  hourCells,
   kindOf,
   line,
   placeOf,
   round2,
-  taken,
   taskPlace,
   type Place,
   type ReportNames,
 } from './report';
+import {
+  addTime,
+  countedTasks,
+  noTime,
+  noUse,
+  seeUse,
+  worked,
+} from './taskTime';
 
 /** A task that still exists, with its time in the report's period, for the Work items export. */
 export type WorkItemTask = {
@@ -41,10 +49,7 @@ const HEAD = [
   'work item',
   'title',
   'type',
-  'person hours',
-  'Claude Code hours',
-  'Copilot CLI hours',
-  'OpenCode est. hours',
+  ...HOUR_COLUMNS,
   'booked hours',
   'estimate hours',
   'estimate source',
@@ -76,14 +81,6 @@ type Figures = {
   estimateHours: number | null;
 };
 
-const noTime = (): PeriodTime => ({
-  activeSeconds: 0,
-  agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
-});
-const addTime = (to: PeriodTime, t: PeriodTime) => {
-  to.activeSeconds += t.activeSeconds;
-  for (const tool of AGENT_TOOLS) to.agentSeconds[tool] += t.agentSeconds[tool];
-};
 const hours = (seconds: number) => (seconds / 3600).toFixed(2);
 
 const noFigures = (): Figures => ({
@@ -98,14 +95,7 @@ const noFigures = (): Figures => ({
 
 /** A line's cells after its first five (the names). */
 const figures = (l: Figures) => [
-  ...(l.time
-    ? [
-        hours(l.time.activeSeconds),
-        hours(l.time.agentSeconds['claude-code']),
-        hours(l.time.agentSeconds['copilot-cli']),
-        hours(l.time.agentSeconds.opencode),
-      ]
-    : ['', '', '', '']),
+  ...hourCells(l.time),
   l.bookedSeconds === null ? '' : hours(l.bookedSeconds),
   l.estimateHours === null ? '' : String(l.estimateHours),
   l.estimateHours === null ? '' : 'baseline',
@@ -150,18 +140,12 @@ export function workItemsCsv(
     return l;
   };
   const notLinked = noFigures();
-  // A task whose AI use in the period is all own work (every session marked not billable): with "Billable only"
-  // its hours leave the file with its cost. Shellie marks sessions, never a whole task, so this is how a task is
-  // known to be own work; a task with some billable use keeps all its hours.
-  const used = new Set<string>();
-  const usedBillable = new Set<string>();
+  // One walk: the app's ledger can be walked once. Every record of the period says which tasks used AI.
+  const use = noUse();
   for (const r of records) {
-    if (r.at < q.from || r.at >= q.to || r.attribution.level !== 'task')
-      continue;
-    used.add(r.attribution.taskId);
-    if (r.billable) usedBillable.add(r.attribution.taskId);
-  }
-  for (const r of taken(records, q)) {
+    if (r.at < q.from || r.at >= q.to) continue;
+    seeUse(use, r);
+    if (q.billableOnly && !r.billable) continue;
     const place = placeOf(r, names);
     const l = place ? lineOf(place) : notLinked;
     l.cost[kindOf(r, names)] += r.costEur ?? 0;
@@ -173,16 +157,11 @@ export function workItemsCsv(
       if (run !== null) l.runs.add(run);
     }
   }
-  for (const t of tasks) {
-    if (q.billableOnly && used.has(t.taskId) && !usedBillable.has(t.taskId))
-      continue;
+  for (const t of countedTasks(use, q, tasks)) {
     const place = taskPlace(t);
-    const worked =
-      t.time.activeSeconds > 0 ||
-      AGENT_TOOLS.some((tool) => t.time.agentSeconds[tool] > 0);
     // A task that did nothing in the period is not on the line: not counted, and it makes no time known.
     if (
-      !worked &&
+      !worked(t.time) &&
       t.bookedSeconds === null &&
       !lines.get(keyOf(place))?.tasks.has(t.taskId)
     )

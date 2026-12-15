@@ -1209,6 +1209,31 @@ describe('handlers: usage', () => {
     expect(saved[1].text.trimEnd().split('\n').at(-1)).toMatch(/^Total,/);
   });
 
+  it('the cost report carries the time of a task that still exists, also with no AI request', async () => {
+    const hx = await harness(fakeCrypto());
+    const c = await hx.connections.save({
+      organizationUrl: 'https://dev.azure.com/contoso',
+      project: 'P',
+      pat: 'p',
+    });
+    await hx.h['repos:setConnection'](hx.added.id, c.id);
+    const done = hx.setupDone();
+    const t = await hx.h['tasks:create'](hx.input({ openShell: false }));
+    await done;
+    const now = Date.now();
+    await hx.services.time.addAgent(t.id, 'claude-code', [now - 60_000, now]);
+    const rep = await hx.h['cost:report']({
+      from: new Date(now - 3_600_000).toISOString(),
+      to: new Date(now + 3_600_000).toISOString(),
+      groupBy: 'task',
+      billableOnly: true,
+    });
+    expect(rep.totals.time?.agentSeconds['claude-code']).toBe(60);
+    expect(rep.rows).toHaveLength(1);
+    expect(rep.rows[0]).toMatchObject({ requests: 0, costEur: 0, tasks: 1 });
+    expect(rep.rows[0].time?.agentSeconds['claude-code']).toBe(60);
+  });
+
   it('gets the budget view for the asked vendor and month', async () => {
     const view = vi.fn((vendor: string, offset: number) => ({
       vendor,

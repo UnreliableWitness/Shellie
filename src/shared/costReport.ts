@@ -1,3 +1,5 @@
+import type { PeriodTime } from './time';
+
 /** How the Cost page's report groups at the top; each row opens to the next level down to the task. */
 export type CostGroupBy = 'customer' | 'project' | 'workItem' | 'task';
 
@@ -49,6 +51,11 @@ export type CostReportRow = {
   costEur: number;
   /** Requests in the row without a price. */
   unpriced: number;
+  /**
+   * The person's and the agents' time in the period, of the tasks in the row that still exist; null when the row
+   * has none (a bot's run, a dream, the brain, a removed task): not measured, which is not zero.
+   */
+  time: PeriodTime | null;
   children: CostReportRow[];
   /** On a task row: its customer, project, work item and task names (the summary CSV). */
   path?: {
@@ -78,6 +85,8 @@ export type CostReport = {
     notLinkedEur: number;
     notLinkedRequests: number;
     notLinkedUnpriced: number;
+    /** The time of every task the report counts; null when no task that still exists is in it. */
+    time: PeriodTime | null;
   };
   rows: CostReportRow[];
 };

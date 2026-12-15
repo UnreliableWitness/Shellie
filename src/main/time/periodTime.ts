@@ -6,14 +6,11 @@ import {
   totalMs,
   type AgentTool,
   type Interval,
+  type PeriodTime,
 } from '../../shared/time';
 import type { Task } from '../../shared/types';
 
-/** A task's own time in a period: the person's, and each agent's. */
-export type PeriodTime = {
-  activeSeconds: number;
-  agentSeconds: Record<AgentTool, number>;
-};
+export type { PeriodTime };
 
 const seconds = (ms: number) => Math.round(ms / 1000);
 
