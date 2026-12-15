@@ -12,7 +12,13 @@ import {
 import type { BotBuild } from '../../services/AdoClient';
 import type { GitClient } from '../../services/GitClient';
 import { FetchFailed, NOT_FETCHED } from '../pr/prepare';
-import { cfg, copyMarkdown, placeRepo, sha } from '../prepare';
+import {
+  firstLines,
+  NO_BRAIN_FILES,
+  placeBrain,
+  type BrainFiles,
+} from '../brainFolder';
+import { cfg, placeRepo, sha } from '../prepare';
 
 /**
  * Where a failed-build bot's agent works:
@@ -35,6 +41,8 @@ export type FixFolder = {
   logs: string[];
   /** The logs were cut for the agent. */
   cut: boolean;
+  /** What of the brain is there beyond `index.md` and `wiki/`. */
+  brain: BrainFiles;
 };
 
 type Git = Pick<GitClient, 'run' | 'fetch'>;
@@ -138,16 +146,14 @@ export async function prepareFix(
     logs.push(name);
   }
   const one = (s: string) => s.replace(/\s+/g, ' ').trim();
-  await fsp.writeFile(
-    path.join(dir, 'build.md'),
-    `# Build ${one(o.build.number)} of ${one(o.build.pipeline)} failed
+  const buildText = `# Build ${one(o.build.number)} of ${one(o.build.pipeline)} failed
 
 Repository: ${one(o.build.repo)}
 Branch: \`${one(o.build.branch)}\`${
-      o.build.prId === null
-        ? ''
-        : `\nIt validated pull request ${o.build.prId}: the build ran on this branch merged into the pull request’s target, so the log is the merge’s. The code here is the branch itself.`
-    }
+    o.build.prId === null
+      ? ''
+      : `\nIt validated pull request ${o.build.prId}: the build ran on this branch merged into the pull request’s target, so the log is the merge’s. The code here is the branch itself.`
+  }
 
 ## The steps that failed
 
@@ -157,17 +163,18 @@ ${o.steps
       `- ${one(s.name)}: \`${BUILD_DIR}/${logs[i]}\`${s.issues.length > 0 ? `\n${s.issues.map((x) => `  - ${one(x)}`).join('\n')}` : ''}`,
   )
   .join('\n')}
-`,
-  );
-  if (o.reads.includes('brain') && o.brainDir) {
-    const brain = path.join(dir, 'brain');
-    await fsp.mkdir(brain, { recursive: true });
-    await fsp
-      .copyFile(path.join(o.brainDir, 'index.md'), path.join(brain, 'index.md'))
-      .catch(() => undefined);
-    await copyMarkdown(path.join(o.brainDir, 'wiki'), path.join(brain, 'wiki'));
-  }
-  return { work, out, gitFile, config, logs, cut };
+`;
+  await fsp.writeFile(path.join(dir, 'build.md'), buildText);
+  const brain =
+    o.reads.includes('brain') && o.brainDir
+      ? await placeBrain({
+          brainDir: o.brainDir,
+          dest: path.join(dir, 'brain'),
+          texts: [firstLines(buildText)],
+          prefix: `${BUILD_DIR}/brain/`,
+        })
+      : NO_BRAIN_FILES;
+  return { work, out, gitFile, config, logs, cut, brain };
 }
 
 /** The agent pointed the worktree at another repository: nothing of it is trusted, and git is not run in it. */

@@ -6,7 +6,13 @@ import type { WorkItemDetails } from '../../../shared/types';
 import { unattendedConfig } from '../../dreams/dreamGit';
 import type { BotPr, BotPrVersion } from '../../services/AdoClient';
 import type { GitClient } from '../../services/GitClient';
-import { copyMarkdown, PR_DIFF_MAX, placeRepo, sha } from '../prepare';
+import {
+  firstLines,
+  NO_BRAIN_FILES,
+  placeBrain,
+  type BrainFiles,
+} from '../brainFolder';
+import { PR_DIFF_MAX, placeRepo, sha } from '../prepare';
 import { changedLines, inChange } from './diff';
 
 /**
@@ -16,7 +22,7 @@ import { changedLines, inChange } from './diff';
  *   <root>/work/change.diff       what the version changes, against where it left the target branch
  *   <root>/work/since.diff        on a later review: what changed since the version the bot read last
  *   <root>/work/repos/<name>/     the repository at the version's commit (when the bot reads the code)
- *   <root>/work/brain/            index.md and wiki/**.md (when the bot reads the brain)
+ *   <root>/work/brain/            index.md, wiki/**.md, ontology/*.yaml and related.md (when the bot reads the brain)
  *   <root>/work/items/<id>.md     the linked work items (when the bot reads work items)
  *   <root>/out/                   empty; the only place the agent may write
  */
@@ -32,6 +38,8 @@ export type PrFolder = {
   /** The version `since.diff` starts at; null when there is none (a first review, or its commit is not here). */
   since: number | null;
   inChange: (file: string, line: number) => boolean;
+  /** What of the brain is there beyond `index.md` and `wiki/`. */
+  brain: BrainFiles;
 };
 
 type Git = Pick<GitClient, 'run' | 'fetch'>;
@@ -181,9 +189,7 @@ export async function preparePr(
 
   const one = (s: string) => s.replace(/\s+/g, ' ').trim();
   const items = o.reads.includes('work-items') ? o.items : [];
-  await fsp.writeFile(
-    path.join(work, 'pull-request.md'),
-    `# Pull request ${o.pr.id}: ${one(o.pr.title)}
+  const prText = `# Pull request ${o.pr.id}: ${one(o.pr.title)}
 
 Repository: ${one(o.pr.repo)}
 Opened by: ${one(o.pr.author) || '(unknown)'}
@@ -197,8 +203,8 @@ ${
   items.length > 0
     ? `\n## Linked work items\n\n${items.map((i) => `- #${i.id}: \`items/${i.id}.md\``).join('\n')}\n`
     : ''
-}`,
-  );
+}`;
+  await fsp.writeFile(path.join(work, 'pull-request.md'), prText);
   if (items.length > 0) {
     await fsp.mkdir(path.join(work, 'items'), { recursive: true });
     for (const i of items)
@@ -208,14 +214,15 @@ ${
       );
   }
 
-  if (o.reads.includes('brain') && o.brainDir) {
-    const brain = path.join(work, 'brain');
-    await fsp.mkdir(brain, { recursive: true });
-    await fsp
-      .copyFile(path.join(o.brainDir, 'index.md'), path.join(brain, 'index.md'))
-      .catch(() => undefined);
-    await copyMarkdown(path.join(o.brainDir, 'wiki'), path.join(brain, 'wiki'));
-  }
+  const brain =
+    o.reads.includes('brain') && o.brainDir
+      ? await placeBrain({
+          brainDir: o.brainDir,
+          dest: path.join(work, 'brain'),
+          texts: [firstLines(prText)],
+          prefix: 'brain/',
+        })
+      : NO_BRAIN_FILES;
 
   let repo: string | null = null;
   const name =
@@ -254,5 +261,6 @@ ${
     cut,
     since,
     inChange: (file, line) => inChange(lines, file, line),
+    brain,
   };
 }

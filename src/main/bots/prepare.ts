@@ -6,13 +6,19 @@ import type { WorkItemDetails } from '../../shared/types';
 import { unattendedConfig } from '../dreams/dreamGit';
 import type { BotItem, ItemPullRequest } from '../services/AdoClient';
 import type { GitClient } from '../services/GitClient';
+import {
+  firstLines,
+  NO_BRAIN_FILES,
+  placeBrain,
+  type BrainFiles,
+} from './brainFolder';
 
 /**
  * What a bot's agent gets to read for one work item, and where it may write:
  *
  *   <root>/work/item.md          the item, as a task's agent gets it
  *   <root>/work/items.md         the project's recent items, one line each
- *   <root>/work/brain/           index.md and wiki/**.md, copied
+ *   <root>/work/brain/           index.md and wiki/**.md, copied, with ontology/*.yaml and related.md (the pages closest to the item)
  *   <root>/work/prs/<id>.md      a Brain keeper's run only: each merged pull request with what it changed
  *   <root>/work/repos/<name>/    each repo at its fetched base branch (a detached worktree, kept between runs)
  *   <root>/out/                  empty; the only place the agent may write (beside `work`, never inside it)
@@ -26,6 +32,8 @@ export type RunFolder = {
   repos: string[];
   /** What the person should know: a repo that was left out or could not be fetched. */
   notes: string[];
+  /** What of the brain is there beyond `index.md` and `wiki/`. */
+  brain: BrainFiles;
   hasPage: (page: string) => boolean;
   /** A brain page's text as the agent got it; null when there is no such page. */
   pageText: (page: string) => string | null;
@@ -240,10 +248,8 @@ export async function prepareRun(
     if (name !== 'repos')
       await fsp.rm(path.join(work, name), { recursive: true, force: true });
 
-  await fsp.writeFile(
-    path.join(work, 'item.md'),
-    `# Work item ${o.itemId}\n\n${workItemSection(o.item, o.item.url)}\n`,
-  );
+  const itemText = `# Work item ${o.itemId}\n\n${workItemSection(o.item, o.item.url)}\n`;
+  await fsp.writeFile(path.join(work, 'item.md'), itemText);
   await fsp.writeFile(
     path.join(work, 'items.md'),
     `# The project's recent work items\n\n${o.recent
@@ -256,12 +262,14 @@ export async function prepareRun(
 
   const brain = path.join(work, 'brain');
   await fsp.mkdir(brain, { recursive: true });
-  if (!o.noBrain) {
-    await fsp
-      .copyFile(path.join(o.brainDir, 'index.md'), path.join(brain, 'index.md'))
-      .catch(() => undefined);
-    await copyMarkdown(path.join(o.brainDir, 'wiki'), path.join(brain, 'wiki'));
-  }
+  const brainFiles = o.noBrain
+    ? NO_BRAIN_FILES
+    : await placeBrain({
+        brainDir: o.brainDir,
+        dest: brain,
+        texts: [firstLines(itemText)],
+        prefix: 'brain/',
+      });
 
   // A link committed in a repo could point anywhere on this disk, and the agent would follow it: with
   // core.symlinks off git writes it as a small file holding the link's text.
@@ -350,13 +358,17 @@ ${diff}
   const itemIds = new Set(o.recent.map((i) => i.id));
   const page = (p: string) => {
     const real = p.toLowerCase().endsWith('.md') ? inside(brain, p) : null;
-    return real && fs.statSync(real).isFile() ? real : null;
+    if (!real || !fs.statSync(real).isFile()) return null;
+    // The prepared list is not a page of the brain.
+    const rel = path.relative(fs.realpathSync.native(brain), real);
+    return rel.toLowerCase() === 'related.md' ? null : real;
   };
   return {
     work,
     out,
     repos: placed,
     notes,
+    brain: brainFiles,
     hasPage: (p) => page(p) !== null,
     pageText: (p) => {
       const real = page(p);

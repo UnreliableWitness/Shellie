@@ -117,6 +117,42 @@ describe('preparing a run folder', () => {
     ).toBe(false);
     expect(fs.existsSync(path.join(f.work, 'brain', 'brain'))).toBe(false);
   });
+  describe('the brain beyond index and wiki', () => {
+    const CORE = `module: core
+version: 1
+types:
+  doc: { kind: page, description: A page., file: exports* }
+relations:
+  about: { from: any, to: any }
+`;
+    beforeEach(() => {
+      fs.mkdirSync(path.join(brain, 'ontology'));
+      fs.writeFileSync(path.join(brain, 'ontology', 'core.yaml'), CORE);
+    });
+    it('lays the modules and the pages closest to the item', async () => {
+      const f = await prep();
+      expect(read(f.work, 'brain', 'ontology', 'core.yaml')).toBe(CORE);
+      expect(read(f.work, 'brain', 'related.md')).toContain(
+        'brain/wiki/exports.md',
+      );
+      expect(f.brain).toEqual({ ontology: true, related: true });
+    });
+    it('leaves them out for a bot that may not read the brain', async () => {
+      const f = await prep({ noBrain: true });
+      expect(fs.readdirSync(path.join(f.work, 'brain'))).toEqual([]);
+      expect(f.brain).toEqual({ ontology: false, related: false });
+    });
+    it('is not a page a report may name', async () => {
+      const f = await prep();
+      expect(fs.existsSync(path.join(f.work, 'brain', 'related.md'))).toBe(
+        true,
+      );
+      expect(f.hasPage('related.md')).toBe(false);
+      expect(f.hasPage('Related.md')).toBe(false);
+      expect(f.pageText('related.md')).toBeNull();
+      expect(f.hasPage('wiki/exports.md')).toBe(true);
+    });
+  });
   it('the repo is at origin, not at the local checkout', async () => {
     const other = path.join(path.dirname(repo), 'other');
     git(path.dirname(repo), 'clone', '-q', '-b', 'main', 'origin.git', 'other');

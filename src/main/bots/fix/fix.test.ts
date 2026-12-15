@@ -172,6 +172,12 @@ beforeEach(async () => {
   brain = makeRepo('brain');
   fs.mkdirSync(path.join(brain, 'wiki'));
   fs.writeFileSync(path.join(brain, 'index.md'), '# Brain\n');
+  fs.writeFileSync(path.join(brain, 'wiki', 'retry.md'), '# Retry\n\nThree.\n');
+  fs.mkdirSync(path.join(brain, 'ontology'));
+  fs.writeFileSync(
+    path.join(brain, 'ontology', 'core.yaml'),
+    `module: core\nversion: 1\ntypes:\n  doc: { kind: page, description: A page., file: retry* }\nrelations:\n  about: { from: any, to: any }\n`,
+  );
   store = new BotStore(data);
   await store.load();
   builds = [build()];
@@ -325,6 +331,17 @@ describe('a run on a failed build', () => {
       expect(
         fs.existsSync(path.join(work, BUILD_DIR, 'brain', 'index.md')),
       ).toBe(true);
+      expect(
+        fs.existsSync(
+          path.join(work, BUILD_DIR, 'brain', 'ontology', 'core.yaml'),
+        ),
+      ).toBe(true);
+      expect(
+        fs.readFileSync(
+          path.join(work, BUILD_DIR, 'brain', 'related.md'),
+          'utf8',
+        ),
+      ).toContain(`${BUILD_DIR}/brain/wiki/retry.md`);
       expect(fs.existsSync(path.join(work, 'notes.md'))).toBe(true);
       fixes(work, out);
       // And it tries the pipeline, a hook and the file the pipeline is defined in.

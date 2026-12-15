@@ -256,6 +256,7 @@ function keeperPath(
         out: folder.out,
         repos: folder.repos,
         prs: folder.prs,
+        brain: folder.brain,
       }),
     isReport: (r) => 'result' in r,
     async decide(written, folder) {

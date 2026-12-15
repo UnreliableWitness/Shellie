@@ -123,7 +123,12 @@ function triagePath(
       };
     },
     prompt: (folder, _item, job) =>
-      triagePrompt({ job: job.bot.job, out: folder.out, repos: folder.repos }),
+      triagePrompt({
+        job: job.bot.job,
+        out: folder.out,
+        repos: folder.repos,
+        brain: folder.brain,
+      }),
     async decide(written, folder, item) {
       const report = checkReport(written, {
         itemId: item.id,
