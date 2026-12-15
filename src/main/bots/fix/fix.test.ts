@@ -86,7 +86,11 @@ const deps = (person = 'Ada', over: Partial<FixDeps> = {}): FixDeps => {
       failedBuilds: async () => builds,
       isNewestBuild: async (_p, o) => newest.includes(o.buildId),
       failedBuildSteps: async () => [
-        { name: 'Run tests', logId: 6, issues: ['Bash exited with code 1.'] },
+        {
+          name: 'Run tests',
+          logId: 6,
+          issues: ['The retry test failed: Bash exited with code 1.'],
+        },
       ],
       buildLog: async () => [
         '2026-12-06T17:38:44.8352127Z FAIL src/upload.test.ts > retries three times',

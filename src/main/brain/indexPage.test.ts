@@ -3,7 +3,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { writeAzureConfig } from './azure/config';
-import { indexIntro, linkPath, rebuildIndex, renderIndex } from './indexPage';
+import {
+  indexIntro,
+  linkPath,
+  pageSummary,
+  pageSummaryOrEmpty,
+  rebuildIndex,
+  renderIndex,
+} from './indexPage';
 import { parsePage } from './pages';
 
 const page = (rel: string, fm: string, body = '') =>
@@ -308,5 +315,16 @@ describe('summaries after the second review', () => {
     expect(renderIndex('T', [], [p])).toContain(
       '- [A](wiki/a.md): See f and r.',
     );
+  });
+});
+
+describe('pageSummaryOrEmpty', () => {
+  it('is the summary the index shows, and empty where the index says there is none', () => {
+    const p = page('a.md', 'title: A\nsummary: "One [link](x.md)\\nline."');
+    expect(pageSummaryOrEmpty(p)).toBe('One link line.');
+    expect(pageSummary(p)).toBe('One link line.');
+    const none = page('b.md', 'title: B\nsummary: "   "');
+    expect(pageSummaryOrEmpty(none)).toBe('');
+    expect(pageSummary(none)).toBe('(no summary)');
   });
 });

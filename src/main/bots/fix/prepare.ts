@@ -12,12 +12,7 @@ import {
 import type { BotBuild } from '../../services/AdoClient';
 import type { GitClient } from '../../services/GitClient';
 import { FetchFailed, NOT_FETCHED } from '../pr/prepare';
-import {
-  firstLines,
-  NO_BRAIN_FILES,
-  placeBrain,
-  type BrainFiles,
-} from '../brainFolder';
+import { NO_BRAIN_FILES, placeBrain, type BrainFiles } from '../brainFolder';
 import { cfg, placeRepo, sha } from '../prepare';
 
 /**
@@ -66,6 +61,14 @@ const slug = (name: string) =>
 /** A log line without the time Azure Pipelines puts before it. */
 const bare = (line: string) =>
   line.replace(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z /, '');
+
+/** What describes a failed build to the list of brain pages: the pipeline, the failed steps and their issues. */
+export function buildTexts(
+  build: Pick<BotBuild, 'pipeline'>,
+  steps: FixStep[],
+): string[] {
+  return [build.pipeline, ...steps.flatMap((s) => [s.name, ...s.issues])];
+}
 
 export async function prepareFix(
   d: { git: Git },
@@ -170,7 +173,7 @@ ${o.steps
       ? await placeBrain({
           brainDir: o.brainDir,
           dest: path.join(dir, 'brain'),
-          texts: [firstLines(buildText)],
+          texts: buildTexts(o.build, o.steps),
           prefix: `${BUILD_DIR}/brain/`,
         })
       : NO_BRAIN_FILES;

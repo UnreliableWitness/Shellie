@@ -45,9 +45,14 @@ export function pageTitle(p: WikiPage): string {
   );
 }
 
-export function pageSummary(p: WikiPage): string {
+/** A page's summary (or first line) as one line, cut; '' when it has none. The Brain tab and an agent's brief use it. */
+export function pageSummaryOrEmpty(p: WikiPage): string {
   const s = oneLine(p.summary ?? p.firstLine ?? '');
-  return s ? clip(s, SUMMARY_LENGTH) : '(no summary)';
+  return s ? clip(s, SUMMARY_LENGTH) : '';
+}
+
+export function pageSummary(p: WikiPage): string {
+  return pageSummaryOrEmpty(p) || '(no summary)';
 }
 
 /** The page path as a link destination: `#`, `?`, `%`, `<` and `>` encoded, angle brackets around spaces or parens. */

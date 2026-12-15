@@ -3,6 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { brainReading, placeBrain } from './brainFolder';
+import { buildTexts } from './fix/prepare';
+import { pullRequestTexts } from './pr/prepare';
+import { workItemTexts } from './prepare';
 
 const CORE = `module: core
 version: 1
@@ -104,5 +107,46 @@ describe('brainReading', () => {
     expect(brainReading(p, { ontology: false, related: true }, false)).toBe(
       `${b} Start at \`${p}related.md\`: the pages closest to this work and what is connected to them.`,
     );
+  });
+});
+
+describe('what describes the work to the list of pages', () => {
+  const details = (title: string, description = '') => ({
+    fields: { 'System.Title': title, 'System.Description': description },
+    url: null,
+    links: [],
+    comments: [],
+  });
+
+  it('a work item: its title and its section, without the run folder heading', () => {
+    const texts = workItemTexts(details('Export stops', 'At midnight.'));
+    expect(texts[0]).toBe('Export stops');
+    expect(texts[1]).toContain('At midnight.');
+    expect(texts.join('\n')).not.toMatch(/^# Work item/m);
+  });
+
+  it('a pull request: title, description and the linked items’ titles, none of the file’s own words', () => {
+    const texts = pullRequestTexts(
+      { title: 'Retry uploads', description: 'Three tries.' },
+      [{ details: details('Uploads fail sometimes') }],
+    );
+    expect(texts).toEqual([
+      'Retry uploads',
+      'Three tries.',
+      'Uploads fail sometimes',
+    ]);
+    expect(pullRequestTexts({ title: 'T', description: '' }, [])).toEqual([
+      'T',
+      '',
+    ]);
+  });
+
+  it('a failed build: the pipeline, the failed steps and their issues', () => {
+    expect(
+      buildTexts({ pipeline: 'web-ci' }, [
+        { name: 'Run tests', issues: ['Upload retries 2, not 3'], lines: [] },
+        { name: 'Lint', issues: [], lines: ['x'] },
+      ]),
+    ).toEqual(['web-ci', 'Run tests', 'Upload retries 2, not 3', 'Lint']);
   });
 });

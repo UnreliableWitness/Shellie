@@ -2,7 +2,22 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { ontologyFiles } from '../brain/ontology/modules';
 import { relatedFor } from '../brain/ontology/related';
-import { copyMarkdown } from './prepare';
+
+/** Copies the `.md` files of `from`, folders and all, to `to`; a folder that cannot be read is skipped. */
+export async function copyMarkdown(from: string, to: string): Promise<void> {
+  const entries = await fsp
+    .readdir(from, { withFileTypes: true })
+    .catch(() => []);
+  for (const e of entries) {
+    const src = path.join(from, e.name);
+    const dest = path.join(to, e.name);
+    if (e.isDirectory()) await copyMarkdown(src, dest);
+    else if (e.isFile() && e.name.toLowerCase().endsWith('.md')) {
+      await fsp.mkdir(to, { recursive: true });
+      await fsp.copyFile(src, dest);
+    }
+  }
+}
 
 /** What of the brain a run folder holds beyond `index.md` and `wiki/`. */
 export type BrainFiles = { ontology: boolean; related: boolean };

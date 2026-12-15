@@ -6,14 +6,24 @@ import type { WorkItemDetails } from '../../../shared/types';
 import { unattendedConfig } from '../../dreams/dreamGit';
 import type { BotPr, BotPrVersion } from '../../services/AdoClient';
 import type { GitClient } from '../../services/GitClient';
-import {
-  firstLines,
-  NO_BRAIN_FILES,
-  placeBrain,
-  type BrainFiles,
-} from '../brainFolder';
+import { NO_BRAIN_FILES, placeBrain, type BrainFiles } from '../brainFolder';
 import { PR_DIFF_MAX, placeRepo, sha } from '../prepare';
 import { changedLines, inChange } from './diff';
+
+/**
+ * What describes a pull request to the list of brain pages: its title and description, and the titles of the linked
+ * work items the bot reads. Never the words of the files Shellie writes around them.
+ */
+export function pullRequestTexts(
+  pr: Pick<BotPr, 'title' | 'description'>,
+  items: { details: WorkItemDetails }[],
+): string[] {
+  return [
+    pr.title,
+    pr.description,
+    ...items.map((i) => String(i.details.fields['System.Title'] ?? '')),
+  ];
+}
 
 /**
  * What a pull request bot's agent gets to read, and where it may write:
@@ -219,7 +229,7 @@ ${
       ? await placeBrain({
           brainDir: o.brainDir,
           dest: path.join(work, 'brain'),
-          texts: [firstLines(prText)],
+          texts: pullRequestTexts(o.pr, items),
           prefix: 'brain/',
         })
       : NO_BRAIN_FILES;

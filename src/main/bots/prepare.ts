@@ -131,19 +131,12 @@ export async function placeRepo(
   );
 }
 
-export async function copyMarkdown(from: string, to: string): Promise<void> {
-  const entries = await fsp
-    .readdir(from, { withFileTypes: true })
-    .catch(() => []);
-  for (const e of entries) {
-    const src = path.join(from, e.name);
-    const dest = path.join(to, e.name);
-    if (e.isDirectory()) await copyMarkdown(src, dest);
-    else if (e.isFile() && e.name.toLowerCase().endsWith('.md')) {
-      await fsp.mkdir(to, { recursive: true });
-      await fsp.copyFile(src, dest);
-    }
-  }
+/** What describes a work item to the list of brain pages: its title and its section, without the folder's heading. */
+export function workItemTexts(item: WorkItemDetails): string[] {
+  return [
+    String(item.fields['System.Title'] ?? ''),
+    firstLines(workItemSection(item, item.url)),
+  ];
 }
 
 /** `rel` inside `base` as a real path, or null when it is not a plain relative path that stays inside. */
@@ -267,7 +260,7 @@ export async function prepareRun(
     : await placeBrain({
         brainDir: o.brainDir,
         dest: brain,
-        texts: [firstLines(itemText)],
+        texts: workItemTexts(o.item),
         prefix: 'brain/',
       });
 

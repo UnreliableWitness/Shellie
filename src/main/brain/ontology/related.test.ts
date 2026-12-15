@@ -63,6 +63,7 @@ const EXAMPLE = () => ({
       {
         id: 'a-3',
         text: 'Ask the provider for limits',
+        about: BILLING,
         status: 'open',
       },
       'a-3',
@@ -75,20 +76,29 @@ const EXAMPLE = () => ({
   ] as Edges,
   starts: [BILLING],
 });
+const INTRO_TEXT = (P: string) =>
+  `Pages carry a kind and named connections in their front matter (the block between the \`---\` lines at the top). What each kind and connection means is in \`${P}ontology/*.yaml\`. In the front matter a connection's value is a page's path from the brain's folder, written \`wiki/name.md\`; \`#id\` after it points at one record on that page. To find everything that bears on a page, search the front matter under \`${P}wiki/\` for its path in that form.`;
+const LIST_HEAD_TEXT =
+  'Found by the work\'s words, then by following the connections. Read `x → page` as "this page points at it" and `x ← page` as "that page points here". Only what the pages\' front matter records is here: a missing connection does not mean there is none. On an `also:` line the arrows are read from the page on the line above.';
 const exampleText = (P: string) => `### How the brain's pages connect
 
-Pages carry a kind and named connections in their front matter (the block between the \`---\` lines at the top). What each kind and connection means is in \`${P}ontology/*.yaml\`. A connection's value is a page's path; \`#id\` points at one record on that page. To find everything that bears on a page, search the front matter under \`${P}wiki/\` for its path.
+${INTRO_TEXT(P)}
 
 ### Closest to this work
 
-Found by the work's words, then by following the connections. Read \`x → page\` as "this page points at it" and \`x ← page\` as "that page points here". Only what the pages' front matter records is here: a missing connection does not mean there is none.
+${LIST_HEAD_TEXT}
 
 - ${P}${BILLING} (component): Billing. Takes payments and writes invoices.
   - risk r-2: text: "Rate limits of the payment provider are unknown", status: "open"
+  - about ← ${P}${MEET}#a-3 (action): text: "Ask the provider for limits", status: "open"
   - about ← ${P}${NEW} (decision): Invoices run nightly
     - also: supersedes → ${P}${OLD}
-  - about ← ${P}${MEET}#a-3 (action): text: "Ask the provider for limits", status: "open"
 `;
+/** The list lines of a text: the lines after the list's head paragraph. */
+const listOf = (t: string): string[] => {
+  const lines = t.replace(/\n$/, '').split('\n');
+  return lines.slice(lines.indexOf(LIST_HEAD_TEXT) + 2);
+};
 
 describe('relatedText', () => {
   it('writes the example exactly, with and without a prefix', () => {
@@ -215,18 +225,255 @@ describe('relatedText', () => {
       starts,
       prefix: '',
     });
-    const list = t
-      .split('\n')
-      .slice(
-        t
-          .split('\n')
-          .indexOf(
-            'Found by the work\'s words, then by following the connections. Read `x → page` as "this page points at it" and `x ← page` as "that page points here". Only what the pages\' front matter records is here: a missing connection does not mean there is none.',
-          ) + 2,
-      )
-      .filter((l) => l.trim().startsWith('- '));
+    const list = listOf(t);
     expect(list).toHaveLength(80);
-    expect(list[79]).toMatch(/^- … \d+ more lines left out$/);
+    expect(list.filter((l) => l.startsWith('- '))).toEqual(
+      starts.map((s) => `- ${s} (component): S${s.slice(7, 8)}. Body`),
+    );
+    // The last start lost 6 lines: 10 of its 16 are left, then the count.
+    const last = list.slice(
+      list.indexOf('- wiki/s-4.md (component): S4. Body') + 1,
+    );
+    expect(last).toHaveLength(11);
+    expect(last[10]).toBe('  - … 6 more lines left out');
+    expect(list.filter((l) => l.includes('more lines left out'))).toHaveLength(
+      1,
+    );
+    expect(t).not.toMatch(/^- … /m);
+  });
+
+  it('cuts from the end of the last start that still has lines, and keeps every start line', () => {
+    const ns: Nodes[string][] = [];
+    const edges: Edges = [];
+    const pages: WikiPage[] = [];
+    const starts: string[] = [];
+    for (let s = 0; s < 5; s++) {
+      const sp = `wiki/s-${s}.md`;
+      starts.push(sp);
+      ns.push(node(sp, 'component'));
+      pages.push(pg(`s-${s}`, `S${s}`));
+      for (let i = 0; i < 7; i++)
+        ns.push(
+          node(`${sp}#risks[${i}]`, 'risk', { text: `t${i}` }, `risks[${i}]`),
+        );
+      for (let i = 0; i < 8; i++) {
+        const o = `wiki/o-${s}-${i}.md`;
+        const q = `wiki/q-${s}-${i}.md`;
+        ns.push(node(o, 'meeting'), node(q, 'meeting'));
+        pages.push(pg(`o-${s}-${i}`, 'O'), pg(`q-${s}-${i}`, 'Q'));
+        edges.push(
+          { relation: 'about', from: o, to: sp },
+          { relation: 'next', from: o, to: q },
+        );
+      }
+    }
+    const list = listOf(
+      relatedText({
+        modules: true,
+        nodes: nodesOf(...ns),
+        edges,
+        pages,
+        starts,
+        prefix: '',
+      }),
+    );
+    // 5 starts of 1 + 6 records + 1 + 16 lines = 120; the last start gives up all 23, the one before 19 of 23.
+    expect(list).toHaveLength(80);
+    expect(list.filter((l) => l.startsWith('- '))).toHaveLength(5);
+    expect(list.slice(-2)).toEqual([
+      '- wiki/s-4.md (component): S4. Body',
+      '  - … 23 more lines left out',
+    ]);
+    const s3 = list.indexOf('- wiki/s-3.md (component): S3. Body');
+    expect(list.slice(s3 + 1, s3 + 7)).toEqual([
+      '  - risk: text: "t0"',
+      '  - risk: text: "t1"',
+      '  - risk: text: "t2"',
+      '  - risk: text: "t3"',
+      '  - … 19 more lines left out',
+      '- wiki/s-4.md (component): S4. Body',
+    ]);
+  });
+
+  it('shows the newest incoming connections first: by the other end, descending', () => {
+    const ns = [node('wiki/a.md', 'component')];
+    const pages = [pg('a', 'A')];
+    const edges: Edges = [
+      { relation: 'next', from: 'wiki/a.md', to: 'wiki/z.md' },
+      { relation: 'next', from: 'wiki/a.md', to: 'wiki/b.md' },
+    ];
+    for (const d of ['2026-01-02', '2026-03-04', '2026-02-03']) {
+      ns.push(node(`wiki/meeting-${d}.md`, 'meeting'));
+      pages.push(pg(`meeting-${d}`, d));
+      edges.push({
+        relation: 'about',
+        from: `wiki/meeting-${d}.md`,
+        to: 'wiki/a.md',
+      });
+    }
+    ns.push(node('wiki/z.md', 'x'), node('wiki/b.md', 'x'));
+    pages.push(pg('z', 'Z'), pg('b', 'B'));
+    const list = listOf(
+      relatedText({
+        modules: true,
+        nodes: nodesOf(...ns),
+        edges,
+        pages,
+        starts: ['wiki/a.md'],
+        prefix: '',
+      }),
+    );
+    expect(list).toEqual([
+      '- wiki/a.md (component): A. Body',
+      '  - next → wiki/z.md (x): Z',
+      '  - next → wiki/b.md (x): B',
+      '  - about ← wiki/meeting-2026-03-04.md (meeting): 2026-03-04',
+      '  - about ← wiki/meeting-2026-02-03.md (meeting): 2026-02-03',
+      '  - about ← wiki/meeting-2026-01-02.md (meeting): 2026-01-02',
+    ]);
+  });
+
+  it('prints a record’s relations as connections, not as quoted text, without the start page', () => {
+    const X = 'wiki/component-x.md';
+    const t = relatedText({
+      modules: true,
+      nodes: nodesOf(
+        node('wiki/a.md', 'component'),
+        node(
+          'wiki/a.md#gaps[0]',
+          'gap',
+          {
+            text: 'No retry',
+            missingIn: X,
+            seenIn: 'wiki/a.md',
+            ownedBy: 'architect',
+          },
+          'gaps[0]',
+        ),
+        node(X, 'component'),
+        node(
+          'wiki/m.md#a-1',
+          'action',
+          {
+            id: 'a-1',
+            about: ['wiki/a.md', X],
+            text: 'Add retries',
+          },
+          'a-1',
+        ),
+        node('wiki/m.md', 'meeting'),
+      ),
+      edges: [
+        { relation: 'missingIn', from: 'wiki/a.md#gaps[0]', to: X },
+        { relation: 'seenIn', from: 'wiki/a.md#gaps[0]', to: 'wiki/a.md' },
+        { relation: 'about', from: 'wiki/m.md#a-1', to: 'wiki/a.md' },
+        { relation: 'about', from: 'wiki/m.md#a-1', to: X },
+      ],
+      pages: [pg('a', 'A'), pg('component-x', 'X'), pg('m', 'M')],
+      starts: ['wiki/a.md'],
+      prefix: 'brain/',
+    });
+    expect(listOf(t)).toEqual([
+      '- brain/wiki/a.md (component): A. Body',
+      `  - gap: text: "No retry", missingIn → brain/${X}, ownedBy: "architect"`,
+      `  - about ← brain/wiki/m.md#a-1 (action): about → brain/${X}, text: "Add retries"`,
+    ]);
+  });
+
+  it('keeps every piece of the brain on its own line: ids, keys, types, relations and addresses', () => {
+    const H = '\n\n## Heading';
+    const A = 'wiki/a.md';
+    const R = `${A}#r-1${H}`;
+    const T = `wiki/b.md#x${H}`;
+    const t = relatedText({
+      modules: true,
+      nodes: nodesOf(
+        node(A, `component${H}`),
+        node(
+          R,
+          `risk${H}`,
+          {
+            id: `r-1${H}`,
+            [`key${H}`]: 'value',
+            [`rel${H}`]: T,
+          },
+          `r-1${H}`,
+        ),
+        node('wiki/b.md', 'page'),
+        node(T, `thing${H}`, { [`k${H}`]: `v${H}` }, `x${H}`),
+        node('wiki/c.md', `decision${H}`),
+        node('wiki/d.md', 'page'),
+      ),
+      edges: [
+        { relation: `rel${H}`, from: R, to: T },
+        { relation: `about${H}`, from: T, to: A },
+        { relation: `about${H}`, from: 'wiki/c.md', to: A },
+        { relation: `next${H}`, from: 'wiki/c.md', to: `wiki/d.md${H}` },
+      ],
+      pages: [pg('a', 'A'), pg('b', 'B'), pg('c', 'C'), pg('d', 'D')],
+      starts: [A],
+      prefix: '',
+    });
+    const lines = t.split('\n');
+    expect(lines.filter((l) => l.startsWith('#'))).toEqual([
+      "### How the brain's pages connect",
+      '### Closest to this work',
+    ]);
+    const list = listOf(t);
+    expect(list.length).toBeGreaterThanOrEqual(4);
+    for (const l of list) expect(l).toMatch(/^(- |  - |    - )\S/);
+    expect(t).toContain('## Heading');
+  });
+
+  it('cuts a key at 40, a record at 6 values, and a type, relation or address at 200', () => {
+    const data: Record<string, unknown> = { [`${'k'.repeat(60)}`]: 'v' };
+    for (let i = 0; i < 8; i++) data[`f${i}`] = `v${i}`;
+    const long = 't'.repeat(300);
+    const t = relatedText({
+      modules: true,
+      nodes: nodesOf(
+        node('wiki/a.md', long),
+        node('wiki/a.md#r', 'risk', data, 'r'),
+        node('wiki/b.md', 'page'),
+      ),
+      edges: [{ relation: long, from: 'wiki/b.md', to: 'wiki/a.md' }],
+      pages: [pg('a', 'A'), pg('b', 'B')],
+      starts: ['wiki/a.md'],
+      prefix: '',
+    });
+    const list = listOf(t);
+    expect(list[0]).toBe(`- wiki/a.md (${'t'.repeat(199)}…): A. Body`);
+    expect(list[1]).toBe(
+      `  - risk: ${'k'.repeat(39)}…: "v", f0: "v0", f1: "v1", f2: "v2", f3: "v3", f4: "v4", … 3 more`,
+    );
+    expect(list[2]).toBe(`  - ${'t'.repeat(199)}… ← wiki/b.md (page): B`);
+  });
+
+  it('an also line leaves out the connected page’s own records', () => {
+    const t = relatedText({
+      modules: true,
+      nodes: nodesOf(
+        node('wiki/a.md', 'component'),
+        node('wiki/b.md', 'component'),
+        node('wiki/b.md#m[0]', 'mapping', { text: 'x' }, 'm[0]'),
+        node('wiki/b.md#m[1]', 'mapping', { text: 'y' }, 'm[1]'),
+        node('wiki/c.md', 'decision'),
+      ),
+      edges: [
+        { relation: 'next', from: 'wiki/a.md', to: 'wiki/b.md' },
+        { relation: 'mapsTo', from: 'wiki/b.md#m[0]', to: 'wiki/b.md' },
+        { relation: 'mapsTo', from: 'wiki/b.md#m[1]', to: 'wiki/b.md' },
+        { relation: 'about', from: 'wiki/c.md', to: 'wiki/b.md' },
+      ],
+      pages: [pg('a', 'A'), pg('b', 'B'), pg('c', 'C')],
+      starts: ['wiki/a.md'],
+      prefix: '',
+    });
+    expect(listOf(t)).toEqual([
+      '- wiki/a.md (component): A. Body',
+      '  - next → wiki/b.md (component): B',
+      '    - also: about ← wiki/c.md',
+    ]);
   });
 
   it('puts a title with a line break and a link on one line, and cuts a long value at 120', () => {
@@ -369,8 +616,13 @@ relations:
     await fs.mkdir(path.join(dir, 'ontology'));
     await write('ontology/own.yaml', ': : [not yaml\n\t{');
     await write('wiki/component-billing.md', pageFile('Billing'));
-    const r = await relatedFor(dir, ['billing'], '');
-    expect(typeof r.text).toBe('string');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const r = relatedFor(dir, ['billing'], '');
+    await expect(r).resolves.toBeDefined();
+    const { text } = await r;
+    expect(typeof text).toBe('string');
+    expect(text).not.toContain("### How the brain's pages connect");
+    err.mockRestore();
   });
 
   it('a brain folder that does not exist gives nothing', async () => {

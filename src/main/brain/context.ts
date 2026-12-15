@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Brain } from '../../shared/brain';
-import { sleep } from '../async';
+import { sleep, withTimeout } from '../async';
 import type { GitClient } from '../services/GitClient';
 import type { BrainStore } from './BrainStore';
 import { withBrainGit } from './gitMutex';
@@ -51,21 +51,27 @@ export function taskWordsText(taskMd: string): string {
   return withoutContext(taskMd).split(/\r?\n/).slice(0, 200).join('\n');
 }
 
+/** How long a task's setup waits for the pages closest to the work before writing the brief without them. */
+export const RELATED_TIMEOUT_MS = 5_000;
+
 /**
  * Appends the brain's Context section to task.md, with the pages closest to the work when there are any; returns the
- * setup step's detail ("context from X", with the count of related pages). A missing task.md means no words.
+ * setup step's detail ("context from X", with the count of related pages). A missing task.md means no words; a list
+ * that is not made within `timeoutMs` is left out.
  */
 export async function appendBrainContext(
   b: { name: string; path: string },
   taskMdPath: string,
   indexMd: string,
   detail: string | null = null,
+  deps: { related?: typeof relatedFor; timeoutMs?: number } = {},
 ): Promise<string> {
+  const { related = relatedFor, timeoutMs = RELATED_TIMEOUT_MS } = deps;
   const taskMd = await fs.readFile(taskMdPath, 'utf8').catch(() => '');
-  const { text, pages } = await relatedFor(
-    b.path,
-    taskMd ? [taskWordsText(taskMd)] : [],
-    `${b.path}/`,
+  const { text, pages } = await withTimeout(
+    related(b.path, taskMd ? [taskWordsText(taskMd)] : [], `${b.path}/`),
+    timeoutMs,
+    () => ({ text: '', pages: 0 }),
   );
   await appendContext(
     taskMdPath,

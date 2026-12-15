@@ -159,6 +159,24 @@ describe('brain context', () => {
       expect(detail).toBe('context from Acme');
     });
 
+    it('writes the brief without the list when the list takes too long', async () => {
+      const file = path.join(dir, 'task.md');
+      const taskMd = '# Task\n\nFix the invoice export\n';
+      await fs.writeFile(file, taskMd);
+      const b = { name: 'Acme', path: path.join(dir, 'brain') };
+      const detail = await appendBrainContext(b, file, '- index\n', null, {
+        related: () =>
+          new Promise((r) =>
+            setTimeout(() => r({ text: '### Closest\n', pages: 1 }), 1000),
+          ),
+        timeoutMs: 20,
+      });
+      expect(await fs.readFile(file, 'utf8')).toBe(
+        taskMd + '\n' + contextSection('Acme', b.path, '- index\n'),
+      );
+      expect(detail).toBe('context from Acme');
+    });
+
     it('keeps a refresh warning as the detail, with no count', async () => {
       const file = path.join(dir, 'task.md');
       await fs.writeFile(file, '# Task\n\nFix the invoice export\n');

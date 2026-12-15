@@ -12,7 +12,7 @@ import {
   type BrainSearchHit,
 } from '../../shared/brain';
 import { citedSources, localTarget } from './check';
-import { pageOrder, pageSummary, pageTitle } from './indexPage';
+import { pageOrder, pageSummaryOrEmpty, pageTitle } from './indexPage';
 import { parsePage, readPages, splitFrontmatter, type WikiPage } from './pages';
 import { absPath } from './paths';
 import { parseSourceFrontmatter } from './sourceFile';
@@ -74,7 +74,7 @@ export async function pageRows(brainDir: string): Promise<BrainPageRow[]> {
     return {
       path: p.path,
       title: pageTitle(p),
-      summary: p.summary || p.firstLine ? pageSummary(p) : '',
+      summary: pageSummaryOrEmpty(p),
       type: pageType(p.path),
       lastUpdated: p.lastUpdated,
       confidence:
