@@ -51,7 +51,9 @@ The markdown stays the source of truth; nothing of a proposal reaches `wiki/` or
 - **Accept** (`accept.ts`, no agent): writes or extends the own module from the kept candidates (a candidate that
   would redefine a name, or a relation to kinds not kept, is left out and said), removes the proposal, commits
   `Brain: ontology accepted`, then queues `/ontology apply` batches of 15 pages, one commit each
-  (`Brain: ontology apply (n pages)`). Accept names the proposal by a hash of its file, so a newer one is never
+  (`Brain: ontology apply (n pages)`). Accept and Continue queue the first batch at once; each next batch starts at the
+  scheduler's next look, up to 15 minutes after the one before ends, so the daily token cap is checked against the
+  tokens of the batch before (the cost ledger learns of a job's tokens a little after it ends). Accept names the proposal by a hash of its file, so a newer one is never
   accepted with choices made on another. A batch the guard refused, or that the agent itself failed on, is retried one
   page at a time a day later; a page that fails alone is left unsure. A batch that failed before the agent ran, ran
   out of time, hit a usage limit or found no agent only waits a day, its pages untouched. **Dismiss** removes the proposal; **Take back** (Health, asks first) puts the module, the pages and the
@@ -176,7 +178,9 @@ build or the reviews:
   whether the guard would have had to put one back was not seen. 17 pages were tagged, 3 were left unchanged as
   nothing on them fit (account, glossary, one component), 1 was unsure (the scope page, as in the first check).
   Tokens per batch from the run log: 671,872 and 412,726. The second batch started although the first had already
-  passed the daily cap of 500,000; Add then said "877,462 of 500,000 tokens".
+  passed the daily cap of 500,000; Add then said "877,462 of 500,000 tokens". This was found here and changed: a
+  done batch no longer queues the next one itself, the scheduler's next look does, by which time the cost ledger holds
+  the batch's tokens and the cap holds the next batch back.
 - Screenshots of each step are in the session's scratch folder (not in the repository).
 
 ## Not verified
@@ -196,6 +200,9 @@ build or the reviews:
   waits for the next day unless the brain's cap is raised. The tab says the job is paused at the daily token cap.
 - A brain adopted from other tools whose pages already use `type:` or a list named like one of the core's (`actions`,
   `risks`, `questions`, `requests`) gets findings once the core module arrives with Update skills.
+- **Tagging costs a lot of tokens.** One batch of 15 pages used 671,872 tokens, and a batch of 6 used 412,726 (the
+  2026-12-15 re-check). With the default daily cap of 500,000, one batch runs per day: the batch that passes the cap
+  still finishes, and the next waits for the next day.
 - A failed tagging batch costs a day per try: Shellie tries again the next day, page by page when the pages were at
   fault, the whole batch again when they were not.
 - What a refused or stopped run wrote is kept aside in the brain's git (a stash entry each); those entries are never
@@ -228,8 +235,8 @@ build or the reviews:
 - The question limits are duplicated in the renderer; the status counts a module file that does not load as a module
   of the brain's own, the map does not.
 - The back-fill progress survives a restart only through `brain/ontology.json`; the scheduler waits a day after any
-  failed ontology job. On the machine that keeps the brain, between a restart and the next tick (up to 15 minutes) a
-  back-fill under way shows its pages as not tagged yet, with Continue.
+  failed ontology job. Between two batches, and after a restart until the next tick (up to 15 minutes), the tab shows
+  the back-fill as tagging although no job runs; after the last batch it does so until the next tick ends it.
 - A propose run that succeeds but finds nothing to add removes the waiting proposal it was asked to replace.
 - A refused tidy Take back still sends its reason, which names pages, to telemetry.
 
@@ -248,7 +255,8 @@ After the whole-branch review, before release (one commit each):
   waits for a running ontology job.
 - **The brain's own module**: a run that changes a module that had no change before is refused and the module put back.
 - **The back-fill's wait**: the map and status carry `waitingUntil`; `running` is a batch here (or, on a member's
-  machine, the flag without a wait); the tab says tagging stopped, with Continue that ends the wait.
+  machine, the flag without a wait; since the next batch waits for the scheduler, the flag without a wait on any
+  machine); the tab says tagging stopped, with Continue that ends the wait.
 - **Answers** say what they count, from the question's rule.
 - **Telemetry**: a failed `brain:ontology:*` call sends a fixed sentence (`PrivateMessageError`), never its reason.
 - **Skills and schema**: type names in camel case, relation ends always lists, no record list named like a key Shellie

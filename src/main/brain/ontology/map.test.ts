@@ -360,11 +360,33 @@ questions:
         now: NOW,
       });
 
-      it('here: only while a batch is queued or running here, not on the flag alone', async () => {
+      it('here: between two batches, on the flag, while no wait is recorded', async () => {
+        // The next batch waits for the scheduler's next look: no "not tagged yet" line in between.
         expect(
-          (await state({ core: CORE, acme: OWN }, { applyPending: false }))
-            .backfill?.running,
-        ).toBe(false);
+          (
+            await state(
+              { core: CORE, acme: OWN },
+              { applyPending: false, keptHere: true },
+            )
+          ).backfill?.running,
+        ).toBe(true);
+      });
+
+      it('here: a stopped back-fill (no flag, pages left) does not run', async () => {
+        const m = await state(
+          { core: CORE, acme: OWN },
+          {
+            record: { ...EMPTY_RECORD, offered: ['wiki/component-x.md'] },
+            applyPending: false,
+            keptHere: true,
+          },
+        );
+        expect(m.backfill).toMatchObject({
+          running: false,
+          waitingUntil: null,
+          offered: 1,
+        });
+        expect(m.backfill?.total ?? 0).toBeGreaterThan(1);
       });
 
       it('on a member’s machine: on the flag, naming the keeper, while no wait is recorded', async () => {

@@ -141,8 +141,9 @@ export async function pagesChangedByJobs(
  * The ontology's background work, its state in `brain/ontology.json` so it survives a restart and syncs to the
  * keeper. `ontologyPass` is the scheduler's: the next back-fill batch while `backfill` is set, else a proposal when
  * `shouldPropose` says so; nothing for a day after a failed or stopped job (`failedAt`). `queueBackfill` sets
- * `backfill` on any machine and queues the first batch where this machine runs the brain's automatic work;
- * `afterJob` queues the next when one is done. A batch that failed is offered again one page per job; a page that
+ * `backfill` on any machine and queues the first batch where this machine runs the brain's automatic work. A done
+ * batch does not queue the next: the scheduler's next look does, up to 15 minutes later, so the cost ledger holds the
+ * done batch's tokens and the runner's daily cap is checked against them. A batch that failed is offered again one page per job; a page that
  * failed twice, the last time alone, is left unsure. A person who stops an apply ends the back-fill. `runner` is read late: the runner is built with these hooks.
  */
 export function createOntologyPass(d: {
@@ -320,17 +321,12 @@ export function createOntologyPass(d: {
     passRunning: ontologyPending,
 
     /**
-     * After an ontology job: a failed or stopped one is recorded (the wait, a failed batch's pages); a done apply
-     * queues the back-fill's next job. Settles once recorded and queued.
+     * After an ontology job: a failed or stopped one is recorded (the wait, a failed batch's pages); settles once
+     * recorded. A done apply queues nothing: the scheduler's next `ontologyPass` queues the next batch.
      */
-    afterJob: (job: BrainJob): Promise<unknown> => {
-      if (job.kind !== 'ontology' || !ENDED.has(job.status))
-        return Promise.resolve();
-      if (job.status !== 'done') return failed(job);
-      const b = d.brains.get(job.brainId);
-      return job.target === 'apply' && runsHere(b)
-        ? next(b)
-        : Promise.resolve();
-    },
+    afterJob: (job: BrainJob): Promise<unknown> =>
+      job.kind === 'ontology' && ENDED.has(job.status) && job.status !== 'done'
+        ? failed(job)
+        : Promise.resolve(),
   };
 }

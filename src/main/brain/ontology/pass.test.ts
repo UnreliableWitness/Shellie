@@ -335,6 +335,9 @@ describe('the back-fill', () => {
       expect(j).toMatchObject({ kind: 'ontology', target: 'apply' });
       batches.push(inputOf(j));
       await end(p, j, 'done');
+      // The scheduler's next look queues the next batch.
+      expect(jobs[0]).toBe(j);
+      await p.ontologyPass('b1');
     }
     expect(batches.map((b) => b.length)).toEqual([15, 15, 1]);
     expect(batches.flat()).not.toContain(pageName(0));
@@ -350,6 +353,22 @@ describe('the back-fill', () => {
     );
     // Every page offered: the flag is cleared.
     expect(record.backfill).toBe(false);
+  });
+
+  it('a done batch queues nothing itself: the scheduler’s next look queues the next, once the cost ledger has the last one', async () => {
+    // In the app a batch used 671,872 tokens against a cap of 500,000, and the next one started at once.
+    await pages(0, 20, 'Brain: capture sources/a.md');
+    await ownModule();
+    const p = make();
+    await p.queueBackfill('b1');
+    expect(jobs).toHaveLength(1);
+    await end(p, jobs[0], 'done');
+    expect(jobs).toHaveLength(1);
+    expect((await readRecord(dir)).backfill).toBe(true);
+    await p.ontologyPass('b1');
+    expect(jobs).toHaveLength(2);
+    expect(jobs[0]).toMatchObject({ status: 'queued', target: 'apply' });
+    expect(inputOf(jobs[0])).toEqual([15, 16, 17, 18, 19].map(pageName));
   });
 
   it('a page first written after the accept is not queued; one written before is', async () => {
@@ -374,6 +393,7 @@ describe('the back-fill', () => {
     expect(jobs).toHaveLength(1);
     expect(inputOf(jobs[0])).toEqual([pageName(1), pageName(2)]);
     await end(p, jobs[0], 'done');
+    await p.ontologyPass('b1');
     // Nothing is left: the page written after the accept is never offered, and the back-fill ends.
     expect(jobs[0].status).toBe('done');
     expect((await readRecord(dir)).backfill).toBe(false);
@@ -410,6 +430,7 @@ describe('the back-fill', () => {
     const p = make();
     await p.queueBackfill('b1');
     await end(p, jobs[0], 'done');
+    await p.ontologyPass('b1');
     expect(inputOf(jobs[0])).toEqual([15, 16, 17, 18, 19].map(pageName));
     await end(p, jobs[0], 'stopped');
     const r = await readRecord(dir);
@@ -530,8 +551,9 @@ describe('the back-fill', () => {
     const q = make();
     await q.ontologyPass('b1');
     expect(inputOf(jobs[0])).toEqual([batch[0]]);
-    // It is tagged: the next page of the failed batch follows at once, alone.
+    // It is tagged: the next page of the failed batch follows at the scheduler's next look, alone.
     await end(q, jobs[0], 'done');
+    await q.ontologyPass('b1');
     expect(inputOf(jobs[0])).toEqual([batch[1]]);
     // That one fails alone: unsure and offered, never tried again.
     await end(q, jobs[0], 'failed');
@@ -545,12 +567,15 @@ describe('the back-fill', () => {
     // The rest of the failed batch, one by one, then the pages never tried, as a batch.
     for (const page of batch.slice(3)) {
       await end(q, jobs[0], 'done');
+      await q.ontologyPass('b1');
       expect(inputOf(jobs[0])).toEqual([page]);
     }
     await end(q, jobs[0], 'done');
+    await q.ontologyPass('b1');
     expect(inputOf(jobs[0])).toEqual([15, 16, 17, 18, 19].map(pageName));
     // Every page offered: the back-fill ends.
     await end(q, jobs[0], 'done');
+    await q.ontologyPass('b1');
     expect(jobs[0].status).toBe('done');
     const last = await readRecord(dir);
     expect(last.backfill).toBe(false);

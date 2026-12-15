@@ -173,10 +173,9 @@ export function backfillState(
   here: BackfillHere,
 ): { running: boolean; waitingUntil: string | null } {
   const waitingUntil = backfillWaitsUntil(r, here.now ?? Date.now());
-  const keptHere = here.keptHere ?? true;
+  // The flag, on any machine: between two batches here, the next waits for the scheduler's next look.
   return {
-    running:
-      !!here.applyPending || (!keptHere && r.backfill && waitingUntil === null),
+    running: !!here.applyPending || (r.backfill && waitingUntil === null),
     waitingUntil,
   };
 }

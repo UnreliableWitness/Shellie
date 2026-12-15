@@ -681,20 +681,28 @@ describe('brain handlers', () => {
       );
     });
 
-    it('the map says a batch is tagging only while one is queued or running here', async () => {
+    it('the map says tagging while a batch is queued or running here, or between batches on the flag', async () => {
       const v = await proposed();
       await h['brain:ontology:accept'](
         v.id,
         { vendor: 'keep' },
         await idOf(v.id),
       );
-      await fs.writeFile(
-        path.join(v.path, 'brain', 'ontology.json'),
-        JSON.stringify({ ...(await readRecord(v.path)), backfill: true }),
-      );
+      const flag = async (backfill: boolean) =>
+        fs.writeFile(
+          path.join(v.path, 'brain', 'ontology.json'),
+          JSON.stringify({ ...(await readRecord(v.path)), backfill }),
+        );
+      // Between two batches: the next waits for the scheduler's next look.
+      await flag(true);
       const m = await h['brain:ontology:map'](v.id);
-      expect(m.backfill).toMatchObject({ running: false });
+      expect(m.backfill).toMatchObject({ running: true });
       expect(m.keptHere).toBe(true);
+      // Stopped: no flag, no batch here.
+      await flag(false);
+      expect((await h['brain:ontology:map'](v.id)).backfill?.running).toBe(
+        false,
+      );
       pending = [
         {
           ...job(v.id, 'ontology', null),
