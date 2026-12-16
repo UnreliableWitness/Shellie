@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { TimeBookingSchema } from './time';
 import type { GitAuthHint } from './gitAuth';
 import { ENVIRONMENTS, type Environment } from './secrets';
+import type { StateCategory } from './tracker';
 
 export const EnvironmentSchema = z.enum(ENVIRONMENTS);
 
@@ -658,11 +659,11 @@ export type SprintRow = {
 };
 export type Sprint = { iteration: SprintIteration | null; rows: SprintRow[] };
 
-/** A state of a work item type, with ADO's color (`#rrggbb`) and state category (Proposed, InProgress, Completed, Removed...). */
+/** A state of a work item type, with its color (`#rrggbb`) and its category in Shellie's words (null when the tracker gave none we know). */
 export type WorkItemStateMeta = {
   name: string;
   color: string | null;
-  category: string | null;
+  category: StateCategory | null;
 };
 /** A work item type of the project: its color, its real ADO icon as a data URL (null when it could not be fetched) and its states. */
 export type WorkItemTypeMeta = {

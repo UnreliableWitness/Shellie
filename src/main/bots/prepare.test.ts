@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { WorkItemDetails } from '../../shared/types';
+import { toItemDetails } from '../trackers/azure/details';
 import type { BotItem } from '../services/AdoClient';
 import { GitClient } from '../services/GitClient';
 import {
@@ -13,7 +13,7 @@ import {
 } from '../test-helpers/gitRepo';
 import { PR_DIFF_MAX, prepareRun } from './prepare';
 
-const item: WorkItemDetails = {
+const item = toItemDetails({
   fields: {
     'System.Title': 'Export fails for files over 2 GB',
     'System.WorkItemType': 'Issue',
@@ -30,7 +30,7 @@ const item: WorkItemDetails = {
       html: false,
     },
   ],
-};
+});
 const recent: BotItem[] = [
   {
     id: 412,

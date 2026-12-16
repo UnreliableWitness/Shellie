@@ -54,18 +54,23 @@ async function computer(name: string, random: () => number) {
   await store.load();
   const real = new AzureDevOpsTracker(
     new AdoClient(server.url, async () => 'pat'),
+    server.url,
   );
   // Every call to Azure DevOps leaves a little later, by a different amount.
-  const tracker = new Proxy(real, {
-    get: (target, key) => {
-      const fn = target[key as keyof typeof target] as unknown;
-      if (typeof fn !== 'function') return fn;
-      return async (...args: unknown[]) => {
-        await sleep(random() * 5);
-        return (fn as (...a: unknown[]) => unknown).apply(target, args);
-      };
-    },
-  });
+  const slow = <T extends object>(part: T): T =>
+    new Proxy(part, {
+      get: (target, key) => {
+        const fn = target[key as keyof typeof target] as unknown;
+        if (typeof fn !== 'function') return fn;
+        return async (...args: unknown[]) => {
+          await sleep(random() * 5);
+          return (fn as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+  const tracker = Object.fromEntries(
+    Object.entries(real).map(([name, part]) => [name, slow(part)]),
+  ) as typeof real;
   let n = 0;
   const folder: RunFolder = {
     work: dir,

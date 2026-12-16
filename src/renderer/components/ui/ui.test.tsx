@@ -23,7 +23,7 @@ const projectTypes = () =>
         name: 'Task',
         color: '#a4880a',
         icon: 'data:image/svg+xml;base64,PHN2Zy8+',
-        states: [{ name: 'Doing', color: '#007acc', category: 'InProgress' }],
+        states: [{ name: 'Doing', color: '#007acc', category: 'doing' }],
       },
       { name: 'Issue', color: '#339947', icon: null, states: [] },
     ],

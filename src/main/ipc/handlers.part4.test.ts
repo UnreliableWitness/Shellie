@@ -57,7 +57,7 @@ describe('handlers: finish with a pull request', () => {
     });
     await hx.h['repos:setConnection'](hx.added.id, c.id);
     vi.spyOn(hx.services.git, 'remoteUrl').mockResolvedValue(remote);
-    const client = hx.services.trackers.client(c.id);
+    const client = hx.services.trackers.adoClient(c.id);
     const repositoryId = vi
       .spyOn(client, 'repositoryId')
       .mockResolvedValue('repo-1');
@@ -864,7 +864,7 @@ describe('handlers: finish with a pull request', () => {
       isDraft: false,
     });
     const taskClient = vi.spyOn(
-      hx.services.trackers.client(other.id),
+      hx.services.trackers.adoClient(other.id),
       'pullRequest',
     );
     await hx.h['tasks:prStatus'](hx.t.id, 'x1');
@@ -945,7 +945,7 @@ describe('handlers: finish with a brain', () => {
     await hx.h['repos:setConnection'](hx.added.id, c.id);
     // The work item cannot be read here, so the task's project is the connection's.
     vi.spyOn(
-      hx.services.trackers.client(c.id),
+      hx.services.trackers.adoClient(c.id),
       'workItemDetails',
     ).mockRejectedValue(new Error('offline'));
     const done = hx.setupDone();
@@ -1205,7 +1205,7 @@ describe('handlers: task-level connection', () => {
   it('refreshes the PR status through the task connection', async () => {
     const hx = await harness();
     const { t } = await linkedTask(hx);
-    const client = hx.services.trackers.client(t.connectionId!);
+    const client = hx.services.trackers.adoClient(t.connectionId!);
     const refresh = vi.spyOn(client, 'pullRequest').mockResolvedValue({
       pullRequestId: 7,
       status: 'completed',
@@ -1301,10 +1301,10 @@ describe('handlers: finish every workspace of a task', () => {
     const created: { connectionId: string; repo: string; args: unknown }[] = [];
     const clients = new Map<
       string,
-      ReturnType<typeof hx.services.trackers.client>
+      ReturnType<typeof hx.services.trackers.adoClient>
     >();
     for (const id of new Set([c.id, ...repos.map((r) => r.connectionId)])) {
-      const client = hx.services.trackers.client(id);
+      const client = hx.services.trackers.adoClient(id);
       clients.set(id, client);
       vi.spyOn(client, 'repositoryId').mockImplementation(
         async (_p, name) => `id-${name}`,

@@ -855,7 +855,7 @@ describe('handlers: dreams', () => {
       await hx.h['repos:setConnection'](hx.added.id, c.id);
       if (remote)
         vi.spyOn(hx.services.git, 'remoteUrl').mockResolvedValue(remote);
-      const client = hx.services.trackers.client(c.id);
+      const client = hx.services.trackers.adoClient(c.id);
       vi.spyOn(client, 'repositoryId').mockResolvedValue('repo-1');
       const findActive = vi
         .spyOn(client, 'findActivePullRequest')

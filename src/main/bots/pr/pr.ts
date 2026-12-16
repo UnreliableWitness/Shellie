@@ -13,9 +13,9 @@ import {
   renderPrSummary,
   type PrFinding,
 } from '../../../shared/botPr';
-import type { WorkItemDetails } from '../../../shared/types';
+import type { ItemDetails } from '../../../shared/tracker';
 import type { BotPr, BotPrVersion } from '../../services/AdoClient';
-import type { Tracker } from '../../trackers/Tracker';
+import type { ItemsPart, MarksPart, PullsPart } from '../../trackers/Tracker';
 import type { BotRun } from '../BotStore';
 import {
   ItemFailure,
@@ -63,18 +63,14 @@ export const PRS_LOOKED = 50;
 export type PrDeps = RunDeps & {
   /** Six hex characters no other claim has; random when left out. */
   claimToken?: () => string;
-  tracker: Pick<
-    Tracker,
-    | 'openPullRequests'
-    | 'pullRequestVersions'
-    | 'pullRequestWorkItems'
-    | 'prStatuses'
-    | 'addPrStatus'
-    | 'deletePrStatus'
-    | 'prThreadTexts'
-    | 'addPrThread'
-    | 'itemDetails'
-  >;
+  tracker: {
+    pulls: Pick<
+      PullsPart,
+      'open' | 'versions' | 'workItems' | 'threadTexts' | 'addThread'
+    >;
+    marks: Pick<MarksPart, 'prStatuses' | 'addPrStatus' | 'deletePrStatus'>;
+    items: Pick<ItemsPart, 'details'>;
+  };
   /** The colleague's clone of a repository of the project, by its Azure DevOps name; null when there is none. */
   clone: (repo: string) => Promise<string | null>;
   prepare: (o: {
@@ -82,7 +78,7 @@ export type PrDeps = RunDeps & {
     version: BotPrVersion;
     repoPath: string;
     reads: readonly BotRead[];
-    items: { id: number; details: WorkItemDetails }[];
+    items: { id: number; details: ItemDetails }[];
     since: { version: number; head: string | null } | null;
     signal: AbortSignal;
   }) => Promise<PrFolder>;
@@ -111,7 +107,7 @@ export async function lookPrs(
     skip: number[];
   },
 ): Promise<{ itemId: number; takeOver: boolean }[]> {
-  const open = (await d.tracker.openPullRequests(o.adoProject))
+  const open = (await d.tracker.pulls.open(o.adoProject))
     .slice(0, PRS_LOOKED)
     .reverse();
   const out: { itemId: number; takeOver: boolean }[] = [];
@@ -122,12 +118,16 @@ export async function lookPrs(
     // Left for a colleague's computer that has the repository.
     if (!clones.get(pr.repo)) continue;
     const version = latest(
-      await d.tracker.pullRequestVersions(o.adoProject, pr.repoId, pr.id),
+      await d.tracker.pulls.versions(o.adoProject, pr.repoId, pr.id),
     );
     // Opened, or pushed to, after the bot's date.
     if (!version || !(Date.parse(version.createdAt) >= Date.parse(o.bot.since)))
       continue;
-    const statuses = await d.tracker.prStatuses(o.adoProject, pr.repoId, pr.id);
+    const statuses = await d.tracker.marks.prStatuses(
+      o.adoProject,
+      pr.repoId,
+      pr.id,
+    );
     const w = { botId: o.bot.id, version: version.id };
     if (!isQuiet(version, reviewedVersions(statuses, w).length, d.now()))
       continue;
@@ -159,19 +159,19 @@ type Found = {
 
 async function find(
   d: {
-    tracker: Pick<
-      PrDeps['tracker'],
-      'openPullRequests' | 'pullRequestVersions' | 'prStatuses'
-    >;
+    tracker: {
+      pulls: Pick<PullsPart, 'open' | 'versions'>;
+      marks: Pick<MarksPart, 'prStatuses'>;
+    };
   },
   o: Pick<BotJob, 'adoProject' | 'itemId'> & { bot: Pick<BotPage, 'id'> },
 ): Promise<Found | null> {
   const id = prOfKey(o.itemId);
-  const pr = (await d.tracker.openPullRequests(o.adoProject)).find(
+  const pr = (await d.tracker.pulls.open(o.adoProject)).find(
     (p) => p.id === id,
   );
   if (!pr) return null;
-  const versions = await d.tracker.pullRequestVersions(
+  const versions = await d.tracker.pulls.versions(
     o.adoProject,
     pr.repoId,
     pr.id,
@@ -186,7 +186,7 @@ async function find(
     botId: o.bot.id,
   };
   const reviewed = reviewedVersions(
-    await d.tracker.prStatuses(o.adoProject, pr.repoId, pr.id),
+    await d.tracker.marks.prStatuses(o.adoProject, pr.repoId, pr.id),
     where,
   );
   const lastId = reviewed.at(-1);
@@ -274,16 +274,14 @@ function prPath(
         throw new SetupFailure(
           `This computer has no clone of ${f.pr.repo}, the pull request’s repository`,
         );
-      const items: { id: number; details: WorkItemDetails }[] = [];
+      const items: { id: number; details: ItemDetails }[] = [];
       if (blocks.reads.includes('work-items'))
         for (const id of (
-          await d.tracker.pullRequestWorkItems(
-            job.adoProject,
-            f.pr.repoId,
-            f.pr.id,
-          )
+          await d.tracker.pulls.workItems(job.adoProject, f.pr.repoId, f.pr.id)
         ).slice(0, 5)) {
-          const details = await d.tracker.itemDetails(id).catch(() => null);
+          const details = await d.tracker.items
+            .details({ place: job.adoProject, id })
+            .catch(() => null);
           if (details) items.push({ id, details });
         }
       try {
@@ -338,7 +336,11 @@ function prPath(
         // A later review says only what is new: what this bot said before on the pull request is left out, then three at most.
         const fresh = newFindings(
           findings,
-          await d.tracker.prThreadTexts(job.adoProject, f.pr.repoId, f.pr.id),
+          await d.tracker.pulls.threadTexts(
+            job.adoProject,
+            f.pr.repoId,
+            f.pr.id,
+          ),
           job.bot.name,
         );
         const kept = fresh.slice(0, PR_LIMITS.followUpFindings);
@@ -410,7 +412,7 @@ function prPath(
           ? 'The pull request got new commits since this try; try it again'
           : null,
       async lost(f) {
-        const state = await d.tracker
+        const state = await d.tracker.marks
           .prStatuses(f.where.adoProject, f.where.repoId, f.where.prId)
           .then((x) => prState(x, f.where, staleBefore(d)))
           .catch(() => null);
@@ -432,20 +434,20 @@ async function post(
   if (made.summary === null) return false;
   const { adoProject, repoId, prId } = f.where;
   // Asked here, after the run: a computer that lost its claim may have posted meanwhile.
-  const threads = await d.tracker.prThreadTexts(adoProject, repoId, prId);
+  const threads = await d.tracker.pulls.threadTexts(adoProject, repoId, prId);
   if (threads.some((t) => isPrSummary(t.text, bot.name, f.version.id)))
     return false;
   // The comments on lines first, the summary last: a post that broke off halfway has no summary yet, and the next
   // run adds only the comments that are missing.
   for (const x of newFindings(made.findings, threads, bot.name)) {
     const content = renderPrFinding(x.says, bot.name);
-    await d.tracker.addPrThread(adoProject, repoId, prId, {
+    await d.tracker.pulls.addThread(adoProject, repoId, prId, {
       content,
       closed: false,
       at: { file: x.file, line: x.line, version: f.version.id },
     });
   }
-  await d.tracker.addPrThread(adoProject, repoId, prId, {
+  await d.tracker.pulls.addThread(adoProject, repoId, prId, {
     content: made.summary,
     closed: true,
   });
@@ -470,27 +472,24 @@ export const tryPr = (d: PrDeps, o: BotJob): Promise<BotResult> =>
 /** Takes the bot's `failed` marks off the pull request's newest version, so it is read once more. */
 export async function forgivePr(
   d: {
-    tracker: Pick<
-      PrDeps['tracker'],
-      | 'openPullRequests'
-      | 'pullRequestVersions'
-      | 'prStatuses'
-      | 'deletePrStatus'
-    >;
+    tracker: {
+      pulls: Pick<PullsPart, 'open' | 'versions'>;
+      marks: Pick<MarksPart, 'prStatuses' | 'deletePrStatus'>;
+    };
   },
   o: { adoProject: string; itemId: number; botId: string },
 ): Promise<void> {
   const f = await find(d, { ...o, bot: { id: o.botId } });
   if (!f) return;
   const { adoProject, repoId, prId } = f.where;
-  for (const s of await d.tracker.prStatuses(adoProject, repoId, prId))
+  for (const s of await d.tracker.marks.prStatuses(adoProject, repoId, prId))
     if (
       s.genre === PR_GENRE &&
       s.name === o.botId &&
       s.version === f.version.id &&
       s.description.startsWith('failed')
     )
-      await d.tracker.deletePrStatus(adoProject, repoId, prId, s.id);
+      await d.tracker.marks.deletePrStatus(adoProject, repoId, prId, s.id);
 }
 
 /** Posts what a try produced, when the pull request still has the version it read. */

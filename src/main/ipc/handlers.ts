@@ -47,6 +47,7 @@ import {
   withLaunchProfile,
 } from '../secrets/inject';
 import { SecretStore } from '../secrets/SecretStore';
+import type { ItemDetails, ItemKey } from '../../shared/tracker';
 import { isAgentKind } from '../../shared/terminalFailure';
 import type {
   Events,
@@ -90,7 +91,6 @@ import type {
   SetupSummary,
   TaskView,
   TerminalDef,
-  WorkItemDetails,
   WorkItemRef,
   WorkItemTypeMeta,
   WorkspaceAction,
@@ -220,7 +220,6 @@ import {
   prDescription,
   prTitle,
   PR_DESCRIPTION_MAX,
-  prWebUrl,
   targetBranch,
 } from '../services/azureRepos';
 import { GitAuthError, type GitClient } from '../services/GitClient';
@@ -902,7 +901,7 @@ export function createHandlers(s: Services): Handlers {
       })),
     // Read only, unlike verifyConnection: the check never writes connections.json or broadcasts a change.
     verify: async (id) => {
-      await s.trackers.client(id).whoAmI();
+      await s.trackers.tracker(id).repos.whoAmI();
     },
     now: () => Date.now(),
     // The Azure CLI is listed only for someone with a brain that reads Azure.
@@ -931,7 +930,7 @@ export function createHandlers(s: Services): Handlers {
     new HomeService({
       file: path.join(s.usageDir, 'home.json'),
       connections: () => s.connections.list(),
-      client: (id) => s.trackers.client(id),
+      client: (id) => s.trackers.adoClient(id),
       withConnection,
       onBuilt: (snapshot, info) => {
         s.broadcast('home:updated', snapshot);
@@ -950,7 +949,7 @@ export function createHandlers(s: Services): Handlers {
   ): Promise<Connection> => {
     const c = s.connections.get(connectionId);
     const { user, uniqueName } = await withConnection(connectionId, () =>
-      s.trackers.tracker(connectionId).probe(c.project),
+      s.trackers.tracker(connectionId).repos.probe(c.project),
     );
     const updated = await s.connections.setStatus(
       connectionId,
@@ -1147,7 +1146,7 @@ export function createHandlers(s: Services): Handlers {
           for (const item of sprint.items) {
             // By the state's name: the type's metadata is not kept here.
             const category = stateCategory(null, item.state);
-            if (category === 'Completed' || category === 'Removed') continue;
+            if (category === 'done' || category === 'removed') continue;
             out.push({
               connectionId: c.connectionId,
               project: item.project ?? c.project,
@@ -1344,16 +1343,12 @@ export function createHandlers(s: Services): Handlers {
       return { as: 'pushed' };
     try {
       const { project, repo: repoName } = availability.target;
-      const client = s.trackers.tracker(connection.id);
-      const repositoryId = await client.repositoryId(project, repoName);
-      const existing = await client.findActivePullRequest(
-        project,
-        repositoryId,
-        ready.branch,
-      );
-      const raw =
+      const pulls = s.trackers.tracker(connection.id).pulls;
+      const repo = { place: project, name: repoName };
+      const existing = await pulls.findOpen(repo, ready.branch);
+      const pr =
         existing ??
-        (await client.createPullRequest(project, repositoryId, {
+        (await pulls.create(repo, {
           source: ready.branch,
           // The repo's PR target, as a dream branches from it.
           target: targetBranch(
@@ -1367,18 +1362,7 @@ export function createHandlers(s: Services): Handlers {
           isDraft: false,
         }));
       tel.event(existing ? 'pr.linked' : 'pr.created');
-      return {
-        as: 'pr',
-        pr: {
-          id: raw.pullRequestId,
-          url: prWebUrl(
-            connection.organizationUrl,
-            project,
-            repoName,
-            raw.pullRequestId,
-          ),
-        },
-      };
+      return { as: 'pr', pr: { id: pr.id, url: pr.url } };
     } catch (e) {
       console.error('[dreams] the pull request was not created', e);
       throw dreamRefusal('Could not create the pull request');
@@ -1422,6 +1406,12 @@ export function createHandlers(s: Services): Handlers {
       ? { connectionId, project }
       : null;
   };
+
+  /** The key of a task's work item: its own project is the place, else `project` (the connection's). */
+  const itemKeyOf = (task: Task, project: string): ItemKey => ({
+    place: task.workItem!.project ?? project,
+    id: Number(task.workItem!.id),
+  });
 
   /** The start settings for a task's work item: its repo's own, else those of the project the work item is in. */
   const startSettingsFor = (task: Task, repo: Repo) =>
@@ -1467,7 +1457,7 @@ export function createHandlers(s: Services): Handlers {
       const e = await withConnection(target.connectionId, () =>
         s.trackers
           .tracker(target.connectionId)
-          .itemEstimate(Number(task.workItem!.id)),
+          .items.estimate(itemKeyOf(task, target.project)),
       );
       if (e.originalEstimate === null && e.remainingWork !== null)
         await s.time.recordBaseline(
@@ -2292,15 +2282,20 @@ export function createHandlers(s: Services): Handlers {
   const workItemDetails = async (
     task: Task,
     repo: Repo,
-  ): Promise<WorkItemDetails | undefined> => {
+  ): Promise<ItemDetails | undefined> => {
     const connectionId = taskConnectionId(task, [repo]);
     if (!task.workItem || !connectionId) return undefined;
     try {
+      const connection = s.connections.get(connectionId);
       return await withTimeout(
         s.trackers
-          .tracker(s.connections.get(connectionId).id)
-          .itemDetails(Number(task.workItem.id))
-          .then((d) => (Object.keys(d.fields).length > 0 ? d : undefined)),
+          .tracker(connection.id)
+          .items.details(itemKeyOf(task, connection.project))
+          .then((d) =>
+            d.headline.length + d.texts.length + d.other.length > 0
+              ? d
+              : undefined,
+          ),
         WORK_ITEM_DETAILS_TIMEOUT_MS,
         () => undefined,
       );
@@ -2317,13 +2312,11 @@ export function createHandlers(s: Services): Handlers {
   const setupBrain = async (
     task: Task,
     repo: Repo,
-    details: WorkItemDetails | undefined,
+    details: ItemDetails | undefined,
   ): Promise<SetupPlan['brain']> => {
     const connectionId = taskConnectionId(task, [repo]);
     if (!connectionId) return undefined;
-    const learned = task.workItem
-      ? details?.fields['System.TeamProject']
-      : undefined;
+    const learned = task.workItem ? details?.place : undefined;
     if (
       typeof learned === 'string' &&
       learned &&
@@ -2676,9 +2669,9 @@ export function createHandlers(s: Services): Handlers {
             );
             const startSettings = startSettingsFor(task, repo);
             const client = s.trackers.tracker(connection.id);
-            const id = Number(task.workItem!.id);
-            const current = await client.itemForStart(id);
-            const states = await client.typeStates(
+            const key = itemKeyOf(task, connection.project);
+            const current = await client.items.forStart(key);
+            const states = await client.items.typeStates(
               connection.project,
               current.type,
             );
@@ -2690,7 +2683,7 @@ export function createHandlers(s: Services): Handlers {
                 .catch(() => null);
             const plan = planStartUpdate(current, states, startSettings, user);
             if (plan.state || plan.assignTo)
-              await client.updateItem(id, {
+              await client.items.update(key, {
                 ...(plan.state ? { state: plan.state } : {}),
                 ...(plan.assignTo ? { assignedTo: plan.assignTo } : {}),
               });
@@ -3495,13 +3488,9 @@ export function createHandlers(s: Services): Handlers {
     const connection = c.connection;
     const { project, repo: repoName } = c.availability.target;
     summary = await pushIfNeeded(task, w, summary, confirmLeak);
-    const client = s.trackers.tracker(connection.id);
-    const repositoryId = await client.repositoryId(project, repoName);
-    const existing = await client.findActivePullRequest(
-      project,
-      repositoryId,
-      w.branch,
-    );
+    const pulls = s.trackers.tracker(connection.id).pulls;
+    const repo = { place: project, name: repoName };
+    const existing = await pulls.findOpen(repo, w.branch);
     // baseRef is stored when the task starts; the branch may have been deleted or renamed on origin since.
     const onRemote = (branch: string) =>
       s.git.remoteBranchExists(w.worktreePath, 'origin', branch);
@@ -3510,7 +3499,7 @@ export function createHandlers(s: Services): Handlers {
     if (!existing && (await onRemote(c.target)) === false)
       throw new Error(targetGone(c.target));
     const create = () =>
-      client.createPullRequest(project, repositoryId, {
+      pulls.create(repo, {
         source: w.branch,
         target: c.target,
         title: prTitle(task),
@@ -3525,7 +3514,7 @@ export function createHandlers(s: Services): Handlers {
         workItemId:
           task.workItem && c.linksWorkItem ? Number(task.workItem.id) : null,
       });
-    const raw =
+    const pr =
       existing ??
       (await create().catch(async (e: unknown) => {
         if (!isBranchGone(e)) throw e;
@@ -3551,18 +3540,13 @@ export function createHandlers(s: Services): Handlers {
       existed: existing !== null,
       summary,
       ref: {
-        id: raw.pullRequestId,
-        url: prWebUrl(
-          connection.organizationUrl,
-          project,
-          repoName,
-          raw.pullRequestId,
-        ),
-        repositoryId,
+        id: pr.id,
+        url: pr.url,
+        repositoryId: pr.repositoryId,
         project,
         repo: repoName,
-        status: raw.status,
-        isDraft: raw.isDraft,
+        status: pr.status,
+        isDraft: pr.isDraft,
       },
     };
   };
@@ -3621,7 +3605,7 @@ export function createHandlers(s: Services): Handlers {
           repo: availability.target.repo,
         };
       },
-      client: (id) => s.trackers.client(id),
+      pulls: (id) => s.trackers.tracker(id).pulls,
       link: async (taskId, workspaceId, ref) => {
         await patchWorkspace(taskId, workspaceId, { pullRequest: ref });
       },
@@ -5285,7 +5269,7 @@ export function createHandlers(s: Services): Handlers {
       try {
         const raw = await s.trackers
           .tracker(connectionId)
-          .pullRequest(pr.project, pr.repositoryId, pr.id);
+          .pulls.get(pr.project, pr.repositoryId, pr.id);
         const next = { ...pr, status: raw.status, isDraft: raw.isDraft };
         await patchWorkspace(taskId, w.id, { pullRequest: next });
         return next;
@@ -5296,7 +5280,7 @@ export function createHandlers(s: Services): Handlers {
     'workItems:currentIteration': async (connectionId) => {
       const c = s.connections.get(connectionId);
       return withConnection(connectionId, () =>
-        s.trackers.tracker(connectionId).currentIteration(c.project),
+        s.trackers.tracker(connectionId).sprints.currentIteration(c.project),
       );
     },
     'workItems:search': async (connectionId, search) => {
@@ -5309,11 +5293,11 @@ export function createHandlers(s: Services): Handlers {
         const client = s.trackers.tracker(connectionId);
         const iteration =
           search.scope === 'sprint'
-            ? await client.currentIteration(c.project)
+            ? await client.sprints.currentIteration(c.project)
             : null;
         if (search.scope === 'sprint' && !iteration) return [];
-        return client.searchItems({
-          project: c.project,
+        return client.items.search({
+          place: c.project,
           scope: search.scope,
           text: search.text,
           iterationPath: iteration?.path ?? null,
@@ -5325,13 +5309,13 @@ export function createHandlers(s: Services): Handlers {
       return withConnection(connectionId, () =>
         s.trackers
           .tracker(connectionId)
-          .iteration(c.project, iterationId, team),
+          .sprints.iteration(c.project, iterationId, team),
       );
     },
     'workItems:iterations': async (connectionId) => {
       const c = s.connections.get(connectionId);
       return withConnection(connectionId, () =>
-        s.trackers.tracker(connectionId).allIterations(c.project),
+        s.trackers.tracker(connectionId).sprints.allIterations(c.project),
       );
     },
     'workItems:types': async (connectionId) => {
@@ -5340,12 +5324,12 @@ export function createHandlers(s: Services): Handlers {
       if (!hit) {
         const client = s.trackers.tracker(connectionId);
         hit = withConnection(connectionId, () =>
-          client.itemTypes(c.project),
+          client.items.types(c.project),
         ).then((types) =>
           Promise.all(
             types.map(async ({ iconUrl, ...t }) => ({
               ...t,
-              icon: iconUrl ? await client.iconDataUrl(iconUrl) : null,
+              icon: iconUrl ? await client.items.icon(iconUrl) : null,
             })),
           ),
         );
@@ -5369,7 +5353,7 @@ export function createHandlers(s: Services): Handlers {
       const n = Number(id);
       if (!Number.isInteger(n) || n < 1) return null;
       const [item] = await withConnection(connectionId, () =>
-        s.trackers.tracker(connectionId).items(c.project, [n]),
+        s.trackers.tracker(connectionId).items.list(c.project, [n]),
       );
       return item ?? null;
     },

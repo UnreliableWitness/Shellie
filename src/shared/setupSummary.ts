@@ -53,7 +53,7 @@ export function inProgressState(
   const override = start.stateOverrides[type];
   const states = types?.find((t) => t.name === type)?.states;
   if (!states) return override || 'In Progress';
-  const inProgress = states.filter((s) => s.category === 'InProgress');
+  const inProgress = states.filter((s) => s.category === 'doing');
   return (
     (override && inProgress.find((s) => s.name === override)?.name) ||
     inProgress[0]?.name ||

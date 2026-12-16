@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import type { StateCategory } from '../../shared/tracker';
 import { planStartUpdate } from './workItemStart';
 
-const states = [
-  { name: 'New', category: 'Proposed' },
-  { name: 'Approved', category: 'Proposed' },
-  { name: 'Committed', category: 'InProgress' },
-  { name: 'In Progress', category: 'InProgress' },
-  { name: 'Ready for validation', category: 'Resolved' },
-  { name: 'Done', category: 'Completed' },
+const states: { name: string; category: StateCategory }[] = [
+  { name: 'New', category: 'todo' },
+  { name: 'Approved', category: 'todo' },
+  { name: 'Committed', category: 'doing' },
+  { name: 'In Progress', category: 'doing' },
+  { name: 'Ready for validation', category: 'review' },
+  { name: 'Done', category: 'done' },
 ];
 const on = { moveToInProgress: true, assignToMe: true, stateOverrides: {} };
 const cur = (state: string, assignedTo: string | null = null) => ({
@@ -67,12 +68,44 @@ describe('planStartUpdate', () => {
     expect(planStartUpdate(cur('New'), states, on, null).assignTo).toBeNull();
   });
   it('does not move when the type has no In Progress state', () => {
-    const only = [
-      { name: 'New', category: 'Proposed' },
-      { name: 'Done', category: 'Completed' },
+    const only: typeof states = [
+      { name: 'New', category: 'todo' },
+      { name: 'Done', category: 'done' },
     ];
     expect(planStartUpdate(cur('New', 'A'), only, on, 'me').detail).toBe(
       'No In Progress state for Task',
     );
+  });
+});
+
+describe('planStartUpdate with a state in review', () => {
+  it('leaves a state in review alone', () => {
+    const plan = planStartUpdate(
+      { type: 'Bug', state: 'Resolved', assignedTo: 'me' },
+      [
+        { name: 'Resolved', category: 'review' },
+        { name: 'Active', category: 'doing' },
+      ],
+      { moveToInProgress: true, assignToMe: true, stateOverrides: {} },
+      'me',
+    );
+    expect(plan).toMatchObject({ state: null, detail: 'No change (Resolved)' });
+  });
+  it('does not take a review state as the override target', () => {
+    const plan = planStartUpdate(
+      { type: 'Bug', state: 'New', assignedTo: 'me' },
+      [
+        { name: 'New', category: 'todo' },
+        { name: 'Resolved', category: 'review' },
+        { name: 'Active', category: 'doing' },
+      ],
+      {
+        moveToInProgress: true,
+        assignToMe: false,
+        stateOverrides: { Bug: 'Resolved' },
+      },
+      null,
+    );
+    expect(plan.state).toBe('Active');
   });
 });

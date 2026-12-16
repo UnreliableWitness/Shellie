@@ -78,7 +78,7 @@ export function upNext(
           stateCategory(
             categoryOf(c.connectionId, item.type, item.state),
             item.state,
-          ) === 'Proposed' &&
+          ) === 'todo' &&
           !taskForItem(
             item,
             c.connectionId,
@@ -113,7 +113,7 @@ export function sprintTotals(
   estimateHours: number | null;
 } {
   const items = sprint.items.filter(
-    (i) => stateCategory(categoryOf(i.type, i.state), i.state) !== 'Removed',
+    (i) => stateCategory(categoryOf(i.type, i.state), i.state) !== 'removed',
   );
   const cells = sprintTime(
     items.map((item) => ({
@@ -133,8 +133,8 @@ export function sprintTotals(
   let anyEstimate = false;
   for (const i of items) {
     const c = stateCategory(categoryOf(i.type, i.state), i.state);
-    if (c === 'Proposed') todo++;
-    else if (c === 'Completed') done++;
+    if (c === 'todo') todo++;
+    else if (c === 'done') done++;
     else doing++;
     const cell = cells.get(i.id);
     spent += cell?.spentSeconds ?? 0;

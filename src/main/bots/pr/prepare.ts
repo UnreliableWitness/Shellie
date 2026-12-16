@@ -2,7 +2,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { BotRead } from '../../../shared/bots';
 import { workItemSection } from '../../../shared/naming';
-import type { WorkItemDetails } from '../../../shared/types';
+import type { ItemDetails } from '../../../shared/tracker';
 import { unattendedConfig } from '../../dreams/dreamGit';
 import type { BotPr, BotPrVersion } from '../../services/AdoClient';
 import type { GitClient } from '../../services/GitClient';
@@ -16,13 +16,9 @@ import { changedLines, inChange } from './diff';
  */
 export function pullRequestTexts(
   pr: Pick<BotPr, 'title' | 'description'>,
-  items: { details: WorkItemDetails }[],
+  items: { details: ItemDetails }[],
 ): string[] {
-  return [
-    pr.title,
-    pr.description,
-    ...items.map((i) => String(i.details.fields['System.Title'] ?? '')),
-  ];
+  return [pr.title, pr.description, ...items.map((i) => i.details.title)];
 }
 
 /**
@@ -78,7 +74,7 @@ export async function preparePr(
     brainDir: string | null;
     reads: readonly BotRead[];
     /** The work items the pull request is linked to. */
-    items: { id: number; details: WorkItemDetails }[];
+    items: { id: number; details: ItemDetails }[];
     /** The version the bot read last, and its head: what changed since goes in `since.diff`. */
     since?: { version: number; head: string | null } | null;
     /**

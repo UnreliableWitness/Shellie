@@ -855,7 +855,7 @@ describe('handlers: sprint, types and live work items', () => {
         name: 'Task',
         color: '#a4880a',
         icon: `data:image/svg+xml;base64,${Buffer.from('<svg/>').toString('base64')}`,
-        states: [{ name: 'Done', color: '#339933', category: 'Completed' }],
+        states: [{ name: 'Done', color: '#339933', category: 'done' }],
       },
     ]);
     // The icon came from under the organization itself, so it carried the PAT.
@@ -1410,7 +1410,7 @@ describe('handlers: work item on start', () => {
     });
     await hx.connections.setStatus(c.id, 'ok', 'Dries Hoebeke', 'me@x.com');
     await hx.h['repos:setConnection'](hx.added.id, c.id);
-    const client = hx.services.trackers.client(c.id);
+    const client = hx.services.trackers.adoClient(c.id);
     vi.spyOn(client, 'workItemForStart').mockResolvedValue({
       type: 'Task',
       state: 'To Do',

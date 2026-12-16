@@ -16,11 +16,7 @@ import type { OpenCodeReader } from '../budget/openCode';
 import type { OpencodeModelList } from '../dreams/models';
 import type { BotRuns } from '../ledger/attribute';
 import type { Platform } from '../platform/Platform';
-import {
-  parseAzureReposRemote,
-  prWebUrl,
-  targetBranch,
-} from '../services/azureRepos';
+import { parseAzureReposRemote, targetBranch } from '../services/azureRepos';
 import type { GitClient } from '../services/GitClient';
 import type { runWithInput } from '../services/prSummary';
 import type { Tracker } from '../trackers/Tracker';
@@ -300,8 +296,7 @@ export async function startBots(d: StartBotsDeps): Promise<
       // What the run reported itself (Claude Code does, when it ends); else OpenCode's database, by the minutes.
       usage: (since, until) =>
         reportedUse ?? limit.between(project, since, until),
-      workItemUrl: (id) =>
-        `${conn.organizationUrl}/${encodeURIComponent(conn.project)}/_workitems/edit/${id}`,
+      workItemUrl: (id) => t.items.link({ place: conn.project, id }),
       wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       random: Math.random,
       now: Date.now,
@@ -582,8 +577,6 @@ export async function startBots(d: StartBotsDeps): Promise<
         tracker: t,
         store: d.store,
         clone: cloneOf(project),
-        prUrl: (repo: string, id: number) =>
-          prWebUrl(conn.organizationUrl, conn.project, repo, id),
       };
       const about = { project, adoProject: conn.project, runId };
       return what === 'push'

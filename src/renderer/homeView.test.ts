@@ -122,8 +122,8 @@ describe('upNext', () => {
   });
   it('uses the type metadata category', () => {
     const s = snap([hi('1', 'Approved by PO')]);
-    expect(upNext(s, [], repos, () => 'Proposed')).toHaveLength(1);
-    expect(upNext(s, [], repos, () => 'InProgress')).toHaveLength(0);
+    expect(upNext(s, [], repos, () => 'todo')).toHaveLength(1);
+    expect(upNext(s, [], repos, () => 'doing')).toHaveLength(0);
   });
 });
 

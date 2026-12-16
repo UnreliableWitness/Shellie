@@ -4,7 +4,7 @@ import type {
   RawPrDetail,
   RawPrStatus,
   RawPrThread,
-} from '../services/AdoClient';
+} from '../../services/AdoClient';
 import { pickPr, toPrPulse } from './prPulse';
 
 const pr = (o: Partial<RawPrDetail> = {}): RawPrDetail => ({

@@ -129,7 +129,7 @@ export function StartSettingsRows({
               >
                 <option value="">Default</option>
                 {t.states
-                  .filter((s) => s.category === 'InProgress')
+                  .filter((s) => s.category === 'doing')
                   .map((s) => (
                     <option key={s.name} value={s.name}>
                       {s.name}

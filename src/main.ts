@@ -1705,7 +1705,7 @@ async function boot(): Promise<void> {
       botMemberCache(connectionId, async () => {
         const conn = connections.list().find((c) => c.id === connectionId);
         if (!conn) throw new Error('The project is not in Shellie any more');
-        return botTrackers.tracker(connectionId).teamMemberIds(conn.project);
+        return botTrackers.tracker(connectionId).repos.memberIds(conn.project);
       });
     const botUse = botLimit({
       reader: openCodeSessions,

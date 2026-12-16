@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readyBot, BOT_KINDS, type BotPage } from '../../shared/bots';
 import type { BotPr, BotPrStatus } from '../services/AdoClient';
 import { PRS_READ, readTeamWeek, REPOS_READ } from './teamWeek';
+import { inParts } from '../test-helpers/trackerParts';
 
 const NOW = Date.parse('2026-12-07T12:00:00Z');
 const DAY = 24 * 60 * 60_000;
@@ -55,11 +56,11 @@ const status = (over: Partial<BotPrStatus>): BotPrStatus => ({
 const fake = (over: Record<string, unknown> = {}) => {
   const asked: string[] = [];
   const t = {
-    openPullRequests: async () => {
+    open: async () => {
       asked.push('open');
       return [pr(12), pr(14, { source: 'bot/ci-fix-31', author: 'Dries' })];
     },
-    closedPullRequests: async () => {
+    closed: async () => {
       asked.push('closed');
       return [pr(9, { closedAt: iso(3) })];
     },
@@ -79,7 +80,7 @@ const fake = (over: Record<string, unknown> = {}) => {
           ]
         : [];
     },
-    repositories: async () => {
+    'repos.list': async () => {
       asked.push('repos');
       return [{ id: 'r1', name: 'api', remoteUrl: '', defaultBranch: 'main' }];
     },
@@ -124,7 +125,7 @@ const fake = (over: Record<string, unknown> = {}) => {
     },
     ...over,
   };
-  return { t: t as never, asked };
+  return { t: inParts(t) as never, asked };
 };
 
 describe('what the bots did on every computer this week', () => {
@@ -199,8 +200,8 @@ describe('what the bots did on every computer this week', () => {
     }));
     const refs: string[] = [];
     const { t, asked } = fake({
-      openPullRequests: async () => many,
-      repositories: async () => repos,
+      open: async () => many,
+      'repos.list': async () => repos,
       refsWithCreator: async (_p: string, repo: string) => {
         refs.push(repo);
         return [];
@@ -251,7 +252,7 @@ describe('what the bots did on every computer this week', () => {
       'failed builds',
     ]);
     const down = fake({
-      openPullRequests: async () => {
+      open: async () => {
         throw new Error('offline');
       },
       markedItems: async () => {

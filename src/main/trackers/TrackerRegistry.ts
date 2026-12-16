@@ -13,7 +13,8 @@ export class TrackerRegistry {
     private readonly fetchImpl: typeof fetch = fetch,
   ) {}
 
-  client(connectionId: string): AdoClient {
+  /** Home only, until the sprints part is neutral (step 3). */
+  adoClient(connectionId: string): AdoClient {
     const hit = this.clients.get(connectionId);
     if (hit) return hit;
     const c = this.connections.get(connectionId);
@@ -32,7 +33,10 @@ export class TrackerRegistry {
     if (this.connections.get(connectionId).provider === 'github') {
       throw new Error('GitHub connections are not supported yet');
     }
-    const tracker = new AzureDevOpsTracker(this.client(connectionId));
+    const tracker = new AzureDevOpsTracker(
+      this.adoClient(connectionId),
+      this.connections.get(connectionId).organizationUrl,
+    );
     this.trackers.set(connectionId, tracker);
     return tracker;
   }

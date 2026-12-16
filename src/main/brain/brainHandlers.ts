@@ -44,7 +44,7 @@ import { taskConnectionId } from '../../shared/workspaces';
 import { listDocs, readAsset, readDoc } from '../docs/worktreeFiles';
 import { pathExists } from '../fsRetry';
 import type { GitClient } from '../services/GitClient';
-import type { Tracker } from '../trackers/Tracker';
+import type { WikiPart } from '../trackers/Tracker';
 import type { BrainJobRunner } from './jobs';
 import type { BrainHomeStore } from './share/BrainHomeStore';
 import type { RepoSignInDeps } from './share/repoSignIn';
@@ -290,7 +290,9 @@ export type BrainHandlerDeps = {
   /** The brain's Claude terminal (main); absent in tests that do not open one. */
   terminals?: Pick<ReturnType<typeof createBrainTerminals>, 'open' | 'kill'>;
   mirrorAuth: (connectionId: string, gitUrl: string) => MirrorAuth;
-  tracker: (connectionId: string) => Pick<Tracker, 'wikis' | 'wikiPages'>;
+  tracker: (connectionId: string) => {
+    wiki: Pick<WikiPart, 'wikis' | 'wikiPages'>;
+  };
   connections: {
     get(id: string): Pick<Connection, 'organizationUrl' | 'project' | 'user'>;
     list(): Pick<Connection, 'id' | 'organizationUrl' | 'project' | 'user'>[];
@@ -843,7 +845,7 @@ export function createBrainHandlers(
     if (!wiki) return { ok: false, message: 'This brain has no wiki' };
     try {
       const root = await rootGitItemPath(wiki, () =>
-        d.tracker(b.connectionId).wikiPages(b.project, wiki.wikiId),
+        d.tracker(b.connectionId).wiki.wikiPages(b.project, wiki.wikiId),
       );
       if (!root.ok) return root;
       const org = d.connections.get(b.connectionId).organizationUrl;
@@ -1048,9 +1050,9 @@ export function createBrainHandlers(
     'brain:delete': (id, deleteFolder) => deleteBrain(id, deleteFolder),
     'brain:pickFolder': () => d.pickFolder(),
     'brain:wikis': (connectionId, project) =>
-      d.tracker(connectionId).wikis(project),
+      d.tracker(connectionId).wiki.wikis(project),
     'brain:wikiPages': (connectionId, project, wikiId) =>
-      d.tracker(connectionId).wikiPages(project, wikiId),
+      d.tracker(connectionId).wiki.wikiPages(project, wikiId),
     'brain:addFiles': async (id, files, model) => {
       const b = live(id);
       const capture = captureWith(model);
