@@ -103,8 +103,8 @@ No brain template changed: no skills version bump.
 
 ## Known gaps
 
-- **An old Claude Code without `--plugin-dir` would not start a task's tab** for a brain with read access. The flag
-  is in every version of the last year; nothing checks the version.
+- **An old Claude Code without `--plugin-dir` would not start a task's tab** for a brain with read access. Nothing
+  checks the version, and which version first had the flag was not looked up (2.1.346 was used here).
 - The count reads Claude Code sessions only: not OpenCode, not Copilot. On the Brain tab it is read when the tab
   opens and not kept up to date while it shows.
 - A question to the brain agent that Claude Code runs in the background counts, but the characters of its answer do
