@@ -53,6 +53,7 @@ import type {
   DreamView,
   DreamWait,
 } from './dreams';
+import type { BotText } from './botAsk';
 import type { BotsSettings } from './bots';
 import type {
   BotPick,
@@ -1288,6 +1289,14 @@ export type Channels = {
   'bot:askStop': { args: [connectionId: string]; result: void };
   'bot:askUndo': { args: [connectionId: string, botId: string]; result: void };
   'bot:askRedo': { args: [connectionId: string, botId: string]; result: void };
+  /**
+   * Keeps what a person changed by hand on a bot's form as the bot's draft on this computer, like an ask's change.
+   * Only for a bot made of blocks (also the one being made, `NEW_BOT`).
+   */
+  'bot:draftEdit': {
+    args: [connectionId: string, botId: string, text: BotText];
+    result: void;
+  };
   /** Writes the draft to the bot's page in the brain: the team has it from then on. */
   'bot:draftSave': {
     args: [connectionId: string, botId: string];

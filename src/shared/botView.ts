@@ -328,5 +328,6 @@ export const BOT_REFUSALS = {
   notStarted: 'Bots have not started yet; try again in a moment',
   asking: 'An ask is already being worked on',
   noDraft: 'There is no draft',
+  fixed: 'What this bot is made of is fixed; only its name and job can change',
   changed: 'The bot changed since you read it. Read it again and tick.',
 } as const;
