@@ -66,7 +66,7 @@ function asks(over: Partial<BrainAsksDeps> = {}) {
     rulePatterns: async () => ({ edit: [], bash: [] }),
     snapshot: async () => 'same',
     // Nothing is given unless a test says so: the brain folders here are not on disk.
-    given: async () => ({ text: '', files: [] }),
+    given: async () => '',
     ...over,
   });
 }
@@ -620,67 +620,45 @@ describe('BrainAsks run log', () => {
 });
 
 describe('BrainAsks and what a question is given', () => {
-  const page = {
-    text: 'Shellie already read these files.\n\n<brain-file path="wiki/a.md">\nA\n</brain-file>',
-    files: ['index.md', 'wiki/a.md'],
-  };
+  const given =
+    'Shellie already read index.md.\n\n<brain-file path="index.md">\n# Acme\n</brain-file>';
 
-  it('puts the given files after the question and shows them as read', async () => {
-    const seen: ReadonlySet<string>[] = [];
+  it("puts the index after a conversation's first question and shows it as read", async () => {
     const out = await asks({
-      given: async (dir, q, skip) => {
+      given: async (dir) => {
         expect(dir).toBe('/brains/b1');
-        expect(q).toBe('Why?');
-        seen.push(skip);
-        return page;
+        return given;
       },
     }).ask('t1', 'b1', 'Why?', null);
-    expect(calls[0].input).toBe(`/ask Why?\n\n${page.text}`);
-    expect([...seen[0]]).toEqual([]);
-    expect(out.ok && out.answer.steps.slice(0, 2)).toEqual([
-      { kind: 'read', label: 'index.md' },
-      { kind: 'read', label: 'wiki/a.md' },
-    ]);
-    expect(out.ok && out.answer.pagesRead).toBe(2);
+    expect(calls[0].input).toBe(`/ask Why?\n\n${given}`);
+    expect(out.ok && out.answer.steps[0]).toEqual({
+      kind: 'read',
+      label: 'index.md',
+    });
   });
 
   it('gives OpenCode the same text in its plain message', async () => {
     run = async () => opencodeOut('ok', 'ses_1');
-    await asks({ agent: () => 'opencode', given: async () => page }).ask(
+    await asks({ agent: () => 'opencode', given: async () => given }).ask(
       't1',
       'b1',
       'Why?',
       null,
     );
     expect(calls[0].input).toBe(
-      `Load the ask skill and answer from this brain, reading only: Why?\n\n${page.text}`,
+      `Load the ask skill and answer from this brain, reading only: Why?\n\n${given}`,
     );
   });
 
-  it('does not give a follow-up what its conversation already has', async () => {
-    const seen: string[][] = [];
-    const a = asks({
-      given: async (_dir, _q, skip) => {
-        seen.push([...skip]);
-        return seen.length === 1 ? page : { text: '', files: [] };
-      },
-    });
-    run = async () => claudeOut('ok', 's1');
-    await a.ask('t1', 'b1', 'Why?', null);
-    await a.ask('t1', 'b1', 'And then?', 's1');
-    expect(seen[1]).toEqual(['index.md', 'wiki/a.md']);
-    // Nothing new to give: the follow-up is the question alone.
-    expect(calls[1].input).toBe('/ask And then?');
-  });
-
-  it('gives a conversation it knows nothing of no index: it read that itself', async () => {
-    const seen: string[][] = [];
+  it('gives a follow-up nothing: its conversation has the index', async () => {
+    let asked = 0;
     await asks({
-      given: async (_dir, _q, skip) => {
-        seen.push([...skip]);
-        return { text: '', files: [] };
+      given: async () => {
+        asked++;
+        return given;
       },
-    }).ask('t1', 'b1', 'And then?', 'from-before-a-restart');
-    expect(seen[0]).toEqual(['index.md']);
+    }).ask('t1', 'b1', 'And then?', 's1');
+    expect(asked).toBe(0);
+    expect(calls[0].input).toBe('/ask And then?');
   });
 });
