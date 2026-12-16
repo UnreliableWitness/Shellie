@@ -100,7 +100,13 @@ describe('buildOntologyMap', () => {
     ]);
     expect(by('finding')).toMatchObject({ count: 2, pages: 1, missing: 1 });
     expect(by('finding')?.inside).toEqual([
-      { page: 'wiki/meeting-a.md', title: 'Kickoff', count: 2, missing: 1 },
+      {
+        page: 'wiki/meeting-a.md',
+        title: 'Kickoff',
+        count: 2,
+        missing: 1,
+        issues: ['"foundIn" is required for "finding" and missing.'],
+      },
     ]);
   });
 
@@ -498,6 +504,38 @@ questions:
   });
 });
 
+describe('the map as text', () => {
+  it('gives each kind its sentences, each page what does not fit, and every relation as a sentence', async () => {
+    const m = await build(PAGES());
+    const by = (n: string) => m.kinds.find((k) => k.name === n)!;
+    expect(by('component').sentences).toBe(
+      [
+        'A component is a page, in files named component-*.',
+        '  A component.',
+        '  At least one thing covers it.',
+      ].join('\n'),
+    );
+    expect(by('component').used).toBe(true);
+    expect(
+      by('component').inside.find((p) => p.page === 'wiki/component-y.md')
+        ?.issues,
+    ).toEqual(['Nothing points at it with "covers", which "component" needs.']);
+    expect(
+      by('finding').inside.find((p) => p.page === 'wiki/meeting-a.md')?.issues,
+    ).toEqual(['"foundIn" is required for "finding" and missing.']);
+    expect(m.relations).toContainEqual({
+      name: 'covers',
+      sentence: 'A meeting covers any number of components.',
+      own: true,
+    });
+    expect(m.relations).toContainEqual({
+      name: 'about',
+      sentence: 'Anything is about any number of things.',
+      own: false,
+    });
+  });
+});
+
 describe('ontologyMapOf', () => {
   it('builds from what loads when a module is broken', async () => {
     await fs.writeFile(path.join(dir, 'ontology', 'core.yaml'), CORE);
@@ -515,6 +553,7 @@ describe('ontologyMapOf', () => {
     await fs.rm(path.join(dir, 'ontology'), { recursive: true });
     expect(await ontologyMapOf(dir)).toEqual({
       kinds: [],
+      relations: [],
       lines: [],
       questions: [],
       proposal: null,

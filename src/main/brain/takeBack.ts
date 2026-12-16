@@ -4,6 +4,7 @@ import {
   isOntologyApply,
   jobSubject,
   ONTOLOGY_ACCEPTED_MESSAGE,
+  ONTOLOGY_EDITED_MESSAGE,
   ONTOLOGY_ASKED_AGAIN_MESSAGE,
   ONTOLOGY_DISMISSED_MESSAGE,
   ONTOLOGY_PREFIX,
@@ -193,7 +194,7 @@ async function acceptToTakeBack(
       'log',
       '--format=%H%x01%s',
       '-E',
-      '--grep=^Brain: ontology (accepted|taken back)$',
+      '--grep=^Brain: ontology (accepted|edited|taken back)$',
     ])
     .catch(() => '');
   let answered = 0;
@@ -201,7 +202,10 @@ async function acceptToTakeBack(
     const [commit, subject] = line.split('\u0001');
     // --grep also matches a body line: the subject decides.
     if (subject === ONTOLOGY_TAKEN_BACK_MESSAGE) answered++;
-    else if (subject === ONTOLOGY_ACCEPTED_MESSAGE) {
+    else if (
+      subject === ONTOLOGY_ACCEPTED_MESSAGE ||
+      subject === ONTOLOGY_EDITED_MESSAGE
+    ) {
       if (answered === 0) return commit;
       answered--;
     }
@@ -270,6 +274,7 @@ export function takeBackOntology(
       const changed = files.map((f) => f.trim()).filter(Boolean);
       if (
         subject === ONTOLOGY_ACCEPTED_MESSAGE ||
+        subject === ONTOLOGY_EDITED_MESSAGE ||
         subject === ONTOLOGY_TAKEN_BACK_MESSAGE ||
         isOntologyApply(subject)
       )

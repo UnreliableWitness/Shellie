@@ -25,6 +25,8 @@ export function kind(
     issues: [],
     examples: [],
     sameAs: null,
+    sentences: `A ${name} is a page.`,
+    used: true,
     ...over,
   };
 }

@@ -13,9 +13,18 @@ import type {
   OntologyQuestion,
   OntologyStatus,
 } from '../../../shared/brainOntologyMap';
+import {
+  kindSentences,
+  ontologyOf,
+  relationLine,
+} from '../../../shared/ontologySentences';
 import { readPages, type WikiPage } from '../pages';
-import { loadOntology, ontologyFiles } from './modules';
-import { EMPTY_RECORD, type ProposalRead } from './proposal';
+import { loadOntology, ontologyFiles, type OntologyProblem } from './modules';
+import {
+  EMPTY_RECORD,
+  moduleFromProposal,
+  type ProposalRead,
+} from './proposal';
 import { validateOntology, type OntologyCheck } from './validate';
 
 const MAX_ISSUES = 3;
@@ -72,10 +81,25 @@ function existingKind(
       title: pages.get(page)?.title ?? fileName(page),
       count: n.count,
       missing: n.missing,
+      issues: [
+        ...new Set(
+          check.issues
+            .filter(
+              (i) =>
+                i.page === page &&
+                check.nodes[
+                  i.record === null ? i.page : `${i.page}#${i.record}`
+                ]?.type === name,
+            )
+            .map((i) => i.detail),
+        ),
+      ],
     })),
     issues: (check.kindIssues[name] ?? []).slice(0, MAX_ISSUES),
     examples: [],
     sameAs: null,
+    sentences: kindSentences(t, o),
+    used: (c?.count ?? 0) > 0,
   };
 }
 
@@ -86,6 +110,23 @@ function proposed(
   const candidates = p.candidates.filter(
     (c) => !Object.hasOwn(o.types, c.name),
   );
+  // The candidates as they would be written, all kept, so each can be read as its sentences.
+  let would: Ontology | null = null;
+  try {
+    const { module } = moduleFromProposal(
+      p,
+      Object.fromEntries(candidates.map((c) => [c.name, 'keep' as const])),
+      'proposal',
+      null,
+      {
+        types: new Set(Object.keys(o.types)),
+        relations: new Set(Object.keys(o.relations)),
+      },
+    );
+    would = ontologyOf([module], o);
+  } catch {
+    would = null;
+  }
   const kinds = candidates.map((c): OntologyKind => ({
     name: c.name,
     kind: c.kind,
@@ -101,6 +142,11 @@ function proposed(
     issues: [],
     examples: c.examples,
     sameAs: c.sameAs,
+    sentences:
+      would && Object.hasOwn(would.types, c.name)
+        ? kindSentences(would.types[c.name], would)
+        : c.description,
+    used: true,
   }));
   const known = new Set([...Object.keys(o.types), ...kinds.map((k) => k.name)]);
   const lines: OntologyLine[] = [];
@@ -245,6 +291,11 @@ export function buildOntologyMap(
   });
   return {
     kinds: shown,
+    relations: Object.values(o.relations).map((r) => ({
+      name: r.name,
+      sentence: relationLine(r),
+      own: r.module !== 'core',
+    })),
     lines,
     questions,
     proposal: proposal
@@ -292,6 +343,8 @@ const NOTHING_READ: MapState = {
 export async function ontologyMapOf(
   brainDir: string,
   state: MapState = NOTHING_READ,
+  /** An ontology to draw in place of the one on disk: a draft a person is writing. */
+  draft?: { ontology: Ontology; problems: OntologyProblem[] },
 ): Promise<OntologyMap> {
   const decided: Decided = {
     ...state,
@@ -302,7 +355,7 @@ export async function ontologyMapOf(
   const proposal =
     state.proposal.status === 'ok' ? state.proposal.proposal : null;
   try {
-    const { ontology, problems } = await loadOntology(brainDir);
+    const { ontology, problems } = draft ?? (await loadOntology(brainDir));
     const pages = await readPages(brainDir);
     return buildOntologyMap(
       ontology,

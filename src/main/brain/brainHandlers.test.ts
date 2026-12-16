@@ -277,6 +277,7 @@ describe('brain handlers', () => {
       await fs.rm(path.join(v.path, 'ontology'), { recursive: true });
       expect(await h['brain:ontology:map'](v.id)).toEqual({
         kinds: [],
+        relations: [],
         lines: [],
         questions: [],
         proposal: null,
