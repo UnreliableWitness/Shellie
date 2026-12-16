@@ -28,6 +28,7 @@ import {
   tryPr,
   type PrDeps,
 } from './pr';
+import { toItemDetails } from '../../trackers/azure/details';
 import { preparePr } from './prepare';
 import { checkPrReport } from './report';
 
@@ -112,12 +113,13 @@ const deps = (person = 'Ada', over: Partial<PrDeps> = {}): PrDeps => {
         },
       },
       items: {
-        itemDetails: async (id) => ({
-          url: `https://ado.example/items/${id}`,
-          fields: { 'System.Title': 'Uploads fail sometimes' },
-          links: [],
-          comments: [],
-        }),
+        itemDetails: async (id) =>
+          toItemDetails({
+            url: `https://ado.example/items/${id}`,
+            fields: { 'System.Title': 'Uploads fail sometimes' },
+            links: [],
+            comments: [],
+          }),
       },
       marks: {
         prStatuses: async () => statuses.map((s) => ({ ...s })),

@@ -7,7 +7,7 @@ import {
   type BotRisk,
   type BotSize,
 } from '../../shared/botTags';
-import type { WorkItemDetails } from '../../shared/types';
+import type { ItemDetails } from '../../shared/tracker';
 import type { BotItem } from '../services/AdoClient';
 import type { ItemsPart, MarksPart } from '../trackers/Tracker';
 import type { RunFolder } from './prepare';
@@ -58,7 +58,7 @@ export type TriageDeps = RunDeps & {
   };
   /** Makes the run folder for the item (bound to the project's brain and repos). */
   prepare: (o: {
-    item: WorkItemDetails;
+    item: ItemDetails;
     itemId: number;
     recent: BotItem[];
     signal: AbortSignal;

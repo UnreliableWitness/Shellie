@@ -47,6 +47,7 @@ import {
   withLaunchProfile,
 } from '../secrets/inject';
 import { SecretStore } from '../secrets/SecretStore';
+import type { ItemDetails } from '../../shared/tracker';
 import { isAgentKind } from '../../shared/terminalFailure';
 import type {
   Events,
@@ -90,7 +91,6 @@ import type {
   SetupSummary,
   TaskView,
   TerminalDef,
-  WorkItemDetails,
   WorkItemRef,
   WorkItemTypeMeta,
   WorkspaceAction,
@@ -2292,7 +2292,7 @@ export function createHandlers(s: Services): Handlers {
   const workItemDetails = async (
     task: Task,
     repo: Repo,
-  ): Promise<WorkItemDetails | undefined> => {
+  ): Promise<ItemDetails | undefined> => {
     const connectionId = taskConnectionId(task, [repo]);
     if (!task.workItem || !connectionId) return undefined;
     try {
@@ -2300,7 +2300,11 @@ export function createHandlers(s: Services): Handlers {
         s.trackers
           .tracker(s.connections.get(connectionId).id)
           .items.itemDetails(Number(task.workItem.id))
-          .then((d) => (Object.keys(d.fields).length > 0 ? d : undefined)),
+          .then((d) =>
+            d.headline.length + d.texts.length + d.other.length > 0
+              ? d
+              : undefined,
+          ),
         WORK_ITEM_DETAILS_TIMEOUT_MS,
         () => undefined,
       );
@@ -2317,13 +2321,11 @@ export function createHandlers(s: Services): Handlers {
   const setupBrain = async (
     task: Task,
     repo: Repo,
-    details: WorkItemDetails | undefined,
+    details: ItemDetails | undefined,
   ): Promise<SetupPlan['brain']> => {
     const connectionId = taskConnectionId(task, [repo]);
     if (!connectionId) return undefined;
-    const learned = task.workItem
-      ? details?.fields['System.TeamProject']
-      : undefined;
+    const learned = task.workItem ? details?.place : undefined;
     if (
       typeof learned === 'string' &&
       learned &&

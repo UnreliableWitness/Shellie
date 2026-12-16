@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { brainReading, placeBrain } from './brainFolder';
+import { toItemDetails } from '../trackers/azure/details';
 import { buildTexts } from './fix/prepare';
 import { pullRequestTexts } from './pr/prepare';
 import { workItemTexts } from './prepare';
@@ -111,12 +112,13 @@ describe('brainReading', () => {
 });
 
 describe('what describes the work to the list of pages', () => {
-  const details = (title: string, description = '') => ({
-    fields: { 'System.Title': title, 'System.Description': description },
-    url: null,
-    links: [],
-    comments: [],
-  });
+  const details = (title: string, description = '') =>
+    toItemDetails({
+      fields: { 'System.Title': title, 'System.Description': description },
+      url: null,
+      links: [],
+      comments: [],
+    });
 
   it('a work item: its title and its section, without the run folder heading', () => {
     const texts = workItemTexts(details('Export stops', 'At midnight.'));

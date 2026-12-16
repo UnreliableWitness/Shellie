@@ -10,7 +10,7 @@ import {
   type WikiResult,
 } from '../../../shared/botWiki';
 import type { AdoWiki } from '../../../shared/brain';
-import type { WorkItemDetails } from '../../../shared/types';
+import type { ItemDetails } from '../../../shared/tracker';
 import { findSecrets } from '../../brain/secrets';
 import type { BotPr, BotPrVersion } from '../../services/AdoClient';
 import type {
@@ -75,7 +75,7 @@ export type MergedDeps = RunDeps & {
     version: BotPrVersion;
     repoPath: string;
     reads: readonly BotRead[];
-    items: { id: number; details: WorkItemDetails }[];
+    items: { id: number; details: ItemDetails }[];
     landed: true;
     signal: AbortSignal;
   }) => Promise<PrFolder>;
@@ -215,7 +215,7 @@ function mergedPath(
         throw new SetupFailure(
           `This computer has no clone of ${f.pr.repo}, the pull request’s repository`,
         );
-      const items: { id: number; details: WorkItemDetails }[] = [];
+      const items: { id: number; details: ItemDetails }[] = [];
       if (blocks.reads.includes('work-items'))
         for (const id of (
           await d.tracker.pulls.pullRequestWorkItems(

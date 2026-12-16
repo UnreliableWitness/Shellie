@@ -14,7 +14,7 @@ import {
   tagOps,
   type TagOps,
 } from '../../../shared/botTags';
-import type { WorkItemDetails } from '../../../shared/types';
+import type { ItemDetails } from '../../../shared/tracker';
 import type { BotItem, ItemPullRequest } from '../../services/AdoClient';
 import type { ItemsPart } from '../../trackers/Tracker';
 import type { RunFolder } from '../prepare';
@@ -43,7 +43,7 @@ export type CustomDeps = Omit<TriageDeps, 'tracker' | 'prepare'> & {
   };
   /** The run folder, holding what the bot may read and no more. */
   prepare: (o: {
-    item: WorkItemDetails;
+    item: ItemDetails;
     itemId: number;
     recent: BotItem[];
     reads: readonly BotRead[];

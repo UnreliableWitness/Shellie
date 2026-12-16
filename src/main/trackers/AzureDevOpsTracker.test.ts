@@ -14,7 +14,6 @@ const table: [Part, string, keyof AdoClient, unknown[]][] = [
   ['items', 'searchItems', 'searchWorkItems', [{ project: 'P', text: 'x' }]],
   ['items', 'iconDataUrl', 'iconDataUrl', ['https://i']],
   ['items', 'itemForStart', 'workItemForStart', [7]],
-  ['items', 'itemDetails', 'workItemDetails', [7]],
   ['items', 'updateItem', 'updateWorkItem', [7, { state: 'Active' }]],
   ['items', 'itemEstimate', 'workItemEstimate', [7]],
   ['repos', 'repositoryId', 'repositoryId', ['P', 'repo']],
@@ -70,6 +69,22 @@ describe('AzureDevOpsTracker', () => {
       expect(fn).toHaveBeenCalledWith(...args);
     },
   );
+
+  it('itemDetails gives the client details as text', async () => {
+    const workItemDetails = vi.fn().mockResolvedValue({
+      fields: { 'System.Title': 'Login fails', 'System.TeamProject': 'P' },
+      url: null,
+      links: [],
+      comments: [],
+    });
+    const tracker = new AzureDevOpsTracker({
+      workItemDetails,
+    } as unknown as AdoClient);
+    const d = await tracker.items.itemDetails(7);
+    expect(workItemDetails).toHaveBeenCalledWith(7);
+    expect(d.title).toBe('Login fails');
+    expect(d.place).toBe('P');
+  });
 
   it("itemTypes gives state categories in Shellie's words", async () => {
     const workItemTypes = vi.fn().mockResolvedValue([

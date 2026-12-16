@@ -3,7 +3,7 @@ import path from 'node:path';
 import { isTriageComment } from '../../../shared/botComment';
 import type { KeeperFile } from '../../../shared/botKeeper';
 import { KEEPER_OPS } from '../../../shared/botTags';
-import type { WorkItemDetails } from '../../../shared/types';
+import type { ItemDetails } from '../../../shared/tracker';
 import type { BotItem, ItemPullRequest } from '../../services/AdoClient';
 import type { ItemsPart, MarksPart } from '../../trackers/Tracker';
 import type { BotRun } from '../BotStore';
@@ -59,7 +59,7 @@ export type KeeperDeps = RunDeps & {
   claimToken?: () => string;
   tracker: KeeperTracker;
   prepare: (o: {
-    item: WorkItemDetails;
+    item: ItemDetails;
     itemId: number;
     recent: BotItem[];
     prs: ItemPullRequest[];

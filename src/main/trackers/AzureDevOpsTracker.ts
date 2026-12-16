@@ -9,6 +9,7 @@ import type {
   Tracker,
   WikiPart,
 } from './Tracker';
+import { toItemDetails } from './azure/details';
 import { toCategory } from './azure/states';
 
 /** The Tracker for Azure DevOps: delegation to the AdoClient, in parts. */
@@ -38,7 +39,8 @@ export class AzureDevOpsTracker implements Tracker {
         category: toCategory(s.category),
       })),
     itemForStart: (...a) => this.#client.workItemForStart(...a),
-    itemDetails: (...a) => this.#client.workItemDetails(...a),
+    itemDetails: async (...a) =>
+      toItemDetails(await this.#client.workItemDetails(...a)),
     updateItem: (...a) => this.#client.updateWorkItem(...a),
     itemEstimate: (...a) => this.#client.workItemEstimate(...a),
     addItemComment: (...a) => this.#client.addComment(...a),

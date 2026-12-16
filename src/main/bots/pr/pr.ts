@@ -13,7 +13,7 @@ import {
   renderPrSummary,
   type PrFinding,
 } from '../../../shared/botPr';
-import type { WorkItemDetails } from '../../../shared/types';
+import type { ItemDetails } from '../../../shared/tracker';
 import type { BotPr, BotPrVersion } from '../../services/AdoClient';
 import type { ItemsPart, MarksPart, PullsPart } from '../../trackers/Tracker';
 import type { BotRun } from '../BotStore';
@@ -82,7 +82,7 @@ export type PrDeps = RunDeps & {
     version: BotPrVersion;
     repoPath: string;
     reads: readonly BotRead[];
-    items: { id: number; details: WorkItemDetails }[];
+    items: { id: number; details: ItemDetails }[];
     since: { version: number; head: string | null } | null;
     signal: AbortSignal;
   }) => Promise<PrFolder>;
@@ -278,7 +278,7 @@ function prPath(
         throw new SetupFailure(
           `This computer has no clone of ${f.pr.repo}, the pull request’s repository`,
         );
-      const items: { id: number; details: WorkItemDetails }[] = [];
+      const items: { id: number; details: ItemDetails }[] = [];
       if (blocks.reads.includes('work-items'))
         for (const id of (
           await d.tracker.pulls.pullRequestWorkItems(

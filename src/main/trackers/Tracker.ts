@@ -1,5 +1,5 @@
 import type { AdoClient } from '../services/AdoClient';
-import type { StateCategory } from '../../shared/tracker';
+import type { ItemDetails, StateCategory } from '../../shared/tracker';
 import type { WorkItemTypeMeta } from '../../shared/types';
 
 /** The items part of a tracker. */
@@ -15,7 +15,7 @@ export interface ItemsPart {
     type: string,
   ) => Promise<{ name: string; category: StateCategory | null }[]>;
   itemForStart: AdoClient['workItemForStart'];
-  itemDetails: AdoClient['workItemDetails'];
+  itemDetails: (id: number) => Promise<ItemDetails>;
   updateItem: AdoClient['updateWorkItem'];
   itemEstimate: AdoClient['workItemEstimate'];
   addItemComment: AdoClient['addComment'];
