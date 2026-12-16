@@ -278,10 +278,8 @@ describe('brain handlers', () => {
       expect(await h['brain:ontology:map'](v.id)).toEqual({
         kinds: [],
         relations: [],
-        lines: [],
         questions: [],
         proposal: null,
-        hiddenCoreKinds: [],
         proposalInvalid: null,
         backfill: null,
         canTakeBack: false,

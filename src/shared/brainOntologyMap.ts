@@ -1,4 +1,4 @@
-/** What the Ontology tab draws: the brain's kinds, the relations between them, and the answers to the modules' questions. */
+/** What the Ontology tab shows: the brain's kinds, the relations between them, and the answers to the modules' questions. */
 export type OntologyKind = {
   name: string;
   kind: 'page' | 'record';
@@ -22,7 +22,7 @@ export type OntologyKind = {
     title: string;
     count: number;
     missing: number;
-    issues?: string[];
+    issues: string[];
   }[];
   /** Up to 3 plain sentences of what is missing for this kind. */
   issues: string[];
@@ -50,19 +50,10 @@ export type OntologyText = {
   version: number;
 };
 
-export type OntologyLine = {
-  name: string;
-  from: string;
-  to: string;
-  proposed: boolean;
-};
-
 export type OntologyQuestion = {
   text: string;
-  /** Kind names to light on the map. */
-  kinds: string[];
-  /** Relation names to light on the map. */
-  lines: string[];
+  /** The kind whose pages or facts the question counts. */
+  type: string;
   /** The question's rule: instances that miss `about`, or that nothing points at by `about`. */
   rule: 'missing' | 'incoming';
   /** The field or relation the rule is about. */
@@ -74,13 +65,10 @@ export type OntologyQuestion = {
 export type OntologyMap = {
   kinds: OntologyKind[];
   /** Every relation as one sentence; `own` for those of the brain's own module. */
-  relations?: { name: string; sentence: string; own: boolean }[];
-  lines: OntologyLine[];
+  relations: { name: string; sentence: string; own: boolean }[];
   questions: OntologyQuestion[];
   /** The waiting proposal: `id` is a hash of its file (what Accept names), `at` when the agent wrote it. */
   proposal: { id: string; at: string; pagesRead: number } | null;
-  /** Core page kinds with no instance and no line: not drawn. */
-  hiddenCoreKinds: string[];
   /** Why the proposal file there cannot be used (one sentence); null when there is none or it is fine. */
   proposalInvalid: string | null;
   /**

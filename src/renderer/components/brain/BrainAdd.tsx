@@ -46,7 +46,7 @@ export function BrainAdd({
   /** Switches to History (what a tidy changed). */
   onHistory?: () => void;
   /** Switches to the Ontology tab (a Health finding on a module file). */
-  onOntology?: () => void;
+  onOntology?: (page?: string) => void;
   /** The ontology's status, for Health: the pages tagging was unsure about, and Take back. */
   ontology?: OntologyStatus | null;
   onOntologyChanged?: () => void;

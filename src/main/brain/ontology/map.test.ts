@@ -128,43 +128,19 @@ describe('buildOntologyMap', () => {
     expect(k?.issues).toHaveLength(3);
   });
 
-  it('a wildcard relation draws only the lines an instance uses; to: text draws none', async () => {
+  it('every kind is given; one with nothing of it is used only when a relation or a question names it', async () => {
     const m = await build(PAGES());
-    expect(m.lines.filter((l) => l.name === 'about')).toEqual([
-      { name: 'about', from: 'meeting', to: 'account', proposed: false },
-    ]);
-    expect(m.lines.some((l) => l.name === 'owner')).toBe(false);
-    expect(m.lines).toContainEqual({
-      name: 'covers',
-      from: 'meeting',
-      to: 'component',
-      proposed: false,
-    });
-    expect(m.lines).toContainEqual({
-      name: 'foundIn',
-      from: 'finding',
-      to: 'component',
-      proposed: false,
-    });
-  });
-
-  it('core page kinds with no instance and no line are hidden; core record kinds stay', async () => {
-    const m = await build(PAGES());
-    expect(m.hiddenCoreKinds).toEqual(['digest']);
-    expect(m.kinds.map((k) => k.name)).not.toContain('digest');
-    expect(m.kinds.map((k) => k.name)).toContain('finding');
-  });
-
-  it('an empty core page kind a question names is drawn, not hidden', async () => {
+    const by = (n: string) => m.kinds.find((k) => k.name === n)!;
+    expect(by('digest').used).toBe(false);
+    expect(by('account').used).toBe(true);
     const text = CORE.replace(
       'questions:\n',
       'questions:\n  - { text: Which digests?, rule: { type: digest, missing: about } }\n',
     );
-    const m = await build(PAGES(), null, { core: text, acme: OWN });
-    expect(m.hiddenCoreKinds).toEqual([]);
-    expect(m.kinds.map((k) => k.name)).toContain('digest');
-    expect(m.questions.find((q) => q.text === 'Which digests?')!.kinds).toEqual(
-      ['digest'],
+    const asked = await build(PAGES(), null, { core: text, acme: OWN });
+    expect(asked.kinds.find((k) => k.name === 'digest')!.used).toBe(true);
+    expect(asked.questions.find((q) => q.text === 'Which digests?')!.type).toBe(
+      'digest',
     );
   });
 
@@ -176,8 +152,7 @@ describe('buildOntologyMap', () => {
     ).toEqual([
       {
         text: 'Is it covered?',
-        kinds: ['component', 'meeting'],
-        lines: ['covers'],
+        type: 'component',
         rule: 'incoming',
         about: 'covers',
         total: 2,
@@ -185,8 +160,7 @@ describe('buildOntologyMap', () => {
       },
       {
         text: 'Where was it found?',
-        kinds: ['finding', 'component'],
-        lines: ['foundIn'],
+        type: 'finding',
         rule: 'missing',
         about: 'foundIn',
         total: 2,
@@ -205,8 +179,7 @@ questions:
 `;
     const m = await build([page('a-1', '')], null, { core: text });
     expect(m.questions[0]).toMatchObject({
-      kinds: ['a'],
-      lines: [],
+      type: 'a',
       rule: 'missing',
       about: 'when',
       total: 1,
@@ -226,6 +199,7 @@ questions:
           kind: 'record',
           description: 'A risk.',
           icon: 'warning',
+          list: 'risks',
           count: 4,
           pages: ['wiki/meeting-a.md'],
           examples: [{ page: 'wiki/meeting-a.md', text: 'Risk: slow' }],
@@ -282,8 +256,12 @@ questions:
       examples: [{ page: 'wiki/meeting-a.md', text: 'Risk: slow' }],
       icon: 'warning',
     });
-    expect(m.lines.filter((l) => l.proposed)).toEqual([
-      { name: 'threatens', from: 'risk', to: 'component', proposed: true },
+    expect(risk[0].sentences.split('\n')).toEqual([
+      'A risk is a fact inside any page, in its risks list.',
+      '  A risk.',
+      '  It threatens any number of components.',
+      '  It has as note at most one text value.',
+      '  Icon: warning.',
     ]);
   });
 
@@ -554,10 +532,8 @@ describe('ontologyMapOf', () => {
     expect(await ontologyMapOf(dir)).toEqual({
       kinds: [],
       relations: [],
-      lines: [],
       questions: [],
       proposal: null,
-      hiddenCoreKinds: [],
       proposalInvalid: null,
       backfill: null,
       canTakeBack: false,

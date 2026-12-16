@@ -1354,7 +1354,7 @@ describe('BrainScreen Sources', () => {
 });
 
 describe('BrainScreen Ontology', () => {
-  it('the Ontology tab, after Sources, asks the map only once chosen and draws it', async () => {
+  it('the Ontology tab, after Sources, asks its data only once chosen and shows it', async () => {
     const a = setup(brainView({ templatesVersion: 18 }), {
       'brain:ontology:map': () => ontologySample(),
     });
@@ -1364,7 +1364,7 @@ describe('BrainScreen Ontology', () => {
     await userEvent.click(tab);
     expect(tab).toHaveAttribute('aria-selected', 'true');
     expect(
-      await screen.findByText('Facts inside pages · core'),
+      await screen.findByRole('navigation', { name: 'Kinds in this brain' }),
     ).toBeInTheDocument();
     expect(names(a)).toContain('brain:ontology:map');
   });
