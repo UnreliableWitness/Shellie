@@ -1,5 +1,6 @@
 import type { AdoClient } from '../services/AdoClient';
 import type { Tracker } from './Tracker';
+import { toCategory } from './azure/states';
 
 /** The Tracker for Azure DevOps: pure delegation to the AdoClient. */
 export class AzureDevOpsTracker implements Tracker {
@@ -15,9 +16,17 @@ export class AzureDevOpsTracker implements Tracker {
   items: Tracker['items'] = (...a) => this.client.workItems(...a);
   searchItems: Tracker['searchItems'] = (...a) =>
     this.client.searchWorkItems(...a);
-  itemTypes: Tracker['itemTypes'] = (...a) => this.client.workItemTypes(...a);
+  itemTypes: Tracker['itemTypes'] = async (...a) =>
+    (await this.client.workItemTypes(...a)).map((t) => ({
+      ...t,
+      states: t.states.map((s) => ({ ...s, category: toCategory(s.category) })),
+    }));
   iconDataUrl: Tracker['iconDataUrl'] = (...a) => this.client.iconDataUrl(...a);
-  typeStates: Tracker['typeStates'] = (...a) => this.client.typeStates(...a);
+  typeStates: Tracker['typeStates'] = async (...a) =>
+    (await this.client.typeStates(...a)).map((s) => ({
+      ...s,
+      category: toCategory(s.category),
+    }));
   itemForStart: Tracker['itemForStart'] = (...a) =>
     this.client.workItemForStart(...a);
   itemDetails: Tracker['itemDetails'] = (...a) =>

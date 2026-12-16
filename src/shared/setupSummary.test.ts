@@ -11,10 +11,10 @@ const bug: WorkItemTypeMeta = {
   color: null,
   icon: null,
   states: [
-    { name: 'New', category: 'Proposed', color: null },
-    { name: 'Active', category: 'InProgress', color: null },
-    { name: 'Investigating', category: 'InProgress', color: null },
-    { name: 'Resolved', category: 'Resolved', color: null },
+    { name: 'New', category: 'todo', color: null },
+    { name: 'Active', category: 'doing', color: null },
+    { name: 'Investigating', category: 'doing', color: null },
+    { name: 'Resolved', category: 'review', color: null },
   ],
 };
 const start = (stateOverrides: Record<string, string>): StartSettings => ({

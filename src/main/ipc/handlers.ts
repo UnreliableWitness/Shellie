@@ -1147,7 +1147,7 @@ export function createHandlers(s: Services): Handlers {
           for (const item of sprint.items) {
             // By the state's name: the type's metadata is not kept here.
             const category = stateCategory(null, item.state);
-            if (category === 'Completed' || category === 'Removed') continue;
+            if (category === 'done' || category === 'removed') continue;
             out.push({
               connectionId: c.connectionId,
               project: item.project ?? c.project,

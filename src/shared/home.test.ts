@@ -23,14 +23,15 @@ describe('periodRange', () => {
 
 describe('stateCategory', () => {
   it('uses the metadata category when known', () => {
-    expect(stateCategory('Completed', 'Shipped')).toBe('Completed');
+    expect(stateCategory('done', 'Shipped')).toBe('done');
   });
   it('guesses from the name without metadata', () => {
-    expect(stateCategory(undefined, 'To Do')).toBe('Proposed');
-    expect(stateCategory(null, 'Done')).toBe('Completed');
-    expect(stateCategory(undefined, 'Doing')).toBe('InProgress');
+    expect(stateCategory(undefined, 'To Do')).toBe('todo');
+    expect(stateCategory(null, 'Done')).toBe('done');
+    expect(stateCategory(undefined, 'Doing')).toBe('doing');
   });
   it('treats Resolved as in progress', () => {
-    expect(stateCategory('Resolved', 'Resolved')).toBe('InProgress');
+    expect(stateCategory('review', 'Resolved')).toBe('doing');
+    expect(stateCategory(null, 'Whatever')).toBe('doing');
   });
 });

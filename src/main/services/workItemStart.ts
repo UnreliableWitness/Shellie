@@ -1,5 +1,6 @@
 /** What starting a task changes on its work item. Pure: the caller reads the item and its states, and writes the plan. */
 
+import type { StateCategory } from '../../shared/tracker';
 import type { StartSettings } from '../../shared/types';
 
 export type { StartSettings };
@@ -18,7 +19,7 @@ const ARROW = String.fromCharCode(0x2192);
 
 export function planStartUpdate(
   current: StartCurrent,
-  states: { name: string; category: string | null }[],
+  states: { name: string; category: StateCategory | null }[],
   settings: StartSettings,
   user: string | null,
 ): StartPlan {
@@ -29,17 +30,15 @@ export function planStartUpdate(
   let state: string | null = null;
   let note: string | null = null;
   if (settings.moveToInProgress) {
-    if (category === 'Proposed') {
+    if (category === 'todo') {
       const override = settings.stateOverrides[current.type];
       const target =
         (override &&
-          states.find(
-            (s) => s.name === override && s.category === 'InProgress',
-          )) ||
-        states.find((s) => s.category === 'InProgress');
+          states.find((s) => s.name === override && s.category === 'doing')) ||
+        states.find((s) => s.category === 'doing');
       if (target) state = target.name;
       else note = `No In Progress state for ${current.type}`;
-    } else if (category === 'InProgress') note = 'Already in progress';
+    } else if (category === 'doing') note = 'Already in progress';
     else note = `No change (${current.state})`;
   }
   const parts: string[] = [];

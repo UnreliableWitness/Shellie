@@ -1,4 +1,6 @@
 import type { AdoClient } from '../services/AdoClient';
+import type { StateCategory } from '../../shared/tracker';
+import type { WorkItemTypeMeta } from '../../shared/types';
 
 /**
  * What the IPC handlers need from an issue tracker, under neutral names.
@@ -12,9 +14,14 @@ export interface Tracker {
   allIterations: AdoClient['allIterations'];
   items: AdoClient['workItems'];
   searchItems: AdoClient['searchWorkItems'];
-  itemTypes: AdoClient['workItemTypes'];
+  itemTypes: (
+    project: string,
+  ) => Promise<(Omit<WorkItemTypeMeta, 'icon'> & { iconUrl: string | null })[]>;
   iconDataUrl: AdoClient['iconDataUrl'];
-  typeStates: AdoClient['typeStates'];
+  typeStates: (
+    project: string,
+    type: string,
+  ) => Promise<{ name: string; category: StateCategory | null }[]>;
   itemForStart: AdoClient['workItemForStart'];
   itemDetails: AdoClient['workItemDetails'];
   updateItem: AdoClient['updateWorkItem'];

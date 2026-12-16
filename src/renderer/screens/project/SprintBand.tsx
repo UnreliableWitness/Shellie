@@ -43,7 +43,7 @@ export function SprintBand({
   /** A finished or removed item: no task to start for it. */
   const completed = (type: string, state: string) => {
     const c = stateCategory(categoryOf(type, state), state);
-    return c === 'Completed' || c === 'Removed';
+    return c === 'done' || c === 'removed';
   };
   const totals = sprint
     ? sprintTotals(

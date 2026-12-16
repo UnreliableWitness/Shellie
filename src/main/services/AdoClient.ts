@@ -5,7 +5,6 @@ import type {
   SprintItem,
   SprintIteration,
   WorkItemDetails,
-  WorkItemStateMeta,
   WorkItemSummary,
   WorkItemTypeMeta,
 } from '../../shared/types';
@@ -426,6 +425,18 @@ export type RawHomePr = {
 type Json = Record<string, unknown>;
 type RawWorkItem = { id: number; fields: Json; _links?: Json };
 type RawState = { name?: string; color?: string; category?: string };
+
+/** A state as Azure DevOps words it: `category` is Proposed, InProgress, Resolved, Completed or Removed. */
+export type AdoStateMeta = {
+  name: string;
+  color: string | null;
+  category: string | null;
+};
+/** A work item type as Azure DevOps words it. */
+export type AdoTypeMeta = Omit<WorkItemTypeMeta, 'icon' | 'states'> & {
+  iconUrl: string | null;
+  states: AdoStateMeta[];
+};
 /** A work item type as `/_apis/wit/workitemtypes` lists it. */
 type RawWorkItemType = {
   name: string;
@@ -859,11 +870,9 @@ export class AdoClient {
   }
 
   /** The enabled work item types with their color, icon URL and states (from the list, or per type when the list leaves them out). */
-  async workItemTypes(
-    project: string,
-  ): Promise<(Omit<WorkItemTypeMeta, 'icon'> & { iconUrl: string | null })[]> {
+  async workItemTypes(project: string): Promise<AdoTypeMeta[]> {
     const types = await this.rawWorkItemTypes(project);
-    const states = (raw: RawState[]): WorkItemStateMeta[] =>
+    const states = (raw: RawState[]): AdoStateMeta[] =>
       raw.flatMap((st) =>
         st.name
           ? [

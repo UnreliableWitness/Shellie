@@ -180,8 +180,8 @@ describe('RepoScope categories', () => {
           color: null,
           icon: null,
           states: [
-            { name: 'To Do', color: null, category: 'Proposed' },
-            { name: 'Doing', color: null, category: 'InProgress' },
+            { name: 'To Do', color: null, category: 'todo' },
+            { name: 'Doing', color: null, category: 'doing' },
           ],
         },
       ],
