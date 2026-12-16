@@ -6,7 +6,7 @@ import {
 import type { PullRequestRef } from '../../shared/types';
 import { AdoError, type AdoClient } from '../services/AdoClient';
 import { JsonFileStore } from '../usage/JsonFileStore';
-import { pickPr, toPrPulse } from './prPulse';
+import { pickPr, toPrPulse } from '../trackers/azure/prPulse';
 
 type PulseTarget = {
   connectionId: string;
