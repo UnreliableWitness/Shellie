@@ -315,7 +315,7 @@ today (no pull request features).
 - `adoProject` in the bots becomes the neutral place. The two reads of
   `fields['System.Title']` use the neutral details.
 
-### Wiki keeper
+### Bots: the Wiki keeper
 
 - A GitHub wiki is a git repository (`<repo>.wiki.git`) with no API. The
   provider keeps a clone under Shellie's data folder, reads pages from it,
@@ -362,11 +362,13 @@ Each is its own plan and pull request, releasable alone.
    auth, repo linking, items, start, pull request create and chips, finish,
    cost attribution. The board is picked here but only Status is used.
 3. **Sprints.** Neutral `sprints`; Sprint, Week and Home from the board.
-4. **Bots.** Neutral `marks` and `builds`; Triage, Brain keeper, custom
-   bots, pull request reviewer, CI fixer, the bots' week view.
-5. **Wiki keeper.** Neutral `wiki`; the wiki clone.
+4. **Bots.** Neutral `marks`, `builds` and `wiki`; Triage, Brain keeper,
+   custom bots, pull request reviewer, CI fixer, Wiki keeper, the bots' week
+   view. The Wiki keeper is built last and as its own pull request: it is a
+   bot like the others, but on GitHub it is the only one that works through
+   a git clone, not the API.
 
-Steps 3 to 5 each get a short design of their own when their turn comes,
+Steps 3 and 4 each get a short design of their own when their turn comes,
 because what step 2 teaches on real GitHub will change details.
 
 ## Checking it
@@ -403,4 +405,4 @@ because what step 2 teaches on real GitHub will change details.
   access for a computer that runs bots.
 - The rule for which Status options count as in progress.
 - Start defaults to the issue's own repository.
-- Five steps, with short designs for steps 3 to 5 later.
+- Four steps, with short designs for steps 3 and 4 later.
