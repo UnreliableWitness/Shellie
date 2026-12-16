@@ -32,9 +32,9 @@ export const BUILDS_READ = 100;
 export const TEAM_WEEK_KEEP_MS = 5 * 60_000;
 
 type Reads = {
-  pulls: Pick<PullsPart, 'openPullRequests' | 'closedPullRequests'>;
+  pulls: Pick<PullsPart, 'open' | 'closed'>;
   marks: Pick<MarksPart, 'prStatuses' | 'refsWithCreator' | 'markedItems'>;
-  repos: Pick<ReposPart, 'repositories'>;
+  repos: Pick<ReposPart, 'list'>;
   builds: Pick<BuildsPart, 'buildsByIds'>;
 };
 
@@ -88,8 +88,8 @@ export async function readTeamWeek(
   let prs: BotPr[] = [];
   await part('pull requests', async () => {
     const [open, closed] = await Promise.all([
-      t.pulls.openPullRequests(o.adoProject),
-      t.pulls.closedPullRequests(o.adoProject, since),
+      t.pulls.open(o.adoProject),
+      t.pulls.closed(o.adoProject, since),
     ]);
     const seen = new Set<number>();
     prs = [...closed, ...open]
@@ -133,10 +133,7 @@ export async function readTeamWeek(
   // Failed builds a bot took: its mark in the build's repository, with who made it.
   if (o.bots.some((b) => blocksOf(b).starts === 'failed-build'))
     await part('failed builds', async () => {
-      const repos = (await t.repos.repositories(o.adoProject)).slice(
-        0,
-        REPOS_READ,
-      );
+      const repos = (await t.repos.list(o.adoProject)).slice(0, REPOS_READ);
       const marks = (
         await inTurns(repos, (r) =>
           t.marks.refsWithCreator(o.adoProject, r.id, 'shellie/bots/'),

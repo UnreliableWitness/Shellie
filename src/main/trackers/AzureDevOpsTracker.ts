@@ -10,6 +10,8 @@ import type {
   WikiPart,
 } from './Tracker';
 import { azureItems } from './azure/items';
+import { azurePulls } from './azure/pulls';
+import { azureRepos } from './azure/repos';
 
 /** The Tracker for Azure DevOps: delegation to the AdoClient, in parts. */
 export class AzureDevOpsTracker implements Tracker {
@@ -19,6 +21,8 @@ export class AzureDevOpsTracker implements Tracker {
   constructor(client: AdoClient, organizationUrl: string) {
     this.#client = client;
     this.items = azureItems(client, organizationUrl);
+    this.pulls = azurePulls(client, organizationUrl);
+    this.repos = azureRepos(client);
   }
 
   readonly items: ItemsPart;
@@ -30,22 +34,7 @@ export class AzureDevOpsTracker implements Tracker {
     allIterations: (...a) => this.#client.allIterations(...a),
   };
 
-  readonly pulls: PullsPart = {
-    findActivePullRequest: (...a) => this.#client.findActivePullRequest(...a),
-    createPullRequest: (...a) => this.#client.createPullRequest(...a),
-    pullRequest: (...a) => this.#client.pullRequest(...a),
-    pullRequestsForBranch: (...a) => this.#client.pullRequestsForBranch(...a),
-    policyEvaluations: (...a) => this.#client.policyEvaluations(...a),
-    pullRequestStatuses: (...a) => this.#client.pullRequestStatuses(...a),
-    pullRequestThreads: (...a) => this.#client.pullRequestThreads(...a),
-    openPullRequests: (...a) => this.#client.openPullRequests(...a),
-    closedPullRequests: (...a) => this.#client.closedPullRequests(...a),
-    botPullRequest: (...a) => this.#client.botPullRequest(...a),
-    pullRequestVersions: (...a) => this.#client.pullRequestVersions(...a),
-    pullRequestWorkItems: (...a) => this.#client.pullRequestWorkItems(...a),
-    prThreadTexts: (...a) => this.#client.prThreadTexts(...a),
-    addPrThread: (...a) => this.#client.addPrThread(...a),
-  };
+  readonly pulls: PullsPart;
 
   readonly builds: BuildsPart = {
     failedBuilds: (...a) => this.#client.failedBuilds(...a),
@@ -79,10 +68,5 @@ export class AzureDevOpsTracker implements Tracker {
     saveWikiPage: (...a) => this.#client.saveWikiPage(...a),
   };
 
-  readonly repos: ReposPart = {
-    probe: (...a) => this.#client.verify(...a),
-    repositoryId: (...a) => this.#client.repositoryId(...a),
-    repositories: (...a) => this.#client.repositories(...a),
-    teamMemberIds: (...a) => this.#client.teamMemberIds(...a),
-  };
+  readonly repos: ReposPart;
 }

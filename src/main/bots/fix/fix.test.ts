@@ -590,15 +590,16 @@ describe('what the colleague does with a fix', () => {
     git: new GitClient(),
     tracker: {
       pulls: {
-        createPullRequest: async (_p, _r, input) => {
+        createForBot: async (_p, _r, input) => {
           opened.push(input);
           return { pullRequestId: 77 } as never;
         },
+        link: (repo, id) =>
+          `https://ado.example/${repo.name}/pullrequest/${id}`,
       },
     },
     store,
     clone: async () => repo,
-    prUrl: (name, id) => `https://ado.example/${name}/pullrequest/${id}`,
   });
   const made = async (over: Partial<BotBuild> = {}) => {
     builds = [build(over)];
@@ -659,7 +660,7 @@ describe('what the colleague does with a fix', () => {
       commit: git(repo, 'rev-parse', 'main').trim(),
     });
     const a = act();
-    a.tracker.pulls.createPullRequest = async () => {
+    a.tracker.pulls.createForBot = async () => {
       throw new Error('Azure DevOps said no');
     };
     expect(

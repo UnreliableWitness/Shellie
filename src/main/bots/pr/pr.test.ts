@@ -90,17 +90,17 @@ const deps = (person = 'Ada', over: Partial<PrDeps> = {}): PrDeps => {
   return {
     tracker: {
       pulls: {
-        openPullRequests: async () => prs,
-        pullRequestVersions: async () => versions,
-        pullRequestWorkItems: async () => [12],
-        prThreadTexts: async () =>
+        open: async () => prs,
+        versions: async () => versions,
+        workItems: async () => [12],
+        threadTexts: async () =>
           threads.map((t) => ({
             id: t.id,
             text: t.text,
             file: t.file,
             line: t.line ?? null,
           })),
-        addPrThread: async (_p, _r, _id, t) => {
+        addThread: async (_p, _r, _id, t) => {
           const id = (nextId += 1);
           threads.push({
             id,
@@ -579,8 +579,8 @@ describe('a run on a pull request', () => {
   it('a post that broke off halfway is finished by the next run, each comment once', async () => {
     let calls = 0;
     const breaking = deps('Ada');
-    const add = breaking.tracker.pulls.addPrThread;
-    breaking.tracker.pulls.addPrThread = async (...a) => {
+    const add = breaking.tracker.pulls.addThread;
+    breaking.tracker.pulls.addThread = async (...a) => {
       if ((calls += 1) === 2) throw new Error('503');
       return add(...a);
     };

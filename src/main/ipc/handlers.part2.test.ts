@@ -1451,7 +1451,7 @@ describe('handlers: the brain at setup', () => {
       stateOverrides: {},
     });
     vi.spyOn(
-      hx.services.trackers.client(c.id),
+      hx.services.trackers.adoClient(c.id),
       'workItemDetails',
     ).mockResolvedValue({
       fields: {

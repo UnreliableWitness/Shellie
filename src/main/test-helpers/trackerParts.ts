@@ -9,15 +9,21 @@ const methodsOfPart = Object.fromEntries(
   ),
 );
 
-/** Sorts a flat object of tracker methods into the tracker's parts. */
+/**
+ * Sorts a flat object of tracker methods into the tracker's parts. A name more
+ * than one part has (`list`, `forBot`, `link`) is given as `part.name`.
+ */
 export function inParts(flat: Record<string, unknown>): Record<string, object> {
   const out: Record<string, Record<string, unknown>> = {};
-  for (const [name, fn] of Object.entries(flat)) {
-    const part = Object.keys(methodsOfPart).find((p) =>
-      methodsOfPart[p].includes(name),
+  for (const [key, fn] of Object.entries(flat)) {
+    const [given, name] = key.includes('.') ? key.split('.') : [null, key];
+    const parts = Object.keys(methodsOfPart).filter(
+      (p) => (given === null || p === given) && methodsOfPart[p].includes(name),
     );
-    if (!part) throw new Error(`Not a tracker method: ${name}`);
-    (out[part] ??= {})[name] = fn;
+    if (parts.length === 0) throw new Error(`Not a tracker method: ${key}`);
+    if (parts.length > 1)
+      throw new Error(`${name} is in ${parts.join(' and ')}: say which part`);
+    (out[parts[0]] ??= {})[name] = fn;
   }
   return out;
 }

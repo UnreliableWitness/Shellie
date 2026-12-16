@@ -59,10 +59,7 @@ const PAGE_MOVED =
 
 export type MergedDeps = RunDeps & {
   tracker: {
-    pulls: Pick<
-      PullsPart,
-      'closedPullRequests' | 'botPullRequest' | 'pullRequestWorkItems'
-    >;
+    pulls: Pick<PullsPart, 'closed' | 'forBot' | 'workItems'>;
     items: Pick<ItemsPart, 'details'>;
     marks: Pick<MarksPart, 'createRef' | 'deleteRef' | 'refsUnder'>;
     wiki: Pick<WikiPart, 'wikis' | 'wikiPages' | 'wikiPage' | 'saveWikiPage'>;
@@ -109,9 +106,7 @@ export async function lookMerged(
   },
 ): Promise<{ found: { itemId: number; takeOver: boolean }[]; note?: string }> {
   if (!(await wikiOf(d, o.adoProject))) return { found: [], note: NO_WIKI };
-  const closed = (
-    await d.tracker.pulls.closedPullRequests(o.adoProject, o.bot.since)
-  )
+  const closed = (await d.tracker.pulls.closed(o.adoProject, o.bot.since))
     .filter(isMerged)
     .slice(0, MERGED_LOOKED)
     .reverse();
@@ -197,10 +192,7 @@ function mergedPath(
 ): BotPath<Found, Folder, Made> {
   return {
     async find(o) {
-      const pr = await d.tracker.pulls.botPullRequest(
-        o.adoProject,
-        prOfKey(o.itemId),
-      );
+      const pr = await d.tracker.pulls.forBot(o.adoProject, prOfKey(o.itemId));
       if (!pr || !isMerged(pr)) return null;
       const wiki = await wikiOf(d, o.adoProject);
       return wiki ? { pr, wiki, adoProject: o.adoProject } : null;
@@ -218,11 +210,7 @@ function mergedPath(
       const items: { id: number; details: ItemDetails }[] = [];
       if (blocks.reads.includes('work-items'))
         for (const id of (
-          await d.tracker.pulls.pullRequestWorkItems(
-            job.adoProject,
-            f.pr.repoId,
-            f.pr.id,
-          )
+          await d.tracker.pulls.workItems(job.adoProject, f.pr.repoId, f.pr.id)
         ).slice(0, 5)) {
           const details = await d.tracker.items
             .details({ place: job.adoProject, id })
@@ -406,16 +394,13 @@ export const postMergedTry = (
 export async function forgiveMerged(
   d: {
     tracker: {
-      pulls: Pick<PullsPart, 'botPullRequest'>;
+      pulls: Pick<PullsPart, 'forBot'>;
       marks: Pick<MarksPart, 'deleteRef'>;
     };
   },
   o: { adoProject: string; itemId: number; botId: string },
 ): Promise<void> {
-  const pr = await d.tracker.pulls.botPullRequest(
-    o.adoProject,
-    prOfKey(o.itemId),
-  );
+  const pr = await d.tracker.pulls.forBot(o.adoProject, prOfKey(o.itemId));
   if (!pr || !isMerged(pr)) return;
   await d.tracker.marks.deleteRef(
     o.adoProject,

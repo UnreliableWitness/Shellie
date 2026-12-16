@@ -4,12 +4,24 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PulseSnapshot } from '../../shared/pulse';
 import type { PullRequestRef } from '../../shared/types';
-import { AdoError, type RawPrDetail } from '../services/AdoClient';
 import {
-  TaskPulseService,
-  type PulseClient,
-  type PulseDeps,
-} from './TaskPulseService';
+  AdoError,
+  type AdoClient,
+  type RawPrDetail,
+} from '../services/AdoClient';
+import { azurePulls } from '../trackers/azure/pulls';
+import { TaskPulseService, type PulseDeps } from './TaskPulseService';
+
+/** The client calls the Azure DevOps pulls part makes for a pulse. */
+type PulseClient = Pick<
+  AdoClient,
+  | 'me'
+  | 'repositoryId'
+  | 'pullRequestsForBranch'
+  | 'policyEvaluations'
+  | 'pullRequestStatuses'
+  | 'pullRequestThreads'
+>;
 
 const pr = (o: Partial<RawPrDetail> = {}): RawPrDetail => ({
   pullRequestId: 7,
@@ -70,6 +82,7 @@ function setup(
     pullRequestThreads: vi.fn(async () => []),
     ...clientOver,
   } as unknown as PulseClient;
+  const pulls = azurePulls(client as AdoClient, 'https://dev.azure.com/o');
   const onChanged = vi.fn();
   const link = vi.fn(async () => undefined);
   const onRefreshed = vi.fn();
@@ -77,7 +90,8 @@ function setup(
     file: path.join(dir, 'pulse.json'),
     workspaces: () => [ws(1)],
     target: async () => ({ connectionId: 'c', project: 'P', repo: 'R' }),
-    client: () => client,
+    // One pulls part for the connection, as the tracker registry keeps one per connection.
+    pulls: () => pulls,
     link,
     onChanged,
     onRefreshed,
@@ -233,12 +247,104 @@ describe('TaskPulseService', () => {
     expect(snap.error).toBeNull();
   });
 
-  it('caches the repository id and asks for me once per refresh', async () => {
+  it('caches the repository id and who I am for the life of the tracker', async () => {
     const { svc, calls } = setup({ workspaces: () => [ws(1), ws(2)] });
     await svc.refresh();
     await svc.refresh();
     expect(calls.repositoryId).toBe(1);
-    expect(calls.me).toBe(2);
+    expect(calls.me).toBe(1);
+  });
+
+  it('asks for the repository id again on the next refresh after it failed', async () => {
+    let fail = true;
+    const { svc, calls } = setup(
+      {},
+      {
+        repositoryId: async () => {
+          calls.repositoryId++;
+          if (fail) throw new AdoError('unreachable', '/x', 'down');
+          return 'rid';
+        },
+      },
+    );
+    const bad = await svc.refresh();
+    expect(bad.tasks.t1).toBeUndefined();
+    fail = false;
+    const good = await svc.refresh();
+    expect(good.tasks.t1[0].pr?.id).toBe(7);
+    expect(calls.repositoryId).toBe(2);
+  });
+
+  it('takes the pulse and the pull request from the pulls part', async () => {
+    const pulse = vi.fn(async () => ({
+      pull: {
+        id: 8,
+        url: 'https://x/pr/8',
+        repositoryId: 'rid-8',
+        status: 'active' as const,
+        isDraft: true,
+      },
+      pulse: {
+        pr: {
+          id: 8,
+          url: 'https://x/pr/8',
+          status: 'active' as const,
+          isDraft: true,
+          createdAt: '2026-11-10T00:00:00Z',
+          closedAt: null,
+        },
+        ci: 'running' as const,
+        ciFailedName: null,
+        review: 'waiting' as const,
+        approvals: { have: 0, need: 2 },
+        conflict: false,
+        unanswered: 1,
+        checkedAt: '2026-11-18T12:00:00.000Z',
+      },
+    }));
+    const { svc, link } = setup({
+      workspaces: () => [ws(1, { openedAt: '2026-11-15T00:00:00Z' })],
+      pulls: () => ({ pulse }),
+    });
+    const snap = await svc.refresh();
+    expect(pulse).toHaveBeenCalledWith(
+      { place: 'P', name: 'R' },
+      'b1',
+      '2026-11-15T00:00:00Z',
+      new Date('2026-11-18T12:00:00Z'),
+    );
+    expect(snap.tasks.t1[0]).toMatchObject({
+      workspaceId: 'w1',
+      ci: 'running',
+      unanswered: 1,
+    });
+    expect(link).toHaveBeenCalledWith('t1', 'w1', {
+      id: 8,
+      url: 'https://x/pr/8',
+      repositoryId: 'rid-8',
+      project: 'P',
+      repo: 'R',
+      status: 'active',
+      isDraft: true,
+    });
+  });
+
+  it('classifies an error the pulls part throws and keeps the previous pulse', async () => {
+    let fail: Error | null = null;
+    const first = setup();
+    await first.svc.refresh();
+    const { svc, onRefreshed } = setup({
+      pulls: () => ({
+        pulse: async () => {
+          throw fail;
+        },
+      }),
+    });
+    fail = new AdoError('not-found', '/x', 'gone', 404);
+    const snap = await svc.refresh();
+    expect(snap.tasks.t1[0].pr?.id).toBe(7);
+    expect(snap.error).toBeNull();
+    expect(onRefreshed.mock.calls.at(-1)![0].errors).toEqual(['not-found']);
   });
 
   it('keeps the previous pulse on an auth error and clears it on success', async () => {

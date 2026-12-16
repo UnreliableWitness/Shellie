@@ -297,8 +297,7 @@ describe.skipIf(!MODEL)('a real CI fixer run', () => {
           newId: () => 'real-fix-1',
           onLine: (_id, line) => lines.push(line),
           person: 'the owner',
-          members: async () =>
-            new Set(await tracker.repos.teamMemberIds(PROJECT)),
+          members: async () => new Set(await tracker.repos.memberIds(PROJECT)),
         };
         const about = { project: 'real', adoProject: PROJECT, bot, skip: [] };
         const all = await tracker.builds.failedBuilds(PROJECT, since);
@@ -384,7 +383,6 @@ describe.skipIf(!MODEL)('a real CI fixer run', () => {
             tracker,
             store,
             clone: async () => clone,
-            prUrl: () => '',
           },
           { project: 'real', runId: 'real-fix-1' },
         );

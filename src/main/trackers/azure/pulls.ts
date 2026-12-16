@@ -1,0 +1,131 @@
+import type { PullInfo, RepoRef } from '../../../shared/tracker';
+import type {
+  AdoClient,
+  RawPolicyEvaluation,
+  RawPrStatus,
+  RawPrThread,
+} from '../../services/AdoClient';
+import { prWebUrl } from '../../services/azureRepos';
+import type { PullsPart } from '../Tracker';
+import { pickPr, toPrPulse } from './prPulse';
+
+/** Asks once and keeps the answer; a failed ask is dropped, so the next call asks again. */
+function remembered<T>(ask: () => Promise<T>): () => Promise<T> {
+  let p: Promise<T> | null = null;
+  return () => {
+    if (!p) {
+      const asked = ask();
+      p = asked;
+      asked.catch(() => {
+        if (p === asked) p = null;
+      });
+    }
+    return p;
+  };
+}
+
+/**
+ * The pulls part for Azure DevOps. The place of a repository is its project. Repository ids and who is signed in
+ * are asked once per tracker, so until the connection changes.
+ */
+export function azurePulls(
+  client: AdoClient,
+  organizationUrl: string,
+): PullsPart {
+  const repoIds = new Map<string, () => Promise<string>>();
+  const repositoryId = (repo: RepoRef): Promise<string> => {
+    const key = JSON.stringify([repo.place, repo.name]);
+    let ask = repoIds.get(key);
+    if (!ask) {
+      ask = remembered(() => client.repositoryId(repo.place, repo.name));
+      repoIds.set(key, ask);
+    }
+    return ask();
+  };
+  const me = remembered(() => client.me());
+  const link = (repo: RepoRef, id: number) =>
+    prWebUrl(organizationUrl, repo.place, repo.name, id);
+  const info = (
+    repo: RepoRef,
+    repoId: string,
+    raw: Pick<PullInfo, 'status' | 'isDraft'> & { pullRequestId: number },
+  ): PullInfo => ({
+    id: raw.pullRequestId,
+    url: link(repo, raw.pullRequestId),
+    repositoryId: repoId,
+    status: raw.status,
+    isDraft: raw.isDraft,
+  });
+
+  return {
+    findOpen: async (repo, branch) => {
+      const id = await repositoryId(repo);
+      const raw = await client.findActivePullRequest(repo.place, id, branch);
+      return raw ? info(repo, id, raw) : null;
+    },
+    create: async (repo, input) => {
+      const id = await repositoryId(repo);
+      return info(
+        repo,
+        id,
+        await client.createPullRequest(repo.place, id, input),
+      );
+    },
+    pulse: async (repo, branch, openedAt, now) => {
+      const who = me();
+      who.catch(() => undefined);
+      const id = await repositoryId(repo);
+      const found = pickPr(
+        await client.pullRequestsForBranch(repo.place, id, branch),
+        openedAt,
+      );
+      let evaluations: RawPolicyEvaluation[] = [];
+      let statuses: RawPrStatus[] = [];
+      let threads: RawPrThread[] = [];
+      // The task list reads CI, review and comments only for active PRs.
+      if (found?.status === 'active') {
+        [evaluations, statuses, threads] = await Promise.all([
+          client.policyEvaluations(
+            repo.place,
+            found.projectId,
+            found.pullRequestId,
+          ),
+          client.pullRequestStatuses(repo.place, id, found.pullRequestId),
+          client.pullRequestThreads(repo.place, id, found.pullRequestId),
+        ]);
+      }
+      const { workspaceId: _w, ...pulse } = toPrPulse({
+        workspaceId: '',
+        pr: found,
+        evaluations,
+        statuses,
+        threads,
+        me: await who,
+        now,
+      });
+      return {
+        // Azure DevOps gives the web link of a found pull request itself.
+        pull: found
+          ? {
+              id: found.pullRequestId,
+              url: found.webUrl,
+              repositoryId: id,
+              status: found.status,
+              isDraft: found.isDraft,
+            }
+          : null,
+        pulse,
+      };
+    },
+    link,
+    get: (...a) => client.pullRequest(...a),
+    open: (...a) => client.openPullRequests(...a),
+    closed: (...a) => client.closedPullRequests(...a),
+    forBot: (...a) => client.botPullRequest(...a),
+    createForBot: (...a) => client.createPullRequest(...a),
+    versions: (...a) => client.pullRequestVersions(...a),
+    workItems: (...a) => client.pullRequestWorkItems(...a),
+    threadTexts: (...a) => client.prThreadTexts(...a),
+    addThread: (...a) => client.addPrThread(...a),
+  };
+}

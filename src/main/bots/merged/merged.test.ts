@@ -87,9 +87,9 @@ const deps = (person = 'Ada', over: Partial<MergedDeps> = {}): MergedDeps => {
   return {
     tracker: {
       pulls: {
-        closedPullRequests: async () => [...prs].reverse(),
-        botPullRequest: async (_p, id) => prs.find((p) => p.id === id) ?? null,
-        pullRequestWorkItems: async () => [],
+        closed: async () => [...prs].reverse(),
+        forBot: async (_p, id) => prs.find((p) => p.id === id) ?? null,
+        workItems: async () => [],
       },
       items: {
         details: async () => {

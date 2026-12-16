@@ -1,0 +1,240 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  AdoError,
+  type AdoClient,
+  type RawPrDetail,
+} from '../../services/AdoClient';
+import { azurePulls } from './pulls';
+
+const ORG = 'https://dev.azure.com/acme';
+const NOW = new Date('2026-12-16T10:00:00Z');
+
+const detail = (over: Partial<RawPrDetail> = {}): RawPrDetail => ({
+  pullRequestId: 9,
+  status: 'active',
+  isDraft: false,
+  creationDate: '2026-12-15T10:00:00Z',
+  closedDate: null,
+  mergeStatus: 'succeeded',
+  projectId: 'proj-1',
+  createdById: 'author',
+  webUrl: 'https://dev.azure.com/acme/P/_git/web/pullrequest/9',
+  reviewers: [],
+  ...over,
+});
+
+function makeClient() {
+  return {
+    repositoryId: vi.fn(async () => 'r1'),
+    me: vi.fn(async () => 'me-1'),
+    findActivePullRequest: vi.fn(async () => null as unknown),
+    createPullRequest: vi.fn(async () => ({
+      pullRequestId: 3,
+      status: 'active',
+      isDraft: true,
+    })),
+    pullRequestsForBranch: vi.fn(async () => [detail()]),
+    policyEvaluations: vi.fn(async () => [] as unknown[]),
+    pullRequestStatuses: vi.fn(async () => [] as unknown[]),
+    pullRequestThreads: vi.fn(async () => [] as unknown[]),
+  };
+}
+
+let client: ReturnType<typeof makeClient>;
+let pulls: ReturnType<typeof azurePulls>;
+beforeEach(() => {
+  client = makeClient();
+  pulls = azurePulls(client as unknown as AdoClient, ORG);
+});
+
+describe('azurePulls', () => {
+  it('asks for a repository id once per repository', async () => {
+    await pulls.findOpen({ place: 'P', name: 'web' }, 'feature/x');
+    await pulls.findOpen({ place: 'P', name: 'web' }, 'feature/y');
+    expect(client.repositoryId).toHaveBeenCalledTimes(1);
+    await pulls.findOpen({ place: 'P', name: 'api' }, 'feature/y');
+    expect(client.repositoryId).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks again after the repository id lookup failed', async () => {
+    client.repositoryId
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue('r1');
+    await expect(
+      pulls.findOpen({ place: 'P', name: 'web' }, 'b'),
+    ).rejects.toThrow('offline');
+    await pulls.findOpen({ place: 'P', name: 'web' }, 'b');
+    expect(client.repositoryId).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives a pull request with its web link', async () => {
+    client.repositoryId.mockResolvedValue('r1');
+    client.findActivePullRequest.mockResolvedValue({
+      pullRequestId: 7,
+      status: 'active',
+      isDraft: false,
+    });
+    expect(
+      await pulls.findOpen({ place: 'My Project', name: 'web' }, 'b'),
+    ).toEqual({
+      id: 7,
+      url: 'https://dev.azure.com/acme/My%20Project/_git/web/pullrequest/7',
+      repositoryId: 'r1',
+      status: 'active',
+      isDraft: false,
+    });
+    expect(client.findActivePullRequest).toHaveBeenCalledWith(
+      'My Project',
+      'r1',
+      'b',
+    );
+  });
+
+  it('answers null for a branch without an open pull request', async () => {
+    expect(await pulls.findOpen({ place: 'P', name: 'web' }, 'b')).toBeNull();
+  });
+
+  it('creates a pull request in the repository it looked up', async () => {
+    const input = {
+      source: 'b',
+      target: 'main',
+      title: 't',
+      description: 'd',
+      workItemId: 4,
+      isDraft: false,
+    };
+    expect(await pulls.create({ place: 'P', name: 'web' }, input)).toEqual({
+      id: 3,
+      url: 'https://dev.azure.com/acme/P/_git/web/pullrequest/3',
+      repositoryId: 'r1',
+      status: 'active',
+      isDraft: true,
+    });
+    expect(client.createPullRequest).toHaveBeenCalledWith('P', 'r1', input);
+  });
+
+  it('lets an Azure DevOps error through unchanged', async () => {
+    const e = new AdoError('http', '/x', 'gone', 404);
+    client.createPullRequest.mockRejectedValueOnce(e);
+    await expect(
+      pulls.create(
+        { place: 'P', name: 'web' },
+        {
+          source: 'b',
+          target: 'main',
+          title: 't',
+          description: '',
+          workItemId: null,
+        },
+      ),
+    ).rejects.toBe(e);
+    client.pullRequestsForBranch.mockRejectedValueOnce(e);
+    await expect(
+      pulls.pulse({ place: 'P', name: 'web' }, 'b', null, NOW),
+    ).rejects.toBe(e);
+  });
+
+  it('links a pull request on the web', () => {
+    expect(pulls.link({ place: 'My Project', name: 'web app' }, 5)).toBe(
+      'https://dev.azure.com/acme/My%20Project/_git/web%20app/pullrequest/5',
+    );
+  });
+
+  it('reads CI, review and comments only for an active pull request', async () => {
+    client.pullRequestsForBranch.mockResolvedValue([
+      detail({ status: 'completed', closedDate: '2026-12-16T09:00:00Z' }),
+    ]);
+    const r = await pulls.pulse({ place: 'P', name: 'web' }, 'b', null, NOW);
+    expect(client.policyEvaluations).not.toHaveBeenCalled();
+    expect(client.pullRequestStatuses).not.toHaveBeenCalled();
+    expect(client.pullRequestThreads).not.toHaveBeenCalled();
+    expect(r.pull).toEqual({
+      id: 9,
+      url: 'https://dev.azure.com/acme/P/_git/web/pullrequest/9',
+      repositoryId: 'r1',
+      status: 'completed',
+      isDraft: false,
+    });
+    expect(r.pulse.pr?.status).toBe('completed');
+  });
+
+  it('reads CI, review and comments of an active pull request with the ids Azure DevOps wants', async () => {
+    client.policyEvaluations.mockResolvedValue([
+      {
+        status: 'rejected',
+        typeName: 'Build',
+        displayName: 'CI',
+        minimumApproverCount: null,
+      },
+    ]);
+    client.pullRequestThreads.mockResolvedValue([
+      {
+        status: 'active',
+        isDeleted: false,
+        comments: [
+          { authorId: 'someone', commentType: 'text', isDeleted: false },
+        ],
+      },
+    ]);
+    const r = await pulls.pulse({ place: 'P', name: 'web' }, 'b', null, NOW);
+    expect(client.pullRequestsForBranch).toHaveBeenCalledWith('P', 'r1', 'b');
+    expect(client.policyEvaluations).toHaveBeenCalledWith('P', 'proj-1', 9);
+    expect(client.pullRequestStatuses).toHaveBeenCalledWith('P', 'r1', 9);
+    expect(client.pullRequestThreads).toHaveBeenCalledWith('P', 'r1', 9);
+    expect(r.pulse).toMatchObject({
+      ci: 'failing',
+      ciFailedName: 'CI',
+      unanswered: 1,
+      checkedAt: NOW.toISOString(),
+    });
+    expect(r.pulse).not.toHaveProperty('workspaceId');
+  });
+
+  it('picks among several pull requests by when the task was opened', async () => {
+    client.pullRequestsForBranch.mockResolvedValue([
+      detail({
+        pullRequestId: 1,
+        status: 'completed',
+        closedDate: '2026-12-01T00:00:00Z',
+      }),
+    ]);
+    const r = await pulls.pulse(
+      { place: 'P', name: 'web' },
+      'b',
+      '2026-12-10T00:00:00Z',
+      NOW,
+    );
+    expect(r.pull).toBeNull();
+  });
+
+  it('answers no pull request and an empty pulse for a branch without one', async () => {
+    client.pullRequestsForBranch.mockResolvedValue([]);
+    const r = await pulls.pulse({ place: 'P', name: 'web' }, 'b', null, NOW);
+    expect(r.pull).toBeNull();
+    expect(r.pulse).toMatchObject({
+      pr: null,
+      ci: 'none',
+      review: 'none',
+      conflict: false,
+      unanswered: 0,
+    });
+  });
+
+  it('asks who I am once for many pulses', async () => {
+    await pulls.pulse({ place: 'P', name: 'web' }, 'a', null, NOW);
+    await pulls.pulse({ place: 'P', name: 'web' }, 'b', null, NOW);
+    expect(client.pullRequestsForBranch).toHaveBeenCalledTimes(2);
+    expect(client.me).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks who I am again after that failed', async () => {
+    const e = new AdoError('unauthorized', '/_apis/connectionData', 'no', 401);
+    client.me.mockRejectedValueOnce(e);
+    await expect(
+      pulls.pulse({ place: 'P', name: 'web' }, 'b', null, NOW),
+    ).rejects.toBe(e);
+    const r = await pulls.pulse({ place: 'P', name: 'web' }, 'b', null, NOW);
+    expect(r.pull?.id).toBe(9);
+    expect(client.me).toHaveBeenCalledTimes(2);
+  });
+});

@@ -36,4 +36,13 @@ describe('the tracker parts helper', () => {
     ]);
     expect(() => inParts({ nope: 1 })).toThrow('nope');
   });
+
+  it('asks for the part of a name two parts have', () => {
+    expect(() => inParts({ forBot: 1 })).toThrow('say which part');
+    expect(inParts({ 'pulls.forBot': 1, 'repos.list': 2 })).toEqual({
+      pulls: { forBot: 1 },
+      repos: { list: 2 },
+    });
+    expect(() => inParts({ 'repos.forBot': 1 })).toThrow('repos.forBot');
+  });
 });

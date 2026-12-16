@@ -230,11 +230,7 @@ describe.skipIf(!MODEL)('a real Pull request reviewer run', () => {
           signal: new AbortController().signal,
         });
         const run = store.run('real', 'real-pr-1');
-        const threads = await tracker.pulls.prThreadTexts(
-          PROJECT,
-          repo.id,
-          prId,
-        );
+        const threads = await tracker.pulls.threadTexts(PROJECT, repo.id, prId);
         const statuses = (
           await tracker.marks.prStatuses(PROJECT, repo.id, prId)
         ).filter((s) => s.genre === PR_GENRE);

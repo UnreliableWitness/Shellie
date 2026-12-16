@@ -16,11 +16,7 @@ import type { OpenCodeReader } from '../budget/openCode';
 import type { OpencodeModelList } from '../dreams/models';
 import type { BotRuns } from '../ledger/attribute';
 import type { Platform } from '../platform/Platform';
-import {
-  parseAzureReposRemote,
-  prWebUrl,
-  targetBranch,
-} from '../services/azureRepos';
+import { parseAzureReposRemote, targetBranch } from '../services/azureRepos';
 import type { GitClient } from '../services/GitClient';
 import type { runWithInput } from '../services/prSummary';
 import type { Tracker } from '../trackers/Tracker';
@@ -581,8 +577,6 @@ export async function startBots(d: StartBotsDeps): Promise<
         tracker: t,
         store: d.store,
         clone: cloneOf(project),
-        prUrl: (repo: string, id: number) =>
-          prWebUrl(conn.organizationUrl, conn.project, repo, id),
       };
       const about = { project, adoProject: conn.project, runId };
       return what === 'push'

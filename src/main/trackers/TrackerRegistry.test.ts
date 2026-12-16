@@ -28,3 +28,13 @@ describe('TrackerRegistry.tracker', () => {
     );
   });
 });
+
+describe('TrackerRegistry.adoClient', () => {
+  it('returns the same client twice and a new one after invalidate', () => {
+    const r = registry('azure-devops');
+    const a = r.adoClient('c1');
+    expect(r.adoClient('c1')).toBe(a);
+    r.invalidate();
+    expect(r.adoClient('c1')).not.toBe(a);
+  });
+});

@@ -151,15 +151,9 @@ export type BotHandlerDeps = {
       | 'refsWithCreator'
       | 'markedItems'
     >;
-    pulls: Pick<
-      PullsPart,
-      | 'openPullRequests'
-      | 'pullRequestVersions'
-      | 'closedPullRequests'
-      | 'botPullRequest'
-    >;
+    pulls: Pick<PullsPart, 'open' | 'versions' | 'closed' | 'forBot'>;
     builds: Pick<BuildsPart, 'failedBuilds' | 'buildsByIds'>;
-    repos: Pick<ReposPart, 'repositories'>;
+    repos: Pick<ReposPart, 'list'>;
   } | null;
   /** The project's brain; null when it has none this Shellie can use. */
   brainOf: (
@@ -827,7 +821,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
     const number = /^(?:#|!|pr ?|pull request ?)?(\d{1,9})$/.exec(q);
     const words = q.split(/\s+/).filter(Boolean);
-    const open = (await t.pulls.openPullRequests(c.project))
+    const open = (await t.pulls.open(c.project))
       .filter((p) =>
         number
           ? p.id === Number(number[1])
@@ -838,7 +832,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     return Promise.all(
       open.map(async (p) => {
         const versions = await t.pulls
-          .pullRequestVersions(c.project, p.repoId, p.id)
+          .versions(c.project, p.repoId, p.id)
           .catch(() => []);
         const version = Math.max(0, ...versions.map((v) => v.id));
         const state = prState(
@@ -880,7 +874,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const since = new Date(
       d.now() - WIKI_LIMITS.tryDays * 24 * 60 * 60_000,
     ).toISOString();
-    const merged = (await t.pulls.closedPullRequests(c.project, since))
+    const merged = (await t.pulls.closed(c.project, since))
       .filter(
         (p) =>
           p.merged?.commit &&

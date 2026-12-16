@@ -1,5 +1,12 @@
 import type { AdoClient } from '../services/AdoClient';
-import type { ItemDetails, ItemKey, StateCategory } from '../../shared/tracker';
+import type {
+  ItemDetails,
+  ItemKey,
+  PullInfo,
+  PullPulse,
+  RepoRef,
+  StateCategory,
+} from '../../shared/tracker';
 import type {
   SprintItem,
   WorkItemSummary,
@@ -58,22 +65,41 @@ export interface SprintsPart {
   allIterations: AdoClient['allIterations'];
 }
 
-/** The pulls part of a tracker. */
+/** The pulls part of a tracker. Repositories are named by a `RepoRef`. */
 export interface PullsPart {
-  findActivePullRequest: AdoClient['findActivePullRequest'];
-  createPullRequest: AdoClient['createPullRequest'];
-  pullRequest: AdoClient['pullRequest'];
-  pullRequestsForBranch: AdoClient['pullRequestsForBranch'];
-  policyEvaluations: AdoClient['policyEvaluations'];
-  pullRequestStatuses: AdoClient['pullRequestStatuses'];
-  pullRequestThreads: AdoClient['pullRequestThreads'];
-  openPullRequests: AdoClient['openPullRequests'];
-  closedPullRequests: AdoClient['closedPullRequests'];
-  botPullRequest: AdoClient['botPullRequest'];
-  pullRequestVersions: AdoClient['pullRequestVersions'];
-  pullRequestWorkItems: AdoClient['pullRequestWorkItems'];
-  prThreadTexts: AdoClient['prThreadTexts'];
-  addPrThread: AdoClient['addPrThread'];
+  /** The open pull request of a branch, null without one. */
+  findOpen(repo: RepoRef, branch: string): Promise<PullInfo | null>;
+  create(
+    repo: RepoRef,
+    input: {
+      source: string;
+      target: string;
+      title: string;
+      description: string;
+      workItemId: number | null;
+      isDraft?: boolean;
+    },
+  ): Promise<PullInfo>;
+  /** The branch's pull request and its CI, review and comments. `openedAt` picks among several, as `pickPr` does. */
+  pulse(
+    repo: RepoRef,
+    branch: string,
+    openedAt: string | null,
+    now: Date,
+  ): Promise<PullPulse>;
+  /** The pull request's page on the web. */
+  link(repo: RepoRef, id: number): string;
+  // Bot reads and writes, typed as the Azure DevOps client's until step 4:
+  get: AdoClient['pullRequest'];
+  open: AdoClient['openPullRequests'];
+  closed: AdoClient['closedPullRequests'];
+  forBot: AdoClient['botPullRequest'];
+  /** Creates a pull request in the repository with the id a build gave. */
+  createForBot: AdoClient['createPullRequest'];
+  versions: AdoClient['pullRequestVersions'];
+  workItems: AdoClient['pullRequestWorkItems'];
+  threadTexts: AdoClient['prThreadTexts'];
+  addThread: AdoClient['addPrThread'];
 }
 
 /** The builds part of a tracker. */
@@ -113,10 +139,11 @@ export interface WikiPart {
 
 /** The repos part of a tracker. */
 export interface ReposPart {
-  probe: AdoClient['verify'];
-  repositoryId: AdoClient['repositoryId'];
-  repositories: AdoClient['repositories'];
-  teamMemberIds: AdoClient['teamMemberIds'];
+  /** Checks the sign-in against a place; who is signed in. */
+  probe(place: string): Promise<{ user: string; uniqueName: string | null }>;
+  whoAmI(): Promise<{ user: string; uniqueName: string | null }>;
+  list: AdoClient['repositories'];
+  memberIds(place: string): Promise<string[]>;
 }
 
 /**

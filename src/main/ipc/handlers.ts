@@ -220,7 +220,6 @@ import {
   prDescription,
   prTitle,
   PR_DESCRIPTION_MAX,
-  prWebUrl,
   targetBranch,
 } from '../services/azureRepos';
 import { GitAuthError, type GitClient } from '../services/GitClient';
@@ -902,7 +901,7 @@ export function createHandlers(s: Services): Handlers {
       })),
     // Read only, unlike verifyConnection: the check never writes connections.json or broadcasts a change.
     verify: async (id) => {
-      await s.trackers.client(id).whoAmI();
+      await s.trackers.tracker(id).repos.whoAmI();
     },
     now: () => Date.now(),
     // The Azure CLI is listed only for someone with a brain that reads Azure.
@@ -931,7 +930,7 @@ export function createHandlers(s: Services): Handlers {
     new HomeService({
       file: path.join(s.usageDir, 'home.json'),
       connections: () => s.connections.list(),
-      client: (id) => s.trackers.client(id),
+      client: (id) => s.trackers.adoClient(id),
       withConnection,
       onBuilt: (snapshot, info) => {
         s.broadcast('home:updated', snapshot);
@@ -1344,16 +1343,12 @@ export function createHandlers(s: Services): Handlers {
       return { as: 'pushed' };
     try {
       const { project, repo: repoName } = availability.target;
-      const client = s.trackers.tracker(connection.id);
-      const repositoryId = await client.repos.repositoryId(project, repoName);
-      const existing = await client.pulls.findActivePullRequest(
-        project,
-        repositoryId,
-        ready.branch,
-      );
-      const raw =
+      const pulls = s.trackers.tracker(connection.id).pulls;
+      const repo = { place: project, name: repoName };
+      const existing = await pulls.findOpen(repo, ready.branch);
+      const pr =
         existing ??
-        (await client.pulls.createPullRequest(project, repositoryId, {
+        (await pulls.create(repo, {
           source: ready.branch,
           // The repo's PR target, as a dream branches from it.
           target: targetBranch(
@@ -1367,18 +1362,7 @@ export function createHandlers(s: Services): Handlers {
           isDraft: false,
         }));
       tel.event(existing ? 'pr.linked' : 'pr.created');
-      return {
-        as: 'pr',
-        pr: {
-          id: raw.pullRequestId,
-          url: prWebUrl(
-            connection.organizationUrl,
-            project,
-            repoName,
-            raw.pullRequestId,
-          ),
-        },
-      };
+      return { as: 'pr', pr: { id: pr.id, url: pr.url } };
     } catch (e) {
       console.error('[dreams] the pull request was not created', e);
       throw dreamRefusal('Could not create the pull request');
@@ -3504,13 +3488,9 @@ export function createHandlers(s: Services): Handlers {
     const connection = c.connection;
     const { project, repo: repoName } = c.availability.target;
     summary = await pushIfNeeded(task, w, summary, confirmLeak);
-    const client = s.trackers.tracker(connection.id);
-    const repositoryId = await client.repos.repositoryId(project, repoName);
-    const existing = await client.pulls.findActivePullRequest(
-      project,
-      repositoryId,
-      w.branch,
-    );
+    const pulls = s.trackers.tracker(connection.id).pulls;
+    const repo = { place: project, name: repoName };
+    const existing = await pulls.findOpen(repo, w.branch);
     // baseRef is stored when the task starts; the branch may have been deleted or renamed on origin since.
     const onRemote = (branch: string) =>
       s.git.remoteBranchExists(w.worktreePath, 'origin', branch);
@@ -3519,7 +3499,7 @@ export function createHandlers(s: Services): Handlers {
     if (!existing && (await onRemote(c.target)) === false)
       throw new Error(targetGone(c.target));
     const create = () =>
-      client.pulls.createPullRequest(project, repositoryId, {
+      pulls.create(repo, {
         source: w.branch,
         target: c.target,
         title: prTitle(task),
@@ -3534,7 +3514,7 @@ export function createHandlers(s: Services): Handlers {
         workItemId:
           task.workItem && c.linksWorkItem ? Number(task.workItem.id) : null,
       });
-    const raw =
+    const pr =
       existing ??
       (await create().catch(async (e: unknown) => {
         if (!isBranchGone(e)) throw e;
@@ -3560,18 +3540,13 @@ export function createHandlers(s: Services): Handlers {
       existed: existing !== null,
       summary,
       ref: {
-        id: raw.pullRequestId,
-        url: prWebUrl(
-          connection.organizationUrl,
-          project,
-          repoName,
-          raw.pullRequestId,
-        ),
-        repositoryId,
+        id: pr.id,
+        url: pr.url,
+        repositoryId: pr.repositoryId,
         project,
         repo: repoName,
-        status: raw.status,
-        isDraft: raw.isDraft,
+        status: pr.status,
+        isDraft: pr.isDraft,
       },
     };
   };
@@ -3630,7 +3605,7 @@ export function createHandlers(s: Services): Handlers {
           repo: availability.target.repo,
         };
       },
-      client: (id) => s.trackers.client(id),
+      pulls: (id) => s.trackers.tracker(id).pulls,
       link: async (taskId, workspaceId, ref) => {
         await patchWorkspace(taskId, workspaceId, { pullRequest: ref });
       },
@@ -5294,7 +5269,7 @@ export function createHandlers(s: Services): Handlers {
       try {
         const raw = await s.trackers
           .tracker(connectionId)
-          .pulls.pullRequest(pr.project, pr.repositoryId, pr.id);
+          .pulls.get(pr.project, pr.repositoryId, pr.id);
         const next = { ...pr, status: raw.status, isDraft: raw.isDraft };
         await patchWorkspace(taskId, w.id, { pullRequest: next });
         return next;

@@ -56,11 +56,11 @@ const status = (over: Partial<BotPrStatus>): BotPrStatus => ({
 const fake = (over: Record<string, unknown> = {}) => {
   const asked: string[] = [];
   const t = {
-    openPullRequests: async () => {
+    open: async () => {
       asked.push('open');
       return [pr(12), pr(14, { source: 'bot/ci-fix-31', author: 'Dries' })];
     },
-    closedPullRequests: async () => {
+    closed: async () => {
       asked.push('closed');
       return [pr(9, { closedAt: iso(3) })];
     },
@@ -80,7 +80,7 @@ const fake = (over: Record<string, unknown> = {}) => {
           ]
         : [];
     },
-    repositories: async () => {
+    'repos.list': async () => {
       asked.push('repos');
       return [{ id: 'r1', name: 'api', remoteUrl: '', defaultBranch: 'main' }];
     },
@@ -200,8 +200,8 @@ describe('what the bots did on every computer this week', () => {
     }));
     const refs: string[] = [];
     const { t, asked } = fake({
-      openPullRequests: async () => many,
-      repositories: async () => repos,
+      open: async () => many,
+      'repos.list': async () => repos,
       refsWithCreator: async (_p: string, repo: string) => {
         refs.push(repo);
         return [];
@@ -252,7 +252,7 @@ describe('what the bots did on every computer this week', () => {
       'failed builds',
     ]);
     const down = fake({
-      openPullRequests: async () => {
+      open: async () => {
         throw new Error('offline');
       },
       markedItems: async () => {

@@ -482,8 +482,8 @@ describe('what the team’s bots did this week', () => {
       overlay(
         real,
         inParts({
-          openPullRequests: async () => [],
-          closedPullRequests: async () => [],
+          open: async () => [],
+          closed: async () => [],
           markedItems: async () => {
             reads += 1;
             return [];
@@ -1233,11 +1233,8 @@ describe('the Brain keeper on the screens', () => {
       overlay(
         real,
         inParts({
-          openPullRequests: async () => [
-            pr(9, 'Retry uploads'),
-            pr(10, 'Fix typo'),
-          ],
-          pullRequestVersions: async () => [
+          open: async () => [pr(9, 'Retry uploads'), pr(10, 'Fix typo')],
+          versions: async () => [
             { id: 1, createdAt: '2026-12-05T08:00:00Z', head: 'a', base: null },
             { id: 2, createdAt: '2026-12-05T09:00:00Z', head: 'b', base: null },
           ],
@@ -1312,8 +1309,8 @@ describe('the Brain keeper on the screens', () => {
       overlay(
         real,
         inParts({
-          closedPullRequests: async () => all,
-          botPullRequest: async (_p: string, id: number) =>
+          closed: async () => all,
+          'pulls.forBot': async (_p: string, id: number) =>
             all.find((p) => p.id === id) ?? null,
           refsUnder: async () => marks,
           deleteRef: async (_p: string, _r: string, name: string) => {
