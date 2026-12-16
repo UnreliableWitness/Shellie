@@ -149,7 +149,10 @@ const deps = (over: Partial<BotHandlerDeps> = {}): BotHandlerDeps => ({
   installId: 'install-me',
   connection: (id) => (id === P ? connection : null),
   tracker: () =>
-    new AzureDevOpsTracker(new AdoClient(server.url, async () => 'pat')),
+    new AzureDevOpsTracker(
+      new AdoClient(server.url, async () => 'pat'),
+      connection.organizationUrl,
+    ),
   brainOf: () =>
     brain ? { id: 'b1', name: 'Fenix', dir: brain, shared: true } : null,
   usage: () => ({ day: '2026-12-05', tokens: 41_200, eur: 0.1 }),

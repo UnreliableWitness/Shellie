@@ -4,10 +4,9 @@ import { AzureDevOpsTracker } from '../trackers/AzureDevOpsTracker';
 /** For tests only: helpers to build a tracker out of fakes, in its parts. */
 
 const methodsOfPart = Object.fromEntries(
-  Object.entries(new AzureDevOpsTracker({} as AdoClient)).map(([part, o]) => [
-    part,
-    Object.keys(o as object),
-  ]),
+  Object.entries(new AzureDevOpsTracker({} as AdoClient, '')).map(
+    ([part, o]) => [part, Object.keys(o as object)],
+  ),
 );
 
 /** Sorts a flat object of tracker methods into the tracker's parts. */

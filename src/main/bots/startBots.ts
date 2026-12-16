@@ -300,8 +300,7 @@ export async function startBots(d: StartBotsDeps): Promise<
       // What the run reported itself (Claude Code does, when it ends); else OpenCode's database, by the minutes.
       usage: (since, until) =>
         reportedUse ?? limit.between(project, since, until),
-      workItemUrl: (id) =>
-        `${conn.organizationUrl}/${encodeURIComponent(conn.project)}/_workitems/edit/${id}`,
+      workItemUrl: (id) => t.items.link({ place: conn.project, id }),
       wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       random: Math.random,
       now: Date.now,

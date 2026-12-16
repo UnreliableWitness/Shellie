@@ -31,7 +31,7 @@ export const ITEM_FAILURES = 2;
 /** The tracker calls a claim needs. */
 export type Claims = {
   tracker: {
-    items: Pick<ItemsPart, 'itemForBot'>;
+    items: Pick<ItemsPart, 'forBot'>;
     marks: Pick<MarksPart, 'updateItemTags'>;
   };
 };
@@ -51,7 +51,7 @@ export async function writeTags(
   change: (tags: string[]) => string[],
 ): Promise<'ok' | 'gone'> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const item = await d.tracker.items.itemForBot(o.adoProject, o.itemId);
+    const item = await d.tracker.items.forBot(o.adoProject, o.itemId);
     if (!item) return 'gone';
     const next = change(item.tags);
     if (sameTags(next, item.tags)) return 'ok';
@@ -60,7 +60,7 @@ export async function writeTags(
       result = await d.tracker.marks.updateItemTags(item.id, item.rev, next);
     } catch (e) {
       const after = await d.tracker.items
-        .itemForBot(o.adoProject, o.itemId)
+        .forBot(o.adoProject, o.itemId)
         .catch(() => null);
       if (after && sameTags(change(after.tags), after.tags)) return 'ok';
       throw e;
@@ -87,7 +87,7 @@ export async function release(
 ): Promise<void> {
   try {
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const item = await d.tracker.items.itemForBot(o.adoProject, o.itemId);
+      const item = await d.tracker.items.forBot(o.adoProject, o.itemId);
       if (!item || !hasTag(item.tags, ops.tags.claim)) return;
       if (ownRev !== null && item.rev !== ownRev) return;
       const result = await d.tracker.marks.updateItemTags(
@@ -120,14 +120,14 @@ async function claimTags(
   );
   if (claimed !== 'ok') return null;
   const mine = await d.tracker.items
-    .itemForBot(o.adoProject, o.itemId)
+    .forBot(o.adoProject, o.itemId)
     .catch(() => null);
   // The read failed: the write was accepted, and that is all there is to go on.
   if (!mine) return item.rev + 1;
   return ops.claimIs(mine.tags, token) ? mine.rev : null;
 }
 
-/** A work item lock under a kind's tags. The target is the item as `itemForBot` read it just before. */
+/** A work item lock under a kind's tags. The target is the item as `forBot` read it just before. */
 export function itemLock(
   d: Claims & { now: () => number; claimToken?: () => string },
   adoProject: string,
@@ -163,7 +163,7 @@ export function itemLock(
             ops.withoutClaim(item.tags),
           );
           if (freed !== 'ok') return null;
-          item = await d.tracker.items.itemForBot(adoProject, found.id);
+          item = await d.tracker.items.forBot(adoProject, found.id);
           if (!item || hasTag(item.tags, ops.tags.claim)) return null;
         }
       }

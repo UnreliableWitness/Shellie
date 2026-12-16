@@ -243,6 +243,7 @@ describe.skipIf(!MODEL)('a real CI fixer run', () => {
         await store.load();
         const tracker = new AzureDevOpsTracker(
           new AdoClient(ORG, async () => pat),
+          ORG,
         );
         const reader = new OpenCodeReader(openCodeDbPath());
         const limit = botLimit({

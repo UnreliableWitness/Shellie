@@ -73,7 +73,7 @@ export type PrDeps = RunDeps & {
       | 'addPrThread'
     >;
     marks: Pick<MarksPart, 'prStatuses' | 'addPrStatus' | 'deletePrStatus'>;
-    items: Pick<ItemsPart, 'itemDetails'>;
+    items: Pick<ItemsPart, 'details'>;
   };
   /** The colleague's clone of a repository of the project, by its Azure DevOps name; null when there is none. */
   clone: (repo: string) => Promise<string | null>;
@@ -288,7 +288,7 @@ function prPath(
           )
         ).slice(0, 5)) {
           const details = await d.tracker.items
-            .itemDetails(id)
+            .details({ place: job.adoProject, id })
             .catch(() => null);
           if (details) items.push({ id, details });
         }

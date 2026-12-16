@@ -113,7 +113,7 @@ const deps = (person = 'Ada', over: Partial<PrDeps> = {}): PrDeps => {
         },
       },
       items: {
-        itemDetails: async (id) =>
+        details: async (id) =>
           toItemDetails({
             url: `https://ado.example/items/${id}`,
             fields: { 'System.Title': 'Uploads fail sometimes' },

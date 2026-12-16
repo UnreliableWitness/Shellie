@@ -162,6 +162,7 @@ describe.skipIf(!MODEL)('a real Pull request reviewer run', () => {
       await store.load();
       const tracker = new AzureDevOpsTracker(
         new AdoClient(ORG, async () => pat),
+        ORG,
       );
       const reader = new OpenCodeReader(openCodeDbPath());
       const limit = botLimit({

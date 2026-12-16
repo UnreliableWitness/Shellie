@@ -4,18 +4,31 @@ import { AzureDevOpsTracker } from './AzureDevOpsTracker';
 import type { Tracker } from './Tracker';
 
 type Part = keyof Tracker;
-const table: [Part, string, keyof AdoClient, unknown[]][] = [
+// The last, optional column is what reaches the client when it differs from what the part is given.
+const table: [Part, string, keyof AdoClient, unknown[], unknown[]?][] = [
   ['repos', 'probe', 'verify', ['P']],
   ['sprints', 'currentIteration', 'currentIteration', ['P', 'Team']],
   ['sprints', 'iteration', 'sprint', ['P', 'it-2', 'Team']],
   ['sprints', 'iterations', 'iterations', ['P']],
   ['sprints', 'allIterations', 'allIterations', ['P']],
-  ['items', 'items', 'workItems', ['P', [1, 2]]],
-  ['items', 'searchItems', 'searchWorkItems', [{ project: 'P', text: 'x' }]],
-  ['items', 'iconDataUrl', 'iconDataUrl', ['https://i']],
-  ['items', 'itemForStart', 'workItemForStart', [7]],
-  ['items', 'updateItem', 'updateWorkItem', [7, { state: 'Active' }]],
-  ['items', 'itemEstimate', 'workItemEstimate', [7]],
+  ['items', 'list', 'workItems', ['P', [1, 2]]],
+  [
+    'items',
+    'search',
+    'searchWorkItems',
+    [{ place: 'P', text: 'x' }],
+    [{ project: 'P', text: 'x' }],
+  ],
+  ['items', 'icon', 'iconDataUrl', ['https://i']],
+  ['items', 'forStart', 'workItemForStart', [{ place: 'P', id: 7 }], [7]],
+  [
+    'items',
+    'update',
+    'updateWorkItem',
+    [{ place: 'P', id: 7 }, { state: 'Active' }],
+    [7, { state: 'Active' }],
+  ],
+  ['items', 'estimate', 'workItemEstimate', [{ place: 'P', id: 7 }], [7]],
   ['repos', 'repositoryId', 'repositoryId', ['P', 'repo']],
   ['wiki', 'wikis', 'wikis', ['P']],
   ['wiki', 'wikiPages', 'wikiPages', ['P', 'w1']],
@@ -27,9 +40,15 @@ const table: [Part, string, keyof AdoClient, unknown[]][] = [
     ['P', 'r', { title: 't' }],
   ],
   ['pulls', 'pullRequest', 'pullRequest', ['P', 'r', 7]],
-  ['items', 'addItemComment', 'addComment', ['P', 7, 'hi']],
-  ['items', 'itemComments', 'workItemComments', ['P', 7]],
-  ['items', 'itemForBot', 'workItemForBot', ['P', 7]],
+  [
+    'items',
+    'addComment',
+    'addComment',
+    [{ place: 'P', id: 7 }, 'hi'],
+    ['P', 7, 'hi'],
+  ],
+  ['items', 'comments', 'workItemComments', [{ place: 'P', id: 7 }], ['P', 7]],
+  ['items', 'forBot', 'workItemForBot', ['P', 7]],
   ['marks', 'updateItemTags', 'updateWorkItemTags', [7, 12, ['a']]],
   ['marks', 'botCandidates', 'botCandidates', ['P', '2026-12-05T09:00:00Z']],
   [
@@ -38,35 +57,46 @@ const table: [Part, string, keyof AdoClient, unknown[]][] = [
     'keeperCandidates',
     ['P', '2026-12-05T09:00:00Z'],
   ],
-  ['items', 'itemPullRequests', 'itemPullRequests', ['P', 7]],
+  ['items', 'pullRequests', 'itemPullRequests', ['P', 7]],
   [
     'marks',
     'staleBotClaims',
     'staleBotClaims',
     ['P', '2026-12-05T09:00:00Z', '2026-12-05T09:30:00Z'],
   ],
-  ['items', 'recentItems', 'recentWorkItems', ['P', 200]],
+  ['items', 'recent', 'recentWorkItems', ['P', 200]],
 ];
 
 describe('AzureDevOpsTracker', () => {
   it('has exactly the seven parts', () => {
-    expect(Object.keys(new AzureDevOpsTracker({} as AdoClient)).sort()).toEqual(
-      ['builds', 'items', 'marks', 'pulls', 'repos', 'sprints', 'wiki'],
-    );
+    expect(
+      Object.keys(new AzureDevOpsTracker({} as AdoClient, '')).sort(),
+    ).toEqual([
+      'builds',
+      'items',
+      'marks',
+      'pulls',
+      'repos',
+      'sprints',
+      'wiki',
+    ]);
   });
 
   it.each(table)(
     '%s.%s delegates to AdoClient.%s',
-    async (part, name, clientName, args) => {
+    async (part, name, clientName, args, clientArgs = args) => {
       const fn = vi.fn().mockResolvedValue('result');
-      const tracker = new AzureDevOpsTracker({
-        [clientName]: fn,
-      } as unknown as AdoClient);
+      const tracker = new AzureDevOpsTracker(
+        {
+          [clientName]: fn,
+        } as unknown as AdoClient,
+        '',
+      );
       const call = (tracker[part] as unknown as Record<string, unknown>)[
         name
       ] as (...a: unknown[]) => Promise<unknown>;
       await expect(call(...args)).resolves.toBe('result');
-      expect(fn).toHaveBeenCalledWith(...args);
+      expect(fn).toHaveBeenCalledWith(...clientArgs);
     },
   );
 
@@ -77,10 +107,13 @@ describe('AzureDevOpsTracker', () => {
       links: [],
       comments: [],
     });
-    const tracker = new AzureDevOpsTracker({
-      workItemDetails,
-    } as unknown as AdoClient);
-    const d = await tracker.items.itemDetails(7);
+    const tracker = new AzureDevOpsTracker(
+      {
+        workItemDetails,
+      } as unknown as AdoClient,
+      '',
+    );
+    const d = await tracker.items.details({ place: 'P', id: 7 });
     expect(workItemDetails).toHaveBeenCalledWith(7);
     expect(d.title).toBe('Login fails');
     expect(d.place).toBe('P');
@@ -103,10 +136,13 @@ describe('AzureDevOpsTracker', () => {
         ],
       },
     ]);
-    const tracker = new AzureDevOpsTracker({
-      workItemTypes,
-    } as unknown as AdoClient);
-    const [bug] = await tracker.items.itemTypes('P');
+    const tracker = new AzureDevOpsTracker(
+      {
+        workItemTypes,
+      } as unknown as AdoClient,
+      '',
+    );
+    const [bug] = await tracker.items.types('P');
     expect(workItemTypes).toHaveBeenCalledWith('P');
     expect(bug.states.map((s) => s.category)).toEqual([
       'todo',
@@ -125,9 +161,12 @@ describe('AzureDevOpsTracker', () => {
       { name: 'Resolved', category: 'Resolved' },
       { name: 'Odd', category: null },
     ]);
-    const tracker = new AzureDevOpsTracker({
-      typeStates,
-    } as unknown as AdoClient);
+    const tracker = new AzureDevOpsTracker(
+      {
+        typeStates,
+      } as unknown as AdoClient,
+      '',
+    );
     await expect(tracker.items.typeStates('P', 'Bug')).resolves.toEqual([
       { name: 'New', category: 'todo' },
       { name: 'Resolved', category: 'review' },

@@ -94,9 +94,10 @@ const pr = (
 const tracker = () => {
   const real = new AzureDevOpsTracker(
     new AdoClient(server.url, async () => 'pat'),
+    server.url,
   );
   const fakes = {
-    itemPullRequests: async (_p: string, id: number) => prs[id] ?? [],
+    pullRequests: async (_p: string, id: number) => prs[id] ?? [],
     keeperCandidates: async (
       _p: string,
       since: string,
@@ -434,7 +435,7 @@ describe('one keeper run', () => {
         ...d,
         tracker: overlay(d.tracker, {
           items: {
-            itemPullRequests: async () => {
+            pullRequests: async () => {
               throw new AdoError('unauthorized', '/x', 'The token was refused');
             },
           },
@@ -450,7 +451,7 @@ describe('one keeper run', () => {
   it('a run cut off by a quit gives its claim back under the keeper’s tags', async () => {
     const d = deps();
     ado.retag(7, 'brain-checking; brain-checking-00c1a1');
-    const rev = (await d.tracker.items.itemForBot('Shellie', 7))!.rev;
+    const rev = (await d.tracker.items.forBot('Shellie', 7))!.rev;
     await store.start('c1', {
       id: 'r1',
       botId: 'keeper',

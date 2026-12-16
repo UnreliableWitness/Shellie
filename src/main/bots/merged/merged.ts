@@ -63,7 +63,7 @@ export type MergedDeps = RunDeps & {
       PullsPart,
       'closedPullRequests' | 'botPullRequest' | 'pullRequestWorkItems'
     >;
-    items: Pick<ItemsPart, 'itemDetails'>;
+    items: Pick<ItemsPart, 'details'>;
     marks: Pick<MarksPart, 'createRef' | 'deleteRef' | 'refsUnder'>;
     wiki: Pick<WikiPart, 'wikis' | 'wikiPages' | 'wikiPage' | 'saveWikiPage'>;
   };
@@ -225,7 +225,7 @@ function mergedPath(
           )
         ).slice(0, 5)) {
           const details = await d.tracker.items
-            .itemDetails(id)
+            .details({ place: job.adoProject, id })
             .catch(() => null);
           if (details) items.push({ id, details });
         }

@@ -9,46 +9,19 @@ import type {
   Tracker,
   WikiPart,
 } from './Tracker';
-import { toItemDetails } from './azure/details';
-import { toCategory } from './azure/states';
+import { azureItems } from './azure/items';
 
 /** The Tracker for Azure DevOps: delegation to the AdoClient, in parts. */
 export class AzureDevOpsTracker implements Tracker {
   // A true private field, so the instance holds only the seven parts.
   readonly #client: AdoClient;
 
-  constructor(client: AdoClient) {
+  constructor(client: AdoClient, organizationUrl: string) {
     this.#client = client;
+    this.items = azureItems(client, organizationUrl);
   }
 
-  readonly items: ItemsPart = {
-    items: (...a) => this.#client.workItems(...a),
-    searchItems: (...a) => this.#client.searchWorkItems(...a),
-    itemTypes: async (...a) =>
-      (await this.#client.workItemTypes(...a)).map((t) => ({
-        ...t,
-        states: t.states.map((s) => ({
-          ...s,
-          category: toCategory(s.category),
-        })),
-      })),
-    iconDataUrl: (...a) => this.#client.iconDataUrl(...a),
-    typeStates: async (...a) =>
-      (await this.#client.typeStates(...a)).map((s) => ({
-        ...s,
-        category: toCategory(s.category),
-      })),
-    itemForStart: (...a) => this.#client.workItemForStart(...a),
-    itemDetails: async (...a) =>
-      toItemDetails(await this.#client.workItemDetails(...a)),
-    updateItem: (...a) => this.#client.updateWorkItem(...a),
-    itemEstimate: (...a) => this.#client.workItemEstimate(...a),
-    addItemComment: (...a) => this.#client.addComment(...a),
-    itemComments: (...a) => this.#client.workItemComments(...a),
-    itemForBot: (...a) => this.#client.workItemForBot(...a),
-    recentItems: (...a) => this.#client.recentWorkItems(...a),
-    itemPullRequests: (...a) => this.#client.itemPullRequests(...a),
-  };
+  readonly items: ItemsPart;
 
   readonly sprints: SprintsPart = {
     currentIteration: (...a) => this.#client.currentIteration(...a),

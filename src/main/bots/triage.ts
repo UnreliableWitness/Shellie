@@ -48,11 +48,7 @@ export type TriageDeps = RunDeps & {
   tracker: {
     items: Pick<
       ItemsPart,
-      | 'itemForBot'
-      | 'addItemComment'
-      | 'itemComments'
-      | 'itemDetails'
-      | 'recentItems'
+      'forBot' | 'addComment' | 'comments' | 'details' | 'recent'
     >;
     marks: Pick<MarksPart, 'updateItemTags'>;
   };
@@ -77,9 +73,12 @@ async function existingTriage(
   o: Where,
 ): Promise<{ comment: string; size: BotSize; risk: BotRisk } | null> {
   // Strict: a read that failed must never pass for "no comment yet".
-  const comments = await d.tracker.items.itemComments(o.adoProject, o.itemId, {
-    strict: true,
-  });
+  const comments = await d.tracker.items.comments(
+    { place: o.adoProject, id: o.itemId },
+    {
+      strict: true,
+    },
+  );
   for (const c of [...comments].reverse()) {
     const found = triageOfComment(c.text);
     if (found) return { comment: c.text, ...found };
@@ -97,7 +96,7 @@ function triagePath(
 ): BotPath<BotItem, RunFolder, Made> {
   const at = (item: BotItem) => ({ adoProject, itemId: item.id });
   return {
-    find: (o) => d.tracker.items.itemForBot(o.adoProject, o.itemId),
+    find: (o) => d.tracker.items.forBot(o.adoProject, o.itemId),
     gone: 'The work item is gone',
     lock: itemLock(d, adoProject, TRIAGE_OPS),
     about: (item) => ({ title: item.title }),
@@ -112,8 +111,8 @@ function triagePath(
     },
     async prepare(item, job) {
       const [details, recent] = await Promise.all([
-        d.tracker.items.itemDetails(item.id),
-        d.tracker.items.recentItems(adoProject, RECENT_ITEMS),
+        d.tracker.items.details({ place: adoProject, id: item.id }),
+        d.tracker.items.recent(adoProject, RECENT_ITEMS),
       ]);
       return {
         folder: await d.prepare({
@@ -160,7 +159,10 @@ function triagePath(
       // Asked again here: the run took minutes, and a computer that lost its claim may have posted meanwhile.
       const there = await existingTriage(d, at(item));
       if (!there) {
-        await d.tracker.items.addItemComment(adoProject, item.id, made.comment);
+        await d.tracker.items.addComment(
+          { place: adoProject, id: item.id },
+          made.comment,
+        );
         wrote();
       }
       const rating = there ?? made.report;

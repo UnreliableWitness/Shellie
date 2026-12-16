@@ -39,7 +39,7 @@ import { checkCustomReport, isCustomReport } from './report';
  */
 export type CustomDeps = Omit<TriageDeps, 'tracker' | 'prepare'> & {
   tracker: TriageDeps['tracker'] & {
-    items: Pick<ItemsPart, 'itemPullRequests'>;
+    items: Pick<ItemsPart, 'pullRequests'>;
   };
   /** The run folder, holding what the bot may read and no more. */
   prepare: (o: {
@@ -73,9 +73,12 @@ async function existingComment(
   name: string,
 ): Promise<string | null> {
   // Strict: a read that failed must never pass for "no comment yet".
-  const comments = await d.tracker.items.itemComments(o.adoProject, o.itemId, {
-    strict: true,
-  });
+  const comments = await d.tracker.items.comments(
+    { place: o.adoProject, id: o.itemId },
+    {
+      strict: true,
+    },
+  );
   return (
     [...comments].reverse().find((c) => isCustomComment(c.text, name))?.text ??
     null
@@ -98,17 +101,17 @@ function customPath(
   const { blocks } = bot;
   const at = (item: BotItem) => ({ adoProject, itemId: item.id });
   return {
-    find: (o) => d.tracker.items.itemForBot(o.adoProject, o.itemId),
+    find: (o) => d.tracker.items.forBot(o.adoProject, o.itemId),
     gone: 'The work item is gone',
     lock: itemLock(d, adoProject, ops),
     about: (item) => ({ title: item.title }),
     async prepare(item, job) {
       const [details, recent, prs] = await Promise.all([
-        d.tracker.items.itemDetails(item.id),
-        d.tracker.items.recentItems(adoProject, RECENT_ITEMS),
+        d.tracker.items.details({ place: adoProject, id: item.id }),
+        d.tracker.items.recent(adoProject, RECENT_ITEMS),
         blocks.reads.includes('pull-requests')
           ? d.tracker.items
-              .itemPullRequests(adoProject, item.id)
+              .pullRequests(adoProject, item.id)
               .then((all) => all.filter((p) => p.merged))
           : [],
       ]);
@@ -180,7 +183,10 @@ function customPath(
           ? null
           : await existingComment(d, at(item), bot.name);
       if (made.comment !== null && there === null) {
-        await d.tracker.items.addItemComment(adoProject, item.id, made.comment);
+        await d.tracker.items.addComment(
+          { place: adoProject, id: item.id },
+          made.comment,
+        );
         wrote();
       }
       // The tags are this run's own: a comment that is there says nothing Shellie acts on, whoever signed it.

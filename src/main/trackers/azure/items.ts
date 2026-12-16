@@ -1,0 +1,44 @@
+import type { AdoClient } from '../../services/AdoClient';
+import type { ItemsPart } from '../Tracker';
+import { toItemDetails } from './details';
+import { toCategory } from './states';
+
+/** The items part for Azure DevOps. The place of an item is its project. */
+export function azureItems(
+  client: AdoClient,
+  organizationUrl: string,
+): ItemsPart {
+  return {
+    list: (...a) => client.workItems(...a),
+    search: ({ place, ...rest }) =>
+      client.searchWorkItems({ project: place, ...rest }),
+    types: async (place) =>
+      (await client.workItemTypes(place)).map((t) => ({
+        ...t,
+        states: t.states.map((s) => ({
+          ...s,
+          category: toCategory(s.category),
+        })),
+      })),
+    icon: (...a) => client.iconDataUrl(...a),
+    typeStates: async (...a) =>
+      (await client.typeStates(...a)).map((s) => ({
+        ...s,
+        category: toCategory(s.category),
+      })),
+    // Azure DevOps ids are unique in the organization, so these need no project.
+    forStart: (key) => client.workItemForStart(key.id),
+    details: async (key) => toItemDetails(await client.workItemDetails(key.id)),
+    update: (key, change) => client.updateWorkItem(key.id, change),
+    estimate: (key) => client.workItemEstimate(key.id),
+    comments: (key, ...rest) =>
+      client.workItemComments(key.place, key.id, ...rest),
+    addComment: (key, markdown) =>
+      client.addComment(key.place, key.id, markdown),
+    link: (key) =>
+      `${organizationUrl.replace(/\/+$/, '')}/${encodeURIComponent(key.place)}/_workitems/edit/${key.id}`,
+    forBot: (...a) => client.workItemForBot(...a),
+    recent: (...a) => client.recentWorkItems(...a),
+    pullRequests: (...a) => client.itemPullRequests(...a),
+  };
+}

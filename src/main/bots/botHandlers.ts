@@ -139,7 +139,7 @@ export type BotHandlerDeps = {
   installId: string;
   connection: (connectionId: string) => Connection | null;
   tracker: (connectionId: string) => {
-    items: Pick<ItemsPart, 'recentItems' | 'itemForBot' | 'itemComments'>;
+    items: Pick<ItemsPart, 'recent' | 'forBot' | 'comments' | 'link'>;
     marks: Pick<
       MarksPart,
       | 'botCandidates'
@@ -298,7 +298,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     return t;
   };
   const urlOf = (c: Connection, id: number) =>
-    `${c.organizationUrl}/${encodeURIComponent(c.project)}/_workitems/edit/${id}`;
+    trackerOf(c.id).items.link({ place: c.project, id });
   const pagesOf = async (project: string) => {
     const brain = d.brainOf(project);
     const pages = brain ? await listBots(d.git, brain.dir) : [];
@@ -938,7 +938,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const t = trackerOf(project);
       const { bots } = await pagesOf(project);
       const mine = runningOf(project);
-      const recent = await t.items.recentItems(c.project, RECENT);
+      const recent = await t.items.recent(c.project, RECENT);
       const since = d.now() - TEAM_DAYS_MS;
       const first = bots.map((b) => b.since).sort()[0];
       const waiting = first
@@ -1287,13 +1287,13 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const tags = await tagsOfBot(project, botId);
       const pick = (i: BotItem) => pickOf(i, tags);
       const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
-      const recent = await t.items.recentItems(c.project, RECENT);
+      const recent = await t.items.recent(c.project, RECENT);
       const number = /^#?(\d{1,9})$/.exec(q);
       if (number) {
         const id = Number(number[1]);
         const found =
           recent.find((i) => i.id === id) ??
-          (await t.items.itemForBot(c.project, id).catch(() => null));
+          (await t.items.forBot(c.project, id).catch(() => null));
         return found ? [pick(found)] : [];
       }
       const words = q.split(/\s+/).filter(Boolean);
@@ -1703,11 +1703,14 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     'bot:teamRun': async (project, itemId) => {
       const c = connectionOf(project);
       const t = trackerOf(project);
-      const item = await t.items.itemForBot(c.project, itemId);
+      const item = await t.items.forBot(c.project, itemId);
       if (!item) throw new Error('The work item is gone');
-      const comments = await t.items.itemComments(c.project, itemId, {
-        strict: true,
-      });
+      const comments = await t.items.comments(
+        { place: c.project, id: itemId },
+        {
+          strict: true,
+        },
+      );
       const found = [...comments]
         .reverse()
         .find((x) => isTriageComment(x.text));
@@ -1792,7 +1795,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         return;
       }
       const tags = await tagsOfBot(project, botId);
-      const item = await t.items.itemForBot(c.project, itemId);
+      const item = await t.items.forBot(c.project, itemId);
       if (item && hasTag(item.tags, tags.failed)) {
         const r = await t.marks.updateItemTags(
           item.id,

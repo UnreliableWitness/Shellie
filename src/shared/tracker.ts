@@ -23,3 +23,6 @@ export type ItemDetails = {
     html: boolean;
   }[];
 };
+
+/** One item of a connection: the place it lives in (Azure DevOps project, GitHub repository) and its number. */
+export type ItemKey = { place: string; id: number };

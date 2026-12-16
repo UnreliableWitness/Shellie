@@ -92,7 +92,7 @@ const deps = (person = 'Ada', over: Partial<MergedDeps> = {}): MergedDeps => {
         pullRequestWorkItems: async () => [],
       },
       items: {
-        itemDetails: async () => {
+        details: async () => {
           throw new Error('not asked');
         },
       },

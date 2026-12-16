@@ -32,7 +32,10 @@ export class TrackerRegistry {
     if (this.connections.get(connectionId).provider === 'github') {
       throw new Error('GitHub connections are not supported yet');
     }
-    const tracker = new AzureDevOpsTracker(this.client(connectionId));
+    const tracker = new AzureDevOpsTracker(
+      this.client(connectionId),
+      this.connections.get(connectionId).organizationUrl,
+    );
     this.trackers.set(connectionId, tracker);
     return tracker;
   }

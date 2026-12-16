@@ -1,28 +1,53 @@
 import type { AdoClient } from '../services/AdoClient';
-import type { ItemDetails, StateCategory } from '../../shared/tracker';
-import type { WorkItemTypeMeta } from '../../shared/types';
+import type { ItemDetails, ItemKey, StateCategory } from '../../shared/tracker';
+import type {
+  SprintItem,
+  WorkItemSummary,
+  WorkItemTypeMeta,
+} from '../../shared/types';
 
-/** The items part of a tracker. */
+/** The items part of a tracker. Single items are named by an `ItemKey`. */
 export interface ItemsPart {
-  items: AdoClient['workItems'];
-  searchItems: AdoClient['searchWorkItems'];
-  itemTypes: (
-    project: string,
-  ) => Promise<(Omit<WorkItemTypeMeta, 'icon'> & { iconUrl: string | null })[]>;
-  iconDataUrl: AdoClient['iconDataUrl'];
-  typeStates: (
-    project: string,
+  list(place: string, ids: number[]): Promise<SprintItem[]>;
+  search(opts: {
+    place: string;
+    scope: 'sprint' | 'mine';
+    text: string;
+    iterationPath: string | null;
+  }): Promise<WorkItemSummary[]>;
+  types(
+    place: string,
+  ): Promise<(Omit<WorkItemTypeMeta, 'icon'> & { iconUrl: string | null })[]>;
+  icon(iconUrl: string): Promise<string | null>;
+  typeStates(
+    place: string,
     type: string,
-  ) => Promise<{ name: string; category: StateCategory | null }[]>;
-  itemForStart: AdoClient['workItemForStart'];
-  itemDetails: (id: number) => Promise<ItemDetails>;
-  updateItem: AdoClient['updateWorkItem'];
-  itemEstimate: AdoClient['workItemEstimate'];
-  addItemComment: AdoClient['addComment'];
-  itemComments: AdoClient['workItemComments'];
-  itemForBot: AdoClient['workItemForBot'];
-  recentItems: AdoClient['recentWorkItems'];
-  itemPullRequests: AdoClient['itemPullRequests'];
+  ): Promise<{ name: string; category: StateCategory | null }[]>;
+  forStart(
+    key: ItemKey,
+  ): Promise<{ type: string; state: string; assignedTo: string | null }>;
+  details(key: ItemKey): Promise<ItemDetails>;
+  update(
+    key: ItemKey,
+    change: { state?: string; assignedTo?: string },
+  ): Promise<void>;
+  estimate(key: ItemKey): Promise<{
+    type: string;
+    originalEstimate: number | null;
+    remainingWork: number | null;
+    completedWork: number | null;
+  }>;
+  comments(
+    key: ItemKey,
+    opts?: { strict?: boolean },
+  ): Promise<{ author: string; createdDate: string; text: string }[]>;
+  addComment(key: ItemKey, markdown: string): Promise<{ id: number }>;
+  /** The item's page on the web. */
+  link(key: ItemKey): string;
+  // Bot reads, typed as the Azure DevOps client's until step 4:
+  forBot: AdoClient['workItemForBot'];
+  recent: AdoClient['recentWorkItems'];
+  pullRequests: AdoClient['itemPullRequests'];
 }
 
 /** The sprints part of a tracker. */

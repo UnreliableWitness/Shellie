@@ -101,6 +101,7 @@ describe.skipIf(!MODEL)('a real Scope guard run', () => {
       await store.load();
       const tracker = new AzureDevOpsTracker(
         new AdoClient(ORG, async () => pat),
+        ORG,
       );
       const reader = new OpenCodeReader(openCodeDbPath());
       const git = new GitClient();
@@ -174,10 +175,13 @@ describe.skipIf(!MODEL)('a real Scope guard run', () => {
           },
         );
         const run = store.run('real', 'real-1');
-        const after = await tracker.items.itemForBot(PROJECT, id);
-        const comments = await tracker.items.itemComments(PROJECT, id, {
-          strict: true,
-        });
+        const after = await tracker.items.forBot(PROJECT, id);
+        const comments = await tracker.items.comments(
+          { place: PROJECT, id },
+          {
+            strict: true,
+          },
+        );
         // A passing run prints nothing through vitest: SHELLIE_REAL_BOT_OUT names a file for what it wrote.
         if (process.env.SHELLIE_REAL_BOT_OUT)
           fs.writeFileSync(
@@ -206,9 +210,7 @@ describe.skipIf(!MODEL)('a real Scope guard run', () => {
         expect(run?.comment).not.toContain('example.com');
         expect(comments).toHaveLength(1);
       } finally {
-        const item = await tracker.items
-          .itemForBot(PROJECT, id)
-          .catch(() => null);
+        const item = await tracker.items.forBot(PROJECT, id).catch(() => null);
         await patch(`/_apis/wit/workitems/${id}?api-version=7.1`, 'PATCH', [
           { op: 'add', path: '/fields/System.State', value: 'Done' },
           {

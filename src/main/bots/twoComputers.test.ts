@@ -54,6 +54,7 @@ async function computer(name: string, random: () => number) {
   await store.load();
   const real = new AzureDevOpsTracker(
     new AdoClient(server.url, async () => 'pat'),
+    server.url,
   );
   // Every call to Azure DevOps leaves a little later, by a different amount.
   const slow = <T extends object>(part: T): T =>

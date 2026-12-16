@@ -159,6 +159,7 @@ describe.skipIf(!MODEL)('a real run of a bot that keeps the wiki', () => {
 
       const tracker = new AzureDevOpsTracker(
         new AdoClient(ORG, async () => pat),
+        ORG,
       );
       const wiki = await wikiOf({ tracker }, PROJECT);
       if (!wiki) throw new Error('The test project has no wiki');
