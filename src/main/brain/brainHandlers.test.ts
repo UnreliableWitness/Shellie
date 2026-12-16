@@ -293,6 +293,62 @@ describe('brain handlers', () => {
     });
   });
 
+  describe('the ontology as text', () => {
+    const TEXT =
+      'A widget is a page, in files named widget-*.\n  It must have an owner.';
+
+    it('reads, checks and saves the text, and asks for tagging', async () => {
+      const tagged: string[] = [];
+      h = createBrainHandlers({
+        ...deps,
+        ontology: {
+          queueBackfill: async () => {},
+          queueTagging: async (_id: string, which: string) =>
+            void tagged.push(which),
+        },
+      });
+      const v = await h['brain:create'](NEW);
+      await fs.mkdir(path.join(v.path, 'wiki'), { recursive: true });
+      await fs.writeFile(
+        path.join(v.path, 'wiki', 'widget-a.md'),
+        '---\ntitle: A\n---\n\nBody\n',
+      );
+      await git.run(v.path, ['add', '-A']);
+      await git.run(v.path, [
+        'commit',
+        '-q',
+        '-m',
+        'Brain: capture sources/a.md',
+      ]);
+
+      expect((await h['brain:ontology:text'](v.id)).own).toBe('');
+      const bad = await h['brain:ontology:check'](v.id, 'It is.');
+      expect('problems' in bad && bad.problems).toHaveLength(1);
+      const ok = await h['brain:ontology:check'](v.id, TEXT);
+      expect('map' in ok && ok.stopFitting).toBe(1);
+
+      await h['brain:ontology:save'](v.id, TEXT, false);
+      expect((await git.run(v.path, ['log', '-1', '--format=%s'])).trim()).toBe(
+        'Brain: ontology edited',
+      );
+      expect((await h['brain:ontology:text'](v.id)).own).toBe(TEXT);
+      expect(events).toContainEqual([
+        'brain.ontology',
+        { action: 'edited', kinds: 1, relations: 0 },
+      ]);
+
+      await h['brain:ontology:tag'](v.id, 'unfit');
+      expect(tagged).toEqual(['unfit']);
+      expect(events).toContainEqual([
+        'brain.ontology',
+        { action: 'tagAsked', which: 'unfit' },
+      ]);
+      await expect(
+        h['brain:ontology:tag'](v.id, 'some' as 'all'),
+      ).rejects.toThrow();
+    });
+  });
+
   describe('deciding on the ontology', () => {
     const PROPOSAL = {
       format: 1,
@@ -345,6 +401,7 @@ describe('brain handlers', () => {
           queueBackfill: async (id) => {
             queued.push(id);
           },
+          queueTagging: async () => {},
         },
       });
     });
@@ -673,6 +730,7 @@ describe('brain handlers', () => {
           queueBackfill: async () => {
             waited = (await readRecord(v.path)).failedAt;
           },
+          queueTagging: async () => {},
         },
       });
       await h['brain:ontology:continue'](v.id);

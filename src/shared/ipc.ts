@@ -29,7 +29,12 @@ import type {
   AzureReadResult,
   AzureStatus,
 } from './brainAzure';
-import type { OntologyMap, OntologyStatus } from './brainOntologyMap';
+import type {
+  OntologyMap,
+  OntologyStatus,
+  OntologyText,
+} from './brainOntologyMap';
+import type { SentenceProblem } from './ontologySentences';
 import type {
   BrainActivityEntry,
   BrainHome,
@@ -945,6 +950,25 @@ export type Channels = {
   /** What the Ontology tab draws: the modules, the validator's result, a waiting proposal, the back-fill, Take back. */
   'brain:ontology:map': { args: [brainId: string]; result: OntologyMap };
   /** The ontology's state without reading pages: a waiting proposal, Take back, the back-fill's unsure pages. */
+  /** The ontology as text: the brain's own module as sentences, the others to read, and the own file as it is. */
+  'brain:ontology:text': { args: [brainId: string]; result: OntologyText };
+  /** A draft of the own text judged against the pages, nothing written: its problems, or the tab's data for it. */
+  'brain:ontology:check': {
+    args: [brainId: string, text: string];
+    result:
+      | { problems: SentenceProblem[] }
+      | { map: OntologyMap; stopFitting: number };
+  };
+  /** Saves the own text (or, with `asYaml`, the file itself) in one commit that Take back can put back. */
+  'brain:ontology:save': {
+    args: [brainId: string, text: string, asYaml: boolean];
+    result: void;
+  };
+  /** Tags pages against the ontology on a person's word: those that do not fit, or all of them. */
+  'brain:ontology:tag': {
+    args: [brainId: string, which: 'unfit' | 'all'];
+    result: void;
+  };
   'brain:ontology:status': { args: [brainId: string]; result: OntologyStatus };
   /**
    * Accepts the waiting proposal (the one made at `at`) with a choice per candidate: Shellie writes or extends the brain's own module, removes
