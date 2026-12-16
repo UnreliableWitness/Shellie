@@ -20,7 +20,7 @@ import { withBrainGit } from '../gitMutex';
 import { readPages } from '../pages';
 import { absPath } from '../paths';
 import { ownModuleName } from './accept';
-import { commitWithRecord, putBytes, readOrNull } from './hooks';
+import { commitWithRecord, putBytes, readOrNull, wikiPages } from './hooks';
 import { ontologyMapOf, type MapState } from './map';
 import {
   buildOntology,
@@ -194,7 +194,8 @@ function writeModule(
         dir,
         {
           ...record,
-          offered: [],
+          // Nothing waits to be tagged after a hand edit: tagging is a person's choice (Tag pages).
+          offered: await wikiPages(dir),
           unsure: [],
           failed: [],
           failedAt: null,

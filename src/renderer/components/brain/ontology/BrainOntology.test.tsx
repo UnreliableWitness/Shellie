@@ -436,6 +436,35 @@ describe('BrainOntology', () => {
     vi.restoreAllMocks();
   });
 
+  it('says it is saving while the save runs', async () => {
+    let done = () => {};
+    setup(
+      sample(),
+      {},
+      {
+        'brain:ontology:save': () => new Promise<void>((r) => (done = r)),
+      },
+    );
+    await type('A mapping is a page.');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Saving…')).toBeInTheDocument();
+    await act(async () => done());
+    expect(await screen.findByText('Saved')).toBeInTheDocument();
+  });
+
+  it('says how to start when the brain has nothing of its own', async () => {
+    setup(
+      sample(),
+      {},
+      {
+        'brain:ontology:text': () => sampleText({ own: '', yaml: '' }),
+      },
+    );
+    expect(
+      await screen.findByText(/Nothing of this brain’s own yet\./),
+    ).toBeInTheDocument();
+  });
+
   it('asks to update skills on a brain older than the ontology', () => {
     const { onUpdateSkills } = setup(sample(), { templatesVersion: 1 });
     fireEvent.click(screen.getByRole('button', { name: 'Update skills' }));

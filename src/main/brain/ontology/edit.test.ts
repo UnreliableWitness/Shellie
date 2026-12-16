@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { wikiPages } from './hooks';
 import { GitClient } from '../../services/GitClient';
 import { brainActivity } from '../activity';
 import { isPersonFree, ONTOLOGY_EDITED_MESSAGE } from '../brainCommits';
@@ -133,8 +134,12 @@ describe('saveOntologyText', () => {
     expect(await readRecord(dir)).toMatchObject({
       acceptedAt: NOW.toISOString(),
       backfill: false,
-      offered: [],
     });
+    // Nothing is waiting to be tagged after a hand edit: every page counts as offered until a person asks.
+    expect((await readRecord(dir)).offered.sort()).toEqual(
+      (await wikiPages(dir)).sort(),
+    );
+    expect((await readRecord(dir)).offered.length).toBeGreaterThan(0);
     expect(await status()).toBe('');
     await saveOntologyText(
       dir,

@@ -2597,6 +2597,7 @@ button.brain-reads-row:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  align-content: flex-start;
   gap: 2px 8px;
   padding: 8px 12px;
   border: 1px solid var(--line);

@@ -114,6 +114,7 @@ export function BrainOntology({
   );
   const [confirm, setConfirm] = useState(false);
   const [savedNote, setSavedNote] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [tagOpen, setTagOpen] = useState(false);
   // The person's choices on the proposal `at` (its id); another proposal starts from its first choices.
   const [choices, setChoices] = useState<{
@@ -364,8 +365,13 @@ export function BrainOntology({
     setConfirm(false);
     setSavedNote(false);
     trackBrain('ontology-edit-save');
+    setSaving(true);
     return act('save', async () => {
-      await api().invoke('brain:ontology:save', brainId, value, asYaml);
+      try {
+        await api().invoke('brain:ontology:save', brainId, value, asYaml);
+      } finally {
+        setSaving(false);
+      }
       setDraft(null);
       setChecked(null);
       setSavedNote(true);
@@ -799,6 +805,12 @@ export function BrainOntology({
                   Accept or dismiss the proposal to edit.
                 </p>
               )}
+              {!fileShown && tab === 'own' && !review && value === '' && (
+                <p className="brain-ontology-note muted small">
+                  Nothing of this brain’s own yet. Choose + New kind, or write a
+                  sentence like the ones under Built in.
+                </p>
+              )}
               {fileShown ? (
                 <SentenceEditor
                   key="file"
@@ -886,11 +898,13 @@ export function BrainOntology({
                         </button>
                       )}
                       <span className="muted small" role="status">
-                        {savedNote
-                          ? 'Saved'
-                          : dirty && !asYaml
-                            ? 'The right side follows what you type, before you save.'
-                            : ''}
+                        {saving
+                          ? 'Saving…'
+                          : savedNote
+                            ? 'Saved'
+                            : dirty && !asYaml
+                              ? 'The right side follows what you type, before you save.'
+                              : ''}
                       </span>
                     </>
                   )}
