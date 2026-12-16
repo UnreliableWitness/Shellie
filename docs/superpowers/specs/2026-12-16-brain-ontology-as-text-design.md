@@ -99,11 +99,30 @@ taken from the text as written; a relation's name in the file is its words in ca
 | `Question: Which mappings have no decision? Counts mappings that are not decided by anything.` | question with rule `{ type, missing }` |
 | `Question: … Counts components that no decision is about.` | rule `{ type, incoming }` |
 
-A relation several kinds share (`from` a list) is written under each of them and is one relation in
-the file; two blocks that give it different ends or counts is a refusal naming both lines. The exact
-wording of each shape, and of each hint, is the builder's, held to: reads as a sentence, parses one
-way, round-trips. The mocks' wording ("decided by one decision") predates the exactly / at most
-shapes; the table wins.
+Rules that hold for every shape (my calls after the builder's read):
+
+- **Names.** A name of several words in the text is camel case in the file, for kinds, fields,
+  lists and relations alike (`field mapping` ↔ `fieldMapping`). In a list of names each carries its
+  article ("a source, a target and a field mapping"), so the split is never a guess. A plural in a
+  count or a question ("decisions", "mappings") is the kind's name plus s or es; a kind whose
+  plural is not that is written with "(plural: …)" after its first line.
+- **A relation sentence has a subject.** Inside a kind's block the subject is "It". Outside a
+  block the subject is written out, which is how a relation that starts at a built-in kind or at a
+  word is said: `A meeting is attended by any number of roles (plain text).`,
+  `Any page is about any number of pages.`, `Any fact is owned by at most one role (plain text).`
+  The built-in text is rendered with these, so core round-trips.
+- **A relation several kinds share** (`from` a list) is written once per kind and is one relation
+  in the file; two sentences that give it different ends or counts are refused, naming both lines.
+- **A built-in relation used in an own block** (say `about` under `mapping`) does not define it
+  again. When the kind is one the relation may start at and the count matches, "exactly one" and
+  "one or more" add it to the kind's `required`; "at most one" and "any number of" add nothing and
+  are refused as saying nothing new. When the kind is not one it may start at, or the count
+  differs, the sentence is refused: "decided in is built in and starts at a decision; give yours
+  another name". `fromSentences` therefore gets the merged ontology.
+
+The exact wording of each shape and hint is the builder's, held to: reads as a sentence, parses
+one way, round-trips. The mocks' wording ("decided by one decision") predates the exactly / at
+most shapes; the table wins.
 
 ### The page
 
@@ -133,10 +152,21 @@ Health's "Doesn't fit the ontology" rows keep opening this tab, now on the kind.
 
 ### Tagging after a hand edit
 
-After a save, pages that do not fit are listed under step 2. `Tag pages` under step 3 queues the
-existing `/ontology apply` batches for exactly those pages, under the existing daily cap and
-guards. Nothing is tagged by itself after a hand edit: the person decides (a hand edit may be half
-done). The automatic back-fill after accepting a proposal stays as it is.
+A save is a new generation of the ontology, as an accept is: `brain/ontology.json` gets a new
+`acceptedAt` and an empty `offered`, so **Take back** (Health) puts the module and the pages tagged
+since back to before the save, with the refusals it has today. The record's merge on sync is
+unchanged (later generation wins).
+
+Nothing is tagged by itself after a hand edit (it may be half done). Step 3 offers `Tag pages`
+with two choices, each with what it reads:
+
+- **The pages that don't fit (n)**: the existing `/ontology apply` batches over exactly those.
+- **All pages (m)**: the same back-fill as after an accept. This is how pages move into a new
+  kind: a page's kind is its `type:` when it has one, else its file name (`typeOfPage`), so the
+  agent tags a lesson page that is an incident with `type: incident`. No page is renamed.
+
+Both run under the existing daily cap and guards. "n of m pages done" counts the pages offered
+since the latest generation, as today. The automatic back-fill after accepting a proposal stays.
 
 ### A proposal arrives as text
 
@@ -156,16 +186,19 @@ the skills' Ontology section says so (templates version up by one), and `core.ya
 untouched. A brain shared with a computer on an older Shellie: that computer reports the module as
 invalid on Health (the module schema is strict) until it updates; said in the change note.
 
-### Think it through with Shellie
+### Think it through with Shellie (outline; its own design before it is built)
 
 As `Reason.dc.html`: a panel beside the text where a person asks about a kind, a field, a relation
-or what a question would need. A job (kind `ontology`, a new `/ontology discuss` in the skills)
-reads the pages and the modules and answers with evidence (counts and page names) and, when a
-change follows, the sentences to add or change. The app parses them with `fromSentences`; only a
-change that parses is offered as "Put it in the text", which edits the unsaved text. The job writes
-nothing in `wiki/` or `ontology/` (the existing guards hold it to its own output file). The panel
-says what it costs before sending (tokens of the last answer, and that a first question reads all
-pages).
+or what a question would need. Shellie answers with evidence from the pages (counts and page
+names) and, when a change follows, the sentences to add or change. The app parses them with
+`fromSentences`; only a change that parses is offered as "Put it in the text", which edits the
+unsaved text. The job writes nothing in `wiki/` or `ontology/`. The mock's "become incidents
+(renamed …)" is wrong: pages are tagged, never renamed.
+
+Open and settled in that later design, not here: whether a conversation is one continuing agent
+session (the job runner has none today, and a fresh read of all pages per question costs about
+500k tokens on the sample brain), whether it counts against the daily cap, and who in a shared
+brain may run it.
 
 ## Steps
 
