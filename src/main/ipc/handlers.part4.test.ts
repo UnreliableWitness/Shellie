@@ -960,6 +960,77 @@ describe('handlers: finish with a brain', () => {
     return { ...hx, b, c, t, brain, log, sources };
   }
 
+  it("finish sends how much the task's agent used the brain, as counts only", async () => {
+    const events: [string, unknown, unknown][] = [];
+    const hx = await brainTask({
+      telemetry: {
+        ...NoopTelemetry,
+        event: (name, props, m) => events.push([name, props, m]),
+      },
+    });
+    const sessions = mkdtempSync(path.join(os.tmpdir(), 'shellie-sess-'));
+    const log = path.join(sessions, 'abc.jsonl');
+    const page = path.join(hx.brain.path, 'wiki', 'scope.md');
+    writeFileSync(
+      log,
+      [
+        {
+          type: 'assistant',
+          message: {
+            content: [
+              {
+                type: 'tool_use',
+                id: 't1',
+                name: 'Read',
+                input: { file_path: page },
+              },
+              {
+                type: 'tool_use',
+                id: 't2',
+                name: 'Agent',
+                input: { subagent_type: 'shellie:brain', prompt: 'Why?' },
+              },
+            ],
+          },
+        },
+        {
+          type: 'user',
+          message: {
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 't1',
+                content: 'x'.repeat(800),
+              },
+            ],
+          },
+        },
+      ]
+        .map((l) => JSON.stringify(l))
+        .join('\n'),
+    );
+    hx.services.claudeSessionFile = (id) => (id === 'abc' ? log : null);
+    await hx.store.update((st) => {
+      st.tasks[0].terminals.push({
+        id: 'c1',
+        kind: 'claude',
+        label: 'Claude Code',
+        sessionId: 'abc',
+      });
+    });
+    await hx.h['tasks:finish'](hx.t.id, finish);
+    const sent = events.filter(([name]) => name === 'task.brain.use');
+    expect(sent).toEqual([
+      [
+        'task.brain.use',
+        { used: true, canRead: true },
+        { asks: 1, files: 1, reads: 1, searches: 0, tokens: 200, sessions: 1 },
+      ],
+    ]);
+    // No file name, question or brain name in it.
+    expect(JSON.stringify(sent)).not.toMatch(/scope|Why|wiki/);
+  });
+
   it('finish logs the close line and captures task.md when asked', async () => {
     const hx = await brainTask();
     const taskMd = readFileSync(

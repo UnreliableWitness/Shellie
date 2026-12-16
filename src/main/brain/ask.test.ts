@@ -631,14 +631,19 @@ describe('BrainAsks and what a question is given', () => {
       },
     }).ask('t1', 'b1', 'Why?', null);
     expect(calls[0].input).toBe(`/ask Why?\n\n${given}`);
-    expect(out.ok && out.answer.steps[0]).toEqual({
+    expect(out.ok && out.answer.steps?.[0]).toEqual({
       kind: 'read',
       label: 'index.md',
     });
   });
 
   it('gives OpenCode the same text in its plain message', async () => {
-    run = async () => opencodeOut('ok', 'ses_1');
+    run = async () =>
+      JSON.stringify({
+        type: 'text',
+        sessionID: 'o1',
+        part: { type: 'text', text: 'An answer' },
+      });
     await asks({ agent: () => 'opencode', given: async () => given }).ask(
       't1',
       'b1',

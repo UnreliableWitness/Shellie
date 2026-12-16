@@ -291,6 +291,9 @@ import {
   claudeSessionTurns as claudeTaskTurns,
   opencodeSessionTurns as opencodeTaskTurns,
 } from '../sessions/taskSessions';
+import { claudeSessionIds } from '../sessions/taskTabs';
+import { claudeBrainUse } from '../brain/taskUse';
+import { useTokens } from '../../shared/brainUse';
 import { askTab } from '../prDraft/askTab';
 import {
   pickSendTab,
@@ -690,6 +693,12 @@ export function createHandlers(s: Services): Handlers {
   // Looked up on each call, not once: tests swap these services after the handlers are made.
   const sessionFile = (id: string) =>
     (s.claudeSessionFile ?? claudeSessionFile)(id);
+  /** The saved transcripts of the task's Claude Code sessions, open and closed tabs. */
+  const claudeSessionFilesOf = (task: Task): string[] =>
+    claudeSessionIds(task).flatMap((id) => {
+      const file = sessionFile(id);
+      return file ? [file] : [];
+    });
   const runAgent: NonNullable<Services['runAgent']> = (cmd, o) =>
     (s.runAgent ?? runWithInput)(cmd, o);
   const openPath = (absPath: string) =>
@@ -1164,6 +1173,7 @@ export function createHandlers(s: Services): Handlers {
     tracker: (id) => s.trackers.tracker(id),
     connections: s.connections,
     task: taskById,
+    claudeSessionFiles: (task) => claudeSessionFilesOf(task),
     repos: () => s.repos.list(),
     ledgerToday: brain.ledgerToday,
     broadcast: s.broadcast,
@@ -2449,6 +2459,27 @@ export function createHandlers(s: Services): Handlers {
   ) => {
     const b = taskBrain(task);
     if (!b) return;
+    // How much the task's agent used the brain: counts only, so it can be seen whether a brain helps tasks at all.
+    try {
+      const use = await claudeBrainUse(claudeSessionFilesOf(task), b.path);
+      tel.event(
+        'task.brain.use',
+        {
+          used: use.reads + use.searches + use.asks > 0,
+          canRead: Boolean(brainToRead(task)),
+        },
+        {
+          asks: use.asks,
+          files: use.fileCount,
+          reads: use.reads,
+          searches: use.searches,
+          tokens: useTokens(use),
+          sessions: use.sessions,
+        },
+      );
+    } catch (e) {
+      console.error('[brain] brain use not counted at finish', e);
+    }
     const taskMd = path.join(task.worktreePath, '.shellie', 'task.md');
     if (options.captureLessons) {
       // What the developer and the agents said in the task's sessions (Claude's first), as a source the /lessons skill reads.

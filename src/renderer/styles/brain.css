@@ -816,6 +816,17 @@
   border-top: 1px solid var(--line);
   padding-top: 16px;
 }
+/* The line on how much the task's agent used the brain: its `?` sits in the text. */
+.brain-guide-use {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+/* The terminal link under it is one foot with it, not a second one. */
+.brain-guide-use + .brain-guide-foot {
+  border-top: 0;
+  padding-top: 0;
+}
 
 /* A task's Brain tab: what it asked its brain, each question with its answer, then a follow-up. */
 .brain-qas {

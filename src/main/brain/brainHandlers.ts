@@ -114,6 +114,7 @@ import { PENDING } from './bookPass';
 import { listConflicts, readConflicts, saveConflicts } from './conflicts';
 import { pageRows, rankDocs, relevantPages, searchBrain } from './browse';
 import { rankWords } from './rank';
+import { claudeBrainUse } from './taskUse';
 import {
   connectionProject,
   contextBrain,
@@ -249,6 +250,7 @@ type BrainChannels =
   | 'brain:write'
   | 'brain:search'
   | 'brain:relevant'
+  | 'brain:taskUse'
   | 'brain:ask'
   | 'brain:askStop'
   | 'brainAsk:load'
@@ -295,6 +297,8 @@ export type BrainHandlerDeps = {
     token(id: string): Promise<string>;
   };
   task: (taskId: string) => Task;
+  /** The transcript files of the task's Claude Code sessions that were saved; absent in most tests (none). */
+  claudeSessionFiles?: (task: Task) => string[];
   repos: () => Pick<Repo, 'id' | 'connectionId'>[];
   ledgerToday: (brainId: string) => { tokens: number; costEur: number };
   broadcast: <K extends 'brain:changed' | 'brain:shareProgress'>(
@@ -1750,6 +1754,13 @@ export function createBrainHandlers(
         .catch(() => '');
       if (taskMd) texts.push(taskWordsText(taskMd));
       return relevantPages(rankDocs(await readPages(b.path)), rankWords(texts));
+    },
+    'brain:taskUse': async (id, taskId) => {
+      const b = brainOf(id);
+      return claudeBrainUse(
+        d.claudeSessionFiles?.(d.task(taskId)) ?? [],
+        b.path,
+      );
     },
     'brain:ask': async (id, taskId, question, resume, key, resumeAgent) => {
       brainOf(id);
