@@ -101,23 +101,7 @@
   --font-read: 'Sitka Text', 'Iowan Old Style', Georgia, Cambria, serif;
   --radius: 2px;
   --radius-card: 4px;
-  /* The System map (brain.css): icon families, arrows, frames. */
-  --system-compute: #5fb0f0;
-  --system-data: #4cc2a8;
-  --system-messaging: #e89a6c;
-  --system-security: #e0b04f;
-  --system-api: #c4d86a;
-  --system-monitoring: #b79bf5;
-  --system-neutral: #c9d6ea;
-  --system-selected: #4aa3e8;
-  --system-may: #a3a19c;
-  --system-points-at: #6fd0bd;
-  --system-label: #9fd0fa;
-  --system-frame: rgba(255, 255, 255, 0.03);
-  --system-shadow: 0 6px 0 #161514, 0 14px 24px rgba(0, 0, 0, 0.35);
-  /* The Ontology tab (design/mockups/brain-ontology/Main.dc.html): its three families and "missing". */
-  --ontology-page: #5fb0f0;
-  --ontology-record: #4cc2a8;
+  /* The Ontology tab: what is the brain's own, and what does not fit. */
   --ontology-own: #b79bf5;
   --ontology-missing: #f2a03d;
 }
@@ -204,21 +188,6 @@
       0 1.6px 3.6px rgba(0, 0, 0, 0.13), 0 0.3px 0.9px rgba(0, 0, 0, 0.11);
     --shadow-2:
       0 6.4px 14.4px rgba(0, 0, 0, 0.13), 0 1.2px 3.6px rgba(0, 0, 0, 0.11);
-    --system-compute: #2b7bb9;
-    --system-data: #00827a;
-    --system-messaging: #ca5010;
-    --system-security: #8a6100;
-    --system-api: #5f6e00;
-    --system-monitoring: #8764b8;
-    --system-neutral: #605e5c;
-    --system-selected: #0078d4;
-    --system-may: #8a8886;
-    --system-points-at: #00827a;
-    --system-label: #0063b1;
-    --system-frame: rgba(0, 0, 0, 0.02);
-    --system-shadow: 0 4px 0 rgba(0, 0, 0, 0.08), 0 8px 16px rgba(0, 0, 0, 0.1);
-    --ontology-page: #2b7bb9;
-    --ontology-record: #00827a;
     --ontology-own: #8764b8;
     --ontology-missing: #8a5300;
   }

@@ -84,24 +84,37 @@ export async function readModule(
 export async function loadOntology(
   brainDir: string,
 ): Promise<{ ontology: Ontology; problems: OntologyProblem[] }> {
+  const problems: OntologyProblem[] = [];
+  const modules: { file: string; module: OntologyModule }[] = [];
+  for (const name of await ontologyFiles(brainDir)) {
+    const file = `ontology/${name}`;
+    const read = await readModule(brainDir, file);
+    if ('problem' in read) problems.push({ file, detail: read.problem });
+    else modules.push({ file, module: read.module });
+  }
+  return buildOntology(modules, problems);
+}
+
+/**
+ * Modules, already read, as one ontology: a name is defined once, and every name a module uses must exist. `problems`
+ * are those found while reading; the ones found here are added after them. A draft of a module is judged with this,
+ * without being written.
+ */
+export function buildOntology(
+  modules: { file: string; module: OntologyModule }[],
+  problems: OntologyProblem[] = [],
+): { ontology: Ontology; problems: OntologyProblem[] } {
   const ontology: Ontology = {
     modules: [],
     types: {},
     relations: {},
     questions: [],
   };
-  const problems: OntologyProblem[] = [];
   const refs: { file: string; names: string[]; what: string }[] = [];
 
-  for (const name of await ontologyFiles(brainDir)) {
-    const file = `ontology/${name}`;
+  for (const { file, module: m } of modules) {
     const problem = (detail: string) => problems.push({ file, detail });
-    const read = await readModule(brainDir, file);
-    if ('problem' in read) {
-      problem(read.problem);
-      continue;
-    }
-    const m = read.module;
+    const name = file.slice('ontology/'.length);
     const stem = name.slice(0, -'.yaml'.length);
     if (m.module !== stem) {
       problem(`The module is called "${m.module}" but its file is "${stem}".`);
@@ -183,6 +196,69 @@ export async function loadOntology(
           file,
           detail: `The "incoming" of "${t.name}" names "${n}", which is not a relation.`,
         });
+  }
+  // What a module adds to a kind of another one, once every kind and relation is in. Only additions: what cannot be
+  // added is a problem of the adding file, and the kind keeps what it had.
+  for (const { file, module: m } of modules) {
+    if (!ontology.modules.some((x) => x.file === file)) continue;
+    const problem = (detail: string) => problems.push({ file, detail });
+    const isRelation = (n: string) => Object.hasOwn(ontology.relations, n);
+    for (const [tName, e] of Object.entries(m.extend ?? {})) {
+      const t = Object.hasOwn(ontology.types, tName)
+        ? ontology.types[tName]
+        : undefined;
+      if (t === undefined) {
+        problem(`The "extend" names the unknown type "${tName}".`);
+        continue;
+      }
+      if (t.module === m.module) {
+        problem(
+          `"${tName}" is described in this module; add to it there, not under "extend".`,
+        );
+        continue;
+      }
+      const fields = { ...t.fields };
+      const added = new Set<string>();
+      for (const [f, spec] of Object.entries(e.fields ?? {})) {
+        if (Object.hasOwn(fields, f))
+          problem(
+            `"${tName}" already has the field "${f}"; an "extend" only adds.`,
+          );
+        else if ((OWNED_KEYS as readonly string[]).includes(f))
+          problem(
+            `The field "${f}" added to "${tName}" is a key Shellie owns.`,
+          );
+        else {
+          fields[f] = spec;
+          added.add(f);
+        }
+      }
+      const required = [...(t.required ?? [])];
+      const had = required.length + (t.incoming ?? []).length;
+      for (const n of e.required ?? [])
+        if (!isRelation(n) && !added.has(n))
+          problem(
+            `The "extend" of "${tName}" asks for "${n}", which is neither a field it adds nor a relation.`,
+          );
+        else if (!required.includes(n)) required.push(n);
+      const incoming = [...(t.incoming ?? [])];
+      for (const n of e.incoming ?? [])
+        if (!isRelation(n))
+          problem(
+            `The "extend" of "${tName}" names "${n}" as incoming, which is not a relation.`,
+          );
+        else if (!incoming.includes(n)) incoming.push(n);
+      // Nothing could be added: the kind is as it was, and is not marked.
+      if (added.size === 0 && required.length + incoming.length === had)
+        continue;
+      ontology.types[tName] = {
+        ...t,
+        ...(Object.keys(fields).length > 0 ? { fields } : {}),
+        ...(required.length > 0 ? { required } : {}),
+        ...(incoming.length > 0 ? { incoming } : {}),
+        extendedBy: [...(t.extendedBy ?? []), m.module],
+      };
+    }
   }
   return { ontology, problems };
 }

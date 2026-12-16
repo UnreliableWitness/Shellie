@@ -204,6 +204,18 @@ describe('workItemsCsv', () => {
     expect(lines.at(-1)!.split(',')[5]).toBe('1.50');
   });
 
+  it('reads the ledger in one walk: the app hands it records that can be walked once', () => {
+    const records = [
+      r(task('t1', 412, 'Token refresh'), 10),
+      r(task('t2', 398, 'Own work'), 4, { billable: false }),
+    ];
+    const tasks = [time('t1', 412), time('t2', 398)];
+    const once = new Map(records.map((x) => [x.id, x])).values();
+    expect(workItemsCsv(once, q, names, tasks)).toBe(
+      workItemsCsv(records, q, names, tasks),
+    );
+  });
+
   it('a title a spreadsheet would run as a formula is written as text', () => {
     const lines = workItemsCsv([r(task('t1', 5, '=1+1'), 1)], q, names, []);
     expect(lines.split('\n')[1]).toContain(",5,'=1+1,Bug,");

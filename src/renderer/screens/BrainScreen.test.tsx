@@ -1329,7 +1329,7 @@ describe('BrainScreen Sources', () => {
     render(<BrainScreen brainId="b1" />);
     await screen.findByRole('tab', { name: 'Sources' });
     expect(names(a)).not.toContain('brain:runs');
-    // The System tab asks the files whether Azure was read; the Sources page's status (which runs `az`) waits.
+    // The Sources page's status (which runs `az`) waits.
     expect(names(a)).not.toContain('brain:azure:status');
     await openSources();
     expect(names(a)).toContain('brain:runs');
@@ -1353,247 +1353,8 @@ describe('BrainScreen Sources', () => {
   });
 });
 
-describe('BrainScreen System', () => {
-  const kv = {
-    key: 'dev/vaults-kv-orders-dev',
-    file: 'sources/azure/dev/vaults-kv-orders-dev.md',
-    id: '/subscriptions/s/resourceGroups/rg-orders-dev/providers/microsoft.keyvault/vaults/kv-orders-dev',
-    name: 'kv-orders-dev',
-    type: 'microsoft.keyvault/vaults',
-    group: 'rg-orders-dev',
-    location: 'westeurope',
-    facts: [],
-    parts: [],
-    moreNotListed: [],
-  };
-  const map = () => ({
-    environments: [
-      {
-        slug: 'dev',
-        name: 'dev',
-        readOn: '2026-12-14 07:12 UTC',
-        notRefreshed: false,
-        subscription: 'Contoso dev',
-        groups: ['rg-orders-dev'],
-        resources: [kv],
-        lines: [],
-        notReadable: [],
-        failed: [],
-      },
-    ],
-    pagesByResource: { 'kv-orders-dev': ['wiki/secrets.md'] },
-    resourcesByPage: { 'wiki/secrets.md': ['kv-orders-dev'] },
-  });
-
-  it('has no System tab for a brain without Azure overviews', async () => {
-    const a = setup(brainView(), { 'brain:azure:overviews': () => [] });
-    render(<BrainScreen brainId="b1" />);
-    await screen.findByRole('tab', { name: 'Sources' });
-    await waitFor(() => expect(names(a)).toContain('brain:azure:overviews'));
-    expect(screen.queryByRole('tab', { name: 'System' })).toBeNull();
-    // Asked from files, never through `az`.
-    expect(names(a)).not.toContain('brain:azure:status');
-  });
-
-  it('shows the System tab after Sources when Azure was read, and opens the map', async () => {
-    const a = setup(brainView(), {
-      'brain:azure:overviews': () => ['dev'],
-      'brain:azure:map': map,
-    });
-    render(<BrainScreen brainId="b1" />);
-    const tab = await screen.findByRole('tab', { name: 'System' });
-    const tabs = screen.getAllByRole('tab').map((t) => t.textContent);
-    expect(tabs.indexOf('System')).toBe(tabs.indexOf('Sources') + 1);
-    await userEvent.click(tab);
-    expect(tab).toHaveAttribute('aria-selected', 'true');
-    expect(
-      await screen.findByRole('button', { name: /^rg-orders-dev\b/ }),
-    ).toBeInTheDocument();
-    expect(a.tracked).toContainEqual(
-      expect.objectContaining({
-        name: 'brain.screen.action',
-        props: { action: 'view-system' },
-      }),
-    );
-    // Like Sources and Explore, System is never the remembered view.
-    expect(localStorage.getItem('shellie.brain.view.b1')).toBeNull();
-  });
-
-  it('the tab appears when the brain changes and Azure has been read since', async () => {
-    let overviews: string[] = [];
-    const a = setup(brainView(), {
-      'brain:azure:overviews': () => overviews,
-      'brain:azure:map': map,
-    });
-    render(<BrainScreen brainId="b1" />);
-    await screen.findByRole('tab', { name: 'Sources' });
-    await waitFor(() => expect(names(a)).toContain('brain:azure:overviews'));
-    expect(screen.queryByRole('tab', { name: 'System' })).toBeNull();
-    overviews = ['dev'];
-    act(() => a.emit('brain:changed', { brainId: 'b1' }));
-    expect(
-      await screen.findByRole('tab', { name: 'System' }, { timeout: 2000 }),
-    ).toBeInTheDocument();
-  });
-
-  it('a resource from the route is not selected again after leaving System and coming back', async () => {
-    setup(brainView(), {
-      'brain:azure:overviews': () => ['dev'],
-      'brain:azure:map': map,
-    });
-    useStore.setState({
-      screen: {
-        kind: 'brain',
-        brainId: 'b1',
-        focus: 'system',
-        resource: 'dev/vaults-kv-orders-dev',
-      },
-    });
-    /** What App does: the screen's props come from the route. */
-    function Routed() {
-      const s = useStore((st) => st.screen);
-      return s.kind === 'brain' ? (
-        <BrainScreen
-          brainId={s.brainId}
-          focus={s.focus}
-          resource={s.resource}
-        />
-      ) : null;
-    }
-    render(<Routed />);
-    expect(
-      await screen.findByRole('button', { name: /^kv-orders-dev\b/ }),
-    ).toHaveAttribute('aria-pressed', 'true');
-    await userEvent.click(screen.getByRole('tab', { name: 'Read' }));
-    expect(useStore.getState().screen).toEqual({
-      kind: 'brain',
-      brainId: 'b1',
-      focus: 'system',
-    });
-    await userEvent.click(screen.getByRole('tab', { name: 'System' }));
-    expect(
-      await screen.findByRole('button', { name: /^rg-orders-dev\b/ }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: /^kv-orders-dev\b/ }),
-    ).toBeNull();
-  });
-
-  it('a route with focus system and a resource opens the map on it, its page opens in Read', async () => {
-    const a = setup(brainView(), {
-      'brain:azure:overviews': () => ['dev'],
-      'brain:azure:map': map,
-      'brain:pages': () => [page('wiki/secrets.md', 'Secrets')],
-    });
-    render(
-      <BrainScreen
-        brainId="b1"
-        focus="system"
-        resource="dev/vaults-kv-orders-dev"
-      />,
-    );
-    const card = await screen.findByRole('button', {
-      name: /^kv-orders-dev\b/,
-    });
-    expect(card).toHaveAttribute('aria-pressed', 'true');
-    const strip = within(screen.getByRole('region', { name: 'Details' }));
-    await userEvent.click(
-      strip.getByRole('button', { name: 'Open in the brain' }),
-    );
-    expect(a.calls).toContainEqual({
-      channel: 'brain:openSource',
-      args: ['b1', 'sources/azure/dev/vaults-kv-orders-dev.md'],
-    });
-    await userEvent.click(
-      await strip.findByRole('button', { name: 'Secrets' }),
-    );
-    expect(screen.getByRole('tab', { name: 'Read' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-  });
-
-  it('asks for the map only when the brain has Azure overviews', async () => {
-    const a = setup(brainView(), {
-      'brain:azure:overviews': () => [],
-      'brain:azure:map': map,
-    });
-    render(<BrainScreen brainId="b1" />);
-    await waitFor(() => expect(names(a)).toContain('brain:azure:overviews'));
-    await new Promise((r) => setTimeout(r, 30));
-    expect(names(a)).not.toContain('brain:azure:map');
-  });
-
-  it('a page that names a resource has a Runs on chip that opens the map on it', async () => {
-    const a = setup(brainView(), {
-      'brain:azure:overviews': () => ['dev'],
-      'brain:azure:map': map,
-      'brain:pages': () => [page('wiki/secrets.md', 'Secrets')],
-      'brain:read': () => ({ text: '---\ntitle: Secrets\n---\n\nBody.\n' }),
-    });
-    // The route's resource reaches the screen as a prop, as App passes it.
-    function Routed() {
-      const route = useStore((st) => st.screen);
-      return (
-        <BrainScreen
-          brainId="b1"
-          open={{ path: 'wiki/secrets.md', n: 1 }}
-          focus={route.kind === 'brain' ? route.focus : undefined}
-          resource={route.kind === 'brain' ? route.resource : undefined}
-        />
-      );
-    }
-    render(<Routed />);
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'kv-orders-dev' }),
-    );
-    expect(useStore.getState().screen).toEqual({
-      kind: 'brain',
-      brainId: 'b1',
-      focus: 'system',
-      resource: 'dev/vaults-kv-orders-dev',
-    });
-    const card = await screen.findByRole('button', {
-      name: /^kv-orders-dev\b/,
-    });
-    expect(card).toHaveAttribute('aria-pressed', 'true');
-    expect(a.tracked).toContainEqual(
-      expect.objectContaining({
-        name: 'brain.screen.action',
-        props: { action: 'system-from-page' },
-      }),
-    );
-  });
-
-  it('a route to System on a brain never read shows the one line and goes to Sources › Azure', async () => {
-    setup(brainView(), {
-      'brain:azure:overviews': () => [],
-      'brain:azure:map': () => ({
-        environments: [],
-        pagesByResource: {},
-        resourcesByPage: {},
-      }),
-    });
-    render(<BrainScreen brainId="b1" focus="system" />);
-    expect(await screen.findByRole('tab', { name: 'System' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    await screen.findByText('Shellie has not read Azure for this brain yet.');
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Set up in Sources' }),
-    );
-    expect(useStore.getState().screen).toEqual({
-      kind: 'brain',
-      brainId: 'b1',
-      focus: 'sources',
-      source: 'azure',
-    });
-  });
-});
-
 describe('BrainScreen Ontology', () => {
-  it('the Ontology tab, after System, asks the map only once chosen and draws it', async () => {
+  it('the Ontology tab, after Sources, asks its data only once chosen and shows it', async () => {
     const a = setup(brainView({ templatesVersion: 18 }), {
       'brain:ontology:map': () => ontologySample(),
     });
@@ -1603,9 +1364,33 @@ describe('BrainScreen Ontology', () => {
     await userEvent.click(tab);
     expect(tab).toHaveAttribute('aria-selected', 'true');
     expect(
-      await screen.findByText('Facts inside pages · core'),
+      await screen.findByRole('navigation', { name: 'Kinds in this brain' }),
     ).toBeInTheDocument();
     expect(names(a)).toContain('brain:ontology:map');
+  });
+
+  it('keeps an unsaved ontology text while another view is looked at', async () => {
+    setup(brainView({ templatesVersion: 18 }), {
+      'brain:ontology:map': () => ontologySample(),
+      'brain:ontology:text': () => ({
+        own: 'A gap is a page.',
+        ownFile: 'ontology/sample.yaml',
+        builtIn: '',
+        yaml: 'module: sample\nversion: 1\n',
+        sayable: true,
+        version: 1,
+      }),
+      'brain:ontology:check': () => ({ map: ontologySample(), stopFitting: 0 }),
+    });
+    render(<BrainScreen brainId="b1" />);
+    await userEvent.click(await screen.findByRole('tab', { name: 'Ontology' }));
+    const box = await screen.findByLabelText('This brain’s own ontology');
+    fireEvent.change(box, { target: { value: 'A gap is a page.\n  A hole.' } });
+    await userEvent.click(screen.getByRole('tab', { name: 'History' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Ontology' }));
+    expect(
+      await screen.findByLabelText('This brain’s own ontology'),
+    ).toHaveValue('A gap is a page.\n  A hole.');
   });
 
   it('marks the Ontology tab while a proposal waits, from the status and not the map', async () => {

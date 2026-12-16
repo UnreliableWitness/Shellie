@@ -22,6 +22,7 @@ import type {
   SourcePictures,
   SourceType,
 } from './brain';
+import type { BrainUse } from './brainUse';
 import type { AskOutcome, AskThread } from './brainAsk';
 import type {
   AzureConfig,
@@ -29,8 +30,12 @@ import type {
   AzureReadResult,
   AzureStatus,
 } from './brainAzure';
-import type { SystemMap } from './brainSystemMap';
-import type { OntologyMap, OntologyStatus } from './brainOntologyMap';
+import type {
+  OntologyMap,
+  OntologyStatus,
+  OntologyText,
+} from './brainOntologyMap';
+import type { SentenceProblem } from './ontologySentences';
 import type {
   BrainActivityEntry,
   BrainHome,
@@ -829,6 +834,14 @@ export type Channels = {
     result: string[];
   };
   /**
+   * How much the task's agent used the brain so far, counted from the task's Claude Code sessions (files it read
+   * itself, searches in the brain's folder, questions to the brain agent). OpenCode sessions are not counted.
+   */
+  'brain:taskUse': {
+    args: [brainId: string, taskId: string];
+    result: BrainUse;
+  };
+  /**
    * Asks the brain from a task: a headless, read-only run of the brain's agent, outside the job queue. `resume`
    * continues that session (a follow-up). A refusal (the daily cap, held jobs) and a failed, timed-out or stopped run
    * resolve with `ok: false`; one question per task at a time.
@@ -943,14 +956,31 @@ export type Channels = {
     args: [brainId: string, askAz?: boolean];
     result: AzureStatus;
   };
-  /**
-   * What the System map draws: the environments as the files of `sources/azure/` give them, and the wiki pages that
-   * name their resources. Only files are read; works for an archived brain.
-   */
-  'brain:azure:map': { args: [brainId: string]; result: SystemMap };
   /** What the Ontology tab draws: the modules, the validator's result, a waiting proposal, the back-fill, Take back. */
   'brain:ontology:map': { args: [brainId: string]; result: OntologyMap };
   /** The ontology's state without reading pages: a waiting proposal, Take back, the back-fill's unsure pages. */
+  /** The ontology as text: the brain's own module as sentences, the others to read, and the own file as it is. */
+  'brain:ontology:text': { args: [brainId: string]; result: OntologyText };
+  /** A draft of the own text judged against the pages, nothing written: its problems, or the tab's data for it. */
+  'brain:ontology:check': {
+    args: [brainId: string, text: string, asYaml: boolean];
+    result:
+      | { problems: SentenceProblem[] }
+      | { map: OntologyMap; stopFitting: number };
+  };
+  /**
+   * Saves the own text (or, with `asYaml`, the file itself) in one commit that Take back can put back. `version` is
+   * the module's version the edit started from (`OntologyText.version`): a module changed since is not overwritten.
+   */
+  'brain:ontology:save': {
+    args: [brainId: string, text: string, asYaml: boolean, version: number];
+    result: void;
+  };
+  /** Tags pages against the ontology on a person's word: those that do not fit, or all of them. */
+  'brain:ontology:tag': {
+    args: [brainId: string, which: 'unfit' | 'all'];
+    result: void;
+  };
   'brain:ontology:status': { args: [brainId: string]; result: OntologyStatus };
   /**
    * Accepts the waiting proposal (the one made at `at`) with a choice per candidate: Shellie writes or extends the brain's own module, removes

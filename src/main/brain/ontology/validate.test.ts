@@ -409,6 +409,139 @@ describe('validateOntology: what the map draws', () => {
   });
 });
 
+describe('validateOntology: graph', () => {
+  const GRAPH = `module: t
+version: 1
+types:
+  decision: { kind: page, description: D., file: decision-* }
+  component: { kind: page, description: C., file: component-* }
+  meeting: { kind: page, description: M., file: meeting-* }
+  risk: { kind: record, description: R., list: risks, in: [meeting] }
+relations:
+  about: { from: any, to: [component], cardinality: many }
+  ownedBy: { from: any, to: text, cardinality: many }
+  onlyMeetings: { from: [meeting], to: any, cardinality: many }
+`;
+  const x = page('component-x', '');
+
+  it('a typed page gives an edge and both pages are nodes', async () => {
+    const out = await check(
+      [page('decision-a', 'about: wiki/component-x.md\n'), x],
+      GRAPH,
+    );
+    expect(out.edges).toEqual([
+      {
+        relation: 'about',
+        from: 'wiki/decision-a.md',
+        to: 'wiki/component-x.md',
+      },
+    ]);
+    expect(out.nodes['wiki/decision-a.md'].type).toBe('decision');
+    expect(out.nodes['wiki/component-x.md'].type).toBe('component');
+  });
+
+  it('a record with an id is a node and starts an edge', async () => {
+    const out = await check(
+      [
+        page(
+          'meeting-m',
+          'risks:\n  - { id: r-1, about: wiki/component-x.md }\n',
+        ),
+        x,
+      ],
+      GRAPH,
+    );
+    expect(out.edges).toEqual([
+      {
+        relation: 'about',
+        from: 'wiki/meeting-m.md#r-1',
+        to: 'wiki/component-x.md',
+      },
+    ]);
+    const n = out.nodes['wiki/meeting-m.md#r-1'];
+    expect(n.record).toBe(true);
+    expect(n.label).toBe('r-1');
+    expect(n.page).toBe('wiki/meeting-m.md');
+    expect(n.type).toBe('risk');
+  });
+
+  it('a record without an id is addressed by its position', async () => {
+    const out = await check(
+      [page('meeting-m', 'risks:\n  - { about: wiki/component-x.md }\n'), x],
+      GRAPH,
+    );
+    expect(out.edges[0].from).toBe('wiki/meeting-m.md#risks[0]');
+    expect(out.nodes['wiki/meeting-m.md#risks[0]'].label).toBe('risks[0]');
+  });
+
+  it('a target that does not exist gives no edge, still an issue', async () => {
+    const out = await check(
+      [page('decision-a', 'about: wiki/component-gone.md\n')],
+      GRAPH,
+    );
+    expect(out.edges).toEqual([]);
+    expect(out.issues).toHaveLength(1);
+  });
+
+  it('a target not allowed at that end gives no edge', async () => {
+    const out = await check(
+      [page('decision-a', 'about: wiki/meeting-m.md\n'), page('meeting-m', '')],
+      GRAPH,
+    );
+    expect(out.edges).toEqual([]);
+  });
+
+  it('a start not allowed gives no edge', async () => {
+    const out = await check(
+      [page('decision-a', 'onlyMeetings: wiki/component-x.md\n'), x],
+      GRAPH,
+    );
+    expect(out.edges).toEqual([]);
+  });
+
+  it('a relation to text gives no edge', async () => {
+    const out = await check(
+      [page('decision-a', 'ownedBy: architect\n')],
+      GRAPH,
+    );
+    expect(out.edges).toEqual([]);
+  });
+
+  it('an untyped page is a node with no type', async () => {
+    const out = await check([page('loose', '')], GRAPH);
+    expect(out.nodes['wiki/loose.md'].type).toBeNull();
+    expect(out.nodes['wiki/loose.md'].record).toBe(false);
+    expect(out.nodes['wiki/loose.md'].label).toBeNull();
+  });
+
+  it('the same value written twice gives one edge', async () => {
+    const out = await check(
+      [
+        page(
+          'decision-a',
+          'about: [wiki/component-x.md, wiki/component-x.md]\n',
+        ),
+        x,
+      ],
+      GRAPH,
+    );
+    expect(out.edges).toHaveLength(1);
+  });
+
+  it('two records with the same id: nodes keeps the first', async () => {
+    const out = await check(
+      [
+        page(
+          'meeting-m',
+          'risks:\n  - { id: r-1, note: first }\n  - { id: r-1, note: second }\n',
+        ),
+      ],
+      GRAPH,
+    );
+    expect(out.nodes['wiki/meeting-m.md#r-1'].data.note).toBe('first');
+  });
+});
+
 describe('validateOntology: existing brains', () => {
   it('the core module over existing-style pages gives no issue', async () => {
     const core = managedTemplateFiles('Acme').find(

@@ -56,6 +56,13 @@ import type {
 } from '../../shared/ipc';
 import { claudeContext, renderTaskMd, taskSlug } from '../../shared/naming';
 import {
+  BRAIN_AGENT,
+  brainAgentDescription,
+  brainAgentPrompt,
+  CLAUDE_BRAIN_AGENT,
+} from '../../shared/brainAgent';
+import type { OpencodeBrainAgent } from '../attention/opencodePlugin';
+import {
   claudeHasSessionsIn,
   claudeProjectsDir,
   claudeSessionExists,
@@ -196,7 +203,8 @@ import {
 } from '../ledger/report';
 import type { CostRecord } from '../../shared/ledger';
 import type { RecordLookup } from '../ledger/LedgerService';
-import { workItemsCsv } from '../ledger/workItemsCsv';
+import { workItemsCsv, type WorkItemTask } from '../ledger/workItemsCsv';
+import type { CostReportQuery } from '../../shared/costReport';
 import { workItemTasks } from '../ledger/workItemTasks';
 import { AdoClient, AdoError } from '../services/AdoClient';
 import { readApmYmlTargets } from '../services/apmYml';
@@ -266,14 +274,13 @@ import {
 import { createRasterizer } from '../brain/convert/raster';
 import { mirrorAuthFor } from '../brain/wikiAccess';
 import {
-  appendContext,
+  appendBrainContext,
   appendLog,
   connectionProject,
   contextBrain,
   taskBrainOf,
   withoutContext,
   closeLine,
-  contextSection,
 } from '../brain/context';
 import { sessionDigest, type Turn } from '../brain/sessionDigest';
 import {
@@ -284,6 +291,9 @@ import {
   claudeSessionTurns as claudeTaskTurns,
   opencodeSessionTurns as opencodeTaskTurns,
 } from '../sessions/taskSessions';
+import { claudeSessionIds } from '../sessions/taskTabs';
+import { claudeBrainUse } from '../brain/taskUse';
+import { useTokens } from '../../shared/brainUse';
 import { askTab } from '../prDraft/askTab';
 import {
   pickSendTab,
@@ -302,6 +312,7 @@ import type { TabActivity } from '../attention/TabActivity';
 import { prRequestLine, prRequestText } from '../prDraft/protocol';
 import { addSource } from '../brain/sources';
 import {
+  opencodeModelArg,
   type Brain,
   type BrainJobKind,
   type RefreshResult,
@@ -372,6 +383,8 @@ export type Services = {
       brainDir?: string;
       worktrees?: string[];
       context?: string;
+      /** The brain agent an OpenCode tab gets in its config (opencodeConfigContent). */
+      brainAgent?: OpencodeBrainAgent;
     },
   ) => Record<string, string>;
   /** `shellie run` for agents (main); handlers give it the task's tabs, config and leak watch. Absent in most tests. */
@@ -449,6 +462,11 @@ export type Services = {
    * for the task's untracked secret files, merged into the same file.
    */
   claudeThemeSettings?: (deny?: string[]) => string | null;
+  /**
+   * The plugin folder that gives a Claude Code tab the brain agent of this brain (`--plugin-dir`); null when it
+   * could not be written. Absent in most tests: the tab then starts without the agent.
+   */
+  brainAgentPlugin?: (brain: Brain) => string | null;
   /** A Claude Code tab was started (or resumed) with the theme claudeThemeSettings gave. */
   claudeSpawned?: (terminalId: string) => void;
   /** A Claude Code or OpenCode tab was started (or resumed): its activity starts clean (TabActivity). */
@@ -675,6 +693,12 @@ export function createHandlers(s: Services): Handlers {
   // Looked up on each call, not once: tests swap these services after the handlers are made.
   const sessionFile = (id: string) =>
     (s.claudeSessionFile ?? claudeSessionFile)(id);
+  /** The saved transcripts of the task's Claude Code sessions, open and closed tabs. */
+  const claudeSessionFilesOf = (task: Task): string[] =>
+    claudeSessionIds(task).flatMap((id) => {
+      const file = sessionFile(id);
+      return file ? [file] : [];
+    });
   const runAgent: NonNullable<Services['runAgent']> = (cmd, o) =>
     (s.runAgent ?? runWithInput)(cmd, o);
   const openPath = (absPath: string) =>
@@ -1149,6 +1173,7 @@ export function createHandlers(s: Services): Handlers {
     tracker: (id) => s.trackers.tracker(id),
     connections: s.connections,
     task: taskById,
+    claudeSessionFiles: (task) => claudeSessionFilesOf(task),
     repos: () => s.repos.list(),
     ledgerToday: brain.ledgerToday,
     broadcast: s.broadcast,
@@ -1611,6 +1636,11 @@ export function createHandlers(s: Services): Handlers {
         .flatMap((w) => ['--add-dir', w.worktreePath]);
       const b = brainToRead(task);
       if (b) dirs.push('--add-dir', b.path);
+      // The brain agent: a question about the project is answered in a conversation of its own.
+      // Not for a repo's own start command: what it runs may not be a Claude Code that knows the flag.
+      const plugin =
+        b && !own?.claude?.trim() ? (s.brainAgentPlugin?.(b) ?? null) : null;
+      if (plugin) dirs.push('--plugin-dir', plugin);
       const themeFile =
         s.claudeThemeSettings?.(denyRulesFor(denyPaths)) ?? null;
       const theme = themeFile ? ['--settings', themeFile] : [];
@@ -1628,7 +1658,15 @@ export function createHandlers(s: Services): Handlers {
         );
       return s.platform.claudeCommand(
         // Only a brain Claude can read is named in its prompt.
-        claudeContext(task, runNames, b),
+        claudeContext(
+          task,
+          runNames,
+          b && {
+            name: b.name,
+            path: b.path,
+            ...(plugin ? { agent: CLAUDE_BRAIN_AGENT } : {}),
+          },
+        ),
         [
           ...(def.sessionId ? ['--session-id', def.sessionId] : []),
           ...dirs,
@@ -1831,7 +1869,15 @@ export function createHandlers(s: Services): Handlers {
       // OpenCode has no system prompt flag: Claude's start context goes in through its config's instructions.
       const context =
         def.kind === 'opencode'
-          ? claudeContext(task, secrets.runNames, brain)
+          ? claudeContext(
+              task,
+              secrets.runNames,
+              brain && {
+                name: brain.name,
+                path: brain.path,
+                agent: BRAIN_AGENT,
+              },
+            )
           : undefined;
       const cwd = terminalWorkspace(task, def).worktreePath;
       started = s.terminals.spawn({
@@ -1852,6 +1898,19 @@ export function createHandlers(s: Services): Handlers {
             ...(secrets.runNames ? { runNames: secrets.runNames } : {}),
             ...(secrets.denyPaths ? { denyPaths: secrets.denyPaths } : {}),
             ...(brainDir ? { brainDir, worktrees: folderPaths(cwd) } : {}),
+            ...(brain
+              ? {
+                  brainAgent: {
+                    description: brainAgentDescription(brain.name),
+                    prompt: brainAgentPrompt(brain.path),
+                    // The brain's own OpenCode model when it has one; else the tab's.
+                    model:
+                      brain.options.agent === 'opencode'
+                        ? opencodeModelArg(brain.options.opencodeModel)
+                        : null,
+                  },
+                }
+              : {}),
             ...(context ? { context } : {}),
           }),
           ...cmd.env,
@@ -2047,6 +2106,20 @@ export function createHandlers(s: Services): Handlers {
       byTask.set(a.taskId, days);
     }
     return byTask;
+  };
+  /** The tasks that still exist with their time in a cost query's period: the report's and the Work items file's. */
+  const costTasks = (q: CostReportQuery): WorkItemTask[] => {
+    const repos = s.repos.list();
+    return workItemTasks(s.store.state.tasks, {
+      connectionOf: (t) =>
+        s.connections.find(taskConnectionId(t, repos)) ?? null,
+      active: (id) => s.time.activeIntervals(id),
+      agent: (id) => s.time.agentIntervals(id),
+      baseline: (key) => s.time.baseline(key),
+      fromMs: Date.parse(q.from),
+      toMs: Date.parse(q.to),
+      now: Date.now(),
+    });
   };
   /** The names the cost report shows for task, brain and dream ids, and each record's session and task. */
   const reportNames = (): ReportNames => ({
@@ -2377,6 +2450,9 @@ export function createHandlers(s: Services): Handlers {
     }
   };
 
+  /** How long Finish waits for the count of the task's brain use. */
+  const USE_COUNT_TIMEOUT_MS = 4_000;
+
   /**
    * Finish, before the worktrees go: the task's close line in its brain's log.md and, when asked, its task.md
    * added as a source and captured. A brain that fails is logged; it never fails the finish.
@@ -2388,6 +2464,33 @@ export function createHandlers(s: Services): Handlers {
   ) => {
     const b = taskBrain(task);
     if (!b) return;
+    // How much the task's agent used the brain: counts only, so it can be seen whether a brain helps tasks at all.
+    try {
+      // Long sessions are long files: Finish waits a few seconds for the count, not longer.
+      const use = await withTimeout(
+        claudeBrainUse(claudeSessionFilesOf(task), b.path),
+        USE_COUNT_TIMEOUT_MS,
+        () => null,
+      );
+      if (!use) throw new Error('the sessions took too long to read');
+      tel.event(
+        'task.brain.use',
+        {
+          used: use.reads + use.searches + use.asks > 0,
+          canRead: Boolean(brainToRead(task)),
+        },
+        {
+          asks: use.asks,
+          files: use.fileCount,
+          reads: use.reads,
+          searches: use.searches,
+          tokens: useTokens(use),
+          sessions: use.sessions,
+        },
+      );
+    } catch (e) {
+      console.error('[brain] brain use not counted at finish', e);
+    }
     const taskMd = path.join(task.worktreePath, '.shellie', 'task.md');
     if (options.captureLessons) {
       // What the developer and the agents said in the task's sessions (Claude's first), as a source the /lessons skill reads.
@@ -2437,7 +2540,7 @@ export function createHandlers(s: Services): Handlers {
     b: NonNullable<SetupPlan['brain']>,
     worktreePath: string,
   ): Promise<{ detail: string; warn: boolean }> => {
-    let detail = `context from ${b.name}`;
+    let detail: string | null = null;
     let warn = false;
     if (brain.store.get(b.id)?.wiki) {
       const r = await withTimeout<RefreshResult>(
@@ -2454,9 +2557,11 @@ export function createHandlers(s: Services): Handlers {
       }
     }
     const indexMd = await fs.readFile(path.join(b.path, 'index.md'), 'utf8');
-    await appendContext(
+    detail = await appendBrainContext(
+      b,
       path.join(worktreePath, '.shellie', 'task.md'),
-      contextSection(b.name, b.path, indexMd),
+      indexMd,
+      detail,
     );
     return { detail, warn };
   };
@@ -5464,36 +5569,18 @@ export function createHandlers(s: Services): Handlers {
     },
     'usage:receiverStatus': async () => receiverStatus(),
     'cost:report': async (q) => {
-      return costReport((await ledger()) ?? [], q, reportNames());
+      return costReport((await ledger()) ?? [], q, reportNames(), costTasks(q));
     },
     'cost:saveCsv': async (q, kind) => {
       const records = (await ledger()) ?? [];
       tel.event('cost.export', { kind });
       const names = reportNames();
-      const workItems = () => {
-        const repos = s.repos.list();
-        return workItemsCsv(
-          records,
-          q,
-          names,
-          workItemTasks(s.store.state.tasks, {
-            connectionOf: (t) =>
-              s.connections.find(taskConnectionId(t, repos)) ?? null,
-            active: (id) => s.time.activeIntervals(id),
-            agent: (id) => s.time.agentIntervals(id),
-            baseline: (key) => s.time.baseline(key),
-            fromMs: Date.parse(q.from),
-            toMs: Date.parse(q.to),
-            now: Date.now(),
-          }),
-        );
-      };
       const text =
         kind === 'summary'
-          ? reportCsv(costReport(records, q, names))
+          ? reportCsv(costReport(records, q, names, costTasks(q)))
           : kind === 'requests'
             ? requestsCsv(records, q, names)
-            : workItems();
+            : workItemsCsv(records, q, names, costTasks(q));
       const day = dayKey(new Date(q.from));
       const file = kind === 'workItems' ? 'work-items' : kind;
       return saveCsv(`shellie-cost-${day}-${file}.csv`, text);

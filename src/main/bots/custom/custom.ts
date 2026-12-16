@@ -129,6 +129,7 @@ function customPath(
         out: folder.out,
         repos: folder.repos,
         prs: folder.prs,
+        brain: folder.brain,
       }),
     isReport: isCustomReport,
     async decide(written, folder, item, job) {

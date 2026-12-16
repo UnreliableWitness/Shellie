@@ -1,7 +1,14 @@
 import type { ComponentProps } from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BrainJob } from '../../../../shared/brain';
 import type { OntologyMap } from '../../../../shared/brainOntologyMap';
 import { brainJob } from '../../../test-helpers/brainFixture';
@@ -9,21 +16,26 @@ import {
   installFakeApi,
   type FakeHandlers,
 } from '../../../test-helpers/fakeApi';
-import { sample } from '../../../test-helpers/ontologySample';
-import {
-  answerWords,
-  BrainOntology,
-  ONTOLOGY_HELP,
-  scrollToShow,
-} from './BrainOntology';
-import { useOntologyMap } from './useOntologyMap';
+import { kind, sample, sampleText } from '../../../test-helpers/ontologySample';
+import { BrainOntology } from './BrainOntology';
+import { answerWords } from './ontologyInfo';
+
+vi.mock('../../../review/loadMonaco', () => ({
+  loadMonaco: () => new Promise(() => {}),
+}));
 
 function setup(
   map: OntologyMap | null = sample(),
   over: Partial<ComponentProps<typeof BrainOntology>> = {},
   handlers: FakeHandlers = {},
 ) {
-  const fake = installFakeApi(handlers);
+  const fake = installFakeApi({
+    'brain:ontology:text': () => sampleText(),
+    'brain:ontology:check': () => ({ map: sample(), stopFitting: 0 }),
+    'brain:ontology:save': () => undefined,
+    'brain:ontology:tag': () => undefined,
+    ...handlers,
+  });
   const props = {
     brainId: 'b1',
     jobs: [] as BrainJob[],
@@ -39,1076 +51,565 @@ function setup(
   render(<BrainOntology {...props} />);
   return { ...props, fake };
 }
+const called = (fake: ReturnType<typeof installFakeApi>, channel: string) =>
+  fake.calls.filter((c) => c.channel === channel).map((c) => c.args);
+const ownBox = () => screen.findByLabelText('This brain’s own ontology');
+const steps = () =>
+  screen.getByRole('list', { name: 'How the ontology works' });
+const meaning = () =>
+  screen.getByRole('region', { name: 'What Shellie makes of it' });
+const kinds = () =>
+  screen.getByRole('navigation', { name: 'Kinds in this brain' });
+/** Types into the own text and lets the 400 ms of quiet pass. */
+async function type(text: string) {
+  fireEvent.change(await ownBox(), { target: { value: text } });
+  await act(() => new Promise((r) => setTimeout(r, 450)));
+}
+const withProposal = (): OntologyMap => {
+  const m = sample();
+  m.proposal = { id: 'p1', at: '2026-12-14T10:00:00Z', pagesRead: 22 };
+  m.kinds.push(
+    kind('vendor', {
+      proposed: true,
+      module: 'proposal',
+      own: true,
+      count: 3,
+      pages: 2,
+      sentences: 'A vendor is a page, in files named vendor-*.',
+      examples: [{ page: 'wiki/sap.md', text: 'Vendor: Acme' }],
+    }),
+    kind('hazard', {
+      proposed: true,
+      module: 'proposal',
+      own: true,
+      sameAs: 'risk',
+      sentences: 'A hazard is a fact inside any page, in its hazards list.',
+    }),
+  );
+  return m;
+};
 
-const card = (name: string) =>
-  screen
-    .getAllByRole('button')
-    .find(
-      (b) =>
-        b.classList.contains('brain-system-card') &&
-        b.querySelector('b')?.textContent === name,
-    )!;
-const details = () => screen.getByRole('region', { name: 'Details' });
-const heading = () => screen.getByRole('heading', { level: 2 });
-
-describe('BrainOntology', () => {
-  it('draws a card per kind and names the hidden core kinds in the first frame', () => {
-    setup();
-    expect(card('decision')).toHaveTextContent('8 pages');
-    expect(card('mapping')).toHaveTextContent('23 on 3 pages');
-    expect(card('mapping')).toHaveTextContent('3 missing');
-    expect(
-      screen.getByText(
-        'Pages · core, in every brain · lesson, glossary and digest not shown',
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByText('This brain’s own · erp-sync')).toBeInTheDocument();
-    expect(heading()).toHaveTextContent('Ontology');
-  });
-
-  it('the questions row stands in the map’s scroll area above the canvas, so it can wrap to the width the map shows', () => {
-    // At 960 × 600 the row on the canvas was wider than the map: the third question and the answer were cut off.
-    setup();
-    const row = screen
-      .getByRole('group', { name: 'This brain answers' })
-      .closest('.brain-ontology-questions')!;
-    expect(row.parentElement).toHaveClass('brain-system-map');
-    expect(row.closest('.brain-system-canvas')).toBeNull();
-    expect(row.nextElementSibling).toHaveClass('brain-system-canvas');
-  });
-
-  it('shows one button per question, and the answer of the one chosen', async () => {
-    setup();
-    const row = screen.getByRole('group', { name: 'This brain answers' });
-    const buttons = within(row).getAllByRole('button');
-    expect(buttons.map((b) => b.textContent)).toEqual([
-      'Which mappings have no decision?',
-      'Which fields does nothing map?',
-      'Which risks have no owner?',
-    ]);
-    await userEvent.click(buttons[0]);
-    expect(buttons[0]).toHaveAttribute('aria-pressed', 'true');
-    expect(
-      screen.getByText('15 of 23 mapping items have no decidedBy'),
-    ).toBeInTheDocument();
-    expect(card('risk')).toHaveClass('is-faded');
-    expect(card('mapping')).not.toHaveClass('is-faded');
-    // A second click lets it go.
-    await userEvent.click(buttons[0]);
-    expect(
-      screen.queryByText('15 of 23 mapping items have no decidedBy'),
-    ).not.toBeInTheDocument();
-    expect(card('risk')).not.toHaveClass('is-faded');
-  });
-
-  it('the details bar says what a kind is, its module file, its relations and what is missing', async () => {
-    setup();
-    await userEvent.click(card('decision'));
-    expect(card('decision')).toHaveAttribute('aria-pressed', 'true');
-    const d = details();
-    expect(d).toHaveTextContent('decision');
-    expect(d).toHaveTextContent('a kind of page · core');
-    expect(d).toHaveTextContent('ontology/core.yaml');
-    expect(d).toHaveTextContent('decided in meeting');
-    expect(d).toHaveTextContent('about component');
-    expect(d).toHaveTextContent('question answered by this');
-    expect(d).toHaveTextContent('Everything of this kind fits.');
-
-    await userEvent.click(card('mapping'));
-    expect(details()).toHaveTextContent('ontology/erp-sync.yaml');
-    expect(details()).toHaveTextContent(
-      'a kind of fact inside a page · this brain’s own',
-    );
-    const missing = within(details()).getByText(/^Missing: /);
-    expect(missing).toHaveTextContent(
-      'Missing: 3 point at a field that does not exist',
-    );
-    expect(missing).toHaveClass('is-missing');
-  });
-
-  it('a kind without a description starts its facts with its relations, not a separator', async () => {
-    const m = sample();
-    m.kinds.find((k) => k.name === 'decision')!.description = '';
-    setup(m);
-    await userEvent.click(card('decision'));
-    const facts = details().querySelector('.brain-system-strip-facts');
-    expect(facts?.textContent).toMatch(
-      /^decided in meeting {2}· {2}about component/,
-    );
-  });
-
-  it('a second click on a selected kind goes inside; the trail and Back one level return', async () => {
-    setup();
-    await userEvent.click(card('decision'));
-    await userEvent.click(card('decision'));
-    expect(heading()).toHaveTextContent('decision');
-    const trail = screen.getByRole('navigation', { name: 'Where you are' });
-    expect(
-      within(trail).getByRole('button', { name: 'Ontology' }),
-    ).toBeInTheDocument();
-    expect(trail).toHaveTextContent('Ontology›');
-    expect(screen.getByText('decision · 8 pages')).toBeInTheDocument();
-    expect(card('AX is master')).toBeInTheDocument();
-    expect(
-      screen.queryByRole('group', { name: 'This brain answers' }),
-    ).not.toBeInTheDocument();
-
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Back one level' }),
-    );
-    expect(heading()).toHaveTextContent('Ontology');
-    expect(card('decision')).toHaveAttribute('aria-pressed', 'true');
-
-    await userEvent.click(
-      within(details()).getByRole('button', { name: 'Look inside' }),
-    );
-    await userEvent.click(
-      within(
-        screen.getByRole('navigation', { name: 'Where you are' }),
-      ).getByRole('button', { name: 'Ontology' }),
-    );
-    expect(heading()).toHaveTextContent('Ontology');
-  });
-
-  it('a page card inside a kind opens in the brain', async () => {
-    const props = setup();
-    await userEvent.click(card('mapping'));
-    await userEvent.click(card('mapping'));
-    await userEvent.click(card('Tessera'));
-    const d = details();
-    expect(d).toHaveTextContent('wiki/tessera.md');
-    expect(within(d).getByText(/^Missing: /)).toHaveTextContent(
-      'Missing: 2 of them do not meet a rule',
-    );
-    await userEvent.click(
-      within(d).getByRole('button', { name: 'Open in the brain' }),
-    );
-    expect(props.onOpenPage).toHaveBeenCalledWith('wiki/tessera.md');
-  });
-
-  it('Escape goes one level back', async () => {
-    setup();
-    await userEvent.click(card('decision'));
-    await userEvent.click(card('decision'));
-    await userEvent.keyboard('{Escape}');
-    await waitFor(() => expect(heading()).toHaveTextContent('Ontology'));
-  });
-
-  it('a brain below templates 18 gets the way to update its skills instead of a map', async () => {
-    const props = setup(sample(), { templatesVersion: 17 });
-    expect(
-      screen.getByText('Update skills to get the ontology'),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/Pages · core/)).not.toBeInTheDocument();
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Update skills' }),
-    );
-    expect(props.onUpdateSkills).toHaveBeenCalled();
-  });
-
-  it('says while the map loads', async () => {
-    setup(null);
-    expect(await screen.findByText('Reading…')).toBeInTheDocument();
-    expect(screen.queryByText(/Pages · core/)).not.toBeInTheDocument();
-    expect(
-      screen.queryByText('The Ontology map could not be read.'),
-    ).not.toBeInTheDocument();
-  });
-
-  it('says when the map could not be read', () => {
-    setup(null, { failed: true });
-    expect(
-      screen.getByText('The Ontology map could not be read.'),
-    ).toBeInTheDocument();
-  });
+/** The sample with kinds of its own whose pages were all offered: nothing waits, tagging can be asked for. */
+const tagged = (): OntologyMap => ({
+  ...sample(),
+  backfill: {
+    running: false,
+    waitingUntil: null,
+    offered: 21,
+    total: 21,
+    unsure: [],
+  },
 });
 
-/** The mock's proposal (Proposal.dc.html): the sample's own kinds proposed, not written yet, with what Shellie found. */
-function proposal(): OntologyMap {
-  const m = sample();
-  const found: Record<string, string[]> = {
-    gap: [
-      'Tessera has no credit limit',
-      'No canonical field for the SAP sales area',
-    ],
-    mapping: [
-      'customerId to KLIENT.EXT_REF',
-      'vatNumber to DFKKBPTAXNUM-TAXNUM',
-    ],
-    field: ['CustTable.AccountNum', 'customerId', 'KLIENT.EXT_REF'],
-  };
-  for (const k of m.kinds)
-    if (k.own) {
-      k.module = 'proposal';
-      k.proposed = true;
-      k.missing = 0;
-      k.issues = [];
-      k.inside = [];
-      k.examples = found[k.name].map((text) => ({ page: 'wiki/x.md', text }));
-    }
-  m.lines = m.lines.map((l) =>
-    ['gap', 'mapping', 'field'].includes(l.from) ? { ...l, proposed: true } : l,
-  );
-  m.questions = [];
-  m.proposal = {
-    id: 'p1',
-    at: '2026-12-14T09:00:00.000Z',
-    pagesRead: 21,
-  };
-  return m;
-}
-const accept = () =>
-  screen.getByRole('button', { name: /^Accept/ }) as HTMLButtonElement;
-const choice = (name: string) =>
-  within(details()).getByRole('button', { name });
+afterEach(() => vi.unstubAllGlobals());
 
-describe('BrainOntology, a proposal', () => {
-  it('says what Shellie read and proposes in place of the questions row, its kinds dashed in a dashed frame', () => {
-    setup(proposal());
-    expect(
-      screen.getByText(
-        'Shellie read 21 pages and proposes 3 kinds of its own for this brain.',
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText('Nothing changes until you accept.'),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole('group', { name: 'This brain answers' }),
-    ).not.toBeInTheDocument();
-    expect(screen.getByText('Proposed for this brain')).toBeInTheDocument();
-    expect(card('mapping')).toHaveTextContent('about 23 found');
-    expect(card('mapping')).toHaveClass('is-dashed');
-    expect(card('decision')).not.toHaveClass('is-dashed');
-    expect(screen.getByText('a proposal is waiting')).toBeInTheDocument();
-    expect(screen.getByText('dashed card: proposed')).toBeInTheDocument();
-    expect(
-      screen.queryByText('icon colour: pages, facts, this brain’s own'),
-    ).not.toBeInTheDocument();
-  });
-
-  it('a proposal that arrives while the tab is open replaces the selection with its first candidate', async () => {
-    // In the app `decision` stayed selected when the proposal came: the details bar showed no Keep or Drop.
-    const props = {
-      brainId: 'b1',
-      jobs: [] as BrainJob[],
-      onChanged: vi.fn(),
-      templatesVersion: 18,
-      failed: false,
-      onRetry: vi.fn(),
-      onOpenPage: vi.fn(),
-      onUpdateSkills: vi.fn(),
-    };
-    installFakeApi({});
-    const core = sample();
-    core.kinds = core.kinds.filter((k) => !k.own);
-    core.lines = [];
-    core.questions = [];
-    const { rerender } = render(<BrainOntology {...props} map={core} />);
-    await userEvent.click(card('decision'));
-    expect(card('decision')).toHaveAttribute('aria-pressed', 'true');
-    const m = proposal();
-    rerender(<BrainOntology {...props} map={m} />);
-    const first = m.kinds.find((k) => k.proposed)!.name;
-    expect(card(first)).toHaveAttribute('aria-pressed', 'true');
-    expect(card('decision')).toHaveAttribute('aria-pressed', 'false');
-    expect(details()).toHaveTextContent('Shellie found:');
-    expect(choice('Keep')).toBeInTheDocument();
-    expect(choice('Drop')).toBeInTheDocument();
-  });
-
-  it('the details bar shows what Shellie found with Keep and Drop; Same as only with a kind it looks like', async () => {
-    const m = proposal();
-    m.kinds.find((k) => k.name === 'field')!.sameAs = 'request';
-    setup(m);
-    await userEvent.click(card('mapping'));
-    expect(details()).toHaveTextContent(
-      'Shellie found: "customerId to KLIENT.EXT_REF" · "vatNumber to DFKKBPTAXNUM-TAXNUM"',
-    );
-    expect(details()).toHaveTextContent('proposed, not written yet');
-    expect(choice('Keep')).toHaveAttribute('aria-pressed', 'true');
-    expect(choice('Drop')).toHaveAttribute('aria-pressed', 'false');
-    expect(
-      within(details()).queryByRole('button', { name: /^Same as/ }),
-    ).not.toBeInTheDocument();
-    // A candidate that looks like a kind already there starts as the same.
-    await userEvent.click(card('field'));
-    expect(choice('Same as request')).toHaveAttribute('aria-pressed', 'true');
-    expect(card('field')).toHaveTextContent('same as request');
-    expect(accept()).toHaveTextContent('Accept 2');
-  });
-
-  it('Drop fades the card and counts one less on Accept; Accept is disabled at none', async () => {
-    setup(proposal());
-    expect(accept()).toHaveTextContent('Accept 3');
-    await userEvent.click(card('gap'));
-    await userEvent.click(choice('Drop'));
-    expect(card('gap')).toHaveClass('is-faded');
-    expect(card('gap')).toHaveTextContent('dropped');
-    expect(accept()).toHaveTextContent('Accept 2');
-    for (const name of ['mapping', 'field']) {
-      await userEvent.click(card(name));
-      await userEvent.click(choice('Drop'));
-    }
-    expect(accept()).toHaveTextContent('Accept 0');
-    expect(accept()).toBeDisabled();
-    await userEvent.click(choice('Keep'));
-    expect(accept()).toBeEnabled();
-  });
-
-  it.each(['queued', 'running', 'paused'] as const)(
-    'while a new proposal is %s, the waiting one stays on the map with its review locked',
-    (status) => {
-      setup(proposal(), {
-        jobs: [brainJob({ kind: 'ontology', status, target: 'propose' })],
-      });
-      expect(card('mapping')).toHaveClass('is-dashed');
+describe('BrainOntology', () => {
+  it('always shows the three steps with where the brain is, each with its information', async () => {
+    setup();
+    const s = steps();
+    expect(within(s).getByText('1 · Describe')).toBeInTheDocument();
+    expect(within(s).getByText('2 · Check')).toBeInTheDocument();
+    expect(within(s).getByText('3 · Tag')).toBeInTheDocument();
+    // decision-sap-number, tessera and sap have something that does not fit.
+    expect(s).toHaveTextContent('3 pages don’t fit');
+    for (const label of [
+      'Help: what Describe does',
+      'Help: what Check does',
+      'Help: what Tag does and costs',
+    ])
       expect(
-        screen.getByText(/^Shellie read 21 pages and proposes/),
+        within(s).getByRole('button', { name: label }),
       ).toBeInTheDocument();
-      expect(accept()).toBeDisabled();
-      expect(screen.getByRole('button', { name: 'Dismiss' })).toBeDisabled();
-      expect(choice('Keep')).toBeDisabled();
-      expect(choice('Drop')).toBeDisabled();
-      expect(
-        screen.getByRole('button', { name: 'Propose again' }),
-      ).toBeDisabled();
-      expect(
-        screen
-          .getAllByRole('status')
-          .some((s) => /Reading the pages/.test(s.textContent ?? '')),
-      ).toBe(true);
-    },
-  );
-
-  it('Keep and Drop are reached by keyboard', async () => {
-    setup(proposal());
-    await userEvent.click(card('gap'));
-    choice('Keep').focus();
-    await userEvent.tab();
-    expect(choice('Drop')).toHaveFocus();
-    await userEvent.keyboard('{Enter}');
-    expect(choice('Drop')).toHaveAttribute('aria-pressed', 'true');
+    await ownBox();
   });
 
-  it('Accept sends the choices, says what was left out, reads the map again and puts the focus on the heading', async () => {
-    const m = proposal();
-    m.kinds.find((k) => k.name === 'field')!.sameAs = 'request';
-    const p = setup(
-      m,
-      {},
-      {
-        'brain:ontology:accept': () => ({
-          skipped: [{ name: 'gap', reason: 'a kind of that name exists' }],
-        }),
-      },
-    );
-    await userEvent.click(card('mapping'));
-    await userEvent.click(choice('Drop'));
-    await userEvent.click(accept());
-    expect(
-      p.fake.calls.filter((c) => c.channel === 'brain:ontology:accept'),
-    ).toEqual([
-      {
-        channel: 'brain:ontology:accept',
-        args: ['b1', { gap: 'keep', mapping: 'drop', field: 'same' }, 'p1'],
-      },
-    ]);
-    expect(
-      await screen.findByText('Left out: gap (a kind of that name exists)'),
-    ).toBeInTheDocument();
-    expect(p.onChanged).toHaveBeenCalled();
-    expect(heading()).toHaveFocus();
-    expect(
-      screen
-        .getByText('Left out: gap (a kind of that name exists)')
-        .closest('[role="status"]'),
-    ).not.toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'Hide' }));
-    expect(screen.queryByText(/^Left out:/)).not.toBeInTheDocument();
-    expect(heading()).toHaveFocus();
-  });
-
-  it('Accept and Dismiss stay locked once done until the map no longer has that proposal', async () => {
-    const m = proposal();
-    let accepted = 0;
-    installFakeApi({
-      'brain:ontology:accept': () => {
-        accepted++;
-        return { skipped: [{ name: 'gap', reason: 'it exists' }] };
-      },
-    });
-    const props = {
-      brainId: 'b1',
-      jobs: [] as BrainJob[],
-      onChanged: vi.fn(),
-      templatesVersion: 18,
-      failed: false,
-      onRetry: vi.fn(),
-      onOpenPage: vi.fn(),
-      onUpdateSkills: vi.fn(),
-    };
-    const { rerender } = render(<BrainOntology {...props} map={m} />);
-    await userEvent.click(accept());
-    await screen.findByText('Left out: gap (it exists)');
-    expect(accept()).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeDisabled();
-    await userEvent.click(accept());
-    expect(accepted).toBe(1);
-    expect(screen.getByText('Left out: gap (it exists)')).toBeInTheDocument();
-    // A new proposal arrives: its buttons work again.
-    rerender(
-      <BrainOntology
-        {...props}
-        map={{
-          ...m,
-          proposal: {
-            id: 'p2',
-            at: '2026-12-15T09:00:00.000Z',
-            pagesRead: 30,
-          },
-        }}
-      />,
-    );
-    expect(accept()).toBeEnabled();
-  });
-
-  it('a proposal that changed under the person is refused in place and the map is read again', async () => {
-    const p = setup(
-      proposal(),
-      {},
-      {
-        'brain:ontology:accept': () => {
-          throw new Error(
-            'The proposal changed. Look at it again before you accept.',
-          );
-        },
-      },
-    );
-    await userEvent.click(accept());
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'The proposal changed. Look at it again before you accept.',
-    );
-    expect(p.onChanged).toHaveBeenCalled();
-    expect(accept()).toBeEnabled();
-  });
-
-  it('a refused Accept says why in place, never as a dialog', async () => {
-    setup(
-      proposal(),
-      {},
-      {
-        'brain:ontology:accept': () => {
-          throw new Error('Nothing you kept can be added.');
-        },
-      },
-    );
-    await userEvent.click(accept());
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Nothing you kept can be added.',
-    );
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  });
-
-  it('Dismiss removes the proposal', async () => {
-    const p = setup(
-      proposal(),
-      {},
-      {
-        'brain:ontology:dismiss': () => undefined,
-      },
-    );
-    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-    expect(
-      p.fake.calls.filter((c) => c.channel === 'brain:ontology:dismiss'),
-    ).toEqual([{ channel: 'brain:ontology:dismiss', args: ['b1'] }]);
-    await waitFor(() => expect(p.onChanged).toHaveBeenCalled());
-  });
-
-  it('Propose again asks with the questions, one per line', async () => {
-    const p = setup(
-      proposal(),
-      {},
-      {
-        'brain:ontology:proposeAgain': () => undefined,
-      },
-    );
-    const open = screen.getByRole('button', { name: 'Propose again' });
-    await userEvent.click(open);
-    expect(open).toHaveAttribute('aria-expanded', 'true');
-    const box = screen.getByRole('textbox', {
-      name: 'Questions this brain should answer',
-    });
-    await userEvent.type(
-      box,
-      'Which mappings have no decision?{Enter}{Enter}Which fields does nothing map?',
-    );
-    const form = screen.getByRole('form', { name: 'Propose again' });
-    await userEvent.click(
-      within(form).getByRole('button', { name: 'Propose again' }),
-    );
-    expect(
-      p.fake.calls.filter((c) => c.channel === 'brain:ontology:proposeAgain'),
-    ).toEqual([
-      {
-        channel: 'brain:ontology:proposeAgain',
-        args: [
-          'b1',
-          [
-            'Which mappings have no decision?',
-            'Which fields does nothing map?',
-          ],
-        ],
-      },
-    ]);
-    await waitFor(() => expect(p.onChanged).toHaveBeenCalled());
-    expect(
-      screen.queryByRole('form', { name: 'Propose again' }),
-    ).not.toBeInTheDocument();
-  });
-
-  it('the questions editor keeps 5 lines of 200 characters and refuses a backtick or @ with a reason', async () => {
-    setup(sample(), {}, {});
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Propose again' }),
-    );
-    const box = screen.getByRole('textbox', {
-      name: 'Questions this brain should answer',
-    }) as HTMLTextAreaElement;
-    // The module's questions are there to start from.
-    expect(box.value.split('\n')).toEqual([
-      'Which mappings have no decision?',
-      'Which fields does nothing map?',
-      'Which risks have no owner?',
-    ]);
-    await userEvent.clear(box);
-    await userEvent.type(
-      box,
-      `${'x'.repeat(210)}{Enter}{Enter}b{Enter}  {Enter}c{Enter}d{Enter}e{Enter}f`,
-    );
-    // Blank lines cost nothing; a sixth question is cut.
-    const lines = box.value.split('\n');
-    expect(lines.filter((l) => l.trim())).toEqual([
-      'x'.repeat(200),
-      'b',
-      'c',
-      'd',
-      'e',
-    ]);
-    expect(lines.slice(0, 4)).toEqual(['x'.repeat(200), '', 'b', '  ']);
-    await userEvent.clear(box);
-    await userEvent.type(box, 'Which `field` is it?');
-    expect(box).toHaveAttribute('aria-invalid', 'true');
-    await userEvent.clear(box);
-    await userEvent.type(box, 'Who owns @this?');
-    const form = screen.getByRole('form', { name: 'Propose again' });
-    expect(box).toHaveAttribute('aria-invalid', 'true');
-    expect(form).toHaveTextContent(
-      'Line 1 has a backtick or @, which Shellie cannot pass on.',
-    );
-    expect(
-      within(form).getByRole('button', { name: 'Propose again' }),
-    ).toBeDisabled();
-  });
-
-  it('a refused Propose again (the brain is kept elsewhere) says so in the editor', async () => {
-    setup(
-      proposal(),
-      {},
-      {
-        'brain:ontology:proposeAgain': () => {
-          throw new Error(
-            "Ann's Shellie keeps this brain and proposes its ontology; ask there.",
-          );
-        },
-      },
-    );
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Propose again' }),
-    );
-    const form = screen.getByRole('form', { name: 'Propose again' });
-    await userEvent.click(
-      within(form).getByRole('button', { name: 'Propose again' }),
-    );
-    expect(await within(form).findByRole('alert')).toHaveTextContent(
-      "Ann's Shellie keeps this brain and proposes its ontology; ask there.",
-    );
-  });
-
-  it('a proposal that cannot be used says why, with Propose again and no review', async () => {
-    const m = sample();
-    m.proposalInvalid = 'The proposal Shellie wrote could not be read.';
-    setup(m);
-    expect(
-      screen.getByText('The proposal Shellie wrote could not be read.'),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: /^Accept/ }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getAllByRole('button', { name: 'Propose again' }),
-    ).toHaveLength(1);
-  });
-
-  it('after Shellie gave up proposing by itself, says so in place, beside Propose again', () => {
-    const m = sample();
-    m.proposeGaveUp = true;
-    setup(m);
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Shellie could not propose an ontology. Propose again when you want it to try.',
-    );
-    expect(
-      screen.getByRole('button', { name: 'Propose again' }),
-    ).toBeInTheDocument();
-  });
-
-  it('says nothing of giving up while a proposal is being made', () => {
-    const m = sample();
-    m.proposeGaveUp = true;
-    setup(m, {
-      jobs: [
-        brainJob({ kind: 'ontology', status: 'running', target: 'propose' }),
-      ],
-    });
-    expect(
-      screen.queryByText(/Shellie could not propose an ontology/),
-    ).not.toBeInTheDocument();
-  });
-
-  it('while a proposal is made, the busy bar says Shellie reads the pages', () => {
-    setup(sample(), {
-      jobs: [
-        brainJob({ kind: 'ontology', status: 'running', target: 'propose' }),
-      ],
-    });
-    expect(screen.getByRole('status')).toHaveTextContent('Reading the pages…');
-  });
-
-  it('a proposal queued but not started yet shows as busy as well', () => {
-    setup(sample(), {
-      jobs: [
-        brainJob({ kind: 'ontology', status: 'queued', target: 'propose' }),
-      ],
-    });
-    expect(screen.getByRole('status')).toHaveTextContent('Reading the pages…');
-  });
-
-  it('a tagging batch queued here shows the tagging line, and no Continue', () => {
-    const m = sample();
-    m.backfill = {
-      running: false,
-      waitingUntil: null,
-      offered: 30,
-      total: 120,
-      unsure: [],
-    };
-    setup(m, {
-      jobs: [brainJob({ kind: 'ontology', status: 'queued', target: 'apply' })],
-    });
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Tagging pages, 30 of 120',
-    );
-    expect(
-      screen.queryByRole('button', { name: 'Continue' }),
-    ).not.toBeInTheDocument();
-  });
-
-  it('a batch paused at the daily token cap says so, not busy', () => {
-    // In the app the proposal alone used the day's 500,000 tokens: the first batch waited while the bar moved on.
-    const m = sample();
-    m.backfill = {
+  it('says all pages fit, the tagging progress, and the wait for the token cap', async () => {
+    const fits = sample();
+    for (const k of fits.kinds)
+      for (const p of k.inside) Object.assign(p, { missing: 0, issues: [] });
+    fits.backfill = {
       running: true,
       waitingUntil: null,
-      offered: 0,
+      offered: 19,
       total: 21,
       unsure: [],
     };
-    setup(m, {
-      jobs: [brainJob({ kind: 'ontology', status: 'paused', target: 'apply' })],
-    });
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Tagging pages, 0 of 21 · paused: this brain reached its daily token cap',
-    );
-    expect(document.querySelector('.brain-share-bar.is-busy')).toBeNull();
+    setup(fits);
+    expect(steps()).toHaveTextContent('All pages fit');
+    expect(steps()).toHaveTextContent('19 of 21 pages done');
+    await ownBox();
   });
 
-  it('a proposal paused at the daily token cap says so', () => {
+  it('waits for the daily token cap when the tagging job is paused', async () => {
     setup(sample(), {
-      jobs: [
-        brainJob({ kind: 'ontology', status: 'paused', target: 'propose' }),
-      ],
+      jobs: [brainJob({ kind: 'ontology', target: 'apply', status: 'paused' })],
     });
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Reading the pages · paused: this brain reached its daily token cap',
-    );
+    expect(steps()).toHaveTextContent('Waiting for the daily token cap');
+    await ownBox();
   });
 
-  it('a refused Continue is said even when the line is gone after the map is read again', async () => {
-    const m = sample();
-    m.backfill = {
-      running: false,
-      waitingUntil: null,
-      offered: 30,
-      total: 120,
-      unsure: [],
-    };
-    installFakeApi({
-      'brain:ontology:continue': () => {
-        throw new Error(
-          'Shellie is working on the ontology; try again when that is done.',
-        );
-      },
-    });
-    const props = {
-      brainId: 'b1',
-      jobs: [] as BrainJob[],
-      onChanged: vi.fn(),
-      templatesVersion: 18,
-      failed: false,
-      onRetry: vi.fn(),
-      onOpenPage: vi.fn(),
-      onUpdateSkills: vi.fn(),
-    };
-    const { rerender } = render(<BrainOntology {...props} map={m} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await screen.findByRole('alert');
-    rerender(
-      <BrainOntology
-        {...props}
-        map={{ ...m, backfill: { ...m.backfill!, running: true } }}
-      />,
-    );
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Shellie is working on the ontology',
-    );
-  });
-
-  it('while the pages are tagged, the busy bar counts them and there is nothing to continue', () => {
-    const m = sample();
-    m.backfill = {
-      running: true,
-      waitingUntil: null,
-      offered: 30,
-      total: 120,
-      unsure: [],
-    };
-    setup(m);
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Tagging pages, 30 of 120',
-    );
-    expect(
-      screen.queryByRole('button', { name: 'Continue' }),
-    ).not.toBeInTheDocument();
-  });
-
-  describe('after a failed batch, during the day’s wait', () => {
-    const waiting = (over: Partial<OntologyMap> = {}) => {
-      const m = sample();
-      m.backfill = {
-        running: false,
-        waitingUntil: '2026-12-16T08:00:00.000Z',
-        offered: 30,
-        total: 120,
-        unsure: [],
-      };
-      return { ...m, ...over };
-    };
-
-    it('says tagging stopped, still, with Continue, which asks for the next batch', async () => {
-      const p = setup(
-        waiting(),
-        {},
-        { 'brain:ontology:continue': () => undefined },
-      );
-      expect(screen.getByRole('status')).toHaveTextContent(
-        'Tagging stopped after a problem. Shellie tries again tomorrow.',
-      );
-      expect(document.querySelector('.brain-share-bar.is-busy')).toBeNull();
-      expect(
-        screen.queryByText(/pages are not tagged yet/),
-      ).not.toBeInTheDocument();
-      await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-      expect(
-        p.fake.calls.filter((c) => c.channel === 'brain:ontology:continue'),
-      ).toHaveLength(1);
-    });
-
-    it('on a member’s machine names whose Shellie keeps the brain, and offers no Continue', () => {
-      setup(waiting({ keptHere: false, keeper: 'Ann' }));
-      expect(screen.getByRole('status')).toHaveTextContent(
-        'Tagging stopped after a problem. Ann’s Shellie keeps this brain and tries again tomorrow.',
-      );
-      expect(
-        screen.queryByRole('button', { name: 'Continue' }),
-      ).not.toBeInTheDocument();
-    });
-
-    it('on a member’s machine with the keeper unknown says the Shellie that keeps it', () => {
-      setup(waiting({ keptHere: false, keeper: null }));
-      expect(screen.getByRole('status')).toHaveTextContent(
-        'Tagging stopped after a problem. The Shellie that keeps this brain tries again tomorrow.',
-      );
-    });
-  });
-
-  it('a back-fill that stopped says how many pages wait, and Continue picks it up', async () => {
-    const m = sample();
-    m.backfill = {
-      running: false,
-      waitingUntil: null,
-      offered: 30,
-      total: 120,
-      unsure: [],
-    };
-    const p = setup(m, {}, { 'brain:ontology:continue': () => undefined });
-    expect(
-      screen.getByText('90 pages are not tagged yet.'),
-    ).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    expect(
-      p.fake.calls.filter((c) => c.channel === 'brain:ontology:continue'),
-    ).toEqual([{ channel: 'brain:ontology:continue', args: ['b1'] }]);
-    await waitFor(() => expect(p.onChanged).toHaveBeenCalled());
-  });
-});
-
-describe('useOntologyMap', () => {
-  function Probe({ on = true }: { on?: boolean }) {
-    const { map, failed } = useOntologyMap('b1', on);
-    return (
-      <span>
-        {failed ? 'failed' : map ? `${map.kinds.length} kinds` : 'none'}
-      </span>
-    );
-  }
-
-  it('asks brain:ontology:map for the brain', async () => {
-    const fake = installFakeApi({ 'brain:ontology:map': () => sample() });
-    render(<Probe />);
-    expect(await screen.findByText('13 kinds')).toBeInTheDocument();
-    expect(
-      fake.calls.filter((c) => c.channel === 'brain:ontology:map'),
-    ).toEqual([{ channel: 'brain:ontology:map', args: ['b1'] }]);
-  });
-
-  it('asks nothing while it is off', async () => {
-    const fake = installFakeApi({ 'brain:ontology:map': () => sample() });
-    render(<Probe on={false} />);
-    await new Promise((r) => setTimeout(r, 20));
-    expect(
-      fake.calls.filter((c) => c.channel === 'brain:ontology:map'),
-    ).toEqual([]);
-  });
-});
-
-describe('answerWords', () => {
-  const m = sample();
-  const q = (over: Partial<OntologyMap['questions'][number]>) => ({
-    ...m.questions[0],
-    ...over,
-  });
-  it('says what the figure counts, from the question’s rule', () => {
-    expect(answerWords(m, q({}))).toBe(
-      '15 of 23 mapping items have no decidedBy',
-    );
-    expect(answerWords(m, m.questions[1])).toBe(
-      '9 of 58 field items have none',
-    );
-    expect(
-      answerWords(m, q({ kinds: ['decision'], total: 8, failing: 6 })),
-    ).toBe('6 of 8 decision pages have no decidedBy');
-  });
-  it('agrees in number', () => {
-    expect(answerWords(m, q({ failing: 1 }))).toBe(
-      '1 of 23 mapping items has no decidedBy',
-    );
-    expect(answerWords(m, q({ total: 1, failing: 1 }))).toBe(
-      '1 of 1 mapping item has no decidedBy',
-    );
-  });
-  it('with none failing says all have one; with none at all, none yet', () => {
-    expect(answerWords(m, q({ total: 5, failing: 0 }))).toBe(
-      'All 5 mapping items have one.',
-    );
-    expect(
-      answerWords(m, q({ kinds: ['decision'], total: 1, failing: 0 })),
-    ).toBe('The one decision page has one.');
-    expect(answerWords(m, q({ total: 0, failing: 0 }))).toBe(
-      'No mapping items yet',
-    );
-  });
-});
-
-describe('BrainOntology, plain words and states', () => {
-  it('the help tip says what the map shows without file names or front matter', () => {
-    expect(ONTOLOGY_HELP).not.toMatch(/module|front matter|yaml|ontology\//i);
-    expect(ONTOLOGY_HELP).toContain('no AI runs to draw it');
-  });
-
-  it('lets a camel-case kind name wrap between its words', () => {
-    const m = sample();
-    m.kinds.find((k) => k.name === 'mapping')!.name = 'fieldMapping';
-    setup(m);
-    expect(screen.getByText('fieldMapping').innerHTML).toBe(
-      'field<wbr>Mapping',
-    );
-  });
-
-  it('frame labels are words, put in capitals by the style only', () => {
+  it('lists the kinds once: used ones with tag and count, the rest and the relations folded', async () => {
     setup();
-    const label = screen.getByText('Facts inside pages · core');
-    expect(label).toHaveClass('brain-system-frame-label');
-    expect(label.closest('.brain-ontology')).not.toBeNull();
+    const nav = kinds();
+    const decision = within(nav).getByRole('button', { name: /^decision/ });
+    expect(decision).toHaveTextContent('built in');
+    expect(decision).toHaveTextContent('8');
+    const mapping = within(nav).getByRole('button', { name: /^mapping/ });
+    expect(mapping).toHaveTextContent('yours, a fact');
+    expect(mapping).toHaveTextContent('3 don’t fit');
+    expect(
+      within(nav).getByRole('button', { name: /^action/ }),
+    ).toHaveTextContent('fact in a page');
+    const unused = within(nav).getByText('Built in, not used here yet · 1');
+    expect(unused.closest('details')).not.toHaveAttribute('open');
+    const relations = within(nav).getByText('Relations · 2');
+    expect(relations.closest('details')).not.toHaveAttribute('open');
+    expect(relations.closest('details')).toHaveTextContent(
+      'A decision is decided in at most one meeting.',
+    );
+    await ownBox();
   });
 
-  it('a brain whose ontology cannot be read is offered Update skills', async () => {
-    const m = sample();
-    m.kinds = [];
-    const p = setup(m);
+  it('choosing a kind shows its text tab and what it means for the pages, each page opening', async () => {
+    const { onOpenPage } = setup();
+    await ownBox();
+    await userEvent.click(
+      within(kinds()).getByRole('button', { name: /^decision/ }),
+    );
+    // A built-in kind: the Built in tab, read only.
+    expect(screen.getByRole('tab', { name: /Built in/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.getByLabelText('The built-in ontology')).toHaveAttribute(
+      'readonly',
+    );
+    const m = meaning();
+    expect(m).toHaveTextContent('In this brain now');
+    expect(m).toHaveTextContent('8 pages of this kind. All fit.');
     expect(
-      screen.getByText('This brain has no ontology Shellie could read.'),
+      within(m).getByRole('button', { name: /AX is master/ }),
+    ).toHaveTextContent('fits');
+    const bad = within(m).getByRole('button', { name: /SAP customer number/ });
+    expect(bad).toHaveTextContent('It has no decided in.');
+    await userEvent.click(bad);
+    expect(onOpenPage).toHaveBeenCalledWith('wiki/decision-sap-number.md');
+
+    await userEvent.click(
+      within(kinds()).getByRole('button', { name: /^mapping/ }),
+    );
+    expect(
+      screen.getByRole('tab', { name: /This brain’s own/ }),
+    ).toHaveAttribute('aria-selected', 'true');
+    expect(meaning()).toHaveTextContent(
+      '23 facts of this kind, in 3 pages. 3 do not fit yet.',
+    );
+  });
+
+  it('opens on the kind it is given', async () => {
+    setup(sample(), { kind: 'decision' });
+    expect(meaning()).toHaveTextContent('8 pages of this kind.');
+    await ownBox();
+  });
+
+  it('checks a draft after a pause, shows its problems and keeps Save off', async () => {
+    const { fake } = setup(
+      sample(),
+      {},
+      {
+        'brain:ontology:check': () => ({
+          problems: [{ line: 2, text: 'It sometimes.', hint: 'Say how many.' }],
+        }),
+      },
+    );
+    expect(await ownBox()).toHaveValue(sampleText().own);
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await type('A gap is a page.\nIt sometimes.');
+    expect(called(fake, 'brain:ontology:check')).toEqual([
+      ['b1', 'A gap is a page.\nIt sometimes.', false],
+    ]);
+    expect(
+      screen.getByRole('button', { name: 'Line 2: Say how many.' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('shows the draft’s result before saving, and saves', async () => {
+    const after = sample();
+    after.kinds.find((k) => k.name === 'mapping')!.count = 99;
+    const { fake, onChanged } = setup(
+      sample(),
+      {},
+      {
+        'brain:ontology:check': () => ({ map: after, stopFitting: 0 }),
+      },
+    );
+    await ownBox();
+    await userEvent.click(
+      within(kinds()).getByRole('button', { name: /^mapping/ }),
+    );
+    await type('A mapping is a page.');
+    expect(meaning()).toHaveTextContent('As it would be after saving');
+    expect(meaning()).toHaveTextContent('99 facts of this kind');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(called(fake, 'brain:ontology:save')).toEqual([
+        ['b1', 'A mapping is a page.', false, 2],
+      ]),
+    );
+    expect(await screen.findByText('Saved')).toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalled();
+  });
+
+  it('asks first when pages will stop fitting, and says a refusal', async () => {
+    const { fake } = setup(
+      sample(),
+      {},
+      {
+        'brain:ontology:check': () => ({ map: sample(), stopFitting: 3 }),
+        'brain:ontology:save': () => {
+          throw new Error('Nothing changed.');
+        },
+      },
+    );
+    await type('A mapping is a page.');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(
+      screen.getByText('3 pages will stop fitting. Save anyway?'),
+    ).toBeInTheDocument();
+    expect(called(fake, 'brain:ontology:save')).toEqual([]);
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(
+      screen.queryByText('3 pages will stop fitting. Save anyway?'),
+    ).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save anyway' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Nothing changed.',
+    );
+  });
+
+  it('offers tagging of the pages that do not fit, or all, where this computer keeps the brain', async () => {
+    const { fake } = setup(tagged());
+    await ownBox();
+    await userEvent.click(
+      within(steps()).getByRole('button', { name: 'Tag pages' }),
+    );
+    expect(
+      screen.getByRole('button', {
+        name: 'Help: what tagging the pages that don’t fit reads',
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', {
+        name: 'Help: what tagging all pages reads',
+      }),
     ).toBeInTheDocument();
     await userEvent.click(
-      screen.getByRole('button', { name: 'Update skills' }),
+      screen.getByRole('button', { name: 'The 3 pages that don’t fit' }),
     );
-    expect(p.onUpdateSkills).toHaveBeenCalled();
+    await waitFor(() =>
+      expect(called(fake, 'brain:ontology:tag')).toEqual([['b1', 'unfit']]),
+    );
   });
 
-  it('before any proposal and with no kinds of its own: Propose an ontology, and when Shellie proposes by itself', () => {
-    const m = sample();
-    m.kinds = m.kinds.filter((k) => !k.own);
-    m.questions = [];
-    m.proposedBefore = false;
-    setup(m);
-    expect(
-      screen.getByRole('button', { name: 'Propose an ontology' }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: 'Propose again' }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByText(
-        'Shellie proposes kinds of its own once this brain has 20 pages.',
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it('after a proposal was made, Propose again and no such line', () => {
-    const m = sample();
-    m.kinds = m.kinds.filter((k) => !k.own);
-    m.proposedBefore = true;
-    setup(m);
-    expect(
-      screen.getByRole('button', { name: 'Propose again' }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText(/Shellie proposes kinds of its own once/),
-    ).not.toBeInTheDocument();
-  });
-
-  it('a proposal that cannot be used, on a machine that does not keep the brain, says who can propose again', () => {
-    const m = sample();
-    m.proposalInvalid =
-      'The proposal Shellie wrote cannot be read. Propose again.';
+  it('offers no tagging where another computer keeps the brain', async () => {
+    const m = tagged();
     m.keptHere = false;
     m.keeper = 'Ann';
     setup(m);
-    const note = screen.getByRole('status');
-    expect(note).toHaveTextContent(
-      'The proposal Shellie wrote cannot be read. Ann’s Shellie keeps this brain and can propose again.',
-    );
+    await ownBox();
     expect(
-      within(note).queryByRole('button', { name: 'Propose again' }),
+      within(steps()).queryByRole('button', { name: 'Tag pages' }),
     ).not.toBeInTheDocument();
-  });
-
-  it('a proposal that cannot be used says so as a status', () => {
-    const m = sample();
-    m.proposalInvalid =
-      'The proposal Shellie wrote cannot be read. Propose again.';
-    setup(m);
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'The proposal Shellie wrote cannot be read.',
+    expect(steps()).toHaveTextContent(
+      'Ann’s Shellie keeps this brain and tags its pages.',
     );
   });
 
-  it('the not-tagged line is a status, and Continue puts the focus on the heading', async () => {
-    const m = sample();
-    m.backfill = {
-      running: false,
-      waitingUntil: null,
-      offered: 30,
-      total: 120,
-      unsure: [],
-    };
-    setup(m, {}, { 'brain:ontology:continue': () => undefined });
-    expect(screen.getByRole('status')).toHaveTextContent(
-      '90 pages are not tagged yet.',
+  it('shows the file read only on request', async () => {
+    setup();
+    await ownBox();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Show the file' }),
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await waitFor(() => expect(heading()).toHaveFocus());
+    const file = screen.getByLabelText('ontology/erp-sync.yaml');
+    expect(file).toHaveValue(sampleText().yaml);
+    expect(file).toHaveAttribute('readonly');
   });
 
-  it('a disabled Accept 0 says why in plain words', async () => {
-    setup(proposal());
-    for (const name of ['gap', 'mapping', 'field']) {
-      await userEvent.click(card(name));
-      await userEvent.click(choice('Drop'));
-    }
-    expect(accept()).toBeDisabled();
-    expect(screen.getByText('Keep at least one kind')).toBeInTheDocument();
-    await userEvent.click(choice('Keep'));
-    expect(
-      screen.queryByText('Keep at least one kind'),
-    ).not.toBeInTheDocument();
-  });
-
-  it('a map read again does not scroll back to the proposed frame once it was brought into view', async () => {
-    const props = {
-      brainId: 'b1',
-      jobs: [] as BrainJob[],
-      onChanged: vi.fn(),
-      templatesVersion: 18,
-      failed: false,
-      onRetry: vi.fn(),
-      onOpenPage: vi.fn(),
-      onUpdateSkills: vi.fn(),
-    };
-    installFakeApi({});
-    const { rerender } = render(<BrainOntology {...props} map={proposal()} />);
-    const scroller = document.querySelector<HTMLElement>('.brain-system-map')!;
-    const sets: number[] = [];
-    let top = 0;
-    Object.defineProperty(scroller, 'scrollTop', {
-      configurable: true,
-      get: () => top,
-      set: (v: number) => {
-        sets.push(v);
-        top = v;
+  it('edits the file itself when it holds what sentences cannot say', async () => {
+    const { fake } = setup(
+      sample(),
+      {},
+      {
+        'brain:ontology:text': () => sampleText({ sayable: false, own: '' }),
       },
+    );
+    const file = await screen.findByLabelText('ontology/erp-sync.yaml');
+    expect(file).not.toHaveAttribute('readonly');
+    expect(
+      screen.getByText(
+        'Some of this file cannot be written as sentences yet, so it is edited as it is.',
+      ),
+    ).toBeInTheDocument();
+    fireEvent.change(file, {
+      target: { value: 'module: erp-sync\nversion: 3\n' },
     });
-    Object.defineProperty(scroller, 'clientHeight', {
-      configurable: true,
-      get: () => 100,
+    await act(() => new Promise((r) => setTimeout(r, 450)));
+    // The file is checked like the sentences, so the question before a save that unfits pages is asked here too.
+    expect(called(fake, 'brain:ontology:check')).toEqual([
+      ['b1', 'module: erp-sync\nversion: 3\n', true],
+    ]);
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(called(fake, 'brain:ontology:save')).toEqual([
+        ['b1', 'module: erp-sync\nversion: 3\n', true, 2],
+      ]),
+    );
+  });
+
+  it('offers no tagging on a brain with only the built-in kinds', async () => {
+    setup();
+    await ownBox();
+    expect(
+      within(steps()).queryByRole('button', { name: 'Tag pages' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('says so when the ontology changes under a draft, and keeps the draft', async () => {
+    let own = sampleText().own;
+    const first = own;
+    const { fake } = setup(
+      sample(),
+      {},
+      {
+        'brain:ontology:text': () =>
+          sampleText({ own, version: own === first ? 2 : 3 }),
+        'brain:ontology:save': () => {
+          throw new Error('The ontology changed since you started editing.');
+        },
+      },
+    );
+    await type('A mapping is a page.');
+    own = 'A gap is a page.';
+    act(() => fake.emit('brain:changed', { brainId: 'b1' }));
+    expect(
+      await screen.findByText(/The ontology changed while you were editing\./),
+    ).toBeInTheDocument();
+    expect(await ownBox()).toHaveValue('A mapping is a page.');
+    // A save still names the version the draft started from, so main refuses it.
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(called(fake, 'brain:ontology:save')).toEqual([
+        ['b1', 'A mapping is a page.', false, 2],
+      ]),
+    );
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Load the new text' }),
+    );
+    expect(await ownBox()).toHaveValue('A gap is a page.');
+  });
+
+  it('shows a proposal as text with Keep and Drop, and accepts the choices', async () => {
+    const { fake } = setup(
+      withProposal(),
+      {},
+      {
+        'brain:ontology:accept': () => ({ skipped: [] }),
+      },
+    );
+    expect(
+      screen.getByText(/Shellie read 22 pages and proposes these kinds/),
+    ).toBeInTheDocument();
+    expect(await ownBox()).toHaveAttribute('readonly');
+    expect(
+      screen.getByText('Accept or dismiss the proposal to edit.'),
+    ).toBeInTheDocument();
+    const list = screen.getByRole('list', { name: 'Proposed kinds' });
+    expect(list).toHaveTextContent(
+      'A vendor is a page, in files named vendor-*.',
+    );
+    await userEvent.click(
+      within(list).getByRole('button', { name: 'Proposed kind vendor' }),
+    );
+    expect(meaning()).toHaveTextContent('Shellie found');
+    expect(meaning()).toHaveTextContent('“Vendor: Acme”');
+    const hazard = within(list).getByRole('group', {
+      name: 'What to do with hazard',
     });
-    // The first layout brings the frame in.
-    rerender(<BrainOntology {...props} map={proposal()} />);
-    await new Promise((r) => requestAnimationFrame(() => r(undefined)));
-    const before = sets.length;
-    // The person scrolls away; the map is read again (same proposal).
-    top = 0;
-    rerender(<BrainOntology {...props} map={proposal()} />);
-    await new Promise((r) => requestAnimationFrame(() => r(undefined)));
-    expect(sets.length).toBe(before);
+    expect(
+      within(hazard).getByRole('button', { name: 'Same as risk' }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(within(hazard).getByRole('button', { name: 'Drop' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Accept 1' }));
+    await waitFor(() =>
+      expect(called(fake, 'brain:ontology:accept')).toEqual([
+        ['b1', { vendor: 'keep', hazard: 'drop' }, 'p1'],
+      ]),
+    );
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Propose again' }),
+    ).toBeInTheDocument();
+  });
+
+  it('answers the brain’s questions above the text', async () => {
+    setup();
+    await ownBox();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Which mappings have no decision?' }),
+    );
+    expect(
+      screen.getByText('15 of 23 mapping items have no decided by'),
+    ).toBeInTheDocument();
+    expect(answerWords(sample(), sample().questions[1])).toBe(
+      '9 of 58 field items have none',
+    );
+  });
+
+  it('puts the right column below the text in a narrow window', async () => {
+    let width = 1300;
+    const resized: (() => void)[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(onResize: () => void) {
+          resized.push(onResize);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(
+      () => width,
+    );
+    setup();
+    await ownBox();
+    const page = steps().closest('.brain-ontology')!;
+    expect(page).not.toHaveClass('brain-ontology--narrow');
+    width = 1000;
+    act(() => resized.forEach((r) => r()));
+    expect(page).toHaveClass('brain-ontology--narrow');
+    vi.restoreAllMocks();
+  });
+
+  it('says it is saving while the save runs', async () => {
+    let done = () => {};
+    setup(
+      sample(),
+      {},
+      {
+        'brain:ontology:save': () => new Promise<void>((r) => (done = r)),
+      },
+    );
+    await type('A mapping is a page.');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Saving…')).toBeInTheDocument();
+    await act(async () => done());
+    expect(await screen.findByText('Saved')).toBeInTheDocument();
+  });
+
+  it('says how to start when the brain has nothing of its own', async () => {
+    setup(
+      sample(),
+      {},
+      {
+        'brain:ontology:text': () => sampleText({ own: '', yaml: '' }),
+      },
+    );
+    expect(
+      await screen.findByText(/Nothing of this brain’s own yet\./),
+    ).toBeInTheDocument();
+  });
+
+  it('asks to update skills on a brain older than the ontology', () => {
+    const { onUpdateSkills } = setup(sample(), { templatesVersion: 1 });
+    fireEvent.click(screen.getByRole('button', { name: 'Update skills' }));
+    expect(onUpdateSkills).toHaveBeenCalled();
   });
 });
 
-describe('scrollToShow', () => {
-  it('leaves a box in view alone, brings one below up to its bottom, and a tall one to its top', () => {
-    expect(scrollToShow(100, 150, 50, 300)).toBe(50);
-    // The proposed frame below a 280px map at 960 × 600: its bottom just in view.
-    expect(scrollToShow(560, 150, 0, 280)).toBe(446);
-    expect(scrollToShow(560, 400, 0, 280)).toBe(544);
-    expect(scrollToShow(0, 100, 300, 280)).toBe(0);
+describe('a built-in kind the brain adds to', () => {
+  const extendedMap = () => {
+    const m = sample();
+    m.kinds = m.kinds.map((k) =>
+      k.own ? k : { ...k, extended: k.name === m.kinds[0].name },
+    );
+    return m;
+  };
+
+  it('is marked in the list', async () => {
+    const m = extendedMap();
+    setup(m);
+    await ownBox();
+    const row = within(
+      screen.getByRole('navigation', { name: 'Kinds in this brain' }),
+    ).getByRole('button', { name: new RegExp(`^${m.kinds[0].name}`, 'i') });
+    expect(row).toHaveTextContent('built in, added to');
+  });
+
+  it('offers to add to a built-in kind, which writes the sentence in the own text', async () => {
+    setup();
+    const box = (await ownBox()) as HTMLTextAreaElement;
+    await userEvent.click(
+      within(
+        screen.getByRole('navigation', { name: 'Kinds in this brain' }),
+      ).getByRole('button', { name: /^account/i }),
+    );
+    await userEvent.click(
+      within(meaning()).getByRole('button', { name: 'Add to this kind' }),
+    );
+    expect(((await ownBox()) as HTMLTextAreaElement).value).toBe(
+      `${box.value}\n\nAn account must also have a new field.`,
+    );
+  });
+
+  it('does not offer it for a kind of the brain’s own', async () => {
+    const m = sample();
+    setup(m);
+    await ownBox();
+    await userEvent.click(
+      within(
+        screen.getByRole('navigation', { name: 'Kinds in this brain' }),
+      ).getByRole('button', {
+        name: new RegExp(`^${m.kinds.find((k) => k.own)!.name}`, 'i'),
+      }),
+    );
+    expect(
+      within(meaning()).queryByRole('button', { name: 'Add to this kind' }),
+    ).toBeNull();
+  });
+
+  it('opens a kind the brain added to on what the brain added, in its own text', async () => {
+    const m = sample();
+    m.kinds = m.kinds.map((k) =>
+      k.name === 'decision' ? { ...k, extended: true } : k,
+    );
+    setup(
+      m,
+      {},
+      {
+        'brain:ontology:text': () =>
+          sampleText({
+            own: `${sampleText().own}\n\nA decision must also have an owner.`,
+          }),
+      },
+    );
+    await ownBox();
+    await userEvent.click(
+      within(kinds()).getByRole('button', { name: /^decision/ }),
+    );
+    expect(
+      screen.getByRole('tab', { name: /This brain’s own/ }),
+    ).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('counts in the first step when the brain has no kind of its own', async () => {
+    const m = extendedMap();
+    m.kinds = m.kinds.filter((k) => !k.own);
+    setup(m);
+    await ownBox();
+    expect(steps()).toHaveTextContent('1 built-in kind added to');
   });
 });

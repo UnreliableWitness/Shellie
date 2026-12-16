@@ -45,6 +45,13 @@ const RelationSchema = z.strictObject({
   cardinality: z.enum(['one', 'many']).optional(),
 });
 
+/** What a module adds to a kind another module describes: fields, and relations it must have or be the end of. */
+const ExtendSchema = z.strictObject({
+  fields: z.record(z.string(), FieldSchema).optional(),
+  required: z.array(z.string()).optional(),
+  incoming: z.array(z.string()).optional(),
+});
+
 /** A question a module asks of the brain: instances of `type` that miss a relation, or are not the target of one. */
 export const QuestionRuleSchema = z.union([
   z.strictObject({ type: z.string(), missing: z.string() }),
@@ -58,6 +65,8 @@ export const ModuleSchema = z.strictObject({
   version: z.number().int().min(1),
   types: z.record(z.string(), TypeSchema).default({}),
   relations: z.record(z.string(), RelationSchema).default({}),
+  /** Additions to kinds of other modules, by kind. Only additions: nothing a kind has is taken away or changed. */
+  extend: z.record(z.string(), ExtendSchema).optional(),
   questions: z
     .array(z.strictObject({ text: z.string(), rule: QuestionRuleSchema }))
     .optional(),
@@ -67,6 +76,8 @@ export type OntologyModule = z.infer<typeof ModuleSchema>;
 export type OntologyType = z.infer<typeof TypeSchema> & {
   name: string;
   module: string;
+  /** The modules that added to it with `extend`; absent when none did. */
+  extendedBy?: string[];
 };
 export type OntologyRelation = z.infer<typeof RelationSchema> & {
   name: string;

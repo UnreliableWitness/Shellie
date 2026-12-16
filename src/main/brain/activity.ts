@@ -29,6 +29,7 @@ import {
   JOIN_MESSAGE,
   LEAVE_MESSAGE,
   ONTOLOGY_ACCEPTED_MESSAGE,
+  ONTOLOGY_EDITED_MESSAGE,
   ONTOLOGY_ASKED_AGAIN_MESSAGE,
   ONTOLOGY_DISMISSED_MESSAGE,
   ONTOLOGY_PREFIX,
@@ -69,6 +70,7 @@ type Kinded = { kind: BrainActivityKind; subject: string | null } | null;
 const ONTOLOGY_KINDS: Record<string, BrainActivityKind> = {
   [ONTOLOGY_PROPOSAL_MESSAGE]: 'ontologyProposed',
   [ONTOLOGY_ACCEPTED_MESSAGE]: 'ontologyAccepted',
+  [ONTOLOGY_EDITED_MESSAGE]: 'ontologyEdited',
   [ONTOLOGY_DISMISSED_MESSAGE]: 'ontologyDismissed',
   [ONTOLOGY_ASKED_AGAIN_MESSAGE]: 'ontologyAskedAgain',
   [ONTOLOGY_TAKEN_BACK_MESSAGE]: 'ontologyTakenBack',

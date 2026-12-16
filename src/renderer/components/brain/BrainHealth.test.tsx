@@ -319,7 +319,25 @@ describe('BrainHealth', () => {
       expect(onOpen).toHaveBeenCalledWith('wiki/a.md');
       expect(
         within(list).getAllByRole('button', { name: /^Open / }),
-      ).toHaveLength(2);
+      ).toHaveLength(3);
+    });
+
+    it('a page row opens its kind on the Ontology tab', async () => {
+      installFakeApi({});
+      const onOntology = vi.fn();
+      render(
+        <BrainHealth
+          brain={withOntology(three)}
+          onOpen={() => undefined}
+          onOntology={onOntology}
+        />,
+      );
+      await userEvent.click(
+        within(health()).getByRole('button', {
+          name: 'Open the kind of wiki/a.md',
+        }),
+      );
+      expect(onOntology).toHaveBeenCalledWith('wiki/a.md');
     });
 
     it('a module file row opens the Ontology tab, not Read', async () => {

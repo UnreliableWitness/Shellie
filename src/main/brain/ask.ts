@@ -26,6 +26,7 @@ import {
 } from '../ask/steps';
 import { parseJsonc } from '../jsonc';
 import { programMissing } from '../services/prSummary';
+import { askGiven } from './askGiven';
 import { opencodeFailure, type BrainJobDeps } from './jobs';
 import { opencodeResultWithSession } from './opencodeResult';
 import { recordRun, type RunRecorder } from './runRecorder';
@@ -213,6 +214,8 @@ export type BrainAsksDeps = BrainRunDeps & {
   snapshot: (brainDir: string) => Promise<string>;
   /** The brain's run log (createRunRecorder); absent in tests that log no runs. */
   runs?: Pick<RunRecorder, 'record'>;
+  /** What a conversation's first question is given before the agent starts (askGiven); tests pass their own. */
+  given?: (brainDir: string) => Promise<string>;
 };
 
 /**
@@ -279,6 +282,11 @@ export class BrainAsks {
       d.progress?.(key, NO_PROGRESS);
       const log = progressLog((p) => d.progress?.(key, p));
       quiet = () => log.stop();
+      // The index, read here: a conversation's first question need not spend a round trip on it.
+      const given = resume ? '' : await (d.given ?? askGiven)(cwd);
+      if (stop.signal.aborted) throw new Error('stopped');
+      if (given) log.step({ kind: 'read', label: 'index.md' });
+      const asked = given ? `${question}\n\n${given}` : question;
       let resultLine: string | null = null;
       const onLine = (line: string) => {
         // After Stop nothing more is said of the run.
@@ -312,7 +320,7 @@ export class BrainAsks {
             ),
             {
               ...o,
-              input: askPrompt('opencode', question),
+              input: askPrompt('opencode', asked),
               env: {
                 ...d.env(brainId),
                 OPENCODE_CONFIG_CONTENT: JSON.stringify({
@@ -332,7 +340,7 @@ export class BrainAsks {
             null,
             askClaudeFlags(d.model(brainId), resume),
           ),
-          { ...o, input: askPrompt('claude', question), env: d.env(brainId) },
+          { ...o, input: askPrompt('claude', asked), env: d.env(brainId) },
         );
         found = claudeStreamResult(
           resultLine === null ? stdout : `${stdout}\n${resultLine}`,

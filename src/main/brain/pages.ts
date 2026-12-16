@@ -30,7 +30,14 @@ export type WikiPage = {
   data: Record<string, unknown> | null;
   /** The `type:` field as text, or null. */
   type: string | null;
+  /** The body's headings below the first `# ` one, outside fenced code, without their `#`. */
+  headings: string[];
+  /** The body's text outside fenced code, for finding pages by words; cut at TEXT_MAX characters. */
+  text: string;
 };
+
+/** How much of a page's body is kept for finding pages by words. */
+const TEXT_MAX = 20_000;
 
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
@@ -166,6 +173,10 @@ export function parsePage(relPath: string, text: string): WikiPage {
     firstLine,
     data,
     type: str(data?.type),
+    headings: lines
+      .filter((l) => /^#{2,6}\s/.test(l))
+      .map((l) => l.replace(/^#+\s+/, '').trim()),
+    text: lines.join('\n').slice(0, TEXT_MAX),
   };
 }
 
@@ -208,7 +219,7 @@ export async function readPages(brainDir: string): Promise<WikiPage[]> {
       parsePage(`wiki/${next}`, text),
     );
     // A copy: callers may change what they are given.
-    return { ...page, links: [...page.links] };
+    return { ...page, links: [...page.links], headings: [...page.headings] };
   });
   return out.sort((a, b) => a.path.localeCompare(b.path));
 }

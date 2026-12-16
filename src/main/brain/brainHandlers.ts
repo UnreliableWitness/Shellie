@@ -78,7 +78,14 @@ import { getInstallId } from '../installId';
 import { INDEX_MESSAGE, VERIFIED_PREFIX } from './brainCommits';
 import type { BrainStore } from './BrainStore';
 import type { BrainAzure } from './azure/service';
+import {
+  checkDraft,
+  ontologyTextOf,
+  saveOntologyText,
+  saveOntologyYaml,
+} from './ontology/edit';
 import { pagesAddedSince, saveRecord } from './ontology/hooks';
+import { loadOntology } from './ontology/modules';
 import { PrivateMessageError } from '../telemetry/helpers';
 import {
   ontologyMapOf,
@@ -105,12 +112,14 @@ import {
 import { readBook } from './book';
 import { PENDING } from './bookPass';
 import { listConflicts, readConflicts, saveConflicts } from './conflicts';
-import { pageRows, relevantPages, searchBrain, taskWords } from './browse';
+import { pageRows, rankDocs, relevantPages, searchBrain } from './browse';
+import { rankWords } from './rank';
+import { claudeBrainUse } from './taskUse';
 import {
   connectionProject,
   contextBrain,
   taskBrainOf,
-  withoutContext,
+  taskWordsText,
 } from './context';
 import { withBrainGit } from './gitMutex';
 import { brainHealth, ownFindings } from './health';
@@ -177,9 +186,12 @@ type BrainChannels =
   | 'brain:addText'
   | 'brain:refresh'
   | 'brain:azure:status'
-  | 'brain:azure:map'
   | 'brain:ontology:map'
   | 'brain:ontology:status'
+  | 'brain:ontology:text'
+  | 'brain:ontology:check'
+  | 'brain:ontology:save'
+  | 'brain:ontology:tag'
   | 'brain:ontology:accept'
   | 'brain:ontology:dismiss'
   | 'brain:ontology:proposeAgain'
@@ -238,6 +250,7 @@ type BrainChannels =
   | 'brain:write'
   | 'brain:search'
   | 'brain:relevant'
+  | 'brain:taskUse'
   | 'brain:ask'
   | 'brain:askStop'
   | 'brainAsk:load'
@@ -284,6 +297,8 @@ export type BrainHandlerDeps = {
     token(id: string): Promise<string>;
   };
   task: (taskId: string) => Task;
+  /** The transcript files of the task's Claude Code sessions that were saved; absent in most tests (none). */
+  claudeSessionFiles?: (task: Task) => string[];
   repos: () => Pick<Repo, 'id' | 'connectionId'>[];
   ledgerToday: (brainId: string) => { tokens: number; costEur: number };
   broadcast: <K extends 'brain:changed' | 'brain:shareProgress'>(
@@ -320,7 +335,10 @@ export type BrainHandlerDeps = {
     ReturnType<NonNullable<JoinDeps['ado']>>;
   now?: () => Date;
   /** The ontology's pass (createOntologyPass): an accept and Continue start the back-fill; absent in tests. */
-  ontology?: Pick<ReturnType<typeof createOntologyPass>, 'queueBackfill'>;
+  ontology?: Pick<
+    ReturnType<typeof createOntologyPass>,
+    'queueBackfill' | 'queueTagging'
+  >;
   /** Returns and clears the join link opened before the renderer asked (main); absent in tests. */
   takePendingJoin?: () => string | null;
 };
@@ -1078,7 +1096,6 @@ export function createBrainHandlers(
       return p;
     },
     'brain:azure:status': (id, askAz) => azure().status(id, askAz === true),
-    'brain:azure:map': (id) => azure().map(id),
     'brain:ontology:map': async (id) => {
       const b = brainOf(id);
       const dir = b.path;
@@ -1116,6 +1133,75 @@ export function createBrainHandlers(
         canTakeBack,
         ...here,
       });
+    },
+    'brain:ontology:text': async (id) => {
+      const b = brainOf(id);
+      return ontologyTextOf(b.path, b.name);
+    },
+    'brain:ontology:check': async (id, text, asYaml) => {
+      const b = brainOf(id);
+      if (typeof text !== 'string')
+        throw new Error('The text could not be read.');
+      const dir = b.path;
+      const [proposal, record, canTakeBack, here] = await Promise.all([
+        readProposal(dir),
+        readRecord(dir),
+        canTakeBackOntology(d.git, dir),
+        backfillHere(b),
+      ]);
+      return checkDraft(
+        dir,
+        b.name,
+        text,
+        {
+          proposal,
+          record,
+          canTakeBack,
+          addedAfterAccept: await pagesAddedSince(
+            d.git,
+            dir,
+            record.acceptedAt,
+          ),
+          ...here,
+        },
+        asYaml === true,
+      );
+    },
+    'brain:ontology:save': async (id, text, asYaml, version) => {
+      const b = live(id);
+      if (typeof text !== 'string')
+        throw new Error('The text could not be read.');
+      // A batch running here would tag its pages against the module as it was.
+      if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
+      await (asYaml === true ? saveOntologyYaml : saveOntologyText)(
+        b.path,
+        d.git,
+        b.name,
+        text,
+        now(),
+        typeof version === 'number' ? version : undefined,
+      );
+      const { ontology } = await loadOntology(b.path);
+      const own = (x: { module: string }) => x.module !== 'core';
+      d.event('brain.ontology', {
+        action: 'edited',
+        kinds: Object.values(ontology.types).filter(own).length,
+        relations: Object.values(ontology.relations).filter(own).length,
+      });
+      changed(id);
+    },
+    'brain:ontology:tag': async (id, which) => {
+      live(id);
+      if (which !== 'unfit' && which !== 'all')
+        throw new Error('The choice could not be read.');
+      if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
+      const pages = (await d.ontology?.queueTagging(id, which)) ?? 0;
+      if (pages === 0)
+        throw new Error(
+          'There is nothing to tag: this brain has no kinds of its own, or the pages were written after the ontology last changed, so the agent followed it already.',
+        );
+      d.event('brain.ontology', { action: 'tagAsked', which });
+      changed(id);
     },
     'brain:ontology:accept': async (id, decisions, proposalId) => {
       const b = live(id);
@@ -1666,11 +1752,15 @@ export function createBrainHandlers(
       const taskMd = await fs
         .readFile(path.join(task.worktreePath, '.shellie', 'task.md'), 'utf8')
         .catch(() => '');
-      if (taskMd)
-        texts.push(
-          withoutContext(taskMd).split(/\r?\n/).slice(0, 200).join('\n'),
-        );
-      return relevantPages(await pageRows(b.path), taskWords(texts));
+      if (taskMd) texts.push(taskWordsText(taskMd));
+      return relevantPages(rankDocs(await readPages(b.path)), rankWords(texts));
+    },
+    'brain:taskUse': async (id, taskId) => {
+      const b = brainOf(id);
+      return claudeBrainUse(
+        d.claudeSessionFiles?.(d.task(taskId)) ?? [],
+        b.path,
+      );
     },
     'brain:ask': async (id, taskId, question, resume, key, resumeAgent) => {
       brainOf(id);

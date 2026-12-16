@@ -8,45 +8,27 @@ import {
 } from '../../../shared/brainOntology';
 import type {
   OntologyKind,
-  OntologyLine,
   OntologyMap,
   OntologyQuestion,
   OntologyStatus,
 } from '../../../shared/brainOntologyMap';
+import {
+  kindSentences,
+  ontologyOf,
+  relationLine,
+} from '../../../shared/ontologySentences';
 import { readPages, type WikiPage } from '../pages';
-import { loadOntology, ontologyFiles } from './modules';
-import { EMPTY_RECORD, type ProposalRead } from './proposal';
+import { loadOntology, ontologyFiles, type OntologyProblem } from './modules';
+import {
+  EMPTY_RECORD,
+  moduleFromProposal,
+  type ProposalRead,
+} from './proposal';
 import { validateOntology, type OntologyCheck } from './validate';
 
 const MAX_ISSUES = 3;
 
-const names = (end: OntologyRelation['from'] | OntologyRelation['to']) =>
-  Array.isArray(end) ? end : [];
-
 const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
-
-/** The lines a module's relations draw: declared when both ends name one type, else only between kinds that use it. */
-function moduleLines(o: Ontology, check: OntologyCheck): OntologyLine[] {
-  const out: OntologyLine[] = [];
-  for (const r of Object.values(o.relations)) {
-    const from = names(r.from);
-    const to = names(r.to);
-    if (
-      from.length === 1 &&
-      to.length === 1 &&
-      Object.hasOwn(o.types, from[0]) &&
-      Object.hasOwn(o.types, to[0])
-    ) {
-      out.push({ name: r.name, from: from[0], to: to[0], proposed: false });
-      continue;
-    }
-    if (r.to === 'text') continue;
-    for (const u of check.used)
-      if (u.relation === r.name)
-        out.push({ name: r.name, from: u.from, to: u.to, proposed: false });
-  }
-  return out;
-}
 
 function existingKind(
   o: Ontology,
@@ -61,6 +43,7 @@ function existingKind(
     kind: t.kind,
     module: t.module,
     own: t.module !== 'core',
+    extended: (t.extendedBy?.length ?? 0) > 0,
     proposed: false,
     description: t.description,
     icon: t.icon ?? null,
@@ -72,25 +55,55 @@ function existingKind(
       title: pages.get(page)?.title ?? fileName(page),
       count: n.count,
       missing: n.missing,
+      issues: [
+        ...new Set(
+          check.issues
+            .filter(
+              (i) =>
+                i.page === page &&
+                check.nodes[
+                  i.record === null ? i.page : `${i.page}#${i.record}`
+                ]?.type === name,
+            )
+            .map((i) => i.detail),
+        ),
+      ],
     })),
     issues: (check.kindIssues[name] ?? []).slice(0, MAX_ISSUES),
     examples: [],
     sameAs: null,
+    sentences: kindSentences(t, o),
+    used: (c?.count ?? 0) > 0,
   };
 }
 
-function proposed(
-  o: Ontology,
-  p: OntologyProposal,
-): { kinds: OntologyKind[]; lines: OntologyLine[] } {
+function proposed(o: Ontology, p: OntologyProposal): OntologyKind[] {
   const candidates = p.candidates.filter(
     (c) => !Object.hasOwn(o.types, c.name),
   );
+  // The candidates as they would be written, all kept, so each can be read as its sentences.
+  let would: Ontology | null = null;
+  try {
+    const { module } = moduleFromProposal(
+      p,
+      Object.fromEntries(candidates.map((c) => [c.name, 'keep' as const])),
+      'proposal',
+      null,
+      {
+        types: new Set(Object.keys(o.types)),
+        relations: new Set(Object.keys(o.relations)),
+      },
+    );
+    would = ontologyOf([module], o);
+  } catch {
+    would = null;
+  }
   const kinds = candidates.map((c): OntologyKind => ({
     name: c.name,
     kind: c.kind,
     module: 'proposal',
     own: true,
+    extended: false,
     proposed: true,
     description: c.description,
     icon: c.icon ?? null,
@@ -101,44 +114,25 @@ function proposed(
     issues: [],
     examples: c.examples,
     sameAs: c.sameAs,
+    sentences:
+      would && Object.hasOwn(would.types, c.name)
+        ? kindSentences(would.types[c.name], would)
+        : c.description,
+    used: true,
   }));
-  const known = new Set([...Object.keys(o.types), ...kinds.map((k) => k.name)]);
-  const lines: OntologyLine[] = [];
-  for (const r of p.relations) {
-    if (Object.hasOwn(o.relations, r.name) || r.to === 'text') continue;
-    for (const from of r.from)
-      for (const to of r.to)
-        if (known.has(from) && known.has(to))
-          lines.push({ name: r.name, from, to, proposed: true });
-  }
-  return { kinds, lines };
+  return kinds;
 }
 
 function question(
-  o: Ontology,
   check: OntologyCheck,
-  lines: OntologyLine[],
   q: Ontology['questions'][number],
 ): OntologyQuestion {
   const answer = check.answers[JSON.stringify(q.rule)];
-  const kinds = new Set<string>([q.rule.type]);
-  const lit = new Set<string>();
-  const relation = 'missing' in q.rule ? q.rule.missing : q.rule.incoming;
-  if (Object.hasOwn(o.relations, relation)) {
-    for (const l of lines) {
-      if (l.name !== relation) continue;
-      const near = 'missing' in q.rule ? l.from : l.to;
-      if (near !== q.rule.type) continue;
-      lit.add(l.name);
-      kinds.add('missing' in q.rule ? l.to : l.from);
-    }
-  }
   return {
     text: q.text,
-    kinds: [...kinds],
-    lines: [...lit],
+    type: q.rule.type,
     rule: 'missing' in q.rule ? 'missing' : 'incoming',
-    about: relation,
+    about: 'missing' in q.rule ? q.rule.missing : q.rule.incoming,
     total: answer?.total ?? 0,
     failing: answer?.failing.length ?? 0,
   };
@@ -216,36 +210,24 @@ export function buildOntologyMap(
   decided: Decided = UNDECIDED,
 ): OntologyMap {
   const byPath = new Map(pages.map((p) => [p.path, p]));
-  const lines = moduleLines(o, check);
   const kinds = Object.keys(o.types).map((n) =>
     existingKind(o, check, byPath, n),
   );
-  if (proposal) {
-    const extra = proposed(o, proposal);
-    kinds.push(...extra.kinds);
-    lines.push(...extra.lines);
-  }
-  const questions = o.questions.map((q) => question(o, check, lines, q));
-  // A kind a question lights is drawn, so choosing the question never lights a card that is not there.
-  const asked = new Set(questions.flatMap((q) => q.kinds));
-  const hiddenCoreKinds: string[] = [];
-  const shown = kinds.filter((k) => {
-    const touched = lines.some((l) => l.from === k.name || l.to === k.name);
-    if (
-      k.module === 'core' &&
-      k.kind === 'page' &&
-      k.count === 0 &&
-      !touched &&
-      !asked.has(k.name)
-    ) {
-      hiddenCoreKinds.push(k.name);
-      return false;
-    }
-    return true;
-  });
+  if (proposal) kinds.push(...proposed(o, proposal));
+  const questions = o.questions.map((q) => question(check, q));
+  // A kind with nothing of it is still used when a relation or a question names it.
+  const named = new Set(questions.map((q) => q.type));
+  for (const r of Object.values(o.relations))
+    for (const end of [r.from, r.to])
+      if (Array.isArray(end)) for (const n of end) named.add(n);
+  for (const k of kinds) if (!k.used && named.has(k.name)) k.used = true;
   return {
-    kinds: shown,
-    lines,
+    kinds,
+    relations: Object.values(o.relations).map((r) => ({
+      name: r.name,
+      sentence: relationLine(r),
+      own: r.module !== 'core',
+    })),
     questions,
     proposal: proposal
       ? {
@@ -254,7 +236,6 @@ export function buildOntologyMap(
           pagesRead: proposal.pagesRead,
         }
       : null,
-    hiddenCoreKinds,
     proposalInvalid: decided.proposalInvalid,
     backfill: backfillOf(o, pages, decided),
     canTakeBack: decided.canTakeBack,
@@ -271,6 +252,8 @@ const EMPTY_CHECK: OntologyCheck = {
   answers: {},
   kindIssues: {},
   used: [],
+  nodes: {},
+  edges: [],
 };
 
 /** What the caller read for the map: the proposal file, Shellie's record, whether Take back is offered. */
@@ -290,6 +273,8 @@ const NOTHING_READ: MapState = {
 export async function ontologyMapOf(
   brainDir: string,
   state: MapState = NOTHING_READ,
+  /** An ontology to draw in place of the one on disk: a draft a person is writing. */
+  draft?: { ontology: Ontology; problems: OntologyProblem[] },
 ): Promise<OntologyMap> {
   const decided: Decided = {
     ...state,
@@ -300,7 +285,7 @@ export async function ontologyMapOf(
   const proposal =
     state.proposal.status === 'ok' ? state.proposal.proposal : null;
   try {
-    const { ontology, problems } = await loadOntology(brainDir);
+    const { ontology, problems } = draft ?? (await loadOntology(brainDir));
     const pages = await readPages(brainDir);
     return buildOntologyMap(
       ontology,

@@ -678,3 +678,40 @@ describe('mergeRecord', () => {
     });
   });
 });
+
+describe('what a module adds to another module’s kinds', () => {
+  const extend = {
+    meeting: { fields: { room: { required: true } }, incoming: ['foundIn'] },
+  };
+
+  it('is written to the file and read back', () => {
+    const m: OntologyModule = {
+      module: 'acme',
+      version: 1,
+      types: {},
+      relations: {},
+      extend,
+    };
+    const text = moduleYaml(m);
+    expect(ModuleSchema.parse(parse(text)).extend).toEqual(extend);
+    expect(text.indexOf('extend:')).toBeGreaterThan(text.indexOf('types:'));
+  });
+
+  it('stays when a proposal is accepted into the module', () => {
+    const existing: OntologyModule = {
+      module: 'acme',
+      version: 3,
+      types: {},
+      relations: {},
+      extend,
+    };
+    const { module: m } = moduleFromProposal(
+      proposal(),
+      KEEP,
+      'acme',
+      existing,
+      known(),
+    );
+    expect(m.extend).toEqual(extend);
+  });
+});

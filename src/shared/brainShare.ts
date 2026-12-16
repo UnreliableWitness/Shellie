@@ -290,6 +290,7 @@ const BRAIN_ACTIVITY_KINDS = [
   /** The brain's own ontology: a proposal written, accepted, dismissed or asked for again, pages tagged, taken back. */
   'ontologyProposed',
   'ontologyAccepted',
+  'ontologyEdited',
   'ontologyDismissed',
   'ontologyAskedAgain',
   'ontologyTagged',
@@ -342,6 +343,8 @@ export function activityText(e: BrainActivityEntry): string {
       return 'proposed an ontology for the brain';
     case 'ontologyAccepted':
       return 'accepted the ontology';
+    case 'ontologyEdited':
+      return 'edited the ontology';
     case 'ontologyDismissed':
       return 'dismissed the ontology proposal';
     case 'ontologyAskedAgain':

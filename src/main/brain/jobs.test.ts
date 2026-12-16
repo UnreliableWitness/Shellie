@@ -135,6 +135,9 @@ describe('BrainJobRunner', () => {
       'sonnet',
       '--permission-mode',
       'acceptEdits',
+      // The six tools a skill uses, not Claude Code's whole set.
+      '--tools',
+      'Read,Glob,Grep,Write,Edit,Bash',
       '--strict-mcp-config',
     ]);
     expect(calls[0].cwd).toBe(dirs.b1);

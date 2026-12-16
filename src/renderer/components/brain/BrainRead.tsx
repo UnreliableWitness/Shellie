@@ -31,7 +31,6 @@ import { PageCard } from './PageCards';
 import { recentEntries } from './recent';
 import { newPathsSince } from './newPaths';
 import { useBrainNav } from './useBrainNav';
-import type { RunsOn } from './system/runsOn';
 
 const CONTINUE = (brainId: string) => `shellie.brain.continue.${brainId}`;
 
@@ -116,8 +115,6 @@ export function BrainRead({
   onSettle,
   onAdd,
   onExplore,
-  runsOn,
-  onOpenResource,
 }: {
   brainId: string;
   /** The brain's name, the front page's title. */
@@ -136,9 +133,6 @@ export function BrainRead({
   canWrite?: boolean;
   /** The brain is shared: removing a source warns about the server's history. */
   shared?: boolean;
-  /** The System map's resources a page names, when the brain has a map; each page's "Runs on" chips. */
-  runsOn?: (path: string) => RunsOn[];
-  onOpenResource?: (name: string) => void;
   /** Opens the Explore view, from the sky on the front page; absent: no sky there. */
   onExplore?: () => void;
   /** Open conflicts: a page in one says so above it, with Settle. */
@@ -333,8 +327,6 @@ export function BrainRead({
             jobs={jobs}
             skillsReady={skillsReady}
             shared={shared}
-            runsOn={runsOn?.(nav.current.path)}
-            onOpenResource={onOpenResource}
           />
         ) : special === 'recent' ? (
           recent.length ? (

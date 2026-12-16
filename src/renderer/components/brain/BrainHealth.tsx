@@ -62,8 +62,8 @@ export function BrainHealth({
   onOntologyChanged?: () => void;
   /** Opens a source in Read (a picture finding's Open source). */
   onOpen?: (path: string) => void;
-  /** Opens the Ontology tab (a finding on a module file, which Read cannot show). */
-  onOntology?: () => void;
+  /** Opens the Ontology tab: for a finding on a module file (which Read cannot show), or at the kind `page` does not fit. */
+  onOntology?: (page?: string) => void;
   /** Opens the Settle view at a contradiction or scope change. */
   onSettle?: (conflictId: string) => void;
   /** Opens History (a tidy's What changed). */
@@ -281,7 +281,7 @@ function OntologyFindings({
 }: {
   findings: BrainFinding[];
   onOpen?: (path: string) => void;
-  onOntology?: () => void;
+  onOntology?: (page?: string) => void;
 }) {
   const byPage = new Map<string, BrainFinding[]>();
   for (const f of findings)
@@ -319,6 +319,16 @@ function OntologyFindings({
                   </button>
                 ) : (
                   <strong className="small">{pageName(page)}</strong>
+                )}
+                {onOntology && !isModuleFile(page) && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    aria-label={`Open the kind of ${page}`}
+                    onClick={() => onOntology(page)}
+                  >
+                    Open its kind
+                  </button>
                 )}
                 <ul className="small">
                   {found.map((f, i) => (

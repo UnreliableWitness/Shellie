@@ -290,6 +290,7 @@ export function moduleFromProposal(
       version: existing ? existing.version + 1 : 1,
       types: Object.fromEntries(types),
       relations: Object.fromEntries(relations),
+      ...(existing?.extend ? { extend: existing.extend } : {}),
       ...(questions.length ? { questions } : {}),
     },
     skipped,
@@ -326,6 +327,13 @@ export function moduleYaml(m: OntologyModule): string {
     types,
   };
   if (Object.keys(relations).length > 0) doc.relations = relations;
+  if (m.extend && Object.keys(m.extend).length > 0)
+    doc.extend = Object.fromEntries(
+      Object.entries(m.extend).map(([n, e]) => [
+        n,
+        { fields: e.fields, required: e.required, incoming: e.incoming },
+      ]),
+    );
   if (m.questions?.length) doc.questions = m.questions;
   return stringify(doc, { lineWidth: 0 });
 }

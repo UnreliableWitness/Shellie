@@ -4,6 +4,7 @@ import {
   isOntologyApply,
   jobSubject,
   ONTOLOGY_ACCEPTED_MESSAGE,
+  ONTOLOGY_EDITED_MESSAGE,
   ONTOLOGY_ASKED_AGAIN_MESSAGE,
   ONTOLOGY_DISMISSED_MESSAGE,
   ONTOLOGY_PREFIX,
@@ -12,7 +13,13 @@ import {
   TIDY_TAKEN_BACK_MESSAGE,
 } from './brainCommits';
 import { withBrainGit } from './gitMutex';
-import { changedPaths, putBytes, readOrNull } from './ontology/hooks';
+import {
+  changedPaths,
+  putBytes,
+  readOrNull,
+  wikiPages,
+} from './ontology/hooks';
+import { hasOwnModule } from './ontology/modules';
 import {
   PROPOSAL_FILE,
   readRecord,
@@ -193,7 +200,7 @@ async function acceptToTakeBack(
       'log',
       '--format=%H%x01%s',
       '-E',
-      '--grep=^Brain: ontology (accepted|taken back)$',
+      '--grep=^Brain: ontology (accepted|edited|taken back)$',
     ])
     .catch(() => '');
   let answered = 0;
@@ -201,7 +208,10 @@ async function acceptToTakeBack(
     const [commit, subject] = line.split('\u0001');
     // --grep also matches a body line: the subject decides.
     if (subject === ONTOLOGY_TAKEN_BACK_MESSAGE) answered++;
-    else if (subject === ONTOLOGY_ACCEPTED_MESSAGE) {
+    else if (
+      subject === ONTOLOGY_ACCEPTED_MESSAGE ||
+      subject === ONTOLOGY_EDITED_MESSAGE
+    ) {
       if (answered === 0) return commit;
       answered--;
     }
@@ -270,6 +280,7 @@ export function takeBackOntology(
       const changed = files.map((f) => f.trim()).filter(Boolean);
       if (
         subject === ONTOLOGY_ACCEPTED_MESSAGE ||
+        subject === ONTOLOGY_EDITED_MESSAGE ||
         subject === ONTOLOGY_TAKEN_BACK_MESSAGE ||
         isOntologyApply(subject)
       )
@@ -355,9 +366,13 @@ export function takeBackOntology(
         git.run(dir, [...literal, 'checkout', `${accept}^`, '--', ...c]),
       );
       for (const p of remove) await fs.rm(absPath(dir, p), { force: true });
+      // An edit taken back leaves the module as a person had it: as after that save, nothing waits to be tagged.
+      const editTakenBack =
+        (await git.run(dir, ['log', '-1', '--format=%s', accept])).trim() ===
+          ONTOLOGY_EDITED_MESSAGE && (await hasOwnModule(dir));
       await writeRecord(dir, {
         ...record,
-        offered: [],
+        offered: editTakenBack ? await wikiPages(dir) : [],
         unsure: [],
         failed: [],
         failedAt: null,

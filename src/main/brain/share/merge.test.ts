@@ -298,6 +298,21 @@ describe('mergeServer', () => {
     await expectCleanTree(a);
   });
 
+  it('keeps a hand edit of the own ontology that lost a clash as a source note', async () => {
+    const MODULE = (d: string) =>
+      `module: acme\nversion: 2\ntypes:\n  note: { kind: page, description: "${d}", file: "note-*" }\n`;
+    await write(a, 'ontology/acme.yaml', MODULE('Mine, by hand.'));
+    await commit(a, 'Brain: ontology edited');
+    await write(b, 'ontology/acme.yaml', MODULE('Theirs.'));
+    await commit(b, 'Brain: ontology edited');
+    const r = await serverThenMerge();
+    const note = 'sources/notes/2026-11-13-acme-local.md';
+    expect(r).toEqual({ merged: true, rerun: [], notes: [note] });
+    expect(await read(a, 'ontology/acme.yaml')).toContain('Theirs.');
+    expect(await read(a, note)).toContain('Mine, by hand.');
+    await expectCleanTree(a);
+  });
+
   it('(e) merges the brain files by rule, with no conflict markers left', async () => {
     const seedFiles = async (dir: string) => {
       await write(
