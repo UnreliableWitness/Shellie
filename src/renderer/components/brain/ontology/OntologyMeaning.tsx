@@ -1,7 +1,7 @@
 import type { OntologyKind } from '../../../../shared/brainOntologyMap';
 import { plural } from '../../../../shared/text';
 import { HelpTip } from '../../ui';
-import { kindTag, kindWords, MEANING_HELP } from './ontologyInfo';
+import { ADD_HELP, kindTag, kindWords, MEANING_HELP } from './ontologyInfo';
 
 /** The count of a kind as a sentence: pages for a page kind, facts and the pages that hold them for a fact kind. */
 function countWords(k: OntologyKind): string {
@@ -25,10 +25,13 @@ export function OntologyMeaning({
   kind,
   draft,
   onOpenPage,
+  onAdd,
 }: {
   kind: OntologyKind | null;
   draft: boolean;
   onOpenPage: (path: string) => void;
+  /** Writes a sentence that adds to the chosen built-in kind in the own text; null when the text cannot be edited. */
+  onAdd: ((kind: OntologyKind) => void) | null;
 }) {
   return (
     <section className="ontology-meaning" aria-label="What Shellie makes of it">
@@ -48,6 +51,18 @@ export function OntologyMeaning({
             <span className="muted">· {kindTag(kind)}</span>
           </p>
           <pre className="ontology-sentences">{kind.sentences}</pre>
+          {onAdd && !kind.own && !kind.proposed && (
+            <p className="ontology-meaning-add">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => onAdd(kind)}
+              >
+                Add to this kind
+              </button>
+              <HelpTip label="adding to a built-in kind">{ADD_HELP}</HelpTip>
+            </p>
+          )}
           <h3 className="ontology-label">
             {kind.proposed
               ? 'Shellie found'

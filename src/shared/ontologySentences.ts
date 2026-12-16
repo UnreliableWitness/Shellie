@@ -156,9 +156,61 @@ const without = (o: Ontology, module: string): Ontology => ({
   questions: o.questions.filter((q) => q.module !== module),
 });
 
-const isRequiredField = (t: OntologyType, f: string) =>
+type Rules = Pick<OntologyType, 'fields' | 'required' | 'incoming'>;
+
+const isRequiredField = (t: Rules, f: string) =>
   t.fields?.[f]?.required === true ||
   ((t.required ?? []).includes(f) && Object.hasOwn(t.fields ?? {}, f));
+
+const named = (n: string) => `${article(nameWords(n))} ${nameWords(n)}`;
+
+/** The fields as sentences: those it must have, those with their values, those it may have. */
+function fieldSentences(t: Rules, subject: string, have: string): string[] {
+  const out: string[] = [];
+  const fields = Object.entries(t.fields ?? {});
+  const plainMust = fields.filter(
+    ([n, f]) => isRequiredField(t, n) && f.values === undefined,
+  );
+  const plainMay = fields.filter(
+    ([n, f]) => !isRequiredField(t, n) && f.values === undefined,
+  );
+  if (plainMust.length > 0)
+    out.push(
+      `${subject} must ${have} ${andList(plainMust.map(([n]) => named(n)))}.`,
+    );
+  for (const [n, f] of fields)
+    if (f.values !== undefined)
+      out.push(
+        `${subject} ${isRequiredField(t, n) ? 'must' : 'may'} ${have} ${named(n)}: ${orList(f.values)}.`,
+      );
+  if (plainMay.length > 0)
+    out.push(
+      `${subject} may ${have} ${andList(plainMay.map(([n]) => named(n)))}.`,
+    );
+  return out;
+}
+
+/** What a module adds to a kind of another module, each sentence with the kind as its subject. */
+function extendSentences(kind: string, m: OntologyModule, o: Ontology) {
+  const e = m.extend?.[kind] ?? {};
+  const words = nameWords(kind);
+  const subject = `${cap(article(words))} ${words}`;
+  const out = fieldSentences(e, subject, 'also have');
+  for (const n of e.required ?? []) {
+    if (Object.hasOwn(e.fields ?? {}, n)) continue;
+    const own = m.relations[n];
+    // A relation of this module that starts at the kind is said, asked for, with the other relations.
+    if (own && Array.isArray(own.from) && own.from.includes(kind)) continue;
+    const r = o.relations[n];
+    if (r === undefined) continue;
+    out.push(relationSentence(subject, n, cardOf(r), true, endOf(r.to)));
+  }
+  for (const n of e.incoming ?? [])
+    out.push(
+      `At least one thing ${relationPhrase(n)} ${article(words)} ${words}.`,
+    );
+  return out;
+}
 
 /** One kind as its block of sentences. */
 export function kindSentences(t: OntologyType, o: Ontology): string {
@@ -177,23 +229,7 @@ export function kindSentences(t: OntologyType, o: Ontology): string {
   const rule = (s: string) => lines.push(`  ${s}`);
   if (t.description !== '') rule(t.description);
 
-  const fields = Object.entries(t.fields ?? {});
-  const named = (n: string) => `${article(nameWords(n))} ${nameWords(n)}`;
-  const plainMust = fields.filter(
-    ([n, f]) => isRequiredField(t, n) && f.values === undefined,
-  );
-  const plainMay = fields.filter(
-    ([n, f]) => !isRequiredField(t, n) && f.values === undefined,
-  );
-  if (plainMust.length > 0)
-    rule(`It must have ${andList(plainMust.map(([n]) => named(n)))}.`);
-  for (const [n, f] of fields)
-    if (f.values !== undefined)
-      rule(
-        `It ${isRequiredField(t, n) ? 'must' : 'may'} have ${named(n)}: ${orList(f.values)}.`,
-      );
-  if (plainMay.length > 0)
-    rule(`It may have ${andList(plainMay.map(([n]) => named(n)))}.`);
+  for (const s of fieldSentences(t, 'It', 'have')) rule(s);
 
   const required = new Set(t.required ?? []);
   const said = new Set<string>();
@@ -236,7 +272,7 @@ function standaloneSentences(r: OntologyRelation, m: OntologyModule): string[] {
         `${cap(article(nameWords(k)))} ${nameWords(k)}`,
         r.name,
         cardOf(r),
-        false,
+        (m.extend?.[k]?.required ?? []).includes(r.name),
         to,
       ),
     );
@@ -274,9 +310,12 @@ export function toSentences(
   o: Ontology,
 ): { text: string; sayable: boolean } {
   const blocks: string[] = [];
-  for (const name of Object.keys(m.types)) {
-    const t = o.types[name] ?? { ...m.types[name], name, module: m.module };
-    blocks.push(kindSentences({ ...t, module: m.module }, o));
+  // The module's own words for its kinds: what another module adds to one is said by that module.
+  for (const [name, t] of Object.entries(m.types))
+    blocks.push(kindSentences({ ...t, name, module: m.module }, o));
+  for (const kind of Object.keys(m.extend ?? {})) {
+    const added = extendSentences(kind, m, o);
+    if (added.length > 0) blocks.push(added.join('\n'));
   }
   const alone: string[] = [];
   for (const [name, r] of Object.entries(m.relations))
@@ -307,9 +346,8 @@ const stable = (v: unknown) => JSON.stringify(sorted(v));
 
 /** The module in the one form the sentences write: the same meaning, with nothing said two ways. */
 export function canonicalModule(m: OntologyModule): OntologyModule {
-  const types: OntologyModule['types'] = {};
-  for (const [name, t] of Object.entries(m.types)) {
-    const fields: NonNullable<OntologyModule['types'][string]['fields']> = {};
+  const rules = (t: Rules): Rules => {
+    const fields: NonNullable<Rules['fields']> = {};
     for (const [f, spec] of Object.entries(t.fields ?? {}))
       fields[f] = {
         ...(spec.required === true || (t.required ?? []).includes(f)
@@ -320,6 +358,14 @@ export function canonicalModule(m: OntologyModule): OntologyModule {
     const required = (t.required ?? [])
       .filter((n) => !Object.hasOwn(fields, n))
       .sort();
+    return {
+      ...(Object.keys(fields).length > 0 ? { fields } : {}),
+      ...(required.length > 0 ? { required } : {}),
+      ...(t.incoming?.length ? { incoming: [...t.incoming].sort() } : {}),
+    };
+  };
+  const types: OntologyModule['types'] = {};
+  for (const [name, t] of Object.entries(m.types))
     types[name] = {
       kind: t.kind,
       description: t.description,
@@ -327,10 +373,12 @@ export function canonicalModule(m: OntologyModule): OntologyModule {
       ...(t.file === undefined ? {} : { file: t.file }),
       ...(t.list === undefined ? {} : { list: t.list }),
       ...(t.in === undefined ? {} : { in: t.in }),
-      ...(Object.keys(fields).length > 0 ? { fields } : {}),
-      ...(required.length > 0 ? { required } : {}),
-      ...(t.incoming?.length ? { incoming: [...t.incoming].sort() } : {}),
+      ...rules(t),
     };
+  const extend: NonNullable<OntologyModule['extend']> = {};
+  for (const [name, e] of Object.entries(m.extend ?? {})) {
+    const added = rules(e);
+    if (Object.keys(added).length > 0) extend[name] = added;
   }
   const relations: OntologyModule['relations'] = {};
   for (const [name, r] of Object.entries(m.relations))
@@ -344,6 +392,7 @@ export function canonicalModule(m: OntologyModule): OntologyModule {
     version: m.version,
     types,
     relations,
+    ...(Object.keys(extend).length > 0 ? { extend } : {}),
     ...(m.questions?.length ? { questions: m.questions } : {}),
   };
 }
@@ -357,6 +406,8 @@ const HINT_COUNT =
 const HINT_QUESTION =
   'End a question with what it counts: "Counts each … that is … nothing." or "Counts each … that nothing is …."';
 
+const HINT_ALSO =
+  'Add to a kind described elsewhere with "A … must also have a …" or "A … may also have a …", each name with its article.';
 const HINT_VALUES =
   'Separate the values with commas and "or": "It must have a status: draft, agreed or live."';
 const HINT_NAME =
@@ -459,6 +510,49 @@ export function fromSentences(
     return out;
   };
 
+  /** The names after "have", with the values when it gives them; null, with the line marked, when it cannot be read. */
+  const haveOf = (
+    l: { n: number; text: string },
+    rest: string,
+    hint: string,
+  ): { names: string[]; values: string[] | undefined } | null => {
+    const colon = rest.indexOf(': ');
+    const names = colon === -1 ? rest : rest.slice(0, colon);
+    const values =
+      colon === -1
+        ? undefined
+        : rest
+            .slice(colon + 2)
+            .split(/,\s*|\s+or\s+/)
+            .map((v) => v.trim())
+            .filter((v) => v !== '');
+    const items = names.split(
+      /,\s*(?=(?:a|an|the)\s)|\s+and\s+(?=(?:a|an|the)\s)/i,
+    );
+    const fields = items.map((i) => /^(?:a|an|the)\s+(.+)$/i.exec(i.trim()));
+    if (
+      fields.some((f) => f === null || !plainWords(f[1])) ||
+      (values && fields.length !== 1)
+    ) {
+      bad(l, hint);
+      return null;
+    }
+    if (values?.some((v) => /\sand\s/i.test(v))) {
+      bad(l, HINT_VALUES);
+      return null;
+    }
+    return {
+      names: fields.map((f) => wordsName(f![1].toLowerCase())),
+      values,
+    };
+  };
+
+  // What this text adds to kinds described elsewhere.
+  const extend: NonNullable<OntologyModule['extend']> = {};
+  const alsoSaid = new Map<string, number>();
+  const ELSEWHERE = (words: string, hint: string) =>
+    `"${words}" is described in this text: ${hint}`;
+
   for (const l of lines) {
     const describing = mayDescribe;
     mayDescribe = false;
@@ -549,6 +643,82 @@ export function fromSentences(
       continue;
     }
 
+    const also = /^an? (.+?) (must|may) also have (.+)\.$/i.exec(l.text);
+    if (also !== null) {
+      // A sentence about another kind ends the block: a later "It" would be read as that kind.
+      block = null;
+      const words = also[1].toLowerCase();
+      const kind = wordsName(words);
+      if (ownLine.has(kind)) {
+        bad(
+          l,
+          ELSEWHERE(words, 'write "It must have a …" under its first line.'),
+        );
+        continue;
+      }
+      if (!Object.hasOwn(others.types, kind)) {
+        bad(l, `There is no kind "${words}" to add to. ${HINT_ALSO}`);
+        continue;
+      }
+      const read = haveOf(l, also[3], HINT_ALSO);
+      if (read === null) continue;
+      const has = read.names.find((n) =>
+        Object.hasOwn(others.types[kind].fields ?? {}, n),
+      );
+      if (has !== undefined) {
+        bad(
+          l,
+          `${cap(article(words))} ${words} already has ${named(has)}; what it has cannot be changed here, only added to.`,
+        );
+        continue;
+      }
+      const again = read.names.find((n) => alsoSaid.has(`${kind} ${n}`));
+      if (again !== undefined) {
+        bad(
+          l,
+          `"${nameWords(again)}" is already said on line ${alsoSaid.get(`${kind} ${again}`)}; say each thing once.`,
+        );
+        continue;
+      }
+      const e = (extend[kind] ??= {});
+      e.fields ??= {};
+      for (const n of read.names) {
+        alsoSaid.set(`${kind} ${n}`, l.n);
+        e.fields[n] = {
+          ...(also[2].toLowerCase() === 'must' ? { required: true } : {}),
+          ...(read.values === undefined ? {} : { values: read.values }),
+        };
+      }
+      continue;
+    }
+    const pointed = /^At least one thing (.+) an? (.+)\.$/i.exec(l.text);
+    if (pointed !== null) {
+      block = null;
+      const words = pointed[2].toLowerCase();
+      const kind = wordsName(words);
+      const name = phraseName(pointed[1]);
+      if (ownLine.has(kind))
+        bad(
+          l,
+          ELSEWHERE(
+            words,
+            'write "At least one thing … it." under its first line.',
+          ),
+        );
+      else if (!Object.hasOwn(others.types, kind))
+        bad(l, `There is no kind "${words}" to add to.`);
+      else if (
+        (others.types[kind].incoming ?? []).includes(name) ||
+        (extend[kind]?.incoming ?? []).includes(name)
+      )
+        bad(l, `This is already asked of ${article(words)} ${words}.`);
+      else {
+        const e = (extend[kind] ??= {});
+        e.incoming = [...(e.incoming ?? []), name];
+      }
+      continue;
+    }
+
     const isIt = /^it /i.test(l.text);
     if (isIt && block === null) {
       bad(l, `"It" has no kind to be about yet. ${HINT_KIND}`);
@@ -569,34 +739,10 @@ export function fromSentences(
     const have = /^It (must|may) have (.+)\.$/i.exec(l.text);
     if (have !== null && t) {
       const required = have[1].toLowerCase() === 'must';
-      const colon = have[2].indexOf(': ');
-      const names = colon === -1 ? have[2] : have[2].slice(0, colon);
-      const values =
-        colon === -1
-          ? undefined
-          : have[2]
-              .slice(colon + 2)
-              .split(/,\s*|\s+or\s+/)
-              .map((v) => v.trim())
-              .filter((v) => v !== '');
-      const items = names.split(
-        /,\s*(?=(?:a|an|the)\s)|\s+and\s+(?=(?:a|an|the)\s)/i,
-      );
-      const fields = items.map((i) => /^(?:a|an|the)\s+(.+)$/i.exec(i.trim()));
-      if (
-        fields.some((f) => f === null || !plainWords(f[1])) ||
-        (values && fields.length !== 1)
-      ) {
-        bad(l, HINT_HAVE);
-        continue;
-      }
-      if (values?.some((v) => /\sand\s/i.test(v))) {
-        bad(l, HINT_VALUES);
-        continue;
-      }
-      const again = fields
-        .map((f) => wordsName(f![1].toLowerCase()))
-        .find((n) => saidFields.has(n));
+      const read = haveOf(l, have[2], HINT_HAVE);
+      if (read === null) continue;
+      const { names: fields, values } = read;
+      const again = fields.find((n) => saidFields.has(n));
       if (again !== undefined) {
         bad(
           l,
@@ -605,10 +751,9 @@ export function fromSentences(
         continue;
       }
       t.fields ??= {};
+      for (const f of fields) saidFields.set(f, l.n);
       for (const f of fields)
-        saidFields.set(wordsName(f![1].toLowerCase()), l.n);
-      for (const f of fields)
-        t.fields[wordsName(f![1].toLowerCase())] = {
+        t.fields[f] = {
           ...(required ? { required: true } : {}),
           ...(values === undefined ? {} : { values }),
         };
@@ -685,6 +830,19 @@ export function fromSentences(
       t.required = [...(t.required ?? []), name];
   };
   const lineOf = (n: number) => lines.find((l) => l.n === n)!;
+  /** Asks a relation of a kind: one of this text in its block, one described elsewhere as an addition to it. */
+  const ask = (s: Said, name: string) => {
+    const kind = s.kind!;
+    if (Object.hasOwn(types, kind)) return require(kind, name);
+    if ((others.types[kind]?.required ?? []).includes(name))
+      return bad(
+        lineOf(s.line),
+        `This is already asked of ${article(nameWords(kind))} ${nameWords(kind)}.`,
+      );
+    const e = (extend[kind] ??= {});
+    if (!(e.required ?? []).includes(name))
+      e.required = [...(e.required ?? []), name];
+  };
   const byName = new Map<string, Said[]>();
   for (const s of said) byName.set(s.name, [...(byName.get(s.name) ?? []), s]);
 
@@ -692,7 +850,6 @@ export function fromSentences(
     const phrase = relationPhrase(name);
     const builtIn = others.relations[name];
     const NOTHING_NEW = `This says nothing new: "${phrase}" already allows it. Use "exactly one" or "one or more" to ask for it, or leave the line out.`;
-    const OWN_ONLY = `Only a kind described here can be asked for more. Write this under a kind of your own, or use "at most one" or "any number of".`;
 
     if (builtIn !== undefined) {
       const from = Array.isArray(builtIn.from)
@@ -717,8 +874,7 @@ export function fromSentences(
         )
           bad(lineOf(s.line), BUILT_IN);
         else if (!s.required) bad(lineOf(s.line), NOTHING_NEW);
-        else if (!Object.hasOwn(types, s.kind!)) bad(lineOf(s.line), OWN_ONLY);
-        else require(s.kind!, name);
+        else ask(s, name);
       }
       continue;
     }
@@ -763,11 +919,9 @@ export function fromSentences(
     const starters: string[] = [];
     for (const s of all) {
       if (s.kind === null) continue;
-      const own = Object.hasOwn(types, s.kind);
       if (first.word !== null && !s.required) bad(lineOf(s.line), NOTHING_NEW);
-      else if (s.required && !own) bad(lineOf(s.line), OWN_ONLY);
       else {
-        if (s.required) require(s.kind, name);
+        if (s.required) ask(s, name);
         if (!starters.includes(s.kind)) starters.push(s.kind);
       }
     }
@@ -785,6 +939,7 @@ export function fromSentences(
     version,
     types,
     relations,
+    ...(Object.keys(extend).length > 0 ? { extend } : {}),
     ...(questions.length > 0 ? { questions } : {}),
   });
   return { module };

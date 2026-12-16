@@ -2703,9 +2703,10 @@ button.brain-reads-row:hover {
 .ontology-kind[aria-pressed='true'] {
   background: var(--bg-selected);
 }
+/* The name keeps its width; in a narrow list the marks go to the next line, not the name letter by letter. */
 .ontology-kind-name {
-  flex: 1;
-  min-width: 0;
+  flex: 1 0 auto;
+  max-width: 100%;
   overflow-wrap: anywhere;
 }
 .ontology-kind-tag,
@@ -2851,6 +2852,11 @@ button.brain-reads-row:hover {
 }
 .ontology-meaning p {
   margin: 0;
+}
+.ontology-meaning-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .ontology-meaning-title {
   font-weight: 600;

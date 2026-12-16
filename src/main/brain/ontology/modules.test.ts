@@ -354,3 +354,75 @@ describe('buildOntology', () => {
     ]);
   });
 });
+
+describe('a module that adds to a kind of another module', () => {
+  const CORE = mod(
+    'core',
+    `types:\n  decision: { kind: page, description: A decision., file: decision-*, fields: { status: {} }, required: [about] }\n  note: { kind: page, description: A note. }\nrelations:\n  about: { from: any, to: page }\n`,
+  );
+  const own = (extend: string, more = '') =>
+    mod('own', `${more}extend:\n${extend}`);
+
+  it('merges the additions into the kind, which stays the other module’s', async () => {
+    await write('core.yaml', CORE);
+    await write(
+      'own.yaml',
+      own(
+        `  decision: { fields: { owner: { required: true } }, required: [reviewedBy], incoming: [about] }\n`,
+        `relations:\n  reviewedBy: { from: [decision], to: text, cardinality: one }\n`,
+      ),
+    );
+    const { ontology, problems } = await loadOntology(dir);
+    expect(problems).toEqual([]);
+    const t = ontology.types.decision;
+    expect(t.module).toBe('core');
+    expect(t.extendedBy).toEqual(['own']);
+    expect(t.fields).toEqual({ status: {}, owner: { required: true } });
+    expect(t.required).toEqual(['about', 'reviewedBy']);
+    expect(t.incoming).toEqual(['about']);
+    expect(ontology.types.note.extendedBy).toBeUndefined();
+  });
+
+  it('reports on the adding file what cannot be added, and adds the rest', async () => {
+    await write('core.yaml', CORE);
+    await write(
+      'own.yaml',
+      own(
+        `  decision: { fields: { status: { required: true }, owner: {} }, required: [status, nothing], incoming: [nowhere] }\n  widget: { fields: { a: {} } }\n  mine: { fields: { a: {} } }\n`,
+        `types:\n  mine: { kind: page, description: Mine. }\n`,
+      ),
+    );
+    const { ontology, problems } = await loadOntology(dir);
+    expect(problems.every((p) => p.file === 'ontology/own.yaml')).toBe(true);
+    const details = problems.map((p) => p.detail).join('\n');
+    expect(details).toContain('"decision" already has the field "status"');
+    expect(details).toContain('"nothing"');
+    expect(details).toContain('"nowhere"');
+    expect(details).toContain('unknown type "widget"');
+    expect(details).toContain('"mine" is described in this module');
+    expect(problems).toHaveLength(6);
+    // What the kind had is as it was; what could be added is.
+    expect(ontology.types.decision.fields).toEqual({ status: {}, owner: {} });
+    expect(ontology.types.decision.required).toEqual(['about']);
+    expect(ontology.types.mine.fields).toBeUndefined();
+  });
+
+  it('refuses a key Shellie owns as an added field', async () => {
+    await write('core.yaml', CORE);
+    await write('own.yaml', own(`  decision: { fields: { title: {} } }\n`));
+    const { ontology, problems } = await loadOntology(dir);
+    expect(problems[0].detail).toContain('a key Shellie owns');
+    expect(ontology.types.decision.fields).toEqual({ status: {} });
+  });
+
+  it('does not matter in which order the files are read', async () => {
+    await write('zcore.yaml', CORE.replace('module: core', 'module: zcore'));
+    await write('own.yaml', own(`  decision: { fields: { owner: {} } }\n`));
+    const { ontology, problems } = await loadOntology(dir);
+    expect(problems).toEqual([]);
+    expect(Object.keys(ontology.types.decision.fields ?? {})).toEqual([
+      'status',
+      'owner',
+    ]);
+  });
+});

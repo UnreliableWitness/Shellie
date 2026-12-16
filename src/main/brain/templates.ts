@@ -3,8 +3,9 @@
  * v12-v15 carried the system map (removed 2026-12-12); v16 is the v11 skills again,
  * so brains that took v12-v15 get the map-free skills back. v17: the Azure files in sources/azure/.
  * v18: the ontology: `ontology/core.yaml`, the schema's Ontology section, and skills that follow the modules.
+ * v19: a module may add to a type of another module (`extend:`); the Ontology section says how to read it.
  */
-export const TEMPLATES_VERSION = 18;
+export const TEMPLATES_VERSION = 19;
 
 /** `path` is relative to the brain folder, with forward slashes. */
 type TemplateFile = {
@@ -69,6 +70,7 @@ The summary is repeated as the first paragraph under the title. \`title\` and \`
 \`ontology/*.yaml\` are the modules of this brain: each one declares page types, record types and the relations between them. Every \`.yaml\` file directly in \`ontology/\` is in use. \`ontology/core.yaml\` ships with Shellie; a brain may have modules of its own.
 
 - Read every \`ontology/*.yaml\` before you write a page.
+- A module may add to a type another module declares, under \`extend:\` (type name, then \`fields\`, \`required\`, \`incoming\`): what it lists there counts for that type as if the type declared it. It only adds; nothing the type has is taken away.
 - Give a new page a \`type:\` in its frontmatter when its file name does not already say it (\`meeting-*\` is a \`meeting\`; a page of a type of this brain's own needs \`type:\`).
 - Write relations and records exactly as the modules declare them. A relation to a page is that page's path from the brain folder (\`wiki/meeting-2026-10-20-steerco.md\`): one value for a relation of one, a list for many. A record is an item of its type's \`list\` in the frontmatter; a record needs an \`id\` only when something points at it (lower case, hyphens, unique on its page), and point at it as \`<page path>#<id>\`.
 - Keep a record's list entry and the page's text in step: the body still says in prose what the records say.

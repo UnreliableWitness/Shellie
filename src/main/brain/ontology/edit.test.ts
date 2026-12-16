@@ -295,3 +295,41 @@ describe('saveOntologyYaml', () => {
     ).rejects.toThrow('not valid YAML');
   });
 });
+
+describe('adding to a built-in kind in the text', () => {
+  const ALSO = 'A decision must also have an owner.';
+  beforeEach(async () => {
+    await write('wiki/decision-a.md', page('A', 'owner: cfo\n'));
+    await write('wiki/decision-b.md', page('B'));
+    await commitAll('Brain: capture sources/b.md');
+  });
+
+  it('counts the pages that stop fitting before anything is written', async () => {
+    const r = await checkDraft(dir, 'Acme Corp', ALSO, STATE);
+    if (!('map' in r)) throw new Error(JSON.stringify(r.problems));
+    expect(r.stopFitting).toBe(1);
+    const k = r.map.kinds.find((x) => x.name === 'decision')!;
+    expect(k).toMatchObject({ own: false, extended: true, missing: 1 });
+  });
+
+  it('saves it as `extend` in the own file, gives it back as said, and leaves the built-in text alone', async () => {
+    const before = (await ontologyTextOf(dir, 'Acme Corp')).builtIn;
+    await saveOntologyText(dir, git, 'Acme Corp', ALSO, new Date());
+    expect(await read(OWN)).toContain('extend:\n  decision:');
+    expect(await read('ontology/core.yaml')).not.toContain('owner:');
+    const t = await ontologyTextOf(dir, 'Acme Corp');
+    expect(t.own).toBe(ALSO);
+    expect(t.sayable).toBe(true);
+    expect(t.builtIn).toBe(before);
+  });
+
+  it('refuses in the check what the built-in kind already has', async () => {
+    const r = await checkDraft(
+      dir,
+      'Acme Corp',
+      'A decision must also have a title.',
+      STATE,
+    );
+    expect('problems' in r && r.problems[0].hint).toContain('Shellie owns');
+  });
+});

@@ -15,6 +15,7 @@ export function kind(
     kind: 'page',
     module: 'core',
     own: false,
+    extended: false,
     proposed: false,
     description: `What a ${name} is.`,
     icon: null,

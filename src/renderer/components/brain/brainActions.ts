@@ -77,6 +77,7 @@ export type BrainAction =
   | 'ontology-edit-save'
   | 'ontology-tag'
   | 'ontology-show-file'
+  | 'ontology-add-to-kind'
   | 'ontology-question'
   | 'ontology-open-page'
   | 'ontology-from-health'

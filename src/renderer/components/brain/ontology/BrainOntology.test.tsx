@@ -529,3 +529,87 @@ describe('BrainOntology', () => {
     expect(onUpdateSkills).toHaveBeenCalled();
   });
 });
+
+describe('a built-in kind the brain adds to', () => {
+  const extendedMap = () => {
+    const m = sample();
+    m.kinds = m.kinds.map((k) =>
+      k.own ? k : { ...k, extended: k.name === m.kinds[0].name },
+    );
+    return m;
+  };
+
+  it('is marked in the list', async () => {
+    const m = extendedMap();
+    setup(m);
+    await ownBox();
+    const row = within(
+      screen.getByRole('navigation', { name: 'Kinds in this brain' }),
+    ).getByRole('button', { name: new RegExp(`^${m.kinds[0].name}`, 'i') });
+    expect(row).toHaveTextContent('built in, added to');
+  });
+
+  it('offers to add to a built-in kind, which writes the sentence in the own text', async () => {
+    setup();
+    const box = (await ownBox()) as HTMLTextAreaElement;
+    await userEvent.click(
+      within(
+        screen.getByRole('navigation', { name: 'Kinds in this brain' }),
+      ).getByRole('button', { name: /^account/i }),
+    );
+    await userEvent.click(
+      within(meaning()).getByRole('button', { name: 'Add to this kind' }),
+    );
+    expect(((await ownBox()) as HTMLTextAreaElement).value).toBe(
+      `${box.value}\n\nAn account must also have a new field.`,
+    );
+  });
+
+  it('does not offer it for a kind of the brain’s own', async () => {
+    const m = sample();
+    setup(m);
+    await ownBox();
+    await userEvent.click(
+      within(
+        screen.getByRole('navigation', { name: 'Kinds in this brain' }),
+      ).getByRole('button', {
+        name: new RegExp(`^${m.kinds.find((k) => k.own)!.name}`, 'i'),
+      }),
+    );
+    expect(
+      within(meaning()).queryByRole('button', { name: 'Add to this kind' }),
+    ).toBeNull();
+  });
+
+  it('opens a kind the brain added to on what the brain added, in its own text', async () => {
+    const m = sample();
+    m.kinds = m.kinds.map((k) =>
+      k.name === 'decision' ? { ...k, extended: true } : k,
+    );
+    setup(
+      m,
+      {},
+      {
+        'brain:ontology:text': () =>
+          sampleText({
+            own: `${sampleText().own}\n\nA decision must also have an owner.`,
+          }),
+      },
+    );
+    await ownBox();
+    await userEvent.click(
+      within(kinds()).getByRole('button', { name: /^decision/ }),
+    );
+    expect(
+      screen.getByRole('tab', { name: /This brain’s own/ }),
+    ).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('counts in the first step when the brain has no kind of its own', async () => {
+    const m = extendedMap();
+    m.kinds = m.kinds.filter((k) => !k.own);
+    setup(m);
+    await ownBox();
+    expect(steps()).toHaveTextContent('1 built-in kind added to');
+  });
+});

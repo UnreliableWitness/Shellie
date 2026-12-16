@@ -6,6 +6,8 @@ export type OntologyKind = {
   module: string;
   /** True for every module but `core`. */
   own: boolean;
+  /** A kind of another module that this brain's own text adds to (`extend`). */
+  extended: boolean;
   proposed: boolean;
   description: string;
   /** The module's icon name for it, null when it gives none; an unknown name draws as none. */

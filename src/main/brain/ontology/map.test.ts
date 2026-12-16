@@ -682,3 +682,20 @@ describe('ontologyStatusOf', () => {
     expect((await ontologyStatusOf(dir, state())).backfill).toBeNull();
   });
 });
+
+describe('a built-in kind this brain adds to', () => {
+  it('is marked, stays built in, and its sentences and findings are those of the whole kind', async () => {
+    const m = await build(
+      [page('meeting-a', '', 'Kickoff'), page('meeting-b', 'room: 1\n')],
+      null,
+      {
+        core: CORE,
+        acme: `module: acme\nversion: 1\nextend:\n  meeting: { fields: { room: { required: true } } }\n`,
+      },
+    );
+    const k = m.kinds.find((x) => x.name === 'meeting')!;
+    expect(k).toMatchObject({ own: false, extended: true, missing: 1 });
+    expect(k.sentences).toContain('It must have a room.');
+    expect(m.kinds.find((x) => x.name === 'account')!.extended).toBe(false);
+  });
+});
