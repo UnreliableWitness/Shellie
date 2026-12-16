@@ -1,4 +1,6 @@
 import type { AgentTool, Interval } from '../../shared/time';
+import { itemKey } from '../../shared/itemKey';
+import type { TrackerProvider } from '../../shared/trackers';
 import type { Task } from '../../shared/types';
 import { periodTime } from '../time/periodTime';
 import { baselineKey } from '../time/timeHandlers';
@@ -7,9 +9,12 @@ import type { WorkItemTask } from './workItemsCsv';
 
 type Deps = {
   /** The task's connection (its own, else its repo's); null without one. */
-  connectionOf: (
-    task: Task,
-  ) => { id: string; organizationUrl: string; project: string } | null;
+  connectionOf: (task: Task) => {
+    id: string;
+    organizationUrl: string;
+    project: string;
+    provider: TrackerProvider;
+  } | null;
   active: (taskId: string) => Interval[];
   agent: (taskId: string) => Record<AgentTool, Interval[]>;
   /** The estimate kept for a work item (`baselineKey`), in hours; null without one. */
@@ -52,7 +57,14 @@ export function workItemTasks(tasks: Task[], d: Deps): WorkItemTask[] {
           t.time && bookedAt >= d.fromMs && bookedAt < d.toMs
             ? t.time.bookedSeconds
             : null,
-        estimateHours: item ? d.baseline(baselineKey(conn.id, item.id)) : null,
+        estimateHours: item
+          ? d.baseline(
+              baselineKey(
+                conn.id,
+                itemKey(conn.provider, item.project, item.id),
+              ),
+            )
+          : null,
       },
     ];
   });
