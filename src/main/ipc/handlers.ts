@@ -142,6 +142,7 @@ import {
   type ReadingWorkItem,
 } from '../reading/ReadingService';
 import { stateCategory } from '../../shared/home';
+import { itemKey } from '../../shared/itemKey';
 import {
   billableEurByTask,
   ledgerEurByTask,
@@ -1407,6 +1408,10 @@ export function createHandlers(s: Services): Handlers {
     };
   };
 
+  /** The tracker of a connection; Azure DevOps for one that is gone. */
+  const providerOfConnection = (id: string) =>
+    s.connections.find(id)?.provider ?? 'azure-devops';
+
   /** The connection and project of the task's work item (its own, else its home repo's), null when there is none. */
   const adoTarget = (
     task: Task,
@@ -1466,7 +1471,15 @@ export function createHandlers(s: Services): Handlers {
       );
       if (e.originalEstimate === null && e.remainingWork !== null)
         await s.time.recordBaseline(
-          baselineKey(target.connectionId, task.workItem.id),
+          baselineKey(
+            target.connectionId,
+            itemKey(
+              s.connections.find(target.connectionId)?.provider ??
+                'azure-devops',
+              task.workItem.project,
+              task.workItem.id,
+            ),
+          ),
           e.remainingWork + (e.completedWork ?? 0),
         );
     } catch {
@@ -4030,6 +4043,7 @@ export function createHandlers(s: Services): Handlers {
       task: taskById,
       settings: () => s.settings.get(),
       connectionOf: (task) => taskConnectionId(task, s.repos.list()),
+      providerOf: providerOfConnection,
       projectOf: (task) => {
         const repos = s.repos.list();
         const id = taskConnectionId(task, repos);
@@ -5437,6 +5451,7 @@ export function createHandlers(s: Services): Handlers {
         usage: s.usage,
         time: s.time,
         ...(records ? { ledger: records } : {}),
+        providerOf: providerOfConnection,
         connectionOf: (organization, project) =>
           s.connections
             .list()

@@ -5,8 +5,10 @@ import {
   type HomeSnapshot,
   type HomeSprint,
 } from '../shared/home';
+import { sameItem } from '../shared/itemKey';
 import { sprintTime } from '../shared/sprintTime';
 import type { LocalItemTime } from '../shared/time';
+import type { TrackerProvider } from '../shared/trackers';
 import type { Connection, Repo, TaskView } from '../shared/types';
 import { taskConnectionId } from '../shared/workspaces';
 import { hhmm } from './format';
@@ -29,15 +31,23 @@ type CategoryOf = (
   state: string,
 ) => string | null | undefined;
 
-/** The task of a work item on a connection: an open one first, else the first match (the Sprint page takes the latest finished one). */
+/**
+ * The task of a work item on a connection: an open one first, else the first match (the Sprint page takes the
+ * latest finished one). Whether two items are one depends on the connection's provider (`sameItem`).
+ */
 export function taskForItem(
-  id: string,
+  item: { id: string; project: string | null },
   connectionId: string,
+  provider: TrackerProvider,
   tasks: TaskView[],
   repos: Pick<Repo, 'id' | 'connectionId'>[],
 ): TaskView | null {
   const matches = tasks.filter(
-    (t) => t.workItem?.id === id && taskConnectionId(t, repos) === connectionId,
+    (t) =>
+      t.workItem !== null &&
+      t.workItem !== undefined &&
+      sameItem(provider, t.workItem, item) &&
+      taskConnectionId(t, repos) === connectionId,
   );
   return matches.find((t) => t.status !== 'done') ?? matches[0] ?? null;
 }
@@ -49,6 +59,7 @@ export function upNext(
   repos: Pick<Repo, 'id' | 'connectionId'>[],
   categoryOf: CategoryOf,
   limit = 3,
+  providerOf: (connectionId: string) => TrackerProvider = () => 'azure-devops',
 ): {
   connectionId: string;
   item: HomeItem;
@@ -68,7 +79,13 @@ export function upNext(
             categoryOf(c.connectionId, item.type, item.state),
             item.state,
           ) === 'Proposed' &&
-          !taskForItem(item.id, c.connectionId, tasks, repos)
+          !taskForItem(
+            item,
+            c.connectionId,
+            providerOf(c.connectionId),
+            tasks,
+            repos,
+          )
         )
           out.push({
             connectionId: c.connectionId,
@@ -87,6 +104,7 @@ export function sprintTotals(
   sprint: Pick<HomeSprint, 'items'>,
   local: Record<string, LocalItemTime>,
   categoryOf: (type: string, state: string) => string | null | undefined,
+  provider: TrackerProvider = 'azure-devops',
 ): {
   todo: number;
   doing: number;
@@ -105,6 +123,7 @@ export function sprintTotals(
       hasChildren: false,
     })),
     local,
+    provider,
   );
   let todo = 0;
   let doing = 0;

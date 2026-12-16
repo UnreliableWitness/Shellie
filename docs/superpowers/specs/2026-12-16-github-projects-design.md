@@ -239,7 +239,14 @@ folders already do, with the computer's own credentials tried first. The
 connection with the same owner; when several connections share that owner,
 Add repo asks which project. The "Shellie links it once GitHub support
 lands" line on Add repo goes. The GitHub card in `ProviderPicker` loses
-"Soon". A GitHub remote under an Azure DevOps connection stays what it is
+"Soon".
+
+**Onboarding.** Get started offers GitHub beside Azure DevOps (owner,
+2026-12-16: "onboarding should also allow for github projects"). Choosing
+the GitHub card leads to the GitHub connect step (sign in or paste a token,
+pick the owner, pick a board or none), and the later steps (add a repo,
+brain) work the same for both. A first run can end with a GitHub project
+and no Azure DevOps connection at all. A GitHub remote under an Azure DevOps connection stays what it is
 today (no pull request features).
 
 ### Items and starting a task
@@ -362,8 +369,8 @@ Each is its own plan and pull request, releasable alone.
 1. **Groundwork.** Remove the time write-back. Split `Tracker` into the
    parts with neutral types for `items`, `pulls` and `repos`, Azure DevOps
    only, no change in behaviour. Add the place to the item keys.
-2. **GitHub project, core loop.** The connection (both sign-in ways), git
-   auth, repo linking, items, start, pull request create and chips, finish,
+2. **GitHub project, core loop.** The connection (both sign-in ways), in
+   Settings and in onboarding, git auth, repo linking, items, start, pull request create and chips, finish,
    cost attribution. The board is picked here but only Status is used.
 3. **Sprints.** Neutral `sprints`; Sprint, Week and Home from the board.
 4. **Bots.** Neutral `marks`, `builds` and `wiki`; Triage, Brain keeper,

@@ -5,6 +5,7 @@ import {
   chipState,
   connectionNote,
   sprintTotals,
+  taskForItem,
   upNext,
   daysLeft,
 } from './homeView';
@@ -246,5 +247,42 @@ describe('daysLeft', () => {
   it('is null without a finish date or with one that is no date', () => {
     expect(at('2026-10-25T10:00:00Z', null)).toBeNull();
     expect(at('2026-10-25T10:00:00Z', 'soon')).toBeNull();
+  });
+});
+
+describe('taskForItem', () => {
+  const task = (project: string) =>
+    ({
+      id: 't',
+      repoId: 'r1',
+      connectionId: null,
+      status: 'ready',
+      workItem: { id: '42', project },
+    }) as TaskView;
+  it('does not match a task to a GitHub issue of another repository', () => {
+    expect(
+      taskForItem(
+        { id: '42', project: 'web' },
+        'c1',
+        'github',
+        [task('api')],
+        repos,
+      ),
+    ).toBeNull();
+  });
+  it('matches the same GitHub issue, and an Azure DevOps id whatever its project', () => {
+    const t = task('api');
+    expect(
+      taskForItem({ id: '42', project: 'api' }, 'c1', 'github', [t], repos),
+    ).toBe(t);
+    expect(
+      taskForItem(
+        { id: '42', project: 'web' },
+        'c1',
+        'azure-devops',
+        [t],
+        repos,
+      ),
+    ).toBe(t);
   });
 });

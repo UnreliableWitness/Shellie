@@ -20,6 +20,7 @@ const conn = {
   id: 'c1',
   organizationUrl: 'https://dev.azure.com/acme',
   project: 'Shop',
+  provider: 'azure-devops' as const,
 };
 const none = { 'claude-code': [], 'copilot-cli': [], opencode: [] };
 

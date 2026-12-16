@@ -187,6 +187,7 @@ export function TasksBand({ today }: { today?: HomeStats | null }) {
 export function UpNextBand({ snapshot }: { snapshot: HomeSnapshot | null }) {
   const tasks = useStore((s) => s.tasks);
   const repos = useStore((s) => s.repos);
+  const connections = useStore((s) => s.connections);
   const go = useStore((s) => s.go);
   const types = useWorkItemTypes((s) => s.byConnection);
   const next = upNext(
@@ -200,6 +201,9 @@ export function UpNextBand({ snapshot }: { snapshot: HomeSnapshot | null }) {
         : undefined;
     },
     5,
+    (connectionId) =>
+      connections.find((c) => c.id === connectionId)?.provider ??
+      'azure-devops',
   );
   if (next.length === 0) return null;
   // The soonest sprint's name and how long it has left.

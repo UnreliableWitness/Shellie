@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { TimeBooking } from '../../shared/time';
+import type { TrackerProvider } from '../../shared/trackers';
 import type { Task } from '../../shared/types';
 import { defaultSettings } from '../../shared/usage';
 import { TimeStore } from './TimeStore';
@@ -71,6 +72,7 @@ const aiA = async () => new Map([['a', [12.5, 0, 0, 0, 0, 0, 0]]]);
 async function setup(
   tasks: Task[],
   aiByTask: (bounds: number[]) => Promise<Map<string, number[]>> = aiA,
+  provider: TrackerProvider = 'azure-devops',
 ) {
   const time = new TimeStore(
     path.join(mkdtempSync(path.join(tmpdir(), 'time-h-')), 'time.json'),
@@ -91,6 +93,7 @@ async function setup(
     },
     settings: defaultSettings,
     connectionOf: (t) => repoConnection[t.repoId!] ?? null,
+    providerOf: () => provider,
     projectOf: (t) => ({ r1: 'Alpha', r2: 'Beta' })[t.repoId!] ?? null,
     tracker: { setTask: (id) => focused.push(id) },
     aiByTask,
@@ -147,6 +150,33 @@ describe('time handlers', () => {
     const r = await h['time:task']('t1');
     expect(r.estimate).toEqual({ hours: 6, source: 'baseline' });
     expect(r.booking?.bookedSeconds).toBe(1800);
+  });
+
+  it('keeps Azure DevOps baseline keys as they were stored', async () => {
+    const { h, time } = await setup([task({ id: 't1' })]);
+    await time.recordBaseline('c1:12', 8);
+    expect((await h['time:task']('t1')).estimate).toEqual({
+      hours: 8,
+      source: 'baseline',
+    });
+  });
+
+  it('keeps two GitHub issues with one number apart in time:sprint', async () => {
+    const wi = (project: string) => ({
+      id: '42',
+      type: 'Issue',
+      title: 'Forty-two',
+      url: null,
+      project,
+    });
+    const a = task({ id: 'a', workItem: wi('web') });
+    const b = task({ id: 'b', workItem: wi('api') });
+    const { h, time } = await setup([a, b], aiA, 'github');
+    await time.recordBaseline('c1:api#42', 3);
+    const out = await h['time:sprint']('c1');
+    expect(Object.keys(out).sort()).toEqual(['api#42', 'web#42']);
+    expect(out['api#42'].baselineHours).toBe(3);
+    expect(out['web#42'].baselineHours).toBeNull();
   });
 
   it('time:exportCsv gives one row for the task', async () => {

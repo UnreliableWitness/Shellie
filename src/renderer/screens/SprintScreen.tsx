@@ -40,6 +40,8 @@ import {
   type SprintChoice,
   writeSprintChoice,
 } from '../uiPrefs';
+import { itemKey, sameItem } from '../../shared/itemKey';
+import type { TrackerProvider } from '../../shared/trackers';
 import { errorMessage } from '../../shared/errors';
 import { taskConnectionId } from '../../shared/workspaces';
 
@@ -145,13 +147,18 @@ export function visibleRows(
  * only tasks whose work item connection (else their repo's) is this sprint's match; unlinked ones never do.
  */
 function taskFor(
-  id: string,
+  item: { id: string; project: string | null },
   connectionId: string,
+  provider: TrackerProvider,
   tasks: TaskView[],
   repos: Repo[],
 ): TaskView | null {
   const matches = tasks.filter(
-    (t) => t.workItem?.id === id && taskConnectionId(t, repos) === connectionId,
+    (t) =>
+      t.workItem !== null &&
+      t.workItem !== undefined &&
+      sameItem(provider, t.workItem, item) &&
+      taskConnectionId(t, repos) === connectionId,
   );
   return (
     matches.find((t) => t.status !== 'done') ??
@@ -355,13 +362,18 @@ function SprintGrid({
   const tasks = useStore((s) => s.tasks);
   const repos = useStore((s) => s.repos);
   const connections = useStore((s) => s.connections);
+  const provider =
+    connections.find((c) => c.id === connectionId)?.provider ?? 'azure-devops';
   const linked = reposForConnection(repos, connectionId);
   const repoId = startRepoFor(repos, connections, connectionId)?.id ?? null;
   // Totals cover the whole sprint, so a filter never changes a parent's roll-up.
-  const times = useMemo(() => sprintTime(allRows, local), [allRows, local]);
+  const times = useMemo(
+    () => sprintTime(allRows, local, provider),
+    [allRows, local, provider],
+  );
   const shown = visibleRows(rows, collapsed).map((r) => ({
     row: r,
-    task: taskFor(r.item.id, connectionId, tasks, repos),
+    task: taskFor(r.item, connectionId, provider, tasks, repos),
   }));
   // One ledger read for every shown task, not one per row.
   const costs = useTaskCosts(
@@ -400,7 +412,7 @@ function SprintGrid({
             collapsed={collapsed.has(r.item.id)}
             onToggle={() => onToggle(r.item.id)}
             timeCell={times.get(r.item.id)}
-            localTime={local[r.item.id]}
+            localTime={local[itemKey(provider, r.item.project, r.item.id)]}
           />
         ))}
       </div>
