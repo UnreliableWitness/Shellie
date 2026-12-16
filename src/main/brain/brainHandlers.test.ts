@@ -190,8 +190,10 @@ describe('brain handlers', () => {
       },
       mirrorAuth: () => async () => ({}),
       tracker: () => ({
-        wikis: async () => [],
-        wikiPages: async () => pages,
+        wiki: {
+          wikis: async () => [],
+          wikiPages: async () => pages,
+        },
       }),
       connections: {
         get: () =>

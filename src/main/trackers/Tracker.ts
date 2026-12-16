@@ -2,16 +2,8 @@ import type { AdoClient } from '../services/AdoClient';
 import type { StateCategory } from '../../shared/tracker';
 import type { WorkItemTypeMeta } from '../../shared/types';
 
-/**
- * What the IPC handlers need from an issue tracker, under neutral names.
- * Parameter and return types are those of the Azure DevOps client.
- */
-export interface Tracker {
-  probe: AdoClient['verify'];
-  currentIteration: AdoClient['currentIteration'];
-  iteration: AdoClient['sprint'];
-  iterations: AdoClient['iterations'];
-  allIterations: AdoClient['allIterations'];
+/** The items part of a tracker. */
+export interface ItemsPart {
   items: AdoClient['workItems'];
   searchItems: AdoClient['searchWorkItems'];
   itemTypes: (
@@ -26,9 +18,23 @@ export interface Tracker {
   itemDetails: AdoClient['workItemDetails'];
   updateItem: AdoClient['updateWorkItem'];
   itemEstimate: AdoClient['workItemEstimate'];
-  repositoryId: AdoClient['repositoryId'];
-  wikis: AdoClient['wikis'];
-  wikiPages: AdoClient['wikiPages'];
+  addItemComment: AdoClient['addComment'];
+  itemComments: AdoClient['workItemComments'];
+  itemForBot: AdoClient['workItemForBot'];
+  recentItems: AdoClient['recentWorkItems'];
+  itemPullRequests: AdoClient['itemPullRequests'];
+}
+
+/** The sprints part of a tracker. */
+export interface SprintsPart {
+  currentIteration: AdoClient['currentIteration'];
+  iteration: AdoClient['sprint'];
+  iterations: AdoClient['iterations'];
+  allIterations: AdoClient['allIterations'];
+}
+
+/** The pulls part of a tracker. */
+export interface PullsPart {
   findActivePullRequest: AdoClient['findActivePullRequest'];
   createPullRequest: AdoClient['createPullRequest'];
   pullRequest: AdoClient['pullRequest'];
@@ -36,39 +42,68 @@ export interface Tracker {
   policyEvaluations: AdoClient['policyEvaluations'];
   pullRequestStatuses: AdoClient['pullRequestStatuses'];
   pullRequestThreads: AdoClient['pullRequestThreads'];
-  addItemComment: AdoClient['addComment'];
-  itemComments: AdoClient['workItemComments'];
-  itemForBot: AdoClient['workItemForBot'];
-  updateItemTags: AdoClient['updateWorkItemTags'];
-  botCandidates: AdoClient['botCandidates'];
-  staleBotClaims: AdoClient['staleBotClaims'];
-  keeperCandidates: AdoClient['keeperCandidates'];
-  staleKeeperClaims: AdoClient['staleKeeperClaims'];
-  itemPullRequests: AdoClient['itemPullRequests'];
-  recentItems: AdoClient['recentWorkItems'];
   openPullRequests: AdoClient['openPullRequests'];
+  closedPullRequests: AdoClient['closedPullRequests'];
+  botPullRequest: AdoClient['botPullRequest'];
   pullRequestVersions: AdoClient['pullRequestVersions'];
   pullRequestWorkItems: AdoClient['pullRequestWorkItems'];
-  prStatuses: AdoClient['botPrStatuses'];
-  addPrStatus: AdoClient['addPrStatus'];
-  deletePrStatus: AdoClient['deletePrStatus'];
   prThreadTexts: AdoClient['prThreadTexts'];
   addPrThread: AdoClient['addPrThread'];
+}
+
+/** The builds part of a tracker. */
+export interface BuildsPart {
   failedBuilds: AdoClient['failedBuilds'];
   isNewestBuild: AdoClient['isNewestBuild'];
   failedBuildSteps: AdoClient['failedBuildSteps'];
   buildLog: AdoClient['buildLog'];
   pipelineFile: AdoClient['pipelineFile'];
+  buildsByIds: AdoClient['buildsByIds'];
+}
+
+/** The marks part of a tracker. */
+export interface MarksPart {
+  updateItemTags: AdoClient['updateWorkItemTags'];
+  botCandidates: AdoClient['botCandidates'];
+  staleBotClaims: AdoClient['staleBotClaims'];
+  keeperCandidates: AdoClient['keeperCandidates'];
+  staleKeeperClaims: AdoClient['staleKeeperClaims'];
+  markedItems: AdoClient['markedItems'];
+  prStatuses: AdoClient['botPrStatuses'];
+  addPrStatus: AdoClient['addPrStatus'];
+  deletePrStatus: AdoClient['deletePrStatus'];
   createRef: AdoClient['createRef'];
   deleteRef: AdoClient['deleteRef'];
   refsUnder: AdoClient['refsUnder'];
-  teamMemberIds: AdoClient['teamMemberIds'];
-  closedPullRequests: AdoClient['closedPullRequests'];
-  botPullRequest: AdoClient['botPullRequest'];
+  refsWithCreator: AdoClient['refsWithCreator'];
+}
+
+/** The wiki part of a tracker. */
+export interface WikiPart {
+  wikis: AdoClient['wikis'];
+  wikiPages: AdoClient['wikiPages'];
   wikiPage: AdoClient['wikiPage'];
   saveWikiPage: AdoClient['saveWikiPage'];
+}
+
+/** The repos part of a tracker. */
+export interface ReposPart {
+  probe: AdoClient['verify'];
+  repositoryId: AdoClient['repositoryId'];
   repositories: AdoClient['repositories'];
-  refsWithCreator: AdoClient['refsWithCreator'];
-  buildsByIds: AdoClient['buildsByIds'];
-  markedItems: AdoClient['markedItems'];
+  teamMemberIds: AdoClient['teamMemberIds'];
+}
+
+/**
+ * What the IPC handlers need from an issue tracker, under neutral names, in
+ * seven parts. Parameter and return types are those of the Azure DevOps client.
+ */
+export interface Tracker {
+  items: ItemsPart;
+  sprints: SprintsPart;
+  pulls: PullsPart;
+  builds: BuildsPart;
+  marks: MarksPart;
+  wiki: WikiPart;
+  repos: ReposPart;
 }

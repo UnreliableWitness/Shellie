@@ -86,58 +86,66 @@ const deps = (person = 'Ada', over: Partial<MergedDeps> = {}): MergedDeps => {
   const g = new GitClient();
   return {
     tracker: {
-      closedPullRequests: async () => [...prs].reverse(),
-      botPullRequest: async (_p, id) => prs.find((p) => p.id === id) ?? null,
-      pullRequestWorkItems: async () => [],
-      itemDetails: async () => {
-        throw new Error('not asked');
+      pulls: {
+        closedPullRequests: async () => [...prs].reverse(),
+        botPullRequest: async (_p, id) => prs.find((p) => p.id === id) ?? null,
+        pullRequestWorkItems: async () => [],
       },
-      createRef: async (_p, _r, name) => {
-        if (refs.includes(name)) return false;
-        refs.push(name);
-        return true;
+      items: {
+        itemDetails: async () => {
+          throw new Error('not asked');
+        },
       },
-      deleteRef: async (_p, _r, name) => {
-        if (!refs.includes(name)) return false;
-        refs = refs.filter((r) => r !== name);
-        return true;
+      marks: {
+        createRef: async (_p, _r, name) => {
+          if (refs.includes(name)) return false;
+          refs.push(name);
+          return true;
+        },
+        deleteRef: async (_p, _r, name) => {
+          if (!refs.includes(name)) return false;
+          refs = refs.filter((r) => r !== name);
+          return true;
+        },
+        refsUnder: async (_p, _r, prefix) =>
+          refs
+            .map((r) => r.replace(/^refs\//, ''))
+            .filter((r) => r.startsWith(prefix)),
       },
-      refsUnder: async (_p, _r, prefix) =>
-        refs
-          .map((r) => r.replace(/^refs\//, ''))
-          .filter((r) => r.startsWith(prefix)),
-      wikis: async () =>
-        wikis.map((w) => ({
-          ...w,
-          repositoryId: w.id,
-          version: 'wikiMaster',
-          mappedPath: '/',
-          gitUrl: 'https://ado.example/wiki.git',
-        })),
-      wikiPages: async () =>
-        [...pages.keys()].map((p) => ({
-          path: p,
-          gitItemPath: `${p}.md`,
-          isParent: false,
-        })),
-      wikiPage: async (_p, _w, p) => {
-        const page = pages.get(p);
-        return page
-          ? {
-              path: p,
-              content: page.content,
-              etag: `"${page.saves}"`,
-              url: `https://ado.example/wiki${p}`,
-            }
-          : null;
-      },
-      saveWikiPage: async (_p, _w, p, content, o) => {
-        const page = pages.get(p);
-        if (page ? o.etag !== `"${page.saves}"` : o.etag !== null)
-          return { saved: false };
-        pages.set(p, { content, saves: (page?.saves ?? 0) + 1 });
-        saved.push({ path: p, content, ...o });
-        return { saved: true, url: `https://ado.example/wiki${p}` };
+      wiki: {
+        wikis: async () =>
+          wikis.map((w) => ({
+            ...w,
+            repositoryId: w.id,
+            version: 'wikiMaster',
+            mappedPath: '/',
+            gitUrl: 'https://ado.example/wiki.git',
+          })),
+        wikiPages: async () =>
+          [...pages.keys()].map((p) => ({
+            path: p,
+            gitItemPath: `${p}.md`,
+            isParent: false,
+          })),
+        wikiPage: async (_p, _w, p) => {
+          const page = pages.get(p);
+          return page
+            ? {
+                path: p,
+                content: page.content,
+                etag: `"${page.saves}"`,
+                url: `https://ado.example/wiki${p}`,
+              }
+            : null;
+        },
+        saveWikiPage: async (_p, _w, p, content, o) => {
+          const page = pages.get(p);
+          if (page ? o.etag !== `"${page.saves}"` : o.etag !== null)
+            return { saved: false };
+          pages.set(p, { content, saves: (page?.saves ?? 0) + 1 });
+          saved.push({ path: p, content, ...o });
+          return { saved: true, url: `https://ado.example/wiki${p}` };
+        },
       },
     },
     store,
@@ -366,8 +374,8 @@ describe('a run on a merged pull request', () => {
 
   it('a page someone saved while the bot wrote is not written over, and the pull request is given back', async () => {
     const d = deps();
-    const save = d.tracker.saveWikiPage;
-    d.tracker.saveWikiPage = async (p, w, pagePath, content, o) => {
+    const save = d.tracker.wiki.saveWikiPage;
+    d.tracker.wiki.saveWikiPage = async (p, w, pagePath, content, o) => {
       // A colleague saves the page between the bot's read and its save.
       const page = pages.get(pagePath);
       if (page) pages.set(pagePath, { ...page, saves: page.saves + 1 });
@@ -381,7 +389,7 @@ describe('a run on a merged pull request', () => {
 
   it('a save Azure DevOps refuses with the page as it was is the pull request’s own failure, not tried every hour', async () => {
     const d = deps();
-    d.tracker.saveWikiPage = async () => ({ saved: false });
+    d.tracker.wiki.saveWikiPage = async () => ({ saved: false });
     const r = await mergedItem(d, job());
     expect(r).toMatchObject({ outcome: 'failed', kind: 'item' });
     expect(run(r.runId)?.reason).toMatch(/did not take the change/);

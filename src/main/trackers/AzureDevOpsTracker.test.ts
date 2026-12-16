@@ -3,49 +3,69 @@ import type { AdoClient } from '../services/AdoClient';
 import { AzureDevOpsTracker } from './AzureDevOpsTracker';
 import type { Tracker } from './Tracker';
 
-const table: [keyof Tracker, keyof AdoClient, unknown[]][] = [
-  ['probe', 'verify', ['P']],
-  ['currentIteration', 'currentIteration', ['P', 'Team']],
-  ['iteration', 'sprint', ['P', 'it-2', 'Team']],
-  ['iterations', 'iterations', ['P']],
-  ['allIterations', 'allIterations', ['P']],
-  ['items', 'workItems', ['P', [1, 2]]],
-  ['searchItems', 'searchWorkItems', [{ project: 'P', text: 'x' }]],
-  ['iconDataUrl', 'iconDataUrl', ['https://i']],
-  ['itemForStart', 'workItemForStart', [7]],
-  ['itemDetails', 'workItemDetails', [7]],
-  ['updateItem', 'updateWorkItem', [7, { state: 'Active' }]],
-  ['itemEstimate', 'workItemEstimate', [7]],
-  ['repositoryId', 'repositoryId', ['P', 'repo']],
-  ['wikis', 'wikis', ['P']],
-  ['wikiPages', 'wikiPages', ['P', 'w1']],
-  ['findActivePullRequest', 'findActivePullRequest', ['P', 'r', 'b']],
-  ['createPullRequest', 'createPullRequest', ['P', 'r', { title: 't' }]],
-  ['pullRequest', 'pullRequest', ['P', 'r', 7]],
-  ['addItemComment', 'addComment', ['P', 7, 'hi']],
-  ['itemComments', 'workItemComments', ['P', 7]],
-  ['itemForBot', 'workItemForBot', ['P', 7]],
-  ['updateItemTags', 'updateWorkItemTags', [7, 12, ['a']]],
-  ['botCandidates', 'botCandidates', ['P', '2026-12-05T09:00:00Z']],
-  ['keeperCandidates', 'keeperCandidates', ['P', '2026-12-05T09:00:00Z']],
-  ['itemPullRequests', 'itemPullRequests', ['P', 7]],
+type Part = keyof Tracker;
+const table: [Part, string, keyof AdoClient, unknown[]][] = [
+  ['repos', 'probe', 'verify', ['P']],
+  ['sprints', 'currentIteration', 'currentIteration', ['P', 'Team']],
+  ['sprints', 'iteration', 'sprint', ['P', 'it-2', 'Team']],
+  ['sprints', 'iterations', 'iterations', ['P']],
+  ['sprints', 'allIterations', 'allIterations', ['P']],
+  ['items', 'items', 'workItems', ['P', [1, 2]]],
+  ['items', 'searchItems', 'searchWorkItems', [{ project: 'P', text: 'x' }]],
+  ['items', 'iconDataUrl', 'iconDataUrl', ['https://i']],
+  ['items', 'itemForStart', 'workItemForStart', [7]],
+  ['items', 'itemDetails', 'workItemDetails', [7]],
+  ['items', 'updateItem', 'updateWorkItem', [7, { state: 'Active' }]],
+  ['items', 'itemEstimate', 'workItemEstimate', [7]],
+  ['repos', 'repositoryId', 'repositoryId', ['P', 'repo']],
+  ['wiki', 'wikis', 'wikis', ['P']],
+  ['wiki', 'wikiPages', 'wikiPages', ['P', 'w1']],
+  ['pulls', 'findActivePullRequest', 'findActivePullRequest', ['P', 'r', 'b']],
   [
+    'pulls',
+    'createPullRequest',
+    'createPullRequest',
+    ['P', 'r', { title: 't' }],
+  ],
+  ['pulls', 'pullRequest', 'pullRequest', ['P', 'r', 7]],
+  ['items', 'addItemComment', 'addComment', ['P', 7, 'hi']],
+  ['items', 'itemComments', 'workItemComments', ['P', 7]],
+  ['items', 'itemForBot', 'workItemForBot', ['P', 7]],
+  ['marks', 'updateItemTags', 'updateWorkItemTags', [7, 12, ['a']]],
+  ['marks', 'botCandidates', 'botCandidates', ['P', '2026-12-05T09:00:00Z']],
+  [
+    'marks',
+    'keeperCandidates',
+    'keeperCandidates',
+    ['P', '2026-12-05T09:00:00Z'],
+  ],
+  ['items', 'itemPullRequests', 'itemPullRequests', ['P', 7]],
+  [
+    'marks',
     'staleBotClaims',
     'staleBotClaims',
     ['P', '2026-12-05T09:00:00Z', '2026-12-05T09:30:00Z'],
   ],
-  ['recentItems', 'recentWorkItems', ['P', 200]],
+  ['items', 'recentItems', 'recentWorkItems', ['P', 200]],
 ];
 
 describe('AzureDevOpsTracker', () => {
+  it('has exactly the seven parts', () => {
+    expect(Object.keys(new AzureDevOpsTracker({} as AdoClient)).sort()).toEqual(
+      ['builds', 'items', 'marks', 'pulls', 'repos', 'sprints', 'wiki'],
+    );
+  });
+
   it.each(table)(
-    '%s delegates to AdoClient.%s',
-    async (name, clientName, args) => {
+    '%s.%s delegates to AdoClient.%s',
+    async (part, name, clientName, args) => {
       const fn = vi.fn().mockResolvedValue('result');
       const tracker = new AzureDevOpsTracker({
         [clientName]: fn,
       } as unknown as AdoClient);
-      const call = tracker[name] as (...a: unknown[]) => Promise<unknown>;
+      const call = (tracker[part] as unknown as Record<string, unknown>)[
+        name
+      ] as (...a: unknown[]) => Promise<unknown>;
       await expect(call(...args)).resolves.toBe('result');
       expect(fn).toHaveBeenCalledWith(...args);
     },
@@ -71,7 +91,7 @@ describe('AzureDevOpsTracker', () => {
     const tracker = new AzureDevOpsTracker({
       workItemTypes,
     } as unknown as AdoClient);
-    const [bug] = await tracker.itemTypes('P');
+    const [bug] = await tracker.items.itemTypes('P');
     expect(workItemTypes).toHaveBeenCalledWith('P');
     expect(bug.states.map((s) => s.category)).toEqual([
       'todo',
@@ -93,7 +113,7 @@ describe('AzureDevOpsTracker', () => {
     const tracker = new AzureDevOpsTracker({
       typeStates,
     } as unknown as AdoClient);
-    await expect(tracker.typeStates('P', 'Bug')).resolves.toEqual([
+    await expect(tracker.items.typeStates('P', 'Bug')).resolves.toEqual([
       { name: 'New', category: 'todo' },
       { name: 'Resolved', category: 'review' },
       { name: 'Odd', category: null },

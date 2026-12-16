@@ -84,7 +84,13 @@ import path from 'node:path';
 import { recordRun, type RunRecorder } from '../brain/runRecorder';
 import type { BotItem } from '../services/AdoClient';
 import type { GitClient } from '../services/GitClient';
-import type { Tracker } from '../trackers/Tracker';
+import type {
+  BuildsPart,
+  ItemsPart,
+  MarksPart,
+  PullsPart,
+  ReposPart,
+} from '../trackers/Tracker';
 import type { BotRun, BotStore } from './BotStore';
 import {
   answerProposal,
@@ -132,29 +138,29 @@ export type BotHandlerDeps = {
   git: GitClient;
   installId: string;
   connection: (connectionId: string) => Connection | null;
-  tracker: (
-    connectionId: string,
-  ) => Pick<
-    Tracker,
-    | 'recentItems'
-    | 'botCandidates'
-    | 'itemForBot'
-    | 'itemComments'
-    | 'updateItemTags'
-    | 'openPullRequests'
-    | 'pullRequestVersions'
-    | 'prStatuses'
-    | 'deletePrStatus'
-    | 'failedBuilds'
-    | 'refsUnder'
-    | 'closedPullRequests'
-    | 'botPullRequest'
-    | 'deleteRef'
-    | 'repositories'
-    | 'refsWithCreator'
-    | 'buildsByIds'
-    | 'markedItems'
-  > | null;
+  tracker: (connectionId: string) => {
+    items: Pick<ItemsPart, 'recentItems' | 'itemForBot' | 'itemComments'>;
+    marks: Pick<
+      MarksPart,
+      | 'botCandidates'
+      | 'updateItemTags'
+      | 'prStatuses'
+      | 'deletePrStatus'
+      | 'refsUnder'
+      | 'deleteRef'
+      | 'refsWithCreator'
+      | 'markedItems'
+    >;
+    pulls: Pick<
+      PullsPart,
+      | 'openPullRequests'
+      | 'pullRequestVersions'
+      | 'closedPullRequests'
+      | 'botPullRequest'
+    >;
+    builds: Pick<BuildsPart, 'failedBuilds' | 'buildsByIds'>;
+    repos: Pick<ReposPart, 'repositories'>;
+  } | null;
   /** The project's brain; null when it has none this Shellie can use. */
   brainOf: (
     connectionId: string,
@@ -761,12 +767,14 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const since = new Date(
       d.now() - FIX_LIMITS.tryDays * 24 * 3_600_000,
     ).toISOString();
-    const failed = (await t.failedBuilds(c.project, since)).filter((b) => {
-      const title = `${b.pipeline} ${b.number} ${b.branch}`.toLowerCase();
-      return number
-        ? b.id === Number(number[1])
-        : words.every((w) => title.includes(w));
-    });
+    const failed = (await t.builds.failedBuilds(c.project, since)).filter(
+      (b) => {
+        const title = `${b.pipeline} ${b.number} ${b.branch}`.toLowerCase();
+        return number
+          ? b.id === Number(number[1])
+          : words.every((w) => title.includes(w));
+      },
+    );
     const marks = new Map<string, string[]>();
     const out: BotPick[] = [];
     const shown = failed.slice(0, 20);
@@ -780,7 +788,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       if (!marks.has(b.repoId))
         marks.set(
           b.repoId,
-          await t
+          await t.marks
             .refsUnder(c.project, b.repoId, buildMarks(bot.id))
             .catch(() => []),
         );
@@ -813,7 +821,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
     const number = /^(?:#|!|pr ?|pull request ?)?(\d{1,9})$/.exec(q);
     const words = q.split(/\s+/).filter(Boolean);
-    const open = (await t.openPullRequests(c.project))
+    const open = (await t.pulls.openPullRequests(c.project))
       .filter((p) =>
         number
           ? p.id === Number(number[1])
@@ -823,12 +831,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const staleBefore = new Date(d.now() - STALE_CLAIM_MS).toISOString();
     return Promise.all(
       open.map(async (p) => {
-        const versions = await t
+        const versions = await t.pulls
           .pullRequestVersions(c.project, p.repoId, p.id)
           .catch(() => []);
         const version = Math.max(0, ...versions.map((v) => v.id));
         const state = prState(
-          await t.prStatuses(c.project, p.repoId, p.id).catch(() => []),
+          await t.marks.prStatuses(c.project, p.repoId, p.id).catch(() => []),
           { botId: bot.id, version },
           staleBefore,
         );
@@ -866,7 +874,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const since = new Date(
       d.now() - WIKI_LIMITS.tryDays * 24 * 60 * 60_000,
     ).toISOString();
-    const merged = (await t.closedPullRequests(c.project, since))
+    const merged = (await t.pulls.closedPullRequests(c.project, since))
       .filter(
         (p) =>
           p.merged?.commit &&
@@ -881,7 +889,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         marks.set(
           p.repoId,
           new Set(
-            await t
+            await t.marks
               .refsUnder(c.project, p.repoId, mergedMarks(bot.id))
               .catch(() => []),
           ),
@@ -930,11 +938,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const t = trackerOf(project);
       const { bots } = await pagesOf(project);
       const mine = runningOf(project);
-      const recent = await t.recentItems(c.project, RECENT);
+      const recent = await t.items.recentItems(c.project, RECENT);
       const since = d.now() - TEAM_DAYS_MS;
       const first = bots.map((b) => b.since).sort()[0];
       const waiting = first
-        ? (await t.botCandidates(c.project, first)).filter(
+        ? (await t.marks.botCandidates(c.project, first)).filter(
             (i) => Date.parse(i.createdDate) <= d.now() - WAITING_AFTER_MS,
           ).length
         : 0;
@@ -1279,13 +1287,13 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const tags = await tagsOfBot(project, botId);
       const pick = (i: BotItem) => pickOf(i, tags);
       const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
-      const recent = await t.recentItems(c.project, RECENT);
+      const recent = await t.items.recentItems(c.project, RECENT);
       const number = /^#?(\d{1,9})$/.exec(q);
       if (number) {
         const id = Number(number[1]);
         const found =
           recent.find((i) => i.id === id) ??
-          (await t.itemForBot(c.project, id).catch(() => null));
+          (await t.items.itemForBot(c.project, id).catch(() => null));
         return found ? [pick(found)] : [];
       }
       const words = q.split(/\s+/).filter(Boolean);
@@ -1695,9 +1703,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     'bot:teamRun': async (project, itemId) => {
       const c = connectionOf(project);
       const t = trackerOf(project);
-      const item = await t.itemForBot(c.project, itemId);
+      const item = await t.items.itemForBot(c.project, itemId);
       if (!item) throw new Error('The work item is gone');
-      const comments = await t.itemComments(c.project, itemId, {
+      const comments = await t.items.itemComments(c.project, itemId, {
         strict: true,
       });
       const found = [...comments]
@@ -1784,9 +1792,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         return;
       }
       const tags = await tagsOfBot(project, botId);
-      const item = await t.itemForBot(c.project, itemId);
+      const item = await t.items.itemForBot(c.project, itemId);
       if (item && hasTag(item.tags, tags.failed)) {
-        const r = await t.updateItemTags(
+        const r = await t.marks.updateItemTags(
           item.id,
           item.rev,
           tagOps(tags).withoutFailed(item.tags),

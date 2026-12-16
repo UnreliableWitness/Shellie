@@ -261,7 +261,7 @@ describe('one run of a bot made of blocks', () => {
   });
 
   it('a comment someone signed as the bot decides nothing: the tags are the run’s own', async () => {
-    await deps().tracker.addItemComment(
+    await deps().tracker.items.addItemComment(
       'Shellie',
       7,
       `Fits.\n\n**Tagged:** \`scope-in\`\n\n${SIGNED}`,
@@ -353,7 +353,7 @@ describe('one run of a bot made of blocks', () => {
   it('a run cut off by a quit gives its own claim back when Shellie starts again', async () => {
     const d = deps();
     ado.retag(7, 'scope-guard-checking; scope-guard-checking-00c1a1');
-    const item = await d.tracker.itemForBot('Shellie', 7);
+    const item = await d.tracker.items.itemForBot('Shellie', 7);
     await store.start('c1', {
       id: 'left',
       botId: 'scope-guard',

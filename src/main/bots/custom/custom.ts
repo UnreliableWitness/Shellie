@@ -16,7 +16,7 @@ import {
 } from '../../../shared/botTags';
 import type { WorkItemDetails } from '../../../shared/types';
 import type { BotItem, ItemPullRequest } from '../../services/AdoClient';
-import type { Tracker } from '../../trackers/Tracker';
+import type { ItemsPart } from '../../trackers/Tracker';
 import type { RunFolder } from '../prepare';
 import {
   ItemFailure,
@@ -38,7 +38,9 @@ import { checkCustomReport, isCustomReport } from './report';
  * to say still marks the item as checked, so no computer looks at it again.
  */
 export type CustomDeps = Omit<TriageDeps, 'tracker' | 'prepare'> & {
-  tracker: TriageDeps['tracker'] & Pick<Tracker, 'itemPullRequests'>;
+  tracker: TriageDeps['tracker'] & {
+    items: Pick<ItemsPart, 'itemPullRequests'>;
+  };
   /** The run folder, holding what the bot may read and no more. */
   prepare: (o: {
     item: WorkItemDetails;
@@ -71,7 +73,7 @@ async function existingComment(
   name: string,
 ): Promise<string | null> {
   // Strict: a read that failed must never pass for "no comment yet".
-  const comments = await d.tracker.itemComments(o.adoProject, o.itemId, {
+  const comments = await d.tracker.items.itemComments(o.adoProject, o.itemId, {
     strict: true,
   });
   return (
@@ -96,16 +98,16 @@ function customPath(
   const { blocks } = bot;
   const at = (item: BotItem) => ({ adoProject, itemId: item.id });
   return {
-    find: (o) => d.tracker.itemForBot(o.adoProject, o.itemId),
+    find: (o) => d.tracker.items.itemForBot(o.adoProject, o.itemId),
     gone: 'The work item is gone',
     lock: itemLock(d, adoProject, ops),
     about: (item) => ({ title: item.title }),
     async prepare(item, job) {
       const [details, recent, prs] = await Promise.all([
-        d.tracker.itemDetails(item.id),
-        d.tracker.recentItems(adoProject, RECENT_ITEMS),
+        d.tracker.items.itemDetails(item.id),
+        d.tracker.items.recentItems(adoProject, RECENT_ITEMS),
         blocks.reads.includes('pull-requests')
-          ? d.tracker
+          ? d.tracker.items
               .itemPullRequests(adoProject, item.id)
               .then((all) => all.filter((p) => p.merged))
           : [],
@@ -178,7 +180,7 @@ function customPath(
           ? null
           : await existingComment(d, at(item), bot.name);
       if (made.comment !== null && there === null) {
-        await d.tracker.addItemComment(adoProject, item.id, made.comment);
+        await d.tracker.items.addItemComment(adoProject, item.id, made.comment);
         wrote();
       }
       // The tags are this run's own: a comment that is there says nothing Shellie acts on, whoever signed it.

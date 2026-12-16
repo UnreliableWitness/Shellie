@@ -88,49 +88,55 @@ const deps = (person = 'Ada', over: Partial<PrDeps> = {}): PrDeps => {
   let n = 0;
   return {
     tracker: {
-      openPullRequests: async () => prs,
-      pullRequestVersions: async () => versions,
-      pullRequestWorkItems: async () => [12],
-      itemDetails: async (id) => ({
-        url: `https://ado.example/items/${id}`,
-        fields: { 'System.Title': 'Uploads fail sometimes' },
-        links: [],
-        comments: [],
-      }),
-      prStatuses: async () => statuses.map((s) => ({ ...s })),
-      addPrStatus: async (_p, _r, _id, s) => {
-        const id = (nextId += 1);
-        statuses.push({
-          id,
-          genre: s.genre,
-          name: s.name,
-          state: s.state,
-          description: s.description,
-          version: s.version,
-          createdAt: new Date(NOW).toISOString(),
-        });
-        return id;
+      pulls: {
+        openPullRequests: async () => prs,
+        pullRequestVersions: async () => versions,
+        pullRequestWorkItems: async () => [12],
+        prThreadTexts: async () =>
+          threads.map((t) => ({
+            id: t.id,
+            text: t.text,
+            file: t.file,
+            line: t.line ?? null,
+          })),
+        addPrThread: async (_p, _r, _id, t) => {
+          const id = (nextId += 1);
+          threads.push({
+            id,
+            text: t.content,
+            file: t.at?.file ?? null,
+            line: t.at?.line ?? null,
+            body: t,
+          });
+          return id;
+        },
       },
-      deletePrStatus: async (_p, _r, _id, statusId) => {
-        statuses = statuses.filter((s) => s.id !== statusId);
+      items: {
+        itemDetails: async (id) => ({
+          url: `https://ado.example/items/${id}`,
+          fields: { 'System.Title': 'Uploads fail sometimes' },
+          links: [],
+          comments: [],
+        }),
       },
-      prThreadTexts: async () =>
-        threads.map((t) => ({
-          id: t.id,
-          text: t.text,
-          file: t.file,
-          line: t.line ?? null,
-        })),
-      addPrThread: async (_p, _r, _id, t) => {
-        const id = (nextId += 1);
-        threads.push({
-          id,
-          text: t.content,
-          file: t.at?.file ?? null,
-          line: t.at?.line ?? null,
-          body: t,
-        });
-        return id;
+      marks: {
+        prStatuses: async () => statuses.map((s) => ({ ...s })),
+        addPrStatus: async (_p, _r, _id, s) => {
+          const id = (nextId += 1);
+          statuses.push({
+            id,
+            genre: s.genre,
+            name: s.name,
+            state: s.state,
+            description: s.description,
+            version: s.version,
+            createdAt: new Date(NOW).toISOString(),
+          });
+          return id;
+        },
+        deletePrStatus: async (_p, _r, _id, statusId) => {
+          statuses = statuses.filter((s) => s.id !== statusId);
+        },
       },
     },
     store,
@@ -571,8 +577,8 @@ describe('a run on a pull request', () => {
   it('a post that broke off halfway is finished by the next run, each comment once', async () => {
     let calls = 0;
     const breaking = deps('Ada');
-    const add = breaking.tracker.addPrThread;
-    breaking.tracker.addPrThread = async (...a) => {
+    const add = breaking.tracker.pulls.addPrThread;
+    breaking.tracker.pulls.addPrThread = async (...a) => {
       if ((calls += 1) === 2) throw new Error('503');
       return add(...a);
     };

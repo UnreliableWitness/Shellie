@@ -296,10 +296,11 @@ describe.skipIf(!MODEL)('a real CI fixer run', () => {
           newId: () => 'real-fix-1',
           onLine: (_id, line) => lines.push(line),
           person: 'the owner',
-          members: async () => new Set(await tracker.teamMemberIds(PROJECT)),
+          members: async () =>
+            new Set(await tracker.repos.teamMemberIds(PROJECT)),
         };
         const about = { project: 'real', adoProject: PROJECT, bot, skip: [] };
-        const all = await tracker.failedBuilds(PROJECT, since);
+        const all = await tracker.builds.failedBuilds(PROJECT, since);
         const found = await lookBuilds(deps, about);
         if (process.env.SHELLIE_REAL_BOT_OUT)
           fs.writeFileSync(

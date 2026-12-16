@@ -9,7 +9,7 @@ import {
   fixText,
 } from '../../../shared/botFix';
 import type { BotBuild } from '../../services/AdoClient';
-import type { Tracker } from '../../trackers/Tracker';
+import type { BuildsPart, MarksPart } from '../../trackers/Tracker';
 import { FetchFailed, NOT_FETCHED } from '../pr/prepare';
 import {
   ItemFailure,
@@ -50,17 +50,17 @@ import { fixPrompt } from './prompt';
 export const BUILDS_LOOKED = 30;
 
 export type FixDeps = RunDeps & {
-  tracker: Pick<
-    Tracker,
-    | 'failedBuilds'
-    | 'isNewestBuild'
-    | 'failedBuildSteps'
-    | 'buildLog'
-    | 'pipelineFile'
-    | 'createRef'
-    | 'deleteRef'
-    | 'refsUnder'
-  >;
+  tracker: {
+    builds: Pick<
+      BuildsPart,
+      | 'failedBuilds'
+      | 'isNewestBuild'
+      | 'failedBuildSteps'
+      | 'buildLog'
+      | 'pipelineFile'
+    >;
+    marks: Pick<MarksPart, 'createRef' | 'deleteRef' | 'refsUnder'>;
+  };
   /** The colleague's clone of a repository of the project, by its Azure DevOps name; null when there is none. */
   clone: (repo: string) => Promise<string | null>;
   /** The main branch of a clone. */
@@ -137,7 +137,9 @@ export async function lookBuilds(
     skip: number[];
   },
 ): Promise<Looked> {
-  const failed = (await d.tracker.failedBuilds(o.adoProject, o.bot.since))
+  const failed = (
+    await d.tracker.builds.failedBuilds(o.adoProject, o.bot.since)
+  )
     .slice(0, BUILDS_LOOKED)
     .reverse();
   const out: { itemId: number; takeOver: boolean }[] = [];
@@ -172,7 +174,7 @@ export async function lookBuilds(
       marks.set(
         b.repoId,
         new Set(
-          await d.tracker.refsUnder(
+          await d.tracker.marks.refsUnder(
             o.adoProject,
             b.repoId,
             buildMarks(o.bot.id),
@@ -185,7 +187,7 @@ export async function lookBuilds(
       continue;
     // A newer build of the pipeline there says more than this one.
     if (
-      !(await d.tracker.isNewestBuild(o.adoProject, {
+      !(await d.tracker.builds.isNewestBuild(o.adoProject, {
         pipelineId: b.pipelineId,
         ref: refOf(b),
         buildId: b.id,
@@ -226,7 +228,7 @@ const find = async (
   o: Pick<BotJob, 'adoProject' | 'itemId'> & { bot: Pick<BotPage, 'since'> },
 ): Promise<BotBuild | null> =>
   (
-    await d.tracker.failedBuilds(
+    await d.tracker.builds.failedBuilds(
       o.adoProject,
       iso(
         Math.min(
@@ -292,7 +294,10 @@ function fixPath(
         throw new SetupFailure(
           `This computer has no clone of ${b.repo}, the build’s repository`,
         );
-      const failed = await d.tracker.failedBuildSteps(job.adoProject, b.id);
+      const failed = await d.tracker.builds.failedBuildSteps(
+        job.adoProject,
+        b.id,
+      );
       if (failed.length === 0)
         throw new ItemFailure('The build names no step that failed');
       const steps: FixStep[] = [];
@@ -303,7 +308,7 @@ function fixPath(
           lines:
             s.logId === null
               ? []
-              : await d.tracker.buildLog(job.adoProject, b.id, s.logId),
+              : await d.tracker.builds.buildLog(job.adoProject, b.id, s.logId),
         });
       // The same step failing again on a branch this computer already fixed today is not fixed twice.
       const again = fixedToday(d, job.project, b).find(
@@ -371,7 +376,7 @@ function fixPath(
         FIX_LIMITS.step,
       );
       // Without it Shellie cannot tell whether the fix edits the check itself.
-      const pipelineFile = await d.tracker
+      const pipelineFile = await d.tracker.builds
         .pipelineFile(job.adoProject, b.pipelineId)
         .catch(() => {
           throw new ItemFailure(

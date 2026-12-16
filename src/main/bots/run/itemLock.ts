@@ -8,7 +8,7 @@ import {
   type TagOps,
 } from '../../../shared/botTags';
 import type { BotItem } from '../../services/AdoClient';
-import type { Tracker } from '../../trackers/Tracker';
+import type { ItemsPart, MarksPart } from '../../trackers/Tracker';
 import type { BotStore } from '../BotStore';
 import type { Held, Lock } from './lock';
 
@@ -30,7 +30,10 @@ export const ITEM_FAILURES = 2;
 
 /** The tracker calls a claim needs. */
 export type Claims = {
-  tracker: Pick<Tracker, 'itemForBot' | 'updateItemTags'>;
+  tracker: {
+    items: Pick<ItemsPart, 'itemForBot'>;
+    marks: Pick<MarksPart, 'updateItemTags'>;
+  };
 };
 type At = { adoProject: string; itemId: number };
 
@@ -48,15 +51,15 @@ export async function writeTags(
   change: (tags: string[]) => string[],
 ): Promise<'ok' | 'gone'> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const item = await d.tracker.itemForBot(o.adoProject, o.itemId);
+    const item = await d.tracker.items.itemForBot(o.adoProject, o.itemId);
     if (!item) return 'gone';
     const next = change(item.tags);
     if (sameTags(next, item.tags)) return 'ok';
     let result: 'ok' | 'moved' | 'gone';
     try {
-      result = await d.tracker.updateItemTags(item.id, item.rev, next);
+      result = await d.tracker.marks.updateItemTags(item.id, item.rev, next);
     } catch (e) {
-      const after = await d.tracker
+      const after = await d.tracker.items
         .itemForBot(o.adoProject, o.itemId)
         .catch(() => null);
       if (after && sameTags(change(after.tags), after.tags)) return 'ok';
@@ -84,10 +87,10 @@ export async function release(
 ): Promise<void> {
   try {
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const item = await d.tracker.itemForBot(o.adoProject, o.itemId);
+      const item = await d.tracker.items.itemForBot(o.adoProject, o.itemId);
       if (!item || !hasTag(item.tags, ops.tags.claim)) return;
       if (ownRev !== null && item.rev !== ownRev) return;
-      const result = await d.tracker.updateItemTags(
+      const result = await d.tracker.marks.updateItemTags(
         item.id,
         item.rev,
         failed ? ops.withFailed(item.tags) : ops.withoutClaim(item.tags),
@@ -110,13 +113,13 @@ async function claimTags(
   ops: TagOps,
 ): Promise<number | null> {
   const token = d.claimToken?.() ?? randomBytes(3).toString('hex');
-  const claimed = await d.tracker.updateItemTags(
+  const claimed = await d.tracker.marks.updateItemTags(
     item.id,
     item.rev,
     ops.withClaim(item.tags, token),
   );
   if (claimed !== 'ok') return null;
-  const mine = await d.tracker
+  const mine = await d.tracker.items
     .itemForBot(o.adoProject, o.itemId)
     .catch(() => null);
   // The read failed: the write was accepted, and that is all there is to go on.
@@ -154,13 +157,13 @@ export function itemLock(
           const changed = Date.parse(item.changedDate);
           if (!(changed <= d.now() - STALE_CLAIM_MS)) return null;
           // Taking over is a change of its own: of two computers that try, the revision lets one through.
-          const freed = await d.tracker.updateItemTags(
+          const freed = await d.tracker.marks.updateItemTags(
             item.id,
             item.rev,
             ops.withoutClaim(item.tags),
           );
           if (freed !== 'ok') return null;
-          item = await d.tracker.itemForBot(adoProject, found.id);
+          item = await d.tracker.items.itemForBot(adoProject, found.id);
           if (!item || hasTag(item.tags, ops.tags.claim)) return null;
         }
       }

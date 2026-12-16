@@ -5,7 +5,7 @@ import type { KeeperFile } from '../../../shared/botKeeper';
 import { KEEPER_OPS } from '../../../shared/botTags';
 import type { WorkItemDetails } from '../../../shared/types';
 import type { BotItem, ItemPullRequest } from '../../services/AdoClient';
-import type { Tracker } from '../../trackers/Tracker';
+import type { ItemsPart, MarksPart } from '../../trackers/Tracker';
 import type { BotRun } from '../BotStore';
 import type { RunFolder } from '../prepare';
 import {
@@ -39,17 +39,20 @@ const RECENT_ITEMS = 200;
 export const NOTHING_LEFT =
   'Nothing was left to read: its pull requests were read for another item';
 
-type KeeperTracker = Pick<
-  Tracker,
-  | 'itemForBot'
-  | 'updateItemTags'
-  | 'itemComments'
-  | 'itemDetails'
-  | 'recentItems'
-  | 'itemPullRequests'
-  | 'keeperCandidates'
-  | 'staleKeeperClaims'
->;
+type KeeperTracker = {
+  items: Pick<
+    ItemsPart,
+    | 'itemForBot'
+    | 'itemComments'
+    | 'itemDetails'
+    | 'recentItems'
+    | 'itemPullRequests'
+  >;
+  marks: Pick<
+    MarksPart,
+    'updateItemTags' | 'keeperCandidates' | 'staleKeeperClaims'
+  >;
+};
 
 export type KeeperDeps = RunDeps & {
   /** Six hex characters no other claim has; random when left out. */
@@ -77,15 +80,17 @@ const recordedOf = (file: KeeperFile) =>
 
 /** Whether the item has something to read, as Azure DevOps and the brain's record have it now. */
 async function sift(
-  d: { tracker: Pick<Tracker, 'itemPullRequests' | 'itemComments'> },
+  d: {
+    tracker: { items: Pick<ItemsPart, 'itemPullRequests' | 'itemComments'> };
+  },
   adoProject: string,
   itemId: number,
   recorded: ReadonlySet<number>,
 ) {
   const [prs, comments] = await Promise.all([
-    d.tracker.itemPullRequests(adoProject, itemId),
+    d.tracker.items.itemPullRequests(adoProject, itemId),
     // Strict: a read that failed must never pass for "nobody said anything".
-    d.tracker.itemComments(adoProject, itemId, { strict: true }),
+    d.tracker.items.itemComments(adoProject, itemId, { strict: true }),
   ]);
   return { found: qualifies(prs, discussionOf(comments), recorded), comments };
 }
@@ -99,13 +104,10 @@ const minute = (isoTime: string) => Math.floor(Date.parse(isoTime) / 60_000);
  */
 export async function lookClosed(
   d: {
-    tracker: Pick<
-      Tracker,
-      | 'keeperCandidates'
-      | 'staleKeeperClaims'
-      | 'itemPullRequests'
-      | 'itemComments'
-    >;
+    tracker: {
+      marks: Pick<MarksPart, 'keeperCandidates' | 'staleKeeperClaims'>;
+      items: Pick<ItemsPart, 'itemPullRequests' | 'itemComments'>;
+    };
     store: Pick<RunDeps['store'], 'keeperPassed' | 'setKeeperPassed'>;
     brain: Pick<KeeperDeps['brain'], 'read'>;
   },
@@ -129,7 +131,7 @@ export async function lookClosed(
     kept.mark !== null && Date.parse(kept.mark) > Date.parse(o.since)
       ? kept.mark
       : o.since;
-  const fresh = await d.tracker.keeperCandidates(
+  const fresh = await d.tracker.marks.keeperCandidates(
     o.adoProject,
     since,
     Object.keys(kept.passed).map(Number),
@@ -170,7 +172,7 @@ export async function lookClosed(
       passed: left,
       since: o.since,
     });
-  const stale = await d.tracker.staleKeeperClaims(
+  const stale = await d.tracker.marks.staleKeeperClaims(
     o.adoProject,
     o.since,
     o.staleBefore,
@@ -186,7 +188,7 @@ export async function lookClosed(
 type Folder = RunFolder & {
   /** The item as the agent was given it, read before the agent starts. */
   asRead: string;
-  comments: Awaited<ReturnType<Tracker['itemComments']>>;
+  comments: Awaited<ReturnType<ItemsPart['itemComments']>>;
 };
 type Made = {
   /** Null: nothing was left to read, and no model ran. */
@@ -219,7 +221,7 @@ function keeperPath(
 ): BotPath<BotItem, Folder, Made> {
   const at = (item: BotItem) => ({ adoProject, itemId: item.id });
   return {
-    find: (o) => d.tracker.itemForBot(o.adoProject, o.itemId),
+    find: (o) => d.tracker.items.itemForBot(o.adoProject, o.itemId),
     gone: 'The work item is gone',
     lock: itemLock(d, adoProject, KEEPER_OPS),
     about: (item) => ({ title: item.title }),
@@ -234,8 +236,8 @@ function keeperPath(
       if (!found)
         return { made: { report: null, prs: [], notes: [NOTHING_LEFT] } };
       const [details, recent] = await Promise.all([
-        d.tracker.itemDetails(item.id),
-        d.tracker.recentItems(adoProject, RECENT_ITEMS),
+        d.tracker.items.itemDetails(item.id),
+        d.tracker.items.recentItems(adoProject, RECENT_ITEMS),
       ]);
       const folder = await d.prepare({
         item: details,

@@ -21,6 +21,7 @@ import {
   git as rawGit,
   makeRepo,
 } from '../../test-helpers/gitRepo';
+import { inParts, overlay } from '../../trackers/testing';
 import { AzureDevOpsTracker } from '../../trackers/AzureDevOpsTracker';
 import { BotStore } from '../BotStore';
 import { botCall } from '../opencodeBot';
@@ -94,7 +95,7 @@ const tracker = () => {
   const real = new AzureDevOpsTracker(
     new AdoClient(server.url, async () => 'pat'),
   );
-  const fakes: Record<string, unknown> = {
+  const fakes = {
     itemPullRequests: async (_p: string, id: number) => prs[id] ?? [],
     keeperCandidates: async (
       _p: string,
@@ -106,12 +107,7 @@ const tracker = () => {
     },
     staleKeeperClaims: async () => staleClaims,
   };
-  return new Proxy(real, {
-    get: (target, key) =>
-      typeof key === 'string' && key in fakes
-        ? fakes[key]
-        : Reflect.get(target, key),
-  });
+  return overlay(real, inParts(fakes));
 };
 const deps = (): KeeperDeps => {
   const git = new GitClient();
@@ -436,17 +432,12 @@ describe('one keeper run', () => {
     const r = await keeperItem(
       {
         ...d,
-        tracker: new Proxy(d.tracker, {
-          get: (t, k) =>
-            k === 'itemPullRequests'
-              ? async () => {
-                  throw new AdoError(
-                    'unauthorized',
-                    '/x',
-                    'The token was refused',
-                  );
-                }
-              : Reflect.get(t, k),
+        tracker: overlay(d.tracker, {
+          items: {
+            itemPullRequests: async () => {
+              throw new AdoError('unauthorized', '/x', 'The token was refused');
+            },
+          },
         }),
       },
       job(),
@@ -459,7 +450,7 @@ describe('one keeper run', () => {
   it('a run cut off by a quit gives its claim back under the keeper’s tags', async () => {
     const d = deps();
     ado.retag(7, 'brain-checking; brain-checking-00c1a1');
-    const rev = (await d.tracker.itemForBot('Shellie', 7))!.rev;
+    const rev = (await d.tracker.items.itemForBot('Shellie', 7))!.rev;
     await store.start('c1', {
       id: 'r1',
       botId: 'keeper',

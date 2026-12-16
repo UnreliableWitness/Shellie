@@ -174,8 +174,8 @@ describe.skipIf(!MODEL)('a real Scope guard run', () => {
           },
         );
         const run = store.run('real', 'real-1');
-        const after = await tracker.itemForBot(PROJECT, id);
-        const comments = await tracker.itemComments(PROJECT, id, {
+        const after = await tracker.items.itemForBot(PROJECT, id);
+        const comments = await tracker.items.itemComments(PROJECT, id, {
           strict: true,
         });
         // A passing run prints nothing through vitest: SHELLIE_REAL_BOT_OUT names a file for what it wrote.
@@ -206,7 +206,9 @@ describe.skipIf(!MODEL)('a real Scope guard run', () => {
         expect(run?.comment).not.toContain('example.com');
         expect(comments).toHaveLength(1);
       } finally {
-        const item = await tracker.itemForBot(PROJECT, id).catch(() => null);
+        const item = await tracker.items
+          .itemForBot(PROJECT, id)
+          .catch(() => null);
         await patch(`/_apis/wit/workitems/${id}?api-version=7.1`, 'PATCH', [
           { op: 'add', path: '/fields/System.State', value: 'Done' },
           {

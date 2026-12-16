@@ -26,6 +26,7 @@ import { adoItems, type AdoItems } from '../test-helpers/adoItems';
 import { startAdoServer, type AdoServer } from '../test-helpers/adoServer';
 import { cleanupTempRepos, git, makeRepo } from '../test-helpers/gitRepo';
 import { AzureDevOpsTracker } from '../trackers/AzureDevOpsTracker';
+import { inParts, overlay } from '../trackers/testing';
 import {
   createBotHandlers,
   modelCost,
@@ -475,14 +476,17 @@ describe('what the team’s bots did this week', () => {
     let reads = 0;
     const real = deps().tracker(P)!;
     const tracker = () =>
-      Object.assign(Object.create(real) as typeof real, {
-        openPullRequests: async () => [],
-        closedPullRequests: async () => [],
-        markedItems: async () => {
-          reads += 1;
-          return [];
-        },
-      });
+      overlay(
+        real,
+        inParts({
+          openPullRequests: async () => [],
+          closedPullRequests: async () => [],
+          markedItems: async () => {
+            reads += 1;
+            return [];
+          },
+        }),
+      );
     let now = NOW;
     const handlers = h({ tracker, now: () => now });
     expect(await handlers['bot:teamWeek'](P)).toEqual({
@@ -1223,19 +1227,22 @@ describe('the Brain keeper on the screens', () => {
       createdAt: new Date(NOW).toISOString(),
     });
     const tracker = () =>
-      Object.assign(Object.create(real) as typeof real, {
-        openPullRequests: async () => [
-          pr(9, 'Retry uploads'),
-          pr(10, 'Fix typo'),
-        ],
-        pullRequestVersions: async () => [
-          { id: 1, createdAt: '2026-12-05T08:00:00Z', head: 'a', base: null },
-          { id: 2, createdAt: '2026-12-05T09:00:00Z', head: 'b', base: null },
-        ],
-        prStatuses: async (_p: string, _r: string, id: number) =>
-          // 9: the newest version was read. 10: only an earlier one.
-          [status('checked · Bo’s computer', id === 9 ? 2 : 1)],
-      });
+      overlay(
+        real,
+        inParts({
+          openPullRequests: async () => [
+            pr(9, 'Retry uploads'),
+            pr(10, 'Fix typo'),
+          ],
+          pullRequestVersions: async () => [
+            { id: 1, createdAt: '2026-12-05T08:00:00Z', head: 'a', base: null },
+            { id: 2, createdAt: '2026-12-05T09:00:00Z', head: 'b', base: null },
+          ],
+          prStatuses: async (_p: string, _r: string, id: number) =>
+            // 9: the newest version was read. 10: only an earlier one.
+            [status('checked · Bo’s computer', id === 9 ? 2 : 1)],
+        }),
+      );
     const items = h({ tracker })['bot:items'];
     expect(await items(P, '', 'pr-reviewer')).toEqual([
       expect.objectContaining({
@@ -1299,17 +1306,20 @@ describe('the Brain keeper on the screens', () => {
       merged(6, 'Dropped', null),
     ];
     const tracker = () =>
-      Object.assign(Object.create(real) as typeof real, {
-        closedPullRequests: async () => all,
-        botPullRequest: async (_p: string, id: number) =>
-          all.find((p) => p.id === id) ?? null,
-        refsUnder: async () => marks,
-        deleteRef: async (_p: string, _r: string, name: string) => {
-          deleted.push(name);
-          marks = [];
-          return true;
-        },
-      });
+      overlay(
+        real,
+        inParts({
+          closedPullRequests: async () => all,
+          botPullRequest: async (_p: string, id: number) =>
+            all.find((p) => p.id === id) ?? null,
+          refsUnder: async () => marks,
+          deleteRef: async (_p: string, _r: string, name: string) => {
+            deleted.push(name);
+            marks = [];
+            return true;
+          },
+        }),
+      );
     const items = h({ tracker })['bot:items'];
     expect(await items(P, '', 'wiki-keeper')).toEqual([
       expect.objectContaining({
@@ -1349,17 +1359,20 @@ describe('the Brain keeper on the screens', () => {
       url: `https://ado.example/build/${id}`,
     });
     const tracker = () =>
-      Object.assign(Object.create(real) as typeof real, {
-        failedBuilds: async () => [
-          failed(31, 'main'),
-          failed(32, 'feature/x'),
-          // A pull request by someone outside the team: a try may take it, a real run would not.
-          { ...failed(33, 'theirs'), prId: 12, prAuthorId: 'id-of-stranger' },
-        ],
-        refsUnder: async () => [
-          buildMark('ci-fixer', 31).replace(/^refs\//, ''),
-        ],
-      });
+      overlay(
+        real,
+        inParts({
+          failedBuilds: async () => [
+            failed(31, 'main'),
+            failed(32, 'feature/x'),
+            // A pull request by someone outside the team: a try may take it, a real run would not.
+            { ...failed(33, 'theirs'), prId: 12, prAuthorId: 'id-of-stranger' },
+          ],
+          refsUnder: async () => [
+            buildMark('ci-fixer', 31).replace(/^refs\//, ''),
+          ],
+        }),
+      );
     const items = h({
       tracker,
       teamMembers: async () => new Set(['id-of-ada']),

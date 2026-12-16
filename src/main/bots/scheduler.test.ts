@@ -205,27 +205,29 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
     project: () => ({ adoProject: 'Shellie', brainDir: '/brain', place }),
     listBots: async () => pages,
     tracker: () => ({
-      botCandidates: async (_p, since, exclude = [], tags) => {
-        if (lookFails) throw lookFails;
-        looks.push({ since, exclude });
-        asked.push(`new ${tags?.done}`);
-        // Each bot sees the items its own tags are not on: the fake's candidates are Triage's.
-        return (tags?.done === 'triaged' ? candidates : customNew)
-          .filter((c) => !exclude.includes(c))
-          .map(item);
-      },
-      staleBotClaims: async (_p, _since, older, tags) => {
-        staleAsked.push(older);
-        asked.push(`stale new ${tags?.claim}`);
-        return tags?.claim === 'triaging' ? stale.map(item) : [];
-      },
-      keeperCandidates: async (_p, _since, _exclude, tags) => {
-        asked.push(`closed ${tags?.done}`);
-        return customClosed.map(item);
-      },
-      staleKeeperClaims: async (_p, _since, _older, tags) => {
-        asked.push(`stale closed ${tags?.claim}`);
-        return [];
+      marks: {
+        botCandidates: async (_p, since, exclude = [], tags) => {
+          if (lookFails) throw lookFails;
+          looks.push({ since, exclude });
+          asked.push(`new ${tags?.done}`);
+          // Each bot sees the items its own tags are not on: the fake's candidates are Triage's.
+          return (tags?.done === 'triaged' ? candidates : customNew)
+            .filter((c) => !exclude.includes(c))
+            .map(item);
+        },
+        staleBotClaims: async (_p, _since, older, tags) => {
+          staleAsked.push(older);
+          asked.push(`stale new ${tags?.claim}`);
+          return tags?.claim === 'triaging' ? stale.map(item) : [];
+        },
+        keeperCandidates: async (_p, _since, _exclude, tags) => {
+          asked.push(`closed ${tags?.done}`);
+          return customClosed.map(item);
+        },
+        staleKeeperClaims: async (_p, _since, _older, tags) => {
+          asked.push(`stale closed ${tags?.claim}`);
+          return [];
+        },
       },
     }),
     modelKnown: () => true,

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readyBot, BOT_KINDS, type BotPage } from '../../shared/bots';
 import type { BotPr, BotPrStatus } from '../services/AdoClient';
 import { PRS_READ, readTeamWeek, REPOS_READ } from './teamWeek';
+import { inParts } from '../trackers/testing';
 
 const NOW = Date.parse('2026-12-07T12:00:00Z');
 const DAY = 24 * 60 * 60_000;
@@ -124,7 +125,7 @@ const fake = (over: Record<string, unknown> = {}) => {
     },
     ...over,
   };
-  return { t: t as never, asked };
+  return { t: inParts(t) as never, asked };
 };
 
 describe('what the bots did on every computer this week', () => {

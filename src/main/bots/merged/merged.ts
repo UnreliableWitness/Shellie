@@ -13,7 +13,12 @@ import type { AdoWiki } from '../../../shared/brain';
 import type { WorkItemDetails } from '../../../shared/types';
 import { findSecrets } from '../../brain/secrets';
 import type { BotPr, BotPrVersion } from '../../services/AdoClient';
-import type { Tracker } from '../../trackers/Tracker';
+import type {
+  ItemsPart,
+  MarksPart,
+  PullsPart,
+  WikiPart,
+} from '../../trackers/Tracker';
 import { FetchFailed, NOT_FETCHED, type PrFolder } from '../pr/prepare';
 import {
   ItemFailure,
@@ -53,20 +58,15 @@ const PAGE_MOVED =
   'The page was changed by someone while the bot wrote; nothing was saved, and the pull request is read again later';
 
 export type MergedDeps = RunDeps & {
-  tracker: Pick<
-    Tracker,
-    | 'closedPullRequests'
-    | 'botPullRequest'
-    | 'pullRequestWorkItems'
-    | 'itemDetails'
-    | 'createRef'
-    | 'deleteRef'
-    | 'refsUnder'
-    | 'wikis'
-    | 'wikiPages'
-    | 'wikiPage'
-    | 'saveWikiPage'
-  >;
+  tracker: {
+    pulls: Pick<
+      PullsPart,
+      'closedPullRequests' | 'botPullRequest' | 'pullRequestWorkItems'
+    >;
+    items: Pick<ItemsPart, 'itemDetails'>;
+    marks: Pick<MarksPart, 'createRef' | 'deleteRef' | 'refsUnder'>;
+    wiki: Pick<WikiPart, 'wikis' | 'wikiPages' | 'wikiPage' | 'saveWikiPage'>;
+  };
   /** The colleague's clone of a repository of the project, by its Azure DevOps name; null when there is none. */
   clone: (repo: string) => Promise<string | null>;
   /** The pull request's folder (`preparePr` with what landed). */
@@ -86,10 +86,10 @@ export type MergedDeps = RunDeps & {
 type Wiki = Pick<AdoWiki, 'id' | 'name'>;
 /** The wiki a bot changes: the project's own, or the first one published from a repository. */
 export async function wikiOf(
-  d: { tracker: Pick<Tracker, 'wikis'> },
+  d: { tracker: { wiki: Pick<WikiPart, 'wikis'> } },
   adoProject: string,
 ): Promise<Wiki | null> {
-  const all = await d.tracker.wikis(adoProject);
+  const all = await d.tracker.wiki.wikis(adoProject);
   const wiki = all.find((w) => w.type === 'projectWiki') ?? all[0];
   return wiki ? { id: wiki.id, name: wiki.name } : null;
 }
@@ -109,7 +109,9 @@ export async function lookMerged(
   },
 ): Promise<{ found: { itemId: number; takeOver: boolean }[]; note?: string }> {
   if (!(await wikiOf(d, o.adoProject))) return { found: [], note: NO_WIKI };
-  const closed = (await d.tracker.closedPullRequests(o.adoProject, o.bot.since))
+  const closed = (
+    await d.tracker.pulls.closedPullRequests(o.adoProject, o.bot.since)
+  )
     .filter(isMerged)
     .slice(0, MERGED_LOOKED)
     .reverse();
@@ -125,7 +127,7 @@ export async function lookMerged(
       marks.set(
         pr.repoId,
         new Set(
-          await d.tracker.refsUnder(
+          await d.tracker.marks.refsUnder(
             o.adoProject,
             pr.repoId,
             mergedMarks(o.bot.id),
@@ -158,7 +160,7 @@ function mergedLock(
       const mark = mergedMark(botId, f.pr.id);
       // Of the computers that try, one makes it.
       if (
-        !(await d.tracker.createRef(
+        !(await d.tracker.marks.createRef(
           f.adoProject,
           f.pr.repoId,
           mark,
@@ -171,7 +173,7 @@ function mergedLock(
         // the page has the change and the mark says so.
         release: async (wrote) => {
           if (!wrote)
-            await d.tracker
+            await d.tracker.marks
               .deleteRef(f.adoProject, f.pr.repoId, mark, f.pr.merged.commit)
               .catch(() => false);
         },
@@ -195,7 +197,7 @@ function mergedPath(
 ): BotPath<Found, Folder, Made> {
   return {
     async find(o) {
-      const pr = await d.tracker.botPullRequest(
+      const pr = await d.tracker.pulls.botPullRequest(
         o.adoProject,
         prOfKey(o.itemId),
       );
@@ -216,13 +218,15 @@ function mergedPath(
       const items: { id: number; details: WorkItemDetails }[] = [];
       if (blocks.reads.includes('work-items'))
         for (const id of (
-          await d.tracker.pullRequestWorkItems(
+          await d.tracker.pulls.pullRequestWorkItems(
             job.adoProject,
             f.pr.repoId,
             f.pr.id,
           )
         ).slice(0, 5)) {
-          const details = await d.tracker.itemDetails(id).catch(() => null);
+          const details = await d.tracker.items
+            .itemDetails(id)
+            .catch(() => null);
           if (details) items.push({ id, details });
         }
       let folder: PrFolder;
@@ -250,10 +254,10 @@ function mergedPath(
       const wiki = await placeWiki(
         {
           paths: async () =>
-            (await d.tracker.wikiPages(job.adoProject, f.wiki.id)).map(
+            (await d.tracker.wiki.wikiPages(job.adoProject, f.wiki.id)).map(
               (p) => p.path,
             ),
-          page: (p) => d.tracker.wikiPage(job.adoProject, f.wiki.id, p),
+          page: (p) => d.tracker.wiki.wikiPage(job.adoProject, f.wiki.id, p),
         },
         { work: folder.work, wikiName: f.wiki.name, signal: job.signal },
       );
@@ -323,14 +327,18 @@ function mergedPath(
       const c = made.result.change;
       if (!c) return {};
       // Read here, right before the save: the change is made on the page as it is now, and the save names that text.
-      const now = await d.tracker.wikiPage(f.adoProject, f.wiki.id, c.page);
+      const now = await d.tracker.wiki.wikiPage(
+        f.adoProject,
+        f.wiki.id,
+        c.page,
+      );
       const fits = applyWikiChange(now?.content ?? null, c);
       // The page moved under the change since the run read it: the pull request's own matter, said on its run.
       if (!fits.ok)
         throw new ItemFailure(
           `The page ${c.page} is no longer what the bot read: ${fits.why}`,
         );
-      const saved = await d.tracker.saveWikiPage(
+      const saved = await d.tracker.wiki.saveWikiPage(
         f.adoProject,
         f.wiki.id,
         c.page,
@@ -347,7 +355,7 @@ function mergedPath(
       if (!saved.saved) {
         // Someone saved the page in between: the pull request is read again later. The same text still there means
         // Azure DevOps will not take this save at all, and trying again every hour would change nothing.
-        const after = await d.tracker
+        const after = await d.tracker.wiki
           .wikiPage(f.adoProject, f.wiki.id, c.page)
           .catch(() => undefined);
         if (
@@ -396,12 +404,20 @@ export const postMergedTry = (
 
 /** Takes the bot's mark off a merged pull request, so it is read once more. */
 export async function forgiveMerged(
-  d: { tracker: Pick<MergedDeps['tracker'], 'botPullRequest' | 'deleteRef'> },
+  d: {
+    tracker: {
+      pulls: Pick<PullsPart, 'botPullRequest'>;
+      marks: Pick<MarksPart, 'deleteRef'>;
+    };
+  },
   o: { adoProject: string; itemId: number; botId: string },
 ): Promise<void> {
-  const pr = await d.tracker.botPullRequest(o.adoProject, prOfKey(o.itemId));
+  const pr = await d.tracker.pulls.botPullRequest(
+    o.adoProject,
+    prOfKey(o.itemId),
+  );
   if (!pr || !isMerged(pr)) return;
-  await d.tracker.deleteRef(
+  await d.tracker.marks.deleteRef(
     o.adoProject,
     pr.repoId,
     mergedMark(o.botId, pr.id),

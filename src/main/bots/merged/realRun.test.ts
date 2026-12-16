@@ -163,7 +163,7 @@ describe.skipIf(!MODEL)('a real run of a bot that keeps the wiki', () => {
       const wiki = await wikiOf({ tracker }, PROJECT);
       if (!wiki) throw new Error('The test project has no wiki');
       const pagePath = `/Bot real run ${tag}`;
-      const made = await tracker.saveWikiPage(
+      const made = await tracker.wiki.saveWikiPage(
         PROJECT,
         wiki.id,
         pagePath,
@@ -290,8 +290,8 @@ describe.skipIf(!MODEL)('a real run of a bot that keeps the wiki', () => {
           signal: new AbortController().signal,
         });
         const run = store.run('real', 'real-wiki-1');
-        const page = await tracker.wikiPage(PROJECT, wiki.id, pagePath);
-        const marks = await tracker.refsUnder(
+        const page = await tracker.wiki.wikiPage(PROJECT, wiki.id, pagePath);
+        const marks = await tracker.marks.refsUnder(
           PROJECT,
           repo.id,
           mergedMarks('wiki-keeper'),
@@ -333,7 +333,7 @@ describe.skipIf(!MODEL)('a real run of a bot that keeps the wiki', () => {
           () => undefined,
         );
         if (mergeCommit)
-          await tracker
+          await tracker.marks
             .deleteRef(PROJECT, repo.id, mark, mergeCommit)
             .catch(() => undefined);
         await rest(

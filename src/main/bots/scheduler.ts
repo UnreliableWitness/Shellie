@@ -12,7 +12,7 @@ import {
 } from '../../shared/bots';
 import { SHADOW_PER_DAY } from '../../shared/bots';
 import { BOT_TAGS, customTags } from '../../shared/botTags';
-import type { Tracker } from '../trackers/Tracker';
+import type { MarksPart } from '../trackers/Tracker';
 import type { BotStore } from './BotStore';
 import { WRONG_MODEL, type BotJob, type BotResult } from './run/driver';
 import { STALE_CLAIM_MS } from './run/itemLock';
@@ -109,15 +109,15 @@ export type BotSchedulerDeps = {
   listBots: (brainDir: string) => Promise<BotPageRead[]>;
   /** Whether the brain holds a pause for the whole team. */
   teamPaused?: (brainDir: string) => Promise<boolean>;
-  tracker: (
-    connectionId: string,
-  ) => Pick<
-    Tracker,
-    | 'botCandidates'
-    | 'staleBotClaims'
-    | 'keeperCandidates'
-    | 'staleKeeperClaims'
-  > | null;
+  tracker: (connectionId: string) => {
+    marks: Pick<
+      MarksPart,
+      | 'botCandidates'
+      | 'staleBotClaims'
+      | 'keeperCandidates'
+      | 'staleKeeperClaims'
+    >;
+  } | null;
   modelKnown: (model: string) => boolean;
   hasRoom: (connectionId: string) => boolean;
   /** This computer's limit for all projects is not reached yet. */
@@ -350,16 +350,21 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     const tags = bot.kind === 'custom' ? customTags(bot.id) : BOT_TAGS;
     const closed = blocksOf(bot).starts === 'closed-work-item';
     const fresh = closed
-      ? await tracker.keeperCandidates(adoProject, bot.since, skip, tags)
-      : await tracker.botCandidates(adoProject, bot.since, skip, tags);
+      ? await tracker.marks.keeperCandidates(adoProject, bot.since, skip, tags)
+      : await tracker.marks.botCandidates(adoProject, bot.since, skip, tags);
     const stale = closed
-      ? await tracker.staleKeeperClaims(
+      ? await tracker.marks.staleKeeperClaims(
           adoProject,
           bot.since,
           staleBefore,
           tags,
         )
-      : await tracker.staleBotClaims(adoProject, bot.since, staleBefore, tags);
+      : await tracker.marks.staleBotClaims(
+          adoProject,
+          bot.since,
+          staleBefore,
+          tags,
+        );
     return [
       ...fresh.map((i) => ({ itemId: i.id, takeOver: false, botId: bot.id })),
       ...stale
