@@ -21,7 +21,7 @@ import {
   git as rawGit,
   makeRepo,
 } from '../../test-helpers/gitRepo';
-import { inParts, overlay } from '../../trackers/testing';
+import { inParts, overlay } from '../../test-helpers/trackerParts';
 import { AzureDevOpsTracker } from '../../trackers/AzureDevOpsTracker';
 import { BotStore } from '../BotStore';
 import { botCall } from '../opencodeBot';

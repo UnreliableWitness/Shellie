@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readyBot, BOT_KINDS, type BotPage } from '../../shared/bots';
 import type { BotPr, BotPrStatus } from '../services/AdoClient';
 import { PRS_READ, readTeamWeek, REPOS_READ } from './teamWeek';
-import { inParts } from '../trackers/testing';
+import { inParts } from '../test-helpers/trackerParts';
 
 const NOW = Date.parse('2026-12-07T12:00:00Z');
 const DAY = 24 * 60 * 60_000;

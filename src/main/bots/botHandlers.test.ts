@@ -26,7 +26,7 @@ import { adoItems, type AdoItems } from '../test-helpers/adoItems';
 import { startAdoServer, type AdoServer } from '../test-helpers/adoServer';
 import { cleanupTempRepos, git, makeRepo } from '../test-helpers/gitRepo';
 import { AzureDevOpsTracker } from '../trackers/AzureDevOpsTracker';
-import { inParts, overlay } from '../trackers/testing';
+import { inParts, overlay } from '../test-helpers/trackerParts';
 import {
   createBotHandlers,
   modelCost,
