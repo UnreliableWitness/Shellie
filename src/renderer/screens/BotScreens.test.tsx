@@ -3319,9 +3319,13 @@ describe('making a bot', () => {
     const box = await screen.findByRole('textbox', {
       name: 'What should it do?',
     });
+    // Nothing to add yet, and the page says what is missing.
     expect(
-      screen.queryByRole('button', { name: 'Add to the crew' }),
-    ).toBeNull();
+      screen.getByRole('button', { name: 'Add to the crew' }),
+    ).toBeDisabled();
+    const todo = within(screen.getByRole('status', { name: 'Still to do' }));
+    expect(todo.getByText('Give the bot a name')).toBeVisible();
+    expect(todo.getByText('Write what the bot should do')).toBeVisible();
     await userEvent.type(box, 'Find duplicates{Enter}');
     await waitFor(() =>
       expect(asked).toEqual([[PROJECT_ID, NEW_BOT, 'Find duplicates', null]]),
@@ -3354,9 +3358,12 @@ describe('making a bot', () => {
       await screen.findByRole('heading', { name: 'Duplicate finder' }),
     ).toBeVisible();
     expect(screen.getByText('Not in the crew yet')).toBeVisible();
-    expect(
-      screen.getByText('Look for an item that asks the same.'),
-    ).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'The job' })).toHaveValue(
+      'Look for an item that asks the same.',
+    );
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue(
+      'Duplicate finder',
+    );
     const may = within(screen.getByLabelText('What it may do'));
     expect(may.getByText('duplicate')).toBeVisible();
     // Its mark is named after the id it will get.
@@ -3382,6 +3389,135 @@ describe('making a bot', () => {
       }),
     );
     expect(added).toEqual([[PROJECT_ID]]);
+  });
+
+  it('shows the whole menu: what a start always has is ticked and fixed, what it cannot have says why', async () => {
+    open(botsView({ making: blank() }));
+    render(<BotMakeScreen />);
+    const form = within(await screen.findByRole('form', { name: 'The bot' }));
+    expect(form.getByRole('radio', { name: /^A new work item/ })).toBeChecked();
+    for (const start of [
+      /^A closed work item/,
+      /^A pull request/,
+      /^A failed build/,
+    ])
+      expect(form.getByRole('radio', { name: start })).toBeEnabled();
+    const items = form.getByRole('checkbox', { name: /^Work items/ });
+    expect(items).toBeChecked();
+    expect(items).toBeDisabled();
+    expect(form.getByRole('checkbox', { name: /^The brain/ })).toBeEnabled();
+    const log = form.getByRole('checkbox', { name: /^The build log/ });
+    expect(log).toBeDisabled();
+    expect(log).not.toBeChecked();
+    expect(
+      form.getAllByText('Only for a bot that starts on a failed build').length,
+    ).toBe(2);
+    expect(form.getByRole('checkbox', { name: /^A comment/ })).toBeChecked();
+  });
+
+  it('keeps what is filled in by hand as the draft, and a new start takes its own parts', async () => {
+    const edits: unknown[][] = [];
+    open(botsView({ making: blank() }), botTeam(), {
+      'bot:draftEdit': (...a: unknown[]) => {
+        edits.push(a);
+      },
+    });
+    render(<BotMakeScreen />);
+    const form = within(await screen.findByRole('form', { name: 'The bot' }));
+    await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'Wiki');
+    await userEvent.click(form.getByRole('checkbox', { name: /^The brain/ }));
+    await userEvent.click(form.getByRole('radio', { name: /^A pull request/ }));
+    // A pull request bot reads the pull request and writes on it; the comment on a work item went.
+    expect(
+      form.getByRole('checkbox', { name: /^Pull requests/ }),
+    ).toBeChecked();
+    expect(
+      form.getByRole('checkbox', { name: /^Comments on the pull request/ }),
+    ).toBeChecked();
+    expect(
+      form.getByRole('checkbox', { name: /^A comment/ }),
+    ).not.toBeChecked();
+    expect(await screen.findByRole('heading', { name: 'Wiki' })).toBeVisible();
+    // The rail says what the colleagues will read, from the form as it is.
+    expect(
+      within(screen.getByLabelText('What it may do')).getByText(
+        'One summary on the pull request',
+      ),
+    ).toBeVisible();
+    await waitFor(() => expect(edits.length).toBeGreaterThan(0));
+    expect(edits.at(-1)).toEqual([
+      PROJECT_ID,
+      NEW_BOT,
+      {
+        name: 'Wiki',
+        job: '',
+        blocks: {
+          starts: 'pull-request',
+          reads: ['brain', 'work-items', 'pull-requests'],
+          writes: ['pr-comment'],
+          tags: [],
+          creature: 'angler',
+        },
+      },
+    ]);
+  });
+
+  it('names its tags on the form, and says so when none is named', async () => {
+    const edits: unknown[][] = [];
+    open(botsView({ making: drafted() }), botTeam(), {
+      'bot:draftEdit': (...a: unknown[]) => {
+        edits.push(a);
+      },
+    });
+    render(<BotMakeScreen />);
+    const form = within(await screen.findByRole('form', { name: 'The bot' }));
+    await userEvent.type(
+      form.getByRole('textbox', { name: 'A tag the bot may set' }),
+      'Needs Review{Enter}',
+    );
+    expect(
+      within(form.getByRole('list', { name: 'The tags it may set' }))
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual(['duplicate×', 'needs-review×']);
+    await userEvent.click(
+      form.getByRole('button', { name: 'Remove the tag duplicate' }),
+    );
+    await userEvent.click(
+      form.getByRole('button', { name: 'Remove the tag needs-review' }),
+    );
+    expect(form.getByText('Name the tags the bot may set')).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Add to the crew' }),
+    ).toBeDisabled();
+  });
+
+  it('says how it runs: the model, the shadow start and what a failed run leaves', async () => {
+    open(botsView({ making: blank() }));
+    render(<BotMakeScreen />);
+    const how = within(await screen.findByLabelText('How it runs'));
+    expect(how.getByText('Runs with')).toBeVisible();
+    expect(how.getByText('Starts in shadow')).toBeVisible();
+    expect(how.getByText('When a run goes wrong')).toBeVisible();
+    await userEvent.click(how.getByRole('button', { name: 'Change setup' }));
+    expect(went()).toEqual({ kind: 'bot-setup' });
+  });
+
+  it('takes over what an ask changed, when nothing typed is on its way', async () => {
+    let now = botsView({ making: blank() });
+    const api = installFakeApi({
+      'bot:get': () => now,
+      'bot:team': () => botTeam(),
+    });
+    render(<BotMakeScreen />);
+    await screen.findByRole('form', { name: 'The bot' });
+    now = botsView({ making: drafted() });
+    act(() => api.emit('bot:changed', {}));
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue(
+        'Duplicate finder',
+      ),
+    );
   });
 
   it('the try screen tries the bot that is being made', async () => {

@@ -2051,6 +2051,165 @@ describe('asking for a change to a bot', () => {
   });
 });
 
+describe('making a bot by hand', () => {
+  const BLOCKS = {
+    starts: 'closed-work-item' as const,
+    reads: ['work-items' as const, 'brain' as const],
+    writes: ['comment' as const],
+    tags: [],
+    creature: 'crab' as const,
+  };
+  const start = async () => {
+    const a = api();
+    await a.handlers['bot:add'](P);
+    return a;
+  };
+  const making = async (a: ReturnType<typeof api>) =>
+    (await a.handlers['bot:get'](P)).making!;
+
+  it('keeps what the form holds as the draft, with no model and no agent', async () => {
+    const a = await start();
+    await a.handlers['bot:draftEdit'](P, NEW_BOT, {
+      name: 'Closer',
+      job: '',
+      blocks: BLOCKS,
+    });
+    expect(await making(a)).toMatchObject({
+      asId: 'closer',
+      bot: { name: 'Closer', job: '', blocks: BLOCKS },
+      draft: { text: { name: 'Closer' } },
+    });
+    // Unfinished: it is kept, and it cannot join the crew yet.
+    await expect(a.handlers['bot:addMade'](P)).rejects.toThrow(
+      'The job cannot be empty',
+    );
+    await a.handlers['bot:draftEdit'](P, NEW_BOT, {
+      name: 'Closer',
+      job: 'Say what was learned.',
+      blocks: BLOCKS,
+    });
+    await expect(a.handlers['bot:addMade'](P)).resolves.toBe('closer');
+    expect(page('closer')).toMatchObject({
+      ok: true,
+      bot: {
+        id: 'closer',
+        kind: 'custom',
+        job: 'Say what was learned.',
+        shadow: true,
+        blocks: { ...BLOCKS, reads: expect.arrayContaining(BLOCKS.reads) },
+      },
+    });
+  });
+
+  it('typing is one change among the asks: Undo takes all of it back', async () => {
+    const a = await start();
+    for (const name of ['C', 'Cl', 'Closer'])
+      await a.handlers['bot:draftEdit'](P, NEW_BOT, {
+        name,
+        job: '',
+        blocks: BLOCKS,
+      });
+    const draft = (await making(a)).draft!;
+    expect(draft.asks).toHaveLength(1);
+    expect(draft.asks[0]).toMatchObject({
+      ask: 'Edited by hand',
+      hand: true,
+      outcome: 'changed',
+      before: { name: '' },
+      after: { name: 'Closer' },
+    });
+    await a.handlers['bot:askUndo'](P, NEW_BOT);
+    expect(await making(a)).toMatchObject({
+      bot: { name: '' },
+      draft: { text: null },
+    });
+    await a.handlers['bot:askRedo'](P, NEW_BOT);
+    expect((await making(a)).bot.name).toBe('Closer');
+  });
+
+  it('an edit back to the blank bot leaves no draft, and the same text twice changes nothing', async () => {
+    const a = await start();
+    const blank = (await making(a)).bot;
+    await a.handlers['bot:draftEdit'](P, NEW_BOT, {
+      name: 'X',
+      job: '',
+      blocks: blank.blocks,
+    });
+    await a.handlers['bot:draftEdit'](P, NEW_BOT, {
+      name: 'X',
+      job: '',
+      blocks: blank.blocks,
+    });
+    expect((await making(a)).draft!.asks).toHaveLength(1);
+    await a.handlers['bot:draftEdit'](P, NEW_BOT, {
+      name: '',
+      job: '',
+      blocks: blank.blocks,
+    });
+    expect((await making(a)).draft).toMatchObject({ text: null });
+  });
+
+  it('keeps blocks that cannot run yet, and refuses them at the crew’s door', async () => {
+    const a = await start();
+    await a.handlers['bot:draftEdit'](P, NEW_BOT, {
+      name: 'Tagger',
+      job: 'Tag it.',
+      blocks: { ...BLOCKS, writes: ['tags'], tags: [] },
+    });
+    expect((await making(a)).bot.blocks?.writes).toEqual(['tags']);
+    await expect(a.handlers['bot:addMade'](P)).rejects.toThrow(
+      'It writes tags and names none',
+    );
+  });
+
+  it('takes the menu’s values only, and no form for Triage', async () => {
+    const a = await start();
+    await expect(
+      a.handlers['bot:draftEdit'](P, NEW_BOT, {
+        name: 'X',
+        job: '',
+        blocks: { ...BLOCKS, writes: ['merge'] },
+      } as never),
+    ).rejects.toThrow('This cannot be kept as a bot');
+    await expect(
+      a.handlers['bot:draftEdit'](P, NEW_BOT, {
+        name: 'X',
+        job: '',
+        blocks: { ...BLOCKS, writes: ['proposal'] },
+      } as never),
+    ).rejects.toThrow('This cannot be kept as a bot');
+    await expect(
+      a.handlers['bot:draftEdit'](P, 'triage', {
+        name: 'X',
+        job: 'y',
+        blocks: BLOCKS,
+      }),
+    ).rejects.toThrow('What this bot is made of is fixed');
+  });
+
+  it('a custom bot of the crew keeps its face when its form is edited', async () => {
+    const a = await start();
+    await a.handlers['bot:draftEdit'](P, NEW_BOT, {
+      name: 'Closer',
+      job: 'Say what was learned.',
+      blocks: BLOCKS,
+    });
+    await a.handlers['bot:addMade'](P);
+    await a.handlers['bot:draftEdit'](P, 'closer', {
+      name: 'Closer',
+      job: 'Say it briefly.',
+      blocks: { ...BLOCKS, creature: 'jelly' },
+    });
+    const card = (await a.handlers['bot:get'](P)).bots.find(
+      (c) => c.bot.id === 'closer',
+    )!;
+    expect(card.draft?.text).toMatchObject({
+      job: 'Say it briefly.',
+      blocks: { creature: 'crab' },
+    });
+  });
+});
+
 describe('making a bot by asking', () => {
   const REPLY = {
     name: 'Duplicate finder',

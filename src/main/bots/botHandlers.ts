@@ -36,7 +36,10 @@ import {
 import {
   BOT_ASK_MAX,
   BOT_JOB_MAX,
+  BOT_NAME_MAX,
   BOT_QUOTE_MAX,
+  EditedTextSchema,
+  HAND_EDIT,
   redoAt,
   sameText,
   spend,
@@ -1379,6 +1382,66 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         };
       }),
 
+    'bot:draftEdit': async (project, botId, raw) => {
+      connectionOf(project);
+      const parsed = EditedTextSchema.safeParse(raw);
+      if (!parsed.success) throw new Error('This cannot be kept as a bot');
+      if (asks.get(project)?.botId === botId)
+        throw new Error(BOT_REFUSALS.asking);
+      await hold(project, async () => {
+        const { brain, bots } = await pagesOf(project);
+        if (!brain) throw new Error(BOT_REFUSALS.brain);
+        const bot = botOf(bots, botId);
+        if (!bot) throw new Error(BOT_REFUSALS.gone);
+        // Triage's and the Brain keeper's parts are Shellie's: only a bot made of blocks has a form.
+        if (bot.kind !== 'custom') throw new Error(BOT_REFUSALS.fixed);
+        const page = textOf(bot);
+        const face = blocksOf(bot).creature;
+        const edited: BotText = {
+          name: parsed.data.name.replace(/\s+/g, ' ').slice(0, BOT_NAME_MAX),
+          job: parsed.data.job.replaceAll('\r\n', '\n'),
+          blocks: {
+            ...(parsed.data.blocks ?? blocksOf(bot)),
+            // A bot in the crew keeps its face; one that is being made has the face its form shows.
+            ...(bot.id === NEW_BOT ? {} : { creature: face }),
+          },
+        };
+        await d.drafts.update(project, botId, (cur0) => {
+          const cur = fitted(cur0, bot);
+          const now = cur.text ?? page;
+          if (sameText(edited, now)) return cur0;
+          const base = cur.text ? cur.base : page;
+          // Edited back to what the page says: there is no draft any more.
+          const back = base !== null && sameText(edited, base);
+          const last = cur.asks.at(-1);
+          // Typing is one change, not one per letter: the edit before this one, still standing, grows with it.
+          const grows = !!last && !!last.hand && standing(last);
+          const row: BotAskRow = grows
+            ? { ...last, at: new Date(d.now()).toISOString(), after: edited }
+            : {
+                id: `${d.now().toString(36)}-${(askN += 1).toString(36)}`,
+                at: new Date(d.now()).toISOString(),
+                ask: HAND_EDIT,
+                quote: null,
+                outcome: 'changed',
+                note: '',
+                hand: true,
+                before: now,
+                after: edited,
+                tookMs: null,
+              };
+          return {
+            text: back ? null : edited,
+            base: back ? null : base,
+            asks: grows
+              ? [...cur.asks.slice(0, -1), row]
+              : [...spend(cur.asks), row],
+          };
+        });
+        d.changed();
+      });
+    },
+
     'bot:draftSave': async (project, botId) => {
       const c = connectionOf(project);
       if (asks.get(project)?.botId === botId)
@@ -1495,6 +1558,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           ? fitted(await d.drafts.get(project, botId), bot).text
           : undefined;
       if (draft === null) throw new Error(BOT_REFUSALS.noDraft);
+      if (draft && draft.job.trim() === '')
+        throw new Error(BOT_REFUSALS.emptyJob);
       // What runs is checked like a page, also when it is only this computer's draft.
       if (draft?.blocks) {
         const checked = checkBlocks(bot.id, draft.blocks);
@@ -1699,6 +1764,7 @@ const BOT_CHANNELS = [
   'bot:askStop',
   'bot:askUndo',
   'bot:askRedo',
+  'bot:draftEdit',
   'bot:draftSave',
   'bot:addMade',
   'bot:draftDrop',
