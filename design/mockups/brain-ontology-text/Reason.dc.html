@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ontology: think a change through with Shellie</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+button{font:inherit}
+button:focus-visible{outline:2px solid #6cb8f6;outline-offset:2px}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; background: #201f1e; color: rgba(255,255,255,0.9); font-family: 'Segoe UI', system-ui, sans-serif; font-size: 14px; display: flex; flex-direction: column; overflow: hidden">
+<div style="height: 56px; flex: none; box-sizing: border-box; padding: 0 24px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid rgba(255,255,255,0.08)">
+<span style="font-size: 18px; font-weight: 600">ERP sync brain</span><span style="color: rgba(255,255,255,0.65)">›</span><span style="font-size: 18px; font-weight: 600">Ontology</span><span style="color: rgba(255,255,255,0.65)">›</span><span style="font-size: 18px">Think it through</span>
+<span style="flex: 1"></span>
+<span style="font-size: 13px; color: rgba(255,255,255,0.7)">Nothing changes in the brain until you save the text.</span>
+</div>
+<div style="flex: 1; min-height: 0; display: flex">
+<div style="width: 560px; flex: none; box-sizing: border-box; border-right: 1px solid rgba(255,255,255,0.08); padding: 24px; display: flex; flex-direction: column; gap: 16px">
+<div style="align-self: flex-end; max-width: 440px; padding: 12px 14px; border-radius: 10px; background: #0a6fc2; color: #ffffff; line-height: 21px">We keep writing down sync errors and how we solved them. Should that be its own kind, or is it just a lesson?</div>
+<div style="max-width: 480px; padding: 14px 16px; border-radius: 10px; background: #2b2a28; border: 1px solid rgba(255,255,255,0.1); line-height: 21px; display: flex; flex-direction: column; gap: 10px">
+<div><b>I would make it its own kind.</b> I read the 21 pages:</div>
+<div>• 4 lesson pages describe an error with the same three parts: what failed, the cause, the fix.</div>
+<div>• 3 of them name the component that failed; no relation holds that today, so “which component fails most?” cannot be answered.</div>
+<div>• The other 2 lessons are about working method and do not fit that shape.</div>
+<div>As a lesson with extra fields, those 2 would fail the check. As a kind “incident”, both stay clean.</div>
+<div style="display: flex; gap: 8px; flex-wrap: wrap">
+<span style="padding: 4px 10px; border: 1px solid rgba(255,255,255,0.2); border-radius: 12px; font-size: 12.5px">lesson-order-export-timeout</span><span style="padding: 4px 10px; border: 1px solid rgba(255,255,255,0.2); border-radius: 12px; font-size: 12.5px">lesson-vat-mismatch</span><span style="padding: 4px 10px; border: 1px solid rgba(255,255,255,0.2); border-radius: 12px; font-size: 12.5px">+2 pages</span>
+</div>
+</div>
+<div style="align-self: flex-end; max-width: 440px; padding: 12px 14px; border-radius: 10px; background: #0a6fc2; color: #ffffff; line-height: 21px">Good. Make the cause a fixed list, and require the component.</div>
+<div style="max-width: 480px; padding: 14px 16px; border-radius: 10px; background: #2b2a28; border: 1px solid rgba(255,255,255,0.1); line-height: 21px">Done, on the right. From the 4 pages I found three causes: data, timeout, mapping. Change the list if you know more.</div>
+<span style="flex: 1"></span>
+<div style="height: 48px; box-sizing: border-box; padding: 0 14px; display: flex; align-items: center; border: 1px solid rgba(255,255,255,0.2); border-radius: 8px; color: rgba(255,255,255,0.6)">Ask about a kind, a field, a relation, or what a question would need…</div>
+</div>
+<div style="flex: 1; min-width: 0; padding: 24px; display: flex; flex-direction: column; gap: 14px">
+<div style="font-size: 12px; letter-spacing: 0.04em; color: rgba(255,255,255,0.7)">PROPOSED CHANGE TO THIS BRAIN’S OWN TEXT</div>
+<pre style="margin: 0; padding: 14px 0; border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; background: #1b1a19; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 15px; line-height: 26px; white-space: pre-wrap; color: #d7d4cf; overflow: hidden"><span style="display: block; padding: 0 16px">  A mapping is a page, in files named mapping-… (6 lines)</span><span style="display: block; padding: 0 16px">  &nbsp;</span><span style="display: block; padding: 0 16px; background: rgba(46,160,90,0.22); color: #c8f0d4">+ An incident is a page, in files named incident-…</span><span style="display: block; padding: 0 16px; background: rgba(46,160,90,0.22); color: #c8f0d4">+   A sync error: what failed, why, and the fix.</span><span style="display: block; padding: 0 16px; background: rgba(46,160,90,0.22); color: #c8f0d4">+   It must have a cause: data, timeout or mapping.</span><span style="display: block; padding: 0 16px; background: rgba(46,160,90,0.22); color: #c8f0d4">+   It must have failed in one component.</span><span style="display: block; padding: 0 16px">  &nbsp;</span><span style="display: block; padding: 0 16px">  Question: Which mappings have no decision?</span><span style="display: block; padding: 0 16px; background: rgba(46,160,90,0.22); color: #c8f0d4">+ Question: Which component fails most?</span></pre>
+<div style="font-size: 12px; letter-spacing: 0.04em; color: rgba(255,255,255,0.7); margin-top: 6px">IF YOU SAVE THIS</div>
+<div style="display: flex; gap: 12px">
+<div style="flex: 1; padding: 12px 14px; border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; background: #2b2a28"><div style="font-size: 22px; font-weight: 600">4</div><div style="color: rgba(255,255,255,0.75); margin-top: 2px">lesson pages become incidents (renamed and tagged by the agent)</div></div>
+<div style="flex: 1; padding: 12px 14px; border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; background: #2b2a28"><div style="font-size: 22px; font-weight: 600; color: #f2a03d">1</div><div style="color: rgba(255,255,255,0.75); margin-top: 2px">of them names no component, so it will show as “doesn’t fit” until someone says which</div></div>
+<div style="flex: 1; padding: 12px 14px; border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; background: #2b2a28"><div style="font-size: 22px; font-weight: 600">≈ 180k</div><div style="color: rgba(255,255,255,0.75); margin-top: 2px">tokens to tag the 4 pages [estimate to be measured]</div></div>
+</div>
+<span style="flex: 1"></span>
+<div style="display: flex; gap: 10px; align-items: center">
+<button style="height: 40px; padding: 0 18px; border: 0; border-radius: 4px; background: #0a6fc2; color: #ffffff; cursor: pointer">Put it in the text</button>
+<button style="height: 40px; padding: 0 14px; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px; background: transparent; color: #ffffff; cursor: pointer">Discard</button>
+<span style="flex: 1"></span>
+<span style="font-size: 12.5px; color: rgba(255,255,255,0.7)">You can still edit it by hand before saving. Sample data.</span>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
