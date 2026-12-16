@@ -1,5 +1,6 @@
 import type { FixResult } from './botFix';
 import type { PrResult } from './botPr';
+import type { WikiChange, WikiRowResult } from './botWiki';
 import type { CustomResult } from './botCustom';
 import type { BotDraft } from './botAsk';
 import type { KeeperProposal, KeeperQuestion } from './botKeeper';
@@ -124,12 +125,16 @@ export type BotRunRow = {
   pr: PrResult | null;
   /** A run on a failed build (`itemId` is then its number under `buildKey`): the fix, without its diff; else null. */
   fix: Omit<FixResult, 'diff'> | null;
+  /** A run on a merged pull request (`itemId` is then its number under `prKey`): the wiki change, without its text; else null. */
+  wiki: WikiRowResult | null;
 };
 
 /** One run with everything kept of it. Nothing of this leaves the computer. */
 export type BotRunDetail = BotRunRow & {
   /** The fix's diff, cut. */
   fixDiff: string | null;
+  /** The wiki change with its passages. */
+  wikiChange: WikiChange | null;
   model: string;
   eur: number | null;
   report: (BotReport & { dropped: number }) | null;

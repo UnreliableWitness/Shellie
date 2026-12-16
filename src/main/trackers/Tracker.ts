@@ -58,6 +58,9 @@ export interface Tracker {
   refsUnder: AdoClient['refsUnder'];
   teamMemberIds: AdoClient['teamMemberIds'];
   closedPullRequests: AdoClient['closedPullRequests'];
+  botPullRequest: AdoClient['botPullRequest'];
+  wikiPage: AdoClient['wikiPage'];
+  saveWikiPage: AdoClient['saveWikiPage'];
   repositories: AdoClient['repositories'];
   refsWithCreator: AdoClient['refsWithCreator'];
   buildsByIds: AdoClient['buildsByIds'];

@@ -94,6 +94,11 @@ export class AzureDevOpsTracker implements Tracker {
     this.client.teamMemberIds(...a);
   closedPullRequests: Tracker['closedPullRequests'] = (...a) =>
     this.client.closedPullRequests(...a);
+  botPullRequest: Tracker['botPullRequest'] = (...a) =>
+    this.client.botPullRequest(...a);
+  wikiPage: Tracker['wikiPage'] = (...a) => this.client.wikiPage(...a);
+  saveWikiPage: Tracker['saveWikiPage'] = (...a) =>
+    this.client.saveWikiPage(...a);
   repositories: Tracker['repositories'] = (...a) =>
     this.client.repositories(...a);
   refsWithCreator: Tracker['refsWithCreator'] = (...a) =>

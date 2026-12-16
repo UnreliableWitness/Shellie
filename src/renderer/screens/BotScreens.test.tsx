@@ -17,6 +17,7 @@ import {
   botRow,
   botRun,
   reviewerCard,
+  wikiKeeperCard,
   fixerCard,
   fixCard,
   botFix,
@@ -3001,6 +3002,172 @@ describe('a bot that starts on a pull request', () => {
     render(<BotsScreen />);
     expect(
       await screen.findByText('A summary and 1 comment on lines'),
+    ).toBeVisible();
+  });
+});
+
+describe('a bot that starts on a merged pull request', () => {
+  const CHANGE = {
+    page: '/Uploads',
+    kind: 'replace' as const,
+    find: 'An upload is sent once.',
+    text: 'An upload is sent up to three times.',
+    why: 'Pull request 8 made it three tries.',
+  };
+  const withWikiKeeper = (over: Partial<BotsView> = {}) =>
+    botsView({ bots: [botCard(), wikiKeeperCard()], addable: [], ...over });
+  const wikiRun = (over: Parameters<typeof botRun>[0] = {}) =>
+    botRun({
+      id: 'w1',
+      botId: 'wiki-keeper',
+      itemId: prKey(8),
+      itemTitle: 'Retry uploads three times',
+      size: null,
+      risk: null,
+      report: null,
+      custom: { nothing: false, tags: [] },
+      comment: CHANGE.why,
+      wiki: {
+        pr: { id: 8, repo: 'api', url: 'https://ado.example/pr/8' },
+        wiki: { id: 'w', name: 'Fenix.wiki' },
+        change: { page: CHANGE.page, kind: CHANGE.kind, why: CHANGE.why },
+        url: 'https://ado.example/wiki/Uploads',
+      },
+      wikiChange: CHANGE,
+      ...over,
+    });
+
+  it('says on its page what starts it, the one change it may make and what it cannot', async () => {
+    open(withWikiKeeper(), botTeam());
+    render(<BotScreen botId="wiki-keeper" />);
+    expect(
+      await screen.findByText(/A pull request in .* is completed/),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/One change to one page of the project’s wiki/),
+    ).toBeVisible();
+    expect(screen.getByText('Delete, move or rename a page')).toBeVisible();
+    expect(
+      screen.getByText(/Wiki: Read & write, Code: Read & write/),
+    ).toBeVisible();
+    expect(screen.queryByText(/wiki-keeper-checked/)).toBeNull();
+  });
+
+  it('is tried on a merged pull request, and what it would change shows before anything is saved', async () => {
+    const picks: BotPick[] = [
+      {
+        id: prKey(8),
+        title: 'Retry uploads three times',
+        type: 'api',
+        state: 'new',
+        changedAt: '2026-12-16T09:00:00.000Z',
+        by: 'Anna Peeters',
+        size: null,
+        risk: null,
+      },
+    ];
+    const api = open(
+      withWikiKeeper({
+        tried: { itemId: prKey(8), runId: 'w1', reason: null },
+      }),
+      botTeam(),
+      {
+        'bot:items': () => picks,
+        'bot:run': () => ({
+          run: wikiRun({ outcome: 'tried', posted: false }),
+          bot: wikiKeeperCard().bot,
+          itemUrl: 'https://ado.example/pr/8',
+        }),
+        'bot:postTry': () => ({ ok: true }),
+      },
+    );
+    render(<BotTryScreen botId="wiki-keeper" />);
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Try Wiki keeper on a merged pull request',
+      }),
+    ).toBeVisible();
+    expect(
+      await screen.findByText(/^api · merged .* · not read$/),
+    ).toBeVisible();
+    expect(await screen.findByText('/Uploads')).toBeVisible();
+    expect(screen.getByText(CHANGE.why)).toBeVisible();
+    // The passage as it was and as it will be, word by word.
+    expect(screen.getByLabelText('What would change')).toHaveTextContent(
+      'An upload is sent once.up to three times.',
+    );
+    expect(screen.getByText('Nothing was saved')).toBeVisible();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Save it in the wiki' }),
+    );
+    expect(callsOf(api.calls, 'bot:postTry')).toEqual([['w1']]);
+  });
+
+  it('a run that saved reads as the change, with a way to the page', async () => {
+    const api = open(withWikiKeeper(), botTeam(), {
+      'bot:run': () => ({
+        run: wikiRun(),
+        bot: wikiKeeperCard().bot,
+        itemUrl: 'https://ado.example/pr/8',
+      }),
+      'shell:openExternal': () => undefined,
+    });
+    render(<BotRunScreen runId="w1" />);
+    expect(
+      await screen.findByText('What it changed in the wiki'),
+    ).toBeVisible();
+    expect(screen.getByText(/Saved in the wiki/)).toBeVisible();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Open the page' }),
+    );
+    expect(
+      api.calls.filter((c) => c.channel === 'shell:openExternal').at(-1)?.args,
+    ).toEqual(['https://ado.example/wiki/Uploads']);
+    expect(
+      screen.queryByRole('button', { name: 'Save it in the wiki' }),
+    ).toBeNull();
+  });
+
+  it('a run in shadow can be saved by a person, and one that found nothing says so', async () => {
+    let run = wikiRun({ outcome: 'tried', posted: false, shadow: true });
+    open(withWikiKeeper(), botTeam(), {
+      'bot:run': () => ({
+        run,
+        bot: wikiKeeperCard().bot,
+        itemUrl: 'https://ado.example/pr/8',
+      }),
+    });
+    const first = render(<BotRunScreen runId="w1" />);
+    expect(
+      await screen.findByText('What it would change in the wiki'),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Save it in the wiki' }),
+    ).toBeEnabled();
+    expect(
+      screen.getByText(/The bot is in shadow, so it saved nothing/),
+    ).toBeVisible();
+    first.unmount();
+    run = wikiRun({
+      comment: null,
+      custom: { nothing: true, tags: [] },
+      wiki: { ...wikiRun().wiki!, change: null, url: null },
+      wikiChange: null,
+    });
+    render(<BotRunScreen runId="w1" />);
+    expect(
+      await screen.findByText('Nothing to change in the wiki'),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: 'Save it in the wiki' }),
+    ).toBeNull();
+  });
+
+  it('in the list of runs says what it changed', async () => {
+    open(withWikiKeeper({ runs: [wikiRun()] }), botTeam());
+    render(<BotsScreen />);
+    expect(
+      await screen.findByText('A change to the wiki page /Uploads'),
     ).toBeVisible();
   });
 });
