@@ -107,10 +107,25 @@ describe('SentenceEditor', () => {
       screen.getByRole('button', { name: 'Line 5: Start a kind.' }),
     );
     expect(fake.state.revealed).toEqual([5]);
+    const reveal = { line: 7 };
     rerender(
-      <SentenceEditor value="x" problems={[]} label="Own" revealLine={7} />,
+      <SentenceEditor value="x" problems={[]} label="Own" reveal={reveal} />,
     );
     expect(fake.state.revealed).toEqual([5, 7]);
     expect(fake.state.markers.at(-1)).toEqual([]);
+    // The same ask is not carried out again when the text changes: typing must not scroll the editor away.
+    rerender(
+      <SentenceEditor value="xy" problems={[]} label="Own" reveal={reveal} />,
+    );
+    expect(fake.state.revealed).toEqual([5, 7]);
+    rerender(
+      <SentenceEditor
+        value="xy"
+        problems={[]}
+        label="Own"
+        reveal={{ line: 7 }}
+      />,
+    );
+    expect(fake.state.revealed).toEqual([5, 7, 7]);
   });
 });

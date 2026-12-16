@@ -301,8 +301,10 @@ describe('brain handlers', () => {
         ...deps,
         ontology: {
           queueBackfill: async () => {},
-          queueTagging: async (_id: string, which: string) =>
-            void tagged.push(which),
+          queueTagging: async (_id: string, which: string) => {
+            tagged.push(which);
+            return which === 'all' ? 0 : 2;
+          },
         },
       });
       const v = await h['brain:create'](NEW);
@@ -320,12 +322,12 @@ describe('brain handlers', () => {
       ]);
 
       expect((await h['brain:ontology:text'](v.id)).own).toBe('');
-      const bad = await h['brain:ontology:check'](v.id, 'It is.');
+      const bad = await h['brain:ontology:check'](v.id, 'It is.', false);
       expect('problems' in bad && bad.problems).toHaveLength(1);
-      const ok = await h['brain:ontology:check'](v.id, TEXT);
+      const ok = await h['brain:ontology:check'](v.id, TEXT, false);
       expect('map' in ok && ok.stopFitting).toBe(1);
 
-      await h['brain:ontology:save'](v.id, TEXT, false);
+      await h['brain:ontology:save'](v.id, TEXT, false, 0);
       expect((await git.run(v.path, ['log', '-1', '--format=%s'])).trim()).toBe(
         'Brain: ontology edited',
       );
@@ -344,6 +346,12 @@ describe('brain handlers', () => {
       await expect(
         h['brain:ontology:tag'](v.id, 'some' as 'all'),
       ).rejects.toThrow();
+      // Nothing to tag is said, not passed over in silence, and not counted as asked.
+      const asked = events.length;
+      await expect(h['brain:ontology:tag'](v.id, 'all')).rejects.toThrow(
+        'There is nothing to tag',
+      );
+      expect(events).toHaveLength(asked);
     });
   });
 
@@ -399,7 +407,7 @@ describe('brain handlers', () => {
           queueBackfill: async (id) => {
             queued.push(id);
           },
-          queueTagging: async () => {},
+          queueTagging: async () => 0,
         },
       });
     });
@@ -728,7 +736,7 @@ describe('brain handlers', () => {
           queueBackfill: async () => {
             waited = (await readRecord(v.path)).failedAt;
           },
-          queueTagging: async () => {},
+          queueTagging: async () => 0,
         },
       });
       await h['brain:ontology:continue'](v.id);

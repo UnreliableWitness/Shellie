@@ -1133,7 +1133,7 @@ export function createBrainHandlers(
       const b = brainOf(id);
       return ontologyTextOf(b.path, b.name);
     },
-    'brain:ontology:check': async (id, text) => {
+    'brain:ontology:check': async (id, text, asYaml) => {
       const b = brainOf(id);
       if (typeof text !== 'string')
         throw new Error('The text could not be read.');
@@ -1144,15 +1144,25 @@ export function createBrainHandlers(
         canTakeBackOntology(d.git, dir),
         backfillHere(b),
       ]);
-      return checkDraft(dir, b.name, text, {
-        proposal,
-        record,
-        canTakeBack,
-        addedAfterAccept: await pagesAddedSince(d.git, dir, record.acceptedAt),
-        ...here,
-      });
+      return checkDraft(
+        dir,
+        b.name,
+        text,
+        {
+          proposal,
+          record,
+          canTakeBack,
+          addedAfterAccept: await pagesAddedSince(
+            d.git,
+            dir,
+            record.acceptedAt,
+          ),
+          ...here,
+        },
+        asYaml === true,
+      );
     },
-    'brain:ontology:save': async (id, text, asYaml) => {
+    'brain:ontology:save': async (id, text, asYaml, version) => {
       const b = live(id);
       if (typeof text !== 'string')
         throw new Error('The text could not be read.');
@@ -1164,6 +1174,7 @@ export function createBrainHandlers(
         b.name,
         text,
         now(),
+        typeof version === 'number' ? version : undefined,
       );
       const { ontology } = await loadOntology(b.path);
       const own = (x: { module: string }) => x.module !== 'core';
@@ -1179,7 +1190,11 @@ export function createBrainHandlers(
       if (which !== 'unfit' && which !== 'all')
         throw new Error('The choice could not be read.');
       if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
-      await d.ontology?.queueTagging(id, which);
+      const pages = (await d.ontology?.queueTagging(id, which)) ?? 0;
+      if (pages === 0)
+        throw new Error(
+          'There is nothing to tag: this brain has no kinds of its own, or the pages were written after the ontology last changed, so the agent followed it already.',
+        );
       d.event('brain.ontology', { action: 'tagAsked', which });
       changed(id);
     },

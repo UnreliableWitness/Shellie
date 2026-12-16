@@ -954,14 +954,17 @@ export type Channels = {
   'brain:ontology:text': { args: [brainId: string]; result: OntologyText };
   /** A draft of the own text judged against the pages, nothing written: its problems, or the tab's data for it. */
   'brain:ontology:check': {
-    args: [brainId: string, text: string];
+    args: [brainId: string, text: string, asYaml: boolean];
     result:
       | { problems: SentenceProblem[] }
       | { map: OntologyMap; stopFitting: number };
   };
-  /** Saves the own text (or, with `asYaml`, the file itself) in one commit that Take back can put back. */
+  /**
+   * Saves the own text (or, with `asYaml`, the file itself) in one commit that Take back can put back. `version` is
+   * the module's version the edit started from (`OntologyText.version`): a module changed since is not overwritten.
+   */
   'brain:ontology:save': {
-    args: [brainId: string, text: string, asYaml: boolean];
+    args: [brainId: string, text: string, asYaml: boolean, version: number];
     result: void;
   };
   /** Tags pages against the ontology on a person's word: those that do not fit, or all of them. */

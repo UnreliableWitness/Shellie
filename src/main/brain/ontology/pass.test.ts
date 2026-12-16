@@ -617,9 +617,10 @@ describe('tagging a person asked for', () => {
     await commitAll('Brain: ontology edited');
     await writeRecord(dir, { ...EMPTY_RECORD, offered: [pageName(0)] });
     const p = make();
-    await p.queueTagging('b1', 'unfit');
+    // It says how many pages it will tag, so the page can say when that is none.
+    expect(await p.queueTagging('b1', 'unfit')).toBe(0);
     expect(jobs).toEqual([]);
-    await p.queueTagging('b1', 'all');
+    expect(await p.queueTagging('b1', 'all')).toBe(2);
     expect(inputOf(jobs[0])).toContain(pageName(0));
     expect(inputOf(jobs[0])).toContain(pageName(1));
   });

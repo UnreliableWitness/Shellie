@@ -29,11 +29,25 @@ The owner found the Ontology tab unclear: three sets of kinds drawn as a map (pa
 - That check found and fixed: after a hand edit the page said every page was "not tagged yet" with Continue (a save now marks the pages as offered); nothing said a save was running; an empty own text gave no way in.
 - During the check the accept started a tagging batch with the real Claude Code agent before the app was stopped. It changed no page; its token use was not measured.
 
+## Fixed after the whole-branch review
+
+A fresh reviewer read the branch; it found nothing critical and eight things worth fixing, all fixed with a test each:
+
+- A text could be saved that means something else than it reads. Now refused with a hint: names that are not plain words (`a source, target and note` without articles, a kind called `Big-Thing!`), values joined by "and", a field or a relation said twice for one kind, and "It …" after a sentence about another kind.
+- A save names the module's version the edit started from; main refuses when the module changed meanwhile (an accepted proposal, a colleague's edit), and the page says "The ontology changed while you were editing" with Load the new text.
+- In a shared brain, a hand edit of the own module that loses a sync clash is kept as a note source (`sources/notes/…-local.md`), like a hand edit of a page; before, the server's side won without a word.
+- Tag pages is not offered on a brain without kinds of its own, and asking for tagging that would tag nothing is refused with a sentence and not counted in telemetry.
+- Taking back an edit that leaves a module marks the pages as offered, like the save itself, so the tab does not ask to tag every page.
+- The Ontology view stays mounted (hidden) once opened, so an unsaved text survives opening a page it names.
+- A module edited as its file is checked like the sentences, so "n pages will stop fitting" is asked there too.
+- The editor goes to a kind's line when the kind is chosen, not again on every key.
+
 ## Never run for real
 
 - Take back of an edit in the app (the offer was seen; the logic is tested).
 - Tag pages with a real agent, and "All pages".
 - A module the sentences cannot say, edited as the file in the app (tested only).
+- Everything fixed after the review: tested, not seen in the app.
 - A shared brain, a member's computer, Windows, OpenCode.
 
 ## Known gaps
@@ -45,3 +59,6 @@ The owner found the Ontology tab unclear: three sets of kinds drawn as a map (pa
 - The first-time line still says Shellie proposes once the brain has 20 pages, also on a brain that already has them and waits for its first pass.
 - Renaming a kind in the text is a new kind to Shellie: pages of the old kind are not carried over.
 - The text is in the editor's fixed-width font.
+- "The pages that don't fit" leaves out pages written after the ontology last changed (the back-fill's rule); when those are the only ones, the ask is refused with a sentence.
+- A member's computer of a shared brain may save and ask for tagging, as it may accept today.
+- Left from the review as small things: a check that fails says nothing until the next key; a line starting with `#` is dropped on save; a description that starts with "It" sends the module to the file view; the save question and the Tag choices do not take the focus; the kind list's counts have no information icon of their own (the right column's has); a failed commit leaves the module staged; saving the file view rewrites it without a person's comments; + New kind does not scroll to the new block; after a save the old text shows for a moment; `checkDraft` reads the pages twice.

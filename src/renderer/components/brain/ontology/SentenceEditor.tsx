@@ -13,7 +13,7 @@ export function SentenceEditor({
   onChange,
   readOnly = false,
   problems,
-  revealLine,
+  reveal,
   label,
   language = 'plaintext',
 }: {
@@ -21,8 +21,8 @@ export function SentenceEditor({
   onChange?: (text: string) => void;
   readOnly?: boolean;
   problems: SentenceProblem[];
-  /** A line to bring into view when it changes. */
-  revealLine?: number;
+  /** A line to bring into view, once for each new object: the same one is not carried out again as the text changes. */
+  reveal?: { line: number };
   label: string;
   language?: 'plaintext' | 'yaml';
 }) {
@@ -106,9 +106,9 @@ export function SentenceEditor({
     );
   }, [m, problems]);
   useEffect(() => {
-    if (revealLine !== undefined)
-      editor.current?.revealLineInCenter(revealLine);
-  }, [m, revealLine]);
+    if (reveal && reveal.line > 0)
+      editor.current?.revealLineInCenter(reveal.line);
+  }, [m, reveal]);
 
   return (
     <div className="ontology-editor">

@@ -1369,6 +1369,30 @@ describe('BrainScreen Ontology', () => {
     expect(names(a)).toContain('brain:ontology:map');
   });
 
+  it('keeps an unsaved ontology text while another view is looked at', async () => {
+    setup(brainView({ templatesVersion: 18 }), {
+      'brain:ontology:map': () => ontologySample(),
+      'brain:ontology:text': () => ({
+        own: 'A gap is a page.',
+        ownFile: 'ontology/sample.yaml',
+        builtIn: '',
+        yaml: 'module: sample\nversion: 1\n',
+        sayable: true,
+        version: 1,
+      }),
+      'brain:ontology:check': () => ({ map: ontologySample(), stopFitting: 0 }),
+    });
+    render(<BrainScreen brainId="b1" />);
+    await userEvent.click(await screen.findByRole('tab', { name: 'Ontology' }));
+    const box = await screen.findByLabelText('This brain’s own ontology');
+    fireEvent.change(box, { target: { value: 'A gap is a page.\n  A hole.' } });
+    await userEvent.click(screen.getByRole('tab', { name: 'History' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Ontology' }));
+    expect(
+      await screen.findByLabelText('This brain’s own ontology'),
+    ).toHaveValue('A gap is a page.\n  A hole.');
+  });
+
   it('marks the Ontology tab while a proposal waits, from the status and not the map', async () => {
     const a = setup(brainView({ templatesVersion: 18 }), {
       'brain:ontology:status': () => ({

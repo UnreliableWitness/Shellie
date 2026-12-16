@@ -357,6 +357,13 @@ const HINT_COUNT =
 const HINT_QUESTION =
   'End a question with what it counts: "Counts each … that is … nothing." or "Counts each … that nothing is …."';
 
+const HINT_VALUES =
+  'Separate the values with commas and "or": "It must have a status: draft, agreed or live."';
+const HINT_NAME =
+  'A name is plain words: letters, digits, spaces, "-" and "_".';
+/** Whether words can be a name: anything else would be kept as typed and read as something it is not. */
+const plainWords = (words: string) => /^[a-z0-9][a-z0-9 _-]*$/i.test(words);
+
 type Said = {
   name: string;
   line: number;
@@ -424,6 +431,8 @@ export function fromSentences(
   const questions: NonNullable<OntologyModule['questions']> = [];
   let block: string | null = null;
   let mayDescribe = false;
+  // The fields said in the block so far, with the line each was said on.
+  let saidFields = new Map<string, number>();
 
   const targets = (
     l: { n: number; text: string },
@@ -460,6 +469,11 @@ export function fromSentences(
       const words = (page ?? fact)![1].toLowerCase();
       const name = wordsName(words);
       block = null;
+      saidFields = new Map();
+      if (!plainWords(words)) {
+        bad(l, HINT_NAME);
+        continue;
+      }
       if (RESERVED.includes(words)) {
         bad(
           l,
@@ -569,11 +583,30 @@ export function fromSentences(
         /,\s*(?=(?:a|an|the)\s)|\s+and\s+(?=(?:a|an|the)\s)/i,
       );
       const fields = items.map((i) => /^(?:a|an|the)\s+(.+)$/i.exec(i.trim()));
-      if (fields.some((f) => f === null) || (values && fields.length !== 1)) {
+      if (
+        fields.some((f) => f === null || !plainWords(f[1])) ||
+        (values && fields.length !== 1)
+      ) {
         bad(l, HINT_HAVE);
         continue;
       }
+      if (values?.some((v) => /\sand\s/i.test(v))) {
+        bad(l, HINT_VALUES);
+        continue;
+      }
+      const again = fields
+        .map((f) => wordsName(f![1].toLowerCase()))
+        .find((n) => saidFields.has(n));
+      if (again !== undefined) {
+        bad(
+          l,
+          `"${nameWords(again)}" is already said on line ${saidFields.get(again)}; say each thing once.`,
+        );
+        continue;
+      }
       t.fields ??= {};
+      for (const f of fields)
+        saidFields.set(wordsName(f![1].toLowerCase()), l.n);
       for (const f of fields)
         t.fields[wordsName(f![1].toLowerCase())] = {
           ...(required ? { required: true } : {}),
@@ -620,6 +653,8 @@ export function fromSentences(
       }
       if (phrase !== null && phrase.trim() !== '') {
         const to = targets(l, tail);
+        // A sentence about another kind ends the block: a later "It" would be read as that kind.
+        if (!isIt) block = null;
         if (to !== null)
           said.push({
             name: phraseName(phrase.trim().toLowerCase()),
@@ -690,6 +725,20 @@ export function fromSentences(
 
     const first = all.find((s) => s.word !== null) ?? all[0];
     let clash = false;
+    // One kind says a relation once: two lines could ask for it and not ask for it.
+    const saidBy = new Map<string, number>();
+    for (const s of all) {
+      if (s.kind === null) continue;
+      const before = saidBy.get(s.kind);
+      if (before === undefined) saidBy.set(s.kind, s.line);
+      else {
+        clash = true;
+        bad(
+          lineOf(s.line),
+          `"${phrase}" is already said for ${nameWords(s.kind)} on line ${before}; say each thing once.`,
+        );
+      }
+    }
     for (const s of all) {
       if (s === first) continue;
       const differs =

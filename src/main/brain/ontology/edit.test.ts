@@ -195,6 +195,64 @@ describe('saveOntologyText', () => {
     expect(parse(await read(OWN))).toMatchObject({ version: 2, types: {} });
   });
 
+  it('refuses a save made against an older version of the module', async () => {
+    await saveOntologyText(dir, git, 'Acme Corp', TEXT, NOW, 0);
+    await expect(
+      saveOntologyText(
+        dir,
+        git,
+        'Acme Corp',
+        `${TEXT}\nIt may have a note.`,
+        NOW,
+        0,
+      ),
+    ).rejects.toThrow('The ontology changed since you started editing.');
+    expect(parse(await read(OWN)).version).toBe(1);
+    await saveOntologyText(
+      dir,
+      git,
+      'Acme Corp',
+      `${TEXT}\nIt may have a note.`,
+      NOW,
+      1,
+    );
+    expect(parse(await read(OWN)).version).toBe(2);
+  });
+
+  it('after taking back an edit that leaves a module, nothing waits to be tagged', async () => {
+    await saveOntologyText(dir, git, 'Acme Corp', TEXT, NOW);
+    await saveOntologyText(
+      dir,
+      git,
+      'Acme Corp',
+      `${TEXT}\nIt may have a note.`,
+      NOW,
+    );
+    expect(await takeBackOntology(git, dir, NOW)).toMatchObject({ ok: true });
+    expect(parse(await read(OWN)).version).toBe(1);
+    expect((await readRecord(dir)).offered.sort()).toEqual(
+      (await wikiPages(dir)).sort(),
+    );
+  });
+
+  it('checks a module edited as its file the same way', async () => {
+    const yaml = (extra: string) =>
+      `module: acme-corp\nversion: 1\ntypes:\n  mapping:\n    kind: page\n    description: ''\n    file: mapping-*\n${extra}`;
+    const r = await checkDraft(
+      dir,
+      'Acme Corp',
+      yaml('    fields:\n      source: { required: true }\n'),
+      STATE,
+      true,
+    );
+    if (!('map' in r)) throw new Error('problems');
+    expect(r.stopFitting).toBe(2);
+    const bad = await checkDraft(dir, 'Acme Corp', 'types: [', STATE, true);
+    expect('problems' in bad && bad.problems[0].hint).toBe(
+      'The file is not valid YAML.',
+    );
+  });
+
   it('is a person’s commit, shown in History and taken back like an accept', async () => {
     expect(isPersonFree(ONTOLOGY_EDITED_MESSAGE)).toBe(false);
     expect(isPersonFree('Brain: ontology record')).toBe(true);

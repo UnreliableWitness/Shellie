@@ -355,6 +355,50 @@ describe('fromSentences', () => {
       expect(problemsOf(`A ${w} is a page.`)[0].hint).toContain(w);
   });
 
+  it('refuses a text that would mean something else than it reads', () => {
+    // Names without their article would become one odd name.
+    expect(
+      problemsOf(
+        'A mapping is a page.\nIt must have a source, target and note.',
+      ),
+    ).toHaveLength(1);
+    // Values are separated by commas and "or".
+    expect(
+      problemsOf(
+        'A mapping is a page.\nIt must have a status: draft, agreed and live.',
+      )[0].hint,
+    ).toContain('"or"');
+    // A kind's name is plain words.
+    expect(problemsOf('A source, target is a page.')).toHaveLength(1);
+    expect(problemsOf('A Big-Thing! is a page.')).toHaveLength(1);
+    // A field said twice, and a relation said twice under one kind.
+    const twice = problemsOf(
+      'A mapping is a page.\nIt must have a source.\nIt may have a source.',
+    );
+    expect(twice.map((p) => p.line)).toEqual([3]);
+    expect(twice[0].hint).toContain('line 2');
+    const counted = problemsOf(
+      [
+        'A mapping is a page.',
+        'A policy is a page.',
+        'It follows exactly one mapping.',
+        'It follows at most one mapping.',
+      ].join('\n'),
+    );
+    expect(counted.map((p) => p.line)).toEqual([4]);
+    expect(counted[0].hint).toContain('line 3');
+    // After a sentence about another kind, "It" is about nothing.
+    const after = problemsOf(
+      [
+        'A mapping is a page.',
+        'A policy is a page.',
+        'A mapping follows any number of policies.',
+        'It must have a target.',
+      ].join('\n'),
+    );
+    expect(after.map((p) => p.line)).toEqual([4]);
+  });
+
   it('collects every problem', () => {
     expect(
       problemsOf(

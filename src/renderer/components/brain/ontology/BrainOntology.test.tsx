@@ -89,6 +89,18 @@ const withProposal = (): OntologyMap => {
   return m;
 };
 
+/** The sample with kinds of its own whose pages were all offered: nothing waits, tagging can be asked for. */
+const tagged = (): OntologyMap => ({
+  ...sample(),
+  backfill: {
+    running: false,
+    waitingUntil: null,
+    offered: 21,
+    total: 21,
+    unsure: [],
+  },
+});
+
 afterEach(() => vi.unstubAllGlobals());
 
 describe('BrainOntology', () => {
@@ -214,7 +226,7 @@ describe('BrainOntology', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     await type('A gap is a page.\nIt sometimes.');
     expect(called(fake, 'brain:ontology:check')).toEqual([
-      ['b1', 'A gap is a page.\nIt sometimes.'],
+      ['b1', 'A gap is a page.\nIt sometimes.', false],
     ]);
     expect(
       screen.getByRole('button', { name: 'Line 2: Say how many.' }),
@@ -242,7 +254,7 @@ describe('BrainOntology', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(called(fake, 'brain:ontology:save')).toEqual([
-        ['b1', 'A mapping is a page.', false],
+        ['b1', 'A mapping is a page.', false, 2],
       ]),
     );
     expect(await screen.findByText('Saved')).toBeInTheDocument();
@@ -278,7 +290,7 @@ describe('BrainOntology', () => {
   });
 
   it('offers tagging of the pages that do not fit, or all, where this computer keeps the brain', async () => {
-    const { fake } = setup();
+    const { fake } = setup(tagged());
     await ownBox();
     await userEvent.click(
       within(steps()).getByRole('button', { name: 'Tag pages' }),
@@ -302,7 +314,7 @@ describe('BrainOntology', () => {
   });
 
   it('offers no tagging where another computer keeps the brain', async () => {
-    const m = sample();
+    const m = tagged();
     m.keptHere = false;
     m.keeper = 'Ann';
     setup(m);
@@ -344,13 +356,59 @@ describe('BrainOntology', () => {
     fireEvent.change(file, {
       target: { value: 'module: erp-sync\nversion: 3\n' },
     });
+    await act(() => new Promise((r) => setTimeout(r, 450)));
+    // The file is checked like the sentences, so the question before a save that unfits pages is asked here too.
+    expect(called(fake, 'brain:ontology:check')).toEqual([
+      ['b1', 'module: erp-sync\nversion: 3\n', true],
+    ]);
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(called(fake, 'brain:ontology:save')).toEqual([
-        ['b1', 'module: erp-sync\nversion: 3\n', true],
+        ['b1', 'module: erp-sync\nversion: 3\n', true, 2],
       ]),
     );
-    expect(called(fake, 'brain:ontology:check')).toEqual([]);
+  });
+
+  it('offers no tagging on a brain with only the built-in kinds', async () => {
+    setup();
+    await ownBox();
+    expect(
+      within(steps()).queryByRole('button', { name: 'Tag pages' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('says so when the ontology changes under a draft, and keeps the draft', async () => {
+    let own = sampleText().own;
+    const first = own;
+    const { fake } = setup(
+      sample(),
+      {},
+      {
+        'brain:ontology:text': () =>
+          sampleText({ own, version: own === first ? 2 : 3 }),
+        'brain:ontology:save': () => {
+          throw new Error('The ontology changed since you started editing.');
+        },
+      },
+    );
+    await type('A mapping is a page.');
+    own = 'A gap is a page.';
+    act(() => fake.emit('brain:changed', { brainId: 'b1' }));
+    expect(
+      await screen.findByText(/The ontology changed while you were editing\./),
+    ).toBeInTheDocument();
+    expect(await ownBox()).toHaveValue('A mapping is a page.');
+    // A save still names the version the draft started from, so main refuses it.
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(called(fake, 'brain:ontology:save')).toEqual([
+        ['b1', 'A mapping is a page.', false, 2],
+      ]),
+    );
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Load the new text' }),
+    );
+    expect(await ownBox()).toHaveValue('A gap is a page.');
   });
 
   it('shows a proposal as text with Keep and Drop, and accepts the choices', async () => {

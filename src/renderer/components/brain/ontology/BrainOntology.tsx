@@ -109,6 +109,12 @@ export function BrainOntology({
   const [question, setQuestion] = useState<number | null>(null);
   // The text as edited and not saved yet; null while it is the saved text.
   const [draft, setDraft] = useState<string | null>(null);
+  // What the draft started from: the saved text then and its version, which Save names.
+  const [base, setBase] = useState<{ text: string; version: number } | null>(
+    null,
+  );
+  // The line the editor is asked to show: set when a kind is chosen, not while typing.
+  const [reveal, setReveal] = useState<{ line: number } | undefined>();
   const [checked, setChecked] = useState<{ of: string; got: Checked } | null>(
     null,
   );
@@ -158,6 +164,21 @@ export function BrainOntology({
     if (kind) setSelected(kind);
   }, [kind]);
 
+  // Opened on a kind (from Health): its text is shown once there is text to show.
+  useEffect(() => {
+    if (!text || !saved || reveal || selected === null) return;
+    const k = saved.kinds.find((x) => x.name === selected);
+    if (!k || k.proposed || (!text.sayable && text.yaml !== '')) return;
+    const inOwn = lineOf(text.own, k.sentences);
+    const next = inOwn > 0 || k.own ? 'own' : 'builtIn';
+    setTab(next);
+    setReveal({
+      line: next === 'own' ? inOwn : lineOf(text.builtIn, k.sentences),
+    });
+    // Once per kind the page was opened on; choosing a kind in the list sets its own.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text === null, saved === null, selected]);
+
   // The file is edited as it is when it holds something the sentences cannot say.
   const asYaml = !!text && !text.sayable && text.yaml !== '';
   const original = text ? (asYaml ? text.yaml : text.own) : '';
@@ -166,11 +187,11 @@ export function BrainOntology({
 
   // Shellie checks a draft once the text has been left alone for a moment; a later draft's answer wins.
   useEffect(() => {
-    if (!dirty || asYaml) return;
+    if (!dirty) return;
     let live = true;
     const timer = setTimeout(() => {
       api()
-        .invoke('brain:ontology:check', brainId, value)
+        .invoke('brain:ontology:check', brainId, value, asYaml)
         .then(
           (got) => live && setChecked({ of: value, got }),
           () => undefined,
@@ -187,6 +208,8 @@ export function BrainOntology({
   // The brain as the draft would make it, while there is one Shellie could read.
   const draftMap = check && 'map' in check ? check.map : null;
   const map = draftMap ?? saved;
+  // The saved text changed (a colleague's edit, an accepted proposal) while this draft was being written.
+  const moved = dirty && base !== null && base.text !== original;
 
   const review = !!map && map.proposal !== null && map.proposalInvalid === null;
   const decisions = useMemo(() => {
@@ -241,14 +264,15 @@ export function BrainOntology({
     trackBrain('ontology-kind');
     setSelected(name);
     const k = map.kinds.find((x) => x.name === name);
-    if (k && !k.proposed && text && !asYaml)
-      setTab(lineOf(value, k.sentences) > 0 || k.own ? 'own' : 'builtIn');
+    if (!k || k.proposed || !text || asYaml) return;
+    const inOwn = lineOf(value, k.sentences);
+    const next = inOwn > 0 || k.own ? 'own' : 'builtIn';
+    setTab(next);
+    setShowFile(false);
+    setReveal({
+      line: next === 'own' ? inOwn : lineOf(text.builtIn, k.sentences),
+    });
   };
-  const revealLine =
-    chosenKind && !chosenKind.proposed && text && !asYaml
-      ? lineOf(tab === 'own' ? value : text.builtIn, chosenKind.sentences) ||
-        undefined
-      : undefined;
 
   /** One call: a refusal is said in place at `where`; the data is read again whatever happened. */
   const act = async (where: Problem['at'], call: () => Promise<void>) => {
@@ -353,9 +377,8 @@ export function BrainOntology({
   };
 
   const stopFitting = check && 'map' in check ? check.stopFitting : 0;
-  // Sentences wait for Shellie's check of them; the file itself is checked on saving.
-  const canSave =
-    dirty && !busy && !review && (asYaml || (check !== null && 'map' in check));
+  // The text waits for Shellie's check of it: a save names how many pages it would stop fitting.
+  const canSave = dirty && !busy && !review && check !== null && 'map' in check;
   const save = (sure: boolean) => {
     if (!canSave) return;
     if (stopFitting > 0 && !sure) {
@@ -368,7 +391,13 @@ export function BrainOntology({
     setSaving(true);
     return act('save', async () => {
       try {
-        await api().invoke('brain:ontology:save', brainId, value, asYaml);
+        await api().invoke(
+          'brain:ontology:save',
+          brainId,
+          value,
+          asYaml,
+          base?.version ?? text?.version ?? 0,
+        );
       } finally {
         setSaving(false);
       }
@@ -382,7 +411,15 @@ export function BrainOntology({
     setSavedNote(false);
     setConfirm(false);
     setProblem((p) => (p?.at === 'save' ? null : p));
+    if (draft === null && text)
+      setBase({ text: original, version: text.version });
     setDraft(next === original ? null : next);
+  };
+  const loadNew = () => {
+    setDraft(null);
+    setChecked(null);
+    setConfirm(false);
+    setProblem((p) => (p?.at === 'save' ? null : p));
   };
 
   // Never proposed and nothing of its own: the first proposal is still to come.
@@ -430,8 +467,15 @@ export function BrainOntology({
               : unfit > 0
                 ? 'Nothing is being tagged'
                 : 'Nothing to tag';
+  // Tagging is against the brain's own kinds: without any (no back-fill state) there is nothing to tag.
   const canTag =
-    map.keptHere && !tagging && !waiting && !review && !dirty && total > 0;
+    map.keptHere &&
+    backfill !== null &&
+    !tagging &&
+    !waiting &&
+    !review &&
+    !dirty &&
+    total > 0;
   const tagAction = (
     <>
       {map.keptHere && (waiting || untagged > 0) && (
@@ -800,6 +844,21 @@ export function BrainOntology({
                   edited as it is.
                 </p>
               )}
+              {moved && (
+                <div role="status" className="brain-ontology-note small">
+                  <span>
+                    The ontology changed while you were editing. Your text is
+                    kept here; saving it is refused so the change is not lost.
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={loadNew}
+                  >
+                    Load the new text
+                  </button>
+                </div>
+              )}
               {review && !fileShown && tab === 'own' && (
                 <p className="brain-ontology-note muted small">
                   Accept or dismiss the proposal to edit.
@@ -828,7 +887,7 @@ export function BrainOntology({
                   onChange={edit}
                   readOnly={review}
                   problems={problems}
-                  revealLine={revealLine}
+                  reveal={reveal}
                   label="This brain’s own ontology"
                 />
               ) : (
@@ -837,7 +896,7 @@ export function BrainOntology({
                   value={text.builtIn}
                   readOnly
                   problems={NO_PROBLEMS}
-                  revealLine={revealLine}
+                  reveal={reveal}
                   label="The built-in ontology"
                 />
               )}

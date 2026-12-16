@@ -223,13 +223,15 @@ export function createOntologyPass(d: {
   /**
    * Tagging a person asked for after editing the ontology: `all` offers every page again, `unfit` only the pages the
    * check has a finding on (every other page is marked offered, so the back-fill's own selection leaves it out).
+   * Gives how many pages that is; with none, nothing is recorded or queued.
    */
   const queueTagging = async (
     id: string,
     which: 'unfit' | 'all',
-  ): Promise<void> => {
+  ): Promise<number> => {
     const b = d.brains.get(id);
-    if (!b || b.archived || !(await hasOwnModule(b.path))) return;
+    if (!b || b.archived || !(await hasOwnModule(b.path))) return 0;
+    const all = await wikiPages(b.path);
     let offered: string[] = [];
     if (which === 'unfit') {
       const { ontology, problems } = await loadOntology(b.path);
@@ -237,10 +239,14 @@ export function createOntologyPass(d: {
       const bad = new Set(
         validateOntology(ontology, problems, pages).issues.map((i) => i.page),
       );
-      const all = await wikiPages(b.path);
-      if (!all.some((p) => bad.has(p))) return;
       offered = all.filter((p) => !bad.has(p));
     }
+    // As the back-fill selects: a page written after the ontology last changed followed it already.
+    const record = await readRecord(b.path);
+    const added = await pagesAddedSince(d.git, b.path, record.acceptedAt);
+    const given = new Set(offered);
+    const left = all.filter((p) => !given.has(p) && !added.has(p)).length;
+    if (left === 0) return 0;
     await saveRecord(d.git, b.path, (r) => ({
       ...r,
       offered,
@@ -250,6 +256,7 @@ export function createOntologyPass(d: {
       backfill: true,
     }));
     if (runsHere(b)) await next(b);
+    return left;
   };
 
   /**

@@ -84,6 +84,24 @@ export async function ontologyTextOf(
   };
 }
 
+/** A module typed as its file, or the one sentence that says why it is not one. */
+function moduleOfYaml(yaml: string, name: string): OntologyModule | string {
+  let raw: unknown;
+  try {
+    raw = parse(yaml);
+  } catch {
+    return 'The file is not valid YAML.';
+  }
+  const parsed = ModuleSchema.safeParse(raw);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    return `The module has the wrong shape${issue.path.length > 0 ? ` at ${issue.path.join('.')}` : ''}.`;
+  }
+  if (parsed.data.module !== name)
+    return `The module must be called "${name}".`;
+  return parsed.data;
+}
+
 /** The pages that have a finding. */
 const unfit = (issues: { page: string }[]) =>
   new Set(issues.map((i) => i.page).filter((p) => p.startsWith('wiki/')));
@@ -97,18 +115,28 @@ export async function checkDraft(
   brainName: string,
   text: string,
   state: MapState,
+  /** The text is the module's file, not sentences. */
+  asYaml = false,
 ): Promise<
   { problems: SentenceProblem[] } | { map: OntologyMap; stopFitting: number }
 > {
   const name = ownModuleName(brainName);
   const ownFile = fileOf(name);
   const others = await otherModules(dir, ownFile);
-  const read = fromSentences(
-    text,
-    name,
-    1,
-    ontologyOf(others.modules.map((m) => m.module)),
-  );
+  let read: { module: OntologyModule } | { problems: SentenceProblem[] };
+  if (asYaml) {
+    const m = moduleOfYaml(text, name);
+    read =
+      typeof m === 'string'
+        ? { problems: [{ line: 1, text: '', hint: m }] }
+        : { module: m };
+  } else
+    read = fromSentences(
+      text,
+      name,
+      1,
+      ontologyOf(others.modules.map((m) => m.module)),
+    );
   if ('problems' in read) return read;
   const draft = buildOntology(
     [...others.modules, { file: ownFile, module: read.module }],
@@ -143,6 +171,8 @@ function writeModule(
     name: string,
   ) => Promise<OntologyModule>,
   now: Date,
+  /** The module's version the edit started from; a module changed since is not overwritten. */
+  base?: number,
 ): Promise<void> {
   return withBrainGit(dir, async () => {
     if ((await readProposal(dir)).status !== 'none')
@@ -167,6 +197,10 @@ function writeModule(
       const m = await readModule(dir, file);
       if ('module' in m) existing = m.module;
     }
+    if (base !== undefined && (existing?.version ?? 0) !== base)
+      throw new Error(
+        'The ontology changed since you started editing. Undo changes to see it as it is now, then make your edit again.',
+      );
     const made = await make(existing, name);
     const module = { ...made, version: (existing?.version ?? 0) + 1 };
     if (
@@ -224,6 +258,7 @@ export function saveOntologyText(
   brainName: string,
   text: string,
   now: Date,
+  base?: number,
 ): Promise<void> {
   return writeModule(
     dir,
@@ -244,6 +279,7 @@ export function saveOntologyText(
       return read.module;
     },
     now,
+    base,
   );
 }
 
@@ -254,29 +290,18 @@ export function saveOntologyYaml(
   brainName: string,
   yaml: string,
   now: Date,
+  base?: number,
 ): Promise<void> {
   return writeModule(
     dir,
     git,
     brainName,
     async (_existing, name) => {
-      let raw: unknown;
-      try {
-        raw = parse(yaml);
-      } catch {
-        throw new Error('The file is not valid YAML.');
-      }
-      const parsed = ModuleSchema.safeParse(raw);
-      if (!parsed.success) {
-        const issue = parsed.error.issues[0];
-        throw new Error(
-          `The module has the wrong shape${issue.path.length > 0 ? ` at ${issue.path.join('.')}` : ''}.`,
-        );
-      }
-      if (parsed.data.module !== name)
-        throw new Error(`The module must be called "${name}".`);
-      return parsed.data;
+      const m = moduleOfYaml(yaml, name);
+      if (typeof m === 'string') throw new Error(m);
+      return m;
     },
     now,
+    base,
   );
 }

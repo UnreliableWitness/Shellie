@@ -156,6 +156,11 @@ export function BrainScreen({
   const ontologyMap = useOntologyMap(brainId, view === 'ontology');
   // The page a Health finding sent the Ontology view to: it opens on the kind that page does not fit.
   const [ontologyPage, setOntologyPage] = useState<string | undefined>();
+  // Once opened, the Ontology view stays (hidden) while other views are looked at: a text being edited there is
+  // not lost by opening a page it names. Another brain starts closed.
+  const [ontologyOpened, setOntologyOpened] = useState<string | null>(null);
+  if (view === 'ontology' && ontologyOpened !== brainId)
+    setOntologyOpened(brainId);
   const ontologyStatus = useOntologyStatus(
     brainId,
     !!brain && ontologyReady(brain),
@@ -674,9 +679,13 @@ export function BrainScreen({
             />
           </div>
         )}
-        {view === 'ontology' && (
-          <div className="brain-view brain-view-ontology">
+        {(view === 'ontology' || ontologyOpened === brain.id) && (
+          <div
+            className="brain-view brain-view-ontology"
+            hidden={view !== 'ontology'}
+          >
             <BrainOntology
+              key={brain.id}
               brainId={brain.id}
               jobs={brain.jobs}
               templatesVersion={brain.templatesVersion}
