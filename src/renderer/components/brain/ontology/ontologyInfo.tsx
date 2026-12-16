@@ -9,7 +9,9 @@ import { nameWords } from '../../../../shared/ontologySentences';
 export const ONTOLOGY_HELP =
   'The ontology says which kinds of pages and facts this brain holds and how they connect. The agents follow it when they write, and Shellie checks every page against it. You read and change it here as plain sentences; Shellie keeps it for the agents as a file in the brain.';
 export const DESCRIBE_HELP =
-  'You write, in the sentences Shellie knows, which kinds this brain has, what each must or may have, and how they connect. Built-in kinds come with every brain and cannot be changed here. Nothing changes in the brain until you save.';
+  'You write, in the sentences Shellie knows, which kinds this brain has, what each must or may have, and how they connect. Built-in kinds come with every brain and cannot be changed here, but you can add to one: “A … must also have a ….” Nothing changes in the brain until you save.';
+export const ADD_HELP =
+  'A built-in kind keeps everything it has; your own text can ask more of it, for this brain only. The sentence is written in your text, where you change it to what you need. Pages of the kind that lack it then stop fitting until they are tagged.';
 export const CHECK_HELP =
   'Shellie compares every page with the sentences, without AI, so it is instant and costs nothing. A page does not fit when it lacks something a sentence says it must have, or names something that does not exist. The count is pages, each counted once.';
 export const TAG_HELP =
@@ -33,8 +35,10 @@ export const kindWords = (name: string) => nameWords(name);
 /** How a kind is marked in the list. */
 export function kindTag(k: OntologyKind): string {
   if (k.proposed) return 'proposed';
-  if (k.kind === 'record') return k.own ? 'yours, a fact' : 'fact in a page';
-  return k.own ? 'yours' : 'built in';
+  const added = k.extended ? ', added to' : '';
+  if (k.kind === 'record')
+    return k.own ? 'yours, a fact' : `fact in a page${added}`;
+  return k.own ? 'yours' : `built in${added}`;
 }
 
 /** The pages with at least one thing that does not fit, each once. */

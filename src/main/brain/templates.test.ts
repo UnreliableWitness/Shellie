@@ -34,7 +34,7 @@ const KINDS = [
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(18);
+    expect(TEMPLATES_VERSION).toBe(19);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(ONTOLOGY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(WRITE_TEMPLATES);
@@ -544,5 +544,17 @@ describe('templates v18: the /ontology skill', () => {
       brainOpencodePermission().edit['brain/ontology-proposal.json'],
     ).toBeUndefined();
     expect(content('SCHEMA.md')).toContain('`brain/ontology.json`');
+  });
+});
+
+describe('templates v19: a module may add to a kind of another module', () => {
+  it('tells the agent in the schema to read `extend` as part of the kind', () => {
+    const ontology = content('SCHEMA.md')
+      .split('\n## Ontology\n')[1]
+      .split('\n## ')[0];
+    expect(ontology).toContain('`extend:`');
+    expect(ontology).toContain(
+      'what it lists there counts for that type as if the type declared it',
+    );
   });
 });

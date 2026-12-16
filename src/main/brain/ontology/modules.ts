@@ -197,6 +197,69 @@ export function buildOntology(
           detail: `The "incoming" of "${t.name}" names "${n}", which is not a relation.`,
         });
   }
+  // What a module adds to a kind of another one, once every kind and relation is in. Only additions: what cannot be
+  // added is a problem of the adding file, and the kind keeps what it had.
+  for (const { file, module: m } of modules) {
+    if (!ontology.modules.some((x) => x.file === file)) continue;
+    const problem = (detail: string) => problems.push({ file, detail });
+    const isRelation = (n: string) => Object.hasOwn(ontology.relations, n);
+    for (const [tName, e] of Object.entries(m.extend ?? {})) {
+      const t = Object.hasOwn(ontology.types, tName)
+        ? ontology.types[tName]
+        : undefined;
+      if (t === undefined) {
+        problem(`The "extend" names the unknown type "${tName}".`);
+        continue;
+      }
+      if (t.module === m.module) {
+        problem(
+          `"${tName}" is described in this module; add to it there, not under "extend".`,
+        );
+        continue;
+      }
+      const fields = { ...t.fields };
+      const added = new Set<string>();
+      for (const [f, spec] of Object.entries(e.fields ?? {})) {
+        if (Object.hasOwn(fields, f))
+          problem(
+            `"${tName}" already has the field "${f}"; an "extend" only adds.`,
+          );
+        else if ((OWNED_KEYS as readonly string[]).includes(f))
+          problem(
+            `The field "${f}" added to "${tName}" is a key Shellie owns.`,
+          );
+        else {
+          fields[f] = spec;
+          added.add(f);
+        }
+      }
+      const required = [...(t.required ?? [])];
+      const had = required.length + (t.incoming ?? []).length;
+      for (const n of e.required ?? [])
+        if (!isRelation(n) && !added.has(n))
+          problem(
+            `The "extend" of "${tName}" asks for "${n}", which is neither a field it adds nor a relation.`,
+          );
+        else if (!required.includes(n)) required.push(n);
+      const incoming = [...(t.incoming ?? [])];
+      for (const n of e.incoming ?? [])
+        if (!isRelation(n))
+          problem(
+            `The "extend" of "${tName}" names "${n}" as incoming, which is not a relation.`,
+          );
+        else if (!incoming.includes(n)) incoming.push(n);
+      // Nothing could be added: the kind is as it was, and is not marked.
+      if (added.size === 0 && required.length + incoming.length === had)
+        continue;
+      ontology.types[tName] = {
+        ...t,
+        ...(Object.keys(fields).length > 0 ? { fields } : {}),
+        ...(required.length > 0 ? { required } : {}),
+        ...(incoming.length > 0 ? { incoming } : {}),
+        extendedBy: [...(t.extendedBy ?? []), m.module],
+      };
+    }
+  }
   return { ontology, problems };
 }
 

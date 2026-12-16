@@ -508,3 +508,119 @@ describe('what the sentences cannot say', () => {
     expect(unsayable(mod({ types: { a: page } }))).toBe(true);
   });
 });
+
+describe('adding to a kind another module describes', () => {
+  const extended = mod({
+    types: { mapping: { kind: 'page', description: '' } },
+    relations: {
+      reviewedBy: { from: ['decision'], to: 'text', cardinality: 'one' },
+    },
+    extend: {
+      decision: {
+        fields: {
+          owner: { required: true },
+          note: {},
+          weight: { required: true, values: ['light', 'heavy'] },
+        },
+        required: ['about', 'reviewedBy'],
+        incoming: ['about'],
+      },
+      action: { fields: { due: {} } },
+    },
+  });
+
+  it('writes each addition with the kind as its subject', () => {
+    const t = text(extended);
+    expect(t).toContain('A decision must also have an owner.');
+    expect(t).toContain('A decision must also have a weight: light or heavy.');
+    expect(t).toContain('A decision may also have a note.');
+    expect(t).toContain('A decision is about one or more pages.');
+    expect(t).toContain('A decision is reviewed by exactly one text value.');
+    expect(t).toContain('At least one thing is about a decision.');
+    expect(t).toContain('An action may also have a due.');
+    // The relation of its own is said once, asked for.
+    expect(t.match(/reviewed by/g)).toHaveLength(1);
+  });
+
+  it('reads back what it wrote', () => {
+    expect(moduleOf(text(extended))).toEqual(canonicalModule(extended));
+    expect(toSentences(extended, ontologyOf([extended], CORE)).sayable).toBe(
+      true,
+    );
+  });
+
+  it('reads the example of the design', () => {
+    const m = moduleOf('A decision must also have an owner.');
+    expect(m.extend).toEqual({
+      decision: { fields: { owner: { required: true } } },
+    });
+    expect(m.types).toEqual({});
+  });
+
+  it('refuses what a built-in kind already has, and a kind it does not know', () => {
+    const [a] = problemsOf('An action must also have a status.');
+    expect(a.hint).toContain('already has a status');
+    const [b] = problemsOf('A widget must also have an owner.');
+    expect(b.hint).toContain('no kind "widget"');
+    const [c] = problemsOf(
+      [
+        'A decision must also have an owner.',
+        'A decision may also have an owner.',
+      ].join('\n'),
+    );
+    expect(c.line).toBe(2);
+    expect(c.hint).toContain('line 1');
+  });
+
+  it('sends an addition to a kind of this text to its block', () => {
+    const [p] = problemsOf(
+      ['A mapping is a page.', '', 'A mapping must also have a source.'].join(
+        '\n',
+      ),
+    );
+    expect(p.line).toBe(3);
+    expect(p.hint).toContain('It must have');
+  });
+
+  it('refuses asking twice for what the kind is already asked', () => {
+    const asked = ontologyOf([
+      mod({
+        module: 'core',
+        types: {
+          decision: {
+            kind: 'page',
+            description: '',
+            required: ['about'],
+            incoming: ['about'],
+          },
+        },
+        relations: { about: { from: 'any', to: 'page', cardinality: 'many' } },
+      }),
+    ]);
+    const [a] = problemsOf('A decision is about one or more pages.', asked);
+    expect(a.hint).toContain('already');
+    const [b] = problemsOf('At least one thing is about a decision.', asked);
+    expect(b.hint).toContain('already');
+  });
+
+  it('still reads what points at a kind of this text when the relation has "a" in it', () => {
+    const m = mod({
+      types: {
+        mapping: { kind: 'page', description: '', incoming: ['aPartOf'] },
+      },
+      relations: { aPartOf: { from: ['mapping'], to: ['decision'] } },
+    });
+    expect(text(m)).toContain('At least one thing is a part of it.');
+    expect(moduleOf(text(m))).toEqual(canonicalModule(m));
+  });
+
+  it('still refuses a built-in relation from a kind it does not start at', () => {
+    const [p] = problemsOf('A meeting is decided in exactly one meeting.');
+    expect(p.hint).toContain('is built in');
+  });
+
+  it('leaves the other module out of what it says for itself', () => {
+    // The built-in text is the built-in module: an addition is said in the text that makes it.
+    expect(text(core, ontologyOf([core]))).not.toContain('also');
+  });
+});

@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ontologyReady, type BrainJob } from '../../../../shared/brain';
 import { FIRST_AT } from '../../../../shared/brainOntology';
-import type { OntologyMap } from '../../../../shared/brainOntologyMap';
+import type {
+  OntologyKind,
+  OntologyMap,
+} from '../../../../shared/brainOntologyMap';
 import { errorMessage } from '../../../../shared/errors';
 import type { SentenceProblem } from '../../../../shared/ontologySentences';
 import { plural } from '../../../../shared/text';
@@ -15,6 +18,7 @@ import {
   answerWords,
   CAP_PAUSE,
   firstDecision,
+  kindWords,
   fitQuestions,
   MAX_QUESTIONS,
   ONTOLOGY_HELP,
@@ -50,6 +54,24 @@ const NO_PROBLEMS: SentenceProblem[] = [];
 function lineOf(text: string, sentences: string): number {
   const first = sentences.split('\n')[0];
   return first ? text.split('\n').indexOf(first) + 1 : 0;
+}
+
+/** The line (from 1) of the kind in the own text: its block, or for a kind the text adds to, the first addition. */
+function ownLineOf(text: string, k: OntologyKind): number {
+  const block = lineOf(text, k.sentences);
+  if (block > 0 || !k.extended) return block;
+  const words = kindWords(k.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const about = new RegExp(
+    `^(an? ${words} (must|may|is|has|\\w+s) |at least one thing .+ an? ${words}\\.$)`,
+    'i',
+  );
+  // A longer kind name that starts with these words is another kind's first line, not an addition.
+  const declares = / is a (page|fact)\b/i;
+  return (
+    text
+      .split('\n')
+      .findIndex((l) => about.test(l.trim()) && !declares.test(l)) + 1
+  );
 }
 
 /**
@@ -169,7 +191,7 @@ export function BrainOntology({
     if (!text || !saved || reveal || selected === null) return;
     const k = saved.kinds.find((x) => x.name === selected);
     if (!k || k.proposed || (!text.sayable && text.yaml !== '')) return;
-    const inOwn = lineOf(text.own, k.sentences);
+    const inOwn = ownLineOf(text.own, k);
     const next = inOwn > 0 || k.own ? 'own' : 'builtIn';
     setTab(next);
     setReveal({
@@ -265,7 +287,7 @@ export function BrainOntology({
     setSelected(name);
     const k = map.kinds.find((x) => x.name === name);
     if (!k || k.proposed || !text || asYaml) return;
-    const inOwn = lineOf(value, k.sentences);
+    const inOwn = ownLineOf(value, k);
     const next = inOwn > 0 || k.own ? 'own' : 'builtIn';
     setTab(next);
     setShowFile(false);
@@ -440,11 +462,15 @@ export function BrainOntology({
     : 'The Shellie that keeps this brain tags its pages.';
 
   const ownKinds = map.kinds.filter((k) => k.own && !k.proposed).length;
+  const addedTo = map.kinds.filter((k) => k.extended).length;
+  const addedWords = `${plural(addedTo, 'built-in kind')} added to`;
   const describe = dirty
     ? 'Not saved yet'
     : ownKinds > 0
-      ? `${plural(ownKinds, 'kind')} of your own`
-      : 'Only the built-in kinds so far';
+      ? `${plural(ownKinds, 'kind')} of your own${addedTo > 0 ? `, ${addedWords}` : ''}`
+      : addedTo > 0
+        ? addedWords
+        : 'Only the built-in kinds so far';
   const checkWords =
     unfit === 0
       ? 'All pages fit'
@@ -866,8 +892,9 @@ export function BrainOntology({
               )}
               {!fileShown && tab === 'own' && !review && value === '' && (
                 <p className="brain-ontology-note muted small">
-                  Nothing of this brain’s own yet. Choose + New kind, or write a
-                  sentence like the ones under Built in.
+                  Nothing of this brain’s own yet. Choose + New kind, write a
+                  sentence like the ones under Built in, or add to a built-in
+                  kind: choose it and then Add to this kind.
                 </p>
               )}
               {fileShown ? (
@@ -977,6 +1004,18 @@ export function BrainOntology({
         <OntologyMeaning
           kind={chosenKind}
           draft={draftMap !== null}
+          onAdd={
+            text && !asYaml && !review
+              ? (k) => {
+                  trackBrain('ontology-add-to-kind');
+                  const words = kindWords(k.name);
+                  const line = `${/^[aeiou]/.test(words) ? 'An' : 'A'} ${words} must also have a new field.`;
+                  setTab('own');
+                  setShowFile(false);
+                  edit(value.trim() ? `${value.trimEnd()}\n\n${line}` : line);
+                }
+              : null
+          }
           onOpenPage={(path) => {
             trackBrain('ontology-open-page');
             onOpenPage(path);
