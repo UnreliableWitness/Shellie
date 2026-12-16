@@ -485,7 +485,7 @@ function toRawPr(data: unknown, path: string): RawPr {
   };
 }
 
-/** Read calls and three write calls (work item fields, comment, type field listing) against one Azure DevOps organization. The token provider is called per request so a re-entered PAT takes effect immediately. */
+/** Read and write calls against one Azure DevOps organization. The token provider is called per request so a re-entered PAT takes effect immediately. */
 export class AdoClient {
   constructor(
     private readonly organizationUrl: string,
