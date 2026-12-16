@@ -65,6 +65,8 @@ function asks(over: Partial<BrainAsksDeps> = {}) {
     costOf: () => 0.03,
     rulePatterns: async () => ({ edit: [], bash: [] }),
     snapshot: async () => 'same',
+    // Nothing is given unless a test says so: the brain folders here are not on disk.
+    given: async () => '',
     ...over,
   });
 }
@@ -518,6 +520,8 @@ describe('BrainAsks', () => {
     await expect(a.ask('t1', 'b1', 'Again?', null)).rejects.toThrow(
       'A question is already running',
     );
+    // The first one's agent has started by now.
+    await new Promise((r) => setTimeout(r, 0));
     finish(claudeOut('ok', 's1'));
     expect((await first).ok).toBe(true);
   });
@@ -612,5 +616,54 @@ describe('BrainAsks run log', () => {
     expect(out.ok).toBe(true);
     expect(error).toHaveBeenCalled();
     error.mockRestore();
+  });
+});
+
+describe('BrainAsks and what a question is given', () => {
+  const given =
+    'Shellie already read index.md.\n\n<brain-file path="index.md">\n# Acme\n</brain-file>';
+
+  it("puts the index after a conversation's first question and shows it as read", async () => {
+    const out = await asks({
+      given: async (dir) => {
+        expect(dir).toBe('/brains/b1');
+        return given;
+      },
+    }).ask('t1', 'b1', 'Why?', null);
+    expect(calls[0].input).toBe(`/ask Why?\n\n${given}`);
+    expect(out.ok && out.answer.steps?.[0]).toEqual({
+      kind: 'read',
+      label: 'index.md',
+    });
+  });
+
+  it('gives OpenCode the same text in its plain message', async () => {
+    run = async () =>
+      JSON.stringify({
+        type: 'text',
+        sessionID: 'o1',
+        part: { type: 'text', text: 'An answer' },
+      });
+    await asks({ agent: () => 'opencode', given: async () => given }).ask(
+      't1',
+      'b1',
+      'Why?',
+      null,
+    );
+    expect(calls[0].input).toBe(
+      `Load the ask skill and answer from this brain, reading only: Why?\n\n${given}`,
+    );
+  });
+
+  it('gives a follow-up nothing: its conversation has the index', async () => {
+    let asked = 0;
+    await asks({
+      given: async () => {
+        asked++;
+        return given;
+      },
+    }).ask('t1', 'b1', 'And then?', 's1');
+    expect(asked).toBe(0);
+    expect(calls[0].input).toBe('/ask And then?');
   });
 });

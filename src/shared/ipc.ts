@@ -22,6 +22,7 @@ import type {
   SourcePictures,
   SourceType,
 } from './brain';
+import type { BrainUse } from './brainUse';
 import type { AskOutcome, AskThread } from './brainAsk';
 import type {
   AzureConfig,
@@ -831,6 +832,14 @@ export type Channels = {
   'brain:relevant': {
     args: [brainId: string, taskId: string];
     result: string[];
+  };
+  /**
+   * How much the task's agent used the brain so far, counted from the task's Claude Code sessions (files it read
+   * itself, searches in the brain's folder, questions to the brain agent). OpenCode sessions are not counted.
+   */
+  'brain:taskUse': {
+    args: [brainId: string, taskId: string];
+    result: BrainUse;
   };
   /**
    * Asks the brain from a task: a headless, read-only run of the brain's agent, outside the job queue. `resume`

@@ -38,6 +38,9 @@ const JOB_TIMEOUT_MS = 600_000;
 /** A long read is read from many pages and written in one go: it gets twice the time of another job. */
 const WRITE_TIMEOUT_MS = 1_200_000;
 
+/** What a brain job can do: read, search, write and edit files, and run the git commands its settings allow. */
+export const JOB_TOOLS = 'Read,Glob,Grep,Write,Edit,Bash';
+
 function brainJobFlags(model: BrainModel): string[] {
   return [
     '-p',
@@ -49,6 +52,11 @@ function brainJobFlags(model: BrainModel): string[] {
     model,
     '--permission-mode',
     'acceptEdits',
+    // The tools a skill uses and no others: every tool a run has is described to the model on each request, and the
+    // full set costs about 16,000 tokens a request more than these six (measured 2026-12-16). Bash is for the git
+    // commands the brain's settings allow.
+    '--tools',
+    JOB_TOOLS,
     '--strict-mcp-config',
   ];
 }

@@ -1658,6 +1658,36 @@ describe('brain handlers', () => {
     expect(await h['brain:relevant'](v.id, 't9')).toEqual([
       'wiki/component-billing.md',
     ]);
+    // Nothing to count without the task's sessions; with them, what its agent read of this brain.
+    expect((await h['brain:taskUse'](v.id, 't9')).sessions).toBe(0);
+    const transcript = path.join(worktree, 'session.jsonl');
+    await fs.writeFile(
+      transcript,
+      JSON.stringify({
+        type: 'assistant',
+        message: {
+          content: [
+            {
+              type: 'tool_use',
+              id: 't1',
+              name: 'Read',
+              input: {
+                file_path: path.join(v.path, 'wiki', 'component-billing.md'),
+              },
+            },
+          ],
+        },
+      }),
+    );
+    const counting = createBrainHandlers({
+      ...deps,
+      claudeSessionFiles: (task) => (task.id === 't9' ? [transcript] : []),
+    });
+    expect(await counting['brain:taskUse'](v.id, 't9')).toMatchObject({
+      reads: 1,
+      files: ['wiki/component-billing.md'],
+      sessions: 1,
+    });
     await expect(
       h['brain:openSource'](v.id, 'wiki/account.md'),
     ).rejects.toThrow(/under sources/);
