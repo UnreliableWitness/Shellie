@@ -934,7 +934,6 @@ describe('FinishScreen push that cannot sign in', () => {
       assignToMe: true,
       stateOverrides: {},
     },
-    writeTimeToAdo: false,
   };
 
   it('says to update the token and opens Settings at the connection', async () => {
@@ -1208,8 +1207,6 @@ describe('FinishScreen pull request failure with unpushed commits', () => {
             wallClockSeconds: 7200,
             agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
             bookedAt: 'then',
-            writtenHours: 0,
-            syncError: null,
           },
         }),
       });

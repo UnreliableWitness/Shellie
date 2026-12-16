@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AppSettingsSchema } from './usage';
 import { TaskSchema } from './types';
 import {
+  TimeBookingSchema,
   clip,
   formatDuration,
   mergeIntervals,
@@ -158,7 +159,6 @@ describe('schemas', () => {
       version: 1,
       receiverPort: 4319,
     });
-    expect(s.writeTimeToAdo).toBeUndefined();
     expect(s.idleMinutes).toBe(5);
     expect(s.workHours).toEqual(hours);
   });
@@ -170,5 +170,23 @@ describe('schemas', () => {
         workHours: { start: '17:00', end: '09:00', days: [1] },
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('TimeBookingSchema', () => {
+  it('reads a booking stored before the write-back was removed', () => {
+    const b = TimeBookingSchema.parse({
+      bookedSeconds: 3600,
+      measuredSeconds: 3000,
+      realisticSeconds: 3300,
+      wallClockSeconds: 4000,
+      agentSeconds: { 'claude-code': 1, 'copilot-cli': 0, opencode: 0 },
+      bookedAt: '2026-12-01T10:00:00.000Z',
+      writtenHours: 1,
+      syncError: 'TF401019',
+    });
+    expect(b).not.toHaveProperty('writtenHours');
+    expect(b).not.toHaveProperty('syncError');
+    expect(b.bookedSeconds).toBe(3600);
   });
 });

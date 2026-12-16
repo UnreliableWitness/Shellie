@@ -384,7 +384,6 @@ const defaults: FakeHandlers = {
     userUniqueName: null,
     provider: 'azure-devops',
     workItemOnStart: StartSettingsSchema.parse({}),
-    writeTimeToAdo: false,
     ...patch,
     defaultRepoId: patch.defaultRepoId ?? undefined,
   }),

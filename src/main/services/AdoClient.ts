@@ -432,7 +432,6 @@ type RawWorkItemType = {
   color?: string;
   isDisabled?: boolean;
   icon?: { url?: string };
-  fields?: { referenceName: string }[];
   states?: RawState[];
 };
 
@@ -859,15 +858,6 @@ export class AdoClient {
     return (data.value ?? []).filter((t) => !t.isDisabled);
   }
 
-  async workItemTypeFields(
-    project: string,
-  ): Promise<{ type: string; fields: string[] }[]> {
-    return (await this.rawWorkItemTypes(project)).map((t) => ({
-      type: t.name,
-      fields: (t.fields ?? []).map((f) => f.referenceName),
-    }));
-  }
-
   /** The enabled work item types with their color, icon URL and states (from the list, or per type when the list leaves them out). */
   async workItemTypes(
     project: string,
@@ -970,23 +960,6 @@ export class AdoClient {
       }
     };
     return (ownOrg ? await get(true) : null) ?? get(false);
-  }
-
-  async updateWorkItemFields(
-    id: number,
-    fields: Record<string, number>,
-  ): Promise<void> {
-    await this.send<Json>(
-      'PATCH',
-      `/_apis/wit/workitems/${id}?${API}`,
-      Object.entries(fields).map(([name, value]) => ({
-        op: 'add',
-        path: `/fields/${name}`,
-        value,
-      })),
-      { write: true },
-      'application/json-patch+json',
-    );
   }
 
   /** A work item of the project as a bot needs it; null when it is gone, moved to another project, or cannot be read as one. */

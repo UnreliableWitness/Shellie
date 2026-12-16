@@ -57,7 +57,6 @@ const conn: Connection = {
     assignToMe: true,
     stateOverrides: {},
   },
-  writeTimeToAdo: false,
 };
 
 const found = (claude: boolean, opencode: boolean) => ({

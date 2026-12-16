@@ -26,8 +26,6 @@ export class AzureDevOpsTracker implements Tracker {
     this.client.updateWorkItem(...a);
   itemEstimate: Tracker['itemEstimate'] = (...a) =>
     this.client.workItemEstimate(...a);
-  updateItemFields: Tracker['updateItemFields'] = (...a) =>
-    this.client.updateWorkItemFields(...a);
   repositoryId: Tracker['repositoryId'] = (...a) =>
     this.client.repositoryId(...a);
   wikis: Tracker['wikis'] = (...a) => this.client.wikis(...a);

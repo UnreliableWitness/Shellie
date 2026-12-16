@@ -99,7 +99,7 @@ describe('ConnectionStore', () => {
     expect(await store.token(c.id)).toBe('secret-pat');
   });
 
-  it('patch changes workItemOnStart and writeTimeToAdo and keeps the token and status', async () => {
+  it('patch changes workItemOnStart and keeps the token and status', async () => {
     const store = new ConnectionStore(file(), fakeCrypto());
     await store.load();
     const c = await store.save({
@@ -109,7 +109,6 @@ describe('ConnectionStore', () => {
     });
     await store.setStatus(c.id, 'ok', 'Dries', 'd@x.com');
     const patched = await store.patch(c.id, {
-      writeTimeToAdo: true,
       workItemOnStart: {
         moveToInProgress: true,
         assignToMe: false,
@@ -117,7 +116,6 @@ describe('ConnectionStore', () => {
       },
     });
     expect(patched).toMatchObject({
-      writeTimeToAdo: true,
       status: 'ok',
       user: 'Dries',
     });
@@ -142,7 +140,13 @@ describe('ConnectionStore', () => {
       (await store.patch(c.id, { defaultRepoId: 'r2' })).defaultRepoId,
     ).toBe('r2');
     // Another setting's patch leaves it alone, and it survives a reload.
-    await store.patch(c.id, { writeTimeToAdo: true });
+    await store.patch(c.id, {
+      workItemOnStart: {
+        moveToInProgress: false,
+        assignToMe: false,
+        stateOverrides: {},
+      },
+    });
     const again = new ConnectionStore(f, fakeCrypto());
     await again.load();
     expect(again.get(c.id).defaultRepoId).toBe('r2');
@@ -276,8 +280,6 @@ describe('ConnectionStore', () => {
     const again = new ConnectionStore(f, fakeCrypto());
     await again.load();
     expect(again.get(c.id).workItemOnStart).toEqual(options);
-    expect(c.writeTimeToAdo).toBe(false);
-    expect(again.list()[0].writeTimeToAdo).toBe(false);
     writeFileSync(
       f,
       JSON.stringify({

@@ -240,11 +240,17 @@ describe('handlers: connections', () => {
     broadcasts.length = 0;
     const before = server.requests.length;
     const updated = await h['connections:update'](c.id, {
-      writeTimeToAdo: true,
+      workItemOnStart: {
+        moveToInProgress: true,
+        assignToMe: false,
+        stateOverrides: {},
+      },
     });
-    expect(updated.writeTimeToAdo).toBe(true);
+    expect(updated.workItemOnStart.assignToMe).toBe(false);
     expect(updated.status).toBe('ok');
-    expect((await h['connections:list']())[0].writeTimeToAdo).toBe(true);
+    expect((await h['connections:list']())[0].workItemOnStart.assignToMe).toBe(
+      false,
+    );
     expect(broadcasts.map((b) => b.event)).toContain('connections:changed');
     expect(server.requests.length).toBe(before);
   });

@@ -183,7 +183,6 @@ const conn = (id: string, project: string) => ({
     assignToMe: true,
     stateOverrides: {},
   },
-  writeTimeToAdo: false,
 });
 
 beforeEach(() => {
@@ -262,7 +261,6 @@ describe('the quiet nav', () => {
         assignToMe: true,
         stateOverrides: {},
       },
-      writeTimeToAdo: false,
     }) as never;
   const forYou = () => screen.queryByRole('group', { name: 'For you' });
 
@@ -434,7 +432,6 @@ describe('brains', () => {
       assignToMe: true,
       stateOverrides: {},
     },
-    writeTimeToAdo: false,
   });
 
   it('offers the shared brain of the project only when there is none of its own', async () => {
@@ -1214,7 +1211,6 @@ describe('TaskNav', () => {
             assignToMe: true,
             stateOverrides: {},
           },
-          writeTimeToAdo: false,
         },
       ],
     });
@@ -1361,7 +1357,6 @@ describe('TaskNav', () => {
         assignToMe: true,
         stateOverrides: {},
       },
-      writeTimeToAdo: false,
     });
     useStore.setState({
       repos: [
@@ -1431,7 +1426,6 @@ describe('TaskNav', () => {
         assignToMe: true,
         stateOverrides: {},
       },
-      writeTimeToAdo: false,
     });
     useStore.setState({
       connections: [conn('c1', 'Shellie'), conn('c2', 'DXP')],

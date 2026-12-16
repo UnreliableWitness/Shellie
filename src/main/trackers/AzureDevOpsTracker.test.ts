@@ -18,7 +18,6 @@ const table: [keyof Tracker, keyof AdoClient, unknown[]][] = [
   ['itemDetails', 'workItemDetails', [7]],
   ['updateItem', 'updateWorkItem', [7, { state: 'Active' }]],
   ['itemEstimate', 'workItemEstimate', [7]],
-  ['updateItemFields', 'updateWorkItemFields', [7, { f: 1 }]],
   ['repositoryId', 'repositoryId', ['P', 'repo']],
   ['wikis', 'wikis', ['P']],
   ['wikiPages', 'wikiPages', ['P', 'w1']],
