@@ -14,6 +14,7 @@ import {
   isOntologyApply,
   isPersonFree,
   MERGE_MESSAGE,
+  ONTOLOGY_EDITED_MESSAGE,
   parseJobSubject,
   SCRUB_MESSAGE,
   type JobRef,
@@ -243,6 +244,7 @@ const PATH_RULES: [
     (p, c) => keepBothSources(c.git, c.dir, p, c.stages),
   ],
   [(p) => p.startsWith('wiki/') || p.startsWith('reads/'), resolvePage],
+  [isOwnModule, resolveOwnModule],
 ];
 
 async function resolveConflicts(
@@ -318,9 +320,8 @@ async function resolveConflicts(
       else await c.put(jsonText(await json(s, git, dir)));
     } else {
       const rule = PATH_RULES.find(([match]) => match(p));
-      // Not in the rule table (brain/origin.json, anything new): the server's side. So are the ontology proposal and
-      // a brain's own module (both sides changed them: the server's; an accept and a dismissal both remove the
-      // proposal, so git merges them cleanly and the module stays).
+      // Not in the rule table (brain/origin.json, anything new): the server's side. So is the ontology proposal (an
+      // accept and a dismissal both remove it, so git merges them cleanly).
       if (rule) await rule[1](p, c);
       else await c.take('theirs');
     }
@@ -353,6 +354,33 @@ async function offerAgain(git: GitClient, dir: string, pages: string[]) {
     backfill: true,
   });
   await git.run(dir, ['add', '--', RECORD_FILE]);
+}
+
+/** `ontology/<name>.yaml` of the brain's own: the built-in module is Shellie's and has its own rule. */
+function isOwnModule(p: string): boolean {
+  return /^ontology\/[^/]+\.yaml$/.test(p) && p !== 'ontology/core.yaml';
+}
+
+/**
+ * A brain's own module both sides changed: the server's side. Text a person saved by hand on this side
+ * (`Brain: ontology edited`) is kept as a note source, so the person is told and can put it in again.
+ */
+async function resolveOwnModule(p: string, c: Conflict): Promise<void> {
+  const ours = await c.stage(2);
+  const subjects = (
+    await c.git.run(c.dir, [
+      ...RAW,
+      'log',
+      '--no-merges',
+      `${c.base}..HEAD`,
+      '--format=%s',
+      '--',
+      p,
+    ])
+  ).split('\n');
+  await c.take('theirs');
+  if (ours !== null && subjects.includes(ONTOLOGY_EDITED_MESSAGE))
+    c.notes.push(await writeLocalNote(c.git, c.dir, p, ours, c.now));
 }
 
 /**

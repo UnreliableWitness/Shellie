@@ -3,7 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OWNED_KEYS } from '../../../shared/brainOntology';
-import { filePattern, loadOntology, typeOfPage } from './modules';
+import {
+  buildOntology,
+  filePattern,
+  loadOntology,
+  readModule,
+  typeOfPage,
+} from './modules';
 
 let dir: string;
 beforeEach(async () => {
@@ -316,5 +322,35 @@ describe('filePattern', () => {
     expect(filePattern('a-*')('a-b/c')).toBe(false);
     expect(filePattern('a.b')('axb')).toBe(false);
     expect(filePattern('a.b')('a.b')).toBe(true);
+  });
+});
+
+describe('buildOntology', () => {
+  it('judges modules in memory as loadOntology judges the files', async () => {
+    await write(
+      'a.yaml',
+      mod(
+        'a',
+        `types:\n  meeting: { kind: page, description: A meeting., file: meeting-* }\n`,
+      ),
+    );
+    await write(
+      'b.yaml',
+      mod(
+        'b',
+        `types:\n  meeting: { kind: page, description: Again. }\n  note: { kind: record, description: N., list: notes, in: [nothing] }\n`,
+      ),
+    );
+    const modules = [];
+    for (const file of ['ontology/a.yaml', 'ontology/b.yaml']) {
+      const read = await readModule(dir, file);
+      if ('module' in read) modules.push({ file, module: read.module });
+    }
+    const built = buildOntology(modules);
+    expect(built).toEqual(await loadOntology(dir));
+    expect(built.problems.map((p) => p.detail)).toEqual([
+      'The type "meeting" is already defined in a.',
+      'The "in" of "note" names the unknown type "nothing".',
+    ]);
   });
 });

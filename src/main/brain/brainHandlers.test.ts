@@ -277,10 +277,9 @@ describe('brain handlers', () => {
       await fs.rm(path.join(v.path, 'ontology'), { recursive: true });
       expect(await h['brain:ontology:map'](v.id)).toEqual({
         kinds: [],
-        lines: [],
+        relations: [],
         questions: [],
         proposal: null,
-        hiddenCoreKinds: [],
         proposalInvalid: null,
         backfill: null,
         canTakeBack: false,
@@ -289,6 +288,70 @@ describe('brain handlers', () => {
         keptHere: true,
         keeper: null,
       });
+    });
+  });
+
+  describe('the ontology as text', () => {
+    const TEXT =
+      'A widget is a page, in files named widget-*.\n  It must have an owner.';
+
+    it('reads, checks and saves the text, and asks for tagging', async () => {
+      const tagged: string[] = [];
+      h = createBrainHandlers({
+        ...deps,
+        ontology: {
+          queueBackfill: async () => {},
+          queueTagging: async (_id: string, which: string) => {
+            tagged.push(which);
+            return which === 'all' ? 0 : 2;
+          },
+        },
+      });
+      const v = await h['brain:create'](NEW);
+      await fs.mkdir(path.join(v.path, 'wiki'), { recursive: true });
+      await fs.writeFile(
+        path.join(v.path, 'wiki', 'widget-a.md'),
+        '---\ntitle: A\n---\n\nBody\n',
+      );
+      await git.run(v.path, ['add', '-A']);
+      await git.run(v.path, [
+        'commit',
+        '-q',
+        '-m',
+        'Brain: capture sources/a.md',
+      ]);
+
+      expect((await h['brain:ontology:text'](v.id)).own).toBe('');
+      const bad = await h['brain:ontology:check'](v.id, 'It is.', false);
+      expect('problems' in bad && bad.problems).toHaveLength(1);
+      const ok = await h['brain:ontology:check'](v.id, TEXT, false);
+      expect('map' in ok && ok.stopFitting).toBe(1);
+
+      await h['brain:ontology:save'](v.id, TEXT, false, 0);
+      expect((await git.run(v.path, ['log', '-1', '--format=%s'])).trim()).toBe(
+        'Brain: ontology edited',
+      );
+      expect((await h['brain:ontology:text'](v.id)).own).toBe(TEXT);
+      expect(events).toContainEqual([
+        'brain.ontology',
+        { action: 'edited', kinds: 1, relations: 0 },
+      ]);
+
+      await h['brain:ontology:tag'](v.id, 'unfit');
+      expect(tagged).toEqual(['unfit']);
+      expect(events).toContainEqual([
+        'brain.ontology',
+        { action: 'tagAsked', which: 'unfit' },
+      ]);
+      await expect(
+        h['brain:ontology:tag'](v.id, 'some' as 'all'),
+      ).rejects.toThrow();
+      // Nothing to tag is said, not passed over in silence, and not counted as asked.
+      const asked = events.length;
+      await expect(h['brain:ontology:tag'](v.id, 'all')).rejects.toThrow(
+        'There is nothing to tag',
+      );
+      expect(events).toHaveLength(asked);
     });
   });
 
@@ -344,6 +407,7 @@ describe('brain handlers', () => {
           queueBackfill: async (id) => {
             queued.push(id);
           },
+          queueTagging: async () => 0,
         },
       });
     });
@@ -672,6 +736,7 @@ describe('brain handlers', () => {
           queueBackfill: async () => {
             waited = (await readRecord(v.path)).failedAt;
           },
+          queueTagging: async () => 0,
         },
       });
       await h['brain:ontology:continue'](v.id);

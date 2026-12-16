@@ -2558,354 +2558,358 @@ button.brain-reads-row:hover {
   padding: 16px 32px 32px;
 }
 
-/* The flat map the Ontology tab is drawn on (the `brain-system-*` classes keep the name of the System map they were
-   made for). The values are in tokens.css: the dark ones are the mock's, the light ones keep 3:1 or more on the white
-   card. */
-.brain-view-ontology {
-  /* Flat, so an arrow label's patch of the same colour does not show as a box (the mock's ground was a soft
-     radial gradient). */
-  --system-ground: var(--bg-page);
-}
-.brain-system {
+/* The Ontology tab (design/mockups/brain-ontology-text/Main.dc.html): the three steps, then one list of kinds, the
+   ontology as text, and what Shellie makes of the chosen kind. */
+.brain-ontology {
   flex: 1 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-.brain-system-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-.brain-system-trail {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 10px;
-  min-width: 0;
-}
-.brain-system-trail-step {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 10px;
-  font-size: 20px;
-  color: var(--muted);
-}
-.brain-system-trail-step > button {
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-.brain-system-trail-step > button:hover {
-  text-decoration: underline;
-}
-.brain-system-trail h2 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.brain-system-here-kind {
-  color: var(--muted);
-}
-.brain-system-spacer {
-  flex: 1;
-}
-/* The map scrolls in its own box when it is wider or taller than the room; the gutter is kept so a scrollbar
-   coming and going does not change the width the layout is made for. */
-.brain-system-map {
-  flex: 1 1 0;
-  /* At a 960 × 600 window the map keeps this much; the view scrolls before it gets less. */
-  min-height: 250px;
-  overflow: auto;
-  scrollbar-gutter: stable;
-  border-radius: var(--radius-card);
-  background: var(--system-ground);
-}
-.brain-system-canvas {
-  position: relative;
-}
-.brain-system-arrows {
-  position: absolute;
-  left: 0;
-  top: 0;
-  pointer-events: none;
-  fill: none;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.brain-system-arrow {
-  stroke: var(--system-may);
-  stroke-dasharray: 10 6;
-  animation: brain-system-flow 1.1s linear infinite;
-}
-.brain-system-arrow.is-hot {
-  stroke: var(--system-selected);
-}
-.brain-system-arrow.is-dim {
-  opacity: 0.35;
-}
-@keyframes brain-system-flow {
-  to {
-    stroke-dashoffset: -16;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .brain-system-arrow {
-    animation: none;
-  }
-}
-.brain-system-frame {
-  position: absolute;
-  box-sizing: border-box;
-  border: 1px solid var(--line-strong);
-  border-radius: 12px;
-  background: var(--system-frame);
-}
-.brain-system-frame-label {
-  position: absolute;
-  height: 28px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--radius);
-  /* The frame's own tint on the ground, so an arrow into a framed card passes behind the text. */
-  z-index: 1;
-  background:
-    linear-gradient(var(--system-frame), var(--system-frame)),
-    var(--system-ground);
-  color: var(--muted);
-  font: inherit;
-  font-size: 13px;
-  line-height: 28px;
-  letter-spacing: 0.04em;
-  white-space: nowrap;
-}
-.brain-system-card {
-  --system-ink: var(--system-neutral);
-  position: absolute;
-  box-sizing: border-box;
-  padding: 12px 14px;
-  display: flex;
-  align-items: center;
   gap: 12px;
-  text-align: left;
-  background: var(--bg-card);
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  color: var(--text);
-  font: inherit;
-  box-shadow: var(--system-shadow);
-  cursor: pointer;
-}
-.brain-system-card:hover {
-  border-color: var(--muted);
-}
-.brain-system-card[aria-pressed='true'] {
-  border-color: var(--system-selected);
-}
-.brain-system-icon {
-  flex: none;
-  fill: none;
-  stroke: var(--system-ink);
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.brain-system-card-text {
   min-width: 0;
 }
-.brain-system-card-text > b {
-  font-size: 15px;
-  overflow-wrap: anywhere;
-}
-.brain-system-card-sub {
-  display: block;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-.brain-system-label {
-  position: absolute;
-  width: 200px;
-  text-align: center;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--muted);
-  pointer-events: none;
-}
-.brain-system-label.is-hot {
-  color: var(--system-label);
-}
-.brain-system-label > span {
-  padding: 1px 6px;
-  border-radius: 3px;
-  background: var(--system-ground);
-}
-.brain-system-foot,
-.brain-system-legend {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 16px;
-}
-.brain-system-strip {
-  flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 32px;
-  /* About a third of the view at most (the view is the window less the header); the rest scrolls in the strip. */
-  max-height: 30vh;
-  overflow: auto;
-  margin: 0 -32px -32px;
-  padding: 12px 32px;
-  background: var(--bg-chrome);
-  border-top: 1px solid var(--line);
-}
-.brain-system-strip-text {
-  flex: 1 1 320px;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 13px;
-  line-height: 19px;
-}
-.brain-system-strip-title {
-  margin: 0;
-  font-size: 18px;
-  line-height: 24px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.brain-system-strip-kind {
-  font-size: 13px;
-  font-weight: 400;
-  color: var(--muted);
-}
-.brain-system-strip-where {
-  font-family: var(--font-code);
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-.brain-system-strip-actions {
-  display: flex;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-}
-/* Ontology: the map canvas with the kinds of design/mockups/brain-ontology/Main.dc.html. */
-.brain-system-frame.is-dashed {
-  border-style: dashed;
-}
-.brain-system-card.is-dashed {
-  border-style: dashed;
-}
-.brain-system-card.is-faded {
-  opacity: 0.35;
-}
-.brain-system-card-warn {
-  display: block;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--ontology-missing);
-}
-.brain-system-card.is-ontology-page {
-  --system-ink: var(--ontology-page);
-}
-.brain-system-card.is-ontology-record {
-  --system-ink: var(--ontology-record);
-}
-.brain-system-card.is-ontology-own {
-  --system-ink: var(--ontology-own);
-}
-.brain-system-arrow.is-relation.is-dim {
-  opacity: 0.3;
-}
-/* Above the canvas, in the map's scroll area: as wide as the map shows, so in a narrow window it wraps, answer last. */
-.brain-ontology-questions {
+.brain-ontology-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
-  padding: 16px 40px 0;
-  font-size: 13px;
 }
-.brain-ontology-questions-label {
-  color: var(--muted);
-  white-space: nowrap;
+.brain-ontology-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
 }
-.brain-ontology-question-list {
-  display: inline-flex;
+.brain-ontology-head h2:focus {
+  outline: none;
+}
+.brain-ontology-spacer {
+  flex: 1;
+}
+.ontology-steps {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ontology-steps > li {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
   flex-wrap: wrap;
-  max-width: 100%;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  overflow: hidden;
+  align-items: center;
+  align-content: flex-start;
+  gap: 2px 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
 }
-.brain-ontology-question-list > button {
-  min-height: 36px;
-  max-width: 100%;
-  padding: 0 14px;
+.ontology-step-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.ontology-step-state {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.ontology-step-state.is-missing,
+.ontology-kind-warn,
+.ontology-page-note.is-missing {
+  color: var(--ontology-missing);
+}
+.ontology-step-what {
+  flex-basis: 100%;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.ontology-tag-choices {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.ontology-tag-choices > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.brain-ontology-body {
+  flex: 1;
+  min-height: 320px;
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr) 340px;
+  gap: 16px;
+  align-items: start;
+}
+.brain-ontology--narrow .ontology-steps {
+  flex-direction: column;
+}
+.brain-ontology--narrow .brain-ontology-body {
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+.brain-ontology--narrow .ontology-meaning {
+  grid-column: 1 / -1;
+}
+.ontology-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.ontology-kinds ul,
+.ontology-pages,
+.ontology-proposal,
+.ontology-editor-problems {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ontology-kinds {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+.ontology-kinds > .btn {
+  align-self: flex-start;
+}
+.ontology-kind,
+.ontology-page {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  padding: 6px 8px;
   border: 0;
-  border-right: 1px solid var(--line-strong);
-  /* A button that wraps to a further line keeps a line between it and the one above. */
-  box-shadow: 0 -1px 0 var(--line-strong);
-  background: transparent;
+  border-radius: var(--radius-card);
+  background: none;
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
-.brain-ontology-question-list > button:last-child {
-  border-right: 0;
+.ontology-kind:hover,
+.ontology-page:hover {
+  background: var(--bg-hover);
+}
+.ontology-kind[aria-pressed='true'] {
+  background: var(--bg-selected);
+}
+.ontology-kind-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ontology-kind-tag,
+.ontology-kind-warn,
+.ontology-kind-count {
+  font-size: 12px;
+  color: var(--muted);
+}
+.ontology-kind-tag.is-own {
+  color: var(--ontology-own);
+}
+.ontology-kind-count {
+  min-width: 20px;
+  text-align: right;
+}
+.ontology-fold > summary {
+  padding: 4px 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.ontology-relations > li {
+  padding: 4px 8px;
+  font-size: 12.5px;
+}
+.ontology-text {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.ontology-text-bar,
+.ontology-text-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ontology-text-bar [role='tablist'] {
+  display: flex;
+  gap: 4px;
+}
+.ontology-text-bar [role='tab'] {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.ontology-text-bar [role='tab'][aria-selected='true'] {
+  background: var(--bg-selected);
+  color: var(--text);
+}
+.ontology-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ontology-editor-host,
+.ontology-editor-plain {
+  height: 380px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+.ontology-editor-host[hidden] {
+  display: none;
+}
+.ontology-editor-plain {
+  width: 100%;
+  padding: 10px 12px;
+  background: var(--bg-card);
+  color: var(--text);
+  font: 14px/24px var(--font-ui);
+  resize: vertical;
+}
+.ontology-editor-problems button {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--ontology-missing);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.ontology-sentences {
+  margin: 0;
+  font: 14px/22px var(--font-ui);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ontology-proposal {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ontology-proposed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-card);
+}
+.ontology-proposed.is-selected {
+  border-color: var(--accent);
+}
+.ontology-proposed.is-dropped .ontology-sentences {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.ontology-proposed-text {
+  flex: 1 1 280px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ontology-proposed-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ontology-proposed-choice [aria-pressed='true'] {
+  background: var(--bg-selected);
+  border-color: var(--accent);
+}
+.ontology-meaning {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--bg-card);
+}
+.ontology-meaning p {
+  margin: 0;
+}
+.ontology-meaning-title {
+  font-weight: 600;
+}
+.ontology-meaning .ontology-label {
+  margin: 4px 0 0;
+}
+.ontology-page {
+  justify-content: space-between;
+  padding: 4px 6px;
+}
+.ontology-page-note {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+/* Above the text: as wide as the page, so in a narrow window it wraps, answer last. */
+.brain-ontology-questions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.brain-ontology-questions-label {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.brain-ontology-question-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.brain-ontology-question-list > button {
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
 }
 .brain-ontology-question-list > button:hover {
   background: var(--bg-hover);
 }
 .brain-ontology-question-list > button[aria-pressed='true'] {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--bg-selected);
+  border-color: var(--accent);
 }
 .brain-ontology-answer {
-  flex-basis: 100%;
-  min-height: 18px;
-  color: var(--system-label);
-}
-.brain-system-legend-item.is-relation::before {
-  content: '━━ ';
-  color: var(--system-may);
-}
-.brain-system-legend-item.is-missing {
+  font-size: 12.5px;
   color: var(--ontology-missing);
 }
-.brain-ontology-proposal {
-  position: absolute;
-  left: 40px;
-  right: 40px;
-  top: 24px;
-  z-index: 2;
-  margin: 0;
-  font-size: 14px;
-}
-/* The Ontology tab's frame labels are words; capitals are their look. */
-.brain-ontology .brain-system-frame-label {
-  text-transform: uppercase;
-}
-/* One quiet line each: a proposal that cannot be used, pages not tagged yet, what an accept left out. */
+/* One quiet line each: a proposal that cannot be used, what an accept left out. */
 .brain-ontology-note {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 12px;
+  margin: 0;
 }
 .brain-ontology-skipped {
   margin: 0;
@@ -2924,19 +2928,13 @@ button.brain-reads-row:hover {
 .brain-ontology-editor textarea[aria-invalid='true'] {
   border-color: var(--red);
 }
-.brain-ontology-strip-links {
-  color: var(--muted);
-}
-.brain-ontology-strip-links.is-missing {
-  color: var(--ontology-missing);
-}
-.brain-system-empty {
+.brain-ontology-empty {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
 }
-.brain-system-empty p {
+.brain-ontology-empty p {
   margin: 0;
 }
 .brain-history {

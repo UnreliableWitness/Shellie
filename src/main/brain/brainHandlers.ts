@@ -78,7 +78,14 @@ import { getInstallId } from '../installId';
 import { INDEX_MESSAGE, VERIFIED_PREFIX } from './brainCommits';
 import type { BrainStore } from './BrainStore';
 import type { BrainAzure } from './azure/service';
+import {
+  checkDraft,
+  ontologyTextOf,
+  saveOntologyText,
+  saveOntologyYaml,
+} from './ontology/edit';
 import { pagesAddedSince, saveRecord } from './ontology/hooks';
+import { loadOntology } from './ontology/modules';
 import { PrivateMessageError } from '../telemetry/helpers';
 import {
   ontologyMapOf,
@@ -179,6 +186,10 @@ type BrainChannels =
   | 'brain:azure:status'
   | 'brain:ontology:map'
   | 'brain:ontology:status'
+  | 'brain:ontology:text'
+  | 'brain:ontology:check'
+  | 'brain:ontology:save'
+  | 'brain:ontology:tag'
   | 'brain:ontology:accept'
   | 'brain:ontology:dismiss'
   | 'brain:ontology:proposeAgain'
@@ -319,7 +330,10 @@ export type BrainHandlerDeps = {
     ReturnType<NonNullable<JoinDeps['ado']>>;
   now?: () => Date;
   /** The ontology's pass (createOntologyPass): an accept and Continue start the back-fill; absent in tests. */
-  ontology?: Pick<ReturnType<typeof createOntologyPass>, 'queueBackfill'>;
+  ontology?: Pick<
+    ReturnType<typeof createOntologyPass>,
+    'queueBackfill' | 'queueTagging'
+  >;
   /** Returns and clears the join link opened before the renderer asked (main); absent in tests. */
   takePendingJoin?: () => string | null;
 };
@@ -1114,6 +1128,75 @@ export function createBrainHandlers(
         canTakeBack,
         ...here,
       });
+    },
+    'brain:ontology:text': async (id) => {
+      const b = brainOf(id);
+      return ontologyTextOf(b.path, b.name);
+    },
+    'brain:ontology:check': async (id, text, asYaml) => {
+      const b = brainOf(id);
+      if (typeof text !== 'string')
+        throw new Error('The text could not be read.');
+      const dir = b.path;
+      const [proposal, record, canTakeBack, here] = await Promise.all([
+        readProposal(dir),
+        readRecord(dir),
+        canTakeBackOntology(d.git, dir),
+        backfillHere(b),
+      ]);
+      return checkDraft(
+        dir,
+        b.name,
+        text,
+        {
+          proposal,
+          record,
+          canTakeBack,
+          addedAfterAccept: await pagesAddedSince(
+            d.git,
+            dir,
+            record.acceptedAt,
+          ),
+          ...here,
+        },
+        asYaml === true,
+      );
+    },
+    'brain:ontology:save': async (id, text, asYaml, version) => {
+      const b = live(id);
+      if (typeof text !== 'string')
+        throw new Error('The text could not be read.');
+      // A batch running here would tag its pages against the module as it was.
+      if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
+      await (asYaml === true ? saveOntologyYaml : saveOntologyText)(
+        b.path,
+        d.git,
+        b.name,
+        text,
+        now(),
+        typeof version === 'number' ? version : undefined,
+      );
+      const { ontology } = await loadOntology(b.path);
+      const own = (x: { module: string }) => x.module !== 'core';
+      d.event('brain.ontology', {
+        action: 'edited',
+        kinds: Object.values(ontology.types).filter(own).length,
+        relations: Object.values(ontology.relations).filter(own).length,
+      });
+      changed(id);
+    },
+    'brain:ontology:tag': async (id, which) => {
+      live(id);
+      if (which !== 'unfit' && which !== 'all')
+        throw new Error('The choice could not be read.');
+      if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
+      const pages = (await d.ontology?.queueTagging(id, which)) ?? 0;
+      if (pages === 0)
+        throw new Error(
+          'There is nothing to tag: this brain has no kinds of its own, or the pages were written after the ontology last changed, so the agent followed it already.',
+        );
+      d.event('brain.ontology', { action: 'tagAsked', which });
+      changed(id);
     },
     'brain:ontology:accept': async (id, decisions, proposalId) => {
       const b = live(id);

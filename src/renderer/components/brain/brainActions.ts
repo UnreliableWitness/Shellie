@@ -73,7 +73,10 @@ export type BrainAction =
    * The Ontology map: a kind looked inside (a second click, Enter or Look inside), a question chosen (never its
    * text), a page opened from inside a kind, the tab opened from a Health finding on a module file.
    */
-  | 'ontology-look-inside'
+  | 'ontology-kind'
+  | 'ontology-edit-save'
+  | 'ontology-tag'
+  | 'ontology-show-file'
   | 'ontology-question'
   | 'ontology-open-page'
   | 'ontology-from-health'

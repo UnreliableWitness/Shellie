@@ -25,8 +25,10 @@ import {
   unsafePage,
   wikiPages,
 } from './hooks';
-import { hasOwnModule } from './modules';
+import { readPages } from '../pages';
+import { hasOwnModule, loadOntology } from './modules';
 import { readProposal, readRecord } from './proposal';
+import { validateOntology } from './validate';
 
 /** Another proposal after this many pages were created or changed by jobs since the last proposal or dismissal. */
 export const AGAIN_AFTER = 15;
@@ -219,6 +221,45 @@ export function createOntologyPass(d: {
   };
 
   /**
+   * Tagging a person asked for after editing the ontology: `all` offers every page again, `unfit` only the pages the
+   * check has a finding on (every other page is marked offered, so the back-fill's own selection leaves it out).
+   * Gives how many pages that is; with none, nothing is recorded or queued.
+   */
+  const queueTagging = async (
+    id: string,
+    which: 'unfit' | 'all',
+  ): Promise<number> => {
+    const b = d.brains.get(id);
+    if (!b || b.archived || !(await hasOwnModule(b.path))) return 0;
+    const all = await wikiPages(b.path);
+    let offered: string[] = [];
+    if (which === 'unfit') {
+      const { ontology, problems } = await loadOntology(b.path);
+      const pages = await readPages(b.path);
+      const bad = new Set(
+        validateOntology(ontology, problems, pages).issues.map((i) => i.page),
+      );
+      offered = all.filter((p) => !bad.has(p));
+    }
+    // As the back-fill selects: a page written after the ontology last changed followed it already.
+    const record = await readRecord(b.path);
+    const added = await pagesAddedSince(d.git, b.path, record.acceptedAt);
+    const given = new Set(offered);
+    const left = all.filter((p) => !given.has(p) && !added.has(p)).length;
+    if (left === 0) return 0;
+    await saveRecord(d.git, b.path, (r) => ({
+      ...r,
+      offered,
+      unsure: [],
+      failed: [],
+      failedAt: null,
+      backfill: true,
+    }));
+    if (runsHere(b)) await next(b);
+    return left;
+  };
+
+  /**
    * What a failed or stopped job leaves in the record. A stopped apply ends the back-fill (a person stopped it), with
    * no wait; a stopped proposal counts as a dismissal (`dismissedAt`), with no wait either. Any other ends in the
    * one-day wait. A proposal Shellie started by itself whose agent ran counts towards `PROPOSE_GIVE_UP`. A failed
@@ -293,6 +334,7 @@ export function createOntologyPass(d: {
 
   return {
     queueBackfill,
+    queueTagging,
 
     /** Queues the back-fill's next batch or the brain's proposal when one is due; settles once queued or skipped. */
     ontologyPass: async (id: string): Promise<void> => {

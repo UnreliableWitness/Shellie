@@ -46,6 +46,8 @@ export const ONTOLOGY_DISMISSED_MESSAGE = `${ONTOLOGY_PREFIX}dismissed`;
 /** A person asked for another proposal: the waiting one is removed before the job runs. */
 export const ONTOLOGY_ASKED_AGAIN_MESSAGE = `${ONTOLOGY_PREFIX}asked again`;
 /** The latest accept and the back-fill after it put back (Take back). */
+/** A person's own change to the brain's module, saved on the Ontology tab. */
+export const ONTOLOGY_EDITED_MESSAGE = `${ONTOLOGY_PREFIX}edited`;
 export const ONTOLOGY_TAKEN_BACK_MESSAGE = `${ONTOLOGY_PREFIX}taken back`;
 /** A `/ontology apply` job's commit, by how many pages it was given. */
 export const ontologyApplyMessage = (pages: number) =>
@@ -164,6 +166,8 @@ const PERSON_FREE: ReadonlySet<string> = new Set([
 export const isPersonFree = (subject: string) =>
   PERSON_FREE.has(subject.trim()) ||
   // A proposal, the record, and pages' front matter tagged for what they already say: a clash loses no one's text.
-  subject.startsWith(ONTOLOGY_PREFIX) ||
+  // A person's edit of the module is their text, like any other change of theirs.
+  (subject.startsWith(ONTOLOGY_PREFIX) &&
+    subject.trim() !== ONTOLOGY_EDITED_MESSAGE) ||
   subject.startsWith(VERIFIED_PREFIX) ||
   subject.startsWith(DREAM_PREFIX);

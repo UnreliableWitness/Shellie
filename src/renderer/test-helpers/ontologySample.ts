@@ -1,7 +1,7 @@
 import type {
   OntologyKind,
-  OntologyLine,
   OntologyMap,
+  OntologyText,
 } from '../../shared/brainOntologyMap';
 
 /** Test data for the Ontology tab: names here are fixtures, as the project's rule allows. */
@@ -25,16 +25,11 @@ export function kind(
     issues: [],
     examples: [],
     sameAs: null,
+    sentences: `A ${name} is a page.`,
+    used: true,
     ...over,
   };
 }
-
-export const line = (name: string, from: string, to: string): OntologyLine => ({
-  name,
-  from,
-  to,
-  proposed: false,
-});
 
 export const own = (name: string, over: Partial<OntologyKind> = {}) =>
   kind(name, { module: 'erp-sync', own: true, kind: 'record', ...over });
@@ -48,6 +43,8 @@ export function sample(): OntologyMap {
       kind('scope', { icon: 'target' }),
       kind('component', { icon: 'cube', count: 5, pages: 5 }),
       kind('decision', {
+        sentences:
+          'A decision is a page, in files named decision-*.\n  It is decided in at most one meeting.',
         icon: 'shield-check',
         count: 8,
         pages: 8,
@@ -57,12 +54,14 @@ export function sample(): OntologyMap {
             title: 'AX is master',
             count: 1,
             missing: 0,
+            issues: [],
           },
           {
             page: 'wiki/decision-sap-number.md',
             title: 'SAP customer number',
             count: 1,
             missing: 1,
+            issues: ['It has no decided in.'],
           },
         ],
       }),
@@ -89,8 +88,11 @@ export function sample(): OntologyMap {
         pages: 4,
       }),
       kind('request', { icon: 'speech', kind: 'record', count: 5, pages: 3 }),
+      kind('digest', { count: 0, pages: 0, used: false }),
       own('gap', { icon: 'dashed-square', count: 6, pages: 2 }),
       own('mapping', {
+        sentences:
+          'A mapping is a fact inside any page, in its mappings list.\n  It must have a source.',
         icon: 'arrows',
         count: 23,
         pages: 3,
@@ -102,31 +104,42 @@ export function sample(): OntologyMap {
             title: 'Tessera',
             count: 7,
             missing: 2,
+            issues: ['It has no decided in.'],
           },
-          { page: 'wiki/sap.md', title: 'SAP S/4HANA', count: 9, missing: 1 },
+          {
+            page: 'wiki/sap.md',
+            title: 'SAP S/4HANA',
+            count: 9,
+            missing: 1,
+            issues: ['1 has no decided by.'],
+          },
           {
             page: 'wiki/ax.md',
             title: 'Dynamics AX 2012',
             count: 7,
             missing: 0,
+            issues: [],
           },
         ],
       }),
       own('field', { icon: 'rows', count: 58, pages: 4, missing: 9 }),
     ],
-    lines: [
-      line('decidedIn', 'decision', 'meeting'),
-      line('about', 'decision', 'component'),
-      line('answeredBy', 'question', 'decision'),
-      line('decidedBy', 'mapping', 'decision'),
-      line('about', 'gap', 'mapping'),
-      line('mapTo', 'mapping', 'field'),
+    relations: [
+      {
+        name: 'decidedIn',
+        sentence: 'A decision is decided in at most one meeting.',
+        own: false,
+      },
+      {
+        name: 'mapTo',
+        sentence: 'A mapping has as map to exactly one field.',
+        own: true,
+      },
     ],
     questions: [
       {
         text: 'Which mappings have no decision?',
-        kinds: ['mapping', 'decision'],
-        lines: ['decidedBy'],
+        type: 'mapping',
         rule: 'missing',
         about: 'decidedBy',
         total: 23,
@@ -134,8 +147,7 @@ export function sample(): OntologyMap {
       },
       {
         text: 'Which fields does nothing map?',
-        kinds: ['field', 'mapping'],
-        lines: ['mapTo'],
+        type: 'field',
         rule: 'incoming',
         about: 'mapTo',
         total: 58,
@@ -143,8 +155,7 @@ export function sample(): OntologyMap {
       },
       {
         text: 'Which risks have no owner?',
-        kinds: ['risk'],
-        lines: [],
+        type: 'risk',
         rule: 'missing',
         about: 'ownedBy',
         total: 4,
@@ -152,7 +163,6 @@ export function sample(): OntologyMap {
       },
     ],
     proposal: null,
-    hiddenCoreKinds: ['lesson', 'glossary', 'digest'],
     proposalInvalid: null,
     backfill: null,
     canTakeBack: false,
@@ -160,5 +170,19 @@ export function sample(): OntologyMap {
     proposedBefore: true,
     keptHere: true,
     keeper: null,
+  };
+}
+
+/** The sample brain's ontology as text. */
+export function sampleText(over: Partial<OntologyText> = {}): OntologyText {
+  return {
+    own: 'A gap is a fact inside any page, in its gaps list.\n\nA mapping is a fact inside any page, in its mappings list.\n  It must have a source.',
+    ownFile: 'ontology/erp-sync.yaml',
+    builtIn:
+      'An account is a page, in files named account-*.\n\nA decision is a page, in files named decision-*.\n  It is decided in at most one meeting.',
+    yaml: 'module: erp-sync\nversion: 2\n',
+    sayable: true,
+    version: 2,
+    ...over,
   };
 }

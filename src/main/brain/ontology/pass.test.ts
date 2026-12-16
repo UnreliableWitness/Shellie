@@ -586,3 +586,42 @@ describe('the back-fill', () => {
     ).toEqual([]);
   });
 });
+
+describe('tagging a person asked for', () => {
+  const requireOwner = () =>
+    write(
+      'ontology/acme.yaml',
+      'module: acme\nversion: 1\ntypes:\n  note: { kind: page, description: "A note.", file: "p*", fields: { owner: { required: true } } }\n',
+    );
+
+  it('offers only the pages that do not fit', async () => {
+    await pages(0, 4, 'Brain: capture sources/a.md');
+    await write(pageName(1), '---\ntitle: P1\nowner: me\n---\n# P1\n');
+    await requireOwner();
+    await commitAll('Brain: ontology edited');
+    const p = make();
+    await p.queueTagging('b1', 'unfit');
+    expect(jobs).toHaveLength(1);
+    expect(inputOf(jobs[0]).sort()).toEqual(
+      [pageName(0), pageName(2), pageName(3)].sort(),
+    );
+    expect((await readRecord(dir)).backfill).toBe(true);
+  });
+
+  it('queues nothing when every page fits, and offers every page for all', async () => {
+    await pages(0, 2, 'Brain: capture sources/a.md');
+    await write(
+      'ontology/acme.yaml',
+      'module: acme\nversion: 1\ntypes:\n  note: { kind: page, description: "A note.", file: "p*" }\n',
+    );
+    await commitAll('Brain: ontology edited');
+    await writeRecord(dir, { ...EMPTY_RECORD, offered: [pageName(0)] });
+    const p = make();
+    // It says how many pages it will tag, so the page can say when that is none.
+    expect(await p.queueTagging('b1', 'unfit')).toBe(0);
+    expect(jobs).toEqual([]);
+    expect(await p.queueTagging('b1', 'all')).toBe(2);
+    expect(inputOf(jobs[0])).toContain(pageName(0));
+    expect(inputOf(jobs[0])).toContain(pageName(1));
+  });
+});

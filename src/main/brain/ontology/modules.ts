@@ -84,24 +84,37 @@ export async function readModule(
 export async function loadOntology(
   brainDir: string,
 ): Promise<{ ontology: Ontology; problems: OntologyProblem[] }> {
+  const problems: OntologyProblem[] = [];
+  const modules: { file: string; module: OntologyModule }[] = [];
+  for (const name of await ontologyFiles(brainDir)) {
+    const file = `ontology/${name}`;
+    const read = await readModule(brainDir, file);
+    if ('problem' in read) problems.push({ file, detail: read.problem });
+    else modules.push({ file, module: read.module });
+  }
+  return buildOntology(modules, problems);
+}
+
+/**
+ * Modules, already read, as one ontology: a name is defined once, and every name a module uses must exist. `problems`
+ * are those found while reading; the ones found here are added after them. A draft of a module is judged with this,
+ * without being written.
+ */
+export function buildOntology(
+  modules: { file: string; module: OntologyModule }[],
+  problems: OntologyProblem[] = [],
+): { ontology: Ontology; problems: OntologyProblem[] } {
   const ontology: Ontology = {
     modules: [],
     types: {},
     relations: {},
     questions: [],
   };
-  const problems: OntologyProblem[] = [];
   const refs: { file: string; names: string[]; what: string }[] = [];
 
-  for (const name of await ontologyFiles(brainDir)) {
-    const file = `ontology/${name}`;
+  for (const { file, module: m } of modules) {
     const problem = (detail: string) => problems.push({ file, detail });
-    const read = await readModule(brainDir, file);
-    if ('problem' in read) {
-      problem(read.problem);
-      continue;
-    }
-    const m = read.module;
+    const name = file.slice('ontology/'.length);
     const stem = name.slice(0, -'.yaml'.length);
     if (m.module !== stem) {
       problem(`The module is called "${m.module}" but its file is "${stem}".`);
