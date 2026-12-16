@@ -115,7 +115,6 @@ function Page() {
           brainId={screen.brainId}
           focus={screen.focus}
           source={screen.source}
-          resource={screen.resource}
           open={screen.open}
         />
       );

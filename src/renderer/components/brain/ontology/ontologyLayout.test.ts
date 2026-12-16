@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { OntologyMap } from '../../../../shared/brainOntologyMap';
 import { kind, line, own, sample } from '../../../test-helpers/ontologySample';
-import type { MapCard, MapLayout } from '../system/systemLayout';
+import type { MapCard, MapLayout } from '../map/mapLayout';
 import { layoutOntology, relationWords } from './ontologyLayout';
 
 // ---------------------------------------------------------------- fixtures
@@ -235,7 +235,6 @@ describe('layoutOntology, the map of kinds', () => {
     const l = layoutOntology(sample(), { inside: null }, null, null, {});
     expect(l.frames).toEqual([
       {
-        id: null,
         x: 40,
         y: 40,
         w: 1120,
@@ -244,7 +243,6 @@ describe('layoutOntology, the map of kinds', () => {
           'Pages · core, in every brain · lesson, glossary and digest not shown',
       },
       {
-        id: null,
         x: 40,
         y: 220,
         w: 1120,
@@ -252,7 +250,6 @@ describe('layoutOntology, the map of kinds', () => {
         label: 'Facts inside pages · core',
       },
       {
-        id: null,
         x: 40,
         y: 400,
         w: 1120,
@@ -550,7 +547,7 @@ describe('layoutOntology, inside a kind', () => {
     }));
     const l = layoutOntology(m, { inside: 'decision' }, null, null, {});
     expect(l.frames).toEqual([
-      { id: null, x: 40, y: 56, w: 1120, h: 560, label: 'decision · 8 pages' },
+      { x: 40, y: 56, w: 1120, h: 560, label: 'decision · 8 pages' },
     ]);
     expect(l.cards.map((c) => [c.x, c.y, c.w])).toEqual([
       [100, 140, 220],
