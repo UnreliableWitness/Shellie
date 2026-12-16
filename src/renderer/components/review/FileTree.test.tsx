@@ -1,7 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ReviewFile, ReviewRepo } from '../../../shared/review';
-import { viewedKey } from '../../../shared/review';
 import { dirKey } from '../../review/fileTree';
 import { FileTree } from './FileTree';
 
@@ -38,11 +37,9 @@ function show(over: Partial<Parameters<typeof FileTree>[0]> = {}): {
       ]}
       view="tree"
       selected={null}
-      viewed={{}}
       collapsed={[]}
       commentCount={() => 0}
       onSelect={() => {}}
-      onViewed={() => {}}
       onToggleDir={onToggleDir}
       {...over}
     />,
@@ -95,18 +92,15 @@ describe('FileTree', () => {
     expect(onToggleDir).toHaveBeenCalledWith(dirKey('home', 'src/main'));
   });
 
-  it('counts viewed files and open comments under a folder', () => {
+  it('counts files and open comments under a folder, and offers no viewed mark', () => {
     show({
-      viewed: {
-        [viewedKey('home', 'src/renderer/review/a.ts')]:
-          'h-src/renderer/review/a.ts',
-        // An old hash: changed since viewed, so not counted.
-        [viewedKey('home', 'src/main/c.ts')]: 'stale',
-      },
       commentCount: (ref) => (ref.path.endsWith('b.ts') ? 2 : 0),
     });
-    expect(screen.getByLabelText('1 of 3 viewed')).toBeTruthy();
-    expect(screen.getByLabelText('1 of 2 viewed')).toBeTruthy();
+    expect(screen.getByLabelText('3 files in src')).toBeTruthy();
+    expect(
+      screen.getByLabelText('2 files in src/renderer/review'),
+    ).toBeTruthy();
+    expect(screen.queryByRole('checkbox')).toBeNull();
     expect(screen.getByLabelText('2 comments in src')).toBeTruthy();
     expect(
       screen.getByLabelText('2 comments in src/renderer/review'),
@@ -133,11 +127,9 @@ describe('FileTree', () => {
         ]}
         view="tree"
         selected={null}
-        viewed={{}}
         collapsed={[]}
         commentCount={() => 0}
         onSelect={() => {}}
-        onViewed={() => {}}
         onToggleDir={() => {}}
       />,
     );

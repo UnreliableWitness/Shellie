@@ -48,7 +48,7 @@ describe('SendComments', () => {
     const onSent = vi.fn();
     const { calls, tracked } = installFakeApi({
       'terminals:isRunning': () => true,
-      'review:markSent': () => ({ version: 1, viewed: {}, comments: [] }),
+      'review:markSent': () => ({ version: 1, comments: [] }),
     });
     render(
       <SendComments
@@ -90,7 +90,7 @@ describe('SendComments', () => {
     } as never);
     installFakeApi({
       'terminals:isRunning': () => true,
-      'review:markSent': () => ({ version: 1, viewed: {}, comments: [] }),
+      'review:markSent': () => ({ version: 1, comments: [] }),
     });
     render(
       <SendComments
@@ -128,7 +128,7 @@ describe('SendComments', () => {
     } as never);
     installFakeApi({
       'terminals:isRunning': () => true,
-      'review:markSent': () => ({ version: 1, viewed: {}, comments: [] }),
+      'review:markSent': () => ({ version: 1, comments: [] }),
     });
     render(
       <SendComments
@@ -211,7 +211,7 @@ describe('SendComments', () => {
     const onSent = vi.fn();
     const { calls } = installFakeApi({
       'terminals:isRunning': () => true,
-      'review:markSent': () => ({ version: 1, viewed: {}, comments: [] }),
+      'review:markSent': () => ({ version: 1, comments: [] }),
     });
     render(
       <SendComments
