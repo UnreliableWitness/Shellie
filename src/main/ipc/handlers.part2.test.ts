@@ -1606,6 +1606,22 @@ describe('handlers: the brain at setup', () => {
     await hx.terminals.killAllForTask(t.id);
   });
 
+  it("a Claude tab started with the repo's own command gets no brain agent", async () => {
+    const { b, c, calls, create, hx } = await brainSetup({
+      brainAgentPlugin: () => '/plugins/x',
+    });
+    await b.add({ connectionId: c.id, project: 'Acme Project' });
+    // What the repo's own command runs may not be a Claude Code that knows the flag.
+    await hx.h['repos:setAgentCommands'](hx.added.id, {
+      claude: 'my-claude --wrapped',
+    });
+    const { t } = await create();
+    expect(calls.at(-1)!.flags).not.toContain('--plugin-dir');
+    expect(calls.at(-1)!.prompt).not.toContain('shellie:brain');
+    expect(calls.at(-1)!.flags).toContain('--add-dir');
+    await hx.terminals.killAllForTask(t.id);
+  });
+
   it('an OpenCode tab gets the brain agent for its config', async () => {
     const ctxs: {
       kind: string;

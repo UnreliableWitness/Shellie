@@ -70,6 +70,53 @@ export const STOP_WORDS = new Set([
   'wird',
   'über',
   'dass',
+  // The words of any work item, whatever it is about.
+  'user',
+  'users',
+  'want',
+  'wants',
+  'need',
+  'needs',
+  'also',
+  'make',
+  'makes',
+  'must',
+  'each',
+  'only',
+  'more',
+  'some',
+  'able',
+  'been',
+  'being',
+  'does',
+  'done',
+  'just',
+  'like',
+  'than',
+  'these',
+  'those',
+  'were',
+  'where',
+  'while',
+  'update',
+  'updates',
+  'change',
+  'changes',
+  'check',
+  'given',
+  'acceptance',
+  'criteria',
+  'description',
+  'title',
+  'state',
+  'moet',
+  'moeten',
+  'wordt',
+  'worden',
+  'kunnen',
+  'muss',
+  'soll',
+  'kann',
   // Three letters, the same three languages, and the verbs every task has.
   'the',
   'and',
@@ -160,6 +207,20 @@ export function stem(word: string): string {
   }
 }
 
+/** A page's text as last counted, by the text itself: a brain's pages are ranked again and again and seldom change. */
+const counted = new Map<string, Map<string, number>>();
+const COUNTED_MAX = 4_000;
+
+/** `counts` of a long text, kept for the next ranking. The result is shared: never changed by a caller. */
+function countsKept(text: string): Map<string, number> {
+  let c = counted.get(text);
+  if (!c) {
+    if (counted.size >= COUNTED_MAX) counted.clear();
+    counted.set(text, (c = counts(text)));
+  }
+  return c;
+}
+
 /** The stems of a text's words (2+ letters), with how often each is there. */
 function counts(text: string): Map<string, number> {
   const out = new Map<string, number>();
@@ -181,8 +242,8 @@ const size = (c: Map<string, number>) => {
 
 /**
  * The pages closest to the words, best first, at most `max`. `words` are lower-case words as `rankWords` gives
- * them. A page is listed only when it holds a word in its title, summary or a heading, or several in its body, and
- * scores near the best page: a page that merely shares a common word is not listed.
+ * them. A page is listed only when it holds one of the brain's own terms (a word of some title or heading) in its title,
+ * summary or a heading, or several of them in its body, and scores near the best page: a page that merely shares a common word is not listed.
  */
 export function rankPages(
   docs: RankDoc[],
@@ -195,7 +256,7 @@ export function rankPages(
     title: counts(d.title),
     summary: counts(d.summary),
     headings: counts((d.headings ?? []).join('\n')),
-    body: counts((d.body ?? '').slice(0, BODY_CHARS)),
+    body: countsKept((d.body ?? '').slice(0, BODY_CHARS)),
   }));
   const bodySizes = fields.map((f) => size(f.body));
   const average = bodySizes.reduce((a, b) => a + b, 0) / docs.length || 1;
@@ -223,6 +284,14 @@ export function rankPages(
     const term = fields.some((f) => f.title.has(q) || f.headings.has(q));
     return (COMMON + rarity) * (term ? 1 : NOT_A_TERM);
   };
+  // Worked out once per word: it looks at every page.
+  const worthOf = new Map(query.map((q) => [q, worth(q)]));
+  const termOf = new Map(
+    query.map((q) => [
+      q,
+      fields.some((f) => f.title.has(q) || f.headings.has(q)),
+    ]),
+  );
   const scored = docs.map((d, i) => {
     const f = fields[i];
     const long = 1 - B + (B * bodySizes[i]) / average;
@@ -230,16 +299,20 @@ export function rankPages(
     let named = false;
     let inBody = 0;
     for (const q of query) {
+      const term = termOf.get(q) ?? false;
+      // A two-letter name counts only as one of the brain's own terms ("AX"), never as a word of a sentence in capitals.
+      if (q.length === 2 && !term) continue;
       const head =
         WEIGHT.title * (f.title.get(q) ?? 0) +
         WEIGHT.summary * (f.summary.get(q) ?? 0) +
         WEIGHT.headings * (f.headings.get(q) ?? 0);
       const body = (f.body.get(q) ?? 0) / long;
-      if (head > 0) named = true;
-      if (body > 0) inBody++;
+      // Only the brain's own terms make a page one that bears on the work; other words only add to its score.
+      if (head > 0 && term) named = true;
+      if (body > 0 && term) inBody++;
       // What a page says it is about and what its text mentions are counted apart: text alone never reaches a title.
       score +=
-        worth(q) *
+        (worthOf.get(q) ?? 0) *
         (head / (head + K1_HEAD) + (WEIGHT.body * body) / (body + K1));
     }
     return {

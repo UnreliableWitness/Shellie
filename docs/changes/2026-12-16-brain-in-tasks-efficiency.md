@@ -17,9 +17,12 @@ was built for it and what was measured.
      page gets no credit for its length;
    - whole words match by a rough stem (English, Dutch, German: `exports`, `exported`, `exporting`), three-letter
      words count (`VAT`, `SAP`) and so do two-letter names in capitals (`AX`);
-   - a page is listed only when it holds a word in its title, summary or a heading, or three different ones in its
-     body, and scores at least a quarter of the best page. A task that has nothing to do with the brain gets no list.
+   - a page is listed only when it holds one of the brain's own terms in its title, summary or a heading, or three
+     different ones in its body, and scores at least a quarter of the best page. The everyday words of work items
+     ("user", "need", "update") are not counted at all. A task that has nothing to do with the brain gets no list.
    A page now carries its headings and its text (20,000 characters at most) for this, kept in the same per-file cache.
+   The reading list's match of a long read to a work item uses the same ranking, so which long read it names for an
+   item can change.
 2. **The brief is smaller** (`contextSection` in `src/main/brain/context.ts`). Beside a list of related pages,
    `task.md` gets the first 40 lines of the index, not 150: the agent reads this section once and then carries it on
    every turn of the task. Without a list it is 150 as before. The section now says to start from the listed pages and
@@ -40,9 +43,13 @@ was built for it and what was measured.
      developer's own is left alone.
    - Only for a brain that gives tasks read access, as the folder itself. The prompt names the agent only when the tab
      has it.
+   - Only when the installed Claude Code knows the flag: Shellie reads `claude --help` once, five seconds after it
+     starts, and passes `--plugin-dir` only after that said yes. A tab started with a repo's own Claude command gets
+     no agent (what that command runs is not known).
 5. **A question on the Brain tab is given the index** (`src/main/brain/askGiven.ts`). Every question started by
    reading `index.md`. Shellie now puts it in the prompt of a conversation's first question and tells the agent to
-   read the pages it needs in one step. Follow-ups are not given it again.
+   read the pages it needs in one step. Follow-ups are not given it again. The index sits between two lines with a
+   mark made for that run, so a line in it cannot end the block.
 6. **Brain jobs have six tools, not Claude Code's whole set** (`JOB_TOOLS` in `src/main/brain/jobs.ts`:
    Read, Glob, Grep, Write, Edit, Bash). Every tool a run has is described to the model on each request.
 7. **How much a task's agent used the brain is counted** (`src/main/brain/taskUse.ts`, `src/shared/brainUse.ts`):
@@ -83,9 +90,18 @@ No brain template changed: no skills version bump.
   Yes, add it" question a tab can show comes from `--add-dir` of a brain folder Claude Code has not worked in, as
   before this change.
 
+## Review
+
+One review of the whole branch by a fresh agent before the merge. It found no way for a tab to fail on a current
+Claude Code or OpenCode, and these, all fixed in one wave: no check for a Claude Code without `--plugin-dir`;
+everyday words and two-letter capitals ("AS A USER I WANT TO") giving unrelated tasks a list (and so a cut index);
+the ranking redoing its page scan per word and per page (1.4 s for a thousand pages and 900 words); the counter
+missing Windows paths written with another case or with forward slashes, and counting a relative search path; a
+fixed tag around the index in a question. Left as gaps: the OpenCode points and the stems, below.
+
 ## Verified
 
-- `npm test`: 9,035 passed, 40 skipped, none failed (626 files). `npm run typecheck` and `npm run lint` clean.
+- `npm test`: 9,042 passed, 40 skipped, none failed (626 files). `npm run typecheck` and `npm run lint` clean.
 - New tests: the ranking (`rank.test.ts`), the brief, the start prompt, the agent's text and its plugin files, the
   OpenCode config entry, the tab start with and without the agent, what a question is given, the job flags, the
   transcript counter, the Finish event, the IPC call and the Brain tab's line.
@@ -103,14 +119,21 @@ No brain template changed: no skills version bump.
 
 ## Known gaps
 
-- **An old Claude Code without `--plugin-dir` would not start a task's tab** for a brain with read access. Nothing
-  checks the version, and which version first had the flag was not looked up (2.1.346 was used here).
+- A Claude Code tab started in the first seconds after Shellie starts, or while `claude --help` could not be read,
+  gets no brain agent; its later tabs do.
+- On OpenCode the prompt names the `brain` agent whenever the brain can be read, also when the developer's own
+  config kept Shellie's entry out. A `brain` agent in the developer's `opencode.json` (not the environment variable)
+  is merged with Shellie's. The helper there is denied edits, commands and the web, but keeps the developer's MCP
+  tools.
 - The count reads Claude Code sessions only: not OpenCode, not Copilot. On the Brain tab it is read when the tab
   opens and not kept up to date while it shows.
 - A question to the brain agent that Claude Code runs in the background counts, but the characters of its answer do
   not (the answer arrives later, not as that call's result). Seen in the headless check.
 - The helper's own cost is the task's, as its session's is. Nothing shows it apart.
-- Stems are rough and for three languages; a compound word (`klantnummer`) matches only itself.
+- Stems are rough and for three languages (`customer` and `custom` are one word, `used` and `user` are not); a
+  compound word (`klantnummer`) matches only itself. A heading's words count as heading and as text.
+- The count waits at most 4 seconds at Finish; a task whose sessions take longer to read sends no event. A read
+  that failed still counts as a read.
 - The brain's own skills (`/capture`, `/sync` and the rest) load into a task's Claude Code tab because the brain's
   folder is added to it. Found here, there before, not changed.
 - Dreams and the pull request description agent still get no list of pages.

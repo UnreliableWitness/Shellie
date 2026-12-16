@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rankPages, stem, type RankDoc } from './rank';
+import { rankPages, rankWords, stem, type RankDoc } from './rank';
 
 const doc = (
   path: string,
@@ -58,12 +58,12 @@ describe('rankPages', () => {
         'Minutes.',
         'The retry policy was discussed. Dead letters go to a queue after the last retry of the policy.',
       ),
-      doc('wiki/c.md', 'Glossary', 'Terms.', 'Nothing here.'),
+      doc('wiki/c.md', 'Glossary', 'Terms.', 'Nothing here.', ['Queue']),
     ];
-    expect(rankPages(docs, ['retry', 'policy', 'queue'], 5).sort()).toEqual([
-      'wiki/a.md',
-      'wiki/b.md',
-    ]);
+    const top = rankPages(docs, ['retry', 'policy', 'queue'], 5);
+    expect(top).toContain('wiki/a.md');
+    // Three of the brain's terms in its text, none in its title.
+    expect(top).toContain('wiki/b.md');
   });
 
   it('leaves out a page that holds one of the words only in its body', () => {
@@ -91,6 +91,8 @@ describe('rankPages', () => {
       'The canonical model is described. '.repeat(3) +
       'filler words everywhere around. '.repeat(400);
     const docs = [
+      // Makes the three words terms of this brain; it is not what the test looks at.
+      doc('wiki/terms.md', 'Canonical model described'),
       doc('wiki/long.md', 'Meeting notes', 'Minutes.', long),
       doc(
         'wiki/short.md',
@@ -99,8 +101,10 @@ describe('rankPages', () => {
         'The canonical model is described. The canonical model. Canonical model.',
       ),
     ];
-    expect(rankPages(docs, ['canonical', 'model', 'described'], 5)[0]).toBe(
-      'wiki/short.md',
+    const top = rankPages(docs, ['canonical', 'model', 'described'], 5);
+    expect(top.indexOf('wiki/short.md')).toBeGreaterThan(-1);
+    expect(top.indexOf('wiki/short.md')).toBeLessThan(
+      top.includes('wiki/long.md') ? top.indexOf('wiki/long.md') : 99,
     );
   });
 
@@ -113,5 +117,57 @@ describe('rankPages', () => {
       'wiki/b.md',
       'wiki/c.md',
     ]);
+  });
+
+  it('gives no list for work that shares only everyday words with the brain', () => {
+    const docs = [
+      doc(
+        'wiki/kickoff.md',
+        'Kickoff meeting',
+        'Minutes.',
+        'Users need an update. We want to make it only once and must also check each rule.',
+      ),
+      doc(
+        'wiki/vat.md',
+        'VAT number',
+        'Mapping.',
+        'Each user must check it once.',
+      ),
+      doc('wiki/scope.md', 'Scope', 'Phase one.', 'Only what we need.'),
+    ];
+    const words = rankWords([
+      'Upgrade eslint. Users need the update, we want to make it only once and must also check each rule.',
+      'AS A USER I WANT TO upgrade IT',
+    ]);
+    expect(rankPages(docs, words, 5)).toEqual([]);
+  });
+
+  it("takes a two-letter name in capitals only when it is one of the brain's terms", () => {
+    expect(rankWords(['Sync from AX to SAP'])).toEqual(['sync', 'ax', 'sap']);
+    const docs = [
+      doc('wiki/ax.md', 'Dynamics AX', 'The ERP.'),
+      doc('wiki/to.md', 'Notes', 'Where to go.', 'To do: as it is.'),
+    ];
+    expect(rankPages(docs, rankWords(['AS IT IS IN AX TO DO']), 5)).toEqual([
+      'wiki/ax.md',
+    ]);
+  });
+
+  it('ranks a thousand pages for a long task text in well under a second', () => {
+    const word = (i: number) =>
+      `term${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + ((i * 7) % 26))}`;
+    const docs = Array.from({ length: 1000 }, (_, i) =>
+      doc(
+        `wiki/p${i}.md`,
+        `${word(i)} ${word(i + 1)}`,
+        `${word(i + 2)}`,
+        Array.from({ length: 300 }, (_, k) => word(i + k)).join(' '),
+      ),
+    );
+    const words = Array.from({ length: 300 }, (_, i) => word(i * 3));
+    rankPages(docs, words, 5);
+    const t = performance.now();
+    rankPages(docs, words, 5);
+    expect(performance.now() - t).toBeLessThan(500);
   });
 });

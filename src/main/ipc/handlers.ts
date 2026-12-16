@@ -1637,7 +1637,9 @@ export function createHandlers(s: Services): Handlers {
       const b = brainToRead(task);
       if (b) dirs.push('--add-dir', b.path);
       // The brain agent: a question about the project is answered in a conversation of its own.
-      const plugin = b ? (s.brainAgentPlugin?.(b) ?? null) : null;
+      // Not for a repo's own start command: what it runs may not be a Claude Code that knows the flag.
+      const plugin =
+        b && !own?.claude?.trim() ? (s.brainAgentPlugin?.(b) ?? null) : null;
       if (plugin) dirs.push('--plugin-dir', plugin);
       const themeFile =
         s.claudeThemeSettings?.(denyRulesFor(denyPaths)) ?? null;
@@ -2448,6 +2450,9 @@ export function createHandlers(s: Services): Handlers {
     }
   };
 
+  /** How long Finish waits for the count of the task's brain use. */
+  const USE_COUNT_TIMEOUT_MS = 4_000;
+
   /**
    * Finish, before the worktrees go: the task's close line in its brain's log.md and, when asked, its task.md
    * added as a source and captured. A brain that fails is logged; it never fails the finish.
@@ -2461,7 +2466,13 @@ export function createHandlers(s: Services): Handlers {
     if (!b) return;
     // How much the task's agent used the brain: counts only, so it can be seen whether a brain helps tasks at all.
     try {
-      const use = await claudeBrainUse(claudeSessionFilesOf(task), b.path);
+      // Long sessions are long files: Finish waits a few seconds for the count, not longer.
+      const use = await withTimeout(
+        claudeBrainUse(claudeSessionFilesOf(task), b.path),
+        USE_COUNT_TIMEOUT_MS,
+        () => null,
+      );
+      if (!use) throw new Error('the sessions took too long to read');
       tel.event(
         'task.brain.use',
         {

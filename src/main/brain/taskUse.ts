@@ -41,7 +41,8 @@ const inJson = (p: string) => JSON.stringify(p).slice(1, -1);
 
 /** The path from the brain's folder, forward slashes; null when it is not inside it. */
 function inBrain(brainDir: string, p: unknown): string | null {
-  if (typeof p !== 'string' || !p) return null;
+  // A relative path is from the session's own folder, which is not the brain's.
+  if (typeof p !== 'string' || !path.isAbsolute(p)) return null;
   const rel = path.relative(brainDir, path.resolve(brainDir, p));
   if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
   return rel.split(path.sep).join('/');
@@ -78,11 +79,12 @@ export function countLine(
         break;
       }
     if (!wanted) return;
-  } else if (
-    !raw.includes('"type":"tool_use"') ||
-    !needles.some((n) => raw.includes(n))
-  )
-    return;
+  } else {
+    if (!raw.includes('"type":"tool_use"')) return;
+    // Tool calls are short lines. Lower case: Windows writes one folder with either case of its drive letter.
+    const lower = raw.toLowerCase();
+    if (!needles.some((n) => lower.includes(n))) return;
+  }
   let l: Line;
   try {
     l = JSON.parse(raw) as Line;
@@ -123,9 +125,15 @@ export function countLine(
   }
 }
 
-/** What a line must hold to be about the brain: its folder as written in JSON, or the brain agent's name. */
+/**
+ * What a line must hold to be about the brain, in lower case: its folder as JSON writes it, with the separators as
+ * they are and as forward slashes (Windows tools write either), or the brain agent's name.
+ */
 export const lineNeedles = (brainDir: string): string[] => [
-  inJson(brainDir),
+  ...new Set([
+    inJson(brainDir).toLowerCase(),
+    inJson(brainDir.replace(/\\/g, '/')).toLowerCase(),
+  ]),
   `"${CLAUDE_BRAIN_AGENT}"`,
   `"${BRAIN_AGENT}"`,
 ];

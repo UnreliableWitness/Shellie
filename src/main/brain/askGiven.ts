@@ -5,6 +5,7 @@
  * half more and was answered no better or sooner than by the agent picking its own pages, and one told to answer
  * from what it was given skipped the page that mattered.
  */
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -26,5 +27,7 @@ export async function askGiven(brainDir: string): Promise<string> {
     more > 0
       ? `${lines.slice(0, GIVEN_INDEX_LINES).join('\n')}\n… ${more} more lines in index.md`
       : lines.join('\n');
-  return `${INTRO}\n\n<brain-file path="index.md">\n${kept}\n</brain-file>`;
+  // A mark of this run's own, so a line in the index cannot end the block early.
+  const mark = `brain-file-${randomUUID().slice(0, 8)}`;
+  return `${INTRO} It is between the two ${mark} lines.\n\n<${mark} path="index.md">\n${kept}\n</${mark}>`;
 }

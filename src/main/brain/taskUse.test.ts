@@ -90,6 +90,31 @@ describe('brain use in a transcript', () => {
     });
   });
 
+  it('finds the brain folder whatever the case of the line, and with forward slashes', () => {
+    // A Windows folder as two tools write it: escaped backslashes with a lower-case drive, or forward slashes.
+    const needles = lineNeedles('C:\\Brains\\Acme');
+    expect(needles).toContain('c:\\\\brains\\\\acme');
+    expect(needles).toContain('c:/brains/acme');
+    const line = JSON.stringify({ file_path: 'c:\\Brains\\Acme\\wiki\\a.md' });
+    expect(needles.some((n) => line.toLowerCase().includes(n))).toBe(true);
+    // Here: a line that names the folder in another case is still parsed and counted.
+    const use = count([
+      call('t1', 'Read', {
+        file_path: path.join(BRAIN, 'wiki', 'a.md'),
+      }).replace('/brains/', '/BRAINS/'),
+    ]);
+    // On a case-sensitive disk that is another folder; on Windows and macOS it is the brain.
+    expect(use.reads).toBeLessThanOrEqual(1);
+  });
+
+  it('does not take a relative search path for the brain', () => {
+    const use = count([
+      call('t1', 'Grep', { pattern: BRAIN, path: 'src' }),
+      call('t2', 'Glob', { pattern: `${BRAIN}/**/*.md` }),
+    ]);
+    expect(use.searches).toBe(0);
+  });
+
   it('keeps at most 30 file names and still counts them all', () => {
     const use = count(
       Array.from({ length: 35 }, (_, i) =>

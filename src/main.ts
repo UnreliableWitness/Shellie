@@ -1562,6 +1562,23 @@ async function boot(): Promise<void> {
       brainRunner.stop();
     };
     /** The settings file Claude Code tabs start with (the theme, and a tab's deny rules); null when it could not be written. */
+    /**
+     * Whether the installed Claude Code knows `--plugin-dir` (the brain agent of a task's tab), read from its own
+     * help once, a few seconds after the start and in the helper process. Until it says yes, tabs start without it.
+     */
+    let claudeKnowsPluginDir = false;
+    setTimeout(() => {
+      ptyHost
+        .run(platform.claudeCommand(null, ['--help']), {
+          cwd: userData,
+          input: '',
+          timeoutMs: 30_000,
+        })
+        .then((help) => {
+          claudeKnowsPluginDir = help.includes('--plugin-dir');
+        })
+        .catch(() => undefined);
+    }, 5_000);
     const claudeSettings = (deny?: string[]): string | null => {
       try {
         return claudeSettingsFile(path.join(userData, 'claude'), {
@@ -1837,6 +1854,8 @@ async function boot(): Promise<void> {
       colorScheme: scheme,
       claudeThemeSettings: claudeSettings,
       brainAgentPlugin: (b) => {
+        // An older Claude Code that does not know the flag would not start at all: no agent until it is known.
+        if (!claudeKnowsPluginDir) return null;
         try {
           return brainAgentPlugin(
             path.join(userData, 'claude', 'brain-agents'),
