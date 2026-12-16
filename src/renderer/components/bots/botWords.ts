@@ -501,9 +501,11 @@ export function tryLabel(bot: Pick<BotPage, 'kind' | 'blocks'>): string {
   const starts = blocksOf(bot).starts;
   return starts === 'pull-request'
     ? 'Try it on a pull request'
-    : starts === 'failed-build'
-      ? 'Try it on a failed build'
-      : 'Try it on an item';
+    : starts === 'merged-pull-request'
+      ? 'Try it on a merged pull request'
+      : starts === 'failed-build'
+        ? 'Try it on a failed build'
+        : 'Try it on an item';
 }
 
 /** What a bot did with `n` things, in its own noun: "3 pull requests read". The card and the bot's page share it. */
@@ -515,9 +517,11 @@ export function weekDone(
   const starts = blocksOf(bot).starts;
   return starts === 'pull-request'
     ? `${plural(n, 'pull request')} read`
-    : starts === 'failed-build'
-      ? `${plural(n, 'failed build')} read`
-      : `${plural(n, 'item')} checked`;
+    : starts === 'merged-pull-request'
+      ? `${plural(n, 'merged pull request')} read`
+      : starts === 'failed-build'
+        ? `${plural(n, 'failed build')} read`
+        : `${plural(n, 'item')} checked`;
 }
 
 /** A bot's week on this computer: "5 items triaged this week on this computer · 1 rated high risk". */
@@ -599,6 +603,7 @@ const READ_NAMES = {
   'work-items': 'work items',
   'pull-requests': 'merged pull requests',
   'build-log': 'the failed build’s log',
+  wiki: 'the project’s wiki',
 } as const;
 const listed = (names: string[]) =>
   names.length < 2
@@ -616,6 +621,12 @@ export function mayWords(bot: Pick<BotPage, 'kind' | 'blocks'>): {
       reads: `May read ${listed(b.reads.map((r) => (r === 'build-log' ? 'the failed build’s log' : r === 'repos' ? 'the code' : READ_NAMES[r])))}.`,
       writes:
         'May make a fix on this computer. Nothing is pushed until you say so.',
+    };
+  if (b.starts === 'merged-pull-request')
+    return {
+      reads: `May read ${listed(b.reads.map((r) => (r === 'pull-requests' ? 'the merged pull request' : r === 'repos' ? 'its repository' : READ_NAMES[r])))}.`,
+      writes:
+        'May change one page of the project’s wiki in Azure DevOps per merged pull request, or add one page.',
     };
   if (b.starts === 'pull-request')
     return {

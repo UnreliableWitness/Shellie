@@ -8,8 +8,10 @@ import {
 } from '../../shared/botFix';
 import { STALE_CLAIM_MS } from './run/itemLock';
 import { isPrKey, prKey } from '../../shared/botPr';
+import { mergedMark, mergedMarks, WIKI_LIMITS } from '../../shared/botWiki';
 import { PR_FAILURES, prState } from './pr/lock';
 import { forgivePr } from './pr/pr';
+import { forgiveMerged } from './merged/merged';
 import { notTheTeams } from './fix/fix';
 import {
   blocksOf,
@@ -146,6 +148,8 @@ export type BotHandlerDeps = {
     | 'failedBuilds'
     | 'refsUnder'
     | 'closedPullRequests'
+    | 'botPullRequest'
+    | 'deleteRef'
     | 'repositories'
     | 'refsWithCreator'
     | 'buildsByIds'
@@ -208,6 +212,16 @@ const rowOf = (r: BotRun): BotRunRow => ({
   shadow: r.shadow === true,
   pr: r.pr ?? null,
   fix: r.fix ? withoutDiff(r.fix) : null,
+  wiki: r.wiki
+    ? {
+        ...r.wiki,
+        change: r.wiki.change && {
+          page: r.wiki.change.page,
+          kind: r.wiki.change.kind,
+          why: r.wiki.change.why,
+        },
+      }
+    : null,
 });
 
 const withoutDiff = ({ diff: _diff, ...fix }: FixResult) => fix;
@@ -222,6 +236,7 @@ const detailOf = (r: BotRun, read: string[]): BotRunDetail => ({
   read: r.read.length > 0 ? r.read : read,
   posted: r.posted,
   fixDiff: r.fix?.diff ?? null,
+  wikiChange: r.wiki?.change ?? null,
 });
 
 const stateOf = (s: BotsSettings, b: BotPage): BotCardState =>
@@ -838,6 +853,55 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     );
   };
 
+  /** The newest merged pull requests a wiki bot can be tried on, each under its `prKey`. */
+  const mergedPicks = async (
+    c: Connection,
+    t: ReturnType<typeof trackerOf>,
+    bot: BotPage,
+    query: unknown,
+  ): Promise<BotPick[]> => {
+    const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
+    const number = /^(?:#|!|pr ?|pull request ?)?(\d{1,9})$/.exec(q);
+    const words = q.split(/\s+/).filter(Boolean);
+    const since = new Date(
+      d.now() - WIKI_LIMITS.tryDays * 24 * 60 * 60_000,
+    ).toISOString();
+    const merged = (await t.closedPullRequests(c.project, since))
+      .filter(
+        (p) =>
+          p.merged?.commit &&
+          (number
+            ? p.id === Number(number[1])
+            : words.every((w) => p.title.toLowerCase().includes(w))),
+      )
+      .slice(0, 20);
+    const marks = new Map<string, Set<string>>();
+    for (const p of merged)
+      if (!marks.has(p.repoId))
+        marks.set(
+          p.repoId,
+          new Set(
+            await t
+              .refsUnder(c.project, p.repoId, mergedMarks(bot.id))
+              .catch(() => []),
+          ),
+        );
+    return merged.map((p) => ({
+      id: prKey(p.id),
+      title: p.title,
+      type: p.repo,
+      state: marks
+        .get(p.repoId)
+        ?.has(mergedMark(bot.id, p.id).replace(/^refs\//, ''))
+        ? ('triaged' as const)
+        : ('new' as const),
+      changedAt: p.closedAt ?? p.createdAt,
+      by: p.author,
+      size: null,
+      risk: null,
+    }));
+  };
+
   /** The three tags of a bot of the project: its own for a bot made of blocks, Triage's otherwise. */
   const tagsOfBot = async (
     project: string,
@@ -1208,6 +1272,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const t = trackerOf(project);
       const prBot = await startBotOf(project, botId, 'pull-request');
       if (prBot) return prPicks(c, t, prBot, query);
+      const wikiBot = await startBotOf(project, botId, 'merged-pull-request');
+      if (wikiBot) return mergedPicks(c, t, wikiBot, query);
       const fixBot = await startBotOf(project, botId, 'failed-build');
       if (fixBot) return buildPicks(c, t, fixBot, query);
       const tags = await tagsOfBot(project, botId);
@@ -1610,7 +1676,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       return {
         run: detailOf(run, steps.get(run.id)?.read ?? []),
         bot: bots.find((b) => b.id === run.botId) ?? null,
-        itemUrl: run.pr ? run.pr.url : urlOf(c, run.itemId),
+        itemUrl: run.pr
+          ? run.pr.url
+          : run.wiki
+            ? run.wiki.pr.url
+            : urlOf(c, run.itemId),
       };
     },
 
@@ -1692,11 +1762,19 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       }
       // A pull request has no tag to take off: the bot's failed marks come off its newest version.
       if (isPrKey(itemId)) {
-        if (typeof botId === 'string')
-          await forgivePr(
-            { tracker: t },
-            { adoProject: c.project, itemId, botId },
-          );
+        if (typeof botId === 'string') {
+          // A bot that starts on a merged pull request keeps a mark of its own there, which comes off.
+          if (await startBotOf(project, botId, 'merged-pull-request'))
+            await forgiveMerged(
+              { tracker: t },
+              { adoProject: c.project, itemId, botId },
+            );
+          else
+            await forgivePr(
+              { tracker: t },
+              { adoProject: c.project, itemId, botId },
+            );
+        }
         await d.store.clearItem(project, itemId);
         d.changed();
         void d

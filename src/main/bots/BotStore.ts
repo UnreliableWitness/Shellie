@@ -104,6 +104,26 @@ const RunSchema = z.object({
       opened: z.string().optional(),
     })
     .optional(),
+  /**
+   * A run on a merged pull request: which one, the wiki, and the one change it made there (or would make); null
+   * when it found nothing to change. `itemId` is then the pull request's number under `prKey`, `comment` the reason.
+   */
+  wiki: z
+    .object({
+      pr: z.object({ id: z.number().int(), repo: z.string(), url: z.string() }),
+      wiki: z.object({ id: z.string(), name: z.string() }),
+      change: z
+        .object({
+          page: z.string(),
+          kind: z.enum(['replace', 'append', 'new']),
+          find: z.string().nullable(),
+          text: z.string(),
+          why: z.string(),
+        })
+        .nullable(),
+      url: z.string().nullable(),
+    })
+    .optional(),
   /** The comment as it was, or would be, posted. */
   comment: z.string().nullable(),
   /** What the person should know about this run, such as a repo that could not be fetched. */

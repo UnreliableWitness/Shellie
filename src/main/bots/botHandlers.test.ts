@@ -1,5 +1,6 @@
 import { buildKey, buildMark } from '../../shared/botFix';
 import { prKey } from '../../shared/botPr';
+import { mergedMark } from '../../shared/botWiki';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -1111,6 +1112,7 @@ describe('the Brain keeper on the screens', () => {
       'scope-guard',
       'ci-fixer',
       'pr-reviewer',
+      'wiki-keeper',
     ]);
     await h()['bot:add'](P, 'keeper');
     expect(page('keeper')).toMatchObject({
@@ -1129,6 +1131,7 @@ describe('the Brain keeper on the screens', () => {
       'scope-guard',
       'ci-fixer',
       'pr-reviewer',
+      'wiki-keeper',
     ]);
     expect(v.bots[0].keeper).toEqual({
       checked: 0,
@@ -1160,7 +1163,13 @@ describe('the Brain keeper on the screens', () => {
       },
     });
     let v = await h()['bot:get'](P);
-    expect(v.addable).toEqual(['triage', 'keeper', 'ci-fixer', 'pr-reviewer']);
+    expect(v.addable).toEqual([
+      'triage',
+      'keeper',
+      'ci-fixer',
+      'pr-reviewer',
+      'wiki-keeper',
+    ]);
     expect(v.bots[0]).toMatchObject({
       creature: 'puffer',
       state: 'needs-tick',
@@ -1249,6 +1258,75 @@ describe('the Brain keeper on the screens', () => {
     await store.itemFailed(P, prKey(9));
     expect(store.skippedItems(P, 3_600_000)).toEqual([prKey(9)]);
     await h({ tracker })['bot:retry'](P, prKey(9), 'pr-reviewer');
+    expect(store.skippedItems(P, 3_600_000)).toEqual([]);
+  });
+
+  it('a bot that keeps the wiki is tried on merged pull requests, and Try again takes its mark off', async () => {
+    set({ enabled: true });
+    await h()['bot:add'](P, 'wiki-keeper');
+    expect(page('wiki-keeper')).toMatchObject({
+      ok: true,
+      bot: {
+        blocks: {
+          starts: 'merged-pull-request',
+          reads: ['pull-requests', 'wiki', 'repos', 'brain'],
+          writes: ['wiki'],
+        },
+      },
+    });
+    const real = deps().tracker(P)!;
+    const merged = (id: number, title: string, commit: string | null) => ({
+      id,
+      repo: 'api',
+      repoId: 'r1',
+      title,
+      description: '',
+      author: 'Anna Peeters',
+      source: 'f',
+      target: 'main',
+      isDraft: false,
+      createdAt: '2026-12-05T08:00:00Z',
+      closedAt: '2026-12-06T08:00:00Z',
+      ...(commit ? { merged: { commit, onto: null } } : {}),
+      url: `https://ado.example/pr/${id}`,
+    });
+    let marks = [mergedMark('wiki-keeper', 8).replace(/^refs\//, '')];
+    const deleted: string[] = [];
+    const all = [
+      merged(8, 'Retry uploads', 'a'.repeat(40)),
+      merged(7, 'Fix typo', 'b'.repeat(40)),
+      // Abandoned: nothing was merged.
+      merged(6, 'Dropped', null),
+    ];
+    const tracker = () =>
+      Object.assign(Object.create(real) as typeof real, {
+        closedPullRequests: async () => all,
+        botPullRequest: async (_p: string, id: number) =>
+          all.find((p) => p.id === id) ?? null,
+        refsUnder: async () => marks,
+        deleteRef: async (_p: string, _r: string, name: string) => {
+          deleted.push(name);
+          marks = [];
+          return true;
+        },
+      });
+    const items = h({ tracker })['bot:items'];
+    expect(await items(P, '', 'wiki-keeper')).toEqual([
+      expect.objectContaining({
+        id: prKey(8),
+        title: 'Retry uploads',
+        type: 'api',
+        state: 'triaged',
+        changedAt: '2026-12-06T08:00:00Z',
+      }),
+      expect.objectContaining({ id: prKey(7), state: 'new' }),
+    ]);
+    expect((await items(P, 'typo', 'wiki-keeper')).map((i) => i.id)).toEqual([
+      prKey(7),
+    ]);
+    await store.itemFailed(P, prKey(8));
+    await h({ tracker })['bot:retry'](P, prKey(8), 'wiki-keeper');
+    expect(deleted).toEqual([mergedMark('wiki-keeper', 8)]);
     expect(store.skippedItems(P, 3_600_000)).toEqual([]);
   });
 

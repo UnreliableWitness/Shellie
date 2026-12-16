@@ -32,8 +32,15 @@ const MENU: Record<
       repos: 'may',
       'pull-requests': 'no',
       'build-log': 'no',
+      wiki: 'no',
     },
-    writes: { comment: 'may', tags: 'may', 'pr-comment': 'no', fix: 'no' },
+    writes: {
+      comment: 'may',
+      tags: 'may',
+      'pr-comment': 'no',
+      fix: 'no',
+      wiki: 'no',
+    },
   },
   'closed-work-item': {
     reads: {
@@ -42,8 +49,15 @@ const MENU: Record<
       repos: 'may',
       'pull-requests': 'may',
       'build-log': 'no',
+      wiki: 'no',
     },
-    writes: { comment: 'may', tags: 'may', 'pr-comment': 'no', fix: 'no' },
+    writes: {
+      comment: 'may',
+      tags: 'may',
+      'pr-comment': 'no',
+      fix: 'no',
+      wiki: 'no',
+    },
   },
   'pull-request': {
     reads: {
@@ -52,8 +66,32 @@ const MENU: Record<
       repos: 'may',
       'work-items': 'may',
       'build-log': 'no',
+      wiki: 'no',
     },
-    writes: { 'pr-comment': 'always', comment: 'no', tags: 'no', fix: 'no' },
+    writes: {
+      'pr-comment': 'always',
+      comment: 'no',
+      tags: 'no',
+      fix: 'no',
+      wiki: 'no',
+    },
+  },
+  'merged-pull-request': {
+    reads: {
+      'pull-requests': 'always',
+      wiki: 'always',
+      brain: 'may',
+      repos: 'may',
+      'work-items': 'may',
+      'build-log': 'no',
+    },
+    writes: {
+      wiki: 'always',
+      comment: 'no',
+      tags: 'no',
+      'pr-comment': 'no',
+      fix: 'no',
+    },
   },
   'failed-build': {
     reads: {
@@ -62,8 +100,15 @@ const MENU: Record<
       brain: 'may',
       'work-items': 'no',
       'pull-requests': 'no',
+      wiki: 'no',
     },
-    writes: { fix: 'always', comment: 'no', tags: 'no', 'pr-comment': 'no' },
+    writes: {
+      fix: 'always',
+      comment: 'no',
+      tags: 'no',
+      'pr-comment': 'no',
+      wiki: 'no',
+    },
   },
 };
 
@@ -88,6 +133,10 @@ export const START_MENU: Record<BotStart, { name: string; when: string }> = {
     name: 'A pull request',
     when: 'On an open pull request, and again on each new version of it, once nobody pushed for 10 minutes.',
   },
+  'merged-pull-request': {
+    name: 'A merged pull request',
+    when: 'Once on every pull request completed after the bot joined the crew.',
+  },
   'failed-build': {
     name: 'A failed build',
     when: 'When a build of a main branch, or of a pull request by a member of the team, fails.',
@@ -100,6 +149,7 @@ export function readMenu(
   starts: BotStart,
 ): { name: string; what: string } {
   const pr = starts === 'pull-request';
+  const merged = starts === 'merged-pull-request';
   switch (read) {
     case 'brain':
       return {
@@ -109,30 +159,40 @@ export function readMenu(
     case 'repos':
       return {
         name: 'The code',
-        what: pr
-          ? 'The pull request’s repository, as the pull request has it.'
-          : starts === 'failed-build'
-            ? 'The repository, at the commit the build ran on.'
-            : 'The project’s repositories, as they are on their main branch.',
+        what: merged
+          ? 'The pull request’s repository, as it is after the merge.'
+          : pr
+            ? 'The pull request’s repository, as the pull request has it.'
+            : starts === 'failed-build'
+              ? 'The repository, at the commit the build ran on.'
+              : 'The project’s repositories, as they are on their main branch.',
       };
     case 'work-items':
       return {
         name: 'Work items',
-        what: pr
-          ? 'The work items the pull request is linked to.'
-          : 'The work item, its comments and other work items.',
+        what:
+          pr || merged
+            ? 'The work items the pull request is linked to.'
+            : 'The work item, its comments and other work items.',
       };
     case 'pull-requests':
       return {
         name: 'Pull requests',
-        what: pr
-          ? 'The pull request: its title, description and change.'
-          : 'The merged pull requests linked to the work item.',
+        what: merged
+          ? 'The merged pull request: its title, description and what it changed.'
+          : pr
+            ? 'The pull request: its title, description and change.'
+            : 'The merged pull requests linked to the work item.',
       };
     case 'build-log':
       return {
         name: 'The build log',
         what: 'The log of the steps that failed.',
+      };
+    case 'wiki':
+      return {
+        name: 'The wiki',
+        what: 'The pages of the project’s wiki in Azure DevOps.',
       };
   }
 }
@@ -150,6 +210,10 @@ export const WRITE_MENU: Record<MenuWrite, { name: string; what: string }> = {
   'pr-comment': {
     name: 'Comments on the pull request',
     what: 'One summary and up to ten comments on lines of the change. It never votes.',
+  },
+  wiki: {
+    name: 'A change to the wiki',
+    what: 'One change to one page of the project’s wiki, or one new page. The page’s history names the bot and the pull request.',
   },
   fix: {
     name: 'A fix that waits for you',
@@ -172,6 +236,8 @@ export function whyNot(
       return 'Only for a bot that starts on a failed build';
     case 'pr-comment':
       return 'Only for a bot that starts on a pull request';
+    case 'wiki':
+      return 'Only for a bot that starts on a merged pull request';
     case 'pull-requests':
       return starts === 'new-work-item'
         ? 'A new work item has no merged pull requests yet'
@@ -179,6 +245,8 @@ export function whyNot(
     case 'work-items':
       return 'A build is fixed from its log and the code';
     default:
+      if (starts === 'merged-pull-request')
+        return 'A bot that starts on a merged pull request changes the wiki and nothing else';
       return starts === 'pull-request'
         ? 'A bot that starts on a pull request writes on it only'
         : 'A bot that starts on a failed build makes a fix and nothing else';

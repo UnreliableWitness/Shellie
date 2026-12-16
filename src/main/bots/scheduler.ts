@@ -150,6 +150,18 @@ export type BotSchedulerDeps = {
     bot: BotPage;
     skip: number[];
   }) => Promise<{ itemId: number; takeOver: boolean }[]>;
+  /** The same three for a bot that starts on a merged pull request and changes the wiki. */
+  merged: (job: BotJob) => Promise<BotResult>;
+  tryMerged: (job: BotJob) => Promise<BotResult>;
+  mergedLook: (o: {
+    project: string;
+    adoProject: string;
+    bot: BotPage;
+    skip: number[];
+  }) => Promise<{
+    found: { itemId: number; takeOver: boolean }[];
+    note?: string;
+  }>;
   /** The same three for a bot that starts on a failed build. */
   fix: (job: BotJob) => Promise<BotResult>;
   tryFix: (job: BotJob) => Promise<BotResult>;
@@ -212,6 +224,9 @@ export function shadowDone(
 /** Whether the bot starts on a pull request: its work is then pull requests, kept under `prKey`. */
 const onPr = (bot: Pick<BotPage, 'kind' | 'blocks'>): boolean =>
   blocksOf(bot).starts === 'pull-request';
+/** Whether it starts on a merged pull request: its work is pull requests too, kept under `prKey`. */
+const onMerged = (bot: Pick<BotPage, 'kind' | 'blocks'>): boolean =>
+  blocksOf(bot).starts === 'merged-pull-request';
 /** Whether it starts on a failed build: its work is builds, kept under `buildKey`. */
 const onBuild = (bot: Pick<BotPage, 'kind' | 'blocks'>): boolean =>
   blocksOf(bot).starts === 'failed-build';
@@ -321,6 +336,11 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     if (onBuild(bot)) {
       const looked = await d.fixLook({ project, adoProject, bot, skip });
       if (Array.isArray(looked)) return mine(looked);
+      if (looked.note) note(looked.note);
+      return mine(looked.found);
+    }
+    if (onMerged(bot)) {
+      const looked = await d.mergedLook({ project, adoProject, bot, skip });
       if (looked.note) note(looked.note);
       return mine(looked.found);
     }
@@ -486,20 +506,24 @@ export function startBotScheduler(d: BotSchedulerDeps) {
           ? d.shadowKeeper
           : onPr(bot)
             ? d.tryPr
-            : onBuild(bot)
-              ? d.tryFix
-              : bot.kind === 'custom'
-                ? d.tryCustom
-                : d.tryItem
+            : onMerged(bot)
+              ? d.tryMerged
+              : onBuild(bot)
+                ? d.tryFix
+                : bot.kind === 'custom'
+                  ? d.tryCustom
+                  : d.tryItem
         : bot.kind === 'keeper'
           ? d.keeper
           : onPr(bot)
             ? d.pr
-            : onBuild(bot)
-              ? d.fix
-              : bot.kind === 'custom'
-                ? d.custom
-                : d.triage;
+            : onMerged(bot)
+              ? d.merged
+              : onBuild(bot)
+                ? d.fix
+                : bot.kind === 'custom'
+                  ? d.custom
+                  : d.triage;
       if (!run) throw new Error('This bot cannot run in shadow here');
       result = await run({
         project,
@@ -691,11 +715,13 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         return (
           onPr(tried)
             ? d.tryPr
-            : onBuild(tried)
-              ? d.tryFix
-              : tried.kind === 'custom'
-                ? d.tryCustom
-                : d.tryItem
+            : onMerged(tried)
+              ? d.tryMerged
+              : onBuild(tried)
+                ? d.tryFix
+                : tried.kind === 'custom'
+                  ? d.tryCustom
+                  : d.tryItem
         )({
           project,
           adoProject: info.adoProject,

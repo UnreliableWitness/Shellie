@@ -1,6 +1,8 @@
 import { isBuildKey } from '../../../shared/botFix';
 import { isPrKey, prOfKey, type PrFinding } from '../../../shared/botPr';
 import type { BotRisk, BotSize } from '../../../shared/botTags';
+import { wikiSaid, type WikiChange } from '../../../shared/botWiki';
+import { wordDiff } from './wordDiff';
 import type { BotAction, BotLine } from './botWords';
 
 /** The size and risk tags as the board shows them; a high risk is the only one in red. */
@@ -83,5 +85,74 @@ export function PrFindings({ findings }: { findings: PrFinding[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * The one change a bot made, or would make, to a wiki page: the page, why, and the passage as it was and as it is
+ * (a new page or an added passage shows whole). Null change: it found nothing to change.
+ */
+export function WikiChangeCard({
+  change,
+  wikiName,
+  saved,
+}: {
+  change: WikiChange | null;
+  wikiName: string;
+  /** Where the saved page is; null when nothing was saved. */
+  saved: { open: (() => void) | null } | null;
+}) {
+  if (!change)
+    return (
+      <div className="card bot-failed" role="status">
+        <strong>{wikiSaid(null)}</strong>
+        <span className="muted">
+          Most pull requests change nothing the wiki describes. Nothing was
+          saved.
+        </span>
+      </div>
+    );
+  return (
+    <div className="card keeper-card">
+      <strong>
+        {change.kind === 'new' ? 'A new page in ' : 'A change to '}
+        <span className="keeper-page">{change.page}</span>
+        <span className="muted"> · {wikiName}</span>
+      </strong>
+      <p className="keeper-why">{change.why}</p>
+      <span className="bot-rail-label">
+        {change.kind === 'new'
+          ? 'The new page'
+          : change.kind === 'append'
+            ? 'Added at the end of the page'
+            : 'What changes. The rest of the page stays.'}
+      </span>
+      <div className="keeper-diff" aria-label="What would change">
+        {change.kind === 'replace' ? (
+          wordDiff(change.find ?? '', change.text).map((part, i) =>
+            part.kind === 'same' ? (
+              <span key={i}>{part.text}</span>
+            ) : part.kind === 'gone' ? (
+              <del key={i}>{part.text}</del>
+            ) : (
+              <ins key={i}>{part.text}</ins>
+            ),
+          )
+        ) : (
+          <ins>{change.text}</ins>
+        )}
+      </div>
+      {saved && (
+        <span className="muted small">
+          Saved in the wiki. The page&rsquo;s history there has it, and it can
+          be taken back there.{' '}
+          {saved.open && (
+            <button type="button" className="link" onClick={saved.open}>
+              Open the page
+            </button>
+          )}
+        </span>
+      )}
+    </div>
   );
 }

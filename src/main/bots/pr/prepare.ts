@@ -81,6 +81,12 @@ export async function preparePr(
     items: { id: number; details: WorkItemDetails }[];
     /** The version the bot read last, and its head: what changed since goes in `since.diff`. */
     since?: { version: number; head: string | null } | null;
+    /**
+     * The pull request is completed: `version.head` is the commit the merge left on the target branch and
+     * `version.base` the target's tip right before it. What landed is the difference of those two; the merge base
+     * of a merged commit and its target would be the commit itself.
+     */
+    landed?: boolean;
     signal?: AbortSignal;
   },
 ): Promise<PrFolder> {
@@ -122,13 +128,18 @@ export async function preparePr(
     o.repoPath,
     `refs/remotes/origin/${o.pr.target}`,
   );
-  const base =
-    (target &&
-      (await d.git.run(o.repoPath, ['merge-base', head, target], limited).then(
-        (s) => s.trim() || null,
-        () => null,
-      ))) ??
-    (o.version.base && (await sha(d.git, o.repoPath, o.version.base)));
+  const base = o.landed
+    ? ((o.version.base && (await sha(d.git, o.repoPath, o.version.base))) ??
+      // Not named by Azure DevOps: the commit's first parent is where the target branch was.
+      (await sha(d.git, o.repoPath, `${head}^1`)))
+    : ((target &&
+        (await d.git
+          .run(o.repoPath, ['merge-base', head, target], limited)
+          .then(
+            (s) => s.trim() || null,
+            () => null,
+          ))) ??
+      (o.version.base && (await sha(d.git, o.repoPath, o.version.base))));
   if (!base) throw new Error(NOT_FETCHED);
 
   const diff = (...more: string[]) =>
@@ -204,7 +215,7 @@ export async function preparePr(
 Repository: ${one(o.pr.repo)}
 Opened by: ${one(o.pr.author) || '(unknown)'}
 From branch \`${one(o.pr.source)}\` into \`${one(o.pr.target)}\`
-Version ${o.version.id} of the pull request
+${o.landed ? 'Completed: this is what it brought to the target branch' : `Version ${o.version.id} of the pull request`}
 
 ## Description
 
