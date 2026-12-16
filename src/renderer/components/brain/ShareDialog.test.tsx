@@ -21,7 +21,6 @@ const connection = {
     assignToMe: true,
     stateOverrides: {},
   },
-  writeTimeToAdo: false,
 };
 const company = {
   organizationUrl: 'https://dev.azure.com/acme',

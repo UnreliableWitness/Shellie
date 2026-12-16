@@ -181,7 +181,6 @@ export class ConnectionStore {
       workItemOnStart: StartSettingsSchema.parse(
         input.workItemOnStart ?? existing?.workItemOnStart ?? {},
       ),
-      writeTimeToAdo: existing?.writeTimeToAdo ?? false,
       ...(existing?.defaultRepoId && { defaultRepoId: existing.defaultRepoId }),
       tokenCiphertext,
     };
@@ -205,8 +204,6 @@ export class ConnectionStore {
       const c = f.connections.find((x) => x.id === id);
       if (!c) throw new Error(`Unknown connection ${id}`);
       if (workItemOnStart) c.workItemOnStart = workItemOnStart;
-      if (patch.writeTimeToAdo !== undefined)
-        c.writeTimeToAdo = patch.writeTimeToAdo;
       if (patch.defaultRepoId === null) delete c.defaultRepoId;
       else if (patch.defaultRepoId !== undefined)
         c.defaultRepoId = patch.defaultRepoId;
@@ -287,7 +284,6 @@ function strip(c: Stored): Connection {
     userUniqueName: c.userUniqueName,
     provider: c.provider,
     workItemOnStart: c.workItemOnStart,
-    writeTimeToAdo: c.writeTimeToAdo,
     ...(c.defaultRepoId && { defaultRepoId: c.defaultRepoId }),
   };
 }

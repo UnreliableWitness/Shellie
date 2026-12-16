@@ -450,7 +450,6 @@ describe('NewTaskScreen', () => {
             assignToMe: true,
             stateOverrides: {},
           },
-          writeTimeToAdo: false,
         },
       ],
     });
@@ -503,7 +502,6 @@ describe('NewTaskScreen', () => {
         assignToMe: true,
         stateOverrides: {},
       },
-      writeTimeToAdo: false,
     };
     // webshop is linked to no project and was added first.
     useStore.setState({
@@ -577,7 +575,6 @@ describe('NewTaskScreen', () => {
             assignToMe: true,
             stateOverrides: {},
           },
-          writeTimeToAdo: false,
         },
       ],
     });
@@ -620,7 +617,6 @@ describe('NewTaskScreen', () => {
       assignToMe: true,
       stateOverrides: {},
     },
-    writeTimeToAdo: false,
   };
   const pickerApi = {
     'repos:config': () => config,

@@ -23,7 +23,6 @@ const conn: Connection = {
     assignToMe: true,
     stateOverrides: {},
   },
-  writeTimeToAdo: false,
 };
 const sibling: Connection = {
   ...conn,
@@ -149,23 +148,6 @@ describe('ProjectScope categories', () => {
     );
   });
 
-  it('time write-back saves with connections:update', async () => {
-    const { calls } = installFakeApi();
-    render(<ProjectScope connection={conn} active />);
-    const time = row('project-time-ado');
-    expect(time).not.toHaveAttribute('data-modified');
-    await userEvent.click(
-      within(time).getByRole('checkbox', {
-        name: 'Write booked time to Azure DevOps',
-      }),
-    );
-    await waitFor(() =>
-      expect(
-        calls.find((c) => c.channel === 'connections:update')?.args,
-      ).toEqual(['c1', { writeTimeToAdo: true }]),
-    );
-  });
-
   it("default repository lists the project's repos, saves the choice and Reset clears it", async () => {
     const { calls } = installFakeApi();
     useStore.setState({
@@ -223,26 +205,6 @@ describe('ProjectScope categories', () => {
     expect(
       screen.getByRole('combobox', { name: 'Default repository' }),
     ).toHaveValue('');
-  });
-
-  it('time write-back Reset saves false', async () => {
-    const { calls } = installFakeApi();
-    const on = { ...conn, writeTimeToAdo: true };
-    useStore.setState({ connections: [on, sibling, other] });
-    render(<ProjectScope connection={on} active />);
-    const time = row('project-time-ado');
-    expect(time).toHaveAttribute('data-modified', 'true');
-    await userEvent.click(
-      within(time).getByRole('button', {
-        name: 'More actions for Write booked time to Azure DevOps',
-      }),
-    );
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Reset' }));
-    await waitFor(() =>
-      expect(
-        calls.find((c) => c.channel === 'connections:update')?.args,
-      ).toEqual(['c1', { writeTimeToAdo: false }]),
-    );
   });
 
   it('remove confirms with repo and brain counts and calls connections:remove', async () => {

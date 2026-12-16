@@ -19,7 +19,6 @@ export interface Tracker {
   itemDetails: AdoClient['workItemDetails'];
   updateItem: AdoClient['updateWorkItem'];
   itemEstimate: AdoClient['workItemEstimate'];
-  updateItemFields: AdoClient['updateWorkItemFields'];
   repositoryId: AdoClient['repositoryId'];
   wikis: AdoClient['wikis'];
   wikiPages: AdoClient['wikiPages'];

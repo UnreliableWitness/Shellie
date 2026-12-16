@@ -44,7 +44,6 @@ const conn = (id: string, project: string): Connection => ({
     assignToMe: true,
     stateOverrides: {},
   },
-  writeTimeToAdo: false,
 });
 const shop = conn('c1', 'Shop');
 const platform = conn('c2', 'Platform');
@@ -183,7 +182,6 @@ describe('SettingsScreen', () => {
             assignToMe: true,
             stateOverrides: {},
           },
-          writeTimeToAdo: false,
         },
       ],
       screen: repoScope,
@@ -246,7 +244,6 @@ describe('SettingsScreen', () => {
         assignToMe: true,
         stateOverrides: {},
       },
-      writeTimeToAdo: false,
     };
     const linked: Repo = { ...webshop, connectionId: 'c1' };
     const types = [

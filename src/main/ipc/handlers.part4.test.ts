@@ -1424,29 +1424,9 @@ describe('handlers: finish every workspace of a task', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
-  it('books the Time spent once and writes it once for a multi-repo Finish', async () => {
+  it('books the Time spent once for a multi-repo Finish', async () => {
     const hx = await multiHarness([{ name: 'api' }]);
-    await hx.h['connections:update'](hx.c.id, { writeTimeToAdo: true });
     commitFile(hx.repos[0].wt, 'api.txt', 'a\n', 'API change');
-    const client = hx.clients.get(hx.c.id)!;
-    vi.spyOn(client, 'workItemEstimate').mockResolvedValue({
-      type: 'User Story',
-      originalEstimate: null,
-      remainingWork: 5,
-      completedWork: 1,
-    });
-    vi.spyOn(client, 'workItemTypeFields').mockResolvedValue([
-      {
-        type: 'User Story',
-        fields: [
-          'Microsoft.VSTS.Scheduling.RemainingWork',
-          'Microsoft.VSTS.Scheduling.CompletedWork',
-        ],
-      },
-    ]);
-    const write = vi
-      .spyOn(client, 'updateWorkItemFields')
-      .mockResolvedValue(undefined as never);
     await hx.h['tasks:finish'](hx.t.id, {
       ...opts,
       bookedSeconds: 7200,
@@ -1457,14 +1437,8 @@ describe('handlers: finish every workspace of a task', () => {
     });
     const task = hx.store.state.tasks[0];
     expect(task.status).toBe('done');
-    expect(task.time).toMatchObject({
-      bookedSeconds: 7200,
-      writtenHours: 2,
-      syncError: null,
-    });
+    expect(task.time).toMatchObject({ bookedSeconds: 7200 });
     expect(task.openPeriods.at(-1)?.end).toBe(task.finishedAt);
-    expect(write).toHaveBeenCalledTimes(1);
-    expect(write.mock.calls[0][0]).toBe(48231);
   });
 
   it('refuses to push a repo whose branch adds a stored value, per row, unless confirmed', async () => {

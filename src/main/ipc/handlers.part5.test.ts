@@ -45,7 +45,7 @@ describe('handlers: time', () => {
   });
 });
 
-describe('handlers: time booking and write-back', () => {
+describe('handlers: time booking', () => {
   const WI = '/unreliablewitness/_apis/wit/workitems/48231';
   const finishOpts = (bookedSeconds?: number) => ({
     closeTerminals: true,
@@ -56,44 +56,17 @@ describe('handlers: time booking and write-back', () => {
     bookedSeconds,
   });
 
-  async function timeTask(
-    hx: Awaited<ReturnType<typeof harness>>,
-    writeTime: boolean,
-  ) {
+  async function timeTask(hx: Awaited<ReturnType<typeof harness>>) {
     const { t, c } = await linkedTask(hx);
-    await hx.h['connections:update'](c.id, { writeTimeToAdo: writeTime });
-    hx.server.route(
-      'GET',
-      '/unreliablewitness/Shellie/_apis/wit/workitemtypes',
-      {
-        body: {
-          value: [
-            {
-              name: 'User Story',
-              fields: [
-                { referenceName: 'Microsoft.VSTS.Scheduling.RemainingWork' },
-                { referenceName: 'Microsoft.VSTS.Scheduling.CompletedWork' },
-              ],
-            },
-          ],
-        },
-      },
-    );
     hx.server.route('GET', WI, {
-      body: {
-        fields: {
-          'System.WorkItemType': 'User Story',
-          'Microsoft.VSTS.Scheduling.RemainingWork': 5,
-          'Microsoft.VSTS.Scheduling.CompletedWork': 1,
-        },
-      },
+      body: { fields: { 'System.WorkItemType': 'User Story' } },
     });
     return { t, c };
   }
-  const patches = (hx: Awaited<ReturnType<typeof harness>>) =>
-    hx.server.requests.filter((r) => r.method === 'PATCH');
+  const workItemRequests = (hx: Awaited<ReturnType<typeof harness>>) =>
+    hx.server.requests.filter((r) => r.path.includes('/_apis/wit/'));
 
-  it('books the time without writing it when time writing is off', async () => {
+  it('finishing a task books time and calls no tracker', async () => {
     const events: [string, unknown][] = [];
     const hx = await harness(fakeCrypto(), {
       telemetry: {
@@ -101,137 +74,22 @@ describe('handlers: time booking and write-back', () => {
         event: (name, props) => events.push([name, props]),
       },
     });
-    const { t } = await timeTask(hx, false);
+    const { t } = await timeTask(hx);
+    const before = workItemRequests(hx).length;
     await hx.h['tasks:finish'](t.id, finishOpts(7200));
     const task = hx.store.state.tasks[0];
     expect(task.status).toBe('done');
-    expect(task.time).toMatchObject({
-      bookedSeconds: 7200,
-      writtenHours: 0,
-      syncError: null,
-    });
+    expect(task.time).toMatchObject({ bookedSeconds: 7200 });
     expect(typeof task.time?.measuredSeconds).toBe('number');
-    expect(patches(hx)).toEqual([]);
+    expect(workItemRequests(hx).slice(before)).toEqual([]);
     expect(events).toContainEqual(['time.booked', { closest: 'custom' }]);
-    await expect(hx.h['time:sync'](t.id)).rejects.toThrow(
-      'Writing time to Azure DevOps is off for this project. Turn it on in Settings > Project > Time.',
-    );
-  });
-
-  it("time:sync throws when the task's project has write-back off even if another project has it on", async () => {
-    const hx = await harness();
-    const { t } = await timeTask(hx, false);
-    await hx.h['tasks:finish'](t.id, finishOpts(7200));
-    routeHealthyOrg(hx.server, 'other');
-    const other = await hx.h['connections:save']({
-      organizationUrl: `${hx.server.url}/other`,
-      project: 'Shellie',
-      pat: 'p2',
-    });
-    await hx.h['connections:update'](other.id, { writeTimeToAdo: true });
-    await expect(hx.h['time:sync'](t.id)).rejects.toThrow(
-      'Writing time to Azure DevOps is off for this project',
-    );
   });
 
   it('keeps no booking when Finish has no time to book', async () => {
     const hx = await harness();
-    const { t } = await timeTask(hx, true);
+    const { t } = await timeTask(hx);
     await hx.h['tasks:finish'](t.id, finishOpts());
     expect(hx.store.state.tasks[0].time).toBeNull();
-    expect(patches(hx)).toEqual([]);
-  });
-
-  it('writes Completed and Remaining Work when time writing is on', async () => {
-    const hx = await harness();
-    const { t } = await timeTask(hx, true);
-    await hx.h['tasks:finish'](t.id, finishOpts(7200));
-    expect(patches(hx)).toHaveLength(1);
-    expect(JSON.parse(patches(hx)[0].body)).toEqual([
-      {
-        op: 'add',
-        path: '/fields/Microsoft.VSTS.Scheduling.CompletedWork',
-        value: 3,
-      },
-      {
-        op: 'add',
-        path: '/fields/Microsoft.VSTS.Scheduling.RemainingWork',
-        value: 3,
-      },
-    ]);
-    expect(hx.store.state.tasks[0]).toMatchObject({
-      status: 'done',
-      time: { bookedSeconds: 7200, writtenHours: 2, syncError: null },
-    });
-  });
-
-  it('finishes and warns when the time write fails, then time:sync retries it', async () => {
-    const hx = await harness();
-    const { t } = await timeTask(hx, true);
-    hx.server.route('PATCH', WI, { status: 403, body: {} });
-    await hx.h['tasks:finish'](t.id, finishOpts(7200));
-    const task = hx.store.state.tasks[0];
-    expect(task.status).toBe('done');
-    expect(task.time?.writtenHours).toBe(0);
-    expect(task.time?.syncError).toBe(
-      'The token cannot write work items (needs Work Items: Read & write)',
-    );
-    expect(hx.broadcasts).toContainEqual({
-      event: 'notice',
-      payload: {
-        level: 'warn',
-        message:
-          'Task finished, but the time could not be written to the work item: The token cannot write work items (needs Work Items: Read & write). Use Retry on the Done page.',
-        go: { kind: 'task', taskId: t.id },
-      },
-    });
-    hx.server.route('PATCH', WI, { body: { id: 48231 } });
-    await hx.h['time:sync'](t.id);
-    expect(hx.store.state.tasks[0].time).toMatchObject({
-      writtenHours: 2,
-      syncError: null,
-    });
-  });
-
-  it('refetches the type fields once when the cached ones lack the work item type', async () => {
-    const hx = await harness();
-    const { t } = await timeTask(hx, true);
-    const TYPES = '/unreliablewitness/Shellie/_apis/wit/workitemtypes';
-    let typeCalls = 0;
-    hx.server.route('GET', TYPES, () => {
-      typeCalls++;
-      return {
-        body: {
-          value: [
-            { name: 'Bug', fields: [] },
-            ...(typeCalls > 1
-              ? [
-                  {
-                    name: 'User Story',
-                    fields: [
-                      {
-                        referenceName:
-                          'Microsoft.VSTS.Scheduling.CompletedWork',
-                      },
-                    ],
-                  },
-                ]
-              : []),
-          ],
-        },
-      };
-    });
-    await hx.h['tasks:finish'](t.id, finishOpts(7200));
-    expect(typeCalls).toBe(2);
-    expect(patches(hx)).toHaveLength(1);
-    expect(JSON.parse(patches(hx)[0].body)).toEqual([
-      {
-        op: 'add',
-        path: '/fields/Microsoft.VSTS.Scheduling.CompletedWork',
-        value: 3,
-      },
-    ]);
-    expect(hx.store.state.tasks[0].time?.writtenHours).toBe(2);
   });
 
   it('flushes the open active interval before booking at Finish', async () => {
@@ -252,7 +110,7 @@ describe('handlers: time booking and write-back', () => {
       },
     });
     time = hx.services.time;
-    const { t } = await timeTask(hx, false);
+    const { t } = await timeTask(hx);
     const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
     await hx.store.update((st) => {
       st.tasks[0].createdAt = hourAgo;

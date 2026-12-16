@@ -64,8 +64,6 @@ const booking = (bookedSeconds: number): TimeBooking => ({
   wallClockSeconds: bookedSeconds,
   agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
   bookedAt: new Date(NOW).toISOString(),
-  writtenHours: 0,
-  syncError: null,
 });
 
 const aiA = async () => new Map([['a', [12.5, 0, 0, 0, 0, 0, 0]]]);
@@ -288,8 +286,6 @@ describe('time handlers', () => {
       wallClockSeconds: 7200,
       agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
       bookedAt: new Date(at).toISOString(),
-      writtenHours: 0,
-      syncError: null,
     });
     const now = task({
       id: 'a',
@@ -333,8 +329,6 @@ describe('time handlers', () => {
         wallClockSeconds: 7200,
         agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
         bookedAt: new Date(day(15, 17)).toISOString(),
-        writtenHours: 0,
-        syncError: null,
       },
     });
     const { h } = await setup([t]);

@@ -466,7 +466,7 @@ describe('DoneTaskPage', () => {
     });
   });
 
-  it('shows the booked time and retries a failed write', async () => {
+  it('shows the booked time', async () => {
     const booking = {
       bookedSeconds: 14400,
       measuredSeconds: 11400,
@@ -474,13 +474,10 @@ describe('DoneTaskPage', () => {
       wallClockSeconds: 20000,
       agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
       bookedAt: '2026-10-15T12:00:00Z',
-      writtenHours: 0,
-      syncError: 'boom',
     };
-    const { calls } = installFakeApi({
+    installFakeApi({
       'usage:task': () => usage,
       'time:task': (id) => ({ ...emptyTime(id), booking }),
-      'time:sync': () => undefined,
     });
     render(<DoneTaskPage task={task} />);
     await waitFor(() =>
@@ -488,9 +485,6 @@ describe('DoneTaskPage', () => {
         'booked 4h (measured 3h 10m)',
       ),
     );
-    expect(screen.getByText(/boom/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(calls.find((c) => c.channel === 'time:sync')?.args).toEqual(['a']);
   });
   it('says Not booked for a task without a booking', async () => {
     installFakeApi({ 'usage:task': () => usage });

@@ -189,7 +189,7 @@ import { SessionDocs } from '../docs/sessionDocs';
 import type { AttentionHub } from '../attention/AttentionHub';
 import type { ActivityTracker } from '../time/ActivityTracker';
 import { baselineKey, createTimeHandlers } from '../time/timeHandlers';
-import { closestMeasure, planTimeWrite } from '../time/timeWriteBack';
+import { closestMeasure } from '../time/closestMeasure';
 import type { TimeStore } from '../time/TimeStore';
 import type { Command, Platform } from '../platform/Platform';
 import { OFFICIAL_RATES_AS_OF } from '../pricing/officialRates';
@@ -259,7 +259,7 @@ import type { ColorScheme, ThemeChoice } from '../../shared/theme';
 import { colorFgBg } from '../services/claudeTheme';
 import type { TerminalFailures } from '../services/TerminalFailures';
 import { removeWorkspace, WorktreeCleanup } from '../services/worktreeCleanup';
-import { dayKey, type TimeBooking } from '../../shared/time';
+import { dayKey } from '../../shared/time';
 import { errorMessage } from '../../shared/errors';
 import type { createBrainTerminals } from '../brain/brainTerminal';
 import { BrainStore } from '../brain/BrainStore';
@@ -1418,93 +1418,13 @@ export function createHandlers(s: Services): Handlers {
       : null;
   };
 
-  /** The fields of each work item type per connection, loaded on first use (reloaded with `refresh`). Call inside `withConnection`. */
-  const typeFieldsCache = new Map<
-    string,
-    Awaited<ReturnType<AdoClient['workItemTypeFields']>>
-  >();
-  const typeFields = async (
-    connectionId: string,
-    project: string,
-    refresh = false,
-  ) => {
-    const hit = typeFieldsCache.get(connectionId);
-    if (hit && !refresh) return hit;
-    const types = await s.trackers
-      .client(connectionId)
-      .workItemTypeFields(project);
-    typeFieldsCache.set(connectionId, types);
-    return types;
-  };
-  /** Booked time goes to Azure DevOps (Completed and Remaining Work) only when the user turned it on. */
-  const writeTimeFor = (task: Task): boolean => {
-    const target = adoTarget(task);
-    return (
-      target !== null && s.connections.get(target.connectionId).writeTimeToAdo
-    );
-  };
   /** The start settings for a task's work item: its repo's own, else those of the project the work item is in. */
   const startSettingsFor = (task: Task, repo: Repo) =>
     effectiveStartSettings(
       repo,
       s.connections.find(taskConnectionId(task, [repo])),
     );
-  const timeWrites = new Map<string, Promise<unknown>>();
-  /**
-   * Writes the difference between the task's booked hours and what was written before to its work item, one write
-   * per task at a time. Records the outcome on the booking; returns the error message, null on success.
-   */
-  const syncTime = (taskId: string): Promise<string | null> => {
-    const run = async (): Promise<string | null> => {
-      const task = taskById(taskId);
-      const booking = task.time;
-      const workItem = task.workItem;
-      const target = adoTarget(task);
-      if (!booking || !workItem || !target)
-        return 'This task has no booked time on a work item in a connected Azure DevOps project';
-      const patchBooking = async (patch: Partial<TimeBooking>) => {
-        const latest = taskById(taskId).time;
-        if (latest) await patchTask(taskId, { time: { ...latest, ...patch } });
-      };
-      try {
-        const hours = await withConnection(target.connectionId, async () => {
-          const client = s.trackers.tracker(target.connectionId);
-          const id = Number(workItem.id);
-          const current = await client.itemEstimate(id);
-          const type = (current.type || workItem.type).toLowerCase();
-          const fieldsOf = async (refresh: boolean) =>
-            (
-              await typeFields(target.connectionId, target.project, refresh)
-            ).find((t) => t.type.toLowerCase() === type)?.fields;
-          // A type missing from the cache (added or renamed since) is looked up again once before writing nothing.
-          const fields = (await fieldsOf(false)) ?? (await fieldsOf(true));
-          const plan = planTimeWrite({
-            bookedSeconds: booking.bookedSeconds,
-            writtenHours: booking.writtenHours,
-            current,
-            fields: fields ?? [],
-          });
-          if (plan) await client.updateItemFields(id, plan.patch);
-          return plan?.hours ?? booking.writtenHours;
-        });
-        await patchBooking({ writtenHours: hours, syncError: null });
-        return null;
-      } catch (e) {
-        const message = errorMessage(e);
-        await patchBooking({ syncError: message }).catch(() => undefined);
-        return message;
-      }
-    };
-    const next = (timeWrites.get(taskId) ?? Promise.resolve()).then(run);
-    const tail = next.catch(() => undefined);
-    timeWrites.set(taskId, tail);
-    void tail.then(() => {
-      if (timeWrites.get(taskId) === tail) timeWrites.delete(taskId);
-    });
-    return next;
-  };
-
-  /** Books the time chosen at Finish on a done task, then writes it to the work item when that is on. Never throws. */
+  /** Books the time chosen at Finish on a done task. Never throws. */
   const bookTime = async (taskId: string, bookedSeconds: number) => {
     try {
       // The open interval holds up to a minute of unflushed active time: write it before measuring.
@@ -1520,8 +1440,6 @@ export function createHandlers(s: Services): Handlers {
           wallClockSeconds: m.wallClockSeconds,
           agentSeconds: m.agentSeconds,
           bookedAt: new Date().toISOString(),
-          writtenHours: task.time?.writtenHours ?? 0,
-          syncError: null,
         },
       });
       tel.event('time.booked', {
@@ -1531,14 +1449,6 @@ export function createHandlers(s: Services): Handlers {
           wallClock: m.wallClockSeconds,
         }),
       });
-      if (!writeTimeFor(task) || !task.workItem) return;
-      const error = await syncTime(taskId);
-      if (error)
-        s.broadcast('notice', {
-          level: 'warn',
-          message: `Task finished, but the time could not be written to the work item: ${error}. Use Retry on the Done page.`,
-          go: { kind: 'task', taskId },
-        });
     } catch (e) {
       console.error('[time] booking on finish failed', e);
     }
@@ -5455,17 +5365,6 @@ export function createHandlers(s: Services): Handlers {
       await s.openExternal(url);
     },
 
-    'time:sync': async (taskId) => {
-      const task = taskById(taskId);
-      if (!writeTimeFor(task))
-        throw new Error(
-          'Writing time to Azure DevOps is off for this project. Turn it on in Settings > Project > Time.',
-        );
-      if (task.status !== 'done' || !task.time)
-        throw new Error('Only a finished task with booked time can be written');
-      const error = await syncTime(taskId);
-      if (error) throw new Error(error);
-    },
     'budget:get': async (vendor, monthOffset) => {
       if (!s.budget) throw new Error('Budget is not available');
       return s.budget.view(vendor, monthOffset);
