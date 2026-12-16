@@ -15,6 +15,7 @@ import { citedSources, localTarget } from './check';
 import { pageOrder, pageSummaryOrEmpty, pageTitle } from './indexPage';
 import { parsePage, readPages, splitFrontmatter, type WikiPage } from './pages';
 import { absPath } from './paths';
+import { rankPages, STOP_WORDS, type RankDoc } from './rank';
 import { parseSourceFrontmatter } from './sourceFile';
 
 const DAY = /^\d{4}-\d{2}-\d{2}/;
@@ -240,45 +241,6 @@ export async function searchBrain(
   return out;
 }
 
-const STOP = new Set([
-  'with',
-  'from',
-  'this',
-  'that',
-  'task',
-  'work',
-  'item',
-  'when',
-  'then',
-  'have',
-  'will',
-  'should',
-  'would',
-  'their',
-  'there',
-  'about',
-  'into',
-  'they',
-  'them',
-  'what',
-  'which',
-  // Dutch and German, the owner's other languages.
-  'voor',
-  'niet',
-  'deze',
-  'naar',
-  'zijn',
-  'maar',
-  'ook',
-  'nicht',
-  'eine',
-  'auch',
-  'werden',
-  'wird',
-  'über',
-  'dass',
-]);
-
 /** The words (4+ letters, lower case, no stop words) of the texts, each once, in order of first appearance. */
 export function taskWords(texts: string[]): string[] {
   const out: string[] = [];
@@ -287,30 +249,27 @@ export function taskWords(texts: string[]): string[] {
       .normalize('NFC')
       .toLowerCase()
       .matchAll(/\p{L}{4,}/gu))
-      if (!STOP.has(m[0]) && !out.includes(m[0])) out.push(m[0]);
+      if (!STOP_WORDS.has(m[0]) && !out.includes(m[0])) out.push(m[0]);
   return out;
 }
 
 const RELEVANT_MAX = 5;
 
-/** The pages that mention the task's words: title words count twice, summary words once; the top 5 with a score. */
-export function relevantPages(
-  rows: Pick<BrainPageRow, 'path' | 'title' | 'summary'>[],
-  words: string[],
-): string[] {
-  if (!words.length) return [];
-  const scored = rows
-    .map((r) => {
-      const title = r.title.toLowerCase();
-      const summary = r.summary.toLowerCase();
-      let score = 0;
-      for (const w of words) {
-        if (title.includes(w)) score += 2;
-        if (summary.includes(w)) score += 1;
-      }
-      return { path: r.path, title: r.title, score };
-    })
-    .filter((s) => s.score > 0)
-    .sort((a, b) => b.score - a.score || a.title.localeCompare(b.title));
-  return scored.slice(0, RELEVANT_MAX).map((s) => s.path);
+/**
+ * The pages closest to the task's words, best first, at most 5 (rankPages: rare words count for more, a title
+ * word for more than a body word, and a page that only shares a common word is left out).
+ */
+export function relevantPages(rows: RankDoc[], words: string[]): string[] {
+  return rankPages(rows, words, RELEVANT_MAX);
+}
+
+/** The pages as the ranking reads them, headings and text included. */
+export function rankDocs(pages: WikiPage[]): RankDoc[] {
+  return pages.map((p) => ({
+    path: p.path,
+    title: pageTitle(p),
+    summary: pageSummaryOrEmpty(p),
+    headings: p.headings,
+    body: p.text,
+  }));
 }

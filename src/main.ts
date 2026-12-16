@@ -40,6 +40,7 @@ import type { TerminalsOnQuit, UsageEvent } from './shared/usage';
 import type { Task } from './shared/types';
 import type { PulseSnapshot } from './shared/pulse';
 import { connectionProject, taskBrainOf } from './main/brain/context';
+import { brainAgentPlugin } from './main/brain/taskAgent';
 import { brainAskKey, dreamAskKey } from './shared/askProgress';
 import { AskThreadStore } from './main/brain/askThreads';
 import { agentReady, brainTaskId, type Brain } from './shared/brain';
@@ -1835,6 +1836,17 @@ async function boot(): Promise<void> {
       },
       colorScheme: scheme,
       claudeThemeSettings: claudeSettings,
+      brainAgentPlugin: (b) => {
+        try {
+          return brainAgentPlugin(
+            path.join(userData, 'claude', 'brain-agents'),
+            b,
+          );
+        } catch (e) {
+          console.error('[terminals] could not write the brain agent', e);
+          return null;
+        }
+      },
       opencodeSessionTexts: (dirs, since) =>
         openCodeSessions.sessionTexts(dirs, since),
       opencodeLatestSession: (dirs, since) =>
@@ -2014,6 +2026,7 @@ async function boot(): Promise<void> {
             ctx.denyPaths,
             ctx.brainDir,
             ctx.worktrees,
+            ctx.brainAgent,
           );
           if (content) env.OPENCODE_CONFIG_CONTENT = content;
           else if (

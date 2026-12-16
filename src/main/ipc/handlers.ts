@@ -56,6 +56,13 @@ import type {
 } from '../../shared/ipc';
 import { claudeContext, renderTaskMd, taskSlug } from '../../shared/naming';
 import {
+  BRAIN_AGENT,
+  brainAgentDescription,
+  brainAgentPrompt,
+  CLAUDE_BRAIN_AGENT,
+} from '../../shared/brainAgent';
+import type { OpencodeBrainAgent } from '../attention/opencodePlugin';
+import {
   claudeHasSessionsIn,
   claudeProjectsDir,
   claudeSessionExists,
@@ -302,6 +309,7 @@ import type { TabActivity } from '../attention/TabActivity';
 import { prRequestLine, prRequestText } from '../prDraft/protocol';
 import { addSource } from '../brain/sources';
 import {
+  opencodeModelArg,
   type Brain,
   type BrainJobKind,
   type RefreshResult,
@@ -372,6 +380,8 @@ export type Services = {
       brainDir?: string;
       worktrees?: string[];
       context?: string;
+      /** The brain agent an OpenCode tab gets in its config (opencodeConfigContent). */
+      brainAgent?: OpencodeBrainAgent;
     },
   ) => Record<string, string>;
   /** `shellie run` for agents (main); handlers give it the task's tabs, config and leak watch. Absent in most tests. */
@@ -449,6 +459,11 @@ export type Services = {
    * for the task's untracked secret files, merged into the same file.
    */
   claudeThemeSettings?: (deny?: string[]) => string | null;
+  /**
+   * The plugin folder that gives a Claude Code tab the brain agent of this brain (`--plugin-dir`); null when it
+   * could not be written. Absent in most tests: the tab then starts without the agent.
+   */
+  brainAgentPlugin?: (brain: Brain) => string | null;
   /** A Claude Code tab was started (or resumed) with the theme claudeThemeSettings gave. */
   claudeSpawned?: (terminalId: string) => void;
   /** A Claude Code or OpenCode tab was started (or resumed): its activity starts clean (TabActivity). */
@@ -1611,6 +1626,9 @@ export function createHandlers(s: Services): Handlers {
         .flatMap((w) => ['--add-dir', w.worktreePath]);
       const b = brainToRead(task);
       if (b) dirs.push('--add-dir', b.path);
+      // The brain agent: a question about the project is answered in a conversation of its own.
+      const plugin = b ? (s.brainAgentPlugin?.(b) ?? null) : null;
+      if (plugin) dirs.push('--plugin-dir', plugin);
       const themeFile =
         s.claudeThemeSettings?.(denyRulesFor(denyPaths)) ?? null;
       const theme = themeFile ? ['--settings', themeFile] : [];
@@ -1628,7 +1646,15 @@ export function createHandlers(s: Services): Handlers {
         );
       return s.platform.claudeCommand(
         // Only a brain Claude can read is named in its prompt.
-        claudeContext(task, runNames, b),
+        claudeContext(
+          task,
+          runNames,
+          b && {
+            name: b.name,
+            path: b.path,
+            ...(plugin ? { agent: CLAUDE_BRAIN_AGENT } : {}),
+          },
+        ),
         [
           ...(def.sessionId ? ['--session-id', def.sessionId] : []),
           ...dirs,
@@ -1831,7 +1857,15 @@ export function createHandlers(s: Services): Handlers {
       // OpenCode has no system prompt flag: Claude's start context goes in through its config's instructions.
       const context =
         def.kind === 'opencode'
-          ? claudeContext(task, secrets.runNames, brain)
+          ? claudeContext(
+              task,
+              secrets.runNames,
+              brain && {
+                name: brain.name,
+                path: brain.path,
+                agent: BRAIN_AGENT,
+              },
+            )
           : undefined;
       const cwd = terminalWorkspace(task, def).worktreePath;
       started = s.terminals.spawn({
@@ -1852,6 +1886,19 @@ export function createHandlers(s: Services): Handlers {
             ...(secrets.runNames ? { runNames: secrets.runNames } : {}),
             ...(secrets.denyPaths ? { denyPaths: secrets.denyPaths } : {}),
             ...(brainDir ? { brainDir, worktrees: folderPaths(cwd) } : {}),
+            ...(brain
+              ? {
+                  brainAgent: {
+                    description: brainAgentDescription(brain.name),
+                    prompt: brainAgentPrompt(brain.path),
+                    // The brain's own OpenCode model when it has one; else the tab's.
+                    model:
+                      brain.options.agent === 'opencode'
+                        ? opencodeModelArg(brain.options.opencodeModel)
+                        : null,
+                  },
+                }
+              : {}),
             ...(context ? { context } : {}),
           }),
           ...cmd.env,

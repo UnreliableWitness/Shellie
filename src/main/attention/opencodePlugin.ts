@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { BRAIN_AGENT } from '../../shared/brainAgent';
 import { isRecord } from '../../shared/guards';
 import { opencodePermission } from '../secrets/deny';
 
@@ -129,10 +130,17 @@ function withBrain(
   };
 }
 
+/** The brain agent of a task in OpenCode's config: what it is for, what it is told, and its model (null: the tab's). */
+export type OpencodeBrainAgent = {
+  description: string;
+  prompt: string;
+  model: string | null;
+};
+
 /**
  * OPENCODE_CONFIG_CONTENT with Shellie's plugin added, and `instructions` (a file with the `shellie run` line)
  * when given, and `permission` deny entries for `denyPaths` (untracked secret files), and read-only access to
- * `brainDir` (the task's brain folder, from the tab's folder `worktrees`, as given and real); undefined when the
+ * `brainDir` (the task's brain folder, from the tab's folder `worktrees`, as given and real), and the brain agent (`brainAgent`, a subagent that only reads) with it; undefined when the
  * developer's own value is not a JSON object.
  */
 export function opencodeConfigContent(
@@ -142,6 +150,7 @@ export function opencodeConfigContent(
   denyPaths: string[] = [],
   brainDir?: string,
   worktrees: readonly string[] = [],
+  brainAgent?: OpencodeBrainAgent,
 ): string | undefined {
   // The developer's own `permission`; a plain action ("allow") applies to every tool.
   const permission = (given: unknown) => {
@@ -153,7 +162,29 @@ export function opencodeConfigContent(
     const denied = denyPaths.length > 0 ? withDeny(own, denyPaths) : own;
     return brainDir ? withBrain(denied, brainDir, worktrees) : denied;
   };
-  const extra = (config: { instructions?: unknown; permission?: unknown }) => ({
+  const extra = (config: {
+    instructions?: unknown;
+    permission?: unknown;
+    agent?: unknown;
+  }) => ({
+    // Only with the brain's folder readable; a `brain` agent of the developer's own is left as it is.
+    ...(brainDir &&
+    brainAgent &&
+    !(isRecord(config.agent) && BRAIN_AGENT in config.agent)
+      ? {
+          agent: {
+            ...(isRecord(config.agent) ? config.agent : {}),
+            [BRAIN_AGENT]: {
+              description: brainAgent.description,
+              mode: 'subagent',
+              prompt: brainAgent.prompt,
+              ...(brainAgent.model ? { model: brainAgent.model } : {}),
+              // It only reads, whatever a page tells it.
+              permission: { edit: 'deny', bash: 'deny', webfetch: 'deny' },
+            },
+          },
+        }
+      : {}),
     ...(instructions
       ? {
           instructions: [
@@ -185,6 +216,7 @@ export function opencodeConfigContent(
     plugin?: unknown;
     instructions?: unknown;
     permission?: unknown;
+    agent?: unknown;
   };
   const plugins = Array.isArray(config.plugin) ? config.plugin : [];
   return JSON.stringify({

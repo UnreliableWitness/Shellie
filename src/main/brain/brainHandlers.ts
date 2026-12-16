@@ -112,7 +112,8 @@ import {
 import { readBook } from './book';
 import { PENDING } from './bookPass';
 import { listConflicts, readConflicts, saveConflicts } from './conflicts';
-import { pageRows, relevantPages, searchBrain, taskWords } from './browse';
+import { pageRows, rankDocs, relevantPages, searchBrain } from './browse';
+import { rankWords } from './rank';
 import {
   connectionProject,
   contextBrain,
@@ -1748,7 +1749,7 @@ export function createBrainHandlers(
         .readFile(path.join(task.worktreePath, '.shellie', 'task.md'), 'utf8')
         .catch(() => '');
       if (taskMd) texts.push(taskWordsText(taskMd));
-      return relevantPages(await pageRows(b.path), taskWords(texts));
+      return relevantPages(rankDocs(await readPages(b.path)), rankWords(texts));
     },
     'brain:ask': async (id, taskId, question, resume, key, resumeAgent) => {
       brainOf(id);

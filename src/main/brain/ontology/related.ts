@@ -1,5 +1,6 @@
 import { clip, oneLine as flat } from '../../../shared/text';
-import { relevantPages, taskWords } from '../browse';
+import { rankDocs, relevantPages } from '../browse';
+import { rankWords } from '../rank';
 import { oneLine, pageSummaryOrEmpty, pageTitle } from '../indexPage';
 import { readPages, type WikiPage } from '../pages';
 import { loadOntology } from './modules';
@@ -256,14 +257,7 @@ export async function relatedFor(
     } catch {
       // A module that cannot be read counts as no modules and no connections.
     }
-    const starts = relevantPages(
-      pages.map((p) => ({
-        path: p.path,
-        title: pageTitle(p),
-        summary: pageSummaryOrEmpty(p),
-      })),
-      taskWords(texts),
-    );
+    const starts = relevantPages(rankDocs(pages), rankWords(texts));
     return build({ modules, nodes, edges, pages, starts, prefix });
   } catch (e) {
     console.error('[brain] related pages not made', e);

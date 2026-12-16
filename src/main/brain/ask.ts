@@ -26,6 +26,7 @@ import {
 } from '../ask/steps';
 import { parseJsonc } from '../jsonc';
 import { programMissing } from '../services/prSummary';
+import { askGiven, type AskGiven } from './askGiven';
 import { opencodeFailure, type BrainJobDeps } from './jobs';
 import { opencodeResultWithSession } from './opencodeResult';
 import { recordRun, type RunRecorder } from './runRecorder';
@@ -213,7 +214,16 @@ export type BrainAsksDeps = BrainRunDeps & {
   snapshot: (brainDir: string) => Promise<string>;
   /** The brain's run log (createRunRecorder); absent in tests that log no runs. */
   runs?: Pick<RunRecorder, 'record'>;
+  /** What a question is given before the agent starts (askGiven); tests pass their own. */
+  given?: (
+    brainDir: string,
+    question: string,
+    skip: ReadonlySet<string>,
+  ) => Promise<AskGiven>;
 };
+
+/** How many conversations' given files are remembered, so a follow-up is not given a file twice. */
+const GIVEN_SESSIONS = 50;
 
 /**
  * Questions asked from a task's Brain tab: a headless, read-only run of the brain's agent in the brain's folder.
@@ -222,6 +232,8 @@ export type BrainAsksDeps = BrainRunDeps & {
  */
 export class BrainAsks {
   private readonly running = new Map<string, AbortController>();
+  /** The files each conversation was given, by its session id; the oldest is forgotten first. */
+  private readonly givenTo = new Map<string, Set<string>>();
 
   constructor(private readonly deps: BrainAsksDeps) {}
 
@@ -279,6 +291,17 @@ export class BrainAsks {
       d.progress?.(key, NO_PROGRESS);
       const log = progressLog((p) => d.progress?.(key, p));
       quiet = () => log.stop();
+      // The index and the pages closest to the question, read here so the agent need not spend round trips on them.
+      const had = (resume && this.givenTo.get(resume)) || new Set<string>();
+      const given = await (d.given ?? askGiven)(
+        cwd,
+        question,
+        // A conversation Shellie knows nothing of (kept from before a restart) has read the index itself.
+        resume && !this.givenTo.has(resume) ? new Set(['index.md']) : had,
+      );
+      if (stop.signal.aborted) throw new Error('stopped');
+      for (const f of given.files) log.step({ kind: 'read', label: f });
+      const asked = given.text ? `${question}\n\n${given.text}` : question;
       let resultLine: string | null = null;
       const onLine = (line: string) => {
         // After Stop nothing more is said of the run.
@@ -312,7 +335,7 @@ export class BrainAsks {
             ),
             {
               ...o,
-              input: askPrompt('opencode', question),
+              input: askPrompt('opencode', asked),
               env: {
                 ...d.env(brainId),
                 OPENCODE_CONFIG_CONTENT: JSON.stringify({
@@ -332,11 +355,19 @@ export class BrainAsks {
             null,
             askClaudeFlags(d.model(brainId), resume),
           ),
-          { ...o, input: askPrompt('claude', question), env: d.env(brainId) },
+          { ...o, input: askPrompt('claude', asked), env: d.env(brainId) },
         );
         found = claudeStreamResult(
           resultLine === null ? stdout : `${stdout}\n${resultLine}`,
         );
+      }
+      if (found.sessionId) {
+        this.givenTo.delete(found.sessionId);
+        this.givenTo.set(found.sessionId, new Set([...had, ...given.files]));
+        for (const old of this.givenTo.keys()) {
+          if (this.givenTo.size <= GIVEN_SESSIONS) break;
+          this.givenTo.delete(old);
+        }
       }
       log.flush();
       const { steps } = log.snapshot();
