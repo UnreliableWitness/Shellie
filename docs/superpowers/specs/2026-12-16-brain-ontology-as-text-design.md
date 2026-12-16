@@ -104,8 +104,8 @@ Rules that hold for every shape (my calls after the builder's read):
 - **Names.** A name of several words in the text is camel case in the file, for kinds, fields,
   lists and relations alike (`field mapping` ↔ `fieldMapping`). In a list of names each carries its
   article ("a source, a target and a field mapping"), so the split is never a guess. A plural in a
-  count or a question ("decisions", "mappings") is the kind's name plus s or es; a kind whose
-  plural is not that is written with "(plural: …)" after its first line.
+  count or a question ("decisions", "policies") is made by rule (s, es, ies) and read back by
+  matching the word against the known kind names, so no plural is stored.
 - **A relation sentence has a subject.** Inside a kind's block the subject is "It". Outside a
   block the subject is written out, which is how a relation that starts at a built-in kind or at a
   word is said: `A meeting is attended by any number of roles (plain text).`,
