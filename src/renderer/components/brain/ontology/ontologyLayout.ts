@@ -4,12 +4,7 @@ import type {
   OntologyMap,
 } from '../../../../shared/brainOntologyMap';
 import { plural } from '../../../../shared/text';
-import type {
-  MapArrow,
-  MapCard,
-  MapFrame,
-  MapLayout,
-} from '../system/systemLayout';
+import type { MapArrow, MapCard, MapFrame, MapLayout } from '../map/mapLayout';
 
 /**
  * Where everything on the Ontology tab goes (design/mockups/brain-ontology/Main.dc.html): the kinds in three frames
@@ -486,7 +481,6 @@ function placeKinds(
     const box = frameBox.get(b);
     if (!box) return;
     frames.push({
-      id: null,
       x: frameX,
       y: box[0],
       w: frameW,
@@ -563,7 +557,6 @@ function kindsLayout(
             : `same as ${k.sameAs ?? '…'}`
         : countWords(k),
       kindKey: k.name,
-      outside: false,
       opens: !k.proposed && k.inside.length > 0,
       ...(k.proposed ? { dashed: true } : {}),
       ...(dropped(k) || (lit && !lit.has(k.name)) ? { faded: true } : {}),
@@ -660,7 +653,6 @@ function insideLayout(kind: OntologyKind, width: number): MapLayout {
     sub:
       kind.kind === 'page' ? `type: ${kind.name}` : `${p.count} on this page`,
     kindKey: kind.name,
-    outside: false,
     opens: false,
     ...(p.missing > 0 ? { warn: `${p.missing} missing` } : {}),
   }));
@@ -673,7 +665,6 @@ function insideLayout(kind: OntologyKind, width: number): MapLayout {
     INSIDE.x0 -
     MARGIN;
   const frame: MapFrame = {
-    id: null,
     x: MARGIN,
     y: INSIDE.frameY,
     w: Math.max(width - 2 * MARGIN, used),

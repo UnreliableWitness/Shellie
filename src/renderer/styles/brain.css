@@ -2550,19 +2550,17 @@ button.brain-reads-row:hover {
   }
 }
 
-/* History: who added what, by day. Sources and System scroll the same way. */
+/* History: who added what, by day. Sources and Ontology scroll the same way. */
 .brain-view-history,
 .brain-view-sources,
-.brain-view-system,
 .brain-view-ontology {
   overflow: auto;
   padding: 16px 32px 32px;
 }
 
-/* System: what the Azure read wrote, as a flat map (design/mockups/brain-system-map/Flat.dc.html). The mock's
-   values are the dark ones; the light ones keep 3:1 or more on the white card. The family colours also colour the
-   icons of a page's Runs on chips in Read. The values are in tokens.css. */
-.brain-view-system,
+/* The flat map the Ontology tab is drawn on (the `brain-system-*` classes keep the name of the System map they were
+   made for). The values are in tokens.css: the dark ones are the mock's, the light ones keep 3:1 or more on the white
+   card. */
 .brain-view-ontology {
   /* Flat, so an arrow label's patch of the same colour does not show as a box (the mock's ground was a soft
      radial gradient). */
@@ -2619,37 +2617,6 @@ button.brain-reads-row:hover {
 .brain-system-spacer {
   flex: 1;
 }
-.brain-system-env-label {
-  font-size: 13px;
-  color: var(--muted);
-}
-.brain-system-envs {
-  display: inline-flex;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  overflow: hidden;
-}
-.brain-system-envs > button {
-  height: 32px;
-  padding: 0 14px;
-  border: 0;
-  border-right: 1px solid var(--line-strong);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
-}
-.brain-system-envs > button:last-child {
-  border-right: 0;
-}
-.brain-system-envs > button:hover {
-  background: var(--bg-hover);
-}
-.brain-system-envs > button[aria-pressed='true'] {
-  background: var(--accent);
-  color: var(--on-accent);
-}
 /* The map scrolls in its own box when it is wider or taller than the room; the gutter is kept so a scrollbar
    coming and going does not change the width the layout is made for. */
 .brain-system-map {
@@ -2679,9 +2646,6 @@ button.brain-reads-row:hover {
   stroke-dasharray: 10 6;
   animation: brain-system-flow 1.1s linear infinite;
 }
-.brain-system-arrow.is-points-at {
-  stroke: var(--system-points-at);
-}
 .brain-system-arrow.is-hot {
   stroke: var(--system-selected);
 }
@@ -2705,9 +2669,6 @@ button.brain-reads-row:hover {
   border-radius: 12px;
   background: var(--system-frame);
 }
-.brain-system-frame.is-selected {
-  border-color: var(--system-selected);
-}
 .brain-system-frame-label {
   position: absolute;
   height: 28px;
@@ -2725,12 +2686,6 @@ button.brain-reads-row:hover {
   line-height: 28px;
   letter-spacing: 0.04em;
   white-space: nowrap;
-}
-button.brain-system-frame-label {
-  cursor: pointer;
-}
-button.brain-system-frame-label:hover {
-  color: var(--text);
 }
 .brain-system-card {
   --system-ink: var(--system-neutral);
@@ -2754,28 +2709,6 @@ button.brain-system-frame-label:hover {
 }
 .brain-system-card[aria-pressed='true'] {
   border-color: var(--system-selected);
-}
-.brain-system-card.is-outside {
-  border-style: dashed;
-  opacity: 0.75;
-}
-.brain-system-card.is-compute {
-  --system-ink: var(--system-compute);
-}
-.brain-system-card.is-data {
-  --system-ink: var(--system-data);
-}
-.brain-system-card.is-messaging {
-  --system-ink: var(--system-messaging);
-}
-.brain-system-card.is-security {
-  --system-ink: var(--system-security);
-}
-.brain-system-card.is-api {
-  --system-ink: var(--system-api);
-}
-.brain-system-card.is-monitoring {
-  --system-ink: var(--system-monitoring);
 }
 .brain-system-icon {
   flex: none;
@@ -2816,24 +2749,12 @@ button.brain-system-frame-label:hover {
   border-radius: 3px;
   background: var(--system-ground);
 }
-.brain-system-more p {
-  margin: 0;
-}
 .brain-system-foot,
-.brain-system-legend,
-.brain-system-read {
+.brain-system-legend {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 4px 16px;
-}
-.brain-system-legend-item.is-may::before,
-.brain-system-legend-item.is-points-at::before {
-  content: '━━ ';
-  color: var(--system-may);
-}
-.brain-system-legend-item.is-points-at::before {
-  color: var(--system-points-at);
 }
 .brain-system-strip {
   flex: none;
@@ -2874,16 +2795,6 @@ button.brain-system-frame-label:hover {
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-.brain-system-strip-links,
-.brain-system-strip-pages {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 12px;
-  color: var(--muted);
-}
-.brain-system-strip-pages > .link {
-  font: inherit;
-}
 .brain-system-strip-actions {
   display: flex;
   align-items: flex-start;
@@ -2891,7 +2802,7 @@ button.brain-system-frame-label:hover {
   justify-content: flex-end;
   gap: 8px;
 }
-/* Ontology: the System map's canvas with the kinds of design/mockups/brain-ontology/Main.dc.html. */
+/* Ontology: the map canvas with the kinds of design/mockups/brain-ontology/Main.dc.html. */
 .brain-system-frame.is-dashed {
   border-style: dashed;
 }
@@ -3544,35 +3455,6 @@ button.brain-system-frame-label:hover {
   padding: 0 8px;
   border-radius: var(--radius);
   background: var(--bg-selected);
-}
-.brain-runs-on {
-  --system-ink: var(--system-neutral);
-}
-.brain-runs-on.is-compute {
-  --system-ink: var(--system-compute);
-}
-.brain-runs-on.is-data {
-  --system-ink: var(--system-data);
-}
-.brain-runs-on.is-messaging {
-  --system-ink: var(--system-messaging);
-}
-.brain-runs-on.is-security {
-  --system-ink: var(--system-security);
-}
-.brain-runs-on.is-api {
-  --system-ink: var(--system-api);
-}
-.brain-runs-on.is-monitoring {
-  --system-ink: var(--system-monitoring);
-}
-.brain-runs-on-icon {
-  flex: none;
-  fill: none;
-  stroke: var(--system-ink);
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 /* Health's ontology rows: a long page name wraps from its start in the narrow column, never spilling past both edges. */

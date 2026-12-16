@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { MapCard } from '../system/systemLayout';
+import type { MapCard } from './mapLayout';
 import { MapCanvas } from './MapCanvas';
 
 const card = (name: string): MapCard => ({
@@ -12,7 +12,6 @@ const card = (name: string): MapCard => ({
   name,
   sub: '',
   kindKey: name,
-  outside: false,
   opens: false,
 });
 
@@ -31,7 +30,6 @@ function draw(names: string[], wordBreaks = false) {
       look={() => ({ icon: '', family: 'x' })}
       onPick={vi.fn()}
       onOpen={vi.fn()}
-      onSelectFrame={vi.fn()}
       mapRef={null}
       canvasRef={null}
     />,
@@ -47,7 +45,7 @@ describe('MapCanvas', () => {
     expect(screen.getByText('gap').innerHTML).toBe('gap');
   });
 
-  it('draws a name as it is unless asked to (the System map’s markup is as before)', () => {
+  it('draws a name as it is unless asked to', () => {
     draw(['fieldMapping']);
     expect(screen.getByText('fieldMapping').innerHTML).toBe('fieldMapping');
   });

@@ -29,7 +29,6 @@ import type {
   AzureReadResult,
   AzureStatus,
 } from './brainAzure';
-import type { SystemMap } from './brainSystemMap';
 import type { OntologyMap, OntologyStatus } from './brainOntologyMap';
 import type {
   BrainActivityEntry,
@@ -943,11 +942,6 @@ export type Channels = {
     args: [brainId: string, askAz?: boolean];
     result: AzureStatus;
   };
-  /**
-   * What the System map draws: the environments as the files of `sources/azure/` give them, and the wiki pages that
-   * name their resources. Only files are read; works for an archived brain.
-   */
-  'brain:azure:map': { args: [brainId: string]; result: SystemMap };
   /** What the Ontology tab draws: the modules, the validator's result, a waiting proposal, the back-fill, Take back. */
   'brain:ontology:map': { args: [brainId: string]; result: OntologyMap };
   /** The ontology's state without reading pages: a waiting proposal, Take back, the back-fill's unsure pages. */

@@ -14,7 +14,7 @@ import { Failed, Loading, Stale } from '../../ui/LoadState';
 import { trackBrain } from '../brainActions';
 import { BusyBar } from '../BusyBar';
 import { MapCanvas, MapLegend, useMapWidth } from '../map/MapCanvas';
-import type { MapCard } from '../system/systemLayout';
+import type { MapCard } from '../map/mapLayout';
 import { ontologyLook } from './ontologyIcons';
 import { OntologyDetails, type OntologySubject } from './OntologyDetails';
 import {
@@ -129,7 +129,7 @@ function settle(map: OntologyMap, s: State): State {
 /**
  * The brain's Ontology tab: its kinds in frames (core pages, core facts inside pages, the brain's own module), the
  * relations between them, the module's questions as a row of buttons, and inside a kind the pages that hold it, with
- * a details bar below. Built on the System map's canvas. A waiting proposal is drawn on the same map
+ * a details bar below. Built on the map canvas (`MapCanvas`). A waiting proposal is drawn on the same map
  * (design/mockups/brain-ontology/Proposal.dc.html): its candidates as dashed cards, Keep, Drop or Same as in the
  * details bar, Dismiss and Accept in the header. The choices stay here until Accept.
  */
@@ -813,7 +813,6 @@ export function BrainOntology({
           const k = byName(c.id);
           if (inside === null && k) goIn(k);
         }}
-        onSelectFrame={() => undefined}
         mapRef={mapRef}
         canvasRef={canvasRef}
       >

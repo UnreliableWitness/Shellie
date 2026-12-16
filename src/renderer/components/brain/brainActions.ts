@@ -62,21 +62,13 @@ export type BrainAction =
   | 'sync'
   | 'help'
   | 'option'
-  /** The Read, Add, Explore, History, Sources, System or Ontology view chosen. */
+  /** The Read, Add, Explore, History, Sources or Ontology view chosen. */
   | 'view-read'
   | 'view-add'
   | 'view-explore'
   | 'view-history'
   | 'view-sources'
-  | 'view-system'
   | 'view-ontology'
-  /**
-   * The System map: a level in (a second click, Enter or Look inside), a page that names a resource opened, a
-   * resource opened on the map from a page's Runs on.
-   */
-  | 'system-look-inside'
-  | 'system-open-page'
-  | 'system-from-page'
   /**
    * The Ontology map: a kind looked inside (a second click, Enter or Look inside), a question chosen (never its
    * text), a page opened from inside a kind, the tab opened from a Health finding on a module file.

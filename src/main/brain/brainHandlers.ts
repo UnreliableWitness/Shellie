@@ -177,7 +177,6 @@ type BrainChannels =
   | 'brain:addText'
   | 'brain:refresh'
   | 'brain:azure:status'
-  | 'brain:azure:map'
   | 'brain:ontology:map'
   | 'brain:ontology:status'
   | 'brain:ontology:accept'
@@ -1078,7 +1077,6 @@ export function createBrainHandlers(
       return p;
     },
     'brain:azure:status': (id, askAz) => azure().status(id, askAz === true),
-    'brain:azure:map': (id) => azure().map(id),
     'brain:ontology:map': async (id) => {
       const b = brainOf(id);
       const dir = b.path;

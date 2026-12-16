@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState, type ReactNode, type Ref } from 'react';
-import { KindIcon } from '../system/KindIcon';
-import type { MapArrow, MapCard, MapLayout } from '../system/systemLayout';
+import { KindIcon } from './KindIcon';
+import type { MapArrow, MapCard, MapLayout } from './mapLayout';
 
 /** The map's width before the first measure (and in tests, where nothing is measured). */
 const FALLBACK_WIDTH = 960;
@@ -46,7 +46,6 @@ export function MapCanvas({
   look,
   onPick,
   onOpen,
-  onSelectFrame,
   mapRef,
   canvasRef,
   above,
@@ -54,15 +53,13 @@ export function MapCanvas({
   children,
 }: {
   layout: MapLayout;
-  /** A card or frame id. */
+  /** A card id. */
   selected: string | null;
   look: (card: MapCard) => CardLook;
   /** A click on a card. */
   onPick: (card: MapCard) => void;
   /** Enter on a card that opens: a level in. */
   onOpen: (card: MapCard) => void;
-  /** A click on the label of a frame that has an id. */
-  onSelectFrame: (id: string) => void;
   mapRef: Ref<HTMLDivElement>;
   canvasRef: Ref<HTMLDivElement>;
   /** Drawn in the map's scroll area above the canvas, as wide as the map shows (so it can wrap). */
@@ -84,9 +81,7 @@ export function MapCanvas({
     ]
       .filter(Boolean)
       .join(' ');
-  const labels = layout.arrows.filter(
-    (a) => a.label && (a.hot || a.kind === 'between-groups'),
-  );
+  const labels = layout.arrows.filter((a) => a.label && a.hot);
 
   return (
     <div className="brain-system-map" ref={mapRef}>
@@ -107,41 +102,20 @@ export function MapCanvas({
             <path key={a.key} className={arrowClass(a)} d={a.d} />
           ))}
         </svg>
-        {layout.frames.map((f, i) => {
-          const id = f.id;
-          return (
-            <div key={id ?? `frame-${i}`}>
-              <div
-                className={[
-                  'brain-system-frame',
-                  id !== null && id === selected ? 'is-selected' : '',
-                  f.dashed ? 'is-dashed' : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-                style={{ left: f.x, top: f.y, width: f.w, height: f.h }}
-              />
-              {id !== null ? (
-                <button
-                  type="button"
-                  className="brain-system-frame-label"
-                  style={{ left: f.x + 12, top: f.y + 6 }}
-                  aria-pressed={id === selected}
-                  onClick={() => onSelectFrame(id)}
-                >
-                  {f.label}
-                </button>
-              ) : (
-                <span
-                  className="brain-system-frame-label"
-                  style={{ left: f.x + 12, top: f.y + 6 }}
-                >
-                  {f.label}
-                </span>
-              )}
-            </div>
-          );
-        })}
+        {layout.frames.map((f, i) => (
+          <div key={`frame-${i}`}>
+            <div
+              className={`brain-system-frame${f.dashed ? ' is-dashed' : ''}`}
+              style={{ left: f.x, top: f.y, width: f.w, height: f.h }}
+            />
+            <span
+              className="brain-system-frame-label"
+              style={{ left: f.x + 12, top: f.y + 6 }}
+            >
+              {f.label}
+            </span>
+          </div>
+        ))}
         {layout.cards.map((c) => {
           const { icon, family } = look(c);
           return (
@@ -152,16 +126,13 @@ export function MapCanvas({
               className={[
                 'brain-system-card',
                 `is-${family}`,
-                c.outside ? 'is-outside' : '',
-                c.bundle ? 'is-bundle' : '',
                 c.dashed ? 'is-dashed' : '',
                 c.faded ? 'is-faded' : '',
               ]
                 .filter(Boolean)
                 .join(' ')}
               style={{ left: c.x, top: c.y, width: c.w, height: c.h }}
-              aria-pressed={c.bundle ? undefined : c.id === selected}
-              aria-expanded={c.bundle ? false : undefined}
+              aria-pressed={c.id === selected}
               onClick={() => onPick(c)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && c.opens) {
