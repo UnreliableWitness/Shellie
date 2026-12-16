@@ -127,8 +127,10 @@ The types are Shellie's own, in `src/shared/`, with no Azure DevOps field
 names. The points where the two providers really differ are settled here:
 
 - **State.** An item's state is a display name plus a category: `todo`,
-  `doing`, `done` or `removed`. Azure DevOps maps its state categories
-  (Proposed, InProgress, Completed, Removed). GitHub: a closed issue is
+  `doing`, `review`, `done` or `removed`. Azure DevOps maps its state
+  categories (Proposed, InProgress, Resolved, Completed, Removed). `review`
+  counts as in progress but is never a target for "move to In Progress",
+  which is how Azure DevOps "Resolved" behaves in Shellie today. GitHub: a closed issue is
   `done` (`removed` when closed as "not planned"); an open issue takes the
   category of its board Status option; an open issue with no board is `todo`.
 - **Item details.** Title, description, acceptance criteria and repro steps
@@ -171,13 +173,14 @@ record.
 
 So the id stays a whole number, the ledger and the cost server records keep
 their shape, and "customer = last part of the organization address" still
-holds. What changes: every key that is `connection + id` today becomes
+holds. What changes: every key that is `connection + id` today asks the
+provider whether the place is part of it. Azure DevOps ids are unique in an
+organization, so its keys stay exactly as they are; a GitHub key is
 `connection + place + id`. Those are the time baseline key
 (`timeHandlers.ts:37`), `time:sprint`'s map, the task-to-item matching in
 the renderer (`homeView.ts:40`, `SprintScreen.tsx:154`), bot claims
-(`BotStore.ts:312`), and `workItems:get`. For Azure DevOps the place is the
-connection's project, so stored keys are read with that as the default and
-no data migration is needed.
+(`BotStore.ts:312`), and `workItems:get`. Stored keys therefore need no data
+migration.
 
 Branch names keep `{id}`. Two issues with the same number from two
 repositories starting a task in the same repository is possible only when a
@@ -258,9 +261,10 @@ today (no pull request features).
   lists the board's Status options. Without a board there is nothing to
   move and the row is hidden. An issue that is not on the board yet is
   added to it first.
-- Which Status options count as `doing`: the one chosen for on-start, plus
-  any option whose name contains "progress" or "review". Others are `todo`,
-  except an option named "Done", which is `done`.
+- Which Status options count as in progress: the one chosen for on-start
+  and any option whose name contains "progress" are `doing`; an option
+  whose name contains "review" is `review`. Others are `todo`, except an
+  option named "Done", which is `done`.
 
 ### Pull requests
 
