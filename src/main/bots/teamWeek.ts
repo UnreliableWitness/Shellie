@@ -66,7 +66,7 @@ export async function readTeamWeek(
     adoProject: string;
     bots: BotPage[];
     now: number;
-    itemUrl: (id: number) => string;
+    itemUrl: (id: number) => string | null;
   },
 ): Promise<BotTeamWeek> {
   const since = new Date(o.now - TEAM_WEEK_MS).toISOString();

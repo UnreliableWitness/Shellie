@@ -297,8 +297,14 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     if (!t) throw new Error('The Azure DevOps connection is not there');
     return t;
   };
-  const urlOf = (c: Connection, id: number) =>
-    trackerOf(c.id).items.link({ place: c.project, id });
+  // A link is only a convenience: a connection without a tracker gives none, and never fails a view.
+  const urlOf = (c: Connection, id: number): string | null => {
+    try {
+      return trackerOf(c.id).items.link({ place: c.project, id });
+    } catch {
+      return null;
+    }
+  };
   const pagesOf = async (project: string) => {
     const brain = d.brainOf(project);
     const pages = brain ? await listBots(d.git, brain.dir) : [];

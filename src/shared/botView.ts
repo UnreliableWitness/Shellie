@@ -79,11 +79,12 @@ export type KeeperResult =
 /** A proposal that waits for an answer, with what the card needs beside it. */
 export type KeeperProposalView = KeeperProposal & {
   pageTitle: string | null;
-  itemUrl: string;
+  /** Null when the connection has no tracker to link with. */
+  itemUrl: string | null;
   /** Whether the change still fits the page as it is now; when not, it can only be declined. */
   fits: boolean;
 };
-export type KeeperQuestionView = KeeperQuestion & { itemUrl: string };
+export type KeeperQuestionView = KeeperQuestion & { itemUrl: string | null };
 
 /** A colleague's answer to a proposal or a question. */
 export type KeeperAnswer =

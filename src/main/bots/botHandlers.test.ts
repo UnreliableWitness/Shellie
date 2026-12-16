@@ -1494,6 +1494,20 @@ describe('the Brain keeper on the screens', () => {
     expect((await h()['bot:get'](P)).proposals[0].fits).toBe(false);
   });
 
+  it('a connection without a tracker gives no link, and the view still shows', async () => {
+    await note(proposal(), true);
+    for (const tracker of [
+      () => null,
+      () => {
+        throw new Error('GitHub connections are not supported yet');
+      },
+    ]) {
+      const v = await h({ tracker })['bot:get'](P);
+      expect(v.proposals).toMatchObject([{ id: 'p1', itemUrl: null }]);
+      expect(v.questions).toMatchObject([{ id: 'q1', itemUrl: null }]);
+    }
+  });
+
   it('accepting changes the page in the colleague’s name and sends the brain on', async () => {
     await note(proposal());
     expect(await h()['bot:proposal'](P, 'p1', { accept: true })).toBe('ok');

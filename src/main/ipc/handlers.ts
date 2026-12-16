@@ -47,7 +47,7 @@ import {
   withLaunchProfile,
 } from '../secrets/inject';
 import { SecretStore } from '../secrets/SecretStore';
-import type { ItemDetails } from '../../shared/tracker';
+import type { ItemDetails, ItemKey } from '../../shared/tracker';
 import { isAgentKind } from '../../shared/terminalFailure';
 import type {
   Events,
@@ -1423,6 +1423,12 @@ export function createHandlers(s: Services): Handlers {
       : null;
   };
 
+  /** The key of a task's work item: its own project is the place, else `project` (the connection's). */
+  const itemKeyOf = (task: Task, project: string): ItemKey => ({
+    place: task.workItem!.project ?? project,
+    id: Number(task.workItem!.id),
+  });
+
   /** The start settings for a task's work item: its repo's own, else those of the project the work item is in. */
   const startSettingsFor = (task: Task, repo: Repo) =>
     effectiveStartSettings(
@@ -1465,10 +1471,9 @@ export function createHandlers(s: Services): Handlers {
     if (!task.workItem || !target) return;
     try {
       const e = await withConnection(target.connectionId, () =>
-        s.trackers.tracker(target.connectionId).items.estimate({
-          place: task.workItem!.project ?? target.project,
-          id: Number(task.workItem!.id),
-        }),
+        s.trackers
+          .tracker(target.connectionId)
+          .items.estimate(itemKeyOf(task, target.project)),
       );
       if (e.originalEstimate === null && e.remainingWork !== null)
         await s.time.recordBaseline(
@@ -2301,10 +2306,7 @@ export function createHandlers(s: Services): Handlers {
       return await withTimeout(
         s.trackers
           .tracker(connection.id)
-          .items.details({
-            place: task.workItem.project ?? connection.project,
-            id: Number(task.workItem.id),
-          })
+          .items.details(itemKeyOf(task, connection.project))
           .then((d) =>
             d.headline.length + d.texts.length + d.other.length > 0
               ? d
@@ -2683,10 +2685,7 @@ export function createHandlers(s: Services): Handlers {
             );
             const startSettings = startSettingsFor(task, repo);
             const client = s.trackers.tracker(connection.id);
-            const key = {
-              place: task.workItem!.project ?? connection.project,
-              id: Number(task.workItem!.id),
-            };
+            const key = itemKeyOf(task, connection.project);
             const current = await client.items.forStart(key);
             const states = await client.items.typeStates(
               connection.project,

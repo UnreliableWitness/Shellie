@@ -100,7 +100,7 @@ describe('AzureDevOpsTracker', () => {
     },
   );
 
-  it('itemDetails gives the client details as text', async () => {
+  it('details gives the client details as text', async () => {
     const workItemDetails = vi.fn().mockResolvedValue({
       fields: { 'System.Title': 'Login fails', 'System.TeamProject': 'P' },
       url: null,
@@ -119,7 +119,7 @@ describe('AzureDevOpsTracker', () => {
     expect(d.place).toBe('P');
   });
 
-  it("itemTypes gives state categories in Shellie's words", async () => {
+  it("types gives state categories in Shellie's words", async () => {
     const workItemTypes = vi.fn().mockResolvedValue([
       {
         name: 'Bug',
