@@ -151,7 +151,6 @@ import type {
   ReviewFiles,
   ReviewScope,
   ReviewState,
-  ReviewSummary,
 } from './review';
 
 export type RestartOptions = { withoutProjectConfig?: boolean };
@@ -465,12 +464,8 @@ export type Channels = {
     ];
     result: FileContent;
   };
-  /** Viewed files and comments, with comments located again in the current files. */
+  /** The comments, located again in the current files. */
   'review:state': { args: [taskId: string]; result: ReviewState };
-  'review:setViewed': {
-    args: [taskId: string, key: string, hash: string | null];
-    result: ReviewState;
-  };
   'review:addComment': {
     args: [taskId: string, input: NewReviewComment];
     result: ReviewState;
@@ -491,7 +486,6 @@ export type Channels = {
     args: [taskId: string, ids: string[]];
     result: ReviewState;
   };
-  'review:summary': { args: [taskId: string]; result: ReviewSummary };
   /** Discards one listed file's changes in the scope (`all` or `uncommitted`): restored to the scope's base side, or deleted when new there. */
   'review:discard': {
     args: [

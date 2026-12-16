@@ -99,11 +99,10 @@ This is separate from the AI usage capture (the OTLP receiver on 127.0.0.1:4319 
 | `terminal.linkOpened` | type of the clicked terminal link (`md`, `html`, `file`, `url`) |
 | `editor.opened` | `editor` (`vscode`, `visualstudio`); `at` (`folder`, or `file` when opened at a line from Changes, Docs or a terminal link) |
 | `review.opened` | scope (`all`, `uncommitted`, `commits`); number of files; number of repos |
-| `review.fileViewed` | none |
 | `review.commentsSent` | number of comments sent |
 | `review.commentResolved` | `outdated`: whether the comment was outdated when resolved |
 | `review.repoFiltered` | `via`: how the Changes tab was narrowed to one repo or back to all (`chip`, `key`, `breadcrumb`, `commit`, `comment`) |
-| `review.repoCollapsed` | `how`: a repo group folded by hand (`manual`) or by itself once every file was viewed (`auto`) |
+| `review.repoCollapsed` | `how`: a repo group folded by hand (`manual`, the only way since 2026-12-16) |
 | `review.fileDiscarded` | `scope`: the Changes scope the file's changes were discarded or the new file deleted in (`all`, `uncommitted`) |
 | `pulse.refreshed` | `tasks`: how many tasks have a pulse after the refresh, `errors`: a count of failed checks; measurement `durationMs` |
 | `nav.chipClicked` | `kind`: which mark on a task row in the list was clicked: `waits` (the amber dot, opens the PR) or `merged` (the green check, opens Finish); never names |
