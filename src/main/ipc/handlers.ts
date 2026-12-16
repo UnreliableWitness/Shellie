@@ -1424,7 +1424,7 @@ export function createHandlers(s: Services): Handlers {
       repo,
       s.connections.find(taskConnectionId(task, [repo])),
     );
-  /** Books the time chosen at Finish on a done task, Never throws. */
+  /** Books the time chosen at Finish on a done task. Never throws. */
   const bookTime = async (taskId: string, bookedSeconds: number) => {
     try {
       // The open interval holds up to a minute of unflushed active time: write it before measuring.
