@@ -12,5 +12,5 @@ const BY_ADO: Record<string, StateCategory> = {
 export function toCategory(
   ado: string | null | undefined,
 ): StateCategory | null {
-  return (ado && BY_ADO[ado]) || null;
+  return ado && Object.hasOwn(BY_ADO, ado) ? BY_ADO[ado] : null;
 }

@@ -382,6 +382,33 @@ Each is its own plan and pull request, releasable alone.
 Steps 3 and 4 each get a short design of their own when their turn comes,
 because what step 2 teaches on real GitHub will change details.
 
+## What step 1 left for step 2
+
+Step 1 is built (pull requests #539, #540 and the tracker in parts). Its
+whole-branch review named these as things the GitHub provider will need,
+none of them a problem for Azure DevOps:
+
+- `place` means two things today. On an `ItemKey` it is the item's own home
+  (the repository on GitHub). The connection-wide methods (`items.search`,
+  `types`, `typeStates`, `list`, `repos.probe`, `memberIds`) receive the
+  connection's project (the board on GitHub). `itemKeyOf` in `handlers.ts`
+  falls back to the connection's project, which would name a board as a
+  repository: for GitHub the item's own repository must be required.
+- `pulls.create` takes `workItemId: number | null`. `Closes
+  <owner>/<repo>#<n>` needs the item's place: make it an `ItemKey | null`.
+- `pulls.get` is filed with the bot reads but the task's pull request
+  refresh uses it with a stored repository id: it needs a neutral form.
+- Errors are still classed by `AdoError` (`kindOf` in `TaskPulseService`,
+  `withConnection`, `SetupCheck`). A GitHub sign-in failure would read as
+  "network" and never ask for a new token: a neutral tracker error first.
+- Two notions of an item key: `ItemKey` (`{ place, id: number }`) and
+  `itemKey()` (a string). One should derive from the other.
+- Optional `provider` parameters that default to Azure DevOps (`homeStats`,
+  `homeView`, `ProjectFacts`, `providerOfConnection`) become required.
+- `verify` in setup reads "unreachable" for a GitHub connection.
+- The test helper `trackerParts.ts` learns the parts' layout from the Azure
+  DevOps class.
+
 ## Checking it
 
 - Step 1 is checked by the existing tests and one pass through an Azure

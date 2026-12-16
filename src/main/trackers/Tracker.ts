@@ -148,7 +148,9 @@ export interface ReposPart {
 
 /**
  * What the IPC handlers need from an issue tracker, under neutral names, in
- * seven parts. Parameter and return types are those of the Azure DevOps client.
+ * seven parts. `items`, `pulls` and `repos` speak Shellie's own types (the bot
+ * methods on them excepted); `sprints`, `builds`, `marks` and `wiki` still
+ * speak the Azure DevOps client's.
  */
 export interface Tracker {
   items: ItemsPart;
