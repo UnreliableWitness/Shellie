@@ -329,6 +329,39 @@ describe('TaskPulseService', () => {
     });
   });
 
+  it('when a pulse fails after its pull request was found, links nothing, keeps the previous pulse and still pulses the others', async () => {
+    const first = setup({ workspaces: () => [ws(1), ws(2)] });
+    await first.svc.refresh();
+    const before = (await first.svc.get()).tasks.t1[0];
+    // b1 has a pull request, but who is signed in cannot be asked: its pulse fails.
+    const failing = azurePulls(
+      {
+        me: async () => {
+          throw new AdoError('unreachable', '/x', 'down');
+        },
+        repositoryId: async () => 'rid',
+        pullRequestsForBranch: async () => [pr()],
+        policyEvaluations: async () => [],
+        pullRequestStatuses: async () => [],
+        pullRequestThreads: async () => [],
+      } as unknown as AdoClient,
+      'https://dev.azure.com/o',
+    );
+    const ok = first.deps.pulls('c');
+    const { svc, link } = setup({
+      workspaces: () => [ws(1), ws(2)],
+      pulls: () => ({
+        pulse: (repo, branch, ...rest) =>
+          (branch === 'b1' ? failing : ok).pulse(repo, branch, ...rest),
+      }),
+    });
+    const snap = await svc.refresh();
+    expect(link).toHaveBeenCalledTimes(1);
+    expect(link).toHaveBeenCalledWith('t2', 'w2', expect.anything());
+    expect(snap.tasks.t1[0]).toEqual(before);
+    expect(snap.tasks.t2[0].pr?.id).toBe(7);
+  });
+
   it('classifies an error the pulls part throws and keeps the previous pulse', async () => {
     let fail: Error | null = null;
     const first = setup();

@@ -135,14 +135,13 @@ export class TaskPulseService {
         }
         const t = await target;
         if (!t) return null;
-        const { pull, pulse } = await this.d
-          .pulls(t.connectionId)
-          .pulse(
-            { place: t.project, name: t.repo },
-            w.branch,
-            w.openedAt,
-            this.now(),
-          );
+        const { pull, pulse } = await this.d.pulls(t.connectionId).pulse(
+          { place: t.project, name: t.repo },
+          w.branch,
+          w.openedAt,
+          // Read before the lookups, so checkedAt can be a few milliseconds earlier than the answers.
+          this.now(),
+        );
         // A failed pulse (who is signed in included) throws before this, so the link waits for the next refresh.
         const s = w.stored;
         if (

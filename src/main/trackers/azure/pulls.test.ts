@@ -67,6 +67,36 @@ describe('azurePulls', () => {
     expect(client.repositoryId).toHaveBeenCalledTimes(2);
   });
 
+  it('looks the repository id up again after Azure DevOps says not found', async () => {
+    const e = new AdoError('not-found', '/x', 'Not found: /x', 404);
+    client.findActivePullRequest.mockRejectedValueOnce(e);
+    await expect(pulls.findOpen({ place: 'P', name: 'web' }, 'b')).rejects.toBe(
+      e,
+    );
+    await pulls.findOpen({ place: 'P', name: 'web' }, 'b');
+    expect(client.repositoryId).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the repository id after another error', async () => {
+    const e = new AdoError('unauthorized', '/x', 'no', 401);
+    client.findActivePullRequest.mockRejectedValueOnce(e);
+    await expect(pulls.findOpen({ place: 'P', name: 'web' }, 'b')).rejects.toBe(
+      e,
+    );
+    await pulls.findOpen({ place: 'P', name: 'web' }, 'b');
+    expect(client.repositoryId).toHaveBeenCalledTimes(1);
+  });
+
+  it('looks the repository id up again after a pulse read says not found', async () => {
+    const e = new AdoError('not-found', '/x', 'Not found: /x', 404);
+    client.pullRequestThreads.mockRejectedValueOnce(e);
+    await expect(
+      pulls.pulse({ place: 'P', name: 'web' }, 'b', null, NOW),
+    ).rejects.toBe(e);
+    await pulls.pulse({ place: 'P', name: 'web' }, 'b', null, NOW);
+    expect(client.repositoryId).toHaveBeenCalledTimes(2);
+  });
+
   it('gives a pull request with its web link', async () => {
     client.repositoryId.mockResolvedValue('r1');
     client.findActivePullRequest.mockResolvedValue({

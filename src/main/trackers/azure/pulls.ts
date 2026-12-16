@@ -1,9 +1,10 @@
 import type { PullInfo, RepoRef } from '../../../shared/tracker';
-import type {
-  AdoClient,
-  RawPolicyEvaluation,
-  RawPrStatus,
-  RawPrThread,
+import {
+  AdoError,
+  type AdoClient,
+  type RawPolicyEvaluation,
+  type RawPrStatus,
+  type RawPrThread,
 } from '../../services/AdoClient';
 import { prWebUrl } from '../../services/azureRepos';
 import type { PullsPart } from '../Tracker';
@@ -32,15 +33,37 @@ export function azurePulls(
   client: AdoClient,
   organizationUrl: string,
 ): PullsPart {
-  const repoIds = new Map<string, () => Promise<string>>();
-  const repositoryId = (repo: RepoRef): Promise<string> => {
+  const repoIds = new Map<string, Promise<string>>();
+  /**
+   * Runs `use` with the repository's id, looked up once. A failed lookup is not kept. A not-found from `use`
+   * drops the id too (the repository may be gone or made again), and the same error goes on unchanged.
+   */
+  const withRepositoryId = async <T>(
+    repo: RepoRef,
+    use: (id: string) => Promise<T>,
+  ): Promise<T> => {
     const key = JSON.stringify([repo.place, repo.name]);
-    let ask = repoIds.get(key);
-    if (!ask) {
-      ask = remembered(() => client.repositoryId(repo.place, repo.name));
-      repoIds.set(key, ask);
+    let asked = repoIds.get(key);
+    if (!asked) {
+      const p = client.repositoryId(repo.place, repo.name);
+      asked = p;
+      repoIds.set(key, p);
+      p.catch(() => {
+        if (repoIds.get(key) === p) repoIds.delete(key);
+      });
     }
-    return ask();
+    const id = await asked;
+    try {
+      return await use(id);
+    } catch (e) {
+      if (
+        e instanceof AdoError &&
+        e.kind === 'not-found' &&
+        repoIds.get(key) === asked
+      )
+        repoIds.delete(key);
+      throw e;
+    }
   };
   const me = remembered(() => client.me());
   const link = (repo: RepoRef, id: number) =>
@@ -58,42 +81,41 @@ export function azurePulls(
   });
 
   return {
-    findOpen: async (repo, branch) => {
-      const id = await repositoryId(repo);
-      const raw = await client.findActivePullRequest(repo.place, id, branch);
-      return raw ? info(repo, id, raw) : null;
-    },
-    create: async (repo, input) => {
-      const id = await repositoryId(repo);
-      return info(
-        repo,
-        id,
-        await client.createPullRequest(repo.place, id, input),
-      );
-    },
+    findOpen: (repo, branch) =>
+      withRepositoryId(repo, async (id) => {
+        const raw = await client.findActivePullRequest(repo.place, id, branch);
+        return raw ? info(repo, id, raw) : null;
+      }),
+    create: (repo, input) =>
+      withRepositoryId(repo, async (id) =>
+        info(repo, id, await client.createPullRequest(repo.place, id, input)),
+      ),
     pulse: async (repo, branch, openedAt, now) => {
       const who = me();
       who.catch(() => undefined);
-      const id = await repositoryId(repo);
-      const found = pickPr(
-        await client.pullRequestsForBranch(repo.place, id, branch),
-        openedAt,
-      );
-      let evaluations: RawPolicyEvaluation[] = [];
-      let statuses: RawPrStatus[] = [];
-      let threads: RawPrThread[] = [];
-      // The task list reads CI, review and comments only for active PRs.
-      if (found?.status === 'active') {
-        [evaluations, statuses, threads] = await Promise.all([
-          client.policyEvaluations(
-            repo.place,
-            found.projectId,
-            found.pullRequestId,
-          ),
-          client.pullRequestStatuses(repo.place, id, found.pullRequestId),
-          client.pullRequestThreads(repo.place, id, found.pullRequestId),
-        ]);
-      }
+      const { id, found, evaluations, statuses, threads } =
+        await withRepositoryId(repo, async (id) => {
+          const found = pickPr(
+            await client.pullRequestsForBranch(repo.place, id, branch),
+            openedAt,
+          );
+          let evaluations: RawPolicyEvaluation[] = [];
+          let statuses: RawPrStatus[] = [];
+          let threads: RawPrThread[] = [];
+          // The task list reads CI, review and comments only for active PRs.
+          if (found?.status === 'active') {
+            [evaluations, statuses, threads] = await Promise.all([
+              client.policyEvaluations(
+                repo.place,
+                found.projectId,
+                found.pullRequestId,
+              ),
+              client.pullRequestStatuses(repo.place, id, found.pullRequestId),
+              client.pullRequestThreads(repo.place, id, found.pullRequestId),
+            ]);
+          }
+          return { id, found, evaluations, statuses, threads };
+        });
       const { workspaceId: _w, ...pulse } = toPrPulse({
         workspaceId: '',
         pr: found,
