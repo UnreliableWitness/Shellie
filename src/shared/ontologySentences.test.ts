@@ -603,6 +603,17 @@ describe('adding to a kind another module describes', () => {
     expect(b.hint).toContain('already');
   });
 
+  it('still reads what points at a kind of this text when the relation has "a" in it', () => {
+    const m = mod({
+      types: {
+        mapping: { kind: 'page', description: '', incoming: ['aPartOf'] },
+      },
+      relations: { aPartOf: { from: ['mapping'], to: ['decision'] } },
+    });
+    expect(text(m)).toContain('At least one thing is a part of it.');
+    expect(moduleOf(text(m))).toEqual(canonicalModule(m));
+  });
+
   it('still refuses a built-in relation from a kind it does not start at', () => {
     const [p] = problemsOf('A meeting is decided in exactly one meeting.');
     expect(p.hint).toContain('is built in');

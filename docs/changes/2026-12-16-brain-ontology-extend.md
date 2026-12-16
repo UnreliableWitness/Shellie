@@ -24,6 +24,15 @@ Step 2 of the design in `docs/superpowers/specs/2026-12-16-brain-ontology-as-tex
 - `npm run typecheck`, `npm run lint` (warnings only, none new), the full `npm test`.
 - In the dev app on the scratch brain of step 1 (macOS, 24 pages, a stand-in agent that fails): Add to this kind on decision; the right column following the draft (six pages would stop fitting); a refused line ("An action already has a status…") with Save off; a save of `A decision must also have an owner.` and `A decision is decided in exactly one meeting.` after the question; `extend:` in the file; "built in, added to" in the list and the count in step 1; the kind opening on the own text; "You edited the ontology" in History; the six pages under "Doesn't fit the ontology" in Health; 1440 × 900 and 960 × 600, light.
 
+## Fixed after the review
+
+A fresh reviewer read the commit: nothing critical or important, and these small things, fixed with a test each:
+
+- "At least one thing is a part of it." in a kind's own block was read as an addition to a kind called "part of it" (a relation with "a" in its words).
+- `extend:` under a name every object has (`constructor`) in a hand-edited file was not reported as an unknown type and left a kind without a name in the ontology.
+- A kind was marked "added to" when the file named it but nothing could be added.
+- Choosing a kind the brain adds to could open on another kind's first line when that kind's name starts with the same words.
+
 ## Never run for real
 
 - Tagging pages for an added field with a real agent (the stand-in fails on purpose). Whether agents on version 19 skills fill an added field from what a page says is therefore not seen.
@@ -34,5 +43,9 @@ Step 2 of the design in `docs/superpowers/specs/2026-12-16-brain-ontology-as-tex
 - **A computer on an older Shellie** reads a module with `extend:` as invalid (the module schema is strict): Health there says the module has the wrong shape, and that computer checks pages against the built-in kinds only, until it updates. In a shared brain, update every computer before using this.
 - A field a built-in kind has as optional cannot be made required.
 - Taking an addition away later leaves the values already written on the pages.
+- A line right after a kind's first line that has the shape of an addition ("A decision may also have a note.") is read as the addition, not as that kind's description; blank lines do not count in the text.
+- The right column shows the whole kind without saying which sentences are the brain's own additions.
+- Add to this kind twice writes the same line twice; the check then says so.
+- Asking to tag when nothing can be tagged still says "this brain has no kinds of its own" on a brain that only adds to built-in kinds.
 - The placeholder "a new field" saves as a field called `newField` if left unchanged.
 - Step 3 ("Think it through with Shellie") is not built; it needs its own design.

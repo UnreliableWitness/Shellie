@@ -204,7 +204,9 @@ export function buildOntology(
     const problem = (detail: string) => problems.push({ file, detail });
     const isRelation = (n: string) => Object.hasOwn(ontology.relations, n);
     for (const [tName, e] of Object.entries(m.extend ?? {})) {
-      const t = ontology.types[tName];
+      const t = Object.hasOwn(ontology.types, tName)
+        ? ontology.types[tName]
+        : undefined;
       if (t === undefined) {
         problem(`The "extend" names the unknown type "${tName}".`);
         continue;
@@ -232,6 +234,7 @@ export function buildOntology(
         }
       }
       const required = [...(t.required ?? [])];
+      const had = required.length + (t.incoming ?? []).length;
       for (const n of e.required ?? [])
         if (!isRelation(n) && !added.has(n))
           problem(
@@ -245,6 +248,9 @@ export function buildOntology(
             `The "extend" of "${tName}" names "${n}" as incoming, which is not a relation.`,
           );
         else if (!incoming.includes(n)) incoming.push(n);
+      // Nothing could be added: the kind is as it was, and is not marked.
+      if (added.size === 0 && required.length + incoming.length === had)
+        continue;
       ontology.types[tName] = {
         ...t,
         ...(Object.keys(fields).length > 0 ? { fields } : {}),

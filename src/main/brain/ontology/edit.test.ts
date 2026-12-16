@@ -327,9 +327,21 @@ describe('adding to a built-in kind in the text', () => {
     const r = await checkDraft(
       dir,
       'Acme Corp',
+      'An action must also have a status.',
+      STATE,
+    );
+    expect('problems' in r && r.problems[0]).toMatchObject({ line: 1 });
+    expect('problems' in r && r.problems[0].hint).toContain(
+      'already has a status',
+    );
+    const owned = await checkDraft(
+      dir,
+      'Acme Corp',
       'A decision must also have a title.',
       STATE,
     );
-    expect('problems' in r && r.problems[0].hint).toContain('Shellie owns');
+    expect('problems' in owned && owned.problems[0].hint).toContain(
+      'Shellie owns',
+    );
   });
 });

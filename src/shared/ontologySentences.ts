@@ -691,7 +691,11 @@ export function fromSentences(
       }
       continue;
     }
-    const pointed = /^At least one thing (.+) an? (.+)\.$/i.exec(l.text);
+    // Inside a block "… it." is about the block's kind, whatever words the relation has.
+    const pointed =
+      block !== null && / it\.$/i.test(l.text)
+        ? null
+        : /^At least one thing (.+) an? (.+)\.$/i.exec(l.text);
     if (pointed !== null) {
       block = null;
       const words = pointed[2].toLowerCase();

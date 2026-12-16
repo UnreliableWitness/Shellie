@@ -65,7 +65,13 @@ function ownLineOf(text: string, k: OntologyKind): number {
     `^(an? ${words} (must|may|is|has|\\w+s) |at least one thing .+ an? ${words}\\.$)`,
     'i',
   );
-  return text.split('\n').findIndex((l) => about.test(l.trim())) + 1;
+  // A longer kind name that starts with these words is another kind's first line, not an addition.
+  const declares = / is a (page|fact)\b/i;
+  return (
+    text
+      .split('\n')
+      .findIndex((l) => about.test(l.trim()) && !declares.test(l)) + 1
+  );
 }
 
 /**

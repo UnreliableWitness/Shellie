@@ -415,6 +415,25 @@ describe('a module that adds to a kind of another module', () => {
     expect(ontology.types.decision.fields).toEqual({ status: {} });
   });
 
+  it('takes a name every object has for an unknown type', async () => {
+    await write('core.yaml', CORE);
+    await write('own.yaml', own(`  constructor: { fields: { a: {} } }\n`));
+    const { ontology, problems } = await loadOntology(dir);
+    expect(problems[0].detail).toContain('unknown type "constructor"');
+    expect(Object.keys(ontology.types)).toEqual(['decision', 'note']);
+  });
+
+  it('does not mark a kind nothing was added to', async () => {
+    await write('core.yaml', CORE);
+    await write(
+      'own.yaml',
+      own(`  decision: { fields: { status: {} } }\n  note: {}\n`),
+    );
+    const { ontology } = await loadOntology(dir);
+    expect(ontology.types.decision.extendedBy).toBeUndefined();
+    expect(ontology.types.note.extendedBy).toBeUndefined();
+  });
+
   it('does not matter in which order the files are read', async () => {
     await write('zcore.yaml', CORE.replace('module: core', 'module: zcore'));
     await write('own.yaml', own(`  decision: { fields: { owner: {} } }\n`));
