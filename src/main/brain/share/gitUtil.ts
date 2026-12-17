@@ -5,12 +5,15 @@ import { isRecord } from '../../../shared/guards';
 import type { GitClient } from '../../services/GitClient';
 import { EMPTY_TREE } from '../../review/reviewGit';
 
+/** What the helpers here need of git: running a command (so a test can pass a stub). */
+export type GitRun = Pick<GitClient, 'run'>;
+
 /** The server's branch, as fetched into a shared brain's folder. */
 export const SERVER = 'origin/main';
 
 /** Whether a git command exits cleanly (a check such as `merge-base --is-ancestor`). */
 export const succeeds = (
-  git: GitClient,
+  git: GitRun,
   dir: string,
   args: string[],
 ): Promise<boolean> =>
@@ -19,11 +22,11 @@ export const succeeds = (
     () => false,
   );
 
-export const headOf = async (git: GitClient, dir: string): Promise<string> =>
+export const headOf = async (git: GitRun, dir: string): Promise<string> =>
   (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
 
 export const isAncestor = (
-  git: GitClient,
+  git: GitRun,
   dir: string,
   a: string,
   b: string,
