@@ -114,6 +114,48 @@ describe('GithubConnect', () => {
     ).toBeTruthy();
   });
 
+  it('shows one Cancel while waiting for the code', async () => {
+    fake();
+    const onCancel = vi.fn();
+    render(
+      <GithubConnect
+        mode={{ kind: 'new' }}
+        onSaved={() => undefined}
+        onCancel={onCancel}
+      />,
+    );
+    expect(screen.getAllByRole('button', { name: 'Cancel' })).toHaveLength(1);
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Sign in with GitHub' }),
+    );
+    await screen.findByText('WDJB-MJHT');
+    expect(screen.getAllByRole('button', { name: 'Cancel' })).toHaveLength(1);
+  });
+
+  it('offers to move the issue only with a board, and saves it off without one', async () => {
+    const { emit, calls } = fake();
+    render(<GithubConnect mode={{ kind: 'new' }} onSaved={() => undefined} />);
+    await signInWithGithub(emit);
+    await userEvent.selectOptions(screen.getByLabelText('Owner'), 'acme');
+    await screen.findByRole('option', { name: 'Shellie Test' });
+    const move = 'Move the issue to In Progress on the board';
+    expect(screen.queryByLabelText(move)).toBeNull();
+    await userEvent.selectOptions(
+      screen.getByLabelText('Board'),
+      'Shellie Test',
+    );
+    expect(screen.getByLabelText(move)).toBeChecked();
+    await userEvent.selectOptions(screen.getByLabelText('Board'), 'No board');
+    expect(screen.queryByLabelText(move)).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    await waitFor(() =>
+      expect(callsOf(calls, 'github:connect:save')[0]?.[0]).toMatchObject({
+        board: null,
+        workItemOnStart: { moveToInProgress: false, assignToMe: true },
+      }),
+    );
+  });
+
   it('lists the owners after signing in, the user first', async () => {
     const { emit, calls } = fake();
     render(<GithubConnect mode={{ kind: 'new' }} onSaved={() => undefined} />);
@@ -175,7 +217,7 @@ describe('GithubConnect', () => {
       screen.getByRole('link', { name: /Make one on GitHub/ }),
     ).toHaveAttribute(
       'href',
-      'https://github.com/settings/tokens/new?scopes=repo,project,workflow&description=Shellie',
+      'https://github.com/settings/tokens/new?scopes=repo,project,workflow,read:org&description=Shellie',
     );
     await userEvent.type(
       screen.getByLabelText('Personal access token'),
@@ -195,6 +237,27 @@ describe('GithubConnect', () => {
       board: null,
     });
     expect(document.body.textContent).not.toContain('ghp_secret');
+  });
+
+  it('a pasted token missing scopes says to make one with them', async () => {
+    fake({
+      'github:connect:probe': () => ({ ...PROBE, missingScopes: ['read:org'] }),
+    });
+    render(<GithubConnect mode={{ kind: 'new' }} onSaved={() => undefined} />);
+    await userEvent.click(
+      screen.getByRole('button', { name: 'or paste a token' }),
+    );
+    expect(document.body.textContent).toContain('read:org');
+    await userEvent.type(
+      screen.getByLabelText('Personal access token'),
+      'ghp_x',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Use token' }));
+    expect(
+      await screen.findByText(
+        'The token is missing these scopes: read:org. Make one with them.',
+      ),
+    ).toBeTruthy();
   });
 
   it('goes back to the sign-in with the reason when GitHub refuses the token', async () => {
@@ -231,7 +294,9 @@ describe('GithubConnect', () => {
     render(<GithubConnect mode={{ kind: 'new' }} onSaved={() => undefined} />);
     await signInWithGithub(emit);
     expect(
-      screen.getByText(/The token is missing these scopes: project\./),
+      screen.getByText(
+        'The sign-in is missing these scopes: project. Sign in again, or paste a token that has them.',
+      ),
     ).toBeTruthy();
     const note = await screen.findByRole('note');
     expect(note).toHaveTextContent(
@@ -266,6 +331,7 @@ describe('GithubConnect', () => {
         [
           {
             auth: { pat: 'ghp_new' },
+            tokenFor: 'g1',
             owner: 'acme',
             ownerKind: 'organization',
             board: BOARD,
@@ -319,5 +385,33 @@ describe('GithubConnect', () => {
       'Could not reach GitHub.',
     );
     expect(screen.getByRole('button', { name: 'Save board' })).toBeDisabled();
+  });
+
+  it('reads the boards again on Try again after a failure', async () => {
+    let fail = true;
+    const { calls } = fake({
+      'github:connect:boards': () => {
+        if (fail)
+          throw new Error(
+            'Could not reach GitHub. Check your connection and try again.',
+          );
+        return { boards: [BOARD], note: null };
+      },
+    });
+    render(
+      <GithubConnect
+        mode={{ kind: 'board', connection: conn }}
+        onSaved={() => undefined}
+      />,
+    );
+    await screen.findByRole('alert');
+    fail = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(
+      await screen.findByRole('option', { name: 'Shellie Test' }),
+    ).toBeTruthy();
+    expect(callsOf(calls, 'github:connect:boards')).toHaveLength(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 });

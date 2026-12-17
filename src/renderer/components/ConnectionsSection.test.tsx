@@ -119,6 +119,18 @@ describe('ConnectionsSection', () => {
     });
   });
 
+  it('opens the Connect page with GitHub chosen after picking the GitHub card', async () => {
+    installFakeApi();
+    render(<ConnectionsSection />);
+    await userEvent.click(screen.getByRole('radio', { name: /GitHub/ }));
+    await userEvent.click(screen.getByRole('button', { name: /Add project/ }));
+    expect(useStore.getState().screen).toEqual({
+      kind: 'connect',
+      from: 'settings',
+      provider: 'github',
+    });
+  });
+
   it('saves No tracker from the picker', async () => {
     const { calls } = installFakeApi({ 'settings:save': (x) => x });
     render(<ConnectionsSection />);

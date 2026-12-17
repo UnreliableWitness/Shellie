@@ -8,7 +8,7 @@ const CODE_URL = 'https://github.com/login/device/code';
 const TOKEN_URL = 'https://github.com/login/oauth/access_token';
 const GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
 const SLOW_DOWN_MS = 5000;
-const NOT_SET_UP = "Shellie's GitHub sign-in is not set up";
+export const NOT_SET_UP = "Shellie's GitHub sign-in is not set up";
 /** Answers that mean the app itself is wrong; waiting longer changes nothing. */
 const APP_ERRORS = new Set([
   'device_flow_disabled',

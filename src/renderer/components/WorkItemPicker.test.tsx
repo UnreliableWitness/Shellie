@@ -46,7 +46,7 @@ describe('WorkItemPicker', () => {
     expect(screen.getByRole('img', { name: 'Task' })).toBeInTheDocument();
     expect(calls.find((c) => c.channel === 'workItems:search')?.args).toEqual([
       'c1',
-      { scope: 'sprint', text: '' },
+      { scope: 'sprint', text: '', screen: 'picker' },
     ]);
     expect(
       screen.getByRole('button', { name: 'Current sprint' }),
@@ -70,7 +70,7 @@ describe('WorkItemPicker', () => {
     await waitFor(() =>
       expect(
         calls.filter((c) => c.channel === 'workItems:search').at(-1)?.args,
-      ).toEqual(['c1', { scope: 'mine', text: '' }]),
+      ).toEqual(['c1', { scope: 'mine', text: '', screen: 'picker' }]),
     );
   });
 
@@ -85,7 +85,7 @@ describe('WorkItemPicker', () => {
     expect(await screen.findByText(/No current sprint/)).toBeInTheDocument();
     await waitFor(() =>
       expect(calls.find((c) => c.channel === 'workItems:search')?.args).toEqual(
-        ['c1', { scope: 'mine', text: '' }],
+        ['c1', { scope: 'mine', text: '', screen: 'picker' }],
       ),
     );
     expect(
@@ -239,7 +239,7 @@ describe('WorkItemPicker for a GitHub project', () => {
     expect(row).toHaveTextContent('web#12');
     expect(calls.find((c) => c.channel === 'workItems:search')?.args).toEqual([
       'g1',
-      { scope: 'open', text: '' },
+      { scope: 'open', text: '', screen: 'picker' },
     ]);
     expect(calls.some((c) => c.channel === 'workItems:currentIteration')).toBe(
       false,
@@ -258,7 +258,7 @@ describe('WorkItemPicker for a GitHub project', () => {
     await waitFor(() =>
       expect(
         calls.filter((c) => c.channel === 'workItems:search').at(-1)?.args,
-      ).toEqual(['g1', { scope: 'mine', text: '' }]),
+      ).toEqual(['g1', { scope: 'mine', text: '', screen: 'picker' }]),
     );
   });
 
@@ -281,7 +281,7 @@ describe('WorkItemPicker for a GitHub project', () => {
     await waitFor(() =>
       expect(
         calls.filter((c) => c.channel === 'workItems:search').at(-1)?.args,
-      ).toEqual(['g1', { scope: 'open', text: '' }]),
+      ).toEqual(['g1', { scope: 'open', text: '', screen: 'picker' }]),
     );
   });
 

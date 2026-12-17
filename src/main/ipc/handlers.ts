@@ -5261,35 +5261,28 @@ export function createHandlers(s: Services): Handlers {
       const ofOwner = (c: Connection) =>
         c.provider === 'github' &&
         c.github?.owner.toLowerCase() === owner.toLowerCase();
-      let id: string | undefined;
-      if ('connectionId' in auth) {
-        // Changing the board: the stored token stays, and so does the owner.
-        const c = s.connections.get(auth.connectionId);
-        if (!ofOwner(c))
-          throw new Error(
-            'A project keeps its owner. Connect a new project for another owner.',
+      const ofBoard = (c: Connection) =>
+        ofOwner(c) &&
+        (c.github?.board?.number ?? null) === (board?.number ?? null);
+      // Changing the board keeps the stored token; Update token replaces it. Either way the owner stays.
+      const ownId = 'connectionId' in auth ? auth.connectionId : input.tokenFor;
+      const own = ownId === undefined ? null : s.connections.get(ownId);
+      if (own && !ofOwner(own))
+        throw new Error(
+          'A project keeps its owner. Connect a new project for another owner.',
+        );
+      const id = own?.id;
+      // One project per owner and board: another would silently take over its token and on-start settings.
+      if (s.connections.list().some((c) => c.id !== id && ofBoard(c)))
+        throw new Error('This board is already connected.');
+      // Another account's token would save, then fail on every call: it must reach the project's owner.
+      if (input.tokenFor !== undefined && !('connectionId' in auth)) {
+        const { owners } = await probe.owners();
+        if (!owners.some((o) => o.login.toLowerCase() === owner.toLowerCase()))
+          throw new TrackerError(
+            'unauthorized',
+            `This token cannot reach ${owner}. Sign in as an account that can.`,
           );
-        id = c.id;
-      } else {
-        // A new token for an owner and board already connected replaces that connection's (Update token).
-        id = s.connections
-          .list()
-          .find(
-            (c) =>
-              ofOwner(c) &&
-              (c.github?.board?.number ?? null) === (board?.number ?? null),
-          )?.id;
-        // Another account's token would save, then fail on every call: it must reach the project's owner.
-        if (id) {
-          const { owners } = await probe.owners();
-          if (
-            !owners.some((o) => o.login.toLowerCase() === owner.toLowerCase())
-          )
-            throw new TrackerError(
-              'unauthorized',
-              `This token cannot reach ${owner}. Sign in as an account that can.`,
-            );
-        }
       }
       const saved = await saveConnection(
         {
@@ -5497,6 +5490,7 @@ export function createHandlers(s: Services): Handlers {
       tel.event('workItems.search', {
         scope: search.scope,
         hasText: search.text.trim().length > 0,
+        screen: search.screen,
       });
       return withConnection(connectionId, async () => {
         const client = s.trackers.tracker(connectionId);

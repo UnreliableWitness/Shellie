@@ -16,7 +16,9 @@ export function fakeGithub(
 ) {
   const calls: { method: string; path: string; auth: string | null }[] = [];
   /** What `x-oauth-scopes` says on every answer; null leaves the header out (a fine-grained or app token). */
-  const token = { scopes: 'repo, project, workflow' as string | null };
+  const token = {
+    scopes: 'repo, project, workflow, read:org' as string | null,
+  };
   const answer = (a: FakeAnswer) =>
     new Response(a.body === undefined ? '' : JSON.stringify(a.body), {
       status: a.status ?? 200,

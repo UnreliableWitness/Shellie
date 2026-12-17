@@ -271,6 +271,7 @@ export function ConnectionsSection() {
     if (saved) setNoTracker(none);
   };
 
+  const shown = picked ?? connections[0]?.provider ?? 'azure-devops';
   const groups = new Map<string, Connection[]>();
   for (const c of connections) {
     const key = `${c.provider} ${c.organizationUrl}`;
@@ -286,7 +287,13 @@ export function ConnectionsSection() {
           <button
             type="button"
             className="btn"
-            onClick={() => go({ kind: 'connect', from: 'settings' })}
+            onClick={() =>
+              go({
+                kind: 'connect',
+                from: 'settings',
+                ...(shown === 'github' && { provider: 'github' }),
+              })
+            }
           >
             Add project&hellip;
           </button>
@@ -303,11 +310,7 @@ export function ConnectionsSection() {
         onReset={() => void choose('azure-devops')}
       >
         <ProviderPicker
-          value={
-            noTracker
-              ? 'none'
-              : (picked ?? connections[0]?.provider ?? 'azure-devops')
-          }
+          value={noTracker ? 'none' : shown}
           onChange={(v) => void choose(v)}
         />
       </SettingRow>

@@ -35,8 +35,8 @@ describe('createConnectSignIn', () => {
       userCode: 'AB12-CD34',
       verificationUri: 'https://github.com/login/device',
     });
-    expect(CONNECT_SCOPES).toBe('repo project workflow');
-    expect(t.flow.start).toHaveBeenCalledWith('repo project workflow');
+    expect(CONNECT_SCOPES).toBe('repo project workflow read:org');
+    expect(t.flow.start).toHaveBeenCalledWith('repo project workflow read:org');
     expect(t.opened).toEqual([]);
     expect(t.states).toEqual([
       { state: 'waiting', login: null, message: null },
@@ -130,8 +130,18 @@ describe('createConnectSignIn', () => {
     expect(t.states.at(-1)).toEqual({
       state: 'failed',
       login: null,
-      message: "Shellie's GitHub sign-in is not set up",
+      message: "Shellie's GitHub sign-in is not set up. Paste a token instead.",
     });
+  });
+
+  it('says to paste a token when GitHub gives no code for the app', async () => {
+    const t = setup();
+    t.flow.start.mockRejectedValueOnce(
+      new Error("Shellie's GitHub sign-in is not set up"),
+    );
+    await expect(t.signIn.start()).rejects.toThrow(
+      "Shellie's GitHub sign-in is not set up. Paste a token instead.",
+    );
   });
 
   it('fails when GitHub does not say who signed in, and keeps no token', async () => {

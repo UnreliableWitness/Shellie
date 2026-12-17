@@ -59,7 +59,6 @@ export function connectProbe(
     async owners() {
       const me = await client.rest<{ login: string }>('GET', '/user');
       const owners: GithubOwner[] = [{ login: me.login, kind: 'user' }];
-      let orgsRefused = false;
       try {
         const orgs = await client.restAll<{ login: string }>('/user/orgs');
         for (const o of orgs)
@@ -70,14 +69,16 @@ export function connectProbe(
           !(e.kind === 'unauthorized' || e.status === 403 || e.status === 404)
         )
           throw e;
-        orgsRefused = true;
+        // Refused: the user alone, and read:org shows as missing when the token lacks it.
       }
       const scopes = client.scopes();
-      const wanted = ['repo', 'project', ...(orgsRefused ? ['read:org'] : [])];
+      // Without read:org GitHub may leave an organization out of the list, or refuse the list.
       const missingScopes =
         scopes === null
           ? []
-          : wanted.filter((w) => !NEEDED[w].some((s) => scopes.includes(s)));
+          : Object.keys(NEEDED).filter(
+              (w) => !NEEDED[w].some((s) => scopes.includes(s)),
+            );
       return { login: me.login, owners, missingScopes };
     },
     async boards(owner) {

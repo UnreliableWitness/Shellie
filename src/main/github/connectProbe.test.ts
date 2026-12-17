@@ -86,10 +86,26 @@ describe('connectProbe', () => {
     gh.token.scopes = 'repo, read:project';
     expect(
       (await connectProbe('ghp_x', gh.fetch).owners()).missingScopes,
-    ).toEqual(['project']);
+    ).toEqual(['project', 'read:org']);
   });
 
-  it('asks read:org only when listing organizations was refused, and still lists the user', async () => {
+  it('asks read:org when the scopes lack it, even when the organizations were listed', async () => {
+    const gh = fakeGithub({ ...ME, 'GET /user/orgs': { body: [] } });
+    gh.token.scopes = 'repo, project';
+    expect(
+      (await connectProbe('ghp_x', gh.fetch).owners()).missingScopes,
+    ).toEqual(['read:org']);
+    gh.token.scopes = 'repo, project, admin:org';
+    expect(
+      (await connectProbe('ghp_x', gh.fetch).owners()).missingScopes,
+    ).toEqual([]);
+    gh.token.scopes = 'repo, project, write:org';
+    expect(
+      (await connectProbe('ghp_x', gh.fetch).owners()).missingScopes,
+    ).toEqual([]);
+  });
+
+  it('asks read:org when listing organizations was refused, and still lists the user', async () => {
     const gh = fakeGithub({
       ...ME,
       'GET /user/orgs': { status: 403, body: { message: 'Forbidden' } },

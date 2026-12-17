@@ -1305,6 +1305,7 @@ describe('handlers: connecting a GitHub project', () => {
     );
     const updated = await t.h['github:connect:save']({
       auth: { pat: 'ghp_second' },
+      tokenFor: first.id,
       owner: 'acme',
       ownerKind: 'organization',
       board: BOARD,
@@ -1324,6 +1325,42 @@ describe('handlers: connecting a GitHub project', () => {
         workItemOnStart: START,
       }),
     ).rejects.toThrow('A project keeps its owner.');
+  });
+
+  it('refuses a second Connect, or a Change board, to a board another project has', async () => {
+    const t = await setup();
+    const save = (
+      auth: { pat: string } | { connectionId: string },
+      board: typeof BOARD | null,
+      workItemOnStart = START,
+    ) =>
+      t.h['github:connect:save']({
+        auth,
+        owner: 'acme',
+        ownerKind: 'organization',
+        board,
+        workItemOnStart,
+      });
+    const onBoard = await save({ pat: 'ghp_a' }, BOARD);
+    const bare = await save({ pat: 'ghp_b' }, null);
+    const other = { ...START, moveToInProgress: false };
+    await expect(save({ pat: 'ghp_c' }, BOARD, other)).rejects.toThrow(
+      'This board is already connected.',
+    );
+    await expect(save({ pat: 'ghp_c' }, null)).rejects.toThrow(
+      'This board is already connected.',
+    );
+    await expect(save({ connectionId: bare.id }, BOARD)).rejects.toThrow(
+      'This board is already connected.',
+    );
+    expect(t.hx.connections.list()).toHaveLength(2);
+    expect(await t.hx.connections.token(onBoard.id)).toBe('ghp_a');
+    expect(t.hx.connections.get(onBoard.id).workItemOnStart).toEqual(START);
+    expect(t.hx.connections.get(bare.id).github?.board).toBeNull();
+    // Saving a project's own board again is not a clash.
+    expect((await save({ connectionId: onBoard.id }, BOARD)).id).toBe(
+      onBoard.id,
+    );
   });
 
   it('probes owners and boards with a typed token, and refuses a fine-grained one', async () => {
@@ -1397,6 +1434,7 @@ describe('handlers: connecting a GitHub project', () => {
       await expect(
         t.h['github:connect:save']({
           auth,
+          tokenFor: kept.id,
           owner: 'globex',
           ownerKind: 'organization',
           board: null,
@@ -1419,6 +1457,7 @@ describe('handlers: connecting a GitHub project', () => {
     });
     const again = await t.h['github:connect:save']({
       auth: { pat: 'ghp_y' },
+      tokenFor: acme.id,
       owner: 'acme',
       ownerKind: 'organization',
       board: null,

@@ -96,7 +96,11 @@ export function WorkItemPicker({
     const mine = ++seq.current;
     setLoading(true);
     api()
-      .invoke('workItems:search', connectionId, { scope, text: query })
+      .invoke('workItems:search', connectionId, {
+        scope,
+        text: query,
+        screen: 'picker',
+      })
       .then((found) => {
         if (mine !== seq.current) return;
         setItems(found);

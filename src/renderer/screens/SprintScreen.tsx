@@ -104,6 +104,8 @@ type Load =
     };
 
 const NO_REPO = 'Link a repo to this project in Settings to start a task';
+/** A GitHub issue's repository is not known until the names are read. */
+const READING_REPOS = 'Reading the repositories…';
 
 /** Items outside a sprint (assigned to me, a GitHub project's open issues) as flat rows. */
 const asRows = (items: WorkItemSummary[]): SprintRow[] =>
@@ -241,8 +243,11 @@ function Row({
   localTime,
   github,
   notAdded,
+  reading,
 }: {
   row: SprintRow;
+  /** A GitHub issue whose repository is not known yet: Start waits. */
+  reading: boolean;
   /** A GitHub issue: read as repo#number, without estimate and time. */
   github: boolean;
   /** A GitHub issue whose repository is not added: Add its repository in place of Start. */
@@ -267,15 +272,16 @@ function Row({
   // The row opens the work item in Azure DevOps; the title is the same link for keyboard users.
   const openInAdo = () =>
     void tryInvoke(() => api().invoke('shell:openExternal', w.url), notify);
+  const why = reading ? READING_REPOS : NO_REPO;
   const startButton = (
     <button
       type="button"
       className="btn btn-primary sprint-start"
       // aria-disabled, not disabled: the button stays focusable so keyboard users hear why.
       aria-disabled={!repoId || undefined}
-      title={repoId ? undefined : NO_REPO}
+      title={repoId ? undefined : why}
       aria-label={`Start a task for ${label}`}
-      aria-description={repoId ? undefined : NO_REPO}
+      aria-description={repoId ? undefined : why}
       disabled={starting}
       onClick={(e) => {
         e.stopPropagation();
@@ -408,10 +414,11 @@ function SprintGrid({
   const linked = reposForConnection(repos, connectionId);
   const repoId = startRepoFor(repos, connections, connectionId)?.id ?? null;
   const github = provider === 'github';
-  // A GitHub issue starts in its own repository; until the names are read, in the project's start repo.
+  // A GitHub issue starts in its own repository; until the names are read (or when that failed), nowhere.
   const githubRepos = useGithubRepos(connectionId, github);
+  const reading = github && githubRepos === null;
   const issueRepo = (project: string | null) =>
-    github && githubRepos ? repoOfIssue(githubRepos, project) : repoId;
+    !github ? repoId : githubRepos ? repoOfIssue(githubRepos, project) : null;
   // Totals cover the whole sprint, so a filter never changes a parent's roll-up.
   const times = useMemo(
     () => sprintTime(allRows, local, provider),
@@ -459,7 +466,8 @@ function SprintGrid({
             key={github ? `${r.item.project}#${r.item.id}` : r.item.id}
             row={r}
             github={github}
-            notAdded={github && issueRepo(r.item.project) === null}
+            notAdded={github && !reading && issueRepo(r.item.project) === null}
+            reading={reading}
             connectionId={connectionId}
             task={task}
             cost={task ? (costs[task.id] ?? 0) : 0}
@@ -571,6 +579,7 @@ function SprintPage({ connection }: { connection: Connection }) {
         const open = await api().invoke('workItems:search', connection.id, {
           scope: 'open',
           text: '',
+          screen: 'issues',
         });
         if (mine !== seq.current) return;
         setLoad({
@@ -604,6 +613,7 @@ function SprintPage({ connection }: { connection: Connection }) {
             await api().invoke('workItems:search', connection.id, {
               scope: 'mine',
               text: '',
+              screen: 'sprint',
             }),
           );
       if (mine !== seq.current) return;

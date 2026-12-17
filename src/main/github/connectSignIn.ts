@@ -5,10 +5,16 @@
  */
 import { errorMessage } from '../../shared/errors';
 import type { GithubConnectState } from '../../shared/ipc';
-import type { FlowEnd } from './deviceFlow';
+import { NOT_SET_UP, type FlowEnd } from './deviceFlow';
 
-/** Issues, pull requests and checks; the board's Status; pushing a change to `.github/workflows`. */
-export const CONNECT_SCOPES = 'repo project workflow';
+/**
+ * Issues, pull requests and checks; the board's Status; pushing a change to `.github/workflows`; the organizations
+ * the account belongs to (`GET /user/orgs` leaves some out without `read:org`).
+ */
+export const CONNECT_SCOPES = 'repo project workflow read:org';
+/** A connect screen has another way in: a pasted token. */
+const pasteInstead = (message: string) =>
+  message === NOT_SET_UP ? `${message}. Paste a token instead.` : message;
 const DEVICE_PAGE = 'https://github.com/login/device';
 
 type StartedFlow = {
@@ -72,7 +78,9 @@ export function createConnectSignIn(d: ConnectSignInDeps): ConnectSignIn {
         s = await d.flow.start(CONNECT_SCOPES);
       } catch (e) {
         if (mine === current) current = null;
-        throw e;
+        throw e instanceof Error && e.message === NOT_SET_UP
+          ? new Error(pasteInstead(e.message))
+          : e;
       }
       // Cancelled, or started again, while GitHub was asked: nothing is waited for.
       if (mine !== current) throw new Error('The sign-in was cancelled');
@@ -82,7 +90,11 @@ export function createConnectSignIn(d: ConnectSignInDeps): ConnectSignIn {
         if (!('token' in e)) {
           if (e.state === 'cancelled') return;
           current = null;
-          say(e.state, null, e.state === 'failed' ? e.message : ENDED[e.state]);
+          say(
+            e.state,
+            null,
+            e.state === 'failed' ? pasteInstead(e.message) : ENDED[e.state],
+          );
           return;
         }
         let login: string | null;

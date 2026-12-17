@@ -20,6 +20,8 @@ export function WorkItemsCategory({
 }) {
   const notify = useStore((s) => s.notify);
   const types = useProjectTypes(connection.id, active);
+  // A GitHub project says issue where Azure DevOps says work item.
+  const heading = connection.provider === 'github' ? 'Issues on start' : title;
 
   // connections:changed is broadcast by the handler and refreshes the store.
   const save = (workItemOnStart: StartSettings) =>
@@ -30,13 +32,13 @@ export function WorkItemsCategory({
     );
 
   return (
-    <SettingsCategory id="project-workitems" title={title}>
+    <SettingsCategory id="project-workitems" title={heading}>
       <StartSettingsRows
         value={connection.workItemOnStart}
         onChange={save}
         types={types}
         scope="project"
-        category={title}
+        category={heading}
         github={githubStart(connection)}
       />
     </SettingsCategory>

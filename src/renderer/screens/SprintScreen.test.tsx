@@ -609,7 +609,7 @@ describe('Sprint page', () => {
     expect(within(table).getByText('Mine to fix')).toBeInTheDocument();
     expect(calls.find((c) => c.channel === 'workItems:search')?.args).toEqual([
       'c1',
-      { scope: 'mine', text: '' },
+      { scope: 'mine', text: '', screen: 'sprint' },
     ]);
   });
 
@@ -890,7 +890,7 @@ describe('Issues page (a GitHub project)', () => {
     ).toBeInTheDocument();
     expect(calls.find((c) => c.channel === 'workItems:search')?.args).toEqual([
       'g1',
-      { scope: 'open', text: '' },
+      { scope: 'open', text: '', screen: 'issues' },
     ]);
     expect(calls.some((c) => c.channel === 'workItems:sprint')).toBe(false);
     expect(calls.some((c) => c.channel === 'workItems:iterations')).toBe(false);
@@ -915,6 +915,27 @@ describe('Issues page (a GitHub project)', () => {
       repoId: 'r2',
       workItem: { id: '4', project: 'api' },
     });
+  });
+
+  it('keeps Start off until the repositories are read, never using the project start repo', async () => {
+    setup({
+      'repos:githubNames': () => {
+        throw new Error('GitHub could not be reached');
+      },
+    });
+    render(<Shell />);
+    const table = await issues();
+    const start = within(table).getByRole('button', {
+      name: 'Start a task for Issue 3 Save address',
+    });
+    expect(start).toHaveAttribute('aria-disabled', 'true');
+    expect(start).toHaveAttribute('title', 'Reading the repositories…');
+    expect(
+      within(table).queryByRole('button', { name: 'Add its repository' }),
+    ).not.toBeInTheDocument();
+    const before = useStore.getState().screen;
+    await userEvent.click(start);
+    expect(useStore.getState().screen).toEqual(before);
   });
 
   it('offers to add the repository of an issue whose repository is not added', async () => {

@@ -33,6 +33,7 @@ import {
   harness,
   routeHealthyOrg,
   linkedTask,
+  telemetryEvents,
 } from './handlersHarness';
 
 describe('handlers: run terminal command', () => {
@@ -630,7 +631,11 @@ describe('handlers: connection robustness', () => {
       return { status: 401, body: {} };
     });
     await expect(
-      h['workItems:search'](c.id, { scope: 'mine', text: '' }),
+      h['workItems:search'](c.id, {
+        scope: 'mine',
+        text: '',
+        screen: 'picker',
+      }),
     ).rejects.toThrow(/rejected the token/);
   });
   it('an undecryptable stored token flips the status without a network call', async () => {
@@ -650,7 +655,11 @@ describe('handlers: connection robustness', () => {
     });
     broken = true;
     await expect(
-      h['workItems:search'](c.id, { scope: 'mine', text: '' }),
+      h['workItems:search'](c.id, {
+        scope: 'mine',
+        text: '',
+        screen: 'picker',
+      }),
     ).rejects.toThrow(/could not be decrypted/);
     expect((await h['connections:list']())[0].status).toBe('unauthorized');
     expect(server.requests).toHaveLength(0);
@@ -677,12 +686,37 @@ describe('handlers: work items', () => {
     const items = await h['workItems:search'](c.id, {
       scope: 'sprint',
       text: '',
+      screen: 'picker',
     });
     expect(items.map((i) => i.id)).toEqual(['5']);
     const wiql = server.requests.find((r) => r.method === 'POST');
     expect(JSON.parse(wiql!.body).query).toContain(
       "[System.IterationPath] = 'Shellie\\Sprint 1'",
     );
+  });
+  it('names the screen a search came from in its event, never the text', async () => {
+    const tel = telemetryEvents();
+    const { h, server } = await harness(fakeCrypto(), {
+      telemetry: tel.telemetry,
+    });
+    routeHealthyOrg(server);
+    const c = await h['connections:save']({
+      organizationUrl: `${server.url}/unreliablewitness`,
+      project: 'Shellie',
+      pat: 'p',
+    });
+    await h['workItems:search'](c.id, {
+      scope: 'mine',
+      text: 'login bug',
+      screen: 'issues',
+    });
+    expect(tel.named('workItems.search')).toEqual([
+      [
+        'workItems.search',
+        { scope: 'mine', hasText: true, screen: 'issues' },
+        undefined,
+      ],
+    ]);
   });
   describe('with a tracker that has no sprints', () => {
     async function withoutSprints() {
@@ -705,7 +739,11 @@ describe('handlers: work items', () => {
     it('finds nothing in a sprint scope', async () => {
       const { hx, id } = await withoutSprints();
       expect(
-        await hx.h['workItems:search'](id, { scope: 'sprint', text: '' }),
+        await hx.h['workItems:search'](id, {
+          scope: 'sprint',
+          text: '',
+          screen: 'picker',
+        }),
       ).toEqual([]);
     });
     it('shows an empty sprint', async () => {
@@ -734,7 +772,11 @@ describe('handlers: work items', () => {
       body: {},
     });
     await expect(
-      h['workItems:search'](c.id, { scope: 'mine', text: '' }),
+      h['workItems:search'](c.id, {
+        scope: 'mine',
+        text: '',
+        screen: 'picker',
+      }),
     ).rejects.toThrow(/rejected the token/);
     expect((await h['connections:list']())[0].status).toBe('unauthorized');
     expect(broadcasts.some((b) => b.event === 'connections:changed')).toBe(
@@ -990,7 +1032,11 @@ describe('handlers: work item robustness', () => {
     });
     await connections.setStatus(c.id, 'unreachable');
     broadcasts.length = 0;
-    await h['workItems:search'](c.id, { scope: 'mine', text: '' });
+    await h['workItems:search'](c.id, {
+      scope: 'mine',
+      text: '',
+      screen: 'picker',
+    });
     expect(connections.get(c.id)).toMatchObject({
       status: 'ok',
       user: 'Dries Hoebeke',
@@ -1010,12 +1056,20 @@ describe('handlers: work item robustness', () => {
     const spy = vi.spyOn(AdoClient.prototype, 'searchWorkItems');
     spy.mockRejectedValueOnce(new TrackerError('unauthorized', 'no', 401));
     await expect(
-      h['workItems:search'](c.id, { scope: 'mine', text: '' }),
+      h['workItems:search'](c.id, {
+        scope: 'mine',
+        text: '',
+        screen: 'picker',
+      }),
     ).rejects.toThrow('no');
     expect(connections.get(c.id).status).toBe('unauthorized');
     spy.mockRejectedValueOnce(new TrackerError('unreachable', 'down'));
     await expect(
-      h['workItems:search'](c.id, { scope: 'mine', text: '' }),
+      h['workItems:search'](c.id, {
+        scope: 'mine',
+        text: '',
+        screen: 'picker',
+      }),
     ).rejects.toThrow('down');
     expect(connections.get(c.id).status).toBe('unreachable');
     spy.mockRestore();
@@ -1035,7 +1089,11 @@ describe('handlers: work item robustness', () => {
     );
     server.requests.length = 0;
     expect(
-      await h['workItems:search'](c.id, { scope: 'sprint', text: '' }),
+      await h['workItems:search'](c.id, {
+        scope: 'sprint',
+        text: '',
+        screen: 'picker',
+      }),
     ).toEqual([]);
     expect(server.requests.some((r) => r.path.includes('/wiql'))).toBe(false);
   });

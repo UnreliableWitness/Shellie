@@ -38,6 +38,9 @@ export function GithubConnect({
   const [error, setError] = useState<string | null>(null);
   const [owner, setOwner] = useState(kept?.github?.owner ?? '');
   const [boards, setBoards] = useState<Boards | null>(null);
+  /** Reading the boards failed; bumping `boardsTry` reads them again. */
+  const [boardsFailed, setBoardsFailed] = useState(false);
+  const [boardsTry, setBoardsTry] = useState(0);
   const [board, setBoard] = useState<number | null>(
     kept?.github?.board?.number ?? null,
   );
@@ -84,14 +87,17 @@ export function GithubConnect({
     if (!auth || !owner || !wantsBoards) return;
     const id = ++latest.current;
     setBoards(null);
+    setBoardsFailed(false);
     setError(null);
     api()
       .invoke('github:connect:boards', auth, owner)
       .then((b) => id === latest.current && setBoards(b))
       .catch((e: unknown) => {
-        if (id === latest.current) setError(errorMessage(e));
+        if (id !== latest.current) return;
+        setBoardsFailed(true);
+        setError(errorMessage(e));
       });
-  }, [auth, owner, wantsBoards]);
+  }, [auth, owner, wantsBoards, boardsTry]);
 
   const chosen =
     mode.kind === 'token'
@@ -110,11 +116,13 @@ export function GithubConnect({
         'user';
       const saved = await api().invoke('github:connect:save', {
         auth,
+        ...(mode.kind === 'token' && { tokenFor: mode.connection.id }),
         owner,
         ownerKind,
         board: chosen,
         workItemOnStart: kept?.workItemOnStart ?? {
-          moveToInProgress: move,
+          // Without a board there is nothing to move the issue on.
+          moveToInProgress: move && chosen !== null,
           assignToMe: assign,
           stateOverrides: {},
         },
@@ -130,6 +138,18 @@ export function GithubConnect({
   const alert = error && (
     <p className="connect-error" role="alert">
       <LinkedText text={error} />
+      {boardsFailed && (
+        <>
+          {' '}
+          <button
+            type="button"
+            className="link"
+            onClick={() => setBoardsTry((n) => n + 1)}
+          >
+            Try again
+          </button>
+        </>
+      )}
     </p>
   );
   const cancel = onCancel && (
@@ -147,8 +167,8 @@ export function GithubConnect({
             setError(null);
             setAuth(a);
           }}
+          footer={cancel && <div className="actions">{cancel}</div>}
         />
-        {cancel && <div className="actions connect-wide">{cancel}</div>}
       </div>
     );
 
@@ -175,8 +195,9 @@ export function GithubConnect({
       )}
       {probe && probe.missingScopes.length > 0 && (
         <p className="connect-warn small connect-wide">
-          The token is missing these scopes: {probe.missingScopes.join(', ')}.
-          Add them to the token on GitHub, or sign in with GitHub instead.
+          {auth && 'signIn' in auth
+            ? `The sign-in is missing these scopes: ${probe.missingScopes.join(', ')}. Sign in again, or paste a token that has them.`
+            : `The token is missing these scopes: ${probe.missingScopes.join(', ')}. Make one with them.`}
         </p>
       )}
       {mode.kind === 'new' && probe && (
@@ -216,14 +237,16 @@ export function GithubConnect({
         <>
           <span className="muted">On task start</span>
           <div className="connect-checks">
-            <label className="checkbox">
-              <input
-                type="checkbox"
-                checked={move}
-                onChange={(e) => setMove(e.target.checked)}
-              />
-              <span>Move the issue to In Progress on the board</span>
-            </label>
+            {chosen && (
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={move}
+                  onChange={(e) => setMove(e.target.checked)}
+                />
+                <span>Move the issue to In Progress on the board</span>
+              </label>
+            )}
             <label className="checkbox">
               <input
                 type="checkbox"

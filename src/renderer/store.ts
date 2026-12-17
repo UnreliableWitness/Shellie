@@ -21,6 +21,7 @@ import type {
   TaskView,
   WorkItemRef,
 } from '../shared/types';
+import type { TrackerProvider } from '../shared/trackers';
 import { taskConnectionId } from '../shared/workspaces';
 import { api, onSettingsSaved } from './api';
 import { firstScreen } from './onboardingState';
@@ -229,8 +230,16 @@ export type Screen =
       folder?: string;
       connectionId?: string;
     }
-  /** With `connectionId`, adds projects to that connection's organization with its stored token. */
-  | { kind: 'connect'; from: 'settings' | 'get-started'; connectionId?: string }
+  /**
+   * With `connectionId`, adds projects to that connection's organization with its stored token. `provider` is the
+   * tracker chosen before the page opened (Settings' picker); Azure DevOps without it.
+   */
+  | {
+      kind: 'connect';
+      from: 'settings' | 'get-started';
+      connectionId?: string;
+      provider?: 'azure-devops' | 'github';
+    }
   /**
    * `section` is the id of a settings category (or row) to scroll to on open; `repoId` opens the
    * Repository scope on that repo; `scope` picks the tab when neither decides it.
@@ -1151,6 +1160,16 @@ export const useTaskConnectionId = (
         )
       : null,
   );
+
+/** The tracker of a task's project; null when it has none or the project is gone. */
+export const useTaskProvider = (
+  task: { repoId: string | null; connectionId?: string | null } | null,
+): TrackerProvider | null => {
+  const id = useTaskConnectionId(task);
+  return useStore((s) =>
+    id ? (s.connections.find((c) => c.id === id)?.provider ?? null) : null,
+  );
+};
 
 type ConnectionState = Pick<
   Store,

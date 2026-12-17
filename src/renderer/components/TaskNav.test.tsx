@@ -283,6 +283,20 @@ describe('the quiet nav', () => {
     expect(within(forYou()!).queryAllByRole('button')).toHaveLength(0);
   });
 
+  it('names the Sprint place Issues for a GitHub project', async () => {
+    installFakeApi({});
+    useStore.setState({
+      connections: [
+        { ...(conn('g1', 'Shellie Test') as object), provider: 'github' },
+      ] as never,
+      reading: [],
+    });
+    render(<TaskNav />);
+    expect(screen.queryByRole('button', { name: 'Sprint' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Issues' }));
+    expect(useStore.getState().screen.kind).toBe('sprint');
+  });
+
   it('has a Bots line below the brain that says when a bot is working here', async () => {
     installFakeApi({
       'brain:list': () => [listedBrain()],
@@ -1679,6 +1693,22 @@ describe('TaskNav task actions (#95)', () => {
       args: [URL_6748],
     });
     expect(useStore.getState().screen).toEqual({ kind: 'task' });
+  });
+
+  it('names GitHub on the work item button of a GitHub task', () => {
+    withWorkItem(false);
+    useStore.setState((st) => ({
+      tasks: st.tasks.map((t) =>
+        t.id === 'a' ? { ...t, connectionId: 'g1' } : t,
+      ),
+      connections: [
+        { ...(conn('g1', 'Shellie Test') as object), provider: 'github' },
+      ] as never,
+    }));
+    render(<TaskNav />);
+    expect(
+      screen.getByRole('button', { name: 'Open 6748 on GitHub' }),
+    ).toHaveAttribute('title', 'Open 6748 on GitHub');
   });
 
   it('has no work item button for a task without one (#384)', async () => {

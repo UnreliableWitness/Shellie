@@ -339,12 +339,15 @@ export type Channels = {
   };
   /**
    * Checks the token and saves the project. With `connectionId` the stored token is kept (changing the board);
-   * a new token for an owner and board already connected replaces that connection's (Update token).
+   * with `tokenFor` the new token replaces that project's (Update token). Otherwise a new project, refused for an
+   * owner and board another project already has.
    */
   'github:connect:save': {
     args: [
       input: {
         auth: GithubAuth;
+        /** Update token: the project whose token this replaces. */
+        tokenFor?: string;
         owner: string;
         ownerKind: 'organization' | 'user';
         board: GithubBoard | null;

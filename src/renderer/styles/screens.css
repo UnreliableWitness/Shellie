@@ -652,6 +652,10 @@
   gap: 8px;
   min-width: 0;
 }
+/* An id such as shellie-test#10 stays on one line. */
+.sprint-title .grid-id {
+  white-space: nowrap;
+}
 .sprint-open {
   border: 0;
   background: none;

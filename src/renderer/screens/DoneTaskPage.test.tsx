@@ -460,6 +460,48 @@ describe('DoneTaskPage', () => {
         1,
       );
     });
+    it('names Azure DevOps or GitHub on the pull request and issue links, by the project', () => {
+      installFakeApi({ 'usage:task': () => usage, 'tasks:prStatus': () => pr });
+      const { unmount } = render(
+        <DoneTaskPage task={{ ...task, pullRequest: pr }} />,
+      );
+      expect(
+        screen.getByRole('button', {
+          name: 'Open pull request 7 in Azure DevOps',
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'Open Issue 1 in Azure DevOps' }),
+      ).toBeInTheDocument();
+      unmount();
+      useStore.setState({
+        connections: [
+          {
+            id: 'c1',
+            name: 'acme',
+            organizationUrl: 'https://github.com/acme',
+            project: 'Shellie Test',
+            user: 'Anna',
+            status: 'ok',
+            checkedAt: null,
+            userUniqueName: 'anna-x',
+            provider: 'github',
+            workItemOnStart: {
+              moveToInProgress: true,
+              assignToMe: true,
+              stateOverrides: {},
+            },
+          },
+        ],
+      });
+      render(<DoneTaskPage task={{ ...task, pullRequest: pr }} />);
+      expect(
+        screen.getByRole('button', { name: 'Open pull request 7 on GitHub' }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'Open Issue 1 on GitHub' }),
+      ).toBeInTheDocument();
+    });
     it('has no PR fact without a pull request', () => {
       installFakeApi({ 'usage:task': () => usage });
       render(<DoneTaskPage task={task} />);

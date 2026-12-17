@@ -328,6 +328,18 @@ describe('ProjectScope categories', () => {
     });
     const { unmount } = render(<ProjectScope connection={gh} active />);
     const select = await screen.findByLabelText('In Progress state for Issue');
+    // A GitHub project says issue where Azure DevOps says work item.
+    const onStart = document.getElementById('project-workitems')!;
+    expect(onStart.textContent).not.toMatch(/work item/i);
+    expect(
+      screen.getByLabelText('Move the issue to In Progress on start'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Start moves the issue to In Progress on the board.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Start assigns an unassigned issue to you.'),
+    ).toBeInTheDocument();
     expect(
       within(select)
         .getAllByRole('option')

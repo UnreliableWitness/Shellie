@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { GithubAuth } from '../../../shared/ipc';
 import { errorMessage } from '../../../shared/errors';
 import { api } from '../../api';
@@ -7,7 +7,7 @@ import { BusyBar } from '../brain/BusyBar';
 import { openLink } from './LinkedText';
 
 export const TOKENS_PAGE =
-  'https://github.com/settings/tokens/new?scopes=repo,project,workflow&description=Shellie';
+  'https://github.com/settings/tokens/new?scopes=repo,project,workflow,read:org&description=Shellie';
 
 /**
  * Step 1 of connecting a GitHub project: Sign in with GitHub (a code to type on GitHub's page) or a pasted
@@ -16,10 +16,13 @@ export const TOKENS_PAGE =
 export function GithubSignInStep({
   error,
   onSignedIn,
+  footer,
 }: {
   /** Why the last try did not work (a refused token, GitHub out of reach). */
   error: string | null;
   onSignedIn: (auth: GithubAuth) => void;
+  /** Shown under the step, but not while the code is waited for: that view has its own Cancel. */
+  footer?: ReactNode;
 }) {
   const [code, setCode] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -145,8 +148,9 @@ export function GithubSignInStep({
             </button>
           </div>
           <p className="small muted">
-            A classic token with <code>repo</code> and <code>project</code>;{' '}
-            <code>workflow</code> if tasks change workflow files.{' '}
+            A classic token with <code>repo</code>, <code>project</code> and{' '}
+            <code>read:org</code>; <code>workflow</code> if tasks change
+            workflow files.{' '}
             <a
               href={TOKENS_PAGE}
               className="link"
@@ -158,6 +162,7 @@ export function GithubSignInStep({
         </div>
       )}
       {alert}
+      {footer}
     </div>
   );
 }

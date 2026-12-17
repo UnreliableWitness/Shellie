@@ -70,6 +70,8 @@ export function StartSettingsRows({
   const hintLine = hint ? <div className="muted small">{hint}</div> : null;
   const overridden = Object.keys(value.stateOverrides).length > 0;
   const canMove = !github || github.status;
+  // A GitHub project says issue where Azure DevOps says work item.
+  const noun = github ? 'issue' : 'work item';
   const choosable = (category: string | null) =>
     github ? category !== 'done' : category === 'doing';
 
@@ -81,7 +83,11 @@ export function StartSettingsRows({
           scope={scope}
           category={category}
           title="Move to In Progress"
-          description="Start moves the work item to its type's In Progress state."
+          description={
+            github
+              ? 'Start moves the issue to In Progress on the board.'
+              : "Start moves the work item to its type's In Progress state."
+          }
           keywords={['Move the work item to In Progress on start', 'state']}
           modified={!value.moveToInProgress}
           onReset={() => onChange({ ...value, moveToInProgress: true })}
@@ -95,7 +101,7 @@ export function StartSettingsRows({
                 onChange({ ...value, moveToInProgress: e.target.checked })
               }
             />{' '}
-            Move the work item to In Progress on start
+            Move the {noun} to In Progress on start
           </label>
           {hintLine}
         </SettingRow>
@@ -105,7 +111,7 @@ export function StartSettingsRows({
         scope={scope}
         category={category}
         title="Assign to me"
-        description="Start assigns an unassigned work item to you."
+        description={`Start assigns an unassigned ${noun} to you.`}
         keywords={['Assign it to me if unassigned']}
         modified={!value.assignToMe}
         onReset={() => onChange({ ...value, assignToMe: true })}

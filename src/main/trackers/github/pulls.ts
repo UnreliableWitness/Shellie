@@ -147,7 +147,7 @@ export function githubPulls(
             head: input.source,
             base: input.target,
             body,
-            draft: input.isDraft === true,
+            draft: input.isDraft ?? true,
           },
         );
         return info(repo, made);

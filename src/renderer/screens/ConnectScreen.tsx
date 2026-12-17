@@ -68,7 +68,9 @@ export function ConnectScreen() {
     ? connections.find((c) => c.id === connectionId)
     : undefined;
 
-  const [choice, setChoice] = useState<ProviderChoice>('azure-devops');
+  const [choice, setChoice] = useState<ProviderChoice>(
+    (screen.kind === 'connect' && screen.provider) || 'azure-devops',
+  );
   const [organizationUrl, setOrganizationUrl] = useState(
     existing?.organizationUrl ?? '',
   );
@@ -444,12 +446,6 @@ export function ConnectScreen() {
             </button>
           )}
           <span className="grow" />
-          {choice === 'azure-devops' && (
-            <span className="small muted">
-              Writing time back to work items stays off until you turn it on per
-              project.
-            </span>
-          )}
           {choice !== 'github' && (
             <button
               type="button"

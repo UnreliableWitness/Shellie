@@ -120,11 +120,8 @@ describe('ConnectScreen', () => {
         'Each project you tick becomes a project in Shellie with its own page and settings; add more later in Settings › Projects.',
       ),
     ).toBeTruthy();
-    expect(
-      screen.getByText(
-        'Writing time back to work items stays off until you turn it on per project.',
-      ),
-    ).toBeTruthy();
+    // The time write-back was removed: nothing says it can be turned on.
+    expect(document.body.textContent).not.toMatch(/Writing time back/);
     expect(document.body.textContent).not.toMatch(/cost/i);
   });
 
@@ -318,6 +315,19 @@ describe('ConnectScreen', () => {
       screen.getByRole('button', { name: 'Sign in with GitHub' }),
     ).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
+  });
+
+  it('opens with GitHub chosen when the screen asks for it', () => {
+    installFakeApi();
+    open('settings');
+    useStore.setState({
+      screen: { kind: 'connect', from: 'settings', provider: 'github' },
+    });
+    render(<ConnectScreen />);
+    expect(screen.getByRole('radio', { name: /GitHub/ })).toBeChecked();
+    expect(
+      screen.getByRole('button', { name: 'Sign in with GitHub' }),
+    ).toBeTruthy();
   });
 
   it('a first run can finish with only a GitHub project: Connect goes on to the next step', async () => {
