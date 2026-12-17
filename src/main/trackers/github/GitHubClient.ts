@@ -1,4 +1,4 @@
-import { TrackerError } from '../TrackerError';
+import { TrackerError, TrackerRateLimited } from '../TrackerError';
 
 const API = 'https://api.github.com';
 const TIMEOUT_MS = 15_000;
@@ -176,8 +176,7 @@ export class GitHubClient {
         retryAfter !== null ||
         status === 429
       ) {
-        return new TrackerError(
-          'http',
+        return new TrackerRateLimited(
           `GitHub's request limit is reached. Try again at ${this.resumeTime(res.headers)}.`,
           status,
         );

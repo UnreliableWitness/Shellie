@@ -1,5 +1,5 @@
 import type { BotPage } from '../../../shared/bots';
-import { TrackerError } from '../../trackers/TrackerError';
+import { TrackerError, TrackerRateLimited } from '../../trackers/TrackerError';
 import type { BotRun, BotStore } from '../BotStore';
 import { BotCallFailed } from '../opencodeBot';
 import { readReport, reportSaid } from '../report';
@@ -44,10 +44,11 @@ export class ItemFailure extends Error {}
 
 export function setupReason(e: unknown): string | null {
   if (e instanceof SetupFailure) return e.message;
-  // Any tracker's (an `AdoError` is one): the sign-in or the network, never the target.
+  // Any tracker's (an `AdoError` is one): the sign-in, the network or the request limit, never the target.
   if (
-    e instanceof TrackerError &&
-    (e.kind === 'unauthorized' || e.kind === 'unreachable')
+    e instanceof TrackerRateLimited ||
+    (e instanceof TrackerError &&
+      (e.kind === 'unauthorized' || e.kind === 'unreachable'))
   )
     return e.message;
   if (e instanceof BotCallFailed && !e.reason.startsWith('timed out'))

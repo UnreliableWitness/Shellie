@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { TrackerError } from '../TrackerError';
+import { TrackerError, TrackerRateLimited } from '../TrackerError';
 import { GitHubClient } from './GitHubClient';
 
 type Reply = {
@@ -130,6 +130,7 @@ describe('GitHubClient', () => {
     });
     const e = await fails(client.rest('GET', '/user'));
     expect(e.kind).toBe('http');
+    expect(e).toBeInstanceOf(TrackerRateLimited);
     expect(e.message).toMatch(
       /^GitHub's request limit is reached\. Try again at .+\.$/,
     );
@@ -143,6 +144,7 @@ describe('GitHubClient', () => {
     });
     const e = await fails(client.rest('GET', '/user'));
     expect(e.kind).toBe('http');
+    expect(e).toBeInstanceOf(TrackerRateLimited);
     expect(e.message).toMatch(
       /^GitHub's request limit is reached\. Try again at .+\.$/,
     );
@@ -156,6 +158,7 @@ describe('GitHubClient', () => {
     });
     const e = await fails(client.rest('GET', '/x'));
     expect(e.kind).toBe('http');
+    expect(e).not.toBeInstanceOf(TrackerRateLimited);
     expect(e.message).toBe('Must have admin rights.');
   });
 

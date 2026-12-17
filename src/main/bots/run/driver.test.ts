@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { BotPage } from '../../../shared/bots';
 import { BotStore } from '../BotStore';
 import { BotCallFailed } from '../opencodeBot';
-import { TrackerError } from '../../trackers/TrackerError';
+import { TrackerError, TrackerRateLimited } from '../../trackers/TrackerError';
 import {
   ItemFailure,
   postTried,
@@ -261,6 +261,26 @@ describe('one rule when it goes wrong', () => {
       'No network',
     );
     expect(setupReason(new TrackerError('not-found', 'Gone'))).toBeNull();
+  });
+
+  it('a tracker’s request limit is the setup’s, and the target is not charged; another http error is', async () => {
+    const limit = "GitHub's request limit is reached. Try again at 10:30.";
+    expect(setupReason(new TrackerRateLimited(limit, 429))).toBe(limit);
+    expect(setupReason(new TrackerError('http', 'Server error', 500))).toBe(
+      null,
+    );
+    const limited = toy({
+      prepare: async () => {
+        throw new TrackerRateLimited(limit, 403);
+      },
+    });
+    expect(await runBot(deps(), limited, job())).toMatchObject({
+      outcome: 'failed',
+      kind: 'setup',
+      reason: limit,
+    });
+    expect(store.itemFailures('c1', 7)).toBeNull();
+    expect(steps.slice(-1)).toEqual(['release']);
   });
 
   it('a target in a repository is recorded with it, and its failures are kept under its own key', async () => {
