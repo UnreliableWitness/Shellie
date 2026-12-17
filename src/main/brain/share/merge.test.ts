@@ -1143,6 +1143,56 @@ describe('mergeServer', () => {
     await expectCleanTree(a);
   });
 
+  it('merges a brain file whose merge base is no JSON: two merges crosswise', async () => {
+    const state = (keys: string[]) =>
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          captured: Object.fromEntries(
+            keys.map((k) => [
+              k,
+              { at: '2026-11-13T09:00:00.000Z', sessionId: null },
+            ]),
+          ),
+        },
+        null,
+        2,
+      )}\n`;
+    const step = async (keys: string[], subject: string) => {
+      await write(a, 'brain/state.json', state(keys));
+      await commit(a, subject);
+    };
+    await git.run(a, ['checkout', '-q', '-b', 'x']);
+    await step(['sources/x1.md'], 'Brain: capture sources/x1.md');
+    await git.run(a, ['checkout', '-q', '-b', 'y', 'main']);
+    await step(['sources/y1.md'], 'Brain: capture sources/y1.md');
+    // each side merges the other and writes the two keys in its own order: the merge bases of what follows differ
+    await git.run(a, ['merge', '-q', 'x']).catch(() => undefined);
+    await step(['sources/y1.md', 'sources/x1.md'], MERGE_MESSAGE);
+    await git.run(a, ['checkout', '-q', 'x']);
+    await git.run(a, ['merge', '-q', 'y~1']).catch(() => undefined);
+    await step(['sources/x1.md', 'sources/y1.md'], MERGE_MESSAGE);
+    await step(
+      ['sources/x1.md', 'sources/y1.md', 'sources/x2.md'],
+      'Brain: capture sources/x2.md',
+    );
+    await git.run(a, ['checkout', '-q', 'y']);
+    await step(
+      ['sources/y1.md', 'sources/x1.md', 'sources/y2.md'],
+      'Brain: capture sources/y2.md',
+    );
+    // the base git makes of the two merges holds conflict markers in state.json
+    await mergeServer(git, a, 'x', NOW);
+    const merged = await json(a, 'brain/state.json');
+    expect(Object.keys(merged.captured as object).sort()).toEqual([
+      'sources/x1.md',
+      'sources/x2.md',
+      'sources/y1.md',
+      'sources/y2.md',
+    ]);
+    await expectCleanTree(a);
+  });
+
   it('aborts the merge when a brain file cannot be read, leaving the tree clean', async () => {
     await write(
       a,

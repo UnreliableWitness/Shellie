@@ -349,7 +349,15 @@ async function resolveConflicts(
       const [b, o, t] = await Promise.all([c.stage(1), c.stage(2), c.stage(3)]);
       const parse = (x: string | null): unknown =>
         x === null ? null : JSON.parse(x);
-      const s = { base: parse(b), ours: parse(o), theirs: parse(t) };
+      // After merges crosswise git's base is one it merged itself, conflict markers and all: then there is none.
+      const base = (() => {
+        try {
+          return parse(b);
+        } catch {
+          return null;
+        }
+      })();
+      const s = { base, ours: parse(o), theirs: parse(t) };
       if (s.ours === null || s.theirs === null)
         await c.take(s.theirs === null ? 'ours' : 'theirs');
       else await c.put(jsonText(await json(s, git, dir)));
