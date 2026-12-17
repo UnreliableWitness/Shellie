@@ -210,6 +210,18 @@ describe('GitHubClient', () => {
     );
   });
 
+  it('keeps the meaning of a failed status when its body breaks', async () => {
+    const stream = new ReadableStream({
+      start(c) {
+        c.error(new Error('connection dropped'));
+      },
+    });
+    const { client } = make({ status: 401, raw: stream });
+    expect((await fails(client.rest('GET', '/user'))).kind).toBe(
+      'unauthorized',
+    );
+  });
+
   it('throws http when a 200 body is not JSON', async () => {
     const { client } = make({ raw: '<html>' });
     const e = await fails(client.rest('GET', '/user'));

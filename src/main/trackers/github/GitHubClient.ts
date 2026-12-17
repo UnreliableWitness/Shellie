@@ -101,7 +101,9 @@ export class GitHubClient {
     try {
       text = await res.text();
     } catch {
-      throw unreachable();
+      // A failed status keeps its meaning without a body.
+      if (res.ok) throw unreachable();
+      text = '';
     }
     let json: unknown;
     let unreadable = false;
