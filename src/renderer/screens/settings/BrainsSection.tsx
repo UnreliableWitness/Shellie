@@ -703,8 +703,11 @@ export function BrainsForConnection({
   );
 }
 
-/** Join a colleague's brain by what they sent: a `shellie://join` link, or the address of the repo it lives in. */
-function JoinSharedBrain() {
+/**
+ * Join a colleague's brain by what they sent: a `shellie://join` link, or the address of the repo it lives in.
+ * `from: 'get-started'`: the join screen stays inside first-run setup.
+ */
+export function JoinSharedBrain({ from }: { from?: 'get-started' } = {}) {
   const go = useStore((s) => s.go);
   const id = useId();
   const [link, setLink] = useState('');
@@ -714,7 +717,8 @@ function JoinSharedBrain() {
       aria-label="Join a shared brain"
       onSubmit={(e) => {
         e.preventDefault();
-        if (link.trim()) go({ kind: 'brain-join', link: link.trim() });
+        if (link.trim())
+          go({ kind: 'brain-join', link: link.trim(), ...(from && { from }) });
       }}
     >
       <label htmlFor={id}>Join a shared brain</label>

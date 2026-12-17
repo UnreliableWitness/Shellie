@@ -10,6 +10,7 @@ import { ALL_HERE, fixText, unsureText } from '../components/setup/setupWords';
 import { useSetup } from '../components/setup/useSetup';
 import type { OnboardingStep } from '../components/ui/StepStrip';
 import { useActiveBrains } from '../hooks/useBrains';
+import { useTeamBrains } from '../hooks/useTeamBrains';
 import { stepsFrom } from '../onboardingState';
 import { useStore } from '../store';
 import { track } from '../telemetry';
@@ -103,6 +104,8 @@ function useStepActions(brains: BrainView[]) {
       if (folder) go({ kind: 'add-repo', from: 'get-started', folder });
     },
     brain: () => go({ kind: 'brain-new', from: 'get-started' }),
+    brainJoin: () =>
+      go({ kind: 'brain-new', from: 'get-started', way: 'join' }),
     brainSettings: () =>
       go({
         kind: 'settings',
@@ -110,7 +113,10 @@ function useStepActions(brains: BrainView[]) {
         connectionId: brains[0]?.connectionId ?? connections[0]?.id,
         section: 'project-brains',
       }),
-  } satisfies Record<OnboardingStep | 'brainSettings', () => void>;
+  } satisfies Record<
+    OnboardingStep | 'brainSettings' | 'brainJoin',
+    () => void
+  >;
 }
 
 const TITLES: Record<OnboardingStep, string> = {
@@ -138,6 +144,15 @@ export function StepCards({ band }: { band?: boolean }) {
   const setup = useSetup({ run: false });
   const agentsDone = steps.agents === 'done';
   const skipped = settings?.onboarding.brain === 'none';
+  const brainDoes = brainAction(brains, skipped, steps.brainNeedsProject);
+  // Only a card that would offer to create a brain looks for the team's.
+  const team = useTeamBrains(
+    brainDoes === 'create' ? connections.map((c) => c.id) : [],
+  )[0];
+  const teamProject = connections.find(
+    (c) => c.id === team?.connectionId,
+  )?.project;
+  const go = useStore((s) => s.go);
 
   // The cached detection: before the first step is done card 1 names the tabs it will tick; card 4 the brain's agent.
   useEffect(() => {
@@ -177,18 +192,26 @@ export function StepCards({ band }: { band?: boolean }) {
         <code className="chip-code">.shellie.yml</code>.
       </>
     ),
-    brain: brainLine(
-      brains,
-      skipped,
-      settings?.onboarding.tracker === 'none',
-      steps.brainNeedsProject,
-      detected,
-    ),
+    brain: team
+      ? `Your team has a brain for ${teamProject}.`
+      : brainLine(
+          brains,
+          skipped,
+          settings?.onboarding.tracker === 'none',
+          steps.brainNeedsProject,
+          detected,
+        ),
   };
-  const brainDoes = brainAction(brains, skipped, steps.brainNeedsProject);
   const run = (k: OnboardingStep) =>
     k !== 'brain' || brainDoes === 'create'
-      ? actions[k]()
+      ? k === 'brain' && team
+        ? go({
+            kind: 'brain-join',
+            link: team.brain.joinLink,
+            via: 'card',
+            from: 'get-started',
+          })
+        : actions[k]()
       : brainDoes === 'open'
         ? actions.brainSettings()
         : actions.connect();
@@ -196,7 +219,9 @@ export function StepCards({ band }: { band?: boolean }) {
     k === 'agents' && agentsDone
       ? 'Change'
       : k !== 'brain' || brainDoes === 'create'
-        ? BUTTONS[k]
+        ? k === 'brain' && team
+          ? 'Join'
+          : BUTTONS[k]
         : brainDoes === 'open'
           ? 'Open'
           : 'Connect a project';
@@ -231,15 +256,38 @@ export function StepCards({ band }: { band?: boolean }) {
             )}
             <div className="step-card-body">
               <h3>{TITLES[k]}</h3>
-              {!band && <p className="small muted">{text[k]}</p>}
+              {(!band || (k === 'brain' && team)) && (
+                <p className="small muted">{text[k]}</p>
+              )}
             </div>
-            <button
-              type="button"
-              className={current ? 'btn btn-primary' : 'btn'}
-              onClick={() => void run(k)}
-            >
-              {label(k)}
-            </button>
+            <div className="step-card-actions">
+              <button
+                type="button"
+                className={current ? 'btn btn-primary' : 'btn'}
+                onClick={() => void run(k)}
+              >
+                {label(k)}
+              </button>
+              {k === 'brain' && brainDoes === 'create' && (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() =>
+                    team
+                      ? go({
+                          kind: 'brain-new',
+                          from: 'get-started',
+                          connectionId: team.connectionId,
+                        })
+                      : actions.brainJoin()
+                  }
+                >
+                  {team
+                    ? 'Create a new one instead'
+                    : 'Join an existing brain…'}
+                </button>
+              )}
+            </div>
           </section>
         );
       })}

@@ -6,7 +6,6 @@ import {
   waitingForTick,
   type BotBlocks,
   type BotPage,
-  type BotPageRead,
   type BotsAll,
   type BotsSettings,
 } from '../../shared/bots';
@@ -14,6 +13,7 @@ import { SHADOW_PER_DAY } from '../../shared/bots';
 import { BOT_TAGS, customTags } from '../../shared/botTags';
 import type { MarksPart } from '../trackers/Tracker';
 import type { BotStore } from './BotStore';
+import type { BotPages } from './pages';
 import { WRONG_MODEL, type BotJob, type BotResult } from './run/driver';
 import { STALE_CLAIM_MS } from './run/itemLock';
 
@@ -106,7 +106,8 @@ export type BotSchedulerDeps = {
     /** The organization and project the connection points at now (`botsPlace`). */
     place: string;
   } | null;
-  listBots: (brainDir: string) => Promise<BotPageRead[]>;
+  /** The brain's bot pages, read once per HEAD (`readBotPages`). */
+  readPages: (brainDir: string) => Promise<BotPages>;
   /** Whether the brain holds a pause for the whole team. */
   teamPaused?: (brainDir: string) => Promise<boolean>;
   tracker: (connectionId: string) => {
@@ -300,14 +301,10 @@ export function startBotScheduler(d: BotSchedulerDeps) {
 
   async function pages(project: string) {
     const info = d.project(project);
-    const read = info?.brainDir ? await d.listBots(info.brainDir) : [];
-    return {
-      info,
-      bots: read.flatMap((p) => (p.ok ? [p.bot] : [])),
-      broken: read.flatMap((p) =>
-        p.ok ? [] : [{ id: p.id, reason: p.reason }],
-      ),
-    };
+    const read = info?.brainDir
+      ? await d.readPages(info.brainDir)
+      : { bots: [], broken: [] };
+    return { info, ...read };
   }
 
   /** What one bot finds to do: new work first, then claims other computers left. */
@@ -375,11 +372,14 @@ export function startBotScheduler(d: BotSchedulerDeps) {
 
   /** One project's turn; true when it ran an item. */
   async function turn(project: string, read: BotsSettings): Promise<boolean> {
-    const { info, bots, broken } = await pages(project);
+    const info = d.project(project);
     if (!info) {
       setStatus(project, { wait: 'off', broken: [] });
       return false;
     }
+    const { bots, broken } = info.brainDir
+      ? await d.readPages(info.brainDir)
+      : { bots: [], broken: [] };
     // Bots are on for the project the colleague switched them on for. A connection saved with another organization
     // or project keeps its id, and with it these settings: nothing runs there until bots are switched on for it.
     if (read.enabled && read.onFor !== null && read.onFor !== info.place) {

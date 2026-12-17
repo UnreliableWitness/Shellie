@@ -554,6 +554,7 @@ describe('pull requests for a bot', () => {
             targetRefName: 'refs/heads/main',
             createdBy: { displayName: 'Anna Peeters' },
             repository: { id: 'r1', name: 'fenix export' },
+            lastMergeSourceCommit: { commitId: 'c'.repeat(40) },
           },
           {
             pullRequestId: 10,
@@ -576,6 +577,7 @@ describe('pull requests for a bot', () => {
         target: 'main',
         isDraft: false,
         createdAt: '2026-12-06T10:00:00Z',
+        head: 'c'.repeat(40),
         url: expect.stringContaining('/_git/fenix%20export/pullrequest/9'),
       },
     ]);

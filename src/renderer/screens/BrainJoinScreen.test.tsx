@@ -2,6 +2,8 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { JoinPreview } from '../../shared/brainShare';
+import type { Connection, Repo } from '../../shared/types';
+import { defaultSettings } from '../../shared/usage';
 import { useStore } from '../store';
 import { brainView } from '../test-helpers/brainFixture';
 import { installFakeApi, type FakeHandlers } from '../test-helpers/fakeApi';
@@ -453,6 +455,111 @@ describe('BrainJoinScreen, a GitHub repo nothing on the machine opens', () => {
     expect(await screen.findByLabelText('Token')).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'Sign in with GitHub' }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+/** Joining from first-run setup: Back replaces "Not now", and the join goes on with the setup. */
+describe('BrainJoinScreen from Get started', () => {
+  const conn = { id: 'c1', project: 'Shellie' } as Connection;
+  const repo = { id: 'r1', name: 'webshop' } as Repo;
+  const setupState = (repos: Repo[]) => {
+    const d = defaultSettings();
+    useStore.setState({
+      screen: { kind: 'brain-join', link: 'l', from: 'get-started' },
+      previous: { kind: 'get-started' },
+      settings: {
+        ...d,
+        onboarding: {
+          ...d.onboarding,
+          agentsCheckedAt: '2026-10-22T09:00:00Z',
+        },
+      },
+      connections: [conn],
+      repos,
+    });
+  };
+  it('has Back, not Not now, and Back returns to Get started', async () => {
+    setupState([repo]);
+    setup(preview());
+    render(<BrainJoinScreen link="l" from="get-started" />);
+    expect(
+      screen.queryByRole('button', { name: 'Not now' }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(useStore.getState().screen).toEqual({ kind: 'get-started' });
+  });
+  it('has Back while the preview is loading', async () => {
+    setupState([repo]);
+    installFakeApi({ 'brain:previewJoin': () => new Promise(() => undefined) });
+    render(<BrainJoinScreen link="l" from="get-started" />);
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(useStore.getState().screen).toEqual({ kind: 'get-started' });
+  });
+  it('has Back when the preview fails', async () => {
+    setupState([repo]);
+    installFakeApi({
+      'brain:previewJoin': () => {
+        throw new Error('No such repo');
+      },
+    });
+    render(<BrainJoinScreen link="l" from="get-started" />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('No such repo');
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(useStore.getState().screen).toEqual({ kind: 'get-started' });
+  });
+  it('goes on to the next unfinished step after the join', async () => {
+    setupState([]);
+    setup(preview());
+    render(<BrainJoinScreen link="l" from="get-started" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Join' }));
+    await waitFor(() =>
+      expect(useStore.getState().screen).toEqual({
+        kind: 'add-repo',
+        from: 'get-started',
+      }),
+    );
+  });
+  it('opens the brain after the join when setup has nothing left', async () => {
+    setupState([repo]);
+    setup(preview());
+    render(<BrainJoinScreen link="l" from="get-started" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Join' }));
+    await waitFor(() =>
+      expect(useStore.getState().screen).toEqual({
+        kind: 'brain',
+        brainId: 'joined',
+      }),
+    );
+  });
+  it('Add project opens Connect inside setup', async () => {
+    setupState([repo]);
+    setup(preview({ connectionId: null }));
+    render(<BrainJoinScreen link="l" from="get-started" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Add project' }),
+    );
+    expect(useStore.getState().screen).toEqual({
+      kind: 'connect',
+      from: 'get-started',
+    });
+  });
+  it('without from, Not now goes Home and Add project opens Connect from Settings', async () => {
+    useStore.setState({ screen: { kind: 'brain-join', link: 'l' } });
+    setup(preview({ connectionId: null }));
+    render(<BrainJoinScreen link="l" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Add project' }),
+    );
+    expect(useStore.getState().screen).toEqual({
+      kind: 'connect',
+      from: 'settings',
+    });
+    useStore.setState({ screen: { kind: 'brain-join', link: 'l' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    expect(useStore.getState().screen).toEqual({ kind: 'home' });
+    expect(
+      screen.queryByRole('button', { name: 'Back' }),
     ).not.toBeInTheDocument();
   });
 });

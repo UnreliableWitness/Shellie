@@ -168,8 +168,13 @@ export type Screen =
   | { kind: 'agents'; from: 'settings' | 'get-started' }
   /** The first step as a page: what this computer has and is missing (from Get started or Home's setup line). */
   | { kind: 'computer'; from: 'get-started' | 'home' }
-  /** The brain step as a page (from Get started). */
-  | { kind: 'brain-new'; from: 'get-started' }
+  /** The brain step as a page (from Get started); `way: 'join'` opens it on joining, `connectionId` on that project. */
+  | {
+      kind: 'brain-new';
+      from: 'get-started';
+      way?: 'join';
+      connectionId?: string;
+    }
   /** Dreams: what dreaming did and what it waits for. */
   | { kind: 'dreams' }
   /** "Let Shellie dream": setting up and switching on. */
@@ -214,8 +219,11 @@ export type Screen =
       /** A page, long read or letter to open in the Read view; another `n` opens it again. */
       open?: { path: string; n: number };
     }
-  /** A `shellie://join` link opened, or Join on the "Your team has a brain" card (`via: 'card'`): the join screen. */
-  | { kind: 'brain-join'; link: string; via?: 'card' }
+  /**
+   * A `shellie://join` link opened, or Join on the "Your team has a brain" card (`via: 'card'`): the join screen.
+   * `from: 'get-started'`: opened inside first-run setup, which the screen then keeps going (Back, the next step).
+   */
+  | { kind: 'brain-join'; link: string; via?: 'card'; from?: 'get-started' }
   | { kind: 'task' }
   | {
       kind: 'new-task';

@@ -97,6 +97,9 @@ const latest = (versions: BotPrVersion[]): BotPrVersion | null =>
     null,
   );
 
+/** A pull request's newest version as a look found it, by pull request number, for the head it had then. */
+export type PrSeen = Map<number, { head: string; version: BotPrVersion }>;
+
 /** The pull requests the bot should run on now, oldest first. */
 export async function lookPrs(
   d: Pick<PrDeps, 'tracker' | 'clone' | 'now'>,
@@ -105,11 +108,16 @@ export async function lookPrs(
     bot: Pick<BotPage, 'id' | 'since'>;
     /** Keys (`prKey`) this computer leaves for now. */
     skip: number[];
+    /** What earlier looks of this bot found: the versions are asked again only when the head moved. */
+    seen?: PrSeen;
   },
 ): Promise<{ itemId: number; takeOver: boolean }[]> {
   const open = (await d.tracker.pulls.open(o.adoProject))
     .slice(0, PRS_LOOKED)
     .reverse();
+  if (o.seen)
+    for (const id of o.seen.keys())
+      if (!open.some((p) => p.id === id)) o.seen.delete(id);
   const out: { itemId: number; takeOver: boolean }[] = [];
   const clones = new Map<string, string | null>();
   for (const pr of open) {
@@ -117,12 +125,23 @@ export async function lookPrs(
     if (!clones.has(pr.repo)) clones.set(pr.repo, await d.clone(pr.repo));
     // Left for a colleague's computer that has the repository.
     if (!clones.get(pr.repo)) continue;
-    const version = latest(
-      await d.tracker.pulls.versions(o.adoProject, pr.repoId, pr.id),
-    );
+    const known = o.seen?.get(pr.id);
+    let version: BotPrVersion | null;
+    if (pr.head !== null && known?.head === pr.head) version = known.version;
+    else {
+      version = latest(
+        await d.tracker.pulls.versions(o.adoProject, pr.repoId, pr.id),
+      );
+      // Kept only when the newest version is that head: a push whose version is not listed yet is asked again.
+      if (pr.head !== null && version?.head === pr.head)
+        o.seen?.set(pr.id, { head: pr.head, version });
+      else o.seen?.delete(pr.id);
+    }
     // Opened, or pushed to, after the bot's date.
     if (!version || !(Date.parse(version.createdAt) >= Date.parse(o.bot.since)))
       continue;
+    // Too fresh even for a first review is too fresh for any later one: its statuses can wait.
+    if (!isQuiet(version, 0, d.now())) continue;
     const statuses = await d.tracker.marks.prStatuses(
       o.adoProject,
       pr.repoId,
