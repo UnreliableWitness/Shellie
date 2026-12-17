@@ -8,7 +8,7 @@ import type {
   BotPr,
   BotPrStatus,
   BotPrVersion,
-} from '../../services/AdoClient';
+} from '../../../shared/botTracker';
 import { GitClient } from '../../services/GitClient';
 import {
   addOrigin,
@@ -74,6 +74,7 @@ const pr = (over: Partial<BotPr> = {}): BotPr => ({
   id: 9,
   repo: 'api',
   repoId: 'r1',
+  keyRepo: null,
   title: 'Retry uploads',
   description: 'Retries three times.',
   author: 'Anna Peeters',
@@ -92,7 +93,7 @@ const deps = (person = 'Ada', over: Partial<PrDeps> = {}): PrDeps => {
       pulls: {
         open: async () => prs,
         versions: async () => versions,
-        workItems: async () => [12],
+        workItems: async () => [{ repo: null, id: 12 }],
         threadTexts: async () =>
           threads.map((t) => ({
             id: t.id,
@@ -167,9 +168,10 @@ const deps = (person = 'Ada', over: Partial<PrDeps> = {}): PrDeps => {
 };
 const job = (over: object = {}) => ({
   project: 'c1',
-  adoProject: 'Shellie',
+  place: 'Shellie',
   bot: reviewer,
   itemId: prKey(9),
+  repo: null,
   model: 'claude-code:haiku',
   signal: stop.signal,
   ...over,
@@ -369,7 +371,7 @@ describe('a pull request bot’s report', () => {
 describe('looking for pull requests', () => {
   const look = (over: object = {}) =>
     lookPrs(deps(), {
-      adoProject: 'Shellie',
+      place: 'Shellie',
       bot: reviewer,
       skip: [],
       ...over,
@@ -412,7 +414,7 @@ describe('looking for pull requests', () => {
     ];
     expect(await look()).toHaveLength(1);
     statuses = [];
-    expect(await look({ skip: [prKey(9)] })).toEqual([]);
+    expect(await look({ skip: [String(prKey(9))] })).toEqual([]);
     versions = [{ ...versions[0], createdAt: '2026-12-05T10:00:00Z' }];
     expect(await look()).toEqual([]);
     versions = [{ ...versions[0], createdAt: '2026-12-06T10:00:00Z' }];
@@ -557,7 +559,7 @@ describe('a run on a pull request', () => {
     expect(marks()).toEqual(['1:failed', '1:failed', '1:failed']);
     expect((await prItem(deps(), job())).outcome).toBe('lost-claim');
     expect(
-      await lookPrs(deps(), { adoProject: 'Shellie', bot: reviewer, skip: [] }),
+      await lookPrs(deps(), { place: 'Shellie', bot: reviewer, skip: [] }),
     ).toEqual([]);
   });
 
@@ -650,13 +652,13 @@ describe('a run on a pull request', () => {
   it('a version left after three failures is given back', async () => {
     versions = [{ ...versions[0], head: 'f'.repeat(40) }];
     for (let i = 0; i < 3; i += 1) await prItem(deps(), job());
-    expect(store.skippedItems('c1', 3_600_000)).toEqual([prKey(9)]);
+    expect(store.skippedItems('c1', 3_600_000)).toEqual([String(prKey(9))]);
     versions = [{ ...versions[0], head }];
     const tried = await tryPr(deps(), job());
     expect(
       await postPrTry(deps(), {
         project: 'c1',
-        adoProject: 'Shellie',
+        place: 'Shellie',
         runId: tried.runId!,
         bot: reviewer,
       }),
@@ -666,8 +668,9 @@ describe('a run on a pull request', () => {
         'This version failed three times and is left alone; give it back on its run’s page first',
     });
     await forgivePr(deps(), {
-      adoProject: 'Shellie',
+      place: 'Shellie',
       itemId: prKey(9),
+      repo: null,
       botId: 'pr-reviewer',
     });
     expect(marks()).toEqual([]);
@@ -700,7 +703,7 @@ describe('a try on a pull request', () => {
     });
     const about = {
       project: 'c1',
-      adoProject: 'Shellie',
+      place: 'Shellie',
       runId: run.id,
       bot: reviewer,
     };
@@ -724,7 +727,7 @@ describe('a try on a pull request', () => {
     expect(
       await postPrTry(d, {
         project: 'c1',
-        adoProject: 'Shellie',
+        place: 'Shellie',
         runId: r.runId!,
         bot: reviewer,
       }),
@@ -736,7 +739,7 @@ describe('a try on a pull request', () => {
     expect(
       await postPrTry(d, {
         project: 'c1',
-        adoProject: 'Shellie',
+        place: 'Shellie',
         runId: draft.runId!,
         bot: reviewer,
       }),
@@ -747,7 +750,7 @@ describe('a try on a pull request', () => {
 
 describe('a quiet pull request, and a growing wait', () => {
   const look = () =>
-    lookPrs(deps(), { adoProject: 'Shellie', bot: reviewer, skip: [] });
+    lookPrs(deps(), { place: 'Shellie', bot: reviewer, skip: [] });
   const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
   const checked = (version: number) => ({
     id: (nextId += 1),

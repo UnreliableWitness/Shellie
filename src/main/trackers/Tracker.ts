@@ -1,4 +1,16 @@
 import type { AdoClient } from '../services/AdoClient';
+import type { AdoWiki, AdoWikiPage } from '../../shared/brain';
+import type {
+  BotBuild,
+  BotBuildStep,
+  BotItem,
+  BotPr,
+  BotPrStatus,
+  BotPrVersion,
+  BotWikiPage,
+  ItemPullRequest,
+} from '../../shared/botTracker';
+import type { KindTags } from '../../shared/botTags';
 import type {
   ItemDetails,
   ItemKey,
@@ -54,10 +66,23 @@ export interface ItemsPart {
   addComment(key: ItemKey, markdown: string): Promise<{ id: number }>;
   /** The item's page on the web. */
   link(key: ItemKey): string;
-  // Bot reads, typed as the Azure DevOps client's until step 4:
-  forBot: AdoClient['workItemForBot'];
-  recent: AdoClient['recentWorkItems'];
-  pullRequests: AdoClient['itemPullRequests'];
+  /**
+   * An item as a bot reads it; null when it is gone or not in `place`. `repo` is the repository its number counts
+   * in (`BotItem.repo`), null on Azure DevOps.
+   */
+  forBot(
+    place: string,
+    id: number,
+    repo: string | null,
+  ): Promise<BotItem | null>;
+  /** The place's most recently changed items, at most `top`. */
+  recent(place: string, top: number): Promise<BotItem[]>;
+  /** The pull requests linked to an item. */
+  pullRequests(
+    place: string,
+    id: number,
+    repo: string | null,
+  ): Promise<ItemPullRequest[]>;
 }
 
 /**
@@ -105,54 +130,217 @@ export interface PullsPart {
   ): Promise<PullPulse>;
   /** The pull request's page on the web. */
   link(repo: RepoRef, id: number): string;
-  // Bot reads and writes, typed as the Azure DevOps client's until step 4:
-  get: AdoClient['pullRequest'];
-  open: AdoClient['openPullRequests'];
-  closed: AdoClient['closedPullRequests'];
-  forBot: AdoClient['botPullRequest'];
+  // Bot reads and writes. A repository is named by the id the tracker gave it (`BotPr.repoId`, `BotBuild.repoId`).
+  get(place: string, repositoryId: string, id: number): Promise<BotPrState>;
+  /** The place's open pull requests, drafts left out. */
+  open(place: string): Promise<BotPr[]>;
+  /** The place's pull requests completed or abandoned since `since`, newest first. */
+  closed(place: string, since: string): Promise<BotPr[]>;
+  /** One pull request as a bot reads it; null when it is gone. `repo` as `BotPr.keyRepo`. */
+  forBot(
+    place: string,
+    prId: number,
+    repo: string | null,
+  ): Promise<BotPr | null>;
   /** Creates a pull request in the repository with the id a build gave. */
-  createForBot: AdoClient['createPullRequest'];
-  versions: AdoClient['pullRequestVersions'];
-  workItems: AdoClient['pullRequestWorkItems'];
-  threadTexts: AdoClient['prThreadTexts'];
-  addThread: AdoClient['addPrThread'];
+  createForBot(
+    place: string,
+    repositoryId: string,
+    input: {
+      source: string;
+      target: string;
+      title: string;
+      description: string;
+      workItemId: number | null;
+      /** A draft unless said otherwise. */
+      isDraft?: boolean;
+    },
+  ): Promise<BotPrState>;
+  versions(
+    place: string,
+    repositoryId: string,
+    prId: number,
+  ): Promise<BotPrVersion[]>;
+  /** The items linked to a pull request: their numbers, and the repository each counts in (null on Azure DevOps). */
+  workItems(
+    place: string,
+    repositoryId: string,
+    prId: number,
+  ): Promise<{ repo: string | null; id: number }[]>;
+  /** The pull request's comment threads as texts, with the file and line a thread is on. */
+  threadTexts(
+    place: string,
+    repositoryId: string,
+    prId: number,
+  ): Promise<
+    { id: number; text: string; file: string | null; line: number | null }[]
+  >;
+  /** Adds a comment thread; with `at`, on a line of a version's file. The thread's id. */
+  addThread(
+    place: string,
+    repositoryId: string,
+    prId: number,
+    thread: {
+      content: string;
+      /** Closed: it says something and asks for nothing. Active otherwise. */
+      closed: boolean;
+      at?: { file: string; line: number; version: number };
+    },
+  ): Promise<number>;
   /** Home's pull requests, typed as the Azure DevOps client's until Home reads GitHub's. */
   active: AdoClient['activePullRequests'];
 }
 
+/** Where a pull request a bot made or read stands. */
+export type BotPrState = {
+  pullRequestId: number;
+  status: 'active' | 'completed' | 'abandoned';
+  isDraft: boolean;
+};
+
 /** The builds part of a tracker. */
 export interface BuildsPart {
-  failedBuilds: AdoClient['failedBuilds'];
-  isNewestBuild: AdoClient['isNewestBuild'];
-  failedBuildSteps: AdoClient['failedBuildSteps'];
-  buildLog: AdoClient['buildLog'];
-  pipelineFile: AdoClient['pipelineFile'];
-  buildsByIds: AdoClient['buildsByIds'];
+  /** The place's failed builds since `since`, newest first; only the newest of a pipeline on a branch. */
+  failedBuilds(place: string, since: string): Promise<BotBuild[]>;
+  /** Whether the build is the newest finished one of its pipeline on `ref`. */
+  isNewestBuild(
+    place: string,
+    o: { pipelineId: number; ref: string; buildId: number },
+  ): Promise<boolean>;
+  /** The steps of a build that failed, in the order they ran. */
+  failedBuildSteps(place: string, buildId: number): Promise<BotBuildStep[]>;
+  buildLog(place: string, buildId: number, logId: number): Promise<string[]>;
+  /** The file a pipeline is defined in, as its repository has it; null when the tracker names none. */
+  pipelineFile(place: string, pipelineId: number): Promise<string | null>;
+  buildsByIds(
+    place: string,
+    ids: number[],
+  ): Promise<
+    {
+      id: number;
+      number: string;
+      pipeline: string;
+      finishedAt: string;
+      url: string;
+    }[]
+  >;
 }
 
-/** The marks part of a tracker. */
+/**
+ * The marks part of a tracker. `skip` lists are target keys (`jobKey`): what the asking computer leaves alone for
+ * now, so they cannot fill the look and hide newer ones.
+ */
 export interface MarksPart {
-  updateItemTags: AdoClient['updateWorkItemTags'];
-  botCandidates: AdoClient['botCandidates'];
-  staleBotClaims: AdoClient['staleBotClaims'];
-  keeperCandidates: AdoClient['keeperCandidates'];
-  staleKeeperClaims: AdoClient['staleKeeperClaims'];
-  markedItems: AdoClient['markedItems'];
-  prStatuses: AdoClient['botPrStatuses'];
-  addPrStatus: AdoClient['addPrStatus'];
-  deletePrStatus: AdoClient['deletePrStatus'];
-  createRef: AdoClient['createRef'];
-  deleteRef: AdoClient['deleteRef'];
-  refsUnder: AdoClient['refsUnder'];
-  refsWithCreator: AdoClient['refsWithCreator'];
+  /**
+   * Replaces an item's tags, but only while its revision is still `rev`: how one computer among several claims an
+   * item. `moved` when someone changed the item first, `gone` when it no longer exists. `repo` as `BotItem.repo`.
+   */
+  updateItemTags(
+    id: number,
+    rev: number,
+    tags: string[],
+    repo: string | null,
+  ): Promise<'ok' | 'moved' | 'gone'>;
+  /** New, open items no bot has touched, oldest first. */
+  botCandidates(
+    place: string,
+    sinceIso: string,
+    skip?: string[],
+    tags?: KindTags,
+  ): Promise<BotItem[]>;
+  /** Open items a computer is working on and left untouched since `olderThanIso`, the longest untouched first. */
+  staleBotClaims(
+    place: string,
+    sinceIso: string,
+    olderThanIso: string,
+    tags?: KindTags,
+  ): Promise<BotItem[]>;
+  /** Items closed since `sinceIso` the Brain keeper has not touched, oldest closed first. */
+  keeperCandidates(
+    place: string,
+    sinceIso: string,
+    skip?: string[],
+    tags?: KindTags,
+  ): Promise<BotItem[]>;
+  /** Closed items a computer's keeper is working on, the longest untouched first. */
+  staleKeeperClaims(
+    place: string,
+    sinceIso: string,
+    olderThanIso: string,
+    tags?: KindTags,
+  ): Promise<BotItem[]>;
+  /** Items carrying any of `tags`, changed since `since`. */
+  markedItems(place: string, tags: string[], since: string): Promise<BotItem[]>;
+  prStatuses(
+    place: string,
+    repositoryId: string,
+    prId: number,
+  ): Promise<BotPrStatus[]>;
+  /** The new status's id. */
+  addPrStatus(
+    place: string,
+    repositoryId: string,
+    prId: number,
+    status: {
+      genre: string;
+      name: string;
+      state: 'pending' | 'succeeded' | 'notApplicable';
+      description: string;
+      version: number;
+    },
+  ): Promise<number>;
+  deletePrStatus(
+    place: string,
+    repositoryId: string,
+    prId: number,
+    statusId: number,
+  ): Promise<void>;
+  /** Makes a ref at `commit` once; false when it is there already. */
+  createRef(
+    place: string,
+    repositoryId: string,
+    name: string,
+    commit: string,
+  ): Promise<boolean>;
+  /** Deletes a ref while it is still at `commit`; false when it was not. */
+  deleteRef(
+    place: string,
+    repositoryId: string,
+    name: string,
+    commit: string,
+  ): Promise<boolean>;
+  /** The refs under `prefix`, without `refs/`. */
+  refsUnder(
+    place: string,
+    repositoryId: string,
+    prefix: string,
+  ): Promise<string[]>;
+  /** The refs under `prefix` and who made each, when the tracker says. */
+  refsWithCreator(
+    place: string,
+    repositoryId: string,
+    prefix: string,
+  ): Promise<{ name: string; creator: string | null }[]>;
 }
 
 /** The wiki part of a tracker. */
 export interface WikiPart {
-  wikis: AdoClient['wikis'];
-  wikiPages: AdoClient['wikiPages'];
-  wikiPage: AdoClient['wikiPage'];
-  saveWikiPage: AdoClient['saveWikiPage'];
+  wikis(place: string): Promise<AdoWiki[]>;
+  wikiPages(place: string, wikiId: string): Promise<AdoWikiPage[]>;
+  /** One page with its text and ETag; null when the wiki has no page there. */
+  wikiPage(
+    place: string,
+    wikiId: string,
+    path: string,
+  ): Promise<BotWikiPage | null>;
+  /** Saves a page; not saved when the page changed since its ETag. */
+  saveWikiPage(
+    place: string,
+    wikiId: string,
+    path: string,
+    content: string,
+    o: { etag: string | null; comment: string },
+  ): Promise<{ saved: true; url: string | null } | { saved: false }>;
 }
 
 /** The repos part of a tracker. */
@@ -160,7 +348,15 @@ export interface ReposPart {
   /** Checks the sign-in against a place; who is signed in. */
   probe(place: string): Promise<{ user: string; uniqueName: string | null }>;
   whoAmI(): Promise<{ user: string; uniqueName: string | null }>;
-  list: AdoClient['repositories'];
+  /** The place's repositories. */
+  list(place: string): Promise<
+    {
+      id: string;
+      name: string;
+      remoteUrl: string;
+      defaultBranch: string | null;
+    }[]
+  >;
   memberIds(place: string): Promise<string[]>;
   /** The id of the signed-in user, as pull requests name their people. */
   myId(): Promise<string>;
@@ -170,9 +366,8 @@ export interface ReposPart {
 
 /**
  * What the IPC handlers need from an issue tracker, under neutral names, in
- * seven parts. `items`, `sprints`, `pulls` and `repos` speak Shellie's own
- * types (the bot and Home methods on them excepted); `builds`, `marks` and
- * `wiki` still speak the Azure DevOps client's.
+ * seven parts, all in Shellie's own types (the Home reads `pulls.active` and
+ * `repos.myTeams` excepted, still the Azure DevOps client's).
  */
 export interface Tracker {
   items: ItemsPart;

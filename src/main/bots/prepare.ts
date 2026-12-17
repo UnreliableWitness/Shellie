@@ -4,7 +4,7 @@ import path from 'node:path';
 import { workItemSection } from '../../shared/naming';
 import type { ItemDetails } from '../../shared/tracker';
 import { unattendedConfig } from '../dreams/dreamGit';
-import type { BotItem, ItemPullRequest } from '../services/AdoClient';
+import type { BotItem, ItemPullRequest } from '../../shared/botTracker';
 import type { GitClient } from '../services/GitClient';
 import {
   firstLines,

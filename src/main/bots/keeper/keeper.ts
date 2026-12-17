@@ -4,7 +4,14 @@ import { isTriageComment } from '../../../shared/botComment';
 import type { KeeperFile } from '../../../shared/botKeeper';
 import { KEEPER_OPS } from '../../../shared/botTags';
 import type { ItemDetails } from '../../../shared/tracker';
-import type { BotItem, ItemPullRequest } from '../../services/AdoClient';
+import {
+  botItemKey,
+  jobKey,
+  withRepo,
+  type BotFound,
+  type BotItem,
+  type ItemPullRequest,
+} from '../../../shared/botTracker';
 import type { ItemsPart, MarksPart } from '../../trackers/Tracker';
 import type { BotRun } from '../BotStore';
 import type { RunFolder } from '../prepare';
@@ -79,17 +86,16 @@ async function sift(
   d: {
     tracker: { items: Pick<ItemsPart, 'pullRequests' | 'comments'> };
   },
-  adoProject: string,
-  itemId: number,
+  place: string,
+  item: { id: number; repo: string | null },
   recorded: ReadonlySet<number>,
 ) {
   const [prs, comments] = await Promise.all([
-    d.tracker.items.pullRequests(adoProject, itemId),
+    d.tracker.items.pullRequests(place, item.id, item.repo),
     // Strict: a read that failed must never pass for "nobody said anything".
-    d.tracker.items.comments(
-      { place: adoProject, id: itemId },
-      { strict: true },
-    ),
+    d.tracker.items.comments(botItemKey(place, item.repo, item.id), {
+      strict: true,
+    }),
   ]);
   return { found: qualifies(prs, discussionOf(comments), recorded), comments };
 }
@@ -112,14 +118,14 @@ export async function lookClosed(
   },
   o: {
     project: string;
-    adoProject: string;
+    place: string;
     /** The bot's `since`. */
     since: string;
-    /** Items this computer leaves for now. */
-    skip: number[];
+    /** Items (`jobKey`) this computer leaves for now. */
+    skip: string[];
     staleBefore: string;
   },
-): Promise<{ itemId: number; takeOver: boolean }[]> {
+): Promise<BotFound[]> {
   const stored = d.store.keeperPassed(o.project);
   // The team moved the bot's date back: what was passed under the later date says nothing about the earlier items.
   const kept: { mark: string | null; passed: Record<string, string> } =
@@ -131,26 +137,27 @@ export async function lookClosed(
       ? kept.mark
       : o.since;
   const fresh = await d.tracker.marks.keeperCandidates(
-    o.adoProject,
+    o.place,
     since,
-    Object.keys(kept.passed).map(Number),
+    Object.keys(kept.passed),
   );
   const recorded = recordedOf(await d.brain.read());
   const passed = { ...kept.passed };
   let mark = kept.mark;
   let held = false;
-  const queue: { itemId: number; takeOver: boolean }[] = [];
+  const queue: BotFound[] = [];
   for (const item of fresh) {
-    if (o.skip.includes(item.id)) {
+    const key = jobKey({ repo: item.repo, itemId: item.id });
+    if (o.skip.includes(key)) {
       held = true;
       continue;
     }
-    const { found } = await sift(d, o.adoProject, item.id, recorded);
+    const { found } = await sift(d, o.place, item, recorded);
     if (found) {
       held = true;
-      queue.push({ itemId: item.id, takeOver: false });
+      queue.push({ itemId: item.id, takeOver: false, ...withRepo(item.repo) });
     } else if (item.closedDate) {
-      passed[String(item.id)] = item.closedDate;
+      passed[key] = item.closedDate;
       if (!held) mark = item.closedDate;
     }
   }
@@ -172,15 +179,15 @@ export async function lookClosed(
       since: o.since,
     });
   const stale = await d.tracker.marks.staleKeeperClaims(
-    o.adoProject,
+    o.place,
     o.since,
     o.staleBefore,
   );
   return [
     ...queue,
     ...stale
-      .filter((i) => !o.skip.includes(i.id))
-      .map((i) => ({ itemId: i.id, takeOver: true })),
+      .filter((i) => !o.skip.includes(jobKey({ repo: i.repo, itemId: i.id })))
+      .map((i) => ({ itemId: i.id, takeOver: true, ...withRepo(i.repo) })),
   ];
 }
 
@@ -214,29 +221,29 @@ export function shadowWords(report: NonNullable<Made['report']>): string {
 
 function keeperPath(
   d: KeeperDeps,
-  adoProject: string,
+  place: string,
   /** A shadow run keeps what it would have proposed on the run; a real one keeps it in the brain. */
   shadow = false,
 ): BotPath<BotItem, Folder, Made> {
-  const at = (item: BotItem) => ({ adoProject, itemId: item.id });
+  const at = (item: BotItem) => ({ place, itemId: item.id, repo: item.repo });
   return {
-    find: (o) => d.tracker.items.forBot(o.adoProject, o.itemId),
+    find: (o) => d.tracker.items.forBot(o.place, o.itemId, o.repo),
     gone: 'The work item is gone',
-    lock: itemLock(d, adoProject, KEEPER_OPS),
+    lock: itemLock(d, place, KEEPER_OPS),
     about: (item) => ({ title: item.title }),
     async prepare(item, job) {
       const { found, comments } = await sift(
         d,
-        adoProject,
-        item.id,
+        place,
+        item,
         recordedOf(await d.brain.read()),
       );
       // Another item's run read its pull requests since the look: no model runs for nothing.
       if (!found)
         return { made: { report: null, prs: [], notes: [NOTHING_LEFT] } };
       const [details, recent] = await Promise.all([
-        d.tracker.items.details({ place: adoProject, id: item.id }),
-        d.tracker.items.recent(adoProject, RECENT_ITEMS),
+        d.tracker.items.details(botItemKey(place, item.repo, item.id)),
+        d.tracker.items.recent(place, RECENT_ITEMS),
       ]);
       const folder = await d.prepare({
         item: details,
@@ -364,8 +371,8 @@ async function note(
 }
 
 export const keeperItem = (d: KeeperDeps, o: BotJob): Promise<BotResult> =>
-  runBot(d, keeperPath(d, o.adoProject), o);
+  runBot(d, keeperPath(d, o.place), o);
 
 /** A keeper in shadow: it reads the closed item as a run would and proposes nothing to the brain. */
 export const shadowKeeper = (d: KeeperDeps, o: BotJob): Promise<BotResult> =>
-  tryBot(d, keeperPath(d, o.adoProject, true), { ...o, shadow: true });
+  tryBot(d, keeperPath(d, o.place, true), { ...o, shadow: true });

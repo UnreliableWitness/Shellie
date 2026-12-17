@@ -7,7 +7,7 @@ import {
   TRIAGE_OPS,
   type TagOps,
 } from '../../../shared/botTags';
-import type { BotItem } from '../../services/AdoClient';
+import type { BotItem } from '../../../shared/botTracker';
 import type { ItemsPart, MarksPart } from '../../trackers/Tracker';
 import type { BotStore } from '../BotStore';
 import type { Held, Lock } from './lock';
@@ -35,7 +35,7 @@ export type Claims = {
     marks: Pick<MarksPart, 'updateItemTags'>;
   };
 };
-type At = { adoProject: string; itemId: number };
+type At = { place: string; itemId: number; repo: string | null };
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const sameTags = (a: string[], b: string[]) =>
@@ -51,16 +51,21 @@ export async function writeTags(
   change: (tags: string[]) => string[],
 ): Promise<'ok' | 'gone'> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const item = await d.tracker.items.forBot(o.adoProject, o.itemId);
+    const item = await d.tracker.items.forBot(o.place, o.itemId, o.repo);
     if (!item) return 'gone';
     const next = change(item.tags);
     if (sameTags(next, item.tags)) return 'ok';
     let result: 'ok' | 'moved' | 'gone';
     try {
-      result = await d.tracker.marks.updateItemTags(item.id, item.rev, next);
+      result = await d.tracker.marks.updateItemTags(
+        item.id,
+        item.rev,
+        next,
+        item.repo,
+      );
     } catch (e) {
       const after = await d.tracker.items
-        .forBot(o.adoProject, o.itemId)
+        .forBot(o.place, o.itemId, o.repo)
         .catch(() => null);
       if (after && sameTags(change(after.tags), after.tags)) return 'ok';
       throw e;
@@ -87,13 +92,14 @@ export async function release(
 ): Promise<void> {
   try {
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const item = await d.tracker.items.forBot(o.adoProject, o.itemId);
+      const item = await d.tracker.items.forBot(o.place, o.itemId, o.repo);
       if (!item || !hasTag(item.tags, ops.tags.claim)) return;
       if (ownRev !== null && item.rev !== ownRev) return;
       const result = await d.tracker.marks.updateItemTags(
         item.id,
         item.rev,
         failed ? ops.withFailed(item.tags) : ops.withoutClaim(item.tags),
+        item.repo,
       );
       if (result !== 'moved' || ownRev !== null) return;
     }
@@ -117,10 +123,11 @@ async function claimTags(
     item.id,
     item.rev,
     ops.withClaim(item.tags, token),
+    item.repo,
   );
   if (claimed !== 'ok') return null;
   const mine = await d.tracker.items
-    .forBot(o.adoProject, o.itemId)
+    .forBot(o.place, o.itemId, o.repo)
     .catch(() => null);
   // The read failed: the write was accepted, and that is all there is to go on.
   if (!mine) return item.rev + 1;
@@ -130,7 +137,7 @@ async function claimTags(
 /** A work item lock under a kind's tags. The target is the item as `forBot` read it just before. */
 export function itemLock(
   d: Claims & { now: () => number; claimToken?: () => string },
-  adoProject: string,
+  place: string,
   ops: TagOps,
 ): Lock<BotItem> {
   const held = (at: At, ownRev: number): Held => ({
@@ -141,7 +148,7 @@ export function itemLock(
   return {
     jitterMs: CLAIM_JITTER_MS,
     async claim(found, { takeOver, posting }) {
-      const at = { adoProject, itemId: found.id };
+      const at = { place, itemId: found.id, repo: found.repo };
       let item: BotItem | null = found;
       // Posting a try: the caller said plainly why a done or claimed item is refused; a failed one may be posted.
       if (!posting) {
@@ -161,9 +168,10 @@ export function itemLock(
             item.id,
             item.rev,
             ops.withoutClaim(item.tags),
+            item.repo,
           );
           if (freed !== 'ok') return null;
-          item = await d.tracker.items.forBot(adoProject, found.id);
+          item = await d.tracker.items.forBot(place, found.id, found.repo);
           if (!item || hasTag(item.tags, ops.tags.claim)) return null;
         }
       }
@@ -187,7 +195,7 @@ const opsOf = (run: { kind?: string; botId: string }): TagOps =>
  */
 export async function releaseOwnClaims(
   d: Claims & { store: BotStore; now: () => number },
-  o: { project: string; adoProject: string },
+  o: { project: string; place: string },
 ): Promise<void> {
   for (const { project, run } of d.store.unfinished()) {
     if (project !== o.project) continue;
@@ -195,7 +203,7 @@ export async function releaseOwnClaims(
     if (run.claimRev !== undefined)
       await release(
         d,
-        { adoProject: o.adoProject, itemId: run.itemId },
+        { place: o.place, itemId: run.itemId, repo: run.repo ?? null },
         false,
         run.claimRev,
         opsOf(run),

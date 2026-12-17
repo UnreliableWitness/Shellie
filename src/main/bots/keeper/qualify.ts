@@ -1,5 +1,5 @@
 import { isTriageComment } from '../../../shared/botComment';
-import type { ItemPullRequest } from '../../services/AdoClient';
+import type { ItemPullRequest } from '../../../shared/botTracker';
 
 /** A real discussion: this many comments, from this many people. */
 export const DISCUSSION_COMMENTS = 4;

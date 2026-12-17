@@ -5,10 +5,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { BotPage } from '../../../shared/bots';
 import { BotStore } from '../BotStore';
 import { BotCallFailed } from '../opencodeBot';
+import { TrackerError } from '../../trackers/TrackerError';
 import {
   ItemFailure,
   postTried,
   runBot,
+  setupReason,
   STOPPED,
   tryBot,
   WRONG_MODEL,
@@ -62,9 +64,10 @@ const deps = (): RunDeps => {
 
 const job = (over: Partial<BotJob> = {}): BotJob => ({
   project: 'c1',
-  adoProject: 'Shellie',
+  place: 'Shellie',
   bot,
   itemId: 7,
+  repo: null,
   model: 'claude-code:haiku',
   signal: stop.signal,
   ...over,
@@ -250,6 +253,26 @@ describe('one rule when it goes wrong', () => {
     expect(store.itemFailures('c1', 7)).toBeNull();
   });
 
+  it('any tracker’s sign-in or network failing is a setup failure', () => {
+    expect(
+      setupReason(new TrackerError('unauthorized', 'GitHub refused the token')),
+    ).toBe('GitHub refused the token');
+    expect(setupReason(new TrackerError('unreachable', 'No network'))).toBe(
+      'No network',
+    );
+    expect(setupReason(new TrackerError('not-found', 'Gone'))).toBeNull();
+  });
+
+  it('a target in a repository is recorded with it, and its failures are kept under its own key', async () => {
+    agent = { nothing: 'useful' };
+    await runBot(deps(), toy(), job({ repo: 'web' }));
+    expect(store.runs('c1')[0]).toMatchObject({ itemId: 7, repo: 'web' });
+    expect(store.itemFailures('c1', { repo: 'web', itemId: 7 })?.count).toBe(1);
+    expect(store.itemFailures('c1', 7)).toBeNull();
+    await runBot(deps(), toy(), job());
+    expect(store.runs('c1')[0]).not.toHaveProperty('repo');
+  });
+
   it('another model answering is a setup failure', async () => {
     others = ['opencode/other'];
     expect(await runBot(deps(), toy(), job())).toMatchObject({
@@ -271,7 +294,7 @@ describe('one rule when it goes wrong', () => {
       'failed 1',
       'failed 2',
     ]);
-    expect(store.skippedItems('c1', 60 * 60_000)).toEqual([7]);
+    expect(store.skippedItems('c1', 60 * 60_000)).toEqual(['7']);
     agent = { says: 'Now it works' };
     expect((await runBot(deps(), toy(), job())).outcome).toBe('posted');
     expect(store.itemFailures('c1', 7)).toBeNull();
@@ -377,7 +400,7 @@ describe('a try, and posting it', () => {
     expect(
       await postTried(deps(), toy(), {
         project: 'c1',
-        adoProject: 'Shellie',
+        place: 'Shellie',
         runId: kept.runId!,
       }),
     ).toEqual({ ok: true });
@@ -387,7 +410,7 @@ describe('a try, and posting it', () => {
   it('posting a try claims to post, posts, and the run is posted', async () => {
     const { runId } = await tryBot(deps(), toy(), job());
     steps = [];
-    const at = { project: 'c1', adoProject: 'Shellie', runId: runId! };
+    const at = { project: 'c1', place: 'Shellie', runId: runId! };
     expect(await postTried(deps(), toy(), at)).toEqual({ ok: true });
     expect(steps).toEqual(['find', 'claim to post', 'post Hello', 'done']);
     expect(store.run('c1', runId!)?.outcome).toBe('posted');
@@ -399,7 +422,7 @@ describe('a try, and posting it', () => {
 
   it('posting a try that fails gives the claim back; a lost claim says why', async () => {
     const { runId } = await tryBot(deps(), toy(), job());
-    const at = { project: 'c1', adoProject: 'Shellie', runId: runId! };
+    const at = { project: 'c1', place: 'Shellie', runId: runId! };
     steps = [];
     expect(
       await postTried(

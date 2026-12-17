@@ -1,4 +1,14 @@
 import type { AdoWiki, AdoWikiPage } from '../../shared/brain';
+import type {
+  BotBuild,
+  BotBuildStep,
+  BotItem,
+  BotPr,
+  BotPrStatus,
+  BotPrVersion,
+  BotWikiPage,
+  ItemPullRequest,
+} from '../../shared/botTracker';
 import { buildSprintTree, type SprintRelation } from '../../shared/sprintTree';
 import type {
   Sprint,
@@ -94,22 +104,6 @@ export function buildWiql(opts: {
   return `SELECT [System.Id] FROM WorkItems WHERE ${where.join(' AND ')} ORDER BY [System.ChangedDate] DESC`;
 }
 
-/** A work item as a bot needs it: what it is, its tags, and the revision a tag write is tested against. */
-export type BotItem = {
-  id: number;
-  rev: number;
-  project: string;
-  type: string;
-  title: string;
-  state: string;
-  tags: string[];
-  createdDate: string;
-  changedDate: string;
-  changedBy: string | null;
-  /** When the item was closed; null while it is open. */
-  closedDate: string | null;
-};
-
 const BOT_FIELDS = [
   'System.TeamProject',
   'System.WorkItemType',
@@ -184,6 +178,7 @@ function botItem(w: {
     id: w.id,
     rev: w.rev,
     project: String(f['System.TeamProject'] ?? ''),
+    repo: null,
     type: String(f['System.WorkItemType'] ?? ''),
     title: String(f['System.Title'] ?? ''),
     state: String(f['System.State'] ?? ''),
@@ -230,103 +225,6 @@ export function buildStaleKeeperClaimWiql(
 ): string {
   return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${CLOSED_DATE} >= ${wiqlTime(sinceIso)} AND [System.Tags] CONTAINS ${wiqlString(tags.claim)} ORDER BY [System.ChangedDate] ASC`;
 }
-
-/** A pull request linked to a work item, as the Brain keeper needs it. */
-export type ItemPullRequest = {
-  id: number;
-  /** The repository's name, and its id. */
-  repo: string;
-  repoId: string;
-  title: string;
-  description: string;
-  /** Completed: its change is in the target branch. An abandoned or open one is not evidence of anything. */
-  merged: boolean;
-  closedDate: string | null;
-  /**
-   * The target branch as it was before the merge, and the commit the merge made on it: what the pull request
-   * changed is the difference between the two, and both stay on the target branch after the source branch is gone.
-   */
-  base: string | null;
-  head: string | null;
-};
-
-/** An open pull request as a bot that starts on one sees it. */
-export type BotPr = {
-  id: number;
-  repo: string;
-  repoId: string;
-  title: string;
-  description: string;
-  author: string;
-  /** Branch names, without `refs/heads/`. */
-  source: string;
-  target: string;
-  isDraft: boolean;
-  createdAt: string;
-  /** When it was completed or abandoned; absent while it is open. */
-  closedAt?: string;
-  /**
-   * There for a completed pull request: the commit the merge left on the target branch, and the target's tip right
-   * before it (what the merge brought is the difference of the two). Null when Azure DevOps did not name one.
-   */
-  merged?: { commit: string | null; onto: string | null };
-  url: string;
-};
-/** A wiki page with its text, and the ETag a save must name so it lands on this text and no other. */
-export type BotWikiPage = {
-  path: string;
-  content: string;
-  etag: string;
-  url: string | null;
-};
-/** A pushed version of a pull request: the bot runs once per version. */
-export type BotPrVersion = {
-  id: number;
-  createdAt: string;
-  /** The source branch's tip, and where it left the target branch. */
-  head: string | null;
-  base: string | null;
-};
-/** A status on a pull request: what a bot's claim and its mark are kept in. */
-export type BotPrStatus = {
-  id: number;
-  genre: string;
-  name: string;
-  state: string;
-  description: string;
-  /** The version it was posted for; null when for none. */
-  version: number | null;
-  createdAt: string;
-};
-
-/** A build that failed, as a bot that starts on one needs it. */
-export type BotBuild = {
-  id: number;
-  /** The build's own name, as Azure Pipelines shows it (`20261206.3`). */
-  number: string;
-  pipelineId: number;
-  pipeline: string;
-  repo: string;
-  repoId: string;
-  /** The branch it built, without `refs/heads/`; for a pull request's build the pull request's source branch. */
-  branch: string;
-  /** The commit it built; for a pull request's build the tip of the source branch it merged, not the merge. */
-  commit: string;
-  /** The pull request it validated; null for a build of a branch. */
-  prId: number | null;
-  /** The identity id of the pull request's author; null for a build of a branch, or when Azure DevOps names none. */
-  prAuthorId: string | null;
-  finishedAt: string;
-  url: string;
-};
-/** A step of a build that failed. */
-export type BotBuildStep = {
-  name: string;
-  /** Null when the step left no log. */
-  logId: number | null;
-  /** What Azure Pipelines itself says went wrong. */
-  issues: string[];
-};
 
 /** `vstfs:///Git/PullRequestId/<project id>%2f<repo id>%2f<id>`, as a work item's relation names a pull request. */
 const PR_LINK =
@@ -1677,6 +1575,7 @@ export class AdoClient {
         id: d.pullRequestId,
         repo: name,
         repoId,
+        keyRepo: null,
         title: str(d.title) ?? '',
         description: str(d.description) ?? '',
         author: str((d.createdBy as Json | undefined)?.displayName) ?? '',

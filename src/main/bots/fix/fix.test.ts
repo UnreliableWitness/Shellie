@@ -9,7 +9,7 @@ import {
   fixRef,
   isFixProtected,
 } from '../../../shared/botFix';
-import type { BotBuild } from '../../services/AdoClient';
+import type { BotBuild } from '../../../shared/botTracker';
 import { GitClient } from '../../services/GitClient';
 import {
   addOrigin,
@@ -148,9 +148,10 @@ const deps = (person = 'Ada', over: Partial<FixDeps> = {}): FixDeps => {
 };
 const job = (over: object = {}) => ({
   project: 'c1',
-  adoProject: 'Shellie',
+  place: 'Shellie',
   bot: fixer,
   itemId: buildKey(31),
+  repo: null,
   model: 'claude-code:haiku',
   signal: stop.signal,
   ...over,
@@ -234,7 +235,7 @@ describe('looking for failed builds', () => {
   const looked = (over: object = {}) =>
     lookBuilds(deps(), {
       project: 'c1',
-      adoProject: 'Shellie',
+      place: 'Shellie',
       bot: fixer,
       skip: [],
       ...over,
@@ -266,7 +267,7 @@ describe('looking for failed builds', () => {
     newest = [31, 32, 33, 34];
     const r = await lookBuilds(counted, {
       project: 'c1',
-      adoProject: 'Shellie',
+      place: 'Shellie',
       bot: fixer,
       skip: [],
     });
@@ -317,7 +318,7 @@ describe('looking for failed builds', () => {
     builds = [build({ repo: 'web' })];
     expect(await look()).toEqual([]);
     builds = [build()];
-    expect(await look({ skip: [buildKey(31)] })).toEqual([]);
+    expect(await look({ skip: [String(buildKey(31))] })).toEqual([]);
   });
 });
 
@@ -549,7 +550,7 @@ describe('a run on a failed build', () => {
       (
         await lookBuilds(deps(), {
           project: 'c1',
-          adoProject: 'Shellie',
+          place: 'Shellie',
           bot: fixer,
           skip: [],
         })
@@ -612,7 +613,7 @@ describe('what the colleague does with a fix', () => {
     expect(
       await openFix(act(), {
         project: 'c1',
-        adoProject: 'Shellie',
+        place: 'Shellie',
         runId: f.runId,
       }),
     ).toMatchObject({ ok: false });
@@ -666,7 +667,7 @@ describe('what the colleague does with a fix', () => {
     expect(
       await openFix(a, {
         project: 'c1',
-        adoProject: 'Shellie',
+        place: 'Shellie',
         runId: f.runId,
       }),
     ).toEqual({ ok: false, reason: 'Azure DevOps said no' });
@@ -694,7 +695,7 @@ describe('what the colleague does with a fix', () => {
     expect(
       await openFix(act(), {
         project: 'c1',
-        adoProject: 'Shellie',
+        place: 'Shellie',
         runId: f.runId,
       }),
     ).toEqual({ ok: true });

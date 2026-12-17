@@ -100,7 +100,7 @@ export async function pushFix(
 
 export async function openFix(
   d: ActDeps,
-  o: { project: string; adoProject: string; runId: string },
+  o: { project: string; place: string; runId: string },
 ): Promise<Acted> {
   const fix = waiting(d, o.project, o.runId);
   if (!fix) return { ok: false, reason: 'That fix does not wait any more' };
@@ -124,7 +124,7 @@ export async function openFix(
     );
     let pr: { pullRequestId: number };
     try {
-      pr = await d.tracker.pulls.createForBot(o.adoProject, fix.repoId, {
+      pr = await d.tracker.pulls.createForBot(o.place, fix.repoId, {
         source: branch,
         target: fix.branch,
         title: `Fix build ${fix.buildNumber}: ${fix.step}`,
@@ -151,7 +151,7 @@ export async function openFix(
     await set(d, o.project, o.runId, fix, {
       state: 'opened',
       opened: d.tracker.pulls.link(
-        { place: o.adoProject, name: fix.repo },
+        { place: o.place, name: fix.repo },
         pr.pullRequestId,
       ),
     });

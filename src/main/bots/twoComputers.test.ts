@@ -133,9 +133,10 @@ describe('two computers, one Azure DevOps', () => {
       const b = await computer(`b${round}`, seeded(round * 7 + 3));
       const job = (signal: AbortSignal): TriageJob => ({
         project: 'c1',
-        adoProject: 'Shellie',
+        place: 'Shellie',
         bot,
         itemId: id,
+        repo: null,
         model: MODEL,
         signal,
       });
@@ -173,9 +174,10 @@ describe('two computers, one Azure DevOps', () => {
       const b = await computer(`tb${round}`, seeded(round * 3 + 2));
       const job = (): TriageJob => ({
         project: 'c1',
-        adoProject: 'Shellie',
+        place: 'Shellie',
         bot,
         itemId: id,
+        repo: null,
         model: MODEL,
         signal: new AbortController().signal,
         takeOver: true,
@@ -211,9 +213,9 @@ describe('two computers, one Azure DevOps', () => {
         settings: () => ({ projects: { c1: settings } }),
         store: c.store,
         project: () => ({
-          adoProject: 'Shellie',
+          place: 'Shellie',
           brainDir: '/brain',
-          place: 'org/shellie',
+          onFor: 'org/shellie',
         }),
         listBots: async () => [{ ok: true, bot }],
         tracker: () => c.tracker,

@@ -216,16 +216,17 @@ describe.skipIf(!MODEL)('a real Pull request reviewer run', () => {
       };
       try {
         const found = await lookPrs(deps, {
-          adoProject: PROJECT,
+          place: PROJECT,
           bot,
           skip: [],
         });
         expect(found.map((f) => f.itemId)).toContain(prKey(prId));
         const result = await prItem(deps, {
           project: 'real',
-          adoProject: PROJECT,
+          place: PROJECT,
           bot,
           itemId: prKey(prId),
+          repo: null,
           model: MODEL,
           signal: new AbortController().signal,
         });
@@ -235,7 +236,7 @@ describe.skipIf(!MODEL)('a real Pull request reviewer run', () => {
           await tracker.marks.prStatuses(PROJECT, repo.id, prId)
         ).filter((s) => s.genre === PR_GENRE);
         const again = await lookPrs(deps, {
-          adoProject: PROJECT,
+          place: PROJECT,
           bot,
           skip: [],
         });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderComment } from '../../../shared/botComment';
-import type { ItemPullRequest } from '../../services/AdoClient';
+import type { ItemPullRequest } from '../../../shared/botTracker';
 import { discussionOf, qualifies } from './qualify';
 
 const pr = (id: number, merged = true): ItemPullRequest => ({

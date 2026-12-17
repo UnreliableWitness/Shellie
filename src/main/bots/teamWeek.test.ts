@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readyBot, BOT_KINDS, type BotPage } from '../../shared/bots';
-import type { BotPr, BotPrStatus } from '../services/AdoClient';
+import type { BotPr, BotPrStatus } from '../../shared/botTracker';
 import { PRS_READ, readTeamWeek, REPOS_READ } from './teamWeek';
 import { inParts } from '../test-helpers/trackerParts';
 
@@ -32,6 +32,7 @@ const pr = (id: number, over: Partial<BotPr> = {}): BotPr => ({
   id,
   repo: 'api',
   repoId: 'r1',
+  keyRepo: null,
   title: `Change ${id}`,
   description: '',
   author: 'Bram Claes',
@@ -131,7 +132,8 @@ const fake = (over: Record<string, unknown> = {}) => {
 describe('what the bots did on every computer this week', () => {
   const read = (bots: BotPage[], t: never) =>
     readTeamWeek(t, {
-      adoProject: 'Shellie',
+      trackerName: 'Azure DevOps',
+      place: 'Shellie',
       bots,
       now: NOW,
       itemUrl: (id) => `https://ado.example/wi/${id}`,

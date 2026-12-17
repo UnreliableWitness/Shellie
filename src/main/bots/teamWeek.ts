@@ -2,7 +2,7 @@ import { blocksOf, type BotPage } from '../../shared/bots';
 import { PR_GENRE } from '../../shared/botPr';
 import { BOT_TAGS, customTags, KEEPER_TAGS } from '../../shared/botTags';
 import type { BotTeamDid, BotTeamWeek } from '../../shared/botView';
-import type { BotPr } from '../services/AdoClient';
+import type { BotPr } from '../../shared/botTracker';
 import type {
   BuildsPart,
   MarksPart,
@@ -63,7 +63,9 @@ async function inTurns<T, R>(
 export async function readTeamWeek(
   t: Reads,
   o: {
-    adoProject: string;
+    place: string;
+    /** The tracker's name (`trackerName`), for what is said when nothing could be read. */
+    trackerName: string;
     bots: BotPage[];
     now: number;
     itemUrl: (id: number) => string | null;
@@ -88,8 +90,8 @@ export async function readTeamWeek(
   let prs: BotPr[] = [];
   await part('pull requests', async () => {
     const [open, closed] = await Promise.all([
-      t.pulls.open(o.adoProject),
-      t.pulls.closed(o.adoProject, since),
+      t.pulls.open(o.place),
+      t.pulls.closed(o.place, since),
     ]);
     const seen = new Set<number>();
     prs = [...closed, ...open]
@@ -111,7 +113,7 @@ export async function readTeamWeek(
     if (!reviewed) return;
     const statuses = await inTurns(prs.slice(0, PRS_READ), async (p) => ({
       p,
-      s: await t.marks.prStatuses(o.adoProject, p.repoId, p.id),
+      s: await t.marks.prStatuses(o.place, p.repoId, p.id),
     }));
     for (const { p, s } of statuses)
       for (const x of s)
@@ -133,10 +135,10 @@ export async function readTeamWeek(
   // Failed builds a bot took: its mark in the build's repository, with who made it.
   if (o.bots.some((b) => blocksOf(b).starts === 'failed-build'))
     await part('failed builds', async () => {
-      const repos = (await t.repos.list(o.adoProject)).slice(0, REPOS_READ);
+      const repos = (await t.repos.list(o.place)).slice(0, REPOS_READ);
       const marks = (
         await inTurns(repos, (r) =>
-          t.marks.refsWithCreator(o.adoProject, r.id, 'shellie/bots/'),
+          t.marks.refsWithCreator(o.place, r.id, 'shellie/bots/'),
         )
       ).flat();
       // Build ids only grow: the newest marks first, so the week's are the ones kept when there are more than 100.
@@ -151,7 +153,7 @@ export async function readTeamWeek(
       const builds = new Map(
         (
           await t.builds.buildsByIds(
-            o.adoProject,
+            o.place,
             taken.map((m) => m.build),
           )
         ).map((b) => [b.id, b]),
@@ -194,11 +196,7 @@ export async function readTeamWeek(
       const tags = new Map(
         itemBots.map((b) => [doneOf(b).toLowerCase(), b.id]),
       );
-      const items = await t.marks.markedItems(
-        o.adoProject,
-        [...tags.keys()],
-        since,
-      );
+      const items = await t.marks.markedItems(o.place, [...tags.keys()], since);
       for (const i of items)
         for (const tag of i.tags) {
           const botId = tags.get(tag.toLowerCase());
@@ -216,7 +214,7 @@ export async function readTeamWeek(
     });
 
   if (parts > 0 && failedParts === parts)
-    throw new Error('Azure DevOps could not be asked what the bots did');
+    throw new Error(`${o.trackerName} could not be asked what the bots did`);
   return {
     // A mark of a bot no longer in the brain is still the team's: kept, under its id.
     did: did.sort((a, b) => b.at.localeCompare(a.at)),

@@ -162,10 +162,14 @@ export function azurePulls(
     get: (...a) => client.pullRequest(...a),
     open: (...a) => client.openPullRequests(...a),
     closed: (...a) => client.closedPullRequests(...a),
-    forBot: (...a) => client.botPullRequest(...a),
+    forBot: (place, prId) => client.botPullRequest(place, prId),
     createForBot: (...a) => client.createPullRequest(...a),
     versions: (...a) => client.pullRequestVersions(...a),
-    workItems: (...a) => client.pullRequestWorkItems(...a),
+    workItems: async (...a) =>
+      (await client.pullRequestWorkItems(...a)).map((id) => ({
+        repo: null,
+        id,
+      })),
     threadTexts: (...a) => client.prThreadTexts(...a),
     addThread: (...a) => client.addPrThread(...a),
     active: (...a) => client.activePullRequests(...a),

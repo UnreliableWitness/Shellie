@@ -1,5 +1,5 @@
 import { PR_GENRE } from '../../../shared/botPr';
-import type { BotPrStatus } from '../../services/AdoClient';
+import type { BotPrStatus } from '../../../shared/botTracker';
 import type { MarksPart } from '../../trackers/Tracker';
 import type { Lock } from '../run/lock';
 
@@ -20,7 +20,7 @@ export type PrLockTracker = {
   marks: Pick<MarksPart, 'prStatuses' | 'addPrStatus' | 'deletePrStatus'>;
 };
 export type PrWhere = {
-  adoProject: string;
+  place: string;
   repoId: string;
   prId: number;
   version: number;
@@ -82,7 +82,7 @@ export function reviewedVersions(
 }
 
 const read = (d: { tracker: PrLockTracker }, w: PrWhere) =>
-  d.tracker.marks.prStatuses(w.adoProject, w.repoId, w.prId);
+  d.tracker.marks.prStatuses(w.place, w.repoId, w.prId);
 
 /** Whether the version is free for this bot: not done, not held, not failed too often. */
 export const isFree = (s: PrState): boolean =>
@@ -98,7 +98,7 @@ export async function claimPr(
   o: { person: string; staleBefore: string },
 ): Promise<number | null> {
   if (!isFree(prState(await read(d, w), w, o.staleBefore))) return null;
-  const id = await d.tracker.marks.addPrStatus(w.adoProject, w.repoId, w.prId, {
+  const id = await d.tracker.marks.addPrStatus(w.place, w.repoId, w.prId, {
     genre: PR_GENRE,
     name: w.botId,
     state: 'pending',
@@ -126,7 +126,7 @@ export async function releasePr(
   claimId: number,
 ): Promise<void> {
   await d.tracker.marks
-    .deletePrStatus(w.adoProject, w.repoId, w.prId, claimId)
+    .deletePrStatus(w.place, w.repoId, w.prId, claimId)
     .catch(() => undefined);
 }
 
@@ -137,7 +137,7 @@ export async function donePr(
   claimId: number | null,
   person: string,
 ): Promise<void> {
-  await d.tracker.marks.addPrStatus(w.adoProject, w.repoId, w.prId, {
+  await d.tracker.marks.addPrStatus(w.place, w.repoId, w.prId, {
     genre: PR_GENRE,
     name: w.botId,
     state: 'succeeded',
@@ -154,7 +154,7 @@ export async function failedPr(
   claimId: number,
 ): Promise<void> {
   await d.tracker.marks
-    .addPrStatus(w.adoProject, w.repoId, w.prId, {
+    .addPrStatus(w.place, w.repoId, w.prId, {
       genre: PR_GENRE,
       name: w.botId,
       state: 'notApplicable',

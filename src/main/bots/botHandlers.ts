@@ -9,6 +9,7 @@ import {
 import { STALE_CLAIM_MS } from './run/itemLock';
 import { isPrKey, prKey } from '../../shared/botPr';
 import { mergedMark, mergedMarks, WIKI_LIMITS } from '../../shared/botWiki';
+import { trackerName } from '../../shared/trackers';
 import { PR_FAILURES, prState } from './pr/lock';
 import { forgivePr } from './pr/pr';
 import { forgiveMerged } from './merged/merged';
@@ -84,7 +85,7 @@ import type { Handlers } from '../../shared/ipc';
 import type { Connection } from '../../shared/types';
 import path from 'node:path';
 import { recordRun, type RunRecorder } from '../brain/runRecorder';
-import type { BotItem } from '../services/AdoClient';
+import type { BotItem } from '../../shared/botTracker';
 import type { GitClient } from '../services/GitClient';
 import type {
   BuildsPart,
@@ -987,7 +988,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         return kept;
       const { bots } = await pagesOf(project);
       const week = await readTeamWeek(trackerOf(project), {
-        adoProject: c.project,
+        place: c.project,
+        trackerName: trackerName(c),
         bots,
         now: d.now(),
         itemUrl: (id) => urlOf(c, id),
@@ -1296,7 +1298,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         const id = Number(number[1]);
         const found =
           recent.find((i) => i.id === id) ??
-          (await t.items.forBot(c.project, id).catch(() => null));
+          (await t.items.forBot(c.project, id, null).catch(() => null));
         return found ? [pick(found)] : [];
       }
       const words = q.split(/\s+/).filter(Boolean);
@@ -1706,7 +1708,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     'bot:teamRun': async (project, itemId) => {
       const c = connectionOf(project);
       const t = trackerOf(project);
-      const item = await t.items.forBot(c.project, itemId);
+      // The screens name an item by its number only: no repository yet.
+      const item = await t.items.forBot(c.project, itemId, null);
       if (!item) throw new Error('The work item is gone');
       const comments = await t.items.comments(
         { place: c.project, id: itemId },
@@ -1781,12 +1784,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           if (await startBotOf(project, botId, 'merged-pull-request'))
             await forgiveMerged(
               { tracker: t },
-              { adoProject: c.project, itemId, botId },
+              { place: c.project, itemId, repo: null, botId },
             );
           else
             await forgivePr(
               { tracker: t },
-              { adoProject: c.project, itemId, botId },
+              { place: c.project, itemId, repo: null, botId },
             );
         }
         await d.store.clearItem(project, itemId);
@@ -1798,12 +1801,14 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         return;
       }
       const tags = await tagsOfBot(project, botId);
-      const item = await t.items.forBot(c.project, itemId);
+      // The screens name an item by its number only: no repository yet.
+      const item = await t.items.forBot(c.project, itemId, null);
       if (item && hasTag(item.tags, tags.failed)) {
         const r = await t.marks.updateItemTags(
           item.id,
           item.rev,
           tagOps(tags).withoutFailed(item.tags),
+          item.repo,
         );
         if (r === 'moved')
           throw new Error('The item changed just now; try again');

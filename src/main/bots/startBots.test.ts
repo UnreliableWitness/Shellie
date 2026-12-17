@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { botGrant, defaultBots, type BotsAll } from '../../shared/bots';
 import { BotStore } from './BotStore';
 import { buildKey } from '../../shared/botFix';
-import { botRunsFor, botsDirOf, startBots } from './startBots';
+import { botRunsFor, botsDirOf, remoteRepoName, startBots } from './startBots';
 
 let dir: string;
 let store: BotStore;
@@ -173,5 +173,16 @@ describe('starting bots', () => {
     });
     await store.finish('c1', 'r2', { outcome: 'posted', sessionId: 'ses_2' });
     expect(runs.runOf('c1', 'ses_2')?.itemId).toBeNull();
+  });
+});
+
+describe('remoteRepoName', () => {
+  it('names the repository of an Azure Repos remote and of a GitHub one', () => {
+    expect(
+      remoteRepoName('https://dev.azure.com/org/Shellie/_git/fenix%20export'),
+    ).toBe('fenix export');
+    expect(remoteRepoName('git@github.com:acme/web.git')).toBe('web');
+    expect(remoteRepoName('https://github.com/acme/api')).toBe('api');
+    expect(remoteRepoName('https://gitlab.com/acme/web.git')).toBeNull();
   });
 });

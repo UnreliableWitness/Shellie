@@ -1,4 +1,5 @@
 import type { AdoClient } from '../services/AdoClient';
+import { placeIds } from '../../shared/botTracker';
 import type {
   BuildsPart,
   ItemsPart,
@@ -52,10 +53,14 @@ export class AzureDevOpsTracker implements Tracker {
   };
 
   readonly marks: MarksPart = {
-    updateItemTags: (...a) => this.#client.updateWorkItemTags(...a),
-    botCandidates: (...a) => this.#client.botCandidates(...a),
+    updateItemTags: (id, rev, tags) =>
+      this.#client.updateWorkItemTags(id, rev, tags),
+    // Work item ids are the organization's: a key with a repository is never one of them.
+    botCandidates: (place, since, skip, tags) =>
+      this.#client.botCandidates(place, since, skip && placeIds(skip), tags),
     staleBotClaims: (...a) => this.#client.staleBotClaims(...a),
-    keeperCandidates: (...a) => this.#client.keeperCandidates(...a),
+    keeperCandidates: (place, since, skip, tags) =>
+      this.#client.keeperCandidates(place, since, skip && placeIds(skip), tags),
     staleKeeperClaims: (...a) => this.#client.staleKeeperClaims(...a),
     markedItems: (...a) => this.#client.markedItems(...a),
     prStatuses: (...a) => this.#client.botPrStatuses(...a),

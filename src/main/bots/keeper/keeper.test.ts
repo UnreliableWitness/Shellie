@@ -3,12 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BOT_KINDS, type BotPage } from '../../../shared/bots';
+import { AdoClient, AdoError } from '../../services/AdoClient';
 import {
-  AdoClient,
-  AdoError,
+  placeIds,
   type BotItem,
   type ItemPullRequest,
-} from '../../services/AdoClient';
+} from '../../../shared/botTracker';
 import { GitClient } from '../../services/GitClient';
 import { runWithInput } from '../../services/prSummary';
 import { adoItems, type AdoItems } from '../../test-helpers/adoItems';
@@ -101,8 +101,10 @@ const tracker = () => {
     keeperCandidates: async (
       _p: string,
       since: string,
-      exclude: number[] = [],
+      skip: string[] = [],
     ) => {
+      // As Azure DevOps is asked: the ids among the keys.
+      const exclude = placeIds(skip);
       asked.push({ since, exclude });
       return closed.filter((i) => !exclude.includes(i.id));
     },
@@ -150,9 +152,10 @@ const deps = (): KeeperDeps => {
 };
 const job = (over: object = {}) => ({
   project: 'c1',
-  adoProject: 'Shellie',
+  place: 'Shellie',
   bot,
   itemId: 7,
+  repo: null,
   model: MODEL,
   signal: stop.signal,
   ...over,
@@ -165,6 +168,7 @@ const item = (id: number, closedDate: string): BotItem => ({
   id,
   rev: 1,
   project: 'Shellie',
+  repo: null,
   type: 'Issue',
   title: `Item ${id}`,
   state: 'Done',
@@ -451,7 +455,7 @@ describe('one keeper run', () => {
   it('a run cut off by a quit gives its claim back under the keeper’s tags', async () => {
     const d = deps();
     ado.retag(7, 'brain-checking; brain-checking-00c1a1');
-    const rev = (await d.tracker.items.forBot('Shellie', 7))!.rev;
+    const rev = (await d.tracker.items.forBot('Shellie', 7, null))!.rev;
     await store.start('c1', {
       id: 'r1',
       botId: 'keeper',
@@ -474,7 +478,7 @@ describe('one keeper run', () => {
       claimRev: rev,
       feedback: null,
     });
-    await releaseOwnClaims(d, { project: 'c1', adoProject: 'Shellie' });
+    await releaseOwnClaims(d, { project: 'c1', place: 'Shellie' });
     expect(ado.tags(7)).toEqual([]);
   });
 });
@@ -483,7 +487,7 @@ describe('which closed items the keeper takes', () => {
   const look = (over: object = {}) =>
     lookClosed(deps(), {
       project: 'c1',
-      adoProject: 'Shellie',
+      place: 'Shellie',
       since: bot.since,
       skip: [],
       staleBefore: '2026-12-06T09:30:00Z',
@@ -558,7 +562,7 @@ describe('which closed items the keeper takes', () => {
       item(40, '2026-12-05T10:00:00Z'),
       item(20, '2026-12-02T10:00:10Z'),
     ];
-    expect(await look({ skip: [20] })).toEqual([
+    expect(await look({ skip: ['20'] })).toEqual([
       { itemId: 40, takeOver: true },
     ]);
     expect(store.keeperPassed('c1').mark).toBeNull();

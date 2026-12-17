@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { toItemDetails } from '../trackers/azure/details';
-import type { BotItem } from '../services/AdoClient';
+import type { BotItem } from '../../shared/botTracker';
 import { GitClient } from '../services/GitClient';
 import {
   addOrigin,
@@ -36,6 +36,7 @@ const recent: BotItem[] = [
     id: 412,
     rev: 3,
     project: 'Shellie',
+    repo: null,
     type: 'Issue',
     title: 'Show progress | while an export runs',
     state: 'Done',

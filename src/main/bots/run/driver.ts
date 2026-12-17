@@ -1,5 +1,5 @@
 import type { BotPage } from '../../../shared/bots';
-import { AdoError } from '../../services/AdoClient';
+import { TrackerError } from '../../trackers/TrackerError';
 import type { BotRun, BotStore } from '../BotStore';
 import { BotCallFailed } from '../opencodeBot';
 import { readReport, reportSaid } from '../report';
@@ -44,8 +44,9 @@ export class ItemFailure extends Error {}
 
 export function setupReason(e: unknown): string | null {
   if (e instanceof SetupFailure) return e.message;
+  // Any tracker's (an `AdoError` is one): the sign-in or the network, never the target.
   if (
-    e instanceof AdoError &&
+    e instanceof TrackerError &&
     (e.kind === 'unauthorized' || e.kind === 'unreachable')
   )
     return e.message;
@@ -57,11 +58,13 @@ export function setupReason(e: unknown): string | null {
 export type BotJob = {
   /** The key runs are kept under: the connection id. */
   project: string;
-  /** The Azure DevOps project's name. */
-  adoProject: string;
+  /** Where the bot works in the tracker: the connection's project (`Connection.project`). */
+  place: string;
   bot: BotPage;
-  /** The target's key: a work item's id, a pull request's under `prKey`, a build's under `buildKey`. */
+  /** The target's number: a work item's id, a pull request's under `prKey`, a build's under `buildKey`. */
   itemId: number;
+  /** The repository the number counts in (`BotTarget`); null on Azure DevOps, where numbers are the place's. */
+  repo: string | null;
   model: string;
   signal: AbortSignal;
   /** The target carries a claim nobody finished: take it over instead of leaving it. */
@@ -122,7 +125,7 @@ export type Made = { notes: string[] };
 /** What a post wrote, for the run record. */
 export type Posted = { record?: Partial<BotRun>; notes?: string[] };
 /** Where a target is: the job without what only a run needs. */
-export type Where = Pick<BotJob, 'adoProject' | 'itemId'>;
+export type Where = Pick<BotJob, 'place' | 'itemId' | 'repo'>;
 
 /** What one bot is: everything the driver leaves to it. */
 export type BotPath<T, F extends Folder, M extends Made> = {
@@ -206,7 +209,7 @@ export function failure(
 
 export function newRun(
   d: Pick<RunDeps, 'newId' | 'now'>,
-  o: Pick<BotJob, 'bot' | 'model' | 'draft' | 'itemId' | 'shadow'>,
+  o: Pick<BotJob, 'bot' | 'model' | 'draft' | 'itemId' | 'repo' | 'shadow'>,
   about: { title: string; record?: Partial<BotRun> },
 ): BotRun {
   return {
@@ -216,6 +219,8 @@ export function newRun(
     botId: o.bot.id,
     kind: o.bot.kind,
     itemId: o.itemId,
+    // Kept only when there is one, so a run on Azure DevOps is recorded as it always was.
+    ...(o.repo !== null ? { repo: o.repo } : {}),
     itemTitle: about.title,
     startedAt: iso(d.now()),
     endedAt: null,
@@ -351,12 +356,12 @@ export async function runBot<T, F extends Folder, M extends Made>(
     }
     await held.done?.();
     await end(d, job, run, { outcome: 'posted', posted: true, ...patch });
-    await d.store.clearItem(job.project, job.itemId);
+    await d.store.clearItem(job.project, job);
     return { outcome: 'posted', runId: run.id };
   } catch (e) {
     const f = failure(job.signal, e, wrote);
     if (f.outcome === 'failed' && f.kind === 'item')
-      await held.failed(await d.store.itemFailed(job.project, job.itemId));
+      await held.failed(await d.store.itemFailed(job.project, job));
     else await held.release(wrote);
     await end(d, job, run, { outcome: f.outcome, reason: f.reason });
     return f.outcome === 'stopped'
@@ -409,7 +414,7 @@ export async function tryBot<T, F extends Folder, M extends Made>(
 export async function postTried<T, F extends Folder, M extends Made>(
   d: Pick<RunDeps, 'store'>,
   path: BotPath<T, F, M>,
-  o: { project: string; adoProject: string; runId: string },
+  o: { project: string; place: string; runId: string },
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   const run = d.store.run(o.project, o.runId);
   const made = run?.outcome === 'tried' ? path.tried?.made(run) : null;
@@ -420,8 +425,9 @@ export async function postTried<T, F extends Folder, M extends Made>(
   const refused = path.tried.refuse?.(run, made);
   if (refused) return { ok: false, reason: refused };
   const target = await path.find({
-    adoProject: o.adoProject,
+    place: o.place,
     itemId: run.itemId,
+    repo: run.repo ?? null,
   });
   if (!target) return { ok: false, reason: path.gone };
   const stale = path.tried.check?.(target, run);
@@ -443,7 +449,10 @@ export async function postTried<T, F extends Folder, M extends Made>(
       posted: true,
       ...posted.record,
     });
-    await d.store.clearItem(o.project, run.itemId);
+    await d.store.clearItem(o.project, {
+      itemId: run.itemId,
+      repo: run.repo ?? null,
+    });
     return { ok: true };
   } catch (e) {
     await held.release(wrote);

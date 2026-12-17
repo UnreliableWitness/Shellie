@@ -8,7 +8,11 @@ import {
   type FixResult,
   fixText,
 } from '../../../shared/botFix';
-import type { BotBuild } from '../../services/AdoClient';
+import {
+  jobKey,
+  type BotBuild,
+  type BotFound,
+} from '../../../shared/botTracker';
 import type { BuildsPart, MarksPart } from '../../trackers/Tracker';
 import { FetchFailed, NOT_FETCHED } from '../pr/prepare';
 import {
@@ -92,11 +96,11 @@ export type FixDeps = RunDeps & {
 
 /** Why a failed-build bot leaves every pull request's build alone on this computer for now. */
 export const MEMBERS_UNREAD =
-  'the team’s members could not be read in Azure DevOps (or there are none), so builds of pull requests are left alone';
+  'the team’s members could not be read (or there are none), so builds of pull requests are left alone';
 
 /** What a look found, and why it left some of the work alone when that is worth saying. */
 export type Looked = {
-  found: { itemId: number; takeOver: boolean }[];
+  found: BotFound[];
   note?: string;
 };
 
@@ -131,18 +135,16 @@ export async function lookBuilds(
   >,
   o: {
     project: string;
-    adoProject: string;
+    place: string;
     bot: Pick<BotPage, 'id' | 'since'>;
-    /** Keys (`buildKey`) this computer leaves for now. */
-    skip: number[];
+    /** Keys (`jobKey` of a `buildKey`) this computer leaves for now. */
+    skip: string[];
   },
 ): Promise<Looked> {
-  const failed = (
-    await d.tracker.builds.failedBuilds(o.adoProject, o.bot.since)
-  )
+  const failed = (await d.tracker.builds.failedBuilds(o.place, o.bot.since))
     .slice(0, BUILDS_LOOKED)
     .reverse();
-  const out: { itemId: number; takeOver: boolean }[] = [];
+  const out: BotFound[] = [];
   // Read once a look, and only when a pull request's build is there. Unreadable: no pull request's build is taken.
   let team: Set<string> | null | undefined;
   const members = async (): Promise<Set<string> | null> => {
@@ -152,7 +154,9 @@ export async function lookBuilds(
   const clones = new Map<string, { path: string; main: string } | null>();
   const marks = new Map<string, Set<string>>();
   for (const b of failed) {
-    if (o.skip.includes(buildKey(b.id))) continue;
+    // Build ids are the place's on every tracker (a GitHub run's id is GitHub's): no repository in the key.
+    if (o.skip.includes(jobKey({ repo: null, itemId: buildKey(b.id) })))
+      continue;
     if (!clones.has(b.repo)) {
       const path = await d.clone(b.repo);
       clones.set(
@@ -175,7 +179,7 @@ export async function lookBuilds(
         b.repoId,
         new Set(
           await d.tracker.marks.refsUnder(
-            o.adoProject,
+            o.place,
             b.repoId,
             buildMarks(o.bot.id),
           ),
@@ -187,7 +191,7 @@ export async function lookBuilds(
       continue;
     // A newer build of the pipeline there says more than this one.
     if (
-      !(await d.tracker.builds.isNewestBuild(o.adoProject, {
+      !(await d.tracker.builds.isNewestBuild(o.place, {
         pipelineId: b.pipelineId,
         ref: refOf(b),
         buildId: b.id,
@@ -225,11 +229,11 @@ export function teamIds(team: Set<string> | null): Set<string> | null {
 /** A build by its key. A try may be on one from before the bot was added: the window is the try list's. */
 const find = async (
   d: Pick<FixDeps, 'tracker' | 'now'>,
-  o: Pick<BotJob, 'adoProject' | 'itemId'> & { bot: Pick<BotPage, 'since'> },
+  o: Pick<BotJob, 'place' | 'itemId'> & { bot: Pick<BotPage, 'since'> },
 ): Promise<BotBuild | null> =>
   (
     await d.tracker.builds.failedBuilds(
-      o.adoProject,
+      o.place,
       iso(
         Math.min(
           Date.parse(o.bot.since),
@@ -273,14 +277,14 @@ type Folder = FixFolder & { repoPath: string; steps: FixStep[] };
 /** The bot's path through the driver. A fix has no post: it waits for its colleague on this computer (`act.ts`). */
 function fixPath(
   d: FixDeps,
-  o: Pick<BotJob, 'adoProject' | 'bot'>,
+  o: Pick<BotJob, 'place' | 'bot'>,
 ): BotPath<BotBuild, Folder, Made> {
   return {
     find: (at) => find(d, { ...at, bot: o.bot }),
     gone: 'That failed build is not among the newest any more',
     lock: buildLock({
       tracker: d.tracker,
-      adoProject: o.adoProject,
+      place: o.place,
       botId: o.bot.id,
     }),
     about: (b) => ({
@@ -294,10 +298,7 @@ function fixPath(
         throw new SetupFailure(
           `This computer has no clone of ${b.repo}, the build’s repository`,
         );
-      const failed = await d.tracker.builds.failedBuildSteps(
-        job.adoProject,
-        b.id,
-      );
+      const failed = await d.tracker.builds.failedBuildSteps(job.place, b.id);
       if (failed.length === 0)
         throw new ItemFailure('The build names no step that failed');
       const steps: FixStep[] = [];
@@ -308,7 +309,7 @@ function fixPath(
           lines:
             s.logId === null
               ? []
-              : await d.tracker.builds.buildLog(job.adoProject, b.id, s.logId),
+              : await d.tracker.builds.buildLog(job.place, b.id, s.logId),
         });
       // The same step failing again on a branch this computer already fixed today is not fixed twice.
       const again = fixedToday(d, job.project, b).find(
@@ -377,7 +378,7 @@ function fixPath(
       );
       // Without it Shellie cannot tell whether the fix edits the check itself.
       const pipelineFile = await d.tracker.builds
-        .pipelineFile(job.adoProject, b.pipelineId)
+        .pipelineFile(job.place, b.pipelineId)
         .catch(() => {
           throw new ItemFailure(
             'The pipeline’s own file could not be looked up',
