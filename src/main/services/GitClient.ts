@@ -1,4 +1,4 @@
-import { execFile, type ExecFileOptions } from 'node:child_process';
+import { execFile, spawn, type ExecFileOptions } from 'node:child_process';
 import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -11,7 +11,7 @@ import {
   type Wait,
 } from '../fsRetry';
 import { isInside, nativePath, samePath, worktreeRoot } from '../paths';
-import { killTree } from '../platform';
+import { killGroup, killTree, ownGroupSpawn } from '../platform';
 import {
   isGitAuthFailure,
   remoteHost,
@@ -177,6 +177,11 @@ export class GitClient {
       timed?: boolean;
       /** What git writes to stderr while it runs (its progress lines); only with `timeoutMs`. */
       onStderr?: (text: string) => void;
+      /**
+       * Only with `timeoutMs`: git runs in a process group of its own, and the time limit kills the group, so the
+       * helpers it started (index-pack reading a file) go too. Windows kills the whole tree anyway.
+       */
+      ownGroup?: boolean;
     } = {},
   ): Promise<string> {
     if (opts.timed === false) return this.runGit(cwd, args, opts);
@@ -192,6 +197,7 @@ export class GitClient {
       timeoutMs?: number;
       env?: Record<string, string>;
       onStderr?: (text: string) => void;
+      ownGroup?: boolean;
     },
   ): Promise<string> {
     try {
@@ -203,6 +209,8 @@ export class GitClient {
       };
       if (opts.timeoutMs === undefined)
         return (await execFileAsync(gitCommand(), args, options)).stdout;
+      if (opts.ownGroup && ownGroupSpawn)
+        return await spawnInGroup(args, options, opts.timeoutMs, opts.onStderr);
       return await execWithTimeout(
         args,
         options,
@@ -1064,5 +1072,65 @@ function execWithTimeout(
         reject(new GitTimeoutError(`git ${args[0]} timed out`));
       killTree(child.pid, () => child.kill(), fail);
     }, timeoutMs);
+  });
+}
+
+/**
+ * `execWithTimeout` with git in a process group of its own (execFile cannot start one): the time limit kills the
+ * whole group. A failure carries git's exit code and stderr as execFile's does, so `runGit` reads both alike.
+ */
+function spawnInGroup(
+  args: string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv },
+  timeoutMs: number,
+  onStderr?: (text: string) => void,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const settle = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
+    const child = spawn(gitCommand(), args, {
+      cwd: options.cwd,
+      env: options.env,
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    child.stdout.on('data', (d: Buffer) => out.push(d));
+    child.stderr.on('data', (d: Buffer) => {
+      err.push(d);
+      onStderr?.(String(d));
+    });
+    child.on('error', (e) => settle(() => reject(e)));
+    child.on('close', (code, signal) =>
+      settle(() => {
+        if (code === 0) resolve(Buffer.concat(out).toString());
+        else
+          reject(
+            Object.assign(new Error(`git ${args[0]} failed`), {
+              code: code ?? signal,
+              stderr: Buffer.concat(err).toString(),
+            }),
+          );
+      }),
+    );
+    const timer = setTimeout(
+      () =>
+        settle(() => {
+          child.stdout.destroy();
+          child.stderr.destroy();
+          killGroup(
+            child.pid,
+            () => child.kill('SIGKILL'),
+            () => reject(new GitTimeoutError(`git ${args[0]} timed out`)),
+          );
+        }),
+      timeoutMs,
+    );
   });
 }

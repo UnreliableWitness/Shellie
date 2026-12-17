@@ -160,7 +160,8 @@ async function placeAsNew(
         throw e2;
       }
     }
-    await fs.unlink(temp);
+    // the file is in place: a temporary file that stays (a lock) is ignored by readers and must not fail the write
+    await fs.unlink(temp).catch(() => undefined);
     return { seq, name };
   }
 }
@@ -244,14 +245,19 @@ async function repoWorks(b: FolderBrain): Promise<void> {
   await b.git.run(b.dir, ['for-each-ref', '--count=1']);
 }
 
-/** Runs git on the change file; a time-out is the file's trouble (a cloud-only file offline), not an error. */
+/**
+ * Runs git on the change file by the file's deadline; a time-out is the file's trouble (a cloud-only file offline),
+ * not an error. git gets a process group of its own, so the time limit also stops the helpers it started.
+ */
 async function onFile(
   b: FolderBrain,
   args: string[],
-  ms: number,
+  deadline: number,
 ): Promise<'ok' | 'timeout' | GitError> {
+  const left = deadline - Date.now();
+  if (left <= 0) return 'timeout';
   try {
-    await b.git.run(b.dir, args, { timeoutMs: ms });
+    await b.git.run(b.dir, args, { timeoutMs: left, ownGroup: true });
     return 'ok';
   } catch (e) {
     if (e instanceof GitTimeoutError) return 'timeout';
@@ -271,8 +277,10 @@ async function readOne(
   file: string,
   ms: number,
 ): Promise<Outcome> {
+  // one deadline for the verify, the fetch and a second verify, so a file costs at most one limit
+  const deadline = Date.now() + ms;
   const verify = ['bundle', 'verify', '--quiet', file];
-  const verified = await onFile(b, verify, ms);
+  const verified = await onFile(b, verify, deadline);
   if (verified === 'timeout') return 'timeout';
   if (verified !== 'ok') {
     await repoWorks(b);
@@ -302,12 +310,12 @@ async function readOne(
         file,
         `+${OUT}:${IN}`,
       ],
-      ms,
+      deadline,
     );
     if (fetched === 'timeout') return 'timeout';
     if (fetched !== 'ok') {
       if (LOCAL_TROUBLE.test(fetched.stderr)) throw fetched;
-      const again = await onFile(b, verify, ms);
+      const again = await onFile(b, verify, deadline);
       if (again === 'timeout') return 'timeout';
       if (again !== 'ok') return 'waits';
       await repoWorks(b);
@@ -411,7 +419,8 @@ export async function readChangeFiles(
       open = left;
     }
   } catch (e) {
-    await save(true);
+    // the first error is the one that says what went wrong
+    await save(true).catch(() => undefined);
     throw e;
   }
   await save(false);

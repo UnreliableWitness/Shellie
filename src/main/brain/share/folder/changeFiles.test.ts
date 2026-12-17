@@ -439,4 +439,67 @@ describe('change files', () => {
       expect(ps.split('\n').filter((l) => l.includes(zed))).toEqual([]);
     },
   );
+
+  it.skipIf(process.platform === 'win32')(
+    'a fetch that hangs after a good verify leaves nothing running',
+    async () => {
+      const a = await brain('a');
+      const b = await brain('b');
+      await commit(a.dir, 'wiki/1.md', '1');
+      const f = await writeChangeFile(a, await head(a.dir));
+      // a git whose index-pack hangs: fetch runs `git index-pack` from the exec path
+      const stub = path.join(tmp, 'stub');
+      await fs.mkdir(stub);
+      const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+      await fs.writeFile(
+        path.join(stub, 'git'),
+        `#!/bin/sh\nfor a in "$@"; do [ "$a" = index-pack ] && exec sleep 979; done\nexec "${real}" "$@"\n`,
+        { mode: 0o755 },
+      );
+      const hanging: FolderBrain = {
+        ...b,
+        git: {
+          run: (cwd, args, o) =>
+            git.run(
+              cwd,
+              args,
+              args.includes('fetch')
+                ? { ...o, env: { ...o?.env, GIT_EXEC_PATH: stub } }
+                : o,
+            ),
+        },
+      };
+      const started = Date.now();
+      const got = await readChangeFiles(hanging, { now, timeoutMs: 1000 });
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(got.waiting).toEqual([{ file: f, since: now.toISOString() }]);
+      await new Promise((r) => setTimeout(r, 300));
+      const ps = execFileSync('ps', ['-ax', '-o', 'command'], {
+        encoding: 'utf8',
+      });
+      expect(ps.split('\n').filter((l) => l.trim() === 'sleep 979')).toEqual(
+        [],
+      );
+    },
+  );
+
+  it('a record that cannot be saved does not hide the first error', async () => {
+    const a = await brain('a');
+    const b = await brain('b');
+    await commit(a.dir, 'wiki/1.md', '1');
+    await writeChangeFile(a, await head(a.dir));
+    const full: FolderBrain = {
+      ...b,
+      git: stubGit((args) =>
+        args.includes('fetch')
+          ? new GitError(args, 'fatal: No space left on device', 128)
+          : args.includes('shellie-folder.json')
+            ? new GitError(args, 'fatal: cannot save', 128)
+            : null,
+      ),
+    };
+    await expect(readChangeFiles(full, { now })).rejects.toThrow(
+      /No space left/,
+    );
+  });
 });
