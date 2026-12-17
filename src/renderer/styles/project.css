@@ -249,6 +249,8 @@
 }
 .project-facts {
   overflow: hidden;
+  /* In the scrolling band column, overflow: hidden would let it shrink to its borders. */
+  flex-shrink: 0;
 }
 /* Each fact draws its left and top lines; the strip clips them at its edges, so a wrapped row keeps them. */
 .project-facts li {

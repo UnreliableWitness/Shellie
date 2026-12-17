@@ -1,5 +1,5 @@
 import { Failed, Loading } from '../../components/ui/LoadState';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { type HomeConnection, stateCategory } from '../../../shared/home';
 import { projectTasks } from '../../../shared/projectGraph';
 import type { Connection } from '../../../shared/types';
@@ -30,6 +30,7 @@ export function SprintBand({
   const openTask = useStore((s) => s.openTask);
   const tasks = useStore((s) => s.tasks);
   const repos = useStore((s) => s.repos);
+  const [showAll, setShowAll] = useState(false);
   const { sprint, loading, error, refresh } = useSprint(id);
   const types = useWorkItemTypes((s) => s.byConnection[id]);
   const loadTypes = useWorkItemTypes((s) => s.load);
@@ -150,7 +151,7 @@ export function SprintBand({
             <p className="muted small">Nothing assigned to you.</p>
           ) : (
             <ul className="project-list">
-              {mine.slice(0, MY_ITEMS).map((w) => {
+              {(showAll ? mine : mine.slice(0, MY_ITEMS)).map((w) => {
                 const task = taskForItem(
                   w,
                   id,
@@ -204,6 +205,15 @@ export function SprintBand({
                 );
               })}
             </ul>
+          )}
+          {!showAll && mine.length > MY_ITEMS && (
+            <button
+              type="button"
+              className="link small"
+              onClick={() => setShowAll(true)}
+            >
+              Show all {mine.length}
+            </button>
           )}
         </>
       ) : loading ? (

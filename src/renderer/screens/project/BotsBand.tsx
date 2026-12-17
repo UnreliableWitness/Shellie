@@ -8,6 +8,12 @@ import { useBotsState, useBotTeam } from '../../components/bots/useBots';
 import { Band } from '../../components/home/Band';
 import { useStore } from '../../store';
 
+/** A bot's own description: the first line of its job, kept short. */
+const jobBlurb = (job: string): string => {
+  const line = job.trim().split('\n')[0].trim();
+  return line.length > 140 ? `${line.slice(0, 139)}…` : line;
+};
+
 /** The project's bots among its brains and repositories: the front door to the bot pages. */
 export function BotsBand({ connection }: { connection: Connection }) {
   const go = useStore((s) => s.go);
@@ -59,9 +65,7 @@ export function BotsBand({ connection }: { connection: Connection }) {
                     {BOT_CHIP[b.state]}
                   </span>
                 </span>
-                <span className="muted small">
-                  Looks at each new work item and says what it found
-                </span>
+                <span className="muted small">{jobBlurb(b.bot.job)}</span>
                 <span className="muted small">{weekWords(b.week, b.bot)}</span>
                 <span className="project-links">
                   <button

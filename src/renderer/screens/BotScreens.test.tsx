@@ -119,6 +119,33 @@ describe('the Bots band on the project page', () => {
     expect(went()).toEqual({ kind: 'bot-setup' });
   });
 
+  it('each bot shows its own description, not Triage’s', async () => {
+    open(
+      botsView({
+        bots: [
+          botCard(),
+          keeperCard(),
+          botCard({
+            bot: {
+              id: 'late',
+              name: 'Late reminder',
+              kind: 'triage',
+              since: '2026-12-03T09:00:00.000Z',
+              job: 'Remind the owner of a work item that waits too long.\n\nMore words.',
+            },
+          }),
+        ],
+      }),
+    );
+    band();
+    expect(await screen.findByText(/^Rate every new work item/)).toBeVisible();
+    expect(screen.getByText(/^When a work item is closed/)).toBeVisible();
+    expect(
+      screen.getByText('Remind the owner of a work item that waits too long.'),
+    ).toBeVisible();
+    expect(screen.queryByText(/^Looks at each new work item/)).toBeNull();
+  });
+
   it('a bot that runs here: chip, week, Open, Try it, and who is working', async () => {
     open(
       botsView(),
