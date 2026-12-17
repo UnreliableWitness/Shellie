@@ -1,5 +1,6 @@
+import type { BotPr, BotPrVersion } from '../../../shared/botTracker';
 import type { PullInfo, PullPulse, RepoRef } from '../../../shared/tracker';
-import type { PullsPart } from '../Tracker';
+import type { BotPrState, PullsPart } from '../Tracker';
 import { TrackerError } from '../TrackerError';
 import type { GitHubClient } from './GitHubClient';
 import type { GitHubScope } from './items';
@@ -13,7 +14,109 @@ type RestPull = {
   draft?: boolean;
   merged_at?: string | null;
   merged?: boolean;
+  title?: string;
+  body?: string | null;
+  user?: { login: string } | null;
+  head?: { ref: string };
+  base?: { ref: string };
+  created_at?: string;
+  updated_at?: string;
+  closed_at?: string | null;
+  merge_commit_sha?: string | null;
 };
+
+type RestComment = {
+  id: number;
+  body?: string | null;
+  path?: string | null;
+  line?: number | null;
+  original_line?: number | null;
+  in_reply_to_id?: number;
+};
+
+/** Open pull requests a bot looks at, and closed ones it reads, as on Azure DevOps. */
+const OPEN_MAX = 100;
+const CLOSED_MAX = 50;
+/** Pages of closed pull requests read per repository, newest changed first. */
+const CLOSED_PAGES = 3;
+
+/** A pull request's commits, as GraphQL gives the newest 100: versions are numbered from the first commit. */
+const COMMITS_MAX = 100;
+
+/** A commit of a pull request as a bot counts it: its version, and the bots' statuses on it when asked. */
+export type PrCommit = {
+  version: number;
+  sha: string;
+  committedAt: string;
+  statuses: {
+    context: string;
+    state: string;
+    description: string | null;
+    createdAt: string;
+  }[];
+};
+
+/**
+ * A pull request's commits, oldest first: the versions a bot can review. A commit's version is its place in the
+ * pull request (the first commit is 1), so every computer numbers them the same; a force push numbers the new
+ * commits again. With `statuses`, the newest status of each context on every commit too.
+ */
+export async function prCommits(
+  client: GitHubClient,
+  owner: string,
+  repo: string,
+  prId: number,
+  o: { statuses?: boolean } = {},
+): Promise<{ createdAt: string; baseSha: string | null; commits: PrCommit[] }> {
+  const status = o.statuses
+    ? 'status { contexts { context state description createdAt } }'
+    : '';
+  const data = await client.graphql<{
+    repository: {
+      pullRequest: {
+        createdAt: string;
+        baseRefOid: string | null;
+        commits: {
+          totalCount: number;
+          nodes: {
+            commit: {
+              oid: string;
+              committedDate: string;
+              status?: {
+                contexts: {
+                  context: string;
+                  state: string;
+                  description: string | null;
+                  createdAt: string;
+                }[];
+              } | null;
+            };
+          }[];
+        };
+      } | null;
+    } | null;
+  }>(
+    `query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $n) { createdAt baseRefOid commits(last: ${COMMITS_MAX}) { totalCount nodes { commit { oid committedDate ${status} } } } } } }`,
+    { owner, name: repo, n: prId },
+  );
+  const pr = data.repository?.pullRequest;
+  if (!pr)
+    throw new TrackerError(
+      'not-found',
+      `GitHub has no pull request ${owner}/${repo}#${prId}, or the token cannot see it.`,
+    );
+  const first = pr.commits.totalCount - pr.commits.nodes.length + 1;
+  return {
+    createdAt: pr.createdAt,
+    baseSha: pr.baseRefOid,
+    commits: pr.commits.nodes.map((n, i) => ({
+      version: first + i,
+      sha: n.commit.oid,
+      committedAt: n.commit.committedDate,
+      statuses: n.commit.status?.contexts ?? [],
+    })),
+  };
+}
 
 const WINDOW_MS = 50;
 const MAX_ALIASES = 20;
@@ -73,12 +176,74 @@ export function githubPulls(
     isDraft: p.draft === true,
   });
 
+  const restPath = (name: string) => repoPath({ place: name, name });
+  const botPr = (repo: string, p: RestPull): BotPr => ({
+    id: p.number,
+    repo,
+    repoId: repo,
+    keyRepo: repo,
+    title: p.title ?? '',
+    description: p.body ?? '',
+    author: p.user?.login ?? '',
+    source: p.head?.ref ?? '',
+    target: p.base?.ref ?? '',
+    isDraft: p.draft === true,
+    createdAt: p.created_at ?? '',
+    ...(p.state !== 'open' && p.closed_at ? { closedAt: p.closed_at } : {}),
+    // GitHub names the merge's commit, not the target's tip before it: the bots take its first parent then.
+    ...(p.merged_at
+      ? { merged: { commit: p.merge_commit_sha ?? null, onto: null } }
+      : {}),
+    url: p.html_url,
+  });
+  const botState = (p: RestPull): BotPrState => ({
+    pullRequestId: p.number,
+    status: statusOf(p),
+    isDraft: p.draft === true,
+  });
+  /** Whether `name` is one of the project's repositories: what a bot may read and write. */
+  const inProject = async (name: string) =>
+    (await scope.repos()).some((r) => r.toLowerCase() === name.toLowerCase());
+
   const findOpen = async (repo: RepoRef, branch: string) => {
     const found = await client.rest<RestPull[]>(
       'GET',
       `${repoPath(repo)}/pulls?head=${encodeURIComponent(`${owner}:${branch}`)}&state=open`,
     );
     return found[0] ? info(repo, found[0]) : null;
+  };
+
+  const create: PullsPart['create'] = async (repo, input) => {
+    let body = input.description;
+    if (input.item) {
+      const closes = `Closes ${owner}/${input.item.place}#${input.item.id}`;
+      if (!body.includes(closes)) body = body ? `${body}\n\n${closes}` : closes;
+    }
+    try {
+      const made = await client.rest<RestPull>(
+        'POST',
+        `${repoPath(repo)}/pulls`,
+        {
+          title: input.title,
+          head: input.source,
+          base: input.target,
+          body,
+          draft: input.isDraft ?? true,
+        },
+      );
+      return info(repo, made);
+    } catch (e) {
+      // A pull request for the branch exists already: that is the answer.
+      if (
+        e instanceof TrackerError &&
+        e.kind === 'conflict' &&
+        /already exists/i.test(e.message)
+      ) {
+        const open = await findOpen(repo, input.source).catch(() => null);
+        if (open) return open;
+      }
+      throw e;
+    }
   };
 
   // The last conflict value per pull request, for a `mergeable` GitHub has not worked out yet.
@@ -131,39 +296,7 @@ export function githubPulls(
 
   return {
     findOpen,
-    async create(repo, input) {
-      let body = input.description;
-      if (input.item) {
-        const closes = `Closes ${owner}/${input.item.place}#${input.item.id}`;
-        if (!body.includes(closes))
-          body = body ? `${body}\n\n${closes}` : closes;
-      }
-      try {
-        const made = await client.rest<RestPull>(
-          'POST',
-          `${repoPath(repo)}/pulls`,
-          {
-            title: input.title,
-            head: input.source,
-            base: input.target,
-            body,
-            draft: input.isDraft ?? true,
-          },
-        );
-        return info(repo, made);
-      } catch (e) {
-        // A pull request for the branch exists already: that is the answer.
-        if (
-          e instanceof TrackerError &&
-          e.kind === 'conflict' &&
-          /already exists/i.test(e.message)
-        ) {
-          const open = await findOpen(repo, input.source).catch(() => null);
-          if (open) return open;
-        }
-        throw e;
-      }
-    },
+    create,
     async state(repo, pull) {
       const p = await client.rest<RestPull>(
         'GET',
@@ -199,15 +332,195 @@ export function githubPulls(
       };
     },
     link,
-    get: notYet<PullsPart['get']>('Bots'),
-    open: notYet<PullsPart['open']>('Bots'),
-    closed: notYet<PullsPart['closed']>('Bots'),
-    forBot: notYet<PullsPart['forBot']>('Bots'),
-    createForBot: notYet<PullsPart['createForBot']>('Bots'),
-    versions: notYet<PullsPart['versions']>('Bots'),
-    workItems: notYet<PullsPart['workItems']>('Bots'),
-    threadTexts: notYet<PullsPart['threadTexts']>('Bots'),
-    addThread: notYet<PullsPart['addThread']>('Bots'),
+    async get(_place, repositoryId, id) {
+      return botState(
+        await client.rest<RestPull>(
+          'GET',
+          `${restPath(repositoryId)}/pulls/${id}`,
+        ),
+      );
+    },
+    async open() {
+      const all: BotPr[] = [];
+      for (const name of await scope.repos())
+        for (const p of await client.restAll<RestPull>(
+          `${restPath(name)}/pulls?state=open&sort=created&direction=desc&per_page=100`,
+          OPEN_MAX,
+        ))
+          if (p.draft !== true) all.push(botPr(name, p));
+      return all
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, OPEN_MAX);
+    },
+    async closed(_place, since) {
+      const from = Date.parse(since);
+      const all: BotPr[] = [];
+      for (const name of await scope.repos())
+        // Newest changed first: a pull request closed since `since` has changed since then too.
+        for (let page = 1; page <= CLOSED_PAGES; page++) {
+          const got = await client.rest<RestPull[]>(
+            'GET',
+            `${restPath(name)}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`,
+          );
+          for (const p of got)
+            if (p.closed_at && Date.parse(p.closed_at) >= from)
+              all.push(botPr(name, p));
+          const last = got.at(-1);
+          if (
+            got.length < 100 ||
+            !last ||
+            Date.parse(last.updated_at ?? '') < from
+          )
+            break;
+        }
+      return all
+        .sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? ''))
+        .slice(0, CLOSED_MAX);
+    },
+    async forBot(_place, prId, repo) {
+      if (repo === null || !(await inProject(repo))) return null;
+      try {
+        return botPr(
+          repo,
+          await client.rest<RestPull>('GET', `${restPath(repo)}/pulls/${prId}`),
+        );
+      } catch (e) {
+        if (e instanceof TrackerError && e.kind === 'not-found') return null;
+        throw e;
+      }
+    },
+    async createForBot(_place, repositoryId, input) {
+      const repo = { place: repositoryId, name: repositoryId };
+      const made = await create(repo, {
+        source: input.source,
+        target: input.target,
+        title: input.title,
+        description: input.description,
+        // A build's issue is numbered in the build's repository.
+        item:
+          input.workItemId === null
+            ? null
+            : { place: repositoryId, id: input.workItemId },
+        isDraft: input.isDraft,
+      });
+      return {
+        pullRequestId: made.id,
+        status: made.status,
+        isDraft: made.isDraft,
+      };
+    },
+    async versions(_place, repositoryId, prId): Promise<BotPrVersion[]> {
+      const { createdAt, baseSha, commits } = await prCommits(
+        client,
+        owner,
+        repositoryId,
+        prId,
+      );
+      return commits.map((c) => ({
+        id: c.version,
+        // GitHub keeps no push time: a commit made before the pull request was opened counts from its opening.
+        createdAt:
+          Date.parse(c.committedAt) > Date.parse(createdAt)
+            ? c.committedAt
+            : createdAt,
+        head: c.sha,
+        base: baseSha,
+      }));
+    },
+    async workItems(_place, repositoryId, prId) {
+      const data = await client.graphql<{
+        repository: {
+          pullRequest: {
+            closingIssuesReferences: {
+              nodes: {
+                number: number;
+                repository: { name: string; owner: { login: string } };
+              }[];
+            };
+          } | null;
+        } | null;
+      }>(
+        `query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $n) { closingIssuesReferences(first: 20) { nodes { number repository { name owner { login } } } } } } }`,
+        { owner, name: repositoryId, n: prId },
+      );
+      // Issues of other owners are no project's.
+      return (
+        data.repository?.pullRequest?.closingIssuesReferences.nodes ?? []
+      ).flatMap((i) =>
+        i.repository.owner.login.toLowerCase() === owner.toLowerCase()
+          ? [{ repo: i.repository.name, id: i.number }]
+          : [],
+      );
+    },
+    async threadTexts(_place, repositoryId, prId) {
+      const path = restPath(repositoryId);
+      const [review, issue] = await Promise.all([
+        client.restAll<RestComment>(`${path}/pulls/${prId}/comments`),
+        client.restAll<RestComment>(`${path}/issues/${prId}/comments`),
+      ]);
+      return [
+        // A reply is part of the thread its first comment starts.
+        ...review
+          .filter((c) => c.in_reply_to_id === undefined)
+          .map((c) => ({
+            id: c.id,
+            text: c.body ?? '',
+            file: c.path ?? null,
+            line: c.line ?? c.original_line ?? null,
+          })),
+        ...issue.map((c) => ({
+          id: c.id,
+          text: c.body ?? '',
+          file: null,
+          line: null,
+        })),
+      ];
+    },
+    // GitHub has no open or closed comments: `closed` says nothing there.
+    async addThread(_place, repositoryId, prId, thread) {
+      const path = restPath(repositoryId);
+      if (!thread.at) {
+        const made = await client.rest<{ id: number }>(
+          'POST',
+          `${path}/issues/${prId}/comments`,
+          { body: thread.content },
+        );
+        return made.id;
+      }
+      const at = thread.at;
+      const commit = (
+        await prCommits(client, owner, repositoryId, prId)
+      ).commits.find((c) => c.version === at.version);
+      if (!commit)
+        throw new TrackerError(
+          'not-found',
+          `Pull request ${prId} has no version ${at.version} any more.`,
+        );
+      const on = {
+        body: thread.content,
+        commit_id: commit.sha,
+        path: at.file.replace(/^\/+/, ''),
+      };
+      try {
+        return (
+          await client.rest<{ id: number }>(
+            'POST',
+            `${path}/pulls/${prId}/comments`,
+            { ...on, line: at.line, side: 'RIGHT' },
+          )
+        ).id;
+      } catch (e) {
+        if (!(e instanceof TrackerError && e.kind === 'conflict')) throw e;
+        // GitHub takes a line only where the diff shows it; the comment goes on the file instead.
+        return (
+          await client.rest<{ id: number }>(
+            'POST',
+            `${path}/pulls/${prId}/comments`,
+            { ...on, subject_type: 'file' },
+          )
+        ).id;
+      }
+    },
     active: notYet<PullsPart['active']>('Home', 'comes'),
   };
 }

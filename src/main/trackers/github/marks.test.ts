@@ -486,10 +486,10 @@ describe('githubMarks.markedItems', () => {
   });
 });
 
-describe('githubMarks pull request lock', () => {
-  it('comes later', async () => {
+describe('githubMarks ref marks', () => {
+  it('come later', async () => {
     const { marks } = make({});
-    await expect(marks.prMarks('S', 'web', 1, null)).rejects.toThrow(
+    await expect(marks.refsUnder('S', 'web', 'shellie/bots/')).rejects.toThrow(
       'Bots for GitHub projects come in a later release.',
     );
   });

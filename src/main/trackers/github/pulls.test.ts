@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeGithub, type FakeAnswer } from '../../test-helpers/fakeGithub';
 import { TrackerError } from '../TrackerError';
-import type { GitHubClient } from './GitHubClient';
+import { GitHubClient } from './GitHubClient';
 import type { GitHubScope } from './items';
 import { githubPulls } from './pulls';
 import type { GraphPull } from './pulse';
@@ -384,6 +385,342 @@ describe('githubPulls', () => {
       await expect(
         (pulls.versions as unknown as () => Promise<void>)(),
       ).rejects.toBeInstanceOf(TrackerError);
+    });
+  });
+});
+
+describe('githubPulls for bots', () => {
+  const pull = (
+    repoName: string,
+    number: number,
+    over: Record<string, unknown> = {},
+  ) => ({
+    number,
+    html_url: `https://github.com/acme/${repoName}/pull/${number}`,
+    state: 'open',
+    draft: false,
+    title: `PR ${number}`,
+    body: 'Body',
+    user: { login: 'ann' },
+    head: { ref: 'feature' },
+    base: { ref: 'main' },
+    created_at: '2026-12-16T10:00:00Z',
+    updated_at: '2026-12-16T11:00:00Z',
+    closed_at: null,
+    merged_at: null,
+    merge_commit_sha: null,
+    ...over,
+  });
+
+  function bots(
+    rest: Record<string, FakeAnswer>,
+    graphql?: (q: string, v: Record<string, unknown>) => FakeAnswer,
+  ) {
+    const gh = fakeGithub(rest, graphql);
+    const client = new GitHubClient(async () => 't', gh.fetch);
+    const pulls = githubPulls(
+      client,
+      { ...scope, repos: async () => ['web', 'api'] },
+      async () => 'me',
+    );
+    return { pulls, calls: gh.calls };
+  }
+
+  const commits = (totalCount: number, oids: string[]): FakeAnswer => ({
+    body: {
+      data: {
+        repository: {
+          pullRequest: {
+            createdAt: '2026-12-16T10:00:00Z',
+            baseRefOid: 'base0',
+            commits: {
+              totalCount,
+              nodes: oids.map((oid, i) => ({
+                commit: {
+                  oid,
+                  committedDate:
+                    i === 0
+                      ? '2026-12-01T00:00:00Z'
+                      : `2026-12-16T1${i}:00:00Z`,
+                },
+              })),
+            },
+          },
+        },
+      },
+    },
+  });
+
+  it('lists open pull requests of every repository, newest first, drafts left out', async () => {
+    const { pulls } = bots({
+      'GET /repos/acme/web/pulls': {
+        body: [
+          pull('web', 3, { created_at: '2026-12-16T12:00:00Z' }),
+          pull('web', 2, { draft: true }),
+        ],
+      },
+      'GET /repos/acme/api/pulls': { body: [pull('api', 3)] },
+    });
+    const open = await pulls.open('S');
+    expect(open.map((p) => `${p.keyRepo}#${p.id}`)).toEqual(['web#3', 'api#3']);
+    expect(open[1]).toEqual({
+      id: 3,
+      repo: 'api',
+      repoId: 'api',
+      keyRepo: 'api',
+      title: 'PR 3',
+      description: 'Body',
+      author: 'ann',
+      source: 'feature',
+      target: 'main',
+      isDraft: false,
+      createdAt: '2026-12-16T10:00:00Z',
+      url: 'https://github.com/acme/api/pull/3',
+    });
+  });
+
+  it('lists pull requests closed since a time, merged with their commit', async () => {
+    const { pulls, calls } = bots({
+      'GET /repos/acme/web/pulls': {
+        body: [
+          pull('web', 5, {
+            state: 'closed',
+            closed_at: '2026-12-16T09:00:00Z',
+            merged_at: '2026-12-16T09:00:00Z',
+            merge_commit_sha: 'm5',
+          }),
+          pull('web', 4, {
+            state: 'closed',
+            closed_at: '2026-12-15T12:00:00Z',
+          }),
+          // Changed since, closed before.
+          pull('web', 1, {
+            state: 'closed',
+            closed_at: '2026-12-01T00:00:00Z',
+          }),
+        ],
+      },
+      'GET /repos/acme/api/pulls': { body: [] },
+    });
+    const closed = await pulls.closed('S', '2026-12-15T00:00:00Z');
+    expect(closed.map((p) => [p.id, p.closedAt, p.merged ?? null])).toEqual([
+      [5, '2026-12-16T09:00:00Z', { commit: 'm5', onto: null }],
+      [4, '2026-12-15T12:00:00Z', null],
+    ]);
+    // A short page ends the reading.
+    expect(calls.map((c) => c.path)).toEqual([
+      '/repos/acme/web/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=1',
+      '/repos/acme/api/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=1',
+    ]);
+  });
+
+  it('reads one pull request in its repository, null when gone or outside the project', async () => {
+    const { pulls, calls } = bots({
+      'GET /repos/acme/web/pulls/3': { body: pull('web', 3) },
+    });
+    expect((await pulls.forBot('S', 3, 'web'))?.keyRepo).toBe('web');
+    expect(await pulls.forBot('S', 4, 'web')).toBe(null);
+    expect(await pulls.forBot('S', 3, null)).toBe(null);
+    expect(await pulls.forBot('S', 3, 'elsewhere')).toBe(null);
+    expect(calls.map((c) => c.path)).toEqual([
+      '/repos/acme/web/pulls/3',
+      '/repos/acme/web/pulls/4',
+    ]);
+    expect(await pulls.get('S', 'web', 3)).toEqual({
+      pullRequestId: 3,
+      status: 'active',
+      isDraft: false,
+    });
+  });
+
+  it('numbers the versions from the first commit', async () => {
+    const { pulls } = bots({}, () => commits(102, ['c3', 'c4']));
+    expect(await pulls.versions('S', 'web', 7)).toEqual([
+      // Made before the pull request was opened: counted from its opening.
+      { id: 101, createdAt: '2026-12-16T10:00:00Z', head: 'c3', base: 'base0' },
+      { id: 102, createdAt: '2026-12-16T11:00:00Z', head: 'c4', base: 'base0' },
+    ]);
+  });
+
+  it('gives the linked issues of the owner, with their repository', async () => {
+    const { pulls } = bots({}, (_q, v) => {
+      expect(v).toEqual({ owner: 'acme', name: 'web', n: 7 });
+      return {
+        body: {
+          data: {
+            repository: {
+              pullRequest: {
+                closingIssuesReferences: {
+                  nodes: [
+                    {
+                      number: 3,
+                      repository: { name: 'api', owner: { login: 'acme' } },
+                    },
+                    {
+                      number: 9,
+                      repository: { name: 'x', owner: { login: 'other' } },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      };
+    });
+    expect(await pulls.workItems('S', 'web', 7)).toEqual([
+      { repo: 'api', id: 3 },
+    ]);
+  });
+
+  it('reads review comments that start a thread and the conversation', async () => {
+    const { pulls } = bots({
+      'GET /repos/acme/web/pulls/7/comments': {
+        body: [
+          { id: 1, body: 'On a line', path: 'src/a.ts', line: 4 },
+          {
+            id: 2,
+            body: 'A reply',
+            path: 'src/a.ts',
+            line: 4,
+            in_reply_to_id: 1,
+          },
+          {
+            id: 3,
+            body: 'Outdated',
+            path: 'src/b.ts',
+            line: null,
+            original_line: 8,
+          },
+        ],
+      },
+      'GET /repos/acme/web/issues/7/comments': {
+        body: [{ id: 10, body: 'Summary' }],
+      },
+    });
+    expect(await pulls.threadTexts('S', 'web', 7)).toEqual([
+      { id: 1, text: 'On a line', file: 'src/a.ts', line: 4 },
+      { id: 3, text: 'Outdated', file: 'src/b.ts', line: 8 },
+      { id: 10, text: 'Summary', file: null, line: null },
+    ]);
+  });
+
+  it('comments on the pull request, and on a line of the version read', async () => {
+    const bodies: unknown[] = [];
+    let lineRefused = false;
+    const gh = fakeGithub(
+      {},
+      () => commits(3, ['c1', 'c2', 'c3']),
+      (method, path, body) => {
+        if (method !== 'POST') return undefined;
+        bodies.push({ path, body });
+        if (
+          path === '/repos/acme/web/pulls/7/comments' &&
+          (body as { line?: number }).line === 99
+        ) {
+          lineRefused = true;
+          return {
+            status: 422,
+            body: {
+              message: 'Validation Failed',
+              errors: [{ message: 'line must be part of the diff' }],
+            },
+          };
+        }
+        return { status: 201, body: { id: bodies.length } };
+      },
+    );
+    const pulls = githubPulls(
+      new GitHubClient(async () => 't', gh.fetch),
+      { ...scope, repos: async () => ['web'] },
+      async () => 'me',
+    );
+    expect(
+      await pulls.addThread('S', 'web', 7, { content: 'Hi', closed: true }),
+    ).toBe(1);
+    expect(
+      await pulls.addThread('S', 'web', 7, {
+        content: 'Here',
+        closed: false,
+        at: { file: '/src/a.ts', line: 4, version: 2 },
+      }),
+    ).toBe(2);
+    await pulls.addThread('S', 'web', 7, {
+      content: 'Off the diff',
+      closed: false,
+      at: { file: 'src/a.ts', line: 99, version: 2 },
+    });
+    expect(lineRefused).toBe(true);
+    expect(bodies).toEqual([
+      { path: '/repos/acme/web/issues/7/comments', body: { body: 'Hi' } },
+      {
+        path: '/repos/acme/web/pulls/7/comments',
+        body: {
+          body: 'Here',
+          commit_id: 'c2',
+          path: 'src/a.ts',
+          line: 4,
+          side: 'RIGHT',
+        },
+      },
+      {
+        path: '/repos/acme/web/pulls/7/comments',
+        body: {
+          body: 'Off the diff',
+          commit_id: 'c2',
+          path: 'src/a.ts',
+          line: 99,
+          side: 'RIGHT',
+        },
+      },
+      {
+        path: '/repos/acme/web/pulls/7/comments',
+        body: {
+          body: 'Off the diff',
+          commit_id: 'c2',
+          path: 'src/a.ts',
+          subject_type: 'file',
+        },
+      },
+    ]);
+    await expect(
+      pulls.addThread('S', 'web', 7, {
+        content: 'Gone',
+        closed: false,
+        at: { file: 'a', line: 1, version: 9 },
+      }),
+    ).rejects.toThrow('Pull request 7 has no version 9 any more.');
+  });
+
+  it('opens a draft pull request that closes the issue', async () => {
+    let sent: unknown;
+    const gh = fakeGithub({}, undefined, (method, path, body) => {
+      if (method === 'POST' && path === '/repos/acme/web/pulls') {
+        sent = body;
+        return { status: 201, body: pull('web', 12, { draft: true }) };
+      }
+      return undefined;
+    });
+    const pulls = githubPulls(
+      new GitHubClient(async () => 't', gh.fetch),
+      scope,
+      async () => 'me',
+    );
+    expect(
+      await pulls.createForBot('S', 'web', {
+        source: 'shellie/fix',
+        target: 'main',
+        title: 'Fix',
+        description: 'Why',
+        workItemId: 4,
+      }),
+    ).toEqual({ pullRequestId: 12, status: 'active', isDraft: true });
+    expect(sent).toEqual({
+      title: 'Fix',
+      head: 'shellie/fix',
+      base: 'main',
+      body: 'Why\n\nCloses acme/web#4',
+      draft: true,
     });
   });
 });

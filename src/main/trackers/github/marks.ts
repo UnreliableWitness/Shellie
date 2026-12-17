@@ -16,6 +16,7 @@ import {
   type GitHubScope,
 } from './items';
 import { notYet } from './notYet';
+import { githubPrLock } from './prLock';
 
 /** How many items a bot looks at in one go, as on Azure DevOps. */
 const BOT_LOOK = 20;
@@ -32,7 +33,7 @@ const repoPath = (owner: string, repo: string) =>
 /**
  * The marks part for GitHub. Item marks are labels named as the Azure DevOps tags; candidates and stale claims come
  * from GitHub search across the project's repositories, with the filters the Azure DevOps queries use. The pull
- * request lock and the ref marks come later.
+ * request lock is refs and commit statuses (`prLock.ts`); the ref marks come later.
  */
 export function githubMarks(
   client: GitHubClient,
@@ -216,11 +217,7 @@ export function githubMarks(
       });
     },
 
-    prMarks: notYet<MarksPart['prMarks']>('Bots'),
-    prClaim: notYet<MarksPart['prClaim']>('Bots'),
-    prRelease: notYet<MarksPart['prRelease']>('Bots'),
-    prMark: notYet<MarksPart['prMark']>('Bots'),
-    prForgive: notYet<MarksPart['prForgive']>('Bots'),
+    ...githubPrLock(client, owner),
     createRef: notYet<MarksPart['createRef']>('Bots'),
     deleteRef: notYet<MarksPart['deleteRef']>('Bots'),
     refsUnder: notYet<MarksPart['refsUnder']>('Bots'),
