@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { TrackerError } from '../TrackerError';
+import { TrackerError, TrackerRateLimited } from '../TrackerError';
 import type { GitHubClient } from './GitHubClient';
 import type { GitHubScope } from './items';
 import { githubRepos } from './repos';
@@ -96,7 +96,36 @@ describe('githubRepos', () => {
     );
   });
 
-  it('memberIds is empty', async () => {
-    expect(await setup().repos.memberIds('')).toEqual([]);
+  it('memberIds is the collaborators of every project repository, once each', async () => {
+    const { client, repos } = setup({ repos: async () => ['web', 'api'] });
+    client.restAll
+      .mockResolvedValueOnce([{ login: 'ann' }, { login: 'bo' }])
+      .mockResolvedValueOnce([{ login: 'bo' }, { login: 'cy' }]);
+    expect(await repos.memberIds('')).toEqual(['ann', 'bo', 'cy']);
+    expect(client.restAll.mock.calls).toEqual([
+      ['/repos/Acme/web/collaborators'],
+      ['/repos/Acme/api/collaborators'],
+    ]);
+  });
+
+  it('memberIds says why nobody counts as team when GitHub refuses the list', async () => {
+    const { client, repos } = setup({ repos: async () => ['web'] });
+    client.restAll.mockRejectedValueOnce(
+      new TrackerError(
+        'http',
+        'Must have push access to view repository collaborators.',
+        403,
+      ),
+    );
+    await expect(repos.memberIds('')).rejects.toThrow(
+      'GitHub did not list the repository’s collaborators, so nobody counts as team.',
+    );
+    // Another failure, a request limit included, keeps its own meaning.
+    const limited = new TrackerRateLimited(
+      'GitHub’s request limit is reached.',
+      403,
+    );
+    client.restAll.mockRejectedValueOnce(limited);
+    await expect(repos.memberIds('')).rejects.toBe(limited);
   });
 });

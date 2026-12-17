@@ -262,6 +262,58 @@ describe('GitHubClient', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  describe('download', () => {
+    it('follows a redirect without the token, without following it blind', async () => {
+      const { client, fetchImpl } = make(
+        {
+          status: 302,
+          headers: { location: 'https://logs.example/job/5?sig=x' },
+        },
+        { raw: 'line 1\nline 2' },
+      );
+      expect(await client.download('/repos/a/b/actions/jobs/5/logs')).toBe(
+        'line 1\nline 2',
+      );
+      const [first, second] = fetchImpl.mock.calls;
+      expect(first[1]?.redirect).toBe('manual');
+      expect(first[1]?.headers).toMatchObject({ Authorization: 'Bearer tok' });
+      expect(second[0]).toBe('https://logs.example/job/5?sig=x');
+      expect(second[1]?.headers).not.toHaveProperty('Authorization');
+    });
+
+    it('gives a text answered at once', async () => {
+      const { client } = make({ raw: 'plain' });
+      expect(await client.download('/x')).toBe('plain');
+    });
+
+    it('maps a failure as rest does, and refuses a redirect that is not https', async () => {
+      expect(
+        (await fails(make({ status: 404, body: {} }).client.download('/x')))
+          .kind,
+      ).toBe('not-found');
+      expect(
+        (
+          await fails(
+            make({
+              status: 302,
+              headers: { location: 'http://x.example/' },
+            }).client.download('/x'),
+          )
+        ).kind,
+      ).toBe('http');
+      expect(
+        (
+          await fails(
+            make(
+              { status: 302, headers: { location: 'https://x.example/' } },
+              { status: 410, raw: 'gone' },
+            ).client.download('/x'),
+          )
+        ).status,
+      ).toBe(410);
+    });
+  });
+
   it('does not add per_page when the path has one', async () => {
     const { client, fetchImpl } = make({ body: [] });
     await client.restAll('/x?per_page=30');

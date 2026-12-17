@@ -15,8 +15,13 @@ import {
   searchTime,
   type GitHubScope,
 } from './items';
-import { notYet } from './notYet';
 import { githubPrLock } from './prLock';
+import {
+  createTaggedRef,
+  deleteRefAt,
+  refsStartingWith,
+  taggerOf,
+} from './refs';
 
 /** How many items a bot looks at in one go, as on Azure DevOps. */
 const BOT_LOOK = 20;
@@ -33,13 +38,18 @@ const repoPath = (owner: string, repo: string) =>
 /**
  * The marks part for GitHub. Item marks are labels named as the Azure DevOps tags; candidates and stale claims come
  * from GitHub search across the project's repositories, with the filters the Azure DevOps queries use. The pull
- * request lock is refs and commit statuses (`prLock.ts`); the ref marks come later.
+ * request lock is refs and commit statuses (`prLock.ts`). Ref marks (failed builds, merged pull requests) are refs at
+ * a tag object on the commit, whose tagger is who made the mark (`refs.ts`). `who` is the signed-in login.
  */
 export function githubMarks(
   client: GitHubClient,
   scope: Pick<GitHubScope, 'owner' | 'repos'>,
+  who: () => Promise<string> = async () =>
+    (await client.rest<{ login: string }>('GET', '/user')).login,
 ): MarksPart {
   const { owner } = scope;
+  const full = (name: string) =>
+    name.startsWith('refs/') ? name : `refs/${name}`;
   const untouched = (t: { done: string; claim: string; failed: string }) =>
     [t.done, t.claim, t.failed].map((x) => `-label:${labelTerm(x)}`);
   const noTags =
@@ -218,9 +228,66 @@ export function githubMarks(
     },
 
     ...githubPrLock(client, owner),
-    createRef: notYet<MarksPart['createRef']>('Bots'),
-    deleteRef: notYet<MarksPart['deleteRef']>('Bots'),
-    refsUnder: notYet<MarksPart['refsUnder']>('Bots'),
-    refsWithCreator: notYet<MarksPart['refsWithCreator']>('Bots'),
+
+    /** Of several computers at once, one makes it: GitHub's ref create is atomic. */
+    async createRef(_place, repositoryId, name, commit) {
+      const made = await createTaggedRef(client, owner, repositoryId, {
+        ref: full(name),
+        commit,
+        who: await who(),
+        message: 'A Shellie bot’s mark.',
+      });
+      return made !== null;
+    },
+
+    /**
+     * While the ref still marks `commit` (its tag's commit, or the commit itself for a ref made without a tag), and
+     * still at the tag that was read: a mark made again since is left alone.
+     */
+    async deleteRef(_place, repositoryId, name, commit) {
+      const ref = full(name);
+      const [now] = (
+        await refsStartingWith(client, owner, repositoryId, ref)
+      ).filter((r) => r.ref === ref);
+      if (!now) return false;
+      let marks = now.sha;
+      if (now.type === 'tag') {
+        const tag = await client
+          .rest<{ object?: { sha?: string } }>(
+            'GET',
+            `${repoPath(owner, repositoryId)}/git/tags/${encodeURIComponent(now.sha)}`,
+          )
+          .catch((e: unknown) => {
+            if (e instanceof TrackerError && e.kind === 'not-found')
+              return null;
+            throw e;
+          });
+        marks = tag?.object?.sha ?? '';
+      }
+      if (marks !== commit) return false;
+      return deleteRefAt(client, owner, repositoryId, ref, now.sha);
+    },
+
+    async refsUnder(_place, repositoryId, prefix) {
+      return (await refsStartingWith(client, owner, repositoryId, prefix)).map(
+        (r) => r.ref.replace(/^refs\//, ''),
+      );
+    },
+
+    /** Who made each is its tag's tagger; a ref at a bare commit names nobody. */
+    async refsWithCreator(_place, repositoryId, prefix) {
+      const refs = await refsStartingWith(client, owner, repositoryId, prefix);
+      const out: { name: string; creator: string | null }[] = [];
+      for (const r of refs)
+        out.push({
+          name: r.ref.replace(/^refs\//, ''),
+          creator:
+            r.type === 'tag'
+              ? ((await taggerOf(client, owner, repositoryId, r.sha))?.name ??
+                null)
+              : null,
+        });
+      return out;
+    },
   };
 }

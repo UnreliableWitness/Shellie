@@ -1,5 +1,5 @@
 import type { ReposPart } from '../Tracker';
-import { TrackerError } from '../TrackerError';
+import { TrackerError, TrackerRateLimited } from '../TrackerError';
 import { notYet } from './notYet';
 import type { GitHubClient } from './GitHubClient';
 import type { GitHubScope } from './items';
@@ -58,7 +58,36 @@ export function githubRepos(
         defaultBranch: r.default_branch ?? null,
       }));
     },
-    memberIds: async () => [],
+    /**
+     * The team is the collaborators of the project's repositories, by login. Listing them needs push access: without
+     * it GitHub refuses, and nobody counts as team (the fixer then leaves every pull request's build alone).
+     */
+    async memberIds() {
+      const logins = new Set<string>();
+      for (const repo of await scope.repos()) {
+        let people: { login: string }[];
+        try {
+          people = await client.restAll<{ login: string }>(
+            `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/collaborators`,
+          );
+        } catch (e) {
+          if (
+            e instanceof TrackerError &&
+            !(e instanceof TrackerRateLimited) &&
+            e.kind === 'http' &&
+            e.status === 403
+          )
+            throw new TrackerError(
+              'http',
+              'GitHub did not list the repository’s collaborators, so nobody counts as team.',
+              403,
+            );
+          throw e;
+        }
+        for (const p of people) logins.add(p.login);
+      }
+      return [...logins];
+    },
     myId: notYet<ReposPart['myId']>('Home', 'comes'),
     myTeams: notYet<ReposPart['myTeams']>('Home', 'comes'),
   };

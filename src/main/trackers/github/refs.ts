@@ -10,7 +10,8 @@ import type { GitHubClient } from './GitHubClient';
 /** Where the bots' tags say they come from: no real address. */
 export const BOT_TAGGER_EMAIL = 'bot@shellie.invalid';
 
-export type GitRef = { ref: string; sha: string };
+/** A ref and the object it points at: `type` is `tag` for a tag object, `commit` for a commit. */
+export type GitRef = { ref: string; sha: string; type: string };
 
 const repoPath = (owner: string, repo: string) =>
   `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
@@ -62,10 +63,15 @@ export async function refsStartingWith(
   repo: string,
   prefix: string,
 ): Promise<GitRef[]> {
-  const found = await client.restAll<{ ref: string; object: { sha: string } }>(
-    `${repoPath(owner, repo)}/git/matching-refs/${refPath(prefix)}`,
-  );
-  return found.map((r) => ({ ref: r.ref, sha: r.object.sha }));
+  const found = await client.restAll<{
+    ref: string;
+    object: { sha: string; type: string };
+  }>(`${repoPath(owner, repo)}/git/matching-refs/${refPath(prefix)}`);
+  return found.map((r) => ({
+    ref: r.ref,
+    sha: r.object.sha,
+    type: r.object.type,
+  }));
 }
 
 /** Who made a tag object and when; null when GitHub has no such tag. */

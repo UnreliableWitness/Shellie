@@ -487,10 +487,177 @@ describe('githubMarks.markedItems', () => {
 });
 
 describe('githubMarks ref marks', () => {
-  it('come later', async () => {
-    const { marks } = make({});
-    await expect(marks.refsUnder('S', 'web', 'shellie/bots/')).rejects.toThrow(
-      'Bots for GitHub projects come in a later release.',
+  /** A repository's refs and tags as GitHub keeps them, shared by every computer that asks. */
+  function repository() {
+    const refs = new Map<string, { sha: string; type: string }>();
+    const tags = new Map<string, { commit: string; tagger: string }>();
+    let made = 0;
+    const route = (
+      method: string,
+      path: string,
+      body: unknown,
+    ): FakeAnswer | undefined => {
+      const b = body as Record<string, unknown>;
+      const p = path.split('?')[0];
+      if (method === 'POST' && p === '/repos/acme/web/git/tags') {
+        const sha = `tag${++made}`;
+        tags.set(sha, {
+          commit: String(b.object),
+          tagger: (b.tagger as { name: string }).name,
+        });
+        return { status: 201, body: { sha } };
+      }
+      if (method === 'POST' && p === '/repos/acme/web/git/refs') {
+        const ref = String(b.ref);
+        if (refs.has(ref))
+          return {
+            status: 422,
+            body: { message: 'Reference already exists' },
+          };
+        refs.set(ref, { sha: String(b.sha), type: 'tag' });
+        return { status: 201, body: { ref } };
+      }
+      const matching = /^\/repos\/acme\/web\/git\/matching-refs\/(.+)$/.exec(p);
+      if (method === 'GET' && matching)
+        return {
+          body: [...refs]
+            .filter(([r]) => r.startsWith(`refs/${matching[1]}`))
+            .map(([ref, o]) => ({ ref, object: o })),
+        };
+      const tag = /^\/repos\/acme\/web\/git\/tags\/(.+)$/.exec(p);
+      if (method === 'GET' && tag) {
+        const t = tags.get(tag[1]);
+        return t
+          ? {
+              body: {
+                object: { sha: t.commit, type: 'commit' },
+                tagger: { name: t.tagger, date: '2026-12-17T09:00:00Z' },
+              },
+            }
+          : { status: 404, body: { message: 'Not Found' } };
+      }
+      const one = /^\/repos\/acme\/web\/git\/refs?\/(.+)$/.exec(p);
+      if (one && (method === 'GET' || method === 'DELETE')) {
+        const ref = `refs/${one[1]}`;
+        const o = refs.get(ref);
+        if (!o) return { status: 404, body: { message: 'Not Found' } };
+        if (method === 'DELETE') {
+          refs.delete(ref);
+          return { status: 204 };
+        }
+        return { body: { ref, object: o } };
+      }
+      return undefined;
+    };
+    const computer = (login: string) => {
+      const gh = fakeGithub({}, undefined, route);
+      const client = new GitHubClient(async () => 't', gh.fetch);
+      return {
+        marks: githubMarks(
+          client,
+          { owner: 'acme', repos: async () => ['web'] },
+          async () => login,
+        ),
+        calls: gh.calls,
+      };
+    };
+    return { refs, tags, route, computer };
+  }
+
+  const MARK = 'refs/shellie/bots/ci-fixer/build-1003';
+
+  it('makes a mark once at a tag naming who made it: of two computers at once, one makes it', async () => {
+    const repo = repository();
+    const a = repo.computer('ann');
+    const b = repo.computer('bo');
+    const got = await Promise.all([
+      a.marks.createRef('S', 'web', MARK, 'c0ffee'),
+      b.marks.createRef('S', 'web', MARK, 'c0ffee'),
+    ]);
+    expect(got.filter(Boolean)).toHaveLength(1);
+    const winner = got[0] ? 'ann' : 'bo';
+    expect(await a.marks.refsWithCreator('S', 'web', 'shellie/bots/')).toEqual([
+      { name: 'shellie/bots/ci-fixer/build-1003', creator: winner },
+    ]);
+    // The tag points at the build's commit.
+    const tagSha = repo.refs.get(MARK)?.sha ?? '';
+    expect(repo.tags.get(tagSha)?.commit).toBe('c0ffee');
+    expect(await a.marks.createRef('S', 'web', MARK, 'c0ffee')).toBe(false);
+  });
+
+  it('lists the refs under a prefix without refs/, the prefix with or without it', async () => {
+    const repo = repository();
+    const { marks, calls } = repo.computer('ann');
+    await marks.createRef('S', 'web', MARK, 'c0ffee');
+    await marks.createRef(
+      'S',
+      'web',
+      'refs/shellie/bots/ci-fixer/build-10031',
+      'c0ffee',
     );
+    await marks.createRef(
+      'S',
+      'web',
+      'refs/shellie/bots/wiki-keeper/pr-8',
+      'beef',
+    );
+    expect(
+      await marks.refsUnder('S', 'web', 'shellie/bots/ci-fixer/build-'),
+    ).toEqual([
+      'shellie/bots/ci-fixer/build-1003',
+      'shellie/bots/ci-fixer/build-10031',
+    ]);
+    expect(calls.at(-1)?.path).toBe(
+      '/repos/acme/web/git/matching-refs/shellie/bots/ci-fixer/build-?per_page=100',
+    );
+    expect(
+      await marks.refsUnder('S', 'web', 'refs/shellie/bots/wiki-keeper/'),
+    ).toEqual(['shellie/bots/wiki-keeper/pr-8']);
+  });
+
+  it('deletes a mark only while its tag is on the commit it was made for', async () => {
+    const repo = repository();
+    const { marks } = repo.computer('ann');
+    await marks.createRef('S', 'web', MARK, 'c0ffee');
+    // Another build's mark that starts the same is not this one.
+    await marks.createRef(
+      'S',
+      'web',
+      'refs/shellie/bots/ci-fixer/build-10031',
+      'beef',
+    );
+    expect(await marks.deleteRef('S', 'web', MARK, 'beef')).toBe(false);
+    expect(repo.refs.has(MARK)).toBe(true);
+    expect(await marks.deleteRef('S', 'web', MARK, 'c0ffee')).toBe(true);
+    expect(repo.refs.has(MARK)).toBe(false);
+    expect(repo.refs.has('refs/shellie/bots/ci-fixer/build-10031')).toBe(true);
+    expect(await marks.deleteRef('S', 'web', MARK, 'c0ffee')).toBe(false);
+  });
+
+  it('a ref at a bare commit names nobody, and is deleted when it is that commit', async () => {
+    const repo = repository();
+    repo.refs.set(MARK, { sha: 'c0ffee', type: 'commit' });
+    const { marks } = repo.computer('ann');
+    expect(await marks.refsWithCreator('S', 'web', 'shellie/bots/')).toEqual([
+      { name: 'shellie/bots/ci-fixer/build-1003', creator: null },
+    ]);
+    expect(await marks.deleteRef('S', 'web', MARK, 'c0ffee')).toBe(true);
+  });
+
+  it('names the signed-in login when no one is given', async () => {
+    const repo = repository();
+    const gh = fakeGithub(
+      { 'GET /user': { body: { login: 'dries' } } },
+      undefined,
+      repo.route,
+    );
+    const marks = githubMarks(new GitHubClient(async () => 't', gh.fetch), {
+      owner: 'acme',
+      repos: async () => ['web'],
+    });
+    expect(await marks.createRef('S', 'web', MARK, 'c0ffee')).toBe(true);
+    expect([...repo.tags.values()]).toEqual([
+      { commit: 'c0ffee', tagger: 'dries' },
+    ]);
   });
 });
