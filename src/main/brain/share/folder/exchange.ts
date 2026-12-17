@@ -144,8 +144,11 @@ function batches(items: string[], limit: number): string[][] {
   return out;
 }
 
-/** What is on disk where the move writes: `dirty` when a person's file is in the way, `aside` the ignored ones. */
-type Look = { dirty: boolean; aside: string[] };
+/**
+ * What is on disk where the move writes: `dirty` when a person's file is in the way, `aside` the ignored ones, `same`
+ * the ignored ones that already hold what the line brings and stay.
+ */
+type Look = { dirty: boolean; aside: string[]; same: string[] };
 
 /** Whether git takes `A.md` and `a.md` as one file in this repo. */
 async function ignoresCase(b: FolderBrain): Promise<boolean> {
@@ -182,7 +185,7 @@ async function look(b: FolderBrain, from: string, to: string): Promise<Look> {
       '--',
     ]),
   );
-  if (!changed.length) return { dirty: false, aside: [] };
+  if (!changed.length) return { dirty: false, aside: [], same: [] };
   const caseless = await ignoresCase(b);
   const fold = caseless ? (p: string) => p.toLowerCase() : (p: string) => p;
   const targets = changed.map(fold);
@@ -224,11 +227,12 @@ async function look(b: FolderBrain, from: string, to: string): Promise<Look> {
       (c) => c === p || c.startsWith(`${p}/`) || p.startsWith(`${c}/`),
     );
   });
-  if (hits.some((h) => !h.ignored)) return { dirty: true, aside: [] };
+  if (hits.some((h) => !h.ignored)) return { dirty: true, aside: [], same: [] };
   const aside: string[] = [];
+  const same: string[] = [];
   for (const h of hits)
-    if (!(await sameAsLine(b, h.path, to))) aside.push(h.path);
-  return { dirty: false, aside };
+    ((await sameAsLine(b, h.path, to)) ? same : aside).push(h.path);
+  return { dirty: false, aside, same };
 }
 
 /** Whether the file at `rel` holds exactly what `line` has at that path. */
@@ -336,6 +340,62 @@ async function headBefore(
 }
 
 /**
+ * After a reset to `line` that failed, HEAD and the index are still `from`, but git may have written some of the
+ * line's files. The look found every path the line changes clean (or `same`, an ignored file that stays), so a path
+ * that now holds exactly the line's text, or is gone where the line deletes it, was written by git: it goes back to
+ * `from`. A path that holds anything else is the person's and stays.
+ */
+async function undoHalfMove(
+  b: FolderBrain,
+  from: string,
+  line: string,
+  same: string[],
+): Promise<void> {
+  const fields = nulSplit(
+    await b.git.run(b.dir, [
+      'diff',
+      '--name-status',
+      '-z',
+      '--no-renames',
+      from,
+      line,
+      '--',
+    ]),
+  );
+  const back: string[] = [];
+  const added: string[] = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const [status, rel] = [fields[i], fields[i + 1]];
+    if (same.includes(rel)) continue;
+    if (status === 'D') {
+      const st = await fs.lstat(path.join(b.dir, rel)).catch(() => null);
+      if (!st) back.push(rel);
+    } else if (await sameAsLine(b, rel, line))
+      (status === 'A' ? added : back).push(rel);
+  }
+  for (const batch of batches(back, STATUS_BATCH))
+    await b.git.run(b.dir, [
+      'checkout',
+      '-q',
+      from,
+      '--',
+      ...batch.map((p) => `:(literal)${p}`),
+    ]);
+  for (const rel of added) {
+    await fs.rm(path.join(b.dir, rel), { force: true });
+    // the folders git made for it, while empty
+    for (let d = path.dirname(rel); d !== '.'; d = path.dirname(d))
+      if (
+        !(await fs.rmdir(path.join(b.dir, d)).then(
+          () => true,
+          () => false,
+        ))
+      )
+        break;
+  }
+}
+
+/**
  * Moves HEAD from `from` to `line`: 'dirty' when a person's file is in the way, 'again' when HEAD is no longer
  * `from` (a commit made meanwhile, which is never dropped). Any other failure throws, with the files put back.
  */
@@ -360,6 +420,10 @@ async function move(
       },
     });
   } catch (e) {
+    // git may have written part of the line before it failed: that goes, or the brain looks dirty for ever
+    await undoHalfMove(b, from, line, seen.same).catch((r: unknown) =>
+      console.error('[brain] a half move could not be undone', errorText(r)),
+    );
     await putBack(aside).catch(() => undefined);
     // a file saved since the look above: refused for it, so it is the person's
     if (e instanceof GitError && (await look(b, from, line)).dirty)

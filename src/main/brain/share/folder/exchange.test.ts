@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GitClient } from '../../../services/GitClient';
+import { GitClient, GitError } from '../../../services/GitClient';
 import { MERGE_MESSAGE } from '../../brainCommits';
 import {
   headsOf,
@@ -707,6 +707,82 @@ describe('uncommitted files', () => {
       }),
     ).rejects.toThrow('disk on fire');
   });
+});
+
+describe('a move that fails half-way', () => {
+  /** A's brain with `locked/y.md` and `wiki/gone.md`; B's line changes both, x.md, and adds wiki/new.md. */
+  async function halfWay() {
+    const a = await starter();
+    await write(a, 'locked/y.md', 'y0\n');
+    await git.run(a.dir, ['add', '--', 'locked/y.md']);
+    await commit(a, 'wiki/gone.md', 'gone\n');
+    await sync(a);
+    const b = await joiner('b');
+    await write(b, 'locked/y.md', 'y1\n');
+    await write(b, 'wiki/new.md', 'new\n');
+    await fs.rm(path.join(b.dir, 'wiki/gone.md'));
+    await git.run(b.dir, ['add', '-A']);
+    await commit(b, 'wiki/x.md', 'from b\n');
+    await sync(b);
+    return a;
+  }
+  // a folder git cannot write in makes the reset fail after it wrote other files; Windows has no such folder
+  const locked = (a: FolderBrain, mode: number) =>
+    fs.chmod(path.join(a.dir, 'locked'), mode);
+
+  it.skipIf(process.platform === 'win32')(
+    "puts back what it wrote, throws git's error, and the next sync moves",
+    async () => {
+      const a = await halfWay();
+      const before = await head(a.dir);
+      await locked(a, 0o555);
+      try {
+        await expect(sync(a)).rejects.toBeInstanceOf(GitError);
+        expect(await head(a.dir)).toBe(before);
+        expect(await read(a, 'wiki/x.md')).toBe('x0\n');
+        expect(await read(a, 'wiki/gone.md')).toBe('gone\n');
+        expect(await read(a, 'wiki/new.md')).toBeNull();
+        expect(await read(a, 'locked/y.md')).toBe('y0\n');
+        expect(await git.run(a.dir, ['status', '--porcelain'])).toBe('');
+      } finally {
+        await locked(a, 0o755);
+      }
+      expect(await sync(a)).toMatchObject({ outcome: 'ok', moved: true });
+      expect(await read(a, 'wiki/x.md')).toBe('from b\n');
+      expect(await read(a, 'locked/y.md')).toBe('y1\n');
+      expect(await read(a, 'wiki/gone.md')).toBeNull();
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    "leaves a person's file it did not write, and says dirty",
+    async () => {
+      const a = await halfWay();
+      await locked(a, 0o555);
+      const saving: FolderBrain = {
+        ...a,
+        git: {
+          run: async (cwd, args, o) => {
+            try {
+              return await git.run(cwd, args, o);
+            } catch (e) {
+              // the person saves over a page the failed reset wrote
+              if (isKeep(args)) await write(a, 'wiki/x.md', 'mine\n');
+              throw e;
+            }
+          },
+        },
+      };
+      try {
+        expect((await syncWith(saving)).outcome).toBe('dirty');
+        expect(await read(a, 'wiki/x.md')).toBe('mine\n');
+        expect(await read(a, 'wiki/gone.md')).toBe('gone\n');
+        expect(await read(a, 'wiki/new.md')).toBeNull();
+      } finally {
+        await locked(a, 0o755);
+      }
+    },
+  );
 });
 
 describe('history', () => {
