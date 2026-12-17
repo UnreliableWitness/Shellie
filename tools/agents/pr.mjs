@@ -323,7 +323,8 @@ export async function runDecide({
     }
     // the verification carries over only the poller's own updates with main (prState.updatedFrom), never over a
     // commit that is merely shaped like one; it names the commit that was really verified, which the silent-merge
-    // timer runs for. The copy keeps only what the decision reads.
+    // timer runs for. The copy keeps only what the decision reads. Each update carries once: the heads it used are
+    // dropped from updatedFrom in the same write.
     if (!prState.verify?.[sha] && Object.keys(prState.verify ?? {}).length) {
       const carried = await carriedVerification(
         gh,
@@ -347,6 +348,9 @@ export async function runDecide({
               carriedFrom: from,
             },
           },
+          updatedFrom: (prState.updatedFrom ?? []).filter(
+            (s) => !carried.used.includes(s),
+          ),
         };
         await savePr(
           `**Agent PR status:** the verification of \`${from.slice(0, 7)}\` carries over \`${sha.slice(0, 7)}\` (only merges of main since).`,
@@ -386,15 +390,17 @@ export async function runDecide({
       .map((c) => ({ id: c.id, at: c.at, author: c.user.login, body: c.body }));
     const behindMain = ((await gh.compare('main', sha))?.behind_by ?? 0) > 0;
     // a trusted comment after the timer started, or a head commit by a person: no merge on the timer, ever. Only
-    // checked once a timer exists; before that, decidePr refuses a timer that a trusted comment came after
+    // checked once the verifier touched the PR (a result, a run mark or a timer): a PR it never saw gets no timer
+    // noise. Before a timer exists, decidePr refuses a timer that a trusted comment came after.
+    const touched =
+      Object.keys(prState.verify ?? {}).length > 0 ||
+      !!prState.verifyRunning ||
+      !!prState.timer;
+    const headAuthorIsHuman = touched && byHuman(await gh.getCommit(sha), bot);
     if (
-      prState.timer &&
+      touched &&
       !prState.timerOff &&
-      ownerStepped({
-        timer: prState.timer,
-        trustedComments,
-        headAuthorIsHuman: byHuman(await gh.getCommit(sha), bot),
-      })
+      ownerStepped({ timer: prState.timer, trustedComments, headAuthorIsHuman })
     ) {
       prState = { ...prState, timerOff: 'owner' };
       await savePr(
@@ -415,6 +421,7 @@ export async function runDecide({
       lines: countChangedLines(numstat),
       behindMain,
       ownerChangesRequested,
+      headAuthorIsHuman,
       now,
     });
     summary(
@@ -554,6 +561,9 @@ export async function runDecide({
         lastSeenAt: now.toISOString(),
         lastFixSha: sha,
         lastFixAt: now.toISOString(),
+        // the fixer's machine runs PR code and can push a commit shaped like GitHub's merge of main on top of an
+        // update the poller made: after a fix, only a new update by the poller carries a verification
+        updatedFrom: [],
       };
       await savePr(
         `**Agent PR status:** fix round ${prState.fixRounds} of ${config.maxFixRounds} running.`,

@@ -36,11 +36,12 @@ Nothing had merged since 2026-12-09. Three green, reviewed agent PRs (#494, #495
 - The verify job runs the PR head with `node_modules` installed from `main`. A branch parked for long can run with newer dependencies than its own lock file.
 - A forged usage-limit claim from the verify machine pauses the agents for an hour without counting an attempt. The fixer has the same weakness.
 - The review (not the verification) still carries over any commit shaped like GitHub's merge of `main`.
+- A person's commit that came and went before the verifier first touched the PR (no result, no running verification, no timer) is not remembered, so a later bot commit can still start a timer. That commit was part of the head the verifier then reviewed and verified.
 
 ## Open before `verifier: live`
 
-The last review of this change left three points. None can merge anything in `shadow`. Close them before the switch.
+The last review of this change left three points. None can merge anything in `shadow`. Two are closed by `docs/changes/2026-12-17-verifier-before-live.md`:
 
-- **A forged merge of `main` can still carry a `pass`.** A verification carries over a merge-shaped commit whose first parent is a head the poller asked GitHub to update. The fixer's machine runs PR code, and it could push such a commit itself after the poller's update, with any content. If CI is green on it, the PR merges as "verified". Fix: forget the recorded heads (`updatedFrom`) when a fix task is handed out, and check that the merge's second parent is on `main`.
-- **A person's commit made before the dated comment is not remembered.** The timer is switched off when a person's commit is the head while a timer exists. If the first `unsure` arrives on a person's commit, one dated "Merges by itself on" comment is posted and the next poll switches the timer off, without correcting that comment. If the person's commit was the head only before any timer existed, nothing is recorded, and a later bot commit can start a timer. Fix: give the decision the head's author, so no date is promised and the timer is off from the start.
+- **A forged merge of `main` carrying a `pass`: closed.** Handing out a fix task forgets the recorded heads (`updatedFrom`). Each step of a carry needs its second parent on `main` (GitHub's compare API), and each recorded update carries once.
+- **A person's commit made before the dated comment: closed.** The decision gets the head's author, so no date is promised and nothing merges on the timer while a person's commit is the head. The poller records a person's head commit as soon as the verifier has touched the PR, not only once a timer exists.
 - **Read the first shadow verdicts.** Nothing has run for real.
