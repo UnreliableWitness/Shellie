@@ -87,7 +87,7 @@ describe('settle hooks', () => {
     );
     expect(
       await hooks().promptFor(settle({ status: 'running', conflict: 'gone' })),
-    ).toBeNull();
+    ).toEqual({ skip: 'Nothing to re-evaluate' });
     expect(
       await hooks().promptFor(brainJob({ kind: 'capture' })),
     ).toBeUndefined();
