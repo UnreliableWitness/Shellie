@@ -1,0 +1,193 @@
+import { TrackerError } from '../TrackerError';
+
+const API = 'https://api.github.com';
+const TIMEOUT_MS = 15_000;
+
+type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+
+interface GraphqlError {
+  type?: string;
+  message?: string;
+}
+
+/** A small GitHub API client over fetch: REST, paging and GraphQL, errors as TrackerError. */
+export class GitHubClient {
+  private lastScopes: string[] | null = null;
+
+  constructor(
+    private readonly token: () => Promise<string>,
+    private readonly fetchImpl: typeof fetch = fetch,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** Scopes of the token, from the last answer's `x-oauth-scopes`; null when GitHub sent none. */
+  scopes(): string[] | null {
+    return this.lastScopes;
+  }
+
+  async rest<T>(method: Method, path: string, body?: unknown): Promise<T> {
+    const res = await this.send(`${API}${path}`, method, body);
+    return (await this.parse(res)) as T;
+  }
+
+  async restAll<T>(path: string, max = 1000): Promise<T[]> {
+    const out: T[] = [];
+    let url: string | null =
+      `${API}${path}${path.includes('?') ? '&' : '?'}per_page=100`;
+    while (url && out.length < max) {
+      const res = await this.send(url, 'GET');
+      const page = await this.parse(res);
+      if (Array.isArray(page)) out.push(...(page as T[]));
+      url = nextLink(res.headers.get('link'));
+    }
+    return out.slice(0, max);
+  }
+
+  async graphql<T>(
+    query: string,
+    variables?: Record<string, unknown>,
+  ): Promise<T> {
+    const res = await this.send(`${API}/graphql`, 'POST', { query, variables });
+    const json = (await this.parse(res)) as
+      | { data?: T; errors?: GraphqlError[] }
+      | undefined;
+    const errors = json?.errors;
+    if (errors && errors.length > 0) throw graphqlError(errors[0]);
+    return json?.data as T;
+  }
+
+  private async send(
+    url: string,
+    method: Method,
+    body?: unknown,
+  ): Promise<Response> {
+    const token = await this.token();
+    let res: Response;
+    try {
+      res = await this.fetchImpl(url, {
+        method,
+        // A GitHub that does not answer must not hang a screen.
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'User-Agent': 'Shellie',
+          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+    } catch {
+      throw new TrackerError(
+        'unreachable',
+        'Could not reach GitHub. Check your connection and try again.',
+      );
+    }
+    const scopes = res.headers.get('x-oauth-scopes');
+    this.lastScopes =
+      scopes === null
+        ? null
+        : scopes
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+    return res;
+  }
+
+  /** The parsed JSON body, or undefined when there is none; throws a TrackerError on a failed status. */
+  private async parse(res: Response): Promise<unknown> {
+    const text = await res.text().catch(() => '');
+    let json: unknown;
+    if (text) {
+      try {
+        json = JSON.parse(text);
+      } catch {
+        json = undefined;
+      }
+    }
+    if (!res.ok) throw this.httpError(res, json);
+    return json;
+  }
+
+  private httpError(res: Response, json: unknown): TrackerError {
+    const { status } = res;
+    const given = (json as { message?: unknown } | undefined)?.message;
+    const message =
+      typeof given === 'string' && given
+        ? given
+        : `GitHub answered ${status}. Try again.`;
+    if (status === 401)
+      return new TrackerError(
+        'unauthorized',
+        'GitHub rejected the token. Sign in again.',
+        status,
+      );
+    if (status === 403 || status === 429) {
+      const sso = res.headers.get('x-github-sso');
+      if (sso !== null) {
+        const url = /url=(\S+?)(?:[;,]|$)/.exec(sso)?.[1];
+        return new TrackerError(
+          'unauthorized',
+          url
+            ? `Authorise this token for the organization: ${url}`
+            : "Authorise this token for the organization in GitHub's token settings.",
+          status,
+        );
+      }
+      const retryAfter = res.headers.get('retry-after');
+      if (
+        res.headers.get('x-ratelimit-remaining') === '0' ||
+        retryAfter !== null ||
+        status === 429
+      ) {
+        return new TrackerError(
+          'http',
+          `GitHub's request limit is reached. Try again at ${this.resumeTime(res.headers)}.`,
+          status,
+        );
+      }
+      return new TrackerError('http', message, status);
+    }
+    if (status === 404) return new TrackerError('not-found', message, status);
+    if (status === 409 || status === 422)
+      return new TrackerError('conflict', message, status);
+    return new TrackerError('http', message, status);
+  }
+
+  private resumeTime(headers: Headers): string {
+    const retryAfter = Number(headers.get('retry-after'));
+    const reset = Number(headers.get('x-ratelimit-reset'));
+    let at = this.now() + 60_000;
+    if (headers.get('retry-after') !== null && Number.isFinite(retryAfter)) {
+      at = this.now() + retryAfter * 1000;
+    } else if (
+      headers.get('x-ratelimit-reset') !== null &&
+      Number.isFinite(reset)
+    ) {
+      at = reset * 1000;
+    }
+    return new Date(at).toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+}
+
+function nextLink(header: string | null): string | null {
+  if (!header) return null;
+  for (const part of header.split(',')) {
+    const m = /<([^>]+)>\s*;\s*rel="next"/.exec(part);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+function graphqlError(e: GraphqlError): TrackerError {
+  const message = e.message || 'GitHub could not answer that request.';
+  if (e.type === 'NOT_FOUND') return new TrackerError('not-found', message);
+  if (e.type === 'INSUFFICIENT_SCOPES')
+    return new TrackerError('unauthorized', message);
+  if (e.type === 'FORBIDDEN' && /saml/i.test(message))
+    return new TrackerError('unauthorized', message);
+  return new TrackerError('http', message);
+}
