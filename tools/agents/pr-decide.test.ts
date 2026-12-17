@@ -5,6 +5,7 @@ import {
   decidePr,
   dependabotUpdateType,
   mainState,
+  ownerStepped,
   prBookkeeping,
 } from './pr-decide.mjs';
 
@@ -45,7 +46,11 @@ const input = (
   config: parseConfig(''),
   ownerApproved: false,
   trustedComments: [] as { id: number; author: string; body: string }[],
-  paths: { denied: [] as string[], ownerOnly: [] as string[] },
+  paths: {
+    denied: [] as string[],
+    ownerOnly: [] as string[],
+    ownerOnlyTests: [] as string[],
+  },
   lines: 40,
   behindMain: false,
   ownerChangesRequested: false,
@@ -624,5 +629,493 @@ describe('decidePr: dependency changes by agents', () => {
       action: 'awaits-owner',
       reasons: ['touches package-lock.json'],
     });
+  });
+});
+
+describe('decidePr: the verifier and the silent-merge timer', () => {
+  const highRisk = { labels: labels('agent-pr', 'kind:bug', 'risk:high') };
+  const now = new Date('2026-10-26T12:00:00Z');
+  const hoursAgo = (h: number) =>
+    new Date(now.getTime() - h * 3600000).toISOString();
+  const withVerifier = (
+    verifier: string,
+    prState: Record<string, unknown> = {},
+    over: Record<string, unknown> = {},
+    pr: Record<string, unknown> = highRisk,
+  ) =>
+    decidePr(
+      input(
+        { config: { ...parseConfig(''), verifier }, ...over },
+        pr,
+        prState,
+      ) as never,
+    );
+  const result = (verdict: string, more: Record<string, unknown> = {}) => ({
+    verify: {
+      [sha]: { verdict, at: hoursAgo(50), summary: 's', items: [], ...more },
+    },
+  });
+  const unsure = result('unsure', { question: 'Does the splash still close?' });
+  const told = (reasons: string) => ({
+    awaitsOwnerSha: sha,
+    awaitsOwnerReasons: reasons,
+  });
+  const timer = (h: number, forSha = sha) => ({
+    timer: { forSha, startedAt: hoursAgo(h) },
+  });
+
+  describe('sending a held PR to the verifier', () => {
+    it('verifies a green, reviewed, high-risk PR without a result, in shadow and in live', () => {
+      expect(withVerifier('shadow')).toEqual({
+        action: 'verify',
+        reasons: ['high risk'],
+      });
+      expect(withVerifier('live')).toEqual({
+        action: 'verify',
+        reasons: ['high risk'],
+      });
+      expect(withVerifier('live', {}, { lines: 401 })).toEqual({
+        action: 'verify',
+        reasons: ['high risk', '401 changed lines'],
+      });
+    });
+    it('verifies a PR held only for an owner-only test file', () => {
+      expect(
+        withVerifier(
+          'live',
+          {},
+          {
+            paths: {
+              denied: [],
+              ownerOnly: ['tools/agents/pr.test.ts'],
+              ownerOnlyTests: ['tools/agents/pr.test.ts'],
+            },
+          },
+          {},
+        ),
+      ).toEqual({
+        action: 'verify',
+        reasons: ['touches tools/agents/pr.test.ts'],
+      });
+    });
+    it('never verifies a PR that touches a non-test owner-only file', () => {
+      expect(
+        withVerifier(
+          'live',
+          {},
+          {
+            paths: {
+              denied: [],
+              ownerOnly: ['package.json', 'tools/agents/pr.test.ts'],
+              ownerOnlyTests: ['tools/agents/pr.test.ts'],
+            },
+          },
+        ),
+      ).toEqual({
+        action: 'awaits-owner',
+        reasons: [
+          'high risk',
+          'touches tools/agents/pr.test.ts',
+          'touches package.json',
+        ],
+      });
+      // even with a pass on record: such a PR never merges without the owner
+      expect(
+        withVerifier('live', result('pass'), {
+          paths: {
+            denied: [],
+            ownerOnly: ['package.json'],
+            ownerOnlyTests: [],
+          },
+        }).action,
+      ).toBe('awaits-owner');
+    });
+    it('never verifies when the verifier is off or unknown', () => {
+      expect(withVerifier('off')).toEqual({
+        action: 'awaits-owner',
+        reasons: ['high risk'],
+      });
+      expect(withVerifier('yes').action).toBe('awaits-owner');
+      expect(decidePr(input({}, highRisk) as never).action).toBe(
+        'awaits-owner',
+      );
+    });
+    it('never verifies while CI is pending or the review is missing', () => {
+      expect(
+        withVerifier('live', {}, { checks: { state: 'pending', failed: [] } }),
+      ).toMatchObject({ action: 'wait', reason: 'ci-pending' });
+      expect(withVerifier('live', { reviews: {} })).toMatchObject({
+        action: 'wait',
+        reason: 'review-pending',
+      });
+    });
+    it('never verifies a PR on hold or with the owner’s Request changes; asks the owner instead', () => {
+      expect(
+        withVerifier(
+          'live',
+          {},
+          {},
+          {
+            labels: labels(
+              'agent-pr',
+              'kind:bug',
+              'risk:high',
+              'agent:hold-merge',
+            ),
+          },
+        ),
+      ).toEqual({
+        action: 'awaits-owner',
+        reasons: ['agent:hold-merge', 'high risk'],
+      });
+      expect(withVerifier('live', {}, { ownerChangesRequested: true })).toEqual(
+        {
+          action: 'awaits-owner',
+          reasons: ['the owner requested changes', 'high risk'],
+        },
+      );
+    });
+    it('waits while a verification of this commit runs, and verifies again after 3 hours', () => {
+      expect(
+        withVerifier('live', { verifyRunning: { sha, at: hoursAgo(1) } }),
+      ).toEqual({ action: 'wait', reason: 'verify-running' });
+      expect(
+        withVerifier('live', { verifyRunning: { sha, at: hoursAgo(3.5) } })
+          .action,
+      ).toBe('verify');
+      expect(
+        withVerifier('live', {
+          verifyRunning: { sha: 'old', at: hoursAgo(1) },
+        }).action,
+      ).toBe('verify');
+    });
+    it('verifies a PR the owner was already told about before the verifier existed (Review Focus 1)', () => {
+      expect(withVerifier('shadow', told('high risk')).action).toBe('verify');
+    });
+    it('does not verify what the owner approved', () => {
+      expect(withVerifier('live', {}, { ownerApproved: true })).toMatchObject({
+        action: 'merge',
+        reason: 'owner approved',
+      });
+    });
+  });
+
+  describe('a pass', () => {
+    it('only tells the owner in shadow, without a timer', () => {
+      const d = withVerifier('shadow', result('pass'));
+      expect(d).toEqual({ action: 'awaits-owner', reasons: ['high risk'] });
+      expect(d).not.toHaveProperty('timerHours');
+    });
+    it('merges in live as verified, once up to date and with a green main', () => {
+      expect(withVerifier('live', result('pass'))).toEqual({
+        action: 'merge',
+        reason: 'verified',
+      });
+      expect(
+        withVerifier('live', result('pass'), { behindMain: true }).action,
+      ).toBe('update-branch');
+      expect(
+        withVerifier('live', result('pass'), { mainGreen: false }),
+      ).toMatchObject({ action: 'wait', reason: 'main-not-green' });
+    });
+    it('never merges past hold-merge, a red main or implement mode', () => {
+      expect(
+        withVerifier(
+          'live',
+          result('pass'),
+          {},
+          {
+            labels: labels(
+              'agent-pr',
+              'kind:bug',
+              'risk:high',
+              'agent:hold-merge',
+            ),
+          },
+        ),
+      ).toEqual({ action: 'awaits-owner', reasons: ['agent:hold-merge'] });
+      expect(
+        withVerifier('live', result('pass'), { mode: 'implement' }),
+      ).toEqual({
+        action: 'awaits-owner',
+        reasons: ['implement mode: nothing merges by itself'],
+      });
+    });
+  });
+
+  describe('a fail', () => {
+    const failing = result('fail', {
+      items: [finding, { ...finding, severity: 'minor', problem: 'nit' }],
+    });
+    it('sends its blocking findings to the fixer in live', () => {
+      const d = withVerifier('live', failing);
+      expect(d).toMatchObject({ action: 'fix', reason: 'needs a fix' });
+      expect(d.fixInput?.findings).toEqual([finding]);
+    });
+    it('adds the blocking findings to the review’s', () => {
+      const other = { ...finding, file: 'src/b.ts' };
+      const d = withVerifier('live', {
+        ...failing,
+        reviews: { [sha]: { verdict: 'changes', items: [other] } },
+      });
+      expect(d.fixInput?.findings).toEqual([other, finding]);
+    });
+    it('goes through the fix guards: retry after an hour, give up after the last round', () => {
+      expect(withVerifier('live', { ...failing, fixRounds: 3 })).toEqual({
+        action: 'give-up',
+        reason: 'fix rounds used up',
+      });
+      expect(
+        withVerifier('live', {
+          ...failing,
+          fixRounds: 1,
+          lastFixSha: sha,
+          lastFixAt: hoursAgo(0.5),
+        }),
+      ).toMatchObject({ action: 'wait', reason: 'fix-retry-later' });
+    });
+    it('asks the owner in live when it lists no blocking finding, without a timer', () => {
+      const d = withVerifier(
+        'live',
+        result('fail', { items: [{ ...finding, severity: 'minor' }] }),
+      );
+      expect(d).toEqual({
+        action: 'awaits-owner',
+        reasons: ['high risk', 'the verification failed without findings'],
+      });
+      expect(d).not.toHaveProperty('timerHours');
+    });
+    it('never reaches the fixer or merges in shadow', () => {
+      expect(withVerifier('shadow', failing)).toEqual({
+        action: 'awaits-owner',
+        reasons: ['high risk'],
+      });
+    });
+  });
+
+  describe('an unsure result and the silent-merge timer', () => {
+    it('asks the owner with the timer and the question, again until the timer is on record', () => {
+      const expected = {
+        action: 'awaits-owner',
+        reasons: ['high risk'],
+        timerHours: 48,
+        question: 'Does the splash still close?',
+      };
+      expect(withVerifier('live', unsure)).toEqual(expected);
+      expect(withVerifier('live', { ...unsure, ...told('high risk') })).toEqual(
+        expected,
+      );
+    });
+    it('waits while the timer runs', () => {
+      expect(
+        withVerifier('live', { ...unsure, ...told('high risk'), ...timer(47) }),
+      ).toEqual({ action: 'wait', reason: 'owner-told' });
+    });
+    it('merges after 48 silent hours, once up to date and with a green main (Review Focus 3)', () => {
+      expect(withVerifier('live', { ...unsure, ...timer(49) })).toEqual({
+        action: 'merge',
+        reason: 'owner silent for 48 h',
+      });
+      expect(withVerifier('live', { ...unsure, ...timer(48) }).action).toBe(
+        'merge',
+      );
+      expect(
+        withVerifier('live', { ...unsure, ...timer(49) }, { behindMain: true })
+          .action,
+      ).toBe('update-branch');
+      expect(
+        withVerifier('live', { ...unsure, ...timer(49) }, { mainGreen: false }),
+      ).toMatchObject({ action: 'wait', reason: 'main-not-green' });
+    });
+    it('uses the configured hours', () => {
+      expect(
+        withVerifier(
+          'live',
+          { ...unsure, ...timer(13) },
+          {
+            config: {
+              ...parseConfig(''),
+              verifier: 'live',
+              silentMergeHours: 12,
+            },
+          },
+        ),
+      ).toEqual({ action: 'merge', reason: 'owner silent for 12 h' });
+    });
+    it('never merges on the timer when it was switched off, is set to 0, or ran for another commit', () => {
+      const notMerged = (d: { action: string }) =>
+        expect(['awaits-owner', 'wait']).toContain(d.action);
+      const failedOff = withVerifier('live', {
+        ...unsure,
+        ...timer(49),
+        timerOff: 'failed',
+      });
+      expect(failedOff).toEqual({
+        action: 'awaits-owner',
+        reasons: ['high risk'],
+        question: 'Does the splash still close?',
+      });
+      notMerged(
+        withVerifier('live', { ...unsure, ...timer(49), timerOff: 'owner' }),
+      );
+      notMerged(
+        withVerifier('live', {
+          ...unsure,
+          ...timer(49),
+          ...told('high risk'),
+          timerOff: 'owner',
+        }),
+      );
+      const zero = withVerifier(
+        'live',
+        { ...unsure, ...timer(49) },
+        {
+          config: { ...parseConfig(''), verifier: 'live', silentMergeHours: 0 },
+        },
+      );
+      notMerged(zero);
+      expect(zero).not.toHaveProperty('timerHours');
+      const other = withVerifier('live', {
+        ...unsure,
+        ...timer(49, 'other'),
+        ...told('high risk'),
+      });
+      expect(other).toMatchObject({ action: 'awaits-owner', timerHours: 48 });
+    });
+    it('never merges on the timer when an earlier commit failed verification', () => {
+      const d = withVerifier('live', {
+        ...unsure,
+        verify: {
+          old: { verdict: 'fail', at: hoursAgo(60), summary: 's', items: [] },
+          ...unsure.verify,
+        },
+        ...timer(49),
+      });
+      expect(d.action).toBe('awaits-owner');
+      expect(d).not.toHaveProperty('timerHours');
+    });
+    it('never merges on the timer once a trusted comment came after its start', () => {
+      expect(
+        withVerifier(
+          'live',
+          { ...unsure, ...timer(49), lastSeenAt: hoursAgo(10) },
+          {
+            trustedComments: [
+              {
+                id: 1,
+                at: hoursAgo(20),
+                author: 'UnreliableWitness',
+                body: 'looking',
+              },
+            ],
+          },
+        ).action,
+      ).toBe('awaits-owner');
+    });
+    it('counts an unparsable start as not run out', () => {
+      expect(
+        withVerifier('live', {
+          ...unsure,
+          timer: { forSha: sha, startedAt: 'soon' },
+        }).action,
+      ).toBe('awaits-owner');
+    });
+    it('merges on the timer of the commit a carried result was verified on', () => {
+      expect(
+        withVerifier('live', {
+          verify: { [sha]: { ...unsure.verify[sha], carriedFrom: 'abc' } },
+          ...timer(49, 'abc'),
+        }),
+      ).toEqual({ action: 'merge', reason: 'owner silent for 48 h' });
+    });
+    it('carries no timer in shadow', () => {
+      const d = withVerifier('shadow', { ...unsure, ...timer(49) });
+      expect(d).toEqual({ action: 'awaits-owner', reasons: ['high risk'] });
+    });
+    it('never merges on the timer past hold-merge or Request changes', () => {
+      expect(
+        withVerifier(
+          'live',
+          { ...unsure, ...timer(49) },
+          { ownerChangesRequested: true },
+        ).action,
+      ).toBe('awaits-owner');
+      expect(
+        withVerifier(
+          'live',
+          { ...unsure, ...timer(49) },
+          {},
+          {
+            labels: labels(
+              'agent-pr',
+              'kind:bug',
+              'risk:high',
+              'agent:hold-merge',
+            ),
+          },
+        ).action,
+      ).toBe('awaits-owner');
+    });
+  });
+});
+
+describe('ownerStepped', () => {
+  const timer = { forSha: sha, startedAt: '2026-10-26T10:00:00Z' };
+  const comment = (at: string) => ({
+    id: 1,
+    at,
+    author: 'UnreliableWitness',
+    body: 'hm',
+  });
+  it('is true for a trusted comment after the start or a human head commit', () => {
+    expect(
+      ownerStepped({
+        timer,
+        trustedComments: [comment('2026-10-26T09:00:00Z')],
+        headAuthorIsHuman: false,
+      }),
+    ).toBe(false);
+    expect(
+      ownerStepped({
+        timer,
+        trustedComments: [comment('2026-10-26T11:00:00Z')],
+        headAuthorIsHuman: false,
+      }),
+    ).toBe(true);
+    expect(
+      ownerStepped({
+        timer: undefined,
+        trustedComments: [comment('2026-10-26T11:00:00Z')],
+        headAuthorIsHuman: false,
+      }),
+    ).toBe(false);
+    expect(
+      ownerStepped({ timer, trustedComments: [], headAuthorIsHuman: true }),
+    ).toBe(true);
+  });
+  it('compares times, not text, and counts a date that does not parse as stepped in', () => {
+    // our own start carries milliseconds, GitHub's comment times do not
+    const ours = { forSha: sha, startedAt: '2026-10-26T10:00:00.500Z' };
+    expect(
+      ownerStepped({
+        timer: ours,
+        trustedComments: [comment('2026-10-26T10:00:00Z')],
+        headAuthorIsHuman: false,
+      }),
+    ).toBe(false);
+    expect(
+      ownerStepped({
+        timer,
+        trustedComments: [comment('later')],
+        headAuthorIsHuman: false,
+      }),
+    ).toBe(true);
+    expect(
+      ownerStepped({
+        timer: { forSha: sha, startedAt: 'soon' },
+        trustedComments: [comment('2026-10-26T09:00:00Z')],
+        headAuthorIsHuman: false,
+      }),
+    ).toBe(true);
   });
 });

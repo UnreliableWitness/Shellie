@@ -3,11 +3,15 @@
 /**
  * @param {{ pr: any, prState: any, checks: { state: 'pending' | 'green' | 'red', failed: string[] }, mainGreen: boolean,
  *   mode: string, config: any, ownerApproved: boolean, trustedComments: { id: number, at: string, author: string, body: string }[],
- *   paths: { denied: string[], ownerOnly: string[] }, lines: number, behindMain: boolean,
+ *   paths: { denied: string[], ownerOnly: string[], ownerOnlyTests?: string[] }, lines: number, behindMain: boolean,
  *   ownerChangesRequested: boolean, now: Date }} o
  *   behindMain: main has commits the PR lacks (GitHub reports `behind` only under strict branch protection)
- * @returns {{ action: 'wait' | 'rerun' | 'fix' | 'give-up' | 'update-branch' | 'merge' | 'awaits-owner', reason?: string,
- *   reasons?: string[], fixInput?: { ciFailures: string[], findings: any[], comments: any[], conflict: boolean } }}
+ *   paths.ownerOnlyTests: the test files among paths.ownerOnly (a verification may clear those); missing = none
+ * @returns {{ action: 'wait' | 'rerun' | 'fix' | 'give-up' | 'update-branch' | 'merge' | 'awaits-owner' | 'verify',
+ *   reason?: string, reasons?: string[], timerHours?: number, question?: string,
+ *   fixInput?: { ciFailures: string[], findings: any[], comments: any[], conflict: boolean } }}
+ *   verify: hand the head to the verifier, `reasons` are what it is held for; awaits-owner: `timerHours` is set
+ *   exactly when the silent-merge timer can run, `question` is the verifier's
  */
 export function decidePr({
   pr,
@@ -39,11 +43,25 @@ export function decidePr({
   if (!conflict && checks.state === 'pending') return wait('ci-pending');
   if (!conflict && !review) return wait('review-pending');
 
+  // anything but 'shadow' or 'live' is off; only 'live' lets a verdict merge or reach the fixer
+  const verifier = ['shadow', 'live'].includes(config.verifier)
+    ? config.verifier
+    : 'off';
+  const v = prState.verify?.[sha];
+
   const fresh = trustedComments.filter(
     (c) => !prState.lastSeenAt || c.at > prState.lastSeenAt,
   );
   const ciFailures = checks.state === 'red' ? checks.failed : [];
-  const findings = review?.verdict === 'changes' ? (review.items ?? []) : [];
+  const findings = [
+    ...(review?.verdict === 'changes' ? (review.items ?? []) : []),
+    // a failed verification's blocking findings go to the fixer like the review's (live only)
+    ...(verifier === 'live' && v?.verdict === 'fail'
+      ? (v.items ?? []).filter((f) =>
+          ['critical', 'important'].includes(f?.severity),
+        )
+      : []),
+  ];
   if (conflict || ciFailures.length || findings.length || fresh.length) {
     // only red CI: re-run the failed jobs once for this commit before spending a fix round (flaky tests)
     if (
@@ -78,14 +96,75 @@ export function decidePr({
   if (review?.verdict === 'error') reasons.push('the agent review failed');
   if (has('agent:hold-merge')) reasons.push('agent:hold-merge');
   if (paths.denied.length) reasons.push(`touches ${paths.denied.join(', ')}`);
-  const ownerOnly = [];
+  // what a verification can clear, and what only the owner ever clears (non-test owner-only files)
+  const ownerOnlyTests = paths.ownerOnlyTests ?? [];
+  const clearable = [];
   // features merge like bugs and chores when low risk (the owner's call, 2026-10-26)
-  if (label('risk:') !== 'low') ownerOnly.push('high risk');
+  if (label('risk:') !== 'low') clearable.push('high risk');
   if (lines > config.autoMergeMaxLines)
-    ownerOnly.push(`${lines} changed lines`);
-  for (const f of paths.ownerOnly) ownerOnly.push(`touches ${f}`);
+    clearable.push(`${lines} changed lines`);
+  for (const f of ownerOnlyTests) clearable.push(`touches ${f}`);
+  const always = paths.ownerOnly
+    .filter((f) => !ownerOnlyTests.includes(f))
+    .map((f) => `touches ${f}`);
+
+  let mergeReason = ownerApproved ? 'owner approved' : 'meets the merge rule';
+  /** @type {number | undefined} */
+  let timerHours;
+  /** @type {string | undefined} */
+  let question;
   // the owner's approval covers what only the owner may merge, never a red main, a hold or a failed review
-  if (!ownerApproved) reasons.push(...ownerOnly);
+  if (ownerApproved) {
+    // nothing added
+  } else if (always.length) {
+    // never verified, never timed
+    reasons.push(...clearable, ...always);
+  } else if (clearable.length) {
+    if (verifier === 'off') reasons.push(...clearable);
+    else if (!v) {
+      if (!reasons.length) {
+        const running = prState.verifyRunning;
+        if (
+          running?.sha === sha &&
+          now.getTime() - Date.parse(running.at ?? '') < VERIFY_RUNNING_MS
+        )
+          return wait('verify-running');
+        return { action: 'verify', reasons: clearable };
+      }
+      reasons.push(...clearable);
+    } else if (verifier === 'shadow') reasons.push(...clearable);
+    else if (v.verdict === 'pass') mergeReason = 'verified';
+    else if (v.verdict === 'fail')
+      // a fail with blocking findings never gets here: the fix branch above took it
+      reasons.push(...clearable, 'the verification failed without findings');
+    else if (v.verdict === 'unsure') {
+      const hours = Number(config.silentMergeHours);
+      const timer = prState.timer;
+      // a PR that ever failed verification, or where the owner stepped in, never merges on the timer
+      const everFailed = Object.values(prState.verify ?? {}).some(
+        (r) => r?.verdict === 'fail',
+      );
+      const timerCan =
+        hours > 0 &&
+        !prState.timerOff &&
+        !everFailed &&
+        !ownerStepped({ timer, trustedComments, headAuthorIsHuman: false });
+      const verifiedSha = v.carriedFrom ?? sha;
+      // an unparsable startedAt gives NaN, and NaN >= x is false: not run out
+      const ranOut =
+        timerCan &&
+        timer?.forSha === verifiedSha &&
+        now.getTime() - Date.parse(timer.startedAt ?? '') >= hours * 3600000;
+      if (ranOut) mergeReason = `owner silent for ${hours} h`;
+      else {
+        reasons.push(...clearable);
+        if (timerCan) timerHours = hours;
+        if (v.question) question = v.question;
+      }
+    }
+    // an unknown verdict merges nothing
+    else reasons.push(...clearable);
+  }
   if (mode !== 'full' && !reasons.length)
     reasons.push('implement mode: nothing merges by itself');
 
@@ -94,17 +173,43 @@ export function decidePr({
     return { action: 'update-branch', reason: 'behind main' };
   // main red or its CI still running is not the owner's call: wait for it
   if (!reasons.length && !mainGreen) return wait('main-not-green');
-  if (!reasons.length)
-    return {
-      action: 'merge',
-      reason: ownerApproved ? 'owner approved' : 'meets the merge rule',
-    };
+  if (!reasons.length) return { action: 'merge', reason: mergeReason };
   if (
     prState.awaitsOwnerSha === sha &&
-    prState.awaitsOwnerReasons === reasons.join('; ')
+    prState.awaitsOwnerReasons === reasons.join('; ') &&
+    // with a timer, the owner is told again until the dated comment for the verified commit is on record
+    (timerHours === undefined ||
+      prState.timer?.forSha === (v?.carriedFrom ?? sha))
   )
     return wait('owner-told');
-  return { action: 'awaits-owner', reasons };
+  return {
+    action: 'awaits-owner',
+    reasons,
+    ...(timerHours !== undefined && { timerHours }),
+    ...(question !== undefined && { question }),
+  };
+}
+
+/** A verify task handed out this long ago without a result is handed out again. */
+const VERIFY_RUNNING_MS = 3 * 60 * 60000;
+
+/**
+ * Whether the owner stepped in since the silent-merge timer started: a trusted comment after its start, or a
+ * head commit by a human. Either switches the timer off for good.
+ * @param {{ timer?: { forSha: string, startedAt: string }, trustedComments: { at: string }[],
+ *   headAuthorIsHuman: boolean }} o
+ * @returns {boolean}
+ */
+export function ownerStepped({ timer, trustedComments, headAuthorIsHuman }) {
+  if (headAuthorIsHuman) return true;
+  if (!timer) return false;
+  // by time, not by text (GitHub's and our timestamps differ in format); a date that does not parse counts as
+  // stepped in, so a bad date can only stop the timer, never let it run
+  const start = Date.parse(timer.startedAt);
+  return trustedComments.some((c) => {
+    const at = Date.parse(c.at);
+    return Number.isNaN(start) || Number.isNaN(at) || at > start;
+  });
 }
 
 /** @param {{ state: string, merged_at: string | null, merge_commit_sha?: string }} pr */
