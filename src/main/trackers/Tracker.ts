@@ -19,7 +19,7 @@ export interface ItemsPart {
   list(place: string, ids: number[]): Promise<SprintItem[]>;
   search(opts: {
     place: string;
-    scope: 'sprint' | 'mine';
+    scope: 'sprint' | 'mine' | 'open';
     text: string;
     iterationPath: string | null;
   }): Promise<WorkItemSummary[]>;

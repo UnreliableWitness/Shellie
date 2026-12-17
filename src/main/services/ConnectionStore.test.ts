@@ -245,10 +245,11 @@ describe('ConnectionStore', () => {
     const store = new ConnectionStore(f, fakeCrypto());
     await store.load();
     await store.save({
-      organizationUrl: 'https://dev.azure.com/o',
-      project: 'P',
+      organizationUrl: 'https://github.com/o',
+      project: '',
       pat: 'tok',
       provider: 'github',
+      github: { owner: 'o', ownerKind: 'user', board: null },
     });
     const again = new ConnectionStore(f, fakeCrypto());
     await again.load();
@@ -464,5 +465,80 @@ describe('ConnectionStore', () => {
     const r = await store.load();
     expect(r.recovered).toBe(true);
     expect(store.list()).toEqual([]);
+  });
+});
+
+describe('GitHub connections', () => {
+  const board = (number: number, title = 'Board') => ({
+    number,
+    id: `PVT_${number}`,
+    title,
+    statusFieldId: 'F',
+    iterationFieldId: null,
+  });
+  const input = (
+    owner: string,
+    b: ReturnType<typeof board> | null,
+    extra: { organizationUrl?: string; id?: string } = {},
+  ) => ({
+    organizationUrl:
+      extra.organizationUrl ?? `github.com/${owner.toLowerCase()}`,
+    project: '',
+    pat: 'ghp_x',
+    provider: 'github' as const,
+    id: extra.id,
+    github: { owner, ownerKind: 'organization' as const, board: b },
+  });
+
+  it('keeps the owner as GitHub spells it and names the project after the board', async () => {
+    const store = new ConnectionStore(file(), fakeCrypto());
+    await store.load();
+    const c = await store.save(input('Acme', board(3, 'Shellie Test')));
+    expect(c.organizationUrl).toBe('https://github.com/Acme');
+    expect(c.project).toBe('Shellie Test');
+    expect(c.github?.board?.number).toBe(3);
+    expect(store.get(c.id).github?.owner).toBe('Acme');
+  });
+
+  it('names a board-less project after the owner', async () => {
+    const store = new ConnectionStore(file(), fakeCrypto());
+    await store.load();
+    expect((await store.save(input('Acme', null))).project).toBe('Acme');
+  });
+
+  it('refuses a second connection with the same owner and board, any casing', async () => {
+    const store = new ConnectionStore(file(), fakeCrypto());
+    await store.load();
+    await store.save(input('Acme', board(3)));
+    await expect(store.save(input('acme', board(3)))).rejects.toThrow(
+      'This project is already connected.',
+    );
+    await store.save(input('Acme', board(4)));
+  });
+
+  it('refuses a second board-less connection for an owner, but not editing the first', async () => {
+    const store = new ConnectionStore(file(), fakeCrypto());
+    await store.load();
+    const first = await store.save(input('Acme', null));
+    await expect(store.save(input('ACME', null))).rejects.toThrow(
+      'This project is already connected.',
+    );
+    await store.save(input('Acme', null, { id: first.id }));
+  });
+
+  it('rejects an address that is not github.com and survives a reload', async () => {
+    const f = file();
+    const store = new ConnectionStore(f, fakeCrypto());
+    await store.load();
+    await expect(
+      store.save(
+        input('Acme', null, { organizationUrl: 'https://example.com/Acme' }),
+      ),
+    ).rejects.toThrow(/github\.com/);
+    const c = await store.save(input('Acme', null));
+    const again = new ConnectionStore(f, fakeCrypto());
+    await again.load();
+    expect(await again.token(c.id)).toBe('ghp_x');
+    expect(again.get(c.id).organizationUrl).toBe('https://github.com/Acme');
   });
 });
