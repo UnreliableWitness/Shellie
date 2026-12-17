@@ -81,6 +81,7 @@ const pr = (over: Partial<BotPr> = {}): BotPr => ({
   target: 'main',
   isDraft: false,
   createdAt: '2026-12-06T10:00:00Z',
+  head: null,
   url: 'https://ado.example/pr/9',
   ...over,
 });
@@ -418,6 +419,90 @@ describe('looking for pull requests', () => {
     versions = [{ ...versions[0], createdAt: '2026-12-06T10:00:00Z' }];
     prs = [pr({ repo: 'web' })];
     expect(await look()).toEqual([]);
+  });
+
+  /** The look's deps with the calls to versions and statuses counted. */
+  const counted = () => {
+    const n = { versions: 0, statuses: 0 };
+    const d = deps();
+    const { pulls, marks } = d.tracker;
+    d.tracker = {
+      ...d.tracker,
+      pulls: {
+        ...pulls,
+        versions: (...a) => ((n.versions += 1), pulls.versions(...a)),
+      },
+      marks: {
+        ...marks,
+        prStatuses: (...a) => ((n.statuses += 1), marks.prStatuses(...a)),
+      },
+    };
+    return { d, n };
+  };
+
+  it('does not ask for the statuses of a version still too fresh to read', async () => {
+    const { d, n } = counted();
+    versions = [
+      { ...versions[0], createdAt: new Date(NOW - 2 * 60_000).toISOString() },
+    ];
+    expect(
+      await lookPrs(d, { adoProject: 'Shellie', bot: reviewer, skip: [] }),
+    ).toEqual([]);
+    expect(n.statuses).toBe(0);
+  });
+
+  it('asks for the versions again only when the head moved', async () => {
+    const { d, n } = counted();
+    const seen = new Map();
+    const o = { adoProject: 'Shellie', bot: reviewer, skip: [], seen };
+    prs = [pr({ head })];
+    expect(await lookPrs(d, o)).toHaveLength(1);
+    expect(await lookPrs(d, o)).toHaveLength(1);
+    expect(n.versions).toBe(1);
+    // Statuses change without a push: still asked each time.
+    expect(n.statuses).toBe(2);
+    statuses = [
+      {
+        id: 50,
+        genre: PR_GENRE,
+        name: 'pr-reviewer',
+        state: 'succeeded',
+        description: 'checked · Bo’s computer',
+        version: 1,
+        createdAt: new Date(NOW).toISOString(),
+      },
+    ];
+    expect(await lookPrs(d, o)).toEqual([]);
+    prs = [pr({ head: 'b'.repeat(40) })];
+    // Pushed to, but the version is not listed yet: nothing is kept, the next look asks again.
+    expect(await lookPrs(d, o)).toEqual([]);
+    expect(seen.has(9)).toBe(false);
+    versions = [...versions, { ...versions[0], id: 2, head: 'b'.repeat(40) }];
+    expect(await lookPrs(d, o)).toHaveLength(1);
+    expect(await lookPrs(d, o)).toHaveLength(1);
+    expect(n.versions).toBe(3);
+    expect(seen.get(9)).toMatchObject({
+      head: 'b'.repeat(40),
+      version: { id: 2 },
+    });
+    // A pull request no longer open is forgotten.
+    prs = [];
+    await lookPrs(d, o);
+    expect(seen.size).toBe(0);
+  });
+
+  it('asks for the versions each time when the head is not known', async () => {
+    const { d, n } = counted();
+    const o = {
+      adoProject: 'Shellie',
+      bot: reviewer,
+      skip: [],
+      seen: new Map(),
+    };
+    prs = [pr({ head: null })];
+    await lookPrs(d, o);
+    await lookPrs(d, o);
+    expect(n.versions).toBe(2);
   });
 });
 

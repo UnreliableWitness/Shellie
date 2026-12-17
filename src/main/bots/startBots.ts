@@ -43,7 +43,14 @@ import {
 import { noteRun, readKeeper } from './keeper/store';
 import { listBots } from './pages';
 import { readTeamPause } from './teamPause';
-import { lookPrs, postPrTry, prItem, tryPr, type PrDeps } from './pr/pr';
+import {
+  lookPrs,
+  postPrTry,
+  prItem,
+  tryPr,
+  type PrDeps,
+  type PrSeen,
+} from './pr/pr';
 import {
   lookMerged,
   mergedItem,
@@ -445,6 +452,9 @@ export async function startBots(d: StartBotsDeps): Promise<
     };
   };
 
+  /** What each pull request bot's looks found, by project and bot, for as long as the app runs. */
+  const prSeen = new Map<string, PrSeen>();
+
   /** A wiki bot's run: the pull request's folder as what landed, in a folder of its own, and the mark as its lock. */
   const mergedDeps = (project: string): MergedDeps => {
     const base = triageDeps(project);
@@ -530,7 +540,12 @@ export async function startBots(d: StartBotsDeps): Promise<
     tryItem: (job) => tryItem(triageDeps(job.project), job),
     pr: (job) => prItem(prDeps(job.project), job),
     tryPr: (job) => tryPr(prDeps(job.project), job),
-    prLook: (o) => lookPrs(prDeps(o.project), o),
+    prLook: (o) => {
+      const key = `${o.project}\n${o.bot.id}`;
+      const seen = prSeen.get(key) ?? new Map();
+      prSeen.set(key, seen);
+      return lookPrs(prDeps(o.project), { ...o, seen });
+    },
     merged: (job) => mergedItem(mergedDeps(job.project), job),
     tryMerged: (job) => tryMerged(mergedDeps(job.project), job),
     mergedLook: (o) => lookMerged(mergedDeps(o.project), o),
