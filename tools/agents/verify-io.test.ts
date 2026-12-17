@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   NOT_RUN_QUESTION,
   buildVerifyPrompt,
+  commentText,
   validateVerification,
   verifyComment,
 } from './verify-io.mjs';
@@ -68,6 +69,36 @@ describe('validateVerification', () => {
         ok({ verdict: 'fail', reasons: [reason('fail')], findings: [] }),
       ),
     ).toMatchObject({ ok: true, value: { verdict: 'fail' } });
+  });
+  it('keeps a fail when a finding does not validate: drops that finding, keeps the valid ones', () => {
+    const bad = { ...finding, line: 0 };
+    expect(
+      validateVerification(
+        ok({
+          verdict: 'fail',
+          reasons: [reason('fail')],
+          findings: [finding, bad],
+        }),
+      ),
+    ).toMatchObject({
+      ok: true,
+      value: { verdict: 'fail', findings: [finding] },
+    });
+    const only = validateVerification(
+      ok({
+        verdict: 'fail',
+        reasons: [reason('fail')],
+        findings: [{ ...finding, severity: 'nit' }],
+      }),
+    );
+    expect(only).toMatchObject({ ok: true, value: { verdict: 'fail' } });
+    expect(only.ok && only.value.findings).toEqual([]);
+    // a pass or unsure with a bad finding is still refused
+    expect(
+      validateVerification(
+        ok({ verdict: 'unsure', question: 'q', findings: [bad] }),
+      ).ok,
+    ).toBe(false);
   });
   it('refuses bad input', () => {
     expect(validateVerification(null).ok).toBe(false);
@@ -266,6 +297,17 @@ describe('verifyComment', () => {
         'verifier · ran the tests and the app on macOS; Windows was not checked</sub>',
       ),
     ).toBe(true);
+  });
+  it('exports the escaping it uses for free text: sliced, mentions broken, < and headings escaped', () => {
+    const t = commentText(
+      '@someone <details>\n# heading\n' + 'y'.repeat(2000),
+      1000,
+    );
+    expect(t).not.toMatch(/@someone/);
+    expect(t).not.toContain('<details');
+    expect(t).not.toMatch(/^# heading/m);
+    expect(t).toContain('\\# heading');
+    expect(t.length).toBeLessThan(1100);
   });
   it('exports the not-run question', () => {
     expect(NOT_RUN_QUESTION).toBe(

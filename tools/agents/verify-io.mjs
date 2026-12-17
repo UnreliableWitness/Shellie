@@ -16,7 +16,8 @@ export const NOT_RUN_QUESTION =
  * @param {unknown} x the verifier's answer
  * @param {string[]} [heldReasons] when given, a `pass` must answer each of these (text copied into `reason`) with `pass`
  * @returns {{ ok: true, value: any } | { ok: false, error: string }} a `pass` with any reason that is not `pass`, any
- *   critical or important finding, or a held reason left unanswered becomes `unsure`; the value is bounded in size; `unsure` needs a question
+ *   critical or important finding, or a held reason left unanswered becomes `unsure`; the value is bounded in size; `unsure` needs a question;
+ *   a `fail` keeps its valid findings and drops the others
  */
 export function validateVerification(x, heldReasons) {
   const o = /** @type {any} */ (x);
@@ -32,7 +33,13 @@ export function validateVerification(x, heldReasons) {
     if (!VERDICTS.includes(r.verdict)) return bad('bad reason verdict');
   }
   if (!Array.isArray(o.findings)) return bad('findings missing');
-  const findingProblem = findingsError(o.findings);
+  // a fail stays a fail: a finding that does not validate is dropped, never the shown defect with it; for a pass
+  // or an unsure a bad finding makes the answer invalid
+  const findings =
+    o.verdict === 'fail'
+      ? o.findings.filter((f) => !findingsError([f]))
+      : o.findings;
+  const findingProblem = findingsError(findings);
   if (findingProblem) return bad(findingProblem);
   const answered = (held) =>
     o.reasons.some(
@@ -41,7 +48,7 @@ export function validateVerification(x, heldReasons) {
   const downgrade =
     o.verdict === 'pass' &&
     (o.reasons.some((r) => r.verdict !== 'pass') ||
-      o.findings.some((f) => f.severity !== 'minor') ||
+      findings.some((f) => f.severity !== 'minor') ||
       (heldReasons ?? []).some((h) => !answered(h)));
   const verdict = downgrade ? 'unsure' : o.verdict;
   if (verdict === 'unsure' && !str(o.question)) return bad('question missing');
@@ -53,7 +60,7 @@ export function validateVerification(x, heldReasons) {
       verdict: r.verdict,
       checked: r.checked.slice(0, 1000),
     })),
-    findings: o.findings.slice(0, MAX_ITEMS).map((f) => ({
+    findings: findings.slice(0, MAX_ITEMS).map((f) => ({
       file: f.file.slice(0, 300),
       line: f.line,
       severity: f.severity,
@@ -109,15 +116,20 @@ export function buildVerifyPrompt(t) {
 
 const TITLE = { pass: 'Passed', fail: 'Failed', unsure: 'Not sure' };
 
-/** Slice, then neutralise what could change the comment: every `<` (raw HTML, hidden state blocks), a live @mention and a line that starts a heading. */
-const safe = (text, max) =>
+/**
+ * Slice, then neutralise what could change the comment: every `<` (raw HTML, hidden state blocks), a live @mention and
+ * a line that starts a heading. For the verifier's free text wherever it reaches a comment.
+ * @param {unknown} text
+ * @param {number} max
+ */
+export const commentText = (text, max) =>
   String(text ?? '')
     .slice(0, max)
     .replace(/</g, '&lt;')
     .replace(/@(?=[\w-])/g, '@\u200b')
     .replace(/^([ \t]*)#/gm, '$1\\#');
 const cell = (text, max) =>
-  safe(text, max)
+  commentText(text, max)
     .replace(/\s*\n\s*/g, ' ')
     .replace(/\|/g, '\\|');
 
@@ -129,7 +141,7 @@ const cell = (text, max) =>
 export function verifyComment(r, _sha, { shadow }) {
   const parts = [
     `### Agent verification: ${TITLE[r.verdict] ?? 'Not sure'}`,
-    safe(r.summary, 3000),
+    commentText(r.summary, 3000),
     [
       '| Reason | Verdict | What was checked |',
       '| --- | --- | --- |',
@@ -152,7 +164,7 @@ export function verifyComment(r, _sha, { shadow }) {
         .join('\n')}`,
     );
   if (r.verdict === 'unsure' && r.question)
-    parts.push(`**For the owner:** ${safe(r.question, 1000)}`);
+    parts.push(`**For the owner:** ${commentText(r.question, 1000)}`);
   // GitHub refuses a body over 65,536 characters; cut the middle, keep the shadow line and the footer.
   const tail = [
     shadow ? 'Shadow mode: nothing merges because of this verdict.' : '',

@@ -1109,20 +1109,23 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
     expect(runsToday(gh)).toBe(0);
   });
 
+  const mergeOfMain = (first: string) => ({
+    parents: [{ sha: first }, { sha: 'main9' }],
+    author: { login: 'UnreliableWitness' },
+    commit: {
+      message: "Merge branch 'main' into agent/issues/4-breaks",
+      committer: { name: 'GitHub' },
+    },
+  });
+
   it('carries a verification over a merge of main, and times from the verified commit', async () => {
     const gh = held();
     gh.pr.head.sha = 'h3';
     setState(gh, 9, {
       reviews: { h1: { verdict: 'approve', items: [] } },
       verify: { h1: unsure() },
-    });
-    const mergeOfMain = (first: string) => ({
-      parents: [{ sha: first }, { sha: 'main9' }],
-      author: { login: 'UnreliableWitness' },
-      commit: {
-        message: "Merge branch 'main' into agent/issues/4-breaks",
-        committer: { name: 'GitHub' },
-      },
+      // the poller itself updated h1 and then h2 with main
+      updatedFrom: ['h1', 'h2'],
     });
     gh.commits = { h3: mergeOfMain('h2'), h2: mergeOfMain('h1') };
     const lines: string[] = [];
@@ -1137,7 +1140,12 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
       summary: (l: string) => lines.push(l),
     } as never);
     const s = statusOf(gh, 9);
-    expect(s.verify.h3).toMatchObject({ verdict: 'unsure', carriedFrom: 'h1' });
+    expect(s.verify.h3).toEqual({
+      verdict: 'unsure',
+      at: hoursAgo(1),
+      question: 'Does it still start on Windows?',
+      carriedFrom: 'h1',
+    });
     expect(edits.join('\n')).toContain(
       '**Agent PR status:** the verification of `h1` carries over `h3` (only merges of main since).',
     );
@@ -1237,7 +1245,10 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
 
   it('switches the timer off for good when a human pushed the head', async () => {
     const gh = held();
-    setState(gh, 9, { verify: { h1: unsure() } });
+    setState(gh, 9, {
+      verify: { h1: unsure() },
+      timer: { forSha: 'h1', startedAt: hoursAgo(2) },
+    });
     gh.commits = {
       h1: {
         parents: [{ sha: 'h0' }],
@@ -1248,7 +1259,10 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
     await runDecide(vopts(gh) as never);
     const s = statusOf(gh, 9);
     expect(s.timerOff).toBe('owner');
-    expect(s.timer).toBeUndefined();
+    expect(gh.comments[9].at(-1)!.body).not.toContain('Merges by itself');
+    expect(
+      gh.comments[9][0].body.includes('waiting for the owner (high risk)'),
+    ).toBe(true);
   });
 
   it("says on the PR that it merged on the verifier's pass", async () => {
@@ -1307,6 +1321,227 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
     expect(r.fix).toMatchObject({ pr: 9, round: 1 });
     expect(r.verify).toMatchObject({ pr: 10, headSha: 'h10' });
     expect(runsToday(gh)).toBe(2);
+  });
+
+  it('carries a verification over one update the poller made itself', async () => {
+    const gh = held();
+    gh.pr.head.sha = 'h2';
+    setState(gh, 9, {
+      reviews: { h1: { verdict: 'approve', items: [] } },
+      verify: {
+        h1: { verdict: 'pass', at: hoursAgo(1), summary: 's', items: [] },
+      },
+      updatedFrom: ['h0', 'h1'],
+    });
+    gh.commits = { h2: mergeOfMain('h1') };
+    const r = await runDecide(vopts(gh) as never);
+    expect(r.verify).toBeNull();
+    expect(merges(gh)).toEqual(['merge #9 h2']);
+    const carried = statusOf(gh, 9).verify.h2;
+    expect(carried).toEqual({
+      verdict: 'pass',
+      at: hoursAgo(1),
+      carriedFrom: 'h1',
+    });
+  });
+
+  it('keeps the findings of a carried fail, and nothing else of its text', async () => {
+    const gh = held();
+    gh.pr.head.sha = 'h2';
+    setState(gh, 9, {
+      reviews: { h1: { verdict: 'approve', items: [] } },
+      verify: {
+        h1: {
+          verdict: 'fail',
+          at: hoursAgo(1),
+          summary: 's',
+          items: [finding],
+        },
+      },
+      updatedFrom: ['h1'],
+    });
+    gh.commits = { h2: mergeOfMain('h1') };
+    await runDecide(vopts(gh) as never);
+    expect(statusOf(gh, 9).verify.h2).toEqual({
+      verdict: 'fail',
+      at: hoursAgo(1),
+      items: [finding],
+      carriedFrom: 'h1',
+    });
+  });
+
+  it('does not carry a verification over a merge of main the poller did not ask for: it verifies again', async () => {
+    for (const updatedFrom of [undefined, [], ['h0', 'h2']]) {
+      const gh = held();
+      gh.pr.head.sha = 'h3';
+      setState(gh, 9, {
+        reviews: { h1: { verdict: 'approve', items: [] } },
+        verify: { h1: unsure() },
+        ...(updatedFrom && { updatedFrom }),
+      });
+      // shaped like GitHub's merge of main, which anyone who can write commits could forge
+      gh.commits = { h3: mergeOfMain('h2'), h2: mergeOfMain('h1') };
+      const r = await runDecide(vopts(gh) as never);
+      const s = statusOf(gh, 9);
+      expect(s.verify.h3).toBeUndefined();
+      expect(r.verify).toMatchObject({ pr: 9, headSha: 'h3' });
+      expect(merges(gh)).toEqual([]);
+      // the review still carries over, as before
+      expect(s.reviews.h3).toMatchObject({ carriedFrom: 'h1' });
+    }
+  });
+
+  it('records the head it asks GitHub to update with main, the last 10', async () => {
+    const gh = held();
+    gh.behindBy = 2;
+    setState(gh, 9, {
+      verify: {
+        h1: { verdict: 'pass', at: hoursAgo(1), summary: 's', items: [] },
+      },
+      updatedFrom: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'i', 'j', 'k'],
+    });
+    await runDecide(vopts(gh) as never);
+    expect(gh.writes).toContain('update-branch #9');
+    expect(statusOf(gh, 9).updatedFrom).toEqual([
+      'b',
+      'c',
+      'd',
+      'e',
+      'f',
+      'g',
+      'i',
+      'j',
+      'k',
+      'h1',
+    ]);
+    expect(gh.comments[9][0].body).toContain(
+      '**Agent PR status:** updating the branch with main.',
+    );
+  });
+
+  it('tells the owner first that the verification could not run, also with a merge date', async () => {
+    const gh = held();
+    setState(gh, 9, {
+      verify: {
+        h1: {
+          verdict: 'unsure',
+          notRun: true,
+          question: NOT_RUN_QUESTION,
+          summary: NOT_RUN_QUESTION,
+          items: [],
+          at: hoursAgo(1),
+        },
+      },
+    });
+    await runDecide(vopts(gh) as never);
+    const body = gh.comments[9].at(-1)!.body;
+    expect(body.split('\n')[0]).toBe(NOT_RUN_QUESTION);
+    expect(body.split(NOT_RUN_QUESTION)).toHaveLength(2);
+    expect(body).toContain('Merges by itself on 28 October 12:00 UTC');
+  });
+
+  it("escapes the verifier's question in the parking comment and the merge comment", async () => {
+    const q = '@someone look <details>\n# heading';
+    const gh = held();
+    setState(gh, 9, { verify: { h1: unsure(q) } });
+    await runDecide(vopts(gh) as never);
+    const parking = gh.comments[9].at(-1)!.body;
+    expect(parking).toContain("**The verifier's question:**");
+    expect(parking).not.toMatch(/@someone/);
+    expect(parking).not.toContain('<details');
+    expect(parking).not.toMatch(/^# heading/m);
+
+    const gh2 = held();
+    setState(gh2, 9, {
+      verify: { h1: unsure(q) },
+      timer: { forSha: 'h1', startedAt: hoursAgo(49) },
+    });
+    await runDecide(vopts(gh2) as never);
+    const merged = gh2.comments[9].at(-1)!.body;
+    expect(merged).toMatch(/^Merged: nobody objected for 48 hours\./);
+    expect(merged).not.toMatch(/@someone/);
+    expect(merged).not.toContain('<details');
+    expect(merged).not.toMatch(/^# heading/m);
+  });
+
+  it('posts the merge reason right after the merge, even when marking the issue fails', async () => {
+    const gh = held();
+    setState(gh, 9, {
+      verify: {
+        h1: { verdict: 'pass', at: hoursAgo(1), summary: 's', items: [] },
+      },
+    });
+    const add = gh.addLabels;
+    gh.addLabels = async (n: number, l: string[]) => {
+      if (n === 4) throw new Error('GitHub said 502');
+      return add(n, l);
+    };
+    const lines: string[] = [];
+    await runDecide({
+      ...vopts(gh),
+      summary: (l: string) => lines.push(l),
+    } as never);
+    expect(merges(gh)).toEqual(['merge #9 h1']);
+    expect(gh.comments[9].map((c) => c.body)).toContain(
+      "Merged: the verifier's checks passed on `h1`.",
+    );
+    expect(lines.join('\n')).toContain('PR #9: failed: GitHub said 502');
+  });
+
+  it('reports a merge comment that could not be posted and still marks the issue merged', async () => {
+    const gh = held();
+    setState(gh, 9, {
+      verify: {
+        h1: { verdict: 'pass', at: hoursAgo(1), summary: 's', items: [] },
+      },
+    });
+    const comment = gh.comment;
+    gh.comment = async (n: number, body: string) => {
+      if (n === 9 && body.startsWith('Merged:'))
+        throw new Error('GitHub said 502');
+      return comment(n, body);
+    };
+    const lines: string[] = [];
+    await runDecide({
+      ...vopts(gh),
+      summary: (l: string) => lines.push(l),
+    } as never);
+    expect(lines.join('\n')).toContain(
+      'PR #9: the merge comment could not be posted: GitHub said 502',
+    );
+    expect(statusOf(gh, 4)).toMatchObject({ state: 'merged' });
+  });
+
+  it('leaves the state alone on a human head commit when no timer ever ran', async () => {
+    const gh = held();
+    gh.commits = {
+      h1: {
+        parents: [{ sha: 'h0' }],
+        author: { login: 'UnreliableWitness' },
+        commit: { message: 'Tweak', committer: { name: 'Dries' } },
+      },
+    };
+    const before = statusOf(gh, 9);
+    const edits: string[] = [];
+    const edit = gh.editComment;
+    gh.editComment = async (id: number, body: string) => {
+      edits.push(body);
+      return edit(id, body);
+    };
+    await runDecide(vopts(gh, 'verifier: off') as never);
+    const s = statusOf(gh, 9);
+    expect(s.timerOff).toBeUndefined();
+    expect(s.timer).toBeUndefined();
+    expect(edits.join('\n')).not.toContain('silent-merge timer');
+    expect({
+      ...s,
+      awaitsOwnerSha: undefined,
+      awaitsOwnerReasons: undefined,
+    }).toEqual({
+      ...before,
+      awaitsOwnerSha: undefined,
+      awaitsOwnerReasons: undefined,
+    });
   });
 
   it('tells the owner first that the verification could not run, without a timer', async () => {

@@ -59,6 +59,20 @@ describe('classifyPaths', () => {
     ]);
     expect(r.ownerOnlyTests).toEqual(['src/main/secrets/RunHub.test.ts']);
   });
+  it('counts an owner-only test file as a test only under src/', () => {
+    const outside = [
+      '.claude/skills/test-helpers/SKILL.md',
+      'scripts/test-helpers/a.mjs',
+      'scripts/x.test.mjs',
+    ];
+    const inside = [
+      'src/main/secrets/RunHub.test.ts',
+      'src/main/secrets/test-helpers/x.ts',
+    ];
+    const r = classifyPaths([...outside, ...inside]);
+    expect(r.ownerOnly).toEqual([...outside, ...inside]);
+    expect(r.ownerOnlyTests).toEqual(inside);
+  });
   it('finds denied and owner-only paths', () => {
     const r = classifyPaths([
       '.github/workflows/ci.yml',

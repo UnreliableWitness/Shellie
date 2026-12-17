@@ -32,7 +32,10 @@ import {
 const execFile = promisify(execFileCb);
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
-/** The verifier reads, runs the project's checks and scripts, and reads git; it never edits a tracked file or commits. */
+/**
+ * The verifier reads, runs the project's checks and scripts, and reads git. It has no Edit tool and no git add, commit
+ * or push; it is told to change no tracked file, and nothing it writes leaves the machine except the result file.
+ */
 export const VERIFY_ALLOWED_TOOLS = [
   'Read',
   'Write',
@@ -136,8 +139,17 @@ export async function runPublishVerify({
   const sha = task?.headSha;
   if (!Number.isInteger(n) || typeof sha !== 'string' || !sha)
     throw new Error('the verify task names no pull request or commit');
+  // without the held reasons a pass could not be checked against them
+  if (
+    !Array.isArray(task.reasons) ||
+    !task.reasons.length ||
+    !task.reasons.every((r) => typeof r === 'string' && r.trim())
+  )
+    throw new Error('the verify task names no held reasons');
+  const short = sha.slice(0, 7);
   const res = isObject(result) && isObject(result.agent) ? result : null;
-  const limited = res?.agent.limited === true;
+  // a result that claims an answer is handled as one, whatever else it claims
+  const limited = res?.agent.ok !== true && res?.agent.limited === true;
   if (limited) {
     const store = await loadActivity(gh, {
       botLogin: bot,
@@ -162,6 +174,14 @@ export async function runPublishVerify({
   };
   // the poller's mark for this commit's run; a mark for another commit belongs to another run
   const ownRun = prState.verifyRunning?.sha === sha;
+  const existing = prState.verify?.[sha];
+  // a result for a commit the state knows nothing about (no run mark, no result) changes nothing
+  if (!ownRun && !existing) {
+    summary(
+      `PR #${n}: a verification of ${short} was not used: no verification of it was running`,
+    );
+    return;
+  }
   const clearRun = () => {
     if (ownRun) prState = { ...prState, verifyRunning: undefined };
   };
@@ -189,15 +209,15 @@ export async function runPublishVerify({
 
   const checked =
     res?.agent.ok === true
-      ? validateVerification(res.agent.output, task.reasons ?? [])
+      ? validateVerification(res.agent.output, task.reasons)
       : null;
   const value = checked?.ok ? checked.value : null;
-  const short = sha.slice(0, 7);
 
-  // the poller already stored a result for this commit (it gave the run up as lost): only a valid result replaces
-  // a not-run one; anything else is left as it is
-  const existing = prState.verify?.[sha];
-  if (existing && !(existing.notRun && value)) {
+  // a result for this commit is already stored (the poller gave the run up as lost, or another run answered): a
+  // valid result replaces a not-run one, a valid fail replaces anything but a fail; anything else is left as it is
+  const lateFail =
+    !!existing && value?.verdict === 'fail' && existing.verdict !== 'fail';
+  if (existing && !(existing.notRun && value) && !lateFail) {
     if (ownRun) {
       clearRun();
       await save(`a late verification of \`${short}\` was not used.`);
@@ -245,10 +265,27 @@ export async function runPublishVerify({
 
   const live = config.verifier === 'live';
   clearRun();
+  // a late fail also reaches the copies carried over from this commit, so a carried pass cannot merge it
+  const carriedFail = Object.fromEntries(
+    lateFail
+      ? Object.entries(prState.verify ?? {})
+          .filter(([, r]) => r?.carriedFrom === sha)
+          .map(([k]) => [
+            k,
+            {
+              verdict: 'fail',
+              at: now.toISOString(),
+              items: value.findings,
+              carriedFrom: sha,
+            },
+          ])
+      : [],
+  );
   prState = {
     ...prState,
     verify: {
       ...prState.verify,
+      ...carriedFail,
       [sha]: {
         verdict: value.verdict,
         at: now.toISOString(),

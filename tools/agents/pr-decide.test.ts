@@ -881,9 +881,17 @@ describe('decidePr: the verifier and the silent-merge timer', () => {
       );
       expect(d).toEqual({
         action: 'awaits-owner',
-        reasons: ['high risk', 'the verification failed without findings'],
+        reasons: [
+          'high risk',
+          'the verification failed without blocking findings',
+        ],
       });
       expect(d).not.toHaveProperty('timerHours');
+    });
+    it("does not go to the fixer when the owner approved this commit: the owner's Approve is the final word", () => {
+      expect(
+        withVerifier('live', failing, { ownerApproved: true }),
+      ).toMatchObject({ action: 'merge', reason: 'owner approved' });
     });
     it('never reaches the fixer or merges in shadow', () => {
       expect(withVerifier('shadow', failing)).toEqual({
@@ -1027,6 +1035,24 @@ describe('decidePr: the verifier and the silent-merge timer', () => {
           ...timer(49, 'abc'),
         }),
       ).toEqual({ action: 'merge', reason: 'owner silent for 48 h' });
+    });
+    it('runs no timer outside full mode, also when the verifier is live', () => {
+      const d = withVerifier('live', unsure, { mode: 'implement' });
+      expect(d).toEqual({
+        action: 'awaits-owner',
+        reasons: ['high risk'],
+        question: 'Does the splash still close?',
+      });
+      expect(d).not.toHaveProperty('timerHours');
+      // a timer that already ran out does not merge either
+      expect(
+        withVerifier('live', { ...unsure, ...timer(49) }, { mode: 'implement' })
+          .action,
+      ).toBe('awaits-owner');
+      // the verifier itself still runs in implement mode
+      expect(withVerifier('live', {}, { mode: 'implement' }).action).toBe(
+        'verify',
+      );
     });
     it('carries no timer in shadow', () => {
       const d = withVerifier('shadow', { ...unsure, ...timer(49) });

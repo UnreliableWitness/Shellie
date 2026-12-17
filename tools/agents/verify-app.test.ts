@@ -54,6 +54,20 @@ describe('isRealError', () => {
     expect(isRealError('an error happened somewhere')).toBe(false);
   });
 
+  it("is true for an error thrown in Electron's IPC handler, false for a bracketed Chromium line", () => {
+    expect(isRealError("Error occurred in handler for 'x': Error: boom")).toBe(
+      true,
+    );
+    expect(
+      isRealError(
+        "[123:1217/101112.123:ERROR:ipc_handler.cc(1)] Error occurred in handler for 'x': Error: boom",
+      ),
+    ).toBe(false);
+    expect(
+      isRealError('[123:1217/101112.123:ERROR:file.cc(1)] Error: something'),
+    ).toBe(false);
+  });
+
   it('is true for an uncaught exception', () => {
     expect(isRealError('Uncaught TypeError: x')).toBe(true);
   });

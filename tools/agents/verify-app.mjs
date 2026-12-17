@@ -9,10 +9,11 @@ import { pathToFileURL } from 'node:url';
 
 const START_TIMEOUT_MS = 180_000;
 const NOISE = [/Electron Security Warning/i, /Autofill\.(enable|setAddresses)/];
-// an uncaught exception, an unhandled rejection or a thrown Error from the app; Chromium's own
-// `[pid:time:ERROR:file.cc(1)] ...` log lines and words like "failed" alone do not count
+// an uncaught exception, an unhandled rejection, a thrown Error from the app or Electron's report of an IPC handler
+// that threw (`Error occurred in handler for 'x': Error: boom`); Chromium's own `[pid:time:ERROR:file.cc(1)] ...`
+// log lines and words like "failed" alone do not count
 const REAL_ERROR =
-  /Uncaught|UnhandledPromiseRejection|Unhandled rejection|^\s*(\w+)?Error: /;
+  /Uncaught|UnhandledPromiseRejection|Unhandled rejection|^\s*(\w+)?Error: |^\s*Error occurred in handler for /;
 
 /**
  * @param {string[]} argv

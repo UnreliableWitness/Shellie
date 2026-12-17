@@ -18,7 +18,7 @@ import { isTrusted, parseConfig, parseTrusted } from './config.mjs';
 import { createGitHub, readTokenFile } from './github.mjs';
 import { bundleGit, runAgentJob, workDir } from './implement.mjs';
 import { needsRelease } from '../release/needs-release.mjs';
-import { carriedReview, isMergeOfMain } from './carry.mjs';
+import { carriedReview, carriedVerification, isMergeOfMain } from './carry.mjs';
 import { downloadImages, imageLines, imageUrls } from './images.mjs';
 import {
   DEPENDABOT,
@@ -36,7 +36,7 @@ import {
   parseStatus,
   renderStatus,
 } from './state.mjs';
-import { NOT_RUN_QUESTION } from './verify-io.mjs';
+import { NOT_RUN_QUESTION, commentText } from './verify-io.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const LIVE_MODES = ['implement', 'full'];
@@ -321,17 +321,31 @@ export async function runDecide({
         );
       }
     }
-    // the verification carries over the same merges; it names the commit that was really verified, which the
-    // silent-merge timer runs for
+    // the verification carries over only the poller's own updates with main (prState.updatedFrom), never over a
+    // commit that is merely shaped like one; it names the commit that was really verified, which the silent-merge
+    // timer runs for. The copy keeps only what the decision reads.
     if (!prState.verify?.[sha] && Object.keys(prState.verify ?? {}).length) {
-      const carried = await carriedReview(gh, sha, prState.verify);
+      const carried = await carriedVerification(
+        gh,
+        sha,
+        prState.verify,
+        prState.updatedFrom,
+      );
       if (carried) {
-        const from = carried.review.carriedFrom ?? carried.sha;
+        const r = carried.result;
+        const from = r.carriedFrom ?? carried.sha;
         prState = {
           ...prState,
           verify: {
             ...prState.verify,
-            [sha]: { ...carried.review, carriedFrom: from },
+            [sha]: {
+              verdict: r.verdict,
+              at: r.at,
+              ...(r.question !== undefined && { question: r.question }),
+              ...(r.notRun && { notRun: true }),
+              ...(r.verdict === 'fail' && { items: r.items ?? [] }),
+              carriedFrom: from,
+            },
           },
         };
         await savePr(
@@ -371,8 +385,10 @@ export async function runDecide({
       .filter((c) => trustedHuman(c.user?.login))
       .map((c) => ({ id: c.id, at: c.at, author: c.user.login, body: c.body }));
     const behindMain = ((await gh.compare('main', sha))?.behind_by ?? 0) > 0;
-    // a trusted comment after the timer started, or a head commit by a person: no merge on the timer, ever
+    // a trusted comment after the timer started, or a head commit by a person: no merge on the timer, ever. Only
+    // checked once a timer exists; before that, decidePr refuses a timer that a trusted comment came after
     if (
+      prState.timer &&
       !prState.timerOff &&
       ownerStepped({
         timer: prState.timer,
@@ -412,12 +428,34 @@ export async function runDecide({
       await savePr(
         `**Agent PR status:** CI failed on \`${sha.slice(0, 7)}\` (${checks.failed.join(', ')}); its failed jobs run once more before a fix round.`,
       );
-    } else if (d.action === 'update-branch')
+    } else if (d.action === 'update-branch') {
       await gh.updateBranch(pr.number, sha);
-    else if (d.action === 'merge' && !merged) {
+      // the poller's own updates are the only ones a verification carries over
+      prState = {
+        ...prState,
+        updatedFrom: [...(prState.updatedFrom ?? []), sha].slice(-10),
+      };
+      await savePr('**Agent PR status:** updating the branch with main.');
+    } else if (d.action === 'merge' && !merged) {
       // one merge per poll: each merge moves main, and the next PR is checked against the new main next time
       await gh.mergePull(pr.number, sha);
       merged = true;
+      // why it merged, said first: what follows makes several calls that can fail
+      const v = prState.verify?.[sha];
+      const why =
+        d.reason === 'verified'
+          ? `Merged: the verifier's checks passed on \`${(v?.carriedFrom ?? sha).slice(0, 7)}\`.`
+          : d.reason?.startsWith('owner silent for')
+            ? `Merged: nobody objected for ${Number(config.silentMergeHours)} hours.${v?.question ? ` The verifier's open question was: ${verifierText(v.question)}` : ''}`
+            : '';
+      if (why)
+        try {
+          await gh.comment(pr.number, why);
+        } catch (e) {
+          summary(
+            `PR #${pr.number}: the merge comment could not be posted: ${e.message}`,
+          );
+        }
       await gh.deleteBranch(pr.head.ref).catch(() => {});
       const after = await gh.getPull(pr.number);
       await markMerged(gh, prState.issue, bot, {
@@ -425,17 +463,6 @@ export async function runDecide({
         mergedAt: after.merged_at ?? now.toISOString(),
         pr: pr.number,
       });
-      const v = prState.verify?.[sha];
-      if (d.reason === 'verified')
-        await gh.comment(
-          pr.number,
-          `Merged: the verifier's checks passed on \`${(v?.carriedFrom ?? sha).slice(0, 7)}\`.`,
-        );
-      else if (d.reason?.startsWith('owner silent for'))
-        await gh.comment(
-          pr.number,
-          `Merged: nobody objected for ${Number(config.silentMergeHours)} hours.${v?.question ? ` The verifier's open question was: ${verifierText(v.question)}` : ''}`,
-        );
     } else if (d.action === 'awaits-owner') {
       const v = prState.verify?.[sha];
       let mergesOn = '';
@@ -454,8 +481,9 @@ export async function runDecide({
           Date.parse(prState.timer.startedAt) + d.timerHours * 3600000,
         );
       }
-      // without a timer, a verification that never ran says so first (its question says the same: once is enough)
-      const notRun = !mergesOn && v?.notRun;
+      // a verification that never ran says so first, with or without a merge date (its question says the same:
+      // once is enough)
+      const notRun = !!v?.notRun;
       await gh.addLabels(pr.number, ['agent:awaits-owner']);
       await gh.comment(
         pr.number,
@@ -722,8 +750,8 @@ export async function runDecide({
   return { fix: task, verify: verifyTask };
 }
 
-/** The verifier's words in a comment: sliced, and unable to open a hidden block. */
-const verifierText = (text) => defang(String(text).slice(0, 1000));
+/** The verifier's words in a comment: sliced, and escaped like the verifier's own comment (no mention, HTML or heading). */
+const verifierText = (text) => commentText(String(text), 1000);
 
 const TAGS = /<(\/?)(spec|finding|ci-failure|comment)\b/gi;
 const data = (text) => String(text ?? '').replace(TAGS, '&lt;$1$2');

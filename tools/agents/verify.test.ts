@@ -55,6 +55,11 @@ function fake(prState: Record<string, unknown> = {}) {
       for (const l of Object.values(comments))
         for (const c of l) if (c.id === id) c.body = body;
     },
+    /** The PR as it is now: its head may have moved on since the verified commit. */
+    liveHead: 'h1',
+    async getPull(n: number) {
+      return { number: n, head: { sha: gh.liveHead } };
+    },
     async findIssueByLabel(label: string) {
       return label === 'agent:activity' ? { number: 900, body: '' } : null;
     },
@@ -327,7 +332,8 @@ describe('runPublishVerify', () => {
 
   it('stores under the verified commit, never the PR head (Review Focus 2)', async () => {
     const gh = fake({ verifyRunning: { sha: 'h1', at: 'x' } });
-    // the PR moved on to h2 while h1 was verified
+    // the PR moved on to h2 while h1 was verified: code that reads the live head would store under h2
+    gh.liveHead = 'h2';
     await publish(gh, result(answer()), { task: { ...task, headSha: 'h1' } });
     const { state } = stateOf(gh);
     expect(Object.keys(state.verify)).toEqual(['h1']);
@@ -351,12 +357,115 @@ describe('runPublishVerify', () => {
     expect(Object.keys(state.verify).sort()).toEqual(['h0', 'h1']);
   });
 
-  it('leaves the run marker of another commit alone', async () => {
+  it('leaves the run marker of another commit alone, and stores nothing for a commit the state does not know', async () => {
     const gh = fake({ verifyRunning: { sha: 'h2', at: 'later' } });
-    await publish(gh, null);
+    const before = gh.comments[9][0].body;
+    const lines = await publish(gh, null);
     const { state } = stateOf(gh);
     expect(state.verifyRunning).toEqual({ sha: 'h2', at: 'later' });
-    expect(state.verifyAttempts).toEqual({ h1: 1 });
+    expect(state.verifyAttempts).toBeUndefined();
+    expect(gh.comments[9][0].body).toBe(before);
+    expect(lines.join('\n')).toContain('not used');
+  });
+
+  it('changes nothing and posts nothing for a result of a commit with no run mark and no entry', async () => {
+    for (const verifyRunning of [undefined, { sha: 'h0', at: 'x' }]) {
+      const gh = fake({ verifyRunning });
+      const before = gh.comments[9][0].body;
+      const lines = await publish(
+        gh,
+        result(
+          answer({
+            verdict: 'fail',
+            reasons: [{ reason: 'high risk', verdict: 'fail', checked: 'x' }],
+            findings: [finding],
+          }),
+        ),
+      );
+      expect(gh.comments[9][0].body).toBe(before);
+      expect(gh.writes).toEqual([]);
+      expect(posted(gh)).toEqual([]);
+      expect(lines.join('\n')).toContain(
+        'PR #9: a verification of h1 was not used: no verification of it was running',
+      );
+    }
+    // a usage limit still pauses the agents (that is about the account), but the PR's state is left alone
+    const gh = fake({ verifyRunning: undefined });
+    const before = gh.comments[9][0].body;
+    await publish(gh, result(undefined, { ok: false, limited: true }));
+    expect(gh.comments[9][0].body).toBe(before);
+    expect(parseStatus(gh.comments[900].at(-1)!.body)).toMatchObject({
+      pausedUntil: '2026-12-17T13:00:00.000Z',
+    });
+  });
+
+  it('throws unless the task names its held reasons', async () => {
+    for (const reasons of [
+      undefined,
+      [],
+      [''],
+      ['  '],
+      ['high risk', 3],
+      'high risk',
+    ])
+      await expect(
+        publish(fake(), result(answer()), {
+          task: { ...task, reasons } as never,
+        }),
+      ).rejects.toThrow('the verify task names no held reasons');
+  });
+
+  it('treats a result that claims both an answer and a usage limit as a normal result', async () => {
+    const gh = fake();
+    await publish(gh, result(answer(), { ok: true, limited: true }));
+    const { state } = stateOf(gh);
+    expect(state.verify.h1.verdict).toBe('pass');
+    expect(gh.comments[900]).toBeUndefined();
+  });
+
+  it('a late valid fail replaces any result that is not a fail, stops the timer and is posted', async () => {
+    const failed = answer({
+      verdict: 'fail',
+      reasons: [{ reason: 'high risk', verdict: 'fail', checked: 'x' }],
+      findings: [finding],
+    });
+    const real = { verdict: 'unsure', question: 'q', summary: 's', items: [] };
+    const pass = { verdict: 'pass', summary: 's', items: [] };
+    for (const existing of [real, pass]) {
+      const gh = fake({
+        verifyRunning: undefined,
+        verify: { h1: existing },
+        timer: { forSha: 'h1', startedAt: '2026-12-16T00:00:00Z' },
+      });
+      await publish(gh, result(failed));
+      const { state } = stateOf(gh);
+      expect(state.verify.h1).toMatchObject({
+        verdict: 'fail',
+        items: [finding],
+      });
+      expect(state.timerOff).toBe('failed');
+      expect(state.timer).toBeUndefined();
+      expect(posted(gh)).toHaveLength(1);
+      expect(posted(gh)[0]).toContain('Agent verification: Failed');
+    }
+    // the copy carried over a merge of main fails with it, so a carried pass cannot merge the PR
+    const gh3 = fake({
+      verifyRunning: undefined,
+      verify: { h1: pass, h3: { ...pass, carriedFrom: 'h1' } },
+    });
+    await publish(gh3, result(failed));
+    expect(stateOf(gh3).state.verify.h3).toEqual({
+      verdict: 'fail',
+      at: now.toISOString(),
+      items: [finding],
+      carriedFrom: 'h1',
+    });
+    // a fail already on record stays as it is
+    const first = { verdict: 'fail', summary: 'first', items: [finding] };
+    const gh = fake({ verifyRunning: undefined, verify: { h1: first } });
+    await publish(gh, result({ ...failed, summary: 'second' }));
+    expect(stateOf(gh).state.verify.h1).toEqual(first);
+    expect(posted(gh)).toEqual([]);
   });
 
   it('a valid late result replaces the not-run result and restarts its timer', async () => {

@@ -55,8 +55,9 @@ export function decidePr({
   const ciFailures = checks.state === 'red' ? checks.failed : [];
   const findings = [
     ...(review?.verdict === 'changes' ? (review.items ?? []) : []),
-    // a failed verification's blocking findings go to the fixer like the review's (live only)
-    ...(verifier === 'live' && v?.verdict === 'fail'
+    // a failed verification's blocking findings go to the fixer like the review's (live only); the owner's Approve
+    // of this commit is the final word, as for the other reasons only the owner clears
+    ...(verifier === 'live' && v?.verdict === 'fail' && !ownerApproved
       ? (v.items ?? []).filter((f) =>
           ['critical', 'important'].includes(f?.severity),
         )
@@ -136,15 +137,20 @@ export function decidePr({
     else if (v.verdict === 'pass') mergeReason = 'verified';
     else if (v.verdict === 'fail')
       // a fail with blocking findings never gets here: the fix branch above took it
-      reasons.push(...clearable, 'the verification failed without findings');
+      reasons.push(
+        ...clearable,
+        'the verification failed without blocking findings',
+      );
     else if (v.verdict === 'unsure') {
       const hours = Number(config.silentMergeHours);
       const timer = prState.timer;
-      // a PR that ever failed verification, or where the owner stepped in, never merges on the timer
+      // a PR that ever failed verification, or where the owner stepped in, never merges on the timer; the timer
+      // exists only in full mode
       const everFailed = Object.values(prState.verify ?? {}).some(
         (r) => r?.verdict === 'fail',
       );
       const timerCan =
+        mode === 'full' &&
         hours > 0 &&
         !prState.timerOff &&
         !everFailed &&
