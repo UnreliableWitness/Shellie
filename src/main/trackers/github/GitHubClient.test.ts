@@ -6,9 +6,11 @@ type Reply = {
   status?: number;
   body?: unknown;
   headers?: Record<string, string>;
+  raw?: BodyInit;
 };
 
-function reply({ status = 200, body, headers = {} }: Reply): Response {
+function reply({ status = 200, body, headers = {}, raw }: Reply): Response {
+  if (raw !== undefined) return new Response(raw, { status, headers });
   const text = body === undefined ? '' : JSON.stringify(body);
   return new Response(status === 204 ? null : text, { status, headers });
 }
@@ -179,6 +181,60 @@ describe('GitHubClient', () => {
     const e = await fails(client.rest('GET', '/x'));
     expect(e.kind).toBe('http');
     expect(e.status).toBe(500);
+  });
+
+  it('rethrows the very error a failing token getter raised', async () => {
+    const boom = new Error('keychain locked');
+    const fetchImpl = vi.fn();
+    const client = new GitHubClient(
+      async () => {
+        throw boom;
+      },
+      fetchImpl as unknown as typeof fetch,
+    );
+    await expect(client.rest('GET', '/user')).rejects.toBe(boom);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('throws unreachable when the body stream breaks', async () => {
+    const stream = new ReadableStream({
+      start(c) {
+        c.error(new Error('connection dropped'));
+      },
+    });
+    const { client } = make({ raw: stream });
+    const e = await fails(client.rest('GET', '/user'));
+    expect(e.kind).toBe('unreachable');
+    expect(e.message).toBe(
+      'Could not reach GitHub. Check your connection and try again.',
+    );
+  });
+
+  it('throws http when a 200 body is not JSON', async () => {
+    const { client } = make({ raw: '<html>' });
+    const e = await fails(client.rest('GET', '/user'));
+    expect(e.kind).toBe('http');
+    expect(e.message).toBe('GitHub sent an answer Shellie could not read.');
+  });
+
+  it('does not follow a next link that leaves api.github.com', async () => {
+    const { client, fetchImpl } = make(
+      {
+        body: [1],
+        headers: { link: '<https://evil.example/x?page=2>; rel="next"' },
+      },
+      { body: [2] },
+    );
+    expect(await client.restAll<number>('/x')).toEqual([1]);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not add per_page when the path has one', async () => {
+    const { client, fetchImpl } = make({ body: [] });
+    await client.restAll('/x?per_page=30');
+    expect(fetchImpl.mock.calls[0][0]).toBe(
+      'https://api.github.com/x?per_page=30',
+    );
   });
 
   describe('restAll', () => {

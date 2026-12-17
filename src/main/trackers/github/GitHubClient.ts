@@ -32,13 +32,17 @@ export class GitHubClient {
 
   async restAll<T>(path: string, max = 1000): Promise<T[]> {
     const out: T[] = [];
-    let url: string | null =
-      `${API}${path}${path.includes('?') ? '&' : '?'}per_page=100`;
+    const paged = path.includes('per_page=')
+      ? path
+      : `${path}${path.includes('?') ? '&' : '?'}per_page=100`;
+    let url: string | null = `${API}${paged}`;
     while (url && out.length < max) {
       const res = await this.send(url, 'GET');
       const page = await this.parse(res);
       if (Array.isArray(page)) out.push(...(page as T[]));
-      url = nextLink(res.headers.get('link'));
+      const next = nextLink(res.headers.get('link'));
+      // The token goes only to GitHub's own API, whatever a Link header says.
+      url = next?.startsWith(`${API}/`) ? next : null;
     }
     return out.slice(0, max);
   }
@@ -78,10 +82,7 @@ export class GitHubClient {
         body: body !== undefined ? JSON.stringify(body) : undefined,
       });
     } catch {
-      throw new TrackerError(
-        'unreachable',
-        'Could not reach GitHub. Check your connection and try again.',
-      );
+      throw unreachable();
     }
     const scopes = res.headers.get('x-oauth-scopes');
     this.lastScopes =
@@ -96,16 +97,28 @@ export class GitHubClient {
 
   /** The parsed JSON body, or undefined when there is none; throws a TrackerError on a failed status. */
   private async parse(res: Response): Promise<unknown> {
-    const text = await res.text().catch(() => '');
+    let text: string;
+    try {
+      text = await res.text();
+    } catch {
+      throw unreachable();
+    }
     let json: unknown;
+    let unreadable = false;
     if (text) {
       try {
         json = JSON.parse(text);
       } catch {
-        json = undefined;
+        unreadable = true;
       }
     }
     if (!res.ok) throw this.httpError(res, json);
+    if (unreadable)
+      throw new TrackerError(
+        'http',
+        'GitHub sent an answer Shellie could not read.',
+        res.status,
+      );
     return json;
   }
 
@@ -190,4 +203,11 @@ function graphqlError(e: GraphqlError): TrackerError {
   if (e.type === 'FORBIDDEN' && /saml/i.test(message))
     return new TrackerError('unauthorized', message);
   return new TrackerError('http', message);
+}
+
+function unreachable(): TrackerError {
+  return new TrackerError(
+    'unreachable',
+    'Could not reach GitHub. Check your connection and try again.',
+  );
 }
