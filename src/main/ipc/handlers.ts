@@ -582,7 +582,6 @@ export type Services = {
   whatsNew?: { get(): Promise<WhatsNew | null> };
 };
 
-/** The task's open periods with a new one starting now (reopen). A task from before time tracking keeps creation to finish as its first. */
 /**
  * The key of a task's work item: its own project is the place. Azure DevOps falls back to the connection's
  * project; a GitHub issue without a repository has no place to look in.
@@ -600,6 +599,7 @@ export const itemKeyOf = (
   return { place: own ?? connection.project, id: Number(task.workItem!.id) };
 };
 
+/** The task's open periods with a new one starting now (reopen). A task from before time tracking keeps creation to finish as its first. */
 function withOpenPeriod(task: Task): Task['openPeriods'] {
   const now = new Date().toISOString();
   const before =
@@ -3520,6 +3520,7 @@ export function createHandlers(s: Services): Handlers {
           summary: prSummary,
           environment: task.environment,
         }),
+        // The item's place is its own (its repository on GitHub), not the pull request target's.
         item:
           task.workItem && c.linksWorkItem ? itemKeyOf(task, connection) : null,
       });

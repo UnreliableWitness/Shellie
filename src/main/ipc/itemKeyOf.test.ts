@@ -15,6 +15,15 @@ describe('itemKeyOf', () => {
     expect(itemKeyOf(task(null), ado)).toEqual({ place: 'Shellie', id: 4 });
   });
 
+  it('gives the Azure DevOps pull request the work item id whichever connection it goes through', () => {
+    // The pull request create only sends `item.id` (workItemId); the place is not used there.
+    const a = { provider: 'azure-devops', project: 'TaskProject' } as const;
+    const b = { provider: 'azure-devops', project: 'TargetProject' } as const;
+    expect(itemKeyOf(task(null), a).id).toBe(4);
+    expect(itemKeyOf(task(null), b).id).toBe(4);
+    expect(itemKeyOf(task('Own'), b)).toEqual({ place: 'Own', id: 4 });
+  });
+
   it('uses the repository of a GitHub issue', () => {
     const gh = { provider: 'github', project: 'ignored' } as const;
     expect(itemKeyOf(task('web'), gh)).toEqual({ place: 'web', id: 4 });
