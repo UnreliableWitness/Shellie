@@ -431,7 +431,19 @@ async function resolvePage(p: string, c: Conflict): Promise<void> {
         );
   if (theirs !== null && values.some((v) => theirs.includes(v))) {
     await c.take('ours');
-    if (c.record) await recordTheirLoss(p, c, theirs, values);
+    if (c.record)
+      await recordTheirLoss(
+        p,
+        c,
+        theirs,
+        await scrubbedValues(
+          git,
+          dir,
+          scrubs.map((x) => x.id),
+          p,
+          true,
+        ),
+      );
     return;
   }
   await c.take('theirs');
@@ -513,6 +525,7 @@ async function recordTheirLoss(
         p,
         redactValues(theirs, values),
         c.now,
+        'theirs',
       ),
     );
 }
@@ -551,14 +564,46 @@ async function keepBothSources(
 }
 
 /**
+ * Each value a scrub took out of one line: the new line split on REDACTED, its pieces found in order in the old line,
+ * every gap between them a value (`a S b S c` → `a R b R c` gives `S` twice, where the span between the common start
+ * and end gives `S b S`). Null when the pieces cannot be lined up that way.
+ */
+function gapsBetween(old: string, next: string): string[] | null {
+  const pieces = next.split(REDACTED);
+  if (pieces.length < 2) return null;
+  const first = pieces[0];
+  const last = pieces[pieces.length - 1];
+  if (!old.startsWith(first)) return null;
+  const end = old.length - last.length;
+  if (end < first.length || !old.endsWith(last)) return null;
+  const gaps: string[] = [];
+  let at = first.length;
+  for (const piece of pieces.slice(1, -1)) {
+    // two markers side by side cannot be told apart
+    if (!piece) return null;
+    // a gap is never empty: look from one character on
+    const i = old.indexOf(piece, at + 1);
+    if (i < 0 || i + piece.length > end) return null;
+    gaps.push(old.slice(at, i));
+    at = i + piece.length;
+  }
+  if (end <= at) return null;
+  gaps.push(old.slice(at, end));
+  return gaps;
+}
+
+/**
  * The values `Brain: scrub` commits took out of `p`: per changed line, the part of the old line its REDACTED
  * replaced (the whole old line when the two cannot be lined up). Six characters at least, as the scrub asks.
+ * `exact` adds each value of a line that held several (`gapsBetween`), for masking a note: the span alone can be
+ * longer than any one value. Never an empty or blank value.
  */
 async function scrubbedValues(
   git: GitRun,
   dir: string,
   commits: string[],
   p: string,
+  exact = false,
 ): Promise<string[]> {
   const values: string[] = [];
   for (const c of commits) {
@@ -591,6 +636,11 @@ async function scrubbedValues(
           )
             end++;
           v = r.slice(start, r.length - end);
+          const gaps = exact ? gapsBetween(r, a) : null;
+          if (gaps) {
+            for (const g of gaps) if (g.trim()) values.push(g);
+            return;
+          }
         }
         if (v.trim().length >= 6) values.push(v.trim());
       });
@@ -612,13 +662,17 @@ async function scrubbedValues(
   return values;
 }
 
-/** Our text of a page or read the server's version replaced, as a note source a capture folds back in. */
+/**
+ * Our text of a page or read the server's version replaced, as a note source a capture folds back in; or, `theirs`,
+ * the other side's text a scrub of ours dropped, with the scrubbed values already masked by the caller.
+ */
 async function writeLocalNote(
   git: GitRun,
   dir: string,
   page: string,
   text: string,
   now: Date,
+  whose: 'ours' | 'theirs' = 'ours',
 ): Promise<string> {
   const notesDir = absPath(dir, 'sources/notes');
   await fs.mkdir(notesDir, { recursive: true });
@@ -626,7 +680,8 @@ async function writeLocalNote(
   const slug = slugify(path.posix.basename(page)) || 'page';
   const name = sourceFileName(now, `${slug}-local`, taken);
   const rel = `sources/notes/${name}`;
-  const title = `Local edit of ${page}`;
+  const title =
+    whose === 'ours' ? `Local edit of ${page}` : `Dropped edit of ${page}`;
   await fs.writeFile(
     absPath(dir, rel),
     renderSource(
@@ -636,7 +691,10 @@ async function writeLocalNote(
         ingested_at: now.toISOString(),
         content_type: 'note',
         sha256: sha256(text),
-        note: `My edit to ${page} clashed with a colleague's change to it, and theirs was kept. Fold what this edit adds into the wiki.`,
+        note:
+          whose === 'ours'
+            ? `My edit to ${page} clashed with a colleague's change to it, and theirs was kept. Fold what this edit adds into the wiki.`
+            : `A colleague's change to ${page} was dropped because it still held a value that was taken out of the brain. This is their text with that value masked. Fold what it adds into the wiki.`,
       },
       text.trimEnd() + '\n',
     ),

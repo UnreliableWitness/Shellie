@@ -784,3 +784,108 @@ describe('computeLine records every loss, and only losses', () => {
     expect(line).toBe(clean);
   });
 });
+
+describe('a note kept after a scrub', () => {
+  const SECRET = 'SECRET123';
+  /** The page at the root, a scrub of it on the weaker head, and the line's hand edit of it on the stronger. */
+  async function scrubCase(
+    rootText: string[],
+    scrubbed: string[],
+    edited: string[],
+  ) {
+    await git.run(dir, ['checkout', '-q', 'main']);
+    await fs.writeFile(path.join(dir, 'wiki/s.md'), PAGE('S', rootText));
+    await git.run(dir, ['add', '-A']);
+    await git.run(dir, ['commit', '-q', '-m', 'Brain: shared']);
+    root = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
+    await makeHead(dir, [
+      {
+        who: 'anna',
+        at: T0 + 10,
+        subject: 'my words',
+        files: { 'wiki/s.md': PAGE('S', edited) },
+      },
+      { who: 'bert', at: T0 + 20 },
+    ]);
+    await makeHead(dir, [
+      {
+        who: 'carl',
+        at: T0 + 15,
+        subject: 'Brain: scrub',
+        files: { 'wiki/s.md': PAGE('S', scrubbed) },
+      },
+    ]);
+    const line = (await computeLine(brainOf(dir)))!;
+    expect(await show(dir, line, 'wiki/s.md')).toBe(PAGE('S', scrubbed));
+    const notes = (
+      await git.run(dir, [
+        '-c',
+        'core.quotepath=off',
+        'ls-tree',
+        '--name-only',
+        `${line}:sources/notes`,
+      ])
+    )
+      .split('\n')
+      .filter(Boolean);
+    expect(notes).toHaveLength(1);
+    return {
+      line,
+      note: await show(dir, line, `sources/notes/${notes[0]}`),
+      name: notes[0],
+    };
+  }
+  async function expectNowhere(line: string, name: string) {
+    const found = await git
+      .run(dir, ['grep', '-l', '-e', SECRET, line])
+      .catch(() => '');
+    expect(found).toBe('');
+    const names = await git.run(dir, [
+      '-c',
+      'core.quotepath=off',
+      'ls-tree',
+      '-r',
+      '--name-only',
+      line,
+    ]);
+    expect(names).not.toContain(SECRET);
+    expect(name).not.toContain(SECRET);
+    expect(await message(dir, line)).not.toContain(SECRET);
+  }
+
+  it('masks a value a line held twice, also where the line so far has it alone', async () => {
+    const { line, note, name } = await scrubCase(
+      ['first', `a ${SECRET} b ${SECRET} c`, 'last'],
+      ['first', 'a REDACTED b REDACTED c', 'last'],
+      ['first', `a ${SECRET} b ${SECRET} c, said anna`, 'last', SECRET],
+    );
+    expect(note).toContain('a REDACTED b REDACTED c, said anna');
+    await expectNowhere(line, name);
+  });
+
+  it('masks a value at the start and at the end of a line', async () => {
+    const { line, note, name } = await scrubCase(
+      [`${SECRET} starts`, 'middle', `ends ${SECRET}`],
+      ['REDACTED starts', 'middle', 'ends REDACTED'],
+      [
+        `${SECRET} starts, said anna`,
+        'middle',
+        `ends ${SECRET}`,
+        `once more ${SECRET}`,
+      ],
+    );
+    expect(note).toContain('REDACTED starts, said anna');
+    await expectNowhere(line, name);
+  });
+
+  it("says that a colleague's change was dropped and its value masked", async () => {
+    const { note } = await scrubCase(
+      ['first', `token ${SECRET} here`, 'last'],
+      ['first', 'token REDACTED here', 'last'],
+      ['first', `token ${SECRET} here, said anna`, 'last'],
+    );
+    expect(note).not.toContain('My edit');
+    expect(note).toMatch(/colleague's change to wiki\/s\.md was dropped/);
+    expect(note).toMatch(/masked/);
+  });
+});
