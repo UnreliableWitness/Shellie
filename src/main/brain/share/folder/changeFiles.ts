@@ -1,12 +1,14 @@
 /**
  * Writing and reading a brain's change files: git bundles in the shared folder. The heads are the independent newest
- * commits of everything read and sent; each is a ref, so git never prunes its objects.
+ * commits of everything read and sent; each is a ref named after its commit (`refs/shellie/heads/<commit>`), so git
+ * never prunes its objects.
  */
 import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { pathExists, renameWithRetry } from '../../../fsRetry';
-import { isAncestor, succeeds, type GitRun } from '../gitUtil';
+import { GitError, GitTimeoutError } from '../../../services/GitClient';
+import type { GitRun } from '../gitUtil';
 import {
   CHANGES_DIR,
   changeFileName,
@@ -31,13 +33,37 @@ export type FolderBrain = {
 const HEADS = 'refs/shellie/heads/';
 const OUT = 'refs/shellie/out';
 const IN = 'refs/shellie/in';
-const COPY_LIMIT_MS = 60_000;
+const READ_LIMIT_MS = 60_000;
+/** After this many files ran past the limit in one call, the rest wait for the next: each costs a whole limit. */
+const MAX_TIMEOUTS = 2;
+/** A killed fetch must never be in the middle of maintenance. */
+const NO_UPKEEP = ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false'];
+/** What git says when this machine, not the file, is the trouble. */
+const LOCAL_TROUBLE =
+  /No space left|ENOSPC|Disk quota|Read-only file system|cannot lock ref|Unable to create '.*\.lock'|unable to write|insufficient permission/i;
 
 const lines = (text: string): string[] =>
   text
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
+
+const codeOf = (e: unknown): string | undefined =>
+  (e as NodeJS.ErrnoException | null)?.code;
+
+/**
+ * Runs a git check whose exit code 1 means "no": true on 0, false on 1, and any other failure (a broken repo, git
+ * missing) throws, so it is never taken for an answer.
+ */
+async function check(b: FolderBrain, args: string[]): Promise<boolean> {
+  try {
+    await b.git.run(b.dir, args);
+    return true;
+  } catch (e) {
+    if (e instanceof GitError && e.code === 1) return false;
+    throw e;
+  }
+}
 
 export async function headsOf(b: FolderBrain): Promise<string[]> {
   const out = await b.git.run(b.dir, [
@@ -78,12 +104,8 @@ async function addHead(b: FolderBrain, added: string): Promise<void> {
       await b.git.run(b.dir, ['update-ref', '-d', `${HEADS}${h}`]);
 }
 
-/** Whether a name's 12-hex tip is one commit we have inside a head: only a hint, so anything else says no. */
-async function insideHead(
-  b: FolderBrain,
-  tip: string,
-  heads: string[],
-): Promise<boolean> {
+/** Whether a name's 12-hex tip is one commit we have inside a head: only a hint, so a name we cannot resolve says no. */
+async function insideHead(b: FolderBrain, tip: string): Promise<boolean> {
   let commit: string;
   try {
     commit = (
@@ -94,25 +116,70 @@ async function insideHead(
         `${tip}^{commit}`,
       ])
     ).trim();
-  } catch {
-    return false;
+  } catch (e) {
+    if (e instanceof GitError && e.code === 1) return false;
+    throw e;
   }
-  for (const h of heads)
-    if (await isAncestor(b.git, b.dir, commit, h)) return true;
+  for (const h of await headsOf(b))
+    if (await check(b, ['merge-base', '--is-ancestor', commit, h])) return true;
   return false;
 }
 
-/** The highest number in this install's own folder; 0 when it has none yet. */
-async function highestInFolder(b: FolderBrain): Promise<number> {
-  const own = path.join(b.folder, CHANGES_DIR, b.installDir);
-  const names = await fs.readdir(own).catch(() => [] as string[]);
+/** The highest number in this install's own folder; 0 when it has none yet. Any other error rejects. */
+async function highestInFolder(own: string): Promise<number> {
+  let names: string[];
+  try {
+    names = await fs.readdir(own);
+  } catch (e) {
+    if (codeOf(e) === 'ENOENT') return 0;
+    throw e;
+  }
   return Math.max(0, ...names.map((n) => parseChangeFileName(n)?.seq ?? 0));
+}
+
+/**
+ * Puts `temp` under the first free name from `seq` on, never replacing a file (a rename would): a hard link, or where
+ * the volume has none an exclusive copy; then our own temporary file goes.
+ */
+async function placeAsNew(
+  temp: string,
+  nameFor: (seq: number) => string,
+  seq: number,
+): Promise<{ seq: number; name: string }> {
+  for (; ; seq++) {
+    const name = nameFor(seq);
+    const final = path.join(path.dirname(temp), name);
+    try {
+      await fs.link(temp, final);
+    } catch (e) {
+      if (codeOf(e) === 'EEXIST') continue;
+      try {
+        await fs.copyFile(temp, final, constants.COPYFILE_EXCL);
+      } catch (e2) {
+        if (codeOf(e2) === 'EEXIST') continue;
+        throw e2;
+      }
+    }
+    await fs.unlink(temp);
+    return { seq, name };
+  }
+}
+
+/** Removes bundles a cut-off write of this brain left in `work`. */
+async function clearOwnLeftovers(work: string): Promise<void> {
+  const names = await fs.readdir(work).catch((e: unknown) => {
+    if (codeOf(e) === 'ENOENT') return [] as string[];
+    throw e;
+  });
+  for (const n of names)
+    if (/^out-.*\.bundle$/.test(n))
+      await fs.rm(path.join(work, n), { force: true });
 }
 
 /**
  * Writes the commits up to `commit` that no head holds as one change file (all of them when `whole`), then makes
  * `commit` a head. The number is one above the highest in the folder and the record, and a name that is there is
- * never overwritten. Rejects when there is nothing to send: ask `unsentOf` first.
+ * never replaced. Rejects when there is nothing to send: ask `unsentOf` first.
  */
 export async function writeChangeFile(
   b: FolderBrain,
@@ -130,22 +197,24 @@ export async function writeChangeFile(
       'Nothing to send: every commit is in a change file already.',
     );
 
+  await clearOwnLeftovers(b.work);
   await fs.mkdir(b.work, { recursive: true });
   const built = path.join(b.work, `out-${randomUUID()}.bundle`);
   const own = path.join(b.folder, CHANGES_DIR, b.installDir);
   try {
     await b.git.run(b.dir, ['update-ref', OUT, commit]);
     await b.git.run(b.dir, ['bundle', 'create', built, OUT, ...not]);
+    const record = await readRecord(b.git, b.dir);
+    const first = Math.max(record.lastSeq, await highestInFolder(own)) + 1;
     await fs.mkdir(own, { recursive: true });
-    // a name starting with '.' is ignored by readers until the rename
+    // a name starting with '.' is ignored by readers
     const temp = path.join(own, `.${randomUUID()}.tmp`);
     await fs.copyFile(built, temp);
-    const record = await readRecord(b.git, b.dir);
-    let seq = Math.max(record.lastSeq, await highestInFolder(b)) + 1;
-    while (await pathExists(path.join(own, changeFileName(seq, commit, whole))))
-      seq++;
-    const name = changeFileName(seq, commit, whole);
-    await renameWithRetry(temp, path.join(own, name));
+    const { seq, name } = await placeAsNew(
+      temp,
+      (n) => changeFileName(n, commit, whole),
+      first,
+    );
 
     await addHead(b, commit);
     const rel = `${b.installDir}/${name}`;
@@ -163,85 +232,115 @@ export async function writeChangeFile(
     };
   } finally {
     await fs.rm(built, { force: true });
-    await succeeds(b.git, b.dir, ['update-ref', '-d', OUT]);
+    await b.git.run(b.dir, ['update-ref', '-d', OUT]).catch(() => undefined);
+  }
+}
+
+type Outcome = 'read' | 'foreign' | 'waits' | 'timeout';
+
+/** Throws when the brain repo cannot be read or git cannot run: then a failure was this machine's, not the file's. */
+async function repoWorks(b: FolderBrain): Promise<void> {
+  await b.git.run(b.dir, ['rev-parse', '--git-dir']);
+  await b.git.run(b.dir, ['for-each-ref', '--count=1']);
+}
+
+/** Runs git on the change file; a time-out is the file's trouble (a cloud-only file offline), not an error. */
+async function onFile(
+  b: FolderBrain,
+  args: string[],
+  ms: number,
+): Promise<'ok' | 'timeout' | GitError> {
+  try {
+    await b.git.run(b.dir, args, { timeoutMs: ms });
+    return 'ok';
+  } catch (e) {
+    if (e instanceof GitTimeoutError) return 'timeout';
+    if (e instanceof GitError && e.code !== null) return e;
+    throw e;
   }
 }
 
 /**
- * Copies `from` to a fresh name in `work` within `ms`. A copy that hangs (a cloud-only file while offline) goes on
- * after the limit; its fresh name means no later call mistakes it for a finished one, and it is removed when it ends.
+ * Reads one file where it is: git is a process of its own that the time limit can kill. `bundle verify` tells a file
+ * that cannot be read yet (prerequisites missing, cut short, locked) from a broken repo; a fetch failure after a good
+ * verify is the file's when the file no longer verifies (it changed) or git did not say this machine is the trouble.
+ * Trouble on this machine throws.
  */
-async function copyWithin(
-  from: string,
-  work: string,
-  ms: number,
-): Promise<string | null> {
-  const to = path.join(work, `in-${randomUUID()}.bundle`);
-  const copy = fs.copyFile(from, to).then(
-    () => true,
-    () => false,
-  );
-  let timer: NodeJS.Timeout | undefined;
-  const limit = new Promise<false>((resolve) => {
-    timer = setTimeout(() => resolve(false), ms);
-  });
-  const done = await Promise.race([copy, limit]);
-  clearTimeout(timer);
-  if (done) return to;
-  void copy.finally(() => fs.rm(to, { force: true })).catch(() => undefined);
-  return null;
-}
-
-type Outcome = 'read' | 'foreign' | 'waits' | 'stuck';
-
-/** Fetches one file: 'waits' when it cannot be read yet, 'stuck' when it could not be copied in time (not tried again this call). */
 async function readOne(
   b: FolderBrain,
-  f: ChangeFile,
+  file: string,
   ms: number,
 ): Promise<Outcome> {
-  const copy = await copyWithin(
-    path.join(b.folder, CHANGES_DIR, f.rel),
-    b.work,
-    ms,
+  const verify = ['bundle', 'verify', '--quiet', file];
+  const verified = await onFile(b, verify, ms);
+  if (verified === 'timeout') return 'timeout';
+  if (verified !== 'ok') {
+    await repoWorks(b);
+    return 'waits';
+  }
+  // calls on one brain never overlap, so a lock here is ours, left by a killed fetch
+  await fs.rm(
+    path.resolve(
+      b.dir,
+      (
+        await b.git.run(b.dir, ['rev-parse', '--git-path', `${IN}.lock`])
+      ).trim(),
+    ),
+    { force: true },
   );
-  if (!copy) return 'stuck';
+  await b.git.run(b.dir, ['update-ref', '-d', IN]);
   try {
-    await succeeds(b.git, b.dir, ['update-ref', '-d', IN]);
-    try {
-      await b.git.run(
-        b.dir,
-        [
-          '-c',
-          'fetch.fsckObjects=true',
-          'fetch',
-          '--quiet',
-          '--no-write-fetch-head',
-          copy,
-          `+${OUT}:${IN}`,
-        ],
-        { timeoutMs: ms },
-      );
-    } catch {
+    const fetched = await onFile(
+      b,
+      [
+        ...NO_UPKEEP,
+        '-c',
+        'fetch.fsckObjects=true',
+        'fetch',
+        '--quiet',
+        '--no-write-fetch-head',
+        file,
+        `+${OUT}:${IN}`,
+      ],
+      ms,
+    );
+    if (fetched === 'timeout') return 'timeout';
+    if (fetched !== 'ok') {
+      if (LOCAL_TROUBLE.test(fetched.stderr)) throw fetched;
+      const again = await onFile(b, verify, ms);
+      if (again === 'timeout') return 'timeout';
+      if (again !== 'ok') return 'waits';
+      await repoWorks(b);
+      // the file verifies and git named no trouble here: damage inside the pack, which verify does not read
       return 'waits';
     }
     const tip = (
       await b.git.run(b.dir, ['rev-parse', `${IN}^{commit}`])
     ).trim();
-    if (!(await isAncestor(b.git, b.dir, b.root, tip))) return 'foreign';
+    // without root in the repo after a good fetch, the file cannot be built on it
+    const hasRoot = await check(b, [
+      'rev-parse',
+      '--verify',
+      '--quiet',
+      `${b.root}^{commit}`,
+    ]);
+    if (!hasRoot) return 'foreign';
+    if (!(await check(b, ['merge-base', '--is-ancestor', b.root, tip])))
+      return 'foreign';
     await addHead(b, tip);
     return 'read';
   } finally {
-    await succeeds(b.git, b.dir, ['update-ref', '-d', IN]);
-    await fs.rm(copy, { force: true }).catch(() => undefined);
+    await b.git.run(b.dir, ['update-ref', '-d', IN]).catch(() => undefined);
   }
 }
 
 /**
- * Reads every change file not read before. Whole files go first; a file whose tip is already inside a head counts
- * as read unopened. Passes repeat until one reads nothing new, so the order files arrive in does not matter. A file
- * that cannot be read yet waits (with when it first could not); a foreign one (not built on `root`) is never tried
- * again. One bad file never stops the others; a folder that cannot be listed rejects.
+ * Reads every change file not read before. Whole files go first, and files that already waited go after new ones,
+ * so stuck files never keep new ones out; after two time-outs the files not tried yet wait for the next call. A file
+ * whose tip is already inside a head counts as read unopened. Passes repeat until one reads nothing new, so the
+ * order files arrive in does not matter. A file that cannot be read yet waits (with when it first could not); a
+ * foreign one (not built on `root`) is never tried again. One bad file never stops the others; trouble on this
+ * machine rejects, after keeping what was read; so does a folder that cannot be listed.
  */
 export async function readChangeFiles(
   b: FolderBrain,
@@ -251,61 +350,77 @@ export async function readChangeFiles(
   waiting: { file: ChangeFile; since: string }[];
   foreign: ChangeFile[];
 }> {
-  const ms = o.timeoutMs ?? COPY_LIMIT_MS;
+  const ms = o.timeoutMs ?? READ_LIMIT_MS;
   const record = await readRecord(b.git, b.dir);
   const done = new Set(record.read);
-  const files = await listChangeFiles(b.folder);
-  let open = [
-    ...files.filter((f) => f.whole && !done.has(f.rel)),
-    ...files.filter((f) => !f.whole && !done.has(f.rel)),
-  ];
-  await fs.mkdir(b.work, { recursive: true });
+  const files = (await listChangeFiles(b.folder)).filter(
+    (f) => !done.has(f.rel),
+  );
+  const rank = (f: ChangeFile) =>
+    (f.rel in record.waiting ? 2 : 0) + (f.whole ? 0 : 1);
+  let open = [...files].sort((x, y) => rank(x) - rank(y));
 
   const read: ChangeFile[] = [];
   const foreign: ChangeFile[] = [];
-  const stuck = new Set<string>();
-  for (let progress = true; progress;) {
-    progress = false;
-    const left: ChangeFile[] = [];
-    for (const f of open) {
-      if (stuck.has(f.rel)) {
-        left.push(f);
-        continue;
-      }
-      if (await insideHead(b, f.tip, await headsOf(b))) {
-        read.push(f);
-        continue;
-      }
-      let outcome: Outcome;
-      try {
-        outcome = await readOne(b, f, ms);
-      } catch {
-        outcome = 'waits';
-      }
-      if (outcome === 'read') {
-        read.push(f);
-        progress = true;
-      } else if (outcome === 'foreign') foreign.push(f);
-      else {
-        if (outcome === 'stuck') stuck.add(f.rel);
-        left.push(f);
-      }
-    }
-    open = left;
-  }
+  /** After trouble on this machine, files keep the waiting they had: their own trouble was not seen. */
+  const save = (failed: boolean) =>
+    writeRecord(b.git, b.dir, {
+      ...record,
+      read: [
+        ...record.read,
+        ...read.map((f) => f.rel),
+        ...foreign.map((f) => f.rel),
+      ],
+      waiting: Object.fromEntries(
+        open
+          .filter((f) => !read.includes(f) && !foreign.includes(f))
+          .filter((f) => !failed || f.rel in record.waiting)
+          .map((f) => [f.rel, record.waiting[f.rel] ?? o.now.toISOString()]),
+      ),
+    });
 
-  const waiting = open.map((file) => ({
-    file,
-    since: record.waiting[file.rel] ?? o.now.toISOString(),
-  }));
-  await writeRecord(b.git, b.dir, {
-    ...record,
-    read: [
-      ...record.read,
-      ...read.map((f) => f.rel),
-      ...foreign.map((f) => f.rel),
-    ],
-    waiting: Object.fromEntries(waiting.map((w) => [w.file.rel, w.since])),
-  });
-  return { read, waiting, foreign };
+  try {
+    const timedOut = new Set<string>();
+    for (let progress = true; progress;) {
+      progress = false;
+      const left: ChangeFile[] = [];
+      for (const f of open) {
+        if (await insideHead(b, f.tip)) {
+          read.push(f);
+          continue;
+        }
+        if (timedOut.has(f.rel) || timedOut.size >= MAX_TIMEOUTS) {
+          left.push(f);
+          continue;
+        }
+        // an absolute path: git takes it as a local file, never as a remote or an option
+        const outcome = await readOne(
+          b,
+          path.resolve(b.folder, CHANGES_DIR, f.rel),
+          ms,
+        );
+        if (outcome === 'read') {
+          read.push(f);
+          progress = true;
+        } else if (outcome === 'foreign') foreign.push(f);
+        else {
+          if (outcome === 'timeout') timedOut.add(f.rel);
+          left.push(f);
+        }
+      }
+      open = left;
+    }
+  } catch (e) {
+    await save(true);
+    throw e;
+  }
+  await save(false);
+  return {
+    read,
+    waiting: open.map((file) => ({
+      file,
+      since: record.waiting[file.rel] ?? o.now.toISOString(),
+    })),
+    foreign,
+  };
 }

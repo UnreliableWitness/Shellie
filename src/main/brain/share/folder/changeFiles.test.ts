@@ -1,8 +1,10 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GitClient } from '../../../services/GitClient';
+import { GitClient, GitError } from '../../../services/GitClient';
+import type { GitRun } from '../gitUtil';
 import {
   headsOf,
   readChangeFiles,
@@ -11,6 +13,7 @@ import {
   type FolderBrain,
 } from './changeFiles';
 import { CHANGES_DIR, type ChangeFile } from './layout';
+import { readRecord } from './record';
 
 // real git, many subprocesses per test: slow under load and on the Windows runner
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -67,6 +70,20 @@ const arrive = async (f: ChangeFile, bytes?: number) => {
   const data = await fs.readFile(from);
   await fs.writeFile(to, bytes === undefined ? data : data.subarray(0, bytes));
 };
+
+/** Real git, except that `fail` may turn a call into the error it returns. */
+const stubGit = (fail: (args: string[]) => GitError | null): GitRun => ({
+  run: (cwd, args, o) => {
+    const e = fail(args);
+    return e ? Promise.reject(e) : git.run(cwd, args, o);
+  },
+});
+
+const gitDirPath = async (dir: string, rel: string) =>
+  path.resolve(
+    dir,
+    (await git.run(dir, ['rev-parse', '--git-path', rel])).trim(),
+  );
 
 beforeEach(async () => {
   tmp = await fs.realpath(
@@ -257,4 +274,169 @@ describe('change files', () => {
     await git.run(a.dir, ['merge', '-q', '--no-edit', await head(b.dir)]);
     expect(await unsentOf(a)).toEqual([]);
   });
+
+  it('a root check that fails is not foreign', async () => {
+    const a = await brain('a');
+    const b = await brain('b');
+    await commit(a.dir, 'wiki/a.md', 'a');
+    const f = await writeChangeFile(a, await head(a.dir));
+    const broken: FolderBrain = {
+      ...b,
+      git: stubGit((args) =>
+        args[0] === 'merge-base' && args[1] === '--is-ancestor'
+          ? new GitError(args, 'fatal: bad object', 128)
+          : null,
+      ),
+    };
+    await expect(readChangeFiles(broken, { now })).rejects.toThrow(
+      /bad object/,
+    );
+    expect((await readRecord(git, b.dir)).read).toEqual([]);
+    const got = await readChangeFiles(b, { now });
+    expect(got.read).toEqual([f]);
+    expect(got.foreign).toEqual([]);
+  });
+
+  it('a whole foreign file in a new repo is foreign', async () => {
+    const other = path.join(tmp, 'other');
+    await initRepo(other);
+    const otherTip = await commit(other, 'x.md', 'x');
+    await git.run(other, ['update-ref', 'refs/shellie/out', otherTip]);
+    const rel = `zed-111111/000001-${otherTip.slice(0, 12)}-all.bundle`;
+    await fs.mkdir(path.join(shared, CHANGES_DIR, 'zed-111111'));
+    await git.run(other, [
+      'bundle',
+      'create',
+      path.join(shared, CHANGES_DIR, rel),
+      'refs/shellie/out',
+    ]);
+    const dir = path.join(tmp, 'c');
+    await initRepo(dir);
+    const c: FolderBrain = {
+      git,
+      dir,
+      folder: shared,
+      work: path.join(tmp, 'c-work'),
+      installDir: 'c-000000',
+      root,
+    };
+    const got = await readChangeFiles(c, { now });
+    expect(got.foreign.map((f) => f.rel)).toEqual([rel]);
+    expect(await headsOf(c)).toEqual([]);
+  });
+
+  it('trouble on this machine rejects, keeping what was read', async () => {
+    const a = await brain('a');
+    const b = await brain('b');
+    await commit(a.dir, 'wiki/1.md', '1');
+    const f1 = await writeChangeFile(a, await head(a.dir));
+    await commit(a.dir, 'wiki/2.md', '2');
+    const f2 = await writeChangeFile(a, await head(a.dir));
+    let fetches = 0;
+    const full: FolderBrain = {
+      ...b,
+      git: stubGit((args) =>
+        args.includes('fetch') && ++fetches === 2
+          ? new GitError(args, 'fatal: No space left on device', 128)
+          : null,
+      ),
+    };
+    await expect(readChangeFiles(full, { now })).rejects.toThrow(
+      /No space left/,
+    );
+    const heads = await headsOf(b);
+    expect(heads).toHaveLength(1);
+    expect(heads[0].startsWith(f1.tip)).toBe(true);
+    expect((await readRecord(git, b.dir)).read).toEqual([f1.rel]);
+    expect((await readChangeFiles(b, { now })).read).toEqual([f2]);
+  });
+
+  it('git missing rejects instead of waiting', async () => {
+    const a = await brain('a');
+    const b = await brain('b');
+    await commit(a.dir, 'wiki/1.md', '1');
+    await writeChangeFile(a, await head(a.dir));
+    const gone: FolderBrain = {
+      ...b,
+      // git is gone once the file is opened (the record and the heads were read before)
+      git: stubGit((args) =>
+        args[0] === 'bundle' ||
+        args.includes('fetch') ||
+        (args[0] === 'rev-parse' && args[1] === '--git-dir')
+          ? new GitError(args, 'git is not installed', null)
+          : null,
+      ),
+    };
+    await expect(readChangeFiles(gone, { now })).rejects.toThrow(
+      /not installed/,
+    );
+    expect((await readRecord(git, b.dir)).waiting).toEqual({});
+  });
+
+  it('a stale lock of its own does not stop a read', async () => {
+    const a = await brain('a');
+    const b = await brain('b');
+    await commit(a.dir, 'wiki/1.md', '1');
+    const f = await writeChangeFile(a, await head(a.dir));
+    const lock = await gitDirPath(b.dir, 'refs/shellie/in.lock');
+    await fs.mkdir(path.dirname(lock), { recursive: true });
+    await fs.writeFile(lock, '');
+    expect((await readChangeFiles(b, { now })).read).toEqual([f]);
+  });
+
+  it('a write clears its own leftover bundles in work', async () => {
+    const a = await brain('a');
+    await fs.mkdir(a.work, { recursive: true });
+    const left = path.join(a.work, 'out-old.bundle');
+    await fs.writeFile(left, 'half');
+    await commit(a.dir, 'wiki/1.md', '1');
+    await writeChangeFile(a, await head(a.dir));
+    await expect(fs.access(left)).rejects.toThrow();
+  });
+
+  it('an own folder that cannot be listed rejects a write', async () => {
+    const a = await brain('a');
+    await fs.writeFile(path.join(shared, CHANGES_DIR, a.installDir), 'file');
+    await commit(a.dir, 'wiki/1.md', '1');
+    await expect(writeChangeFile(a, await head(a.dir))).rejects.toThrow();
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'files that hang cost at most two time limits',
+    async () => {
+      const a = await brain('a', stage);
+      const b = await brain('b');
+      await commit(a.dir, 'wiki/1.md', '1');
+      const good = await writeChangeFile(a, await head(a.dir));
+      const zed = path.join(shared, CHANGES_DIR, 'zed-111111');
+      await fs.mkdir(zed);
+      for (const n of [1, 2, 3, 4])
+        execFileSync('mkfifo', [
+          path.join(zed, `00000${n}-${'a'.repeat(11)}${n}.bundle`),
+        ]);
+      const limit = 1000;
+
+      let start = Date.now();
+      const first = await readChangeFiles(b, { now, timeoutMs: limit });
+      expect(Date.now() - start).toBeLessThan(2 * limit + 3000);
+      expect(first.waiting).toHaveLength(4);
+
+      await arrive(good);
+      start = Date.now();
+      const second = await readChangeFiles(b, { now: later, timeoutMs: limit });
+      expect(Date.now() - start).toBeLessThan(2 * limit + 3000);
+      expect(second.read).toEqual([good]);
+      expect(second.waiting).toHaveLength(4);
+      expect(second.waiting[0].since).toBe(now.toISOString());
+
+      expect(
+        await fs.readFile(path.join(b.dir, 'wiki', 'index.md'), 'utf8'),
+      ).toBe('root');
+      await new Promise((r) => setTimeout(r, 300));
+      const ps = execFileSync('ps', ['-ax', '-o', 'command'], {
+        encoding: 'utf8',
+      });
+      expect(ps.split('\n').filter((l) => l.includes(zed))).toEqual([]);
+    },
+  );
 });

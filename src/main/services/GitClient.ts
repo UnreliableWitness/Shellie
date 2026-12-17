@@ -36,7 +36,8 @@ const WORKTREE_TIMEOUT_MS = 300_000;
 /** Fails ssh instead of waiting on a passphrase or host-key question no one can see. Agent keys still work. */
 const BATCH_SSH = 'ssh -o BatchMode=yes';
 
-class GitTimeoutError extends Error {}
+/** git ran past its time limit and was killed. */
+export class GitTimeoutError extends Error {}
 
 class WorktreeStepTimeout extends Error {}
 

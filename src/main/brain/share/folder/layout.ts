@@ -129,7 +129,8 @@ export async function listChangeFiles(folder: string): Promise<ChangeFile[]> {
     });
     const files: ChangeFile[] = [];
     for (const e of entries) {
-      if (!e.isFile()) continue;
+      // not only plain files: a cloud placeholder may not read as one; git tells whether it can be read
+      if (e.isDirectory()) continue;
       const p = parseChangeFileName(e.name);
       if (p) files.push({ rel: `${installDir}/${e.name}`, installDir, ...p });
     }
