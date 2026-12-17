@@ -141,6 +141,32 @@ describe('sprintTime', () => {
   });
 });
 
+describe('sprintTime for GitHub', () => {
+  it("keeps two repositories' #3 apart, each rolling up into its own parent", () => {
+    const gh = (repo: string, id: string) =>
+      item(id, { project: repo, originalEstimate: null });
+    const m = sprintTimeOf(
+      [
+        row(gh('webshop', '3'), 0, null, true),
+        row(gh('webshop', '7'), 1, 'webshop#3'),
+        row(gh('api', '3'), 0, null, true),
+        row(gh('api', '7'), 1, 'api#3'),
+      ],
+      {
+        'webshop#3': local({ spentSeconds: 100 }),
+        'webshop#7': local({ spentSeconds: 10 }),
+        'api#3': local({ spentSeconds: 200 }),
+        'api#7': local({ spentSeconds: 20 }),
+      },
+      'github',
+    );
+    expect(m.get('webshop#3')?.spentSeconds).toBe(110);
+    expect(m.get('api#3')?.spentSeconds).toBe(220);
+    expect(m.get('webshop#7')?.spentSeconds).toBe(10);
+    expect(m.has('3')).toBe(false);
+  });
+});
+
 describe('progress', () => {
   it('is the spent share of the estimate, over once past it', () => {
     expect(progress(1800, 1)).toEqual({ pct: 50, over: false });

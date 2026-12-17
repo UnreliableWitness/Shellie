@@ -696,6 +696,78 @@ describe('Project page', () => {
   });
 });
 
+describe('Project page for a GitHub project', () => {
+  const gh = (iterationFieldId: string | null): Connection => ({
+    ...connection,
+    organizationUrl: 'https://github.com/acme',
+    project: 'Shellie Test',
+    provider: 'github',
+    github: {
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: {
+        number: 3,
+        id: 'PVT',
+        title: 'Shellie Test',
+        statusFieldId: 'F_status',
+        iterationFieldId,
+      },
+    },
+  });
+  const facts = async () =>
+    Array.from(
+      (
+        await screen.findByRole('list', { name: 'How the project stands' })
+      ).querySelectorAll('.project-fact-label'),
+    ).map((x) => x.textContent);
+
+  it('with sprints, shows the Sprint band and fact from the board', async () => {
+    fake();
+    useStore.setState({ connections: [gh('F_iter'), other] });
+    render(<Shell />);
+    const s = await band('Sprint');
+    expect(await within(s).findByText('Sprint 1')).toBeInTheDocument();
+    expect(await facts()).toContain('Sprint');
+  });
+
+  it("lists my issues as repo#number, two repositories' #3 apart", async () => {
+    const snapshot = home();
+    snapshot.connections[0].sprints[0].items = [
+      { ...items[0], id: '3', title: 'Save address', project: 'webshop' },
+      { ...items[0], id: '3', title: 'Faster API', project: 'api' },
+    ];
+    fake({ 'home:get': () => snapshot });
+    useStore.setState({ connections: [gh('F_iter'), other] });
+    render(<Shell />);
+    const s = await band('Sprint');
+    expect(
+      await within(s).findByText('webshop#3 Save address'),
+    ).toBeInTheDocument();
+    expect(within(s).getByText('api#3 Faster API')).toBeInTheDocument();
+  });
+
+  it('without sprints, says Issues, reads no sprint and leads to the open issues', async () => {
+    const a = fake();
+    useStore.setState({ connections: [gh(null), other] });
+    render(<Shell />);
+    const s = await band('Issues');
+    expect(
+      within(s).getByText(
+        /This project has no board with an iteration field\./,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Sprint' })).toBeNull();
+    const names = await facts();
+    expect(names).toContain('Issues');
+    expect(names).not.toContain('Sprint');
+    expect(a.calls.some((c) => c.channel === 'workItems:sprint')).toBe(false);
+    await userEvent.click(
+      within(s).getByRole('button', { name: 'Open issues' }),
+    );
+    expect(useStore.getState().screen).toEqual({ kind: 'sprint' });
+  });
+});
+
 describe('ProjectScreen join card', () => {
   it('offers to join the project’s shared brain', async () => {
     useStore.setState({

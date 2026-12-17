@@ -29,6 +29,7 @@ describe('stateCategory', () => {
     expect(stateCategory(undefined, 'To Do')).toBe('todo');
     expect(stateCategory(null, 'Done')).toBe('done');
     expect(stateCategory(undefined, 'Doing')).toBe('doing');
+    expect(stateCategory(null, 'Open')).toBe('todo');
   });
   it('treats Resolved as in progress', () => {
     expect(stateCategory('review', 'Resolved')).toBe('doing');

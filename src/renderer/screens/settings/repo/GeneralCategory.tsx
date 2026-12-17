@@ -79,6 +79,7 @@ export function GeneralCategory({
 }) {
   const notify = useStore((s) => s.notify);
   const connections = useStore((s) => s.connections);
+  const project = connections.find((c) => c.id === repo.connectionId) ?? null;
   const { config } = settings;
   const [pattern, setPattern] = useState<string | null>(null);
   // A saved (or reloaded) pattern replaces the draft the preview showed.
@@ -138,8 +139,13 @@ export function GeneralCategory({
         scope="repo"
         category="General"
         title="Project"
-        description="The Azure DevOps project this repo's work items come from."
-        keywords={['Azure DevOps', 'connection']}
+        description={
+          // A GitHub project says issue where Azure DevOps says work item.
+          project?.provider === 'github'
+            ? "The GitHub project this repo's issues come from."
+            : "The Azure DevOps project this repo's work items come from."
+        }
+        keywords={['Azure DevOps', 'GitHub', 'connection']}
       >
         <select
           className="field"

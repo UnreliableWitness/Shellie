@@ -681,6 +681,7 @@ export type SprintItem = WorkItemSummary & {
 export type SprintRow = {
   item: SprintItem;
   depth: number;
+  /** The parent row's item key (`itemKey`: the id for Azure DevOps, repo#number for GitHub). */
   parentId: string | null;
   hasChildren: boolean;
 };

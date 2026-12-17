@@ -6,6 +6,7 @@ import { LeakWatch } from '../secrets/LeakWatch';
 import type { CreateTaskInput, Task } from '../../shared/types';
 import { RunHub, type RunBackend } from '../secrets/RunHub';
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
+import { adoClientOf } from '../test-helpers/trackerParts';
 import { GitClient } from '../services/GitClient';
 import { NoopTelemetry, type Telemetry } from '../telemetry/AppInsightsClient';
 import { addOrigin, commitFile, git, makeRepo } from '../test-helpers/gitRepo';
@@ -726,7 +727,7 @@ describe('handlers: environment per task', () => {
     vi.spyOn(hx.services.git, 'remoteUrl').mockResolvedValue(
       'https://dev.azure.com/contoso/P/_git/R',
     );
-    const client = hx.services.trackers.adoClient(c.id);
+    const client = adoClientOf(hx.services.trackers, c.id);
     vi.spyOn(client, 'repositoryId').mockResolvedValue('repo-1');
     vi.spyOn(client, 'findActivePullRequest').mockResolvedValue(null);
     const create = vi.spyOn(client, 'createPullRequest').mockResolvedValue({

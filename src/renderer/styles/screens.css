@@ -605,12 +605,21 @@
     display: none;
   }
 }
-/* A GitHub project's issues: no Remaining work and no Spent / est. */
-.grid.sprint-grid.is-github {
+/* A sprint without estimates (GitHub): no Remaining work. */
+.grid.sprint-grid.no-remaining {
+  --grid-cols: 24px minmax(0, 1fr) 120px 150px 130px 150px;
+}
+@container sprint (max-width: 930px) {
+  .grid.sprint-grid.no-remaining {
+    --grid-cols: 24px minmax(0, 1fr) 120px 130px 150px;
+  }
+}
+/* A GitHub project's open issues: no Remaining work and no Spent / est. */
+.grid.sprint-grid.no-remaining.no-time {
   --grid-cols: 24px minmax(0, 1fr) 120px 150px 150px;
 }
 @container sprint (max-width: 930px) {
-  .grid.sprint-grid.is-github {
+  .grid.sprint-grid.no-remaining.no-time {
     --grid-cols: 24px minmax(0, 1fr) 120px 150px;
   }
 }
@@ -621,6 +630,13 @@
   position: relative;
   display: inline-flex;
   align-items: center;
+}
+/* Sprint picker, filter, Refresh and Collapse all do not fit beside the title and dates at 960 px: the shared inline
+   header would shrink the command bar under its unshrinkable buttons (they run past the page, which scrolls sideways)
+   and cut the title to "Spri…". Here the commands drop to their own row instead. */
+.page-sprint > .pagehead-inline .pagehead-title {
+  flex-wrap: wrap;
+  row-gap: 8px;
 }
 /* The filter box gives way first when the header row runs out of room. */
 .pagehead-inline .commandbar > .sprint-search {

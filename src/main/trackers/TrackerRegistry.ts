@@ -18,8 +18,8 @@ export class TrackerRegistry {
     private readonly reposOf: (connectionId: string) => Promise<string[]>,
   ) {}
 
-  /** Home only, until the sprints part is neutral (step 3). */
-  adoClient(connectionId: string): AdoClient {
+  /** The Azure DevOps client under a connection's tracker. Tests reach it through `adoClientOf`. */
+  private adoClient(connectionId: string): AdoClient {
     const hit = this.clients.get(connectionId);
     if (hit) return hit;
     const c = this.connections.get(connectionId);

@@ -73,7 +73,10 @@ const boardPage = (nodes: unknown[], next: string | null = null) => ({
 });
 
 function setup(
-  opts: { board?: GithubBoard | null; kind?: 'organization' | 'user' } = {},
+  opts: {
+    board?: GithubBoard | null;
+    kind?: 'organization' | 'user';
+  } = {},
 ) {
   const board = opts.board === undefined ? BOARD : opts.board;
   const client = {
@@ -99,7 +102,8 @@ const search = (
   items: ReturnType<typeof setup>['items'],
   scope: 'mine' | 'open' | 'sprint',
   text = '',
-) => items.search({ place: '', scope, text, iterationPath: null });
+  iterationPath: string | null = null,
+) => items.search({ place: '', scope, text, iterationPath });
 
 describe('githubItems.search with a board', () => {
   it('leaves out drafts, pull requests, other owners and closed issues', async () => {
@@ -168,6 +172,55 @@ describe('githubItems.search with a board', () => {
       '2',
       '3',
     ]);
+    expect(await search(items, 'sprint')).toEqual([]);
+  });
+
+  it("'sprint' keeps the open issues in the current sprint, filtered on text", async () => {
+    const { client, items } = setup({
+      board: { ...BOARD, iterationFieldId: 'F_iter' },
+    });
+    const inSprint = (
+      number: number,
+      iterationId: string,
+      extra: Record<string, unknown> = {},
+    ) => {
+      const n = issueNode(number, extra);
+      return {
+        ...n,
+        fieldValues: {
+          nodes: [
+            ...n.fieldValues.nodes,
+            {
+              __typename: 'ProjectV2ItemFieldIterationValue',
+              iterationId,
+              field: { id: 'F_iter' },
+            },
+          ],
+        },
+      };
+    };
+    client.graphql.mockResolvedValue(
+      boardPage([
+        inSprint(1, 'it2'),
+        inSprint(2, 'it1'),
+        issueNode(3),
+        inSprint(4, 'it2', { state: 'CLOSED' }),
+        inSprint(5, 'it2', { title: 'Fix login' }),
+      ]),
+    );
+    expect((await search(items, 'sprint', '', 'it2')).map((i) => i.id)).toEqual(
+      ['1', '5'],
+    );
+    expect(
+      (await search(items, 'sprint', 'login', 'it2')).map((i) => i.id),
+    ).toEqual(['5']);
+  });
+
+  it("'sprint' is empty between sprints", async () => {
+    const { client, items } = setup({
+      board: { ...BOARD, iterationFieldId: 'F_iter' },
+    });
+    client.graphql.mockResolvedValue(boardPage([issueNode(1)]));
     expect(await search(items, 'sprint')).toEqual([]);
   });
 
@@ -325,6 +378,21 @@ describe('githubItems other methods', () => {
     expect(await items.forStart({ place: 'app', id: 99 })).toMatchObject({
       state: 'Open',
     });
+  });
+
+  it('a closed issue on the board shows Closed, not its board Status', async () => {
+    const { client, items } = setup();
+    client.rest.mockResolvedValue({
+      number: 5,
+      title: 'Five',
+      html_url: 'u',
+      state: 'closed',
+    });
+    client.graphql.mockResolvedValue(
+      boardPage([issueNode(5, { state: 'CLOSED' }, 'In Progress')]),
+    );
+    expect((await items.list('app', [5]))[0].state).toBe('Closed');
+    expect(await search(items, 'open')).toEqual([]);
   });
 
   it('details for an empty body has no texts, and shows what is set', async () => {

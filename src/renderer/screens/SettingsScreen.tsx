@@ -304,6 +304,12 @@ export function SettingsScreen() {
               scope={scope}
               activeId={activeId}
               empty={scope === 'repo' && !repo}
+              issues={
+                (scope === 'repo'
+                  ? connections.find((c) => c.id === repo?.connectionId)
+                  : connection
+                )?.provider === 'github'
+              }
             />
             <main className="settings-main" ref={mainRef}>
               <SearchStatus

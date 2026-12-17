@@ -202,6 +202,73 @@ describe('sprintTotals', () => {
   });
 });
 
+describe('sprintTotals for GitHub', () => {
+  it("counts two repositories' #3 each once", () => {
+    const t = (spentSeconds: number) => ({
+      spentSeconds,
+      measuredSeconds: spentSeconds,
+      agentSeconds: 0,
+      booked: false,
+      baselineHours: null,
+    });
+    const totals = sprintTotals(
+      {
+        items: [
+          { ...hi('3'), project: 'webshop' },
+          { ...hi('3'), project: 'api' },
+        ],
+      },
+      { 'webshop#3': t(100), 'api#3': t(200) },
+      () => undefined,
+      'github',
+    );
+    expect(totals.spentSeconds).toBe(300);
+    expect(totals.todo).toBe(2);
+  });
+});
+
+describe('a GitHub sprint on Home', () => {
+  // The board's Status options are the type metadata; a closed issue reads "Closed" or "Removed", an issue with
+  // no Status "Open".
+  const board: Record<string, string> = {
+    todo: 'todo',
+    'in progress': 'doing',
+    'done ✅': 'done',
+  };
+  const categoryOf = (_type: string, state: string) =>
+    board[state.toLowerCase()];
+  const items = [
+    hi('1', 'Open'),
+    hi('2', 'Todo'),
+    hi('3', 'In progress'),
+    hi('4', 'Closed'),
+    hi('5', 'Removed'),
+    hi('6', 'Done ✅'),
+  ];
+
+  it('totals: closed and done count as done, not planned is left out', () => {
+    expect(sprintTotals({ items }, {}, categoryOf, 'github')).toMatchObject({
+      todo: 2,
+      doing: 1,
+      done: 2,
+      estimateHours: null,
+    });
+  });
+
+  it('up next: the open issues not started', () => {
+    expect(
+      upNext(
+        snap(items),
+        [],
+        repos,
+        (_c, type, state) => categoryOf(type, state),
+        5,
+        () => 'github',
+      ).map((u) => u.item.id),
+    ).toEqual(['1', '2']);
+  });
+});
+
 describe('connectionNote', () => {
   const c = (over: Partial<HomeConnection>) =>
     ({

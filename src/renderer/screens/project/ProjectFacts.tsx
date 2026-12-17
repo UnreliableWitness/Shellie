@@ -11,6 +11,7 @@ import { useHomeStats } from '../../hooks/useHomeStats';
 import { useProjectBrains } from '../../hooks/useProjectBrains';
 import { useSprint } from '../../hooks/useSprint';
 import { useSignals } from '../../hooks/useTaskSignals';
+import { hasSprints } from '../../../shared/trackers';
 import { useStore } from '../../store';
 import { taskMark } from '../../taskMark';
 import { track } from '../../telemetry';
@@ -61,7 +62,9 @@ export function ProjectFacts({ connection }: { connection: Connection }) {
   const tasks = useStore((s) => s.tasks);
   const repos = useStore((s) => s.repos);
   const openTask = useStore((s) => s.openTask);
-  const { sprint } = useSprint(id);
+  const sprints = hasSprints(connection);
+  // Without sprints (a GitHub board with no iteration field) there is no sprint to read.
+  const { sprint } = useSprint(sprints ? id : null);
   const types = useWorkItemTypes((s) => s.byConnection[id]);
   const month = useHomeStats('month');
   const { signal } = useSignals();
@@ -97,15 +100,23 @@ export function ProjectFacts({ connection }: { connection: Connection }) {
   const dreamsWaiting = view ? waitingCount(view) : 0;
 
   const facts: Fact[] = [
-    {
-      key: 'sprint',
-      label: 'Sprint',
-      value: sprint?.iteration
-        ? (daysLeft(sprint.iteration.finishDate) ?? sprint.iteration.name)
-        : '–',
-      note: totals && total > 0 ? `${totals.done} of ${total} done` : null,
-      go: () => go({ kind: 'sprint' }),
-    },
+    sprints
+      ? {
+          key: 'sprint',
+          label: 'Sprint',
+          value: sprint?.iteration
+            ? (daysLeft(sprint.iteration.finishDate) ?? sprint.iteration.name)
+            : '–',
+          note: totals && total > 0 ? `${totals.done} of ${total} done` : null,
+          go: () => go({ kind: 'sprint' }),
+        }
+      : {
+          key: 'sprint',
+          label: 'Issues',
+          value: 'No sprints',
+          note: null,
+          go: () => go({ kind: 'sprint' }),
+        },
     {
       key: 'tasks',
       label: 'Tasks',

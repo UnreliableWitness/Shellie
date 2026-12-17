@@ -1,5 +1,6 @@
 import type { ReposPart } from '../Tracker';
 import { TrackerError } from '../TrackerError';
+import { notYet } from './notYet';
 import type { GitHubClient } from './GitHubClient';
 import type { GitHubScope } from './items';
 
@@ -58,5 +59,7 @@ export function githubRepos(
       }));
     },
     memberIds: async () => [],
+    myId: notYet<ReposPart['myId']>('Home', 'comes'),
+    myTeams: notYet<ReposPart['myTeams']>('Home', 'comes'),
   };
 }

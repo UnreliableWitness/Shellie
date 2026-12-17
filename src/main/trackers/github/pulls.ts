@@ -208,5 +208,6 @@ export function githubPulls(
     workItems: notYet<PullsPart['workItems']>('Bots'),
     threadTexts: notYet<PullsPart['threadTexts']>('Bots'),
     addThread: notYet<PullsPart['addThread']>('Bots'),
+    active: notYet<PullsPart['active']>('Home', 'comes'),
   };
 }

@@ -290,6 +290,52 @@ describe('WorkItemPicker for a GitHub project', () => {
     );
   });
 
+  it('offers the current sprint first when the board has sprints', async () => {
+    useStore.setState({
+      connections: [
+        {
+          ...gh,
+          github: {
+            owner: 'acme',
+            ownerKind: 'organization',
+            board: {
+              number: 3,
+              id: 'PVT',
+              title: 'Shellie Test',
+              statusFieldId: 'F_status',
+              iterationFieldId: 'F_iter',
+            },
+          },
+        },
+      ],
+    });
+    const { calls } = installFakeApi({
+      'workItems:currentIteration': () => ({ path: 'it2', name: 'Sprint 2' }),
+      'workItems:search': () => [issue('12', 'Save address', 'web')],
+      'repos:githubNames': () => [{ repoId: 'r1', name: 'web' }],
+    });
+    render(
+      <WorkItemPicker connectionId="g1" selectedId={null} onPick={() => {}} />,
+    );
+    const row = await screen.findByRole('button', { name: /Save address/ });
+    expect(row).toHaveTextContent('web#12');
+    expect(calls.find((c) => c.channel === 'workItems:search')?.args).toEqual([
+      'g1',
+      { scope: 'sprint', text: '', screen: 'picker' },
+    ]);
+    expect(
+      screen.getByRole('button', { name: 'Current sprint' }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('Sprint 2')).toBeInTheDocument();
+    // An issue in no sprint is still one click away.
+    await userEvent.click(screen.getByRole('button', { name: 'Open issues' }));
+    await waitFor(() =>
+      expect(
+        calls.filter((c) => c.channel === 'workItems:search').at(-1)?.args,
+      ).toEqual(['g1', { scope: 'open', text: '', screen: 'picker' }]),
+    );
+  });
+
   it('picks an issue with its repository', async () => {
     const onPick = vi.fn();
     installFakeApi({
@@ -321,6 +367,7 @@ describe('WorkItemPicker for a GitHub project', () => {
     render(
       <WorkItemPicker connectionId="g1" selectedId={null} onPick={onPick} />,
     );
+    const returnTo = useStore.getState().screen;
     await userEvent.click(
       await screen.findByRole('button', { name: 'Add its repository' }),
     );
@@ -333,6 +380,7 @@ describe('WorkItemPicker for a GitHub project', () => {
       kind: 'add-repo',
       from: 'settings',
       connectionId: 'g1',
+      returnTo,
     });
   });
 });

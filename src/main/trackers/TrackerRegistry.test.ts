@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ConnectionStore } from '../services/ConnectionStore';
+import { adoClientOf } from '../test-helpers/trackerParts';
 import { TrackerRegistry } from './TrackerRegistry';
 
 function registry(provider: 'azure-devops' | 'github', github = true) {
@@ -45,16 +46,23 @@ describe('TrackerRegistry.tracker', () => {
   });
 });
 
-describe('TrackerRegistry.adoClient', () => {
+describe('adoClientOf', () => {
   it('returns the same client twice and a new one after invalidate', () => {
     const r = registry('azure-devops');
-    const a = r.adoClient('c1');
-    expect(r.adoClient('c1')).toBe(a);
+    const a = adoClientOf(r, 'c1');
+    expect(adoClientOf(r, 'c1')).toBe(a);
     r.invalidate();
-    expect(r.adoClient('c1')).not.toBe(a);
+    expect(adoClientOf(r, 'c1')).not.toBe(a);
   });
 
   it('throws for a GitHub connection', () => {
-    expect(() => registry('github').adoClient('c1')).toThrow();
+    expect(() => adoClientOf(registry('github'), 'c1')).toThrow();
+  });
+
+  it('is the client the tracker calls', async () => {
+    const r = registry('azure-devops');
+    const me = vi.spyOn(adoClientOf(r, 'c1'), 'me').mockResolvedValue('id-1');
+    await expect(r.tracker('c1').repos.myId()).resolves.toBe('id-1');
+    expect(me).toHaveBeenCalled();
   });
 });

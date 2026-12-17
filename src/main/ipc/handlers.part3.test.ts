@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { renderTaskMd } from '../../shared/naming';
 import type { CreateTaskInput, Task } from '../../shared/types';
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
+import { adoClientOf } from '../test-helpers/trackerParts';
 import { type AdoServer } from '../test-helpers/adoServer';
 import { OFFICIAL_RATES } from '../pricing/officialRates';
 import { AdoClient } from '../services/AdoClient';
@@ -1541,7 +1542,7 @@ describe('handlers: work item on start', () => {
     });
     await hx.connections.setStatus(c.id, 'ok', 'Dries Hoebeke', 'me@x.com');
     await hx.h['repos:setConnection'](hx.added.id, c.id);
-    const client = hx.services.trackers.adoClient(c.id);
+    const client = adoClientOf(hx.services.trackers, c.id);
     vi.spyOn(client, 'workItemForStart').mockResolvedValue({
       type: 'Task',
       state: 'To Do',

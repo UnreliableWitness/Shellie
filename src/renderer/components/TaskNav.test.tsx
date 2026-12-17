@@ -297,6 +297,33 @@ describe('the quiet nav', () => {
     expect(useStore.getState().screen.kind).toBe('sprint');
   });
 
+  it('names the place Sprint for a GitHub project whose board has sprints', async () => {
+    installFakeApi({});
+    useStore.setState({
+      connections: [
+        {
+          ...(conn('g1', 'Shellie Test') as object),
+          provider: 'github',
+          github: {
+            owner: 'acme',
+            ownerKind: 'organization',
+            board: {
+              number: 3,
+              id: 'PVT',
+              title: 'Shellie Test',
+              statusFieldId: 'F_status',
+              iterationFieldId: 'F_iter',
+            },
+          },
+        },
+      ] as never,
+      reading: [],
+    });
+    render(<TaskNav />);
+    expect(screen.queryByRole('button', { name: 'Issues' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Sprint' })).toBeInTheDocument();
+  });
+
   it('has a Bots line below the brain that says when a bot is working here', async () => {
     installFakeApi({
       'brain:list': () => [listedBrain()],

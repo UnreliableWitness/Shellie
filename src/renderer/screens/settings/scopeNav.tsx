@@ -43,11 +43,14 @@ export function SettingsTree({
   scope,
   activeId,
   empty,
+  issues = false,
 }: {
   scope: Scope;
   activeId: string | null;
   /** The scope shows no settings (no repo to show). */
   empty: boolean;
+  /** The scope's project is a GitHub one: its Start section says issues, as the page does. */
+  issues?: boolean;
 }) {
   const search = useSettingsSearch();
   const searching = search.query.trim() !== '';
@@ -69,7 +72,9 @@ export function SettingsTree({
                 ?.scrollIntoView?.({ block: 'start' });
             }}
           >
-            {c.title}
+            {issues && c.id.endsWith('-workitems')
+              ? 'Issues on start'
+              : c.title}
           </a>
         );
       })}

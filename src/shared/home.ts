@@ -122,6 +122,8 @@ type HomeCategory = 'todo' | 'doing' | 'done' | 'removed';
 const CATEGORIES: HomeCategory[] = ['todo', 'doing', 'done', 'removed'];
 const BY_NAME: Record<string, HomeCategory> = {
   new: 'todo',
+  // A GitHub issue with no board Status.
+  open: 'todo',
   'to do': 'todo',
   proposed: 'todo',
   approved: 'todo',

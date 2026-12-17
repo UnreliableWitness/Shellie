@@ -9,7 +9,9 @@ import type {
 } from '../../shared/tracker';
 import type {
   PullRequestRef,
+  Sprint,
   SprintItem,
+  SprintIteration,
   WorkItemSummary,
   WorkItemTypeMeta,
 } from '../../shared/types';
@@ -58,12 +60,20 @@ export interface ItemsPart {
   pullRequests: AdoClient['itemPullRequests'];
 }
 
-/** The sprints part of a tracker. */
+/**
+ * The sprints part of a tracker, in Shellie's own types. `team` is a team name
+ * from `SprintIteration.team`, for Azure DevOps only (without one, the
+ * project's default team); other trackers ignore it.
+ */
 export interface SprintsPart {
-  currentIteration: AdoClient['currentIteration'];
-  iteration: AdoClient['sprint'];
-  iterations: AdoClient['iterations'];
-  allIterations: AdoClient['allIterations'];
+  /** The sprint holding today, null between sprints. */
+  current(project: string, team?: string): Promise<SprintIteration | null>;
+  /** A sprint as rows: the one with `sprintId`, else the current one. */
+  sprint(project: string, sprintId?: string, team?: string): Promise<Sprint>;
+  /** The sprints the Sprint page offers. */
+  list(project: string): Promise<SprintIteration[]>;
+  /** My items, open and closed, in any of the sprints. */
+  mine(project: string, sprints: SprintIteration[]): Promise<SprintItem[]>;
 }
 
 /** The pulls part of a tracker. Repositories are named by a `RepoRef`. */
@@ -106,6 +116,8 @@ export interface PullsPart {
   workItems: AdoClient['pullRequestWorkItems'];
   threadTexts: AdoClient['prThreadTexts'];
   addThread: AdoClient['addPrThread'];
+  /** Home's pull requests, typed as the Azure DevOps client's until Home reads GitHub's. */
+  active: AdoClient['activePullRequests'];
 }
 
 /** The builds part of a tracker. */
@@ -150,13 +162,17 @@ export interface ReposPart {
   whoAmI(): Promise<{ user: string; uniqueName: string | null }>;
   list: AdoClient['repositories'];
   memberIds(place: string): Promise<string[]>;
+  /** The id of the signed-in user, as pull requests name their people. */
+  myId(): Promise<string>;
+  /** My teams in a place, typed as the Azure DevOps client's until Home reads GitHub's. */
+  myTeams: AdoClient['myTeams'];
 }
 
 /**
  * What the IPC handlers need from an issue tracker, under neutral names, in
- * seven parts. `items`, `pulls` and `repos` speak Shellie's own types (the bot
- * methods on them excepted); `sprints`, `builds`, `marks` and `wiki` still
- * speak the Azure DevOps client's.
+ * seven parts. `items`, `sprints`, `pulls` and `repos` speak Shellie's own
+ * types (the bot and Home methods on them excepted); `builds`, `marks` and
+ * `wiki` still speak the Azure DevOps client's.
  */
 export interface Tracker {
   items: ItemsPart;

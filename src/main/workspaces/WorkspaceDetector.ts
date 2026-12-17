@@ -6,7 +6,7 @@ import { hasNoRepo, HOME_ID } from '../../shared/workspaces';
 import { OpenCodeReader, openCodeDbPath } from '../budget/openCode';
 import { isFile } from '../fsRetry';
 import { isInside, samePath } from '../paths';
-import { matchConnection } from '../services/azureRepos';
+import { connectionForRemote } from '../services/azureRepos';
 import type { GitClient } from '../services/GitClient';
 import type { RepoRegistry } from '../services/RepoRegistry';
 import type { TaskStore } from '../services/TaskStore';
@@ -271,7 +271,8 @@ export class WorkspaceDetector {
     const remote = await this.d.git.remoteUrl(c.repoPath, 'origin');
     const repo = await this.d.repos.addDiscovered(
       c.repoPath,
-      matchConnection(remote, this.d.connections())?.id ?? null,
+      connectionForRemote(remote, this.d.connections(), this.d.repos.list())
+        ?.id ?? null,
     );
     const baseRef = await this.d.git.defaultBaseRef(c.worktreePath);
     const workspace: Workspace = {

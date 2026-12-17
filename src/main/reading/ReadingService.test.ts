@@ -10,7 +10,12 @@ import {
 } from '../../shared/reader';
 import { brainReadsAndPages } from '../brain/reads';
 import { buildBrain } from '../reader/build';
-import { ReadingService, type ReadingWorkItem } from './ReadingService';
+import type { HomeSnapshot } from '../../shared/home';
+import {
+  openSprintItems,
+  ReadingService,
+  type ReadingWorkItem,
+} from './ReadingService';
 
 vi.mock('../brain/reads', async (importOriginal) => {
   const m = await importOriginal<typeof import('../brain/reads')>();
@@ -304,5 +309,79 @@ describe('ReadingService', () => {
     for (const [t] of timing.mock.calls)
       for (const k of ['ms', 'workItemsMs', 'coldMs'])
         expect(t[k]).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('openSprintItems', () => {
+  const homeItem = (id: string, state: string, project: string | null) => ({
+    id,
+    type: 'Issue',
+    title: `Item ${id}`,
+    state,
+    areaPath: '',
+    iterationPath: 'it2',
+    assignedTo: 'me',
+    url: `https://x/${id}`,
+    project,
+    tags: [],
+    remainingWork: null,
+    originalEstimate: null,
+    completedWork: null,
+  });
+  const snapshot = (
+    connectionId: string,
+    project: string,
+    items: ReturnType<typeof homeItem>[],
+  ): HomeSnapshot['connections'][number] => ({
+    connectionId,
+    name: connectionId,
+    project,
+    status: 'ok',
+    error: null,
+    fetchedAt: null,
+    sprints: [
+      {
+        iterationId: 'it2',
+        name: 'Sprint 2',
+        path: 'it2',
+        startDate: null,
+        finishDate: null,
+        items,
+      },
+    ],
+    sprintsError: null,
+    reviews: [],
+    teamReviews: [],
+    myPrs: [],
+    prsError: null,
+  });
+
+  it('keeps my open GitHub issues and skips closed, not planned and done ones', () => {
+    const home: HomeSnapshot = {
+      version: 1,
+      builtAt: '2026-12-17T09:00:00Z',
+      connections: [
+        snapshot('ado', 'Acme', [
+          homeItem('1', 'Active', null),
+          homeItem('2', 'Closed', null),
+        ]),
+        snapshot('gh', 'Shellie Test', [
+          homeItem('7', 'Open', 'web'),
+          homeItem('8', 'In progress', 'web'),
+          homeItem('9', 'Closed', 'web'),
+          homeItem('10', 'Removed', 'web'),
+          homeItem('11', 'Done ✅', 'api'),
+        ]),
+      ],
+    };
+    const items = openSprintItems(home, (id) =>
+      id === 'gh' ? 'github' : 'azure-devops',
+    );
+    expect(items.map((i) => [i.connectionId, i.project, i.id])).toEqual([
+      ['ado', 'Acme', '1'],
+      ['gh', 'web', '7'],
+      ['gh', 'web', '8'],
+    ]);
+    expect(openSprintItems(null, () => null)).toEqual([]);
   });
 });

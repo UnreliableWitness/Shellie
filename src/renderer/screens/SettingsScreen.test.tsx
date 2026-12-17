@@ -708,6 +708,41 @@ describe('SettingsScreen', () => {
     await waitFor(() => expect(about).toHaveTextContent('1.0.0'));
   });
 
+  it('names the Start section "Issues on start" in the tree for a GitHub project and its repos', async () => {
+    installFakeApi();
+    const gh: Connection = {
+      ...shop,
+      provider: 'github',
+      github: { owner: 'acme', ownerKind: 'organization', board: null },
+    };
+    useStore.setState({
+      repos: [{ ...webshop, connectionId: gh.id }],
+      connections: [gh],
+      screen: { kind: 'settings', scope: 'project' },
+    });
+    const { unmount } = render(<SettingsScreen />);
+    const nav = () =>
+      screen.getByRole('navigation', { name: 'Settings sections' });
+    expect(within(nav()).getByText('Issues on start')).toBeInTheDocument();
+    expect(within(nav()).queryByText('Work items on start')).toBeNull();
+    unmount();
+    useStore.setState({ screen: repoScope });
+    render(<SettingsScreen />);
+    expect(within(nav()).getByText('Issues on start')).toBeInTheDocument();
+  });
+
+  it('keeps "Work items on start" in the tree for an Azure DevOps project', () => {
+    installFakeApi();
+    useStore.setState({
+      repos: [{ ...webshop, connectionId: shop.id }],
+      connections: [shop],
+      screen: { kind: 'settings', scope: 'project' },
+    });
+    render(<SettingsScreen />);
+    const nav = screen.getByRole('navigation', { name: 'Settings sections' });
+    expect(within(nav).getByText('Work items on start')).toBeInTheDocument();
+  });
+
   it('has a Budgets entry in the side nav after Time tracking', () => {
     installFakeApi();
     render(<SettingsScreen />);

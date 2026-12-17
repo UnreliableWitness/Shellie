@@ -7,27 +7,25 @@ import {
   type HomeSprint,
 } from '../../shared/home';
 import type { Connection, SprintIteration } from '../../shared/types';
-import { AdoError, type AdoClient } from '../services/AdoClient';
 import { TokenUnavailableError } from '../services/ConnectionStore';
 import { JsonFileStore } from '../usage/JsonFileStore';
 import { toHomePr } from './homePr';
 import { errorMessage } from '../../shared/errors';
 import { withTimeout } from '../async';
+import type { PullsPart, ReposPart, SprintsPart } from '../trackers/Tracker';
+import { TrackerError } from '../trackers/TrackerError';
 
-export type HomeClient = Pick<
-  AdoClient,
-  | 'me'
-  | 'myTeams'
-  | 'currentIteration'
-  | 'assignedInIterations'
-  | 'workItems'
-  | 'activePullRequests'
->;
+/** What Home reads from a connection's tracker. */
+export type HomeTracker = {
+  sprints: Pick<SprintsPart, 'current' | 'mine'> | null;
+  pulls: Pick<PullsPart, 'active'>;
+  repos: Pick<ReposPart, 'myId' | 'myTeams'>;
+};
 
 export type HomeDeps = {
   file: string;
   connections: () => Connection[];
-  client: (connectionId: string) => HomeClient;
+  tracker: (connectionId: string) => HomeTracker;
   /** Runs one connection's call so its status in Settings follows (handlers pass `withConnection`). */
   withConnection?: <T>(
     connectionId: string,
@@ -100,8 +98,7 @@ export class HomeService {
     const failures: { kind: HomeFailureKind }[] = [];
     let list: Connection[] = [];
     try {
-      // Home reads Azure DevOps only until sprints are neutral (GitHub step 3): a GitHub project has no card yet.
-      list = this.d.connections().filter((c) => c.provider !== 'github');
+      list = this.d.connections();
     } catch (e) {
       console.error('[home] could not list the connections', e);
     }
@@ -157,7 +154,7 @@ export class HomeService {
       );
     } catch (e) {
       return fail(
-        e instanceof AdoError && e.kind === 'unauthorized'
+        e instanceof TrackerError && e.kind === 'unauthorized'
           ? 'unauthorized'
           : e instanceof TokenUnavailableError
             ? 'token'
@@ -167,7 +164,10 @@ export class HomeService {
     }
     return (
       fetched ??
-      fail('timeout', `Azure DevOps did not answer within ${ms / 1000} s`)
+      fail(
+        'timeout',
+        `${c.provider === 'github' ? 'GitHub' : 'Azure DevOps'} did not answer within ${ms / 1000} s`,
+      )
     );
   }
 
@@ -197,13 +197,14 @@ export class HomeService {
     c: Connection,
     prev: HomeConnection | null,
   ): Promise<HomeConnection> {
-    const client = this.d.client(c.id);
+    const tracker = this.d.tracker(c.id);
     const call: Call = (run) =>
       this.d.withConnection ? this.d.withConnection(c.id, run) : run();
+    if (c.provider === 'github') return this.fetchGithub(c, tracker, call);
     // Teams load alongside me but pass through `call` only once me succeeded, so a failing me
     // still fails the connection alone and the status updates keep their order.
-    const meCall = call(() => client.me());
-    const myTeams = client.myTeams(c.project);
+    const meCall = call(() => tracker.repos.myId());
+    const myTeams = tracker.repos.myTeams(c.project);
     myTeams.catch(() => {});
     const me = await meCall;
     const teamsResult = await call(() => myTeams).then(
@@ -213,11 +214,11 @@ export class HomeService {
     const teams = teamsResult.ok ? teamsResult.value : [];
     const [sprints, prs] = await Promise.allSettled([
       teamsResult.ok
-        ? this.sprintsOf(c, client, call, teams)
+        ? this.sprintsOf(c, tracker.sprints, call, teams)
         : Promise.reject(teamsResult.reason),
       this.prs(
         c,
-        client,
+        tracker.pulls,
         me,
         teams.map((t) => t.id),
       ),
@@ -247,15 +248,45 @@ export class HomeService {
     };
   }
 
-  /** Current iterations of my teams, each team on its own: a failing team sets the error, the others still count. */
+  /**
+   * A GitHub project: the board's current sprint and my items in it. GitHub has no teams, and Home's pull request
+   * lists are Azure DevOps reads, so they stay empty. The board read is the connection's only read, so its failure
+   * fails the connection (a refused token, an unreadable one, unreachable), and an earlier card shows as stale.
+   */
+  private async fetchGithub(
+    c: Connection,
+    tracker: HomeTracker,
+    call: Call,
+  ): Promise<HomeConnection> {
+    const part = tracker.sprints;
+    const current = part ? await call(() => part.current(c.project)) : null;
+    return {
+      connectionId: c.id,
+      name: c.name,
+      project: c.project,
+      status: 'ok',
+      error: null,
+      fetchedAt: this.now().toISOString(),
+      sprints:
+        part && current ? await this.sprints(c, part, call, [current]) : [],
+      sprintsError: null,
+      reviews: [],
+      teamReviews: [],
+      myPrs: [],
+      prsError: null,
+    };
+  }
+
+  /** Current sprints of my teams, each team on its own: a failing team sets the error, the others still count. */
   private async sprintsOf(
     c: Connection,
-    client: HomeClient,
+    part: HomeTracker['sprints'],
     call: Call,
     teams: { id: string; name: string }[],
   ): Promise<{ sprints: HomeSprint[] | null; error: string | null }> {
+    if (!part) return { sprints: [], error: null };
     const found = await Promise.allSettled(
-      teams.map((t) => call(() => client.currentIteration(c.project, t.name))),
+      teams.map((t) => call(() => part.current(c.project, t.name))),
     );
     const failure = found.find((f) => f.status === 'rejected');
     const error = failure ? errorMessage(failure.reason) : null;
@@ -270,24 +301,16 @@ export class HomeService {
           .map((i: SprintIteration) => [i.path, i]),
       ).values(),
     ];
-    return { sprints: await this.sprints(c, client, call, iterations), error };
+    return { sprints: await this.sprints(c, part, call, iterations), error };
   }
 
   private async sprints(
     c: Connection,
-    client: HomeClient,
+    part: NonNullable<HomeTracker['sprints']>,
     call: Call,
     iterations: SprintIteration[],
   ): Promise<HomeSprint[]> {
-    const ids = await call(() =>
-      client.assignedInIterations(
-        c.project,
-        iterations.map((i) => i.path),
-      ),
-    );
-    const items = ids.length
-      ? await call(() => client.workItems(c.project, ids))
-      : [];
+    const items = await call(() => part.mine(c.project, iterations));
     return iterations
       .map((i) => ({
         iterationId: i.id,
@@ -303,22 +326,22 @@ export class HomeService {
 
   private async prs(
     c: Connection,
-    client: HomeClient,
+    pulls: HomeTracker['pulls'],
     me: string,
     teamIds: string[],
   ): Promise<{ reviews: HomePr[]; teamReviews: HomePr[]; myPrs: HomePr[] }> {
     const ctx = { organizationUrl: c.organizationUrl, project: c.project, me };
-    const map = (raw: Awaited<ReturnType<HomeClient['activePullRequests']>>) =>
+    const map = (raw: Awaited<ReturnType<HomeTracker['pulls']['active']>>) =>
       raw.flatMap((r) => {
         const p = toHomePr(r, ctx);
         return p ? [p] : [];
       });
     // Not through withConnection: a missing Code scope must only set prsError, never mark the connection unauthorized.
     const [named, mine, ...byTeam] = await Promise.all([
-      client.activePullRequests(c.project, { reviewerId: me }).then(map),
-      client.activePullRequests(c.project, { creatorId: me }).then(map),
+      pulls.active(c.project, { reviewerId: me }).then(map),
+      pulls.active(c.project, { creatorId: me }).then(map),
       ...teamIds.map((id) =>
-        client.activePullRequests(c.project, { reviewerId: id }).then(map),
+        pulls.active(c.project, { reviewerId: id }).then(map),
       ),
     ]);
     const team = new Map<number, HomePr>();

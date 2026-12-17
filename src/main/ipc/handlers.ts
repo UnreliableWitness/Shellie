@@ -144,13 +144,14 @@ import { HomeService } from '../home/HomeService';
 import { TaskPulseService } from '../pulse/TaskPulseService';
 import type { PulseSnapshot } from '../../shared/pulse';
 import {
+  openSprintItems,
   ReadingService,
   type ReadingWorkItem,
 } from '../reading/ReadingService';
-import { stateCategory } from '../../shared/home';
 import { itemKey } from '../../shared/itemKey';
 import {
   billableEurByTask,
+  costConnectionOf,
   ledgerEurByTask,
   homeStats,
 } from '../home/homeStats';
@@ -1015,7 +1016,7 @@ export function createHandlers(s: Services): Handlers {
     new HomeService({
       file: path.join(s.usageDir, 'home.json'),
       connections: () => s.connections.list(),
-      client: (id) => s.trackers.adoClient(id),
+      tracker: (id) => s.trackers.tracker(id),
       withConnection,
       onBuilt: (snapshot, info) => {
         s.broadcast('home:updated', snapshot);
@@ -1263,19 +1264,12 @@ export function createHandlers(s: Services): Handlers {
           });
       }
       const snapshot = await home.get().catch(() => null);
-      for (const c of snapshot?.connections ?? [])
-        for (const sprint of c.sprints)
-          for (const item of sprint.items) {
-            // By the state's name: the type's metadata is not kept here.
-            const category = stateCategory(null, item.state);
-            if (category === 'done' || category === 'removed') continue;
-            out.push({
-              connectionId: c.connectionId,
-              project: item.project ?? c.project,
-              id: item.id,
-              title: item.title,
-            });
-          }
+      out.push(
+        ...openSprintItems(
+          snapshot,
+          (id) => s.connections.find(id)?.provider ?? null,
+        ),
+      );
       return out;
     },
     timing: (t) => tel.event('reading.listed', undefined, t),
@@ -5560,7 +5554,7 @@ export function createHandlers(s: Services): Handlers {
       const c = s.connections.get(connectionId);
       return withConnection(connectionId, async () => {
         const sprints = s.trackers.tracker(connectionId).sprints;
-        return sprints ? sprints.currentIteration(c.project) : null;
+        return sprints ? sprints.current(c.project) : null;
       });
     },
     'workItems:search': async (connectionId, search) => {
@@ -5574,7 +5568,7 @@ export function createHandlers(s: Services): Handlers {
         const client = s.trackers.tracker(connectionId);
         const iteration =
           search.scope === 'sprint' && client.sprints
-            ? await client.sprints.currentIteration(c.project)
+            ? await client.sprints.current(c.project)
             : null;
         if (search.scope === 'sprint' && !iteration) return [];
         return client.items.search({
@@ -5590,7 +5584,7 @@ export function createHandlers(s: Services): Handlers {
       return withConnection(connectionId, async () => {
         const sprints = s.trackers.tracker(connectionId).sprints;
         return sprints
-          ? sprints.iteration(c.project, iterationId, team)
+          ? sprints.sprint(c.project, iterationId, team)
           : { iteration: null, rows: [] };
       });
     },
@@ -5598,7 +5592,7 @@ export function createHandlers(s: Services): Handlers {
       const c = s.connections.get(connectionId);
       return withConnection(connectionId, async () => {
         const sprints = s.trackers.tracker(connectionId).sprints;
-        return sprints ? sprints.allIterations(c.project) : [];
+        return sprints ? sprints.list(c.project) : [];
       });
     },
     'workItems:types': async (connectionId) => {
@@ -5719,14 +5713,7 @@ export function createHandlers(s: Services): Handlers {
         time: s.time,
         ...(records ? { ledger: records } : {}),
         providerOf: providerOfConnectionOrNull,
-        connectionOf: (organization, project) =>
-          s.connections
-            .list()
-            .find(
-              (c) =>
-                c.organizationUrl.replace(/\/+$/, '') ===
-                  organization.replace(/\/+$/, '') && c.project === project,
-            )?.id ?? null,
+        connectionOf: costConnectionOf(s.connections.list(), s.repos.list()),
       });
     },
     'usage:task': async (taskId) => s.usage.summarize(taskId),

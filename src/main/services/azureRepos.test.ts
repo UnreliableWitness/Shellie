@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Connection } from '../../shared/types';
 import {
+  connectionForRemote,
   matchConnection,
   organizationOf,
   orgKeyOf,
@@ -323,6 +324,27 @@ describe('matchConnection', () => {
         other,
         sameOrg,
       ]),
+    ).toBeNull();
+  });
+});
+
+describe('connectionForRemote', () => {
+  const gh = (id: string) => ({
+    id,
+    organizationUrl: 'https://github.com/acme',
+    project: 'acme',
+    provider: 'github' as const,
+    github: { owner: 'acme' },
+  });
+  it('picks, among several connections of one owner, the one linking a repo of that name', () => {
+    const list = [gh('a'), gh('b')];
+    expect(
+      connectionForRemote('git@github.com:acme/web.git', list, [
+        { name: 'Web', connectionId: 'b' },
+      ])?.id,
+    ).toBe('b');
+    expect(
+      connectionForRemote('git@github.com:acme/web.git', list, []),
     ).toBeNull();
   });
 });

@@ -233,6 +233,8 @@ export type Screen =
       from: 'settings' | 'get-started';
       folder?: string;
       connectionId?: string;
+      /** The screen Add repo was opened from; add and cancel go back to it. */
+      returnTo?: Screen;
     }
   /**
    * With `connectionId`, adds projects to that connection's organization with its stored token. `provider` is the

@@ -886,8 +886,11 @@ describe('Issues page (a GitHub project)', () => {
       screen.getByRole('heading', { level: 1, name: 'Issues' }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText('Sprints from the board come in a later release.'),
+      screen.getByText(/This project has no board with an iteration field\./),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Sprints from the board come in a later release/),
+    ).not.toBeInTheDocument();
     expect(calls.find((c) => c.channel === 'workItems:search')?.args).toEqual([
       'g1',
       { scope: 'open', text: '', screen: 'issues' },
@@ -899,6 +902,20 @@ describe('Issues page (a GitHub project)', () => {
     expect(head.map((h) => h.textContent)).not.toContain('Remaining work');
     expect(head.map((h) => h.textContent)).not.toContain('Spent / est.');
     expect(within(table).getByText('webshop#3')).toBeInTheDocument();
+  });
+
+  it('Pick a board opens the project settings at its board', async () => {
+    setup();
+    render(<Shell />);
+    await issues();
+    expect(screen.getByRole('button', { name: 'Issues' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Pick a board' }));
+    expect(useStore.getState().screen).toEqual({
+      kind: 'settings',
+      scope: 'project',
+      connectionId: 'g1',
+      section: 'project-conn-board',
+    });
   });
 
   it('starts an issue in its own repository, through New task when the project has several', async () => {
@@ -948,6 +965,7 @@ describe('Issues page (a GitHub project)', () => {
     expect(
       within(docs).queryByRole('button', { name: /Start a task/ }),
     ).not.toBeInTheDocument();
+    const returnTo = useStore.getState().screen;
     await userEvent.click(
       within(docs).getByRole('button', { name: 'Add its repository' }),
     );
@@ -955,7 +973,183 @@ describe('Issues page (a GitHub project)', () => {
       kind: 'add-repo',
       from: 'settings',
       connectionId: 'g1',
+      returnTo,
     });
+  });
+});
+
+describe('Sprint page for a GitHub project whose board has sprints', () => {
+  const gh: Connection = {
+    ...connection,
+    id: 'g1',
+    organizationUrl: 'https://github.com/acme',
+    project: 'Shellie Test',
+    provider: 'github',
+    github: {
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: {
+        number: 3,
+        id: 'PVT_board',
+        title: 'Shellie Test',
+        statusFieldId: 'F_status',
+        iterationFieldId: 'F_iter',
+      },
+    },
+  };
+  const issue = (id: number, title: string, repoName: string) =>
+    item(id, 'Issue', title, {
+      state: 'Todo',
+      areaPath: '',
+      iterationPath: 'it2',
+      url: `https://github.com/acme/${repoName}/issues/${id}`,
+      project: repoName,
+    });
+  const s1 = {
+    id: 'it1',
+    path: 'it1',
+    name: 'Sprint 1',
+    startDate: '2026-12-01',
+    finishDate: '2026-12-14',
+    timeframe: 'past' as const,
+  };
+  const s2 = {
+    id: 'it2',
+    path: 'it2',
+    name: 'Sprint 2',
+    startDate: '2026-12-15',
+    finishDate: '2026-12-28',
+    timeframe: 'current' as const,
+  };
+  const setup = (over: FakeHandlers = {}) => {
+    useStore.setState({
+      connections: [gh],
+      repos: [{ ...repo, connectionId: 'g1' }],
+    });
+    return fake({
+      'workItems:sprint': () => ({
+        iteration: s2,
+        rows: [
+          row(issue(3, 'Save address', 'webshop'), 0, null, true),
+          row(issue(7, 'Store it', 'webshop'), 1, '3'),
+        ],
+      }),
+      'workItems:iterations': () => [s1, s2],
+      'repos:githubNames': () => [{ repoId: 'r1', name: 'webshop' }],
+      ...over,
+    });
+  };
+
+  it('shows the sprint, its picker and rows, with time but without Remaining work', async () => {
+    const { calls } = setup();
+    render(<Shell />);
+    const table = await screen.findByRole('table', {
+      name: 'Sprint 2 backlog',
+    });
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Sprint 2' }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole('combobox', { name: 'Sprint' }),
+    ).toBeInTheDocument();
+    expect(within(table).getByText('webshop#3')).toBeInTheDocument();
+    expect(within(table).getByText('webshop#7')).toBeInTheDocument();
+    const head = within(table)
+      .getAllByRole('columnheader')
+      .map((h) => h.textContent);
+    expect(head).toContain('Spent / est.');
+    expect(head).not.toContain('Remaining work');
+    expect(table).toHaveClass('no-remaining');
+    expect(
+      screen.queryByText(/no board with an iteration field/),
+    ).not.toBeInTheDocument();
+    expect(
+      calls.some(
+        (c) =>
+          c.channel === 'workItems:search' &&
+          (c.args[1] as { scope: string }).scope === 'open',
+      ),
+    ).toBe(false);
+    expect(calls.some((c) => c.channel === 'time:sprint')).toBe(true);
+    // The nav names the place Sprint.
+    expect(screen.getByRole('button', { name: 'Sprint' })).toBeInTheDocument();
+  });
+
+  it("collapses one repository's #3 without the other, and shows each its own time", async () => {
+    setup({
+      'workItems:sprint': () => ({
+        iteration: s2,
+        rows: [
+          row(issue(3, 'Save address', 'webshop'), 0, null, true),
+          row(issue(7, 'Store it', 'webshop'), 1, 'webshop#3'),
+          row(issue(3, 'Faster API', 'api'), 0, null, true),
+          row(issue(8, 'Cache it', 'api'), 1, 'api#3'),
+        ],
+      }),
+      'time:sprint': () => ({
+        'webshop#3': {
+          spentSeconds: 3600,
+          measuredSeconds: 3600,
+          agentSeconds: 0,
+          booked: false,
+          baselineHours: null,
+        },
+        'api#3': {
+          spentSeconds: 7200,
+          measuredSeconds: 7200,
+          agentSeconds: 0,
+          booked: false,
+          baselineHours: null,
+        },
+      }),
+    });
+    render(<Shell />);
+    const table = await screen.findByRole('table', {
+      name: 'Sprint 2 backlog',
+    });
+    const rowOf = (text: string) =>
+      within(table)
+        .getAllByRole('row')
+        .find((r) => r.textContent?.includes(text))!;
+    await waitFor(() => expect(rowOf('Save address')).toHaveTextContent('1h'));
+    expect(rowOf('Faster API')).toHaveTextContent('2h');
+    const toggles = within(table).getAllByRole('button', {
+      name: 'Collapse Issue 3',
+    });
+    expect(toggles).toHaveLength(2);
+    await userEvent.click(toggles[1]);
+    expect(within(table).getByText('Store it')).toBeInTheDocument();
+    expect(within(table).queryByText('Cache it')).not.toBeInTheDocument();
+  });
+
+  it('between sprints says there is no current sprint and lists my issues', async () => {
+    const { calls } = setup({
+      'workItems:sprint': () => ({ iteration: null, rows: [] }),
+      'workItems:search': () => [issue(9, 'Mine', 'webshop')],
+    });
+    render(<Shell />);
+    expect(
+      await screen.findByText('This project has no current sprint.'),
+    ).toBeInTheDocument();
+    const table = await screen.findByRole('table', { name: 'Assigned to me' });
+    expect(within(table).getByText('webshop#9')).toBeInTheDocument();
+    expect(calls.find((c) => c.channel === 'workItems:search')?.args).toEqual([
+      'g1',
+      { scope: 'mine', text: '', screen: 'sprint' },
+    ]);
+  });
+});
+
+describe('Sprint page columns for Azure DevOps', () => {
+  it('keeps Remaining work and Spent / est.', async () => {
+    fake();
+    render(<Shell />);
+    const table = await grid();
+    const head = within(table)
+      .getAllByRole('columnheader')
+      .map((h) => h.textContent);
+    expect(head).toContain('Remaining work');
+    expect(head).toContain('Spent / est.');
   });
 });
 
@@ -969,7 +1163,7 @@ describe('visibleRows', () => {
       row(item(5, 'Task', 'e')),
     ];
     const ids = (c: string[]) =>
-      visibleRows(rows, new Set(c)).map((r) => r.item.id);
+      visibleRows(rows, new Set(c), 'azure-devops').map((r) => r.item.id);
     expect(ids([])).toEqual(['1', '2', '3', '4', '5']);
     expect(ids(['2'])).toEqual(['1', '2', '4', '5']);
     expect(ids(['1'])).toEqual(['1', '5']);
@@ -987,7 +1181,8 @@ describe('filterRows', () => {
     ),
     row(item(4, 'Bug', 'Coupon field ignores names')),
   ];
-  const ids = (q: string) => filterRows(rows, q).map((r) => r.item.id);
+  const ids = (q: string) =>
+    filterRows(rows, q, 'azure-devops').map((r) => r.item.id);
 
   it('keeps every row for an empty query', () => {
     expect(ids('  ')).toEqual(['1', '2', '31', '4']);
@@ -995,6 +1190,28 @@ describe('filterRows', () => {
   it('matches the ID, and keeps the parents of a match', () => {
     expect(ids('31')).toEqual(['1', '2', '31']);
     expect(ids('4')).toEqual(['4']);
+  });
+  it("tells two repositories' #3 apart, and finds a row by repo#number", () => {
+    const gh = (id: number, repoName: string) =>
+      item(id, 'Issue', `Issue ${repoName} ${id}`, { project: repoName });
+    const both = [
+      row(gh(3, 'webshop'), 0, null, true),
+      row(gh(7, 'webshop'), 1, 'webshop#3'),
+      row(gh(3, 'api'), 0, null, true),
+      row(gh(8, 'api'), 1, 'api#3'),
+    ];
+    const keys = (r: SprintRow[]) =>
+      r.map((x) => `${x.item.project}#${x.item.id}`);
+    expect(keys(filterRows(both, 'webshop#3', 'github'))).toEqual([
+      'webshop#3',
+    ]);
+    // A child keeps its own parent, not the other repository's #3.
+    expect(keys(filterRows(both, '8', 'github'))).toEqual(['api#3', 'api#8']);
+    expect(keys(visibleRows(both, new Set(['api#3']), 'github'))).toEqual([
+      'webshop#3',
+      'webshop#7',
+      'api#3',
+    ]);
   });
   it('matches every word of the title or assignee, ignoring case', () => {
     expect(ids('COUPON names')).toEqual(['4']);

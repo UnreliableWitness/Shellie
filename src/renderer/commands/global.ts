@@ -1,3 +1,4 @@
+import { hasSprints } from '../../shared/trackers';
 import { activeConnection, type Store, useStore } from '../store';
 import { listTasks } from '../taskList';
 import { track } from '../telemetry';
@@ -111,7 +112,11 @@ export function globalCommands(s: Store): Command[] {
     );
   return [
     place('goto.home'),
-    place('goto.sprint'),
+    {
+      ...place('goto.sprint'),
+      // A GitHub project whose board has no sprints: the page lists its open issues.
+      ...(connection && !hasSprints(connection) && { title: 'Issues' }),
+    },
     place('goto.week'),
     place('goto.cost'),
     ...(connection

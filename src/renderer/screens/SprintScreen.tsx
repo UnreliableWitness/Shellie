@@ -43,7 +43,7 @@ import {
   writeSprintChoice,
 } from '../uiPrefs';
 import { itemKey, sameItem } from '../../shared/itemKey';
-import type { TrackerProvider } from '../../shared/trackers';
+import { hasSprints, type TrackerProvider } from '../../shared/trackers';
 import { errorMessage } from '../../shared/errors';
 import { taskConnectionId } from '../../shared/workspaces';
 
@@ -121,33 +121,42 @@ const asRows = (items: WorkItemSummary[]): SprintRow[] =>
     hasChildren: false,
   }));
 
+/** A row's key: its `itemKey` (the id for Azure DevOps, repo#number for GitHub), as `parentId` names it. */
+const rowKey = (provider: TrackerProvider, r: SprintRow) =>
+  itemKey(provider, r.item.project, r.item.id);
+
 /**
- * Rows whose ID, title or assignee match every word of the query, with their parents so the tree still reads.
- * An empty query keeps every row.
+ * Rows whose ID (or repo#number), title or assignee match every word of the query, with their parents so the
+ * tree still reads. An empty query keeps every row.
  */
-export function filterRows(rows: SprintRow[], query: string): SprintRow[] {
+export function filterRows(
+  rows: SprintRow[],
+  query: string,
+  provider: TrackerProvider,
+): SprintRow[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return rows;
-  const byId = new Map(rows.map((r) => [r.item.id, r]));
+  const byKey = new Map(rows.map((r) => [rowKey(provider, r), r]));
   const keep = new Set<string>();
   for (const r of rows) {
     const text =
-      `${r.item.id} ${r.item.title} ${r.item.assignedTo ?? ''}`.toLowerCase();
+      `${rowKey(provider, r)} ${r.item.id} ${r.item.title} ${r.item.assignedTo ?? ''}`.toLowerCase();
     if (!words.every((w) => text.includes(w))) continue;
     for (
       let at: SprintRow | undefined = r;
-      at && !keep.has(at.item.id);
-      at = at.parentId ? byId.get(at.parentId) : undefined
+      at && !keep.has(rowKey(provider, at));
+      at = at.parentId ? byKey.get(at.parentId) : undefined
     )
-      keep.add(at.item.id);
+      keep.add(rowKey(provider, at));
   }
-  return rows.filter((r) => keep.has(r.item.id));
+  return rows.filter((r) => keep.has(rowKey(provider, r)));
 }
 
-/** Hides the rows under a collapsed parent. */
+/** Hides the rows under a collapsed parent; `collapsed` holds row keys. */
 export function visibleRows(
   rows: SprintRow[],
   collapsed: Set<string>,
+  provider: TrackerProvider,
 ): SprintRow[] {
   const out: SprintRow[] = [];
   let hideBelow: number | null = null;
@@ -155,7 +164,8 @@ export function visibleRows(
     if (hideBelow !== null && r.depth > hideBelow) continue;
     hideBelow = null;
     out.push(r);
-    if (r.hasChildren && collapsed.has(r.item.id)) hideBelow = r.depth;
+    if (r.hasChildren && collapsed.has(rowKey(provider, r)))
+      hideBelow = r.depth;
   }
   return out;
 }
@@ -242,14 +252,16 @@ function Row({
   timeCell,
   localTime,
   github,
+  columns,
   notAdded,
   reading,
 }: {
   row: SprintRow;
   /** A GitHub issue whose repository is not known yet: Start waits. */
   reading: boolean;
-  /** A GitHub issue: read as repo#number, without estimate and time. */
+  /** A GitHub issue: read as repo#number. */
   github: boolean;
+  columns: Columns;
   /** A GitHub issue whose repository is not added: Add its repository in place of Start. */
   notAdded: boolean;
   cost: number;
@@ -347,15 +359,15 @@ function Row({
       <span role="cell" className="grid-muted sprint-assigned">
         {w.assignedTo ?? ''}
       </span>
-      {!github && (
-        <>
-          <span role="cell" className="sprint-num">
-            {w.remainingWork ?? ''}
-          </span>
-          <span role="cell">
-            <TimeCell cell={timeCell} local={localTime} />
-          </span>
-        </>
+      {columns.remaining && (
+        <span role="cell" className="sprint-num">
+          {w.remainingWork ?? ''}
+        </span>
+      )}
+      {columns.time && (
+        <span role="cell">
+          <TimeCell cell={timeCell} local={localTime} />
+        </span>
       )}
       <span role="cell" className="sprint-shellie">
         {task ? (
@@ -366,7 +378,12 @@ function Row({
             className="btn sprint-start"
             onClick={(e) => {
               e.stopPropagation();
-              go({ kind: 'add-repo', from: 'settings', connectionId });
+              go({
+                kind: 'add-repo',
+                from: 'settings',
+                connectionId,
+                returnTo: useStore.getState().screen,
+              });
             }}
           >
             Add its repository
@@ -389,6 +406,9 @@ function Row({
   );
 }
 
+/** The grid's optional columns. */
+type Columns = { remaining: boolean; time: boolean };
+
 function SprintGrid({
   rows,
   connectionId,
@@ -398,7 +418,10 @@ function SprintGrid({
   label,
   allRows,
   local,
+  issues = false,
 }: {
+  /** A GitHub project's open-issue list: no Remaining work and no time. */
+  issues?: boolean;
   allRows: SprintRow[];
   local: Record<string, LocalItemTime>;
   rows: SprintRow[];
@@ -414,6 +437,13 @@ function SprintGrid({
   const linked = reposForConnection(repos, connectionId);
   const repoId = startRepoFor(repos, connections, connectionId)?.id ?? null;
   const github = provider === 'github';
+  // GitHub has no estimates: Remaining work only shows when an item has one.
+  const columns: Columns = {
+    remaining:
+      !issues &&
+      (!github || allRows.some((r) => r.item.remainingWork !== null)),
+    time: !issues,
+  };
   // A GitHub issue starts in its own repository; until the names are read (or when that failed), nowhere.
   const githubRepos = useGithubRepos(connectionId, github);
   const reading = github && githubRepos === null;
@@ -424,8 +454,9 @@ function SprintGrid({
     () => sprintTime(allRows, local, provider),
     [allRows, local, provider],
   );
-  const shown = visibleRows(rows, collapsed).map((r) => ({
+  const shown = visibleRows(rows, collapsed, provider).map((r) => ({
     row: r,
+    key: rowKey(provider, r),
     task: taskFor(r.item, connectionId, provider, tasks, repos),
   }));
   // One ledger read for every shown task, not one per row.
@@ -436,7 +467,13 @@ function SprintGrid({
     <div
       role="table"
       aria-label={label}
-      className={`grid sprint-grid${github ? ' is-github' : ''}`}
+      className={[
+        'grid sprint-grid',
+        !columns.remaining && 'no-remaining',
+        !columns.time && 'no-time',
+      ]
+        .filter(Boolean)
+        .join(' ')}
     >
       <div role="row" className="grid-head">
         <span role="columnheader" aria-label="Expand" />
@@ -445,14 +482,12 @@ function SprintGrid({
         <span role="columnheader" className="sprint-assigned">
           Assigned to
         </span>
-        {!github && (
-          <>
-            <span role="columnheader" className="sprint-num">
-              Remaining work
-            </span>
-            <span role="columnheader">Spent / est.</span>
-          </>
+        {columns.remaining && (
+          <span role="columnheader" className="sprint-num">
+            Remaining work
+          </span>
         )}
+        {columns.time && <span role="columnheader">Spent / est.</span>}
         <span
           role="columnheader"
           title="The item's task in Shellie: its status and AI cost, or Start to make one"
@@ -461,11 +496,12 @@ function SprintGrid({
         </span>
       </div>
       <div role="rowgroup" className="grid-body">
-        {shown.map(({ row: r, task }) => (
+        {shown.map(({ row: r, key, task }) => (
           <Row
-            key={github ? `${r.item.project}#${r.item.id}` : r.item.id}
+            key={key}
             row={r}
             github={github}
+            columns={columns}
             notAdded={github && !reading && issueRepo(r.item.project) === null}
             reading={reading}
             connectionId={connectionId}
@@ -473,10 +509,10 @@ function SprintGrid({
             cost={task ? (costs[task.id] ?? 0) : 0}
             repoId={issueRepo(r.item.project)}
             chooseRepo={linked.length > 1}
-            collapsed={collapsed.has(r.item.id)}
-            onToggle={() => onToggle(r.item.id)}
-            timeCell={times.get(r.item.id)}
-            localTime={local[itemKey(provider, r.item.project, r.item.id)]}
+            collapsed={collapsed.has(key)}
+            onToggle={() => onToggle(key)}
+            timeCell={times.get(key)}
+            localTime={local[key]}
           />
         ))}
       </div>
@@ -522,8 +558,9 @@ const iterationOption = (i: SprintIteration) => {
 };
 
 function SprintPage({ connection }: { connection: Connection }) {
-  // A GitHub project has no sprints yet (step 3): its open issues.
-  const github = connection.provider === 'github';
+  // A GitHub project whose board has no iteration field has no sprints: its open issues.
+  const issues = !hasSprints(connection);
+  const go = useStore((s) => s.go);
   const setSprint = useStore((s) => s.setSprint);
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [busy, setBusy] = useState(false);
@@ -550,8 +587,8 @@ function SprintPage({ connection }: { connection: Connection }) {
   }, [connection.id]);
 
   useEffect(() => {
-    // A GitHub project shows no time column.
-    if (github) return;
+    // The open-issue list shows no time column.
+    if (issues) return;
     const off = api().on('time:changed', () => {
       if (timeTimer.current) return;
       const wait = Math.max(
@@ -568,14 +605,14 @@ function SprintPage({ connection }: { connection: Connection }) {
       if (timeTimer.current) clearTimeout(timeTimer.current);
       timeTimer.current = null;
     };
-  }, [loadTime, github]);
+  }, [loadTime, issues]);
 
   const refresh = useCallback(async () => {
     const mine = ++seq.current;
     lastLoad.current = Date.now();
     setBusy(true);
     try {
-      if (github) {
+      if (issues) {
         const open = await api().invoke('workItems:search', connection.id, {
           scope: 'open',
           text: '',
@@ -633,10 +670,10 @@ function SprintPage({ connection }: { connection: Connection }) {
     } finally {
       if (mine === seq.current) setBusy(false);
     }
-  }, [connection.id, selected, setSprint, loadTime, github]);
+  }, [connection.id, selected, setSprint, loadTime, issues]);
 
   useEffect(() => {
-    if (github) return;
+    if (issues) return;
     let live = true;
     api()
       .invoke('workItems:iterations', connection.id)
@@ -649,7 +686,7 @@ function SprintPage({ connection }: { connection: Connection }) {
     return () => {
       live = false;
     };
-  }, [connection.id, github]);
+  }, [connection.id, issues]);
 
   useEffect(() => {
     void refresh();
@@ -665,7 +702,9 @@ function SprintPage({ connection }: { connection: Connection }) {
 
   const rows = load.status === 'ok' ? load.rows : [];
   const searching = query.trim() !== '';
-  const parents = rows.filter((r) => r.hasChildren).map((r) => r.item.id);
+  const parents = rows
+    .filter((r) => r.hasChildren)
+    .map((r) => rowKey(connection.provider, r));
   const allCollapsed =
     parents.length > 0 && parents.every((id) => collapsed.has(id));
   const toggle = (id: string) => {
@@ -693,7 +732,7 @@ function SprintPage({ connection }: { connection: Connection }) {
     <div className="page page-sprint">
       <PageHeader
         title={
-          github
+          issues
             ? 'Issues'
             : (iteration?.name ??
               (load.status === 'ok' ? 'No current sprint' : 'Sprint'))
@@ -779,13 +818,13 @@ function SprintPage({ connection }: { connection: Connection }) {
       <div className="sprint-body" aria-busy={busy}>
         {load.status === 'loading' && (
           <Loading
-            text={github ? 'Reading the issues…' : 'Reading the sprint…'}
+            text={issues ? 'Reading the issues…' : 'Reading the sprint…'}
           />
         )}
         {load.status === 'error' && (
           <Failed
             what={
-              github
+              issues
                 ? 'The issues could not be read.'
                 : 'The sprint could not be read.'
             }
@@ -802,7 +841,7 @@ function SprintPage({ connection }: { connection: Connection }) {
               <Backlog
                 query={query}
                 label={`${load.iteration.name} backlog`}
-                rows={filterRows(rows, query)}
+                rows={filterRows(rows, query, connection.provider)}
                 allRows={rows}
                 local={local}
                 connectionId={connection.id}
@@ -813,10 +852,24 @@ function SprintPage({ connection }: { connection: Connection }) {
             )}
           </>
         )}
-        {load.status === 'ok' && github && (
+        {load.status === 'ok' && issues && (
           <>
             <p className="sprint-note muted">
-              Sprints from the board come in a later release.
+              This project has no board with an iteration field.{' '}
+              <button
+                type="button"
+                className="link"
+                onClick={() =>
+                  go({
+                    kind: 'settings',
+                    scope: 'project',
+                    connectionId: connection.id,
+                    section: 'project-conn-board',
+                  })
+                }
+              >
+                Pick a board
+              </button>
             </p>
             {rows.length === 0 ? (
               <div className="empty">No open issues.</div>
@@ -824,18 +877,19 @@ function SprintPage({ connection }: { connection: Connection }) {
               <Backlog
                 query={query}
                 label="Open issues"
-                rows={filterRows(rows, query)}
+                rows={filterRows(rows, query, connection.provider)}
                 allRows={rows}
                 local={local}
                 connectionId={connection.id}
                 provider={connection.provider}
                 collapsed={collapsed}
                 onToggle={toggle}
+                issues
               />
             )}
           </>
         )}
-        {load.status === 'ok' && !github && !load.iteration && (
+        {load.status === 'ok' && !issues && !load.iteration && (
           <>
             <div className="sprint-note">
               <p>This project has no current sprint.</p>
@@ -849,7 +903,7 @@ function SprintPage({ connection }: { connection: Connection }) {
               <Backlog
                 query={query}
                 label="Assigned to me"
-                rows={filterRows(load.mine, query)}
+                rows={filterRows(load.mine, query, connection.provider)}
                 allRows={load.mine}
                 local={local}
                 connectionId={connection.id}

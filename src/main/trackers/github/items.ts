@@ -42,30 +42,18 @@ function typeOf(issueType: string | null, labels: string[]): string {
 const same = (a: string, b: string): boolean =>
   a.toLowerCase() === b.toLowerCase();
 
-/** The items part for GitHub. The place of an item is its repository's name. */
-export function githubItems(
-  client: GitHubClient,
-  scope: GitHubScope,
-  me: () => Promise<string>,
-): ItemsPart {
-  const { owner } = scope;
-  const reader = scope.board
-    ? new BoardReader(client, owner, scope.ownerKind, scope.board)
-    : null;
-  const statusFieldId = scope.board?.statusFieldId ?? null;
-  const path = (key: ItemKey) =>
-    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(key.place)}/issues/${key.id}`;
-
-  const summary = (i: {
-    number: number;
-    title: string;
-    url: string;
-    repo: string;
-    assignees: string[];
-    labels: string[];
-    issueType: string | null;
-    state: string;
-  }): WorkItemSummary => ({
+/** An issue as Shellie lists work items: its number as the id, its repository as the place. */
+function summary(i: {
+  number: number;
+  title: string;
+  url: string;
+  repo: string;
+  assignees: string[];
+  labels: string[];
+  issueType: string | null;
+  state: string;
+}): WorkItemSummary {
+  return {
     id: String(i.number),
     type: typeOf(i.issueType, i.labels),
     title: i.title,
@@ -76,10 +64,27 @@ export function githubItems(
     url: i.url,
     project: i.repo,
     tags: i.labels,
-  });
+  };
+}
 
-  const fromBoard = (b: BoardIssue): WorkItemSummary =>
-    summary({ ...b, state: b.status ?? 'Open' });
+/** A board issue as a work item; its state is its Status, "Open" without one. */
+export const fromBoard = (b: BoardIssue): WorkItemSummary =>
+  summary({ ...b, state: b.status ?? 'Open' });
+
+/** The items part for GitHub. The place of an item is its repository's name. */
+export function githubItems(
+  client: GitHubClient,
+  scope: GitHubScope,
+  me: () => Promise<string>,
+  /** The connection's shared board read; made here when not given. */
+  reader: BoardReader | null = scope.board
+    ? new BoardReader(client, scope.owner, scope.ownerKind, scope.board)
+    : null,
+): ItemsPart {
+  const { owner } = scope;
+  const statusFieldId = scope.board?.statusFieldId ?? null;
+  const path = (key: ItemKey) =>
+    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(key.place)}/issues/${key.id}`;
 
   const fromRest = (
     repo: string,
@@ -105,8 +110,9 @@ export function githubItems(
     if (!reader) return null;
     const read = await reader.read();
     return (
-      read.issues.find((i) => i.number === number && same(i.repo, repo))
-        ?.status ?? null
+      read.issues.find(
+        (i) => !i.closed && i.number === number && same(i.repo, repo),
+      )?.status ?? null
     );
   };
 
@@ -165,15 +171,22 @@ export function githubItems(
         }));
     },
 
-    async search({ scope: which, text }) {
-      if (which === 'sprint') return [];
+    async search({ scope: which, text, iterationPath }) {
+      // The open issues in the current sprint, whose path is its iteration id; none without a board or a sprint.
+      const sprintId = which === 'sprint' ? iterationPath : null;
+      if (which === 'sprint' && (!reader || !sprintId)) return [];
       // Each item with all its assignees, for 'mine'.
       let found: { item: WorkItemSummary; assignees: string[] }[];
       if (reader) {
-        found = (await reader.read()).issues.map((b) => ({
-          item: fromBoard(b),
-          assignees: b.assignees,
-        }));
+        found = (await reader.read()).issues
+          .filter(
+            (b) =>
+              !b.closed && (sprintId === null || b.iterationId === sprintId),
+          )
+          .map((b) => ({
+            item: fromBoard(b),
+            assignees: b.assignees,
+          }));
       } else {
         const perRepo = await Promise.all(
           (await scope.repos()).map(async (repo) => {

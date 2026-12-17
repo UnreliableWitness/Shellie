@@ -11,11 +11,87 @@ import { eur, sprintDates } from '../../format';
 import { useSprint } from '../../hooks/useSprint';
 import { useTaskCosts } from '../../hooks/useTaskCosts';
 import { chipState, sprintTotals, taskForItem } from '../../homeView';
+import { itemKey } from '../../../shared/itemKey';
 import { useStore } from '../../store';
 import { taskStatusOf } from '../../taskStatus';
 import { stateMeta, useWorkItemTypes } from '../../workItemTypes';
 
 const MY_ITEMS = 5;
+
+/** The project's token is refused or its server unreachable: say so, with the way to the token. */
+function NotConnected({
+  connection,
+  home,
+}: {
+  connection: Connection;
+  home: HomeConnection | undefined;
+}) {
+  const go = useStore((s) => s.go);
+  return (
+    <p className="project-warning" role="status">
+      Not connected: {home?.error ?? statusText(connection).text}.{' '}
+      <button
+        type="button"
+        onClick={() =>
+          go({
+            kind: 'settings',
+            scope: 'project',
+            connectionId: connection.id,
+            section: 'project-connection',
+          })
+        }
+      >
+        Update token
+      </button>
+    </p>
+  );
+}
+
+/** A GitHub project whose board has no iteration field: no sprint, the way to its open issues and to a board. */
+export function IssuesBand({
+  connection,
+  home,
+}: {
+  connection: Connection;
+  home: HomeConnection | undefined;
+}) {
+  const go = useStore((s) => s.go);
+  return (
+    <Band
+      title="Issues"
+      aside={
+        <button
+          type="button"
+          className="btn"
+          onClick={() => go({ kind: 'sprint' })}
+        >
+          Open issues
+        </button>
+      }
+    >
+      {chipState(home, connection) === 'error' && (
+        <NotConnected connection={connection} home={home} />
+      )}
+      <p className="muted">
+        This project has no board with an iteration field.{' '}
+        <button
+          type="button"
+          className="link"
+          onClick={() =>
+            go({
+              kind: 'settings',
+              scope: 'project',
+              connectionId: connection.id,
+              section: 'project-conn-board',
+            })
+          }
+        >
+          Pick a board
+        </button>
+      </p>
+    </Band>
+  );
+}
 
 /** The project's current sprint: whole-sprint counts from the Sprint page's fetch, my items from Home's snapshot. */
 export function SprintBand({
@@ -63,11 +139,13 @@ export function SprintBand({
   // The AI cost of this project's tasks whose work item is in the sprint.
   const sprintTaskIds = useMemo(() => {
     if (!sprint) return [];
-    const inSprint = new Set(sprint.rows.map((r) => r.item.id));
+    const key = (w: { id: string; project: string | null }) =>
+      itemKey(connection.provider, w.project, w.id);
+    const inSprint = new Set(sprint.rows.map((r) => key(r.item)));
     return projectTasks(tasks, repos, id, new Date())
-      .filter((t) => t.workItem && inSprint.has(t.workItem.id))
+      .filter((t) => t.workItem && inSprint.has(key(t.workItem)))
       .map((t) => t.id);
-  }, [sprint, tasks, repos, id]);
+  }, [sprint, tasks, repos, id, connection.provider]);
   // Cost inside the sprint's days (Azure DevOps gives them as midnight UTC: read as local calendar days).
   const it = sprint?.iteration ?? null;
   const sprintRange = useMemo(() => {
@@ -100,22 +178,7 @@ export function SprintBand({
       }
     >
       {health === 'error' && (
-        <p className="project-warning" role="status">
-          Not connected: {home?.error ?? statusText(connection).text}.{' '}
-          <button
-            type="button"
-            onClick={() =>
-              go({
-                kind: 'settings',
-                scope: 'project',
-                connectionId: id,
-                section: 'project-connection',
-              })
-            }
-          >
-            Update token
-          </button>
-        </p>
+        <NotConnected connection={connection} home={home} />
       )}
       {iteration && totals ? (
         <>
@@ -161,10 +224,16 @@ export function SprintBand({
                 );
                 const status = task && taskStatusOf(task);
                 return (
-                  <li key={w.id} className="project-row">
+                  <li
+                    key={itemKey(connection.provider, w.project, w.id)}
+                    className="project-row"
+                  >
                     <WorkItemTypeIcon type={w.type} connectionId={id} />
                     <span className="project-row-title">
-                      #{w.id} {w.title}
+                      {connection.provider === 'github'
+                        ? `${w.project ?? ''}#${w.id}`
+                        : `#${w.id}`}{' '}
+                      {w.title}
                     </span>
                     <StateDot state={w.state} type={w.type} connectionId={id} />
                     {task && status ? (
