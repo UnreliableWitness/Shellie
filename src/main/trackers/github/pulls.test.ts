@@ -839,11 +839,11 @@ describe('githubPulls.active', () => {
       'r0#3',
     ]);
     expect(queries).toEqual([
-      `is:pr is:open review-requested:me ${repos
+      `is:pr is:open user-review-requested:me ${repos
         .slice(0, 10)
         .map((r) => `repo:acme/${r}`)
         .join(' ')}`,
-      'is:pr is:open review-requested:me repo:acme/r10 repo:acme/r11',
+      'is:pr is:open user-review-requested:me repo:acme/r10 repo:acme/r11',
     ]);
   });
 

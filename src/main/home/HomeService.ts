@@ -181,7 +181,12 @@ export class HomeService {
     prev: HomeConnection | null,
     error: string,
   ): HomeConnection {
-    const base = { connectionId: c.id, name: c.name, project: c.project };
+    const base = {
+      connectionId: c.id,
+      name: c.name,
+      project: c.project,
+      provider: c.provider,
+    };
     return prev && prev.fetchedAt !== null
       ? { ...prev, ...base, status: 'stale', error }
       : {
@@ -234,6 +239,7 @@ export class HomeService {
       connectionId: c.id,
       name: c.name,
       project: c.project,
+      provider: c.provider,
       status: 'ok',
       error: null,
       fetchedAt: this.now().toISOString(),
@@ -280,6 +286,7 @@ export class HomeService {
       connectionId: c.id,
       name: c.name,
       project: c.project,
+      provider: c.provider,
       status: 'ok',
       error: null,
       fetchedAt: this.now().toISOString(),

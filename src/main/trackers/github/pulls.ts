@@ -615,8 +615,8 @@ export function githubPulls(
       }
     },
     /**
-     * GitHub search across the project's repositories: review requested from a login or (`org/slug`) a team, or
-     * authored by a login. Newest first, at most 100.
+     * GitHub search across the project's repositories: review requested from a login by name (not through one of
+     * its teams) or from a team (`org/slug`), or authored by a login. Newest first, at most 100.
      */
     async active(_place, criteria) {
       const repos = await scope.repos();
@@ -626,7 +626,7 @@ export function githubPulls(
           ? `author:${criteria.creatorId}`
           : criteria.reviewerId.includes('/')
             ? `team-review-requested:${criteria.reviewerId}`
-            : `review-requested:${criteria.reviewerId}`;
+            : `user-review-requested:${criteria.reviewerId}`;
       const groups: string[][] = [];
       for (let i = 0; i < repos.length; i += REPOS_PER_SEARCH)
         groups.push(repos.slice(i, i + REPOS_PER_SEARCH));

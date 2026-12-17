@@ -36,11 +36,13 @@ function PrRow({ row, kind }: { row: Row; kind: Kind }) {
   const { pr, connection } = row;
   const stale = connection.status !== 'ok';
   const vote = pr.myVote ? VOTE[String(pr.myVote)] : undefined;
+  // GitHub writes a pull request's number #4, Azure DevOps !4.
+  const number = `${connection.provider === 'github' ? '#' : '!'}${pr.id}`;
   return (
     <button
       type="button"
       className={stale ? 'home-pr is-stale-data' : 'home-pr'}
-      aria-label={`!${pr.id} ${pr.title}, ${pr.repo}, ${pr.author}`}
+      aria-label={`${number} ${pr.title}, ${pr.repo}, ${pr.author}`}
       title={
         stale && connection.fetchedAt
           ? `Stale since ${dateTime(connection.fetchedAt)}`
@@ -55,7 +57,7 @@ function PrRow({ row, kind }: { row: Row; kind: Kind }) {
       }}
     >
       <span className="home-pr-title">
-        !{pr.id} {pr.title}
+        {number} {pr.title}
       </span>
       {pr.isDraft && <span className="home-badge">Draft</span>}
       {pr.conflicts && <span className="home-badge is-red">Conflicts</span>}

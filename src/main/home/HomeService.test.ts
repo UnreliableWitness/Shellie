@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -320,8 +320,21 @@ describe('HomeService', () => {
                   },
                 }),
               ]
-            : q.includes('review-requested:me')
+            : q.includes('user-review-requested:me')
               ? [
+                  // Asked of my team only: GitHub may still answer it here; it is the team's.
+                  pull(3, 'api', {
+                    reviewRequests: {
+                      nodes: [
+                        {
+                          requestedReviewer: {
+                            __typename: 'Team',
+                            combinedSlug: 'acme/web',
+                          },
+                        },
+                      ],
+                    },
+                  }),
                   pull(1, 'web', {
                     mergeable: 'CONFLICTING',
                     reviewRequests: {
@@ -369,7 +382,12 @@ describe('HomeService', () => {
         tracker: () => tracker,
       });
       const g = (await home.refresh()).connections[0];
-      expect(g).toMatchObject({ status: 'ok', prsError: null, sprints: [] });
+      expect(g).toMatchObject({
+        status: 'ok',
+        provider: 'github',
+        prsError: null,
+        sprints: [],
+      });
       expect(g.reviews).toEqual([
         {
           id: 1,
@@ -405,8 +423,9 @@ describe('HomeService', () => {
       // Only the project's repositories, and only my teams of the owner.
       expect(searched.sort()).toEqual([
         'is:pr is:open author:me repo:acme/web repo:acme/api',
-        'is:pr is:open review-requested:me repo:acme/web repo:acme/api',
         'is:pr is:open team-review-requested:acme/web repo:acme/web repo:acme/api',
+
+        'is:pr is:open user-review-requested:me repo:acme/web repo:acme/api',
       ]);
     });
 
@@ -841,6 +860,20 @@ describe('HomeService', () => {
       failures: [],
       durationMs: expect.any(Number),
     });
+  });
+
+  it('reads a snapshot kept from before cards named their provider as Azure DevOps', async () => {
+    const first = service([conn('a')], { a: fakeClient() });
+    expect((await first.home.refresh()).connections[0].provider).toBe(
+      'azure-devops',
+    );
+    const kept = JSON.parse(readFileSync(first.file, 'utf8'));
+    delete kept.connections[0].provider;
+    writeFileSync(first.file, JSON.stringify(kept));
+    const again = service([conn('a')], { a: fakeClient() }, first.file);
+    expect((await again.home.get())?.connections[0].provider).toBe(
+      'azure-devops',
+    );
   });
 
   it('serves the snapshot from disk after a restart', async () => {
