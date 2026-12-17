@@ -386,11 +386,16 @@ export interface MarksPart {
     repositoryId: string,
     prefix: string,
   ): Promise<string[]>;
-  /** The refs under `prefix` and who made each, when the tracker says. */
+  /**
+   * The refs under `prefix` and who made each, when the tracker says. With `pick`, only the names it keeps (given
+   * every name under the prefix, without `refs/`): where who made a ref costs a read of its own (GitHub), only
+   * those are read.
+   */
   refsWithCreator(
     place: string,
     repositoryId: string,
     prefix: string,
+    pick?: (names: string[]) => string[],
   ): Promise<{ name: string; creator: string | null }[]>;
 }
 

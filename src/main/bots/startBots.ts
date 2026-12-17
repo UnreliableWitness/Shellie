@@ -1,10 +1,11 @@
 import path from 'node:path';
 import { isBuildKey } from '../../shared/botFix';
 import { isPrKey } from '../../shared/botPr';
+import { botItemKey } from '../../shared/botTracker';
 import {
   blocksOf,
   botAgentOf,
-  botsAvailable,
+  botNotYet,
   botsOf,
   botsPlace,
   claudeModelOf,
@@ -301,7 +302,8 @@ export async function startBots(d: StartBotsDeps): Promise<
       // What the run reported itself (Claude Code does, when it ends); else OpenCode's database, by the minutes.
       usage: (since, until) =>
         reportedUse ?? limit.between(project, since, until),
-      workItemUrl: (id) => t.items.link({ place: conn.project, id }),
+      workItemUrl: (id, repo) =>
+        t.items.link(botItemKey(conn.project, repo, id)),
       wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       random: Math.random,
       now: Date.now,
@@ -495,12 +497,12 @@ export async function startBots(d: StartBotsDeps): Promise<
     store: d.store,
     project: (project) => {
       const conn = connection(project);
-      // A GitHub project has no bots yet: the scheduler sees it as off and never looks.
-      return conn && botsAvailable(conn)
+      return conn
         ? {
             place: conn.project,
             brainDir: d.brainOf(project)?.dir ?? null,
             onFor: botsPlace(conn),
+            notYet: (bot) => botNotYet(conn, bot),
           }
         : null;
     },

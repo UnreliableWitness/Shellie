@@ -17,6 +17,16 @@ const pr = (id: number, merged = true): ItemPullRequest => ({
 const quiet = { comments: 1, people: 1 };
 
 describe('which closed items the keeper looks into', () => {
+  it('on GitHub a pull request is its number in its repository', () => {
+    const web8 = { ...pr(8), repo: 'web' };
+    expect(qualifies([web8, pr(8)], quiet, new Set(['web#8']), true)).toEqual({
+      prs: [pr(8)],
+      discussion: false,
+    });
+    // A record kept by number alone says nothing about a GitHub pull request.
+    expect(qualifies([web8], quiet, new Set(['8']), true)?.prs).toEqual([web8]);
+  });
+
   it('a merged pull request no run has read', () => {
     expect(qualifies([pr(8), pr(9, false)], quiet, new Set())).toEqual({
       prs: [pr(8)],
@@ -25,7 +35,7 @@ describe('which closed items the keeper looks into', () => {
   });
   it('not one that is open or abandoned, nor one already read', () => {
     expect(qualifies([pr(9, false)], quiet, new Set())).toBeNull();
-    expect(qualifies([pr(8)], quiet, new Set([8]))).toBeNull();
+    expect(qualifies([pr(8)], quiet, new Set(['8']))).toBeNull();
     expect(qualifies([], quiet, new Set())).toBeNull();
   });
   it('a real discussion: four comments from two people', () => {
@@ -37,7 +47,7 @@ describe('which closed items the keeper looks into', () => {
     expect(qualifies([], { comments: 3, people: 3 }, new Set())).toBeNull();
     // A read pull request does not hold back an item people talked about; it is just not read again.
     expect(
-      qualifies([pr(8)], { comments: 4, people: 2 }, new Set([8])),
+      qualifies([pr(8)], { comments: 4, people: 2 }, new Set(['8'])),
     ).toEqual({ prs: [], discussion: true });
   });
 });

@@ -9,6 +9,7 @@ import {
   botGrant,
   botSeen,
   botsOf,
+  defaultBots,
   defaultBotsAll,
   NEW_BOT,
   parseBotPage,
@@ -26,6 +27,7 @@ import { adoItems, type AdoItems } from '../test-helpers/adoItems';
 import { startAdoServer, type AdoServer } from '../test-helpers/adoServer';
 import { cleanupTempRepos, git, makeRepo } from '../test-helpers/gitRepo';
 import { AzureDevOpsTracker } from '../trackers/AzureDevOpsTracker';
+import { TrackerTeamUnread } from '../trackers/TrackerError';
 import { inParts, overlay } from '../test-helpers/trackerParts';
 import {
   createBotHandlers,
@@ -71,7 +73,12 @@ const fakeScheduler = () => {
     now: null as Running,
     looked: [] as string[],
     stopped: 0,
-    tries: [] as { project: string; botId: string; itemId: number }[],
+    tries: [] as {
+      project: string;
+      botId: string;
+      itemId: number;
+      repo?: string;
+    }[],
     endTry: null as ((r: Awaited<ReturnType<Bots['tryItem']>>) => void) | null,
     posted: [] as string[],
     postAnswer: { ok: true } as Awaited<ReturnType<Bots['postTry']>>,
@@ -113,10 +120,11 @@ const fakeScheduler = () => {
       itemId: number,
       draft?: { name: string; job: string },
       fresh?: BotPage,
+      repo: string | null = null,
     ) => {
       s.drafts.push(draft);
       s.fresh.push(fresh);
-      s.tries.push({ project, botId, itemId });
+      s.tries.push({ project, botId, itemId, ...(repo ? { repo } : {}) });
       return new Promise<Awaited<ReturnType<Bots['tryItem']>>>((resolve) => {
         s.endTry = resolve;
       });
@@ -443,7 +451,7 @@ describe('switching on', () => {
     await h()['bot:add'](P);
     tested();
     await h()['bot:switchOn'](P, await seenAll());
-    scheduler.s.now = { project: P, itemId: 7, runId: null };
+    scheduler.s.now = { project: P, itemId: 7, repo: null, runId: null };
     const s = await h()['bot:switchOff'](P);
     expect(s.enabled).toBe(false);
     expect(scheduler.s.stopped).toBe(1);
@@ -588,7 +596,7 @@ describe('the pause for the whole team', () => {
     set({ enabled: true, accepted: { triage: botGrant('triage') } });
     await h()['bot:add'](P);
     sent = [];
-    scheduler.s.now = { project: P, itemId: 12, runId: null };
+    scheduler.s.now = { project: P, itemId: 12, repo: null, runId: null };
     await h()['bot:teamPause'](P, { reason: 'The reviewer posts twice' });
     expect(sent).toEqual(['b1']);
     expect(scheduler.s.stopped).toBe(1);
@@ -614,7 +622,7 @@ describe('the pause for the whole team', () => {
     set({ enabled: true, accepted: { triage: botGrant('triage') } });
     await h()['bot:add'](P);
     const handlers = h();
-    scheduler.s.now = { project: P, itemId: 12, runId: null };
+    scheduler.s.now = { project: P, itemId: 12, repo: null, runId: null };
     // The try was asked here: the view calls it a try.
     scheduler.s.endTry = null;
     tested();
@@ -746,22 +754,55 @@ describe('the view', () => {
       'The project is not in Shellie any more',
     );
   });
-  it('a GitHub project has no bots yet, and the handlers say so', async () => {
+  it('a GitHub project has bots; its Wiki keeper says it comes later and is not offered or tried', async () => {
     const gh = {
       ...connection,
       id: 'g1',
       organizationUrl: 'https://github.com/acme',
       provider: 'github',
     } as Connection;
-    const handlers = h({ connection: (id) => (id === 'g1' ? gh : null) });
-    for (const call of [
-      () => handlers['bot:get']('g1'),
-      () => handlers['bot:add']('g1'),
-      () => handlers['bot:switchOn']('g1', {}),
-    ])
-      await expect(call()).rejects.toThrow(
-        'Bots for GitHub projects come in a later release.',
-      );
+    const NOT_YET =
+      'The Wiki keeper for GitHub projects comes in a later release.';
+    const handlers = h({
+      connection: (id) => (id === 'g1' ? gh : id === P ? connection : null),
+    });
+    expect((await handlers['bot:get'](P)).addable).toContain('wiki-keeper');
+    expect((await handlers['bot:get']('g1')).addable).not.toContain(
+      'wiki-keeper',
+    );
+    await expect(handlers['bot:add']('g1', 'wiki-keeper')).rejects.toThrow(
+      NOT_YET,
+    );
+    // The brain is the team's: the Azure DevOps project adds it, and the GitHub project shows it, saying why.
+    await handlers['bot:add'](P, 'wiki-keeper');
+    await handlers['bot:add']('g1');
+    const v = await handlers['bot:get']('g1');
+    expect(v.bots.find((b) => b.bot.id === 'triage')?.notYet).toBeUndefined();
+    expect(v.bots.find((b) => b.bot.id === 'wiki-keeper')?.notYet).toBe(
+      NOT_YET,
+    );
+    expect(
+      (await handlers['bot:get'](P)).bots.find(
+        (b) => b.bot.id === 'wiki-keeper',
+      )?.notYet,
+    ).toBeUndefined();
+    all = {
+      projects: {
+        ...all.projects,
+        g1: { ...defaultBots(), model: MODEL, testedModel: MODEL },
+      },
+    };
+    await expect(
+      handlers['bot:try']('g1', 'wiki-keeper', 3, undefined, 'web'),
+    ).rejects.toThrow(NOT_YET);
+    // Triage is tried on issue 3 of the repository picked.
+    await handlers['bot:try']('g1', 'triage', 3, undefined, 'web');
+    expect(scheduler.s.tries.at(-1)).toEqual({
+      project: 'g1',
+      botId: 'triage',
+      itemId: 3,
+      repo: 'web',
+    });
   });
   it('before the scheduler started the view still opens', async () => {
     const v = await h({ bots: () => null })['bot:get'](P);
@@ -812,7 +853,7 @@ describe('the view', () => {
       P,
       run({ id: 'now', outcome: 'running', endedAt: null, posted: false }),
     );
-    scheduler.s.now = { project: P, itemId: 7, runId: 'now' };
+    scheduler.s.now = { project: P, itemId: 7, repo: null, runId: 'now' };
     const a = api();
     a.line(
       P,
@@ -839,7 +880,7 @@ describe('the view', () => {
       step: 'Reading the brain: wiki/exports.md',
     });
     // Another project's run is not this project's.
-    scheduler.s.now = { project: 'other', itemId: 7, runId: 'now' };
+    scheduler.s.now = { project: 'other', itemId: 7, repo: null, runId: 'now' };
     expect((await a.handlers['bot:get'](P)).running).toBeNull();
     // What it opened is kept with the run once it ended.
     await store.finish(P, 'now', { outcome: 'posted', endedAt: 'x' });
@@ -869,7 +910,7 @@ describe('trying a bot', () => {
   it('answers at once; the view says queued, then running, then tried', async () => {
     tested();
     const a = api();
-    scheduler.s.now = { project: P, itemId: 5, runId: null };
+    scheduler.s.now = { project: P, itemId: 5, repo: null, runId: null };
     expect(await a.handlers['bot:try'](P, 'triage', 7)).toEqual({
       queued: true,
     });
@@ -883,7 +924,7 @@ describe('trying a bot', () => {
     await expect(a.handlers['bot:try'](P, 'triage', 8)).rejects.toThrow(
       'A try is already going or waiting',
     );
-    scheduler.s.now = { project: P, itemId: 7, runId: null };
+    scheduler.s.now = { project: P, itemId: 7, repo: null, runId: null };
     v = await a.handlers['bot:get'](P);
     expect(v.queuedTry).toBeNull();
     expect(v.running?.kind).toBe('try');
@@ -939,10 +980,10 @@ describe('trying a bot', () => {
     expect(store.runs(P).map((r) => r.id)).toEqual(['p']);
   });
   it('stops the run of this project only', async () => {
-    scheduler.s.now = { project: 'other', itemId: 7, runId: null };
+    scheduler.s.now = { project: 'other', itemId: 7, repo: null, runId: null };
     await h()['bot:stop'](P);
     expect(scheduler.s.stopped).toBe(0);
-    scheduler.s.now = { project: P, itemId: 7, runId: null };
+    scheduler.s.now = { project: P, itemId: 7, repo: null, runId: null };
     await h()['bot:stop'](P);
     expect(scheduler.s.stopped).toBe(1);
   });
@@ -1015,7 +1056,7 @@ describe('what Azure DevOps knows', () => {
     ]);
   });
   it("the item this computer is triaging is not a colleague's", async () => {
-    scheduler.s.now = { project: P, itemId: 7, runId: null };
+    scheduler.s.now = { project: P, itemId: 7, repo: null, runId: null };
     expect((await h()['bot:team'](P)).claims).toEqual([]);
   });
   it('fails when Azure DevOps cannot be asked', async () => {
@@ -1409,6 +1450,22 @@ describe('the Brain keeper on the screens', () => {
       expect.objectContaining({ id: buildKey(33), notTeam: true }),
     ]);
     expect((await items(P, '', 'ci-fixer'))[1]).not.toHaveProperty('notTeam');
+    // The team could not be read: GitHub's own reason shows; any other failure keeps the usual words.
+    const unread = (e: Error) =>
+      h({ tracker, teamMembers: () => Promise.reject(e) })['bot:items'](
+        P,
+        '',
+        'ci-fixer',
+      );
+    const said =
+      'GitHub did not list the repository’s collaborators, so nobody counts as team.';
+    expect((await unread(new TrackerTeamUnread(said, 403)))[2]).toMatchObject({
+      notTeam: true,
+      notTeamWhy: said,
+    });
+    const plain = (await unread(new Error('offline')))[2];
+    expect(plain).toMatchObject({ notTeam: true });
+    expect(plain).not.toHaveProperty('notTeamWhy');
     expect((await items(P, 'feature', 'ci-fixer')).map((i) => i.id)).toEqual([
       buildKey(32),
     ]);

@@ -17,7 +17,7 @@ import { BotComment } from '../components/bots/BotComment';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
 import { computerOf, nowLine } from '../components/bots/botWords';
 import { botError, useBotActions } from '../components/bots/useBotActions';
-import { useBotsState } from '../components/bots/useBots';
+import { useBotsState, useTrackerWords } from '../components/bots/useBots';
 import { PageHeader } from '../components/ui';
 import { compact, duration, eur, shortDate, plural } from '../format';
 import { useStore } from '../store';
@@ -50,7 +50,7 @@ export function pickNote(p: BotPick, triage = true, merged = false): string {
         return 'left alone after two failures';
       case 'new':
         return p.notTeam
-          ? `${p.type} · not read · a real run would skip it: not by a member of the team`
+          ? `${p.type} · not read · a real run would skip it: ${p.notTeamWhy ?? 'not by a member of the team'}`
           : `${p.type} · not read`;
     }
   const doing = triage ? 'triaging' : 'checking';
@@ -117,6 +117,16 @@ export function BotTryScreen({
         </div>
       </div>
     );
+  // A bot the project cannot run yet (the Wiki keeper of a GitHub project) is not tried either.
+  if (card.notYet)
+    return (
+      <div className="page">
+        <PageHeader inline title={`Try ${card.bot.name}`} before={back} />
+        <div className="page-body">
+          <p>{card.notYet}</p>
+        </div>
+      </div>
+    );
   return (
     <Try
       view={view}
@@ -128,6 +138,11 @@ export function BotTryScreen({
     />
   );
 }
+
+type Picked = { id: number; repo: string | null };
+const pickedOf = (i: BotPick): Picked => ({ id: i.id, repo: i.repo ?? null });
+const samePick = (p: Picked | null, i: BotPick): boolean =>
+  p !== null && p.id === i.id && p.repo === (i.repo ?? null);
 
 function Try({
   view,
@@ -145,6 +160,7 @@ function Try({
   draft: boolean;
 }) {
   const go = useStore((s) => s.go);
+  const words = useTrackerWords();
   const { run, busy, error, act } = useBotActions(project);
   const name = card.bot.name;
   const triage = card.bot.kind === 'triage';
@@ -177,7 +193,10 @@ function Try({
   const [query, setQuery] = useState(first ? `#${first}` : '');
   const [items, setItems] = useState<BotPick[] | null>(null);
   const [itemsFailed, setItemsFailed] = useState<string | null>(null);
-  const [picked, setPicked] = useState<number | null>(first);
+  // A pick is its number and the repository the number counts in: `#3` of two GitHub repositories are two.
+  const [picked, setPicked] = useState<Picked | null>(
+    first === null ? null : { id: first, repo: null },
+  );
   const asked = useRef(0);
   useEffect(() => {
     const n = ++asked.current;
@@ -190,12 +209,18 @@ function Try({
               if (n !== asked.current) return;
               setItems(list);
               setItemsFailed(null);
-              setPicked((p) =>
-                p !== null &&
-                list.some((i) => i.id === p && i.state !== 'claimed')
-                  ? p
-                  : (list.find((i) => i.state !== 'claimed')?.id ?? null),
-              );
+              setPicked((p) => {
+                const still =
+                  p &&
+                  list.find(
+                    (i) =>
+                      i.id === p.id &&
+                      (p.repo === null || (i.repo ?? null) === p.repo) &&
+                      i.state !== 'claimed',
+                  );
+                const next = still || list.find((i) => i.state !== 'claimed');
+                return next ? pickedOf(next) : null;
+              });
             },
             (e: unknown) => {
               if (n !== asked.current) return;
@@ -232,12 +257,17 @@ function Try({
     };
   }, [project, triedRun, triedFailed, view]);
 
-  const start = (id: number) => {
+  const start = (id: number, repo: string | null) => {
     setRefused(null);
     void run(() =>
-      draft
-        ? api().invoke('bot:try', project, card.bot.id, id, true)
-        : api().invoke('bot:try', project, card.bot.id, id),
+      api().invoke(
+        'bot:try',
+        project,
+        card.bot.id,
+        id,
+        draft || undefined,
+        repo,
+      ),
     );
   };
   const post = async () => {
@@ -278,8 +308,8 @@ function Try({
       <div className="page-body bots-body">
         <p className="muted bot-intro">
           {draft
-            ? 'It runs on this computer with your draft of the job, not the team’s. Nothing reaches Azure DevOps: what a draft says cannot be posted.'
-            : `It runs on this computer with the job as it is in your brain now, changes you have not shared included. ${onBuild ? 'Nothing reaches Azure DevOps until you push the fix or open a pull request.' : `Nothing reaches Azure DevOps unless you ${onMerged ? 'save' : 'post'} it.`}`}
+            ? `It runs on this computer with your draft of the job, not the team’s. Nothing reaches ${words.tracker}: what a draft says cannot be posted.`
+            : `It runs on this computer with the job as it is in your brain now, changes you have not shared included. ${onBuild ? `Nothing reaches ${words.tracker} until you push the fix or open a pull request.` : `Nothing reaches ${words.tracker} unless you ${onMerged ? 'save' : 'post'} it.`}`}
         </p>
         {!tested && (
           <p role="status" className="bot-need">
@@ -303,7 +333,7 @@ function Try({
                   ? 'failed build'
                   : onPr || onMerged
                     ? 'pull request'
-                    : 'work item'}
+                    : words.item}
               </label>
               <input
                 id="bot-find"
@@ -317,7 +347,7 @@ function Try({
                 <p className="muted small bot-pick-note">Loading&hellip;</p>
               ) : itemsFailed ? (
                 <p role="alert" className="small text-red bot-pick-note">
-                  Azure DevOps could not be asked: {itemsFailed}
+                  {words.tracker} could not be asked: {itemsFailed}
                 </p>
               ) : items.length === 0 ? (
                 <p className="muted small bot-pick-note">
@@ -327,7 +357,7 @@ function Try({
                       ? 'No pull request merged in the last 60 days matches.'
                       : onPr
                         ? 'No open pull request matches.'
-                        : 'No work item matches.'}
+                        : `No ${words.item} matches.`}
                 </p>
               ) : (
                 <div
@@ -337,24 +367,25 @@ function Try({
                       ? 'Failed builds'
                       : onPr || onMerged
                         ? 'Pull requests'
-                        : 'Work items'
+                        : words.items[0].toUpperCase() + words.items.slice(1)
                   }
                   className="bot-picks"
                 >
                   {items.map((i) => (
                     <label
-                      key={i.id}
+                      key={`${i.repo ?? ''}#${i.id}`}
                       className={`bot-pick-row${i.state === 'claimed' ? ' is-off' : ''}`}
                     >
                       <input
                         type="radio"
                         name="bot-item"
-                        checked={picked === i.id}
+                        checked={samePick(picked, i)}
                         disabled={i.state === 'claimed' || going}
-                        onChange={() => setPicked(i.id)}
+                        onChange={() => setPicked(pickedOf(i))}
                       />
                       <span className="bot-pick-words">
                         <span>
+                          {i.repo ? `${i.repo} ` : ''}
                           <ItemId id={i.id} /> {i.title}
                         </span>
                         <span className="muted small">
@@ -372,11 +403,11 @@ function Try({
                 // Once a result is there, what to do with it is the main thing; another run is not.
                 className={r ? 'btn' : 'btn btn-primary'}
                 disabled={picked === null || !tested || going || busy}
-                onClick={() => picked !== null && start(picked)}
+                onClick={() => picked !== null && start(picked.id, picked.repo)}
               >
                 {picked === null
                   ? `Run ${name}`
-                  : `Run ${name} on ${itemName(picked, items?.find((i) => i.id === picked)?.title)}`}
+                  : `Run ${name} on ${itemName(picked.id, items?.find((i) => samePick(picked, i))?.title)}`}
               </button>
             </div>
             <p className="muted small">
@@ -491,7 +522,7 @@ function Try({
                     type="button"
                     className="btn"
                     disabled={busy}
-                    onClick={() => start(r.itemId)}
+                    onClick={() => start(r.itemId, r.repo ?? null)}
                   >
                     Run again
                   </button>
@@ -548,7 +579,7 @@ function Try({
                     type="button"
                     className="btn"
                     disabled={busy}
-                    onClick={() => start(r.itemId)}
+                    onClick={() => start(r.itemId, r.repo ?? null)}
                   >
                     Run again
                   </button>
@@ -652,7 +683,7 @@ function Try({
                     type="button"
                     className="btn"
                     disabled={busy}
-                    onClick={() => start(r.itemId)}
+                    onClick={() => start(r.itemId, r.repo ?? null)}
                   >
                     Run again
                   </button>

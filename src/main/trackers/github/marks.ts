@@ -275,8 +275,12 @@ export function githubMarks(
     },
 
     /** Who made each is its tag's tagger; a ref at a bare commit names nobody. */
-    async refsWithCreator(_place, repositoryId, prefix) {
-      const refs = await refsStartingWith(client, owner, repositoryId, prefix);
+    async refsWithCreator(_place, repositoryId, prefix, pick) {
+      const all = await refsStartingWith(client, owner, repositoryId, prefix);
+      const name = (r: { ref: string }) => r.ref.replace(/^refs\//, '');
+      // Each tagger is a read of its own: only the refs `pick` keeps are read.
+      const kept = pick ? new Set(pick(all.map(name))) : null;
+      const refs = kept ? all.filter((r) => kept.has(name(r))) : all;
       const out: { name: string; creator: string | null }[] = [];
       for (const r of refs)
         out.push({

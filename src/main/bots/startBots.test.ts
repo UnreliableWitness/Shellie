@@ -100,7 +100,7 @@ describe('starting bots', () => {
     expect(s.status('c1').wait).toBe('no-brain');
     expect(asked).toEqual(['brain']);
   });
-  it('skips a GitHub project switched on: off, and nothing asked of anyone', async () => {
+  it('takes a GitHub project switched on like any: without a brain it waits for one', async () => {
     bots = {
       projects: {
         g1: {
@@ -123,8 +123,8 @@ describe('starting bots', () => {
       ],
     });
     await tick();
-    expect(s.status('g1').wait).toBe('off');
-    expect(asked).toEqual([]);
+    expect(s.status('g1').wait).toBe('no-brain');
+    expect(asked).toEqual(['brain']);
   });
   it('tells the ledger which run a session was, and the running one before its session is known', async () => {
     await store.load();

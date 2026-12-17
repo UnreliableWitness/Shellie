@@ -615,6 +615,29 @@ describe('githubMarks ref marks', () => {
     ).toEqual(['shellie/bots/wiki-keeper/pr-8']);
   });
 
+  it('reads the tagger only of the refs a pick keeps', async () => {
+    const repo = repository();
+    const { marks, calls } = repo.computer('ann');
+    await marks.createRef('S', 'web', MARK, 'c0ffee');
+    await marks.createRef(
+      'S',
+      'web',
+      'refs/shellie/bots/pr-reviewer/pr-web-3-abc',
+      'beef',
+    );
+    const before = calls.length;
+    expect(
+      await marks.refsWithCreator('S', 'web', 'shellie/bots/', (names) =>
+        names.filter((n) => n.includes('/build-')),
+      ),
+    ).toEqual([{ name: 'shellie/bots/ci-fixer/build-1003', creator: 'ann' }]);
+    // The list, and one tag.
+    expect(calls.slice(before).map((c) => c.path.split('?')[0])).toEqual([
+      '/repos/acme/web/git/matching-refs/shellie/bots/',
+      expect.stringMatching(/^\/repos\/acme\/web\/git\/tags\//),
+    ]);
+  });
+
   it('deletes a mark only while its tag is on the commit it was made for', async () => {
     const repo = repository();
     const { marks } = repo.computer('ann');

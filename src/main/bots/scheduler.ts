@@ -106,6 +106,8 @@ export type BotSchedulerDeps = {
     brainDir: string | null;
     /** The organization and project the connection points at now (`botsPlace`), as `BotsSettings.onFor` keeps it. */
     onFor: string;
+    /** Why a bot cannot run in this project yet (`botNotYet`); null when it can. Such a bot never runs or is tried. */
+    notYet?: (bot: BotPage) => string | null;
   } | null;
   listBots: (brainDir: string) => Promise<BotPageRead[]>;
   /** Whether the brain holds a pause for the whole team. */
@@ -301,9 +303,12 @@ export function startBotScheduler(d: BotSchedulerDeps) {
   async function pages(project: string) {
     const info = d.project(project);
     const read = info?.brainDir ? await d.listBots(info.brainDir) : [];
+    const all = read.flatMap((p) => (p.ok ? [p.bot] : []));
     return {
       info,
-      bots: read.flatMap((p) => (p.ok ? [p.bot] : [])),
+      all,
+      // A bot the project cannot run yet (the Wiki keeper of a GitHub project) never runs here.
+      bots: all.filter((b) => !info?.notYet?.(b)),
       broken: read.flatMap((p) =>
         p.ok ? [] : [{ id: p.id, reason: p.reason }],
       ),
@@ -637,6 +642,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     running(): {
       project: string;
       itemId: number;
+      repo: string | null;
       runId: string | null;
     } | null {
       if (!current || current.isAsk) return null;
@@ -649,7 +655,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
             u.run.itemId === itemId &&
             (u.run.repo ?? null) === repo,
         );
-      return { project, itemId, runId: run?.run.id ?? null };
+      return { project, itemId, repo, runId: run?.run.id ?? null };
     },
     /** The person stops the run: its claim comes off and the item is left for an hour. */
     async stopRun(): Promise<void> {
@@ -723,22 +729,25 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       draft?: { name: string; job: string; blocks?: BotBlocks },
       /** A bot that is not in the brain yet (it is being made here): tried as it is drafted. */
       fresh?: BotPage,
+      /** The repository the item's number counts in (`BotTarget.repo`); null on Azure DevOps. */
+      repo: string | null = null,
     ): Promise<BotResult> {
       while (busy) await chain;
       if (closed) throw new Error('Shellie is closing');
       busy = true;
       const run = (async () => {
-        const { info, bots } = await pages(project);
-        const bot = fresh ?? bots.find((b) => b.id === botId);
+        const { info, all } = await pages(project);
+        const bot = fresh ?? all.find((b) => b.id === botId);
         if (!info || !bot) throw new Error('That bot is not in the brain');
+        const notYet = info.notYet?.(draft ? { ...bot, ...draft } : bot);
+        if (notYet) throw new Error(notYet);
         // A try is a run without the post; a keeper has no such run yet.
         if (bot.kind === 'keeper')
           throw new Error('This bot cannot be tried on an item yet');
         const model = botsOf(d.settings(), project).model;
         if (!model) throw new Error('Choose a model first');
         const abort = new AbortController();
-        // A try names an item by its number only: no repository yet.
-        current = { project, itemId, repo: null, abort, isTry: true };
+        current = { project, itemId, repo, abort, isTry: true };
         d.changed();
         const tried = draft ? { ...bot, ...draft } : bot;
         return (
@@ -756,7 +765,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
           place: info.place,
           bot: tried,
           itemId,
-          repo: null,
+          repo,
           model,
           signal: abort.signal,
           ...(draft ? { draft: true } : {}),

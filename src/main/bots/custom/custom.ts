@@ -162,7 +162,7 @@ function customPath(
                 {
                   name: job.bot.name,
                   person: d.person,
-                  workItemUrl: d.workItemUrl,
+                  workItemUrl: (id) => d.workItemUrl(id, item.repo),
                   pageTitle: folder.pageTitle,
                 },
               ),

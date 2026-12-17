@@ -270,4 +270,90 @@ describe('what the bots did on every computer this week', () => {
       'Azure DevOps could not be asked what the bots did',
     );
   });
+
+  it('on GitHub: #3 of two repositories are two, items link to their repository, only build marks are read', async () => {
+    const picked: string[][] = [];
+    const urls: (string | null)[] = [];
+    const { t } = fake({
+      open: async () => [
+        pr(3, {
+          repo: 'web',
+          repoId: 'web',
+          keyRepo: 'web',
+          url: 'https://github.com/acme/web/pull/3',
+        }),
+        pr(3, {
+          repo: 'api',
+          repoId: 'api',
+          keyRepo: 'api',
+          source: 'bot/ci-fix-31',
+          url: 'https://github.com/acme/api/pull/3',
+        }),
+      ],
+      closed: async () => [],
+      prMarks: async () => [],
+      refsWithCreator: async (
+        _p: string,
+        _r: string,
+        _prefix: string,
+        pick: (names: string[]) => string[],
+      ) => {
+        const all = [
+          'shellie/bots/ci-fixer/build-31',
+          'shellie/bots/pr-reviewer/pr-web-3-abc',
+          'shellie/bots/ci-fixer/build-20',
+        ];
+        // GitHub reads a tagger per ref it is asked for: only the build marks, newest first.
+        const kept = pick(all);
+        picked.push(kept);
+        return kept.map((name) => ({ name, creator: 'Anna Peeters' }));
+      },
+      markedItems: async () => [
+        {
+          id: 412,
+          repo: 'web',
+          title: 'Reorder a past order',
+          tags: ['triaged'],
+          changedDate: iso(4),
+        },
+      ],
+    });
+    const week = await readTeamWeek(t, {
+      trackerName: 'GitHub',
+      place: 'acme',
+      bots: [triage, page('pr-reviewer'), page('ci-fixer')],
+      now: NOW,
+      itemUrl: (id, repo) => {
+        const url = `https://github.com/acme/${repo}/issues/${id}`;
+        urls.push(url);
+        return url;
+      },
+    });
+    expect(picked).toEqual([
+      ['shellie/bots/ci-fixer/build-31', 'shellie/bots/ci-fixer/build-20'],
+    ]);
+    expect(week.did.map((d) => [d.kind, d.what, d.by, d.url])).toEqual([
+      [
+        'build-read',
+        'CI 20261206.3',
+        'Anna Peeters',
+        'https://ado.example/build/31',
+      ],
+      [
+        'fix-opened',
+        'pull request api#3: Change 3',
+        'Bram Claes',
+        'https://github.com/acme/api/pull/3',
+      ],
+      [
+        'item-checked',
+        'web#412: Reorder a past order',
+        null,
+        'https://github.com/acme/web/issues/412',
+      ],
+    ]);
+    expect(week.did.find((d) => d.kind === 'fix-opened')?.botId).toBe(
+      'ci-fixer',
+    );
+  });
 });

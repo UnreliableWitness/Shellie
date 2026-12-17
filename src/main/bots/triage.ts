@@ -59,7 +59,8 @@ export type TriageDeps = RunDeps & {
     recent: BotItem[];
     signal: AbortSignal;
   }) => Promise<RunFolder>;
-  workItemUrl: (id: number) => string;
+  /** An item's address; `repo` is the repository its number counts in (null on Azure DevOps). */
+  workItemUrl: (id: number, repo: string | null) => string;
   /** Six hex characters no other claim has; random when left out. */
   claimToken?: () => string;
 };
@@ -142,7 +143,8 @@ function triagePath(
       return {
         report,
         comment: renderComment(report, {
-          workItemUrl: d.workItemUrl,
+          // An item the report names is one of the item's own repository, as `#12` reads in a comment there.
+          workItemUrl: (id) => d.workItemUrl(id, item.repo),
           pageTitle: folder.pageTitle,
         }),
         notes:

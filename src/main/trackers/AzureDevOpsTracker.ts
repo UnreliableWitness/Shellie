@@ -40,7 +40,13 @@ export class AzureDevOpsTracker implements Tracker {
       createRef: (...a) => client.createRef(...a),
       deleteRef: (...a) => client.deleteRef(...a),
       refsUnder: (...a) => client.refsUnder(...a),
-      refsWithCreator: (...a) => client.refsWithCreator(...a),
+      // Azure DevOps names who made each ref in the one list: `pick` costs nothing to apply afterwards.
+      refsWithCreator: async (place, repositoryId, prefix, pick) => {
+        const all = await client.refsWithCreator(place, repositoryId, prefix);
+        if (!pick) return all;
+        const kept = new Set(pick(all.map((r) => r.name)));
+        return all.filter((r) => kept.has(r.name));
+      },
     };
   }
 

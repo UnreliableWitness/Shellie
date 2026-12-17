@@ -186,7 +186,7 @@ export type Screen =
   /** One bot: its job and what it may touch. */
   | { kind: 'bot'; botId: string }
   /** One triage: a run of this computer (`runId`) or what Azure DevOps has of any computer's (`itemId`). */
-  | { kind: 'bot-run'; runId?: string; itemId?: number }
+  | { kind: 'bot-run'; runId?: string; itemId?: number; repo?: string }
   /** Trying a bot on an item without posting. */
   | { kind: 'bot-try'; botId: string; itemId?: number; draft?: boolean }
   /** "Let this computer run the project's bots": setting up and switching on. */

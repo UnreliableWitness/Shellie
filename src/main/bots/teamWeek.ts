@@ -41,6 +41,21 @@ const MARK = /^shellie\/bots\/([a-z][a-z0-9-]*)\/build-(\d+)$/;
 /** The branch an opened fix is pushed to names its build (`fixBranch`). */
 const FIX_BRANCH = /^bot\/ci-fix-(\d+)$/;
 
+/** A pull request by its number, with its repository where numbers count per repository (GitHub). */
+const prName = (p: BotPr): string =>
+  p.keyRepo === null ? String(p.id) : `${p.keyRepo}#${p.id}`;
+
+/** Of a repository's refs under the bots' folder, the build marks, newest build first, at most `BUILDS_READ`. */
+export const newestMarks = (names: string[]): string[] =>
+  names
+    .flatMap((n) => {
+      const x = MARK.exec(n);
+      return x ? [{ n, build: Number(x[2]) }] : [];
+    })
+    .sort((a, b) => b.build - a.build)
+    .slice(0, BUILDS_READ)
+    .map((m) => m.n);
+
 /** Runs `fn` over `list`, a few at a time: a burst of requests at Azure DevOps helps nobody. */
 async function inTurns<T, R>(
   list: T[],
@@ -61,7 +76,8 @@ export async function readTeamWeek(
     trackerName: string;
     bots: BotPage[];
     now: number;
-    itemUrl: (id: number) => string | null;
+    /** An item's address; `repo` is the repository its number counts in (null on Azure DevOps). */
+    itemUrl: (id: number, repo: string | null) => string | null;
   },
 ): Promise<BotTeamWeek> {
   const since = new Date(o.now - TEAM_WEEK_MS).toISOString();
@@ -86,9 +102,11 @@ export async function readTeamWeek(
       t.pulls.open(o.place),
       t.pulls.closed(o.place, since),
     ]);
-    const seen = new Set<number>();
+    // A pull request is its number in its repository: `#3` of two GitHub repositories are two.
+    const seen = new Set<string>();
+    const keyOf = (p: BotPr) => `${p.repoId}#${p.id}`;
     prs = [...closed, ...open]
-      .filter((p) => !seen.has(p.id) && (seen.add(p.id), true))
+      .filter((p) => !seen.has(keyOf(p)) && (seen.add(keyOf(p)), true))
       .sort((a, b) =>
         (b.closedAt ?? b.createdAt).localeCompare(a.closedAt ?? a.createdAt),
       );
@@ -98,7 +116,7 @@ export async function readTeamWeek(
           at: p.createdAt,
           botId: null,
           kind: 'fix-opened',
-          what: `pull request ${p.id}: ${p.title}`,
+          what: `pull request ${prName(p)}: ${p.title}`,
           by: p.author || null,
           url: p.url,
         });
@@ -115,7 +133,7 @@ export async function readTeamWeek(
             at: x.at,
             botId: x.botId,
             kind: 'reviewed',
-            what: `pull request ${p.id}${x.version !== null ? `, version ${x.version}` : ''}: ${p.title}`,
+            what: `pull request ${prName(p)}${x.version !== null ? `, version ${x.version}` : ''}: ${p.title}`,
             by: x.person,
             url: p.url,
           });
@@ -125,9 +143,11 @@ export async function readTeamWeek(
   if (o.bots.some((b) => blocksOf(b).starts === 'failed-build'))
     await part('failed builds', async () => {
       const repos = (await t.repos.list(o.place)).slice(0, REPOS_READ);
+      // Only the build marks, the newest of each repository: on GitHub each one named costs a read of its tag, and
+      // the pull request lock's claims live under the same folder.
       const marks = (
         await inTurns(repos, (r) =>
-          t.marks.refsWithCreator(o.place, r.id, 'shellie/bots/'),
+          t.marks.refsWithCreator(o.place, r.id, 'shellie/bots/', newestMarks),
         )
       ).flat();
       // Build ids only grow: the newest marks first, so the week's are the ones kept when there are more than 100.
@@ -194,10 +214,10 @@ export async function readTeamWeek(
               at: i.changedDate,
               botId,
               kind: 'item-checked',
-              what: `#${i.id}: ${i.title}`,
+              what: `${i.repo ?? ''}#${i.id}: ${i.title}`,
               // Who changed the item last: not always the computer that marked it, so it is not said.
               by: null,
-              url: o.itemUrl(i.id),
+              url: o.itemUrl(i.id, i.repo ?? null),
             });
         }
     });

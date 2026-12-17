@@ -5,7 +5,6 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { botsAvailable } from '../../../shared/bots';
 import type { BotsView, BotTeam } from '../../../shared/botView';
 import { api } from '../../api';
 import { activeConnection, useStore } from '../../store';
@@ -137,6 +136,21 @@ const subscribeTo =
 const noProject = (): (() => void) => () => undefined;
 const empty = (): State => EMPTY;
 
+/**
+ * What the bot screens call the active project's tracker and its items: "GitHub" and "issue" for a GitHub
+ * project, "Azure DevOps" and "work item" otherwise.
+ */
+export function useTrackerWords(): {
+  tracker: string;
+  item: string;
+  items: string;
+} {
+  const github = useStore((s) => activeConnection(s)?.provider === 'github');
+  return github
+    ? { tracker: 'GitHub', item: 'issue', items: 'issues' }
+    : { tracker: 'Azure DevOps', item: 'work item', items: 'work items' };
+}
+
 /** The project the shell shows: the one whose bots the screens show. */
 const useBotProject = (): string | null =>
   useStore((s) => activeConnection(s)?.id ?? null);
@@ -151,16 +165,10 @@ export function useBotsState(of?: string): {
   failed: boolean;
   retry: () => void;
   project: string | null;
-  /** The project has no bots yet (a GitHub project): nothing is asked, and the screens say so. */
-  notYet: boolean;
 } {
   const active = useBotProject();
   const project = of ?? active;
-  const notYet = useStore((s) => {
-    const c = s.connections.find((x) => x.id === project);
-    return c !== undefined && !botsAvailable(c);
-  });
-  const asked = notYet ? null : project;
+  const asked = project;
   const subscribe = useMemo(
     () => (asked === null ? noProject : subscribeTo(asked)),
     [asked],
@@ -175,7 +183,7 @@ export function useBotsState(of?: string): {
     set(entryOf(asked), EMPTY);
     load(asked);
   }, [asked]);
-  return { ...s, retry, project, notYet };
+  return { ...s, retry, project };
 }
 
 /** The view alone; null while loading, when it could not be loaded, or without a project. */

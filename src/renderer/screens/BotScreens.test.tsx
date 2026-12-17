@@ -7,6 +7,7 @@ import {
   botSeen,
   defaultBots,
   NEW_BOT,
+  readyBot,
 } from '../../shared/bots';
 import type { BotAskRow } from '../../shared/botAsk';
 import type {
@@ -210,21 +211,77 @@ describe('a GitHub project', () => {
     useStore.setState({ connections: [c] });
     return c;
   };
-  const NOT_YET = 'Bots for GitHub projects come in a later release.';
+  const NOT_YET =
+    'The Wiki keeper for GitHub projects comes in a later release.';
+  const wiki = () =>
+    botCard({
+      bot: {
+        ...botCard().bot,
+        id: 'wiki-keeper',
+        name: 'Wiki keeper',
+        kind: 'custom',
+        blocks: readyBot('wiki-keeper')!.blocks,
+      },
+      notYet: NOT_YET,
+    });
 
-  it('the Bots page says bots come later, and asks nothing', async () => {
+  it('its bots load like any project’s; the Wiki keeper says it comes later', async () => {
     github();
-    const api = open(botsOff());
+    const api = open(botsView({ bots: [botCard(), wiki()] }));
     render(<BotsScreen />);
     expect(await screen.findByText(NOT_YET)).toBeVisible();
-    expect(api.calls.filter((c) => c.channel.startsWith('bot:'))).toEqual([]);
+    expect(screen.getByText(botDoes(botCard().bot))).toBeVisible();
+    expect(callsOf(api.calls, 'bot:get')).not.toEqual([]);
   });
 
-  it('the Bots band says so too', async () => {
-    const api = open(botsOff());
+  it('the Bots band shows the bots, and the Wiki keeper’s line', async () => {
+    open(botsView({ bots: [botCard(), wiki()] }));
     render(<BotsBand connection={github()} />);
     expect(await screen.findByText(NOT_YET)).toBeVisible();
-    expect(api.calls.filter((c) => c.channel.startsWith('bot:'))).toEqual([]);
+    expect(screen.getByText(botCard().bot.name)).toBeVisible();
+  });
+
+  it('the Wiki keeper cannot be tried', async () => {
+    github();
+    const api = open(botsView({ bots: [botCard(), wiki()] }));
+    render(<BotTryScreen botId="wiki-keeper" />);
+    expect(await screen.findByText(NOT_YET)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /^Run / })).toBeNull();
+    expect(callsOf(api.calls, 'bot:items')).toEqual([]);
+  });
+
+  it('tries an issue of one repository: the repository goes with it', async () => {
+    github();
+    const picks0: BotPick = {
+      id: 0,
+      title: '',
+      type: 'Issue',
+      state: 'new',
+      changedAt: at(8, 0),
+      by: null,
+      size: null,
+      risk: null,
+    };
+    const api = open(botsView(), botTeam(), {
+      'bot:items': () => [
+        { ...picks0, id: 3, repo: 'web', title: 'Web three' },
+        { ...picks0, id: 3, repo: 'api', title: 'Api three' },
+      ],
+      'bot:try': () => ({ queued: false }),
+    });
+    render(<BotTryScreen botId="triage" />);
+    const list = await screen.findByRole('radiogroup', { name: 'Issues' });
+    expect(
+      screen.getByText(/Nothing reaches GitHub unless you post it/),
+    ).toBeVisible();
+    const radios = within(list).getAllByRole('radio');
+    expect(radios[0]).toBeChecked();
+    await userEvent.click(radios[1]);
+    expect(radios[0]).not.toBeChecked();
+    await userEvent.click(screen.getByRole('button', { name: /^Run / }));
+    expect(callsOf(api.calls, 'bot:try')).toEqual([
+      ['triage', 3, undefined, 'api'],
+    ]);
   });
 });
 
@@ -348,7 +405,7 @@ describe('the Bots page', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: 'Try again' }),
     );
-    expect(callsOf(api.calls, 'bot:retry')).toEqual([[413, 'triage']]);
+    expect(callsOf(api.calls, 'bot:retry')).toEqual([[413, 'triage', null]]);
   });
 
   it('a long title is cut on its own; the number beside it stays whole', async () => {
@@ -1675,7 +1732,9 @@ describe('trying a bot', () => {
     ).toBeVisible();
     await userEvent.click(radios[2]);
     await click('Run Triage on #409');
-    expect(callsOf(api.calls, 'bot:try')).toEqual([['triage', 409]]);
+    expect(callsOf(api.calls, 'bot:try')).toEqual([
+      ['triage', 409, undefined, null],
+    ]);
   });
 
   it('finds by number or words', async () => {
@@ -1797,7 +1856,9 @@ describe('trying a bot', () => {
     await userEvent.click(
       within(out).getByRole('button', { name: 'Run again' }),
     );
-    expect(callsOf(api.calls, 'bot:try')).toEqual([['triage', 419, true]]);
+    expect(callsOf(api.calls, 'bot:try')).toEqual([
+      ['triage', 419, true, null],
+    ]);
     await userEvent.click(
       within(out).getByRole('button', { name: 'Back to the draft' }),
     );
@@ -1880,7 +1941,9 @@ describe('trying a bot', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: 'Run again' }),
     );
-    expect(callsOf(api.calls, 'bot:try')).toEqual([['triage', 419]]);
+    expect(callsOf(api.calls, 'bot:try')).toEqual([
+      ['triage', 419, undefined, null],
+    ]);
     expect(screen.getByRole('button', { name: /^Run Triage on/ })).toHaveClass(
       'btn',
     );
@@ -2207,7 +2270,7 @@ describe('one run', () => {
       screen.queryByRole('region', { name: 'What it rests on' }),
     ).toBeNull();
     await click('Try again');
-    expect(callsOf(api.calls, 'bot:retry')).toEqual([[417, 'triage']]);
+    expect(callsOf(api.calls, 'bot:retry')).toEqual([[417, 'triage', null]]);
     expect(
       await screen.findByRole('button', { name: 'Given to the bots again' }),
     ).toBeDisabled();
@@ -2934,6 +2997,21 @@ describe('a bot made of blocks', () => {
       ),
     ).toBe(
       'api · not read · a real run would skip it: not by a member of the team',
+    );
+    // When the tracker said why nobody counts as team, that is said instead.
+    expect(
+      pickNote(
+        {
+          ...picks[1],
+          id: buildKey(33),
+          type: 'web',
+          notTeam: true,
+          notTeamWhy: 'GitHub did not list the repository’s collaborators.',
+        },
+        false,
+      ),
+    ).toBe(
+      'web · not read · a real run would skip it: GitHub did not list the repository’s collaborators.',
     );
     expect(
       screen.getByText(/^checked on .* · try it again without posting$/),

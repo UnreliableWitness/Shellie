@@ -22,6 +22,7 @@ import {
   computerOf,
 } from '../components/bots/botWords';
 import { botError } from '../components/bots/useBotActions';
+import { useTrackerWords } from '../components/bots/useBots';
 import { PageHeader } from '../components/ui';
 import { compact, dateTime, duration, eur, plural } from '../format';
 import { activeConnection, useStore } from '../store';
@@ -140,14 +141,14 @@ function useLoaded<T>(
   return [s, () => setN((x) => x + 1)];
 }
 
-const openItem = (url: string | null) =>
+const openItem = (url: string | null, tracker: string) =>
   url && (
     <button
       type="button"
       className="btn"
       onClick={() => void api().invoke('shell:openExternal', url)}
     >
-      Open in Azure DevOps
+      Open in {tracker}
     </button>
   );
 
@@ -155,9 +156,12 @@ const openItem = (url: string | null) =>
 export function BotRunScreen({
   runId,
   itemId,
+  repo,
 }: {
   runId?: string;
   itemId?: number;
+  /** The repository the item's number counts in (GitHub). */
+  repo?: string;
 }) {
   const project = useStore((s) => activeConnection(s)?.id ?? null);
   const back = <BotBack to={{ kind: 'bots' }} label="Bots" />;
@@ -173,7 +177,12 @@ export function BotRunScreen({
   return runId !== undefined ? (
     <OwnRun project={project} runId={runId} back={back} />
   ) : (
-    <TeamRun project={project} itemId={itemId!} back={back} />
+    <TeamRun
+      project={project}
+      itemId={itemId!}
+      repo={repo ?? null}
+      back={back}
+    />
   );
 }
 
@@ -216,6 +225,7 @@ function OwnRun({
   runId: string;
   back: React.ReactNode;
 }) {
+  const words = useTrackerWords();
   const [retried, setRetried] = useState(false);
   const [posting, setPosting] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -326,14 +336,20 @@ function OwnRun({
                   onClick={() => {
                     setRetried(true);
                     void api()
-                      .invoke('bot:retry', project, run.itemId, run.botId)
+                      .invoke(
+                        'bot:retry',
+                        project,
+                        run.itemId,
+                        run.botId,
+                        run.repo ?? null,
+                      )
                       .catch(() => setRetried(false));
                   }}
                 >
                   {retried ? 'Given to the bots again' : 'Try again'}
                 </button>
               ))}
-            {openItem(itemUrl)}
+            {openItem(itemUrl, words.tracker)}
           </>
         }
       />
@@ -767,15 +783,18 @@ function Feedback({
 function TeamRun({
   project,
   itemId,
+  repo,
   back,
 }: {
   project: string;
   itemId: number;
+  repo: string | null;
   back: React.ReactNode;
 }) {
+  const words = useTrackerWords();
   const [s, reload] = useLoaded<BotTeamRun>(
-    () => api().invoke('bot:teamRun', project, itemId),
-    `${project}:item:${itemId}`,
+    () => api().invoke('bot:teamRun', project, itemId, repo),
+    `${project}:item:${repo ?? ''}#${itemId}`,
   );
   if (s.state !== 'ok') return <Waiting back={back} s={s} retry={reload} />;
   const t = s.value;
@@ -789,14 +808,15 @@ function TeamRun({
           </>
         }
         before={back}
-        commands={openItem(t.itemUrl)}
+        commands={openItem(t.itemUrl, words.tracker)}
       />
       <div className="page-body bots-body">
         <p className="muted small bot-where">
           {t.at
             ? `Triaged ${dateTime(t.at)} on ${computerOf(t.by)}`
             : 'Triaged on a colleague’s computer'}
-          {' · '}what Azure DevOps has; the run itself is kept on that computer
+          {' · '}what {words.tracker} has; the run itself is kept on that
+          computer
         </p>
         <div className="bot-cols">
           <section className="bot-main" aria-label="The comment">

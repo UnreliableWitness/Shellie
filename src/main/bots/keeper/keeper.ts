@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isTriageComment } from '../../../shared/botComment';
-import type { KeeperFile } from '../../../shared/botKeeper';
+import { keeperPrKey, type KeeperFile } from '../../../shared/botKeeper';
 import { KEEPER_OPS } from '../../../shared/botTags';
 import type { ItemDetails } from '../../../shared/tracker';
 import {
@@ -78,8 +78,7 @@ export type KeeperDeps = RunDeps & {
 };
 
 const iso = (ms: number) => new Date(ms).toISOString();
-const recordedOf = (file: KeeperFile) =>
-  new Set(Object.keys(file.prs).map(Number));
+const recordedOf = (file: KeeperFile) => new Set(Object.keys(file.prs));
 
 /** Whether the item has something to read, as Azure DevOps and the brain's record have it now. */
 async function sift(
@@ -88,7 +87,7 @@ async function sift(
   },
   place: string,
   item: { id: number; repo: string | null },
-  recorded: ReadonlySet<number>,
+  recorded: ReadonlySet<string>,
 ) {
   const [prs, comments] = await Promise.all([
     d.tracker.items.pullRequests(place, item.id, item.repo),
@@ -97,7 +96,11 @@ async function sift(
       strict: true,
     }),
   ]);
-  return { found: qualifies(prs, discussionOf(comments), recorded), comments };
+  // An item with a repository is a GitHub issue: its pull requests are numbered per repository too.
+  return {
+    found: qualifies(prs, discussionOf(comments), recorded, item.repo !== null),
+    comments,
+  };
 }
 
 const minute = (isoTime: string) => Math.floor(Date.parse(isoTime) / 60_000);
@@ -194,6 +197,8 @@ export async function lookClosed(
 type Folder = RunFolder & {
   /** The item as the agent was given it, read before the agent starts. */
   asRead: string;
+  /** The keys the brain's record keeps the pull requests read under (`keeperPrKey`). */
+  prKeys: string[];
   comments: Awaited<ReturnType<ItemsPart['comments']>>;
 };
 type Made = {
@@ -203,6 +208,8 @@ type Made = {
     { result: string }
   > | null;
   prs: number[];
+  /** The keys the brain's record keeps them under (`keeperPrKey`). */
+  prKeys: string[];
   notes: string[];
 };
 
@@ -240,7 +247,9 @@ function keeperPath(
       );
       // Another item's run read its pull requests since the look: no model runs for nothing.
       if (!found)
-        return { made: { report: null, prs: [], notes: [NOTHING_LEFT] } };
+        return {
+          made: { report: null, prs: [], prKeys: [], notes: [NOTHING_LEFT] },
+        };
       const [details, recent] = await Promise.all([
         d.tracker.items.details(botItemKey(place, item.repo, item.id)),
         d.tracker.items.recent(place, RECENT_ITEMS),
@@ -256,7 +265,8 @@ function keeperPath(
       const asRead = await fs
         .readFile(path.join(folder.work, 'item.md'), 'utf8')
         .catch(() => '');
-      return { folder: { ...folder, asRead, comments } };
+      const prKeys = found.prs.map((p) => keeperPrKey(p, item.repo !== null));
+      return { folder: { ...folder, asRead, comments, prKeys } };
     },
     prompt: (folder, _item, job) =>
       keeperPrompt({
@@ -286,6 +296,7 @@ function keeperPath(
       return {
         report,
         prs: folder.prs,
+        prKeys: folder.prKeys,
         notes:
           report.result === 'proposal' && report.dropped > 0
             ? [
@@ -328,11 +339,18 @@ async function note(
   const mine = {
     id: d.newId(),
     itemId: item.id,
+    ...withRepo(item.repo),
     itemTitle: item.title,
     by: d.person,
     at,
   };
-  const noted = { itemId: item.id, prs: made.prs, at };
+  const noted = {
+    itemId: item.id,
+    prs: made.prs,
+    // Azure DevOps keys stay the numbers they were.
+    ...(item.repo !== null ? { prKeys: made.prKeys } : {}),
+    at,
+  };
   if (report.result === 'nothing') {
     await d.brain.note({ ...noted, proposal: null });
     return { keeper: { result: 'nothing', ref: null } };
