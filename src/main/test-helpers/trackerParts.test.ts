@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AdoClient } from '../services/AdoClient';
 import { AzureDevOpsTracker } from '../trackers/AzureDevOpsTracker';
-import { inParts, overlay } from './trackerParts';
+import { TRACKER_PARTS, inParts, overlay } from './trackerParts';
 
 const real = () =>
   new AzureDevOpsTracker(
@@ -13,6 +13,19 @@ const real = () =>
   );
 
 describe('the tracker parts helper', () => {
+  it('names the parts and methods of the Azure DevOps tracker', () => {
+    const actual = Object.fromEntries(
+      Object.entries(real()).map(([part, o]) => [part, Object.keys(o)]),
+    );
+    expect(Object.keys(TRACKER_PARTS).sort()).toEqual(
+      Object.keys(actual).sort(),
+    );
+    for (const part of Object.keys(actual))
+      expect(TRACKER_PARTS[part].slice().sort()).toEqual(
+        actual[part].slice().sort(),
+      );
+  });
+
   it('throws for a mistyped part key', () => {
     expect(() => overlay(real(), { item: {} } as never)).toThrow('item');
   });

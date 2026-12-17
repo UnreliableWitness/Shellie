@@ -33,6 +33,7 @@ function makeClient() {
       status: 'active',
       isDraft: true,
     })),
+    pullRequest: vi.fn(async (..._a: unknown[]) => detail()),
     pullRequestsForBranch: vi.fn(async () => [detail()]),
     policyEvaluations: vi.fn(async () => [] as unknown[]),
     pullRequestStatuses: vi.fn(async () => [] as unknown[]),
@@ -130,7 +131,7 @@ describe('azurePulls', () => {
       target: 'main',
       title: 't',
       description: 'd',
-      workItemId: 4,
+      item: { place: 'P', id: 4 },
       isDraft: false,
     };
     expect(await pulls.create({ place: 'P', name: 'web' }, input)).toEqual({
@@ -140,7 +141,39 @@ describe('azurePulls', () => {
       status: 'active',
       isDraft: true,
     });
-    expect(client.createPullRequest).toHaveBeenCalledWith('P', 'r1', input);
+    expect(client.createPullRequest).toHaveBeenCalledWith('P', 'r1', {
+      source: 'b',
+      target: 'main',
+      title: 't',
+      description: 'd',
+      workItemId: 4,
+      isDraft: false,
+    });
+  });
+
+  it('passes no work item when the pull request has no item', async () => {
+    await pulls.create(
+      { place: 'P', name: 'web' },
+      { source: 'b', target: 'main', title: 't', description: '', item: null },
+    );
+    expect(client.createPullRequest).toHaveBeenCalledWith(
+      'P',
+      'r1',
+      expect.objectContaining({ workItemId: null }),
+    );
+  });
+
+  it('reads where a known pull request stands, and only that', async () => {
+    client.pullRequest.mockResolvedValueOnce(
+      detail({ status: 'completed', isDraft: false }),
+    );
+    expect(
+      await pulls.state(
+        { place: 'P', name: 'web' },
+        { id: 4, repositoryId: 'rid' },
+      ),
+    ).toEqual({ status: 'completed', isDraft: false });
+    expect(client.pullRequest).toHaveBeenCalledWith('P', 'rid', 4);
   });
 
   it('lets an Azure DevOps error through unchanged', async () => {
@@ -154,7 +187,7 @@ describe('azurePulls', () => {
           target: 'main',
           title: 't',
           description: '',
-          workItemId: null,
+          item: null,
         },
       ),
     ).rejects.toBe(e);

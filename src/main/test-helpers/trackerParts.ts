@@ -1,13 +1,69 @@
-import type { AdoClient } from '../services/AdoClient';
-import { AzureDevOpsTracker } from '../trackers/AzureDevOpsTracker';
-
 /** For tests only: helpers to build a tracker out of fakes, in its parts. */
 
-const methodsOfPart = Object.fromEntries(
-  Object.entries(new AzureDevOpsTracker({} as AdoClient, '')).map(
-    ([part, o]) => [part, Object.keys(o as object)],
-  ),
-);
+/** The parts of a tracker and the methods of each, as a literal so a second provider can use the helper. One test checks it against `AzureDevOpsTracker`. */
+export const TRACKER_PARTS: Record<string, string[]> = {
+  items: [
+    'list',
+    'search',
+    'types',
+    'icon',
+    'typeStates',
+    'forStart',
+    'details',
+    'update',
+    'estimate',
+    'comments',
+    'addComment',
+    'link',
+    'forBot',
+    'recent',
+    'pullRequests',
+  ],
+  sprints: ['currentIteration', 'iteration', 'iterations', 'allIterations'],
+  pulls: [
+    'findOpen',
+    'create',
+    'state',
+    'pulse',
+    'link',
+    'get',
+    'open',
+    'closed',
+    'forBot',
+    'createForBot',
+    'versions',
+    'workItems',
+    'threadTexts',
+    'addThread',
+  ],
+  builds: [
+    'failedBuilds',
+    'isNewestBuild',
+    'failedBuildSteps',
+    'buildLog',
+    'pipelineFile',
+    'buildsByIds',
+  ],
+  marks: [
+    'updateItemTags',
+    'botCandidates',
+    'staleBotClaims',
+    'keeperCandidates',
+    'staleKeeperClaims',
+    'markedItems',
+    'prStatuses',
+    'addPrStatus',
+    'deletePrStatus',
+    'createRef',
+    'deleteRef',
+    'refsUnder',
+    'refsWithCreator',
+  ],
+  wiki: ['wikis', 'wikiPages', 'wikiPage', 'saveWikiPage'],
+  repos: ['probe', 'whoAmI', 'list', 'memberIds'],
+};
+
+const methodsOfPart = TRACKER_PARTS;
 
 /**
  * Sorts a flat object of tracker methods into the tracker's parts. A name more
@@ -42,14 +98,16 @@ export function overlay<T extends object>(
   for (const [part, methods] of Object.entries(given)) {
     if (!(part in parts)) throw new Error(`Not a tracker part: ${part}`);
     for (const name of Object.keys(methods)) {
-      if (!(name in parts[part])) {
+      if (!parts[part] || !(name in parts[part])) {
         throw new Error(`Not a method of the ${part} part: ${name}`);
       }
     }
   }
   const out: Record<string, unknown> = {};
   for (const part of Object.keys(parts)) {
-    out[part] = Object.assign(Object.create(parts[part]), given[part]);
+    out[part] = parts[part]
+      ? Object.assign(Object.create(parts[part]), given[part])
+      : parts[part];
   }
   return out as T;
 }

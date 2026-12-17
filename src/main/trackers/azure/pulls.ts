@@ -88,8 +88,27 @@ export function azurePulls(
       }),
     create: (repo, input) =>
       withRepositoryId(repo, async (id) =>
-        info(repo, id, await client.createPullRequest(repo.place, id, input)),
+        info(
+          repo,
+          id,
+          await client.createPullRequest(repo.place, id, {
+            source: input.source,
+            target: input.target,
+            title: input.title,
+            description: input.description,
+            workItemId: input.item?.id ?? null,
+            isDraft: input.isDraft,
+          }),
+        ),
       ),
+    state: async (repo, pull) => {
+      const raw = await client.pullRequest(
+        repo.place,
+        pull.repositoryId,
+        pull.id,
+      );
+      return { status: raw.status, isDraft: raw.isDraft };
+    },
     pulse: async (repo, branch, openedAt, now) => {
       const who = me();
       who.catch(() => undefined);

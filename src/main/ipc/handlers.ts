@@ -1358,7 +1358,7 @@ export function createHandlers(s: Services): Handlers {
           ),
           title: dreamPrTitle(ready.kept.map((p) => p.title)),
           description: dreamPrDescription(ready.kept, PR_DESCRIPTION_MAX),
-          workItemId: null,
+          item: null,
           // The owner reviewed the proposals in Shellie, and a dream has no Finish page to publish from.
           isDraft: false,
         }));
@@ -3512,8 +3512,8 @@ export function createHandlers(s: Services): Handlers {
           summary: prSummary,
           environment: task.environment,
         }),
-        workItemId:
-          task.workItem && c.linksWorkItem ? Number(task.workItem.id) : null,
+        item:
+          task.workItem && c.linksWorkItem ? itemKeyOf(task, project) : null,
       });
     const pr =
       existing ??
@@ -5270,7 +5270,7 @@ export function createHandlers(s: Services): Handlers {
       try {
         const raw = await s.trackers
           .tracker(connectionId)
-          .pulls.get(pr.project, pr.repositoryId, pr.id);
+          .pulls.state({ place: pr.project, name: pr.repo }, pr);
         const next = { ...pr, status: raw.status, isDraft: raw.isDraft };
         await patchWorkspace(taskId, w.id, { pullRequest: next });
         return next;
@@ -5280,9 +5280,10 @@ export function createHandlers(s: Services): Handlers {
     },
     'workItems:currentIteration': async (connectionId) => {
       const c = s.connections.get(connectionId);
-      return withConnection(connectionId, () =>
-        s.trackers.tracker(connectionId).sprints.currentIteration(c.project),
-      );
+      return withConnection(connectionId, async () => {
+        const sprints = s.trackers.tracker(connectionId).sprints;
+        return sprints ? sprints.currentIteration(c.project) : null;
+      });
     },
     'workItems:search': async (connectionId, search) => {
       const c = s.connections.get(connectionId);
@@ -5293,7 +5294,7 @@ export function createHandlers(s: Services): Handlers {
       return withConnection(connectionId, async () => {
         const client = s.trackers.tracker(connectionId);
         const iteration =
-          search.scope === 'sprint'
+          search.scope === 'sprint' && client.sprints
             ? await client.sprints.currentIteration(c.project)
             : null;
         if (search.scope === 'sprint' && !iteration) return [];
@@ -5307,17 +5308,19 @@ export function createHandlers(s: Services): Handlers {
     },
     'workItems:sprint': async (connectionId, iterationId, team) => {
       const c = s.connections.get(connectionId);
-      return withConnection(connectionId, () =>
-        s.trackers
-          .tracker(connectionId)
-          .sprints.iteration(c.project, iterationId, team),
-      );
+      return withConnection(connectionId, async () => {
+        const sprints = s.trackers.tracker(connectionId).sprints;
+        return sprints
+          ? sprints.iteration(c.project, iterationId, team)
+          : { iteration: null, rows: [] };
+      });
     },
     'workItems:iterations': async (connectionId) => {
       const c = s.connections.get(connectionId);
-      return withConnection(connectionId, () =>
-        s.trackers.tracker(connectionId).sprints.allIterations(c.project),
-      );
+      return withConnection(connectionId, async () => {
+        const sprints = s.trackers.tracker(connectionId).sprints;
+        return sprints ? sprints.allIterations(c.project) : [];
+      });
     },
     'workItems:types': async (connectionId) => {
       const c = s.connections.get(connectionId);

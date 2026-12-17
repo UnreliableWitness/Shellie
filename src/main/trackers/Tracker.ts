@@ -8,6 +8,7 @@ import type {
   StateCategory,
 } from '../../shared/tracker';
 import type {
+  PullRequestRef,
   SprintItem,
   WorkItemSummary,
   WorkItemTypeMeta,
@@ -76,10 +77,15 @@ export interface PullsPart {
       target: string;
       title: string;
       description: string;
-      workItemId: number | null;
+      item: ItemKey | null;
       isDraft?: boolean;
     },
   ): Promise<PullInfo>;
+  /** Where a known pull request stands now. */
+  state(
+    repo: RepoRef,
+    pull: { id: number; repositoryId: string },
+  ): Promise<{ status: PullRequestRef['status']; isDraft: boolean }>;
   /** The branch's pull request and its CI, review and comments. `openedAt` picks among several, as `pickPr` does. */
   pulse(
     repo: RepoRef,
@@ -154,7 +160,8 @@ export interface ReposPart {
  */
 export interface Tracker {
   items: ItemsPart;
-  sprints: SprintsPart;
+  /** Null for a tracker without sprints. */
+  sprints: SprintsPart | null;
   pulls: PullsPart;
   builds: BuildsPart;
   marks: MarksPart;

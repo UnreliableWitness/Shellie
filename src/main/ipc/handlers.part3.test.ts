@@ -684,6 +684,42 @@ describe('handlers: work items', () => {
       "[System.IterationPath] = 'Shellie\\Sprint 1'",
     );
   });
+  describe('with a tracker that has no sprints', () => {
+    async function withoutSprints() {
+      const hx = await harness();
+      routeHealthyOrg(hx.server);
+      const c = await hx.h['connections:save']({
+        organizationUrl: `${hx.server.url}/unreliablewitness`,
+        project: 'Shellie',
+        pat: 'p',
+      });
+      const real = hx.services.trackers.tracker(c.id);
+      const bare = Object.create(real, { sprints: { value: null } });
+      vi.spyOn(hx.services.trackers, 'tracker').mockReturnValue(bare);
+      return { hx, id: c.id };
+    }
+    it('has no current iteration', async () => {
+      const { hx, id } = await withoutSprints();
+      expect(await hx.h['workItems:currentIteration'](id)).toBeNull();
+    });
+    it('finds nothing in a sprint scope', async () => {
+      const { hx, id } = await withoutSprints();
+      expect(
+        await hx.h['workItems:search'](id, { scope: 'sprint', text: '' }),
+      ).toEqual([]);
+    });
+    it('shows an empty sprint', async () => {
+      const { hx, id } = await withoutSprints();
+      expect(await hx.h['workItems:sprint'](id)).toEqual({
+        iteration: null,
+        rows: [],
+      });
+    });
+    it('lists no iterations', async () => {
+      const { hx, id } = await withoutSprints();
+      expect(await hx.h['workItems:iterations'](id)).toEqual([]);
+    });
+  });
   it('a 401 during search marks the connection unauthorized and broadcasts', async () => {
     const { h, server, broadcasts } = await harness();
     routeHealthyOrg(server);
