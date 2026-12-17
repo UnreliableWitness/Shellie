@@ -42,6 +42,7 @@ import {
   type HtmlView,
   USAGE_TAB,
   useStore,
+  useTaskProvider,
 } from '../store';
 import { AttentionDot } from './AttentionDot';
 import { trackBrain } from './brain/brainActions';
@@ -387,6 +388,8 @@ export const TerminalTabs = memo(function TerminalTabs({
   const workItemName = task.workItem
     ? `${task.workItem.type} ${task.workItem.id}`
     : '';
+  const workItemSite =
+    useTaskProvider(task) === 'github' ? 'on GitHub' : 'in Azure DevOps';
   const commands = useMemo<Command[]>(() => {
     if (!offers) return [];
     const { id, terminals } = task;
@@ -500,7 +503,7 @@ export const TerminalTabs = memo(function TerminalTabs({
         ? [
             {
               id: 'task.workItem',
-              title: `Open ${workItemName} in Azure DevOps`,
+              title: `Open ${workItemName} ${workItemSite}`,
               group: 'task' as const,
               run: () =>
                 void tryInvoke(
@@ -540,6 +543,7 @@ export const TerminalTabs = memo(function TerminalTabs({
     path,
     workItemUrl,
     workItemName,
+    workItemSite,
   ]);
   useContributeCommands('task', commands);
 
