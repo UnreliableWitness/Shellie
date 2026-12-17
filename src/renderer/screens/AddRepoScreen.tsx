@@ -199,6 +199,7 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
   /** The GitHub project chosen when the remote's owner has several. */
   const [linkTo, setLinkTo] = useState<string | null>(null);
   const opener = screen.kind === 'add-repo' ? screen.connectionId : undefined;
+  const returnTo = screen.kind === 'add-repo' ? screen.returnTo : undefined;
 
   const latest = useRef(0);
   const inspect = async (path: string) => {
@@ -245,7 +246,11 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
   const canAdd = !!found && !problem && !busy;
 
   const leave = () =>
-    from === 'settings' ? go({ kind: 'settings', scope: 'repo' }) : back();
+    returnTo
+      ? go(returnTo)
+      : from === 'settings'
+        ? go({ kind: 'settings', scope: 'repo' })
+        : back();
 
   const goBack = () => {
     if (onboarding)
@@ -282,7 +287,8 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
           'repository',
         ),
       );
-    } else go({ kind: 'settings', repoId: added.id });
+    } else if (returnTo) go(returnTo);
+    else go({ kind: 'settings', repoId: added.id });
   };
 
   return (

@@ -965,6 +965,7 @@ describe('Issues page (a GitHub project)', () => {
     expect(
       within(docs).queryByRole('button', { name: /Start a task/ }),
     ).not.toBeInTheDocument();
+    const returnTo = useStore.getState().screen;
     await userEvent.click(
       within(docs).getByRole('button', { name: 'Add its repository' }),
     );
@@ -972,6 +973,7 @@ describe('Issues page (a GitHub project)', () => {
       kind: 'add-repo',
       from: 'settings',
       connectionId: 'g1',
+      returnTo,
     });
   });
 });

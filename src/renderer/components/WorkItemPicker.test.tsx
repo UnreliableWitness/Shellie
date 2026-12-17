@@ -361,6 +361,7 @@ describe('WorkItemPicker for a GitHub project', () => {
     render(
       <WorkItemPicker connectionId="g1" selectedId={null} onPick={onPick} />,
     );
+    const returnTo = useStore.getState().screen;
     await userEvent.click(
       await screen.findByRole('button', { name: 'Add its repository' }),
     );
@@ -373,6 +374,7 @@ describe('WorkItemPicker for a GitHub project', () => {
       kind: 'add-repo',
       from: 'settings',
       connectionId: 'g1',
+      returnTo,
     });
   });
 });

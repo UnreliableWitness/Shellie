@@ -483,4 +483,37 @@ describe('AddRepoScreen', () => {
       expect(useStore.getState().screen).toEqual({ kind: 'home' }),
     );
   });
+
+  it('with returnTo, Add goes back to the screen it came from', async () => {
+    const returnTo = { kind: 'sprint' } as const;
+    useStore.setState({
+      screen: {
+        kind: 'add-repo',
+        from: 'settings',
+        folder: '/src/webshop',
+        returnTo,
+      },
+    });
+    installFakeApi({
+      'repos:inspect': () => inspection,
+      'repos:add': () => ({ id: 'r9' }) as never,
+    });
+    render(<AddRepoScreen folder="/src/webshop" />);
+    await screen.findByText('Linked to project Shellie');
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Add repository' }),
+    );
+    await waitFor(() => expect(useStore.getState().screen).toEqual(returnTo));
+  });
+
+  it('with returnTo, Back goes to the screen it came from', async () => {
+    const returnTo = { kind: 'sprint' } as const;
+    useStore.setState({
+      screen: { kind: 'add-repo', from: 'settings', returnTo },
+    });
+    installFakeApi({});
+    render(<AddRepoScreen />);
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(useStore.getState().screen).toEqual(returnTo);
+  });
 });

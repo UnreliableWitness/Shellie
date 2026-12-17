@@ -222,6 +222,7 @@ export function WorkItemPicker({
                             kind: 'add-repo',
                             from: 'settings',
                             connectionId,
+                            returnTo: useStore.getState().screen,
                           })
                         }
                       >

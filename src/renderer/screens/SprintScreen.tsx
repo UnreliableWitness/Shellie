@@ -378,7 +378,12 @@ function Row({
             className="btn sprint-start"
             onClick={(e) => {
               e.stopPropagation();
-              go({ kind: 'add-repo', from: 'settings', connectionId });
+              go({
+                kind: 'add-repo',
+                from: 'settings',
+                connectionId,
+                returnTo: useStore.getState().screen,
+              });
             }}
           >
             Add its repository
