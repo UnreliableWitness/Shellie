@@ -28,7 +28,7 @@ import { absPath } from '../paths';
 import { REDACTED, redactValues } from '../scrub';
 import { mergeTidy, TIDY_FILE, type TidyFile } from '../tidy';
 import { renderSource, sha256, slugify, sourceFileName } from '../sourceFile';
-import { isAncestor, isRecord, type GitRun } from './gitUtil';
+import { isAncestor, isRecord, parseJsonOrNull, type GitRun } from './gitUtil';
 import {
   mergeBook,
   mergeConflicts,
@@ -300,7 +300,9 @@ async function resolveConflicts(
         .run(dir, ['show', `${rev}:brain/shared.json`])
         .catch(() => null);
       if (text === null) return 0;
-      const r = SharedFactsSchema.safeParse(JSON.parse(text));
+      // the git way throws on a file that is not JSON; the folder's line cannot stop there, so it counts as 0
+      const value = record ? parseJsonOrNull(text) : JSON.parse(text);
+      const r = SharedFactsSchema.safeParse(value);
       return r.success ? r.data.templatesVersion : 0;
     };
     skillsSide =
@@ -345,7 +347,8 @@ async function resolveConflicts(
       const [ours, theirs] = await Promise.all([c.stage(2), c.stage(3)]);
       await c.put(mergeLog(ours ?? '', theirs ?? ''));
     } else if (json) {
-      // Both sides parsed (a side that is not JSON throws); a side missing takes the side that has it.
+      // Both sides parsed (on the git way a side that is not JSON throws; the folder's line lets it lose, as one
+      // bad file would stop every laptop); a side missing takes the side that has it.
       const [b, o, t] = await Promise.all([c.stage(1), c.stage(2), c.stage(3)]);
       const parse = (x: string | null): unknown =>
         x === null ? null : JSON.parse(x);
@@ -357,6 +360,11 @@ async function resolveConflicts(
           return null;
         }
       })();
+      const lost = record ? await unreadable(json, o, t, git, dir) : null;
+      if (lost) {
+        await c.take(lost === 'ours' ? 'theirs' : 'ours');
+        continue;
+      }
       const s = { base, ours: parse(o), theirs: parse(t) };
       if (s.ours === null || s.theirs === null)
         await c.take(s.theirs === null ? 'ours' : 'theirs');
@@ -371,6 +379,33 @@ async function resolveConflicts(
   }
   if (retag.length) await offerAgain(git, dir, retag);
   return { rerun, notes, lost };
+}
+
+/**
+ * For the folder's line: the side of a brain JSON file that loses because it cannot be read (not JSON, or its rule
+ * throws on it against itself), or null when both can. Both unreadable: ours loses. Only the two texts decide, so
+ * every laptop picks the same side. The losing side loses only that file's bookkeeping: its pages are in the merge,
+ * and a job whose state it recorded finds its page there. A missing side is readable (the rules handle it).
+ */
+async function unreadable(
+  rule: JsonRule,
+  ours: string | null,
+  theirs: string | null,
+  git: GitRun,
+  dir: string,
+): Promise<'ours' | 'theirs' | null> {
+  const readable = async (text: string | null) => {
+    if (text === null) return true;
+    try {
+      const v: unknown = JSON.parse(text);
+      if (v !== null) await rule({ base: null, ours: v, theirs: v }, git, dir);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (!(await readable(ours))) return 'ours';
+  return (await readable(theirs)) ? null : 'theirs';
 }
 
 /**

@@ -889,3 +889,96 @@ describe('a note kept after a scrub', () => {
     expect(note).toMatch(/masked/);
   });
 });
+
+describe('a brain file one side cannot read', () => {
+  const json = (v: unknown) => `${JSON.stringify(v, null, 2)}\n`;
+  const STATE = 'brain/state.json';
+  const GOOD = json({
+    schemaVersion: 1,
+    lastSyncCommit: null,
+    lastLintAt: null,
+    captured: {
+      'sources/a.md': { at: '2026-12-17T10:00:00Z', sessionId: null },
+    },
+    findings: [],
+  });
+  const BAD: Record<string, string> = {
+    'not JSON': '{ "schemaVersion": 1,\n',
+    'of a newer schema': json({ schemaVersion: 2 }),
+    'of a wrong shape': json({ schemaVersion: 1, captured: 5 }),
+  };
+
+  /** A root with `files`, then the stronger head (the line so far) and the weaker one each writing theirs. */
+  async function lineOf(
+    strong: Record<string, string>,
+    weak: Record<string, string>,
+    rootFiles: Record<string, string> = {
+      [STATE]: json({ schemaVersion: 1, captured: {} }),
+    },
+  ): Promise<string> {
+    await git.run(dir, ['checkout', '-q', 'main']);
+    for (const [rel, text] of Object.entries(rootFiles)) {
+      await fs.mkdir(path.dirname(path.join(dir, rel)), { recursive: true });
+      await fs.writeFile(path.join(dir, rel), text);
+    }
+    await git.run(dir, ['add', '-A']);
+    await git.run(dir, ['commit', '-q', '-m', 'Brain: shared']);
+    root = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
+    await makeHead(dir, [
+      { who: 'anna', at: T0 + 10, subject: 'Brain: lint', files: strong },
+      { who: 'bert', at: T0 + 20 },
+    ]);
+    await makeHead(dir, [
+      { who: 'carl', at: T0 + 15, subject: 'Brain: lint', files: weak },
+    ]);
+    const here = await computeLine(brainOf(dir));
+    const there = await computeLine(brainOf(await cloneBrain(dir, 'other')));
+    expect(here).not.toBeNull();
+    expect(there).toBe(here);
+    return here!;
+  }
+
+  for (const [what, bad] of Object.entries(BAD)) {
+    it(`the line so far's state.json ${what} loses, the same on two laptops`, async () => {
+      const line = await lineOf({ [STATE]: bad }, { [STATE]: GOOD });
+      expect(await show(dir, line, STATE)).toBe(GOOD);
+    });
+
+    it(`a head's state.json ${what} loses, the same on two laptops`, async () => {
+      const line = await lineOf({ [STATE]: GOOD }, { [STATE]: bad });
+      expect(await show(dir, line, STATE)).toBe(GOOD);
+    });
+  }
+
+  it("neither side readable: the line so far's", async () => {
+    const line = await lineOf(
+      { [STATE]: BAD['not JSON'] },
+      { [STATE]: BAD['of a wrong shape'] },
+    );
+    expect(await show(dir, line, STATE)).toBe(BAD['not JSON']);
+  });
+
+  it('a shared.json that cannot be read counts as version 0 for the skills', async () => {
+    const shared = (v: number) =>
+      json({
+        format: 1,
+        wiki: null,
+        lastRefreshAt: null,
+        lastDigestAt: null,
+        templatesVersion: v,
+        updatedAt: {
+          wiki: '2026-12-17T10:00:00Z',
+          lastRefreshAt: '2026-12-17T10:00:00Z',
+          lastDigestAt: '2026-12-17T10:00:00Z',
+          templatesVersion: '2026-12-17T10:00:00Z',
+        },
+      });
+    const line = await lineOf(
+      { 'brain/shared.json': 'not json\n', 'SCHEMA.md': 'theirs\n' },
+      { 'brain/shared.json': shared(9), 'SCHEMA.md': 'ours\n' },
+      { 'brain/shared.json': shared(1), 'SCHEMA.md': 'root\n' },
+    );
+    expect(await show(dir, line, 'SCHEMA.md')).toBe('ours\n');
+    expect(await show(dir, line, 'brain/shared.json')).toBe(shared(9));
+  });
+});
