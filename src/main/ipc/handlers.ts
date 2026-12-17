@@ -119,6 +119,7 @@ import {
   UNSAVED_WORK,
 } from '../../shared/workspaces';
 import { plural } from '../../shared/text';
+import { UPDATE_REPO } from '../autoUpdate';
 import { pathExists } from '../fsRetry';
 import { folderPaths, toRel, worktreeRoot } from '../paths';
 import type { BudgetService } from '../budget/BudgetService';
@@ -598,6 +599,19 @@ export const itemKeyOf = (
   return { place: own ?? connection.project, id: Number(task.workItem!.id) };
 };
 
+/** `itemKeyOf`, or null for a task whose item has no place (a GitHub issue typed by hand). */
+const closesKey = (
+  task: Task,
+  connection: Pick<Connection, 'provider' | 'project'>,
+): ItemKey | null => {
+  try {
+    return itemKeyOf(task, connection);
+  } catch (e) {
+    if (e instanceof TrackerError) return null;
+    throw e;
+  }
+};
+
 /** The task's open periods with a new one starting now (reopen). A task from before time tracking keeps creation to finish as its first. */
 function withOpenPeriod(task: Task): Task['openPeriods'] {
   const now = new Date().toISOString();
@@ -1024,10 +1038,13 @@ export function createHandlers(s: Services): Handlers {
     return verified;
   };
 
-  // Azure DevOps and github.com links: items, pull requests, sign-in pages and Shellie's own release pages (#132).
+  // Azure DevOps links, and Shellie's own GitHub release pages for the What's new card (#132); not all of GitHub.
+  const releasesPath = `/${UPDATE_REPO}/releases`.toLowerCase();
   const allowedExternal = (url: string): boolean => {
     try {
       const u = new URL(url);
+      // new URL() has already resolved any '..' segments in the path.
+      const path = u.pathname.toLowerCase();
       return (
         u.protocol === 'https:' &&
         !u.username &&
@@ -1035,7 +1052,8 @@ export function createHandlers(s: Services): Handlers {
         u.port === '' &&
         (u.hostname === 'dev.azure.com' ||
           u.hostname.endsWith('.visualstudio.com') ||
-          u.hostname === 'github.com')
+          (u.hostname === 'github.com' &&
+            (path === releasesPath || path.startsWith(`${releasesPath}/`))))
       );
     } catch {
       return false;
@@ -1285,7 +1303,7 @@ export function createHandlers(s: Services): Handlers {
     return left;
   };
 
-  /** Where a repo's pull requests go: its connection and `origin` parsed as Azure Repos. */
+  /** Where a repo's pull requests go: its connection and `origin` parsed as an Azure Repos or GitHub remote. */
   const prTargetOf = async (repoId: string) => {
     const repo = s.repos.get(repoId);
     const connection = repo.connectionId
@@ -3522,8 +3540,9 @@ export function createHandlers(s: Services): Handlers {
           environment: task.environment,
         }),
         // The item's place is its own (its repository on GitHub), not the pull request target's.
+        // An issue typed by hand has no repository: the pull request is made without its Closes line.
         item:
-          task.workItem && c.linksWorkItem ? itemKeyOf(task, connection) : null,
+          task.workItem && c.linksWorkItem ? closesKey(task, connection) : null,
       });
     const pr =
       existing ??
@@ -5362,12 +5381,12 @@ export function createHandlers(s: Services): Handlers {
       }
       return hit;
     },
-    'workItems:get': async (connectionId, id) => {
+    'workItems:get': async (connectionId, id, project) => {
       const c = s.connections.get(connectionId);
       const n = Number(id);
       if (!Number.isInteger(n) || n < 1) return null;
       const [item] = await withConnection(connectionId, () =>
-        s.trackers.tracker(connectionId).items.list(c.project, [n]),
+        s.trackers.tracker(connectionId).items.list(project ?? c.project, [n]),
       );
       return item ?? null;
     },

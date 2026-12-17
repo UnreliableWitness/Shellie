@@ -20,7 +20,7 @@ export class GitHubTracker implements Tracker {
   readonly pulls: PullsPart;
   readonly builds = notYet<BuildsPart>('Bots');
   readonly marks = notYet<MarksPart>('Bots');
-  readonly wiki = notYet<WikiPart>('Bots');
+  readonly wiki = notYet<WikiPart>('The wiki', 'comes');
   readonly repos: ReposPart;
 
   /** Who is signed in, asked once; a failed ask is dropped so the next call asks again. */

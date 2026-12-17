@@ -82,7 +82,11 @@ export class BoardReader {
     private readonly now: () => number = Date.now,
   ) {}
 
+  /** Counts drops: a read that began before a drop must not fill the cache afterwards. */
+  private generation = 0;
+
   drop(): void {
+    this.generation++;
     this.cached = null;
     this.inflight = null;
   }
@@ -91,9 +95,10 @@ export class BoardReader {
     if (this.cached && this.now() - this.cached.at < TTL_MS)
       return Promise.resolve(this.cached.read);
     if (this.inflight) return this.inflight;
+    const started = this.generation;
     const run = this.fetch().then(
       (read) => {
-        this.cached = { at: this.now(), read };
+        if (started === this.generation) this.cached = { at: this.now(), read };
         return read;
       },
       (e: unknown) => {

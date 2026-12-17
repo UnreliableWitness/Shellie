@@ -1076,3 +1076,64 @@ describe('handlers: dreams', () => {
     });
   });
 });
+
+describe('handlers: Finish with a pull request on GitHub', () => {
+  it('makes the pull request without a Closes line for an issue typed by hand', async () => {
+    const hx = await harness();
+    const bare = addOrigin(hx.repo);
+    const c = await hx.connections.save({
+      provider: 'github',
+      organizationUrl: 'https://github.com/acme',
+      project: '',
+      pat: 'gh-token',
+      github: { owner: 'acme', ownerKind: 'organization', board: null },
+      workItemOnStart: {
+        moveToInProgress: false,
+        assignToMe: false,
+        stateOverrides: {},
+      },
+    });
+    await hx.h['repos:setConnection'](hx.added.id, c.id);
+    vi.spyOn(hx.services.git, 'remoteUrl').mockResolvedValue(
+      'git@github.com:acme/web.git',
+    );
+    const pulls = hx.services.trackers.tracker(c.id).pulls;
+    vi.spyOn(pulls, 'findOpen').mockResolvedValue(null);
+    const create = vi.spyOn(pulls, 'create').mockResolvedValue({
+      id: 5,
+      url: 'https://github.com/acme/web/pull/5',
+      repositoryId: 'web',
+      status: 'active',
+      isDraft: true,
+    });
+    const done = hx.setupDone();
+    const t = await hx.h['tasks:create'](
+      hx.input({
+        baseRef: 'origin/main',
+        openShell: false,
+        workItem: {
+          id: '4',
+          type: 'Bug',
+          title: 'Login fails',
+          url: null,
+          project: null,
+        },
+        branch: 'bug/4-login-fails',
+      }),
+    );
+    await done;
+    commitFile(t.worktreePath, 'feature.txt', 'a\n', 'Add the feature');
+    await hx.h['tasks:finish'](t.id, {
+      closeTerminals: true,
+      removeWorktree: true,
+      deleteBranch: true,
+      createPullRequest: true,
+      confirmDiscardUnsaved: true,
+    });
+    expect(git(bare, 'branch', '--list', t.branch).trim()).toContain(t.branch);
+    expect(create).toHaveBeenCalledWith(
+      { place: 'web', name: 'web' },
+      expect.objectContaining({ source: t.branch, item: null }),
+    );
+  });
+});

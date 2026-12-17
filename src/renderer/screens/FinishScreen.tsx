@@ -373,7 +373,13 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
   // The work item's connection is the task's own; the home repo may have none or have been dropped.
   const connectionId = useTaskConnectionId(task ?? null);
   const workItemId = task?.workItem?.id ?? null;
-  const estimateHours = useEstimateHours(connectionId, workItemId, time, ready);
+  const estimateHours = useEstimateHours(
+    connectionId,
+    workItemId,
+    time,
+    ready,
+    task?.workItem?.project ?? null,
+  );
   // The starting value is fixed when the time first loads: a later refetch updates the marks, never the booking.
   const frozenTime = useRef<number | undefined>(undefined);
   const [chosenTime, setChosenTime] = useState<number | null | undefined>();

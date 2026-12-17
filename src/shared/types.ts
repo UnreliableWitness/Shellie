@@ -15,7 +15,7 @@ export const WorkItemRefSchema = z.object({
   type: z.string().min(1),
   title: z.string().min(1),
   url: z.string().nullable().default(null),
-  /** The Azure DevOps project the item lives in; null on refs from before it was stored, or typed by hand. */
+  /** The place the item lives in, the Azure DevOps project or the GitHub repository; null on refs from before it was stored, or typed by hand. */
   project: z.string().nullable().default(null),
 });
 export type WorkItemRef = z.infer<typeof WorkItemRefSchema>;

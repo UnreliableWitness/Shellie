@@ -1019,7 +1019,7 @@ describe('what Azure DevOps knows', () => {
   });
   it('fails when Azure DevOps cannot be asked', async () => {
     await expect(h({ tracker: () => null })['bot:team'](P)).rejects.toThrow(
-      'The Azure DevOps connection is not there',
+      'The connection is not there',
     );
   });
   it('items to try: recent ones, by words, by number', async () => {
