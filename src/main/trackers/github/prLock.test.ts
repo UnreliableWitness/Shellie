@@ -104,6 +104,8 @@ function repo() {
           pullRequest: {
             createdAt: T0,
             baseRefOid: 'base',
+            headRefOid: SHA[2],
+            pushes: { totalCount: 0 },
             commits: {
               totalCount: 3,
               nodes: SHA.map((oid) => {
@@ -316,7 +318,7 @@ describe('githubPrLock', () => {
 
     await ann.marks.prForgive('S', 'web', 7, 'reviewer', 3);
     expect(r.statuses.get(SHA[2])![0]).toMatchObject({
-      state: 'pending',
+      state: 'error',
       description: 'given back',
     });
     expect(await read()).toMatchObject({ failures: 0, done: false });

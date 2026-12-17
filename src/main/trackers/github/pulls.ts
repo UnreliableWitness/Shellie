@@ -17,8 +17,8 @@ type RestPull = {
   title?: string;
   body?: string | null;
   user?: { login: string } | null;
-  head?: { ref: string };
-  base?: { ref: string };
+  head?: { ref: string; repo?: { full_name: string } | null };
+  base?: { ref: string; repo?: { full_name: string } | null };
   created_at?: string;
   updated_at?: string;
   closed_at?: string | null;
@@ -42,6 +42,8 @@ const CLOSED_PAGES = 3;
 
 /** A pull request's commits, as GraphQL gives the newest 100: versions are numbered from the first commit. */
 const COMMITS_MAX = 100;
+/** What one force push adds to every version number, so a rewritten branch never reuses one. */
+export const VERSIONS_PER_PUSH = 1000;
 
 /** A commit of a pull request as a bot counts it: its version, and the bots' statuses on it when asked. */
 export type PrCommit = {
@@ -57,9 +59,11 @@ export type PrCommit = {
 };
 
 /**
- * A pull request's commits, oldest first: the versions a bot can review. A commit's version is its place in the
- * pull request (the first commit is 1), so every computer numbers them the same; a force push numbers the new
- * commits again. With `statuses`, the newest status of each context on every commit too.
+ * A pull request's commits, oldest first, the head last: the versions a bot can review. A commit's version is its
+ * place in the pull request (the first commit is 1) plus `VERSIONS_PER_PUSH` for every force push the pull request
+ * had, so every computer numbers them the same, and a rebase or a squash gives its commits numbers no earlier head
+ * had: the bot reviews the new head, and its summary is not taken for the old one's. With `statuses`, the newest
+ * status of each context on every commit too.
  */
 export async function prCommits(
   client: GitHubClient,
@@ -76,6 +80,8 @@ export async function prCommits(
       pullRequest: {
         createdAt: string;
         baseRefOid: string | null;
+        headRefOid: string | null;
+        pushes: { totalCount: number };
         commits: {
           totalCount: number;
           nodes: {
@@ -96,7 +102,7 @@ export async function prCommits(
       } | null;
     } | null;
   }>(
-    `query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $n) { createdAt baseRefOid commits(last: ${COMMITS_MAX}) { totalCount nodes { commit { oid committedDate ${status} } } } } } }`,
+    `query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $n) { createdAt baseRefOid headRefOid pushes: timelineItems(itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) { totalCount } commits(last: ${COMMITS_MAX}) { totalCount nodes { commit { oid committedDate ${status} } } } } } }`,
     { owner, name: repo, n: prId },
   );
   const pr = data.repository?.pullRequest;
@@ -105,11 +111,20 @@ export async function prCommits(
       'not-found',
       `GitHub has no pull request ${owner}/${repo}#${prId}, or the token cannot see it.`,
     );
-  const first = pr.commits.totalCount - pr.commits.nodes.length + 1;
+  const first =
+    pr.pushes.totalCount * VERSIONS_PER_PUSH +
+    pr.commits.totalCount -
+    pr.commits.nodes.length +
+    1;
+  // GitHub lists the commits by date; the head is the newest version whatever its date says.
+  const nodes = [
+    ...pr.commits.nodes.filter((n) => n.commit.oid !== pr.headRefOid),
+    ...pr.commits.nodes.filter((n) => n.commit.oid === pr.headRefOid),
+  ];
   return {
     createdAt: pr.createdAt,
     baseSha: pr.baseRefOid,
-    commits: pr.commits.nodes.map((n, i) => ({
+    commits: nodes.map((n, i) => ({
       version: first + i,
       sha: n.commit.oid,
       committedAt: n.commit.committedDate,
@@ -201,6 +216,9 @@ export function githubPulls(
     status: statusOf(p),
     isDraft: p.draft === true,
   });
+  /** A head in another repository than the base, or in a fork that was deleted (no repository). */
+  const fromFork = (p: RestPull) =>
+    !!p.base?.repo && p.head?.repo?.full_name !== p.base.repo.full_name;
   /** Whether `name` is one of the project's repositories: what a bot may read and write. */
   const inProject = async (name: string) =>
     (await scope.repos()).some((r) => r.toLowerCase() === name.toLowerCase());
@@ -347,7 +365,8 @@ export function githubPulls(
           `${restPath(name)}/pulls?state=open&sort=created&direction=desc&per_page=100`,
           OPEN_MAX,
         ))
-          if (p.draft !== true) all.push(botPr(name, p));
+          // A fork's branch is not in the colleague's clone: left out until the bots fetch from forks.
+          if (p.draft !== true && !fromFork(p)) all.push(botPr(name, p));
       return all
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         .slice(0, OPEN_MAX);
@@ -396,7 +415,8 @@ export function githubPulls(
         target: input.target,
         title: input.title,
         description: input.description,
-        // A build's issue is numbered in the build's repository.
+        // A build's issue is numbered in the build's repository: the input names no other. A caller with an issue
+        // of another repository needs a repository in the input first, or `Closes` names the wrong issue.
         item:
           input.workItemId === null
             ? null

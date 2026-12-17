@@ -25,7 +25,7 @@ import {
  *                                                          and whose date is the claim's time; half an hour
  *   success  checked · <person>’s computer                 the bot's mark: this version is done
  *   error    failed <count> · <person>’s computer          failed runs; after three the version is left alone
- *   pending  given back                                    the failures were given back: read it once more
+ *   error    given back                                    the failures were given back: read it once more
  *
  * GitHub gives the newest status of a context per commit, so a failed run counts on from the one before it. A claim
  * that went stale is taken over with the next `-<k>`, so taking over is atomic too. A claim's handle is its ref and
@@ -206,7 +206,7 @@ export function githubPrLock(
     repo: string,
     sha: string,
     botId: string,
-    state: 'success' | 'error' | 'pending',
+    state: 'success' | 'error',
     description: string,
   ) =>
     client.rest(
@@ -336,15 +336,21 @@ export function githubPrLock(
       );
     },
 
-    // A status cannot be taken off: a newer one, given back, ends the count.
+    // A status cannot be taken off: a newer one, given back, ends the count. It stays an error, not pending: a
+    // pending check would hang on the commit until the bot runs, or for good when it never does.
     async prForgive(_place, repo, prId, botId, version) {
       const { commits } = await prCommits(client, owner, repo, prId, {
         statuses: true,
       });
       const commit = commits.find((c) => c.version === version);
       const last = commit?.statuses.find((s) => s.context === contextOf(botId));
-      if (!commit || last?.state.toLowerCase() !== 'error') return;
-      await post(repo, commit.sha, botId, 'pending', 'given back');
+      if (
+        !commit ||
+        last?.state.toLowerCase() !== 'error' ||
+        !(last.description ?? '').startsWith('failed')
+      )
+        return;
+      await post(repo, commit.sha, botId, 'error', 'given back');
     },
   };
 }

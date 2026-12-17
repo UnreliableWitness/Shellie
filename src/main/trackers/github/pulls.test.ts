@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeGithub, type FakeAnswer } from '../../test-helpers/fakeGithub';
+import { isPrSummary, renderPrSummary } from '../../../shared/botPr';
 import { TrackerError } from '../TrackerError';
 import { GitHubClient } from './GitHubClient';
 import type { GitHubScope } from './items';
@@ -426,13 +427,19 @@ describe('githubPulls for bots', () => {
     return { pulls, calls: gh.calls };
   }
 
-  const commits = (totalCount: number, oids: string[]): FakeAnswer => ({
+  const commits = (
+    totalCount: number,
+    oids: string[],
+    o: { pushes?: number; head?: string } = {},
+  ): FakeAnswer => ({
     body: {
       data: {
         repository: {
           pullRequest: {
             createdAt: '2026-12-16T10:00:00Z',
             baseRefOid: 'base0',
+            headRefOid: o.head ?? oids.at(-1),
+            pushes: { totalCount: o.pushes ?? 0 },
             commits: {
               totalCount,
               nodes: oids.map((oid, i) => ({
@@ -540,6 +547,73 @@ describe('githubPulls for bots', () => {
       { id: 101, createdAt: '2026-12-16T10:00:00Z', head: 'c3', base: 'base0' },
       { id: 102, createdAt: '2026-12-16T11:00:00Z', head: 'c4', base: 'base0' },
     ]);
+  });
+
+  it('puts the head last, whatever its date', async () => {
+    const { pulls } = bots({}, () =>
+      commits(3, ['c1', 'head', 'c3'], { head: 'head' }),
+    );
+    expect(
+      (await pulls.versions('S', 'web', 7)).map((v) => [v.id, v.head]),
+    ).toEqual([
+      [1, 'c1'],
+      [2, 'c3'],
+      [3, 'head'],
+    ]);
+  });
+
+  it('never gives a rebased head the number of the head before it', async () => {
+    // Three commits, reviewed at version 3; then a rebase onto main: three new commits and one force push.
+    let answer = commits(3, ['a1', 'a2', 'a3']);
+    const { pulls } = bots({}, () => answer);
+    const before = await pulls.versions('S', 'web', 7);
+    const summary = renderPrSummary(
+      { summary: 'Looks fine.', findings: 0 },
+      { name: 'Reviewer', person: 'Ann', version: before.at(-1)!.id },
+    );
+    answer = commits(3, ['b1', 'b2', 'b3'], { pushes: 1 });
+    const after = await pulls.versions('S', 'web', 7);
+    expect(after.map((v) => [v.id, v.head])).toEqual([
+      [1001, 'b1'],
+      [1002, 'b2'],
+      [1003, 'b3'],
+    ]);
+    const used = new Set(before.map((v) => v.id));
+    expect(after.some((v) => used.has(v.id))).toBe(false);
+    // The newest is the rebased head, and the old summary is not taken for its review.
+    expect(Math.max(...after.map((v) => v.id))).toBe(1003);
+    expect(isPrSummary(summary, 'Reviewer', 1003)).toBe(false);
+    expect(isPrSummary(summary, 'Reviewer', 3)).toBe(true);
+    // A squash to one commit is no earlier number either.
+    answer = commits(1, ['c1'], { pushes: 2 });
+    expect((await pulls.versions('S', 'web', 7)).map((v) => v.id)).toEqual([
+      2001,
+    ]);
+  });
+
+  it('leaves out pull requests from forks', async () => {
+    const same = { full_name: 'acme/web' };
+    const { pulls } = bots({
+      'GET /repos/acme/web/pulls': {
+        body: [
+          pull('web', 3, {
+            head: { ref: 'f', repo: same },
+            base: { ref: 'main', repo: same },
+          }),
+          pull('web', 4, {
+            head: { ref: 'f', repo: { full_name: 'someone/web' } },
+            base: { ref: 'main', repo: same },
+          }),
+          // Its fork was deleted.
+          pull('web', 5, {
+            head: { ref: 'f', repo: null },
+            base: { ref: 'main', repo: same },
+          }),
+        ],
+      },
+      'GET /repos/acme/api/pulls': { body: [] },
+    });
+    expect((await pulls.open('S')).map((p) => p.id)).toEqual([3]);
   });
 
   it('gives the linked issues of the owner, with their repository', async () => {
