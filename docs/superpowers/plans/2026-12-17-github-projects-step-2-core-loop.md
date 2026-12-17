@@ -285,6 +285,8 @@ What each method does:
 - [ ] Implement. The brain sign-in's tests pass unchanged apart from the import path and the scope argument.
 - [ ] Commit: `GitHub: sign-in and probe for connecting a project`.
 
+- [ ] From the review of Tasks 1-8: `save` calls both `trackers.invalidate(id)` and `dropTypes(id)` (the types cache holds the board's Status options). `connections:probe`, `saveMany`, `verifyConnection` and `normalizeUrl` must not build an `AdoClient` for a GitHub connection: route GitHub through the GitHub probe, and pass the provider to `normalizeUrl`.
+
 ### Task 10: the connect screen, in Settings and in Get started
 
 **Files:**
@@ -307,6 +309,8 @@ What the person sees:
 - [ ] Implement. Check at 960 by 600 that nothing is clipped (the app's smallest window).
 - [ ] Commit: `Connect a GitHub project, in Settings and in Get started`.
 
+- [ ] From the review of Tasks 1-8: bring back the two things held out of the first pull request. `allowedExternal` allows `https://github.com/...` addresses (hostname exactly `github.com` from the URL parser, https, no credentials, no port; tests for an issue, a pull request, `/login/device`, `/settings/tokens/new`, and the look-alike refusals). `prAvailability` for a GitHub repository with no connection says "This repository has no GitHub project connected." Also: a 403 single sign-on answer and `INSUFFICIENT_SCOPES` must not read as a rejected token in Settings and the setup check: show "Authorise this token for <owner>" with its link, or "The token is missing these scopes: …", and do not mark the connection `unauthorized` for them (give `TrackerError` an optional `hint: 'sso' | 'scopes'` that `withConnection` and the screens read).
+
 ### Task 11: issues in the picker, the Sprint page, Add repo and start
 
 **Files:**
@@ -323,6 +327,8 @@ What changes, for a GitHub project only:
 
 - [ ] Tests first: `planStartUpdate` for GitHub (override that is `todo`-named, "In Progress" default, `done` override ignored, already `doing` no move) and unchanged for Azure DevOps (existing tests); picker scopes and the not-added row; Sprint page without the estimate columns; the three Add repo cases.
 - [ ] Implement. Commit: `GitHub: pick an issue, start it, link its repository`.
+
+- [ ] From the review of Tasks 1-8: `costProject`'s fallback for a GitHub record without an issue (tasks without an issue, dreams, repository-level records) is the repository's name on GitHub from its remote (the `reposOf` reader already reads remotes; give the ledger a sync lookup filled from it), not Shellie's folder name. "Assigned to me" in `items.search` matches any assignee, not only the first. `prFailedProps` in `handlers.ts` (about :660) classifies a `TrackerError` by its kind, not as `git`. Typed mode in the New task screen is hidden for a GitHub project (an issue must be picked, so it has its repository). The board's Status option for an issue not on the board reads `Open`; `planStartUpdate` for GitHub treats `Open` as `todo`.
 
 ### Task 12: the real app on real GitHub, beside Azure DevOps
 
