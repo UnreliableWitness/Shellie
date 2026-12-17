@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { BusyBar } from './BusyBar';
+import { brainJobKey } from '../../../shared/askProgress';
 import { SYNC_TIMEOUT_MS, type BrainView } from '../../../shared/brain';
 import type { BrainHome, ShareStep } from '../../../shared/brainShare';
 import { errorMessage } from '../../../shared/errors';
@@ -9,7 +10,7 @@ import { plural } from '../../../shared/text';
 import { azureOnly } from '../../../shared/trackers';
 import { AskSteps } from '../ask/AskSteps';
 import { CopyField } from './CopyField';
-import { stepCount, useJobProgress } from './jobProgress';
+import { stepCount } from './jobProgress';
 import { orgName } from './sharing';
 
 type Where = 'company' | 'customer' | 'repo';
@@ -66,7 +67,6 @@ const mmss = (ms: number) => {
 
 /** What the sync a share waits on is doing: queued, running and for how long, or paused by the daily token cap. */
 function SyncLine({ brain }: { brain: BrainView }) {
-  const progress = useJobProgress(brain.id);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -78,6 +78,9 @@ function SyncLine({ brain }: { brain: BrainView }) {
       (j.status === 'queued' ||
         j.status === 'running' ||
         j.status === 'paused'),
+  );
+  const p = useStore((s) =>
+    job ? s.askProgress[brainJobKey(job.id)] : undefined,
   );
   const capped =
     job?.status === 'paused' ||
@@ -113,7 +116,6 @@ function SyncLine({ brain }: { brain: BrainView }) {
     (j) => j.status === 'running' && j.kind !== 'sync',
   );
   if (job?.status === 'running') {
-    const p = progress.get(job.id);
     const steps = stepCount(p);
     return (
       <div className="small">
