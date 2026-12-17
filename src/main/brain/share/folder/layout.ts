@@ -5,6 +5,9 @@ import { z } from 'zod';
 import { readTextIfExists, writeJsonAtomic } from '../../../fsRetry';
 import { slugify } from '../../sourceFile';
 
+/** Who makes every merge of the line: the same on every machine, and never a person. */
+export const LINE_MERGER = { name: 'Shellie', email: 'merge@install.shellie' };
+
 /** The folder inside the shared folder that holds the marker and one subfolder per install. */
 export const CHANGES_DIR = 'Shellie';
 export const MARKER = 'brain.json';

@@ -26,7 +26,8 @@ const shape = z.object({
   seenLosses: z.record(z.string(), z.string()),
 });
 
-const emptyRecord = (): FolderRecord => ({
+/** A record of nothing read or sent: a machine new to a folder. */
+export const emptyRecord = (): FolderRecord => ({
   version: 1,
   read: [],
   lastSeq: 0,

@@ -4,7 +4,12 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitClient } from '../../../services/GitClient';
 import { MERGE_MESSAGE } from '../../brainCommits';
-import { headsOf, unsentOf, type FolderBrain } from './changeFiles';
+import {
+  headsOf,
+  readChangeFiles,
+  unsentOf,
+  type FolderBrain,
+} from './changeFiles';
 import {
   fillAgain,
   joinFolder,
@@ -71,6 +76,24 @@ const commit = async (
 };
 
 const allow = async () => true;
+
+/** Every file Shellie moved aside in the brain's git dir. */
+const asideFiles = async (b: FolderBrain): Promise<string[]> => {
+  const root = path.resolve(
+    b.dir,
+    (await git.run(b.dir, ['rev-parse', '--git-path', 'shellie/aside'])).trim(),
+  );
+  const out: string[] = [];
+  const walk = async (d: string): Promise<void> => {
+    for (const e of await fs
+      .readdir(d, { withFileTypes: true })
+      .catch(() => []))
+      if (e.isDirectory()) await walk(path.join(d, e.name));
+      else out.push(path.join(d, e.name));
+  };
+  await walk(root);
+  return out;
+};
 const sync = (
   b: FolderBrain,
   o: {
@@ -89,7 +112,10 @@ const files = async (folder = shared) =>
   (await listChangeFiles(folder)).map((f) => f.rel);
 
 /** A's brain with a root commit, made the shared brain of `folder`. */
-async function starter(folder = shared): Promise<FolderBrain> {
+async function starter(
+  folder = shared,
+  o: { brain?: boolean } = {},
+): Promise<FolderBrain> {
   const dir = path.join(tmp, 'a');
   await fs.mkdir(dir, { recursive: true });
   await git.run(dir, ['init', '-q', '-b', 'main']);
@@ -98,7 +124,14 @@ async function starter(folder = shared): Promise<FolderBrain> {
   await fs.mkdir(path.join(dir, 'wiki'));
   await fs.writeFile(path.join(dir, 'wiki/index.md'), 'root\n');
   await fs.writeFile(path.join(dir, 'wiki/x.md'), 'x0\n');
-  await fs.writeFile(path.join(dir, '.gitignore'), 'wiki/ignored.md\n');
+  await fs.writeFile(path.join(dir, '.gitignore'), 'wiki/ignored*\n');
+  if (o.brain ?? true) {
+    await fs.writeFile(path.join(dir, 'SCHEMA.md'), 'schema\n');
+    for (const s of ['capture', 'sync', 'lint', 'digest']) {
+      await fs.mkdir(path.join(dir, '.claude/skills', s), { recursive: true });
+      await fs.writeFile(path.join(dir, '.claude/skills', s, 'SKILL.md'), s);
+    }
+  }
   await git.run(dir, ['add', '.']);
   await git.run(dir, ['commit', '-q', '-m', 'Brain: created']);
   const b = {
@@ -279,6 +312,70 @@ describe('syncFolder', () => {
   });
 });
 
+describe('nothing dropped', () => {
+  it('a commit made right before the reset is kept, and the sync starts over', async () => {
+    const a = await starter();
+    const b = await joiner('b');
+    await commit(b, 'wiki/b.md', 'b\n');
+    await sync(b);
+    await commit(a, 'wiki/a.md', 'a\n');
+    let late: string | null = null;
+    const sly = {
+      ...a,
+      git: {
+        run: async (
+          cwd: string,
+          args: string[],
+          o?: Parameters<GitClient['run']>[2],
+        ) => {
+          if (!late && args[0] === 'reset' && args.includes('--keep'))
+            late = await commit(a, 'wiki/late.md', 'late\n');
+          return git.run(cwd, args, o);
+        },
+      },
+    };
+    const r = await syncFolder(sly, {
+      me: { installId: 'a', keeper: false },
+      now,
+      mayStillSend: allow,
+    });
+    expect(r.outcome).toBe('ok');
+    expect(late).not.toBeNull();
+    await git.run(a.dir, ['merge-base', '--is-ancestor', late!, 'HEAD']);
+    expect(await unsentOf(a)).toEqual([]);
+    expect(await read(a, 'wiki/late.md')).toBe('late\n');
+    expect(await read(a, 'wiki/b.md')).toBe('b\n');
+  });
+
+  it('a brain not built on the root sends nothing and says so', async () => {
+    const a = await starter();
+    await git.run(a.dir, ['checkout', '-q', '--orphan', 'other']);
+    await git.run(a.dir, ['commit', '-q', '-m', 'elsewhere']);
+    await expect(sync(a)).rejects.toThrow(/not built on/);
+    expect(await files()).toHaveLength(1);
+  });
+
+  it('a merge made by hand is sent, so its resolution is not dropped', async () => {
+    const a = await starter();
+    const b = await joiner('b');
+    await commit(a, 'wiki/a.md', 'a\n');
+    await sync(a);
+    const theirs = await commit(b, 'wiki/b.md', 'b\n');
+    await sync(b);
+    // A takes B's change in by hand, with a change of its own in the merge
+    await readChangeFiles(a, { now });
+    await git.run(a.dir, ['merge', '-q', '--no-commit', '--no-ff', theirs]);
+    await write(a, 'wiki/index.md', 'resolved by hand\n');
+    await git.run(a.dir, ['commit', '-q', '-am', 'merge by hand']);
+    const merged = await head(a.dir);
+    expect(await unsentOf(a)).toEqual([merged]);
+    expect((await sync(a)).sent).toBe(1);
+    expect(await read(a, 'wiki/index.md')).toBe('resolved by hand\n');
+    await sync(b);
+    expect(await read(b, 'wiki/index.md')).toBe('resolved by hand\n');
+  });
+});
+
 describe('uncommitted files', () => {
   it('an uncommitted edit stays', async () => {
     const a = await starter();
@@ -308,14 +405,80 @@ describe('uncommitted files', () => {
     expect(await read(a, 'wiki/new.md')).toBe('mine\n');
   });
 
-  it('an ignored file the line also brings is never overwritten', async () => {
+  it('an ignored file the line also brings is moved aside, never lost, and never stops the sync', async () => {
     const a = await starter();
     const b = await joiner('b');
     await commit(b, 'wiki/ignored.md', 'from b\n');
     await sync(b);
     await write(a, 'wiki/ignored.md', 'mine\n');
-    expect((await sync(a)).outcome).toBe('dirty');
+    expect(await sync(a)).toMatchObject({ outcome: 'ok', moved: true });
+    expect(await read(a, 'wiki/ignored.md')).toBe('from b\n');
+    const kept = await asideFiles(a);
+    expect(kept).toHaveLength(1);
+    expect(kept[0].replace(/\\/g, '/')).toMatch(/\/wiki\/ignored\.md$/);
+    expect(await fs.readFile(kept[0], 'utf8')).toBe('mine\n');
+  });
+
+  it('an ignored file with the same text stays where it is', async () => {
+    const a = await starter();
+    const b = await joiner('b');
+    await commit(b, 'wiki/ignored.md', 'same\n');
+    await sync(b);
+    await write(a, 'wiki/ignored.md', 'same\n');
+    expect(await sync(a)).toMatchObject({ outcome: 'ok', moved: true });
+    expect(await asideFiles(a)).toEqual([]);
+  });
+
+  it('an ignored file where the line puts a folder is moved aside', async () => {
+    const a = await starter();
+    const b = await joiner('b');
+    await commit(b, 'wiki/ignored-d/page.md', 'from b\n');
+    await sync(b);
+    await write(a, 'wiki/ignored-d', 'mine\n');
+    expect(await sync(a)).toMatchObject({ outcome: 'ok', moved: true });
+    expect(await read(a, 'wiki/ignored-d/page.md')).toBe('from b\n');
+    expect(await asideFiles(a)).toHaveLength(1);
+  });
+
+  it('an ignored file goes back when the move fails', async () => {
+    const a = await starter();
+    const b = await joiner('b');
+    await commit(b, 'wiki/ignored.md', 'from b\n');
+    await sync(b);
+    await write(a, 'wiki/ignored.md', 'mine\n');
+    const broken = {
+      ...a,
+      git: {
+        run: (
+          cwd: string,
+          args: string[],
+          o?: Parameters<GitClient['run']>[2],
+        ) =>
+          args[0] === 'reset'
+            ? Promise.reject(new Error('disk on fire'))
+            : git.run(cwd, args, o),
+      },
+    };
+    await expect(
+      syncFolder(broken, {
+        me: { installId: 'a', keeper: false },
+        now,
+        mayStillSend: allow,
+      }),
+    ).rejects.toThrow('disk on fire');
     expect(await read(a, 'wiki/ignored.md')).toBe('mine\n');
+    expect(await asideFiles(a)).toEqual([]);
+  });
+
+  it('a file that differs only in case is in the way where git ignores case', async () => {
+    const a = await starter();
+    const b = await joiner('b');
+    await git.run(a.dir, ['config', 'core.ignorecase', 'true']);
+    await commit(b, 'wiki/Foo.md', 'from b\n');
+    await sync(b);
+    await write(a, 'wiki/foo.md', 'mine\n');
+    expect((await sync(a)).outcome).toBe('dirty');
+    expect(await read(a, 'wiki/foo.md')).toBe('mine\n');
   });
 
   it('a file deleted on disk that the line changes stays deleted', async () => {
@@ -603,6 +766,23 @@ describe('startFolder', () => {
     expect(list[0]).toMatchObject({ installDir: 'a', seq: 1, whole: true });
   });
 
+  it('starts clean, and with the protections of a share', async () => {
+    const a = await starter();
+    const second = path.join(tmp, 'second');
+    await fs.mkdir(second);
+    await startFolder({ ...a, folder: second }, info);
+    const list = await listChangeFiles(second);
+    expect(list.map((f) => f.seq)).toEqual([1]);
+    const record = await readRecord(git, a.dir);
+    expect(record.read).toEqual([list[0].rel]);
+    expect(record.lastSeq).toBe(1);
+    expect(await headsOf(a)).toEqual([a.root]);
+    const config = async (k: string) =>
+      (await git.run(a.dir, ['config', '--local', k])).trim();
+    expect(await config('core.symlinks')).toBe('false');
+    expect(await config('fetch.fsckObjects')).toBe('true');
+  });
+
   it('rejects a commit with a parent', async () => {
     const a = await starter();
     await commit(a, 'wiki/a.md', 'a\n');
@@ -712,6 +892,46 @@ describe('joinFolder', () => {
       joinFolder(git, { folder: shared, dir, work: path.join(tmp, 'w'), now }),
     ).rejects.toThrow(/not arrived/);
     expect(await fs.readdir(dir)).toEqual([]);
+  });
+
+  it('opens only the newest starting point', async () => {
+    const a = await starter();
+    await commit(a, 'wiki/a.md', 'a\n');
+    await sync(a);
+    await fillAgain(a);
+    const opened: string[] = [];
+    const counting = {
+      run: (
+        cwd: string,
+        args: string[],
+        o?: Parameters<GitClient['run']>[2],
+      ) => {
+        if (args.includes('fetch'))
+          opened.push(...args.filter((x) => x.endsWith('.bundle')));
+        return git.run(cwd, args, o);
+      },
+    };
+    const dir = path.join(tmp, 'c');
+    await joinFolder(counting, {
+      folder: shared,
+      dir,
+      work: path.join(tmp, 'c-work'),
+      now,
+    });
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toMatch(/-all\.bundle$/);
+    expect(await head(dir)).toBe(await head(a.dir));
+  });
+
+  it('refuses a line that is not a brain, and leaves nothing', async () => {
+    await starter(shared, { brain: false });
+    const dir = path.join(tmp, 'c');
+    const work = path.join(tmp, 'c-work');
+    await expect(
+      joinFolder(git, { folder: shared, dir, work, now }),
+    ).rejects.toThrow(/not a brain/);
+    await expect(fs.stat(dir)).rejects.toThrow();
+    await expect(fs.stat(work)).rejects.toThrow();
   });
 
   it('refuses a folder without a marker', async () => {

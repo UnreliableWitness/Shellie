@@ -13,12 +13,12 @@ import { GitError } from '../../../services/GitClient';
 import { headOf, type GitRun } from '../gitUtil';
 import { mergeServer } from '../merge';
 import { headsOf, type FolderBrain } from './changeFiles';
+import { LINE_MERGER } from './layout';
 
 /** The folder under `b.work` with the merge worktrees and the empty files git is pointed at; cleared every time. */
 const LINE_DIR = 'line';
 
-/** Who makes every merge of the line: the same on every machine, and never a person. */
-const MERGER = { name: 'Shellie', email: 'merge@install.shellie' };
+const MERGER = LINE_MERGER;
 
 /** For reading the history the same way everywhere: no signature lines in `log`, no replaced or grafted commits. */
 const READ_FLAGS = [

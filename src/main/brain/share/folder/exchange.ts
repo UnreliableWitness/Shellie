@@ -5,9 +5,10 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { removeTree } from '../../../fsRetry';
+import { pathExists, removeTree } from '../../../fsRetry';
 import { GitError } from '../../../services/GitClient';
 import { withBrainGit } from '../../gitMutex';
+import { isBrainFolder } from '../../scaffold';
 import { headOf, type GitRun } from '../gitUtil';
 import {
   headsOf,
@@ -17,6 +18,7 @@ import {
   type FolderBrain,
 } from './changeFiles';
 import {
+  LINE_MERGER,
   listChangeFiles,
   readMarker,
   writeMarker,
@@ -25,7 +27,7 @@ import {
 } from './layout';
 import { computeLine } from './line';
 import { dueLosses, openLosses, type Loss } from './losses';
-import { readRecord, writeRecord } from './record';
+import { emptyRecord, readRecord, writeRecord } from './record';
 
 export type SyncResult = {
   /** dirty: an uncommitted file was in the way; the next sync tries again */
@@ -52,8 +54,10 @@ export type SyncOptions = {
   /**
    * Asked before anything is sent, with a rev-list range in the form the secrets scan takes (`unsentSecretFile`):
    * `<tip>` before any head, `<head>..<tip>`, or with several heads `<fence>..<tip>`, the fence being an unreferenced
-   * commit whose parents are the heads. Read with `--no-merges`, as the scan does, it names exactly the unsent
-   * commits (`unsentOf`); its merges are Shellie's own, travelling underneath. False holds the brain.
+   * commit whose parents are the heads. It names every unsent commit (`unsentOf`) and, besides, only merges: the
+   * line's own and those that add nothing, which travel underneath. A merge a person resolved by hand is unsent and in
+   * the range, so the check must look at what each merge changed itself, not only at commits with one parent (today's
+   * scan skips merges: step 2 supplies the check). False holds the brain.
    */
   mayStillSend: (range: string) => Promise<boolean>;
 };
@@ -101,10 +105,10 @@ async function rangeOf(b: FolderBrain, tip: string): Promise<string> {
       ],
       {
         env: {
-          GIT_AUTHOR_NAME: 'Shellie',
-          GIT_AUTHOR_EMAIL: 'merge@install.shellie',
-          GIT_COMMITTER_NAME: 'Shellie',
-          GIT_COMMITTER_EMAIL: 'merge@install.shellie',
+          GIT_AUTHOR_NAME: LINE_MERGER.name,
+          GIT_AUTHOR_EMAIL: LINE_MERGER.email,
+          GIT_COMMITTER_NAME: LINE_MERGER.name,
+          GIT_COMMITTER_EMAIL: LINE_MERGER.email,
           GIT_AUTHOR_DATE: fixed,
           GIT_COMMITTER_DATE: fixed,
         },
@@ -114,17 +118,33 @@ async function rangeOf(b: FolderBrain, tip: string): Promise<string> {
   return `${fence}..${tip}`;
 }
 
+/** What is on disk where the move writes: `dirty` when a person's file is in the way, `aside` the ignored ones. */
+type Look = { dirty: boolean; aside: string[] };
+
+/** Whether git takes `A.md` and `a.md` as one file in this repo. */
+async function ignoresCase(b: FolderBrain): Promise<boolean> {
+  try {
+    const v = await b.git.run(b.dir, [
+      'config',
+      '--bool',
+      '--get',
+      'core.ignorecase',
+    ]);
+    return v.trim() === 'true';
+  } catch (e) {
+    if (e instanceof GitError && e.code === 1) return false;
+    throw e;
+  }
+}
+
 /**
- * Whether a file the move from `from` to `to` would write is changed on disk: modified, staged, deleted, untracked or
- * ignored at that path, or a file or folder in the way of it. git's own words are never read: `status -z` is the same
- * in every language. This is wider than what `reset --keep` refuses: it also overwrites ignored files and brings back
- * deleted ones.
+ * What stands where the move from `from` to `to` writes: a path that is modified, staged, deleted or untracked there,
+ * or a file or folder in the way of it, makes it `dirty`. An ignored file there is no person's work in progress: it
+ * goes aside, unless it already holds what the line brings. git's own words are never read (`status -z` is the same
+ * in every language), and this is wider than what `reset --keep` refuses: that overwrites ignored files and brings
+ * back deleted ones.
  */
-async function inTheWay(
-  b: FolderBrain,
-  from: string,
-  to: string,
-): Promise<boolean> {
+async function look(b: FolderBrain, from: string, to: string): Promise<Look> {
   const changed = nulSplit(
     await b.git.run(b.dir, [
       'diff',
@@ -136,7 +156,12 @@ async function inTheWay(
       '--',
     ]),
   );
-  if (!changed.length) return false;
+  if (!changed.length) return { dirty: false, aside: [] };
+  const fold = (await ignoresCase(b))
+    ? (p: string) => p.toLowerCase()
+    : (p: string) => p;
+  const targets = changed.map(fold);
+  // with --untracked-files=all, each ignored file is listed on its own, never its folder
   const local = nulSplit(
     await b.git.run(b.dir, [
       '--no-optional-locks',
@@ -145,30 +170,132 @@ async function inTheWay(
       '-z',
       '--no-renames',
       '--untracked-files=all',
-      '--ignored=matching',
+      '--ignored=traditional',
     ]),
-  ).map((e) => e.slice(3).replace(/\/$/, ''));
-  return local.some((p) =>
-    changed.some(
+  ).map((e) => ({
+    ignored: e.startsWith('!!'),
+    path: e.slice(3).replace(/\/$/, ''),
+  }));
+  const hits = local.filter((l) => {
+    const p = fold(l.path);
+    return targets.some(
       (c) => c === p || c.startsWith(`${p}/`) || p.startsWith(`${c}/`),
-    ),
-  );
+    );
+  });
+  if (hits.some((h) => !h.ignored)) return { dirty: true, aside: [] };
+  const aside: string[] = [];
+  for (const h of hits)
+    if (!(await sameAsLine(b, h.path, to))) aside.push(h.path);
+  return { dirty: false, aside };
 }
 
-/** Moves HEAD from `from` to `line`; 'dirty' when a person's file is in the way, any other failure throws. */
+/** Whether the file at `rel` holds exactly what `line` has at that path. */
+async function sameAsLine(
+  b: FolderBrain,
+  rel: string,
+  line: string,
+): Promise<boolean> {
+  try {
+    const [onDisk, inLine] = await Promise.all([
+      b.git.run(b.dir, ['hash-object', '--', rel]),
+      b.git.run(b.dir, ['rev-parse', '--verify', '--quiet', `${line}:${rel}`]),
+    ]);
+    return onDisk.trim() === inLine.trim();
+  } catch {
+    return false;
+  }
+}
+
+type Aside = { from: string; to: string }[];
+
+/**
+ * Moves ignored files out of the move's way into the brain's git dir, `shellie/aside/<date and time>/<path>`, where
+ * they are kept, never deleted.
+ */
+async function putAside(
+  b: FolderBrain,
+  rels: string[],
+  now: Date,
+): Promise<Aside> {
+  if (!rels.length) return [];
+  const base = path.resolve(
+    b.dir,
+    (
+      await b.git.run(b.dir, ['rev-parse', '--git-path', 'shellie/aside'])
+    ).trim(),
+  );
+  await fs.mkdir(base, { recursive: true });
+  const stamp = now.toISOString().replace(/[:.]/g, '-');
+  let dir = '';
+  for (let i = 1; !dir; i++) {
+    const d = path.join(base, i === 1 ? stamp : `${stamp}-${i}`);
+    try {
+      await fs.mkdir(d);
+      dir = d;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    }
+  }
+  const moved: Aside = [];
+  try {
+    for (const rel of rels) {
+      const to = path.join(dir, rel);
+      await fs.mkdir(path.dirname(to), { recursive: true });
+      const from = path.join(b.dir, rel);
+      await fs.rename(from, to);
+      moved.push({ from, to });
+    }
+  } catch (e) {
+    await putBack(moved);
+    throw e;
+  }
+  return moved;
+}
+
+/** Puts files back where they were; one whose place is taken now stays aside, where it is kept. */
+async function putBack(moved: Aside): Promise<void> {
+  for (const m of [...moved].reverse()) {
+    if (await pathExists(m.from)) {
+      console.error('[brain] a file stays aside: its place is taken', m.to);
+      continue;
+    }
+    await fs.mkdir(path.dirname(m.from), { recursive: true });
+    await fs.rename(m.to, m.from);
+  }
+}
+
+/**
+ * Moves HEAD from `from` to `line`: 'dirty' when a person's file is in the way, 'again' when HEAD is no longer
+ * `from` (a commit made meanwhile, which is never dropped). Any other failure throws, with the files put back.
+ */
 async function move(
   b: FolderBrain,
   from: string,
   line: string,
-): Promise<'moved' | 'dirty'> {
-  if (await inTheWay(b, from, line)) return 'dirty';
+  now: Date,
+): Promise<'moved' | 'dirty' | 'again'> {
+  const seen = await look(b, from, line);
+  if (seen.dirty) return 'dirty';
+  if ((await headOf(b.git, b.dir)) !== from) return 'again';
+  // last, right before the reset, so a move that does not happen has taken nothing away
+  const aside = await putAside(b, seen.aside, now);
   try {
     await b.git.run(b.dir, ['reset', '-q', '--keep', line]);
   } catch (e) {
+    await putBack(aside);
     // a file saved since the look above: refused for it, so it is the person's
-    if (e instanceof GitError && (await inTheWay(b, from, line)))
+    if (e instanceof GitError && (await look(b, from, line)).dirty)
       return 'dirty';
     throw e;
+  }
+  // a commit made between the look at HEAD and the reset: back to it, and start over
+  const was = (
+    await b.git.run(b.dir, ['rev-parse', '--verify', 'ORIG_HEAD'])
+  ).trim();
+  if (was !== from) {
+    await b.git.run(b.dir, ['reset', '-q', '--keep', was]);
+    await putBack(aside);
+    return 'again';
   }
   return 'moved';
 }
@@ -198,6 +325,15 @@ type Try = SyncResult | { again: true; sent: number; read: number };
 async function syncOnce(b: FolderBrain, o: SyncOptions): Promise<Try> {
   // one id for the question, the file and the move
   const sha = await headOf(b.git, b.dir);
+  try {
+    await b.git.run(b.dir, ['merge-base', '--is-ancestor', b.root, sha]);
+  } catch (e) {
+    if (e instanceof GitError && e.code === 1)
+      throw new Error(
+        "This brain is not built on the shared folder's first commit, so it cannot sync with that folder.",
+      );
+    throw e;
+  }
   const unsent = await unsentOf(b, sha);
   let sent = 0;
   let held = false;
@@ -220,11 +356,13 @@ async function syncOnce(b: FolderBrain, o: SyncOptions): Promise<Try> {
 
   const line = await computeLine(b);
   if (!line) return { ...base, outcome: 'ok', moved: false, line };
-  if ((await headOf(b.git, b.dir)) !== sha)
-    return { again: true, sent: base.sent, read: base.read };
+  const again = { again: true as const, sent: base.sent, read: base.read };
+  if ((await headOf(b.git, b.dir)) !== sha) return again;
   let moved = false;
   if (line !== sha) {
-    if ((await move(b, sha, line)) === 'dirty')
+    const how = await move(b, sha, line, o.now);
+    if (how === 'again') return again;
+    if (how === 'dirty')
       return { ...base, outcome: 'dirty', moved: false, line };
     moved = true;
   }
@@ -307,12 +445,38 @@ export async function startFolder(
       .split(' ');
     if (parents.length !== 1)
       throw new Error('A shared folder starts from a brain with one commit.');
+    // clean: nothing read from or sent to an earlier folder counts here
+    for (const ref of nulSplit(
+      await b.git.run(b.dir, [
+        'for-each-ref',
+        '--format=%(refname)%00',
+        'refs/shellie/heads/',
+      ]),
+    ).map((r) => r.trim()))
+      if (ref) await b.git.run(b.dir, ['update-ref', '-d', ref]);
+    await writeRecord(b.git, b.dir, emptyRecord());
+    for (const [k, v] of START_CONFIG)
+      await b.git.run(b.dir, ['config', '--local', k, v]);
     await writeWhole({ ...b, root }, root);
     const marker: SharedFolderInfo = { format: 1, ...info, root };
     await writeMarker(b.folder, marker);
     return marker;
   });
 }
+
+/**
+ * What starting a folder sets in the brain's repo: the protections of a joined one, except line endings. The git way's
+ * share leaves `core.autocrlf` as it is, and so does this: changing it under a checked-out brain on Windows would
+ * make every page look changed. (The share's commit identity is the caller's, which knows the install.)
+ */
+const START_CONFIG: [string, string][] = [
+  ['core.longpaths', 'true'],
+  ['core.symlinks', 'false'],
+  ['core.protectNTFS', 'true'],
+  ['core.protectHFS', 'true'],
+  ['fetch.fsckObjects', 'true'],
+  ['transfer.fsckObjects', 'true'],
+];
 
 /**
  * The settings of a joined repo, as the git way's join gives a clone (`core.autocrlf=false`) and more: the same
@@ -351,6 +515,7 @@ export async function joinFolder(
       throw e;
     },
   );
+  const workExisted = await pathExists(o.work);
   try {
     await fs.mkdir(o.dir, { recursive: true });
     // no template: no hooks or other files from this machine's git setup
@@ -375,6 +540,9 @@ export async function joinFolder(
         );
       await git.run(o.dir, ['reset', '-q', '--hard', line]);
     });
+    // the git way's join check: what the folder holds must be a brain
+    if (!(await isBrainFolder(o.dir)))
+      throw new Error('What this folder holds is not a brain.');
     return marker;
   } catch (e) {
     // the first error says what went wrong; a cleanup that fails is only logged
@@ -384,6 +552,7 @@ export async function joinFolder(
       for (const n of await fs.readdir(o.dir).catch(() => []))
         await removeTree(path.join(o.dir, n)).catch(cleanupFailed);
     else await removeTree(o.dir).catch(cleanupFailed);
+    if (!workExisted) await removeTree(o.work).catch(cleanupFailed);
     throw e;
   }
 }

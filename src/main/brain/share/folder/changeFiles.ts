@@ -12,6 +12,7 @@ import type { GitRun } from '../gitUtil';
 import {
   CHANGES_DIR,
   changeFileName,
+  LINE_MERGER,
   listChangeFiles,
   parseChangeFileName,
   type ChangeFile,
@@ -74,20 +75,61 @@ export async function headsOf(b: FolderBrain): Promise<string[]> {
   return [...new Set(lines(out))].sort();
 }
 
-/** The brain's own commits up to `tip` no head holds; merges are left out, as joining heads is not news. */
+/**
+ * Whether a merge adds nothing of its own: its tree is what git merges its two parents into. Anything else (a
+ * clash resolved by hand, an octopus, a git without `merge-tree --write-tree`) says no.
+ */
+async function cleanMerge(
+  b: FolderBrain,
+  tree: string,
+  parents: string[],
+): Promise<boolean> {
+  if (parents.length !== 2) return false;
+  try {
+    const out = await b.git.run(b.dir, [
+      'merge-tree',
+      '--write-tree',
+      ...parents,
+    ]);
+    return out.split('\n')[0].trim() === tree;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The brain's own commits up to `tip` no head holds. Merges the line made are left out, as joining heads is not
+ * news, and so are merges that add nothing of their own; a merge a person resolved by hand counts, so that what they
+ * chose is sent and never dropped by a move to the line.
+ */
 export async function unsentOf(
   b: FolderBrain,
   tip = 'HEAD',
 ): Promise<string[]> {
   const heads = await headsOf(b);
-  return lines(
+  const rows = lines(
     await b.git.run(b.dir, [
-      'rev-list',
-      '--no-merges',
+      '--no-replace-objects',
+      '-c',
+      'log.showSignature=false',
+      'log',
+      '--format=%H%x09%T%x09%ae%x09%P',
       tip,
       ...(heads.length ? ['--not', ...heads] : []),
+      '--',
     ]),
   );
+  const out: string[] = [];
+  for (const row of rows) {
+    const [commit, tree, email, parentText] = row.split('\t');
+    const parents = (parentText ?? '').split(' ').filter(Boolean);
+    if (parents.length > 1) {
+      if (email === LINE_MERGER.email) continue;
+      if (await cleanMerge(b, tree, parents)) continue;
+    }
+    out.push(commit);
+  }
+  return out;
 }
 
 /**
@@ -369,7 +411,23 @@ export async function readChangeFiles(
   );
   const rank = (f: ChangeFile) =>
     (f.rel in record.waiting ? 2 : 0) + (f.whole ? 0 : 1);
-  let open = [...files].sort((x, y) => rank(x) - rank(y));
+  // Whole files newest first (by the date in the listing, then the number), so a join opens one starting point and
+  // finds the older ones inside it.
+  const dated = new Map<string, number>();
+  for (const f of files)
+    if (f.whole)
+      dated.set(
+        f.rel,
+        await fs
+          .stat(path.join(b.folder, CHANGES_DIR, f.rel))
+          .then((s) => s.mtimeMs)
+          .catch(() => 0),
+      );
+  const newer = (x: ChangeFile, y: ChangeFile) =>
+    x.whole && y.whole
+      ? (dated.get(y.rel) ?? 0) - (dated.get(x.rel) ?? 0) || y.seq - x.seq
+      : 0;
+  let open = [...files].sort((x, y) => rank(x) - rank(y) || newer(x, y));
 
   const read: ChangeFile[] = [];
   const foreign: ChangeFile[] = [];
