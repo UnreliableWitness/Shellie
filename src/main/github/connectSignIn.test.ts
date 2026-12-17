@@ -147,12 +147,12 @@ describe('createConnectSignIn', () => {
     });
   });
 
-  it('opens the device page only while a flow waits', async () => {
+  it('opens the device page, with or without a waiting flow', async () => {
     const t = setup();
     await t.signIn.openPage();
-    expect(t.opened).toEqual([]);
+    expect(t.opened).toEqual(['https://github.com/login/device']);
     await t.signIn.start();
     await t.signIn.openPage();
-    expect(t.opened).toEqual(['https://github.com/login/device']);
+    expect(t.opened).toHaveLength(2);
   });
 });

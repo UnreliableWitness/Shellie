@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fakeGithub, type FakeAnswer } from '../test-helpers/fakeGithub';
+import { TrackerError } from '../trackers/TrackerError';
 import { connectProbe } from './connectProbe';
 
 const ME = { 'GET /user': { body: { login: 'anna-x', name: 'Anna' } } };
@@ -41,10 +42,26 @@ const boardsOf = (nodes: unknown[]) => (): FakeAnswer => ({
 describe('connectProbe', () => {
   it('refuses a fine-grained token before asking GitHub anything', () => {
     const gh = fakeGithub(ME);
-    expect(() => connectProbe('github_pat_11ABC', gh.fetch)).toThrow(
-      'This is a fine-grained token. Shellie needs a classic token, because fine-grained tokens cannot reach every Projects board.',
-    );
+    let thrown: unknown;
+    try {
+      connectProbe('github_pat_11ABC', gh.fetch);
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(TrackerError);
+    expect(thrown).toMatchObject({
+      kind: 'http',
+      message:
+        'This is a fine-grained token. Shellie needs a classic token, because fine-grained tokens cannot reach every Projects board.',
+    });
     expect(gh.calls).toEqual([]);
+  });
+
+  it('a revoked token is an error for the boards, not a note', async () => {
+    const gh = fakeGithub(ME, () => ({ status: 401, body: {} }));
+    await expect(
+      connectProbe('ghp_x', gh.fetch).boards('acme'),
+    ).rejects.toMatchObject({ kind: 'unauthorized' });
   });
 
   it('lists the user first, then the organizations, with the token on every call', async () => {

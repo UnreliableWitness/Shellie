@@ -1007,14 +1007,16 @@ export function createHandlers(s: Services): Handlers {
     if ('connectionId' in auth) {
       const c = s.connections.get(auth.connectionId);
       if (c.provider !== 'github')
-        throw new Error('This is not a GitHub project.');
+        throw new TrackerError('http', 'This is not a GitHub project.');
       token = await s.connections.token(c.id);
     } else if ('pat' in auth) {
       token = auth.pat.trim();
-      if (!token) throw new Error('Enter a personal access token');
+      if (!token)
+        throw new TrackerError('http', 'Enter a personal access token');
     } else {
       token = s.githubConnect?.token() ?? null;
-      if (!token) throw new Error('Sign in with GitHub first.');
+      if (!token)
+        throw new TrackerError('unauthorized', 'Sign in with GitHub first.');
     }
     return { token, probe: connectProbe(token, s.githubFetch ?? fetch) };
   };
@@ -5102,7 +5104,10 @@ export function createHandlers(s: Services): Handlers {
         : null;
       // A GitHub project has no project list to pick from: its own probe says who the token is.
       if (stored?.provider === 'github') {
-        const who = await s.trackers.tracker(stored.id).repos.probe('');
+        // A refused token marks the project, as verifying it does.
+        const who = await withConnection(stored.id, () =>
+          s.trackers.tracker(stored.id).repos.probe(''),
+        );
         return { ...who, projects: [], canListProjects: false };
       }
       // A stored token only ever goes to its own organization, whatever URL came with it.
@@ -5239,8 +5244,8 @@ export function createHandlers(s: Services): Handlers {
         },
         'signIn' in auth ? 'sign-in' : 'pat' in auth ? 'token' : undefined,
       );
-      // Saved on the connection now: the sign-in lets go of it.
-      if ('signIn' in auth) s.githubConnect?.forget();
+      // A project is saved: the sign-in lets go of any token it holds.
+      s.githubConnect?.forget();
       return saved;
     },
     'repos:setConnection': async (repoId, connectionId) => {

@@ -1291,6 +1291,8 @@ describe('handlers: connecting a GitHub project', () => {
       workItemOnStart: START,
     });
     expect(updated.id).toBe(first.id);
+    // Any save lets go of a sign-in token, whatever the auth.
+    expect(t.forget).toHaveBeenCalledTimes(3);
     expect(t.hx.connections.list()).toHaveLength(1);
     expect(await t.hx.connections.token(first.id)).toBe('ghp_second');
     await expect(
@@ -1316,7 +1318,50 @@ describe('handlers: connecting a GitHub project', () => {
     });
     await expect(
       t.h['github:connect:probe']({ pat: 'github_pat_11X' }),
-    ).rejects.toThrow(/fine-grained token/);
+    ).rejects.toMatchObject({
+      name: 'TrackerError',
+      kind: 'http',
+      message: expect.stringMatching(/fine-grained token/),
+    });
+    await expect(
+      t.h['github:connect:probe']({ signIn: true }),
+    ).rejects.toMatchObject({ name: 'TrackerError', kind: 'unauthorized' });
+    const ado = await t.hx.connections.save({
+      organizationUrl: 'https://dev.azure.com/uw',
+      project: 'P',
+      pat: 'p',
+    });
+    await expect(
+      t.h['github:connect:probe']({ connectionId: ado.id }),
+    ).rejects.toMatchObject({
+      name: 'TrackerError',
+      kind: 'http',
+      message: 'This is not a GitHub project.',
+    });
+  });
+
+  it('marks a saved GitHub project unauthorized when its probe is refused', async () => {
+    const t = await setup();
+    const c = await t.h['github:connect:save']({
+      auth: { pat: 'ghp_x' },
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: null,
+      workItemOnStart: START,
+    });
+    const revoked = fakeGithub({ 'GET /user': { status: 401, body: {} } });
+    const h = createHandlers({
+      ...t.hx.services,
+      trackers: new TrackerRegistry(
+        t.hx.connections,
+        revoked.fetch,
+        async () => [],
+      ),
+    });
+    await expect(
+      h['connections:probe']({ organizationUrl: '', connectionId: c.id }),
+    ).rejects.toThrow(/rejected the token/);
+    expect(t.hx.connections.get(c.id).status).toBe('unauthorized');
   });
 
   it('verifies and probes a saved GitHub project through GitHub, not Azure DevOps', async () => {

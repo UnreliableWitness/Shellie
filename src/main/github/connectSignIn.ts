@@ -30,7 +30,7 @@ export type ConnectSignIn = {
   start(): Promise<{ userCode: string; verificationUri: string }>;
   /** Stops a waiting flow and drops the token. */
   cancel(): void;
-  /** GitHub's device page, while a flow waits for the code. */
+  /** GitHub's device page, where the code is typed. */
   openPage(): Promise<void>;
   /** The approved token, or null. */
   token(): string | null;
@@ -46,7 +46,7 @@ const ENDED: Record<'expired' | 'denied', string> = {
 
 export function createConnectSignIn(d: ConnectSignInDeps): ConnectSignIn {
   /** The sign-in under way; an older one finds itself replaced (`mine !== current`) and does nothing more. */
-  let current: { waiting: boolean } | null = null;
+  let current: object | null = null;
   let token: string | null = null;
   const say = (
     state: GithubConnectState['state'],
@@ -65,7 +65,7 @@ export function createConnectSignIn(d: ConnectSignInDeps): ConnectSignIn {
   return {
     start: async () => {
       stop();
-      const mine: { waiting: boolean } = { waiting: false };
+      const mine = {};
       current = mine;
       let s: StartedFlow;
       try {
@@ -76,11 +76,9 @@ export function createConnectSignIn(d: ConnectSignInDeps): ConnectSignIn {
       }
       // Cancelled, or started again, while GitHub was asked: nothing is waited for.
       if (mine !== current) throw new Error('The sign-in was cancelled');
-      mine.waiting = true;
       say('waiting');
       void s.finished.then(async (e) => {
         if (mine !== current) return;
-        mine.waiting = false;
         if (!('token' in e)) {
           if (e.state === 'cancelled') return;
           current = null;
@@ -113,8 +111,7 @@ export function createConnectSignIn(d: ConnectSignInDeps): ConnectSignIn {
     },
     cancel: reset,
     openPage: async () => {
-      if (current?.waiting)
-        await d.openExternal(DEVICE_PAGE).catch(() => undefined);
+      await d.openExternal(DEVICE_PAGE).catch(() => undefined);
     },
     token: () => token,
     forget: reset,

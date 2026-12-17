@@ -50,12 +50,13 @@ export type ConnectProbe = {
   ): Promise<{ boards: GithubBoard[]; note: string | null }>;
 };
 
-/** Throws for a fine-grained token before anything is asked. */
+/** Throws a TrackerError for a fine-grained token before anything is asked. */
 export function connectProbe(
   token: string,
   fetchImpl: typeof fetch = fetch,
 ): ConnectProbe {
-  if (token.startsWith('github_pat_')) throw new Error(FINE_GRAINED);
+  if (token.startsWith('github_pat_'))
+    throw new TrackerError('http', FINE_GRAINED);
   const client = new GitHubClient(() => Promise.resolve(token), fetchImpl);
   return {
     client,
@@ -98,7 +99,13 @@ export function connectProbe(
           };
         nodes = data.repositoryOwner.projectsV2?.nodes ?? [];
       } catch (e) {
-        if (!(e instanceof TrackerError) || e.kind === 'unreachable') throw e;
+        // Unreachable, or a token GitHub no longer takes: an error, never "no boards".
+        if (
+          !(e instanceof TrackerError) ||
+          e.kind === 'unreachable' ||
+          e.status === 401
+        )
+          throw e;
         if (!isSso(e)) return { boards: [], note: e.message };
         const url =
           /https:\/\/\S+/.exec(e.message)?.[0] ??
