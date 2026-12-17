@@ -1,7 +1,12 @@
 import type { WeekRow } from '../shared/time';
 
 /** A block in a day's column: one task, and the seconds worked on it before the next task took over. */
-type DayBlock = { taskId: string; seconds: number };
+export type DayBlock = {
+  taskId: string;
+  seconds: number;
+  /** Time booked by hand at Finish for a task with no measured time in the week; drawn lighter. */
+  booked?: true;
+};
 
 /** How many tasks get a colour of their own in a week (`--series-1` to `--series-8`); the rest share a neutral one. */
 export const SERIES = 8;
@@ -16,6 +21,8 @@ export const MIN_SLOT_PX = 20;
  * Per day, Monday to Sunday, the blocks of its column from the top: every task's stretches in the order they began,
  * a task's stretches that follow each other joined into one block. With `perTask`, all of a task's stretches of a
  * day are one block, where the task was first worked on that day: one block per task, its day's total.
+ * A task with no measured time in the week that booked time in it (`bookedDay`) ends the day's column with a
+ * `booked` block of what it booked: a task with measured time already shows on its days.
  */
 export function dayBlocks(rows: WeekRow[], perTask = false): DayBlock[][] {
   return Array.from({ length: 7 }, (_, day) => {
@@ -32,6 +39,13 @@ export function dayBlocks(rows: WeekRow[], perTask = false): DayBlock[][] {
       if (last?.taskId === s.taskId) last.seconds += s.seconds;
       else blocks.push({ taskId: s.taskId, seconds: s.seconds });
     }
+    for (const r of rows)
+      if (r.bookedDay === day && r.bookedSeconds && r.totalSeconds === 0)
+        blocks.push({
+          taskId: r.taskId,
+          seconds: r.bookedSeconds,
+          booked: true,
+        });
     return blocks;
   });
 }

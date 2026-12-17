@@ -251,7 +251,39 @@ describe('WeekScreen', () => {
     expect(
       within(column(/^Tuesday 17/)).getAllByRole('button')[0].style.height,
     ).toBe('18px');
-    expect(screen.getByTestId('week-axis').textContent).toBe('0 h12');
+    expect(screen.getByTestId('week-axis').textContent).toBe('2 h1 h0 h');
+  });
+
+  it('draws a task that only booked time as a lighter card, in the day it was booked', async () => {
+    const booked = (weekStart: string): WeekTime => {
+      const w = week(weekStart);
+      w.rows.push({
+        taskId: 'c',
+        title: 'Booked by hand',
+        project: 'Shellie',
+        workItem: { id: '11', title: 'Booked by hand' },
+        perDay: [0, 0, 0, 0, 0, 0, 0],
+        done: true,
+        bookedSeconds: 3600,
+        connectionId: null,
+        bookedDay: 2,
+        aiPerDay: [0, 0, 0, 0, 0, 0, 0],
+        stretches: [[], [], [], [], [], [], []],
+        totalSeconds: 0,
+      });
+      return w;
+    };
+    installFakeApi({ 'time:week': booked });
+    render(<WeekScreen />);
+    await screen.findByRole('group', { name: /^Wednesday 18/ });
+    const card = within(column(/^Wednesday 18/)).getByRole('button');
+    expect(card).toHaveAttribute('data-booked', 'true');
+    expect(card).toHaveAccessibleName(/Booked by hand.*1 hour booked/);
+    // The measured cards are not marked.
+    expect(
+      within(column(/^Monday 16/)).getByRole('button'),
+    ).not.toHaveAttribute('data-booked');
+    expect(screen.getByText(/lighter, striped card/)).toBeInTheDocument();
   });
 
   it('runs the scale as far as a long day needs', async () => {
@@ -267,7 +299,7 @@ describe('WeekScreen', () => {
     render(<WeekScreen />);
     await screen.findByRole('group', { name: /^Monday 16/ });
     expect(screen.getByTestId('week-axis').textContent).toBe(
-      '0 h123456789101112131415',
+      '15 h14 h13 h12 h11 h10 h9 h8 h7 h6 h5 h4 h3 h2 h1 h0 h',
     );
     expect(within(column(/^Monday 16/)).getByRole('button').style.height).toBe(
       '568px',

@@ -852,18 +852,20 @@
   position: relative;
   display: flex;
   flex-direction: column;
+  /* The cards stand on the bottom edge, where the scale reads 0. */
+  justify-content: flex-end;
   box-sizing: content-box;
   border-top: 1px solid var(--line-strong);
   border-bottom: 1px solid var(--line-strong);
   background-image:
     linear-gradient(
-      to bottom,
+      to top,
       transparent calc(var(--week-hour) * 8 - 1px),
       var(--line-strong) calc(var(--week-hour) * 8 - 1px),
       var(--line-strong) calc(var(--week-hour) * 8 + 1px),
       transparent calc(var(--week-hour) * 8 + 1px)
     ),
-    linear-gradient(to bottom, var(--line) 1px, transparent 1px);
+    linear-gradient(to top, var(--line) 1px, transparent 1px);
   background-size:
     100% 100%,
     100% var(--week-hour);
@@ -961,6 +963,15 @@
 .week-swatch[data-series='other'] {
   background: var(--series-other);
   color: var(--on-series-other);
+}
+/* Booked by hand, not measured: the task's colour, striped and lighter. */
+.week-card[data-booked='true'] {
+  background-image: repeating-linear-gradient(
+    135deg,
+    rgb(255 255 255 / 0.32) 0 5px,
+    transparent 5px 10px
+  );
+  opacity: 0.8;
 }
 /* Under the columns: the exact hours per task and day. */
 .week-table {

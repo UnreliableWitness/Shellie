@@ -14,10 +14,10 @@ import { AGENT_TOOLS, type PeriodTime } from '../../shared/time';
 import {
   addTime,
   countedTasks,
+  didWork,
   noTime,
   noUse,
   seeUse,
-  worked,
 } from './taskTime';
 import type { WorkItemTask } from './workItemsCsv';
 
@@ -350,7 +350,7 @@ export function costReport(
       row: { key: t.taskId, label: names.tasks[t.taskId] ?? 'A task' },
     });
     // A task that did nothing in the period and has no request in it is not in the report.
-    if (!worked(t.time)) {
+    if (!didWork(t)) {
       let at: Acc | undefined;
       let map = top;
       for (const level of levels) {
