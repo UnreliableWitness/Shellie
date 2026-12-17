@@ -278,10 +278,33 @@ describe('a GitHub project', () => {
     expect(radios[0]).toBeChecked();
     await userEvent.click(radios[1]);
     expect(radios[0]).not.toBeChecked();
+    expect(
+      screen.getByRole('button', { name: 'Run Triage on api#3' }),
+    ).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: /^Run / }));
     expect(callsOf(api.calls, 'bot:try')).toEqual([
       ['triage', 3, undefined, 'api'],
     ]);
+  });
+
+  it('says GitHub and issue, and names the repository of each run', async () => {
+    github();
+    open(
+      botsView({
+        provider: 'github',
+        runs: [
+          botRow({ id: 'a', itemId: 3, repo: 'web', itemTitle: 'Web three' }),
+          botRow({ id: 'b', itemId: 3, repo: 'api', itemTitle: 'Api three' }),
+        ],
+      }),
+      new Error('offline'),
+    );
+    render(<BotsScreen />);
+    expect(await screen.findByText('web#3')).toBeVisible();
+    expect(screen.getByText('api#3')).toBeVisible();
+    expect(
+      screen.getByText(/Could not ask GitHub what your colleagues/),
+    ).toBeVisible();
   });
 });
 

@@ -17,7 +17,7 @@ import {
 } from '../components/bots/WaitingList';
 import {
   BOT_CHIP,
-  BOTS_DO,
+  botsDo,
   computerNearer,
   keeperWeekWords,
   nowLine,
@@ -34,7 +34,11 @@ import {
   weekWords,
 } from '../components/bots/botWords';
 import { useBotActions } from '../components/bots/useBotActions';
-import { useBotsState, useBotTeam } from '../components/bots/useBots';
+import {
+  useBotsState,
+  useBotTeam,
+  useTrackerWords,
+} from '../components/bots/useBots';
 import { PageHeader } from '../components/ui';
 import { compact, dateTime, plural } from '../format';
 import { jobKey } from '../../shared/botTracker';
@@ -220,6 +224,7 @@ function RunMark({ row }: { row: Row }) {
 export function BotsScreen() {
   const go = useStore((s) => s.go);
   const { view, failed, retry, project } = useBotsState();
+  const words = useTrackerWords();
   const { team, failed: teamFailed } = useBotTeam(
     view && view.bots.length > 0 ? project : null,
   );
@@ -371,7 +376,7 @@ export function BotsScreen() {
         )}
         {emptyLine && (
           <section aria-label="Now" className="card bots-empty">
-            <p className="bots-empty-what">{BOTS_DO}</p>
+            <p className="bots-empty-what">{botsDo(words)}</p>
             {/* Bots not on here: where they run instead. */}
             {view.bots.length > 0 && emptyLine.sub && (
               <p className="muted small">{emptyLine.sub}</p>
@@ -610,6 +615,7 @@ export function BotsScreen() {
                           {itemName(
                             view.running.itemId,
                             view.running.itemTitle,
+                            view.running.repo,
                           )}
                         </>
                       ) : b.notYet ? (
@@ -728,8 +734,8 @@ export function BotsScreen() {
             </div>
             {teamFailed && (
               <p className="muted small" role="status">
-                Could not ask Azure DevOps what your colleagues&rsquo; computers
-                did. These are this computer&rsquo;s runs.
+                Could not ask {words.tracker} what your colleagues&rsquo;
+                computers did. These are this computer&rsquo;s runs.
               </p>
             )}
             {filters.length > 2 && (
@@ -750,7 +756,7 @@ export function BotsScreen() {
             {shown.length === 0 ? (
               <p className="muted">
                 {rows.length === 0
-                  ? 'No runs yet. A bot starts on a new or closed work item, a pull request or a failed build.'
+                  ? `No runs yet. A bot starts on a new or closed ${words.item}, a pull request or a failed build.`
                   : 'No runs like that.'}
               </p>
             ) : (
@@ -787,12 +793,12 @@ export function BotsScreen() {
                               title={r.title}
                               onClick={() => r.open && go(r.open)}
                             >
-                              <ItemId id={r.itemId} />
+                              <ItemId id={r.itemId} repo={r.repo} />
                               <span className="bot-run-title">{r.title}</span>
                             </button>
                           ) : (
                             <span className="bot-run-open" title={r.title}>
-                              <ItemId id={r.itemId} />
+                              <ItemId id={r.itemId} repo={r.repo} />
                               <span className="bot-run-title">{r.title}</span>
                             </span>
                           )}

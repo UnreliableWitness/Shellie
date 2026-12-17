@@ -367,7 +367,7 @@ function Try({
                       ? 'Failed builds'
                       : onPr || onMerged
                         ? 'Pull requests'
-                        : words.items[0].toUpperCase() + words.items.slice(1)
+                        : `${words.Item}s`
                   }
                   className="bot-picks"
                 >
@@ -385,8 +385,7 @@ function Try({
                       />
                       <span className="bot-pick-words">
                         <span>
-                          {i.repo ? `${i.repo} ` : ''}
-                          <ItemId id={i.id} /> {i.title}
+                          <ItemId id={i.id} repo={i.repo} /> {i.title}
                         </span>
                         <span className="muted small">
                           {pickNote(i, triage, onMerged)}
@@ -407,7 +406,7 @@ function Try({
               >
                 {picked === null
                   ? `Run ${name}`
-                  : `Run ${name} on ${itemName(picked.id, items?.find((i) => samePick(picked, i))?.title)}`}
+                  : `Run ${name} on ${itemName(picked.id, items?.find((i) => samePick(picked, i))?.title, picked.repo)}`}
               </button>
             </div>
             <p className="muted small">
@@ -446,7 +445,11 @@ function Try({
               <p role="status" className="muted">
                 Starts when the run on{' '}
                 {view.running
-                  ? itemName(view.running.itemId, view.running.itemTitle)
+                  ? itemName(
+                      view.running.itemId,
+                      view.running.itemTitle,
+                      view.running.repo,
+                    )
                   : 'another item'}{' '}
                 ends.
               </p>
@@ -454,9 +457,9 @@ function Try({
               <p role="status">
                 {onMerged
                   ? 'Saved in the wiki.'
-                  : `Posted to ${itemName(r.itemId, r.itemTitle)}.`}{' '}
+                  : `Posted to ${itemName(r.itemId, r.itemTitle, r.repo)}.`}{' '}
                 {onMerged
-                  ? `It counts as ${name}’s reading of ${itemName(r.itemId)}: no other computer takes it.`
+                  ? `It counts as ${name}’s reading of ${itemName(r.itemId, null, r.repo)}: no other computer takes it.`
                   : onPr
                     ? `It counts as ${name}’s reading of this version: no other computer takes it.`
                     : `It counts as ${triage ? 'the item’s triage' : `${name}’s check of the item`}: the tags are on and no other computer takes it.`}{' '}
@@ -476,7 +479,12 @@ function Try({
                   The try on{' '}
                   {itemName(
                     tried.itemId,
-                    items?.find((i) => i.id === tried.itemId)?.title,
+                    items?.find(
+                      (i) =>
+                        i.id === tried.itemId &&
+                        (i.repo ?? null) === (tried.repo ?? null),
+                    )?.title,
+                    tried.repo,
                   )}{' '}
                   did not finish.
                 </strong>
@@ -499,7 +507,7 @@ function Try({
                 </div>
                 <p className="muted small bot-where">
                   {[
-                    `on ${itemName(r.itemId, r.itemTitle)}`,
+                    `on ${itemName(r.itemId, r.itemTitle, r.repo)}`,
                     botModelLabel(r.model),
                     r.tokens ? `${compact(r.tokens)} tokens` : null,
                     r.eur !== null ? eur(r.eur) : null,
@@ -549,7 +557,7 @@ function Try({
                 />
                 <p className="muted small bot-where">
                   {[
-                    `on ${itemName(r.itemId, r.itemTitle)}`,
+                    `on ${itemName(r.itemId, r.itemTitle, r.repo)}`,
                     botModelLabel(r.model),
                     r.tokens ? `${compact(r.tokens)} tokens` : null,
                     r.eur !== null ? eur(r.eur) : null,
@@ -606,7 +614,7 @@ function Try({
                   {r.draft
                     ? 'This is what your draft would change. Save the draft for the team before the bot writes with it.'
                     : r.wiki.change
-                      ? `Saving it here counts as ${name}’s reading of ${itemName(r.itemId)}: no other computer takes it. The page is read again first; when it no longer has the passage, nothing is saved.`
+                      ? `Saving it here counts as ${name}’s reading of ${itemName(r.itemId, null, r.repo)}: no other computer takes it. The page is read again first; when it no longer has the passage, nothing is saved.`
                       : 'Nothing is saved, and the pull request keeps no mark.'}
                 </p>
               </>
@@ -653,7 +661,7 @@ function Try({
                 {r.pr && <PrFindings findings={r.pr.findings} />}
                 <p className="muted small bot-where">
                   {[
-                    `on ${itemName(r.itemId, r.itemTitle)}`,
+                    `on ${itemName(r.itemId, r.itemTitle, r.repo)}`,
                     botModelLabel(r.model),
                     r.tokens ? `${compact(r.tokens)} tokens` : null,
                     r.eur !== null ? eur(r.eur) : null,
@@ -676,7 +684,7 @@ function Try({
                       disabled={busy || !r.comment}
                       onClick={() => void post()}
                     >
-                      Post it to {itemName(r.itemId, r.itemTitle)}
+                      Post it to {itemName(r.itemId, r.itemTitle, r.repo)}
                     </button>
                   )}
                   <button
@@ -710,7 +718,7 @@ function Try({
                   {r.draft
                     ? 'This is what your draft would say. Save the draft for the team before the bot posts with it.'
                     : onPr
-                      ? `Posting it here counts as ${name}’s reading of this version of ${itemName(r.itemId)}: no other computer takes it.`
+                      ? `Posting it here counts as ${name}’s reading of this version of ${itemName(r.itemId, null, r.repo)}: no other computer takes it.`
                       : `Posting it here counts as ${triage ? 'the triage' : `${name}’s check`} of #${r.itemId}: the tags go on and no other computer takes the item.`}
                 </p>
               </>

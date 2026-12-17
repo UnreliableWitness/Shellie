@@ -304,7 +304,7 @@ function OwnRun({
         title={
           <>
             {bot ? `${bot.name} · ` : ''}
-            <ItemId id={run.itemId} /> {run.itemTitle}
+            <ItemId id={run.itemId} repo={run.repo} /> {run.itemTitle}
           </>
         }
         before={
@@ -510,7 +510,7 @@ function OwnRun({
                       disabled={posting}
                       onClick={() => void postIt()}
                     >
-                      Post it to {itemName(run.itemId, run.itemTitle)}
+                      Post it to {itemName(run.itemId, run.itemTitle, run.repo)}
                     </button>
                     <span className="muted small">
                       {run.shadow
@@ -540,7 +540,7 @@ function OwnRun({
                 <strong>{customSaid(custom)}</strong>
                 <span className="muted">
                   {run.posted
-                    ? `No comment was written.${custom.tags.length > 0 ? ` The work item got ${custom.tags.join(', ')}.` : ''} It is not looked at again.`
+                    ? `No comment was written.${custom.tags.length > 0 ? ` The ${words.item} got ${custom.tags.join(', ')}.` : ''} It is not looked at again.`
                     : `Nothing was posted.${custom.tags.length > 0 ? ` It would add ${custom.tags.join(', ')}.` : ''}`}
                 </span>
               </div>
@@ -549,8 +549,8 @@ function OwnRun({
                 <strong>{KEEPER_SAID[run.keeper]}</strong>
                 <span className="muted">
                   {run.keeper === 'proposal' || run.keeper === 'question'
-                    ? 'It waits for you on the Bots page. Nothing was written to the work item but a tag, so it is not read twice.'
-                    : 'Nothing was proposed. The work item got a tag, so it is not read again.'}
+                    ? `It waits for you on the Bots page. Nothing was written to the ${words.item} but a tag, so it is not read twice.`
+                    : `Nothing was proposed. The ${words.item} got a tag, so it is not read again.`}
                 </span>
               </div>
             ) : (
@@ -617,7 +617,7 @@ function OwnRun({
                               ? 'It had nothing to say.'
                               : pr
                                 ? 'Every comment is on a line the change has; Shellie left out the others.'
-                                : 'What it points at is in the comment: only pages, files and work items Shellie could open are kept there.'}
+                                : `What it points at is in the comment: only pages, files and ${words.items} Shellie could open are kept there.`}
                       </span>
                     ) : (
                       <span className="muted small">Nothing was kept.</span>
@@ -647,7 +647,7 @@ function OwnRun({
                       <span>
                         <ItemId id={c.id} />
                       </span>
-                      <span className="muted small">Work item</span>
+                      <span className="muted small">{words.Item}</span>
                     </div>
                   ))}
                 </section>
@@ -804,7 +804,7 @@ function TeamRun({
         inline
         title={
           <>
-            <ItemId id={t.itemId} /> {t.title}
+            <ItemId id={t.itemId} repo={t.repo} /> {t.title}
           </>
         }
         before={back}
@@ -823,7 +823,7 @@ function TeamRun({
             {t.comment ? (
               <>
                 <span className="bot-rail-label">
-                  The comment, as it is on the work item
+                  The comment, as it is on the {words.item}
                 </span>
                 <div className="card bot-comment-card">
                   <BotComment text={t.comment} />

@@ -167,6 +167,8 @@ export type BotRunning = {
 export type BotsView = {
   /** The Azure DevOps project's name. */
   project: string;
+  /** There for a GitHub project, whose screens say GitHub and issue; absent on Azure DevOps. */
+  provider?: 'github';
   brain: { id: string; name: string; shared: boolean } | null;
   /** The project has a brain, written by a newer Shellie than this one: `brain` is null and a new brain is no answer. */
   brainOutdated: boolean;

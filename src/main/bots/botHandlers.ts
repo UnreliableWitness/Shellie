@@ -662,6 +662,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           }
         : null,
       project: c.project,
+      ...(c.provider === 'github' ? { provider: 'github' as const } : {}),
       brain: brain
         ? { id: brain.id, name: brain.name, shared: brain.shared }
         : null,
@@ -1780,7 +1781,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const t = trackerOf(project);
       const repo = typeof repoOf === 'string' && repoOf !== '' ? repoOf : null;
       const item = await t.items.forBot(c.project, itemId, repo);
-      if (!item) throw new Error('The work item is gone');
+      if (!item)
+        throw new Error(
+          c.provider === 'github'
+            ? 'The issue is gone'
+            : 'The work item is gone',
+        );
       const comments = await t.items.comments(
         botItemKey(c.project, repo, itemId),
         {

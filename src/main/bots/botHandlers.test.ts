@@ -795,6 +795,12 @@ describe('the view', () => {
     await expect(
       handlers['bot:try']('g1', 'wiki-keeper', 3, undefined, 'web'),
     ).rejects.toThrow(NOT_YET);
+    await expect(handlers['bot:teamRun']('g1', 999, 'web')).rejects.toThrow(
+      'The issue is gone',
+    );
+    await expect(handlers['bot:teamRun'](P, 999)).rejects.toThrow(
+      'The work item is gone',
+    );
     // Triage is tried on issue 3 of the repository picked.
     await handlers['bot:try']('g1', 'triage', 3, undefined, 'web');
     expect(scheduler.s.tries.at(-1)).toEqual({

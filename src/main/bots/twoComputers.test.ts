@@ -81,6 +81,7 @@ async function computer(name: string, random: () => number) {
     hasPage: () => false,
     pageText: () => null,
     prs: [],
+    prFiles: [],
     pageTitle: (p) => p,
     fileLines: () => null,
     hasItem: () => false,

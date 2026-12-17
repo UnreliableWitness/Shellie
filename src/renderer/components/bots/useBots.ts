@@ -8,6 +8,7 @@ import {
 import type { BotsView, BotTeam } from '../../../shared/botView';
 import { api } from '../../api';
 import { activeConnection, useStore } from '../../store';
+import { trackerWords, type TrackerWords } from './botWords';
 
 /** Bursts of `bot:changed` collapse into one refetch. */
 const DEBOUNCE_MS = 100;
@@ -140,15 +141,9 @@ const empty = (): State => EMPTY;
  * What the bot screens call the active project's tracker and its items: "GitHub" and "issue" for a GitHub
  * project, "Azure DevOps" and "work item" otherwise.
  */
-export function useTrackerWords(): {
-  tracker: string;
-  item: string;
-  items: string;
-} {
+export function useTrackerWords(): TrackerWords {
   const github = useStore((s) => activeConnection(s)?.provider === 'github');
-  return github
-    ? { tracker: 'GitHub', item: 'issue', items: 'issues' }
-    : { tracker: 'Azure DevOps', item: 'work item', items: 'work items' };
+  return trackerWords(github ? { provider: 'github' } : null);
 }
 
 /** The project the shell shows: the one whose bots the screens show. */

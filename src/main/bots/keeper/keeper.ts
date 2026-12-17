@@ -66,6 +66,8 @@ export type KeeperDeps = RunDeps & {
     itemId: number;
     recent: BotItem[];
     prs: ItemPullRequest[];
+    /** The pull requests are numbered per repository (GitHub). */
+    prsByRepo?: boolean;
     signal: AbortSignal;
   }) => Promise<RunFolder>;
   /** The keeper's file in the project's brain. */
@@ -259,6 +261,7 @@ function keeperPath(
         itemId: item.id,
         recent,
         prs: found.prs,
+        ...(item.repo !== null ? { prsByRepo: true } : {}),
         signal: job.signal,
       });
       // Read before the agent starts: what it could do to the folder never becomes evidence.
@@ -273,7 +276,7 @@ function keeperPath(
         job: job.bot.job,
         out: folder.out,
         repos: folder.repos,
-        prs: folder.prs,
+        prFiles: folder.prFiles,
         brain: folder.brain,
       }),
     isReport: (r) => 'result' in r,

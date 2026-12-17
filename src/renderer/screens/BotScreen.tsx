@@ -19,6 +19,7 @@ import {
   weekDone,
   outcomeWords,
   tryLabel,
+  trackerWords,
 } from '../components/bots/botWords';
 import { useBotActions } from '../components/bots/useBotActions';
 import { useBotsState } from '../components/bots/useBots';
@@ -29,16 +30,22 @@ import { useStore } from '../store';
 const READS = {
   brain: (v: BotsView) => `The ${v.brain?.name ?? 'project'} brain`,
   repos: () => 'The project’s repositories, as they are on their main branch',
-  'work-items': () => 'The work item, its comments and other work items',
-  'pull-requests': () => 'The merged pull requests linked to the work item',
+  'work-items': (v: BotsView) => {
+    const w = trackerWords(v);
+    return `The ${w.item}, its comments and other ${w.items}`;
+  },
+  'pull-requests': (v: BotsView) =>
+    `The merged pull requests linked to the ${trackerWords(v).item}`,
   'build-log': () => 'The log of the steps that failed',
-  wiki: () => 'The pages of the project’s wiki in Azure DevOps',
+  wiki: (v: BotsView) =>
+    `The pages of the project’s wiki in ${trackerWords(v).tracker}`,
 } as const;
 
 const MERGED_READS = {
   ...READS,
   repos: () => 'The pull request’s repository, as it is after the merge',
-  'work-items': () => 'The work items the pull request is linked to',
+  'work-items': (v: BotsView) =>
+    `The ${trackerWords(v).items} the pull request is linked to`,
   'pull-requests': () =>
     'The pull request: its title, description and what it brought',
 } as const;
@@ -46,7 +53,8 @@ const MERGED_READS = {
 const PR_READS = {
   ...READS,
   repos: () => 'The pull request’s repository, as the pull request has it',
-  'work-items': () => 'The work items the pull request is linked to',
+  'work-items': (v: BotsView) =>
+    `The ${trackerWords(v).items} the pull request is linked to`,
   'pull-requests': () => 'The pull request: its title, description and change',
 } as const;
 
@@ -74,6 +82,7 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
       ? KEEPER_TAGS.done
       : BOT_TAGS.done;
   const comments = blocks.writes.includes('comment');
+  const words = trackerWords(view);
   if (blocks.starts === 'failed-build')
     return (
       <>
@@ -112,8 +121,9 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
           <span>Run commands, tests or the build, or use the web</span>
           <span>Fix a build twice, or a branch more than twice a day</span>
           <span>
-            Act on a pull request by someone outside the project&rsquo;s team in
-            Azure DevOps: its author controls the code and the log
+            Act on a pull request by someone outside the project&rsquo;s team in{' '}
+            {trackerWords(view).tracker}: its author controls the code and the
+            log
           </span>
         </div>
         <div className="bot-rail-row">
@@ -247,10 +257,10 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
         <span className="bot-rail-label">Starts when</span>
         <span>
           {blocks.starts === 'new-work-item'
-            ? `A new work item in ${view.project} this bot has not read yet.`
+            ? `A new ${words.item} in ${view.project} this bot has not read yet.`
             : keeper
-              ? `A closed work item in ${view.project} with a merged pull request or a real discussion, that this bot has not read yet.`
-              : `A closed work item in ${view.project} this bot has not read yet.`}
+              ? `A closed ${words.item} in ${view.project} with a merged pull request or a real discussion, that this bot has not read yet.`
+              : `A closed ${words.item} in ${view.project} this bot has not read yet.`}
         </span>
       </div>
       <div className="bot-rail-row">
@@ -271,7 +281,7 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
           </>
         ) : custom ? (
           <>
-            {comments && <span>One comment on the work item</span>}
+            {comments && <span>One comment on the {words.item}</span>}
             {blocks.tags.length > 0 && (
               <span className="bot-rail-tags">
                 {blocks.tags.length === 1 ? 'Its tag:' : 'Its tags:'}{' '}
@@ -284,7 +294,7 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
           </>
         ) : (
           <>
-            <span>One comment on the work item</span>
+            <span>One comment on the {words.item}</span>
             <span>
               Three tags: <Tag>{done}</Tag> <Tag>size-…</Tag> <Tag>risk-…</Tag>
             </span>
@@ -805,7 +815,7 @@ export function BotScreen({ botId }: { botId: string }) {
                 >
                   <span className="muted small">{dateTime(r.startedAt)}</span>
                   <span className="bot-latest-title">
-                    <ItemId id={r.itemId} /> {r.itemTitle}
+                    <ItemId id={r.itemId} repo={r.repo} /> {r.itemTitle}
                   </span>
                   <span className="bot-said">
                     {r.outcome !== 'posted' ? (
