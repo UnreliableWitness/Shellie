@@ -33,7 +33,7 @@ owner: "we have never seen use for it".
 
 - Connect a GitHub project, add its repos, and run the whole task loop on it:
   pick an issue, start, see the pull request and its checks, finish.
-- Sprint, Week and Home pages work from the board's iterations.
+- Sprint and Home pages work from the board's iterations (Week needed nothing: it never used sprints).
 - The bots (Triage, Brain keeper, pull request reviewer, CI fixer, custom
   bots, Wiki keeper) run on a GitHub project.
 - AI cost stays attributed per work item, with no change to the cost ledger's
@@ -372,7 +372,7 @@ Each is its own plan and pull request, releasable alone.
 2. **GitHub project, core loop.** The connection (both sign-in ways), in
    Settings and in onboarding, git auth, repo linking, items, start, pull request create and chips, finish,
    cost attribution. The board is picked here but only Status is used.
-3. **Sprints.** Neutral `sprints`; Sprint, Week and Home from the board.
+3. **Sprints.** Neutral `sprints`; Sprint and Home from the board. Week needed nothing, as it never used sprints.
 4. **Bots.** Neutral `marks`, `builds` and `wiki`; Triage, Brain keeper,
    custom bots, pull request reviewer, CI fixer, Wiki keeper, the bots' week
    view. The Wiki keeper is built last and as its own pull request: it is a
@@ -415,18 +415,28 @@ Step 2 is built (#544 and the connect pull request). The items above are done
 except the test helper's layout (now a table, still checked against the Azure
 DevOps class). Left for later, from its reviews and walks:
 
-- `WorkspaceDetector` links an extra workspace only through Azure Repos remotes.
+- `WorkspaceDetector` links an extra workspace only through Azure Repos remotes. (Done in step 3.)
 - Home leaves GitHub projects out; its cost per project does not match GitHub
-  records (project = repository). Step 3 brings Home from the board.
+  records (project = repository). Step 3 brings Home from the board. (Done in step 3, except Home's pull requests.)
 - The board read stops at 2,000 items; the pulse reads at most 50 review
   threads, 50 checks and 20 reviews per pull request.
 - The Settings tree, the palette and the Project page still say "Sprint" and
-  "Work items on start" for a GitHub project.
+  "Work items on start" for a GitHub project. (Done in step 3.)
 - After "Add its repository" the person lands in the repository's Settings,
-  not back at the issue.
+  not back at the issue. (Done in step 3, but the issue picked in the picker is not carried back.)
 - Never seen for real: the device flow approved to the end, an organization
   owner, single sign-on, a missing `read:org`, unanswered review comments by
   someone else.
+
+## What step 3 left for step 4
+
+Step 3 is built (`docs/changes/2026-12-17-github-projects-sprints.md`). Left for later:
+
+- Closed issues count toward the 2,000-item board read.
+- Home's pull request lists (reviews, team reviews, my pull requests) are empty for GitHub projects.
+- After Add repo, the issue picked in the picker is not carried back to the New task screen.
+- With several connections of one owner, a workspace is matched by the Shellie repository name.
+- Week is unchanged. It never used sprints.
 
 ## Checking it
 
