@@ -254,7 +254,15 @@ export function App() {
         setRepos(repos);
       }),
       api().on('connections:changed', (connections) => {
-        useWorkItemTypes.getState().prune(connections.map((c) => c.id));
+        const types = useWorkItemTypes.getState();
+        types.prune(connections.map((c) => c.id));
+        // Back to ok, or a new token saved (main sets 'unknown'): load the types again at once.
+        const before = useStore.getState().connections;
+        for (const c of connections) {
+          const was = before.find((b) => b.id === c.id)?.status;
+          if (was !== c.status && (c.status === 'ok' || c.status === 'unknown'))
+            types.forget(c.id);
+        }
         setConnections(connections);
       }),
       api().on('notice', (n) => notify(n.level, n.message, noticeAction(n.go))),
