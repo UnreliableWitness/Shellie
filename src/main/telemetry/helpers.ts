@@ -239,6 +239,8 @@ export function sensitiveValues(src: {
     organizationUrl: string;
     project: string;
     user: string | null;
+    /** A GitHub connection's owner and board: the owner as typed, the board's title. */
+    github?: { owner: string; board: { title: string } | null };
   }[];
   /** Brains: their names and folders can name a customer. */
   brains?: { name: string; path: string }[];
@@ -259,6 +261,7 @@ export function sensitiveValues(src: {
     const org = c.organizationUrl.replace(/\/+$/, '').split('/').pop();
     if (org) out.push(org);
     if (c.user) out.push(c.user);
+    if (c.github) out.push(c.github.owner, c.github.board?.title ?? '');
   }
   if (src.username) out.push(src.username);
   out.push(...(src.extra ?? []));

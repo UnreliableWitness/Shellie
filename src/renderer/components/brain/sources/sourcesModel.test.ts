@@ -779,6 +779,16 @@ describe('keeper row', () => {
     expect(r.state).toBe('Not set up');
   });
 
+  it('says why when the project has no bots on purpose, else could not be read', () => {
+    const why = 'Bots for GitHub projects come in a later release.';
+    const r = rowOf({ bots: { ok: false, why } }, 'keeper');
+    expect(r).toMatchObject({ tone: 'off', state: why, action: null });
+    expect(rowOf({ bots: { ok: false } }, 'keeper')).toMatchObject({
+      tone: 'bad',
+      state: 'Could not be read',
+    });
+  });
+
   it('needs you when proposals wait', () => {
     const proposals = [
       { state: 'open' },

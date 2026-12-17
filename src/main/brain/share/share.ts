@@ -16,6 +16,7 @@ import {
   sharedFactsOf,
   type RepoAddress,
 } from '../../../shared/brainShare';
+import { azureOnly, type TrackerProvider } from '../../../shared/trackers';
 import type { Connection } from '../../../shared/types';
 import { AdoClient } from '../../services/AdoClient';
 import { parseAzureReposRemote } from '../../services/azureRepos';
@@ -66,7 +67,9 @@ export type ShareDeps = {
   git: GitClient;
   home: Pick<BrainHomeStore, 'get' | 'token'>;
   connections: {
-    get(id: string): Pick<Connection, 'organizationUrl' | 'user'>;
+    get(id: string): Pick<Connection, 'organizationUrl' | 'user'> & {
+      provider?: TrackerProvider;
+    };
     token(id: string): Promise<string>;
   };
   runner: Pick<BrainJobRunner, 'enqueue' | 'jobs' | 'running' | 'markByHand'>;
@@ -194,6 +197,10 @@ export async function shareBrain(
   const b = d.brains.get(i.brainId);
   if (!b) throw new Error(`Unknown brain ${i.brainId}`);
   if (b.sharing) throw new Error('Already shared');
+  if (i.home === 'customer' && !azureOnly(d.connections.get(b.connectionId)))
+    throw new Error(
+      'A GitHub project cannot hold a shared brain. Share it through a repo you made instead.',
+    );
   const own =
     i.home === 'repo' ? (d.parseRepo ?? parseRepoUrl)(i.repoUrl ?? '') : null;
   if (i.home === 'repo' && !own)

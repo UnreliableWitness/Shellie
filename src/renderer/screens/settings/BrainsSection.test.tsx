@@ -147,6 +147,24 @@ describe('BrainsForConnection', () => {
     await waitFor(() => expect(screen.getByLabelText('Wiki')).toBeEnabled());
   });
 
+  it('offers no wiki for a GitHub project, and says why', async () => {
+    const gh: Connection = {
+      ...conn,
+      organizationUrl: 'https://github.com/acme',
+      provider: 'github',
+    };
+    useStore.setState({ connections: [gh] });
+    const { calls } = installFakeApi({ 'brain:wikis': () => [wiki] });
+    render(<BrainsForConnection connection={gh} />);
+    expect(
+      await screen.findByText(
+        'A wiki can be read into a brain for Azure DevOps projects only.',
+      ),
+    ).toBeVisible();
+    expect(screen.queryByLabelText('Wiki')).toBeNull();
+    expect(calls.some((c) => c.channel === 'brain:wikis')).toBe(false);
+  });
+
   it('picks a folder and shows a wikis error', async () => {
     const { calls } = installFakeApi({
       'brain:wikis': () => {

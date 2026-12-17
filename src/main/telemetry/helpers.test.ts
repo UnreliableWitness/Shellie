@@ -308,6 +308,25 @@ describe('changedKeys and sensitiveValues', () => {
     );
     expect(v).not.toContain('');
   });
+  it("adds a GitHub connection's owner and board title", () => {
+    const v = sensitiveValues({
+      repos: [],
+      tasks: [],
+      connections: [
+        {
+          name: 'Work',
+          organizationUrl: 'https://github.com/Acme-Labs',
+          project: 'Shown name',
+          user: null,
+          github: {
+            owner: 'acme-labs',
+            board: { title: 'Secret Roadmap' },
+          },
+        },
+      ],
+    });
+    expect(v).toEqual(expect.arrayContaining(['acme-labs', 'Secret Roadmap']));
+  });
   it('adds the project and repo of stored pull requests and extra values', () => {
     const v = sensitiveValues({
       repos: [],

@@ -247,6 +247,33 @@ describe('brain handlers', () => {
     expect(remembered).toEqual(expect.arrayContaining(['Acme', v.path]));
   });
 
+  it('offers no wiki import for a GitHub project, in words', async () => {
+    const asked: string[] = [];
+    h = createBrainHandlers({
+      ...deps,
+      tracker: () => {
+        asked.push('tracker');
+        return deps.tracker('c1');
+      },
+      connections: {
+        ...deps.connections,
+        get: () => ({
+          organizationUrl: 'https://github.com/acme',
+          project: 'Roadmap',
+          user: null,
+          provider: 'github',
+        }),
+      },
+    });
+    const only =
+      'A wiki can be read into a brain for Azure DevOps projects only.';
+    await expect(h['brain:wikis']('g1', 'Roadmap')).rejects.toThrow(only);
+    await expect(h['brain:wikiPages']('g1', 'Roadmap', 'w1')).rejects.toThrow(
+      only,
+    );
+    expect(asked).toEqual([]);
+  });
+
   describe('brain:ontology:map', () => {
     it('returns the map of a brain: its kinds, counts and no proposal yet', async () => {
       const v = await h['brain:create'](NEW);

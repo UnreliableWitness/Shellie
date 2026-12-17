@@ -22,6 +22,8 @@ import {
   newBotId,
   starterBlocks,
   botsOf,
+  BOTS_NOT_YET,
+  botsAvailable,
   botsPlace,
   claudeModelOf,
   computerLimitOf,
@@ -280,6 +282,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
   const connectionOf = (project: string): Connection => {
     const c = d.connection(project);
     if (!c) throw new Error('The project is not in Shellie any more');
+    if (!botsAvailable(c)) throw new Error(BOTS_NOT_YET);
     return c;
   };
   const writer = (c: Connection) => ({

@@ -4,7 +4,7 @@ import type { TrackerProvider } from '../../shared/trackers';
 import type { Task } from '../../shared/types';
 import { periodTime } from '../time/periodTime';
 import { baselineKey } from '../time/timeHandlers';
-import { workItemNumber } from './attribute';
+import { costProject, workItemNumber } from './attribute';
 import type { WorkItemTask } from './workItemsCsv';
 
 type Deps = {
@@ -15,6 +15,8 @@ type Deps = {
     project: string;
     provider: TrackerProvider;
   } | null;
+  /** The name of the task's home repository ('' without one): a GitHub task without an issue is costed to it. */
+  repoName: (task: Task) => string;
   active: (taskId: string) => Interval[];
   agent: (taskId: string) => Record<AgentTool, Interval[]>;
   /** The estimate kept for a work item (`baselineKey`), in hours; null without one. */
@@ -41,7 +43,7 @@ export function workItemTasks(tasks: Task[], d: Deps): WorkItemTask[] {
       {
         taskId: t.id,
         organization: conn.organizationUrl,
-        project: conn.project,
+        project: costProject(conn, t.workItem, d.repoName(t)),
         workItemId,
         workItemTitle: item?.title ?? null,
         workItemType: item?.type ?? null,

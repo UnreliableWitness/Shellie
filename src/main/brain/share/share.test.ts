@@ -311,6 +311,26 @@ describe('shareBrain', () => {
     });
   });
 
+  it('refuses to share through a GitHub project, in words, with no repo made', async () => {
+    const github = deps({
+      connections: {
+        get: () => ({
+          organizationUrl: 'https://github.com/acme',
+          user: 'Dries',
+          provider: 'github',
+        }),
+        token: async () => 'gh-token',
+      },
+    });
+    await expect(
+      shareBrain(github, { brainId: 'a', home: 'customer', repoName: 'x' }),
+    ).rejects.toThrow(
+      'A GitHub project cannot hold a shared brain. Share it through a repo you made instead.',
+    );
+    expect(made).toEqual([]);
+    expect(enqueued).toEqual([]);
+  });
+
   it('pushes with the sign-in of the home the repo was made in', async () => {
     const seen: (string | null)[] = [];
     const signedIn = new GitClient(undefined, {

@@ -119,7 +119,6 @@ import {
   UNSAVED_WORK,
 } from '../../shared/workspaces';
 import { plural } from '../../shared/text';
-import { UPDATE_REPO } from '../autoUpdate';
 import { pathExists } from '../fsRetry';
 import { folderPaths, toRel, worktreeRoot } from '../paths';
 import type { BudgetService } from '../budget/BudgetService';
@@ -1025,13 +1024,10 @@ export function createHandlers(s: Services): Handlers {
     return verified;
   };
 
-  // Azure DevOps links, and Shellie's own GitHub release pages for the What's new card (#132); not all of GitHub.
-  const releasesPath = `/${UPDATE_REPO}/releases`.toLowerCase();
+  // Azure DevOps and github.com links: items, pull requests, sign-in pages and Shellie's own release pages (#132).
   const allowedExternal = (url: string): boolean => {
     try {
       const u = new URL(url);
-      // new URL() has already resolved any '..' segments in the path.
-      const path = u.pathname.toLowerCase();
       return (
         u.protocol === 'https:' &&
         !u.username &&
@@ -1039,8 +1035,7 @@ export function createHandlers(s: Services): Handlers {
         u.port === '' &&
         (u.hostname === 'dev.azure.com' ||
           u.hostname.endsWith('.visualstudio.com') ||
-          (u.hostname === 'github.com' &&
-            (path === releasesPath || path.startsWith(`${releasesPath}/`))))
+          u.hostname === 'github.com')
       );
     } catch {
       return false;
@@ -1303,6 +1298,7 @@ export function createHandlers(s: Services): Handlers {
     const availability = prAvailability({
       remoteUrl,
       connectionOrgUrl: connection?.organizationUrl ?? null,
+      provider: connection?.provider,
     });
     // ADO 404 messages and git push errors name them; they may differ from the connection and folder names.
     if (availability.target)
@@ -1397,7 +1393,12 @@ export function createHandlers(s: Services): Handlers {
   ) => {
     const { connection, remotes, availability } = await prTargetOf(w.repoId);
     const taskConn = s.connections.find(taskConnectionId(task, s.repos.list()));
-    const taskOrg = taskConn ? organizationOf(taskConn.organizationUrl) : null;
+    // An organization on Azure DevOps, an owner on GitHub (`https://github.com/<owner>`).
+    const orgOf = (c: Connection) =>
+      c.provider === 'github'
+        ? `github:${c.organizationUrl.toLowerCase()}`
+        : organizationOf(c.organizationUrl);
+    const taskOrg = taskConn ? orgOf(taskConn) : null;
     return {
       connection,
       availability,
@@ -1406,7 +1407,7 @@ export function createHandlers(s: Services): Handlers {
         Boolean(task.workItem) &&
         connection !== null &&
         taskOrg !== null &&
-        organizationOf(connection.organizationUrl) === taskOrg,
+        orgOf(connection) === taskOrg,
     };
   };
 
@@ -1461,13 +1462,17 @@ export function createHandlers(s: Services): Handlers {
     }
   };
 
-  /** The estimate baseline of a work item, from its live fields when a task starts on it. Never throws. */
+  /**
+   * The estimate baseline of a work item, from its live fields when a task starts on it. Never throws. A GitHub issue
+   * has no hours fields, so a GitHub task has no baseline.
+   */
   const recordBaseline = async (task: Task) => {
     const target = adoTarget(task);
     if (!task.workItem || !target) return;
     try {
       const connection = s.connections.get(target.connectionId);
       const provider = connection.provider;
+      if (provider === 'github') return;
       const e = await withConnection(target.connectionId, () =>
         s.trackers
           .tracker(target.connectionId)
@@ -2035,6 +2040,7 @@ export function createHandlers(s: Services): Handlers {
     return workItemTasks(s.store.state.tasks, {
       connectionOf: (t) =>
         s.connections.find(taskConnectionId(t, repos)) ?? null,
+      repoName: (t) => repos.find((r) => r.id === t.repoId)?.name ?? '',
       active: (id) => s.time.activeIntervals(id),
       agent: (id) => s.time.agentIntervals(id),
       baseline: (key) => s.time.baseline(key),

@@ -745,6 +745,23 @@ describe('the view', () => {
       'The project is not in Shellie any more',
     );
   });
+  it('a GitHub project has no bots yet, and the handlers say so', async () => {
+    const gh = {
+      ...connection,
+      id: 'g1',
+      organizationUrl: 'https://github.com/acme',
+      provider: 'github',
+    } as Connection;
+    const handlers = h({ connection: (id) => (id === 'g1' ? gh : null) });
+    for (const call of [
+      () => handlers['bot:get']('g1'),
+      () => handlers['bot:add']('g1'),
+      () => handlers['bot:switchOn']('g1', {}),
+    ])
+      await expect(call()).rejects.toThrow(
+        'Bots for GitHub projects come in a later release.',
+      );
+  });
   it('before the scheduler started the view still opens', async () => {
     const v = await h({ bots: () => null })['bot:get'](P);
     expect(v).toMatchObject({ wait: 'off', running: null });

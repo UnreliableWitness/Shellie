@@ -774,6 +774,11 @@ export const botsPlace = (c: {
   project: string;
 }): string =>
   `${c.organizationUrl.trim().replace(/\/+$/, '')}/${c.project.trim()}`.toLowerCase();
+/** What the bot pages and a refused bot call say for a GitHub project. */
+export const BOTS_NOT_YET = 'Bots for GitHub projects come in a later release.';
+/** Whether a project can have bots: Azure DevOps only, until GitHub's bots are built (step 4). */
+export const botsAvailable = (c: { provider?: string }): boolean =>
+  c.provider !== 'github';
 export const botsOf = (all: BotsAll, connectionId: string): BotsSettings =>
   all.projects[connectionId] ?? defaultBots();
 

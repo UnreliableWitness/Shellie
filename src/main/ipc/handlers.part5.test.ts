@@ -15,6 +15,7 @@ import {
   type DreamApi,
   type DreamToSend,
 } from '../dreams/dreamHandlers';
+import { TrackerRegistry } from '../trackers/TrackerRegistry';
 import { createHandlers } from './handlers';
 import {
   telemetryEvents,
@@ -153,6 +154,58 @@ describe('handlers: estimate baseline at create', () => {
     await done;
     await vi.waitFor(() =>
       expect(hx.services.time.baseline(`${c.id}:48231`)).toBe(6),
+    );
+  });
+
+  it('records none for a GitHub issue and never asks for its estimate', async () => {
+    const hx = await harness();
+    // Nothing reaches github.com: every call is answered 404 here.
+    const asked: string[] = [];
+    const offline: typeof fetch = async (url) => {
+      asked.push(String(url));
+      return new Response('{"message":"Not Found"}', { status: 404 });
+    };
+    hx.services.trackers = new TrackerRegistry(
+      hx.connections,
+      offline,
+      async () => ['web'],
+    );
+    const c = await hx.connections.save({
+      provider: 'github',
+      organizationUrl: 'https://github.com/acme',
+      project: '',
+      pat: 'gh-token',
+      github: { owner: 'acme', ownerKind: 'organization', board: null },
+      workItemOnStart: {
+        moveToInProgress: false,
+        assignToMe: false,
+        stateOverrides: {},
+      },
+    });
+    await hx.h['repos:setConnection'](hx.added.id, c.id);
+    const estimate = vi.spyOn(
+      hx.services.trackers.tracker(c.id).items,
+      'estimate',
+    );
+    const done = hx.setupDone();
+    await hx.h['tasks:create'](
+      hx.input({
+        openShell: false,
+        workItem: {
+          id: '4',
+          type: 'Bug',
+          title: 'Login fails',
+          url: null,
+          project: 'web',
+        },
+        branch: 'bug/4-login-fails',
+      }),
+    );
+    await done;
+    expect(estimate).not.toHaveBeenCalled();
+    expect(hx.services.time.baseline(`${c.id}:web#4`)).toBeNull();
+    expect(asked.every((u) => u.startsWith('https://api.github.com/'))).toBe(
+      true,
     );
   });
 
@@ -920,6 +973,49 @@ describe('handlers: dreams', () => {
       });
       expect(onOrigin()).toBe(true);
       expect(create).not.toHaveBeenCalled();
+    });
+
+    it("opens a GitHub project's pull request through pulls.create, with no item", async () => {
+      const { hx, create: adoCreate } = await withPublish(
+        'git@github.com:acme/web.git',
+      );
+      const gh = await hx.connections.save({
+        provider: 'github',
+        organizationUrl: 'https://github.com/acme',
+        project: '',
+        pat: 'gh-token',
+        github: { owner: 'acme', ownerKind: 'organization', board: null },
+      });
+      await hx.h['repos:setConnection'](hx.added.id, gh.id);
+      const pulls = hx.services.trackers.tracker(gh.id).pulls;
+      const findOpen = vi.spyOn(pulls, 'findOpen').mockResolvedValue(null);
+      const create = vi.spyOn(pulls, 'create').mockResolvedValue({
+        id: 5,
+        url: 'https://github.com/acme/web/pull/5',
+        repositoryId: 'web',
+        status: 'active',
+        isDraft: false,
+      });
+      expect(await hx.h['dream:prTarget'](hx.added.id)).toEqual({
+        available: true,
+        reason: null,
+      });
+      expect(await hx.h['dream:pr'](hx.added.id)).toEqual({
+        kind: 'pr',
+        id: 5,
+        url: 'https://github.com/acme/web/pull/5',
+      });
+      const repo = { place: 'web', name: 'web' };
+      expect(findOpen).toHaveBeenCalledWith(repo, dreamBranch);
+      expect(create).toHaveBeenCalledWith(repo, {
+        source: dreamBranch,
+        target: 'main',
+        title: 'Dream: A rule',
+        description: expect.stringContaining('Asked twice'),
+        item: null,
+        isDraft: false,
+      });
+      expect(adoCreate).not.toHaveBeenCalled();
     });
 
     it('refuses to push a stored secret, without naming it, until Push anyway', async () => {

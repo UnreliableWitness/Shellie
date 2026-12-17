@@ -83,6 +83,26 @@ describe('prAvailability', () => {
       }).reason,
     ).toBe('origin is in another Azure DevOps organization');
   });
+  it("is available for a GitHub project's own repository", () => {
+    const gh = (remoteUrl: string | null) =>
+      prAvailability({
+        remoteUrl,
+        connectionOrgUrl: 'https://github.com/Acme',
+        provider: 'github',
+      });
+    expect(gh('git@github.com:acme/web.git')).toEqual({
+      available: true,
+      reason: null,
+      target: { org: 'acme', project: 'web', repo: 'web' },
+    });
+    expect(gh('https://github.com/other/web').reason).toBe(
+      'origin belongs to another GitHub owner',
+    );
+    expect(gh('https://dev.azure.com/contoso/P/_git/R').reason).toBe(
+      'origin is not a GitHub repository',
+    );
+    expect(gh(null).reason).toBe('origin is not a GitHub repository');
+  });
 });
 
 describe('targetBranch', () => {
