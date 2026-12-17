@@ -176,6 +176,23 @@ describe('GitHubClient', () => {
     },
   );
 
+  it('adds the texts of errors[] to a 422 message', async () => {
+    const { client } = make({
+      status: 422,
+      body: {
+        message: 'Validation Failed',
+        errors: [
+          { message: 'A pull request already exists for acme:feature.' },
+          { code: 'custom' },
+        ],
+      },
+    });
+    const e = await fails(client.rest('POST', '/x', {}));
+    expect(e.message).toBe(
+      'Validation Failed: A pull request already exists for acme:feature.',
+    );
+  });
+
   it('maps other failures to http', async () => {
     const { client } = make({ status: 500, body: { message: 'Server Error' } });
     const e = await fails(client.rest('GET', '/x'));

@@ -139,11 +139,18 @@ export class GitHubClient {
 
   private httpError(res: Response, json: unknown): TrackerError {
     const { status } = res;
-    const given = (json as { message?: unknown } | undefined)?.message;
-    const message =
+    const body = json as { message?: unknown; errors?: unknown } | undefined;
+    const given = body?.message;
+    let message =
       typeof given === 'string' && given
         ? given
         : `GitHub answered ${status}. Try again.`;
+    if ((status === 409 || status === 422) && Array.isArray(body?.errors)) {
+      const texts = (body.errors as unknown[])
+        .map((e) => (e as { message?: unknown } | null)?.message)
+        .filter((m): m is string => typeof m === 'string' && m !== '');
+      if (texts.length > 0) message = `${message}: ${texts.join(' ')}`;
+    }
     if (status === 401)
       return new TrackerError(
         'unauthorized',

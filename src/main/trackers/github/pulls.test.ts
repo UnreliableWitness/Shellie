@@ -158,6 +158,64 @@ describe('githubPulls', () => {
       expect(got.pulse.review).toBe('none');
     });
 
+    it('prefers an older open pull request over a newer closed one', async () => {
+      const { graphql, pulls } = make();
+      graphql.mockResolvedValueOnce({
+        data: {
+          r0: {
+            pullRequests: {
+              nodes: [
+                graph({
+                  number: 9,
+                  state: 'CLOSED',
+                  closedAt: '2026-12-16T00:00:00Z',
+                }),
+                graph({ number: 5, state: 'OPEN' }),
+              ],
+            },
+          },
+        },
+        errors: [],
+      });
+      const r = pulls.pulse(repo, 'a', null, NOW);
+      await vi.advanceTimersByTimeAsync(60);
+      expect((await r).pull?.id).toBe(5);
+      expect(graphql.mock.calls[0][0]).toContain('first: 5');
+    });
+
+    it('takes the newest ended closed one since the task was opened', async () => {
+      const { graphql, pulls } = make();
+      graphql.mockResolvedValueOnce({
+        data: {
+          r0: {
+            pullRequests: {
+              nodes: [
+                graph({
+                  number: 9,
+                  state: 'CLOSED',
+                  closedAt: '2026-12-01T00:00:00Z',
+                }),
+                graph({
+                  number: 8,
+                  state: 'MERGED',
+                  mergedAt: '2026-12-14T00:00:00Z',
+                }),
+                graph({
+                  number: 7,
+                  state: 'CLOSED',
+                  closedAt: '2026-12-12T00:00:00Z',
+                }),
+              ],
+            },
+          },
+        },
+        errors: [],
+      });
+      const r = pulls.pulse(repo, 'a', '2026-12-10T00:00:00Z', NOW);
+      await vi.advanceTimersByTimeAsync(60);
+      expect((await r).pull?.id).toBe(8);
+    });
+
     it('ignores a pull request closed before the task was opened', async () => {
       const { graphql, pulls } = make();
       graphql.mockResolvedValueOnce({
@@ -256,15 +314,43 @@ describe('githubPulls', () => {
     it('answers "already exists" with the open pull request', async () => {
       const { rest: r, pulls } = make();
       r.mockRejectedValueOnce(
-        new TrackerError('conflict', 'Validation Failed', 422),
+        new TrackerError(
+          'conflict',
+          'Validation Failed: A pull request ALREADY EXISTS for acme:feat.',
+          422,
+        ),
       );
       r.mockResolvedValueOnce([rest({ number: 9 })]);
       expect((await pulls.create(repo, input)).id).toBe(9);
     });
 
+    it('surfaces another 422 as it is, without looking', async () => {
+      const { rest: r, pulls } = make();
+      r.mockRejectedValueOnce(
+        new TrackerError(
+          'conflict',
+          'Validation Failed: No commits between main and feat',
+          422,
+        ),
+      );
+      await expect(pulls.create(repo, input)).rejects.toThrow('No commits');
+      expect(r).toHaveBeenCalledTimes(1);
+    });
+
+    it('rethrows the original error when the lookup fails', async () => {
+      const { rest: r, pulls } = make();
+      r.mockRejectedValueOnce(
+        new TrackerError('conflict', 'Validation Failed: already exists', 422),
+      );
+      r.mockRejectedValueOnce(new TrackerError('http', 'lookup failed'));
+      await expect(pulls.create(repo, input)).rejects.toThrow('already exists');
+    });
+
     it('rethrows a conflict when no pull request is open', async () => {
       const { rest: r, pulls } = make();
-      r.mockRejectedValueOnce(new TrackerError('conflict', 'nope', 422));
+      r.mockRejectedValueOnce(
+        new TrackerError('conflict', 'nope: already exists', 422),
+      );
       r.mockResolvedValueOnce([]);
       await expect(pulls.create(repo, input)).rejects.toThrow('nope');
     });

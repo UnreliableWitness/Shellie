@@ -27,9 +27,23 @@ const PULL_FIELDS = `number url state isDraft createdAt closedAt mergedAt mergea
 type Wanted = {
   repo: string;
   branch: string;
-  resolve: (pr: GraphPull | null) => void;
+  resolve: (prs: GraphPull[]) => void;
   reject: (e: unknown) => void;
 };
+
+/** The pull request of this task: an open one, else the newest to end since the task was opened. */
+function pick(prs: GraphPull[], openedAt: string | null): GraphPull | null {
+  const open = prs.find((p) => p.state === 'OPEN');
+  if (open) return open;
+  const since = openedAt === null ? null : Date.parse(openedAt);
+  const ended = (p: GraphPull) =>
+    Date.parse(p.mergedAt ?? p.closedAt ?? p.createdAt) || 0;
+  return (
+    prs
+      .filter((p) => since === null || ended(p) >= since)
+      .sort((a, b) => ended(b) - ended(a))[0] ?? null
+  );
+}
 
 /**
  * The pulls part for GitHub. The place of a repository is the repository itself, so the name is what counts.
@@ -86,7 +100,7 @@ export function githubPulls(
       vars[`n${i}`] = w.repo;
       vars[`b${i}`] = w.branch;
       decls.push(`$n${i}: String!`, `$b${i}: String!`);
-      return `r${i}: repository(owner: $owner, name: $n${i}) { pullRequests(headRefName: $b${i}, first: 1, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { ${PULL_FIELDS} } } }`;
+      return `r${i}: repository(owner: $owner, name: $n${i}) { pullRequests(headRefName: $b${i}, first: 5, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { ${PULL_FIELDS} } } }`;
     });
     try {
       const { data } = await client.graphql<
@@ -103,14 +117,14 @@ export function githubPulls(
               `GitHub has no repository ${owner}/${w.repo}, or the token cannot see it.`,
             ),
           );
-        else w.resolve(r.pullRequests.nodes[0] ?? null);
+        else w.resolve(r.pullRequests.nodes);
       });
     } catch (e) {
       for (const w of batch) w.reject(e);
     }
   };
   const gather = (repo: string, branch: string) =>
-    new Promise<GraphPull | null>((resolve, reject) => {
+    new Promise<GraphPull[]>((resolve, reject) => {
       queue.push({ repo, branch, resolve, reject });
       timer ??= setTimeout(flush, WINDOW_MS);
     });
@@ -139,8 +153,12 @@ export function githubPulls(
         return info(repo, made);
       } catch (e) {
         // A pull request for the branch exists already: that is the answer.
-        if (e instanceof TrackerError && e.kind === 'conflict') {
-          const open = await findOpen(repo, input.source);
+        if (
+          e instanceof TrackerError &&
+          e.kind === 'conflict' &&
+          /already exists/i.test(e.message)
+        ) {
+          const open = await findOpen(repo, input.source).catch(() => null);
           if (open) return open;
         }
         throw e;
@@ -158,12 +176,7 @@ export function githubPulls(
       asked.catch(() => undefined);
       const who = me();
       who.catch(() => undefined);
-      let pr = await asked;
-      // A closed pull request from before the task was opened is not this task's.
-      if (pr && pr.state !== 'OPEN' && openedAt !== null) {
-        const ended = Date.parse(pr.mergedAt ?? pr.closedAt ?? pr.createdAt);
-        if (ended < Date.parse(openedAt)) pr = null;
-      }
+      const pr = pick(await asked, openedAt);
       const key = `${repo.name}#${pr?.number}`;
       const pulse = toPulse(
         pr,
