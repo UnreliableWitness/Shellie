@@ -122,9 +122,12 @@ export function searchTime(iso: string): string {
   return at.toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
-/** A label as a search qualifier's value: bare when it is a plain word, else quoted. */
-export const labelTerm = (name: string): string =>
-  /^[\w.:-]+$/.test(name) ? name : `"${name.replace(/"/g, '')}"`;
+/** A label as a search qualifier's value: bare when it is a plain word, else quoted. A quote in it cannot be searched. */
+export function labelTerm(name: string): string {
+  if (name.includes('"'))
+    throw new Error(`A label with a quote cannot be searched: ${name}`);
+  return /^[\w.-]+$/.test(name) ? name : `"${name}"`;
+}
 
 /**
  * Issues of the project's repositories that match `terms` (search qualifiers, `is:issue` and the repositories
@@ -143,6 +146,8 @@ export async function searchBotItems(
     by?: (i: BotItem) => string;
     keep?: (i: BotItem) => boolean;
     want: number;
+    /** Pages read per group of repositories at most; GitHub's 10 (1,000 results) unless said. */
+    pages?: number;
   },
 ): Promise<BotItem[]> {
   const repos = await scope.repos();
@@ -159,7 +164,12 @@ export async function searchBotItems(
         ...group.map((r) => `repo:${scope.owner}/${r}`),
       ].join(' ');
       const out: BotItem[] = [];
-      for (let page = 1; page <= SEARCH_PAGES && out.length < o.want; page++) {
+      for (
+        let page = 1;
+        page <= Math.min(o.pages ?? SEARCH_PAGES, SEARCH_PAGES) &&
+        out.length < o.want;
+        page++
+      ) {
         const res = await client.rest<{ items?: RestIssue[] }>(
           'GET',
           `/search/issues?q=${encodeURIComponent(q)}&sort=${o.sort}&order=${o.order}&per_page=${SEARCH_PAGE}&page=${page}`,

@@ -54,16 +54,23 @@ unauthorized or unreachable is a setup failure, as `AdoError` is today.
 Messages that say "Azure DevOps connection" name the provider.
 
 **Marks on items are labels.** The same names as the Azure DevOps tags
-(`triaging`, `triaged`, ...). A missing label is created on first use. The
+(`triaging`, `triaged`, ...). A missing label is created first. The
 item's "revision" on GitHub is its `updated_at`; the GitHub provider's tag
-write reads the issue first and answers `moved` when `updated_at` changed,
-then replaces the label set. Two computers racing in the small window
-between that read and the write are caught by the existing read-back: the
-label set is replaced whole, so only the last writer finds its own mark.
-Ruling: labels with the read-back, not the parent design's refs for item
-claims, because it keeps `itemLock` unchanged and people see the claim as a
-label as they see a tag. Cost if wrong: in a window of about a second, two
-computers could both work one item once.
+write reads the issue right before the write and answers `moved` when
+`updated_at` changed, then replaces the label set, so the window between
+the test and the write is one read. Two computers whose reads both land in
+that window both get "ok", and both would win if each read back at once.
+So on GitHub the item lock waits a few seconds (`claimSettleMs`, 3 s)
+before its read-back: longer than a round trip, so the later write has
+landed by then, and since the label set is replaced whole only its computer
+finds its own mark. A claim mark (`triaging-3fa9c1`) is made for one claim;
+when a write takes it off the issue, the label is deleted from the
+repository too, so they do not pile up (a race loser's mark can stay
+behind; it is on no issue). Azure DevOps tests and writes in one call and
+does not wait. Ruling: labels with the read-back, not the parent design's
+refs for item claims, because it keeps `itemLock` unchanged and people see
+the claim as a label as they see a tag. Cost if wrong: when a write takes
+longer than the wait, two computers could both work one item once.
 
 **Candidates and stale claims** come from GitHub search across the project's
 repositories (`repo:o/r is:issue created:>=… -label:…`), with the same

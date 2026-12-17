@@ -241,6 +241,12 @@ export interface MarksPart {
     tags: string[],
     repo: string | null,
   ): Promise<'ok' | 'moved' | 'gone'>;
+  /**
+   * How long a claim waits after its tag write before it reads the item back, for a tracker whose revision test and
+   * write are two calls (GitHub): longer than a round trip, so a write that raced it has landed by then. None: read
+   * back at once.
+   */
+  claimSettleMs?: number;
   /** New, open items no bot has touched, oldest first. */
   botCandidates(
     place: string,

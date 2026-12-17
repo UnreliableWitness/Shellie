@@ -1,4 +1,9 @@
-import { BOT_TAGS, hasTag, KEEPER_TAGS } from '../../../shared/botTags';
+import {
+  BOT_TAGS,
+  hasTag,
+  isClaimMark,
+  KEEPER_TAGS,
+} from '../../../shared/botTags';
 import { jobKey, type BotItem } from '../../../shared/botTracker';
 import type { MarksPart } from '../Tracker';
 import { TrackerError } from '../TrackerError';
@@ -16,6 +21,10 @@ import { notYet } from './notYet';
 const BOT_LOOK = 20;
 /** How many marked items the week view reads, as on Azure DevOps. */
 const MARKED_MAX = 50;
+/** How long a claim waits before its read-back: well over a round trip to GitHub (`MarksPart.claimSettleMs`). */
+export const CLAIM_SETTLE_MS = 3000;
+/** Search pages the keeper reads in one look: GitHub allows 30 searches a minute, shared by every bot. */
+const KEEPER_PAGES = 3;
 
 const repoPath = (owner: string, repo: string) =>
   `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
@@ -53,26 +62,43 @@ export function githubMarks(
 
   return {
     /**
-     * Read, compare, replace: `moved` when the issue's `updated_at` is no longer `rev`. Two computers between the read
-     * and the write both get `ok`; the label set is replaced whole, so the read-back after a claim finds one winner.
+     * Labels the tags need are made first; then the issue is read and, while its `updated_at` is still `rev`, its
+     * labels are replaced whole at once, so the window between the test and the write is one read. Two computers
+     * whose reads both land in it both get `ok`: the item lock waits `claimSettleMs` before its read-back, so by then
+     * the later write has landed and only its computer finds its own claim mark.
      */
     async updateItemTags(id, rev, tags, repo) {
       if (repo === null) return 'gone';
-      const read = await readIssue(client, owner, repo, id);
-      if (!read || read.repo.toLowerCase() !== repo.toLowerCase())
-        return 'gone';
-      if (Date.parse(read.issue.updated_at ?? '') !== rev) return 'moved';
-      const has = (read.issue.labels ?? []).map((l) =>
-        typeof l === 'string' ? l : (l.name ?? ''),
-      );
-      const path = repoPath(owner, read.repo);
-      for (const name of tags.filter((t) => !hasTag(has, t))) {
+      const read = async (): Promise<
+        'gone' | 'moved' | { repo: string; has: string[] }
+      > => {
+        const r = await readIssue(client, owner, repo, id);
+        if (!r || r.repo.toLowerCase() !== repo.toLowerCase()) return 'gone';
+        if (Date.parse(r.issue.updated_at ?? '') !== rev) return 'moved';
+        return {
+          repo: r.repo,
+          has: (r.issue.labels ?? []).map((l) =>
+            typeof l === 'string' ? l : (l.name ?? ''),
+          ),
+        };
+      };
+      let now = await read();
+      if (typeof now === 'string') return now;
+      const path = repoPath(owner, now.repo);
+      const has = now.has;
+      const missing = tags.filter((t) => !hasTag(has, t));
+      for (const name of missing) {
         try {
           await client.rest('POST', `${path}/labels`, { name });
         } catch (e) {
           // 422 already_exists: someone made it, any casing.
           if (!(e instanceof TrackerError && e.kind === 'conflict')) throw e;
         }
+      }
+      // Making labels took round trips: test the revision again right before the write.
+      if (missing.length > 0) {
+        now = await read();
+        if (typeof now === 'string') return now;
       }
       try {
         await client.rest('PUT', `${path}/issues/${id}/labels`, {
@@ -86,8 +112,23 @@ export function githubMarks(
           return 'gone';
         throw e;
       }
+      // A claim mark is made for one claim: once it is off the issue, it comes off the repository too.
+      for (const name of now.has.filter(
+        (l) => isClaimMark(l) && !hasTag(tags, l),
+      )) {
+        try {
+          await client.rest(
+            'DELETE',
+            `${path}/labels/${encodeURIComponent(name)}`,
+          );
+        } catch {
+          /* left behind; it is on no issue */
+        }
+      }
       return 'ok';
     },
+
+    claimSettleMs: CLAIM_SETTLE_MS,
 
     async botCandidates(_place, sinceIso, skip, tags = BOT_TAGS) {
       return searchBotItems(client, scope, {
@@ -137,6 +178,7 @@ export function githubMarks(
           both(noTags(tags), notSkipped(skip)),
         ),
         want: Number.POSITIVE_INFINITY,
+        pages: KEEPER_PAGES,
       }).then((all) => all.slice(0, BOT_LOOK));
     },
 

@@ -32,7 +32,7 @@ export const ITEM_FAILURES = 2;
 export type Claims = {
   tracker: {
     items: Pick<ItemsPart, 'forBot'>;
-    marks: Pick<MarksPart, 'updateItemTags'>;
+    marks: Pick<MarksPart, 'updateItemTags' | 'claimSettleMs'>;
   };
 };
 type At = { place: string; itemId: number; repo: string | null };
@@ -126,6 +126,9 @@ async function claimTags(
     item.repo,
   );
   if (claimed !== 'ok') return null;
+  // GitHub tests the revision and writes in two calls: wait until a claim that raced this one has landed too.
+  const settle = d.tracker.marks.claimSettleMs;
+  if (settle) await new Promise((resolve) => setTimeout(resolve, settle));
   const mine = await d.tracker.items
     .forBot(o.place, o.itemId, o.repo)
     .catch(() => null);

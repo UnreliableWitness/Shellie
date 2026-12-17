@@ -113,6 +113,13 @@ export const KEEPER_OPS = tagOps(KEEPER_TAGS);
 
 export const { claimMark, withClaim, withoutClaim, claimIs } = TRIAGE_OPS;
 
+/**
+ * Whether a tag is one computer's claim mark of any kind: Triage's `triaging-3fa9c1`, the keeper's
+ * `brain-checking-3fa9c1`, a custom bot's `scope-guard-checking-3fa9c1`. Each is made for one claim only.
+ */
+export const isClaimMark = (tag: string): boolean =>
+  /^(triaging|.+-checking)-[0-9a-f]{6}$/i.test(tag.trim());
+
 /** The tags of a triaged item. A size or risk that is already there was set by a person and stays. */
 export function withTriage(
   tags: string[],

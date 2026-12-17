@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatTags,
   hasTag,
+  isClaimMark,
   parseTags,
   riskOf,
   sizeOf,
@@ -87,5 +88,20 @@ describe('bot tags', () => {
   it('round-trips', () => {
     expect(parseTags(formatTags(['a', 'b c']))).toEqual(['a', 'b c']);
     expect(formatTags([])).toBe('');
+  });
+
+  it('knows a claim mark of every kind', () => {
+    expect(isClaimMark('triaging-3fa9c1')).toBe(true);
+    expect(isClaimMark('Brain-Checking-3FA9C1')).toBe(true);
+    expect(isClaimMark('scope-guard-checking-0a0b0c')).toBe(true);
+    for (const t of [
+      'triaging',
+      'brain-checking',
+      'triaged',
+      'triaging-3fa9c',
+      'triaging-xyz123',
+      'size-l',
+    ])
+      expect(isClaimMark(t)).toBe(false);
   });
 });

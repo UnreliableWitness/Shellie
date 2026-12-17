@@ -78,6 +78,7 @@ describe('githubMarks.updateItemTags', () => {
       'GET /repos/acme/web/issues/3',
       'POST /repos/acme/web/labels',
       'POST /repos/acme/web/labels',
+      'GET /repos/acme/web/issues/3',
       'PUT /repos/acme/web/issues/3/labels',
     ]);
   });
@@ -126,10 +127,94 @@ describe('githubMarks.updateItemTags', () => {
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
       'GET /repos/acme/web/issues/3',
       'POST /repos/acme/web/labels',
+      'GET /repos/acme/web/issues/3',
       'PUT /repos/acme/web/issues/3/labels',
       'GET /repos/acme/api/issues/3',
       'PUT /repos/acme/api/issues/3/labels',
     ]);
+  });
+
+  it('tests the revision again after making labels, right before the write', async () => {
+    let reads = 0;
+    const gh = fakeGithub({ 'POST /repos/acme/web/labels': { status: 201 } });
+    const client = new GitHubClient(async () => 't', (async (
+      input: string,
+      init?: RequestInit,
+    ) => {
+      const res = await gh.fetch(input, init);
+      if (input.endsWith('/issues/3') && (init?.method ?? 'GET') === 'GET')
+        return new Response(
+          JSON.stringify(
+            ghIssue('web', 3, {
+              // Someone else wrote while the labels were made.
+              updated_at: reads++ === 0 ? UPDATED : '2026-12-17T09:00:01Z',
+            }),
+          ),
+        );
+      return res;
+    }) as unknown as typeof fetch);
+    const marks = githubMarks(client, { owner: 'acme', repos: async () => [] });
+    await expect(
+      marks.updateItemTags(
+        3,
+        Date.parse(UPDATED),
+        ['triaging', 'triaging-3fa9c1'],
+        'web',
+      ),
+    ).resolves.toBe('moved');
+    expect(gh.calls.map((c) => c.method)).toEqual([
+      'GET',
+      'POST',
+      'POST',
+      'GET',
+    ]);
+  });
+
+  it('deletes a claim mark from the repository once it is off the issue, whatever the answer', async () => {
+    const { marks, calls } = make({
+      'GET /repos/acme/web/issues/3': {
+        body: ghIssue('web', 3, {
+          labels: [
+            { name: 'keep' },
+            { name: 'triaging' },
+            { name: 'triaging-3fa9c1' },
+            { name: 'brain-checking-0a0b0c' },
+          ],
+        }),
+      },
+      'PUT /repos/acme/web/issues/3/labels': { body: [] },
+      'DELETE /repos/acme/web/labels/triaging-3fa9c1': { status: 404 },
+      'DELETE /repos/acme/web/labels/brain-checking-0a0b0c': { status: 500 },
+    });
+    await expect(
+      marks.updateItemTags(3, Date.parse(UPDATED), ['keep'], 'web'),
+    ).resolves.toBe('ok');
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      'GET /repos/acme/web/issues/3',
+      'PUT /repos/acme/web/issues/3/labels',
+      'DELETE /repos/acme/web/labels/triaging-3fa9c1',
+      'DELETE /repos/acme/web/labels/brain-checking-0a0b0c',
+    ]);
+  });
+
+  it('keeps a claim mark that stays on, and asks the lock to settle', async () => {
+    const { marks, calls } = make({
+      'GET /repos/acme/web/issues/3': {
+        body: ghIssue('web', 3, {
+          labels: [{ name: 'triaging' }, { name: 'triaging-3fa9c1' }],
+        }),
+      },
+      'POST /repos/acme/web/labels': { status: 201 },
+      'PUT /repos/acme/web/issues/3/labels': { body: [] },
+    });
+    await marks.updateItemTags(
+      3,
+      Date.parse(UPDATED),
+      ['triaging', 'triaging-3fa9c1', 'triaged'],
+      'web',
+    );
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+    expect(marks.claimSettleMs).toBe(3000);
   });
 
   it('throws a refused write, so the claim is not taken for won', async () => {
@@ -344,6 +429,31 @@ describe('githubMarks stale claims and the keeper', () => {
       sort: 'updated',
       order: 'asc',
     });
+  });
+});
+
+describe('githubMarks search limits', () => {
+  it('quotes a label with a colon and refuses one with a quote', async () => {
+    const { marks, searches } = make({ 'GET /search/issues': found([]) });
+    await marks.markedItems('S', ['type:bug'], '2026-12-10T00:00:00Z');
+    expect(searches()[0].q).toContain('label:"type:bug"');
+    await expect(
+      marks.markedItems('S', ['say "hi"'], '2026-12-10T00:00:00Z'),
+    ).rejects.toThrow('cannot be searched');
+  });
+
+  it('reads at most three pages for the keeper in one look', async () => {
+    const full = found(
+      Array.from({ length: 100 }, (_, i) =>
+        ghIssue('web', i + 1, {
+          state: 'closed',
+          closed_at: '2026-12-10T00:00:00Z',
+        }),
+      ),
+    );
+    const { marks, searches } = make({ 'GET /search/issues': full }, ['web']);
+    await marks.keeperCandidates('S', '2026-12-01T00:00:00Z');
+    expect(searches().map((s) => s.page)).toEqual(['1', '2', '3']);
   });
 });
 
