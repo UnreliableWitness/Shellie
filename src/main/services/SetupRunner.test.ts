@@ -152,6 +152,52 @@ describe('SetupRunner: work item step', () => {
     });
   });
 
+  it('writes task.md with the new state when the update moved the item', async () => {
+    const repo = makeRepo();
+    const p = plan(repo, {
+      updateWorkItem: true,
+      taskMd: 'State: To Do\n',
+      taskMdMovedTo: (state) => `State: ${state}\n`,
+    });
+    const result = await runner.run(p, {
+      onEvent: collect().onEvent,
+      startTerminals: async () => {},
+      updateWorkItem: async () => ({
+        detail: 'To Do → Doing',
+        warn: false,
+        state: 'Doing',
+      }),
+    });
+    expect(result).toEqual({ ok: true });
+    expect(
+      readFileSync(path.join(p.worktreePath, '.shellie', 'task.md'), 'utf8'),
+    ).toBe('State: Doing\n');
+  });
+
+  it('writes task.md with the old state when the update failed or changed nothing', async () => {
+    for (const hook of [
+      async () => ({ detail: 'Already in progress', warn: false }),
+      async () => {
+        throw new Error('unreachable');
+      },
+    ]) {
+      const repo = makeRepo();
+      const p = plan(repo, {
+        updateWorkItem: true,
+        taskMd: 'State: To Do\n',
+        taskMdMovedTo: (state) => `State: ${state}\n`,
+      });
+      await runner.run(p, {
+        onEvent: collect().onEvent,
+        startTerminals: async () => {},
+        updateWorkItem: hook,
+      });
+      expect(
+        readFileSync(path.join(p.worktreePath, '.shellie', 'task.md'), 'utf8'),
+      ).toBe('State: To Do\n');
+    }
+  });
+
   it('ends as warn when the hook says so, and the later steps still run', async () => {
     const repo = makeRepo();
     const p = plan(repo, { updateWorkItem: true });

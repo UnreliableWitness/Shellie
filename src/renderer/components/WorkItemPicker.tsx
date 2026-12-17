@@ -19,7 +19,11 @@ export function WorkItemPicker({
   /** A GitHub issue's number is per repository: the picked one's repository. */
   selectedProject?: string | null;
   /** For a GitHub issue, also its repository's id in Shellie. */
-  onPick: (item: WorkItemRef, repoId?: string) => void;
+  onPick: (
+    item: WorkItemRef,
+    repoId?: string,
+    now?: { state: string; assignedTo: string | null },
+  ) => void;
 }) {
   // A GitHub project has no sprints yet: its open issues, or those assigned to me.
   const github = useStore(
@@ -263,7 +267,8 @@ export function WorkItemPicker({
                       url: w.url,
                       project: w.project ?? null,
                     },
-                    ...(repoId ? [repoId] : []),
+                    repoId || undefined,
+                    { state: w.state, assignedTo: w.assignedTo },
                   )
                 }
               >

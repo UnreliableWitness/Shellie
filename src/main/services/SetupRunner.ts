@@ -37,6 +37,8 @@ export type SetupPlan = {
   /** Run in the task's Setup tab once the terminals start, not by the setup itself. */
   commands: string[];
   taskMd: string;
+  /** task.md as it reads once the work item has moved to this state; used when the update step moved it. */
+  taskMdMovedTo?: (state: string) => string;
   /** The tabs setup opens (without the Setup tab), or null for none. */
   startTerminalsLabel: string | null;
   /** Clone the repo's node_modules into the worktree when it is up to date (see nodeModules.ts). */
@@ -80,7 +82,12 @@ type SetupHooks = {
   /** The commit a freshly made worktree's branch starts from. */
   onBaseSha?(sha: string): Promise<void>;
   /** Moves the task's work item and assigns it; a thrown error becomes a warning. */
-  updateWorkItem?: () => Promise<{ detail: string; warn: boolean }>;
+  updateWorkItem?: () => Promise<{
+    detail: string;
+    warn: boolean;
+    /** The state the item was moved to, when it was; task.md then shows it. */
+    state?: string;
+  }>;
   /** Appends the brain's context to task.md; a thrown error becomes a warning. */
   brainContext?: () => Promise<{ detail: string; warn?: boolean }>;
   fromStep?: number;
@@ -336,6 +343,8 @@ export class SetupRunner {
       hooks.onEvent({ taskId: plan.taskId, ...e } as SetupEvent);
     const log = (line: string) => emit({ type: 'log', line });
 
+    // The state the update step moved the work item to in this run, for the task file written after it.
+    const moved: { to: string | null } = { to: null };
     for (let index = 0; index < steps.length; index++) {
       if (index < from) {
         emit({ type: 'step', index, status: 'done' });
@@ -344,7 +353,7 @@ export class SetupRunner {
       emit({ type: 'step', index, status: 'running' });
       const started = Date.now();
       try {
-        const out = await this.execute(steps[index], plan, hooks, log);
+        const out = await this.execute(steps[index], plan, hooks, log, moved);
         emit({
           type: 'step',
           index,
@@ -377,6 +386,7 @@ export class SetupRunner {
     plan: SetupPlan,
     hooks: SetupHooks,
     log: (l: string) => void,
+    moved: { to: string | null },
   ): Promise<{
     detail?: string;
     warn?: boolean;
@@ -430,7 +440,8 @@ export class SetupRunner {
       case 'work-item': {
         if (!hooks.updateWorkItem) return { detail: 'Skipped' };
         try {
-          const r = await hooks.updateWorkItem();
+          const { state, ...r } = await hooks.updateWorkItem();
+          if (state) moved.to = state;
           log(r.detail);
           return r;
         } catch (e) {
@@ -449,7 +460,9 @@ export class SetupRunner {
         });
         await fs.writeFile(
           path.join(plan.worktreePath, '.shellie', 'task.md'),
-          plan.taskMd,
+          moved.to && plan.taskMdMovedTo
+            ? plan.taskMdMovedTo(moved.to)
+            : plan.taskMd,
           'utf8',
         );
         if (!plan.noRepo)

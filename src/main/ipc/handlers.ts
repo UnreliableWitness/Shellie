@@ -56,7 +56,12 @@ import type {
   WhatsNew,
   GithubAuth,
 } from '../../shared/ipc';
-import { claudeContext, renderTaskMd, taskSlug } from '../../shared/naming';
+import {
+  claudeContext,
+  renderTaskMd,
+  taskSlug,
+  withItemState,
+} from '../../shared/naming';
 import {
   BRAIN_AGENT,
   brainAgentDescription,
@@ -2633,6 +2638,17 @@ export function createHandlers(s: Services): Handlers {
     const hasApm =
       config.apm !== false &&
       (await pathExists(path.join(repo.path, 'apm.yml')));
+    const repoPaths = Object.fromEntries(
+      taskWorkspaces(task).flatMap((w) => {
+        try {
+          return [[w.repoId, s.repos.get(w.repoId).path]];
+        } catch {
+          return [];
+        }
+      }),
+    );
+    const taskMdOf = (d: ItemDetails | undefined = details) =>
+      renderTaskMd(task, repoPaths, d);
     return {
       taskId: task.id,
       repoId: repo.id,
@@ -2651,19 +2667,9 @@ export function createHandlers(s: Services): Handlers {
           ? apmTargetsOfList(config.apm, apmTargetsFor(defs))
           : await apmTargetsInApmYml(repo.path, apmTargetsFor(defs))
         : [],
-      taskMd: renderTaskMd(
-        task,
-        Object.fromEntries(
-          taskWorkspaces(task).flatMap((w) => {
-            try {
-              return [[w.repoId, s.repos.get(w.repoId).path]];
-            } catch {
-              return [];
-            }
-          }),
-        ),
-        details,
-      ),
+      taskMd: taskMdOf(),
+      taskMdMovedTo: (state) =>
+        taskMdOf(details && withItemState(details, state)),
       startTerminalsLabel:
         defs.length > 0 ? defs.map((d) => d.label).join(', ') : null,
       // A reopened task leaves its work item alone.
@@ -2813,7 +2819,11 @@ export function createHandlers(s: Services): Handlers {
               moved: Boolean(plan.state),
               assigned: Boolean(plan.assignTo),
             });
-            return { detail: plan.detail, warn: false };
+            return {
+              detail: plan.detail,
+              warn: false,
+              ...(plan.state ? { state: plan.state } : {}),
+            };
           } catch (e) {
             tel.event('workitem.startUpdated', { failed: true });
             throw e;
@@ -4329,6 +4339,7 @@ export function createHandlers(s: Services): Handlers {
           tabs: setupTabLabels(input, s.platform.shellLabel),
           agents: setupAgents(input),
           workItem: input.workItem,
+          current: input.workItemNow ?? null,
           ...startOf(repo, s.connections.find(repo.connectionId)),
           types: repo.connectionId
             ? (typesKnown.get(repo.connectionId) ?? null)

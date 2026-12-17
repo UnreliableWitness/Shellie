@@ -151,13 +151,18 @@ describe('WorkItemPicker', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: /Save address/ }),
     );
-    expect(onPick).toHaveBeenCalledWith({
-      id: '12',
-      type: 'Issue',
-      title: 'Save address',
-      url: 'https://dev.azure.com/unreliablewitness/Shellie/_workitems/edit/12',
-      project: 'Shellie',
-    });
+    // With the state and assignee the list showed, for the summary of what Start will change.
+    expect(onPick).toHaveBeenCalledWith(
+      {
+        id: '12',
+        type: 'Issue',
+        title: 'Save address',
+        url: 'https://dev.azure.com/unreliablewitness/Shellie/_workitems/edit/12',
+        project: 'Shellie',
+      },
+      undefined,
+      { state: 'To Do', assignedTo: null },
+    );
   });
 
   it('a sprint that cannot be read is said once, in place, and Try again reads it again', async () => {
@@ -300,6 +305,7 @@ describe('WorkItemPicker for a GitHub project', () => {
     expect(onPick).toHaveBeenCalledWith(
       expect.objectContaining({ id: '12', project: 'web' }),
       'r1',
+      { state: 'Todo', assignedTo: null },
     );
   });
 

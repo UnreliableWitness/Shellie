@@ -6,6 +6,7 @@ import {
   renderTaskMd,
   slugify,
   taskSlug,
+  withItemState,
 } from './naming';
 import { toItemDetails } from '../main/trackers/azure/details';
 import type { Task, WorkItemDetails } from './types';
@@ -401,5 +402,27 @@ describe('a task made from a dream', () => {
     expect(c).toContain("wait for the user's instructions");
     expect(c).not.toMatch(/["`]/);
     expect(claudeContext(task)).not.toContain('dream');
+  });
+});
+
+describe('withItemState', () => {
+  it('sets the State line of the work item section and leaves the rest', () => {
+    const details = {
+      title: 'T',
+      place: null,
+      headline: [
+        { label: 'Title', value: 'T' },
+        { label: 'State', value: 'To Do' },
+      ],
+      texts: [],
+      other: [],
+      url: null,
+      links: [],
+      comments: [],
+    };
+    const md = renderTaskMd(task, {}, withItemState(details, 'Doing'));
+    expect(md).toContain('- State: Doing');
+    expect(md).not.toContain('To Do');
+    expect(md).toContain('- Title: T');
   });
 });
