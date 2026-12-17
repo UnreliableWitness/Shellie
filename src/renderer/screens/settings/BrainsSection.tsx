@@ -704,7 +704,7 @@ export function BrainsForConnection({
 }
 
 /** Join a colleague's brain by what they sent: a `shellie://join` link, or the address of the repo it lives in. */
-function JoinSharedBrain() {
+export function JoinSharedBrain() {
   const go = useStore((s) => s.go);
   const id = useId();
   const [link, setLink] = useState('');

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Connection, Repo } from '../../shared/types';
@@ -169,5 +169,75 @@ describe('BrainNewScreen', () => {
       kind: 'connect',
       from: 'get-started',
     });
+  });
+
+  it('opens on the join form when asked', async () => {
+    installFakeApi();
+    render(<BrainNewScreen way="join" />);
+    expect(
+      await screen.findByRole('form', { name: 'Join a shared brain' }),
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Create brain' })).toBeNull();
+    expect(
+      screen.queryByRole('combobox', { name: 'Create it for' }),
+    ).toBeNull();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Create a new one instead' }),
+    );
+    expect(await screen.findByLabelText('Name')).toBeTruthy();
+    expect(
+      screen.queryByRole('form', { name: 'Join a shared brain' }),
+    ).toBeNull();
+  });
+
+  it('the create form offers joining', async () => {
+    installFakeApi();
+    render(<BrainNewScreen />);
+    await screen.findByLabelText('Name');
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Join an existing brain…' }),
+    );
+    expect(
+      await screen.findByRole('form', { name: 'Join a shared brain' }),
+    ).toBeTruthy();
+  });
+
+  it('a team brain is offered above the create form', async () => {
+    installFakeApi({
+      'brain:discover': () => [
+        { repositoryId: 'r1', name: 'Acme', joinLink: 'shellie://join?a' },
+      ],
+    });
+    render(<BrainNewScreen />);
+    const card = await screen.findByRole('region', { name: 'Join a brain' });
+    expect(within(card).getByRole('button', { name: 'Join' })).toBeTruthy();
+    expect(await screen.findByLabelText('Name')).toBeTruthy();
+  });
+
+  it('opens on the project it was given', async () => {
+    open([conn('c1', 'Shellie'), conn('c2', 'Webshop')]);
+    installFakeApi();
+    render(<BrainNewScreen connectionId="c2" />);
+    expect(
+      await screen.findByRole('combobox', { name: 'Create it for' }),
+    ).toHaveValue('c2');
+    expect(await screen.findByLabelText('Name')).toHaveValue('Webshop brain');
+  });
+
+  it('Back from the join screen returns to Get started', async () => {
+    installFakeApi();
+    useStore.setState({ screen: { kind: 'get-started' }, previous: null });
+    useStore
+      .getState()
+      .go({ kind: 'brain-new', from: 'get-started', way: 'join' });
+    render(<BrainNewScreen way="join" />);
+    await userEvent.type(
+      await screen.findByRole('textbox', { name: 'Join a shared brain' }),
+      'shellie://join?a',
+    );
+    await userEvent.keyboard('{Enter}');
+    expect(useStore.getState().screen.kind).toBe('brain-join');
+    useStore.getState().back();
+    expect(useStore.getState().screen.kind).toBe('get-started');
   });
 });
