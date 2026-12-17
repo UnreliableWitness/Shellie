@@ -50,7 +50,8 @@ export function AgentsSection({ embedded }: { embedded?: boolean }) {
       setPrModel(s.prSummaryModel ?? 'sonnet');
       setOnQuit(s.terminalsOnQuit);
       if (d) setDetected(d);
-      const patch = d ? agentsCheckedPatch(s, d) : null;
+      // Checked once even when detection failed: tabs chosen later are never ticked over.
+      const patch = agentsCheckedPatch(s, d);
       if (patch) {
         setTabs(patch.defaultTerminals ?? s.defaultTerminals);
         await tryInvoke(() => saveSettings(patch), notify);

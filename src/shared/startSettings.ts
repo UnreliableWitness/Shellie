@@ -1,3 +1,4 @@
+import type { TrackerProvider } from './trackers';
 import { StartSettingsSchema } from './types';
 import type { Connection, Repo, StartSettings } from './types';
 
@@ -21,8 +22,10 @@ export function startOf(
   start: StartSettings;
   startSource: 'repo' | 'project' | 'default';
   project: string | null;
+  provider: TrackerProvider;
 } {
   return {
+    provider: connection?.provider ?? 'azure-devops',
     start: appliedStartSettings(repo, connection),
     startSource: startSettingsSource(repo, connection),
     project: connection?.project ?? null,

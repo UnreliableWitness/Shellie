@@ -17,6 +17,10 @@ export const addTime = (to: PeriodTime, t: PeriodTime): void => {
 export const worked = (t: PeriodTime): boolean =>
   t.activeSeconds > 0 || AGENT_TOOLS.some((tool) => t.agentSeconds[tool] > 0);
 
+/** Whether a task did anything in the period: someone worked in it, or it booked time (booked time needs no work). */
+export const didWork = (t: WorkItemTask): boolean =>
+  worked(t.time) || t.bookedSeconds !== null;
+
 /** Which tasks used AI in a period, and which of them had billable use: gathered while the ledger is walked. */
 export type TaskUse = { used: Set<string>; billable: Set<string> };
 

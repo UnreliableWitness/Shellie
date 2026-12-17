@@ -351,6 +351,8 @@ export type CreateTaskInput = {
   baseRef: string;
   name: string;
   workItem: WorkItemRef | null;
+  /** The picked item's state and assignee when it was listed, for the summary of what Start will change. */
+  workItemNow?: { state: string; assignedTo: string | null } | null;
   branch: string;
   copy: boolean;
   commands: string[];

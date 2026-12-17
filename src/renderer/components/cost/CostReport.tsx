@@ -102,10 +102,21 @@ const countOf = (k: CostKindTotal): string => {
 const hours = (seconds: number) => (seconds / 3600).toFixed(2);
 
 /** A row's person hours and agent hours (the agents' added together); a dash each where no time is measured. */
-function HourCells({ time }: { time: PeriodTime | null }) {
+function HourCells({
+  time,
+  booked,
+}: {
+  time: PeriodTime | null;
+  booked?: number;
+}) {
   return (
     <>
-      <td className="num">{time ? hours(time.activeSeconds) : '–'}</td>
+      <td className="num">
+        {time ? hours(time.activeSeconds) : '–'}
+        {booked ? (
+          <span className="muted small">{` + ${hours(booked)} booked`}</span>
+        ) : null}
+      </td>
       <td className="num">{time ? hours(agentTotalSeconds(time)) : '–'}</td>
     </>
   );
@@ -144,7 +155,7 @@ function Row({
         </td>
         <td className="num">{row.tasks || '–'}</td>
         <td className="num">{row.requests.toLocaleString('en-GB')}</td>
-        <HourCells time={row.time} />
+        <HourCells time={row.time} booked={row.bookedSeconds} />
         <td className="cost-share-cell">
           <span className="cost-share" aria-hidden="true">
             <i

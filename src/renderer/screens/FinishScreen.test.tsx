@@ -1,11 +1,4 @@
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -15,7 +8,7 @@ import type {
 } from '../../shared/types';
 import { UNSAVED_WORK } from '../../shared/workspaces';
 import { readPrChoice, readPushChoice, writePrChoice } from '../uiPrefs';
-import { CHANGES_TAB, useStore } from '../store';
+import { useStore } from '../store';
 import { listedBrain } from '../test-helpers/brainFixture';
 import { emptyTime, emptyUsage, installFakeApi } from '../test-helpers/fakeApi';
 import { FinishScreen } from './FinishScreen';
@@ -1065,6 +1058,58 @@ describe('FinishScreen pull request failure with unpushed commits', () => {
       createPullRequest: false,
       deleteBranch: true,
     });
+  });
+
+  it('Push runs in main with the project token, shows a failure, and re-checks after a good push', async () => {
+    let n = 0;
+    const { calls } = installFakeApi({
+      ...available,
+      'tasks:finishChecks': () => ({ ...clean, unpushed: n > 1 ? 0 : 3 }),
+      'tasks:pushBranch': () =>
+        n++ === 0
+          ? {
+              error: 'could not read Username for dev.azure.com',
+              auth: { host: 'dev.azure.com', connectionId: null, path: '/x' },
+            }
+          : { error: null },
+    });
+    render(<FinishScreen taskId="a" />);
+    await screen.findByText('3 commits not pushed');
+    await userEvent.click(screen.getByRole('button', { name: 'Push' }));
+    expect(
+      await screen.findByText(/could not read Username for dev.azure.com/),
+    ).toBeInTheDocument();
+    expect(calls.some((c) => c.channel === 'terminals:open')).toBe(false);
+    await userEvent.click(screen.getByRole('button', { name: 'Push' }));
+    expect(await screen.findByText('Nothing to push')).toBeInTheDocument();
+    expect(calls.filter((c) => c.channel === 'tasks:pushBranch')).toHaveLength(
+      2,
+    );
+  });
+
+  it('Push offers Push anyway when main refused it for a stored secret, and sends the confirmation', async () => {
+    let n = 0;
+    const { calls } = installFakeApi({
+      ...available,
+      'tasks:finishChecks': () => ({ ...clean, unpushed: n > 1 ? 0 : 3 }),
+      'tasks:pushBranch': () =>
+        n++ === 0
+          ? { error: 'A stored secret appears; not pushed', leak: 'found' }
+          : { error: null },
+    });
+    render(<FinishScreen taskId="a" />);
+    await screen.findByText('3 commits not pushed');
+    await userEvent.click(screen.getByRole('button', { name: 'Push' }));
+    await userEvent.click(
+      await screen.findByLabelText(
+        "A stored secret appears in this branch's changes. Push anyway?",
+      ),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Push' }));
+    expect(await screen.findByText('Nothing to push')).toBeInTheDocument();
+    const pushes = calls.filter((c) => c.channel === 'tasks:pushBranch');
+    expect(pushes[0].args[2]).toBeUndefined();
+    expect(pushes[1].args[2]).toBe(true);
   });
 
   it('Finish without PR finishes directly when the push went through', async () => {

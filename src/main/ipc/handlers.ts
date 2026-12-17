@@ -56,7 +56,12 @@ import type {
   WhatsNew,
   GithubAuth,
 } from '../../shared/ipc';
-import { claudeContext, renderTaskMd, taskSlug } from '../../shared/naming';
+import {
+  claudeContext,
+  renderTaskMd,
+  taskSlug,
+  withItemState,
+} from '../../shared/naming';
 import {
   BRAIN_AGENT,
   brainAgentDescription,
@@ -99,6 +104,7 @@ import type {
 } from '../../shared/types';
 import { EnvironmentSchema } from '../../shared/types';
 import { appliedStartSettings, startOf } from '../../shared/startSettings';
+import type { StartSettings } from '../../shared/types';
 import {
   buildSetupSummary,
   setupAgents,
@@ -2395,6 +2401,8 @@ export function createHandlers(s: Services): Handlers {
 
   /** The work item for task.md; undefined when there is none or Azure DevOps does not answer in time, so setup goes on. */
   const WORK_ITEM_DETAILS_TIMEOUT_MS = 8_000;
+  /** The whole read behind the setup step's label (item and states); past it the step keeps its old wording. */
+  const START_LABEL_TIMEOUT_MS = 3_000;
   const workItemDetails = async (
     task: Task,
     repo: Repo,
@@ -2621,6 +2629,47 @@ export function createHandlers(s: Services): Handlers {
     };
   };
 
+  /** What the work item step will do, by the rule Start uses; undefined when the item or its states are not known. */
+  const startUpdateDetail = async (
+    task: Task,
+    repo: Repo,
+    startSettings: StartSettings,
+  ): Promise<string | undefined> => {
+    const connectionId = taskConnectionId(task, [repo]);
+    if (!task.workItem || !connectionId) return undefined;
+    if (!startSettings.moveToInProgress && !startSettings.assignToMe)
+      return undefined;
+    try {
+      const connection = s.connections.get(connectionId);
+      const client = s.trackers.tracker(connection.id);
+      const user = connection.userUniqueName;
+      if (startSettings.assignToMe && !user) return undefined;
+      // One budget for the whole read: a slow tracker never holds Start up for a label.
+      return await withTimeout(
+        (async () => {
+          const current = await client.items.forStart(
+            itemKeyOf(task, connection),
+          );
+          const states = await client.items.typeStates(
+            connection.project,
+            current.type,
+          );
+          return planStartUpdate(
+            current,
+            states,
+            startSettings,
+            user,
+            connection.provider,
+          ).detail;
+        })(),
+        START_LABEL_TIMEOUT_MS,
+        () => undefined,
+      );
+    } catch {
+      return undefined;
+    }
+  };
+
   const buildPlan = async (task: Task): Promise<SetupPlan> => {
     if (task.repoId === null) return noRepoPlan(task);
     const repo = s.repos.get(task.repoId);
@@ -2633,6 +2682,20 @@ export function createHandlers(s: Services): Handlers {
     const hasApm =
       config.apm !== false &&
       (await pathExists(path.join(repo.path, 'apm.yml')));
+    const repoPaths = Object.fromEntries(
+      taskWorkspaces(task).flatMap((w) => {
+        try {
+          return [[w.repoId, s.repos.get(w.repoId).path]];
+        } catch {
+          return [];
+        }
+      }),
+    );
+    const updateDetail = reopening
+      ? undefined
+      : await startUpdateDetail(task, repo, startSettings);
+    const taskMdOf = (d: ItemDetails | undefined = details) =>
+      renderTaskMd(task, repoPaths, d);
     return {
       taskId: task.id,
       repoId: repo.id,
@@ -2651,21 +2714,12 @@ export function createHandlers(s: Services): Handlers {
           ? apmTargetsOfList(config.apm, apmTargetsFor(defs))
           : await apmTargetsInApmYml(repo.path, apmTargetsFor(defs))
         : [],
-      taskMd: renderTaskMd(
-        task,
-        Object.fromEntries(
-          taskWorkspaces(task).flatMap((w) => {
-            try {
-              return [[w.repoId, s.repos.get(w.repoId).path]];
-            } catch {
-              return [];
-            }
-          }),
-        ),
-        details,
-      ),
+      taskMd: taskMdOf(),
+      taskMdMovedTo: (state) =>
+        taskMdOf(details && withItemState(details, state)),
       startTerminalsLabel:
         defs.length > 0 ? defs.map((d) => d.label).join(', ') : null,
+      ...(updateDetail ? { updateDetail } : {}),
       // A reopened task leaves its work item alone.
       updateWorkItem:
         !reopening &&
@@ -2813,7 +2867,11 @@ export function createHandlers(s: Services): Handlers {
               moved: Boolean(plan.state),
               assigned: Boolean(plan.assignTo),
             });
-            return { detail: plan.detail, warn: false };
+            return {
+              detail: plan.detail,
+              warn: false,
+              ...(plan.state ? { state: plan.state } : {}),
+            };
           } catch (e) {
             tel.event('workitem.startUpdated', { failed: true });
             throw e;
@@ -4329,6 +4387,7 @@ export function createHandlers(s: Services): Handlers {
           tabs: setupTabLabels(input, s.platform.shellLabel),
           agents: setupAgents(input),
           workItem: input.workItem,
+          current: input.workItemNow ?? null,
           ...startOf(repo, s.connections.find(repo.connectionId)),
           types: repo.connectionId
             ? (typesKnown.get(repo.connectionId) ?? null)
@@ -4499,6 +4558,24 @@ export function createHandlers(s: Services): Handlers {
         runningTerminals: s.terminals.runningCount(taskId),
         workspaces: checks,
       };
+    },
+    'tasks:pushBranch': async (taskId, workspaceId, confirmLeak) => {
+      const task = taskById(taskId);
+      const w = taskWorkspaces(task).find(
+        (x) => x.id === (workspaceId ?? HOME_ID),
+      );
+      if (!w) throw new Error('This repo is not part of the task');
+      try {
+        // The same push as the pull request path: the project's token goes to git through its environment.
+        await pushIfNeeded(task, w, null, confirmLeak === true);
+        return { error: null };
+      } catch (e) {
+        return {
+          error: errorMessage(e),
+          ...(e instanceof LeakError ? { leak: e.kind } : {}),
+          ...(e instanceof GitAuthError ? { auth: e.hint } : {}),
+        };
+      }
     },
     'tasks:finishResults': async (taskId) => finishResults.get(taskId) ?? null,
     'tasks:retryCleanup': async (taskId) => {

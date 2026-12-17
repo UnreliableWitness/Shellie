@@ -129,7 +129,10 @@ function WeekColumns({
   const blocks = useMemo(() => dayBlocks(rows, !asWorked), [rows, asWorked]);
   const slots = useMemo(() => taskSlots(rows), [rows]);
   const byId = useMemo(() => new Map(rows.map((r) => [r.taskId, r])), [rows]);
-  const scale = scaleHours(dayTotals);
+  // The scale takes what is drawn: booked-only time too, which the measured day totals leave out.
+  const scale = scaleHours(
+    blocks.map((day) => day.reduce((n, b) => n + b.seconds, 0)),
+  );
   // The height the page has for the columns: its own, less its padding and what the chart draws around them.
   const chartRef = useRef<HTMLElement>(null);
   const axisRef = useRef<HTMLDivElement>(null);
@@ -187,7 +190,11 @@ function WeekColumns({
                 className={dayTotals[i] ? 'week-day-total mono' : 'muted'}
                 title={dayTotals[i] ? hmm(dayTotals[i]) : undefined}
               >
-                {dayTotals[i] ? quarters(dayTotals[i]) : 'none'}
+                {dayTotals[i]
+                  ? quarters(dayTotals[i])
+                  : blocks[i].length
+                    ? 'booked'
+                    : 'none'}
               </span>
             </div>
           ))}
@@ -198,13 +205,14 @@ function WeekColumns({
             aria-hidden="true"
             style={{ height: scale * hourPx }}
           >
-            {Array.from({ length: scale + 1 }, (_, h) => (
+            {/* 0 at the bottom, where the cards stand; the top value first. */}
+            {Array.from({ length: scale + 1 }, (_, i) => scale - i).map((h) => (
               <span
                 key={h}
                 className={h === 8 ? 'is-day' : undefined}
-                style={{ top: h * hourPx }}
+                style={{ top: (scale - h) * hourPx }}
               >
-                {h === 0 ? '0 h' : h}
+                {h} h
               </span>
             ))}
           </div>
@@ -219,7 +227,11 @@ function WeekColumns({
                 key={day}
                 role="group"
                 aria-label={`${day} ${dateOf(weekStart, i).getDate()}, ${
-                  dayTotals[i] ? `${plural(total, 'hour')}` : 'no time'
+                  dayTotals[i]
+                    ? `${plural(total, 'hour')}`
+                    : blocks[i].length
+                      ? 'booked time only'
+                      : 'no time'
                 }`}
                 className="week-col"
                 style={
@@ -254,16 +266,18 @@ function WeekColumns({
                           ),
                         } as CSSProperties
                       }
+                      data-booked={b.booked ? 'true' : undefined}
                       aria-label={`${name}, ${day}, ${
                         worked
                           ? `${plural(worked, 'hour')}`
                           : `${plural(minutes, 'minute')}`
-                      }. Copy to the clipboard`}
-                      title={`${name}\n${day}: ${hmm(b.seconds)}\nClick to copy`}
+                      }${b.booked ? ' booked' : ''}. Copy to the clipboard`}
+                      title={`${name}\n${day}: ${hmm(b.seconds)}${b.booked ? ' booked at Finish' : ''}\nClick to copy`}
                       onClick={() => copy(name)}
                     >
                       <span className="week-card-hours mono">
                         {worked ? `${worked} h` : `${minutes} min`}
+                        {b.booked ? ' booked' : ''}
                       </span>
                       <span className="week-card-title">
                         <TaskName row={row} />
@@ -606,7 +620,9 @@ export function WeekScreen() {
               Time in Shellie and agent time, overlap counted once, in hours
               rounded to the quarter, each number on its own, so rounded numbers
               need not add up. Hover a card or a number for the exact time;
-              click a card to copy its task.
+              click a card to copy its task. A lighter, striped card is time you
+              booked at Finish for a task with no measured time this week; it
+              stands in the day it was booked.
             </p>
           </>
         )}

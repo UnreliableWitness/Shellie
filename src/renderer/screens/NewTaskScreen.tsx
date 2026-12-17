@@ -93,6 +93,9 @@ export function NewTaskScreen({
   const [picked, setPicked] = useState<WorkItemRef | null>(
     initial.workItem ?? null,
   );
+  // The picked item's state and assignee as the list showed them; unknown for an item given at the start.
+  const [pickedNow, setPickedNow] =
+    useState<CreateTaskInput['workItemNow']>(null);
   useEscape(back);
   const [config, setConfig] = useState<{
     config: ShellieConfig;
@@ -303,6 +306,7 @@ export function NewTaskScreen({
             openOpencode,
           }),
           workItem: summaryWorkItem,
+          current: mode === 'pick' ? pickedNow : null,
           ...startOf(repo, connectionOf(repo.id)),
           types: typeMeta ? [typeMeta] : null,
           editor: editorPrefs,
@@ -410,6 +414,7 @@ export function NewTaskScreen({
       name: mode === 'blank' ? name : '',
       workItem:
         mode === 'blank' ? null : workItem && workItem.id ? workItem : null,
+      ...(mode === 'pick' && pickedNow ? { workItemNow: pickedNow } : {}),
       branch,
       copy,
       commands: chosenCommands,
@@ -457,8 +462,9 @@ export function NewTaskScreen({
               connectionId={connection.id}
               selectedId={picked?.id ?? null}
               selectedProject={picked?.project ?? null}
-              onPick={(item, issueRepo) => {
+              onPick={(item, issueRepo, now) => {
                 setPicked(item);
+                setPickedNow(now ?? null);
                 // A GitHub issue starts in its own repository; the repo picker still allows another.
                 if (issueRepo && candidates.some((r) => r.id === issueRepo))
                   setRepoId(issueRepo);

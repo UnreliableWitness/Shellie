@@ -1,5 +1,7 @@
 import { type AgentId, apmTargetsOfList } from './agents';
 import { EDITOR_LABELS, type EditorPrefs } from './editors';
+import type { TrackerProvider } from './trackers';
+import { planStartUpdate } from './workItemStart';
 import type {
   SetupSummary,
   ShellieConfig,
@@ -83,6 +85,10 @@ export function buildSetupSummary(args: {
   /** The harnesses of those tabs (`setupAgents`): a chosen apm list shows only these, as setup installs. */
   agents: string[];
   workItem: WorkItemRef | null;
+  /** The item's state and assignee now, when known: the summary then names only what Start will really change. */
+  current?: { state: string; assignedTo: string | null } | null;
+  /** Default Azure DevOps. */
+  provider?: TrackerProvider;
   start: StartSettings;
   /** Where `start` came from (`startSettingsSource`), and the repo's project name for "from project <name>". */
   startSource: 'repo' | 'project' | 'default';
@@ -93,6 +99,24 @@ export function buildSetupSummary(args: {
   brain: string | null;
 }): SetupSummary {
   const { workItem, start } = args;
+  const states = workItem
+    ? args.types?.find((t) => t.name === workItem.type)?.states
+    : undefined;
+  // With the item and its states known, Start's own rules say what it will change.
+  const plan =
+    workItem && args.current && states
+      ? planStartUpdate(
+          {
+            type: workItem.type,
+            state: args.current.state,
+            assignedTo: args.current.assignedTo,
+          },
+          states,
+          start,
+          'me',
+          args.provider ?? 'azure-devops',
+        )
+      : null;
   const editorId =
     args.editor.repos[args.repoId]?.editor ?? args.editor.default ?? null;
   return {
@@ -108,10 +132,12 @@ export function buildSetupSummary(args: {
     run: Object.values(args.config.run),
     workItem: workItem
       ? {
-          move: start.moveToInProgress
-            ? inProgressState(workItem.type, start, args.types)
-            : null,
-          assign: start.assignToMe,
+          move: plan
+            ? plan.state
+            : start.moveToInProgress
+              ? inProgressState(workItem.type, start, args.types)
+              : null,
+          assign: plan ? Boolean(plan.assignTo) : start.assignToMe,
           source: startSourceText(args.startSource, args.project),
         }
       : null,

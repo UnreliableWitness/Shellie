@@ -133,6 +133,21 @@ describe('CostScreen', () => {
       expect(cells(rows.at(-1)!).slice(3, 5)).toEqual(['–', '–']);
     });
 
+    it('shows a row’s booked hours beside its measured ones', async () => {
+      const region = await show((q) => {
+        const rep = timed(q);
+        return {
+          ...rep,
+          rows: [
+            { ...rep.rows[0], time: time(0, 0, 0), bookedSeconds: 5400 },
+            rep.rows[1],
+          ],
+        };
+      });
+      const rows = within(region).getAllByRole('row').slice(1);
+      expect(rows[0]).toHaveTextContent('0.00 + 1.50 booked');
+    });
+
     it('shows the period’s person and agent hours in a Time tile, never added together', async () => {
       const region = await show(timed);
       expect(within(region).getByText('2.00 h person')).toBeInTheDocument();
