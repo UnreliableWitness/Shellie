@@ -19,7 +19,8 @@ const ADO_WHY =
   "Shellie reads the sprint and opens pull requests with this connection's token.";
 
 function title(c: SetupCheck): string {
-  if (isAdo(c.id)) return `Azure DevOps: ${c.detail ?? c.id.slice(4)}`;
+  if (isAdo(c.id))
+    return `${c.provider === 'github' ? 'GitHub' : 'Azure DevOps'}: ${c.detail ?? c.id.slice(4)}`;
   return SETUP_TITLES[c.id as keyof typeof SETUP_TITLES];
 }
 

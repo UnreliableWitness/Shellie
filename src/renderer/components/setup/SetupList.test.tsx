@@ -136,6 +136,11 @@ describe('setupLine', () => {
       'Azure DevOps: uw/Shellie',
       'Could not reach it',
     ],
+    [
+      { ...line('ado:g1', 'ok', false, 'acme/Board'), provider: 'github' },
+      'GitHub: acme/Board',
+      'Ready',
+    ],
   ])('%o reads %s: %s', (check, title, state) => {
     const l = setupLine(check);
     expect(l.title).toBe(title);

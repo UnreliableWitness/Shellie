@@ -22,6 +22,8 @@ export type SetupCheck = {
   state: SetupState;
   /** Version, account or connection name shown on the line; never sent as telemetry. */
   detail: string | null;
+  /** A connection's line for a GitHub project (an Azure DevOps one has none). */
+  provider?: 'github';
   needed: boolean;
 };
 

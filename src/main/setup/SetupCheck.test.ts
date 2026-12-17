@@ -106,6 +106,23 @@ describe('createSetupCheck', () => {
     });
   });
 
+  it("marks a GitHub project's line as GitHub", async () => {
+    const { svc } = setup({
+      connections: () => [
+        { id: 'c1', name: 'Org', project: 'P' },
+        { id: 'g1', name: 'acme', project: 'Board', provider: 'github' },
+      ],
+    });
+    const r = await svc.check();
+    expect(r.checks.find((c) => c.id === 'ado:c1')).not.toHaveProperty(
+      'provider',
+    );
+    expect(r.checks.find((c) => c.id === 'ado:g1')).toMatchObject({
+      detail: 'acme/Board',
+      provider: 'github',
+    });
+  });
+
   it('adds the Azure CLI line only when a brain has Azure environments, and never as needed', async () => {
     const show = 'tool az account show -o json';
     const without = setup({ azure: async () => false });

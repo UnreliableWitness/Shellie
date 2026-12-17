@@ -174,7 +174,8 @@ import {
   RepoTokenStore,
   type RepoSignInDeps,
 } from './main/brain/share/repoSignIn';
-import { GithubDeviceFlow } from './main/brain/share/githubDeviceFlow';
+import { GithubDeviceFlow } from './main/github/deviceFlow';
+import { createConnectSignIn } from './main/github/connectSignIn';
 import {
   createGithubSignIn,
   githubApi,
@@ -933,6 +934,21 @@ async function boot(): Promise<void> {
           openExternal: openLink,
           broadcast: (state) => broadcast('brain:githubSignIn', state),
           event: (n, p) => telemetry.event(n, p),
+        })
+      : undefined;
+    // Connecting a GitHub project: the same app's device flow with the project scopes; its token is held in
+    // memory until the project is saved, and never stored on its own.
+    const githubConnect = githubClientId
+      ? createConnectSignIn({
+          flow: new GithubDeviceFlow({
+            clientId: githubClientId,
+            fetch: (...a) => fetch(...a),
+            now: Date.now,
+            sleep,
+          }),
+          login: (token) => githubCalls.login(token),
+          openExternal: openLink,
+          broadcast: (state) => broadcast('github:connect:state', state),
         })
       : undefined;
     const repoSignIn: RepoSignInDeps = {
@@ -1960,6 +1976,7 @@ async function boot(): Promise<void> {
       connections,
       secrets,
       trackers,
+      githubConnect,
       telemetry,
       rememberSensitive: (values) => {
         for (const v of values) learned.add(v);

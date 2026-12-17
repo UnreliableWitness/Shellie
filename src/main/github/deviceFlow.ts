@@ -2,7 +2,7 @@
  * GitHub's device flow: Shellie asks a short code, the person types it on a GitHub page in their browser, and
  * Shellie polls until GitHub hands over a token. No client secret, no window of our own, no redirect.
  */
-import { errorMessage } from '../../../shared/errors';
+import { errorMessage } from '../../shared/errors';
 
 const CODE_URL = 'https://github.com/login/device/code';
 const TOKEN_URL = 'https://github.com/login/oauth/access_token';
@@ -51,9 +51,9 @@ export class GithubDeviceFlow {
 
   /**
    * Asks a code; resolves once GitHub gave one. `finished` settles with the token or with how it ended; it never
-   * rejects. A flow still running is cancelled.
+   * rejects. A flow still running is cancelled. `scope`: GitHub's scopes, space separated.
    */
-  async start(): Promise<{
+  async start(scope: string): Promise<{
     userCode: string;
     verificationUri: string;
     finished: Promise<FlowEnd>;
@@ -65,7 +65,7 @@ export class GithubDeviceFlow {
     try {
       code = await this.post(CODE_URL, {
         client_id: this.d.clientId,
-        scope: 'repo',
+        scope,
       });
     } catch (e) {
       throw new Error(`Can't reach GitHub: ${errorMessage(e)}`);

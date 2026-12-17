@@ -86,6 +86,7 @@ import type {
   AgentCommands,
   Connection,
   ConnectionInput,
+  GithubBoard,
   ConnectionPatch,
   CreateTaskInput,
   DiscardChecks,
@@ -157,6 +158,24 @@ import type {
 export type RestartOptions = { withoutProjectConfig?: boolean };
 
 /** Request/response channels. `args` is the tuple the renderer passes; `result` is what main resolves. */
+/**
+ * The token a GitHub connect call uses: the device flow's (held in main), one the person typed, or a saved
+ * connection's.
+ */
+export type GithubAuth =
+  | { signIn: true }
+  | { pat: string }
+  | { connectionId: string };
+
+export type GithubOwner = { login: string; kind: 'organization' | 'user' };
+
+/** How the connect screen's sign-in stands. Never carries the token. */
+export type GithubConnectState = {
+  state: 'idle' | 'waiting' | 'signed-in' | 'expired' | 'denied' | 'failed';
+  login: string | null;
+  message: string | null;
+};
+
 export type Channels = {
   'repos:list': { args: []; result: Repo[] };
   /** What Shellie finds in a folder and the `.shellie.yml` it would write; throws when it is not a git repository. */
@@ -286,6 +305,48 @@ export type Channels = {
       },
     ];
     result: Connection[];
+  };
+  /**
+   * Connecting a GitHub project. `start` asks GitHub a code for the device flow (scopes repo, project, workflow)
+   * and opens nothing; how it goes arrives as `github:connect:state` events. The token stays in main.
+   */
+  'github:connect:start': {
+    args: [];
+    result: { userCode: string; verificationUri: string };
+  };
+  /** Stops the sign-in and drops its token. */
+  'github:connect:cancel': { args: []; result: void };
+  /** Opens GitHub's device page (https://github.com/login/device). */
+  'github:connect:openPage': { args: []; result: void };
+  /** Who the token is, the owners it can connect (the user first) and the scopes it lacks. */
+  'github:connect:probe': {
+    args: [auth: GithubAuth];
+    result: {
+      login: string;
+      owners: GithubOwner[];
+      missingScopes: string[];
+    };
+  };
+  /** The owner's open boards; `note` says why there are none GitHub would show (single sign-on, a refusal). */
+  'github:connect:boards': {
+    args: [auth: GithubAuth, owner: string];
+    result: { boards: GithubBoard[]; note: string | null };
+  };
+  /**
+   * Checks the token and saves the project. With `connectionId` the stored token is kept (changing the board);
+   * a new token for an owner and board already connected replaces that connection's (Update token).
+   */
+  'github:connect:save': {
+    args: [
+      input: {
+        auth: GithubAuth;
+        owner: string;
+        ownerKind: 'organization' | 'user';
+        board: GithubBoard | null;
+        workItemOnStart: StartSettings;
+      },
+    ];
+    result: Connection;
   };
   'repos:setConnection': {
     args: [repoId: string, connectionId: string | null];
@@ -1488,6 +1549,7 @@ export type Events = {
   'tasks:changed': TaskView[];
   'repos:changed': Repo[];
   'connections:changed': Connection[];
+  'github:connect:state': GithubConnectState;
   /** The setup check ran or one line was probed again. */
   'setup:changed': SetupReport;
   /** The fix runner started a step, or a step ended. */

@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
+import { fakeGithub } from '../test-helpers/fakeGithub';
 import { NoopTelemetry } from '../telemetry/AppInsightsClient';
 import { TimeStore } from '../time/TimeStore';
 import { telemetryEnv } from '../usage/telemetryEnv';
@@ -1135,5 +1136,222 @@ describe('handlers: Finish with a pull request on GitHub', () => {
       { place: 'web', name: 'web' },
       expect.objectContaining({ source: t.branch, item: null }),
     );
+  });
+});
+
+describe('handlers: connecting a GitHub project', () => {
+  const BOARD = {
+    number: 3,
+    id: 'PVT_3',
+    title: 'Shellie Test',
+    statusFieldId: 'F_status',
+    iterationFieldId: 'F_sprint',
+  };
+  const START = {
+    moveToInProgress: true,
+    assignToMe: true,
+    stateOverrides: {},
+  };
+  /** A GitHub that knows anna-x, the organization acme and its board 3. */
+  const github = () =>
+    fakeGithub(
+      {
+        'GET /user': { body: { login: 'anna-x', name: 'Anna' } },
+        'GET /users/acme': { body: { login: 'acme' } },
+        'GET /user/orgs': { body: [{ login: 'acme' }] },
+      },
+      () => ({
+        body: { data: { organization: { projectV2: { id: 'PVT_3' } } } },
+      }),
+    );
+  async function setup(signInToken: string | null = null) {
+    const gh = github();
+    const tel = telemetryEvents();
+    const forget = vi.fn();
+    const hx = await harness(fakeCrypto(), {
+      githubFetch: gh.fetch,
+      telemetry: tel.telemetry,
+      githubConnect: {
+        start: vi.fn(),
+        cancel: vi.fn(),
+        openPage: vi.fn(),
+        token: () => signInToken,
+        forget,
+      },
+    });
+    // Calls through a saved connection's tracker go to the same stand-in GitHub.
+    const h = createHandlers({
+      ...hx.services,
+      trackers: new TrackerRegistry(hx.connections, gh.fetch, async () => []),
+    });
+    return { hx, h, gh, tel, forget };
+  }
+
+  it('saves the owner and board with the sign-in token, sets the status and lets the token go', async () => {
+    const t = await setup('gho_signed');
+    await t.hx.settings.update((cur) => ({
+      ...cur,
+      onboarding: { ...cur.onboarding, tracker: 'none' },
+    }));
+    const c = await t.h['github:connect:save']({
+      auth: { signIn: true },
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: BOARD,
+      workItemOnStart: START,
+    });
+    expect(c).toMatchObject({
+      provider: 'github',
+      name: 'acme',
+      organizationUrl: 'https://github.com/acme',
+      project: 'Shellie Test',
+      status: 'ok',
+      user: 'Anna',
+      userUniqueName: 'anna-x',
+      github: { owner: 'acme', ownerKind: 'organization', board: BOARD },
+    });
+    expect(await t.hx.connections.token(c.id)).toBe('gho_signed');
+    expect(t.gh.calls.every((x) => x.auth === 'Bearer gho_signed')).toBe(true);
+    expect(t.forget).toHaveBeenCalled();
+    expect(t.hx.broadcasts.some((b) => b.event === 'connections:changed')).toBe(
+      true,
+    );
+    expect(t.tel.named('connection.saved')).toEqual([
+      [
+        'connection.saved',
+        { connections: 1, provider: 'github', way: 'sign-in' },
+        undefined,
+      ],
+    ]);
+    expect(t.hx.settings.get().onboarding.tracker).toBeNull();
+    expect(JSON.stringify(t.hx.broadcasts)).not.toContain('gho_signed');
+  });
+
+  it('refuses without a sign-in and saves nothing', async () => {
+    const t = await setup(null);
+    await expect(
+      t.h['github:connect:save']({
+        auth: { signIn: true },
+        owner: 'acme',
+        ownerKind: 'organization',
+        board: null,
+        workItemOnStart: START,
+      }),
+    ).rejects.toThrow('Sign in with GitHub first.');
+    expect(t.hx.connections.list()).toEqual([]);
+  });
+
+  it('does not save a token GitHub rejects', async () => {
+    const t = await setup();
+    const bad = fakeGithub({ 'GET /user': { status: 401, body: {} } });
+    const h = createHandlers({ ...t.hx.services, githubFetch: bad.fetch });
+    await expect(
+      h['github:connect:save']({
+        auth: { pat: 'ghp_bad' },
+        owner: 'acme',
+        ownerKind: 'organization',
+        board: null,
+        workItemOnStart: START,
+      }),
+    ).rejects.toThrow(/rejected the token/);
+    expect(t.hx.connections.list()).toEqual([]);
+  });
+
+  it('keeps the stored token when the board changes, and replaces it on Update token', async () => {
+    const t = await setup();
+    const first = await t.h['github:connect:save']({
+      auth: { pat: ' ghp_first ' },
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: null,
+      workItemOnStart: START,
+    });
+    expect(first.project).toBe('acme');
+    expect(t.tel.named('connection.saved').at(-1)?.[1]).toMatchObject({
+      way: 'token',
+    });
+    const moved = await t.h['github:connect:save']({
+      auth: { connectionId: first.id },
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: BOARD,
+      workItemOnStart: START,
+    });
+    expect(moved.id).toBe(first.id);
+    expect(moved.github?.board).toEqual(BOARD);
+    expect(await t.hx.connections.token(first.id)).toBe('ghp_first');
+    expect(t.tel.named('connection.saved').at(-1)?.[1]).not.toHaveProperty(
+      'way',
+    );
+    const updated = await t.h['github:connect:save']({
+      auth: { pat: 'ghp_second' },
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: BOARD,
+      workItemOnStart: START,
+    });
+    expect(updated.id).toBe(first.id);
+    expect(t.hx.connections.list()).toHaveLength(1);
+    expect(await t.hx.connections.token(first.id)).toBe('ghp_second');
+    await expect(
+      t.h['github:connect:save']({
+        auth: { connectionId: first.id },
+        owner: 'globex',
+        ownerKind: 'organization',
+        board: null,
+        workItemOnStart: START,
+      }),
+    ).rejects.toThrow('A project keeps its owner.');
+  });
+
+  it('probes owners and boards with a typed token, and refuses a fine-grained one', async () => {
+    const t = await setup();
+    expect(await t.h['github:connect:probe']({ pat: 'ghp_x' })).toEqual({
+      login: 'anna-x',
+      owners: [
+        { login: 'anna-x', kind: 'user' },
+        { login: 'acme', kind: 'organization' },
+      ],
+      missingScopes: [],
+    });
+    await expect(
+      t.h['github:connect:probe']({ pat: 'github_pat_11X' }),
+    ).rejects.toThrow(/fine-grained token/);
+  });
+
+  it('verifies and probes a saved GitHub project through GitHub, not Azure DevOps', async () => {
+    const t = await setup();
+    const c = await t.h['github:connect:save']({
+      auth: { pat: 'ghp_x' },
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: BOARD,
+      workItemOnStart: START,
+    });
+    await t.hx.connections.setStatus(c.id, 'unauthorized');
+    expect(await t.h['connections:verify'](c.id)).toMatchObject({
+      status: 'ok',
+      user: 'Anna',
+    });
+    expect(
+      await t.h['connections:probe']({
+        organizationUrl: 'ignored',
+        connectionId: c.id,
+      }),
+    ).toEqual({
+      user: 'Anna',
+      uniqueName: 'anna-x',
+      projects: [],
+      canListProjects: false,
+    });
+    await expect(
+      t.h['connections:saveMany']({
+        organizationUrl: 'https://github.com/acme',
+        pat: 'ghp_x',
+        projects: ['web'],
+        workItemOnStart: START,
+        provider: 'github',
+      }),
+    ).rejects.toThrow('Choose the GitHub owner');
   });
 });
