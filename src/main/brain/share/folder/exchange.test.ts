@@ -43,8 +43,12 @@ const info = {
 const head = async (dir: string) =>
   (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
 
+/** A page's text; git for Windows checks pages out with its own line endings, which is as good. */
 const read = (b: FolderBrain, rel: string) =>
-  fs.readFile(path.join(b.dir, rel), 'utf8').catch(() => null);
+  fs.readFile(path.join(b.dir, rel), 'utf8').then(
+    (text) => text.replaceAll('\r\n', '\n'),
+    () => null,
+  );
 
 const write = async (b: FolderBrain, rel: string, text: string) => {
   await fs.mkdir(path.dirname(path.join(b.dir, rel)), { recursive: true });

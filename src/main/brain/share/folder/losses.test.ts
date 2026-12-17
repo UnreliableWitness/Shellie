@@ -172,7 +172,8 @@ describe('openLosses, reading little', () => {
       'bob',
       T0 + 11,
       'Brain: ingest sources/x.md',
-      'x'.repeat(300_000),
+      // a Windows command line holds 32k characters
+      'x'.repeat(20_000),
     );
     await commit('merge', T0 + 20, MERGE_MESSAGE, `Lost: ${j} wiki/a.md`);
     const r = recording();
