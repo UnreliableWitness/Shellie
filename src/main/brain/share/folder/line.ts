@@ -10,30 +10,13 @@ import path from 'node:path';
 import { removeTree } from '../../../fsRetry';
 import { forgetPages } from '../../pages';
 import { GitError } from '../../../services/GitClient';
-import { headOf, type GitRun } from '../gitUtil';
+import { headOf, lines, READ_FLAGS, type GitRun } from '../gitUtil';
 import { mergeServer } from '../merge';
 import { headsOf, type FolderBrain } from './changeFiles';
 import { LINE_MERGER } from './layout';
 
 /** The folder under `b.work` with the merge worktrees and the empty files git is pointed at; cleared every time. */
 const LINE_DIR = 'line';
-
-const MERGER = LINE_MERGER;
-
-/** For reading the history the same way everywhere: no signature lines in `log`, no replaced or grafted commits. */
-const READ_FLAGS = [
-  '--no-replace-objects',
-  '-c',
-  'log.showSignature=false',
-  '-c',
-  'i18n.logOutputEncoding=UTF-8',
-];
-
-const lines = (text: string): string[] =>
-  text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
 
 /** A head's weight in the fixed rule. */
 type Weight = {
@@ -203,11 +186,11 @@ function lineGit(git: GitRun, s: Scratch, at: number): GitRun {
     GIT_NO_REPLACE_OBJECTS: '1',
     // a file that is never there: no grafts from the brain's .git/info
     GIT_GRAFT_FILE: path.join(s.root, 'no-grafts'),
-    GIT_AUTHOR_NAME: MERGER.name,
-    GIT_AUTHOR_EMAIL: MERGER.email,
+    GIT_AUTHOR_NAME: LINE_MERGER.name,
+    GIT_AUTHOR_EMAIL: LINE_MERGER.email,
     GIT_AUTHOR_DATE: date,
-    GIT_COMMITTER_NAME: MERGER.name,
-    GIT_COMMITTER_EMAIL: MERGER.email,
+    GIT_COMMITTER_NAME: LINE_MERGER.name,
+    GIT_COMMITTER_EMAIL: LINE_MERGER.email,
     GIT_COMMITTER_DATE: date,
     GIT_MERGE_AUTOEDIT: 'no',
     LC_ALL: 'C',

@@ -202,7 +202,11 @@ async function look(b: FolderBrain, from: string, to: string): Promise<Look> {
   // literal: a name with * or ? is a name; icase as git compares names in this repo
   const magic = caseless ? ':(literal,icase)' : ':(literal)';
   const local: { ignored: boolean; path: string }[] = [];
-  for (const batch of batches([...specs], STATUS_BATCH)) {
+  // the magic counts in a batch's length: it is on the command line too
+  for (const batch of batches(
+    [...specs].map((p) => `${magic}${p}`),
+    STATUS_BATCH,
+  )) {
     // with --untracked-files=all, each ignored file is listed on its own, never its folder
     const out = await b.git.run(b.dir, [
       '--no-optional-locks',
@@ -213,7 +217,7 @@ async function look(b: FolderBrain, from: string, to: string): Promise<Look> {
       '--untracked-files=all',
       '--ignored=traditional',
       '--',
-      ...batch.map((p) => `${magic}${p}`),
+      ...batch,
     ]);
     for (const e of nulSplit(out))
       local.push({
@@ -373,14 +377,11 @@ async function undoHalfMove(
     } else if (await sameAsLine(b, rel, line))
       (status === 'A' ? added : back).push(rel);
   }
-  for (const batch of batches(back, STATUS_BATCH))
-    await b.git.run(b.dir, [
-      'checkout',
-      '-q',
-      from,
-      '--',
-      ...batch.map((p) => `:(literal)${p}`),
-    ]);
+  for (const batch of batches(
+    back.map((p) => `:(literal)${p}`),
+    STATUS_BATCH,
+  ))
+    await b.git.run(b.dir, ['checkout', '-q', from, '--', ...batch]);
   for (const rel of added) {
     await fs.rm(path.join(b.dir, rel), { force: true });
     // the folders git made for it, while empty
@@ -447,8 +448,9 @@ async function move(
   }
   // what does not add up is never reset: HEAD on the line is a move, anything else an error
   if ((await headOf(b.git, b.dir)) === line) return 'moved';
+  // a commit made right after the reset is a person's: kept as it is, and sent by the next sync
   throw new Error(
-    'After the move the brain is not where the sync put it: nothing was undone.',
+    'The brain changed while the sync moved it. Nothing was undone: the next sync goes on from there.',
   );
 }
 
@@ -642,17 +644,17 @@ export async function startFolder(
     };
     await setHeads([]);
     await writeRecord(b.git, b.dir, emptyRecord());
+    const marker: SharedFolderInfo = { format: 1, ...info, root };
     try {
       for (const [k, v] of START_CONFIG)
         await b.git.run(b.dir, ['config', '--local', k, v]);
       await writeWhole(fb, root);
+      await writeMarker(b.folder, marker);
     } catch (e) {
       await setHeads(old.heads);
       await writeRecord(b.git, b.dir, old.record);
       throw e;
     }
-    const marker: SharedFolderInfo = { format: 1, ...info, root };
-    await writeMarker(b.folder, marker);
     return marker;
   });
 }
@@ -678,12 +680,7 @@ const START_CONFIG: [string, string][] = [
  */
 const JOIN_CONFIG: [string, string][] = [
   ['core.autocrlf', 'false'],
-  ['core.longpaths', 'true'],
-  ['core.symlinks', 'false'],
-  ['core.protectNTFS', 'true'],
-  ['core.protectHFS', 'true'],
-  ['fetch.fsckObjects', 'true'],
-  ['transfer.fsckObjects', 'true'],
+  ...START_CONFIG,
 ];
 
 /**

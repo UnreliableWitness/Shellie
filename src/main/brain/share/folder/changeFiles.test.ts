@@ -222,6 +222,40 @@ describe('change files', () => {
     expect(await headsOf(c)).toEqual([await head(a.dir)]);
   });
 
+  it('a file inside a starting point read before costs no git call of its own', async () => {
+    const a = await brain('a');
+    const early: ChangeFile[] = [];
+    for (const n of [1, 2, 3]) {
+      await commit(a.dir, `wiki/${n}.md`, String(n));
+      early.push(await writeChangeFile(a, await head(a.dir)));
+    }
+    // one commit more, so the starting point's own name names none of the three
+    await commit(a.dir, 'wiki/4.md', '4');
+    await writeChangeFile(a, await head(a.dir), { whole: true });
+    const dir = path.join(tmp, 'c');
+    await initRepo(dir);
+    const calls: string[][] = [];
+    const c: FolderBrain = {
+      git: {
+        run: (cwd, args, o) => {
+          calls.push(args);
+          return git.run(cwd, args, o);
+        },
+      },
+      dir,
+      folder: shared,
+      work: path.join(tmp, 'c-work'),
+      installDir: 'c-000000',
+      root,
+    };
+    const got = await readChangeFiles(c, { now });
+    expect(got.read.map((f) => f.seq).sort()).toEqual([1, 2, 3, 4]);
+    const named = calls.filter((args) =>
+      args.some((x) => early.some((f) => x.includes(f.tip))),
+    );
+    expect(named).toEqual([]);
+  });
+
   it('numbers go on from the folder after a restore', async () => {
     const a = await brain('a');
     for (const n of [1, 2]) {
@@ -356,6 +390,50 @@ describe('change files', () => {
     expect(heads[0].startsWith(f1.tip)).toBe(true);
     expect((await readRecord(git, b.dir)).read).toEqual([f1.rel]);
     expect((await readChangeFiles(b, { now })).read).toEqual([f2]);
+  });
+
+  it("git reads a file in git's own words: what it says is matched in English", async () => {
+    const a = await brain('a');
+    const b = await brain('b');
+    await commit(a.dir, 'wiki/1.md', '1');
+    await writeChangeFile(a, await head(a.dir));
+    const envs: (Record<string, string> | undefined)[] = [];
+    const watched: FolderBrain = {
+      ...b,
+      git: {
+        run: (cwd, args, o) => {
+          if (args.includes('fetch')) envs.push(o?.env);
+          return git.run(cwd, args, o);
+        },
+      },
+    };
+    await readChangeFiles(watched, { now });
+    expect(envs).toHaveLength(1);
+    expect(envs[0]).toMatchObject({ LC_ALL: 'C' });
+  });
+
+  it('leaves no temporary file in the shared folder when the file cannot be placed', async () => {
+    const a = await brain('a');
+    await commit(a.dir, 'wiki/1.md', '1');
+    const own = path.join(shared, CHANGES_DIR, a.installDir);
+    const full = Object.assign(new Error('no room'), { code: 'ENOSPC' });
+    // the volume is full once the copy is in the folder: neither a link nor an exclusive copy can be made
+    const realCopy = fs.copyFile;
+    const link = vi.spyOn(fs, 'link').mockRejectedValue(full);
+    const copy = vi
+      .spyOn(fs, 'copyFile')
+      .mockImplementation((from, to, mode) =>
+        mode ? Promise.reject(full) : realCopy(from, to),
+      );
+    try {
+      await expect(writeChangeFile(a, await head(a.dir))).rejects.toThrow(
+        'no room',
+      );
+    } finally {
+      link.mockRestore();
+      copy.mockRestore();
+    }
+    expect(await fs.readdir(own)).toEqual([]);
   });
 
   it('git missing rejects instead of waiting', async () => {

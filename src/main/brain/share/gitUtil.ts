@@ -11,6 +11,22 @@ export type GitRun = Pick<GitClient, 'run'>;
 /** The server's branch, as fetched into a shared brain's folder. */
 export const SERVER = 'origin/main';
 
+/** The lines of git's output, trimmed, empty ones left out. */
+export const lines = (text: string): string[] =>
+  text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+/** For reading the history the same way everywhere: no replaced objects, no signature lines, UTF-8 out. */
+export const READ_FLAGS = [
+  '--no-replace-objects',
+  '-c',
+  'log.showSignature=false',
+  '-c',
+  'i18n.logOutputEncoding=UTF-8',
+];
+
 /** Whether a git command exits cleanly (a check such as `merge-base --is-ancestor`). */
 export const succeeds = (
   git: GitRun,

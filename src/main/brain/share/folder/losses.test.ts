@@ -189,6 +189,18 @@ describe('openLosses, reading little', () => {
     }
   });
 
+  it('names the line once, and reads the merges two thousand at a time', async () => {
+    const j = await job(10);
+    await commit('merge', T0 + 20, MERGE_MESSAGE, `Lost: ${j} wiki/a.md`);
+    const r = recording();
+    expect(await openLosses(r.run, dir, 'HEAD')).toHaveLength(1);
+    expect(r.calls.filter((a) => a.some((x) => x.includes('HEAD')))).toEqual([
+      ['rev-parse', '--verify', 'HEAD^{commit}'],
+    ]);
+    const pages = r.calls.filter((a) => a.some((x) => x.includes('%b')));
+    expect(pages.every((a) => a.includes('--max-count=2000'))).toBe(true);
+  });
+
   it('gives the same losses when the merges come in several pages', async () => {
     const jobs: string[] = [];
     for (let i = 0; i < 5; i++) {
@@ -238,14 +250,16 @@ describe('openLosses, reading little', () => {
       T0 + 10,
       'Brain: capture sources/notes/same.md',
     );
+    // the higher id named first, so git's own order cannot pass for the rule
+    const [low, high] = [a, b].sort();
     await commit(
       'merge',
       T0 + 20,
       MERGE_MESSAGE,
-      `Lost: ${a} wiki/a.md\nLost: ${b} wiki/b.md`,
+      `Lost: ${high} wiki/high.md\nLost: ${low} wiki/low.md`,
     );
     const got = (await openLosses(git, dir, 'HEAD')).map((l) => l.commit);
-    expect(got).toEqual([a, b].sort());
+    expect(got).toEqual([low, high]);
   });
 
   it('ignores Redone in a merge commit and Lost in a redone commit', async () => {
@@ -272,8 +286,15 @@ describe('openLosses, reading little', () => {
       MERGE_MESSAGE,
       `Lost: ${j.slice(0, 10)} wiki/short.md\nLost: ${j} wiki/trailing \nLost:  \nLost: ${j}`,
     );
-    const [l] = await openLosses(git, dir, 'HEAD');
-    expect(l.paths).toEqual(['wiki/trailing ']);
+    const open = await openLosses(git, dir, 'HEAD');
+    expect(open).toEqual([
+      {
+        commit: j,
+        paths: ['wiki/trailing '],
+        installId: 'anna',
+        job: expect.anything(),
+      },
+    ]);
   });
 });
 

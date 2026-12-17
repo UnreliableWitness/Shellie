@@ -73,6 +73,18 @@ describe('names', () => {
   });
 });
 
+describe('numbers', () => {
+  it('reads nine digits at most, so the next number never prints as 1e+30', () => {
+    expect(parseChangeFileName('999999999-aaaaaaaaaaaa.bundle')?.seq).toBe(
+      999999999,
+    );
+    expect(parseChangeFileName('1000000000-aaaaaaaaaaaa.bundle')).toBeNull();
+    expect(
+      parseChangeFileName(`${'9'.repeat(30)}-aaaaaaaaaaaa.bundle`),
+    ).toBeNull();
+  });
+});
+
 describe('listing', () => {
   it('orders by folder then number and leaves strays out', async () => {
     await touch('zed-111111', '000002-aaaaaaaaaaaa.bundle');

@@ -68,7 +68,8 @@ export function changeFileName(
   return `${n}-${commit.slice(0, 12)}${whole ? '-all' : ''}.bundle`;
 }
 
-const NAME = /^(\d{6,})-([0-9a-f]{12})(-all)?\.bundle$/;
+// nine digits at most: a longer number's next one would print as 1e+30, a name no reader takes
+const NAME = /^(\d{6,9})-([0-9a-f]{12})(-all)?\.bundle$/;
 
 /** Null for anything that is not exactly our name (OneDrive copies, temp files, files people drop). */
 export function parseChangeFileName(

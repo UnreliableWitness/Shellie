@@ -463,30 +463,24 @@ async function resolvePage(p: string, c: Conflict): Promise<void> {
   // A scrub took a value out here: a server page that still holds it would bring it back, so ours stays.
   const scrubs = log.filter((x) => x.subject === SCRUB_MESSAGE);
   const theirs = scrubs.length ? await c.stage(3) : null;
+  // The folder's line looks for each value too, not only the span of a line that held several (the git way still
+  // does only that: a page holding one of them can win there).
   const values =
     theirs === null
-      ? []
+      ? { each: [], spans: [] }
       : await scrubbedValues(
           git,
           dir,
           scrubs.map((x) => x.id),
           p,
+          c.record,
         );
-  if (theirs !== null && values.some((v) => theirs.includes(v))) {
+  if (
+    theirs !== null &&
+    [...values.each, ...values.spans].some((v) => theirs.includes(v))
+  ) {
     await c.take('ours');
-    if (c.record)
-      await recordTheirLoss(
-        p,
-        c,
-        theirs,
-        await scrubbedValues(
-          git,
-          dir,
-          scrubs.map((x) => x.id),
-          p,
-          true,
-        ),
-      );
+    if (c.record) await recordTheirLoss(p, c, theirs, values);
     return;
   }
   await c.take('theirs');
@@ -551,7 +545,7 @@ async function recordTheirLoss(
   p: string,
   c: Conflict,
   theirs: string,
-  values: string[],
+  values: Scrubbed,
 ): Promise<void> {
   const log = await commitsOn(c, [c.theirs, '--not', 'HEAD'], p);
   if (log.some((x) => isOntologyApply(x.subject))) c.retag.push(p);
@@ -566,7 +560,8 @@ async function recordTheirLoss(
         c.git,
         c.dir,
         p,
-        redactValues(theirs, values),
+        // each value first, so the words between two of them stay; then any span still there
+        redactValues(redactValues(theirs, values.each), values.spans),
         c.now,
         'theirs',
       ),
@@ -609,7 +604,7 @@ async function keepBothSources(
 /**
  * Each value a scrub took out of one line: the new line split on REDACTED, its pieces found in order in the old line,
  * every gap between them a value (`a S b S c` → `a R b R c` gives `S` twice, where the span between the common start
- * and end gives `S b S`). Null when the pieces cannot be lined up that way.
+ * and end gives `S b S`). Null when the pieces cannot be lined up that way, or a gap is under six characters.
  */
 function gapsBetween(old: string, next: string): string[] | null {
   const pieces = next.split(REDACTED);
@@ -632,14 +627,21 @@ function gapsBetween(old: string, next: string): string[] | null {
   }
   if (end <= at) return null;
   gaps.push(old.slice(at, end));
-  return gaps;
+  // a value is six characters at least: a shorter gap means a piece also stood inside a value, so the cut is wrong
+  return gaps.every((g) => g.trim().length >= 6) ? gaps : null;
 }
+
+/**
+ * What scrubs took out of a page: `spans`, per changed line the part between the common start and end; `each`, the
+ * values of a line that held several.
+ */
+type Scrubbed = { each: string[]; spans: string[] };
 
 /**
  * The values `Brain: scrub` commits took out of `p`: per changed line, the part of the old line its REDACTED
  * replaced (the whole old line when the two cannot be lined up). Six characters at least, as the scrub asks.
- * `exact` adds each value of a line that held several (`gapsBetween`), for masking a note: the span alone can be
- * longer than any one value. Never an empty or blank value.
+ * `exact` adds each value of a line that held several (`gapsBetween`): the span alone can be longer than any one
+ * value, so a page or a note holding one of them would not be found. Never an empty or blank value.
  */
 async function scrubbedValues(
   git: GitRun,
@@ -647,8 +649,8 @@ async function scrubbedValues(
   commits: string[],
   p: string,
   exact = false,
-): Promise<string[]> {
-  const values: string[] = [];
+): Promise<Scrubbed> {
+  const values: Scrubbed = { each: [], spans: [] };
   for (const c of commits) {
     const diff = await git.run(dir, [
       ...RAW,
@@ -679,13 +681,10 @@ async function scrubbedValues(
           )
             end++;
           v = r.slice(start, r.length - end);
-          const gaps = exact ? gapsBetween(r, a) : null;
-          if (gaps) {
-            for (const g of gaps) if (g.trim()) values.push(g);
-            return;
-          }
+          // beside the span, which is always kept: the gaps may be cut wrong
+          if (exact) values.each.push(...(gapsBetween(r, a) ?? []));
         }
-        if (v.trim().length >= 6) values.push(v.trim());
+        if (v.trim().length >= 6) values.spans.push(v.trim());
       });
       removed = [];
       added = [];

@@ -8,7 +8,7 @@ import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { GitError, GitTimeoutError } from '../../../services/GitClient';
-import type { GitRun } from '../gitUtil';
+import { lines, READ_FLAGS, type GitRun } from '../gitUtil';
 import {
   CHANGES_DIR,
   changeFileName,
@@ -42,12 +42,6 @@ const NO_UPKEEP = ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false'];
 /** What git says when this machine, not the file, is the trouble. */
 const LOCAL_TROUBLE =
   /No space left|ENOSPC|Disk quota|Read-only file system|cannot lock ref|Unable to create '.*\.lock'|unable to write|insufficient permission/i;
-
-const lines = (text: string): string[] =>
-  text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
 
 const codeOf = (e: unknown): string | undefined =>
   (e as NodeJS.ErrnoException | null)?.code;
@@ -109,9 +103,7 @@ export async function unsentOf(
   const heads = await headsOf(b);
   const rows = lines(
     await b.git.run(b.dir, [
-      '--no-replace-objects',
-      '-c',
-      'log.showSignature=false',
+      ...READ_FLAGS,
       'log',
       '--format=%H%x09%T%x09%ae%x09%P',
       tip,
@@ -149,25 +141,15 @@ async function addHead(b: FolderBrain, added: string): Promise<void> {
       await b.git.run(b.dir, ['update-ref', '-d', `${HEADS}${h}`]);
 }
 
-/** Whether a name's 12-hex tip is one commit we have inside a head: only a hint, so a name we cannot resolve says no. */
-async function insideHead(b: FolderBrain, tip: string): Promise<boolean> {
-  let commit: string;
-  try {
-    commit = (
-      await b.git.run(b.dir, [
-        'rev-parse',
-        '--verify',
-        '--quiet',
-        `${tip}^{commit}`,
-      ])
-    ).trim();
-  } catch (e) {
-    if (e instanceof GitError && e.code === 1) return false;
-    throw e;
-  }
-  for (const h of await headsOf(b))
-    if (await check(b, ['merge-base', '--is-ancestor', commit, h])) return true;
-  return false;
+/**
+ * The first 12 characters of every commit inside a head: a name whose tip is here was read already (only a hint, as
+ * names carry no more). One call, so a join past a starting point costs no git call per file in it.
+ */
+async function insideHeads(b: FolderBrain): Promise<Set<string>> {
+  const heads = await headsOf(b);
+  if (!heads.length) return new Set();
+  const out = await b.git.run(b.dir, ['rev-list', ...heads, '--']);
+  return new Set(lines(out).map((c) => c.slice(0, 12)));
 }
 
 /** The highest number in this install's own folder; 0 when it has none yet. Any other error rejects. */
@@ -201,7 +183,7 @@ export async function placeNew(from: string, to: string): Promise<boolean> {
   return true;
 }
 
-/** Puts `temp` under the first free name from `seq` on, never replacing a file; then our own temporary file goes. */
+/** Puts `temp` under the first free name from `seq` on, never replacing a file. */
 async function placeAsNew(
   temp: string,
   nameFor: (seq: number) => string,
@@ -209,10 +191,8 @@ async function placeAsNew(
 ): Promise<{ seq: number; name: string }> {
   for (; ; seq++) {
     const name = nameFor(seq);
-    if (!(await placeNew(temp, path.join(path.dirname(temp), name)))) continue;
-    // the file is in place: a temporary file that stays (a lock) is ignored by readers and must not fail the write
-    await fs.unlink(temp).catch(() => undefined);
-    return { seq, name };
+    if (await placeNew(temp, path.join(path.dirname(temp), name)))
+      return { seq, name };
   }
 }
 
@@ -260,12 +240,19 @@ export async function writeChangeFile(
     await fs.mkdir(own, { recursive: true });
     // a name starting with '.' is ignored by readers
     const temp = path.join(own, `.${randomUUID()}.tmp`);
-    await fs.copyFile(built, temp);
-    const { seq, name } = await placeAsNew(
-      temp,
-      (n) => changeFileName(n, commit, whole),
-      first,
-    );
+    let placed: { seq: number; name: string };
+    try {
+      await fs.copyFile(built, temp);
+      placed = await placeAsNew(
+        temp,
+        (n) => changeFileName(n, commit, whole),
+        first,
+      );
+    } finally {
+      // also when placing failed, or OneDrive uploads it; one that stays (a lock) must not fail the write
+      await fs.rm(temp, { force: true }).catch(() => undefined);
+    }
+    const { seq, name } = placed;
 
     await addHead(b, commit);
     const rel = `${b.installDir}/${name}`;
@@ -307,7 +294,12 @@ async function onFile(
   const left = deadline - Date.now();
   if (left <= 0) return 'timeout';
   try {
-    await b.git.run(b.dir, args, { timeoutMs: left, ownGroup: true });
+    // git's own words in English, the ones LOCAL_TROUBLE knows, whatever this machine's language
+    await b.git.run(b.dir, args, {
+      timeoutMs: left,
+      ownGroup: true,
+      env: { LC_ALL: 'C' },
+    });
     return 'ok';
   } catch (e) {
     if (e instanceof GitTimeoutError) return 'timeout';
@@ -319,15 +311,15 @@ async function onFile(
 /**
  * Reads one file where it is: git is a process of its own that the time limit can kill. `bundle verify` tells a file
  * that cannot be read yet (prerequisites missing, cut short, locked) from a broken repo; a fetch failure after a good
- * verify is the file's when the file no longer verifies (it changed) or git did not say this machine is the trouble.
- * Trouble on this machine throws.
+ * verify is the file's unless git said this machine is the trouble or the repo no longer works. Trouble on this
+ * machine throws.
  */
 async function readOne(
   b: FolderBrain,
   file: string,
   ms: number,
 ): Promise<Outcome> {
-  // one deadline for the verify, the fetch and a second verify, so a file costs at most one limit
+  // one deadline for the verify and the fetch, so a file costs at most one limit
   const deadline = Date.now() + ms;
   const verify = ['bundle', 'verify', '--quiet', file];
   const verified = await onFile(b, verify, deadline);
@@ -365,11 +357,8 @@ async function readOne(
     if (fetched === 'timeout') return 'timeout';
     if (fetched !== 'ok') {
       if (LOCAL_TROUBLE.test(fetched.stderr)) throw fetched;
-      const again = await onFile(b, verify, deadline);
-      if (again === 'timeout') return 'timeout';
-      if (again !== 'ok') return 'waits';
       await repoWorks(b);
-      // the file verifies and git named no trouble here: damage inside the pack, which verify does not read
+      // git named no trouble here: the file changed since the verify, or its pack is damaged where verify does not read
       return 'waits';
     }
     const tip = (
@@ -455,11 +444,12 @@ export async function readChangeFiles(
 
   try {
     const timedOut = new Set<string>();
+    let known = await insideHeads(b);
     for (let progress = true; progress;) {
       progress = false;
       const left: ChangeFile[] = [];
       for (const f of open) {
-        if (await insideHead(b, f.tip)) {
+        if (known.has(f.tip)) {
           read.push(f);
           continue;
         }
@@ -476,6 +466,7 @@ export async function readChangeFiles(
         if (outcome === 'read') {
           read.push(f);
           progress = true;
+          known = await insideHeads(b);
         } else if (outcome === 'foreign') foreign.push(f);
         else {
           if (outcome === 'timeout') timedOut.add(f.rel);

@@ -28,9 +28,12 @@ describe('killGroup', () => {
   it.skipIf(process.platform === 'win32')(
     'is fine with a group that is gone',
     async () => {
+      // the group of a child that has ended: a pid made up could be a live process on Linux
+      const child = spawn('true', [], { detached: true, stdio: 'ignore' });
+      await new Promise((r) => child.on('exit', r));
       let killed = false;
       await new Promise<void>((done) =>
-        killGroup(2 ** 22 - 3, () => (killed = true), done),
+        killGroup(child.pid, () => (killed = true), done),
       );
       expect(killed).toBe(false);
     },

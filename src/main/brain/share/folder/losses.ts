@@ -8,7 +8,7 @@ import {
   REDONE_MESSAGE,
   type JobRef,
 } from '../../brainCommits';
-import type { GitRun } from '../gitUtil';
+import { READ_FLAGS, type GitRun } from '../gitUtil';
 import type { FolderRecord } from './record';
 
 export type Loss = {
@@ -24,19 +24,10 @@ const KEEPER_WAIT_MS = 60 * 60 * 1000;
 const INSTALL_EMAIL = /^(.+)@install\.shellie$/;
 const LOST = /^Lost: ([0-9a-f]{40}) (.+)$/;
 const REDONE = /^Redone: ([0-9a-f]{40})$/;
-/** Merge and redone commits read in one call: bounds the output to this many bodies. */
-const PAGE = 500;
+/** Merge and redone commits read in one call: bounds the output to this many bodies, far below git's 16 MB. */
+const PAGE = 2000;
 /** Ids named in one call: bounds the command line (Windows allows 32k characters; 100 ids are about 4k). */
 const BATCH = 100;
-
-/** For reading the history the same way everywhere: no replaced objects, no signature lines, UTF-8 out. */
-const READ = [
-  '--no-replace-objects',
-  '-c',
-  'log.showSignature=false',
-  '-c',
-  'i18n.logOutputEncoding=UTF-8',
-];
 
 /**
  * The losses in the history of `line` nobody has redone, oldest first (by the lost commit's date, then its id, so
@@ -50,12 +41,16 @@ export async function openLosses(
   line: string,
   pageSize = PAGE,
 ): Promise<Loss[]> {
+  // one id for every call, so the pages and the batches read the same history while a ref moves
+  const tip = (
+    await git.run(dir, ['rev-parse', '--verify', `${line}^{commit}`])
+  ).trim();
   const paths = new Map<string, Set<string>>();
   const redone = new Set<string>();
   for (let skip = 0; ; skip += pageSize) {
     // at most `pageSize` records, each one message of a merge or redone commit
     const out = await git.run(dir, [
-      ...READ,
+      ...READ_FLAGS,
       'log',
       '-z',
       '--format=%H%x00%s%x00%b',
@@ -64,7 +59,7 @@ export async function openLosses(
       `--grep=${REDONE_MESSAGE}`,
       `--max-count=${pageSize}`,
       `--skip=${skip}`,
-      line,
+      tip,
       '--',
     ]);
     const fields = out.split('\0');
@@ -94,12 +89,12 @@ export async function openLosses(
     const outside = new Set(
       (
         await git.run(dir, [
-          ...READ,
+          ...READ_FLAGS,
           'rev-list',
           ...missing,
           ...ids,
           '--not',
-          line,
+          tip,
           '--',
         ])
       )
@@ -108,7 +103,7 @@ export async function openLosses(
     );
     // at most BATCH records, with no body
     const out = await git.run(dir, [
-      ...READ,
+      ...READ_FLAGS,
       'log',
       '-z',
       ...missing,

@@ -878,6 +878,28 @@ describe('a note kept after a scrub', () => {
     await expectNowhere(line, name);
   });
 
+  it('keeps the scrub where the line so far holds once a value the scrub took out of a line twice', async () => {
+    const { line, note, name } = await scrubCase(
+      ['first', `a ${SECRET} b ${SECRET} c`, 'last'],
+      ['first', 'a REDACTED b REDACTED c', 'last'],
+      ['first', `a ${SECRET} b c, said anna`, 'last'],
+    );
+    expect(note).toContain('a REDACTED b c, said anna');
+    await expectNowhere(line, name);
+  });
+
+  it('never takes a gap under six characters for a value', async () => {
+    // the piece between the markers also stands inside the value, so the first gap found is only "pw"
+    const value = `pw and ${SECRET}`;
+    const { note } = await scrubCase(
+      ['first', `${value} and ${value}`, 'last'],
+      ['first', 'REDACTED and REDACTED', 'last'],
+      ['first', `${value} and ${value}, said anna`, 'upwards'],
+    );
+    expect(note).toContain('upwards');
+    expect(note).not.toContain(SECRET);
+  });
+
   it("says that a colleague's change was dropped and its value masked", async () => {
     const { note } = await scrubCase(
       ['first', `token ${SECRET} here`, 'last'],

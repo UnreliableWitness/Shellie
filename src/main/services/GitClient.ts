@@ -183,7 +183,8 @@ export class GitClient {
       onStderr?: (text: string) => void;
       /**
        * Only with `timeoutMs`: git runs in a process group of its own, and the time limit kills the group, so the
-       * helpers it started (index-pack reading a file) go too. Windows kills the whole tree anyway.
+       * helpers it started (index-pack reading a file) go too. Windows kills the whole tree anyway. Its output has no
+       * size limit, unlike other calls: use it for commands that say little.
        */
       ownGroup?: boolean;
       /** The app's own `GIT_` variables (GIT_DIR, GIT_INDEX_FILE…) are not passed on; `env` still is. */

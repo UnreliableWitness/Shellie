@@ -1038,6 +1038,30 @@ describe('startFolder', () => {
     expect(await headsOf(a)).toEqual(heads);
   });
 
+  it('a marker that cannot be written puts the old heads and record back', async () => {
+    const a = await starter();
+    // a record no start writes: a file of the first folder still waits
+    await writeRecord(git, a.dir, {
+      ...(await readRecord(git, a.dir)),
+      waiting: { 'b/000001-aaaaaaaaaaaa.bundle': now.toISOString() },
+    });
+    const record = await readRecord(git, a.dir);
+    const heads = await headsOf(a);
+    const second = path.join(tmp, 'second');
+    await fs.mkdir(second);
+    // another start's marker lands once the first file is written
+    const OUT = 'refs/shellie/out';
+    const raced = hooked(a, async (args) => {
+      if (args[0] === 'update-ref' && args[1] === '-d' && args[2] === OUT)
+        await fs.writeFile(path.join(second, CHANGES_DIR, MARKER), '{}');
+    });
+    await expect(
+      startFolder({ ...raced, folder: second }, info),
+    ).rejects.toThrow(/marker/);
+    expect(await readRecord(git, a.dir)).toEqual(record);
+    expect(await headsOf(a)).toEqual(heads);
+  });
+
   it('rejects a commit with a parent', async () => {
     const a = await starter();
     await commit(a, 'wiki/a.md', 'a\n');
