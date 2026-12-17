@@ -28,10 +28,16 @@ export class AzureDevOpsTracker implements Tracker {
   readonly items: ItemsPart;
 
   readonly sprints: SprintsPart = {
-    currentIteration: (...a) => this.#client.currentIteration(...a),
-    iteration: (...a) => this.#client.sprint(...a),
-    iterations: (...a) => this.#client.iterations(...a),
-    allIterations: (...a) => this.#client.allIterations(...a),
+    current: (...a) => this.#client.currentIteration(...a),
+    sprint: (...a) => this.#client.sprint(...a),
+    list: (...a) => this.#client.allIterations(...a),
+    mine: async (project, sprints) => {
+      const ids = await this.#client.assignedInIterations(
+        project,
+        sprints.map((i) => i.path),
+      );
+      return ids.length ? this.#client.workItems(project, ids) : [];
+    },
   };
 
   readonly pulls: PullsPart;

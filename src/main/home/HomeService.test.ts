@@ -5,7 +5,22 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Connection, SprintItem } from '../../shared/types';
 import { AdoError, type RawHomePr } from '../services/AdoClient';
 import { TokenUnavailableError } from '../services/ConnectionStore';
-import { HomeService, type HomeClient, type HomeDeps } from './HomeService';
+import { HomeService, type HomeDeps, type HomeTracker } from './HomeService';
+
+/** Home's tracker reads, flat, so a test overrides one by name. */
+type HomeClient = {
+  myId: HomeTracker['repos']['myId'];
+  myTeams: HomeTracker['repos']['myTeams'];
+  current: NonNullable<HomeTracker['sprints']>['current'];
+  mine: NonNullable<HomeTracker['sprints']>['mine'];
+  active: HomeTracker['pulls']['active'];
+};
+
+const asTracker = (f: HomeClient): HomeTracker => ({
+  sprints: { current: f.current, mine: f.mine },
+  pulls: { active: f.active },
+  repos: { myId: f.myId, myTeams: f.myTeams },
+});
 
 const conn = (id: string): Connection => ({
   id,
@@ -57,18 +72,17 @@ const pr = (id: number, over: Partial<RawHomePr> = {}): RawHomePr => ({
 /** A client where every call works; tests override single methods. */
 function fakeClient(over: Partial<HomeClient> = {}): HomeClient {
   return {
-    me: async () => 'me',
+    myId: async () => 'me',
     myTeams: async () => [{ id: 't1', name: 'Team 1' }],
-    currentIteration: async () => ({
+    current: async () => ({
       id: 'i1',
       name: 'Sprint 1',
       path: 'P\\Sprint 1',
       startDate: null,
       finishDate: '2026-10-23T00:00:00Z',
     }),
-    assignedInIterations: async () => [1, 2],
-    workItems: async (_p, ids) => ids.map((id) => item(id, 'P\\Sprint 1')),
-    activePullRequests: async () => [],
+    mine: async () => [1, 2].map((id) => item(id, 'P\\Sprint 1')),
+    active: async () => [],
     ...over,
   };
 }
@@ -90,7 +104,7 @@ function service(
   const home = new HomeService({
     file,
     connections: () => connections,
-    client: (id) => clients[id],
+    tracker: (id) => asTracker(clients[id]),
     now: () => new Date('2026-10-17T09:12:00Z'),
     timeoutMs: 200,
     onBuilt: (_s, info) => built.push(info),
@@ -117,7 +131,7 @@ describe('HomeService', () => {
     ]);
   });
 
-  it('leaves a GitHub connection out: no client, no status, no card', async () => {
+  it('leaves a GitHub connection out: no tracker, no status, no card', async () => {
     const gh: Connection = {
       ...conn('g'),
       organizationUrl: 'https://github.com/acme',
@@ -135,9 +149,9 @@ describe('HomeService', () => {
       { a: fakeClient() },
       undefined,
       {
-        client: (id) => {
+        tracker: (id) => {
           asked.push(id);
-          return fakeClient();
+          return asTracker(fakeClient());
         },
         withConnection,
       },
@@ -158,9 +172,9 @@ describe('HomeService', () => {
           { id: 't1', name: 'Team 1' },
           { id: 't2', name: 'Team 2' },
         ],
-        assignedInIterations: async (_p, paths) => {
-          calls.push(...paths);
-          return [1];
+        mine: async (_p, sprints) => {
+          calls.push(...sprints.map((i) => i.path));
+          return [item(1, 'P\\Sprint 1')];
         },
       }),
     });
@@ -171,7 +185,7 @@ describe('HomeService', () => {
 
   it('leaves out iterations with nothing of mine', async () => {
     const { home } = service([conn('a')], {
-      a: fakeClient({ assignedInIterations: async () => [] }),
+      a: fakeClient({ mine: async () => [] }),
     });
     expect((await home.refresh()).connections[0].sprints).toEqual([]);
   });
@@ -179,7 +193,7 @@ describe('HomeService', () => {
   it('splits named and team reviews and skips my own PRs', async () => {
     const { home } = service([conn('a')], {
       a: fakeClient({
-        activePullRequests: async (_p, c) => {
+        active: async (_p, c) => {
           if ('creatorId' in c)
             return [pr(9, { createdBy: { id: 'me', displayName: 'Me' } })];
           if (c.reviewerId === 'me')
@@ -212,7 +226,7 @@ describe('HomeService', () => {
   it('keeps stale data for a refused connection while another updates', async () => {
     let refuse = false;
     const a = fakeClient({
-      me: async () => {
+      myId: async () => {
         if (refuse)
           throw new AdoError(
             'unauthorized',
@@ -223,7 +237,9 @@ describe('HomeService', () => {
       },
     });
     let bItems = [1];
-    const b = fakeClient({ assignedInIterations: async () => bItems });
+    const b = fakeClient({
+      mine: async () => bItems.map((id) => item(id, 'P\\Sprint 1')),
+    });
     const { home } = service([conn('a'), conn('b')], { a, b });
     await home.refresh();
     refuse = true;
@@ -242,7 +258,7 @@ describe('HomeService', () => {
   it('marks a connection that never worked as error', async () => {
     const { home } = service([conn('a')], {
       a: fakeClient({
-        me: async () => {
+        myId: async () => {
           throw new AdoError('unreachable', '/x', 'Could not reach');
         },
       }),
@@ -259,7 +275,7 @@ describe('HomeService', () => {
     let fail = false;
     const { home } = service([conn('a')], {
       a: fakeClient({
-        activePullRequests: async (_p, c) => {
+        active: async (_p, c) => {
           if (fail) throw new AdoError('unauthorized', '/x', 'no code scope');
           return 'creatorId' in c
             ? [pr(5, { createdBy: { id: 'me', displayName: 'Me' } })]
@@ -282,7 +298,7 @@ describe('HomeService', () => {
       [conn('a')],
       {
         a: fakeClient({
-          activePullRequests: async () => {
+          active: async () => {
             throw new AdoError('unauthorized', '/x', 'no code scope');
           },
         }),
@@ -298,8 +314,8 @@ describe('HomeService', () => {
     const c = (await home.refresh()).connections[0];
     expect(c.prsError).toBe('no code scope');
     expect(wrapped.length).toBeGreaterThan(0);
-    // me, myTeams, currentIteration, assignedInIterations, workItems only
-    expect(wrapped).toHaveLength(5);
+    // myId, myTeams, current, mine only
+    expect(wrapped).toHaveLength(4);
   });
 
   it('refresh still resolves when onBuilt throws or connections() throws', async () => {
@@ -324,18 +340,18 @@ describe('HomeService', () => {
       [conn('a'), conn('b'), conn('c'), conn('d')],
       {
         a: fakeClient({
-          me: async () => {
+          myId: async () => {
             throw new AdoError('unauthorized', '/x', 'rejected');
           },
         }),
         b: fakeClient({
-          me: async () => {
+          myId: async () => {
             throw new AdoError('unreachable', '/x', 'down');
           },
         }),
-        c: fakeClient({ me: () => new Promise<string>(() => undefined) }),
+        c: fakeClient({ myId: () => new Promise<string>(() => undefined) }),
         d: fakeClient({
-          activePullRequests: async () => {
+          active: async () => {
             throw new AdoError('not-found', '/x', 'nope');
           },
         }),
@@ -354,7 +370,7 @@ describe('HomeService', () => {
   it('reports a token that cannot be read as kind token, not unreachable', async () => {
     const { home, built } = service([conn('a')], {
       a: fakeClient({
-        me: async () => {
+        myId: async () => {
           throw new TokenUnavailableError(
             'Stored token could not be decrypted; enter it again',
           );
@@ -368,7 +384,7 @@ describe('HomeService', () => {
 
   it('times out a connection that hangs', async () => {
     const { home } = service([conn('a')], {
-      a: fakeClient({ me: () => new Promise<string>(() => undefined) }),
+      a: fakeClient({ myId: () => new Promise<string>(() => undefined) }),
     });
     const c = (await home.refresh()).connections[0];
     expect(c.status).toBe('error');
@@ -379,7 +395,7 @@ describe('HomeService', () => {
     let calls = 0;
     const { home } = service([conn('a')], {
       a: fakeClient({
-        me: async () => {
+        myId: async () => {
           calls++;
           return 'me';
         },
@@ -419,7 +435,7 @@ describe('HomeService', () => {
   it('keeps status error when a never-worked connection fails again', async () => {
     const { home } = service([conn('a')], {
       a: fakeClient({
-        me: async () => {
+        myId: async () => {
           throw new AdoError('unreachable', '/x', 'Could not reach');
         },
       }),
@@ -439,7 +455,7 @@ describe('HomeService', () => {
           { id: 't1', name: 'Team 1' },
           { id: 't2', name: 'Team 2' },
         ],
-        currentIteration: async (_p, team) => {
+        current: async (_p, team) => {
           if (team === 'Team 2')
             throw new AdoError('http', '/x', 'team 2 broke');
           return {
@@ -450,7 +466,7 @@ describe('HomeService', () => {
             finishDate: null,
           };
         },
-        activePullRequests: async (_p, c) =>
+        active: async (_p, c) =>
           'creatorId' in c
             ? [pr(5, { createdBy: { id: 'me', displayName: 'Me' } })]
             : [],
@@ -472,7 +488,7 @@ describe('HomeService', () => {
           if (fail) throw new AdoError('http', '/x', 'teams broke');
           return [{ id: 't1', name: 'Team 1' }];
         },
-        activePullRequests: async (_p, c) => {
+        active: async (_p, c) => {
           if ('creatorId' in c)
             return [pr(5, { createdBy: { id: 'me', displayName: 'Me' } })];
           return c.reviewerId === 'me'

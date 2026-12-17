@@ -1009,7 +1009,7 @@ export function createHandlers(s: Services): Handlers {
     new HomeService({
       file: path.join(s.usageDir, 'home.json'),
       connections: () => s.connections.list(),
-      client: (id) => s.trackers.adoClient(id),
+      tracker: (id) => s.trackers.tracker(id),
       withConnection,
       onBuilt: (snapshot, info) => {
         s.broadcast('home:updated', snapshot);
@@ -5482,7 +5482,7 @@ export function createHandlers(s: Services): Handlers {
       const c = s.connections.get(connectionId);
       return withConnection(connectionId, async () => {
         const sprints = s.trackers.tracker(connectionId).sprints;
-        return sprints ? sprints.currentIteration(c.project) : null;
+        return sprints ? sprints.current(c.project) : null;
       });
     },
     'workItems:search': async (connectionId, search) => {
@@ -5496,7 +5496,7 @@ export function createHandlers(s: Services): Handlers {
         const client = s.trackers.tracker(connectionId);
         const iteration =
           search.scope === 'sprint' && client.sprints
-            ? await client.sprints.currentIteration(c.project)
+            ? await client.sprints.current(c.project)
             : null;
         if (search.scope === 'sprint' && !iteration) return [];
         return client.items.search({
@@ -5512,7 +5512,7 @@ export function createHandlers(s: Services): Handlers {
       return withConnection(connectionId, async () => {
         const sprints = s.trackers.tracker(connectionId).sprints;
         return sprints
-          ? sprints.iteration(c.project, iterationId, team)
+          ? sprints.sprint(c.project, iterationId, team)
           : { iteration: null, rows: [] };
       });
     },
@@ -5520,7 +5520,7 @@ export function createHandlers(s: Services): Handlers {
       const c = s.connections.get(connectionId);
       return withConnection(connectionId, async () => {
         const sprints = s.trackers.tracker(connectionId).sprints;
-        return sprints ? sprints.allIterations(c.project) : [];
+        return sprints ? sprints.list(c.project) : [];
       });
     },
     'workItems:types': async (connectionId) => {

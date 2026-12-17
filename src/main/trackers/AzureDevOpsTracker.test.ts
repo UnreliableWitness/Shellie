@@ -7,10 +7,12 @@ type Part = keyof Tracker;
 // The last, optional column is what reaches the client when it differs from what the part is given.
 const table: [Part, string, keyof AdoClient, unknown[], unknown[]?][] = [
   ['repos', 'probe', 'verify', ['P']],
-  ['sprints', 'currentIteration', 'currentIteration', ['P', 'Team']],
-  ['sprints', 'iteration', 'sprint', ['P', 'it-2', 'Team']],
-  ['sprints', 'iterations', 'iterations', ['P']],
-  ['sprints', 'allIterations', 'allIterations', ['P']],
+  ['sprints', 'current', 'currentIteration', ['P', 'Team']],
+  ['sprints', 'sprint', 'sprint', ['P', 'it-2', 'Team']],
+  ['sprints', 'list', 'allIterations', ['P']],
+  ['pulls', 'active', 'activePullRequests', ['P', { reviewerId: 'me' }]],
+  ['repos', 'myId', 'me', []],
+  ['repos', 'myTeams', 'myTeams', ['P']],
   ['items', 'list', 'workItems', ['P', [1, 2]]],
   [
     'items',
@@ -95,6 +97,40 @@ describe('AzureDevOpsTracker', () => {
       expect(fn).toHaveBeenCalledWith(...clientArgs);
     },
   );
+
+  it('mine asks for my items in the sprints, then reads them', async () => {
+    const assignedInIterations = vi.fn().mockResolvedValue([1, 2]);
+    const workItems = vi.fn().mockResolvedValue(['one', 'two']);
+    const tracker = new AzureDevOpsTracker(
+      { assignedInIterations, workItems } as unknown as AdoClient,
+      '',
+    );
+    const sprint = (path: string) => ({
+      id: path,
+      name: path,
+      path,
+      startDate: null,
+      finishDate: null,
+    });
+    await expect(
+      tracker.sprints.mine('P', [sprint('P\\S1'), sprint('P\\S2')]),
+    ).resolves.toEqual(['one', 'two']);
+    expect(assignedInIterations).toHaveBeenCalledWith('P', ['P\\S1', 'P\\S2']);
+    expect(workItems).toHaveBeenCalledWith('P', [1, 2]);
+  });
+
+  it('mine reads no items when none of mine are in the sprints', async () => {
+    const workItems = vi.fn();
+    const tracker = new AzureDevOpsTracker(
+      {
+        assignedInIterations: vi.fn().mockResolvedValue([]),
+        workItems,
+      } as unknown as AdoClient,
+      '',
+    );
+    await expect(tracker.sprints.mine('P', [])).resolves.toEqual([]);
+    expect(workItems).not.toHaveBeenCalled();
+  });
 
   it('details gives the client details as text', async () => {
     const workItemDetails = vi.fn().mockResolvedValue({

@@ -1,5 +1,18 @@
 /** For tests only: helpers to build a tracker out of fakes, in its parts. */
 
+import type { AdoClient } from '../services/AdoClient';
+import type { TrackerRegistry } from '../trackers/TrackerRegistry';
+
+/** The Azure DevOps client under a connection's tracker, for tests that spy on its calls. Production code goes through the tracker. */
+export function adoClientOf(
+  trackers: TrackerRegistry,
+  connectionId: string,
+): AdoClient {
+  return (
+    trackers as unknown as { adoClient(id: string): AdoClient }
+  ).adoClient(connectionId);
+}
+
 /** The parts of a tracker and the methods of each, as a literal so a second provider can use the helper. One test checks it against `AzureDevOpsTracker`. */
 export const TRACKER_PARTS: Record<string, string[]> = {
   items: [
@@ -19,7 +32,7 @@ export const TRACKER_PARTS: Record<string, string[]> = {
     'recent',
     'pullRequests',
   ],
-  sprints: ['currentIteration', 'iteration', 'iterations', 'allIterations'],
+  sprints: ['current', 'sprint', 'list', 'mine'],
   pulls: [
     'findOpen',
     'create',
@@ -35,6 +48,7 @@ export const TRACKER_PARTS: Record<string, string[]> = {
     'workItems',
     'threadTexts',
     'addThread',
+    'active',
   ],
   builds: [
     'failedBuilds',
@@ -60,7 +74,7 @@ export const TRACKER_PARTS: Record<string, string[]> = {
     'refsWithCreator',
   ],
   wiki: ['wikis', 'wikiPages', 'wikiPage', 'saveWikiPage'],
-  repos: ['probe', 'whoAmI', 'list', 'memberIds'],
+  repos: ['probe', 'whoAmI', 'list', 'memberIds', 'myId', 'myTeams'],
 };
 
 const methodsOfPart = TRACKER_PARTS;

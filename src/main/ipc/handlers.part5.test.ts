@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
+import { adoClientOf } from '../test-helpers/trackerParts';
 import { fakeGithub } from '../test-helpers/fakeGithub';
 import { NoopTelemetry } from '../telemetry/AppInsightsClient';
 import { TimeStore } from '../time/TimeStore';
@@ -929,7 +930,7 @@ describe('handlers: dreams', () => {
       await hx.h['repos:setConnection'](hx.added.id, c.id);
       if (remote)
         vi.spyOn(hx.services.git, 'remoteUrl').mockResolvedValue(remote);
-      const client = hx.services.trackers.adoClient(c.id);
+      const client = adoClientOf(hx.services.trackers, c.id);
       vi.spyOn(client, 'repositoryId').mockResolvedValue('repo-1');
       const findActive = vi
         .spyOn(client, 'findActivePullRequest')

@@ -168,5 +168,6 @@ export function azurePulls(
     workItems: (...a) => client.pullRequestWorkItems(...a),
     threadTexts: (...a) => client.prThreadTexts(...a),
     addThread: (...a) => client.addPrThread(...a),
+    active: (...a) => client.activePullRequests(...a),
   };
 }

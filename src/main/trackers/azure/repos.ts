@@ -8,5 +8,7 @@ export function azureRepos(client: AdoClient): ReposPart {
     whoAmI: () => client.whoAmI(),
     list: (...a) => client.repositories(...a),
     memberIds: (place) => client.teamMemberIds(place),
+    myId: () => client.me(),
+    myTeams: (...a) => client.myTeams(...a),
   };
 }

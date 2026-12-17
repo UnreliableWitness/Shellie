@@ -15,13 +15,18 @@ import { describe, expect, it, vi } from 'vitest';
 import { LEAK_IN_BRANCH, LEAK_UNCHECKED } from '../../shared/secrets';
 import type { CreateTaskInput } from '../../shared/types';
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
+import { adoClientOf } from '../test-helpers/trackerParts';
 import { GitAuthError, GitClient } from '../services/GitClient';
 import { TaskStore } from '../services/TaskStore';
 import { NoopTelemetry } from '../telemetry/AppInsightsClient';
 import { ExitError } from '../services/prSummary';
 import type { WorkspaceDetector } from '../workspaces/WorkspaceDetector';
 import { addOrigin, commitFile, git, makeRepo } from '../test-helpers/gitRepo';
-import { AdoError, CODE_WRITE_DENIED } from '../services/AdoClient';
+import {
+  AdoError,
+  CODE_WRITE_DENIED,
+  type AdoClient,
+} from '../services/AdoClient';
 import { TrackerError } from '../trackers/TrackerError';
 import { prTitle } from '../services/azureRepos';
 import { type Services } from './handlers';
@@ -58,7 +63,7 @@ describe('handlers: finish with a pull request', () => {
     });
     await hx.h['repos:setConnection'](hx.added.id, c.id);
     vi.spyOn(hx.services.git, 'remoteUrl').mockResolvedValue(remote);
-    const client = hx.services.trackers.adoClient(c.id);
+    const client = adoClientOf(hx.services.trackers, c.id);
     const repositoryId = vi
       .spyOn(client, 'repositoryId')
       .mockResolvedValue('repo-1');
@@ -880,7 +885,7 @@ describe('handlers: finish with a pull request', () => {
       isDraft: false,
     });
     const taskClient = vi.spyOn(
-      hx.services.trackers.adoClient(other.id),
+      adoClientOf(hx.services.trackers, other.id),
       'pullRequest',
     );
     await hx.h['tasks:prStatus'](hx.t.id, 'x1');
@@ -961,7 +966,7 @@ describe('handlers: finish with a brain', () => {
     await hx.h['repos:setConnection'](hx.added.id, c.id);
     // The work item cannot be read here, so the task's project is the connection's.
     vi.spyOn(
-      hx.services.trackers.adoClient(c.id),
+      adoClientOf(hx.services.trackers, c.id),
       'workItemDetails',
     ).mockRejectedValue(new Error('offline'));
     const done = hx.setupDone();
@@ -1221,7 +1226,7 @@ describe('handlers: task-level connection', () => {
   it('refreshes the PR status through the task connection', async () => {
     const hx = await harness();
     const { t } = await linkedTask(hx);
-    const client = hx.services.trackers.adoClient(t.connectionId!);
+    const client = adoClientOf(hx.services.trackers, t.connectionId!);
     const refresh = vi.spyOn(client, 'pullRequest').mockResolvedValue({
       pullRequestId: 7,
       status: 'completed',
@@ -1315,12 +1320,9 @@ describe('handlers: finish every workspace of a task', () => {
     expect(ids).toHaveLength(extras.length);
     // One fake Azure Repos per connection: PRs it created are found again as active.
     const created: { connectionId: string; repo: string; args: unknown }[] = [];
-    const clients = new Map<
-      string,
-      ReturnType<typeof hx.services.trackers.adoClient>
-    >();
+    const clients = new Map<string, AdoClient>();
     for (const id of new Set([c.id, ...repos.map((r) => r.connectionId)])) {
-      const client = hx.services.trackers.adoClient(id);
+      const client = adoClientOf(hx.services.trackers, id);
       clients.set(id, client);
       vi.spyOn(client, 'repositoryId').mockImplementation(
         async (_p, name) => `id-${name}`,

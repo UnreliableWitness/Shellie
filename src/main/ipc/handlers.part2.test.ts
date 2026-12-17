@@ -17,6 +17,7 @@ import {
   type TerminalKind,
 } from '../../shared/terminalFailure';
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
+import { adoClientOf } from '../test-helpers/trackerParts';
 import { GitClient } from '../services/GitClient';
 import { folderPaths } from '../paths';
 import { loadEffectiveConfig } from '../services/effectiveConfig';
@@ -1451,7 +1452,7 @@ describe('handlers: the brain at setup', () => {
       stateOverrides: {},
     });
     vi.spyOn(
-      hx.services.trackers.adoClient(c.id),
+      adoClientOf(hx.services.trackers, c.id),
       'workItemDetails',
     ).mockResolvedValue({
       fields: {
