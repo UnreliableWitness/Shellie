@@ -71,12 +71,12 @@ export function summarizeChecks(runs) {
   };
 }
 
-async function statusOf(gh, n, bot) {
+export async function statusOf(gh, n, bot) {
   const comment = findStatusComment(await gh.listComments(n), bot);
   return { comment, status: comment ? parseStatus(comment.body) : null };
 }
 
-async function writeStatus(gh, n, comment, status, summary) {
+export async function writeStatus(gh, n, comment, status, summary) {
   const body = renderStatus(status, summary);
   if (comment) await gh.editComment(comment.id, body);
   else return gh.comment(n, body);
