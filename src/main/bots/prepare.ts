@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { workItemSection } from '../../shared/naming';
-import type { WorkItemDetails } from '../../shared/types';
+import type { ItemDetails } from '../../shared/tracker';
 import { unattendedConfig } from '../dreams/dreamGit';
 import type { BotItem, ItemPullRequest } from '../services/AdoClient';
 import type { GitClient } from '../services/GitClient';
@@ -132,11 +132,8 @@ export async function placeRepo(
 }
 
 /** What describes a work item to the list of brain pages: its title and its section, without the folder's heading. */
-export function workItemTexts(item: WorkItemDetails): string[] {
-  return [
-    String(item.fields['System.Title'] ?? ''),
-    firstLines(workItemSection(item, item.url)),
-  ];
+export function workItemTexts(item: ItemDetails): string[] {
+  return [item.title, firstLines(workItemSection(item, item.url))];
 }
 
 /** `rel` inside `base` as a real path, or null when it is not a plain relative path that stays inside. */
@@ -213,7 +210,7 @@ export async function prepareRun(
   o: {
     /** `<userData>/bots/<connectionId>`. */
     root: string;
-    item: WorkItemDetails;
+    item: ItemDetails;
     itemId: number;
     brainDir: string;
     repos: { name: string; path: string }[];

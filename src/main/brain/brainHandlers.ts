@@ -39,12 +39,13 @@ import type { Events, Handlers } from '../../shared/ipc';
 import type { TelemetryProps } from '../../shared/telemetry';
 import type { GithubSignIn } from './share/githubSignIn';
 import { dayKey } from '../../shared/time';
+import { azureOnly, type TrackerProvider } from '../../shared/trackers';
 import type { Connection, Repo, Task } from '../../shared/types';
 import { taskConnectionId } from '../../shared/workspaces';
 import { listDocs, readAsset, readDoc } from '../docs/worktreeFiles';
 import { pathExists } from '../fsRetry';
 import type { GitClient } from '../services/GitClient';
-import type { Tracker } from '../trackers/Tracker';
+import type { WikiPart } from '../trackers/Tracker';
 import type { BrainJobRunner } from './jobs';
 import type { BrainHomeStore } from './share/BrainHomeStore';
 import type { RepoSignInDeps } from './share/repoSignIn';
@@ -290,9 +291,16 @@ export type BrainHandlerDeps = {
   /** The brain's Claude terminal (main); absent in tests that do not open one. */
   terminals?: Pick<ReturnType<typeof createBrainTerminals>, 'open' | 'kill'>;
   mirrorAuth: (connectionId: string, gitUrl: string) => MirrorAuth;
-  tracker: (connectionId: string) => Pick<Tracker, 'wikis' | 'wikiPages'>;
+  tracker: (connectionId: string) => {
+    wiki: Pick<WikiPart, 'wikis' | 'wikiPages'>;
+  };
   connections: {
-    get(id: string): Pick<Connection, 'organizationUrl' | 'project' | 'user'>;
+    get(id: string): Pick<
+      Connection,
+      'organizationUrl' | 'project' | 'user'
+    > & {
+      provider?: TrackerProvider;
+    };
     list(): Pick<Connection, 'id' | 'organizationUrl' | 'project' | 'user'>[];
     token(id: string): Promise<string>;
   };
@@ -838,12 +846,20 @@ export function createBrainHandlers(
       noted,
     });
 
+  /** The project's Azure DevOps wikis; a GitHub project has none to read into a brain. */
+  const wikiOf = (connectionId: string) => {
+    if (!azureOnly(d.connections.get(connectionId)))
+      throw new Error(
+        'A wiki can be read into a brain for Azure DevOps projects only.',
+      );
+    return d.tracker(connectionId).wiki;
+  };
   const mirror = async (b: Brain): Promise<RefreshResult> => {
     const wiki = b.wiki;
     if (!wiki) return { ok: false, message: 'This brain has no wiki' };
     try {
       const root = await rootGitItemPath(wiki, () =>
-        d.tracker(b.connectionId).wikiPages(b.project, wiki.wikiId),
+        wikiOf(b.connectionId).wikiPages(b.project, wiki.wikiId),
       );
       if (!root.ok) return root;
       const org = d.connections.get(b.connectionId).organizationUrl;
@@ -1047,10 +1063,10 @@ export function createBrainHandlers(
     },
     'brain:delete': (id, deleteFolder) => deleteBrain(id, deleteFolder),
     'brain:pickFolder': () => d.pickFolder(),
-    'brain:wikis': (connectionId, project) =>
-      d.tracker(connectionId).wikis(project),
-    'brain:wikiPages': (connectionId, project, wikiId) =>
-      d.tracker(connectionId).wikiPages(project, wikiId),
+    'brain:wikis': async (connectionId, project) =>
+      wikiOf(connectionId).wikis(project),
+    'brain:wikiPages': async (connectionId, project, wikiId) =>
+      wikiOf(connectionId).wikiPages(project, wikiId),
     'brain:addFiles': async (id, files, model) => {
       const b = live(id);
       const capture = captureWith(model);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GithubDeviceFlow } from './githubDeviceFlow';
+import { GithubDeviceFlow } from './deviceFlow';
 
 type Answer = Record<string, unknown> | Error | string;
 
@@ -47,7 +47,7 @@ const TOKEN = { access_token: 'gho_secret', token_type: 'bearer' };
 describe('GithubDeviceFlow', () => {
   it('gives the code and the page', async () => {
     const g = github([TOKEN]);
-    const s = await g.flow.start();
+    const s = await g.flow.start('repo');
     expect(s.userCode).toBe('AB12-CD34');
     expect(s.verificationUri).toBe('https://github.com/login/device');
     expect(g.calls[0].url).toBe('https://github.com/login/device/code');
@@ -58,7 +58,7 @@ describe('GithubDeviceFlow', () => {
 
   it('polls until GitHub gives a token', async () => {
     const g = github([PENDING, PENDING, TOKEN]);
-    const s = await g.flow.start();
+    const s = await g.flow.start('repo');
     expect(await s.finished).toEqual({ token: 'gho_secret' });
     expect(g.polls()).toBe(3);
     expect(g.sleeps).toEqual([5000, 5000, 5000]);
@@ -71,14 +71,14 @@ describe('GithubDeviceFlow', () => {
 
   it('slow_down waits five seconds longer', async () => {
     const g = github([{ error: 'slow_down' }, TOKEN]);
-    const s = await g.flow.start();
+    const s = await g.flow.start('repo');
     await s.finished;
     expect(g.sleeps).toEqual([5000, 10000]);
   });
 
   it('ends as expired at expiresAt', async () => {
     const g = github([PENDING]);
-    const s = await g.flow.start();
+    const s = await g.flow.start('repo');
     expect(await s.finished).toEqual({ state: 'expired' });
     // 900 s at one poll per 5 s: it stops, it does not poll forever.
     expect(g.polls()).toBeLessThanOrEqual(180);
@@ -86,40 +86,40 @@ describe('GithubDeviceFlow', () => {
 
   it('ends as expired when GitHub says the code expired', async () => {
     const g = github([{ error: 'expired_token' }]);
-    const s = await g.flow.start();
+    const s = await g.flow.start('repo');
     expect(await s.finished).toEqual({ state: 'expired' });
   });
 
   it('ends as denied', async () => {
     const g = github([PENDING, { error: 'access_denied' }]);
-    const s = await g.flow.start();
+    const s = await g.flow.start('repo');
     expect(await s.finished).toEqual({ state: 'denied' });
   });
 
   it('a failed poll does not end it', async () => {
     const g = github([new Error('socket hang up'), '<html>502</html>', TOKEN]);
-    const s = await g.flow.start();
+    const s = await g.flow.start('repo');
     expect(await s.finished).toEqual({ token: 'gho_secret' });
   });
 
   it('cancel ends it as cancelled and a later token is dropped', async () => {
     const g = github([PENDING, TOKEN]);
-    const s = await g.flow.start();
+    const s = await g.flow.start('repo');
     g.flow.cancel();
     expect(await s.finished).toEqual({ state: 'cancelled' });
   });
 
   it('a second start cancels the first', async () => {
     const g = github([PENDING, PENDING, TOKEN]);
-    const first = await g.flow.start();
-    const second = await g.flow.start();
+    const first = await g.flow.start('repo');
+    const second = await g.flow.start('repo');
     expect(await first.finished).toEqual({ state: 'cancelled' });
     expect(await second.finished).toEqual({ token: 'gho_secret' });
   });
 
   it('a refused client id fails with words', async () => {
     const g = github([{ error: 'incorrect_client_credentials' }]);
-    const s = await g.flow.start();
+    const s = await g.flow.start('repo');
     expect(await s.finished).toEqual({
       state: 'failed',
       message: "Shellie's GitHub sign-in is not set up",
@@ -128,13 +128,13 @@ describe('GithubDeviceFlow', () => {
 
   it('fails to start with words when GitHub gives no code', async () => {
     const g = github([TOKEN], { error: 'device_flow_disabled' });
-    await expect(g.flow.start()).rejects.toThrow(
+    await expect(g.flow.start('repo')).rejects.toThrow(
       "Shellie's GitHub sign-in is not set up",
     );
   });
 
   it('fails to start with words when GitHub cannot be reached', async () => {
     const g = github([TOKEN], new Error('getaddrinfo ENOTFOUND github.com'));
-    await expect(g.flow.start()).rejects.toThrow(/Can't reach GitHub/);
+    await expect(g.flow.start('repo')).rejects.toThrow(/Can't reach GitHub/);
   });
 });

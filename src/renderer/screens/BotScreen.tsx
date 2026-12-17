@@ -1,5 +1,6 @@
 import { fixSaid } from '../../shared/botFix';
 import { prSaid } from '../../shared/botPr';
+import { wikiSaid } from '../../shared/botWiki';
 import { useEffect, useRef, useState } from 'react';
 import { blocksOf, botSeen } from '../../shared/bots';
 import { BOT_TAGS, customTags, KEEPER_TAGS } from '../../shared/botTags';
@@ -31,6 +32,15 @@ const READS = {
   'work-items': () => 'The work item, its comments and other work items',
   'pull-requests': () => 'The merged pull requests linked to the work item',
   'build-log': () => 'The log of the steps that failed',
+  wiki: () => 'The pages of the project’s wiki in Azure DevOps',
+} as const;
+
+const MERGED_READS = {
+  ...READS,
+  repos: () => 'The pull request’s repository, as it is after the merge',
+  'work-items': () => 'The work items the pull request is linked to',
+  'pull-requests': () =>
+    'The pull request: its title, description and what it brought',
 } as const;
 
 const PR_READS = {
@@ -119,6 +129,65 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
             On a computer that has the build’s repository in Shellie, with a
             token that can read builds and the project&rsquo;s teams (Build:
             Read, Project and Team: Read)
+          </span>
+        </div>
+      </>
+    );
+  if (blocks.starts === 'merged-pull-request')
+    return (
+      <>
+        <div className="bot-rail-row">
+          <span className="bot-rail-label">Starts when</span>
+          <span>
+            A pull request in {view.project} is completed, and this bot has not
+            read it.
+          </span>
+          <span className="muted small">
+            Once per pull request. Abandoned ones are left alone.
+          </span>
+        </div>
+        <div className="bot-rail-row">
+          <span className="bot-rail-label">May read</span>
+          {blocks.reads.map((r) => (
+            <span key={r}>{MERGED_READS[r](view)}</span>
+          ))}
+        </div>
+        <div className="bot-rail-row">
+          <span className="bot-rail-label">May write</span>
+          <span>
+            One change to one page of the project&rsquo;s wiki: a passage
+            replaced, a passage added at the end, or one new page
+          </span>
+          <span>
+            A mark in the pull request&rsquo;s repository, so no computer reads
+            it twice
+          </span>
+        </div>
+        <div className="bot-rail-row">
+          <span className="bot-rail-label">Cannot</span>
+          <span>Change more than one page per pull request</span>
+          <span>Delete, move or rename a page</span>
+          <span>
+            Write over a page someone saved while it worked: nothing is saved
+            then
+          </span>
+          <span>Comment on the pull request, or change code</span>
+          <span>Run commands or use the web</span>
+        </div>
+        <div className="bot-rail-row">
+          <span className="bot-rail-label">In the wiki</span>
+          <span>
+            The page&rsquo;s history names the bot, the pull request and whose
+            computer ran it, under that colleague&rsquo;s name. A change can be
+            taken back there.
+          </span>
+        </div>
+        <div className="bot-rail-row">
+          <span className="bot-rail-label">Runs where</span>
+          <span>
+            On a computer that has the pull request&rsquo;s repository in
+            Shellie, with a token that can change the wiki and make the mark
+            (Wiki: Read &amp; write, Code: Read &amp; write)
           </span>
         </div>
       </>
@@ -749,12 +818,14 @@ export function BotScreen({ botId }: { botId: string }) {
                         <span>
                           {r.fix
                             ? fixSaid(r.fix)
-                            : r.pr
-                              ? prSaid({
-                                  nothing: r.custom.nothing,
-                                  findings: r.pr.findings.length,
-                                })
-                              : customSaid(r.custom)}
+                            : r.wiki
+                              ? wikiSaid(r.wiki.change)
+                              : r.pr
+                                ? prSaid({
+                                    nothing: r.custom.nothing,
+                                    findings: r.pr.findings.length,
+                                  })
+                                : customSaid(r.custom)}
                         </span>
                       )
                     )}

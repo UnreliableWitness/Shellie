@@ -16,6 +16,8 @@ import type { CostRecord } from '../../shared/ledger';
 import type { Repo, Task } from '../../shared/types';
 import { type UsageRecord, type UsageTool } from '../../shared/usage';
 import { taskConnectionId } from '../../shared/workspaces';
+import { itemKey } from '../../shared/itemKey';
+import type { TrackerProvider } from '../../shared/trackers';
 import { baselineKey } from '../time/timeHandlers';
 
 type UsageSource = HomeStatsInput['usage'];
@@ -69,6 +71,8 @@ export type HomeStatsInput = {
   ledger?: Iterable<CostRecord>;
   /** The connection of an organization and project: a task removed since still counts for its project. */
   connectionOf?: (organization: string, project: string) => string | null;
+  /** The tracker of a connection; null for one that is gone (its tasks then have no baseline). */
+  providerOf: (connectionId: string) => TrackerProvider | null;
 };
 
 /** A ledger record that counts as a task's billable cost. */
@@ -197,9 +201,15 @@ export function homeStats(d: HomeStatsInput): HomeStats {
     prsOpened +=
       (task.pullRequest ? 1 : 0) +
       task.extraWorkspaces.filter((w) => w.pullRequest).length;
+    const provider = connectionId ? d.providerOf(connectionId) : null;
     const hours =
-      connectionId && task.workItem
-        ? d.time.baseline(baselineKey(connectionId, task.workItem.id))
+      connectionId && provider && task.workItem
+        ? d.time.baseline(
+            baselineKey(
+              connectionId,
+              itemKey(provider, task.workItem.project, task.workItem.id),
+            ),
+          )
         : null;
     if (task.time && hours !== null && hours > 0) {
       booked += task.time.bookedSeconds;

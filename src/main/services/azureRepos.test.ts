@@ -3,6 +3,7 @@ import type { Connection } from '../../shared/types';
 import {
   matchConnection,
   organizationOf,
+  orgKeyOf,
   parseAzureReposRemote,
   prAvailability,
   prDescription,
@@ -34,6 +35,35 @@ describe('parseAzureReposRemote', () => {
     'https://dev.azure.com/contoso/_git',
   ])('rejects %s', (url) => {
     expect(parseAzureReposRemote(url)).toBeNull();
+  });
+});
+
+describe('orgKeyOf', () => {
+  const ado = (organizationUrl: string) => ({
+    organizationUrl,
+    provider: 'azure-devops' as const,
+  });
+  const gh = (organizationUrl: string) => ({
+    organizationUrl,
+    provider: 'github' as const,
+  });
+  it('matches two GitHub connections of one owner, any casing or trailing slash', () => {
+    expect(orgKeyOf(gh('https://github.com/Acme'))).toBe(
+      orgKeyOf(gh('https://github.com/acme/')),
+    );
+    expect(orgKeyOf(gh('https://github.com/acme'))).not.toBe(
+      orgKeyOf(gh('https://github.com/other')),
+    );
+  });
+  it('never matches a GitHub and an Azure DevOps connection', () => {
+    expect(orgKeyOf(gh('https://github.com/acme'))).not.toBe(
+      orgKeyOf(ado('https://dev.azure.com/acme')),
+    );
+  });
+  it('keys Azure DevOps as organizationOf does', () => {
+    expect(orgKeyOf(ado('https://dev.azure.com/Contoso/'))).toBe('contoso');
+    expect(orgKeyOf(ado('https://contoso.visualstudio.com'))).toBe('contoso');
+    expect(orgKeyOf(ado('not a url'))).toBeNull();
   });
 });
 
@@ -82,6 +112,32 @@ describe('prAvailability', () => {
         connectionOrgUrl: 'https://dev.azure.com/fabrikam',
       }).reason,
     ).toBe('origin is in another Azure DevOps organization');
+  });
+  it("is available for a GitHub project's own repository", () => {
+    const gh = (remoteUrl: string | null) =>
+      prAvailability({
+        remoteUrl,
+        connectionOrgUrl: 'https://github.com/Acme',
+        provider: 'github',
+      });
+    expect(gh('git@github.com:acme/web.git')).toEqual({
+      available: true,
+      reason: null,
+      target: { org: 'acme', project: 'web', repo: 'web' },
+    });
+    expect(gh('https://github.com/other/web').reason).toBe(
+      'origin belongs to another GitHub owner',
+    );
+    expect(gh('https://dev.azure.com/contoso/P/_git/R').reason).toBe(
+      'origin is not a GitHub repository',
+    );
+    expect(gh(null).reason).toBe('origin is not a GitHub repository');
+    expect(
+      prAvailability({
+        remoteUrl: 'https://github.com/acme/web.git',
+        connectionOrgUrl: null,
+      }).reason,
+    ).toBe('this repository has no GitHub project connected');
   });
 });
 
@@ -230,7 +286,6 @@ describe('matchConnection', () => {
       assignToMe: true,
       stateOverrides: {},
     },
-    writeTimeToAdo: false,
   });
   const other = conn('other', 'https://dev.azure.com/fabrikam', 'Web');
   const sameOrg = conn('org', 'https://dev.azure.com/contoso', 'Intranet');

@@ -7,13 +7,18 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { BudgetRecord } from '../../shared/budget';
 import type { CostRecord } from '../../shared/ledger';
 import type { Connection, Repo, Task } from '../../shared/types';
 import {
+  forgetGithubRepoNames,
+  rememberGithubRepoName,
+} from '../trackers/github/repoNames';
+import {
   attribute,
   attributionContext,
+  costProject,
   isBrainRecord,
   merge,
   raises,
@@ -214,6 +219,106 @@ describe('attribute', () => {
       level: 'none',
     });
     expect(attribute(rec({ cwd: null }), ctx)).toEqual({ level: 'none' });
+  });
+});
+
+describe('GitHub cost records', () => {
+  afterEach(() => forgetGithubRepoNames());
+  const gh = {
+    id: 'g1',
+    organizationUrl: 'https://github.com/acme',
+    project: 'Roadmap',
+    provider: 'github',
+  } as Connection;
+  const ghRepos = [
+    repo('r1', 'web', '/src/web', 'g1'),
+    repo('r2', 'api', '/src/api', 'g1'),
+  ];
+  const dreamsDir = '/data/dreams';
+  const ctx = (tasks: Task[]) =>
+    attributionContext(tasks, ghRepos, [gh], () => [], [], dreamsDir);
+
+  it('names the repository of the issue as the project', () => {
+    const t = task({
+      id: 't1',
+      repoId: 'r2',
+      workItem: {
+        id: '4',
+        type: 'Bug',
+        title: 'Login fails',
+        url: null,
+        project: 'web',
+      },
+    });
+    expect(attribute(rec({ taskId: 't1' }), ctx([t]))).toEqual({
+      level: 'task',
+      taskId: 't1',
+      organization: 'https://github.com/acme',
+      project: 'web',
+      workItemId: 4,
+      workItemTitle: 'Login fails',
+      workItemType: 'Bug',
+      repo: 'api',
+    });
+  });
+
+  it('a task with no work item names its first workspace repository', () => {
+    const t = task({ id: 't1', repoId: 'r2', workItem: null });
+    expect(attribute(rec({ taskId: 't1' }), ctx([t]))).toMatchObject({
+      organization: 'https://github.com/acme',
+      project: 'api',
+      workItemId: null,
+    });
+  });
+
+  it("names the repository's name on GitHub once its remote was read, not the folder's", () => {
+    rememberGithubRepoName('/src/api', 'api-service');
+    rememberGithubRepoName('/src/web', 'web-app');
+    const t = task({ id: 't1', repoId: 'r2', workItem: null });
+    expect(attribute(rec({ taskId: 't1' }), ctx([t]))).toMatchObject({
+      project: 'api-service',
+      repo: 'api',
+    });
+    expect(attribute(rec({ cwd: '/src/api/lib' }), ctx([]))).toMatchObject({
+      level: 'repo',
+      project: 'api-service',
+      repo: 'api',
+    });
+    expect(
+      attribute(
+        rec({ tool: 'opencode', cwd: '/data/dreams/r1/d1/wt' }),
+        ctx([]),
+      ),
+    ).toMatchObject({ level: 'dream', project: 'web-app', repo: 'web' });
+  });
+
+  it('a repo record and a dream record name their repository', () => {
+    expect(attribute(rec({ cwd: '/src/api/lib' }), ctx([]))).toEqual({
+      level: 'repo',
+      organization: 'https://github.com/acme',
+      project: 'api',
+      repo: 'api',
+    });
+    expect(
+      attribute(
+        rec({ tool: 'opencode', cwd: '/data/dreams/r1/d1/wt' }),
+        ctx([]),
+      ),
+    ).toMatchObject({ level: 'dream', project: 'web', repo: 'web' });
+  });
+});
+
+describe('costProject', () => {
+  const ado = { provider: 'azure-devops', project: 'Shop' } as const;
+  const gh = { provider: 'github', project: 'Roadmap' } as const;
+  it("is the Azure DevOps connection's project, whatever the item says", () => {
+    expect(costProject(ado, { project: 'Other' }, 'web')).toBe('Shop');
+  });
+  it("is the GitHub item's repository, else the repo, else the connection's", () => {
+    expect(costProject(gh, { project: 'web' }, 'api')).toBe('web');
+    expect(costProject(gh, { project: null }, 'api')).toBe('api');
+    expect(costProject(gh, null, 'api')).toBe('api');
+    expect(costProject(gh, null, '')).toBe('Roadmap');
   });
 });
 

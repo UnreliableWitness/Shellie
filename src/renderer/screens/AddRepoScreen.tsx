@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { parse as parseYaml } from 'yaml';
 import type { RepoInspection } from '../../shared/repoInspection';
+import type { Connection } from '../../shared/types';
 import { ShellieYmlSchema } from '../../shared/shellieYml';
 import { api, tryInvoke } from '../api';
 import { errorMessage } from '../../shared/errors';
@@ -33,22 +34,98 @@ function Code({ children }: { children: string }) {
   return <code className="chip-code">{children}</code>;
 }
 
-function Facts({ found }: { found: RepoInspection }) {
+/** The GitHub projects a GitHub remote's owner has in Shellie, when there are several to choose from. */
+const githubCandidates = (
+  found: RepoInspection | null,
+  connections: Connection[],
+): Connection[] =>
+  found?.remote?.provider === 'github' && !found.remote.connectionId
+    ? (found.remote.candidates ?? []).flatMap(
+        (id) => connections.find((c) => c.id === id) ?? [],
+      )
+    : [];
+
+/**
+ * The project a GitHub remote is added to: its owner's GitHub project, the one chosen when there are several, else
+ * the project Add repo was opened from (Azure Boards with the code on GitHub), else none.
+ */
+function githubLink(
+  found: RepoInspection,
+  connections: Connection[],
+  chosen: string | null,
+  opener: string | undefined,
+): string | null {
+  if (found.remote?.connectionId) return found.remote.connectionId;
+  if (githubCandidates(found, connections).length > 1) return chosen;
+  return opener ?? null;
+}
+
+/** What the Remote row says about the project the repository is linked to. */
+function remoteNote(
+  found: RepoInspection,
+  connections: Connection[],
+  pick: { value: string | null; onChange: (id: string) => void },
+  opener: string | undefined,
+): { note?: React.ReactNode; linked?: boolean } {
+  const remote = found.remote;
+  if (!remote) return { note: 'tasks work without a tracker' };
+  if (remote.provider === 'azure-devops')
+    return remote.connectionId
+      ? { note: `Linked to project ${remote.project ?? ''}`, linked: true }
+      : { note: 'Not linked: add a connection for this organization' };
+  if (remote.provider !== 'github') return {};
+  const candidates = githubCandidates(found, connections);
+  const linkedTo =
+    candidates.length > 1 ? null : githubLink(found, connections, null, opener);
+  if (linkedTo) {
+    const project = connections.find((c) => c.id === linkedTo)?.project;
+    return { note: `Linked to project ${project ?? ''}`, linked: true };
+  }
+  if (candidates.length > 1)
+    return {
+      note: (
+        <label className="add-repo-link">
+          Which project is this repository for?{' '}
+          <select
+            className="field"
+            value={pick.value ?? ''}
+            onChange={(e) => pick.onChange(e.target.value)}
+          >
+            {candidates.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.project}
+              </option>
+            ))}
+          </select>
+        </label>
+      ),
+    };
+  return {
+    note: 'Not linked. Connect its GitHub project in Settings to get issues and pull requests.',
+  };
+}
+
+function Facts({
+  found,
+  remote,
+}: {
+  found: RepoInspection;
+  remote: { note?: React.ReactNode; linked?: boolean };
+}) {
   const f = found.facts;
   const stack = [f.lockfile ? LOCKFILES[f.lockfile] : null, ...f.dotnet].filter(
     (x): x is string => !!x,
   );
-  const rows: { label: string; value: React.ReactNode; note?: string }[] = [
+  const rows: {
+    label: string;
+    value: React.ReactNode;
+    note?: React.ReactNode;
+    linked?: boolean;
+  }[] = [
     {
       label: 'Remote',
       value: found.remote?.url ?? 'No remote',
-      note: !found.remote
-        ? 'tasks work without a tracker'
-        : found.remote.provider === 'azure-devops'
-          ? found.remote.connectionId
-            ? `Linked to project ${found.remote.project ?? ''}`
-            : 'Not linked: add a connection for this organization'
-          : undefined,
+      ...remote,
     },
     { label: 'Base branch', value: <Code>{found.baseBranch}</Code> },
     {
@@ -88,11 +165,7 @@ function Facts({ found }: { found: RepoInspection }) {
           <span className="repo-fact-value">{r.value}</span>
           <span className="small muted">
             {r.note &&
-              (r.note.startsWith('Linked') ? (
-                <span className="pill-ok">{r.note}</span>
-              ) : (
-                r.note
-              ))}
+              (r.linked ? <span className="pill-ok">{r.note}</span> : r.note)}
           </span>
         </div>
       ))}
@@ -122,6 +195,10 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
   const [editing, setEditing] = useState(false);
   const [write, setWrite] = useState(true);
   const [busy, setBusy] = useState(false);
+  const connections = useStore((s) => s.connections);
+  /** The GitHub project chosen when the remote's owner has several. */
+  const [linkTo, setLinkTo] = useState<string | null>(null);
+  const opener = screen.kind === 'add-repo' ? screen.connectionId : undefined;
 
   const latest = useRef(0);
   const inspect = async (path: string) => {
@@ -135,6 +212,15 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
       if (id !== latest.current) return;
       setFound(result);
       setText(result.proposal ?? '');
+      // Several GitHub projects of the remote's owner: the one Add repo was opened for, else the first.
+      const several = result.remote?.candidates ?? [];
+      setLinkTo(
+        several.length > 1
+          ? opener && several.includes(opener)
+            ? opener
+            : several[0]
+          : null,
+      );
     } catch (e) {
       if (id === latest.current) setError(errorMessage(e));
     }
@@ -177,9 +263,9 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
           ...(hasProposal && write ? { writeConfig: text } : {}),
           baseBranch: found.baseBranch,
           connectionId:
-            found.remote?.connectionId ??
-            (screen.kind === 'add-repo' ? screen.connectionId : undefined) ??
-            null,
+            found.remote?.provider === 'github'
+              ? githubLink(found, connections, linkTo, opener)
+              : (found.remote?.connectionId ?? opener ?? null),
         }),
       notify,
     );
@@ -242,7 +328,17 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
                 {error}
               </p>
             )}
-            {found && <Facts found={found} />}
+            {found && (
+              <Facts
+                found={found}
+                remote={remoteNote(
+                  found,
+                  connections,
+                  { value: linkTo, onChange: setLinkTo },
+                  opener,
+                )}
+              />
+            )}
             {found && (found.secretsFound ?? 0) > 0 && (
               <div className="repo-fact add-repo-secrets">
                 <span className="muted">Secrets</span>
@@ -302,13 +398,6 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
                 <p className="small muted">
                   This repository already has a .shellie.yml. Shellie uses it as
                   it is.
-                </p>
-              )}
-              {found.remote?.provider === 'github' && (
-                <p className="add-repo-note small">
-                  <strong>A GitHub remote?</strong> Shellie links it once GitHub
-                  support lands; tasks already work without a tracker (blank
-                  tasks on a branch).
                 </p>
               )}
             </div>

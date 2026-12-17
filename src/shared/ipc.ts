@@ -53,6 +53,7 @@ import type {
   DreamView,
   DreamWait,
 } from './dreams';
+import type { BotText } from './botAsk';
 import type { BotsSettings } from './bots';
 import type {
   BotPick,
@@ -85,6 +86,7 @@ import type {
   AgentCommands,
   Connection,
   ConnectionInput,
+  GithubBoard,
   ConnectionPatch,
   CreateTaskInput,
   DiscardChecks,
@@ -151,16 +153,38 @@ import type {
   ReviewFiles,
   ReviewScope,
   ReviewState,
-  ReviewSummary,
 } from './review';
 
 export type RestartOptions = { withoutProjectConfig?: boolean };
 
 /** Request/response channels. `args` is the tuple the renderer passes; `result` is what main resolves. */
+/**
+ * The token a GitHub connect call uses: the device flow's (held in main), one the person typed, or a saved
+ * connection's.
+ */
+export type GithubAuth =
+  | { signIn: true }
+  | { pat: string }
+  | { connectionId: string };
+
+export type GithubOwner = { login: string; kind: 'organization' | 'user' };
+
+/** How the connect screen's sign-in stands. Never carries the token. */
+export type GithubConnectState = {
+  state: 'idle' | 'waiting' | 'signed-in' | 'expired' | 'denied' | 'failed';
+  login: string | null;
+  message: string | null;
+};
+
 export type Channels = {
   'repos:list': { args: []; result: Repo[] };
   /** What Shellie finds in a folder and the `.shellie.yml` it would write; throws when it is not a git repository. */
   'repos:inspect': { args: [folder: string]; result: RepoInspection };
+  /** The repositories added for a GitHub project, with their names on GitHub (what an issue's `project` names); empty for Azure DevOps. */
+  'repos:githubNames': {
+    args: [connectionId: string];
+    result: { repoId: string; name: string }[];
+  };
   'repos:add': {
     args: [
       folder: string,
@@ -287,6 +311,51 @@ export type Channels = {
     ];
     result: Connection[];
   };
+  /**
+   * Connecting a GitHub project. `start` asks GitHub a code for the device flow (scopes repo, project, workflow)
+   * and opens nothing; how it goes arrives as `github:connect:state` events. The token stays in main.
+   */
+  'github:connect:start': {
+    args: [];
+    result: { userCode: string; verificationUri: string };
+  };
+  /** Stops the sign-in and drops its token. */
+  'github:connect:cancel': { args: []; result: void };
+  /** Opens GitHub's device page (https://github.com/login/device). */
+  'github:connect:openPage': { args: []; result: void };
+  /** Who the token is, the owners it can connect (the user first) and the scopes it lacks. */
+  'github:connect:probe': {
+    args: [auth: GithubAuth];
+    result: {
+      login: string;
+      owners: GithubOwner[];
+      missingScopes: string[];
+    };
+  };
+  /** The owner's open boards; `note` says why there are none GitHub would show (single sign-on, a refusal). */
+  'github:connect:boards': {
+    args: [auth: GithubAuth, owner: string];
+    result: { boards: GithubBoard[]; note: string | null };
+  };
+  /**
+   * Checks the token and saves the project. With `connectionId` the stored token is kept (changing the board);
+   * with `tokenFor` the new token replaces that project's (Update token). Otherwise a new project, refused for an
+   * owner and board another project already has.
+   */
+  'github:connect:save': {
+    args: [
+      input: {
+        auth: GithubAuth;
+        /** Update token: the project whose token this replaces. */
+        tokenFor?: string;
+        owner: string;
+        ownerKind: 'organization' | 'user';
+        board: GithubBoard | null;
+        workItemOnStart: StartSettings;
+      },
+    ];
+    result: Connection;
+  };
   'repos:setConnection': {
     args: [repoId: string, connectionId: string | null];
     result: Repo;
@@ -371,7 +440,8 @@ export type Channels = {
   };
   /** One work item, live; null when it is gone or unreadable. */
   'workItems:get': {
-    args: [connectionId: string, id: string];
+    /** `project` is the item's place (its Azure DevOps project or GitHub repository); the connection's own when null. */
+    args: [connectionId: string, id: string, project?: string | null];
     result: SprintItem | null;
   };
   'shell:openExternal': { args: [url: string]; result: void };
@@ -465,12 +535,8 @@ export type Channels = {
     ];
     result: FileContent;
   };
-  /** Viewed files and comments, with comments located again in the current files. */
+  /** The comments, located again in the current files. */
   'review:state': { args: [taskId: string]; result: ReviewState };
-  'review:setViewed': {
-    args: [taskId: string, key: string, hash: string | null];
-    result: ReviewState;
-  };
   'review:addComment': {
     args: [taskId: string, input: NewReviewComment];
     result: ReviewState;
@@ -491,7 +557,6 @@ export type Channels = {
     args: [taskId: string, ids: string[]];
     result: ReviewState;
   };
-  'review:summary': { args: [taskId: string]; result: ReviewSummary };
   /** Discards one listed file's changes in the scope (`all` or `uncommitted`): restored to the scope's base side, or deleted when new there. */
   'review:discard': {
     args: [
@@ -729,8 +794,6 @@ export type Channels = {
   /** The task on screen, for active time (null: no task page is showing). */
   'time:focus': { args: [taskId: string | null]; result: void };
   'time:task': { args: [taskId: string]; result: TaskTime };
-  /** Writes a done task's booked time to its work item again (Retry on the Done page); throws when time writing is off or the write fails. */
-  'time:sync': { args: [taskId: string]; result: void };
   /** The task's time as CSV text. */
   'time:exportCsv': { args: [taskId: string]; result: string };
   /** Local time per work item id, over every task of the item on repos linked to the connection. */
@@ -1294,6 +1357,14 @@ export type Channels = {
   'bot:askStop': { args: [connectionId: string]; result: void };
   'bot:askUndo': { args: [connectionId: string, botId: string]; result: void };
   'bot:askRedo': { args: [connectionId: string, botId: string]; result: void };
+  /**
+   * Keeps what a person changed by hand on a bot's form as the bot's draft on this computer, like an ask's change.
+   * Only for a bot made of blocks (also the one being made, `NEW_BOT`).
+   */
+  'bot:draftEdit': {
+    args: [connectionId: string, botId: string, text: BotText];
+    result: void;
+  };
   /** Writes the draft to the bot's page in the brain: the team has it from then on. */
   'bot:draftSave': {
     args: [connectionId: string, botId: string];
@@ -1486,6 +1557,7 @@ export type Events = {
   'tasks:changed': TaskView[];
   'repos:changed': Repo[];
   'connections:changed': Connection[];
+  'github:connect:state': GithubConnectState;
   /** The setup check ran or one line was probed again. */
   'setup:changed': SetupReport;
   /** The fix runner started a step, or a step ended. */

@@ -726,7 +726,7 @@ describe('handlers: environment per task', () => {
     vi.spyOn(hx.services.git, 'remoteUrl').mockResolvedValue(
       'https://dev.azure.com/contoso/P/_git/R',
     );
-    const client = hx.services.trackers.client(c.id);
+    const client = hx.services.trackers.adoClient(c.id);
     vi.spyOn(client, 'repositoryId').mockResolvedValue('repo-1');
     vi.spyOn(client, 'findActivePullRequest').mockResolvedValue(null);
     const create = vi.spyOn(client, 'createPullRequest').mockResolvedValue({

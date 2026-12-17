@@ -22,6 +22,7 @@ import { ExitError } from '../services/prSummary';
 import type { WorkspaceDetector } from '../workspaces/WorkspaceDetector';
 import { addOrigin, commitFile, git, makeRepo } from '../test-helpers/gitRepo';
 import { AdoError, CODE_WRITE_DENIED } from '../services/AdoClient';
+import { TrackerError } from '../trackers/TrackerError';
 import { prTitle } from '../services/azureRepos';
 import { type Services } from './handlers';
 import {
@@ -57,7 +58,7 @@ describe('handlers: finish with a pull request', () => {
     });
     await hx.h['repos:setConnection'](hx.added.id, c.id);
     vi.spyOn(hx.services.git, 'remoteUrl').mockResolvedValue(remote);
-    const client = hx.services.trackers.client(c.id);
+    const client = hx.services.trackers.adoClient(c.id);
     const repositoryId = vi
       .spyOn(client, 'repositoryId')
       .mockResolvedValue('repo-1');
@@ -742,6 +743,21 @@ describe('handlers: finish with a pull request', () => {
     ]);
   });
 
+  it('records a tracker error by its kind and status, not as git', async () => {
+    const tel = telemetryEvents();
+    const hx = await prHarness(undefined, undefined, {
+      telemetry: tel.telemetry,
+    });
+    commitFile(hx.t.worktreePath, 'feature.txt', 'a\n', 'Add the feature');
+    hx.create.mockRejectedValue(
+      new TrackerError('unauthorized', 'Sign in to GitHub again.', 401),
+    );
+    await expect(hx.h['tasks:finish'](hx.t.id, finishWithPr)).rejects.toThrow();
+    expect(tel.named('pr.failed')).toEqual([
+      ['pr.failed', { kind: 'unauthorized', status: 401 }, undefined],
+    ]);
+  });
+
   it('names both branches when Azure DevOps says one is gone and origin has both (#342)', async () => {
     const hx = await prHarness();
     hx.create.mockRejectedValue(
@@ -864,7 +880,7 @@ describe('handlers: finish with a pull request', () => {
       isDraft: false,
     });
     const taskClient = vi.spyOn(
-      hx.services.trackers.client(other.id),
+      hx.services.trackers.adoClient(other.id),
       'pullRequest',
     );
     await hx.h['tasks:prStatus'](hx.t.id, 'x1');
@@ -945,7 +961,7 @@ describe('handlers: finish with a brain', () => {
     await hx.h['repos:setConnection'](hx.added.id, c.id);
     // The work item cannot be read here, so the task's project is the connection's.
     vi.spyOn(
-      hx.services.trackers.client(c.id),
+      hx.services.trackers.adoClient(c.id),
       'workItemDetails',
     ).mockRejectedValue(new Error('offline'));
     const done = hx.setupDone();
@@ -1205,7 +1221,7 @@ describe('handlers: task-level connection', () => {
   it('refreshes the PR status through the task connection', async () => {
     const hx = await harness();
     const { t } = await linkedTask(hx);
-    const client = hx.services.trackers.client(t.connectionId!);
+    const client = hx.services.trackers.adoClient(t.connectionId!);
     const refresh = vi.spyOn(client, 'pullRequest').mockResolvedValue({
       pullRequestId: 7,
       status: 'completed',
@@ -1301,10 +1317,10 @@ describe('handlers: finish every workspace of a task', () => {
     const created: { connectionId: string; repo: string; args: unknown }[] = [];
     const clients = new Map<
       string,
-      ReturnType<typeof hx.services.trackers.client>
+      ReturnType<typeof hx.services.trackers.adoClient>
     >();
     for (const id of new Set([c.id, ...repos.map((r) => r.connectionId)])) {
-      const client = hx.services.trackers.client(id);
+      const client = hx.services.trackers.adoClient(id);
       clients.set(id, client);
       vi.spyOn(client, 'repositoryId').mockImplementation(
         async (_p, name) => `id-${name}`,
@@ -1424,29 +1440,9 @@ describe('handlers: finish every workspace of a task', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
-  it('books the Time spent once and writes it once for a multi-repo Finish', async () => {
+  it('books the Time spent once for a multi-repo Finish', async () => {
     const hx = await multiHarness([{ name: 'api' }]);
-    await hx.h['connections:update'](hx.c.id, { writeTimeToAdo: true });
     commitFile(hx.repos[0].wt, 'api.txt', 'a\n', 'API change');
-    const client = hx.clients.get(hx.c.id)!;
-    vi.spyOn(client, 'workItemEstimate').mockResolvedValue({
-      type: 'User Story',
-      originalEstimate: null,
-      remainingWork: 5,
-      completedWork: 1,
-    });
-    vi.spyOn(client, 'workItemTypeFields').mockResolvedValue([
-      {
-        type: 'User Story',
-        fields: [
-          'Microsoft.VSTS.Scheduling.RemainingWork',
-          'Microsoft.VSTS.Scheduling.CompletedWork',
-        ],
-      },
-    ]);
-    const write = vi
-      .spyOn(client, 'updateWorkItemFields')
-      .mockResolvedValue(undefined as never);
     await hx.h['tasks:finish'](hx.t.id, {
       ...opts,
       bookedSeconds: 7200,
@@ -1457,14 +1453,8 @@ describe('handlers: finish every workspace of a task', () => {
     });
     const task = hx.store.state.tasks[0];
     expect(task.status).toBe('done');
-    expect(task.time).toMatchObject({
-      bookedSeconds: 7200,
-      writtenHours: 2,
-      syncError: null,
-    });
+    expect(task.time).toMatchObject({ bookedSeconds: 7200 });
     expect(task.openPeriods.at(-1)?.end).toBe(task.finishedAt);
-    expect(write).toHaveBeenCalledTimes(1);
-    expect(write.mock.calls[0][0]).toBe(48231);
   });
 
   it('refuses to push a repo whose branch adds a stored value, per row, unless confirmed', async () => {

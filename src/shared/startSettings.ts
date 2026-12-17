@@ -13,14 +13,17 @@ export function startSettingsSource(
 /** The setup summary's start arguments: the effective settings, where they came from and the project's name. */
 export function startOf(
   repo: Pick<Repo, 'workItemOnStart'>,
-  connection: Pick<Connection, 'workItemOnStart' | 'project'> | null,
+  connection: Pick<
+    Connection,
+    'workItemOnStart' | 'project' | 'provider' | 'github'
+  > | null,
 ): {
   start: StartSettings;
   startSource: 'repo' | 'project' | 'default';
   project: string | null;
 } {
   return {
-    start: effectiveStartSettings(repo, connection),
+    start: appliedStartSettings(repo, connection),
     startSource: startSettingsSource(repo, connection),
     project: connection?.project ?? null,
   };
@@ -35,4 +38,22 @@ export function effectiveStartSettings(
     connection?.workItemOnStart ??
     StartSettingsSchema.parse({})
   );
+}
+
+/**
+ * What Start does to the work item: the effective settings, except that a GitHub project without a board, or whose
+ * board has no Status field, has nothing to move (Settings hides the row; the stored value stays as it was).
+ */
+export function appliedStartSettings(
+  repo: Pick<Repo, 'workItemOnStart'>,
+  connection: Pick<
+    Connection,
+    'workItemOnStart' | 'provider' | 'github'
+  > | null,
+): StartSettings {
+  const settings = effectiveStartSettings(repo, connection);
+  return connection?.provider === 'github' &&
+    !connection.github?.board?.statusFieldId
+    ? { ...settings, moveToInProgress: false }
+    : settings;
 }

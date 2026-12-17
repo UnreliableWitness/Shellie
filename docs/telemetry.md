@@ -72,7 +72,7 @@ This is separate from the AI usage capture (the OTLP receiver on 127.0.0.1:4319 
 | `pr.created` | Finish created a draft pull request, or Create pull request on a dream created or linked one; none |
 | `pr.linked` | Finish linked an existing active pull request instead of creating one; none |
 | `pr.summary` | Finish got a PR's "what changed and why" (#111, from the session since 2026-11-14); `ok`; `source`: `tab` (the task's own agent tab wrote it) or `headless` (a background run); `agent`: `claude` or `opencode`; `reason` for a headless one, why the tab was not used (`no-tab`, `busy`, `stale`: not used in the last hour, `typing`: unsent text in its prompt, `no-reply`, `exited`, `timeout`); `failure` when it failed (`no-base`: the branch's start is unknown, `no-agent`: neither Claude Code nor OpenCode is installed, `timeout`, `empty`, `failed`); measurements `ms` and, when written, `chars`. Never the text, the prompt, the session or the diff |
-| `pr.failed` | Finish stopped because the push or pull request failed; `kind` (`git`, or the Azure DevOps error kind: `unauthorized`, `not-found`, `unreachable`, `http`); for Azure DevOps errors also `status` (the HTTP status) and `code` (the `TF…` number in its message), when there is one |
+| `pr.failed` | Finish stopped because the push or pull request failed; `kind` (`git`, or the tracker's error kind: `unauthorized`, `not-found`, `unreachable`, `conflict`, `http`); for a tracker error also `status` (the HTTP status), and for Azure DevOps `code` (the `TF…` number in its message), when there is one |
 | `setup.finished` | ok; retry; kind of the failed step (`fetch`, `worktree`, `copy`, `task-file`, `command`, `terminals`); duration; step count |
 | `setup.retried`, `setup.cancelled` | none |
 | `task.reopened` | where the branch came from (`folder`: worktree kept, `branch`, `origin`, `commit`, `base`) |
@@ -99,11 +99,10 @@ This is separate from the AI usage capture (the OTLP receiver on 127.0.0.1:4319 
 | `terminal.linkOpened` | type of the clicked terminal link (`md`, `html`, `file`, `url`) |
 | `editor.opened` | `editor` (`vscode`, `visualstudio`); `at` (`folder`, or `file` when opened at a line from Changes, Docs or a terminal link) |
 | `review.opened` | scope (`all`, `uncommitted`, `commits`); number of files; number of repos |
-| `review.fileViewed` | none |
 | `review.commentsSent` | number of comments sent |
 | `review.commentResolved` | `outdated`: whether the comment was outdated when resolved |
 | `review.repoFiltered` | `via`: how the Changes tab was narrowed to one repo or back to all (`chip`, `key`, `breadcrumb`, `commit`, `comment`) |
-| `review.repoCollapsed` | `how`: a repo group folded by hand (`manual`) or by itself once every file was viewed (`auto`) |
+| `review.repoCollapsed` | `how`: a repo group folded by hand (`manual`, the only way since 2026-12-16) |
 | `review.fileDiscarded` | `scope`: the Changes scope the file's changes were discarded or the new file deleted in (`all`, `uncommitted`) |
 | `pulse.refreshed` | `tasks`: how many tasks have a pulse after the refresh, `errors`: a count of failed checks; measurement `durationMs` |
 | `nav.chipClicked` | `kind`: which mark on a task row in the list was clicked: `waits` (the amber dot, opens the PR) or `merged` (the green check, opens Finish); never names |
@@ -117,7 +116,7 @@ This is separate from the AI usage capture (the OTLP receiver on 127.0.0.1:4319 
 | `settings.scope` | the Settings scope tab chosen (`user`, `project` or `repo`), by the tab or the other scope's results link |
 | `settings.search` | a Settings search, sent once the box has been still for 1 s; measurement `results`: matching settings in the current scope. Never the query |
 | `settings.brain` | `action`: `create`, `update`, `delete`, `update-skills`, `open-folder`, `archive`, `restore`, `azure-save` (the brain's Azure environments saved), `azure-remove` (an environment removed), `azure-read` (Read now pressed) or `azure-stop` (Stop pressed on a read), the four `azure-` ones sent from the brain's Sources page since 2026-12-14; for an `update` of the brain's agent or OpenCode model, `field` (`agent` or `opencodeModel`, the name only, never the value); never names, paths or wikis |
-| `workItems.search` | picker scope (`sprint` or `mine`); whether search text was typed (not the text) |
+| `workItems.search` | a work item search; `scope` (`sprint`, `mine`, or `open` for a GitHub project's open issues); `hasText`: whether search text was typed (not the text); `screen`: where it was made (`picker`: the work item picker; `sprint`: the Sprint page's own items when there is no current sprint; `issues`: a GitHub project's Issues page) |
 | `secrets.discovered` | Shellie looked for a repo's secrets (the import page opened); measurements only: `values` found, `secretLike`, `unassigned` (no environment from the file or profile name), `skipped` (names that cannot be environment variables), and the number of values per source kind (`dotenv`, `appsettings`, `launchSettings`, `userSecrets`, `vscode`, `compose`, `localSettings`, `secretsFolder`, `other`). Never a name, value, path or source |
 | `secrets.imported` | an import saved values; `environments`: the environments it saved values for, from the fixed four (`development`, `test`, `uat`, `production`, comma-separated); `rewriteWorktreeCopies`; measurements `values`, `worktreesRewritten`, `filesChanged` (main-checkout files the import took the keys out of) |
 | `secrets.environmentSwitched` | a running task switched environment; `from`, `to` (the fixed four); `confirmed` (the UAT or Production confirm was given) |
@@ -125,7 +124,7 @@ This is separate from the AI usage capture (the OTLP receiver on 127.0.0.1:4319 
 | `secrets.leakDetected` | a stored value showed up; `where` (`agent`: in an agent tab's output, once per name per tab; a `shellie run`'s output is masked for the agent and not counted; `diff`: in the Changes of a task, once per task and environment per launch; `push`: Finish refused to push a branch that adds one); `environment`: the gravest environment among the values found (the fixed four); for `agent`, `paused` (a Production value paused the tab) |
 | `secrets.runStarted` | an agent's `shellie run` started its tab (after the approve on UAT and Production); `kind` (`run`, `setup`; `test` until #319); `environment` (the fixed four). Never the command's name, line or arguments |
 | `secrets.worktreesCleaned` | Clean worktrees ran; `from` (`secrets`: the Secrets page, `task`: the task bar); measurement `count` (tasks cleaned) |
-| `repo.added`, `repo.removed`, `repo.connectionLinked`, `connection.saved`, `connection.removed` | counts or linked/unlinked only; `repo.added` also has `wroteConfig` (true when Shellie wrote `.shellie.yml`) |
+| `repo.added`, `repo.removed`, `repo.connectionLinked`, `connection.saved`, `connection.removed` | counts or linked/unlinked only; `repo.added` also has `wroteConfig` (true when Shellie wrote `.shellie.yml`); `connection.saved` also has `provider` (`azure-devops` or `github`) and, for a GitHub project, `way` (`sign-in`: Sign in with GitHub, `token`: a pasted token; absent when the saved token is kept, as when the board changes). Never the owner, board or token |
 | `connection.probeFailed` | the Connect page's Test failed: `status`, the HTTP status Azure DevOps answered with (0 when it could not be reached); never the URL, organization or token |
 | `repo.inspected` | a folder was inspected for adding: `remote` (`azure-devops`, `github`, `other` or `none`), `lockfile` (`npm`, `pnpm`, `yarn` or `none`), and `linked`, `dotnet`, `devScript`, `apm`, `existingConfig`, `secrets` (whether discovery found a secret-like value) (booleans); never paths, URLs, names or values |
 | `brain.created` | a brain was created or an existing brain folder adopted; `wiki` (whether a wiki mirror was chosen), `agent` (`claude` or `opencode`). Never the brain's name, path or project |

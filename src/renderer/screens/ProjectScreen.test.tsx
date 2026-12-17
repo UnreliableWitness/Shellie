@@ -35,7 +35,6 @@ const connection: Connection = {
     assignToMe: true,
     stateOverrides: {},
   },
-  writeTimeToAdo: false,
 };
 const other: Connection = { ...connection, id: 'c2', project: 'Platform' };
 const repo = (over: Partial<Repo>): Repo => ({

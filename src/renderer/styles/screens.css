@@ -296,16 +296,34 @@
 .picker-grid {
   flex: 1;
   container: picker-grid / inline-size;
+  --picker-id: 56px;
+}
+/* A GitHub issue reads repo#number. */
+.picker-grid.is-github {
+  --picker-id: 128px;
+}
+.picker-grid.is-github .grid-id {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* An issue whose repository is not added: read, not picked. */
+.picker-grid .grid-row.is-unavailable {
+  cursor: default;
+}
+.picker-grid .grid-row.is-unavailable .grid-title {
+  color: var(--muted);
 }
 /* Title keeps the free width and at least 160 px; the narrower the grid, the fewer columns beside it. */
 .picker-grid .grid-head,
 .picker-grid .grid-row {
-  grid-template-columns: 20px 56px minmax(160px, 1fr) 120px 140px;
+  grid-template-columns: 20px var(--picker-id) minmax(160px, 1fr) 120px 140px;
 }
 @container picker-grid (max-width: 619px) {
   .picker-grid .grid-head,
   .picker-grid .grid-row {
-    grid-template-columns: 20px 56px minmax(160px, 1fr) 120px;
+    grid-template-columns: 20px var(--picker-id) minmax(160px, 1fr) 120px;
   }
   .picker-grid .grid-head > :nth-child(5),
   .picker-grid .grid-row > .grid-muted {
@@ -315,7 +333,7 @@
 @container picker-grid (max-width: 419px) {
   .picker-grid .grid-head,
   .picker-grid .grid-row {
-    grid-template-columns: 20px 56px minmax(160px, 1fr);
+    grid-template-columns: 20px var(--picker-id) minmax(160px, 1fr);
   }
   .picker-grid .grid-head > :nth-child(4),
   .picker-grid .grid-row > .state {
@@ -587,6 +605,15 @@
     display: none;
   }
 }
+/* A GitHub project's issues: no Remaining work and no Spent / est. */
+.grid.sprint-grid.is-github {
+  --grid-cols: 24px minmax(0, 1fr) 120px 150px 150px;
+}
+@container sprint (max-width: 930px) {
+  .grid.sprint-grid.is-github {
+    --grid-cols: 24px minmax(0, 1fr) 120px 150px;
+  }
+}
 .sprint-row {
   cursor: pointer;
 }
@@ -624,6 +651,10 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+/* An id such as shellie-test#10 stays on one line. */
+.sprint-title .grid-id {
+  white-space: nowrap;
 }
 .sprint-open {
   border: 0;
@@ -1267,11 +1298,11 @@
   color: var(--red);
   margin: 0;
 }
-.add-repo-note {
-  background: var(--warn-bg);
-  border-radius: var(--radius-card);
-  padding: 12px;
-  margin: 0;
+/* A GitHub remote whose owner has several projects: which one. */
+.add-repo-link {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 .add-repo-actions {
   display: flex;
@@ -1301,10 +1332,6 @@
 }
 .provider-card.selected {
   border-color: var(--accent);
-}
-.provider-card.disabled {
-  cursor: default;
-  opacity: 0.6;
 }
 .provider-card input {
   margin-top: 3px;
@@ -1374,6 +1401,16 @@
 .connect-none {
   padding: 12px 16px;
   margin: 0;
+}
+/* A line of the connect card that spans both columns (the GitHub sign-in, its actions). */
+.connect-wide {
+  grid-column: 1 / -1;
+}
+/* The code of Sign in with GitHub, to read off and type on GitHub's page. */
+.github-connect-code {
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
 }
 
 /* Settings > Connections: one group per organization */

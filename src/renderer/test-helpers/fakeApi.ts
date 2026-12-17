@@ -242,8 +242,7 @@ const defaults: FakeHandlers = {
   'docs:watch': () => ({ live: true }),
   'review:files': () => ({ repos: [] }),
   'review:count': () => 0,
-  'review:state': () => ({ version: 1, viewed: {}, comments: [] }),
-  'review:summary': () => ({ files: 0, notViewed: 0, unresolved: 0 }),
+  'review:state': () => ({ version: 1, comments: [] }),
   'review:watch': () => ({ live: true }),
   'docs:resolve': () => null,
   'settings:get': () => ({
@@ -357,6 +356,7 @@ const defaults: FakeHandlers = {
   'usage:task': (taskId) => emptyUsage(taskId),
   'usage:costs': () => ({}),
   'repos:list': () => [],
+  'repos:githubNames': () => [],
   'repos:inspect': (folder) => ({
     folder,
     remote: null,
@@ -385,7 +385,6 @@ const defaults: FakeHandlers = {
     userUniqueName: null,
     provider: 'azure-devops',
     workItemOnStart: StartSettingsSchema.parse({}),
-    writeTimeToAdo: false,
     ...patch,
     defaultRepoId: patch.defaultRepoId ?? undefined,
   }),

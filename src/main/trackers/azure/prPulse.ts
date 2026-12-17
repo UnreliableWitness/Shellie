@@ -1,10 +1,10 @@
-import type { CiState, PrPulse, ReviewState } from '../../shared/pulse';
+import type { CiState, PrPulse, ReviewState } from '../../../shared/pulse';
 import type {
   RawPolicyEvaluation,
   RawPrDetail,
   RawPrStatus,
   RawPrThread,
-} from '../services/AdoClient';
+} from '../../services/AdoClient';
 
 /** The PR that belongs to this task: an active one, else the newest completed or abandoned one opened or closed since the task was opened. */
 export function pickPr(

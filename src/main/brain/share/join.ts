@@ -22,6 +22,7 @@ import {
   type RepoAddress,
 } from '../../../shared/brainShare';
 import { isGitAuthFailure } from '../../../shared/gitAuth';
+import { azureOnly } from '../../../shared/trackers';
 import type { Connection } from '../../../shared/types';
 import { AdoClient, AdoError } from '../../services/AdoClient';
 import {
@@ -55,7 +56,7 @@ const CLONE_TIMEOUT_MS = 10 * 60_000;
 type JoinConnection = Pick<
   Connection,
   'id' | 'organizationUrl' | 'project' | 'user'
->;
+> & { provider?: Connection['provider'] };
 
 type JoinAdo = Pick<AdoClient, 'itemText' | 'repositoryById' | 'repositories'>;
 
@@ -527,6 +528,8 @@ async function discover(
 ): Promise<DiscoveredBrain[]> {
   const c = d.connections.list().find((x) => x.id === connectionId);
   if (!c) throw new Error(`Unknown connection ${connectionId}`);
+  // Brains are shared through an Azure DevOps project only: a GitHub project holds none to find.
+  if (!azureOnly(c)) return [];
   const ado = (d.ado ?? realAdo)(c.organizationUrl, () =>
     d.connections.token(c.id),
   );

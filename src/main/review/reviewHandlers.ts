@@ -18,12 +18,10 @@ type ReviewChannels =
   | 'review:count'
   | 'review:file'
   | 'review:state'
-  | 'review:setViewed'
   | 'review:addComment'
   | 'review:updateComment'
   | 'review:deleteComment'
   | 'review:markSent'
-  | 'review:summary'
   | 'review:discard'
   | 'review:watch';
 
@@ -56,12 +54,6 @@ export function createReviewHandlers(
         ReviewScopeSchema.parse(scope),
       ),
     'review:state': async (taskId) => d.review.state(task(taskId)),
-    'review:setViewed': async (taskId, key, hash) =>
-      d.review.setViewed(
-        task(taskId),
-        z.string().min(1).max(4096).parse(key),
-        z.string().max(80).nullable().parse(hash),
-      ),
     'review:addComment': async (taskId, input) =>
       d.review.addComment(task(taskId), NewReviewCommentSchema.parse(input)),
     'review:updateComment': async (taskId, id, patch) =>
@@ -74,7 +66,6 @@ export function createReviewHandlers(
       d.review.deleteComment(task(taskId), Id.parse(id)),
     'review:markSent': async (taskId, ids) =>
       d.review.markSent(task(taskId), z.array(Id).max(500).parse(ids)),
-    'review:summary': async (taskId) => d.review.summary(task(taskId)),
     'review:discard': async (taskId, workspaceId, path, scope) =>
       d.review.discard(
         task(taskId),

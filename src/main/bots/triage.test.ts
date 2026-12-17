@@ -61,6 +61,7 @@ const deps = (): TriageDeps => {
   return {
     tracker: new AzureDevOpsTracker(
       new AdoClient(server.url, async () => 'pat'),
+      server.url,
     ),
     store,
     prepare: (o) =>

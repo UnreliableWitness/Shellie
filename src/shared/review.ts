@@ -16,7 +16,7 @@ export const ReviewScopeSchema = z.discriminatedUnion('kind', [
 export type ReviewScope = z.infer<typeof ReviewScopeSchema>;
 
 export type ReviewFileStatus = 'A' | 'M' | 'D' | 'R';
-/** `hash` is the git blob id of the after side (DELETED_HASH for a deleted file); "viewed" is stored against it. */
+/** `hash` is the git blob id of the after side (DELETED_HASH for a deleted file). */
 export type ReviewFile = {
   path: string;
   oldPath?: string;
@@ -115,23 +115,13 @@ export type NewReviewComment = z.infer<typeof NewReviewCommentSchema>;
 
 export const ReviewStateSchema = z.object({
   version: z.literal(1),
-  /** viewedKey → the file's hash when it was marked viewed. */
-  viewed: z.record(z.string(), z.string()).default({}),
   comments: z.array(ReviewCommentSchema).default([]),
 });
 export type ReviewState = z.infer<typeof ReviewStateSchema>;
 export const emptyReviewState = (): ReviewState => ({
   version: 1,
-  viewed: {},
   comments: [],
 });
-
-/** What Finish shows: files in All changes, those not viewed at their current content, comments open or sent. */
-export type ReviewSummary = {
-  files: number;
-  notViewed: number;
-  unresolved: number;
-};
 
 /** Where a comment's lines are read: the base path for a before-side comment on a renamed file. */
 export const commentReadPath = (c: {
@@ -140,7 +130,8 @@ export const commentReadPath = (c: {
   side: ReviewSide;
 }): string => (c.side === 'before' ? (c.oldPath ?? c.path) : c.path);
 
-export const viewedKey = (workspaceId: string, path: string): string =>
+/** One file of one of the task's repos, as a key. */
+export const reviewFileKey = (workspaceId: string, path: string): string =>
   `${workspaceId}:${path}`;
 
 /** Collapsed under "Generated" in every repo. */

@@ -58,7 +58,7 @@ const AgentSecondsSchema = z.object({
   opencode: z.number(),
 });
 
-/** What was booked when the task was finished, kept so a re-finish only writes the difference. */
+/** What was booked when the task was finished, kept for the time report. */
 export const TimeBookingSchema = z.object({
   bookedSeconds: z.number(),
   measuredSeconds: z.number(),
@@ -66,8 +66,6 @@ export const TimeBookingSchema = z.object({
   wallClockSeconds: z.number(),
   agentSeconds: AgentSecondsSchema,
   bookedAt: z.string(),
-  writtenHours: z.number(),
-  syncError: z.string().nullable(),
 });
 export type TimeBooking = z.infer<typeof TimeBookingSchema>;
 

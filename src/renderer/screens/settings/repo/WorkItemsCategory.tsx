@@ -6,12 +6,11 @@ import {
   SettingsCategory,
 } from '../../../components/settings/SettingRow';
 import {
+  githubStart,
   StartSettingsRows,
   useProjectTypes,
 } from '../../../components/settings/StartSettingsRows';
 import { useStore } from '../../../store';
-
-const CATEGORY = 'Work items on start';
 
 /**
  * What Start does to the work item for this repo: its project's default unless the repo overrides it. A repo
@@ -30,6 +29,8 @@ export function WorkItemsCategory({
   const connections = useStore((s) => s.connections);
   const project = connections.find((c) => c.id === repo.connectionId) ?? null;
   const settings = effectiveStartSettings(repo, project);
+  // A GitHub project says issue where Azure DevOps says work item.
+  const heading = project?.provider === 'github' ? 'Issues on start' : title;
   const own = repo.workItemOnStart !== undefined;
   const types = useProjectTypes(repo.connectionId, active && (own || !project));
 
@@ -46,12 +47,12 @@ export function WorkItemsCategory({
     );
 
   return (
-    <SettingsCategory id="repo-workitems" title={title}>
+    <SettingsCategory id="repo-workitems" title={heading}>
       {project && (
         <SettingRow
           id="repo-workitems-source"
           scope="repo"
-          category={CATEGORY}
+          category={heading}
           title="Source"
           description="A repo inherits its project's settings unless it overrides them."
           keywords={['inherit', 'override', 'project default']}
@@ -83,7 +84,8 @@ export function WorkItemsCategory({
           onChange={save}
           types={types}
           scope="repo"
-          category={CATEGORY}
+          category={heading}
+          github={project ? githubStart(project) : null}
           disabled={!repo.connectionId}
           hint={
             repo.connectionId ? undefined : 'Link a project in General first'

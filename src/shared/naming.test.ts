@@ -7,6 +7,7 @@ import {
   slugify,
   taskSlug,
 } from './naming';
+import { toItemDetails } from '../main/trackers/azure/details';
 import type { Task, WorkItemDetails } from './types';
 
 const story = {
@@ -210,7 +211,7 @@ describe('renderTaskMd', () => {
   });
 
   it('adds the work item fields, description and comments in order', () => {
-    const md = renderTaskMd(task, {}, details());
+    const md = renderTaskMd(task, {}, toItemDetails(details()));
     const order = [
       renderTaskMd(task).trimEnd(),
       '## Work item',
@@ -254,7 +255,7 @@ describe('renderTaskMd', () => {
     const d = details();
     delete d.fields['Microsoft.VSTS.Common.AcceptanceCriteria'];
     d.fields['Microsoft.VSTS.TCM.ReproSteps'] = '<p>Click buy</p>';
-    const md = renderTaskMd(task, {}, d);
+    const md = renderTaskMd(task, {}, toItemDetails(d));
     expect(md).toContain('### Repro steps\n\nClick buy');
     expect(md).not.toContain('Microsoft.VSTS.TCM.ReproSteps');
   });
@@ -266,7 +267,7 @@ describe('renderTaskMd', () => {
       text: 'x'.repeat(1000),
       html: false,
     }));
-    const md = renderTaskMd(task, {}, details({ comments }));
+    const md = renderTaskMd(task, {}, toItemDetails(details({ comments })));
     expect(md.length).toBeLessThan(210_000);
     expect(md).toContain('### Ann, c299');
     expect(md).not.toContain('### Ann, c0\n');

@@ -1,12 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import net from 'node:net';
 import { sleep, withTimeout } from '../async';
-import type {
-  PtyHost,
-  PtyListeners,
-  PtyOptions,
-  PtyProcess,
-} from '../ptyHost/client';
 import type { hostFiles } from './endpoint';
 import { FrameDecoder, encodeFrame } from './frames';
 import { isNonce, handshakeProof, newNonce, proofMatches } from './handshake';
@@ -20,6 +14,47 @@ import {
 } from './protocol';
 
 type HostFiles = ReturnType<typeof hostFiles>;
+
+export type PtyOptions = {
+  file: string;
+  args: string[];
+  cols: number;
+  rows: number;
+  cwd: string;
+  env: Record<string, string>;
+  /** Kept by the host, so main can restore the terminal after a restart. */
+  meta: TerminalMeta;
+};
+
+/** A terminal in the host, as TerminalManager holds it. */
+export type PtyProcess = {
+  /** The process id, once the host started it. */
+  pid?: number;
+  write(data: string): void;
+  resize(cols: number, rows: number): void;
+  /** Kills a running process; an exited one is forgotten. */
+  kill(): void;
+};
+
+export type PtyListeners = {
+  data(data: string): void;
+  /** `exitCode` is what node-pty reported (undefined when the host went away, then `hostLost` is true). */
+  exit(exitCode: unknown, hostLost?: boolean): void;
+};
+
+/** What TerminalManager needs from the host: TerminalHostClient in the app. */
+export interface TerminalHost {
+  /** `started` rejects with node-pty's error when the process could not be started; no exit follows then. */
+  spawn(
+    o: PtyOptions,
+    on: PtyListeners,
+  ): { proc: PtyProcess; started: Promise<void> };
+  attach(
+    n: number,
+    on: PtyListeners,
+  ): { proc: PtyProcess; scrollback: Promise<string> };
+  detach(): void;
+}
 
 /** How long to wait for the host's answer to `releasePort`. */
 const RELEASE_PORT_MS = 2000;
@@ -48,13 +83,12 @@ type Queued =
 
 /**
  * Main's side of the terminal host: connects to a host that outlived the previous app (`connect`, then `attach`), or
- * launches one on the first spawn. Spawned and attached terminals behave as the pty host's do. When the host goes
- * away, every terminal exits with `hostLost` and pending spawns fail, as in `PtyHostClient.gone()`; `detach` only
- * closes the socket, leaving the terminals running in the host.
+ * launches one on the first spawn. When the host goes away (`gone()`), every terminal exits with `hostLost` and
+ * pending spawns fail; `detach` only closes the socket, leaving the terminals running in the host.
  * A spawn made while not connected waits, and gets its number only once the host listed its terminals, so it never
  * takes the number of one the host still holds.
  */
-export class TerminalHostClient implements PtyHost {
+export class TerminalHostClient implements TerminalHost {
   /** Set once the host welcomed this client and listed its terminals. */
   private socket: net.Socket | null = null;
   /** The connect or launch in progress, with the host's terminals once it answered; spawns wait behind it. */
@@ -102,7 +136,7 @@ export class TerminalHostClient implements PtyHost {
   }
 
   spawn(
-    o: PtyOptions & { meta: TerminalMeta },
+    o: PtyOptions,
     on: PtyListeners,
   ): { proc: PtyProcess; started: Promise<void> } {
     let started!: NonNullable<Pty['started']>;

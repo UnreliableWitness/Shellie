@@ -7,6 +7,7 @@ import { errorMessage } from '../../../shared/errors';
 import { api } from '../../api';
 import { useStore } from '../../store';
 import { plural } from '../../../shared/text';
+import { azureOnly } from '../../../shared/trackers';
 import { AskSteps } from '../ask/AskSteps';
 import { CopyField } from './CopyField';
 import { stepCount } from './jobProgress';
@@ -232,7 +233,10 @@ export function ShareDialog({
     };
   }, []);
 
-  const where: Where = picked ?? (home ? 'company' : 'customer');
+  // A GitHub project cannot hold a shared brain: its own repo is the way, or the company home.
+  const viaProject = connection ? azureOnly(connection) : true;
+  const where: Where =
+    picked ?? (home ? 'company' : viaProject ? 'customer' : 'repo');
   const customerOrg = connection ? orgName(connection.organizationUrl) : '';
   const org =
     where === 'company' && home ? orgName(home.organizationUrl) : customerOrg;
@@ -383,15 +387,22 @@ export function ShareDialog({
                 Company brain home ({orgName(home.organizationUrl)})
               </label>
             )}
-            <label className="checkbox">
-              <input
-                type="radio"
-                name="share-where"
-                checked={where === 'customer'}
-                onChange={() => setPicked('customer')}
-              />
-              This customer project ({customerOrg}/{connection?.project})
-            </label>
+            {viaProject ? (
+              <label className="checkbox">
+                <input
+                  type="radio"
+                  name="share-where"
+                  checked={where === 'customer'}
+                  onChange={() => setPicked('customer')}
+                />
+                This customer project ({customerOrg}/{connection?.project})
+              </label>
+            ) : (
+              <p className="small muted">
+                A GitHub project cannot hold a shared brain. Share it through a
+                repo you made.
+              </p>
+            )}
             <label className="checkbox">
               <input
                 type="radio"

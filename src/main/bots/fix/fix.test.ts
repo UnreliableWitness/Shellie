@@ -83,35 +83,39 @@ const deps = (person = 'Ada', over: Partial<FixDeps> = {}): FixDeps => {
   const g = new GitClient();
   return {
     tracker: {
-      failedBuilds: async () => builds,
-      isNewestBuild: async (_p, o) => newest.includes(o.buildId),
-      failedBuildSteps: async () => [
-        {
-          name: 'Run tests',
-          logId: 6,
-          issues: ['The retry test failed: Bash exited with code 1.'],
+      builds: {
+        failedBuilds: async () => builds,
+        isNewestBuild: async (_p, o) => newest.includes(o.buildId),
+        failedBuildSteps: async () => [
+          {
+            name: 'Run tests',
+            logId: 6,
+            issues: ['The retry test failed: Bash exited with code 1.'],
+          },
+        ],
+        buildLog: async () => [
+          '2026-12-06T17:38:44.8352127Z FAIL src/upload.test.ts > retries three times',
+          '2026-12-06T17:38:44.8362390Z AssertionError: expected 2 to be 3',
+        ],
+        pipelineFile: async () => 'ci/build.yml',
+      },
+      marks: {
+        createRef: async (_p, _r, name) => {
+          if (refs.includes(name)) return false;
+          refs.push(name);
+          return true;
         },
-      ],
-      buildLog: async () => [
-        '2026-12-06T17:38:44.8352127Z FAIL src/upload.test.ts > retries three times',
-        '2026-12-06T17:38:44.8362390Z AssertionError: expected 2 to be 3',
-      ],
-      pipelineFile: async () => 'ci/build.yml',
-      createRef: async (_p, _r, name) => {
-        if (refs.includes(name)) return false;
-        refs.push(name);
-        return true;
+        deleteRef: async (_p, _r, name, commit) => {
+          deleted.push({ name, commit });
+          if (!refs.includes(name)) return false;
+          refs = refs.filter((r) => r !== name);
+          return true;
+        },
+        refsUnder: async (_p, _r, prefix) =>
+          refs
+            .map((r) => r.replace(/^refs\//, ''))
+            .filter((r) => r.startsWith(prefix)),
       },
-      deleteRef: async (_p, _r, name, commit) => {
-        deleted.push({ name, commit });
-        if (!refs.includes(name)) return false;
-        refs = refs.filter((r) => r !== name);
-        return true;
-      },
-      refsUnder: async (_p, _r, prefix) =>
-        refs
-          .map((r) => r.replace(/^refs\//, ''))
-          .filter((r) => r.startsWith(prefix)),
     },
     store,
     clone: async (name) => (name === 'api' ? repo : null),
@@ -494,7 +498,7 @@ describe('a run on a failed build', () => {
     refs = [];
     agent = fixes;
     const d = deps('Bo');
-    d.tracker.pipelineFile = async () => {
+    d.tracker.builds.pipelineFile = async () => {
       throw new Error('503');
     };
     expect(await fixItem(d, job())).toMatchObject({
@@ -585,14 +589,17 @@ describe('what the colleague does with a fix', () => {
   const act = (): ActDeps => ({
     git: new GitClient(),
     tracker: {
-      createPullRequest: async (_p, _r, input) => {
-        opened.push(input);
-        return { pullRequestId: 77 } as never;
+      pulls: {
+        createForBot: async (_p, _r, input) => {
+          opened.push(input);
+          return { pullRequestId: 77 } as never;
+        },
+        link: (repo, id) =>
+          `https://ado.example/${repo.name}/pullrequest/${id}`,
       },
     },
     store,
     clone: async () => repo,
-    prUrl: (name, id) => `https://ado.example/${name}/pullrequest/${id}`,
   });
   const made = async (over: Partial<BotBuild> = {}) => {
     builds = [build(over)];
@@ -653,7 +660,7 @@ describe('what the colleague does with a fix', () => {
       commit: git(repo, 'rev-parse', 'main').trim(),
     });
     const a = act();
-    a.tracker.createPullRequest = async () => {
+    a.tracker.pulls.createForBot = async () => {
       throw new Error('Azure DevOps said no');
     };
     expect(

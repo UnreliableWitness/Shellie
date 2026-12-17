@@ -9,7 +9,6 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { viewedKey } from '../../shared/review';
 import { GitClient, GitError } from '../services/GitClient';
 import {
   cleanupTempRepos,
@@ -256,28 +255,6 @@ describe('ReviewService', () => {
     });
     s = await service.deleteComment(task, 'c1');
     expect(s.comments.map((c) => c.id)).toEqual(['c2']);
-  });
-
-  it('summary counts files not viewed at their current content and unresolved comments', async () => {
-    const { task, service, repo } = setup();
-    const files = (await service.files(task, { kind: 'all' })).repos[0].files;
-    const a = files.find((f) => f.path === 'a.ts')!;
-    await service.setViewed(task, viewedKey('home', 'a.ts'), a.hash);
-    await service.addComment(task, {
-      workspaceId: 'home',
-      path: 'a.ts',
-      side: 'after',
-      startLine: 3,
-      endLine: 3,
-      text: 'x',
-    });
-    expect(await service.summary(task)).toEqual({
-      files: 2,
-      notViewed: 1,
-      unresolved: 1,
-    });
-    writeFileSync(path.join(repo, 'a.ts'), 'l1\nl2\nCHANGED\nl4\nl5\nmore\n');
-    expect((await service.summary(task)).notViewed).toBe(2);
   });
 
   it('anchors a before-side comment on a renamed file at its old path, and keeps it there', async () => {

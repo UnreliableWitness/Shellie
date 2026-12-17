@@ -9,7 +9,6 @@ import {
   isGenerated,
   type ReviewFile,
   type ReviewRepo,
-  viewedKey,
 } from '../../../shared/review';
 import { RepoMark } from '../RepoMark';
 import {
@@ -18,7 +17,6 @@ import {
   treeFiles,
   type TreeDir,
 } from '../../review/fileTree';
-import { viewedIn } from '../../review/repoGroups';
 import { plural } from '../../format';
 
 export type FileRef = { workspaceId: string; path: string };
@@ -45,26 +43,20 @@ function Row({
   file,
   depth,
   selected,
-  viewedHash,
   comments,
   onSelect,
-  onViewed,
   onDiscard,
 }: {
   file: ReviewFile;
   /** Set in the tree: the folder depth to indent by, and no folder after the name. */
   depth?: number;
   selected: boolean;
-  viewedHash: string | undefined;
   comments: number;
   onSelect: () => void;
-  onViewed: (on: boolean) => void;
   onDiscard?: () => void;
 }) {
   const { dir, name } = split(file.path);
   const del = discardKind(file) === 'delete';
-  const viewed = viewedHash === file.hash;
-  const changedSince = viewedHash !== undefined && !viewed;
   return (
     <div
       role="treeitem"
@@ -86,11 +78,6 @@ function Row({
         <span>{name}</span>
         {dir && depth === undefined && (
           <span className="muted small"> {dir}</span>
-        )}
-        {changedSince && (
-          <span className="tag tag-warn review-changed">
-            Changed since viewed
-          </span>
         )}
         {file.secret && (
           <span
@@ -137,13 +124,6 @@ function Row({
           )}
         </button>
       )}
-      <input
-        type="checkbox"
-        aria-label={`Viewed ${file.path}`}
-        checked={viewed}
-        onClick={(e) => e.stopPropagation()}
-        onChange={(e) => onViewed(e.target.checked)}
-      />
     </div>
   );
 }
@@ -154,7 +134,6 @@ function Dir({
   depth,
   workspaceId,
   collapsed,
-  viewedCount,
   comments,
   onToggle,
   row,
@@ -163,7 +142,6 @@ function Dir({
   depth: number;
   workspaceId: string;
   collapsed: string[];
-  viewedCount: (files: ReviewFile[]) => number;
   comments: (files: ReviewFile[]) => number;
   onToggle: (key: string) => void;
   row: (f: ReviewFile, depth: number) => ReactNode;
@@ -171,7 +149,6 @@ function Dir({
   const key = dirKey(workspaceId, dir.path);
   const expanded = !collapsed.includes(key);
   const all = treeFiles(dir);
-  const seen = viewedCount(all);
   const notes = comments(all);
   return (
     <div role="group" aria-label={dir.path}>
@@ -200,9 +177,9 @@ function Dir({
         )}
         <span
           className="small muted mono"
-          aria-label={`${seen} of ${all.length} viewed`}
+          aria-label={`${plural(all.length, 'file')} in ${dir.path}`}
         >
-          {`${seen}/${all.length}`}
+          {all.length}
         </span>
       </div>
       {expanded && (
@@ -211,7 +188,6 @@ function Dir({
           depth={depth + 1}
           workspaceId={workspaceId}
           collapsed={collapsed}
-          viewedCount={viewedCount}
           comments={comments}
           onToggle={onToggle}
           row={row}
@@ -234,12 +210,11 @@ function Level(props: Parameters<typeof Dir>[0]) {
   );
 }
 
-/** A repo's group header in a multi-repo task: name and viewed count, then what the group holds. */
+/** A repo's group header in a multi-repo task: its name, then what the group holds. */
 function RepoHeader({
   repo,
   color,
   folded,
-  viewedCount,
   comments,
   dropped,
   onToggle,
@@ -247,7 +222,6 @@ function RepoHeader({
   repo: ReviewRepo;
   color: number | null;
   folded: boolean;
-  viewedCount: number;
   comments: number;
   /** Finish would remove this repo without a push. */
   dropped: boolean;
@@ -256,7 +230,6 @@ function RepoHeader({
   const empty = repo.files.length === 0 && !repo.error;
   const added = repo.files.reduce((n, f) => n + f.added, 0);
   const removed = repo.files.reduce((n, f) => n + f.removed, 0);
-  const allViewed = viewedCount === repo.files.length;
   return (
     <div
       role="treeitem"
@@ -276,14 +249,6 @@ function RepoHeader({
         )}
         {color === null ? <span /> : <RepoMark color={color} shape="bar" />}
         <span className="review-repo-name">{repo.name}</span>
-        {!empty && !repo.error && (
-          <span
-            className={`small mono ${allViewed ? 'review-plus' : 'muted'}`}
-            aria-label={`${viewedCount} of ${repo.files.length} viewed in ${repo.name}`}
-          >
-            {`${viewedCount}/${repo.files.length}`}
-          </span>
-        )}
       </div>
       {empty && (
         <div className="review-repo-stats small muted">
@@ -317,11 +282,9 @@ export function FileTree({
   onToggleRepo = () => {},
   view,
   selected,
-  viewed,
   collapsed,
   commentCount,
   onSelect,
-  onViewed,
   onToggleDir,
   onDiscard,
 }: {
@@ -334,12 +297,10 @@ export function FileTree({
   onToggleRepo?: (repo: ReviewRepo) => void;
   view: 'tree' | 'list';
   selected: FileRef | null;
-  viewed: Record<string, string>;
   /** Folded folders, as `dirKey` keys. */
   collapsed: string[];
   commentCount: (ref: FileRef) => number;
   onSelect: (ref: FileRef) => void;
-  onViewed: (repo: ReviewRepo, file: ReviewFile, on: boolean) => void;
   onToggleDir: (key: string) => void;
   /** Offers a discard action on each file row; left out where discarding does not apply (a commit). */
   onDiscard?: (repo: ReviewRepo, file: ReviewFile) => void;
@@ -386,10 +347,8 @@ export function FileTree({
               selected?.workspaceId === r.workspaceId &&
               selected.path === f.path
             }
-            viewedHash={viewed[viewedKey(r.workspaceId, f.path)]}
             comments={commentCount(ref(f))}
             onSelect={() => onSelect(ref(f))}
-            onViewed={(on) => onViewed(r, f, on)}
             onDiscard={onDiscard && (() => onDiscard(r, f))}
           />
         );
@@ -402,11 +361,6 @@ export function FileTree({
               depth={0}
               workspaceId={r.workspaceId}
               collapsed={collapsed}
-              viewedCount={(fs) =>
-                fs.filter(
-                  (f) => viewed[viewedKey(r.workspaceId, f.path)] === f.hash,
-                ).length
-              }
               comments={(fs) =>
                 fs.reduce((n, f) => n + commentCount(ref(f)), 0)
               }
@@ -427,7 +381,6 @@ export function FileTree({
                 repo={r}
                 color={colorOf(r.workspaceId)}
                 folded={isFolded}
-                viewedCount={viewedIn(r, viewed)}
                 comments={r.files.reduce((n, f) => n + commentCount(ref(f)), 0)}
                 dropped={dropsAtFinish(r)}
                 onToggle={() => onToggleRepo(r)}

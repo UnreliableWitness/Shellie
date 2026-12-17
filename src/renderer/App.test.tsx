@@ -340,13 +340,12 @@ describe('first page', () => {
             assignToMe: true,
             stateOverrides: {},
           },
-          writeTimeToAdo: false,
         },
       ],
     });
     render(<App />);
     const connect = await screen.findByRole('region', {
-      name: 'Connect Azure DevOps',
+      name: 'Connect your project',
     });
     expect(within(connect).getByLabelText('Done')).toBeInTheDocument();
     const agents = screen.getByRole('region', { name: 'This computer' });

@@ -2,6 +2,8 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { brainView } from '../../../test-helpers/brainFixture';
 import { installFakeApi } from '../../../test-helpers/fakeApi';
+import { projectOf } from '../../../test-helpers/project';
+import { useStore } from '../../../store';
 import { useBrainSources } from './useBrainSources';
 
 const RUNS = { since: null, runs: [] };
@@ -49,6 +51,22 @@ describe('useBrainSources', () => {
     await flush();
     expect(fetched()).toHaveLength(0);
     expect(result.current.dreams).toBeNull();
+  });
+
+  it('asks no bots of a GitHub project, and says why', async () => {
+    useStore.setState({
+      connections: [{ ...projectOf('g1'), provider: 'github' }],
+    });
+    const { fetched } = start();
+    const brain = brainView({ id: 'b1', connectionId: 'g1' });
+    const { result } = renderHook(() => useBrainSources(brain, true));
+    await flush();
+    expect(fetched().map((c) => c.channel)).not.toContain('bot:get');
+    expect(result.current.bots).toEqual({
+      ok: false,
+      why: 'Bots for GitHub projects come in a later release.',
+    });
+    useStore.setState({ connections: [] });
   });
 
   it('fetches the four inputs together when active', async () => {

@@ -526,6 +526,29 @@ describe('discoverCustomerBrains', () => {
     await discoverCustomerBrains(deps(), 'c1', { cache, refresh: true });
     expect(listed()).toBe(2);
   });
+
+  it('finds none in a GitHub project, and asks nothing', async () => {
+    const d = deps();
+    const github = {
+      ...d,
+      connections: {
+        ...d.connections,
+        list: () => [
+          {
+            id: 'g1',
+            organizationUrl: 'https://github.com/acme',
+            project: 'Roadmap',
+            user: null,
+            provider: 'github' as const,
+          },
+        ],
+      },
+    };
+    expect(
+      await discoverCustomerBrains(github, 'g1', { cache: new Map() }),
+    ).toEqual([]);
+    expect(calls).toEqual([]);
+  });
 });
 
 describe("a brain in a repo of the keeper's own", () => {
