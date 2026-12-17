@@ -1,5 +1,15 @@
 /** Small text helpers shared by main and the renderer. */
 
+const english = new Intl.Collator('en').compare;
+
+/**
+ * Orders names the same on every computer: by 'en' rules whatever language the computer is set to, then by code
+ * unit, so two names the rules call equal (two spellings of "ö") never fall back to the order they were found in.
+ * A merge writes files in this order, and every machine must write the same bytes.
+ */
+export const compareNames = (a: string, b: string): number =>
+  english(a, b) || (a < b ? -1 : a > b ? 1 : 0);
+
 /** "1 file", "2 files"; pass `many` for an irregular plural. */
 export const plural = (n: number, one: string, many = `${one}s`): string =>
   `${n} ${n === 1 ? one : many}`;

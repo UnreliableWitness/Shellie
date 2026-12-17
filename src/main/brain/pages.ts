@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parse } from 'yaml';
+import { compareNames } from '../../shared/text';
 import { dayKey } from '../../shared/time';
 import { fileCache, mapAtOnce } from './fileCache';
 import { absPath } from './paths';
@@ -221,5 +222,5 @@ export async function readPages(brainDir: string): Promise<WikiPage[]> {
     // A copy: callers may change what they are given.
     return { ...page, links: [...page.links], headings: [...page.headings] };
   });
-  return out.sort((a, b) => a.path.localeCompare(b.path));
+  return out.sort((a, b) => compareNames(a.path, b.path));
 }

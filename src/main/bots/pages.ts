@@ -12,6 +12,7 @@ import { BOT_COMMIT_PREFIX, BOT_RUNNERS_MESSAGE } from '../brain/brainCommits';
 import { withBrainGit } from '../brain/gitMutex';
 import { setCommitIdentity } from '../brain/share/keeper';
 import type { GitClient } from '../services/GitClient';
+import { compareNames } from '../../shared/text';
 
 /**
  * A project's bots live in its brain: one page per bot in `bots/`, so every colleague's Shellie has the same bots
@@ -264,7 +265,7 @@ export function mergeRunners(ours: BotRunners, theirs: BotRunners): BotRunners {
   return {
     format: 1,
     runners: [...byId.values()].sort((a, b) =>
-      a.installId.localeCompare(b.installId),
+      compareNames(a.installId, b.installId),
     ),
   };
 }

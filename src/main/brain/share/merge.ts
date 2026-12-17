@@ -9,7 +9,6 @@ import { BrainStateSchema, type BrainBook } from '../../../shared/brain';
 import { isAzureFile } from '../../../shared/brainAzure';
 import { OntologyRecordSchema } from '../../../shared/brainOntology';
 import { MembersSchema, SharedFactsSchema } from '../../../shared/brainShare';
-import type { GitClient } from '../../services/GitClient';
 import {
   isOntologyApply,
   isPersonFree,
@@ -28,7 +27,7 @@ import { absPath } from '../paths';
 import { REDACTED } from '../scrub';
 import { mergeTidy, TIDY_FILE, type TidyFile } from '../tidy';
 import { renderSource, sha256, slugify, sourceFileName } from '../sourceFile';
-import { isAncestor, isRecord } from './gitUtil';
+import { isAncestor, isRecord, type GitRun } from './gitUtil';
 import {
   mergeBook,
   mergeConflicts,
@@ -62,12 +61,15 @@ const jsonText = (v: unknown) => `${JSON.stringify(v, null, 2)}\n`;
  * Merges `ref` (the server's branch, fetched) into the brain at `dir`. Runs inside the caller's `withBrainGit`.
  * Every conflicted path is resolved by rule and the merge is committed as `Brain: merge from colleagues`; a merge
  * with nothing local fast-forwards. Throws only when git fails for another reason, after `git merge --abort`.
+ * With `recordLosses` the message also names each job commit of ours whose page lost, one sorted line per page
+ * (`Lost: <commit> <path>`), so any machine reading the history knows what to run again.
  */
 export async function mergeServer(
-  git: GitClient,
+  git: GitRun,
   dir: string,
   ref: string,
   now: Date = new Date(),
+  o: { recordLosses?: boolean } = {},
 ): Promise<MergeResult> {
   const nothing: MergeResult = { merged: false, rerun: [], notes: [] };
   const theirsId = (
@@ -87,11 +89,25 @@ export async function mergeServer(
         // A conflict is ours to resolve; any other failure is not.
         if (!(await unmerged(git, dir)).size) throw e;
       });
-    const r = await resolveConflicts(git, dir, base, theirsId, now);
+    const { lost, ...r } = await resolveConflicts(
+      git,
+      dir,
+      base,
+      theirsId,
+      now,
+    );
     // Shellie owns index.md: rebuilt from the merged pages, whichever side it came from.
     if (await rebuildIndex(dir, 'Brain'))
       await git.run(dir, ['add', '--', 'index.md']);
-    await git.run(dir, ['commit', '-q', '--no-verify', '-m', MERGE_MESSAGE]);
+    // Sorted by code unit, not by language, so every machine writes the same message.
+    const lines = [
+      ...new Set(lost.map((l) => `Lost: ${l.commit} ${l.path}`)),
+    ].sort();
+    const message =
+      o.recordLosses && lines.length
+        ? `${MERGE_MESSAGE}\n\n${lines.join('\n')}`
+        : MERGE_MESSAGE;
+    await git.run(dir, ['commit', '-q', '--no-verify', '-m', message]);
     return { merged: true, ...r };
   } catch (e) {
     await git.run(dir, ['merge', '--abort']).catch(() => undefined);
@@ -101,7 +117,7 @@ export async function mergeServer(
 
 /** Each conflicted path with the index stages it has (1 base, 2 ours, 3 theirs). */
 async function unmerged(
-  git: GitClient,
+  git: GitRun,
   dir: string,
 ): Promise<Map<string, Set<number>>> {
   const out = new Map<string, Set<number>>();
@@ -120,7 +136,7 @@ async function unmerged(
 type JsonSides = { base: unknown; ours: unknown; theirs: unknown };
 type JsonRule = (
   s: JsonSides,
-  git: GitClient,
+  git: GitRun,
   dir: string,
 ) => unknown | Promise<unknown>;
 
@@ -206,9 +222,12 @@ const JSON_RULES: Record<string, JsonRule> = {
     ),
 };
 
+/** A job commit of ours whose page the other side's text replaced. */
+type Loss = { commit: string; path: string };
+
 /** Resolves one conflicted path; the context the rules share. */
 type Conflict = {
-  git: GitClient;
+  git: GitRun;
   dir: string;
   /** The merge base. */
   base: string;
@@ -220,6 +239,8 @@ type Conflict = {
   skillsWinner: () => Promise<'ours' | 'theirs'>;
   rerun: JobRef[];
   notes: string[];
+  /** Each job commit of ours whose page lost, with the page. */
+  lost: Loss[];
   /** Pages whose ontology tags of ours lost a clash: offered to `/ontology apply` again. */
   retag: string[];
 };
@@ -248,17 +269,18 @@ const PATH_RULES: [
 ];
 
 async function resolveConflicts(
-  git: GitClient,
+  git: GitRun,
   dir: string,
   base: string,
   theirsId: string,
   now: Date,
-): Promise<{ rerun: JobRef[]; notes: string[] }> {
+): Promise<{ rerun: JobRef[]; notes: string[]; lost: Loss[] }> {
   const rerun: JobRef[] = [];
   const notes: string[] = [];
+  const lost: Loss[] = [];
   const retag: string[] = [];
   const conflicted = await unmerged(git, dir);
-  if (!conflicted.size) return { rerun, notes };
+  if (!conflicted.size) return { rerun, notes, lost };
 
   let skillsSide: 'ours' | 'theirs' | null = null;
   const skillsWinner = async () => {
@@ -303,6 +325,7 @@ async function resolveConflicts(
       skillsWinner,
       rerun,
       notes,
+      lost,
       retag,
     };
     const json = JSON_RULES[p];
@@ -327,7 +350,7 @@ async function resolveConflicts(
     }
   }
   if (retag.length) await offerAgain(git, dir, retag);
-  return { rerun, notes };
+  return { rerun, notes, lost };
 }
 
 /**
@@ -335,7 +358,7 @@ async function resolveConflicts(
  * going, so the keeper's Shellie tags them again on the merged page. Staged with the merge. Runs on the merged
  * record; a record that cannot be read, or a brain with no module of its own, is left alone.
  */
-async function offerAgain(git: GitClient, dir: string, pages: string[]) {
+async function offerAgain(git: GitRun, dir: string, pages: string[]) {
   if (!(await hasOwnModule(dir))) return;
   let raw: unknown;
   try {
@@ -429,10 +452,13 @@ async function resolvePage(p: string, c: Conflict): Promise<void> {
   // Our tags of this page lost: it is offered again (an ontology commit is person-free, so no note is made).
   if (log.some((x) => isOntologyApply(x.subject))) c.retag.push(p);
   let outsideEdit = false;
-  for (const { subject } of log) {
+  for (const { id, subject } of log) {
     const job = parseJobSubject(subject);
     if (!job) outsideEdit ||= !isPersonFree(subject);
-    else if (!c.rerun.some((r) => sameJob(r, job))) c.rerun.push(job);
+    else {
+      c.lost.push({ commit: id, path: p });
+      if (!c.rerun.some((r) => sameJob(r, job))) c.rerun.push(job);
+    }
   }
   if (outsideEdit && ours !== null)
     c.notes.push(await writeLocalNote(git, dir, p, ours, c.now));
@@ -446,7 +472,7 @@ const sameJob = (a: JobRef, b: JobRef) =>
  * the first free `-local-<n>`).
  */
 async function keepBothSources(
-  git: GitClient,
+  git: GitRun,
   dir: string,
   p: string,
   stages: Set<number>,
@@ -476,7 +502,7 @@ async function keepBothSources(
  * replaced (the whole old line when the two cannot be lined up). Six characters at least, as the scrub asks.
  */
 async function scrubbedValues(
-  git: GitClient,
+  git: GitRun,
   dir: string,
   commits: string[],
   p: string,
@@ -535,7 +561,7 @@ async function scrubbedValues(
 
 /** Our text of a page or read the server's version replaced, as a note source a capture folds back in. */
 async function writeLocalNote(
-  git: GitClient,
+  git: GitRun,
   dir: string,
   page: string,
   text: string,
