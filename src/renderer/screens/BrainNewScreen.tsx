@@ -102,12 +102,18 @@ export function BrainNewScreen({
             </select>
           </>
         )}
-        {!joining && connection && (
-          <JoinCard connectionId={connection.id} project={connection.project} />
-        )}
-        {joining ? (
+        {/* The create way offers the chosen project's team brain, the join way every project's. */}
+        {(joining ? connections : connection ? [connection] : []).map((c) => (
+          <JoinCard
+            key={c.id}
+            connectionId={c.id}
+            project={c.project}
+            from="get-started"
+          />
+        ))}
+        {joining && (
           <>
-            <JoinSharedBrain />
+            <JoinSharedBrain from="get-started" />
             <button
               type="button"
               className="link"
@@ -116,7 +122,8 @@ export function BrainNewScreen({
               Create a new one instead
             </button>
           </>
-        ) : !connection ? (
+        )}
+        {!joining && !connection && (
           <>
             <p className="muted">Connect a project first.</p>
             <div className="row">
@@ -129,14 +136,18 @@ export function BrainNewScreen({
               </button>
             </div>
           </>
-        ) : loaded && !hasBrain ? (
-          <CreateBrainForm
-            key={connection.id}
-            connection={connection}
-            focus={null}
-            onCreated={created}
-          />
-        ) : null}
+        )}
+        {/* Kept mounted while joining, so what was typed is there when the person comes back. */}
+        {connection && loaded && !hasBrain && (
+          <div hidden={joining}>
+            <CreateBrainForm
+              key={connection.id}
+              connection={connection}
+              focus={null}
+              onCreated={created}
+            />
+          </div>
+        )}
         {!joining && connection && (
           <button
             type="button"

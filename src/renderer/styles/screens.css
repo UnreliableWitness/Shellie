@@ -1254,6 +1254,10 @@
 .add-repo {
   max-width: 1000px;
 }
+/* A link button standing in the column would stretch and centre its text. */
+.add-repo > .link {
+  align-self: flex-start;
+}
 .add-repo-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 420px);
@@ -1557,6 +1561,18 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+/* Two buttons: with no room for a readable text column (200px) beside them they go under the text, lined up with it
+   (past the mark: 20px wide and a 12px gap). */
+.step-card:has(.step-card-actions > :nth-child(2)) {
+  flex-wrap: wrap;
+}
+.step-card:has(.step-card-actions > :nth-child(2)) .step-card-body {
+  flex-basis: 200px;
+}
+.step-card:has(.step-card-actions > :nth-child(2)) .step-card-actions {
+  margin-left: 32px;
+  justify-content: flex-start;
 }
 .step-mark {
   flex: none;

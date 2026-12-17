@@ -379,6 +379,7 @@ describe('Get started texts', () => {
       kind: 'brain-join',
       link: team.joinLink,
       via: 'card',
+      from: 'get-started',
     });
   });
 
@@ -440,6 +441,30 @@ describe('Get started texts', () => {
         .getAllByRole('button')
         .map((b) => b.textContent),
     ).toEqual(['Connect a project']);
+  });
+});
+
+describe('Home band with a team brain', () => {
+  it('says the team has a brain and offers Join and Create a new one instead', async () => {
+    open(settings(), [conn]);
+    useStore.setState({ screen: { kind: 'home' } });
+    installFakeApi({
+      'brain:discover': () => [
+        { repositoryId: 'r1', name: 'Acme', joinLink: 'shellie://join?a' },
+      ],
+    });
+    render(<Shell />);
+    const band = await screen.findByRole('region', { name: 'Get started' });
+    const c = within(
+      within(band).getByRole('region', { name: 'A brain for your project' }),
+    );
+    expect(
+      await c.findByText('Your team has a brain for Shellie.'),
+    ).toBeTruthy();
+    expect(c.getByRole('button', { name: 'Join' })).toBeTruthy();
+    expect(
+      c.getByRole('button', { name: 'Create a new one instead' }),
+    ).toBeTruthy();
   });
 });
 

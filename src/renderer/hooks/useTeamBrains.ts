@@ -8,7 +8,8 @@ export type TeamBrain = { connectionId: string; brain: DiscoveredBrain };
 
 /**
  * The team brain of each project, in the order of `connectionIds`, at most one per project. A project with a brain
- * of its own (archived too) gets none, and one that cannot be searched is left out without hiding the others.
+ * of its own gets none, and one that cannot be searched is left out without hiding the others. Archived brains count
+ * as one of its own on purpose: someone who left a shared brain and archived it would be asked again for good.
  */
 export function useTeamBrains(connectionIds: readonly string[]): TeamBrain[] {
   const key = connectionIds.join('\n');

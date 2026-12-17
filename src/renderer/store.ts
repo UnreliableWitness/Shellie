@@ -219,8 +219,11 @@ export type Screen =
       /** A page, long read or letter to open in the Read view; another `n` opens it again. */
       open?: { path: string; n: number };
     }
-  /** A `shellie://join` link opened, or Join on the "Your team has a brain" card (`via: 'card'`): the join screen. */
-  | { kind: 'brain-join'; link: string; via?: 'card' }
+  /**
+   * A `shellie://join` link opened, or Join on the "Your team has a brain" card (`via: 'card'`): the join screen.
+   * `from: 'get-started'`: opened inside first-run setup, which the screen then keeps going (Back, the next step).
+   */
+  | { kind: 'brain-join'; link: string; via?: 'card'; from?: 'get-started' }
   | { kind: 'task' }
   | {
       kind: 'new-task';

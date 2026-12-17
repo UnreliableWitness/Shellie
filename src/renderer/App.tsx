@@ -130,6 +130,7 @@ function Page() {
           key={screen.link}
           link={screen.link}
           via={screen.via ?? 'link'}
+          from={screen.from}
         />
       );
     case 'task':

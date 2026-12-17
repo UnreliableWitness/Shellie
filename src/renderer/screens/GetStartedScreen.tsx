@@ -205,7 +205,12 @@ export function StepCards({ band }: { band?: boolean }) {
   const run = (k: OnboardingStep) =>
     k !== 'brain' || brainDoes === 'create'
       ? k === 'brain' && team
-        ? go({ kind: 'brain-join', link: team.brain.joinLink, via: 'card' })
+        ? go({
+            kind: 'brain-join',
+            link: team.brain.joinLink,
+            via: 'card',
+            from: 'get-started',
+          })
         : actions[k]()
       : brainDoes === 'open'
         ? actions.brainSettings()

@@ -5,9 +5,12 @@ import { useStore } from '../../store';
 export function JoinCard({
   connectionId,
   project,
+  from,
 }: {
   connectionId: string;
   project: string;
+  /** `'get-started'` when the card stands in first-run setup: the join screen then stays inside it. */
+  from?: 'get-started';
 }) {
   const go = useStore((s) => s.go);
   // A project with a brain of its own is not offered another one.
@@ -28,7 +31,12 @@ export function JoinCard({
           type="button"
           className="btn btn-primary btn-sm"
           onClick={() =>
-            go({ kind: 'brain-join', link: offer.joinLink, via: 'card' })
+            go({
+              kind: 'brain-join',
+              link: offer.joinLink,
+              via: 'card',
+              ...(from && { from }),
+            })
           }
         >
           Join
