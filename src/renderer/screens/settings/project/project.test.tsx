@@ -295,6 +295,65 @@ describe('ProjectScope categories', () => {
     );
   });
 
+  it("a GitHub project's state picker lists every board option but done, and hides without a Status field", async () => {
+    const board = {
+      number: 3,
+      id: 'PVT_3',
+      title: 'Shellie Test',
+      statusFieldId: 'F1',
+      iterationFieldId: null,
+    };
+    const gh: Connection = {
+      ...conn,
+      id: 'g1',
+      organizationUrl: 'https://github.com/acme',
+      provider: 'github',
+      github: { owner: 'acme', ownerKind: 'organization', board },
+    };
+    useStore.setState({ connections: [gh] });
+    installFakeApi({
+      'workItems:types': () => [
+        {
+          name: 'Issue',
+          color: null,
+          icon: null,
+          states: [
+            { name: 'Todo', color: null, category: 'todo' },
+            { name: 'In Progress', color: null, category: 'doing' },
+            { name: 'In review', color: null, category: 'review' },
+            { name: 'Done', color: null, category: 'done' },
+          ],
+        },
+      ],
+    });
+    const { unmount } = render(<ProjectScope connection={gh} active />);
+    const select = await screen.findByLabelText('In Progress state for Issue');
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Default', 'Todo', 'In Progress', 'In review']);
+    unmount();
+    const noStatus = {
+      ...gh,
+      github: { ...gh.github!, board: { ...board, statusFieldId: null } },
+    };
+    const { unmount: again } = render(
+      <ProjectScope connection={noStatus} active />,
+    );
+    expect(document.getElementById('project-workitems-states')).toBeNull();
+    expect(document.getElementById('project-workitems-move')).toBeNull();
+    expect(document.getElementById('project-workitems-assign')).not.toBeNull();
+    again();
+    render(
+      <ProjectScope
+        connection={{ ...gh, github: { ...gh.github!, board: null } }}
+        active
+      />,
+    );
+    expect(document.getElementById('project-workitems-states')).toBeNull();
+  });
+
   it('a GitHub project shows its owner and board, and Change board saves with the stored token', async () => {
     const board = {
       number: 3,

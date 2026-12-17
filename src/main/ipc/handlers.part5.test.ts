@@ -210,6 +210,26 @@ describe('handlers: estimate baseline at create', () => {
     );
   });
 
+  it("names a GitHub project's repositories as GitHub does, and none for Azure DevOps", async () => {
+    const hx = await harness();
+    const ado = await connect(hx);
+    expect(await hx.h['repos:githubNames'](ado.id)).toEqual([]);
+    const gh = await hx.connections.save({
+      provider: 'github',
+      organizationUrl: 'https://github.com/acme',
+      project: '',
+      pat: 'gh-token',
+      github: { owner: 'acme', ownerKind: 'organization', board: null },
+    });
+    await hx.h['repos:setConnection'](hx.added.id, gh.id);
+    vi.spyOn(hx.services.git, 'remoteUrl').mockResolvedValue(
+      'git@github.com:Acme/web-app.git',
+    );
+    expect(await hx.h['repos:githubNames'](gh.id)).toEqual([
+      { repoId: hx.added.id, name: 'web-app' },
+    ]);
+  });
+
   it('still creates the task when Azure DevOps fails', async () => {
     const hx = await harness();
     const c = await connect(hx);

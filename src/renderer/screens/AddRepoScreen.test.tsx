@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { RepoInspection } from '../../shared/repoInspection';
+import type { Connection } from '../../shared/types';
 import { defaultSettings } from '../../shared/usage';
 import { useStore } from '../store';
 import { installFakeApi } from '../test-helpers/fakeApi';
@@ -267,20 +268,98 @@ describe('AddRepoScreen', () => {
     });
   });
 
-  it('notes a GitHub remote', async () => {
-    installFakeApi({
-      'repos:inspect': () => ({
-        ...inspection,
-        remote: {
-          url: 'https://github.com/o/r',
-          provider: 'github',
-          connectionId: null,
-          project: null,
-        },
-      }),
+  describe('a GitHub remote', () => {
+    afterEach(() => useStore.setState({ connections: [] }));
+    const ghConn = (id: string, project: string) =>
+      ({
+        id,
+        name: 'acme',
+        organizationUrl: 'https://github.com/acme',
+        project,
+        provider: 'github',
+      }) as Connection;
+    const ghInspection = (
+      connectionId: string | null,
+      candidates: string[] = [],
+    ) => ({
+      ...inspection,
+      remote: {
+        url: 'https://github.com/acme/web',
+        provider: 'github' as const,
+        connectionId,
+        project: null,
+        candidates,
+      },
     });
-    render(<AddRepoScreen folder="/src/webshop" />);
-    expect(await screen.findByText(/A GitHub remote\?/)).toBeTruthy();
+
+    it('with one matching project: linked to it, and added with its id', async () => {
+      useStore.setState({ connections: [ghConn('g1', 'Shellie Test')] });
+      const { calls } = installFakeApi({
+        'repos:inspect': () => ghInspection('g1'),
+        'repos:add': () => ({}) as never,
+      });
+      render(<AddRepoScreen folder="/src/webshop" />);
+      expect(
+        await screen.findByText('Linked to project Shellie Test'),
+      ).toBeTruthy();
+      expect(screen.queryByText(/once GitHub support lands/)).toBeNull();
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Add repository' }),
+      );
+      await waitFor(() =>
+        expect(addCall(calls)?.args[1]).toMatchObject({ connectionId: 'g1' }),
+      );
+    });
+
+    it('with several: asks which project, and adds with the chosen one', async () => {
+      useStore.setState({
+        connections: [ghConn('g1', 'Roadmap'), ghConn('g2', 'Support')],
+      });
+      const { calls } = installFakeApi({
+        'repos:inspect': () => ghInspection(null, ['g1', 'g2']),
+        'repos:add': () => ({}) as never,
+      });
+      render(<AddRepoScreen folder="/src/webshop" />);
+      const which = await screen.findByLabelText(
+        'Which project is this repository for?',
+      );
+      await userEvent.selectOptions(which, 'Support');
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Add repository' }),
+      );
+      await waitFor(() =>
+        expect(addCall(calls)?.args[1]).toMatchObject({ connectionId: 'g2' }),
+      );
+    });
+
+    it('with none: not linked, says what to do, and is added without a project', async () => {
+      useStore.setState({ connections: [] });
+      open('settings');
+      useStore.setState({
+        screen: {
+          kind: 'add-repo',
+          from: 'settings',
+          folder: '/src/webshop',
+          connectionId: 'c1',
+        },
+      });
+      const { calls } = installFakeApi({
+        'repos:inspect': () => ghInspection(null),
+        'repos:add': () => ({}) as never,
+      });
+      render(<AddRepoScreen folder="/src/webshop" />);
+      expect(
+        await screen.findByText(
+          'Not linked. Connect its GitHub project in Settings to get issues and pull requests.',
+        ),
+      ).toBeTruthy();
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Add repository' }),
+      );
+      await waitFor(() =>
+        expect(addCall(calls)?.args[1]).toMatchObject({ connectionId: null }),
+      );
+    });
   });
 
   it('shows the error for a folder that is not a git repository', async () => {

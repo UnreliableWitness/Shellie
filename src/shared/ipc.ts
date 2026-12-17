@@ -180,6 +180,11 @@ export type Channels = {
   'repos:list': { args: []; result: Repo[] };
   /** What Shellie finds in a folder and the `.shellie.yml` it would write; throws when it is not a git repository. */
   'repos:inspect': { args: [folder: string]; result: RepoInspection };
+  /** The repositories added for a GitHub project, with their names on GitHub (what an issue's `project` names); empty for Azure DevOps. */
+  'repos:githubNames': {
+    args: [connectionId: string];
+    result: { repoId: string; name: string }[];
+  };
   'repos:add': {
     args: [
       folder: string,

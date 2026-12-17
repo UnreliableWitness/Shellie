@@ -22,6 +22,7 @@ import { ExitError } from '../services/prSummary';
 import type { WorkspaceDetector } from '../workspaces/WorkspaceDetector';
 import { addOrigin, commitFile, git, makeRepo } from '../test-helpers/gitRepo';
 import { AdoError, CODE_WRITE_DENIED } from '../services/AdoClient';
+import { TrackerError } from '../trackers/TrackerError';
 import { prTitle } from '../services/azureRepos';
 import { type Services } from './handlers';
 import {
@@ -739,6 +740,21 @@ describe('handlers: finish with a pull request', () => {
     expect(hx.store.state.tasks[0].status).toBe('ready');
     expect(tel.named('pr.failed')).toEqual([
       ['pr.failed', { kind: 'http', status: 400, code: 'TF401398' }, undefined],
+    ]);
+  });
+
+  it('records a tracker error by its kind and status, not as git', async () => {
+    const tel = telemetryEvents();
+    const hx = await prHarness(undefined, undefined, {
+      telemetry: tel.telemetry,
+    });
+    commitFile(hx.t.worktreePath, 'feature.txt', 'a\n', 'Add the feature');
+    hx.create.mockRejectedValue(
+      new TrackerError('unauthorized', 'Sign in to GitHub again.', 401),
+    );
+    await expect(hx.h['tasks:finish'](hx.t.id, finishWithPr)).rejects.toThrow();
+    expect(tel.named('pr.failed')).toEqual([
+      ['pr.failed', { kind: 'unauthorized', status: 401 }, undefined],
     ]);
   });
 

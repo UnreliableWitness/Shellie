@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Repo } from '../../../shared/types';
-import { createReposOf } from './reposOf';
+import { githubRepoName } from './repoNames';
+import { createGithubReposOf, createReposOf } from './reposOf';
 
 const repo = (id: string, connectionId: string | null): Repo =>
   ({ id, name: id, path: `/p/${id}`, connectionId }) as Repo;
@@ -58,5 +59,26 @@ describe('createReposOf', () => {
     expect(await reposOf('g1')).toEqual(['web']);
     expect(remoteUrl.mock.calls.filter(([p]) => p === '/p/a')).toHaveLength(1);
     expect(remoteUrl.mock.calls.filter(([p]) => p === '/p/b')).toHaveLength(2);
+  });
+
+  it('keeps the GitHub name of each repository it read, for the ledger', async () => {
+    const { reposOf } = setup({
+      '/p/a': 'git@github.com:acme/web-app.git',
+      '/p/b': 'https://github.com/Other/api',
+    });
+    await reposOf('g1');
+    expect(githubRepoName('/p/a')).toBe('web-app');
+    expect(githubRepoName('/p/b')).toBe('api');
+    expect(githubRepoName('/p/never')).toBeUndefined();
+  });
+
+  it('gives the repository id with each name', async () => {
+    const reposOf = createGithubReposOf({
+      repos: () => [repo('a', 'g1'), repo('b', 'g1')],
+      connection: () => ({ github: { owner: 'Acme' } }) as never,
+      remoteUrl: async (p) =>
+        p === '/p/a' ? 'https://github.com/Acme/web' : null,
+    });
+    expect(await reposOf('g1')).toEqual([{ repoId: 'a', name: 'web' }]);
   });
 });

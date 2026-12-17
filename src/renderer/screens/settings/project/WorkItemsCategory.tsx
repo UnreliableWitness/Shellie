@@ -2,6 +2,7 @@ import type { Connection, StartSettings } from '../../../../shared/types';
 import { api, tryInvoke } from '../../../api';
 import { SettingsCategory } from '../../../components/settings/SettingRow';
 import {
+  githubStart,
   StartSettingsRows,
   useProjectTypes,
 } from '../../../components/settings/StartSettingsRows';
@@ -36,6 +37,7 @@ export function WorkItemsCategory({
         types={types}
         scope="project"
         category={title}
+        github={githubStart(connection)}
       />
     </SettingsCategory>
   );

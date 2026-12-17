@@ -16,6 +16,7 @@ import type {
   SprintIteration,
   SprintRow,
   TaskView,
+  WorkItemSummary,
 } from '../../shared/types';
 import { api, tryInvoke } from '../api';
 import { StartAgentMenu } from '../components/StartAgentMenu';
@@ -32,6 +33,7 @@ import {
 } from '../../shared/sprintTime';
 import { formatDuration, type LocalItemTime } from '../../shared/time';
 import { eur, sprintDates } from '../format';
+import { repoOfIssue, useGithubRepos } from '../hooks/useGithubRepos';
 import { reposForConnection, startRepoFor, useStartTask } from '../startTask';
 import { activeConnection, useStore } from '../store';
 import { taskStatusOf } from '../taskStatus';
@@ -102,6 +104,20 @@ type Load =
     };
 
 const NO_REPO = 'Link a repo to this project in Settings to start a task';
+
+/** Items outside a sprint (assigned to me, a GitHub project's open issues) as flat rows. */
+const asRows = (items: WorkItemSummary[]): SprintRow[] =>
+  items.map((item) => ({
+    item: {
+      ...item,
+      remainingWork: null,
+      originalEstimate: null,
+      completedWork: null,
+    },
+    depth: 0,
+    parentId: null,
+    hasChildren: false,
+  }));
 
 /**
  * Rows whose ID, title or assignee match every word of the query, with their parents so the tree still reads.
@@ -223,8 +239,14 @@ function Row({
   onToggle,
   timeCell,
   localTime,
+  github,
+  notAdded,
 }: {
   row: SprintRow;
+  /** A GitHub issue: read as repo#number, without estimate and time. */
+  github: boolean;
+  /** A GitHub issue whose repository is not added: Add its repository in place of Start. */
+  notAdded: boolean;
   cost: number;
   timeCell: SprintTimeCell | undefined;
   localTime: LocalItemTime | undefined;
@@ -237,8 +259,10 @@ function Row({
   onToggle: () => void;
 }) {
   const notify = useStore((s) => s.notify);
+  const go = useStore((s) => s.go);
   const w = row.item;
   const label = `${w.type} ${w.id} ${w.title}`;
+  const site = github ? 'on GitHub' : 'in Azure DevOps';
   const { starting, start } = useStartTask(repoId, w, chooseRepo);
   // The row opens the work item in Azure DevOps; the title is the same link for keyboard users.
   const openInAdo = () =>
@@ -295,11 +319,13 @@ function Row({
         title={w.areaPath}
       >
         <WorkItemTypeIcon type={w.type} connectionId={connectionId} />
-        <span className="grid-id">{w.id}</span>
+        <span className="grid-id">
+          {github ? `${w.project ?? ''}#${w.id}` : w.id}
+        </span>
         <button
           type="button"
           className="sprint-open grid-title"
-          aria-label={`Open ${label} in Azure DevOps`}
+          aria-label={`Open ${label} ${site}`}
           onClick={(e) => {
             e.stopPropagation();
             openInAdo();
@@ -315,15 +341,30 @@ function Row({
       <span role="cell" className="grid-muted sprint-assigned">
         {w.assignedTo ?? ''}
       </span>
-      <span role="cell" className="sprint-num">
-        {w.remainingWork ?? ''}
-      </span>
-      <span role="cell">
-        <TimeCell cell={timeCell} local={localTime} />
-      </span>
+      {!github && (
+        <>
+          <span role="cell" className="sprint-num">
+            {w.remainingWork ?? ''}
+          </span>
+          <span role="cell">
+            <TimeCell cell={timeCell} local={localTime} />
+          </span>
+        </>
+      )}
       <span role="cell" className="sprint-shellie">
         {task ? (
           <TaskCell task={task} label={label} cost={cost} />
+        ) : notAdded ? (
+          <button
+            type="button"
+            className="btn sprint-start"
+            onClick={(e) => {
+              e.stopPropagation();
+              go({ kind: 'add-repo', from: 'settings', connectionId });
+            }}
+          >
+            Add its repository
+          </button>
         ) : repoId && !chooseRepo ? (
           <StartAgentMenu
             label={label}
@@ -366,6 +407,11 @@ function SprintGrid({
   const connections = useStore((s) => s.connections);
   const linked = reposForConnection(repos, connectionId);
   const repoId = startRepoFor(repos, connections, connectionId)?.id ?? null;
+  const github = provider === 'github';
+  // A GitHub issue starts in its own repository; until the names are read, in the project's start repo.
+  const githubRepos = useGithubRepos(connectionId, github);
+  const issueRepo = (project: string | null) =>
+    github && githubRepos ? repoOfIssue(githubRepos, project) : repoId;
   // Totals cover the whole sprint, so a filter never changes a parent's roll-up.
   const times = useMemo(
     () => sprintTime(allRows, local, provider),
@@ -380,7 +426,11 @@ function SprintGrid({
     shown.flatMap(({ task }) => (task ? [task.id] : [])),
   );
   return (
-    <div role="table" aria-label={label} className="grid sprint-grid">
+    <div
+      role="table"
+      aria-label={label}
+      className={`grid sprint-grid${github ? ' is-github' : ''}`}
+    >
       <div role="row" className="grid-head">
         <span role="columnheader" aria-label="Expand" />
         <span role="columnheader">Title</span>
@@ -388,10 +438,14 @@ function SprintGrid({
         <span role="columnheader" className="sprint-assigned">
           Assigned to
         </span>
-        <span role="columnheader" className="sprint-num">
-          Remaining work
-        </span>
-        <span role="columnheader">Spent / est.</span>
+        {!github && (
+          <>
+            <span role="columnheader" className="sprint-num">
+              Remaining work
+            </span>
+            <span role="columnheader">Spent / est.</span>
+          </>
+        )}
         <span
           role="columnheader"
           title="The item's task in Shellie: its status and AI cost, or Start to make one"
@@ -402,12 +456,14 @@ function SprintGrid({
       <div role="rowgroup" className="grid-body">
         {shown.map(({ row: r, task }) => (
           <Row
-            key={r.item.id}
+            key={github ? `${r.item.project}#${r.item.id}` : r.item.id}
             row={r}
+            github={github}
+            notAdded={github && issueRepo(r.item.project) === null}
             connectionId={connectionId}
             task={task}
             cost={task ? (costs[task.id] ?? 0) : 0}
-            repoId={repoId}
+            repoId={issueRepo(r.item.project)}
             chooseRepo={linked.length > 1}
             collapsed={collapsed.has(r.item.id)}
             onToggle={() => onToggle(r.item.id)}
@@ -458,6 +514,8 @@ const iterationOption = (i: SprintIteration) => {
 };
 
 function SprintPage({ connection }: { connection: Connection }) {
+  // A GitHub project has no sprints yet (step 3): its open issues.
+  const github = connection.provider === 'github';
   const setSprint = useStore((s) => s.setSprint);
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [busy, setBusy] = useState(false);
@@ -484,6 +542,8 @@ function SprintPage({ connection }: { connection: Connection }) {
   }, [connection.id]);
 
   useEffect(() => {
+    // A GitHub project shows no time column.
+    if (github) return;
     const off = api().on('time:changed', () => {
       if (timeTimer.current) return;
       const wait = Math.max(
@@ -500,13 +560,27 @@ function SprintPage({ connection }: { connection: Connection }) {
       if (timeTimer.current) clearTimeout(timeTimer.current);
       timeTimer.current = null;
     };
-  }, [loadTime]);
+  }, [loadTime, github]);
 
   const refresh = useCallback(async () => {
     const mine = ++seq.current;
     lastLoad.current = Date.now();
     setBusy(true);
     try {
+      if (github) {
+        const open = await api().invoke('workItems:search', connection.id, {
+          scope: 'open',
+          text: '',
+        });
+        if (mine !== seq.current) return;
+        setLoad({
+          status: 'ok',
+          iteration: null,
+          rows: asRows(open),
+          mine: [],
+        });
+        return;
+      }
       const [sprint] = await Promise.all([
         api().invoke(
           'workItems:sprint',
@@ -526,22 +600,12 @@ function SprintPage({ connection }: { connection: Connection }) {
       }
       const assigned = sprint.iteration
         ? []
-        : (
+        : asRows(
             await api().invoke('workItems:search', connection.id, {
               scope: 'mine',
               text: '',
-            })
-          ).map((item) => ({
-            item: {
-              ...item,
-              remainingWork: null,
-              originalEstimate: null,
-              completedWork: null,
-            },
-            depth: 0,
-            parentId: null,
-            hasChildren: false,
-          }));
+            }),
+          );
       if (mine !== seq.current) return;
       setLoad({
         status: 'ok',
@@ -559,9 +623,10 @@ function SprintPage({ connection }: { connection: Connection }) {
     } finally {
       if (mine === seq.current) setBusy(false);
     }
-  }, [connection.id, selected, setSprint, loadTime]);
+  }, [connection.id, selected, setSprint, loadTime, github]);
 
   useEffect(() => {
+    if (github) return;
     let live = true;
     api()
       .invoke('workItems:iterations', connection.id)
@@ -574,7 +639,7 @@ function SprintPage({ connection }: { connection: Connection }) {
     return () => {
       live = false;
     };
-  }, [connection.id]);
+  }, [connection.id, github]);
 
   useEffect(() => {
     void refresh();
@@ -618,8 +683,10 @@ function SprintPage({ connection }: { connection: Connection }) {
     <div className="page page-sprint">
       <PageHeader
         title={
-          iteration?.name ??
-          (load.status === 'ok' ? 'No current sprint' : 'Sprint')
+          github
+            ? 'Issues'
+            : (iteration?.name ??
+              (load.status === 'ok' ? 'No current sprint' : 'Sprint'))
         }
         after={dates && <span className="muted">{dates}</span>}
         inline
@@ -700,10 +767,18 @@ function SprintPage({ connection }: { connection: Connection }) {
         }
       />
       <div className="sprint-body" aria-busy={busy}>
-        {load.status === 'loading' && <Loading text="Reading the sprint…" />}
+        {load.status === 'loading' && (
+          <Loading
+            text={github ? 'Reading the issues…' : 'Reading the sprint…'}
+          />
+        )}
         {load.status === 'error' && (
           <Failed
-            what="The sprint could not be read."
+            what={
+              github
+                ? 'The issues could not be read.'
+                : 'The sprint could not be read.'
+            }
             note={load.message}
             onRetry={() => void refresh()}
             busy={busy}
@@ -728,7 +803,29 @@ function SprintPage({ connection }: { connection: Connection }) {
             )}
           </>
         )}
-        {load.status === 'ok' && !load.iteration && (
+        {load.status === 'ok' && github && (
+          <>
+            <p className="sprint-note muted">
+              Sprints from the board come in a later release.
+            </p>
+            {rows.length === 0 ? (
+              <div className="empty">No open issues.</div>
+            ) : (
+              <Backlog
+                query={query}
+                label="Open issues"
+                rows={filterRows(rows, query)}
+                allRows={rows}
+                local={local}
+                connectionId={connection.id}
+                provider={connection.provider}
+                collapsed={collapsed}
+                onToggle={toggle}
+              />
+            )}
+          </>
+        )}
+        {load.status === 'ok' && !github && !load.iteration && (
           <>
             <div className="sprint-note">
               <p>This project has no current sprint.</p>

@@ -1714,14 +1714,18 @@ async function boot(): Promise<void> {
     });
     // One registry for the app and its bots: saving or removing a connection drops its client for both. With a
     // registry of their own the bots kept asking the organization a connection pointed at before it was saved.
+    const reposOf = createReposOf({
+      repos: () => store.state.repos,
+      connection: (id) => connections.list().find((c) => c.id === id),
+      remoteUrl: (p) => git.remoteUrl(p, 'origin'),
+    });
+    // Read the GitHub remotes now, so the ledger names a record's repository as GitHub does from the start.
+    for (const c of connections.list())
+      if (c.provider === 'github') void reposOf(c.id).catch(() => {});
     const trackers = new TrackerRegistry(
       connections,
       timedFetch(telemetry),
-      createReposOf({
-        repos: () => store.state.repos,
-        connection: (id) => connections.list().find((c) => c.id === id),
-        remoteUrl: (p) => git.remoteUrl(p, 'origin'),
-      }),
+      reposOf,
     );
     const botTrackers = trackers;
     // The project's team members, for the failed-build bots: read at most once an hour, shared by looks and tries.

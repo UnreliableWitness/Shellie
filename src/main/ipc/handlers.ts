@@ -206,9 +206,11 @@ import type { CostRecord } from '../../shared/ledger';
 import type { RecordLookup } from '../ledger/LedgerService';
 import { workItemsCsv, type WorkItemTask } from '../ledger/workItemsCsv';
 import type { CostReportQuery } from '../../shared/costReport';
+import { repoNameOnGithub } from '../ledger/attribute';
 import { workItemTasks } from '../ledger/workItemTasks';
 import { AdoClient, AdoError } from '../services/AdoClient';
 import { TrackerError } from '../trackers/TrackerError';
+import { createGithubReposOf } from '../trackers/github/reposOf';
 import { githubRepos } from '../trackers/github/repos';
 import { connectProbe } from '../github/connectProbe';
 import type { ConnectSignIn } from '../github/connectSignIn';
@@ -677,9 +679,14 @@ const isBranchGone = (e: unknown): e is AdoError =>
   e.status === 400 &&
   /branch no longer exists/i.test(e.message);
 
-/** The `pr.failed` properties: the error's kind, and for Azure DevOps its HTTP status and TF code. */
+/** The `pr.failed` properties: a tracker error's kind and HTTP status, and for Azure DevOps its TF code; else `git`. */
 function prFailedProps(e: unknown): Record<string, string | number> {
-  if (!(e instanceof AdoError)) return { kind: 'git' };
+  if (!(e instanceof TrackerError)) return { kind: 'git' };
+  if (!(e instanceof AdoError))
+    return {
+      kind: e.kind,
+      ...(e.status !== undefined ? { status: e.status } : {}),
+    };
   // A rewritten message keeps Azure DevOps's own error as its cause.
   const raw = e.cause instanceof Error ? e.cause.message : e.message;
   const code = /\bTF\d+\b/.exec(raw)?.[0];
@@ -723,6 +730,12 @@ const NO_ORGANIZATION =
 export function createHandlers(s: Services): Handlers {
   const tel = s.telemetry ?? NoopTelemetry;
   const dreams = s.dreams ?? noDreams();
+  /** The repositories of a GitHub project with their names on GitHub, read from their remotes. */
+  const githubReposOf = createGithubReposOf({
+    repos: () => s.repos.list(),
+    connection: (id) => s.connections.find(id) ?? undefined,
+    remoteUrl: (p) => s.git.remoteUrl(p, 'origin'),
+  });
   let agentsCache: AgentsDetected | null = null;
   /** The `opencode models` list, shared while it runs; dropped again when it gave none, so the next call retries. */
   let opencodeModelsRun: Promise<string[] | null> | null = null;
@@ -2119,7 +2132,10 @@ export function createHandlers(s: Services): Handlers {
     return workItemTasks(s.store.state.tasks, {
       connectionOf: (t) =>
         s.connections.find(taskConnectionId(t, repos)) ?? null,
-      repoName: (t) => repos.find((r) => r.id === t.repoId)?.name ?? '',
+      repoName: (t) => {
+        const home = repos.find((r) => r.id === t.repoId);
+        return home ? repoNameOnGithub(home) : '';
+      },
       active: (id) => s.time.activeIntervals(id),
       agent: (id) => s.time.agentIntervals(id),
       baseline: (key) => s.time.baseline(key),
@@ -2775,7 +2791,13 @@ export function createHandlers(s: Services): Handlers {
               user = await verifyConnection(connection.id)
                 .then((c) => c.userUniqueName)
                 .catch(() => null);
-            const plan = planStartUpdate(current, states, startSettings, user);
+            const plan = planStartUpdate(
+              current,
+              states,
+              startSettings,
+              user,
+              connection.provider,
+            );
             if (plan.state || plan.assignTo)
               await client.items.update(key, {
                 ...(plan.state ? { state: plan.state } : {}),
@@ -4136,6 +4158,10 @@ export function createHandlers(s: Services): Handlers {
       tracker: s.tracker,
     }),
     'repos:list': async () => s.repos.list(),
+    'repos:githubNames': async (connectionId) =>
+      s.connections.find(connectionId)?.provider === 'github'
+        ? githubReposOf(connectionId)
+        : [],
     'repos:inspect': async (folder) => {
       const r = await inspectRepo(folder, {
         git: s.git,
