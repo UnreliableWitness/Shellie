@@ -100,7 +100,8 @@ export class HomeService {
     const failures: { kind: HomeFailureKind }[] = [];
     let list: Connection[] = [];
     try {
-      list = this.d.connections();
+      // Home reads Azure DevOps only until sprints are neutral (GitHub step 3): a GitHub project has no card yet.
+      list = this.d.connections().filter((c) => c.provider !== 'github');
     } catch (e) {
       console.error('[home] could not list the connections', e);
     }

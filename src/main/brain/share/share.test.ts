@@ -12,7 +12,7 @@ import { scaffoldBrain } from '../scaffold';
 import { readState, writeState } from '../state';
 import { BrainSync, PRE_SHARE_REF, type SyncRunner } from './BrainSync';
 import { readMembers, readOrigin, readShared, upsertMember } from './files';
-import { LEAVE_MESSAGE } from '../brainCommits';
+import { AZURE_MESSAGE, LEAVE_MESSAGE } from '../brainCommits';
 import {
   leaveBrain,
   pushPercent,
@@ -33,7 +33,7 @@ let root: string;
 let server: string;
 let dir: string;
 let brains: BrainStore;
-let enqueued: [string, string][];
+let enqueued: [string, string, unknown?][];
 let made: { org: string; token: string; project: string; name: string }[];
 let remoteUrl: string;
 
@@ -75,14 +75,19 @@ function deps(over: Partial<ShareDeps> = {}): ShareDeps {
       token: async () => 'customer-token',
     },
     runner: {
-      enqueue: (id, kind) => {
-        enqueued.push([id, kind]);
+      enqueue: (id, kind, _source, opts) => {
+        enqueued.push(opts ? [id, kind, opts] : [id, kind]);
         const job = { id: 'j1', brainId: id, kind, status: 'queued' };
         jobs.push(job as BrainJob);
         return job as BrainJob;
       },
       jobs: () => jobs,
       running: () => false,
+      markByHand: (_id, jobId) => {
+        const j = jobs.find((x) => x.id === jobId);
+        if (j) j.byHand = true;
+        return !!j;
+      },
     },
     installId: async () => INSTALL,
     ado: (org, token) => ({
@@ -306,6 +311,26 @@ describe('shareBrain', () => {
     });
   });
 
+  it('refuses to share through a GitHub project, in words, with no repo made', async () => {
+    const github = deps({
+      connections: {
+        get: () => ({
+          organizationUrl: 'https://github.com/acme',
+          user: 'Dries',
+          provider: 'github',
+        }),
+        token: async () => 'gh-token',
+      },
+    });
+    await expect(
+      shareBrain(github, { brainId: 'a', home: 'customer', repoName: 'x' }),
+    ).rejects.toThrow(
+      'A GitHub project cannot hold a shared brain. Share it through a repo you made instead.',
+    );
+    expect(made).toEqual([]);
+    expect(enqueued).toEqual([]);
+  });
+
   it('pushes with the sign-in of the home the repo was made in', async () => {
     const seen: (string | null)[] = [];
     const signedIn = new GitClient(undefined, {
@@ -348,7 +373,7 @@ describe('shareBrain', () => {
     expect(
       await shareBrain(d, { brainId: 'a', home: 'company', repoName: 'x' }),
     ).toEqual({ status: 'syncing' });
-    expect(enqueued).toEqual([['a', 'sync']]);
+    expect(enqueued).toEqual([['a', 'sync', { byHand: true }]]);
   });
 
   it('needs no sync for a scrub after the last sync', async () => {
@@ -357,6 +382,19 @@ describe('shareBrain', () => {
     await commit('Brain: sync');
     await write('wiki/y.md', '# Y\n\nThe code is REDACTED.\n');
     await commit('Brain: scrub');
+    remoteUrl = path.join(root, 'nowhere.git');
+    await expect(
+      shareBrain(deps(), { brainId: 'a', home: 'company', repoName: 'x' }),
+    ).rejects.toThrow(/can be deleted/);
+    expect(enqueued).toEqual([]);
+  });
+
+  it('needs no sync for an Azure read after the last sync', async () => {
+    const synced = await head();
+    await writeState(dir, (s) => ({ ...s, lastSyncCommit: synced }));
+    await commit('Brain: sync');
+    await write('sources/azure/prod/overview.md', '# Azure: prod\n');
+    await commit(AZURE_MESSAGE);
     remoteUrl = path.join(root, 'nowhere.git');
     await expect(
       shareBrain(deps(), { brainId: 'a', home: 'company', repoName: 'x' }),
@@ -446,7 +484,8 @@ describe('shareBrain', () => {
       repoName: 'Acme brain',
     });
     expect(r).toEqual({ status: 'syncing' });
-    expect(enqueued).toEqual([['a', 'sync']]);
+    // The person's Share queued it: by hand.
+    expect(enqueued).toEqual([['a', 'sync', { byHand: true }]]);
     expect(made).toEqual([]);
     // Asked again while that sync waits: no second one.
     await shareBrain(d, { brainId: 'a', home: 'company', repoName: 'x' });
@@ -802,7 +841,35 @@ describe('the sync before a share', () => {
     job.status = 'done';
     job.endedAt = new Date(Date.now() + 1000).toISOString();
     expect((await shareBrain(d, input)).status).toBe('shared');
-    expect(enqueued).toEqual([['a', 'sync']]);
+    expect(enqueued).toEqual([['a', 'sync', { byHand: true }]]);
+  });
+
+  it('is not asked for again for an Azure read after that /sync', async () => {
+    const d = deps();
+    d.runner.enqueue('a', 'sync');
+    enqueued = [];
+    const job = d.runner.jobs('a')[0];
+    job.status = 'done';
+    job.endedAt = new Date(Date.now() + 1000).toISOString();
+    // Captures and no lastSyncCommit: only the finished /sync says nothing is due.
+    await writeState(dir, (s) => ({
+      ...s,
+      captured: {
+        'sources/a.md': { at: '2026-11-12T09:00:00.000Z', sessionId: null },
+      },
+    }));
+    await write('sources/azure/prod/overview.md', '# Azure: prod\n');
+    // Committed after the /sync ended.
+    const later = new Date(Date.now() + 120_000).toISOString();
+    await git.run(dir, ['add', '-A']);
+    await git.run(dir, ['commit', '-q', '-m', AZURE_MESSAGE], {
+      env: { GIT_COMMITTER_DATE: later },
+    });
+    expect(
+      (await shareBrain(d, { brainId: 'a', home: 'company', repoName: 'x' }))
+        .status,
+    ).toBe('shared');
+    expect(enqueued).toEqual([]);
   });
 
   it('is asked for again when the wiki changed after that /sync', async () => {

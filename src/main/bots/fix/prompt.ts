@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { FIX_LIMITS } from '../../../shared/botFix';
 import type { BotBlocks } from '../../../shared/bots';
+import { brainReading, NO_BRAIN_FILES, type BrainFiles } from '../brainFolder';
 import { BUILD_DIR } from './prepare';
 
 /**
@@ -15,6 +16,8 @@ export function fixPrompt(o: {
   /** The build validated a pull request: its log is the merge's. */
   merge: boolean;
   cut: boolean;
+  /** What of the brain is there beyond `index.md` and `wiki/`. */
+  brain?: BrainFiles;
 }): string {
   return `You are ${o.name}, a bot of a software project. A build failed, and you do the job below.
 
@@ -29,7 +32,7 @@ You are in the repository, at the commit the build ran on. Beside the code there
 - \`${BUILD_DIR}/build.md\`: which build, which branch, and the steps that failed.
 - ${o.logs.map((l) => `\`${BUILD_DIR}/${l}\``).join(', ')}: the end of each failed step's log.${o.cut ? ' They are cut: the logs are longer.' : ''}${
     o.reads.includes('brain')
-      ? `\n- \`${BUILD_DIR}/brain/index.md\` and \`${BUILD_DIR}/brain/wiki/\`: what the team knows and decided.`
+      ? `\n${brainReading(`${BUILD_DIR}/brain/`, o.brain ?? NO_BRAIN_FILES, false)}`
       : ''
   }${o.merge ? '\n\nThe build ran on this branch merged into its target, so a line number in the log can be off by what the target added.' : ''}
 

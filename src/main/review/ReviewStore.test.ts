@@ -8,17 +8,32 @@ import { ReviewStore } from './ReviewStore';
 
 const dir = () => mkdtempSync(path.join(os.tmpdir(), 'shellie-review-'));
 
+const note = {
+  id: 'c1',
+  workspaceId: 'home',
+  path: 'a.ts',
+  side: 'after' as const,
+  startLine: 1,
+  endLine: 1,
+  snippet: 'x',
+  contextBefore: '',
+  contextAfter: '',
+  text: 'note',
+  status: 'open' as const,
+  createdAt: '2026-12-16T10:00:00.000Z',
+  sentAt: null,
+  resolvedAt: null,
+};
+
 describe('ReviewStore', () => {
   it('starts empty and keeps updates across instances', async () => {
     const d = dir();
     const a = new ReviewStore(d);
     expect(await a.get('t1')).toEqual(emptyReviewState());
     await a.update('t1', (s) => {
-      s.viewed['home:a.ts'] = 'abc';
+      s.comments.push(note);
     });
-    expect((await new ReviewStore(d).get('t1')).viewed).toEqual({
-      'home:a.ts': 'abc',
-    });
+    expect((await new ReviewStore(d).get('t1')).comments).toEqual([note]);
   });
 
   it('starts empty when the file is unreadable, keeps it aside, and reports it', async () => {
@@ -44,7 +59,7 @@ describe('ReviewStore', () => {
     const d = dir();
     const a = new ReviewStore(d);
     await a.update('t1', (s) => {
-      s.viewed['home:a.ts'] = 'abc';
+      s.comments.push(note);
     });
     await a.remove('t1');
     expect(readdirSync(d)).toEqual([]);

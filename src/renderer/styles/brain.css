@@ -48,6 +48,40 @@
   background: var(--accent);
   color: var(--on-accent);
 }
+/* Below 1280 px the six tabs are tighter, and the header wraps rather than cut the name or push the buttons out:
+   the commands (Share with colleagues, the ⋯ menu) go to a second row, on the right. */
+@media (max-width: 1279px) {
+  .brain-switch > button {
+    padding: 4px 10px;
+  }
+  .page.brain-page > .pagehead-inline .pagehead-title {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+}
+/* Below 1100 px (a 960 px window) seven tabs, the name and the commands stay on one row: the tabs are tighter still,
+   the name and project shorten with an ellipsis, and "Share with colleagues" says "Share" (its name stays whole). */
+@media (max-width: 1099px) {
+  .brain-switch {
+    margin-left: 4px;
+  }
+  .brain-switch > button {
+    padding: 4px 7px;
+    font-size: 13px;
+  }
+  .page.brain-page > .pagehead-inline .pagehead-title {
+    flex-wrap: nowrap;
+  }
+  .page.brain-page > .pagehead-inline .pagehead-title > .muted {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .brain-share-more {
+    display: none;
+  }
+}
 .brain-switch-badge {
   min-width: 18px;
   padding: 0 5px;
@@ -612,14 +646,18 @@
 .brain-terminal {
   flex: none;
   margin: 0 32px 16px;
+  /* Never more than half the page: in a small window (1366×768 at 150%) 360px left the page above it 70px,
+     and the brain looked gone. The bar with Close does not shrink. */
   height: 360px;
-  min-height: 200px;
+  max-height: 50%;
+  min-height: 0;
   border-radius: var(--radius-card);
   overflow: hidden;
   display: flex;
   flex-direction: column;
 }
 .brain-terminal-bar {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -777,6 +815,17 @@
   margin: 0;
   border-top: 1px solid var(--line);
   padding-top: 16px;
+}
+/* The line on how much the task's agent used the brain: its `?` sits in the text. */
+.brain-guide-use {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+/* The terminal link under it is one foot with it, not a second one. */
+.brain-guide-use + .brain-guide-foot {
+  border-top: 0;
+  padding-top: 0;
 }
 
 /* A task's Brain tab: what it asked its brain, each question with its answer, then a follow-up. */
@@ -2512,10 +2561,398 @@ button.brain-reads-row:hover {
   }
 }
 
-/* History: who added what, by day. */
-.brain-view-history {
+/* History: who added what, by day. Sources and Ontology scroll the same way. */
+.brain-view-history,
+.brain-view-sources,
+.brain-view-ontology {
   overflow: auto;
   padding: 16px 32px 32px;
+}
+
+/* The Ontology tab (design/mockups/brain-ontology-text/Main.dc.html): the three steps, then one list of kinds, the
+   ontology as text, and what Shellie makes of the chosen kind. */
+.brain-ontology {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.brain-ontology-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.brain-ontology-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+.brain-ontology-head h2:focus {
+  outline: none;
+}
+.brain-ontology-spacer {
+  flex: 1;
+}
+.ontology-steps {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ontology-steps > li {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: flex-start;
+  gap: 2px 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+.ontology-step-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.ontology-step-state {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.ontology-step-state.is-missing,
+.ontology-kind-warn,
+.ontology-page-note.is-missing {
+  color: var(--ontology-missing);
+}
+.ontology-step-what {
+  flex-basis: 100%;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.ontology-tag-choices {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.ontology-tag-choices > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.brain-ontology-body {
+  flex: 1;
+  min-height: 320px;
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr) 340px;
+  gap: 16px;
+  align-items: start;
+}
+.brain-ontology--narrow .ontology-steps {
+  flex-direction: column;
+}
+.brain-ontology--narrow .brain-ontology-body {
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+.brain-ontology--narrow .ontology-meaning {
+  grid-column: 1 / -1;
+}
+.ontology-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.ontology-kinds ul,
+.ontology-pages,
+.ontology-proposal,
+.ontology-editor-problems {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ontology-kinds {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+.ontology-kinds > .btn {
+  align-self: flex-start;
+}
+.ontology-kind,
+.ontology-page {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ontology-kind:hover,
+.ontology-page:hover {
+  background: var(--bg-hover);
+}
+.ontology-kind[aria-pressed='true'] {
+  background: var(--bg-selected);
+}
+/* The name keeps its width; in a narrow list the marks go to the next line, not the name letter by letter. */
+.ontology-kind-name {
+  flex: 1 0 auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.ontology-kind-tag,
+.ontology-kind-warn,
+.ontology-kind-count {
+  font-size: 12px;
+  color: var(--muted);
+}
+.ontology-kind-tag.is-own {
+  color: var(--ontology-own);
+}
+.ontology-kind-count {
+  min-width: 20px;
+  text-align: right;
+}
+.ontology-fold > summary {
+  padding: 4px 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.ontology-relations > li {
+  padding: 4px 8px;
+  font-size: 12.5px;
+}
+.ontology-text {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.ontology-text-bar,
+.ontology-text-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ontology-text-bar [role='tablist'] {
+  display: flex;
+  gap: 4px;
+}
+.ontology-text-bar [role='tab'] {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.ontology-text-bar [role='tab'][aria-selected='true'] {
+  background: var(--bg-selected);
+  color: var(--text);
+}
+.ontology-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ontology-editor-host,
+.ontology-editor-plain {
+  height: 380px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+.ontology-editor-host[hidden] {
+  display: none;
+}
+.ontology-editor-plain {
+  width: 100%;
+  padding: 10px 12px;
+  background: var(--bg-card);
+  color: var(--text);
+  font: 14px/24px var(--font-ui);
+  resize: vertical;
+}
+.ontology-editor-problems button {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--ontology-missing);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.ontology-sentences {
+  margin: 0;
+  font: 14px/22px var(--font-ui);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ontology-proposal {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ontology-proposed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-card);
+}
+.ontology-proposed.is-selected {
+  border-color: var(--accent);
+}
+.ontology-proposed.is-dropped .ontology-sentences {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.ontology-proposed-text {
+  flex: 1 1 280px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ontology-proposed-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ontology-proposed-choice [aria-pressed='true'] {
+  background: var(--bg-selected);
+  border-color: var(--accent);
+}
+.ontology-meaning {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--bg-card);
+}
+.ontology-meaning p {
+  margin: 0;
+}
+.ontology-meaning-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ontology-meaning-title {
+  font-weight: 600;
+}
+.ontology-meaning .ontology-label {
+  margin: 4px 0 0;
+}
+.ontology-page {
+  justify-content: space-between;
+  padding: 4px 6px;
+}
+.ontology-page-note {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+/* Above the text: as wide as the page, so in a narrow window it wraps, answer last. */
+.brain-ontology-questions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.brain-ontology-questions-label {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.brain-ontology-question-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.brain-ontology-question-list > button {
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.brain-ontology-question-list > button:hover {
+  background: var(--bg-hover);
+}
+.brain-ontology-question-list > button[aria-pressed='true'] {
+  background: var(--bg-selected);
+  border-color: var(--accent);
+}
+.brain-ontology-answer {
+  font-size: 12.5px;
+  color: var(--ontology-missing);
+}
+/* One quiet line each: a proposal that cannot be used, what an accept left out. */
+.brain-ontology-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 0;
+}
+.brain-ontology-skipped {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.brain-ontology-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 640px;
+}
+.brain-ontology-editor > p {
+  margin: 0;
+}
+.brain-ontology-editor textarea[aria-invalid='true'] {
+  border-color: var(--red);
+}
+.brain-ontology-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.brain-ontology-empty p {
+  margin: 0;
 }
 .brain-history {
   display: flex;
@@ -2584,6 +3021,12 @@ button.brain-reads-row:hover {
   flex-wrap: wrap;
   gap: 2px 12px;
 }
+/* What an Azure read changed, one plain line each under its entry. */
+.brain-history-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 
 /* The Share and Join link cards sit above the view, in line with it. */
 .brain-share {
@@ -2606,4 +3049,436 @@ button.brain-reads-row:hover {
 /* What a question is about, under it: as wide as the answer column. */
 .brain-qa > .ask-chip-text {
   max-width: 640px;
+}
+
+/* Health: what Shellie tidies by itself, and what it left as it is. */
+.brain-tidy {
+  padding: 4px 0 8px;
+}
+.brain-tidy-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 2px 0;
+}
+.brain-tidy-line > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.brain-tidy-list summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.brain-tidy-list ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.brain-tidy-list li {
+  padding: 1px 0;
+  overflow-wrap: anywhere;
+}
+
+/* A brain's Azure environments in its settings card: a titled block, one row per environment, the form inline. */
+.brain-azure {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.brain-azure-head {
+  font-weight: 600;
+}
+.brain-azure-envs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.brain-azure-env {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.brain-azure-env .grow {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.brain-azure .conn-form {
+  padding: 12px 0;
+}
+.brain-azure-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.brain-azure-wide {
+  grid-column: 1 / -1;
+}
+.brain-azure-last {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.brain-azure-confirm {
+  flex-wrap: wrap;
+  padding: 6px 10px;
+}
+
+/* The Sources page: the list in three groups, the selected source beside it (under it below 1100 px), the band of tiles below. */
+.brain-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+.brain-sources-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+.brain-sources-title {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.brain-sources-title h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+.brain-sources-title p {
+  margin: 0;
+  max-width: 640px;
+}
+.brain-sources-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+}
+.brain-sources-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.brain-sources-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  background: var(--muted);
+}
+.brain-sources-dot.is-ok {
+  background: var(--green);
+}
+.brain-sources-dot.is-run {
+  background: var(--accent);
+}
+.brain-sources-dot.is-warn {
+  background: var(--warn);
+}
+.brain-sources-dot.is-bad {
+  background: var(--red);
+}
+.brain-sources-dot.is-off {
+  background: transparent;
+  border: 1.5px solid var(--muted);
+}
+.brain-sources-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 24px;
+}
+.brain-sources-list {
+  flex: 999 1 560px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.brain-sources-group,
+.brain-sources-detail,
+.brain-sources-tile {
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+.brain-sources-group {
+  overflow: hidden;
+}
+.brain-sources-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 12px 14px;
+}
+.brain-sources-group-title {
+  font-weight: 600;
+}
+.brain-sources-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 56px;
+  padding: 12px 14px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.brain-sources-row:hover {
+  background: var(--bg-hover);
+}
+.brain-sources-row[aria-pressed='true'] {
+  background: var(--accent-bg);
+}
+.brain-sources-what {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+.brain-sources-name {
+  font-weight: 600;
+}
+.brain-sources-where {
+  flex: 0 1 165px;
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.brain-sources-state {
+  flex: 0 1 230px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+/* The 14 days: a quiet bar for nothing, a brighter one for a check without change, the accent for something
+   brought in, a red dot for a failure. */
+.brain-sources-strip {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 18px;
+}
+/* A row with no strip keeps the strip's width (14 marks and their gaps), so the states line up. */
+.brain-sources-nostrip {
+  flex: none;
+  width: 165px;
+}
+.brain-sources-mark {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 18px;
+  border-radius: 2px;
+}
+.brain-sources-mark.is-none {
+  background: var(--line);
+}
+.brain-sources-mark.is-nothing {
+  background: var(--muted);
+  opacity: 0.5;
+}
+.brain-sources-mark.is-changed {
+  background: var(--accent);
+}
+.brain-sources-mark.is-failed {
+  align-self: center;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--red);
+}
+.brain-sources-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+}
+.brain-sources-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.brain-sources-detail {
+  flex: 1 1 380px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.brain-sources-detail p {
+  margin: 0;
+}
+.brain-sources-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.brain-sources-detail-head h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+.brain-sources-elsewhere {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--bg-hover);
+}
+.brain-sources-needs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-card);
+  background: var(--warn-bg);
+}
+.brain-sources-needs-title {
+  font-weight: 600;
+}
+.brain-sources-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.brain-sources-caption {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.brain-sources-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+.brain-sources-line-label,
+.brain-sources-tile-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.brain-sources-line-label {
+  min-width: 0;
+}
+.brain-sources-line .muted {
+  text-align: right;
+}
+.brain-sources-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+/* The Azure section brings its own top line; inside the panel the panel is the frame. */
+.brain-sources-detail .brain-azure {
+  margin: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.brain-sources-band {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.brain-sources-tiles {
+  display: grid;
+  /* Four tiles in a row from 880 px of room, else two (never three and one), one below 416 px: the column's
+     least width is a quarter of the room above 880 px and half of it under, and never under 200 px. */
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(
+      max(200px, clamp(25% - 12.5px, (880px - 100%) * 999, 50% - 8.5px)),
+      1fr
+    )
+  );
+  gap: 16px;
+}
+.brain-sources-tile {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.brain-sources-tile-label {
+  font-size: 13px;
+}
+.brain-sources-tile-value {
+  font-size: 20px;
+  font-weight: 600;
+}
+.brain-sources-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line-strong);
+  overflow: hidden;
+}
+.brain-sources-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+/* One column below 1100 px: the detail panel goes under the list. */
+@media (max-width: 1099px) {
+  .brain-sources-detail {
+    flex-basis: 100%;
+  }
+}
+/* A page head's chips are small tags: `.brain-chip` is also the Add composer's 340 px file card (a column), which
+   would otherwise make each one a full-width block (as `.sky-panel` already undoes for the sky). */
+.brain-page-head .brain-chips {
+  padding: 0;
+}
+.brain-page-head .brain-chips .brain-chip {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  background: var(--bg-selected);
+}
+
+/* Health's ontology rows: a long page name wraps from its start in the narrow column, never spilling past both edges. */
+.brain-findings.is-ontology .btn {
+  height: auto;
+  min-height: 24px;
+  max-width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

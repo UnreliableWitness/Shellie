@@ -25,6 +25,7 @@ export const BOT_STARTS = [
   'new-work-item',
   'closed-work-item',
   'pull-request',
+  'merged-pull-request',
   'failed-build',
 ] as const;
 export type BotStart = (typeof BOT_STARTS)[number];
@@ -34,10 +35,17 @@ export const BOT_READS = [
   'work-items',
   'pull-requests',
   'build-log',
+  'wiki',
 ] as const;
 export type BotRead = (typeof BOT_READS)[number];
 /** What a custom bot may write. (`proposal` and `question` are the Brain keeper's alone, for now.) */
-export const BOT_WRITES = ['comment', 'tags', 'pr-comment', 'fix'] as const;
+export const BOT_WRITES = [
+  'comment',
+  'tags',
+  'pr-comment',
+  'fix',
+  'wiki',
+] as const;
 export type BotWrite = (typeof BOT_WRITES)[number] | 'proposal' | 'question';
 
 const TRIAGE_JOB = `Rate every new work item so the team can pick it up without reading everything first.
@@ -261,6 +269,7 @@ const START_WORDS: Record<BotStart, string> = {
   'new-work-item': 'a new work item',
   'closed-work-item': 'a closed work item',
   'pull-request': 'a pull request',
+  'merged-pull-request': 'a merged pull request',
   'failed-build': 'a failed build',
 };
 const READ_WORDS: Record<BotRead, string> = {
@@ -269,12 +278,14 @@ const READ_WORDS: Record<BotRead, string> = {
   'work-items': 'work items',
   'pull-requests': 'pull requests',
   'build-log': 'the log of the failed build',
+  wiki: 'the project’s wiki',
 };
 const WRITE_WORDS: Record<BotWrite, string> = {
   comment: 'a comment on the work item',
   tags: 'tags on the work item',
   'pr-comment': 'comments on the pull request',
   fix: 'a fix that waits for a person on the computer that made it',
+  wiki: 'one change to a page of the project’s wiki',
   proposal: 'a proposal for the brain',
   question: 'a question for a person',
 };
@@ -393,6 +404,18 @@ export function checkBlocks(
       return bad(
         'A bot that starts on a failed build makes a fix and nothing else',
       );
+  } else if (starts === 'merged-pull-request') {
+    if (reads.includes('build-log'))
+      return bad('Only a bot that starts on a failed build reads its log');
+    // What landed is what it reads, the wiki is what it compares it with, and all it writes is one change there.
+    if (!reads.includes('pull-requests') || !reads.includes('wiki'))
+      return bad(
+        'A bot that starts on a merged pull request reads it and the wiki',
+      );
+    if (writes.length !== 1 || writes[0] !== 'wiki')
+      return bad(
+        'A bot that starts on a merged pull request changes the wiki and nothing else',
+      );
   } else if (starts === 'pull-request') {
     if (reads.includes('build-log'))
       return bad('Only a bot that starts on a failed build reads its log');
@@ -414,6 +437,16 @@ export function checkBlocks(
       return bad('Only a bot that starts on a failed build reads its log');
     if (writes.includes('fix'))
       return bad('Only a bot that starts on a failed build makes a fix');
+  }
+  if (starts !== 'merged-pull-request') {
+    if (reads.includes('wiki'))
+      return bad(
+        'Only a bot that starts on a merged pull request reads the wiki',
+      );
+    if (writes.includes('wiki'))
+      return bad(
+        'Only a bot that starts on a merged pull request changes the wiki',
+      );
   }
   const lower = unique(tags.map((t) => t.toLowerCase()));
   if (writes.includes('tags')) {
@@ -537,6 +570,13 @@ Put each such thing on the line it is about, in a sentence or two: what is wrong
 
 In the summary say in a few plain sentences what the pull request does and what a person should look at first. If you found nothing, say so in one sentence. Do not guess: leave out what you cannot point at.`;
 
+/** The first job of the Wiki keeper, the ready-made bot that starts on a merged pull request. */
+const WIKI_KEEPER_JOB = `Keep the project's wiki true to what was merged.
+
+Look at what the pull request changed. If it changes how the product behaves for the people who use it, run it or set it up, and a wiki page describes the old behaviour, change that passage so the page is true again. If it adds behaviour the wiki should describe and a page is clearly the place for it, add a short passage there.
+
+Leave the wiki alone for refactors, tests, renames, dependency updates, and anything a reader of the wiki would not notice. When in doubt, change nothing.`;
+
 /**
  * The bots a project can add with one click, in the order the crew offers them. Triage and the Brain keeper are
  * kinds of their own; the others are custom bots with blocks and a job a team can change afterwards.
@@ -608,6 +648,21 @@ export const READY_BOTS: readonly {
       creature: 'crab',
     },
     does: 'Reads each pull request and the code around its change, and leaves a summary and comments on the lines a person should look at.',
+  },
+  {
+    id: 'wiki-keeper',
+    name: 'Wiki keeper',
+    kind: 'custom',
+    job: WIKI_KEEPER_JOB,
+    blocks: {
+      starts: 'merged-pull-request',
+      reads: ['pull-requests', 'wiki', 'repos', 'brain'],
+      writes: ['wiki'],
+      tags: [],
+      // It keeps still by the page it holds on to.
+      creature: 'seahorse',
+    },
+    does: 'Reads each merged pull request against the project’s wiki in Azure DevOps, and changes the one page that is no longer true.',
   },
 ];
 export const readyBot = (id: string) => READY_BOTS.find((b) => b.id === id);
@@ -719,6 +774,11 @@ export const botsPlace = (c: {
   project: string;
 }): string =>
   `${c.organizationUrl.trim().replace(/\/+$/, '')}/${c.project.trim()}`.toLowerCase();
+/** What the bot pages and a refused bot call say for a GitHub project. */
+export const BOTS_NOT_YET = 'Bots for GitHub projects come in a later release.';
+/** Whether a project can have bots: Azure DevOps only, until GitHub's bots are built (step 4). */
+export const botsAvailable = (c: { provider?: string }): boolean =>
+  c.provider !== 'github';
 export const botsOf = (all: BotsAll, connectionId: string): BotsSettings =>
   all.projects[connectionId] ?? defaultBots();
 

@@ -5,7 +5,6 @@ import type {
   SprintItem,
   SprintIteration,
   WorkItemDetails,
-  WorkItemStateMeta,
   WorkItemSummary,
   WorkItemTypeMeta,
 } from '../../shared/types';
@@ -20,22 +19,16 @@ import {
   type KindTags,
   parseTags,
 } from '../../shared/botTags';
+import { TrackerError, type TrackerErrorKind } from '../trackers/TrackerError';
 
-type AdoErrorKind =
-  | 'unauthorized'
-  | 'not-found'
-  | 'unreachable'
-  | 'conflict'
-  | 'http';
-
-export class AdoError extends Error {
+export class AdoError extends TrackerError {
   constructor(
-    public readonly kind: AdoErrorKind,
+    kind: TrackerErrorKind,
     public readonly path: string,
     message: string,
-    public readonly status?: number,
+    status?: number,
   ) {
-    super(message);
+    super(kind, message, status);
     this.name = 'AdoError';
   }
 }
@@ -272,7 +265,19 @@ export type BotPr = {
   createdAt: string;
   /** When it was completed or abandoned; absent while it is open. */
   closedAt?: string;
+  /**
+   * There for a completed pull request: the commit the merge left on the target branch, and the target's tip right
+   * before it (what the merge brought is the difference of the two). Null when Azure DevOps did not name one.
+   */
+  merged?: { commit: string | null; onto: string | null };
   url: string;
+};
+/** A wiki page with its text, and the ETag a save must name so it lands on this text and no other. */
+export type BotWikiPage = {
+  path: string;
+  content: string;
+  etag: string;
+  url: string | null;
 };
 /** A pushed version of a pull request: the bot runs once per version. */
 export type BotPrVersion = {
@@ -326,6 +331,9 @@ export type BotBuildStep = {
 /** `vstfs:///Git/PullRequestId/<project id>%2f<repo id>%2f<id>`, as a work item's relation names a pull request. */
 const PR_LINK =
   /^vstfs:\/\/\/Git\/PullRequestId\/([^%/]+)%2f([^%/]+)%2f(\d+)$/i;
+const wikiPagesUrl = (project: string, wikiId: string): string =>
+  `/${encodeURIComponent(project)}/_apis/wiki/wikis/${encodeURIComponent(wikiId)}/pages`;
+
 const commitOf = (v: unknown): string | null => {
   const id = (v as { commitId?: unknown } | undefined)?.commitId;
   return typeof id === 'string' && /^[0-9a-f]{40}$/i.test(id) ? id : null;
@@ -339,6 +347,11 @@ export const CODE_READ_DENIED =
 
 export const BUILD_READ_DENIED =
   'The token cannot read builds (needs Build: Read)';
+
+export const WIKI_READ_DENIED =
+  'The token cannot read the wiki (needs Wiki: Read)';
+export const WIKI_WRITE_DENIED =
+  'The token cannot change the wiki (needs Wiki: Read & write)';
 
 export const CODE_WRITE_DENIED =
   'The token cannot create pull requests (needs Code: Read & write)';
@@ -406,13 +419,24 @@ export type RawHomePr = {
 type Json = Record<string, unknown>;
 type RawWorkItem = { id: number; fields: Json; _links?: Json };
 type RawState = { name?: string; color?: string; category?: string };
+
+/** A state as Azure DevOps words it: `category` is Proposed, InProgress, Resolved, Completed or Removed. */
+export type AdoStateMeta = {
+  name: string;
+  color: string | null;
+  category: string | null;
+};
+/** A work item type as Azure DevOps words it. */
+export type AdoTypeMeta = Omit<WorkItemTypeMeta, 'icon' | 'states'> & {
+  iconUrl: string | null;
+  states: AdoStateMeta[];
+};
 /** A work item type as `/_apis/wit/workitemtypes` lists it. */
 type RawWorkItemType = {
   name: string;
   color?: string;
   isDisabled?: boolean;
   icon?: { url?: string };
-  fields?: { referenceName: string }[];
   states?: RawState[];
 };
 
@@ -466,7 +490,7 @@ function toRawPr(data: unknown, path: string): RawPr {
   };
 }
 
-/** Read calls and three write calls (work item fields, comment, type field listing) against one Azure DevOps organization. The token provider is called per request so a re-entered PAT takes effect immediately. */
+/** Read and write calls against one Azure DevOps organization. The token provider is called per request so a re-entered PAT takes effect immediately. */
 export class AdoClient {
   constructor(
     private readonly organizationUrl: string,
@@ -839,21 +863,10 @@ export class AdoClient {
     return (data.value ?? []).filter((t) => !t.isDisabled);
   }
 
-  async workItemTypeFields(
-    project: string,
-  ): Promise<{ type: string; fields: string[] }[]> {
-    return (await this.rawWorkItemTypes(project)).map((t) => ({
-      type: t.name,
-      fields: (t.fields ?? []).map((f) => f.referenceName),
-    }));
-  }
-
   /** The enabled work item types with their color, icon URL and states (from the list, or per type when the list leaves them out). */
-  async workItemTypes(
-    project: string,
-  ): Promise<(Omit<WorkItemTypeMeta, 'icon'> & { iconUrl: string | null })[]> {
+  async workItemTypes(project: string): Promise<AdoTypeMeta[]> {
     const types = await this.rawWorkItemTypes(project);
-    const states = (raw: RawState[]): WorkItemStateMeta[] =>
+    const states = (raw: RawState[]): AdoStateMeta[] =>
       raw.flatMap((st) =>
         st.name
           ? [
@@ -950,23 +963,6 @@ export class AdoClient {
       }
     };
     return (ownOrg ? await get(true) : null) ?? get(false);
-  }
-
-  async updateWorkItemFields(
-    id: number,
-    fields: Record<string, number>,
-  ): Promise<void> {
-    await this.send<Json>(
-      'PATCH',
-      `/_apis/wit/workitems/${id}?${API}`,
-      Object.entries(fields).map(([name, value]) => ({
-        op: 'add',
-        path: `/fields/${name}`,
-        value,
-      })),
-      { write: true },
-      'application/json-patch+json',
-    );
   }
 
   /** A work item of the project as a bot needs it; null when it is gone, moved to another project, or cannot be read as one. */
@@ -1654,6 +1650,21 @@ export class AdoClient {
     );
   }
 
+  /** One pull request of the project by its number, whatever its state; null when there is none. */
+  async botPullRequest(project: string, prId: number): Promise<BotPr | null> {
+    try {
+      const d = await this.request<Json>(
+        `/${encodeURIComponent(project)}/_apis/git/pullrequests/${prId}?${API}`,
+        {},
+        { code: true },
+      );
+      return this.botPr(project, d)[0] ?? null;
+    } catch (e) {
+      if (e instanceof AdoError && e.kind === 'not-found') return null;
+      throw e;
+    }
+  }
+
   private botPr(project: string, d: Json): BotPr[] {
     const branch = (v: unknown) => (str(v) ?? '').replace(/^refs\/heads\//, '');
     const repo = (d.repository ?? {}) as Json;
@@ -1674,9 +1685,84 @@ export class AdoClient {
         isDraft: d.isDraft === true,
         createdAt: str(d.creationDate) ?? '',
         ...(closed && str(d.status) !== 'active' ? { closedAt: closed } : {}),
+        ...(str(d.status) === 'completed'
+          ? {
+              merged: {
+                commit: commitOf(d.lastMergeCommit),
+                onto: commitOf(d.lastMergeTargetCommit),
+              },
+            }
+          : {}),
         url: prWebUrl(this.organizationUrl, project, name, d.pullRequestId),
       },
     ];
+  }
+
+  /** One page of a wiki with its text and ETag; null when the wiki has no page there. */
+  async wikiPage(
+    project: string,
+    wikiId: string,
+    path: string,
+  ): Promise<BotWikiPage | null> {
+    let etag = '';
+    try {
+      const page = await this.request<Json>(
+        `${wikiPagesUrl(project, wikiId)}?path=${encodeURIComponent(path)}&includeContent=true&${API}`,
+        {},
+        { wiki: true, headers: (h) => (etag = h.get('etag') ?? '') },
+      );
+      return {
+        path: str(page.path) ?? path,
+        content: str(page.content) ?? '',
+        etag,
+        url: str(page.remoteUrl) ?? null,
+      };
+    } catch (e) {
+      if (e instanceof AdoError && e.kind === 'not-found') return null;
+      throw e;
+    }
+  }
+
+  /**
+   * Saves a wiki page: over the text `etag` names, or as a new page when `etag` is null. `changed`: the page is no
+   * longer that text (someone saved it meanwhile), or a page is already there where a new one was to be made;
+   * nothing was written. Azure DevOps answers a save on an older text with 412, and with 400 when two saves land
+   * at once; of saves that land at once more than one may be taken (`tools/ado/wiki-facts-check.mjs`, 2026-12-16),
+   * so this is no lock: one writer per page is the caller's to see to.
+   */
+  async saveWikiPage(
+    project: string,
+    wikiId: string,
+    path: string,
+    content: string,
+    o: { etag: string | null; comment: string },
+  ): Promise<{ saved: true; url: string | null } | { saved: false }> {
+    try {
+      const page = await this.request<Json>(
+        `${wikiPagesUrl(project, wikiId)}?path=${encodeURIComponent(path)}&comment=${encodeURIComponent(o.comment.slice(0, 300))}&${API}`,
+        {
+          method: 'PUT',
+          headers: {
+            'content-type': 'application/json',
+            ...(o.etag ? { 'if-match': o.etag } : {}),
+          },
+          body: JSON.stringify({ content }),
+        },
+        { wiki: true, write: true },
+      );
+      return { saved: true, url: str(page.remoteUrl) ?? null };
+    } catch (e) {
+      if (
+        e instanceof AdoError &&
+        e.kind === 'http' &&
+        (e.status === 412 ||
+          e.status === 409 ||
+          (e.status === 400 && o.etag !== null) ||
+          (o.etag === null && /already exists/i.test(e.message)))
+      )
+        return { saved: false };
+      throw e;
+    }
   }
 
   /** A pull request's pushed versions (iterations), oldest first. */
@@ -2339,7 +2425,10 @@ export class AdoClient {
       write?: boolean;
       code?: boolean;
       build?: boolean;
+      wiki?: boolean;
       retried?: boolean;
+      /** Handed the answer's headers (a wiki page's ETag is one). */
+      headers?: (h: Headers) => void;
     } = {},
   ): Promise<T> {
     const url = `${this.organizationUrl}${path}`;
@@ -2380,14 +2469,18 @@ export class AdoClient {
         'unauthorized',
         path,
         (res.status === 401 || res.status === 403) &&
-          (opts.code || opts.write || opts.build)
-          ? opts.build
-            ? BUILD_READ_DENIED
-            : opts.code
-              ? opts.write
-                ? CODE_WRITE_DENIED
-                : CODE_READ_DENIED
-              : WRITE_DENIED
+          (opts.code || opts.write || opts.build || opts.wiki)
+          ? opts.wiki
+            ? opts.write
+              ? WIKI_WRITE_DENIED
+              : WIKI_READ_DENIED
+            : opts.build
+              ? BUILD_READ_DENIED
+              : opts.code
+                ? opts.write
+                  ? CODE_WRITE_DENIED
+                  : CODE_READ_DENIED
+                : WRITE_DENIED
           : 'Azure DevOps rejected the token (check that it is valid and has Work Items read scope)',
         res.status,
       );
@@ -2422,6 +2515,7 @@ export class AdoClient {
         res.status,
       );
     }
+    opts.headers?.(res.headers);
     // A delete that worked says nothing.
     if (res.status === 204) return undefined as T;
     try {

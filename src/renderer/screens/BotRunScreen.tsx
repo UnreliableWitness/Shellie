@@ -7,7 +7,12 @@ import { riskOf, sizeOf } from '../../shared/botTags';
 import type { BotRunLog, BotRunView, BotTeamRun } from '../../shared/botView';
 import { api } from '../api';
 import { BotAvatar } from '../components/bots/BotAvatar';
-import { ItemId, PrFindings, RiskTags } from '../components/bots/BotBits';
+import {
+  ItemId,
+  PrFindings,
+  RiskTags,
+  WikiChangeCard,
+} from '../components/bots/BotBits';
 import { BotComment } from '../components/bots/BotComment';
 import { BotBack } from '../components/bots/BotsLoading';
 import { KEEPER_SAID } from '../components/bots/KeeperCards';
@@ -233,6 +238,7 @@ function OwnRun({
   const custom = run.custom;
   const pr = run.pr;
   const fix = run.fix;
+  const wiki = run.wiki;
   const took = run.endedAt ? duration(run.startedAt, run.endedAt) : null;
   // A try or a shadow run that would have said something can still be posted, with the try's own step.
   const postable =
@@ -240,7 +246,7 @@ function OwnRun({
     !run.draft &&
     !fix &&
     !run.keeper &&
-    run.comment !== null;
+    (wiki ? wiki.change !== null : run.comment !== null);
   const postIt = async () => {
     if (posting) return;
     setPosting(true);
@@ -267,9 +273,11 @@ function OwnRun({
     ? 'Read the build'
     : pr
       ? 'Reviewed'
-      : custom || run.keeper
-        ? 'Checked'
-        : 'Triaged';
+      : wiki
+        ? 'Read'
+        : custom || run.keeper
+          ? 'Checked'
+          : 'Triaged';
   const facts = [
     run.outcome === 'posted'
       ? `${did} ${dateTime(run.endedAt ?? run.startedAt)} on this computer`
@@ -383,6 +391,56 @@ function OwnRun({
                               : 'No fix was made, and nothing was changed.'}
                   </span>
                 </div>
+              </>
+            ) : wiki &&
+              (run.outcome === 'posted' || run.outcome === 'tried') ? (
+              <>
+                <span className="bot-rail-label">
+                  {wiki.change === null
+                    ? 'The wiki'
+                    : run.posted
+                      ? 'What it changed in the wiki'
+                      : 'What it would change in the wiki'}
+                </span>
+                <WikiChangeCard
+                  change={run.wikiChange}
+                  wikiName={wiki.wiki.name}
+                  saved={
+                    run.posted && wiki.change
+                      ? {
+                          open: wiki.url
+                            ? () =>
+                                void api().invoke(
+                                  'shell:openExternal',
+                                  wiki.url as string,
+                                )
+                            : null,
+                        }
+                      : null
+                  }
+                />
+                {postable && (
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={posting}
+                      onClick={() => void postIt()}
+                    >
+                      Save it in the wiki
+                    </button>
+                    <span className="muted small">
+                      {run.shadow
+                        ? 'The bot is in shadow, so it saved nothing. Save it if it is right.'
+                        : 'A try saves nothing until you say so.'}
+                    </span>
+                  </div>
+                )}
+                {refused && (
+                  <p role="alert" className="text-red small">
+                    {refused}
+                  </p>
+                )}
               </>
             ) : run.comment ? (
               <>
@@ -535,11 +593,15 @@ function OwnRun({
                       <span className="muted small">
                         {fix
                           ? 'The log of the failed step and the code. Shellie did not build or test this fix; the next build will.'
-                          : custom.nothing
-                            ? 'It had nothing to say.'
-                            : pr
-                              ? 'Every comment is on a line the change has; Shellie left out the others.'
-                              : 'What it points at is in the comment: only pages, files and work items Shellie could open are kept there.'}
+                          : wiki
+                            ? wiki.change
+                              ? 'The passage was on the page, once, when the bot read it and again when it was saved. Whether the new words are right is yours to judge.'
+                              : 'It found nothing in the wiki that the pull request made untrue.'
+                            : custom.nothing
+                              ? 'It had nothing to say.'
+                              : pr
+                                ? 'Every comment is on a line the change has; Shellie left out the others.'
+                                : 'What it points at is in the comment: only pages, files and work items Shellie could open are kept there.'}
                       </span>
                     ) : (
                       <span className="muted small">Nothing was kept.</span>

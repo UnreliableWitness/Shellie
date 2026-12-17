@@ -9,7 +9,7 @@ import {
   type AppSettings,
 } from '../../shared/usage';
 import { botsOf, type BotsAll, type BotsSettings } from '../../shared/bots';
-import { priceBook } from '../pricing/priceBook';
+import { priceBook, withoutCovered } from '../pricing/priceBook';
 import { JsonFileStore } from './JsonFileStore';
 
 /**
@@ -25,7 +25,16 @@ export class SettingsStore {
   }
   async load() {
     const r = await this.store.load();
-    priceBook.set(this.store.value.prices);
+    // A model that got an official rate since its own price was set: the own one goes (it no longer applied, yet
+    // Settings still listed it as theirs).
+    const own = this.store.value.prices.own;
+    const kept = withoutCovered(own);
+    if (kept.length < own.length)
+      await this.update((cur) => ({
+        ...cur,
+        prices: { ...cur.prices, own: withoutCovered(cur.prices.own) },
+      }));
+    else priceBook.set(this.store.value.prices);
     return r;
   }
   get(): AppSettings {

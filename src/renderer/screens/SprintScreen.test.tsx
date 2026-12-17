@@ -35,7 +35,6 @@ const connection: Connection = {
     assignToMe: true,
     stateOverrides: {},
   },
-  writeTimeToAdo: false,
 };
 const repo: Repo = {
   id: 'r1',
@@ -610,7 +609,7 @@ describe('Sprint page', () => {
     expect(within(table).getByText('Mine to fix')).toBeInTheDocument();
     expect(calls.find((c) => c.channel === 'workItems:search')?.args).toEqual([
       'c1',
-      { scope: 'mine', text: '' },
+      { scope: 'mine', text: '', screen: 'sprint' },
     ]);
   });
 
@@ -840,6 +839,126 @@ describe('Sprint page', () => {
   });
 });
 
+describe('Issues page (a GitHub project)', () => {
+  const gh: Connection = {
+    ...connection,
+    id: 'g1',
+    organizationUrl: 'https://github.com/acme',
+    project: 'Shellie Test',
+    provider: 'github',
+  };
+  const issue = (id: number, title: string, repoName: string) =>
+    item(id, 'Issue', title, {
+      state: 'Todo',
+      areaPath: '',
+      iterationPath: '',
+      url: `https://github.com/acme/${repoName}/issues/${id}`,
+      project: repoName,
+    });
+  const setup = (over: FakeHandlers = {}) => {
+    useStore.setState({
+      connections: [gh],
+      repos: [
+        { ...repo, connectionId: 'g1' },
+        { ...repo, id: 'r2', name: 'api-folder', connectionId: 'g1' },
+      ],
+    });
+    return fake({
+      'workItems:search': () => [
+        issue(3, 'Save address', 'webshop'),
+        issue(4, 'Faster API', 'api'),
+        issue(5, 'Docs', 'docs'),
+      ],
+      'repos:githubNames': () => [
+        { repoId: 'r1', name: 'webshop' },
+        { repoId: 'r2', name: 'api' },
+      ],
+      ...over,
+    });
+  };
+  const issues = () => screen.findByRole('table', { name: 'Open issues' });
+
+  it('lists the open issues without sprint, estimate or time', async () => {
+    const { calls } = setup();
+    render(<Shell />);
+    const table = await issues();
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Issues' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Sprints from the board come in a later release.'),
+    ).toBeInTheDocument();
+    expect(calls.find((c) => c.channel === 'workItems:search')?.args).toEqual([
+      'g1',
+      { scope: 'open', text: '', screen: 'issues' },
+    ]);
+    expect(calls.some((c) => c.channel === 'workItems:sprint')).toBe(false);
+    expect(calls.some((c) => c.channel === 'workItems:iterations')).toBe(false);
+    expect(screen.queryByLabelText('Sprint')).not.toBeInTheDocument();
+    const head = within(table).getAllByRole('columnheader');
+    expect(head.map((h) => h.textContent)).not.toContain('Remaining work');
+    expect(head.map((h) => h.textContent)).not.toContain('Spent / est.');
+    expect(within(table).getByText('webshop#3')).toBeInTheDocument();
+  });
+
+  it('starts an issue in its own repository, through New task when the project has several', async () => {
+    setup();
+    render(<Shell />);
+    const table = await issues();
+    await userEvent.click(
+      within(table).getByRole('button', {
+        name: 'Start a task for Issue 4 Faster API',
+      }),
+    );
+    expect(useStore.getState().screen).toMatchObject({
+      kind: 'new-task',
+      repoId: 'r2',
+      workItem: { id: '4', project: 'api' },
+    });
+  });
+
+  it('keeps Start off until the repositories are read, never using the project start repo', async () => {
+    setup({
+      'repos:githubNames': () => {
+        throw new Error('GitHub could not be reached');
+      },
+    });
+    render(<Shell />);
+    const table = await issues();
+    const start = within(table).getByRole('button', {
+      name: 'Start a task for Issue 3 Save address',
+    });
+    expect(start).toHaveAttribute('aria-disabled', 'true');
+    expect(start).toHaveAttribute('title', 'Reading the repositories…');
+    expect(
+      within(table).queryByRole('button', { name: 'Add its repository' }),
+    ).not.toBeInTheDocument();
+    const before = useStore.getState().screen;
+    await userEvent.click(start);
+    expect(useStore.getState().screen).toEqual(before);
+  });
+
+  it('offers to add the repository of an issue whose repository is not added', async () => {
+    setup();
+    render(<Shell />);
+    const table = await issues();
+    const docs = within(table)
+      .getAllByRole('row')
+      .find((r) => r.textContent?.includes('Docs'))!;
+    expect(
+      within(docs).queryByRole('button', { name: /Start a task/ }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      within(docs).getByRole('button', { name: 'Add its repository' }),
+    );
+    expect(useStore.getState().screen).toEqual({
+      kind: 'add-repo',
+      from: 'settings',
+      connectionId: 'g1',
+    });
+  });
+});
+
 describe('visibleRows', () => {
   it('hides every row below a collapsed parent, at any depth', () => {
     const rows = [
@@ -913,7 +1032,7 @@ describe('filterRows', () => {
       within(table).getByRole('columnheader', { name: 'Spent / est.' }),
     ).toBeInTheDocument();
     expect(
-      within(table).getByRole('columnheader', { name: 'Shellie' }),
+      within(table).getByRole('columnheader', { name: 'Task' }),
     ).toHaveAttribute(
       'title',
       "The item's task in Shellie: its status and AI cost, or Start to make one",

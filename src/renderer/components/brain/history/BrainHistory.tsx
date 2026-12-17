@@ -20,6 +20,7 @@ export function BrainHistory({
   titles,
   shared,
   onOpenPage,
+  onTakeBack,
   failed = false,
   onRetry,
 }: {
@@ -32,6 +33,8 @@ export function BrainHistory({
   titles: ReadonlyMap<string, string>;
   shared: boolean;
   onOpenPage: (path: string) => void;
+  /** Puts back the pages a tidy changed (the entry's commit). */
+  onTakeBack?: (commit: string) => void;
 }) {
   const days = useMemo(() => byDay(entries ?? []), [entries]);
   const week = useMemo(
@@ -87,7 +90,26 @@ export function BrainHistory({
                     {fresh.has(e.id) && (
                       <span className="brain-history-new">New</span>
                     )}
+                    {e.kind === 'fixed' && onTakeBack && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => onTakeBack(e.id)}
+                      >
+                        Take back
+                      </button>
+                    )}
                   </div>
+                  {e.kind === 'azure' && e.lines && e.lines.length > 0 && (
+                    <ul
+                      className="brain-history-lines small muted"
+                      aria-label="What the read changed"
+                    >
+                      {e.lines.map((l, i) => (
+                        <li key={i}>{l}</li>
+                      ))}
+                    </ul>
+                  )}
                   {e.pages.length > 0 && (
                     <div className="brain-history-pages small">
                       {e.pages.map((p) => (

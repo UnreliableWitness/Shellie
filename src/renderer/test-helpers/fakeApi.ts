@@ -7,6 +7,7 @@ import type { TaskUsage } from '../../shared/usage';
 import type { Channels, Events, ShellieApi } from '../../shared/ipc';
 import type { RendererTelemetry } from '../../shared/telemetry';
 import { OVERRIDE_KEYS, type ConfigSource } from '../../shared/repoConfig';
+import type { SetupReport } from '../../shared/setup';
 
 type AnyFn = (...args: never[]) => unknown;
 export type FakeHandlers = Partial<{
@@ -48,6 +49,23 @@ export const noOverrides = {
   ) as Channels['repos:config']['result']['sources'],
   file: {},
   fileError: null,
+};
+
+const SETUP_REPORT: SetupReport = {
+  checkedAt: '2026-10-22T10:00:00.000Z',
+  checks: [
+    { id: 'git', state: 'ok', detail: '2.45.0', needed: false },
+    {
+      id: 'git-identity',
+      state: 'ok',
+      detail: 'Ann <ann@example.com>',
+      needed: false,
+    },
+    { id: 'claude', state: 'ok', detail: '2.1.307', needed: false },
+    { id: 'opencode', state: 'missing', detail: null, needed: false },
+    { id: 'copilot', state: 'missing', detail: null, needed: false },
+    { id: 'node', state: 'ok', detail: 'Node 22.0.0', needed: false },
+  ],
 };
 
 const defaults: FakeHandlers = {
@@ -176,6 +194,15 @@ const defaults: FakeHandlers = {
   'brain:reads': () => ({ reads: [], letters: [] }),
   'brain:search': () => [],
   'brain:relevant': () => [],
+  'brain:taskUse': () => ({
+    reads: 0,
+    files: [],
+    fileCount: 0,
+    searches: 0,
+    asks: 0,
+    sessions: 0,
+    chars: 0,
+  }),
   'brain:ask': () => ({ ok: false, refused: null, message: 'not faked' }),
   'brain:askStop': () => undefined,
   'brain:openSource': () => undefined,
@@ -198,6 +225,16 @@ const defaults: FakeHandlers = {
   'brain:takeOver': () => undefined,
   'brain:updateTemplates': () => undefined,
   'brain:openFolder': () => undefined,
+  'brain:azure:status': () => ({
+    az: 'ok',
+    account: null,
+    config: { environments: [] },
+    overviews: [],
+    last: null,
+    reading: null,
+  }),
+  'brain:azure:overviews': () => [],
+  'brain:azure:choices': () => ({ subscriptions: [], groups: [] }),
   'time:task': (taskId) => emptyTime(taskId),
   'time:sprint': () => ({}),
   'docs:list': () => ({ files: [] }),
@@ -205,8 +242,7 @@ const defaults: FakeHandlers = {
   'docs:watch': () => ({ live: true }),
   'review:files': () => ({ repos: [] }),
   'review:count': () => 0,
-  'review:state': () => ({ version: 1, viewed: {}, comments: [] }),
-  'review:summary': () => ({ files: 0, notViewed: 0, unresolved: 0 }),
+  'review:state': () => ({ version: 1, comments: [] }),
   'review:watch': () => ({ live: true }),
   'docs:resolve': () => null,
   'settings:get': () => ({
@@ -241,6 +277,7 @@ const defaults: FakeHandlers = {
       tracker: null,
       brain: null,
       migrated: false,
+      setupDismissed: [],
     },
     defaultTerminals: {
       claude: true,
@@ -249,6 +286,14 @@ const defaults: FakeHandlers = {
       shell: true,
     },
   }),
+  'setup:check': () => SETUP_REPORT,
+  'setup:cached': () => SETUP_REPORT,
+  'setup:fixes': () => [],
+  'setup:run': () => ({ id: 'setup-fix', kind: 'run', label: 'Setup' }),
+  'setup:stop': () => undefined,
+  'setup:fixStatus': () => null,
+  'setup:fixClear': () => undefined,
+  'setup:identity': () => SETUP_REPORT,
   'agents:detect': () => ({
     checkedAt: '2026-10-22T10:00:00.000Z',
     agents: {
@@ -311,6 +356,7 @@ const defaults: FakeHandlers = {
   'usage:task': (taskId) => emptyUsage(taskId),
   'usage:costs': () => ({}),
   'repos:list': () => [],
+  'repos:githubNames': () => [],
   'repos:inspect': (folder) => ({
     folder,
     remote: null,
@@ -339,7 +385,6 @@ const defaults: FakeHandlers = {
     userUniqueName: null,
     provider: 'azure-devops',
     workItemOnStart: StartSettingsSchema.parse({}),
-    writeTimeToAdo: false,
     ...patch,
     defaultRepoId: patch.defaultRepoId ?? undefined,
   }),

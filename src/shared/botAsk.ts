@@ -34,6 +34,26 @@ const TextSchema = z.object({
 /** What an ask can change of a bot. */
 export type BotText = z.infer<typeof TextSchema>;
 
+/** What an edit made by hand on a bot's form is called among the asks. */
+export const HAND_EDIT = 'Edited by hand';
+/**
+ * A bot's text as a form sends it (`bot:draftEdit`): the menu's values only, within Shellie's limits. It may still
+ * be unfinished (no name yet, tags not named): what runs or joins the crew is checked again where that happens.
+ */
+export const EditedTextSchema = z.object({
+  name: z.string().max(200),
+  job: z.string().max(BOT_JOB_MAX),
+  blocks: z
+    .object({
+      starts: z.enum(BOT_STARTS),
+      reads: z.array(z.enum(BOT_READS)).max(BOT_READS.length),
+      writes: z.array(z.enum(BOT_WRITES)).max(BOT_WRITES.length),
+      tags: z.array(z.string().max(60)).max(40),
+      creature: z.enum(BOT_CREATURES),
+    })
+    .optional(),
+});
+
 const AskRowSchema = z.object({
   id: z.string(),
   /** ISO UTC. */
@@ -46,6 +66,8 @@ const AskRowSchema = z.object({
   /** The bot before and after this ask. Only when `changed`. */
   before: TextSchema.optional(),
   after: TextSchema.optional(),
+  /** An edit made by hand on the bot's form, not an ask to the agent. */
+  hand: z.boolean().optional(),
   /** Taken back with Undo. */
   undone: z.boolean().optional(),
   /** Part of a draft that was saved for the team: it cannot be taken back any more. */

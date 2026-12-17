@@ -15,8 +15,8 @@ describe('unpricedModels', () => {
   it('counts the requests without a price per model and tool, most first', () => {
     expect(
       unpricedModels([
-        r({ id: 'a', model: 'claude-fable-5-2', costEur: null }),
-        r({ id: 'b', model: 'claude-fable-5-2', costEur: null }),
+        r({ id: 'a', model: 'claude-fable-5-9', costEur: null }),
+        r({ id: 'b', model: 'claude-fable-5-9', costEur: null }),
         r({
           id: 'c',
           model: 'opencode/big-pickle',
@@ -26,7 +26,7 @@ describe('unpricedModels', () => {
         r({ id: 'd' }),
       ]),
     ).toEqual([
-      { model: 'claude-fable-5-2', tool: 'claude-code', requests: 2 },
+      { model: 'claude-fable-5-9', tool: 'claude-code', requests: 2 },
       { model: 'opencode/big-pickle', tool: 'opencode', requests: 1 },
     ]);
   });

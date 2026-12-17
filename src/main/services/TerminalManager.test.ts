@@ -9,10 +9,12 @@ import {
   sleepCmd,
   testPlatform,
 } from '../test-helpers/shell';
-import { inProcessPtyHost } from '../test-helpers/ptyHost';
-import { inProcessTerminalHost } from '../test-helpers/terminalHost';
-import type { PtyHost, PtyListeners } from '../ptyHost/client';
+import {
+  inProcessTerminalHost,
+  tempTerminalHosts,
+} from '../test-helpers/terminalHost';
 import { LeakMatcher } from '../secrets/LeakMatcher';
+import type { PtyListeners, TerminalHost } from '../terminalHost/client';
 import type { HostTerminal } from '../terminalHost/protocol';
 import {
   mergeEnv,
@@ -28,12 +30,13 @@ import {
 const sh = (cmd: string) => testPlatform().runCommand(cmd);
 
 const managers: TerminalManager[] = [];
+const hosts = tempTerminalHosts();
 const create = (o?: {
   killWaitMs?: number;
   now?: () => number;
   flushMs?: number;
 }) => {
-  const m = new TerminalManager(inProcessPtyHost(), o);
+  const m = new TerminalManager(hosts.client(), o);
   managers.push(m);
   return m;
 };
@@ -50,9 +53,10 @@ const waitFor = (m: TerminalManager, id: string) =>
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-afterEach(() => {
+afterEach(async () => {
   for (const m of managers) for (const id of m.ids()) m.kill(id);
   managers.length = 0;
+  await hosts.stopAll();
 });
 
 describe('TerminalManager', () => {
@@ -71,6 +75,57 @@ describe('TerminalManager', () => {
     expect(chunks.join('')).toContain('hello-shellie');
     expect(m.buffer('t1')).toContain('hello-shellie');
     expect(m.isRunning('t1')).toBe(false);
+  });
+
+  it('prints text as output without sending it to the program, and knows its pid', async () => {
+    const m = create();
+    const chunks: string[] = [];
+    m.on('data', (_id, d) => chunks.push(d));
+    const exited = waitFor(m, 'p1');
+    m.spawn({
+      id: 'p1',
+      taskId: 'task',
+      cwd: os.tmpdir(),
+      ...sh(echoCmd('after-it')),
+    });
+    m.print('p1', '$ shown first\r\n');
+    expect(await exited).toBe(0);
+    expect(chunks[0]).toBe('$ shown first\r\n');
+    expect(m.buffer('p1')).toMatch(/^\$ shown first\r\n[\s\S]*after-it/);
+  });
+
+  it('killTree passes a running terminal’s pid, never an exited one’s (it may be reused), and forgets it', async () => {
+    const pids: (number | undefined)[] = [];
+    const m = new TerminalManager(hosts.client(), {
+      killTree: (pid, kill, done) => {
+        pids.push(pid);
+        kill();
+        done();
+      },
+    });
+    managers.push(m);
+    await m.spawn({
+      id: 'live',
+      taskId: 'task',
+      cwd: os.tmpdir(),
+      ...sh(sleepCmd(30)),
+    });
+    const exited = waitFor(m, 'done');
+    await m.spawn({
+      id: 'done',
+      taskId: 'task',
+      cwd: os.tmpdir(),
+      ...sh(echoCmd('x')),
+    });
+    await exited;
+    let called = 0;
+    m.killTree('live', () => called++);
+    m.killTree('done', () => called++);
+    m.killTree('missing');
+    expect(pids).toEqual([expect.any(Number), undefined, undefined]);
+    expect(called).toBe(2);
+    expect(m.has('live')).toBe(false);
+    expect(m.has('done')).toBe(false);
   });
 
   it('sets the task id under the new and the pre-rename name', async () => {
@@ -341,12 +396,14 @@ describe('TerminalManager', () => {
 
   it('keeps the exit code and logs the exit, marking a lost host (#288)', () => {
     const exits: PtyListeners['exit'][] = [];
-    const host: PtyHost = {
+    const proc = { write() {}, resize() {}, kill() {} };
+    const host: TerminalHost = {
       spawn: (_o, on) => {
         exits.push(on.exit);
-        const proc = { write() {}, resize() {}, kill() {} };
         return { proc, started: Promise.resolve() };
       },
+      attach: () => ({ proc, scrollback: Promise.resolve('') }),
+      detach() {},
     };
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
@@ -782,12 +839,38 @@ describe('TerminalManager adopt with a hand-driven host', () => {
   const fakeHost = (
     scrollback: string,
     attached: (on: PtyListeners) => void = () => {},
-  ) => ({
-    spawn: () => ({ proc, started: Promise.resolve() }),
-    attach: (_n: number, on: PtyListeners) => {
-      attached(on);
-      return { proc, scrollback: Promise.resolve(scrollback) };
-    },
+  ) => {
+    const host = {
+      detached: 0,
+      spawn: () => ({ proc, started: Promise.resolve() }),
+      attach: (_n: number, on: PtyListeners) => {
+        attached(on);
+        return { proc, scrollback: Promise.resolve(scrollback) };
+      },
+      detach: () => {
+        host.detached++;
+      },
+    } satisfies TerminalHost & { detached: number };
+    return host;
+  };
+
+  it('adopts through the host and lets go of it on detachAll, without killing', async () => {
+    const kills: number[] = [];
+    const host = fakeHost('old');
+    const m = new TerminalManager({
+      ...host,
+      attach: (n, on) => {
+        const a = host.attach(n, on);
+        return { ...a, proc: { ...a.proc, kill: () => kills.push(n) } };
+      },
+    });
+    await m.adopt(terminal());
+    expect(m.ids()).toEqual(['h']);
+    expect(m.isRunning('h')).toBe(true);
+    m.detachAll();
+    expect(host.detached).toBe(1);
+    expect(m.ids()).toEqual([]);
+    expect(kills).toEqual([]);
   });
 
   it('shows live output that came before the scrollback after it', async () => {

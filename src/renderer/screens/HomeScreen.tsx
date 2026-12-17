@@ -6,6 +6,7 @@ import { useDreams } from '../components/dreams/useDreams';
 import { Band } from '../components/home/Band';
 import { NeedsYouCard } from '../components/home/NeedsYouCard';
 import { GetStartedBand } from '../components/home/GetStartedBand';
+import { SetupLine } from '../components/home/SetupLine';
 import { PrBand } from '../components/home/PrBand';
 import { HomeSide } from '../components/home/HomeSide';
 import { useHomeStats } from '../hooks/useHomeStats';
@@ -109,6 +110,7 @@ export function HomeScreen() {
         }
       />
       <div className="home-bands">
+        <SetupLine />
         <GetStartedBand />
         <HomeDreamOff />
         <NeedsYouCard snapshot={snapshot} />

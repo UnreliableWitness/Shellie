@@ -7,13 +7,18 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { BudgetRecord } from '../../shared/budget';
 import type { CostRecord } from '../../shared/ledger';
 import type { Connection, Repo, Task } from '../../shared/types';
 import {
+  forgetGithubRepoNames,
+  rememberGithubRepoName,
+} from '../trackers/github/repoNames';
+import {
   attribute,
   attributionContext,
+  costProject,
   isBrainRecord,
   merge,
   raises,
@@ -214,6 +219,106 @@ describe('attribute', () => {
       level: 'none',
     });
     expect(attribute(rec({ cwd: null }), ctx)).toEqual({ level: 'none' });
+  });
+});
+
+describe('GitHub cost records', () => {
+  afterEach(() => forgetGithubRepoNames());
+  const gh = {
+    id: 'g1',
+    organizationUrl: 'https://github.com/acme',
+    project: 'Roadmap',
+    provider: 'github',
+  } as Connection;
+  const ghRepos = [
+    repo('r1', 'web', '/src/web', 'g1'),
+    repo('r2', 'api', '/src/api', 'g1'),
+  ];
+  const dreamsDir = '/data/dreams';
+  const ctx = (tasks: Task[]) =>
+    attributionContext(tasks, ghRepos, [gh], () => [], [], dreamsDir);
+
+  it('names the repository of the issue as the project', () => {
+    const t = task({
+      id: 't1',
+      repoId: 'r2',
+      workItem: {
+        id: '4',
+        type: 'Bug',
+        title: 'Login fails',
+        url: null,
+        project: 'web',
+      },
+    });
+    expect(attribute(rec({ taskId: 't1' }), ctx([t]))).toEqual({
+      level: 'task',
+      taskId: 't1',
+      organization: 'https://github.com/acme',
+      project: 'web',
+      workItemId: 4,
+      workItemTitle: 'Login fails',
+      workItemType: 'Bug',
+      repo: 'api',
+    });
+  });
+
+  it('a task with no work item names its first workspace repository', () => {
+    const t = task({ id: 't1', repoId: 'r2', workItem: null });
+    expect(attribute(rec({ taskId: 't1' }), ctx([t]))).toMatchObject({
+      organization: 'https://github.com/acme',
+      project: 'api',
+      workItemId: null,
+    });
+  });
+
+  it("names the repository's name on GitHub once its remote was read, not the folder's", () => {
+    rememberGithubRepoName('/src/api', 'api-service');
+    rememberGithubRepoName('/src/web', 'web-app');
+    const t = task({ id: 't1', repoId: 'r2', workItem: null });
+    expect(attribute(rec({ taskId: 't1' }), ctx([t]))).toMatchObject({
+      project: 'api-service',
+      repo: 'api',
+    });
+    expect(attribute(rec({ cwd: '/src/api/lib' }), ctx([]))).toMatchObject({
+      level: 'repo',
+      project: 'api-service',
+      repo: 'api',
+    });
+    expect(
+      attribute(
+        rec({ tool: 'opencode', cwd: '/data/dreams/r1/d1/wt' }),
+        ctx([]),
+      ),
+    ).toMatchObject({ level: 'dream', project: 'web-app', repo: 'web' });
+  });
+
+  it('a repo record and a dream record name their repository', () => {
+    expect(attribute(rec({ cwd: '/src/api/lib' }), ctx([]))).toEqual({
+      level: 'repo',
+      organization: 'https://github.com/acme',
+      project: 'api',
+      repo: 'api',
+    });
+    expect(
+      attribute(
+        rec({ tool: 'opencode', cwd: '/data/dreams/r1/d1/wt' }),
+        ctx([]),
+      ),
+    ).toMatchObject({ level: 'dream', project: 'web', repo: 'web' });
+  });
+});
+
+describe('costProject', () => {
+  const ado = { provider: 'azure-devops', project: 'Shop' } as const;
+  const gh = { provider: 'github', project: 'Roadmap' } as const;
+  it("is the Azure DevOps connection's project, whatever the item says", () => {
+    expect(costProject(ado, { project: 'Other' }, 'web')).toBe('Shop');
+  });
+  it("is the GitHub item's repository, else the repo, else the connection's", () => {
+    expect(costProject(gh, { project: 'web' }, 'api')).toBe('web');
+    expect(costProject(gh, { project: null }, 'api')).toBe('api');
+    expect(costProject(gh, null, 'api')).toBe('api');
+    expect(costProject(gh, null, '')).toBe('Roadmap');
   });
 });
 
@@ -441,7 +546,37 @@ describe('dream records', () => {
       tool: 'opencode',
       cwd: '/data/dreams/r1/2026-11-20-1/wt/src',
     });
-    expect(attribute(r, ctx())).toEqual({ level: 'dream', repo: 'web' });
+    expect(attribute(r, ctx())).toEqual({
+      level: 'dream',
+      repo: 'web',
+      organization: 'https://dev.azure.com/acme',
+      project: 'Shop',
+      dreamId: '2026-11-20-1',
+    });
+  });
+  it('a dream of a repo without a connection has no project', () => {
+    const c = attributionContext(
+      [],
+      [repo('r9', 'loose', '/src/loose', null)],
+      connections,
+      () => [],
+      [],
+      dreamsDir,
+    );
+    expect(
+      attribute(
+        rec({ tool: 'opencode', cwd: '/data/dreams/r9/2026-12-10-2/wt' }),
+        c,
+      ),
+    ).toEqual({ level: 'dream', repo: 'loose', dreamId: '2026-12-10-2' });
+  });
+  it('a dream level is frozen', () => {
+    expect(
+      raises(
+        { level: 'dream', repo: 'web' },
+        { level: 'dream', repo: 'web', dreamId: 'd' },
+      ),
+    ).toBe(false);
   });
   it('wins over a repo rule that matches the same path, and over a task and a brain: id', () => {
     const t = task({
@@ -457,17 +592,23 @@ describe('dream records', () => {
     expect(attribute(r, ctx([t]))).toEqual({
       level: 'dream',
       repo: 'in-dreams',
+      organization: 'https://dev.azure.com/acme',
+      project: 'Shop',
+      dreamId: 'd1',
     });
     const onRepoPath = rec({ tool: 'opencode', cwd: '/data/dreams/r1/d1/wt' });
     expect(attribute(onRepoPath, ctx())).toEqual({
       level: 'dream',
       repo: 'web',
+      organization: 'https://dev.azure.com/acme',
+      project: 'Shop',
+      dreamId: 'd1',
     });
   });
   it('an unknown repo id gives an empty repo; a sibling folder is not a dream', () => {
     expect(
       attribute(rec({ tool: 'opencode', cwd: '/data/dreams/zz/d/wt' }), ctx()),
-    ).toEqual({ level: 'dream', repo: '' });
+    ).toEqual({ level: 'dream', repo: '', dreamId: 'd' });
     expect(
       attribute(
         rec({ tool: 'opencode', cwd: '/data/dreams-old/r1/d/wt' }),
@@ -518,7 +659,13 @@ describe('dream records', () => {
           }),
           c,
         ),
-      ).toEqual({ level: 'dream', repo: 'web' });
+      ).toEqual({
+        level: 'dream',
+        repo: 'web',
+        organization: 'https://dev.azure.com/acme',
+        project: 'Shop',
+        dreamId: '2026-11-20-1',
+      });
       // Not made yet (the first ledger pass may run before the first dream): the real path of its parent counts.
       const later = attributionContext(
         [],
@@ -536,7 +683,7 @@ describe('dream records', () => {
           }),
           later,
         ),
-      ).toEqual({ level: 'dream', repo: 'web' });
+      ).toMatchObject({ level: 'dream', repo: 'web', dreamId: 'd' });
     } finally {
       rmSync(base, { recursive: true, force: true });
     }

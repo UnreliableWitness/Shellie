@@ -243,6 +243,7 @@ describe.skipIf(!MODEL)('a real CI fixer run', () => {
         await store.load();
         const tracker = new AzureDevOpsTracker(
           new AdoClient(ORG, async () => pat),
+          ORG,
         );
         const reader = new OpenCodeReader(openCodeDbPath());
         const limit = botLimit({
@@ -296,10 +297,10 @@ describe.skipIf(!MODEL)('a real CI fixer run', () => {
           newId: () => 'real-fix-1',
           onLine: (_id, line) => lines.push(line),
           person: 'the owner',
-          members: async () => new Set(await tracker.teamMemberIds(PROJECT)),
+          members: async () => new Set(await tracker.repos.memberIds(PROJECT)),
         };
         const about = { project: 'real', adoProject: PROJECT, bot, skip: [] };
-        const all = await tracker.failedBuilds(PROJECT, since);
+        const all = await tracker.builds.failedBuilds(PROJECT, since);
         const found = await lookBuilds(deps, about);
         if (process.env.SHELLIE_REAL_BOT_OUT)
           fs.writeFileSync(
@@ -382,7 +383,6 @@ describe.skipIf(!MODEL)('a real CI fixer run', () => {
             tracker,
             store,
             clone: async () => clone,
-            prUrl: () => '',
           },
           { project: 'real', runId: 'real-fix-1' },
         );

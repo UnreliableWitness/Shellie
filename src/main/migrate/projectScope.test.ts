@@ -41,17 +41,13 @@ const repo = (
   }) as Repo;
 
 describe('migrateWriteTime', () => {
-  it('copies the legacy flag onto every connection and removes it from settings', () => {
+  it('removes the legacy flag from the settings', () => {
     const settings = { ...defaultSettings(), writeTimeToAdo: true };
-    const out = migrateWriteTime(settings, [conn('a'), conn('b')]);
-    expect(out?.patches).toEqual([
-      { id: 'a', writeTimeToAdo: true },
-      { id: 'b', writeTimeToAdo: true },
-    ]);
+    const out = migrateWriteTime(settings);
     expect('writeTimeToAdo' in (out?.settings ?? {})).toBe(false);
   });
   it('returns null when the legacy key is absent', () => {
-    expect(migrateWriteTime(defaultSettings(), [conn('a')])).toBeNull();
+    expect(migrateWriteTime(defaultSettings())).toBeNull();
   });
 });
 
@@ -78,41 +74,7 @@ describe('migrateStartSettings', () => {
 });
 
 describe('applyProjectScopeMigration', () => {
-  it('keeps going when one patch fails: others apply, settings stay, repo copies are stripped', async () => {
-    const a = conn('a');
-    const b = conn('b');
-    const settings = {
-      current: { ...defaultSettings(), writeTimeToAdo: true },
-      get() {
-        return this.current;
-      },
-      update: vi.fn(async () => {}),
-    };
-    const patch = vi.fn(async (id: string) => {
-      if (id === 'a') throw new Error('disk full');
-    });
-    const state = {
-      repos: [repo('r1', 'b', structuredClone(b.workItemOnStart))],
-    };
-    const log = vi.fn();
-    await applyProjectScopeMigration({
-      settings,
-      connections: { list: () => [a, b], patch },
-      store: {
-        state,
-        update: async (m) => {
-          m(state);
-        },
-      },
-      log,
-    });
-    expect(patch).toHaveBeenCalledTimes(2);
-    expect(patch).toHaveBeenCalledWith('b', { writeTimeToAdo: true });
-    expect(settings.update).not.toHaveBeenCalled();
-    expect(state.repos[0].workItemOnStart).toBeUndefined();
-    expect(log).toHaveBeenCalledTimes(1);
-  });
-  it('saves the settings without the legacy key when every patch succeeds', async () => {
+  it('removes the legacy writeTimeToAdo setting and patches no connection', async () => {
     let saved: AppSettings | null = null;
     const settings = {
       get: () => ({ ...defaultSettings(), writeTimeToAdo: true }),
@@ -124,9 +86,15 @@ describe('applyProjectScopeMigration', () => {
         });
       }),
     };
+    const connectionPatches: string[] = [];
     await applyProjectScopeMigration({
       settings,
-      connections: { list: () => [conn('a')], patch: async () => {} },
+      connections: {
+        list: () => [conn('a')],
+        patch: async (id) => {
+          connectionPatches.push(id);
+        },
+      },
       store: { state: { repos: [] }, update: async () => {} },
       log: vi.fn(),
     });
@@ -134,5 +102,29 @@ describe('applyProjectScopeMigration', () => {
     // From the settings as they are when the write runs, without the legacy key.
     expect(saved).toMatchObject({ showSplash: false });
     expect(saved!).not.toHaveProperty('writeTimeToAdo');
+    expect(connectionPatches).toEqual([]);
+  });
+  it('strips repo copies of the project start settings whatever the settings step did', async () => {
+    const b = conn('b');
+    const settings = {
+      get: () => defaultSettings(),
+      update: vi.fn(async () => {}),
+    };
+    const state = {
+      repos: [repo('r1', 'b', structuredClone(b.workItemOnStart))],
+    };
+    await applyProjectScopeMigration({
+      settings,
+      connections: { list: () => [b], patch: async () => {} },
+      store: {
+        state,
+        update: async (m) => {
+          m(state);
+        },
+      },
+      log: vi.fn(),
+    });
+    expect(settings.update).not.toHaveBeenCalled();
+    expect(state.repos[0].workItemOnStart).toBeUndefined();
   });
 });

@@ -42,6 +42,7 @@ import {
   taskOnScreen,
   useStore,
   useTaskConnectionId,
+  useTaskProvider,
 } from '../store';
 import { useContributeCommands } from '../commands/registry';
 import { NEXT_PROJECT_SHORTCUT } from '../commands/global';
@@ -374,9 +375,10 @@ function OpenWorkItem({
   task: TaskView;
   onOpen?: () => void;
 }) {
+  const github = useTaskProvider(task) === 'github';
   const url = task.workItem?.url;
   if (!url) return null;
-  const label = `Open ${task.workItem!.id} in Azure DevOps`;
+  const label = `Open ${task.workItem!.id} ${github ? 'on GitHub' : 'in Azure DevOps'}`;
   return (
     <button
       type="button"
@@ -629,7 +631,8 @@ function ProjectTile({ rail }: { rail: boolean }) {
 }
 
 const NAV_STEP = 16;
-const PULSE_AUTH_NOTE = 'PR status unavailable: check the Azure DevOps token';
+const pulseAuthNote = (provider: 'azure-devops' | 'github' | undefined) =>
+  `PR status unavailable: check ${provider === 'github' ? 'your GitHub sign-in' : 'the Azure DevOps token'}`;
 
 /** The drag handle on the nav's right edge (#160): drag, arrow keys, double-click resets. */
 function NavResize({
@@ -781,7 +784,8 @@ export function TaskNav() {
       {connections.length > 1 && <ProjectTile rail={rail} />}
       <NavItem
         icon={<ArrowSprint20Regular aria-hidden="true" />}
-        label="Sprint"
+        // A GitHub project has no sprints yet: its page lists the open issues.
+        label={connection?.provider === 'github' ? 'Issues' : 'Sprint'}
         rail={rail}
         current={screen.kind === 'sprint'}
         onClick={() => go({ kind: 'sprint' })}
@@ -899,7 +903,9 @@ export function TaskNav() {
         )}
         {!rail && pulse?.error === 'auth' && (
           <div className="nav-status nav-status-note">
-            <span className="nav-status-text">{PULSE_AUTH_NOTE}</span>
+            <span className="nav-status-text">
+              {pulseAuthNote(connection?.provider)}
+            </span>
           </div>
         )}
         {!narrow && (

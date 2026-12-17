@@ -357,3 +357,70 @@ describe('lostConfig', () => {
     expect(lostConfig(0, false)).toBe('not applied: the attention plugin');
   });
 });
+
+describe('opencodeConfigContent and the brain agent', () => {
+  const agent = {
+    description: 'Answers.',
+    prompt: 'You only read.',
+    model: null,
+  };
+  it('adds a subagent that only reads, with the brain folder', () => {
+    const c = JSON.parse(
+      opencodeConfigContent(
+        undefined,
+        null,
+        undefined,
+        [],
+        '/b',
+        ['/w'],
+        agent,
+      )!,
+    ) as { agent: Record<string, Record<string, unknown>> };
+    expect(c.agent.brain).toEqual({
+      description: 'Answers.',
+      mode: 'subagent',
+      prompt: 'You only read.',
+      permission: { edit: 'deny', bash: 'deny', webfetch: 'deny' },
+    });
+  });
+  it("carries the brain's own model and keeps the developer's agents", () => {
+    const c = JSON.parse(
+      opencodeConfigContent(
+        '{"agent":{"mine":{"mode":"primary"}}}',
+        null,
+        undefined,
+        [],
+        '/b',
+        ['/w'],
+        { ...agent, model: 'opencode/big-pickle' },
+      )!,
+    ) as { agent: Record<string, Record<string, unknown>> };
+    expect(c.agent.mine).toEqual({ mode: 'primary' });
+    expect(c.agent.brain.model).toBe('opencode/big-pickle');
+  });
+  it("leaves a brain agent of the developer's own alone, and adds none without the folder", () => {
+    const own = JSON.parse(
+      opencodeConfigContent(
+        '{"agent":{"brain":{"prompt":"mine"}}}',
+        null,
+        undefined,
+        [],
+        '/b',
+        ['/w'],
+        agent,
+      )!,
+    ) as { agent: Record<string, Record<string, unknown>> };
+    expect(own.agent.brain).toEqual({ prompt: 'mine' });
+    expect(
+      opencodeConfigContent(
+        undefined,
+        '/p.js',
+        undefined,
+        [],
+        undefined,
+        [],
+        agent,
+      ),
+    ).not.toContain('"agent"');
+  });
+});

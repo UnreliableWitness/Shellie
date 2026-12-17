@@ -69,7 +69,14 @@ export async function ensureHostCopy(o: {
     // Retried while antivirus or the indexer holds the folder (EPERM/EBUSY on Windows).
     await renameWithRetry(tmp, dir);
   } catch (e) {
-    await rm(tmp, { recursive: true, force: true });
+    // No copy is still at work here (mapLimit). Retried while antivirus or the indexer holds a file (Windows), and
+    // never in the way of the error itself: a temp folder that stays is cleared later as a crashed copy's.
+    await rm(tmp, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    }).catch(() => undefined);
     // Another app instance finished the same copy first.
     if (existsSync(dir)) return dir;
     throw e;

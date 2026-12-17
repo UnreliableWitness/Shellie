@@ -10,9 +10,7 @@ import {
   type ReviewRepo,
   type ReviewScope,
   type ReviewState,
-  type ReviewSummary,
   commentReadPath,
-  viewedKey,
 } from '../../shared/review';
 import { anchorComment, captureAnchor } from '../../shared/reviewAnchor';
 import type { Environment } from '../../shared/secrets';
@@ -288,18 +286,6 @@ export class ReviewService {
     });
   }
 
-  setViewed(
-    task: Task,
-    key: string,
-    hash: string | null,
-  ): Promise<ReviewState> {
-    if (key.length > 4096) throw new Error('Bad key');
-    return this.d.store.update(task.id, (s) => {
-      if (hash === null) delete s.viewed[key];
-      else s.viewed[key] = hash;
-    });
-  }
-
   async addComment(task: Task, input: NewReviewComment): Promise<ReviewState> {
     assertRelPath(input.path);
     if (input.oldPath) assertRelPath(input.oldPath);
@@ -367,23 +353,5 @@ export class ReviewService {
           c.sentAt = at;
         }
     });
-  }
-
-  async summary(task: Task): Promise<ReviewSummary> {
-    const [{ repos }, state] = await Promise.all([
-      this.files(task, { kind: 'all' }),
-      this.state(task),
-    ]);
-    const files = repos.flatMap((r) =>
-      r.files.map((f) => ({
-        key: viewedKey(r.workspaceId, f.path),
-        hash: f.hash,
-      })),
-    );
-    return {
-      files: files.length,
-      notViewed: files.filter((f) => state.viewed[f.key] !== f.hash).length,
-      unresolved: state.comments.filter((c) => c.status !== 'resolved').length,
-    };
   }
 }

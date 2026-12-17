@@ -19,6 +19,7 @@ describe('migrateOnboarding', () => {
       tracker: null,
       brain: null,
       migrated: true,
+      setupDismissed: [],
     });
     expect(after?.defaultTerminals).toEqual(before.defaultTerminals);
   });
@@ -30,6 +31,7 @@ describe('migrateOnboarding', () => {
       tracker: null,
       brain: null,
       migrated: true,
+      setupDismissed: [],
     });
   });
 
@@ -43,6 +45,7 @@ describe('migrateOnboarding', () => {
       tracker: null,
       brain: null,
       migrated: true,
+      setupDismissed: [],
     });
     expect(migrateOnboarding(second, 1, LATER)).toBeNull();
   });
@@ -72,6 +75,7 @@ describe('migrateOnboarding', () => {
       tracker: null,
       brain: null,
       migrated: true,
+      setupDismissed: [],
     });
   });
 });

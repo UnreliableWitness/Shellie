@@ -22,6 +22,7 @@ const settingsWith = (
       tracker: null,
       brain: null,
       migrated: false,
+      setupDismissed: [],
     },
   }),
   'settings:save': (s: AppSettings) => s,
@@ -94,6 +95,7 @@ describe('AgentsSection', () => {
           tracker: null,
           brain: null,
           migrated: false,
+          setupDismissed: [],
         },
       }),
     );

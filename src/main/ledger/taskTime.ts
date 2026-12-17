@@ -1,0 +1,49 @@
+import type { CostReportQuery } from '../../shared/costReport';
+import type { CostRecord } from '../../shared/ledger';
+import { AGENT_TOOLS, type PeriodTime } from '../../shared/time';
+import type { WorkItemTask } from './workItemsCsv';
+
+export const noTime = (): PeriodTime => ({
+  activeSeconds: 0,
+  agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
+});
+
+export const addTime = (to: PeriodTime, t: PeriodTime): void => {
+  to.activeSeconds += t.activeSeconds;
+  for (const tool of AGENT_TOOLS) to.agentSeconds[tool] += t.agentSeconds[tool];
+};
+
+/** Whether anyone, the person or an agent, worked in it. */
+export const worked = (t: PeriodTime): boolean =>
+  t.activeSeconds > 0 || AGENT_TOOLS.some((tool) => t.agentSeconds[tool] > 0);
+
+/** Which tasks used AI in a period, and which of them had billable use: gathered while the ledger is walked. */
+export type TaskUse = { used: Set<string>; billable: Set<string> };
+
+export const noUse = (): TaskUse => ({ used: new Set(), billable: new Set() });
+
+/** Notes a record of the period (billable or not) on its task. */
+export const seeUse = (use: TaskUse, r: CostRecord): void => {
+  if (r.attribution.level !== 'task') return;
+  use.used.add(r.attribution.taskId);
+  if (r.billable) use.billable.add(r.attribution.taskId);
+};
+
+/**
+ * The tasks whose time a query counts, for the report and the Work items file alike. With "Billable only", a task
+ * whose AI use in the period is all own work (every session marked not billable) is left out, so its hours leave
+ * with its cost. Shellie marks sessions, never a whole task, so this is how a task is known to be own work; a task
+ * with some billable use, or with no AI use at all, keeps its hours.
+ *
+ * `use` comes from the caller's own walk over the ledger (`seeUse` on every record of the period): the app hands
+ * the ledger over as records that can be walked once, so nothing here walks it again.
+ */
+export function countedTasks(
+  use: TaskUse,
+  q: CostReportQuery,
+  tasks: WorkItemTask[],
+): WorkItemTask[] {
+  return q.billableOnly
+    ? tasks.filter((t) => !use.used.has(t.taskId) || use.billable.has(t.taskId))
+    : tasks;
+}

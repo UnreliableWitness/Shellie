@@ -1,8 +1,18 @@
 import { z } from 'zod';
-import { TOOL_NAME, type AgentTool } from './agentTools';
+import { AGENT_TOOLS, TOOL_NAME, type AgentTool } from './agentTools';
 import type { Task } from './types';
 
 export { AGENT_TOOLS, type AgentTool } from './agentTools';
+
+/** A task's own time in a period: the person's, and each agent's. The two are never merged. */
+export type PeriodTime = {
+  activeSeconds: number;
+  agentSeconds: Record<AgentTool, number>;
+};
+
+/** The agents' seconds added together: two agents working at once count twice. */
+export const agentTotalSeconds = (t: PeriodTime): number =>
+  AGENT_TOOLS.reduce((sum, tool) => sum + t.agentSeconds[tool], 0);
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -10,6 +20,10 @@ const pad = (n: number) => String(n).padStart(2, '0');
 export function dayKey(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
+
+/** The start of `d`'s local day, `shift` days on; built from the calendar date, so daylight-saving days hold. */
+export const dayStart = (d: Date, shift = 0): Date =>
+  new Date(d.getFullYear(), d.getMonth(), d.getDate() + shift);
 
 /** [startMs, endMs] as epoch milliseconds. */
 export type Interval = [startMs: number, endMs: number];
@@ -44,7 +58,7 @@ const AgentSecondsSchema = z.object({
   opencode: z.number(),
 });
 
-/** What was booked when the task was finished, kept so a re-finish only writes the difference. */
+/** What was booked when the task was finished, kept for the time report. */
 export const TimeBookingSchema = z.object({
   bookedSeconds: z.number(),
   measuredSeconds: z.number(),
@@ -52,8 +66,6 @@ export const TimeBookingSchema = z.object({
   wallClockSeconds: z.number(),
   agentSeconds: AgentSecondsSchema,
   bookedAt: z.string(),
-  writtenHours: z.number(),
-  syncError: z.string().nullable(),
 });
 export type TimeBooking = z.infer<typeof TimeBookingSchema>;
 

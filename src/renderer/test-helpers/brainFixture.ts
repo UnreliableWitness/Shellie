@@ -15,6 +15,8 @@ export const brainView = (over: Partial<BrainView> = {}): BrainView => ({
     syncAfterRefresh: false,
     weeklyDigest: false,
     writeLongReads: false,
+    tidyByItself: true,
+    proposeOntology: true,
     sendToPhone: false,
     dailyTokenCap: 500_000,
     openBrainTerminalOnStart: false,
@@ -30,6 +32,7 @@ export const brainView = (over: Partial<BrainView> = {}): BrainView => ({
   picturePass: null,
   bookPass: null,
   readsPass: null,
+  azureLast: null,
   health: {
     state: {
       schemaVersion: 1,
@@ -52,13 +55,19 @@ export const brainView = (over: Partial<BrainView> = {}): BrainView => ({
       ],
     },
     stateError: null,
+    tidy: {
+      fixable: [
+        {
+          kind: 'broken-link',
+          page: 'wiki/a.md',
+          detail: '../sources/gone.md does not exist',
+          at: '2026-11-02T10:00:00.000Z',
+        },
+      ],
+      setAside: [],
+      last: null,
+    },
     findings: [
-      {
-        kind: 'broken-link',
-        page: 'wiki/a.md',
-        detail: '../sources/gone.md does not exist',
-        at: '2026-11-02T10:00:00.000Z',
-      },
       {
         kind: 'contradiction',
         page: 'wiki/b.md',
@@ -66,6 +75,7 @@ export const brainView = (over: Partial<BrainView> = {}): BrainView => ({
         at: '2026-11-02T10:00:00.000Z',
       },
     ],
+    ontology: [],
     pages: 7,
     uncaptured: 3,
     mirrorPages: 12,

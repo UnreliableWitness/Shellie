@@ -183,7 +183,7 @@ describe('relevance', () => {
     ).toEqual(['billing', 'export', 'acme']);
   });
 
-  it('ranks pages by title words twice and summary words once, top 5', () => {
+  it('ranks pages by their words, a title word over a summary word, without the loose ones', () => {
     const row = (path: string, title: string, summary: string) => ({
       path,
       title,
@@ -208,8 +208,8 @@ describe('relevance', () => {
     ];
     const words = taskWords(['Billing export for Acme']);
     const top = relevantPages(rows, words);
-    expect(top.slice(0, 3)).toEqual(['wiki/a.md', 'wiki/b.md', 'wiki/d.md']);
-    expect(top).toHaveLength(5);
+    // "acme" is in most pages, so it says little: the pages that hold only that word are far below the best.
+    expect(top).toEqual(['wiki/a.md', 'wiki/b.md']);
     expect(relevantPages(rows, [])).toEqual([]);
   });
 });

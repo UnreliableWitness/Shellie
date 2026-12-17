@@ -93,12 +93,14 @@ const OnboardingSchema = z.object({
   brain: z.enum(['none']).nullable().default(null),
   /** Set on the first start of the version with the first-run page, so its migration for existing installs runs once. */
   migrated: z.boolean().default(false),
+  /** Home's setup line dismissed, one key per set of failing needed checks (their ids sorted and joined). */
+  setupDismissed: z.array(z.string()).default([]),
 });
 
 export const AppSettingsSchema = z.object({
   version: z.literal(1),
   receiverPort: z.number().int().min(1024).max(65535),
-  /** Legacy: moved to the connection (`Connection.writeTimeToAdo`); read once by the boot migration, then absent. */
+  /** Legacy: the time write-back to Azure DevOps is gone; the boot migration only removes this from the settings file. */
   writeTimeToAdo: z.boolean().optional(),
   /** Minutes without input before a terminal stops counting as active. */
   idleMinutes: z.number().int().min(1).max(60).default(5),
@@ -151,6 +153,7 @@ export const AppSettingsSchema = z.object({
     tracker: null,
     brain: null,
     migrated: false,
+    setupDismissed: [],
   }),
   /** The version whose What's new card on Home was dismissed (or a fresh install's first version); unset before #126. */
   whatsNewSeen: z.string().nullable().optional(),

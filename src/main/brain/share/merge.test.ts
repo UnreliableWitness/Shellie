@@ -298,6 +298,21 @@ describe('mergeServer', () => {
     await expectCleanTree(a);
   });
 
+  it('keeps a hand edit of the own ontology that lost a clash as a source note', async () => {
+    const MODULE = (d: string) =>
+      `module: acme\nversion: 2\ntypes:\n  note: { kind: page, description: "${d}", file: "note-*" }\n`;
+    await write(a, 'ontology/acme.yaml', MODULE('Mine, by hand.'));
+    await commit(a, 'Brain: ontology edited');
+    await write(b, 'ontology/acme.yaml', MODULE('Theirs.'));
+    await commit(b, 'Brain: ontology edited');
+    const r = await serverThenMerge();
+    const note = 'sources/notes/2026-11-13-acme-local.md';
+    expect(r).toEqual({ merged: true, rerun: [], notes: [note] });
+    expect(await read(a, 'ontology/acme.yaml')).toContain('Theirs.');
+    expect(await read(a, note)).toContain('Mine, by hand.');
+    await expectCleanTree(a);
+  });
+
   it('(e) merges the brain files by rule, with no conflict markers left', async () => {
     const seedFiles = async (dir: string) => {
       await write(
@@ -322,6 +337,11 @@ describe('mergeServer', () => {
         dir,
         'brain/reads.json',
         JSON.stringify({ reads: {} }, null, 2) + '\n',
+      );
+      await write(
+        dir,
+        'brain/tidy.json',
+        JSON.stringify({ version: 1, findings: {} }, null, 2) + '\n',
       );
     };
     await seedFiles(a);
@@ -388,6 +408,21 @@ describe('mergeServer', () => {
           2,
         ) + '\n',
       );
+      await write(
+        dir,
+        'brain/tidy.json',
+        JSON.stringify(
+          {
+            version: 1,
+            findings: {
+              [`f${who}`]: { attempts: 1 },
+              both: { attempts: who === 'A' ? 2 : 1 },
+            },
+          },
+          null,
+          2,
+        ) + '\n',
+      );
       await commit(dir, 'Brain: sync');
     };
     await side(a, 'A', '2026-11-13T09:00:00Z');
@@ -406,6 +441,11 @@ describe('mergeServer', () => {
       'sources/B.md',
     ]);
     expect(state.lastLintAt).toBe('2026-11-12T00:00:00Z');
+    expect((await json(a, 'brain/tidy.json')).findings).toEqual({
+      fA: { attempts: 1 },
+      fB: { attempts: 1 },
+      both: { attempts: 2 },
+    });
     const conflicts = await json(a, 'brain/conflicts.json');
     expect(Object.keys(conflicts.conflicts as object).sort()).toEqual([
       'cA',
@@ -520,6 +560,22 @@ describe('mergeServer', () => {
     expect(await read(a, 'sources/s-local.md')).toBe('A\n');
     expect(await read(a, 'sources/wiki/p.md')).toBe('B\n');
     await expect(read(a, 'sources/wiki/p-local.md')).rejects.toThrow();
+    await expectCleanTree(a);
+  });
+
+  it('takes the server side of a clash on an Azure file, with no local copy', async () => {
+    await write(a, 'sources/azure/prod/overview.md', '# Azure: prod\n\nA\n');
+    await commit(a, 'Brain: Azure read');
+    await write(b, 'sources/azure/prod/overview.md', '# Azure: prod\n\nB\n');
+    await commit(b, 'Brain: Azure read');
+    const r = await serverThenMerge();
+    expect(r).toEqual({ merged: true, rerun: [], notes: [] });
+    expect(await read(a, 'sources/azure/prod/overview.md')).toBe(
+      '# Azure: prod\n\nB\n',
+    );
+    await expect(
+      read(a, 'sources/azure/prod/overview-local.md'),
+    ).rejects.toThrow();
     await expectCleanTree(a);
   });
 
@@ -675,6 +731,382 @@ describe('mergeServer', () => {
     await serverThenMerge();
     expect(await read(a, 'SCHEMA.md')).toBe('A schema v11\n');
     expect((await json(a, 'brain/shared.json')).templatesVersion).toBe(11);
+    await expectCleanTree(a);
+  });
+
+  it('resolves a clash on ontology/core.yaml like SCHEMA.md', async () => {
+    const shared = (v: number) =>
+      JSON.stringify({
+        format: 1,
+        wiki: null,
+        lastRefreshAt: null,
+        lastDigestAt: null,
+        templatesVersion: v,
+        updatedAt: {
+          wiki: '1970-01-01T00:00:00.000Z',
+          lastRefreshAt: '1970-01-01T00:00:00.000Z',
+          lastDigestAt: '1970-01-01T00:00:00.000Z',
+          templatesVersion: `2026-11-1${v - 9}T00:00:00.000Z`,
+        },
+      }) + '\n';
+    await write(a, 'ontology/core.yaml', 'module: core\nversion: 2\n');
+    await write(a, 'brain/shared.json', shared(18));
+    await commit(a, 'Brain: update skills to v18');
+    await write(b, 'ontology/core.yaml', 'module: core\nversion: 1\n');
+    await write(b, 'brain/shared.json', shared(17));
+    await commit(b, 'Brain: update skills to v17');
+    await serverThenMerge();
+    expect(await read(a, 'ontology/core.yaml')).toBe(
+      'module: core\nversion: 2\n',
+    );
+    await expectCleanTree(a);
+  });
+
+  it('takes theirs on a clash on another module', async () => {
+    await write(a, 'ontology/other.yaml', 'module: other\nversion: 1\n');
+    await commit(a, 'Brain: module');
+    await write(b, 'ontology/other.yaml', 'module: other\nversion: 2\n');
+    await commit(b, 'Brain: module');
+    await serverThenMerge();
+    expect(await read(a, 'ontology/other.yaml')).toBe(
+      'module: other\nversion: 2\n',
+    );
+    await expectCleanTree(a);
+  });
+
+  describe('the ontology record', () => {
+    const rec = (o: Record<string, unknown>) =>
+      `${JSON.stringify({
+        format: 1,
+        lastProposalAt: null,
+        pagesAtLastProposal: 0,
+        dismissedAt: null,
+        offered: [],
+        unsure: [],
+        ...o,
+      })}\n`;
+    const MODULE = 'module: acme\nversion: 1\ntypes: {}\n';
+    /** A clash on the record: an Accept on B, a finished back-fill batch on A (the keeper). */
+    const clash = async () => {
+      await write(b, 'ontology/acme.yaml', MODULE);
+      await write(
+        b,
+        'brain/ontology.json',
+        rec({
+          backfill: true,
+          offered: ['wiki/a.md'],
+          lastProposalAt: '2026-12-01T10:00:00.000Z',
+          pagesAtLastProposal: 20,
+          unsure: [{ page: 'wiki/u.md', reason: '' }],
+        }),
+      );
+      await commit(b, 'Brain: ontology accept');
+      await write(a, 'ontology/acme.yaml', MODULE);
+      await write(
+        a,
+        'brain/ontology.json',
+        rec({
+          backfill: false,
+          offered: ['wiki/a.md', 'wiki/b.md', 'wiki/c.md'],
+          unsure: [{ page: 'wiki/u.md', reason: 'Fits two kinds' }],
+          failed: ['wiki/f.md'],
+          failedAt: '2026-12-02T10:00:00.000Z',
+        }),
+      );
+      await commit(a, 'Brain: ontology apply (2 pages)');
+    };
+    const expected = {
+      format: 1,
+      lastProposalAt: '2026-12-01T10:00:00.000Z',
+      pagesAtLastProposal: 20,
+      dismissedAt: null,
+      offered: expect.arrayContaining(['wiki/a.md', 'wiki/b.md', 'wiki/c.md']),
+      unsure: [{ page: 'wiki/u.md', reason: 'Fits two kinds' }],
+      backfill: true,
+      failed: ['wiki/f.md'],
+      failedAt: '2026-12-02T10:00:00.000Z',
+      // Neither side carries a generation (records from before it): the same one, so the lists union.
+      acceptedAt: null,
+      // Neither side counts a failed proposal (records from before it): 0, the larger.
+      proposeFailures: 0,
+    };
+
+    it('merges an Accept and a finished batch: every offered page kept, the back-fill on (server first: B)', async () => {
+      await clash();
+      await serverThenMerge();
+      const r = await json(a, 'brain/ontology.json');
+      expect(r).toEqual(expected);
+      expect(r.offered).toHaveLength(3);
+      await expectCleanTree(a);
+    });
+
+    it('merges the same the other way round (server first: A)', async () => {
+      await clash();
+      await push(a);
+      await fetch(b);
+      await mergeServer(git, b, 'origin/main', NOW);
+      const r = await json(b, 'brain/ontology.json');
+      expect(r).toEqual(expected);
+      expect(r.offered).toHaveLength(3);
+      await expectCleanTree(b);
+    });
+
+    it('two sides of the same accept still union their offered pages', async () => {
+      const gen = { acceptedAt: '2026-12-01T09:00:00.000Z', backfill: true };
+      await write(
+        a,
+        'brain/ontology.json',
+        rec({ ...gen, offered: ['wiki/a.md'] }),
+      );
+      await commit(a, 'Brain: ontology apply (1 page)');
+      await write(
+        b,
+        'brain/ontology.json',
+        rec({ ...gen, offered: ['wiki/b.md'] }),
+      );
+      await commit(b, 'Brain: ontology apply (1 page)');
+      await serverThenMerge();
+      const r = await json(a, 'brain/ontology.json');
+      expect(r.offered).toEqual(['wiki/a.md', 'wiki/b.md']);
+      expect(r.acceptedAt).toBe(gen.acceptedAt);
+      await expectCleanTree(a);
+    });
+
+    it('a side that does not fit the record loses to the one that does', async () => {
+      await clash();
+      await write(b, 'brain/ontology.json', '{"format": 2}\n');
+      await commit(b, 'Brain: ontology record');
+      await serverThenMerge();
+      expect((await json(a, 'brain/ontology.json')).offered).toEqual([
+        'wiki/a.md',
+        'wiki/b.md',
+        'wiki/c.md',
+      ]);
+    });
+  });
+
+  describe('an accept, a dismissal and proposals', () => {
+    const PROPOSAL = (by: string) => `{"format":1,"by":"${by}"}\n`;
+    const rec = (o: Record<string, unknown>) =>
+      `${JSON.stringify({
+        format: 1,
+        lastProposalAt: '2026-12-01T10:00:00.000Z',
+        pagesAtLastProposal: 20,
+        dismissedAt: null,
+        offered: [],
+        unsure: [],
+        backfill: false,
+        failed: [],
+        failedAt: null,
+        ...o,
+      })}\n`;
+    const exists = (dir: string, rel: string) =>
+      fs.access(path.join(dir, rel)).then(
+        () => true,
+        () => false,
+      );
+    /** A proposal both machines have, from the server. */
+    const waiting = async () => {
+      await write(b, 'brain/ontology-proposal.json', PROPOSAL('seed'));
+      await write(b, 'brain/ontology.json', rec({ offered: ['wiki/old.md'] }));
+      await commit(b, 'Brain: ontology proposal');
+      await push(b);
+      await fetch(a);
+      await git.run(a, ['merge', '-q', '--ff-only', 'origin/main']);
+    };
+    const accept = async (dir: string) => {
+      await fs.rm(path.join(dir, 'brain/ontology-proposal.json'));
+      await write(
+        dir,
+        'ontology/acme.yaml',
+        'module: acme\nversion: 1\ntypes: {}\n',
+      );
+      await write(
+        dir,
+        'brain/ontology.json',
+        rec({
+          offered: [],
+          backfill: true,
+          acceptedAt: '2026-12-02T09:00:00.000Z',
+        }),
+      );
+      await commit(dir, 'Brain: ontology accepted');
+    };
+    const dismiss = async (dir: string) => {
+      await fs.rm(path.join(dir, 'brain/ontology-proposal.json'));
+      await write(
+        dir,
+        'brain/ontology.json',
+        rec({
+          offered: ['wiki/old.md'],
+          dismissedAt: '2026-12-02T10:00:00.000Z',
+        }),
+      );
+      await commit(dir, 'Brain: ontology dismissed');
+    };
+
+    it('one side accepted and the other dismissed: the module, no proposal, the record merged (server accepted)', async () => {
+      await waiting();
+      await accept(b);
+      await dismiss(a);
+      expect(await serverThenMerge()).toEqual({
+        merged: true,
+        rerun: [],
+        notes: [],
+      });
+      expect(await read(a, 'ontology/acme.yaml')).toContain('module: acme');
+      expect(await exists(a, 'brain/ontology-proposal.json')).toBe(false);
+      const r = await json(a, 'brain/ontology.json');
+      expect(r.dismissedAt).toBe('2026-12-02T10:00:00.000Z');
+      // The accept started the lists afresh: the older generation's offered pages are not kept.
+      expect(r.offered).toEqual([]);
+      expect(r.backfill).toBe(true);
+      expect(r.acceptedAt).toBe('2026-12-02T09:00:00.000Z');
+      await expectCleanTree(a);
+    });
+
+    it('the same the other way round (server dismissed)', async () => {
+      await waiting();
+      await accept(a);
+      await dismiss(b);
+      await serverThenMerge();
+      expect(await read(a, 'ontology/acme.yaml')).toContain('module: acme');
+      expect(await exists(a, 'brain/ontology-proposal.json')).toBe(false);
+      expect((await json(a, 'brain/ontology.json')).backfill).toBe(true);
+      await expectCleanTree(a);
+    });
+
+    it('both sides hold a proposal: theirs', async () => {
+      await write(a, 'brain/ontology-proposal.json', PROPOSAL('a'));
+      await commit(a, 'Brain: ontology proposal');
+      await write(b, 'brain/ontology-proposal.json', PROPOSAL('b'));
+      await commit(b, 'Brain: ontology proposal');
+      expect(await serverThenMerge()).toEqual({
+        merged: true,
+        rerun: [],
+        notes: [],
+      });
+      expect(await read(a, 'brain/ontology-proposal.json')).toBe(PROPOSAL('b'));
+      await expectCleanTree(a);
+    });
+
+    it('both sides changed the waiting proposal: theirs', async () => {
+      await waiting();
+      await write(a, 'brain/ontology-proposal.json', PROPOSAL('a'));
+      await commit(a, 'Brain: ontology proposal');
+      await write(b, 'brain/ontology-proposal.json', PROPOSAL('b'));
+      await commit(b, 'Brain: ontology proposal');
+      await serverThenMerge();
+      expect(await read(a, 'brain/ontology-proposal.json')).toBe(PROPOSAL('b'));
+      await expectCleanTree(a);
+    });
+
+    it('the keeper proposed again while a member accepted: the proposal stays beside the module', async () => {
+      await waiting();
+      await accept(a);
+      await write(b, 'brain/ontology-proposal.json', PROPOSAL('again'));
+      await commit(b, 'Brain: ontology proposal');
+      await serverThenMerge();
+      // Modify/delete takes the server's side. Acceptable: the module is kept, and the newer proposal only waits to
+      // be reviewed again as additions to it (what it repeats is skipped on accept, or it is dismissed).
+      expect(await read(a, 'brain/ontology-proposal.json')).toBe(
+        PROPOSAL('again'),
+      );
+      expect(await read(a, 'ontology/acme.yaml')).toContain('module: acme');
+      await expectCleanTree(a);
+    });
+
+    it("both sides accepted: the server's module", async () => {
+      await waiting();
+      const module = (t: string) =>
+        `module: acme\nversion: 1\ntypes: { ${t}: { kind: page, description: A ${t}. } }\n`;
+      await accept(a);
+      await write(a, 'ontology/acme.yaml', module('vendor'));
+      await commit(a, 'Brain: ontology accepted');
+      await accept(b);
+      await write(b, 'ontology/acme.yaml', module('service'));
+      await commit(b, 'Brain: ontology accepted');
+      await serverThenMerge();
+      expect(await read(a, 'ontology/acme.yaml')).toBe(module('service'));
+      await expectCleanTree(a);
+    });
+  });
+
+  it('offers a page again whose ontology tags lost a clash, with no note', async () => {
+    await write(
+      a,
+      'ontology/acme.yaml',
+      'module: acme\nversion: 1\ntypes: {}\n',
+    );
+    const record = (offered: string[]) =>
+      `${JSON.stringify({
+        format: 1,
+        lastProposalAt: null,
+        pagesAtLastProposal: 0,
+        dismissedAt: null,
+        offered,
+        unsure: [{ page: 'wiki/x.md', reason: 'Fits two kinds' }],
+      })}\n`;
+    await write(a, 'brain/ontology.json', record(['wiki/x.md', 'wiki/y.md']));
+    await commit(a, 'Brain: ontology record');
+    await write(
+      a,
+      'wiki/x.md',
+      PAGE(['one', 'two', 'three', 'four', 'five']).replace(
+        'type: topic',
+        'type: meeting',
+      ),
+    );
+    await commit(a, 'Brain: ontology apply (1 page)');
+    await write(
+      b,
+      'wiki/x.md',
+      PAGE(['one', 'two', 'three', 'four', 'five']).replace(
+        'type: topic',
+        'type: decision',
+      ),
+    );
+    await commit(b, 'Brain: capture sources/b.md');
+    const r = await serverThenMerge();
+    expect(r).toEqual({ merged: true, rerun: [], notes: [] });
+    expect(await read(a, 'wiki/x.md')).toContain('type: decision');
+    const merged = await json(a, 'brain/ontology.json');
+    expect(merged.offered).toEqual(['wiki/y.md']);
+    expect(merged.unsure).toEqual([]);
+    expect(merged.backfill).toBe(true);
+    await expectCleanTree(a);
+  });
+
+  it('leaves the record alone after a lost tag when the brain has no module of its own', async () => {
+    const before = `${JSON.stringify({
+      format: 1,
+      lastProposalAt: null,
+      pagesAtLastProposal: 0,
+      dismissedAt: null,
+      offered: ['wiki/x.md'],
+      unsure: [],
+    })}\n`;
+    await write(a, 'brain/ontology.json', before);
+    await write(
+      a,
+      'wiki/x.md',
+      PAGE(['one', 'two', 'three', 'four', 'five']).replace(
+        'type: topic',
+        'type: meeting',
+      ),
+    );
+    await commit(a, 'Brain: ontology apply (1 page)');
+    await write(
+      b,
+      'wiki/x.md',
+      PAGE(['one', 'two', 'three', 'four', 'five']).replace(
+        'type: topic',
+        'type: decision',
+      ),
+    );
+    await commit(b, 'Brain: capture sources/b.md');
+    await serverThenMerge();
+    expect(await read(a, 'brain/ontology.json')).toBe(before);
     await expectCleanTree(a);
   });
 

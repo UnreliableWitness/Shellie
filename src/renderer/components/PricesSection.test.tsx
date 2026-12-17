@@ -33,7 +33,7 @@ const setup = () => {
   } as unknown as AppSettings;
   const a = installFakeApi({
     'prices:unpriced': () => [
-      { model: 'claude-fable-5-2', tool: 'claude-code', requests: 4285, like },
+      { model: 'claude-fable-5-9', tool: 'claude-code', requests: 4285, like },
       {
         model: 'opencode/big-pickle',
         tool: 'opencode',
@@ -55,7 +55,7 @@ describe('PricesPart', () => {
   it('lists the models without a price, and Same as sets the family’s price', async () => {
     const s = setup();
     render(<PricesPart />);
-    const row = (await screen.findByText('claude-fable-5-2')).closest('li')!;
+    const row = (await screen.findByText('claude-fable-5-9')).closest('li')!;
     expect(row).toHaveTextContent('4,285 requests');
     await userEvent.click(
       within(row).getByRole('button', { name: 'Same as Claude Fable 5.1' }),
@@ -63,7 +63,7 @@ describe('PricesPart', () => {
     await waitFor(() => expect(s.saved()).toHaveLength(1));
     expect(s.saved()[0].prices?.own).toEqual([
       {
-        model: 'claude-fable-5-2',
+        model: 'claude-fable-5-9',
         inputPerM: 2,
         outputPerM: 10,
         cachedInputPerM: 0.2,
@@ -92,7 +92,7 @@ describe('PricesPart', () => {
   it('a price typed in is saved; a field left empty keeps Save off', async () => {
     const s = setup();
     render(<PricesPart />);
-    const row = (await screen.findByText('claude-fable-5-2')).closest('li')!;
+    const row = (await screen.findByText('claude-fable-5-9')).closest('li')!;
     const save = within(row).getByRole('button', { name: 'Save price' });
     expect(save).toBeDisabled();
     for (const [label, v] of [
@@ -108,7 +108,7 @@ describe('PricesPart', () => {
     await userEvent.click(save);
     await waitFor(() => expect(s.saved()).toHaveLength(1));
     expect(s.saved()[0].prices?.own[0]).toEqual({
-      model: 'claude-fable-5-2',
+      model: 'claude-fable-5-9',
       inputPerM: 3,
       outputPerM: 15,
       cachedInputPerM: 0.3,
@@ -159,7 +159,7 @@ describe('PricesPart', () => {
           prices: {
             own: [
               {
-                model: 'claude-fable-5-2',
+                model: 'claude-fable-5-9',
                 inputPerM: 2,
                 outputPerM: 10,
                 cachedInputPerM: 0.2,
@@ -175,7 +175,7 @@ describe('PricesPart', () => {
       },
     });
     render(<PricesPart />);
-    const row = (await screen.findByText('claude-fable-5-2 (yours)')).closest(
+    const row = (await screen.findByText('claude-fable-5-9 (yours)')).closest(
       'li',
     )!;
     await userEvent.click(within(row).getByRole('button', { name: 'Remove' }));

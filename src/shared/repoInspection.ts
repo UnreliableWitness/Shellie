@@ -6,6 +6,8 @@ export type RepoInspection = {
     provider: 'azure-devops' | 'github' | 'other';
     connectionId: string | null;
     project: string | null;
+    /** GitHub only: the ids of the GitHub connections of the remote's owner, when several; else empty. */
+    candidates?: string[];
   } | null;
   baseBranch: string;
   facts: RepoFacts;

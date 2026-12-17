@@ -19,6 +19,10 @@ export const KEEPER_MESSAGE = 'Brain: keeper';
 export const JOIN_MESSAGE = 'Brain: joined';
 export const SHARE_MESSAGE = 'Brain: shared';
 export const LEAVE_MESSAGE = 'Brain: left';
+/** A read of Azure changed files under `sources/azure/`. */
+export const AZURE_MESSAGE = 'Brain: Azure read';
+/** The environments a brain reads from Azure were chosen or changed (`brain/azure.json`). */
+export const AZURE_CONFIG_MESSAGE = 'Brain: Azure environments';
 /** The subject prefix of a commit Shellie makes when the owner adds a dream's proposals to the brain. */
 export const DREAM_PREFIX = 'Brain: dream: ';
 export const SQUASH_MESSAGE = 'Brain: changes since the last send';
@@ -28,6 +32,42 @@ export const BOT_COMMIT_PREFIX = 'Brain: bot ';
 export const BOT_RUNNERS_MESSAGE = 'Brain: bot runners';
 /** The Brain keeper noted a pull request it read, a proposal or an answer (`brain/keeper.json`). Housekeeping: not shown in History. */
 export const BOT_KEEPER_MESSAGE = 'Brain: bot keeper record';
+
+/** The commits of the brain's ontology jobs and of Shellie's ontology record start with this. */
+export const ONTOLOGY_PREFIX = 'Brain: ontology ';
+/** A `/ontology propose` job's commit: the proposal file and the record. */
+export const ONTOLOGY_PROPOSAL_MESSAGE = `${ONTOLOGY_PREFIX}proposal`;
+/** Shellie's own commit of `brain/ontology.json` alone. Housekeeping: not shown in History. */
+export const ONTOLOGY_RECORD_MESSAGE = `${ONTOLOGY_PREFIX}record`;
+/** A person accepted the proposal: the brain's own module written, the proposal removed, the record. */
+export const ONTOLOGY_ACCEPTED_MESSAGE = `${ONTOLOGY_PREFIX}accepted`;
+/** A person dismissed the proposal: it is removed and the record stamped. */
+export const ONTOLOGY_DISMISSED_MESSAGE = `${ONTOLOGY_PREFIX}dismissed`;
+/** A person asked for another proposal: the waiting one is removed before the job runs. */
+export const ONTOLOGY_ASKED_AGAIN_MESSAGE = `${ONTOLOGY_PREFIX}asked again`;
+/** The latest accept and the back-fill after it put back (Take back). */
+/** A person's own change to the brain's module, saved on the Ontology tab. */
+export const ONTOLOGY_EDITED_MESSAGE = `${ONTOLOGY_PREFIX}edited`;
+export const ONTOLOGY_TAKEN_BACK_MESSAGE = `${ONTOLOGY_PREFIX}taken back`;
+/** A `/ontology apply` job's commit, by how many pages it was given. */
+export const ontologyApplyMessage = (pages: number) =>
+  `${ONTOLOGY_PREFIX}apply (${pages} ${pages === 1 ? 'page' : 'pages'})`;
+
+/** Whether the subject is an `/ontology apply` job's commit. */
+export const isOntologyApply = (subject: string) =>
+  subject.startsWith(`${ONTOLOGY_PREFIX}apply (`);
+
+/** The pages an apply job's input lists (a JSON array of paths); null when it is not one. */
+export function listedPages(input: string | undefined): string[] | null {
+  try {
+    const v: unknown = JSON.parse(input ?? '');
+    return Array.isArray(v) && v.every((x) => typeof x === 'string')
+      ? (v as string[])
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 /** A job named by its commit subject: its kind, source, and a write's target or a settle's conflict id (`target`). */
 export type JobRef = {
@@ -66,10 +106,17 @@ export const jobTargetOpts = (
         ? { conflict: target }
         : {};
 
-/** `Brain: <kind>[ <source, target or conflict id>]`; parseJobSubject reads it back. */
+/**
+ * `Brain: <kind>[ <source, target or conflict id>]`; parseJobSubject reads it back. An ontology job's is its own
+ * (`Brain: ontology proposal`, `Brain: ontology apply (<n> pages)`, one page `(1 page)`): never run again after a clash.
+ */
 export const jobSubject = (
-  j: Pick<BrainJob, 'kind' | 'source' | 'target' | 'conflict'>,
+  j: Pick<BrainJob, 'kind' | 'source' | 'target' | 'conflict' | 'input'>,
 ): string => {
+  if (j.kind === 'ontology')
+    return j.target === 'apply'
+      ? ontologyApplyMessage(listedPages(j.input)?.length ?? 0)
+      : ONTOLOGY_PROPOSAL_MESSAGE;
   const arg = jobArg(j);
   return `Brain: ${j.kind}${arg ? ` ${arg}` : ''}`;
 };
@@ -99,7 +146,12 @@ export function parseJobSubject(subject: string): JobRef | null {
  * their page loses nothing. Any other commit that is not a job's counts as an outside edit, the fold
  * (SQUASH_MESSAGE) and SCRUB_MESSAGE included.
  */
+/** A tidy's pages put back as they were before it (Take back). */
+export const TIDY_TAKEN_BACK_MESSAGE = 'Brain: tidy taken back';
+
 const PERSON_FREE: ReadonlySet<string> = new Set([
+  // Shellie's own restore, not a hand edit: a clash on sync makes no note source of it.
+  TIDY_TAKEN_BACK_MESSAGE,
   CREATED_MESSAGE,
   INDEX_MESSAGE,
   MERGE_MESSAGE,
@@ -107,8 +159,15 @@ const PERSON_FREE: ReadonlySet<string> = new Set([
   KEEPER_MESSAGE,
   JOIN_MESSAGE,
   SHARE_MESSAGE,
+  // Read from Azure, and the choice of what to read: no person's text in either.
+  AZURE_MESSAGE,
+  AZURE_CONFIG_MESSAGE,
 ]);
 export const isPersonFree = (subject: string) =>
   PERSON_FREE.has(subject.trim()) ||
+  // A proposal, the record, and pages' front matter tagged for what they already say: a clash loses no one's text.
+  // A person's edit of the module is their text, like any other change of theirs.
+  (subject.startsWith(ONTOLOGY_PREFIX) &&
+    subject.trim() !== ONTOLOGY_EDITED_MESSAGE) ||
   subject.startsWith(VERIFIED_PREFIX) ||
   subject.startsWith(DREAM_PREFIX);

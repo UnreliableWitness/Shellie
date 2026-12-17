@@ -1,11 +1,12 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BRAIN_JOB_TITLE } from '../../shared/brain';
 import { ASK_CAP_MESSAGE } from '../../shared/brainAsk';
 import type { Command } from '../platform/Platform';
 import type { AskProgress } from '../../shared/askProgress';
+import type { RunInput } from './runRecorder';
 import {
   askClaudeFlags,
   askOpencodeArgs,
@@ -64,6 +65,8 @@ function asks(over: Partial<BrainAsksDeps> = {}) {
     costOf: () => 0.03,
     rulePatterns: async () => ({ edit: [], bash: [] }),
     snapshot: async () => 'same',
+    // Nothing is given unless a test says so: the brain folders here are not on disk.
+    given: async () => '',
     ...over,
   });
 }
@@ -517,6 +520,8 @@ describe('BrainAsks', () => {
     await expect(a.ask('t1', 'b1', 'Again?', null)).rejects.toThrow(
       'A question is already running',
     );
+    // The first one's agent has started by now.
+    await new Promise((r) => setTimeout(r, 0));
     finish(claudeOut('ok', 's1'));
     expect((await first).ok).toBe(true);
   });
@@ -525,5 +530,140 @@ describe('BrainAsks', () => {
     await asks().ask('t1', 'b1', '--help', null);
     expect(calls[0].cmd.args).not.toContain('--help');
     expect(calls[0].input).toBe('/ask --help');
+  });
+});
+
+describe('BrainAsks run log', () => {
+  let recorded: RunInput[];
+  const logged = (over: Partial<BrainAsksDeps> = {}) =>
+    asks({ runs: { record: (r) => recorded.push(r) }, ...over });
+  beforeEach(() => {
+    recorded = [];
+  });
+
+  it('logs an answered question as an ask run by hand that changed nothing, with its session', async () => {
+    await logged().ask('t1', 'b1', 'Why?', null);
+    expect(recorded).toEqual([
+      {
+        brainId: 'b1',
+        channel: 'ask',
+        outcome: 'nothing',
+        startedAt: new Date(1000).toISOString(),
+        sessionId: 's1',
+        byHand: true,
+        agent: true,
+      },
+    ]);
+  });
+
+  it('logs a failed question as failed, with the session it continued', async () => {
+    run = async () => '';
+    await logged().ask('t1', 'b1', 'Why?', 's0');
+    expect(recorded).toEqual([
+      expect.objectContaining({
+        channel: 'ask',
+        outcome: 'failed',
+        sessionId: 's0',
+        byHand: true,
+        agent: true,
+      }),
+    ]);
+  });
+
+  it('logs a question refused at the budget as waited, and one refused while held not at all', async () => {
+    await logged({ tokensToday: () => 100 }).ask('t1', 'b1', 'Why?', null);
+    await logged({ ready: () => false }).ask('t1', 'b1', 'Why?', null);
+    expect(recorded).toEqual([
+      expect.objectContaining({
+        channel: 'ask',
+        outcome: 'waited',
+        sessionId: null,
+        byHand: true,
+        // Refused before anything ran.
+        agent: false,
+      }),
+    ]);
+  });
+
+  it('logs a stopped question as stopped', async () => {
+    run = (_c, o) =>
+      new Promise((_res, rej) =>
+        o.signal?.addEventListener('abort', () => rej(new Error('stopped'))),
+      );
+    const a = logged();
+    const p = a.ask('t1', 'b1', 'Why?', null);
+    await Promise.resolve();
+    a.stop('t1');
+    await p;
+    expect(recorded).toEqual([
+      expect.objectContaining({
+        channel: 'ask',
+        outcome: 'stopped',
+        agent: true,
+      }),
+    ]);
+  });
+
+  it('a record that throws does not fail the ask', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const out = await asks({
+      runs: {
+        record: () => {
+          throw new Error('disk full');
+        },
+      },
+    }).ask('t1', 'b1', 'Why?', null);
+    expect(out.ok).toBe(true);
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
+});
+
+describe('BrainAsks and what a question is given', () => {
+  const given =
+    'Shellie already read index.md.\n\n<brain-file path="index.md">\n# Acme\n</brain-file>';
+
+  it("puts the index after a conversation's first question and shows it as read", async () => {
+    const out = await asks({
+      given: async (dir) => {
+        expect(dir).toBe('/brains/b1');
+        return given;
+      },
+    }).ask('t1', 'b1', 'Why?', null);
+    expect(calls[0].input).toBe(`/ask Why?\n\n${given}`);
+    expect(out.ok && out.answer.steps?.[0]).toEqual({
+      kind: 'read',
+      label: 'index.md',
+    });
+  });
+
+  it('gives OpenCode the same text in its plain message', async () => {
+    run = async () =>
+      JSON.stringify({
+        type: 'text',
+        sessionID: 'o1',
+        part: { type: 'text', text: 'An answer' },
+      });
+    await asks({ agent: () => 'opencode', given: async () => given }).ask(
+      't1',
+      'b1',
+      'Why?',
+      null,
+    );
+    expect(calls[0].input).toBe(
+      `Load the ask skill and answer from this brain, reading only: Why?\n\n${given}`,
+    );
+  });
+
+  it('gives a follow-up nothing: its conversation has the index', async () => {
+    let asked = 0;
+    await asks({
+      given: async () => {
+        asked++;
+        return given;
+      },
+    }).ask('t1', 'b1', 'And then?', 's1');
+    expect(asked).toBe(0);
+    expect(calls[0].input).toBe('/ask And then?');
   });
 });

@@ -23,7 +23,6 @@ const rates: Rate[] = [
 const settings = {
   version: 1 as const,
   receiverPort: 4319,
-  writeTimeToAdo: false,
   idleMinutes: 5,
   workHours: { start: '09:00', end: '17:00', days: [1, 2, 3, 4, 5] },
   showSplash: true,
@@ -53,6 +52,7 @@ const settings = {
     tracker: null,
     brain: null,
     migrated: false,
+    setupDismissed: [],
   },
   defaultTerminals: {
     claude: true,
@@ -81,7 +81,6 @@ beforeEach(() => {
           assignToMe: true,
           stateOverrides: {},
         },
-        writeTimeToAdo: false,
       },
     ],
   });
@@ -117,7 +116,6 @@ describe('CostSection', () => {
     expect(calls.find((c) => c.channel === 'settings:save')?.args[0]).toEqual({
       version: 1,
       receiverPort: 4319,
-      writeTimeToAdo: false,
       idleMinutes: 5,
       workHours: { start: '09:00', end: '17:00', days: [1, 2, 3, 4, 5] },
       showSplash: true,
@@ -147,6 +145,7 @@ describe('CostSection', () => {
         tracker: null,
         brain: null,
         migrated: false,
+        setupDismissed: [],
       },
       defaultTerminals: {
         claude: true,

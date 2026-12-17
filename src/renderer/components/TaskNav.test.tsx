@@ -183,7 +183,6 @@ const conn = (id: string, project: string) => ({
     assignToMe: true,
     stateOverrides: {},
   },
-  writeTimeToAdo: false,
 });
 
 beforeEach(() => {
@@ -262,7 +261,6 @@ describe('the quiet nav', () => {
         assignToMe: true,
         stateOverrides: {},
       },
-      writeTimeToAdo: false,
     }) as never;
   const forYou = () => screen.queryByRole('group', { name: 'For you' });
 
@@ -283,6 +281,20 @@ describe('the quiet nav', () => {
     for (const name of ['Week', 'Project', 'Dreams'])
       expect(screen.queryByRole('button', { name })).toBeNull();
     expect(within(forYou()!).queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('names the Sprint place Issues for a GitHub project', async () => {
+    installFakeApi({});
+    useStore.setState({
+      connections: [
+        { ...(conn('g1', 'Shellie Test') as object), provider: 'github' },
+      ] as never,
+      reading: [],
+    });
+    render(<TaskNav />);
+    expect(screen.queryByRole('button', { name: 'Sprint' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Issues' }));
+    expect(useStore.getState().screen.kind).toBe('sprint');
   });
 
   it('has a Bots line below the brain that says when a bot is working here', async () => {
@@ -434,7 +446,6 @@ describe('brains', () => {
       assignToMe: true,
       stateOverrides: {},
     },
-    writeTimeToAdo: false,
   });
 
   it('offers the shared brain of the project only when there is none of its own', async () => {
@@ -1214,7 +1225,6 @@ describe('TaskNav', () => {
             assignToMe: true,
             stateOverrides: {},
           },
-          writeTimeToAdo: false,
         },
       ],
     });
@@ -1361,7 +1371,6 @@ describe('TaskNav', () => {
         assignToMe: true,
         stateOverrides: {},
       },
-      writeTimeToAdo: false,
     });
     useStore.setState({
       repos: [
@@ -1431,7 +1440,6 @@ describe('TaskNav', () => {
         assignToMe: true,
         stateOverrides: {},
       },
-      writeTimeToAdo: false,
     });
     useStore.setState({
       connections: [conn('c1', 'Shellie'), conn('c2', 'DXP')],
@@ -1685,6 +1693,22 @@ describe('TaskNav task actions (#95)', () => {
       args: [URL_6748],
     });
     expect(useStore.getState().screen).toEqual({ kind: 'task' });
+  });
+
+  it('names GitHub on the work item button of a GitHub task', () => {
+    withWorkItem(false);
+    useStore.setState((st) => ({
+      tasks: st.tasks.map((t) =>
+        t.id === 'a' ? { ...t, connectionId: 'g1' } : t,
+      ),
+      connections: [
+        { ...(conn('g1', 'Shellie Test') as object), provider: 'github' },
+      ] as never,
+    }));
+    render(<TaskNav />);
+    expect(
+      screen.getByRole('button', { name: 'Open 6748 on GitHub' }),
+    ).toHaveAttribute('title', 'Open 6748 on GitHub');
   });
 
   it('has no work item button for a task without one (#384)', async () => {

@@ -7,7 +7,6 @@ const CARDS: {
   value: ProviderChoice;
   title: string;
   text: string;
-  soon?: string;
 }[] = [
   {
     value: 'azure-devops',
@@ -17,8 +16,7 @@ const CARDS: {
   {
     value: 'github',
     title: 'GitHub',
-    text: 'Issues, Projects iterations, pull requests',
-    soon: 'Issues, Projects iterations and pull requests come in a later release',
+    text: 'Issues, a Projects board and pull requests',
   },
   {
     value: 'none',
@@ -27,7 +25,7 @@ const CARDS: {
   },
 ];
 
-/** Where work items live: Azure DevOps, GitHub (not yet) or no tracker at all. */
+/** Where work items live: Azure DevOps, GitHub or no tracker at all. */
 export function ProviderPicker({
   value,
   onChange,
@@ -41,19 +39,16 @@ export function ProviderPicker({
       {CARDS.map((c) => (
         <label
           key={c.value}
-          className={`provider-card${value === c.value ? ' selected' : ''}${c.soon ? ' disabled' : ''}`}
-          title={c.soon}
+          className={`provider-card${value === c.value ? ' selected' : ''}`}
         >
           <input
             type="radio"
             name={name}
             checked={value === c.value}
-            disabled={!!c.soon}
             onChange={() => onChange(c.value)}
           />
           <span className="provider-card-text">
             <strong>{c.title}</strong>
-            {c.soon && <span className="pill-soon">Soon</span>}
             <span className="small muted">{c.text}</span>
           </span>
         </label>

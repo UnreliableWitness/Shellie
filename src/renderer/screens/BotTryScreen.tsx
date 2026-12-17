@@ -11,6 +11,7 @@ import {
   ItemId,
   PrFindings,
   RiskTags,
+  WikiChangeCard,
 } from '../components/bots/BotBits';
 import { BotComment } from '../components/bots/BotComment';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
@@ -22,7 +23,11 @@ import { compact, duration, eur, shortDate, plural } from '../format';
 import { useStore } from '../store';
 
 /** What a pick says under its title: what the bot's own marks say was done with the item. */
-export function pickNote(p: BotPick, triage = true): string {
+export function pickNote(p: BotPick, triage = true, merged = false): string {
+  if (isPrKey(p.id) && merged)
+    return p.state === 'triaged'
+      ? `${p.type} · merged ${shortDate(p.changedAt)} · read · try it again without saving`
+      : `${p.type} · merged ${shortDate(p.changedAt)} · not read`;
   if (isPrKey(p.id))
     switch (p.state) {
       case 'claimed':
@@ -83,6 +88,7 @@ export function BotTryScreen({
   if (project === null || view === null)
     return (
       <BotsLoading
+        noProject={project === null}
         title="Try a bot"
         failed={failed}
         retry={retry}
@@ -144,12 +150,26 @@ function Try({
   const triage = card.bot.kind === 'triage';
   const onPr = blocksOf(card.bot).starts === 'pull-request';
   const onBuild = blocksOf(card.bot).starts === 'failed-build';
-  const thing = onBuild ? 'failed build' : onPr ? 'pull request' : 'item';
+  const onMerged = blocksOf(card.bot).starts === 'merged-pull-request';
+  const thing = onBuild
+    ? 'failed build'
+    : onMerged
+      ? 'merged pull request'
+      : onPr
+        ? 'pull request'
+        : 'item';
   const aThing = onBuild
     ? 'a failed build'
-    : onPr
-      ? 'a pull request'
-      : 'an item';
+    : onMerged
+      ? 'a merged pull request'
+      : onPr
+        ? 'a pull request'
+        : 'an item';
+  const said = onBuild
+    ? 'The fix it made'
+    : onMerged
+      ? 'What it would change in the wiki'
+      : 'What it would post';
   const tested =
     view.settings.model !== null &&
     view.settings.testedModel === view.settings.model;
@@ -259,7 +279,7 @@ function Try({
         <p className="muted bot-intro">
           {draft
             ? 'It runs on this computer with your draft of the job, not the team’s. Nothing reaches Azure DevOps: what a draft says cannot be posted.'
-            : `It runs on this computer with the job as it is in your brain now, changes you have not shared included. ${onBuild ? 'Nothing reaches Azure DevOps until you push the fix or open a pull request.' : 'Nothing reaches Azure DevOps unless you post it.'}`}
+            : `It runs on this computer with the job as it is in your brain now, changes you have not shared included. ${onBuild ? 'Nothing reaches Azure DevOps until you push the fix or open a pull request.' : `Nothing reaches Azure DevOps unless you ${onMerged ? 'save' : 'post'} it.`}`}
         </p>
         {!tested && (
           <p role="status" className="bot-need">
@@ -279,7 +299,11 @@ function Try({
             <div className="card bot-pick-card">
               <label htmlFor="bot-find" className="visually-hidden">
                 Find a{' '}
-                {onBuild ? 'failed build' : onPr ? 'pull request' : 'work item'}
+                {onBuild
+                  ? 'failed build'
+                  : onPr || onMerged
+                    ? 'pull request'
+                    : 'work item'}
               </label>
               <input
                 id="bot-find"
@@ -299,9 +323,11 @@ function Try({
                 <p className="muted small bot-pick-note">
                   {onBuild
                     ? 'No failed build of the last 30 days matches.'
-                    : onPr
-                      ? 'No open pull request matches.'
-                      : 'No work item matches.'}
+                    : onMerged
+                      ? 'No pull request merged in the last 60 days matches.'
+                      : onPr
+                        ? 'No open pull request matches.'
+                        : 'No work item matches.'}
                 </p>
               ) : (
                 <div
@@ -309,7 +335,7 @@ function Try({
                   aria-label={
                     onBuild
                       ? 'Failed builds'
-                      : onPr
+                      : onPr || onMerged
                         ? 'Pull requests'
                         : 'Work items'
                   }
@@ -332,7 +358,7 @@ function Try({
                           <ItemId id={i.id} /> {i.title}
                         </span>
                         <span className="muted small">
-                          {pickNote(i, triage)}
+                          {pickNote(i, triage, onMerged)}
                         </span>
                       </span>
                     </label>
@@ -356,24 +382,20 @@ function Try({
             <p className="muted small">
               {onBuild
                 ? 'A try makes a fix that waits for you like any other; the build keeps no mark.'
-                : onPr
+                : onPr || onMerged
                   ? 'A pull request it read before is a good test after you change the job.'
                   : `An item that was ${triage ? 'triaged' : 'checked'} before is a good test after you change the job.`}{' '}
               A try counts against today&rsquo;s limit.
             </p>
           </section>
 
-          <section
-            className="bot-main"
-            aria-label={onBuild ? 'The fix it made' : 'What it would post'}
-            ref={result}
-          >
+          <section className="bot-main" aria-label={said} ref={result}>
             <div className="home-band-head">
-              <h2 className="home-band-title">
-                {onBuild ? 'The fix it made' : 'What it would post'}
-              </h2>
+              <h2 className="home-band-title">{said}</h2>
               {r && !r.posted && !onBuild && (
-                <span className="tag tag-muted">Nothing was posted</span>
+                <span className="tag tag-muted">
+                  {onMerged ? 'Nothing was saved' : 'Nothing was posted'}
+                </span>
               )}
             </div>
             {error && (
@@ -399,10 +421,14 @@ function Try({
               </p>
             ) : r?.posted ? (
               <p role="status">
-                Posted to {itemName(r.itemId, r.itemTitle)}.{' '}
-                {onPr
-                  ? `It counts as ${name}’s reading of this version: no other computer takes it.`
-                  : `It counts as ${triage ? 'the item’s triage' : `${name}’s check of the item`}: the tags are on and no other computer takes it.`}{' '}
+                {onMerged
+                  ? 'Saved in the wiki.'
+                  : `Posted to ${itemName(r.itemId, r.itemTitle)}.`}{' '}
+                {onMerged
+                  ? `It counts as ${name}’s reading of ${itemName(r.itemId)}: no other computer takes it.`
+                  : onPr
+                    ? `It counts as ${name}’s reading of this version: no other computer takes it.`
+                    : `It counts as ${triage ? 'the item’s triage' : `${name}’s check of the item`}: the tags are on and no other computer takes it.`}{' '}
                 {triedRun && (
                   <button
                     type="button"
@@ -481,6 +507,76 @@ function Try({
                   {r.fix.commit
                     ? `The fix waits for you on the Bots page: push it, open it as a pull request, or discard it. ${FIX_UNTESTED}`
                     : 'Nothing was changed.'}
+                </p>
+              </>
+            ) : r?.wiki ? (
+              <>
+                <WikiChangeCard
+                  change={r.wikiChange}
+                  wikiName={r.wiki.wiki.name}
+                  saved={null}
+                />
+                <p className="muted small bot-where">
+                  {[
+                    `on ${itemName(r.itemId, r.itemTitle)}`,
+                    botModelLabel(r.model),
+                    r.tokens ? `${compact(r.tokens)} tokens` : null,
+                    r.eur !== null ? eur(r.eur) : null,
+                    took,
+                    r.read.length > 0 ? `opened ${r.read.length}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+                {refused && (
+                  <p role="alert" className="text-red">
+                    {refused}
+                  </p>
+                )}
+                <div className="actions bot-try-actions">
+                  {!r.draft && r.wiki.change && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy}
+                      onClick={() => void post()}
+                    >
+                      Save it in the wiki
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={busy}
+                    onClick={() => start(r.itemId)}
+                  >
+                    Run again
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => go({ kind: 'bot', botId: card.bot.id })}
+                  >
+                    {r.draft ? 'Back to the draft' : 'Edit the job'}
+                  </button>
+                  <span className="grow" />
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(() => api().invoke('bot:dropTry', project, r.id))
+                    }
+                  >
+                    Discard
+                  </button>
+                </div>
+                <p className="muted small">
+                  {r.draft
+                    ? 'This is what your draft would change. Save the draft for the team before the bot writes with it.'
+                    : r.wiki.change
+                      ? `Saving it here counts as ${name}’s reading of ${itemName(r.itemId)}: no other computer takes it. The page is read again first; when it no longer has the passage, nothing is saved.`
+                      : 'Nothing is saved, and the pull request keeps no mark.'}
                 </p>
               </>
             ) : r ? (
@@ -592,7 +688,9 @@ function Try({
                 Pick {aThing} and run {name} on it.{' '}
                 {onBuild
                   ? 'The fix it makes shows here.'
-                  : 'What it would say shows here.'}
+                  : onMerged
+                    ? 'What it would change in the wiki shows here.'
+                    : 'What it would say shows here.'}
               </p>
             )}
           </section>

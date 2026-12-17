@@ -173,6 +173,9 @@ let prJobs: TriageJob[];
 let fixJobs: TriageJob[];
 let failedBuilds: number[];
 let prLooks: { bot: string; skip: number[] }[];
+let mergedJobs: TriageJob[];
+let mergedPrs: number[];
+let mergedNote: string | null;
 let openPrs: number[];
 let customNew: number[];
 let customClosed: number[];
@@ -202,27 +205,29 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
     project: () => ({ adoProject: 'Shellie', brainDir: '/brain', place }),
     listBots: async () => pages,
     tracker: () => ({
-      botCandidates: async (_p, since, exclude = [], tags) => {
-        if (lookFails) throw lookFails;
-        looks.push({ since, exclude });
-        asked.push(`new ${tags?.done}`);
-        // Each bot sees the items its own tags are not on: the fake's candidates are Triage's.
-        return (tags?.done === 'triaged' ? candidates : customNew)
-          .filter((c) => !exclude.includes(c))
-          .map(item);
-      },
-      staleBotClaims: async (_p, _since, older, tags) => {
-        staleAsked.push(older);
-        asked.push(`stale new ${tags?.claim}`);
-        return tags?.claim === 'triaging' ? stale.map(item) : [];
-      },
-      keeperCandidates: async (_p, _since, _exclude, tags) => {
-        asked.push(`closed ${tags?.done}`);
-        return customClosed.map(item);
-      },
-      staleKeeperClaims: async (_p, _since, _older, tags) => {
-        asked.push(`stale closed ${tags?.claim}`);
-        return [];
+      marks: {
+        botCandidates: async (_p, since, exclude = [], tags) => {
+          if (lookFails) throw lookFails;
+          looks.push({ since, exclude });
+          asked.push(`new ${tags?.done}`);
+          // Each bot sees the items its own tags are not on: the fake's candidates are Triage's.
+          return (tags?.done === 'triaged' ? candidates : customNew)
+            .filter((c) => !exclude.includes(c))
+            .map(item);
+        },
+        staleBotClaims: async (_p, _since, older, tags) => {
+          staleAsked.push(older);
+          asked.push(`stale new ${tags?.claim}`);
+          return tags?.claim === 'triaging' ? stale.map(item) : [];
+        },
+        keeperCandidates: async (_p, _since, _exclude, tags) => {
+          asked.push(`closed ${tags?.done}`);
+          return customClosed.map(item);
+        },
+        staleKeeperClaims: async (_p, _since, _older, tags) => {
+          asked.push(`stale closed ${tags?.claim}`);
+          return [];
+        },
       },
     }),
     modelKnown: () => true,
@@ -274,6 +279,18 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
     },
     fixLook: async () =>
       failedBuilds.map((itemId) => ({ itemId, takeOver: false })),
+    merged: async (job) => {
+      mergedJobs.push(job);
+      return { outcome: 'posted', runId: 'w' };
+    },
+    tryMerged: async (job) => {
+      mergedJobs.push({ ...job, itemId: -job.itemId });
+      return { outcome: 'tried', runId: 'wtry' };
+    },
+    mergedLook: async () => ({
+      found: mergedPrs.map((itemId) => ({ itemId, takeOver: false })),
+      ...(mergedNote ? { note: mergedNote } : {}),
+    }),
     prLook: async (o) => {
       prLooks.push({ bot: o.bot.id, skip: o.skip });
       return openPrs.map((itemId) => ({ itemId, takeOver: false }));
@@ -328,6 +345,9 @@ beforeEach(async () => {
   fixJobs = [];
   failedBuilds = [];
   prLooks = [];
+  mergedJobs = [];
+  mergedPrs = [];
+  mergedNote = null;
   openPrs = [];
   customNew = [];
   customClosed = [];
@@ -736,7 +756,8 @@ describe('the bot scheduler', () => {
     results = [() => new Promise<TriageResult>((resolve) => (done = resolve))];
     const s = start();
     const first = tick();
-    await new Promise((r) => setTimeout(r, 20));
+    // Until the run has really started: a fixed wait was too short on a loaded machine.
+    await vi.waitFor(() => expect(jobs).toHaveLength(1), 5000);
     expect(s.running()).toMatchObject({ project: 'c1', itemId: 7 });
     expect(s.status('c1').wait).toBe('running');
     await Promise.race([tick(), new Promise((r) => setTimeout(r, 20))]);
@@ -781,7 +802,8 @@ describe('the bot scheduler', () => {
     results = [() => new Promise<TriageResult>((resolve) => (done = resolve))];
     const s = start();
     const first = tick();
-    await new Promise((r) => setTimeout(r, 20));
+    // Until the run has really started: a fixed wait was too short on a loaded machine.
+    await vi.waitFor(() => expect(jobs).toHaveLength(1), 5000);
     const tried = s.tryItem('c1', 'triage', 9);
     await new Promise((r) => setTimeout(r, 20));
     expect(jobs.map((j) => j.itemId)).toEqual([7]);
@@ -808,7 +830,8 @@ describe('the bot scheduler', () => {
     results = [() => new Promise<TriageResult>((resolve) => (done = resolve))];
     const s = start();
     const first = tick();
-    await new Promise((r) => setTimeout(r, 20));
+    // Until the run has really started: a fixed wait was too short on a loaded machine.
+    await vi.waitFor(() => expect(jobs).toHaveLength(1), 5000);
     let asked = false;
     let end!: () => void;
     const ask = s.alone('c1', new AbortController(), () => {
@@ -819,8 +842,7 @@ describe('the bot scheduler', () => {
     expect(asked).toBe(false);
     done({ outcome: 'posted', runId: 'r' });
     await first;
-    await new Promise((r) => setTimeout(r, 20));
-    expect(asked).toBe(true);
+    await vi.waitFor(() => expect(asked).toBe(true), 5000);
     // An ask is nobody's item: nothing shows as running, and no run starts beside it.
     expect(s.running()).toBeNull();
     expect(s.busy()).toBe(true);
@@ -830,8 +852,7 @@ describe('the bot scheduler', () => {
     expect(jobs.map((j) => j.itemId)).toEqual([7]);
     end();
     expect(await ask).toBe('said');
-    await new Promise((r) => setTimeout(r, 0));
-    expect(s.busy()).toBe(false);
+    await vi.waitFor(() => expect(s.busy()).toBe(false), 5000);
   });
   it('an ask or a try that waited through a quit starts nothing', async () => {
     candidates = [7];
@@ -855,15 +876,18 @@ describe('the bot scheduler', () => {
   it('sleep stops an ask as it stops a run', async () => {
     const s = start();
     const abort = new AbortController();
+    let asking = false;
     const ask = s.alone(
       'c1',
       abort,
       () =>
-        new Promise<string>((resolve) =>
-          abort.signal.addEventListener('abort', () => resolve('stopped')),
-        ),
+        new Promise<string>((resolve) => {
+          asking = true;
+          abort.signal.addEventListener('abort', () => resolve('stopped'));
+        }),
     );
-    await new Promise((r) => setTimeout(r, 10));
+    // Until the ask has really started: a sleep before it would abort nothing it listens for.
+    await vi.waitFor(() => expect(asking).toBe(true), 5000);
     s.suspend();
     expect(await ask).toBe('stopped');
   });
@@ -1087,6 +1111,41 @@ describe('the bot scheduler', () => {
     expect(prJobs).toEqual([]);
     await s.tryItem('c1', 'ci-fixer', buildKey(40));
     expect(fixJobs.at(-1)).toMatchObject({ itemId: -buildKey(40) });
+  });
+
+  it('a bot that starts on a merged pull request looks for those, and its run and try are its own', async () => {
+    const wikiKeeper: BotPage = {
+      id: 'wiki-keeper',
+      name: 'Wiki keeper',
+      kind: 'custom',
+      since: '2026-12-02T00:00:00.000Z',
+      job: 'Keep the wiki true.',
+      blocks: {
+        starts: 'merged-pull-request',
+        reads: ['pull-requests', 'wiki'],
+        writes: ['wiki'],
+        tags: [],
+        creature: 'crab',
+      },
+    };
+    pages = [{ ok: true, bot: wikiKeeper }];
+    settings.c1 = on({ accepted: { 'wiki-keeper': botGrant(wikiKeeper) } });
+    mergedPrs = [prKey(8)];
+    const s = start();
+    await tick();
+    // Neither work items nor open pull requests are looked for under its name.
+    expect(asked).toEqual([]);
+    expect(prLooks).toEqual([]);
+    mergedPrs = [];
+    now += TICK_MS;
+    await tick();
+    expect(mergedJobs.map((j) => [j.bot.id, j.itemId])).toEqual([
+      ['wiki-keeper', prKey(8)],
+    ]);
+    expect(prJobs).toEqual([]);
+    expect(customJobs).toEqual([]);
+    await s.tryItem('c1', 'wiki-keeper', prKey(4));
+    expect(mergedJobs.at(-1)).toMatchObject({ itemId: -prKey(4) });
   });
 
   it('one bot whose look fails waits with its reason; the others carry on and nothing is counted', async () => {

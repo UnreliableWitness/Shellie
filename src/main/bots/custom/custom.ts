@@ -14,9 +14,9 @@ import {
   tagOps,
   type TagOps,
 } from '../../../shared/botTags';
-import type { WorkItemDetails } from '../../../shared/types';
+import type { ItemDetails } from '../../../shared/tracker';
 import type { BotItem, ItemPullRequest } from '../../services/AdoClient';
-import type { Tracker } from '../../trackers/Tracker';
+import type { ItemsPart } from '../../trackers/Tracker';
 import type { RunFolder } from '../prepare';
 import {
   ItemFailure,
@@ -38,10 +38,12 @@ import { checkCustomReport, isCustomReport } from './report';
  * to say still marks the item as checked, so no computer looks at it again.
  */
 export type CustomDeps = Omit<TriageDeps, 'tracker' | 'prepare'> & {
-  tracker: TriageDeps['tracker'] & Pick<Tracker, 'itemPullRequests'>;
+  tracker: TriageDeps['tracker'] & {
+    items: Pick<ItemsPart, 'pullRequests'>;
+  };
   /** The run folder, holding what the bot may read and no more. */
   prepare: (o: {
-    item: WorkItemDetails;
+    item: ItemDetails;
     itemId: number;
     recent: BotItem[];
     reads: readonly BotRead[];
@@ -71,9 +73,12 @@ async function existingComment(
   name: string,
 ): Promise<string | null> {
   // Strict: a read that failed must never pass for "no comment yet".
-  const comments = await d.tracker.itemComments(o.adoProject, o.itemId, {
-    strict: true,
-  });
+  const comments = await d.tracker.items.comments(
+    { place: o.adoProject, id: o.itemId },
+    {
+      strict: true,
+    },
+  );
   return (
     [...comments].reverse().find((c) => isCustomComment(c.text, name))?.text ??
     null
@@ -96,17 +101,17 @@ function customPath(
   const { blocks } = bot;
   const at = (item: BotItem) => ({ adoProject, itemId: item.id });
   return {
-    find: (o) => d.tracker.itemForBot(o.adoProject, o.itemId),
+    find: (o) => d.tracker.items.forBot(o.adoProject, o.itemId),
     gone: 'The work item is gone',
     lock: itemLock(d, adoProject, ops),
     about: (item) => ({ title: item.title }),
     async prepare(item, job) {
       const [details, recent, prs] = await Promise.all([
-        d.tracker.itemDetails(item.id),
-        d.tracker.recentItems(adoProject, RECENT_ITEMS),
+        d.tracker.items.details({ place: adoProject, id: item.id }),
+        d.tracker.items.recent(adoProject, RECENT_ITEMS),
         blocks.reads.includes('pull-requests')
-          ? d.tracker
-              .itemPullRequests(adoProject, item.id)
+          ? d.tracker.items
+              .pullRequests(adoProject, item.id)
               .then((all) => all.filter((p) => p.merged))
           : [],
       ]);
@@ -129,6 +134,7 @@ function customPath(
         out: folder.out,
         repos: folder.repos,
         prs: folder.prs,
+        brain: folder.brain,
       }),
     isReport: isCustomReport,
     async decide(written, folder, item, job) {
@@ -177,7 +183,10 @@ function customPath(
           ? null
           : await existingComment(d, at(item), bot.name);
       if (made.comment !== null && there === null) {
-        await d.tracker.addItemComment(adoProject, item.id, made.comment);
+        await d.tracker.items.addComment(
+          { place: adoProject, id: item.id },
+          made.comment,
+        );
         wrote();
       }
       // The tags are this run's own: a comment that is there says nothing Shellie acts on, whoever signed it.

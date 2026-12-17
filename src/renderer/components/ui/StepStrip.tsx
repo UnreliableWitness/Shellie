@@ -1,5 +1,5 @@
 const STEPS = [
-  { key: 'agents', label: 'Agents' },
+  { key: 'agents', label: 'This computer' },
   { key: 'connect', label: 'Connect' },
   { key: 'repository', label: 'Repository' },
   { key: 'brain', label: 'Brain' },

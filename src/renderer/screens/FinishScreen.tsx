@@ -30,7 +30,6 @@ import { useEstimateHours } from '../hooks/useEstimateHours';
 import { useTaskTime } from '../hooks/useTaskTime';
 import { PageHeader } from '../components/ui';
 import { useEscape } from '../hooks/useEscape';
-import type { ReviewSummary } from '../../shared/review';
 import { useStore, useTaskConnectionId } from '../store';
 import {
   readPrChoice,
@@ -324,21 +323,6 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
   const repos = useStore((s) => s.repos);
   const connections = useStore((s) => s.connections);
   const [checks, setChecks] = useState<FinishChecks | null>(null);
-  const [review, setReview] = useState<ReviewSummary | null>(null);
-  // A review that cannot be read is said, so missing comments are not taken for none.
-  const [reviewFailed, setReviewFailed] = useState(false);
-  const [reviewTry, setReviewTry] = useState(0);
-  useEffect(() => {
-    let live = true;
-    setReviewFailed(false);
-    void api()
-      .invoke('review:summary', taskId)
-      .then((r) => live && setReview(r))
-      .catch(() => live && setReviewFailed(true));
-    return () => {
-      live = false;
-    };
-  }, [taskId, reviewTry]);
   const [closeTerminals, setCloseTerminals] = useState(true);
   const [removeWorktree, setRemoveWorktree] = useState(true);
   const [deleteBranch, setDeleteBranch] = useState(true);
@@ -389,7 +373,13 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
   // The work item's connection is the task's own; the home repo may have none or have been dropped.
   const connectionId = useTaskConnectionId(task ?? null);
   const workItemId = task?.workItem?.id ?? null;
-  const estimateHours = useEstimateHours(connectionId, workItemId, time, ready);
+  const estimateHours = useEstimateHours(
+    connectionId,
+    workItemId,
+    time,
+    ready,
+    task?.workItem?.project ?? null,
+  );
   // The starting value is fixed when the time first loads: a later refetch updates the marks, never the booking.
   const frozenTime = useRef<number | undefined>(undefined);
   const [chosenTime, setChosenTime] = useState<number | null | undefined>();
@@ -845,48 +835,6 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
 
         <div className="finish-section">
           <h2>Safety checks</h2>
-          {reviewFailed && (
-            <Check
-              tone="warn"
-              glyph={G.WARN}
-              actions={
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => setReviewTry((n) => n + 1)}
-                >
-                  Try again
-                </button>
-              }
-            >
-              Your review notes could not be read, so unresolved comments may be
-              missing here.
-            </Check>
-          )}
-          {review && (review.notViewed > 0 || review.unresolved > 0) && (
-            <Check
-              tone="info"
-              glyph={G.INFO}
-              actions={
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => useStore.getState().openChanges(taskId)}
-                >
-                  Review changes
-                </button>
-              }
-            >
-              {[
-                review.notViewed > 0 &&
-                  `${plural(review.notViewed, 'file')} not viewed`,
-                review.unresolved > 0 &&
-                  `${plural(review.unresolved, 'comment')} unresolved`,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </Check>
-          )}
           {!checks && !checksFailed && (
             <div className="muted">Checking{ELLIPSIS}</div>
           )}
