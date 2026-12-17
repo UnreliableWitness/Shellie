@@ -35,3 +35,4 @@ Nothing ran for real: the verifier is still in `shadow`. The signature fields we
 - A person's commit followed by their own Update branch click before the next poll is not seen by the poller: the head is then GitHub's signed merge. The timer then runs, with a dated comment.
 - Every carry step now costs one compare call. A carry is rare (once per update), so this is small.
 - Reading the first shadow verdicts is still open before `live`.
+- A person's conflict resolution made in GitHub's web editor is a merge of `main` that GitHub signs. The review carries over it, so the resolution is not reviewed, and it does not count as a person's commit. Only someone with push access can do this. The verification does not carry over it.
