@@ -1,4 +1,11 @@
-import { mkdir, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -100,6 +107,24 @@ describe('listing', () => {
     ]);
   });
 
+  it('lists an install folder that is a link (a cloud folder on Windows reads as one), and leaves hidden ones out', async () => {
+    const real = path.join(dir, 'elsewhere', 'bert-333333');
+    await mkdir(real, { recursive: true });
+    await writeFile(path.join(real, '000001-eeeeeeeeeeee.bundle'), 'x');
+    await mkdir(path.join(dir, 'Shellie'), { recursive: true });
+    // a junction on Windows needs no rights a test lacks; a link to a folder elsewhere
+    await symlink(
+      real,
+      path.join(dir, 'Shellie', 'bert-333333'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+    await touch('.hidden-444444', '000001-ffffffffffff.bundle');
+    await touch('stray.bundle');
+    expect((await listChangeFiles(dir)).map((f) => f.rel)).toEqual([
+      'bert-333333/000001-eeeeeeeeeeee.bundle',
+    ]);
+  });
+
   it('rejects when the Shellie folder is missing', async () => {
     await expect(listChangeFiles(dir)).rejects.toThrow();
   });
@@ -128,6 +153,20 @@ describe('marker', () => {
     );
     await expect(readMarker(dir)).rejects.toBeInstanceOf(NewerFormatError);
   });
+
+  it.each([['2'], [0], [null]])(
+    'throws a plain error for an odd format %j',
+    async (format) => {
+      await mkdir(path.join(dir, 'Shellie'));
+      await writeFile(
+        path.join(dir, 'Shellie', 'brain.json'),
+        JSON.stringify({ ...info, format }),
+      );
+      const e = await readMarker(dir).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(Error);
+      expect(e).not.toBeInstanceOf(NewerFormatError);
+    },
+  );
 
   it('throws a plain error for broken or wrong-shaped JSON', async () => {
     await mkdir(path.join(dir, 'Shellie'));

@@ -118,13 +118,28 @@ export async function writeMarker(
   await writeJsonAtomic(markerPath(folder), info);
 }
 
+/** Whether `p` leads to a folder; false for a link to nowhere. Any other trouble rejects, so it never reads as empty. */
+async function isFolder(p: string): Promise<boolean> {
+  try {
+    return (await fs.stat(p)).isDirectory();
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw e;
+  }
+}
+
 /** Every change file in every install folder, by folder then number. Rejects when `Shellie/` is missing. */
 export async function listChangeFiles(folder: string): Promise<ChangeFile[]> {
   const root = path.join(folder, CHANGES_DIR);
-  const dirs = (await fs.readdir(root, { withFileTypes: true }))
-    .filter((d) => d.isDirectory())
-    .map((d) => d.name)
-    .sort();
+  const dirs: string[] = [];
+  for (const d of await fs.readdir(root, { withFileTypes: true })) {
+    // a name starting with '.' is never an install's (OneDrive's and the system's own)
+    if (d.name.startsWith('.') || d.isFile()) continue;
+    // a folder OneDrive keeps in the cloud is a reparse point, which reads as a link: ask what it points at
+    if (d.isDirectory() || (await isFolder(path.join(root, d.name))))
+      dirs.push(d.name);
+  }
+  dirs.sort();
   const out: ChangeFile[] = [];
   for (const installDir of dirs) {
     const entries = await fs.readdir(path.join(root, installDir), {
