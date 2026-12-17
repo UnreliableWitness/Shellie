@@ -1,6 +1,6 @@
 # A shared brain in a Teams channel folder
 
-Date: 2026-12-17. Status: design, awaiting the owner's approval.
+Date: 2026-12-17. Status: approved by the owner on 2026-12-17.
 
 Builds on `2026-11-13-shared-brains-design.md` (called "the shared-brains spec" below), which stays in force for
 everything this document does not change. Points marked **(call)** were decided by Claude, not by the owner.
