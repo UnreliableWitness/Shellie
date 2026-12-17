@@ -14,7 +14,9 @@ A colleague whose team already has a brain could only create a new one on first 
 
 ## Verified
 
-Tests only: `BrainNewScreen.test.tsx` (opens on the join form, create form offers joining, team brain card above the form, opens on the given project, Back from the join screen returns to Get started with the store's real `go` and `back`), `BrainJoinScreen.test.tsx` (from setup), the Home band's offer in `GetStartedScreen.test.tsx`, `JoinCard.test.tsx`, the hook's tests. Not yet seen in the running app.
+Tests: `BrainNewScreen.test.tsx` (opens on the join form, create form offers joining, team brain card above the form, opens on the given project, Back from the join screen returns to Get started with the store's real `go` and `back`), `BrainJoinScreen.test.tsx` (from setup), the Home band's offer in `GetStartedScreen.test.tsx`, `JoinCard.test.tsx`, the hook's tests.
+
+Seen in the running dev app on macOS, dark theme, at 960 × 600 and 1400 × 900 (Get started), with two made-up projects and a stand-in for the search: the card and the page with and without a team brain, the Home band, and Back on the join screen. Not run for real: a brain found in a real Azure DevOps project, a join carried through from setup, Windows.
 
 ## Known gap
 
