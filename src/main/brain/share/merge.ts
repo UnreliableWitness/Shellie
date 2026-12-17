@@ -9,8 +9,8 @@ import { BrainStateSchema, type BrainBook } from '../../../shared/brain';
 import { isAzureFile } from '../../../shared/brainAzure';
 import { OntologyRecordSchema } from '../../../shared/brainOntology';
 import { MembersSchema, SharedFactsSchema } from '../../../shared/brainShare';
-import type { GitClient } from '../../services/GitClient';
 import {
+  DREAM_PREFIX,
   isOntologyApply,
   isPersonFree,
   MERGE_MESSAGE,
@@ -25,10 +25,10 @@ import { hasOwnModule } from '../ontology/modules';
 import { mergeRecord, RECORD_FILE, writeRecord } from '../ontology/proposal';
 import { pathExists } from '../../fsRetry';
 import { absPath } from '../paths';
-import { REDACTED } from '../scrub';
+import { REDACTED, redactValues } from '../scrub';
 import { mergeTidy, TIDY_FILE, type TidyFile } from '../tidy';
 import { renderSource, sha256, slugify, sourceFileName } from '../sourceFile';
-import { isAncestor, isRecord } from './gitUtil';
+import { isAncestor, isRecord, parseJsonOrNull, type GitRun } from './gitUtil';
 import {
   mergeBook,
   mergeConflicts,
@@ -62,12 +62,15 @@ const jsonText = (v: unknown) => `${JSON.stringify(v, null, 2)}\n`;
  * Merges `ref` (the server's branch, fetched) into the brain at `dir`. Runs inside the caller's `withBrainGit`.
  * Every conflicted path is resolved by rule and the merge is committed as `Brain: merge from colleagues`; a merge
  * with nothing local fast-forwards. Throws only when git fails for another reason, after `git merge --abort`.
+ * With `recordLosses` the message also names each job commit of ours whose page lost, one sorted line per page
+ * (`Lost: <commit> <path>`), so any machine reading the history knows what to run again.
  */
 export async function mergeServer(
-  git: GitClient,
+  git: GitRun,
   dir: string,
   ref: string,
   now: Date = new Date(),
+  o: { recordLosses?: boolean } = {},
 ): Promise<MergeResult> {
   const nothing: MergeResult = { merged: false, rerun: [], notes: [] };
   const theirsId = (
@@ -87,11 +90,26 @@ export async function mergeServer(
         // A conflict is ours to resolve; any other failure is not.
         if (!(await unmerged(git, dir)).size) throw e;
       });
-    const r = await resolveConflicts(git, dir, base, theirsId, now);
+    const { lost, ...r } = await resolveConflicts(
+      git,
+      dir,
+      base,
+      theirsId,
+      now,
+      o.recordLosses ?? false,
+    );
     // Shellie owns index.md: rebuilt from the merged pages, whichever side it came from.
     if (await rebuildIndex(dir, 'Brain'))
       await git.run(dir, ['add', '--', 'index.md']);
-    await git.run(dir, ['commit', '-q', '--no-verify', '-m', MERGE_MESSAGE]);
+    // Sorted by code unit, not by language, so every machine writes the same message.
+    const lines = [
+      ...new Set(lost.map((l) => `Lost: ${l.commit} ${l.path}`)),
+    ].sort();
+    const message =
+      o.recordLosses && lines.length
+        ? `${MERGE_MESSAGE}\n\n${lines.join('\n')}`
+        : MERGE_MESSAGE;
+    await git.run(dir, ['commit', '-q', '--no-verify', '-m', message]);
     return { merged: true, ...r };
   } catch (e) {
     await git.run(dir, ['merge', '--abort']).catch(() => undefined);
@@ -101,7 +119,7 @@ export async function mergeServer(
 
 /** Each conflicted path with the index stages it has (1 base, 2 ours, 3 theirs). */
 async function unmerged(
-  git: GitClient,
+  git: GitRun,
   dir: string,
 ): Promise<Map<string, Set<number>>> {
   const out = new Map<string, Set<number>>();
@@ -120,7 +138,7 @@ async function unmerged(
 type JsonSides = { base: unknown; ours: unknown; theirs: unknown };
 type JsonRule = (
   s: JsonSides,
-  git: GitClient,
+  git: GitRun,
   dir: string,
 ) => unknown | Promise<unknown>;
 
@@ -206,12 +224,22 @@ const JSON_RULES: Record<string, JsonRule> = {
     ),
 };
 
+/** A job commit of ours whose page the other side's text replaced. */
+type Loss = { commit: string; path: string };
+
 /** Resolves one conflicted path; the context the rules share. */
 type Conflict = {
-  git: GitClient;
+  git: GitRun;
   dir: string;
   /** The merge base. */
   base: string;
+  /** The other side's commit (the server, or the line so far). */
+  theirs: string;
+  /**
+   * The merge records its losses (the folder's line): our commits are those the other side lacks, a lost dream
+   * change is kept as a note, and what the other side loses to a scrub of ours is recorded too.
+   */
+  record: boolean;
   now: Date;
   stages: Set<number>;
   stage: (n: 1 | 2 | 3) => Promise<string | null>;
@@ -220,6 +248,8 @@ type Conflict = {
   skillsWinner: () => Promise<'ours' | 'theirs'>;
   rerun: JobRef[];
   notes: string[];
+  /** Each job commit of ours whose page lost, with the page. */
+  lost: Loss[];
   /** Pages whose ontology tags of ours lost a clash: offered to `/ontology apply` again. */
   retag: string[];
 };
@@ -248,17 +278,19 @@ const PATH_RULES: [
 ];
 
 async function resolveConflicts(
-  git: GitClient,
+  git: GitRun,
   dir: string,
   base: string,
   theirsId: string,
   now: Date,
-): Promise<{ rerun: JobRef[]; notes: string[] }> {
+  record: boolean,
+): Promise<{ rerun: JobRef[]; notes: string[]; lost: Loss[] }> {
   const rerun: JobRef[] = [];
   const notes: string[] = [];
+  const lost: Loss[] = [];
   const retag: string[] = [];
   const conflicted = await unmerged(git, dir);
-  if (!conflicted.size) return { rerun, notes };
+  if (!conflicted.size) return { rerun, notes, lost };
 
   let skillsSide: 'ours' | 'theirs' | null = null;
   const skillsWinner = async () => {
@@ -268,7 +300,9 @@ async function resolveConflicts(
         .run(dir, ['show', `${rev}:brain/shared.json`])
         .catch(() => null);
       if (text === null) return 0;
-      const r = SharedFactsSchema.safeParse(JSON.parse(text));
+      // the git way throws on a file that is not JSON; the folder's line cannot stop there, so it counts as 0
+      const value = record ? parseJsonOrNull(text) : JSON.parse(text);
+      const r = SharedFactsSchema.safeParse(value);
       return r.success ? r.data.templatesVersion : 0;
     };
     skillsSide =
@@ -282,6 +316,8 @@ async function resolveConflicts(
       git,
       dir,
       base,
+      theirs: theirsId,
+      record,
       now,
       stages,
       stage: (n) =>
@@ -303,6 +339,7 @@ async function resolveConflicts(
       skillsWinner,
       rerun,
       notes,
+      lost,
       retag,
     };
     const json = JSON_RULES[p];
@@ -310,11 +347,25 @@ async function resolveConflicts(
       const [ours, theirs] = await Promise.all([c.stage(2), c.stage(3)]);
       await c.put(mergeLog(ours ?? '', theirs ?? ''));
     } else if (json) {
-      // Both sides parsed (a side that is not JSON throws); a side missing takes the side that has it.
+      // Both sides parsed (on the git way a side that is not JSON throws; the folder's line lets it lose, as one
+      // bad file would stop every laptop); a side missing takes the side that has it.
       const [b, o, t] = await Promise.all([c.stage(1), c.stage(2), c.stage(3)]);
       const parse = (x: string | null): unknown =>
         x === null ? null : JSON.parse(x);
-      const s = { base: parse(b), ours: parse(o), theirs: parse(t) };
+      // After merges crosswise git's base is one it merged itself, conflict markers and all: then there is none.
+      const base = (() => {
+        try {
+          return parse(b);
+        } catch {
+          return null;
+        }
+      })();
+      const lost = record ? await unreadable(json, o, t, git, dir) : null;
+      if (lost) {
+        await c.take(lost === 'ours' ? 'theirs' : 'ours');
+        continue;
+      }
+      const s = { base, ours: parse(o), theirs: parse(t) };
       if (s.ours === null || s.theirs === null)
         await c.take(s.theirs === null ? 'ours' : 'theirs');
       else await c.put(jsonText(await json(s, git, dir)));
@@ -327,7 +378,34 @@ async function resolveConflicts(
     }
   }
   if (retag.length) await offerAgain(git, dir, retag);
-  return { rerun, notes };
+  return { rerun, notes, lost };
+}
+
+/**
+ * For the folder's line: the side of a brain JSON file that loses because it cannot be read (not JSON, or its rule
+ * throws on it against itself), or null when both can. Both unreadable: ours loses. Only the two texts decide, so
+ * every laptop picks the same side. The losing side loses only that file's bookkeeping: its pages are in the merge,
+ * and a job whose state it recorded finds its page there. A missing side is readable (the rules handle it).
+ */
+async function unreadable(
+  rule: JsonRule,
+  ours: string | null,
+  theirs: string | null,
+  git: GitRun,
+  dir: string,
+): Promise<'ours' | 'theirs' | null> {
+  const readable = async (text: string | null) => {
+    if (text === null) return true;
+    try {
+      const v: unknown = JSON.parse(text);
+      if (v !== null) await rule({ base: null, ours: v, theirs: v }, git, dir);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (!(await readable(ours))) return 'ours';
+  return (await readable(theirs)) ? null : 'theirs';
 }
 
 /**
@@ -335,7 +413,7 @@ async function resolveConflicts(
  * going, so the keeper's Shellie tags them again on the merged page. Staged with the merge. Runs on the merged
  * record; a record that cannot be read, or a brain with no module of its own, is left alone.
  */
-async function offerAgain(git: GitClient, dir: string, pages: string[]) {
+async function offerAgain(git: GitRun, dir: string, pages: string[]) {
   if (!(await hasOwnModule(dir))) return;
   let raw: unknown;
   try {
@@ -367,17 +445,7 @@ function isOwnModule(p: string): boolean {
  */
 async function resolveOwnModule(p: string, c: Conflict): Promise<void> {
   const ours = await c.stage(2);
-  const subjects = (
-    await c.git.run(c.dir, [
-      ...RAW,
-      'log',
-      '--no-merges',
-      `${c.base}..HEAD`,
-      '--format=%s',
-      '--',
-      p,
-    ])
-  ).split('\n');
+  const subjects = (await commitsOn(c, ourRange(c), p)).map((x) => x.subject);
   await c.take('theirs');
   if (ours !== null && subjects.includes(ONTOLOGY_EDITED_MESSAGE))
     c.notes.push(await writeLocalNote(c.git, c.dir, p, ours, c.now));
@@ -391,51 +459,113 @@ async function resolveOwnModule(p: string, c: Conflict): Promise<void> {
 async function resolvePage(p: string, c: Conflict): Promise<void> {
   const { git, dir } = c;
   const ours = await c.stage(2);
-  const log = (
-    await git.run(dir, [
-      ...RAW,
-      'log',
-      '--no-merges',
-      `${c.base}..HEAD`,
-      '--format=%H %s',
-      '--',
-      p,
-    ])
-  )
-    .split('\n')
-    .filter(Boolean)
-    .map((l) => ({
-      id: l.slice(0, l.indexOf(' ')),
-      subject: l.slice(l.indexOf(' ') + 1),
-    }));
+  const log = await commitsOn(c, ourRange(c), p);
   // A scrub took a value out here: a server page that still holds it would bring it back, so ours stays.
   const scrubs = log.filter((x) => x.subject === SCRUB_MESSAGE);
   const theirs = scrubs.length ? await c.stage(3) : null;
+  // The folder's line looks for each value too, not only the span of a line that held several (the git way still
+  // does only that: a page holding one of them can win there).
+  const values =
+    theirs === null
+      ? { each: [], spans: [] }
+      : await scrubbedValues(
+          git,
+          dir,
+          scrubs.map((x) => x.id),
+          p,
+          c.record,
+        );
   if (
     theirs !== null &&
-    (
-      await scrubbedValues(
-        git,
-        dir,
-        scrubs.map((x) => x.id),
-        p,
-      )
-    ).some((v) => theirs.includes(v))
+    [...values.each, ...values.spans].some((v) => theirs.includes(v))
   ) {
     await c.take('ours');
+    if (c.record) await recordTheirLoss(p, c, theirs, values);
     return;
   }
   await c.take('theirs');
   // Our tags of this page lost: it is offered again (an ontology commit is person-free, so no note is made).
   if (log.some((x) => isOntologyApply(x.subject))) c.retag.push(p);
   let outsideEdit = false;
-  for (const { subject } of log) {
+  for (const { id, subject } of log) {
     const job = parseJobSubject(subject);
-    if (!job) outsideEdit ||= !isPersonFree(subject);
-    else if (!c.rerun.some((r) => sameJob(r, job))) c.rerun.push(job);
+    if (!job) outsideEdit ||= keepsText(c, subject);
+    else {
+      c.lost.push({ commit: id, path: p });
+      if (!c.rerun.some((r) => sameJob(r, job))) c.rerun.push(job);
+    }
   }
   if (outsideEdit && ours !== null)
     c.notes.push(await writeLocalNote(git, dir, p, ours, c.now));
+}
+
+/**
+ * Our commits on a page: from the merge base, or, when losses are recorded, every one the other side lacks. With
+ * criss-cross merges the one base git picks leaves commits both sides have in `base..HEAD`, which lost nothing.
+ */
+const ourRange = (c: Conflict): string[] =>
+  c.record ? ['HEAD', '--not', c.theirs] : [`${c.base}..HEAD`];
+
+/** The commits of `range` that changed `p`, merges left out, newest first. */
+async function commitsOn(
+  c: Conflict,
+  range: string[],
+  p: string,
+): Promise<{ id: string; subject: string }[]> {
+  const out = await c.git.run(c.dir, [
+    ...RAW,
+    'log',
+    '--no-merges',
+    '--format=%H %s',
+    ...range,
+    '--',
+    p,
+  ]);
+  return out
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => ({
+      id: l.slice(0, l.indexOf(' ')),
+      subject: l.slice(l.indexOf(' ') + 1),
+    }));
+}
+
+/**
+ * Whether a commit that is no job's holds text that must be kept as a note when it loses: an outside edit, and when
+ * losses are recorded also a dream's change, which no job can make again.
+ */
+const keepsText = (c: Conflict, subject: string): boolean =>
+  !isPersonFree(subject) || (c.record && subject.startsWith(DREAM_PREFIX));
+
+/**
+ * Our scrub kept our page, so the other side's changes to it are lost: its job commits are named, its tags offered
+ * again, and an outside edit's text kept as a note with every scrubbed value taken out as the scrub takes it out.
+ */
+async function recordTheirLoss(
+  p: string,
+  c: Conflict,
+  theirs: string,
+  values: Scrubbed,
+): Promise<void> {
+  const log = await commitsOn(c, [c.theirs, '--not', 'HEAD'], p);
+  if (log.some((x) => isOntologyApply(x.subject))) c.retag.push(p);
+  let text = false;
+  for (const { id, subject } of log) {
+    if (parseJobSubject(subject)) c.lost.push({ commit: id, path: p });
+    else text ||= keepsText(c, subject);
+  }
+  if (text)
+    c.notes.push(
+      await writeLocalNote(
+        c.git,
+        c.dir,
+        p,
+        // each value first, so the words between two of them stay; then any span still there
+        redactValues(redactValues(theirs, values.each), values.spans),
+        c.now,
+        'theirs',
+      ),
+    );
 }
 
 const sameJob = (a: JobRef, b: JobRef) =>
@@ -446,7 +576,7 @@ const sameJob = (a: JobRef, b: JobRef) =>
  * the first free `-local-<n>`).
  */
 async function keepBothSources(
-  git: GitClient,
+  git: GitRun,
   dir: string,
   p: string,
   stages: Set<number>,
@@ -472,16 +602,55 @@ async function keepBothSources(
 }
 
 /**
+ * Each value a scrub took out of one line: the new line split on REDACTED, its pieces found in order in the old line,
+ * every gap between them a value (`a S b S c` → `a R b R c` gives `S` twice, where the span between the common start
+ * and end gives `S b S`). Null when the pieces cannot be lined up that way, or a gap is under six characters.
+ */
+function gapsBetween(old: string, next: string): string[] | null {
+  const pieces = next.split(REDACTED);
+  if (pieces.length < 2) return null;
+  const first = pieces[0];
+  const last = pieces[pieces.length - 1];
+  if (!old.startsWith(first)) return null;
+  const end = old.length - last.length;
+  if (end < first.length || !old.endsWith(last)) return null;
+  const gaps: string[] = [];
+  let at = first.length;
+  for (const piece of pieces.slice(1, -1)) {
+    // two markers side by side cannot be told apart
+    if (!piece) return null;
+    // a gap is never empty: look from one character on
+    const i = old.indexOf(piece, at + 1);
+    if (i < 0 || i + piece.length > end) return null;
+    gaps.push(old.slice(at, i));
+    at = i + piece.length;
+  }
+  if (end <= at) return null;
+  gaps.push(old.slice(at, end));
+  // a value is six characters at least: a shorter gap means a piece also stood inside a value, so the cut is wrong
+  return gaps.every((g) => g.trim().length >= 6) ? gaps : null;
+}
+
+/**
+ * What scrubs took out of a page: `spans`, per changed line the part between the common start and end; `each`, the
+ * values of a line that held several.
+ */
+type Scrubbed = { each: string[]; spans: string[] };
+
+/**
  * The values `Brain: scrub` commits took out of `p`: per changed line, the part of the old line its REDACTED
  * replaced (the whole old line when the two cannot be lined up). Six characters at least, as the scrub asks.
+ * `exact` adds each value of a line that held several (`gapsBetween`): the span alone can be longer than any one
+ * value, so a page or a note holding one of them would not be found. Never an empty or blank value.
  */
 async function scrubbedValues(
-  git: GitClient,
+  git: GitRun,
   dir: string,
   commits: string[],
   p: string,
-): Promise<string[]> {
-  const values: string[] = [];
+  exact = false,
+): Promise<Scrubbed> {
+  const values: Scrubbed = { each: [], spans: [] };
   for (const c of commits) {
     const diff = await git.run(dir, [
       ...RAW,
@@ -512,8 +681,10 @@ async function scrubbedValues(
           )
             end++;
           v = r.slice(start, r.length - end);
+          // beside the span, which is always kept: the gaps may be cut wrong
+          if (exact) values.each.push(...(gapsBetween(r, a) ?? []));
         }
-        if (v.trim().length >= 6) values.push(v.trim());
+        if (v.trim().length >= 6) values.spans.push(v.trim());
       });
       removed = [];
       added = [];
@@ -533,13 +704,17 @@ async function scrubbedValues(
   return values;
 }
 
-/** Our text of a page or read the server's version replaced, as a note source a capture folds back in. */
+/**
+ * Our text of a page or read the server's version replaced, as a note source a capture folds back in; or, `theirs`,
+ * the other side's text a scrub of ours dropped, with the scrubbed values already masked by the caller.
+ */
 async function writeLocalNote(
-  git: GitClient,
+  git: GitRun,
   dir: string,
   page: string,
   text: string,
   now: Date,
+  whose: 'ours' | 'theirs' = 'ours',
 ): Promise<string> {
   const notesDir = absPath(dir, 'sources/notes');
   await fs.mkdir(notesDir, { recursive: true });
@@ -547,7 +722,8 @@ async function writeLocalNote(
   const slug = slugify(path.posix.basename(page)) || 'page';
   const name = sourceFileName(now, `${slug}-local`, taken);
   const rel = `sources/notes/${name}`;
-  const title = `Local edit of ${page}`;
+  const title =
+    whose === 'ours' ? `Local edit of ${page}` : `Dropped edit of ${page}`;
   await fs.writeFile(
     absPath(dir, rel),
     renderSource(
@@ -557,7 +733,10 @@ async function writeLocalNote(
         ingested_at: now.toISOString(),
         content_type: 'note',
         sha256: sha256(text),
-        note: `My edit to ${page} clashed with a colleague's change to it, and theirs was kept. Fold what this edit adds into the wiki.`,
+        note:
+          whose === 'ours'
+            ? `My edit to ${page} clashed with a colleague's change to it, and theirs was kept. Fold what this edit adds into the wiki.`
+            : `A colleague's change to ${page} was dropped because it still held a value that was taken out of the brain. This is their text with that value masked. Fold what it adds into the wiki.`,
       },
       text.trimEnd() + '\n',
     ),
