@@ -200,8 +200,7 @@ export class HomeService {
     const tracker = this.d.tracker(c.id);
     const call: Call = (run) =>
       this.d.withConnection ? this.d.withConnection(c.id, run) : run();
-    if (c.provider === 'github')
-      return this.fetchGithub(c, prev, tracker, call);
+    if (c.provider === 'github') return this.fetchGithub(c, tracker, call);
     // Teams load alongside me but pass through `call` only once me succeeded, so a failing me
     // still fails the connection alone and the status updates keep their order.
     const meCall = call(() => tracker.repos.myId());
@@ -251,25 +250,16 @@ export class HomeService {
 
   /**
    * A GitHub project: the board's current sprint and my items in it. GitHub has no teams, and Home's pull request
-   * lists are Azure DevOps reads, so they stay empty; a failing board read only sets the sprints error.
+   * lists are Azure DevOps reads, so they stay empty. The board read is the connection's only read, so its failure
+   * fails the connection (a refused token, an unreadable one, unreachable), and an earlier card shows as stale.
    */
   private async fetchGithub(
     c: Connection,
-    prev: HomeConnection | null,
     tracker: HomeTracker,
     call: Call,
   ): Promise<HomeConnection> {
     const part = tracker.sprints;
-    let sprints: HomeSprint[] | null = [];
-    let sprintsError: string | null = null;
-    if (part)
-      try {
-        const current = await call(() => part.current(c.project));
-        sprints = current ? await this.sprints(c, part, call, [current]) : [];
-      } catch (e) {
-        sprints = null;
-        sprintsError = errorMessage(e);
-      }
+    const current = part ? await call(() => part.current(c.project)) : null;
     return {
       connectionId: c.id,
       name: c.name,
@@ -277,8 +267,9 @@ export class HomeService {
       status: 'ok',
       error: null,
       fetchedAt: this.now().toISOString(),
-      sprints: sprints ?? prev?.sprints ?? [],
-      sprintsError,
+      sprints:
+        part && current ? await this.sprints(c, part, call, [current]) : [],
+      sprintsError: null,
       reviews: [],
       teamReviews: [],
       myPrs: [],

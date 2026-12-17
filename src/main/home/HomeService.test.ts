@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Connection, SprintItem } from '../../shared/types';
 import { AdoError, type RawHomePr } from '../services/AdoClient';
 import { TokenUnavailableError } from '../services/ConnectionStore';
+import { TrackerError } from '../trackers/TrackerError';
 import { HomeService, type HomeDeps, type HomeTracker } from './HomeService';
 
 /** Home's tracker reads, flat, so a test overrides one by name. */
@@ -272,12 +273,13 @@ describe('HomeService', () => {
       expect(mineCalls).toBe(0);
     });
 
-    it('a failing board read sets the sprints error and keeps the earlier sprints', async () => {
+    it('an unreachable board read fails the connection and keeps the earlier sprints as stale', async () => {
       let fail = false;
       const { home, built } = service([gh], {
         g: githubClient({
           current: async () => {
-            if (fail) throw new Error('board read broke');
+            if (fail)
+              throw new TrackerError('unreachable', 'Could not reach GitHub');
             return sprint2;
           },
         }),
@@ -285,10 +287,42 @@ describe('HomeService', () => {
       await home.refresh();
       fail = true;
       const g = (await home.refresh()).connections[0];
-      expect(g.status).toBe('ok');
-      expect(g.sprintsError).toBe('board read broke');
+      expect(g).toMatchObject({
+        status: 'stale',
+        error: 'Could not reach GitHub',
+        sprintsError: null,
+      });
       expect(g.sprints.map((s) => s.path)).toEqual(['it2']);
-      expect(built[1].failures).toEqual([{ kind: 'step' }]);
+      expect(built[1].failures).toEqual([{ kind: 'unreachable' }]);
+    });
+
+    it('a refused or unreadable token fails the connection in its own kind', async () => {
+      const { home, built } = service([gh, { ...gh, id: 'k' }], {
+        g: githubClient({
+          current: async () => {
+            throw new TrackerError('unauthorized', 'GitHub refused the token');
+          },
+        }),
+        k: githubClient({
+          current: async () => {
+            throw new TokenUnavailableError(
+              'Stored token could not be decrypted; enter it again',
+            );
+          },
+        }),
+      });
+      const [g, k] = (await home.refresh()).connections;
+      expect(g).toMatchObject({
+        status: 'error',
+        error: 'GitHub refused the token',
+        sprints: [],
+      });
+      expect(k.status).toBe('error');
+      expect(built[0].failures.map((f) => f.kind).sort()).toEqual([
+        'token',
+        'unauthorized',
+      ]);
+      expect(built[0].failed).toBe(2);
     });
 
     it('a hanging board read times out in GitHub’s name', async () => {
