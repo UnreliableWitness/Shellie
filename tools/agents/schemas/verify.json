@@ -13,13 +13,13 @@
     },
     "reasons": {
       "type": "array",
-      "description": "one entry per held reason in the prompt",
+      "description": "exactly one entry per line of <held-for>; a held reason left out cannot pass",
       "items": {
         "type": "object",
         "properties": {
           "reason": {
             "type": "string",
-            "description": "the held reason, as given"
+            "description": "the text of one held reason, copied verbatim from <held-for>; one entry per held reason"
           },
           "verdict": { "type": "string", "enum": ["pass", "fail", "unsure"] },
           "checked": {

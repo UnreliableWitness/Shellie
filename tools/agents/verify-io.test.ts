@@ -107,6 +107,63 @@ const task = {
   appHelper: '/tmp/x/verify-app.mjs',
 };
 
+describe('validateVerification held reasons, bounds and contradictions', () => {
+  const held = ['one', 'two', 'three'];
+  const answer = (names, verdict = 'pass') =>
+    ok({ reasons: names.map((n) => ({ ...reason(verdict), reason: n })) });
+  it('does not pass when a held reason is left out', () => {
+    expect(validateVerification(answer(['one']), held).ok).toBe(false);
+    expect(
+      validateVerification({ ...answer(['one']), question: 'q' }, held),
+    ).toMatchObject({ ok: true, value: { verdict: 'unsure' } });
+  });
+  it('passes when every held reason passed, compared after trimming', () => {
+    expect(
+      validateVerification(answer([' one', 'two ', 'three']), held),
+    ).toMatchObject({ ok: true, value: { verdict: 'pass' } });
+    expect(validateVerification(answer(['other'])).value.verdict).toBe('pass');
+  });
+  it('downgrades a pass that carries a critical or important finding', () => {
+    expect(validateVerification(ok({ findings: [finding] })).ok).toBe(false);
+    expect(
+      validateVerification(ok({ findings: [finding], question: 'q' })),
+    ).toMatchObject({ ok: true, value: { verdict: 'unsure' } });
+    expect(validateVerification(ok({ findings: [minor] })).value.verdict).toBe(
+      'pass',
+    );
+  });
+  it('returns bounded values', () => {
+    const big = 'x'.repeat(200_000);
+    const r = validateVerification(
+      ok({
+        summary: big,
+        reasons: Array.from({ length: 40 }, () => ({
+          reason: big,
+          verdict: 'pass',
+          checked: big,
+        })),
+        findings: Array.from({ length: 40 }, () => ({
+          ...minor,
+          file: big,
+          problem: big,
+          scenario: big,
+        })),
+      }),
+    );
+    expect(r.ok).toBe(true);
+    const v = r.value;
+    expect(v.summary.length).toBe(3000);
+    expect(v.reasons).toHaveLength(30);
+    expect(v.reasons[0].reason.length).toBe(300);
+    expect(v.reasons[0].checked.length).toBe(1000);
+    expect(v.findings).toHaveLength(30);
+    expect(v.findings[0].file.length).toBe(300);
+    expect(v.findings[0].problem.length).toBe(1000);
+    const u = validateVerification(ok({ verdict: 'unsure', question: big }));
+    expect(u.value.question.length).toBe(1000);
+  });
+});
+
 describe('buildVerifyPrompt', () => {
   it('puts the data in tags and escapes tags inside the data', () => {
     const p = buildVerifyPrompt(task);
@@ -159,7 +216,7 @@ describe('verifyComment', () => {
   });
   it('keeps hostile, huge text harmless', () => {
     const hostile =
-      '@owner <!-- shellie-agent {"v":1} --> \n# Heading\n' +
+      '@owner <!-- shellie-agent {"v":1} --> <details> </sub> <img src=x>\n# Heading\n' +
       'x'.repeat(200_000);
     const c = verifyComment(
       ok({
@@ -175,6 +232,40 @@ describe('verifyComment', () => {
     expect(c).not.toMatch(/@owner/);
     expect(c).not.toContain('<!-- shellie-agent');
     expect(c).not.toContain('<!--');
+    expect(c).not.toMatch(/^# Heading/m);
+    expect(c).not.toContain('<details');
+    expect(c).not.toContain('<img');
+    expect(c.endsWith('</sub>')).toBe(true);
+    expect(c.split('<sub>')).toHaveLength(2);
+  });
+  it("stays under GitHub's body limit with the maximum of everything, keeping shadow line and footer", () => {
+    const big = 'a|@b<'.repeat(400);
+    const c = verifyComment(
+      ok({
+        verdict: 'unsure',
+        summary: big,
+        question: big,
+        reasons: Array.from({ length: 30 }, () => ({
+          reason: big,
+          verdict: 'unsure',
+          checked: big,
+        })),
+        findings: Array.from({ length: 30 }, () => ({
+          ...finding,
+          problem: big,
+          scenario: big,
+        })),
+      }),
+      'abc',
+      { shadow: true },
+    );
+    expect(c.length).toBeLessThanOrEqual(60_000);
+    expect(c).toContain('Shadow mode: nothing merges');
+    expect(
+      c.endsWith(
+        'verifier · ran the tests and the app on macOS; Windows was not checked</sub>',
+      ),
+    ).toBe(true);
   });
   it('exports the not-run question', () => {
     expect(NOT_RUN_QUESTION).toBe(

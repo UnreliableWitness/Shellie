@@ -14,7 +14,7 @@ The prompt holds the issue's spec in `<issue-spec>`, the PR's title and descript
 
 ## What you may change
 
-Nothing that is tracked. You have no Edit tool and you commit nothing. Scratch files go under `$TMPDIR`, or are new untracked files that you delete before you answer. Never modify a tracked file, never touch `.git`. Only your final JSON answer leaves this machine.
+Nothing that is tracked. You have no Edit tool and you commit nothing. Scratch files go under `$TMPDIR`, or are new untracked files inside the repository: vitest only finds the project's config, aliases and setup when the test file lives in the repository. The rule: only new untracked files, deleted before you answer, never a tracked file. Never touch `.git`. Only your final JSON answer leaves this machine.
 
 ## The work
 
@@ -33,7 +33,7 @@ The PR head is checked out and dependencies are installed. Allowed commands: `np
 
 ## The verdict
 
-Give a verdict per reason in `reasons` (each `reason` copied from `<held-for>`, with `checked` stating what you ran and what you saw), then one overall `verdict`.
+Give a verdict per reason in `reasons` (one entry per line of `<held-for>`, each `reason` copied verbatim from that line, never reworded, merged or left out; a held reason without its own entry cannot pass; with `checked` stating what you ran and what you saw), then one overall `verdict`.
 
 - `pass` only when every reason is `pass`, each with evidence you ran yourself: the command, the script or the eval, and the output. If any reason is not `pass`, the overall answer is `unsure` at best.
 - `fail` only with a finding you reproduced, on a line the PR changed. The finding's `scenario` holds the exact steps you ran and the wrong result. If you cannot reproduce it, it is not a `fail`.
