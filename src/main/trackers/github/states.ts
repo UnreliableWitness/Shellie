@@ -14,3 +14,13 @@ export function statusCategory(option: string): StateCategory {
   if (n.includes('progress') || n.includes('doing')) return 'doing';
   return 'todo';
 }
+
+/** Where a board issue sits in its life: closed is done (removed when not planned), open takes its Status. */
+export function issueCategory(issue: {
+  closed: boolean;
+  closedAsNotPlanned: boolean;
+  status: string | null;
+}): StateCategory {
+  if (issue.closed) return issue.closedAsNotPlanned ? 'removed' : 'done';
+  return statusCategory(issue.status ?? 'Open');
+}

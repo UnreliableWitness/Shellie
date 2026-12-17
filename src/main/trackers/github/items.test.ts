@@ -327,6 +327,21 @@ describe('githubItems other methods', () => {
     });
   });
 
+  it('a closed issue on the board shows Closed, not its board Status', async () => {
+    const { client, items } = setup();
+    client.rest.mockResolvedValue({
+      number: 5,
+      title: 'Five',
+      html_url: 'u',
+      state: 'closed',
+    });
+    client.graphql.mockResolvedValue(
+      boardPage([issueNode(5, { state: 'CLOSED' }, 'In Progress')]),
+    );
+    expect((await items.list('app', [5]))[0].state).toBe('Closed');
+    expect(await search(items, 'open')).toEqual([]);
+  });
+
   it('details for an empty body has no texts, and shows what is set', async () => {
     const { client, items } = setup({ board: null });
     client.rest.mockResolvedValue({

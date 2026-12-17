@@ -105,8 +105,9 @@ export function githubItems(
     if (!reader) return null;
     const read = await reader.read();
     return (
-      read.issues.find((i) => i.number === number && same(i.repo, repo))
-        ?.status ?? null
+      read.issues.find(
+        (i) => !i.closed && i.number === number && same(i.repo, repo),
+      )?.status ?? null
     );
   };
 
@@ -170,10 +171,12 @@ export function githubItems(
       // Each item with all its assignees, for 'mine'.
       let found: { item: WorkItemSummary; assignees: string[] }[];
       if (reader) {
-        found = (await reader.read()).issues.map((b) => ({
-          item: fromBoard(b),
-          assignees: b.assignees,
-        }));
+        found = (await reader.read()).issues
+          .filter((b) => !b.closed)
+          .map((b) => ({
+            item: fromBoard(b),
+            assignees: b.assignees,
+          }));
       } else {
         const perRepo = await Promise.all(
           (await scope.repos()).map(async (repo) => {
