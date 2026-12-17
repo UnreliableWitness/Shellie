@@ -31,7 +31,7 @@ export type FolderBrain = {
   root: string;
 };
 
-const HEADS = 'refs/shellie/heads/';
+export const HEADS = 'refs/shellie/heads/';
 const OUT = 'refs/shellie/out';
 const IN = 'refs/shellie/in';
 const READ_LIMIT_MS = 60_000;
@@ -56,7 +56,7 @@ const codeOf = (e: unknown): string | undefined =>
  * Runs a git check whose exit code 1 means "no": true on 0, false on 1, and any other failure (a broken repo, git
  * missing) throws, so it is never taken for an answer.
  */
-async function check(b: FolderBrain, args: string[]): Promise<boolean> {
+export async function check(b: FolderBrain, args: string[]): Promise<boolean> {
   try {
     await b.git.run(b.dir, args);
     return true;
@@ -183,9 +183,25 @@ async function highestInFolder(own: string): Promise<number> {
 }
 
 /**
- * Puts `temp` under the first free name from `seq` on, never replacing a file (a rename would): a hard link, or where
- * the volume has none an exclusive copy; then our own temporary file goes.
+ * Puts a copy of `from` at `to` unless something is there: a hard link, or where the volume has none an exclusive
+ * copy, so nothing is ever replaced (a rename would). False when `to` is taken.
  */
+export async function placeNew(from: string, to: string): Promise<boolean> {
+  try {
+    await fs.link(from, to);
+  } catch (e) {
+    if (codeOf(e) === 'EEXIST') return false;
+    try {
+      await fs.copyFile(from, to, constants.COPYFILE_EXCL);
+    } catch (e2) {
+      if (codeOf(e2) === 'EEXIST') return false;
+      throw e2;
+    }
+  }
+  return true;
+}
+
+/** Puts `temp` under the first free name from `seq` on, never replacing a file; then our own temporary file goes. */
 async function placeAsNew(
   temp: string,
   nameFor: (seq: number) => string,
@@ -193,18 +209,7 @@ async function placeAsNew(
 ): Promise<{ seq: number; name: string }> {
   for (; ; seq++) {
     const name = nameFor(seq);
-    const final = path.join(path.dirname(temp), name);
-    try {
-      await fs.link(temp, final);
-    } catch (e) {
-      if (codeOf(e) === 'EEXIST') continue;
-      try {
-        await fs.copyFile(temp, final, constants.COPYFILE_EXCL);
-      } catch (e2) {
-        if (codeOf(e2) === 'EEXIST') continue;
-        throw e2;
-      }
-    }
+    if (!(await placeNew(temp, path.join(path.dirname(temp), name)))) continue;
     // the file is in place: a temporary file that stays (a lock) is ignored by readers and must not fail the write
     await fs.unlink(temp).catch(() => undefined);
     return { seq, name };

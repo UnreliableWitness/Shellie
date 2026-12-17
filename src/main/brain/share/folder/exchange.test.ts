@@ -77,6 +77,42 @@ const commit = async (
 
 const allow = async () => true;
 
+/** `b` with real git, except that `hook` runs before each call and may fail it. */
+const hooked = (
+  b: FolderBrain,
+  hook: (args: string[]) => Promise<Error | void>,
+): FolderBrain => ({
+  ...b,
+  git: {
+    run: async (cwd, args, o) => {
+      const e = await hook(args);
+      if (e) throw e;
+      return git.run(cwd, args, o);
+    },
+  },
+});
+
+const isKeep = (args: string[]) =>
+  args[0] === 'reset' && args.includes('--keep');
+
+const syncWith = (b: FolderBrain) =>
+  syncFolder(b, {
+    me: { installId: b.installDir, keeper: false },
+    now,
+    mayStillSend: allow,
+  });
+
+/** A leftover ORIG_HEAD.lock, and an ORIG_HEAD naming `commit`: git's reset then leaves ORIG_HEAD as it is. */
+const staleOrigHead = async (b: FolderBrain, commit: string) => {
+  const at = async (rel: string) =>
+    path.resolve(
+      b.dir,
+      (await git.run(b.dir, ['rev-parse', '--git-path', rel])).trim(),
+    );
+  await fs.writeFile(await at('ORIG_HEAD'), `${commit}\n`);
+  await fs.writeFile(await at('ORIG_HEAD.lock'), '');
+};
+
 /** Every file Shellie moved aside in the brain's git dir. */
 const asideFiles = async (b: FolderBrain): Promise<string[]> => {
   const root = path.resolve(
@@ -347,6 +383,85 @@ describe('nothing dropped', () => {
     expect(await read(a, 'wiki/b.md')).toBe('b\n');
   });
 
+  it('a stale ORIG_HEAD is never taken for what HEAD was', async () => {
+    const a = await starter();
+    const b = await joiner('b');
+    await commit(b, 'wiki/b.md', 'b\n');
+    await sync(b);
+    // an old ORIG_HEAD naming a commit on another branch
+    await git.run(a.dir, ['checkout', '-q', '-b', 'side']);
+    const other = await commit(a, 'wiki/other.md', 'other\n');
+    await git.run(a.dir, ['checkout', '-q', 'main']);
+    await commit(a, 'wiki/a.md', 'a\n');
+    await staleOrigHead(a, other);
+    const r = await sync(a);
+    expect(r).toMatchObject({ outcome: 'ok', moved: true, sent: 1 });
+    expect(await head(a.dir)).toBe(r.line);
+    expect(await read(a, 'wiki/a.md')).toBe('a\n');
+    expect(await read(a, 'wiki/b.md')).toBe('b\n');
+    expect(await read(a, 'wiki/other.md')).toBeNull();
+    expect(await files()).toHaveLength(3);
+  });
+
+  it('a commit right before the reset is kept with a stale ORIG_HEAD too', async () => {
+    const a = await starter();
+    const b = await joiner('b');
+    await commit(b, 'wiki/b.md', 'b\n');
+    await sync(b);
+    await commit(a, 'wiki/a.md', 'a\n');
+    await staleOrigHead(a, a.root);
+    let late: string | null = null;
+    const r = await syncWith(
+      hooked(a, async (args) => {
+        if (!late && isKeep(args))
+          late = await commit(a, 'wiki/late.md', 'late\n');
+      }),
+    );
+    expect(r.outcome).toBe('ok');
+    await git.run(a.dir, ['merge-base', '--is-ancestor', late!, 'HEAD']);
+    expect(await read(a, 'wiki/late.md')).toBe('late\n');
+    expect(await read(a, 'wiki/b.md')).toBe('b\n');
+  });
+
+  it('a commit whose way back is blocked is kept, and sent at the next sync', async () => {
+    const a = await starter();
+    const b = await joiner('b');
+    await commit(b, 'wiki/b.md', 'b\n');
+    await sync(b);
+    await commit(a, 'wiki/a.md', 'a\n');
+    let late: string | null = null;
+    let keeps = 0;
+    await expect(
+      syncWith(
+        hooked(a, async (args) => {
+          if (!isKeep(args)) return;
+          keeps++;
+          if (keeps === 1) late = await commit(a, 'wiki/late.md', 'late\n');
+          if (keeps === 2) return new Error('the way back is blocked');
+        }),
+      ),
+    ).rejects.toThrow('the way back is blocked');
+    expect(
+      (
+        await git.run(a.dir, [
+          'for-each-ref',
+          '--format=%(objectname)',
+          'refs/shellie/kept/',
+        ])
+      ).trim(),
+    ).toBe(late);
+
+    const r = await sync(a);
+    expect(r).toMatchObject({ outcome: 'ok', sent: 1 });
+    await git.run(a.dir, ['merge-base', '--is-ancestor', late!, 'HEAD']);
+    expect(await read(a, 'wiki/late.md')).toBe('late\n');
+    expect(
+      (await git.run(a.dir, ['for-each-ref', 'refs/shellie/kept/'])).trim(),
+    ).toBe('');
+    await sync(b);
+    expect(await read(b, 'wiki/late.md')).toBe('late\n');
+  });
+
   it('a brain not built on the root sends nothing and says so', async () => {
     const a = await starter();
     await git.run(a.dir, ['checkout', '-q', '--orphan', 'other']);
@@ -468,6 +583,57 @@ describe('uncommitted files', () => {
     ).rejects.toThrow('disk on fire');
     expect(await read(a, 'wiki/ignored.md')).toBe('mine\n');
     expect(await asideFiles(a)).toEqual([]);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'a file put back never replaces what took its place, and every file is tried',
+    async () => {
+      const a = await starter();
+      const b = await joiner('b');
+      await git.run(b.dir, ['add', '-f', '--', '.']);
+      await commit(b, 'wiki/ignored.md', 'from b\n');
+      await commit(b, 'wiki/ignored2.md', 'from b 2\n');
+      await sync(b);
+      await write(a, 'wiki/ignored.md', 'mine\n');
+      await write(a, 'wiki/ignored2.md', 'mine 2\n');
+      const broken = hooked(a, async (args) => {
+        if (!isKeep(args)) return;
+        // a link to nowhere takes the first file's place
+        await fs.symlink('nowhere', path.join(a.dir, 'wiki/ignored.md'));
+        return new Error('disk on fire');
+      });
+      await expect(syncWith(broken)).rejects.toThrow('disk on fire');
+      expect(
+        (await fs.lstat(path.join(a.dir, 'wiki/ignored.md'))).isSymbolicLink(),
+      ).toBe(true);
+      expect(await read(a, 'wiki/ignored2.md')).toBe('mine 2\n');
+      const kept = await asideFiles(a);
+      expect(kept).toHaveLength(1);
+      expect(await fs.readFile(kept[0], 'utf8')).toBe('mine\n');
+    },
+  );
+
+  it('the look for ignored files reads only the paths the line changes', async () => {
+    const a = await starter();
+    const b = await joiner('b');
+    await commit(b, 'wiki/ignored.md', 'from b\n');
+    await sync(b);
+    await write(a, 'wiki/ignored-big/one.md', '1\n');
+    await write(a, 'wiki/ignored-big/two.md', '2\n');
+    const outputs: string[] = [];
+    const watched: FolderBrain = {
+      ...a,
+      git: {
+        run: async (cwd, args, o) => {
+          const out = await git.run(cwd, args, o);
+          if (args.includes('status')) outputs.push(out);
+          return out;
+        },
+      },
+    };
+    expect((await syncWith(watched)).outcome).toBe('ok');
+    expect(outputs.length).toBeGreaterThan(0);
+    expect(outputs.join('')).not.toContain('ignored-big');
   });
 
   it('a file that differs only in case is in the way where git ignores case', async () => {
@@ -781,6 +947,19 @@ describe('startFolder', () => {
       (await git.run(a.dir, ['config', '--local', k])).trim();
     expect(await config('core.symlinks')).toBe('false');
     expect(await config('fetch.fsckObjects')).toBe('true');
+  });
+
+  it('a start that fails puts the old heads and record back', async () => {
+    const a = await starter();
+    const record = await readRecord(git, a.dir);
+    const heads = await headsOf(a);
+    const second = path.join(tmp, 'second');
+    // the install's own folder cannot be made: a file has its name
+    await fs.mkdir(path.join(second, CHANGES_DIR), { recursive: true });
+    await fs.writeFile(path.join(second, CHANGES_DIR, 'a'), 'in the way');
+    await expect(startFolder({ ...a, folder: second }, info)).rejects.toThrow();
+    expect(await readRecord(git, a.dir)).toEqual(record);
+    expect(await headsOf(a)).toEqual(heads);
   });
 
   it('rejects a commit with a parent', async () => {

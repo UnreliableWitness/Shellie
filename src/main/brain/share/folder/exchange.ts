@@ -11,7 +11,10 @@ import { withBrainGit } from '../../gitMutex';
 import { isBrainFolder } from '../../scaffold';
 import { headOf, type GitRun } from '../gitUtil';
 import {
+  check,
+  HEADS,
   headsOf,
+  placeNew,
   readChangeFiles,
   unsentOf,
   writeChangeFile,
@@ -69,6 +72,11 @@ const MAX_TRIES = 3;
 
 const nulSplit = (text: string): string[] => text.split('\0').filter(Boolean);
 
+/** A commit a move had to step over, kept by a ref until it is in a change file or HEAD is back on it. */
+const KEPT = 'refs/shellie/kept/';
+/** Characters of paths per `status` call: well under Windows' 32k command line. */
+const STATUS_BATCH = 8000;
+
 const errorText = (e: unknown): string =>
   e instanceof Error ? e.message : String(e);
 
@@ -118,6 +126,24 @@ async function rangeOf(b: FolderBrain, tip: string): Promise<string> {
   return `${fence}..${tip}`;
 }
 
+/** `items` in groups whose lengths add up to at most `limit` each (one longer item has a group of its own). */
+function batches(items: string[], limit: number): string[][] {
+  const out: string[][] = [];
+  let group: string[] = [];
+  let size = 0;
+  for (const item of items) {
+    if (group.length && size + item.length > limit) {
+      out.push(group);
+      group = [];
+      size = 0;
+    }
+    group.push(item);
+    size += item.length + 1;
+  }
+  if (group.length) out.push(group);
+  return out;
+}
+
 /** What is on disk where the move writes: `dirty` when a person's file is in the way, `aside` the ignored ones. */
 type Look = { dirty: boolean; aside: string[] };
 
@@ -157,13 +183,25 @@ async function look(b: FolderBrain, from: string, to: string): Promise<Look> {
     ]),
   );
   if (!changed.length) return { dirty: false, aside: [] };
-  const fold = (await ignoresCase(b))
-    ? (p: string) => p.toLowerCase()
-    : (p: string) => p;
+  const caseless = await ignoresCase(b);
+  const fold = caseless ? (p: string) => p.toLowerCase() : (p: string) => p;
   const targets = changed.map(fold);
-  // with --untracked-files=all, each ignored file is listed on its own, never its folder
-  const local = nulSplit(
-    await b.git.run(b.dir, [
+  // the changed paths, and any of their parent folders that is a file on disk (in the way of the folder)
+  const specs = new Set(changed);
+  for (const c of changed) {
+    const parts = c.split('/');
+    for (let i = 1; i < parts.length; i++) {
+      const parent = parts.slice(0, i).join('/');
+      const st = await fs.lstat(path.join(b.dir, parent)).catch(() => null);
+      if (st && !st.isDirectory()) specs.add(parent);
+    }
+  }
+  // literal: a name with * or ? is a name; icase as git compares names in this repo
+  const magic = caseless ? ':(literal,icase)' : ':(literal)';
+  const local: { ignored: boolean; path: string }[] = [];
+  for (const batch of batches([...specs], STATUS_BATCH)) {
+    // with --untracked-files=all, each ignored file is listed on its own, never its folder
+    const out = await b.git.run(b.dir, [
       '--no-optional-locks',
       'status',
       '--porcelain=v1',
@@ -171,11 +209,15 @@ async function look(b: FolderBrain, from: string, to: string): Promise<Look> {
       '--no-renames',
       '--untracked-files=all',
       '--ignored=traditional',
-    ]),
-  ).map((e) => ({
-    ignored: e.startsWith('!!'),
-    path: e.slice(3).replace(/\/$/, ''),
-  }));
+      '--',
+      ...batch.map((p) => `${magic}${p}`),
+    ]);
+    for (const e of nulSplit(out))
+      local.push({
+        ignored: e.startsWith('!!'),
+        path: e.slice(3).replace(/\/$/, ''),
+      });
+  }
   const hits = local.filter((l) => {
     const p = fold(l.path);
     return targets.some(
@@ -252,16 +294,45 @@ async function putAside(
   return moved;
 }
 
-/** Puts files back where they were; one whose place is taken now stays aside, where it is kept. */
+/**
+ * Puts files back where they were, never replacing what took a place (then the file stays aside, where it is kept).
+ * Every file is tried; failures are logged and the first is thrown at the end.
+ */
 async function putBack(moved: Aside): Promise<void> {
+  let first: unknown = null;
   for (const m of [...moved].reverse()) {
-    if (await pathExists(m.from)) {
-      console.error('[brain] a file stays aside: its place is taken', m.to);
-      continue;
+    try {
+      await fs.mkdir(path.dirname(m.from), { recursive: true });
+      // a link, so a place taken by anything, a link to nowhere too, is seen and left
+      if (await placeNew(m.to, m.from)) await fs.unlink(m.to);
+      else
+        console.error('[brain] a file stays aside: its place is taken', m.to);
+    } catch (e) {
+      console.error('[brain] a file could not be put back', m.to, errorText(e));
+      first ??= e;
     }
-    await fs.mkdir(path.dirname(m.from), { recursive: true });
-    await fs.rename(m.to, m.from);
   }
+  if (first) throw first;
+}
+
+/**
+ * What HEAD was before the reset that made it `line`: the old id of HEAD's newest reflog entry, when that entry's
+ * new id is `line`; else null. ORIG_HEAD is never read: a leftover lock keeps an old value there.
+ */
+async function headBefore(
+  b: FolderBrain,
+  line: string,
+): Promise<string | null> {
+  const log = path.resolve(
+    b.dir,
+    (await b.git.run(b.dir, ['rev-parse', '--git-path', 'logs/HEAD'])).trim(),
+  );
+  const text = await fs.readFile(log, 'utf8').catch(() => '');
+  const last = text.split('\n').filter(Boolean).pop() ?? '';
+  const [before, after] = last.split(' ');
+  return after === line && /^[0-9a-f]{40,64}$/.test(before ?? '')
+    ? before
+    : null;
 }
 
 /**
@@ -280,24 +351,58 @@ async function move(
   // last, right before the reset, so a move that does not happen has taken nothing away
   const aside = await putAside(b, seen.aside, now);
   try {
-    await b.git.run(b.dir, ['reset', '-q', '--keep', line]);
+    // a reflog entry for this very update, which says what HEAD was
+    await b.git.run(b.dir, ['reset', '-q', '--keep', line], {
+      env: {
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'core.logAllRefUpdates',
+        GIT_CONFIG_VALUE_0: 'true',
+      },
+    });
   } catch (e) {
-    await putBack(aside);
+    await putBack(aside).catch(() => undefined);
     // a file saved since the look above: refused for it, so it is the person's
     if (e instanceof GitError && (await look(b, from, line)).dirty)
       return 'dirty';
     throw e;
   }
-  // a commit made between the look at HEAD and the reset: back to it, and start over
-  const was = (
-    await b.git.run(b.dir, ['rev-parse', '--verify', 'ORIG_HEAD'])
-  ).trim();
-  if (was !== from) {
-    await b.git.run(b.dir, ['reset', '-q', '--keep', was]);
+  const was = await headBefore(b, line);
+  if (was === from) return 'moved';
+  // a commit made between the look at HEAD and the reset: kept by a ref, back to it, and start over
+  if (was && (await check(b, ['merge-base', '--is-ancestor', from, was]))) {
+    await b.git.run(b.dir, ['update-ref', `${KEPT}${was}`, was]);
+    try {
+      await b.git.run(b.dir, ['reset', '-q', '--keep', was]);
+    } catch (e) {
+      await putBack(aside).catch(() => undefined);
+      throw e;
+    }
+    await b.git.run(b.dir, ['update-ref', '-d', `${KEPT}${was}`]);
     await putBack(aside);
     return 'again';
   }
-  return 'moved';
+  // what does not add up is never reset: HEAD on the line is a move, anything else an error
+  if ((await headOf(b.git, b.dir)) === line) return 'moved';
+  throw new Error(
+    'After the move the brain is not where the sync put it: nothing was undone.',
+  );
+}
+
+/** Commits kept by a move that could not step back to them. */
+async function keptOf(b: FolderBrain): Promise<string[]> {
+  const out = await b.git.run(b.dir, [
+    'for-each-ref',
+    '--format=%(objectname)',
+    KEPT,
+  ]);
+  return [
+    ...new Set(
+      out
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean),
+    ),
+  ];
 }
 
 /** Change files this machine read that the folder no longer lists. */
@@ -334,13 +439,27 @@ async function syncOnce(b: FolderBrain, o: SyncOptions): Promise<Try> {
       );
     throw e;
   }
-  const unsent = await unsentOf(b, sha);
   let sent = 0;
   let held = false;
+  // a commit a move had to step over: sent like HEAD's own work, then let go
+  for (const kept of await keptOf(b)) {
+    const work = await unsentOf(b, kept);
+    const inHead = await check(b, ['merge-base', '--is-ancestor', kept, sha]);
+    if (work.length && !inHead) {
+      if (!(await o.mayStillSend(await rangeOf(b, kept)))) {
+        held = true;
+        continue;
+      }
+      await writeChangeFile(b, kept);
+      sent += work.length;
+    }
+    await b.git.run(b.dir, ['update-ref', '-d', `${KEPT}${kept}`]);
+  }
+  const unsent = await unsentOf(b, sha);
   if (unsent.length) {
     if (await o.mayStillSend(await rangeOf(b, sha))) {
       await writeChangeFile(b, sha);
-      sent = unsent.length;
+      sent += unsent.length;
     } else held = true;
   }
 
@@ -445,19 +564,29 @@ export async function startFolder(
       .split(' ');
     if (parents.length !== 1)
       throw new Error('A shared folder starts from a brain with one commit.');
-    // clean: nothing read from or sent to an earlier folder counts here
-    for (const ref of nulSplit(
-      await b.git.run(b.dir, [
-        'for-each-ref',
-        '--format=%(refname)%00',
-        'refs/shellie/heads/',
-      ]),
-    ).map((r) => r.trim()))
-      if (ref) await b.git.run(b.dir, ['update-ref', '-d', ref]);
+    // clean: nothing read from or sent to an earlier folder counts here, unless the start fails
+    const fb: FolderBrain = { ...b, root };
+    const old = {
+      heads: await headsOf(fb),
+      record: await readRecord(b.git, b.dir),
+    };
+    const setHeads = async (heads: string[]) => {
+      for (const h of await headsOf(fb))
+        await b.git.run(b.dir, ['update-ref', '-d', `${HEADS}${h}`]);
+      for (const h of heads)
+        await b.git.run(b.dir, ['update-ref', `${HEADS}${h}`, h]);
+    };
+    await setHeads([]);
     await writeRecord(b.git, b.dir, emptyRecord());
-    for (const [k, v] of START_CONFIG)
-      await b.git.run(b.dir, ['config', '--local', k, v]);
-    await writeWhole({ ...b, root }, root);
+    try {
+      for (const [k, v] of START_CONFIG)
+        await b.git.run(b.dir, ['config', '--local', k, v]);
+      await writeWhole(fb, root);
+    } catch (e) {
+      await setHeads(old.heads);
+      await writeRecord(b.git, b.dir, old.record);
+      throw e;
+    }
     const marker: SharedFolderInfo = { format: 1, ...info, root };
     await writeMarker(b.folder, marker);
     return marker;
