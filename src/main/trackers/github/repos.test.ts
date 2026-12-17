@@ -136,4 +136,29 @@ describe('githubRepos', () => {
     client.restAll.mockRejectedValueOnce(limited);
     await expect(repos.memberIds('')).rejects.toBe(limited);
   });
+
+  it('myId is the signed-in login', async () => {
+    const { client, repos } = setup();
+    client.rest.mockResolvedValueOnce({ login: 'dries', name: 'Dries H' });
+    expect(await repos.myId()).toBe('dries');
+    expect(client.rest).toHaveBeenCalledWith('GET', '/user');
+  });
+
+  it('myTeams are my teams of the owner organization, any casing, by org/slug', async () => {
+    const { client, repos } = setup();
+    client.restAll.mockResolvedValueOnce([
+      { name: 'Web team', slug: 'web-team', organization: { login: 'acme' } },
+      { name: 'Other', slug: 'other', organization: { login: 'elsewhere' } },
+    ]);
+    expect(await repos.myTeams('web')).toEqual([
+      { id: 'acme/web-team', name: 'Web team' },
+    ]);
+    expect(client.restAll).toHaveBeenCalledWith('/user/teams');
+  });
+
+  it('a user owner has no teams, and none are asked for', async () => {
+    const { client, repos } = setup({ ownerKind: 'user' });
+    expect(await repos.myTeams('web')).toEqual([]);
+    expect(client.restAll).not.toHaveBeenCalled();
+  });
 });

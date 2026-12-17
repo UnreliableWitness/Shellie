@@ -1,4 +1,3 @@
-import type { AdoClient } from '../services/AdoClient';
 import type { AdoWiki, AdoWikiPage } from '../../shared/brain';
 import type {
   BotBuild,
@@ -101,6 +100,31 @@ export interface SprintsPart {
   mine(project: string, sprints: SprintIteration[]): Promise<SprintItem[]>;
 }
 
+/**
+ * A reviewer's vote on a pull request. In order, Azure DevOps' 10, 5, 0, -5 and -10; `waiting` is a review asked
+ * for and not given yet, `changes-asked` is Azure DevOps' "waiting for author" and GitHub's "changes requested".
+ */
+export type PrVote =
+  | 'approved'
+  | 'approved-with-suggestions'
+  | 'waiting'
+  | 'changes-asked'
+  | 'rejected';
+
+/** An open pull request as Home lists it, whatever the tracker. */
+export type HomePrRow = {
+  id: number;
+  title: string;
+  createdAt: string;
+  isDraft: boolean;
+  conflicts: boolean;
+  repo: string;
+  author: { id: string; name: string };
+  /** The named reviewers, people and teams, by the ids `repos.myId` and `repos.myTeams` give, with their votes. */
+  reviewers: { id: string; vote: PrVote }[];
+  url: string;
+};
+
 /** The pulls part of a tracker. Repositories are named by a `RepoRef`. */
 export interface PullsPart {
   /** The open pull request of a branch, null without one. */
@@ -187,8 +211,14 @@ export interface PullsPart {
       at?: { file: string; line: number; version: number };
     },
   ): Promise<number>;
-  /** Home's pull requests, typed as the Azure DevOps client's until Home reads GitHub's. */
-  active: AdoClient['activePullRequests'];
+  /**
+   * Home's pull requests: the open ones of the place where `reviewerId` (me, or one of my teams) is a named
+   * reviewer, or that `creatorId` opened; at most 100.
+   */
+  active(
+    place: string,
+    criteria: { reviewerId: string } | { creatorId: string },
+  ): Promise<HomePrRow[]>;
 }
 
 /** Where a pull request a bot made or read stands. */
@@ -401,14 +431,13 @@ export interface ReposPart {
   memberIds(place: string): Promise<string[]>;
   /** The id of the signed-in user, as pull requests name their people. */
   myId(): Promise<string>;
-  /** My teams in a place, typed as the Azure DevOps client's until Home reads GitHub's. */
-  myTeams: AdoClient['myTeams'];
+  /** My teams in a place; an id is what `pulls.active` takes as a reviewer. */
+  myTeams(place: string): Promise<{ id: string; name: string }[]>;
 }
 
 /**
  * What the IPC handlers need from an issue tracker, under neutral names, in
- * seven parts, all in Shellie's own types (the Home reads `pulls.active` and
- * `repos.myTeams` excepted, still the Azure DevOps client's).
+ * seven parts, all in Shellie's own types.
  */
 export interface Tracker {
   items: ItemsPart;

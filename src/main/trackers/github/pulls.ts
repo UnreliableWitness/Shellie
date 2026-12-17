@@ -1,10 +1,9 @@
 import type { BotPr, BotPrVersion } from '../../../shared/botTracker';
 import type { PullInfo, PullPulse, RepoRef } from '../../../shared/tracker';
-import type { BotPrState, PullsPart } from '../Tracker';
+import type { BotPrState, HomePrRow, PrVote, PullsPart } from '../Tracker';
 import { TrackerError } from '../TrackerError';
 import type { GitHubClient } from './GitHubClient';
-import type { GitHubScope } from './items';
-import { notYet } from './notYet';
+import { REPOS_PER_SEARCH, type GitHubScope } from './items';
 import { toPulse, type GraphPull } from './pulse';
 
 type RestPull = {
@@ -130,6 +129,80 @@ export async function prCommits(
       committedAt: n.commit.committedDate,
       statuses: n.commit.status?.contexts ?? [],
     })),
+  };
+}
+
+/** Home's pull requests per list, as on Azure DevOps. */
+const ACTIVE_MAX = 100;
+
+/** An open pull request as Home's search finds it. */
+export type SearchedPull = {
+  number?: number;
+  title?: string;
+  url?: string;
+  createdAt?: string;
+  isDraft?: boolean;
+  mergeable?: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
+  repository?: { name: string };
+  author?: { login: string; name?: string | null } | null;
+  reviewRequests?: {
+    nodes: {
+      requestedReviewer?: {
+        __typename?: string;
+        login?: string;
+        combinedSlug?: string;
+      } | null;
+    }[];
+  } | null;
+  latestReviews?: {
+    nodes: { state: string; author?: { login: string } | null }[];
+  } | null;
+};
+
+const ACTIVE_QUERY = `query($q: String!) { search(query: $q, type: ISSUE, first: ${ACTIVE_MAX}) { nodes { ... on PullRequest {
+  number title url createdAt isDraft mergeable repository { name } author { login ... on User { name } }
+  reviewRequests(first: 50) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { combinedSlug } } } }
+  latestReviews(first: 50) { nodes { state author { login } } } } } } }`;
+
+/** A review given, as a vote; a dismissed or pending one is none. */
+const REVIEW_VOTE: Record<string, PrVote> = {
+  APPROVED: 'approved',
+  CHANGES_REQUESTED: 'changes-asked',
+  COMMENTED: 'waiting',
+};
+
+/**
+ * A searched pull request as Home lists it, or null for a result that is not one. The reviewers are the people and
+ * teams asked for a review, all `waiting` (asked again after a review, it is not given yet), and the people who
+ * reviewed and were not asked again, by their latest review.
+ */
+export function homeRowOf(p: SearchedPull): HomePrRow | null {
+  if (typeof p.number !== 'number' || !p.repository || !p.url) return null;
+  const reviewers: HomePrRow['reviewers'] = [];
+  for (const n of p.reviewRequests?.nodes ?? []) {
+    const r = n.requestedReviewer;
+    const id = r?.login ?? r?.combinedSlug;
+    if (id) reviewers.push({ id, vote: 'waiting' });
+  }
+  const asked = new Set(reviewers.map((r) => r.id));
+  for (const r of p.latestReviews?.nodes ?? []) {
+    const vote = REVIEW_VOTE[r.state];
+    const id = r.author?.login;
+    if (vote && id && !asked.has(id)) reviewers.push({ id, vote });
+  }
+  return {
+    id: p.number,
+    title: p.title ?? '',
+    createdAt: p.createdAt ?? '',
+    isDraft: p.isDraft === true,
+    conflicts: p.mergeable === 'CONFLICTING',
+    repo: p.repository.name,
+    author: {
+      id: p.author?.login ?? '',
+      name: p.author?.name || p.author?.login || '',
+    },
+    reviewers,
+    url: p.url,
   };
 }
 
@@ -541,6 +614,43 @@ export function githubPulls(
         ).id;
       }
     },
-    active: notYet<PullsPart['active']>('Home', 'comes'),
+    /**
+     * GitHub search across the project's repositories: review requested from a login or (`org/slug`) a team, or
+     * authored by a login. Newest first, at most 100.
+     */
+    async active(_place, criteria) {
+      const repos = await scope.repos();
+      if (repos.length === 0) return [];
+      const who =
+        'creatorId' in criteria
+          ? `author:${criteria.creatorId}`
+          : criteria.reviewerId.includes('/')
+            ? `team-review-requested:${criteria.reviewerId}`
+            : `review-requested:${criteria.reviewerId}`;
+      const groups: string[][] = [];
+      for (let i = 0; i < repos.length; i += REPOS_PER_SEARCH)
+        groups.push(repos.slice(i, i + REPOS_PER_SEARCH));
+      const found = await Promise.all(
+        groups.map(async (group) => {
+          const q = [
+            'is:pr',
+            'is:open',
+            who,
+            ...group.map((r) => `repo:${owner}/${r}`),
+          ].join(' ');
+          const data = await client.graphql<{
+            search: { nodes: (SearchedPull | null)[] };
+          }>(ACTIVE_QUERY, { q });
+          return data.search.nodes.flatMap((n) => {
+            const row = n && homeRowOf(n);
+            return row ? [row] : [];
+          });
+        }),
+      );
+      return found
+        .flat()
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, ACTIVE_MAX);
+    },
   };
 }

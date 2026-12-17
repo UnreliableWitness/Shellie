@@ -12,7 +12,12 @@ import { JsonFileStore } from '../usage/JsonFileStore';
 import { toHomePr } from './homePr';
 import { errorMessage } from '../../shared/errors';
 import { withTimeout } from '../async';
-import type { PullsPart, ReposPart, SprintsPart } from '../trackers/Tracker';
+import type {
+  HomePrRow,
+  PullsPart,
+  ReposPart,
+  SprintsPart,
+} from '../trackers/Tracker';
 import { TrackerError } from '../trackers/TrackerError';
 
 /** What Home reads from a connection's tracker. */
@@ -200,7 +205,8 @@ export class HomeService {
     const tracker = this.d.tracker(c.id);
     const call: Call = (run) =>
       this.d.withConnection ? this.d.withConnection(c.id, run) : run();
-    if (c.provider === 'github') return this.fetchGithub(c, tracker, call);
+    if (c.provider === 'github')
+      return this.fetchGithub(c, tracker, call, prev);
     // Teams load alongside me but pass through `call` only once me succeeded, so a failing me
     // still fails the connection alone and the status updates keep their order.
     const meCall = call(() => tracker.repos.myId());
@@ -249,17 +255,27 @@ export class HomeService {
   }
 
   /**
-   * A GitHub project: the board's current sprint and my items in it. GitHub has no teams, and Home's pull request
-   * lists are Azure DevOps reads, so they stay empty. The board read is the connection's only read, so its failure
-   * fails the connection (a refused token, an unreadable one, unreachable), and an earlier card shows as stale.
+   * A GitHub project: the board's current sprint and my items in it, and the pull request lists. GitHub's sprint is
+   * the board's, of no team. The board read is the connection's read: its failure fails the connection (a refused
+   * token, an unreadable one, unreachable), and an earlier card shows as stale. The pull request reads only set
+   * `prsError`, as on Azure DevOps; teams that cannot be read keep the team reviews shown before.
    */
   private async fetchGithub(
     c: Connection,
     tracker: HomeTracker,
     call: Call,
+    prev: HomeConnection | null,
   ): Promise<HomeConnection> {
+    const prs = this.githubPrs(c, tracker, prev);
+    prs.catch(() => {});
     const part = tracker.sprints;
     const current = part ? await call(() => part.current(c.project)) : null;
+    const sprints =
+      part && current ? await this.sprints(c, part, call, [current]) : [];
+    const lists = await prs.then(
+      (value) => ({ ok: true as const, value }),
+      (reason: unknown) => ({ ok: false as const, reason }),
+    );
     return {
       connectionId: c.id,
       name: c.name,
@@ -267,14 +283,36 @@ export class HomeService {
       status: 'ok',
       error: null,
       fetchedAt: this.now().toISOString(),
-      sprints:
-        part && current ? await this.sprints(c, part, call, [current]) : [],
+      sprints,
       sprintsError: null,
-      reviews: [],
-      teamReviews: [],
-      myPrs: [],
-      prsError: null,
+      reviews: lists.ok ? lists.value.reviews : (prev?.reviews ?? []),
+      teamReviews: lists.ok
+        ? lists.value.teamReviews
+        : (prev?.teamReviews ?? []),
+      myPrs: lists.ok ? lists.value.myPrs : (prev?.myPrs ?? []),
+      prsError: lists.ok ? null : errorMessage(lists.reason),
     };
+  }
+
+  /** A GitHub project's pull request lists; with my teams unread, the team reviews are the ones shown before. */
+  private async githubPrs(
+    c: Connection,
+    tracker: HomeTracker,
+    prev: HomeConnection | null,
+  ): Promise<{ reviews: HomePr[]; teamReviews: HomePr[]; myPrs: HomePr[] }> {
+    const teams = tracker.repos.myTeams(c.project).then(
+      (value) => ({ ok: true as const, value }),
+      () => ({ ok: false as const }),
+    );
+    const me = await tracker.repos.myId();
+    const t = await teams;
+    const lists = await this.prs(
+      c,
+      tracker.pulls,
+      me,
+      t.ok ? t.value.map((x) => x.id) : [],
+    );
+    return t.ok ? lists : { ...lists, teamReviews: prev?.teamReviews ?? [] };
   }
 
   /** Current sprints of my teams, each team on its own: a failing team sets the error, the others still count. */
@@ -330,12 +368,7 @@ export class HomeService {
     me: string,
     teamIds: string[],
   ): Promise<{ reviews: HomePr[]; teamReviews: HomePr[]; myPrs: HomePr[] }> {
-    const ctx = { organizationUrl: c.organizationUrl, project: c.project, me };
-    const map = (raw: Awaited<ReturnType<HomeTracker['pulls']['active']>>) =>
-      raw.flatMap((r) => {
-        const p = toHomePr(r, ctx);
-        return p ? [p] : [];
-      });
+    const map = (rows: HomePrRow[]) => rows.map((r) => toHomePr(r, me));
     // Not through withConnection: a missing Code scope must only set prsError, never mark the connection unauthorized.
     const [named, mine, ...byTeam] = await Promise.all([
       pulls.active(c.project, { reviewerId: me }).then(map),
@@ -344,9 +377,11 @@ export class HomeService {
         pulls.active(c.project, { reviewerId: id }).then(map),
       ),
     ]);
-    const team = new Map<number, HomePr>();
+    // By repository too: a GitHub number is its repository's.
+    const team = new Map<string, HomePr>();
     for (const p of byTeam.flat())
-      if (p.myVote === null && p.authorId !== me) team.set(p.id, p);
+      if (p.myVote === null && p.authorId !== me)
+        team.set(`${p.repo}#${p.id}`, p);
     return {
       reviews: named
         .filter((p) => p.myVote === 0 && p.authorId !== me)

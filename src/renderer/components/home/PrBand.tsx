@@ -77,7 +77,7 @@ const rowsOf = (
   );
 
 const oldest = (a: Row, b: Row) => a.pr.createdAt.localeCompare(b.pr.createdAt);
-const key = (r: Row) => `${r.connection.connectionId}:${r.pr.id}`;
+const key = (r: Row) => `${r.connection.connectionId}:${r.pr.repo}#${r.pr.id}`;
 
 export function PrBand({
   snapshot,

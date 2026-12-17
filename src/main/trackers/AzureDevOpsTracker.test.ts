@@ -10,7 +10,6 @@ const table: [Part, string, keyof AdoClient, unknown[], unknown[]?][] = [
   ['sprints', 'current', 'currentIteration', ['P', 'Team']],
   ['sprints', 'sprint', 'sprint', ['P', 'it-2', 'Team']],
   ['sprints', 'list', 'allIterations', ['P']],
-  ['pulls', 'active', 'activePullRequests', ['P', { reviewerId: 'me' }]],
   ['repos', 'myId', 'me', []],
   ['repos', 'myTeams', 'myTeams', ['P']],
   ['items', 'list', 'workItems', ['P', [1, 2]]],
@@ -120,6 +119,61 @@ describe('AzureDevOpsTracker', () => {
       expect(fn).toHaveBeenCalledWith(...clientArgs);
     },
   );
+
+  it('pulls.active gives Home rows, without the pull requests Azure DevOps named no id or repository of', async () => {
+    const activePullRequests = vi.fn().mockResolvedValue([
+      {
+        pullRequestId: 4,
+        title: 'Fix',
+        repository: { name: 'web' },
+        createdBy: { id: 'anna', displayName: 'Anna' },
+        reviewers: [{ id: 'me', vote: -10 }],
+      },
+      { title: 'no id' },
+    ]);
+    const tracker = new AzureDevOpsTracker(
+      { activePullRequests } as unknown as AdoClient,
+      'https://dev.azure.com/acme',
+    );
+    await expect(
+      tracker.pulls.active('P', { reviewerId: 'me' }),
+    ).resolves.toEqual([
+      {
+        id: 4,
+        title: 'Fix',
+        createdAt: '',
+        isDraft: false,
+        conflicts: false,
+        repo: 'web',
+        author: { id: 'anna', name: 'Anna' },
+        reviewers: [{ id: 'me', vote: 'rejected' }],
+        url: 'https://dev.azure.com/acme/P/_git/web/pullrequest/4',
+      },
+    ]);
+    expect(activePullRequests).toHaveBeenCalledWith('P', { reviewerId: 'me' });
+  });
+
+  it('marks.refsWithCreator asks once and keeps what a pick keeps', async () => {
+    const refs = [
+      { name: 'shellie/bots/x/build-2', creator: 'Ann' },
+      { name: 'shellie/bots/x/pr-1', creator: 'Bo' },
+    ];
+    const fn = vi.fn().mockResolvedValue(refs);
+    const tracker = new AzureDevOpsTracker(
+      { refsWithCreator: fn } as unknown as AdoClient,
+      '',
+    );
+    expect(await tracker.marks.refsWithCreator('P', 'r', 'shellie/')).toBe(
+      refs,
+    );
+    expect(
+      await tracker.marks.refsWithCreator('P', 'r', 'shellie/', (n) =>
+        n.filter((x) => x.includes('build')),
+      ),
+    ).toEqual([refs[0]]);
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(fn).toHaveBeenLastCalledWith('P', 'r', 'shellie/');
+  });
 
   it('pulls.workItems names each linked item without a repository', async () => {
     const pullRequestWorkItems = vi.fn().mockResolvedValue([12, 13]);

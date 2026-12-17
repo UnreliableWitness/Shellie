@@ -106,7 +106,7 @@ export function botItemOf(repo: string, i: RestIssue): BotItem | null {
 }
 
 /** Repositories named in one search: GitHub limits how long a query may be. */
-const REPOS_PER_SEARCH = 10;
+export const REPOS_PER_SEARCH = 10;
 /** The most `recent` gives, as on Azure DevOps. */
 const RECENT_MAX = 200;
 const SEARCH_PAGE = 100;

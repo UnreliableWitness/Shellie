@@ -798,3 +798,68 @@ describe('githubPulls for bots', () => {
     });
   });
 });
+
+describe('githubPulls.active', () => {
+  const found = (n: number, repo: string, createdAt: string) => ({
+    number: n,
+    title: `PR ${n}`,
+    url: `https://github.com/acme/${repo}/pull/${n}`,
+    createdAt,
+    repository: { name: repo },
+    author: { login: 'anna' },
+  });
+  function setup(repos: string[], answer: (q: string) => unknown[]) {
+    const queries: string[] = [];
+    const gh = fakeGithub({}, (_query, v) => {
+      queries.push(String(v.q));
+      return { body: { data: { search: { nodes: answer(String(v.q)) } } } };
+    });
+    const pulls = githubPulls(
+      new GitHubClient(async () => 't', gh.fetch),
+      { ...scope, repos: async () => repos },
+      async () => 'me',
+    );
+    return { pulls, queries };
+  }
+
+  it('searches the project’s repositories, ten to a search, newest first', async () => {
+    const repos = Array.from({ length: 12 }, (_, i) => `r${i}`);
+    const { pulls, queries } = setup(repos, (q) =>
+      q.includes('repo:acme/r10')
+        ? [found(3, 'r10', '2026-12-16T00:00:00Z'), {}]
+        : [
+            found(3, 'r0', '2026-12-15T00:00:00Z'),
+            found(4, 'r1', '2026-12-17T00:00:00Z'),
+          ],
+    );
+    const rows = await pulls.active('', { reviewerId: 'me' });
+    expect(rows.map((r) => `${r.repo}#${r.id}`)).toEqual([
+      'r1#4',
+      'r10#3',
+      'r0#3',
+    ]);
+    expect(queries).toEqual([
+      `is:pr is:open review-requested:me ${repos
+        .slice(0, 10)
+        .map((r) => `repo:acme/${r}`)
+        .join(' ')}`,
+      'is:pr is:open review-requested:me repo:acme/r10 repo:acme/r11',
+    ]);
+  });
+
+  it('asks by author, and a team by its org/slug', async () => {
+    const { pulls, queries } = setup(['web'], () => []);
+    await pulls.active('', { creatorId: 'me' });
+    await pulls.active('', { reviewerId: 'acme/web-team' });
+    expect(queries).toEqual([
+      'is:pr is:open author:me repo:acme/web',
+      'is:pr is:open team-review-requested:acme/web-team repo:acme/web',
+    ]);
+  });
+
+  it('with no repositories in the project asks nothing', async () => {
+    const { pulls, queries } = setup([], () => []);
+    expect(await pulls.active('', { reviewerId: 'me' })).toEqual([]);
+    expect(queries).toEqual([]);
+  });
+});

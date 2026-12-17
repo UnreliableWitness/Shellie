@@ -1,12 +1,13 @@
 import type { PullInfo, RepoRef } from '../../../shared/tracker';
 import {
   type AdoClient,
+  type RawHomePr,
   type RawPolicyEvaluation,
   type RawPrStatus,
   type RawPrThread,
 } from '../../services/AdoClient';
 import { prWebUrl } from '../../services/azureRepos';
-import type { PullsPart } from '../Tracker';
+import type { HomePrRow, PrVote, PullsPart } from '../Tracker';
 import { TrackerError } from '../TrackerError';
 import { pickPr, toPrPulse } from './prPulse';
 
@@ -22,6 +23,43 @@ function remembered<T>(ask: () => Promise<T>): () => Promise<T> {
       });
     }
     return p;
+  };
+}
+
+/** A vote of Azure DevOps (10, 5, 0, -5, -10); no vote, or one it does not name, is still waiting. */
+function voteOf(v: number | undefined = 0): PrVote {
+  if (v >= 10) return 'approved';
+  if (v >= 5) return 'approved-with-suggestions';
+  if (v === -5) return 'changes-asked';
+  if (v === -10) return 'rejected';
+  return 'waiting';
+}
+
+/** An active pull request as Home lists it, or null when Azure DevOps left out the id or the repository. */
+export function adoHomeRow(
+  raw: RawHomePr,
+  organizationUrl: string,
+  project: string,
+): HomePrRow | null {
+  const id = raw.pullRequestId;
+  const repo = raw.repository?.name;
+  if (typeof id !== 'number' || !repo) return null;
+  return {
+    id,
+    title: raw.title ?? '',
+    createdAt: raw.creationDate ?? '',
+    isDraft: raw.isDraft === true,
+    conflicts: raw.mergeStatus === 'conflicts',
+    repo,
+    author: {
+      id: raw.createdBy?.id ?? '',
+      name: raw.createdBy?.displayName ?? '',
+    },
+    reviewers: (raw.reviewers ?? []).map((r) => ({
+      id: r.id ?? '',
+      vote: voteOf(r.vote),
+    })),
+    url: prWebUrl(organizationUrl, project, repo, id),
   };
 }
 
@@ -172,6 +210,10 @@ export function azurePulls(
       })),
     threadTexts: (...a) => client.prThreadTexts(...a),
     addThread: (...a) => client.addPrThread(...a),
-    active: (...a) => client.activePullRequests(...a),
+    active: async (place, criteria) =>
+      (await client.activePullRequests(place, criteria)).flatMap((r) => {
+        const row = adoHomeRow(r, organizationUrl, place);
+        return row ? [row] : [];
+      }),
   };
 }

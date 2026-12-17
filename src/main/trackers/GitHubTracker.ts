@@ -55,7 +55,7 @@ export class GitHubTracker implements Tracker {
         ? githubSprints(reader, me)
         : null;
     this.pulls = githubPulls(client, scope, me);
-    this.repos = githubRepos(client, scope);
+    this.repos = githubRepos(client, scope, me);
     this.builds = githubBuilds(client, scope);
     this.marks = githubMarks(client, scope, me);
   }

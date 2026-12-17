@@ -4,16 +4,20 @@ import {
   TrackerRateLimited,
   TrackerTeamUnread,
 } from '../TrackerError';
-import { notYet } from './notYet';
 import type { GitHubClient } from './GitHubClient';
 import type { GitHubScope } from './items';
 
 type Me = { login: string; name?: string | null };
 
-/** The repos part for GitHub. The place of a repository is the repository itself. */
+/**
+ * The repos part for GitHub. The place of a repository is the repository itself. `me` is the signed-in login; a
+ * team's id is `org/slug`, as pull request searches name it.
+ */
 export function githubRepos(
   client: GitHubClient,
   scope: GitHubScope,
+  me: () => Promise<string> = async () =>
+    (await client.rest<Me>('GET', '/user')).login,
 ): ReposPart {
   const { owner } = scope;
   const whoAmI = async () => {
@@ -91,7 +95,23 @@ export function githubRepos(
       }
       return [...logins];
     },
-    myId: notYet<ReposPart['myId']>('Home', 'comes'),
-    myTeams: notYet<ReposPart['myTeams']>('Home', 'comes'),
+    myId: me,
+    /** My teams in the owner organization; a user owner has none. */
+    async myTeams() {
+      if (scope.ownerKind === 'user') return [];
+      const teams = await client.restAll<{
+        name: string;
+        slug: string;
+        organization: { login: string };
+      }>('/user/teams');
+      return teams
+        .filter(
+          (t) => t.organization.login.toLowerCase() === owner.toLowerCase(),
+        )
+        .map((t) => ({
+          id: `${t.organization.login}/${t.slug}`,
+          name: t.name,
+        }));
+    },
   };
 }
