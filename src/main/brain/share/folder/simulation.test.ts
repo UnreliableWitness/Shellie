@@ -21,12 +21,13 @@ import type { FolderBrain } from './changeFiles';
 import { joinFolder, startFolder, syncFolder } from './exchange';
 import { CHANGES_DIR, MARKER, parseChangeFileName } from './layout';
 import { commitRedone, openLosses } from './losses';
+import { readRecord } from './record';
 
 // real git, hundreds of subprocesses per seed: slow under load and on the Windows runner
 vi.setConfig({ testTimeout: 600_000, hookTimeout: 60_000 });
 
 const git = new GitClient();
-const MOVES = 40;
+const MOVES = 36;
 const FINAL_ROUNDS = 20;
 const PAGES = Array.from({ length: 8 }, (_, i) => `wiki/p${i + 1}.md`);
 const START = Date.parse('2026-12-17T08:00:00Z');
@@ -40,6 +41,9 @@ const ZONES = [
 ];
 const STYLES = ['merge', 'diff3', 'zdiff3', 'diff3', 'merge'];
 const DIFFS = ['myers', 'patience', 'histogram', 'minimal', 'myers'];
+
+/** Over seeds 1 to 3 (the ones CI runs): syncs that left a file waiting, cut short or for an earlier one, that a later sync read. */
+const healed = { half: new Set<string>(), earlier: new Set<string>() };
 
 const savedTz = process.env.TZ;
 afterAll(() => {
@@ -57,6 +61,16 @@ function random(seed: number): () => number {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+/** Fisher-Yates with the seeded generator. */
+function shuffle<T>(xs: T[], rng: () => number): T[] {
+  const out = [...xs];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
 }
 
 const PAGE = (title: string) =>
@@ -254,6 +268,12 @@ async function runSeed(seed: number): Promise<string[]> {
     for (const p of pending) await deliver(p, true);
   };
 
+  /** OneDrive half-way: about half of what is pending, in mixed order, some of it cut short. */
+  const deliverSome = async () => {
+    pending = pending.filter((p) => !laptops.find((l) => l.id === p.to)?.gone);
+    for (const p of shuffle(pending, rng)) if (rng() < 0.5) await deliver(p);
+  };
+
   /** A commit on the laptop's branch by its install, dated by the clock. */
   const commit = async (
     l: Laptop,
@@ -290,6 +310,12 @@ async function runSeed(seed: number): Promise<string[]> {
     return { commit: c, touched };
   };
 
+  /** Files a sync left waiting, by '<laptop> <rel>': the sync that did, and whether the file was cut short then. */
+  const waits = new Map<string, { sync: number; kind: 'half' | 'earlier' }>();
+  let syncCount = 0;
+  /** How often each source was run again. */
+  const reruns = new Map<string, number>();
+
   const pagesOf = (source: string) => [
     ...new Set(jobs.filter((j) => j.source === source).flatMap((j) => j.pages)),
   ];
@@ -310,6 +336,23 @@ async function runSeed(seed: number): Promise<string[]> {
     );
     await collect(l);
     if (r.outcome !== 'ok') throw new Error(`${l.id}: sync ended ${r.outcome}`);
+    // files left waiting, and those an earlier sync left waiting that are read now
+    const syncNo = ++syncCount;
+    for (const w of r.waiting) {
+      const key = `${l.id} ${w.file.rel}`;
+      if (waits.has(key)) continue;
+      const whole = shipped.find((x) => x.rel === w.file.rel)!.bytes;
+      const kind = delivered.get(key) === hash(whole) ? 'earlier' : 'half';
+      waits.set(key, { sync: syncNo, kind });
+    }
+    const read = new Set((await readRecord(git, l.dir)).read);
+    for (const [key, w] of waits) {
+      const [who, rel] = key.split(' ');
+      if (who !== l.id || !read.has(rel)) continue;
+      waits.delete(key);
+      log(`  ${l.id} read ${rel}, left waiting (${w.kind}) by sync ${w.sync}`);
+      if (seed <= 3) healed[w.kind].add(`${seed} ${w.sync}`);
+    }
     // the same heads make the same line, on whichever laptop and whenever
     if (r.line) {
       const heads = (
@@ -337,10 +380,22 @@ async function runSeed(seed: number): Promise<string[]> {
       log(`${l.id} stays away for good`);
       return { sent: r.sent, redid: 0 };
     }
+    // a loss names every page of its job that lacks the job's source in the line
+    for (const loss of r.losses) {
+      const source = loss.job.source ?? '';
+      const job = jobs.find((j) => j.commit === loss.commit);
+      for (const p of job?.pages ?? [])
+        if (!linesOf(await readPage(l, p)).includes(source))
+          expect(
+            loss.paths,
+            `the loss of ${loss.commit.slice(0, 8)} names ${p}`,
+          ).toContain(p);
+    }
     for (const loss of r.losses) {
       const source = loss.job.source;
       if (loss.job.kind !== 'capture' || !source)
         throw new Error(`a loss of no capture: ${loss.commit}`);
+      reruns.set(source, (reruns.get(source) ?? 0) + 1);
       const pages = [...new Set([...pagesOf(source), ...loss.paths])].sort();
       const done = await runJob(l, source, pages);
       log(
@@ -395,7 +450,7 @@ async function runSeed(seed: number): Promise<string[]> {
     await fs.writeFile(path.join(l.copy, CHANGES_DIR, MARKER), marker);
     for (const s of shipped) pending.push({ file: s, to: l.id, half: false });
     for (const p of pending.filter((x) => x.to === l.id))
-      if (rng() < 0.7) await deliver(p);
+      if (!isHeld(p.file.owner) && rng() < 0.7) await deliver(p);
     await tryJoin(l);
   };
 
@@ -479,10 +534,14 @@ async function runSeed(seed: number): Promise<string[]> {
             !laptops.find((l) => l.id === p.to)?.gone,
         );
         if (!open.length) log('deliver: nothing to deliver');
+        let to: Laptop | undefined;
         for (let n = 1 + Math.floor(rng() * 4); n > 0 && open.length; n--) {
           const p = open.splice(Math.floor(rng() * open.length), 1)[0];
           await deliver(p);
+          to = laptops.find((l) => l.id === p.to);
         }
+        // now and then the laptop that got a file syncs at once, half file or not
+        if (to?.b && !to.gone && rng() < 0.5) await sync(to);
         continue;
       }
       const l = pick(live);
@@ -503,10 +562,7 @@ async function runSeed(seed: number): Promise<string[]> {
       } else if (r < 0.68) {
         const source = `sources/${++sourceCount}.md`;
         const count = 1 + Math.floor(rng() * 3);
-        const pages = [...PAGES]
-          .sort(() => rng() - 0.5)
-          .slice(0, count)
-          .sort();
+        const pages = shuffle(PAGES, rng).slice(0, count).sort();
         const done = await runJob(l, source, pages);
         log(
           `job ${l.id}: ${source} on ${pages.join(', ')} -> ${done?.commit.slice(0, 8)}`,
@@ -532,7 +588,9 @@ async function runSeed(seed: number): Promise<string[]> {
     for (let round = 0; round < FINAL_ROUNDS && !quiet; round++) {
       let busy = false;
       for (const l of laptops.filter((x) => !x.gone)) {
-        await deliverAll();
+        // the first two rounds get part of what is pending, some cut short; then everything, whole
+        if (round < 2) await deliverSome();
+        else await deliverAll();
         clock += 30 * 60_000;
         if (!l.b) {
           busy = (await tryJoin(l)) || busy;
@@ -541,11 +599,17 @@ async function runSeed(seed: number): Promise<string[]> {
         const r = await sync(l);
         if (r.sent || r.redid) busy = true;
       }
+      if (round < 2) continue;
       await deliverAll();
       const anyone = laptops.find((l) => l.b && !l.gone)!;
       const open = await openLosses(git, anyone.dir, 'HEAD');
       quiet = !busy && !open.length && laptops.every((l) => l.gone || l.b);
     }
+    const runs = [...reruns.values()];
+    log(
+      `run again: ${runs.length} sources, at most ${Math.max(0, ...runs)} times, ${runs.reduce((a, b) => a + b, 0)} runs`,
+    );
+    expect(quiet, `a quiet round within ${FINAL_ROUNDS}`).toBe(true);
 
     // what counts: everything of the laptops still here, and what the one that left had sent
     const live = laptops.filter((l) => !l.gone);
@@ -711,6 +775,21 @@ describe('the folder exchange, simulated', () => {
           process.env.SHELLIE_SIM_LOG,
           `seed ${seed}\n${moves.join('\n')}\n\n`,
         );
+    },
+  );
+
+  // after the seeds: what CI runs must meet files that wait and are read later
+  it.skipIf(![1, 2, 3].every((n) => seeds.includes(n)))(
+    'seeds 1 to 3 leave half files and files before their earlier ones waiting, and read them later',
+    () => {
+      expect(
+        healed.half.size,
+        'syncs that left a half file',
+      ).toBeGreaterThanOrEqual(3);
+      expect(
+        healed.earlier.size,
+        'syncs that left a file for an earlier one',
+      ).toBeGreaterThanOrEqual(3);
     },
   );
 });
