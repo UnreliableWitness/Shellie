@@ -1,7 +1,11 @@
 import type { IPty } from 'node-pty';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PtyModule } from '../ptyHost/host';
-import { createTerminalHost, trimScrollback } from './host';
+import {
+  createTerminalHost,
+  ptySpawnOptions,
+  trimScrollback,
+  type PtyModule,
+} from './host';
 import type { SessionFromHost, TerminalMeta, SessionToHost } from './protocol';
 
 type FakePty = {
@@ -97,6 +101,20 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe('terminal host', () => {
+  it('starts a pty as xterm-256color, with the bundled conpty.dll on Windows', () => {
+    const o = ptySpawnOptions({ cols: 100, rows: 40, cwd: '/tmp', env: {} });
+    expect(o).toMatchObject({
+      name: 'xterm-256color',
+      cols: 100,
+      rows: 40,
+      cwd: '/tmp',
+      env: {},
+    });
+    expect((o as { useConptyDll?: boolean }).useConptyDll).toBe(
+      process.platform === 'win32' ? true : undefined,
+    );
+  });
+
   it('spawns, streams to the client and keeps scrollback', () => {
     const { ptys, client } = setup();
     const c = client();

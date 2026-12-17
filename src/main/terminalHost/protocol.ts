@@ -1,5 +1,3 @@
-import type { FromHost } from '../ptyHost/protocol';
-
 /**
  * The messages between main and the terminal host: a detached process that owns the terminals, so they survive an
  * update or restart of the app. Frames are length-prefixed JSON (`frames.ts`) on a local socket.
@@ -74,7 +72,10 @@ export type HandshakeFromHost =
 
 /** `data` and `exit` go only to a client that attached that `n` (a spawning client is attached to its own spawns). */
 export type SessionFromHost =
-  | Extract<FromHost, { t: 'spawned' | 'spawnError' | 'data' | 'exit' }>
+  | { t: 'spawned'; n: number; pid: number }
+  | { t: 'spawnError'; n: number; message: string }
+  | { t: 'data'; n: number; data: string }
+  | { t: 'exit'; n: number; exitCode: unknown }
   | { t: 'listed'; q: number; terminals: HostTerminal[] }
   | { t: 'scrollback'; n: number; data: string }
   | { t: 'portReleased'; q: number; spool: string | null };

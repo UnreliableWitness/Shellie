@@ -4,8 +4,8 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { Environment, PendingRun } from '../../shared/secrets';
 import type { ShellieConfig } from '../../shared/types';
-import type { PtyListeners } from '../ptyHost/client';
 import { TerminalManager } from '../services/TerminalManager';
+import type { PtyListeners } from '../terminalHost/client';
 import { LeakMatcher } from './LeakMatcher';
 import { RUN_EXIT, RunHub, type RunSpec, type RunTask } from './RunHub';
 
@@ -145,6 +145,7 @@ async function heldTerminal(env: Record<string, string>) {
       on = listeners;
       return { proc, scrollback: Promise.resolve('') };
     },
+    detach: () => {},
   });
   await terminals.adopt({
     n: 1,
