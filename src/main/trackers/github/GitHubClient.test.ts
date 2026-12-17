@@ -289,6 +289,28 @@ describe('GitHubClient', () => {
   });
 
   describe('graphql', () => {
+    it('with partial returns data and errors together', async () => {
+      const { client } = make({
+        body: {
+          data: { a: null, b: 1 },
+          errors: [{ type: 'NOT_FOUND', message: 'no a' }],
+        },
+      });
+      expect(await client.graphql('q', undefined, { partial: true })).toEqual({
+        data: { a: null, b: 1 },
+        errors: [{ type: 'NOT_FOUND', message: 'no a' }],
+      });
+    });
+
+    it('with partial still throws when there is no data', async () => {
+      const { client } = make({
+        body: { errors: [{ type: 'NOT_FOUND', message: 'gone' }] },
+      });
+      expect(
+        (await fails(client.graphql('q', undefined, { partial: true }))).kind,
+      ).toBe('not-found');
+    });
+
     it('posts the query and returns data', async () => {
       const { client, fetchImpl } = make({
         body: { data: { viewer: { login: 'me' } } },

@@ -50,12 +50,25 @@ export class GitHubClient {
   async graphql<T>(
     query: string,
     variables?: Record<string, unknown>,
-  ): Promise<T> {
+  ): Promise<T>;
+  /** With `partial`, an answer with data and errors beside it is returned whole, not thrown. */
+  async graphql<T>(
+    query: string,
+    variables: Record<string, unknown> | undefined,
+    opts: { partial: true },
+  ): Promise<{ data: T; errors: GraphqlError[] }>;
+  async graphql<T>(
+    query: string,
+    variables?: Record<string, unknown>,
+    opts?: { partial: true },
+  ): Promise<T | { data: T; errors: GraphqlError[] }> {
     const res = await this.send(`${API}/graphql`, 'POST', { query, variables });
     const json = (await this.parse(res)) as
-      | { data?: T; errors?: GraphqlError[] }
+      | { data?: T | null; errors?: GraphqlError[] }
       | undefined;
     const errors = json?.errors;
+    if (opts?.partial && json?.data)
+      return { data: json.data, errors: errors ?? [] };
     if (errors && errors.length > 0) throw graphqlError(errors[0]);
     return json?.data as T;
   }
