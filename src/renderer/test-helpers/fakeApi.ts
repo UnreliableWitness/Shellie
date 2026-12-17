@@ -356,6 +356,7 @@ const defaults: FakeHandlers = {
   'usage:task': (taskId) => emptyUsage(taskId),
   'usage:costs': () => ({}),
   'repos:list': () => [],
+  'repos:githubNames': () => [],
   'repos:inspect': (folder) => ({
     folder,
     remote: null,

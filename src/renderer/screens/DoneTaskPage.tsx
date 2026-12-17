@@ -20,7 +20,7 @@ import { useLiveWorkItem } from '../hooks/useLiveWorkItem';
 import { useTaskTime } from '../hooks/useTaskTime';
 import { formatDuration } from '../../shared/time';
 import { useTaskUsage } from '../hooks/useTaskUsage';
-import { useStore, useTaskConnectionId } from '../store';
+import { useStore, useTaskConnectionId, useTaskProvider } from '../store';
 
 const MINUS = String.fromCharCode(0x2212);
 
@@ -78,7 +78,16 @@ function pushState(s: TaskSummary, branch: string): string {
 }
 
 /** The facts of one workspace: its branch and push state, pull request and changes. */
-function WorkspaceFacts({ taskId, w }: { taskId: string; w: WorkspaceView }) {
+function WorkspaceFacts({
+  taskId,
+  w,
+  site,
+}: {
+  taskId: string;
+  w: WorkspaceView;
+  /** Where the task's tracker lives: "on GitHub" or "in Azure DevOps". */
+  site: string;
+}) {
   const notify = useStore((s) => s.notify);
   const pr = useLivePullRequest(taskId, w.id, w.pullRequest);
   const s = w.summary;
@@ -93,7 +102,7 @@ function WorkspaceFacts({ taskId, w }: { taskId: string; w: WorkspaceView }) {
           <button
             type="button"
             className="link"
-            aria-label={`Open pull request ${pr.id} in Azure DevOps`}
+            aria-label={`Open pull request ${pr.id} ${site}`}
             onClick={() =>
               tryInvoke(
                 () => api().invoke('shell:openExternal', pr.url),
@@ -170,13 +179,21 @@ function useRepoName(w: WorkspaceView): string {
   );
 }
 
-function WorkspaceSection({ task, w }: { task: TaskView; w: WorkspaceView }) {
+function WorkspaceSection({
+  task,
+  w,
+  site,
+}: {
+  task: TaskView;
+  w: WorkspaceView;
+  site: string;
+}) {
   const name = useRepoName(w);
   return (
     <section className="done-workspace" aria-label={name}>
       <h2>{name}</h2>
       <dl className="facts">
-        <WorkspaceFacts taskId={task.id} w={w} />
+        <WorkspaceFacts taskId={task.id} w={w} site={site} />
       </dl>
       <WorkspaceCommits w={w} />
     </section>
@@ -263,6 +280,8 @@ export function DoneTaskPage({ task }: { task: TaskView }) {
     } else openTask(task.id);
   };
   const connectionId = useTaskConnectionId(task);
+  const site =
+    useTaskProvider(task) === 'github' ? 'on GitHub' : 'in Azure DevOps';
   const usage = useTaskUsage(task.id);
   const { time } = useTaskTime(task.id);
   const booking = time?.booking ?? null;
@@ -290,7 +309,7 @@ export function DoneTaskPage({ task }: { task: TaskView }) {
                 <button
                   type="button"
                   className="link pagehead-id"
-                  aria-label={`Open ${wi.type} ${wi.id} in Azure DevOps`}
+                  aria-label={`Open ${wi.type} ${wi.id} ${site}`}
                   onClick={() =>
                     tryInvoke(
                       () => api().invoke('shell:openExternal', wi.url!),
@@ -355,7 +374,9 @@ export function DoneTaskPage({ task }: { task: TaskView }) {
           {noRepo ? (
             <Fact label="Repo">No repo</Fact>
           ) : (
-            !multi && <WorkspaceFacts taskId={task.id} w={workspaces[0]} />
+            !multi && (
+              <WorkspaceFacts taskId={task.id} w={workspaces[0]} site={site} />
+            )
           )}
           {task.finishedEnvironment &&
             task.finishedEnvironment !== 'development' && (
@@ -393,7 +414,7 @@ export function DoneTaskPage({ task }: { task: TaskView }) {
             {workspaces
               .filter((w) => !w.dropped)
               .map((w) => (
-                <WorkspaceSection key={w.id} task={task} w={w} />
+                <WorkspaceSection key={w.id} task={task} w={w} site={site} />
               ))}
             {workspaces
               .filter((w) => w.dropped)

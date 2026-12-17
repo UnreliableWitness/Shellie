@@ -7,10 +7,14 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { BudgetRecord } from '../../shared/budget';
 import type { CostRecord } from '../../shared/ledger';
 import type { Connection, Repo, Task } from '../../shared/types';
+import {
+  forgetGithubRepoNames,
+  rememberGithubRepoName,
+} from '../trackers/github/repoNames';
 import {
   attribute,
   attributionContext,
@@ -219,6 +223,7 @@ describe('attribute', () => {
 });
 
 describe('GitHub cost records', () => {
+  afterEach(() => forgetGithubRepoNames());
   const gh = {
     id: 'g1',
     organizationUrl: 'https://github.com/acme',
@@ -264,6 +269,27 @@ describe('GitHub cost records', () => {
       project: 'api',
       workItemId: null,
     });
+  });
+
+  it("names the repository's name on GitHub once its remote was read, not the folder's", () => {
+    rememberGithubRepoName('/src/api', 'api-service');
+    rememberGithubRepoName('/src/web', 'web-app');
+    const t = task({ id: 't1', repoId: 'r2', workItem: null });
+    expect(attribute(rec({ taskId: 't1' }), ctx([t]))).toMatchObject({
+      project: 'api-service',
+      repo: 'api',
+    });
+    expect(attribute(rec({ cwd: '/src/api/lib' }), ctx([]))).toMatchObject({
+      level: 'repo',
+      project: 'api-service',
+      repo: 'api',
+    });
+    expect(
+      attribute(
+        rec({ tool: 'opencode', cwd: '/data/dreams/r1/d1/wt' }),
+        ctx([]),
+      ),
+    ).toMatchObject({ level: 'dream', project: 'web-app', repo: 'web' });
   });
 
   it('a repo record and a dream record name their repository', () => {

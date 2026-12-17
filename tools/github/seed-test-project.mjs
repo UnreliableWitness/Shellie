@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // node tools/github/seed-test-project.mjs <owner> <repo> <board title>
 // The GitHub twin of tools/ado/seed-test-items.mjs: a private repository, a Projects board with a Status field
-// and a "Sprint" iteration field, and the same five items in the board's current sprint (the fifth a sub-issue
-// of the first). Signs in through the GitHub CLI (`gh`, scopes repo and project). Idempotent: skips what exists.
+// and a "Sprint" iteration field, and the Azure DevOps project's sprint items in the board's current sprint, with
+// their states and parents. Signs in through the GitHub CLI (`gh`, scopes repo and project). Idempotent: skips what exists.
 import { execFileSync } from 'node:child_process';
 
 const [owner, repo, boardTitle] = process.argv.slice(2);
@@ -59,12 +59,16 @@ else {
   repository = rest('GET', `/repos/${owner}/${repo}`);
   console.log(`made  repository ${owner}/${repo}`);
 }
-if (!tryRest('GET', `/repos/${owner}/${repo}/labels/task`))
-  rest('POST', `/repos/${owner}/${repo}/labels`, {
-    name: 'task',
-    color: 'f2cb1d',
-    description: 'A task (the Azure DevOps twin has the type Task)',
-  });
+for (const [name, color, description] of [
+  ['task', 'f2cb1d', 'A task (the Azure DevOps twin has the type Task)'],
+  ['bug', 'd73a4a', 'Something is broken'],
+])
+  if (!tryRest('GET', `/repos/${owner}/${repo}/labels/${name}`))
+    rest('POST', `/repos/${owner}/${repo}/labels`, {
+      name,
+      color,
+      description,
+    });
 
 // The board.
 const who = gql(
@@ -147,7 +151,6 @@ const current = sprintField.configuration.iterations.find((i) => {
   end.setUTCDate(end.getUTCDate() + i.duration);
   return i.startDate <= today && today < day(end);
 });
-const todo = statusField?.options.find((o) => o.name === 'Todo');
 
 // The items: [label, title, parent title].
 const wanted = [
@@ -160,6 +163,29 @@ const wanted = [
     'Store the address on the customer profile',
     'Checkout: allow saving a delivery address',
   ],
+  [
+    'task',
+    'Validate EU postcodes in the address form',
+    'Checkout: allow saving a delivery address',
+    'In Progress',
+  ],
+  [null, 'One-click reorder from order history'],
+  [
+    'task',
+    'Carrier ETA client with retries and timeouts',
+    'Show estimated delivery date on product page',
+    'Done',
+  ],
+  [
+    'task',
+    'Cache ETA per postcode for 15 minutes',
+    'Show estimated delivery date on product page',
+    'In Progress',
+  ],
+  [null, 'Same-day delivery slots at checkout'],
+  [null, 'Search ignores accents: café does not find cafe'],
+  [null, 'Product page LCP over 4 s on mobile'],
+  ['bug', 'Focus is lost after closing the cart drawer', null, 'Done'],
 ];
 const issues = new Map(
   rest('GET', `/repos/${owner}/${repo}/issues?state=all&per_page=100`)
@@ -175,7 +201,7 @@ const setField = (itemId, fieldId, value) =>
      }`,
     { projectId: board.id, itemId, fieldId, value },
   );
-for (const [label, title, parentTitle] of wanted) {
+for (const [label, title, parentTitle, status = 'Todo'] of wanted) {
   if (issues.has(title)) {
     console.log(`skip  #${issues.get(title).number} ${title}`);
     continue;
@@ -200,7 +226,9 @@ for (const [label, title, parentTitle] of wanted) {
     { projectId: board.id, contentId: issue.node_id },
   ).addProjectV2ItemById.item.id;
   if (current) setField(itemId, sprintField.id, { iterationId: current.id });
-  if (todo) setField(itemId, statusField.id, { singleSelectOptionId: todo.id });
+  const option = statusField?.options.find((o) => o.name === status);
+  if (option)
+    setField(itemId, statusField.id, { singleSelectOptionId: option.id });
   console.log(`made  #${issue.number} ${title}`);
 }
 console.log(

@@ -151,16 +151,23 @@ describe('githubItems.search with a board', () => {
     expect(client.graphql).toHaveBeenCalledTimes(1);
   });
 
-  it("'mine' keeps issues assigned to me in any casing, 'open' keeps all", async () => {
+  it("'mine' keeps issues with me among the assignees, any casing; 'open' keeps all", async () => {
     const { client, items } = setup();
     client.graphql.mockResolvedValue(
       boardPage([
         issueNode(1, { assignees: { nodes: [{ login: 'dries' }] } }),
         issueNode(2),
+        issueNode(3, {
+          assignees: { nodes: [{ login: 'ann' }, { login: 'Dries' }] },
+        }),
       ]),
     );
-    expect((await search(items, 'mine')).map((i) => i.id)).toEqual(['1']);
-    expect((await search(items, 'open')).map((i) => i.id)).toEqual(['1', '2']);
+    expect((await search(items, 'mine')).map((i) => i.id)).toEqual(['1', '3']);
+    expect((await search(items, 'open')).map((i) => i.id)).toEqual([
+      '1',
+      '2',
+      '3',
+    ]);
     expect(await search(items, 'sprint')).toEqual([]);
   });
 

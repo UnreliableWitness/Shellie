@@ -54,6 +54,7 @@ import type {
   Handlers,
   PendingUpdate,
   WhatsNew,
+  GithubAuth,
 } from '../../shared/ipc';
 import { claudeContext, renderTaskMd, taskSlug } from '../../shared/naming';
 import {
@@ -97,7 +98,7 @@ import type {
   WorkspaceCheck,
 } from '../../shared/types';
 import { EnvironmentSchema } from '../../shared/types';
-import { effectiveStartSettings, startOf } from '../../shared/startSettings';
+import { appliedStartSettings, startOf } from '../../shared/startSettings';
 import {
   buildSetupSummary,
   setupAgents,
@@ -119,7 +120,6 @@ import {
   UNSAVED_WORK,
 } from '../../shared/workspaces';
 import { plural } from '../../shared/text';
-import { UPDATE_REPO } from '../autoUpdate';
 import { pathExists } from '../fsRetry';
 import { folderPaths, toRel, worktreeRoot } from '../paths';
 import type { BudgetService } from '../budget/BudgetService';
@@ -206,9 +206,14 @@ import type { CostRecord } from '../../shared/ledger';
 import type { RecordLookup } from '../ledger/LedgerService';
 import { workItemsCsv, type WorkItemTask } from '../ledger/workItemsCsv';
 import type { CostReportQuery } from '../../shared/costReport';
+import { repoNameOnGithub } from '../ledger/attribute';
 import { workItemTasks } from '../ledger/workItemTasks';
 import { AdoClient, AdoError } from '../services/AdoClient';
 import { TrackerError } from '../trackers/TrackerError';
+import { createGithubReposOf } from '../trackers/github/reposOf';
+import { githubRepos } from '../trackers/github/repos';
+import { connectProbe } from '../github/connectProbe';
+import type { ConnectSignIn } from '../github/connectSignIn';
 import { readApmYmlTargets } from '../services/apmYml';
 import type { TrackerRegistry } from '../trackers/TrackerRegistry';
 import {
@@ -330,6 +335,10 @@ import {
 import { throttleByKey } from './throttleByKey';
 
 export type Services = {
+  /** The repositories of a GitHub project with their names on GitHub; main shares its one reader (absent in tests). */
+  githubReposOf?: (
+    connectionId: string,
+  ) => Promise<{ repoId: string; name: string }[]>;
   /** The `dream:*` handlers and what `tasks:create` asks about a task from a dream (main); absent in most tests. */
   dreams?: DreamApi;
   /** The `bot:*` channels; absent in tests that do not care: every call fails. */
@@ -400,6 +409,10 @@ export type Services = {
   connections: ConnectionStore;
   secrets: SecretStore;
   trackers: TrackerRegistry;
+  /** The GitHub connect screen's sign-in (device flow); absent in a build without the app's id, and in tests. */
+  githubConnect?: ConnectSignIn;
+  /** The fetch GitHub connect calls use; defaults to the global one (tests pass a stand-in). */
+  githubFetch?: typeof fetch;
   openExternal: (url: string) => Promise<void>;
   /** Shows a file in Finder or Explorer (main uses shell.showItemInFolder). */
   revealFile?: (absPath: string) => void;
@@ -670,9 +683,14 @@ const isBranchGone = (e: unknown): e is AdoError =>
   e.status === 400 &&
   /branch no longer exists/i.test(e.message);
 
-/** The `pr.failed` properties: the error's kind, and for Azure DevOps its HTTP status and TF code. */
+/** The `pr.failed` properties: a tracker error's kind and HTTP status, and for Azure DevOps its TF code; else `git`. */
 function prFailedProps(e: unknown): Record<string, string | number> {
-  if (!(e instanceof AdoError)) return { kind: 'git' };
+  if (!(e instanceof TrackerError)) return { kind: 'git' };
+  if (!(e instanceof AdoError))
+    return {
+      kind: e.kind,
+      ...(e.status !== undefined ? { status: e.status } : {}),
+    };
   // A rewritten message keeps Azure DevOps's own error as its cause.
   const raw = e.cause instanceof Error ? e.cause.message : e.message;
   const code = /\bTF\d+\b/.exec(raw)?.[0];
@@ -716,6 +734,14 @@ const NO_ORGANIZATION =
 export function createHandlers(s: Services): Handlers {
   const tel = s.telemetry ?? NoopTelemetry;
   const dreams = s.dreams ?? noDreams();
+  /** The repositories of a GitHub project with their names on GitHub, read from their remotes. */
+  const githubReposOf =
+    s.githubReposOf ??
+    createGithubReposOf({
+      repos: () => s.repos.list(),
+      connection: (id) => s.connections.find(id) ?? undefined,
+      remoteUrl: (p) => s.git.remoteUrl(p, 'origin'),
+    });
   let agentsCache: AgentsDetected | null = null;
   /** The `opencode models` list, shared while it runs; dropped again when it gave none, so the next call retries. */
   let opencodeModelsRun: Promise<string[] | null> | null = null;
@@ -879,6 +905,21 @@ export function createHandlers(s: Services): Handlers {
     typesKnown.delete(connectionId);
   };
 
+  /** A single sign-on refusal names the connection's owner and the page that authorises the token. */
+  const hinted = (connectionId: string, e: TrackerError): TrackerError => {
+    const owner = s.connections.find(connectionId)?.github?.owner;
+    if (e.hint !== 'sso' || !owner) return e;
+    const url =
+      /https:\/\/github\.com\/\S+/.exec(e.message)?.[0] ??
+      `https://github.com/orgs/${encodeURIComponent(owner)}/sso`;
+    return new TrackerError(
+      e.kind,
+      `Authorise this token for ${owner}: ${url}`,
+      e.status,
+      e.hint,
+    );
+  };
+
   /** Runs an Azure DevOps call for a connection; a rejected token flips the status so Settings and the footer turn red. */
   const withConnection = async <T>(
     connectionId: string,
@@ -888,6 +929,8 @@ export function createHandlers(s: Services): Handlers {
     try {
       result = await run();
     } catch (e) {
+      // Single sign-on or a missing scope: the token is fine, the connection keeps its status.
+      if (e instanceof TrackerError && e.hint) throw hinted(connectionId, e);
       const status =
         (e instanceof TrackerError && e.kind === 'unauthorized') ||
         e instanceof TokenUnavailableError
@@ -929,10 +972,15 @@ export function createHandlers(s: Services): Handlers {
         id: c.id,
         name: c.name,
         project: c.project,
+        provider: c.provider,
       })),
     // Read only, unlike verifyConnection: the check never writes connections.json or broadcasts a change.
     verify: async (id) => {
-      await s.trackers.tracker(id).repos.whoAmI();
+      try {
+        await s.trackers.tracker(id).repos.whoAmI();
+      } catch (e) {
+        throw e instanceof TrackerError && e.hint ? hinted(id, e) : e;
+      }
     },
     now: () => Date.now(),
     // The Azure CLI is listed only for someone with a brain that reads Azure.
@@ -992,28 +1040,67 @@ export function createHandlers(s: Services): Handlers {
     return updated;
   };
 
+  /** A GitHub connect call's client for its token; throws for a fine-grained or missing token. */
+  const githubProbe = async (auth: GithubAuth) => {
+    let token: string | null;
+    if ('connectionId' in auth) {
+      const c = s.connections.get(auth.connectionId);
+      if (c.provider !== 'github')
+        throw new TrackerError('http', 'This is not a GitHub project.');
+      token = await s.connections.token(c.id);
+    } else if ('pat' in auth) {
+      token = auth.pat.trim();
+      if (!token)
+        throw new TrackerError('http', 'Enter a personal access token');
+    } else {
+      token = s.githubConnect?.token() ?? null;
+      if (!token)
+        throw new TrackerError('unauthorized', 'Sign in with GitHub first.');
+    }
+    return { token, probe: connectProbe(token, s.githubFetch ?? fetch) };
+  };
+
+  /** The account a new connection's token signs in as, checked with a throwaway client before anything is written. */
+  const checkConnection = async (
+    input: ConnectionInput,
+  ): Promise<{ user: string; uniqueName: string | null }> => {
+    if (input.provider === 'github') {
+      // assertCanSave has made sure of the block.
+      const gh = input.github!;
+      const { client } = connectProbe(input.pat.trim(), s.githubFetch ?? fetch);
+      return githubRepos(client, {
+        ...gh,
+        repos: async () => [],
+      }).probe('');
+    }
+    const organizationUrl = s.connections.normalizeUrl(
+      input.organizationUrl,
+      input.provider,
+    );
+    const probe = new AdoClient(organizationUrl, async () => input.pat.trim());
+    return probe.verify(input.project.trim()).catch((e: unknown) => {
+      // A 404 says which of the two is not there by its route: say that in words, not the route.
+      if (e instanceof AdoError && e.status === 404)
+        throw new AdoError(
+          e.kind,
+          e.path,
+          e.path.includes('/_apis/projects/')
+            ? `Azure DevOps has no project named "${input.project.trim()}" in that organization. Check the name.`
+            : NO_ORGANIZATION,
+          404,
+        );
+      throw e;
+    });
+  };
+
+  /** `way`: how a GitHub token was come by, for telemetry; absent when a saved token is kept. */
   const saveConnection = async (
     input: ConnectionInput,
+    way?: 'sign-in' | 'token',
   ): Promise<Connection> => {
     // Verify with a throwaway client before anything is written, so a bad token never lands on disk.
     await s.connections.assertCanSave(input);
-    const organizationUrl = s.connections.normalizeUrl(input.organizationUrl);
-    const probe = new AdoClient(organizationUrl, async () => input.pat.trim());
-    const { user, uniqueName } = await probe
-      .verify(input.project.trim())
-      .catch((e: unknown) => {
-        // A 404 says which of the two is not there by its route: say that in words, not the route.
-        if (e instanceof AdoError && e.status === 404)
-          throw new AdoError(
-            e.kind,
-            e.path,
-            e.path.includes('/_apis/projects/')
-              ? `Azure DevOps has no project named "${input.project.trim()}" in that organization. Check the name.`
-              : NO_ORGANIZATION,
-            404,
-          );
-        throw e;
-      });
+    const { user, uniqueName } = await checkConnection(input);
     const saved = await s.connections.save(input);
     s.trackers.invalidate(saved.id);
     dropTypes(saved.id);
@@ -1027,6 +1114,8 @@ export function createHandlers(s: Services): Handlers {
     connectionsChanged();
     tel.event('connection.saved', {
       connections: s.connections.list().length,
+      provider: saved.provider,
+      ...(way && { way }),
     });
     // A tracker after all: the earlier No-tracker choice no longer holds.
     if (s.settings.get().onboarding.tracker === 'none')
@@ -1038,13 +1127,10 @@ export function createHandlers(s: Services): Handlers {
     return verified;
   };
 
-  // Azure DevOps links, and Shellie's own GitHub release pages for the What's new card (#132); not all of GitHub.
-  const releasesPath = `/${UPDATE_REPO}/releases`.toLowerCase();
+  // Azure DevOps and github.com links: items, pull requests, sign-in and token pages, Shellie's own release pages (#132).
   const allowedExternal = (url: string): boolean => {
     try {
       const u = new URL(url);
-      // new URL() has already resolved any '..' segments in the path.
-      const path = u.pathname.toLowerCase();
       return (
         u.protocol === 'https:' &&
         !u.username &&
@@ -1052,8 +1138,7 @@ export function createHandlers(s: Services): Handlers {
         u.port === '' &&
         (u.hostname === 'dev.azure.com' ||
           u.hostname.endsWith('.visualstudio.com') ||
-          (u.hostname === 'github.com' &&
-            (path === releasesPath || path.startsWith(`${releasesPath}/`))))
+          u.hostname === 'github.com')
       );
     } catch {
       return false;
@@ -1441,7 +1526,7 @@ export function createHandlers(s: Services): Handlers {
 
   /** The start settings for a task's work item: its repo's own, else those of the project the work item is in. */
   const startSettingsFor = (task: Task, repo: Repo) =>
-    effectiveStartSettings(
+    appliedStartSettings(
       repo,
       s.connections.find(taskConnectionId(task, [repo])),
     );
@@ -2053,7 +2138,10 @@ export function createHandlers(s: Services): Handlers {
     return workItemTasks(s.store.state.tasks, {
       connectionOf: (t) =>
         s.connections.find(taskConnectionId(t, repos)) ?? null,
-      repoName: (t) => repos.find((r) => r.id === t.repoId)?.name ?? '',
+      repoName: (t) => {
+        const home = repos.find((r) => r.id === t.repoId);
+        return home ? repoNameOnGithub(home) : '';
+      },
       active: (id) => s.time.activeIntervals(id),
       agent: (id) => s.time.agentIntervals(id),
       baseline: (key) => s.time.baseline(key),
@@ -2709,7 +2797,13 @@ export function createHandlers(s: Services): Handlers {
               user = await verifyConnection(connection.id)
                 .then((c) => c.userUniqueName)
                 .catch(() => null);
-            const plan = planStartUpdate(current, states, startSettings, user);
+            const plan = planStartUpdate(
+              current,
+              states,
+              startSettings,
+              user,
+              connection.provider,
+            );
             if (plan.state || plan.assignTo)
               await client.items.update(key, {
                 ...(plan.state ? { state: plan.state } : {}),
@@ -4070,6 +4164,10 @@ export function createHandlers(s: Services): Handlers {
       tracker: s.tracker,
     }),
     'repos:list': async () => s.repos.list(),
+    'repos:githubNames': async (connectionId) =>
+      s.connections.find(connectionId)?.provider === 'github'
+        ? githubReposOf(connectionId)
+        : [],
     'repos:inspect': async (folder) => {
       const r = await inspectRepo(folder, {
         git: s.git,
@@ -5041,13 +5139,25 @@ export function createHandlers(s: Services): Handlers {
       secretsChanged();
     },
     'connections:list': async () => s.connections.list(),
-    'connections:save': saveConnection,
+    'connections:save': (input) =>
+      saveConnection(input, input.provider === 'github' ? 'token' : undefined),
     'connections:update': async (id, patch) => {
       const updated = await s.connections.patch(id, patch);
       connectionsChanged();
       return updated;
     },
     'connections:probe': async (input) => {
+      const stored = input.connectionId
+        ? s.connections.get(input.connectionId)
+        : null;
+      // A GitHub project has no project list to pick from: its own probe says who the token is.
+      if (stored?.provider === 'github') {
+        // A refused token marks the project, as verifying it does.
+        const who = await withConnection(stored.id, () =>
+          s.trackers.tracker(stored.id).repos.probe(''),
+        );
+        return { ...who, projects: [], canListProjects: false };
+      }
       // A stored token only ever goes to its own organization, whatever URL came with it.
       const organizationUrl = input.connectionId
         ? s.connections.get(input.connectionId).organizationUrl
@@ -5086,7 +5196,7 @@ export function createHandlers(s: Services): Handlers {
     'connections:saveMany': async (input) => {
       const organizationUrl = input.connectionId
         ? s.connections.get(input.connectionId).organizationUrl
-        : s.connections.normalizeUrl(input.organizationUrl);
+        : s.connections.normalizeUrl(input.organizationUrl, input.provider);
       const pat = input.connectionId
         ? await s.connections.token(input.connectionId)
         : (input.pat ?? '');
@@ -5129,6 +5239,67 @@ export function createHandlers(s: Services): Handlers {
       tel.event('connection.removed');
     },
     'connections:verify': async (id) => verifyConnection(id),
+    'github:connect:start': async () => {
+      if (!s.githubConnect)
+        throw new Error(
+          "Shellie's GitHub sign-in is not set up in this build. Paste a token instead.",
+        );
+      return s.githubConnect.start();
+    },
+    'github:connect:cancel': async () => s.githubConnect?.cancel(),
+    'github:connect:openPage': async () => s.githubConnect?.openPage(),
+    'github:connect:probe': async (auth) =>
+      (await githubProbe(auth)).probe.owners(),
+    'github:connect:boards': async (auth, owner) =>
+      (await githubProbe(auth)).probe.boards(owner),
+    'github:connect:save': async (input) => {
+      const { auth, board, ownerKind, workItemOnStart } = input;
+      const owner = input.owner.trim();
+      if (!/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(owner))
+        throw new Error('Choose the GitHub owner from the list.');
+      const { token, probe } = await githubProbe(auth);
+      const ofOwner = (c: Connection) =>
+        c.provider === 'github' &&
+        c.github?.owner.toLowerCase() === owner.toLowerCase();
+      const ofBoard = (c: Connection) =>
+        ofOwner(c) &&
+        (c.github?.board?.number ?? null) === (board?.number ?? null);
+      // Changing the board keeps the stored token; Update token replaces it. Either way the owner stays.
+      const ownId = 'connectionId' in auth ? auth.connectionId : input.tokenFor;
+      const own = ownId === undefined ? null : s.connections.get(ownId);
+      if (own && !ofOwner(own))
+        throw new Error(
+          'A project keeps its owner. Connect a new project for another owner.',
+        );
+      const id = own?.id;
+      // One project per owner and board: another would silently take over its token and on-start settings.
+      if (s.connections.list().some((c) => c.id !== id && ofBoard(c)))
+        throw new Error('This board is already connected.');
+      // Another account's token would save, then fail on every call: it must reach the project's owner.
+      if (input.tokenFor !== undefined && !('connectionId' in auth)) {
+        const { owners } = await probe.owners();
+        if (!owners.some((o) => o.login.toLowerCase() === owner.toLowerCase()))
+          throw new TrackerError(
+            'unauthorized',
+            `This token cannot reach ${owner}. Sign in as an account that can.`,
+          );
+      }
+      const saved = await saveConnection(
+        {
+          id,
+          provider: 'github',
+          organizationUrl: `https://github.com/${owner}`,
+          project: board?.title ?? owner,
+          pat: token,
+          github: { owner, ownerKind, board },
+          workItemOnStart,
+        },
+        'signIn' in auth ? 'sign-in' : 'pat' in auth ? 'token' : undefined,
+      );
+      // A project is saved: the sign-in lets go of any token it holds.
+      s.githubConnect?.forget();
+      return saved;
+    },
     'repos:setConnection': async (repoId, connectionId) => {
       if (connectionId !== null) s.connections.get(connectionId);
       const repo = await s.repos.setConnection(repoId, connectionId);
@@ -5319,6 +5490,7 @@ export function createHandlers(s: Services): Handlers {
       tel.event('workItems.search', {
         scope: search.scope,
         hasText: search.text.trim().length > 0,
+        screen: search.screen,
       });
       return withConnection(connectionId, async () => {
         const client = s.trackers.tracker(connectionId);

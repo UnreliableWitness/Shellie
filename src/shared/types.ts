@@ -662,7 +662,12 @@ export type WorkItemSummary = {
   tags: string[];
 };
 
-export type WorkItemSearch = { scope: 'sprint' | 'mine'; text: string };
+export type WorkItemSearch = {
+  scope: 'sprint' | 'mine' | 'open';
+  text: string;
+  /** Where the search was made, for telemetry: the work item picker, the Sprint page or a GitHub project's Issues page. */
+  screen: 'picker' | 'sprint' | 'issues';
+};
 
 /** A sprint backlog item: the picker's fields plus the estimate fields (hours, null when unset). */
 export type SprintItem = WorkItemSummary & {

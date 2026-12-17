@@ -1,5 +1,9 @@
 import { useEffect, useMemo } from 'react';
-import type { StartSettings, WorkItemTypeMeta } from '../../../shared/types';
+import type {
+  Connection,
+  StartSettings,
+  WorkItemTypeMeta,
+} from '../../../shared/types';
 import { useWorkItemTypes } from '../../workItemTypes';
 import { SettingRow } from './SettingRow';
 
@@ -21,10 +25,18 @@ export function useProjectTypes(
   );
 }
 
+/** What the start rows need of a GitHub project: whether its board has a Status field; null for Azure DevOps. */
+export const githubStart = (
+  c: Pick<Connection, 'provider' | 'github'>,
+): { status: boolean } | null =>
+  c.provider === 'github' ? { status: !!c.github?.board?.statusFieldId } : null;
+
 /**
  * The three "work items on start" controls, shared by the Project scope (the default) and the Repository scope
  * (an override). Reset goes back to the app default. `types` null means still loading; `disabled` greys the
- * controls and shows `hint` in their place. Row ids are `<scope>-workitems-*`.
+ * controls and shows `hint` in their place. Row ids are `<scope>-workitems-*`. For a GitHub project (`github`) the
+ * states are the board's Status options: any but done can be chosen, and without a Status field there is nothing
+ * to move, so the move and state rows are hidden.
  */
 export function StartSettingsRows({
   value,
@@ -34,7 +46,10 @@ export function StartSettingsRows({
   category,
   disabled = false,
   hint,
+  github = null,
 }: {
+  /** Set for a GitHub project: whether its board has a Status field. */
+  github?: { status: boolean } | null;
   value: StartSettings;
   onChange(next: StartSettings): void;
   types: WorkItemTypeMeta[] | null;
@@ -54,38 +69,49 @@ export function StartSettingsRows({
 
   const hintLine = hint ? <div className="muted small">{hint}</div> : null;
   const overridden = Object.keys(value.stateOverrides).length > 0;
+  const canMove = !github || github.status;
+  // A GitHub project says issue where Azure DevOps says work item.
+  const noun = github ? 'issue' : 'work item';
+  const choosable = (category: string | null) =>
+    github ? category !== 'done' : category === 'doing';
 
   return (
     <>
-      <SettingRow
-        id={`${idPrefix}-move`}
-        scope={scope}
-        category={category}
-        title="Move to In Progress"
-        description="Start moves the work item to its type's In Progress state."
-        keywords={['Move the work item to In Progress on start', 'state']}
-        modified={!value.moveToInProgress}
-        onReset={() => onChange({ ...value, moveToInProgress: true })}
-      >
-        <label className="checkbox">
-          <input
-            type="checkbox"
-            disabled={disabled}
-            checked={value.moveToInProgress}
-            onChange={(e) =>
-              onChange({ ...value, moveToInProgress: e.target.checked })
-            }
-          />{' '}
-          Move the work item to In Progress on start
-        </label>
-        {hintLine}
-      </SettingRow>
+      {canMove && (
+        <SettingRow
+          id={`${idPrefix}-move`}
+          scope={scope}
+          category={category}
+          title="Move to In Progress"
+          description={
+            github
+              ? 'Start moves the issue to In Progress on the board.'
+              : "Start moves the work item to its type's In Progress state."
+          }
+          keywords={['Move the work item to In Progress on start', 'state']}
+          modified={!value.moveToInProgress}
+          onReset={() => onChange({ ...value, moveToInProgress: true })}
+        >
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              disabled={disabled}
+              checked={value.moveToInProgress}
+              onChange={(e) =>
+                onChange({ ...value, moveToInProgress: e.target.checked })
+              }
+            />{' '}
+            Move the {noun} to In Progress on start
+          </label>
+          {hintLine}
+        </SettingRow>
+      )}
       <SettingRow
         id={`${idPrefix}-assign`}
         scope={scope}
         category={category}
         title="Assign to me"
-        description="Start assigns an unassigned work item to you."
+        description={`Start assigns an unassigned ${noun} to you.`}
         keywords={['Assign it to me if unassigned']}
         modified={!value.assignToMe}
         onReset={() => onChange({ ...value, assignToMe: true })}
@@ -103,43 +129,49 @@ export function StartSettingsRows({
         </label>
         {hintLine}
       </SettingRow>
-      <SettingRow
-        id={`${idPrefix}-states`}
-        scope={scope}
-        category={category}
-        title="In Progress state per type"
-        description="The state Start moves each work item type to; Default is the type's first In Progress state."
-        keywords={['type', 'state', 'override']}
-        modified={overridden}
-        onReset={() => onChange({ ...value, stateOverrides: {} })}
-      >
-        {disabled ? (
-          hintLine
-        ) : types === null ? (
-          <div className="muted small">Loading&hellip;</div>
-        ) : (
-          types.map((t) => (
-            <div key={t.name} className="small" style={{ marginTop: 4 }}>
-              <span>{t.name}</span>{' '}
-              <select
-                className="field"
-                aria-label={`In Progress state for ${t.name}`}
-                value={value.stateOverrides[t.name] ?? ''}
-                onChange={(e) => choose(t.name, e.target.value)}
-              >
-                <option value="">Default</option>
-                {t.states
-                  .filter((s) => s.category === 'doing')
-                  .map((s) => (
-                    <option key={s.name} value={s.name}>
-                      {s.name}
-                    </option>
-                  ))}
-              </select>
-            </div>
-          ))
-        )}
-      </SettingRow>
+      {canMove && (
+        <SettingRow
+          id={`${idPrefix}-states`}
+          scope={scope}
+          category={category}
+          title="In Progress state per type"
+          description={
+            github
+              ? 'The board status Start moves each issue type to; Default is the status named In Progress.'
+              : "The state Start moves each work item type to; Default is the type's first In Progress state."
+          }
+          keywords={['type', 'state', 'override']}
+          modified={overridden}
+          onReset={() => onChange({ ...value, stateOverrides: {} })}
+        >
+          {disabled ? (
+            hintLine
+          ) : types === null ? (
+            <div className="muted small">Loading&hellip;</div>
+          ) : (
+            types.map((t) => (
+              <div key={t.name} className="small" style={{ marginTop: 4 }}>
+                <span>{t.name}</span>{' '}
+                <select
+                  className="field"
+                  aria-label={`In Progress state for ${t.name}`}
+                  value={value.stateOverrides[t.name] ?? ''}
+                  onChange={(e) => choose(t.name, e.target.value)}
+                >
+                  <option value="">Default</option>
+                  {t.states
+                    .filter((s) => choosable(s.category))
+                    .map((s) => (
+                      <option key={s.name} value={s.name}>
+                        {s.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+            ))
+          )}
+        </SettingRow>
+      )}
     </>
   );
 }

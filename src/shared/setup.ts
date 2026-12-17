@@ -22,6 +22,13 @@ export type SetupCheck = {
   state: SetupState;
   /** Version, account or connection name shown on the line; never sent as telemetry. */
   detail: string | null;
+  /** A connection's line for a GitHub project (an Azure DevOps one has none). */
+  provider?: 'github';
+  /**
+   * Set on a refused connection whose token is fine but not enough: the organization's single sign-on wants it
+   * authorised (`url` goes there), or it lacks scopes. `text` says what to do.
+   */
+  hint?: { kind: 'sso' | 'scopes'; text: string; url: string | null };
   needed: boolean;
 };
 

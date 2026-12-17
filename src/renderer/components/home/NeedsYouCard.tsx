@@ -58,7 +58,12 @@ export function NeedsYouCard({ snapshot }: { snapshot: HomeSnapshot | null }) {
   const rows = needsYou({
     refused: connections
       .filter((c) => c.status === 'unauthorized')
-      .map((c) => ({ id: c.id, name: c.name, project: c.project })),
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        project: c.project,
+        github: c.provider === 'github',
+      })),
     captureOff,
     tasks: tasks.flatMap((t) => {
       const mark = taskMark(t, signal(t));

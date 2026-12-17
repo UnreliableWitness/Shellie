@@ -1,6 +1,6 @@
 # GitHub projects beside Azure DevOps projects: design
 
-Date: 2026-12-16. Status: waiting for the owner's approval.
+Date: 2026-12-16. Status: approved by the owner on 2026-12-16. Steps 1 and 2 are built.
 
 ## Intent
 
@@ -408,6 +408,25 @@ none of them a problem for Azure DevOps:
 - `verify` in setup reads "unreachable" for a GitHub connection.
 - The test helper `trackerParts.ts` learns the parts' layout from the Azure
   DevOps class.
+
+## What step 2 left for step 3
+
+Step 2 is built (#544 and the connect pull request). The items above are done
+except the test helper's layout (now a table, still checked against the Azure
+DevOps class). Left for later, from its reviews and walks:
+
+- `WorkspaceDetector` links an extra workspace only through Azure Repos remotes.
+- Home leaves GitHub projects out; its cost per project does not match GitHub
+  records (project = repository). Step 3 brings Home from the board.
+- The board read stops at 2,000 items; the pulse reads at most 50 review
+  threads, 50 checks and 20 reviews per pull request.
+- The Settings tree, the palette and the Project page still say "Sprint" and
+  "Work items on start" for a GitHub project.
+- After "Add its repository" the person lands in the repository's Settings,
+  not back at the issue.
+- Never seen for real: the device flow approved to the end, an organization
+  owner, single sign-on, a missing `read:org`, unanswered review comments by
+  someone else.
 
 ## Checking it
 

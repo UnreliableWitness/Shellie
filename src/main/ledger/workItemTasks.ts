@@ -15,7 +15,7 @@ type Deps = {
     project: string;
     provider: TrackerProvider;
   } | null;
-  /** The name of the task's home repository ('' without one): a GitHub task without an issue is costed to it. */
+  /** The name on GitHub of the task's home repository ('' without one): a GitHub task without an issue is costed to it. */
   repoName: (task: Task) => string;
   active: (taskId: string) => Interval[];
   agent: (taskId: string) => Record<AgentTool, Interval[]>;

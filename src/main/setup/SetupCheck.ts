@@ -7,6 +7,7 @@ import {
   type SetupReport,
   type SetupState,
 } from '../../shared/setup';
+import type { TrackerProvider } from '../../shared/trackers';
 import { TrackerError } from '../trackers/TrackerError';
 import { TokenUnavailableError } from '../services/ConnectionStore';
 import {
@@ -20,7 +21,12 @@ import {
 
 export type SetupCheckDeps = ProbeDeps & {
   detect: () => Promise<AgentsDetected>;
-  connections: () => { id: string; name: string; project: string }[];
+  connections: () => {
+    id: string;
+    name: string;
+    project: string;
+    provider?: TrackerProvider;
+  }[];
   /**
    * A read-only call with the connection's token that writes nothing: resolves ok, or rejects. A rejected token
    * (`TrackerError` unauthorized, or `TokenUnavailableError`, as `withConnection` reads them) is refused, anything else
@@ -76,24 +82,37 @@ export function createSetupCheck(d: SetupCheckDeps) {
     return { id, state: s.state, detail } as Line;
   };
 
-  const adoLine = async (c: {
-    id: string;
-    name: string;
-    project: string;
-  }): Promise<Line> => {
+  const adoLine = async (
+    c: ReturnType<SetupCheckDeps['connections']>[number],
+  ): Promise<Line> => {
     const id: SetupCheckId = `ado:${c.id}`;
     const detail = `${c.name}/${c.project}`;
     let state: SetupState = 'ok';
+    let hint: SetupCheck['hint'];
     try {
       await d.verify(c.id);
     } catch (e) {
+      if (e instanceof TrackerError && e.hint) {
+        // "Authorise this token for acme: https://..." becomes the words and the link.
+        const url = /https:\/\/\S+/.exec(e.message)?.[0] ?? null;
+        const text = url
+          ? `${e.message.slice(0, e.message.indexOf(url)).replace(/[:\s]+$/, '')}.`
+          : e.message;
+        hint = { kind: e.hint, text, url };
+      }
       state =
         (e instanceof TrackerError && e.kind === 'unauthorized') ||
         e instanceof TokenUnavailableError
           ? 'refused'
           : 'unreachable';
     }
-    return { id, state, detail };
+    return {
+      id,
+      state,
+      detail,
+      ...(c.provider === 'github' && { provider: 'github' as const }),
+      ...(hint && { hint }),
+    };
   };
 
   const gitIdentityLine = (git: Line): Promise<Line | null> => {

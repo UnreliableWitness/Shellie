@@ -106,6 +106,23 @@ describe('createSetupCheck', () => {
     });
   });
 
+  it("marks a GitHub project's line as GitHub", async () => {
+    const { svc } = setup({
+      connections: () => [
+        { id: 'c1', name: 'Org', project: 'P' },
+        { id: 'g1', name: 'acme', project: 'Board', provider: 'github' },
+      ],
+    });
+    const r = await svc.check();
+    expect(r.checks.find((c) => c.id === 'ado:c1')).not.toHaveProperty(
+      'provider',
+    );
+    expect(r.checks.find((c) => c.id === 'ado:g1')).toMatchObject({
+      detail: 'acme/Board',
+      provider: 'github',
+    });
+  });
+
   it('adds the Azure CLI line only when a brain has Azure environments, and never as needed', async () => {
     const show = 'tool az account show -o json';
     const without = setup({ azure: async () => false });
@@ -220,6 +237,51 @@ describe('createSetupCheck', () => {
       'unreachable',
       'refused',
     ]);
+  });
+
+  it('gives a single sign-on or missing-scope refusal its words and link, not "token refused"', async () => {
+    const verify = async (id: string) => {
+      if (id === 's')
+        throw new TrackerError(
+          'unauthorized',
+          'Authorise this token for acme: https://github.com/orgs/acme/sso',
+          403,
+          'sso',
+        );
+      throw new TrackerError(
+        'unauthorized',
+        'The token is missing these scopes: read:project. Make a token with them, then update it.',
+        undefined,
+        'scopes',
+      );
+    };
+    const { svc } = setup({
+      verify,
+      connections: () =>
+        ['s', 'm'].map((id) => ({
+          id,
+          name: id,
+          project: 'P',
+          provider: 'github' as const,
+        })),
+    });
+    const r = await svc.check();
+    expect(r.checks.find((c) => c.id === 'ado:s')).toMatchObject({
+      state: 'refused',
+      hint: {
+        kind: 'sso',
+        text: 'Authorise this token for acme.',
+        url: 'https://github.com/orgs/acme/sso',
+      },
+    });
+    expect(r.checks.find((c) => c.id === 'ado:m')).toMatchObject({
+      state: 'refused',
+      hint: {
+        kind: 'scopes',
+        text: 'The token is missing these scopes: read:project. Make a token with them, then update it.',
+        url: null,
+      },
+    });
   });
 
   it('shows an agent whose detection timed out as unknown, not missing', async () => {

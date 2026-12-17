@@ -101,6 +101,7 @@ export function organizationSlug(organizationUrl: string): string {
   const url = new URL(organizationUrl);
   if (
     url.hostname === 'dev.azure.com' ||
+    url.hostname === 'github.com' ||
     url.hostname === '127.0.0.1' ||
     url.hostname === 'localhost'
   )

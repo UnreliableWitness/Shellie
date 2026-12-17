@@ -167,9 +167,13 @@ export function githubItems(
 
     async search({ scope: which, text }) {
       if (which === 'sprint') return [];
-      let items: WorkItemSummary[];
+      // Each item with all its assignees, for 'mine'.
+      let found: { item: WorkItemSummary; assignees: string[] }[];
       if (reader) {
-        items = (await reader.read()).issues.map(fromBoard);
+        found = (await reader.read()).issues.map((b) => ({
+          item: fromBoard(b),
+          assignees: b.assignees,
+        }));
       } else {
         const perRepo = await Promise.all(
           (await scope.repos()).map(async (repo) => {
@@ -178,17 +182,19 @@ export function githubItems(
             );
             return issues
               .filter((i) => !i.pull_request)
-              .map((i) => fromRest(repo, i, null));
+              .map((i) => ({
+                item: fromRest(repo, i, null),
+                assignees: (i.assignees ?? []).map((a) => a.login),
+              }));
           }),
         );
-        items = perRepo.flat();
+        found = perRepo.flat();
       }
       if (which === 'mine') {
         const login = await me();
-        items = items.filter(
-          (i) => i.assignedTo !== null && same(i.assignedTo, login),
-        );
+        found = found.filter((f) => f.assignees.some((a) => same(a, login)));
       }
+      let items = found.map((f) => f.item);
       const q = text.trim().toLowerCase();
       if (q)
         items = items.filter(

@@ -71,6 +71,7 @@ describe('normalizeOrganizationUrl', () => {
     expect(organizationSlug('https://contoso.visualstudio.com')).toBe(
       'contoso',
     );
+    expect(organizationSlug('https://github.com/acme')).toBe('acme');
   });
 });
 

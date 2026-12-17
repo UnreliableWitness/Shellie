@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { effectiveStartSettings, startSettingsSource } from './startSettings';
+import type { Connection } from './types';
+import {
+  appliedStartSettings,
+  effectiveStartSettings,
+  startOf,
+  startSettingsSource,
+} from './startSettings';
 
 const own = {
   moveToInProgress: false,
@@ -34,5 +40,44 @@ describe('effectiveStartSettings', () => {
   });
   it('no project but an own value keeps it', () => {
     expect(effectiveStartSettings({ workItemOnStart: own }, null)).toEqual(own);
+  });
+});
+
+describe('appliedStartSettings', () => {
+  const gh = (statusFieldId: string | null, board = true) =>
+    ({
+      workItemOnStart: proj,
+      project: 'Board',
+      provider: 'github',
+      github: {
+        owner: 'acme',
+        ownerKind: 'organization',
+        board: board
+          ? {
+              number: 1,
+              id: 'P',
+              title: 'Board',
+              statusFieldId,
+              iterationFieldId: null,
+            }
+          : null,
+      },
+    }) as Connection;
+  it('never moves on a GitHub project without a board or without a Status field', () => {
+    expect(appliedStartSettings({}, gh(null, false)).moveToInProgress).toBe(
+      false,
+    );
+    expect(appliedStartSettings({}, gh(null)).moveToInProgress).toBe(false);
+    expect(
+      appliedStartSettings({ workItemOnStart: proj }, gh(null))
+        .moveToInProgress,
+    ).toBe(false);
+    expect(startOf({}, gh(null)).start.moveToInProgress).toBe(false);
+  });
+  it('keeps the setting on a board with a Status field, and for Azure DevOps', () => {
+    expect(appliedStartSettings({}, gh('F1')).moveToInProgress).toBe(true);
+    expect(
+      appliedStartSettings({}, { workItemOnStart: proj } as Connection),
+    ).toEqual(proj);
   });
 });

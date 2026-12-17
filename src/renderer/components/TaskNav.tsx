@@ -42,6 +42,7 @@ import {
   taskOnScreen,
   useStore,
   useTaskConnectionId,
+  useTaskProvider,
 } from '../store';
 import { useContributeCommands } from '../commands/registry';
 import { NEXT_PROJECT_SHORTCUT } from '../commands/global';
@@ -374,9 +375,10 @@ function OpenWorkItem({
   task: TaskView;
   onOpen?: () => void;
 }) {
+  const github = useTaskProvider(task) === 'github';
   const url = task.workItem?.url;
   if (!url) return null;
-  const label = `Open ${task.workItem!.id} in Azure DevOps`;
+  const label = `Open ${task.workItem!.id} ${github ? 'on GitHub' : 'in Azure DevOps'}`;
   return (
     <button
       type="button"
@@ -782,7 +784,8 @@ export function TaskNav() {
       {connections.length > 1 && <ProjectTile rail={rail} />}
       <NavItem
         icon={<ArrowSprint20Regular aria-hidden="true" />}
-        label="Sprint"
+        // A GitHub project has no sprints yet: its page lists the open issues.
+        label={connection?.provider === 'github' ? 'Issues' : 'Sprint'}
         rail={rail}
         current={screen.kind === 'sprint'}
         onClick={() => go({ kind: 'sprint' })}

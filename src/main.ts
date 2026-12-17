@@ -152,7 +152,7 @@ import { LedgerService } from './main/ledger/LedgerService';
 import { LedgerStore } from './main/ledger/LedgerStore';
 import { createPlatform } from './main/platform';
 import { TrackerRegistry } from './main/trackers/TrackerRegistry';
-import { createReposOf } from './main/trackers/github/reposOf';
+import { createGithubReposOf } from './main/trackers/github/reposOf';
 import {
   claudeThemeFor,
   fixedScheme,
@@ -174,7 +174,8 @@ import {
   RepoTokenStore,
   type RepoSignInDeps,
 } from './main/brain/share/repoSignIn';
-import { GithubDeviceFlow } from './main/brain/share/githubDeviceFlow';
+import { GithubDeviceFlow } from './main/github/deviceFlow';
+import { createConnectSignIn } from './main/github/connectSignIn';
 import {
   createGithubSignIn,
   githubApi,
@@ -935,6 +936,21 @@ async function boot(): Promise<void> {
           event: (n, p) => telemetry.event(n, p),
         })
       : undefined;
+    // Connecting a GitHub project: the same app's device flow with the project scopes; its token is held in
+    // memory until the project is saved, and never stored on its own.
+    const githubConnect = githubClientId
+      ? createConnectSignIn({
+          flow: new GithubDeviceFlow({
+            clientId: githubClientId,
+            fetch: (...a) => fetch(...a),
+            now: Date.now,
+            sleep,
+          }),
+          login: (token) => githubCalls.login(token),
+          openExternal: openLink,
+          broadcast: (state) => broadcast('github:connect:state', state),
+        })
+      : undefined;
     const repoSignIn: RepoSignInDeps = {
       gh: ghCli(platform),
       tokens: repoTokens,
@@ -1287,7 +1303,22 @@ async function boot(): Promise<void> {
       send: (c, records) => sendRecords(c, records, costServerFetch),
       hello: (c) => hello(c, costServerFetch),
     });
+    // One reader of the GitHub remotes for the app (each read once a run): the trackers, the handlers, the ledger.
+    const githubReposOf = createGithubReposOf({
+      repos: () => store.state.repos,
+      connection: (id) => connections.list().find((c) => c.id === id),
+      remoteUrl: (p) => git.remoteUrl(p, 'origin'),
+    });
+    // A task's record is attributed once, when it is written: the ledger's first pass waits for the GitHub names,
+    // so a record names its repository as GitHub does, not by Shellie's folder name.
+    const githubNamesRead = Promise.all(
+      connections
+        .list()
+        .filter((c) => c.provider === 'github')
+        .map((c) => githubReposOf(c.id).catch(() => [])),
+    );
     const ledger = new LedgerService({
+      contextReady: () => githubNamesRead,
       store: ledgerStore,
       claude: new ClaudeTranscriptReader(claudeProjectsDir()),
       openCode: openCodeRemote.reader(openCodeDbPath()),
@@ -1701,11 +1732,7 @@ async function boot(): Promise<void> {
     const trackers = new TrackerRegistry(
       connections,
       timedFetch(telemetry),
-      createReposOf({
-        repos: () => store.state.repos,
-        connection: (id) => connections.list().find((c) => c.id === id),
-        remoteUrl: (p) => git.remoteUrl(p, 'origin'),
-      }),
+      async (id) => (await githubReposOf(id)).map((r) => r.name),
     );
     const botTrackers = trackers;
     // The project's team members, for the failed-build bots: read at most once an hour, shared by looks and tries.
@@ -1796,6 +1823,7 @@ async function boot(): Promise<void> {
     /** The tasks as the last `tasks:changed` left them, to tell which repos' tasks changed. */
     const tasksSeen: Parameters<typeof changedTaskRepos>[0] = new Map();
     const handlers = createHandlers({
+      githubReposOf,
       markUpdateRestart: (on) => (updateRestart = on),
       dreams: dreamApi,
       bots: botApi.handlers,
@@ -1960,6 +1988,7 @@ async function boot(): Promise<void> {
       connections,
       secrets,
       trackers,
+      githubConnect,
       telemetry,
       rememberSensitive: (values) => {
         for (const v of values) learned.add(v);

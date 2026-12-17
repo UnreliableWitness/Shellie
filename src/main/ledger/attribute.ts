@@ -8,6 +8,7 @@ import { brainIdOf } from '../../shared/brain';
 import type { Connection, Repo, Task, WorkItemRef } from '../../shared/types';
 import { taskWorkspaces } from '../../shared/workspaces';
 import { isInside } from '../paths';
+import { githubRepoName } from '../trackers/github/repoNames';
 import { tabSessionIds } from '../sessions/taskTabs';
 
 type TaskCtx = {
@@ -78,8 +79,8 @@ export type BotRuns = {
 
 /**
  * The project a cost record or a work item row names. Azure DevOps: the connection's project. GitHub: the work
- * item's repository, else `repoName` (the task's first workspace, the record's repo), else the connection's project
- * (the board's title or the owner). The record format is the same for both.
+ * item's repository, else `repoName` (the task's first workspace, the record's repo, by `repoNameOnGithub`), else
+ * the connection's project (the board's title or the owner). The record format is the same for both.
  */
 export function costProject(
   conn: Pick<Connection, 'provider' | 'project'>,
@@ -89,6 +90,10 @@ export function costProject(
   if (conn.provider !== 'github') return conn.project;
   return workItem?.project || repoName || conn.project;
 }
+
+/** A repository's name on GitHub, read from its remote; its folder's name while the remote was never read. */
+export const repoNameOnGithub = (repo: Pick<Repo, 'name' | 'path'>): string =>
+  githubRepoName(repo.path) ?? repo.name;
 
 /** A work item's id as the ledger keeps it: a safe whole number, else none. */
 export const workItemNumber = (id: string | undefined): number | null => {
@@ -131,7 +136,11 @@ export function attributionContext(
             level: 'task',
             taskId: t.id,
             organization: conn.organizationUrl,
-            project: costProject(conn, t.workItem, homeRepo),
+            project: costProject(
+              conn,
+              t.workItem,
+              home ? repoNameOnGithub(home) : '',
+            ),
             workItemId: workItemNumber(t.workItem?.id),
             workItemTitle: t.workItem?.title ?? null,
             workItemType: t.workItem?.type ?? null,
@@ -152,7 +161,7 @@ export function attributionContext(
     return {
       name: r.name,
       organization: conn?.organizationUrl ?? null,
-      project: conn ? costProject(conn, null, r.name) : null,
+      project: conn ? costProject(conn, null, repoNameOnGithub(r)) : null,
       paths: [
         r.path,
         ...tasks.flatMap((t) =>
@@ -190,7 +199,7 @@ export function attributionContext(
           {
             name: r.name,
             organization: conn?.organizationUrl ?? null,
-            project: conn ? costProject(conn, null, r.name) : null,
+            project: conn ? costProject(conn, null, repoNameOnGithub(r)) : null,
           },
         ];
       }),

@@ -137,7 +137,7 @@ describe('prAvailability', () => {
         remoteUrl: 'https://github.com/acme/web.git',
         connectionOrgUrl: null,
       }).reason,
-    ).toBe('this repo has no Azure DevOps connection');
+    ).toBe('this repository has no GitHub project connected');
   });
 });
 

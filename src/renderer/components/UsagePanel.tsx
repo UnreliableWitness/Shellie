@@ -22,7 +22,7 @@ import { clock, compact, eur, shortEur } from '../format';
 import { useClock } from '../hooks/useClock';
 import { useTaskUsageQuery } from '../hooks/useTaskUsage';
 import { usageModelColor } from '../modelColor';
-import { useStore } from '../store';
+import { useStore, useTaskProvider } from '../store';
 import { CaptureOffLine } from './CaptureOffLine';
 import { TimePanel } from './TimePanel';
 import { Pivots, RingGauge } from './ui';
@@ -166,6 +166,7 @@ export function UsagePanel({
   now?: () => number;
 }) {
   const task = useStore((s) => s.tasks.find((t) => t.id === taskId));
+  const provider = useTaskProvider(task ?? null);
   const notify = useStore((s) => s.notify);
   const usageQuery = useTaskUsageQuery(taskId);
   // The ledger's total: what the report, the timesheet and the cost server count for this task.
@@ -429,9 +430,10 @@ export function UsagePanel({
         <div className="card up-box up-workitem">
           <h3>Export</h3>
           <p className="muted small">
-            Nothing about cost is written to Azure DevOps. It stays in Shellie
-            and goes to your company's cost server only when you connect one in
-            Settings.
+            Nothing about cost is written to{' '}
+            {provider === 'github' ? 'GitHub' : 'Azure DevOps'}. It stays in
+            Shellie and goes to your company's cost server only when you connect
+            one in Settings.
           </p>
           <div className="actions">
             <button type="button" className="btn" onClick={exportCsv}>

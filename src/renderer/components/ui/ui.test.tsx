@@ -14,6 +14,8 @@ import {
 } from '.';
 import { installFakeApi } from '../../test-helpers/fakeApi';
 import type { OnboardingSteps } from '../../onboardingState';
+import { useStore } from '../../store';
+import type { Connection } from '../../../shared/types';
 import { useWorkItemTypes } from '../../workItemTypes';
 
 const projectTypes = () =>
@@ -149,6 +151,31 @@ describe('WorkItemTypeIcon', () => {
       ),
     );
     expect(container.querySelector('.wit-fallback')).not.toBeNull();
+  });
+});
+
+describe("WorkItemTypeIcon for a GitHub project's types", () => {
+  it("draws Shellie's own icons: a bug for Bug, a circle with a dot for the rest", () => {
+    installFakeApi({ 'workItems:types': () => [] });
+    useStore.setState({
+      connections: [{ id: 'g1', provider: 'github' } as Connection],
+    });
+    const { container } = render(
+      <>
+        <WorkItemTypeIcon type="Bug" connectionId="g1" />
+        <WorkItemTypeIcon type="Issue" connectionId="g1" />
+        <WorkItemTypeIcon type="Feature" connectionId="g1" />
+      </>,
+    );
+    expect(screen.getByRole('img', { name: 'Bug' })).toHaveClass('wit-own-bug');
+    expect(screen.getByRole('img', { name: 'Issue' })).toHaveClass(
+      'wit-own-issue',
+    );
+    expect(screen.getByRole('img', { name: 'Feature' })).toHaveClass(
+      'wit-own-issue',
+    );
+    expect(container.querySelector('.wit-fallback')).toBeNull();
+    useStore.setState({ connections: [] });
   });
 });
 

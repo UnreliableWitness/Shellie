@@ -290,6 +290,16 @@ describe('githubPulls', () => {
       isDraft: true,
     };
 
+    it('opens a draft unless told not to, as Azure DevOps does', async () => {
+      const { rest: r, pulls } = make();
+      r.mockResolvedValue(rest());
+      const { isDraft: _, ...noDraft } = input;
+      await pulls.create(repo, noDraft);
+      expect(r.mock.calls[0][2]).toMatchObject({ draft: true });
+      await pulls.create(repo, { ...input, isDraft: false });
+      expect(r.mock.calls[1][2]).toMatchObject({ draft: false });
+    });
+
     it('appends the Closes line once', async () => {
       const { rest: r, pulls } = make();
       r.mockResolvedValue(rest({ draft: true }));
