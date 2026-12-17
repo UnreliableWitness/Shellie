@@ -28,7 +28,7 @@ GitHub sprints (`src/main/trackers/github/sprints.ts`):
 Home:
 
 - GitHub projects are on Home. Sprint items come from `sprints.current` and `sprints.mine`. Between sprints, or without sprints, the project shows nothing and reads nothing.
-- A failing board read keeps the earlier sprints and shows the sprint error. A refused token turns the connection red.
+- A failing board read fails the whole connection on Home, in its own kind: a card that loaded before goes stale and keeps its sprints, a new one turns red. The reason shows in the connection note.
 - Cost per project finds the GitHub connection of a record from the owner in the organization URL, then the linked repository of that name, then the connection's own project, then the owner's only connection.
 - Home's "up next" skips issues whose Status reads as done.
 

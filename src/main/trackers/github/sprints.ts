@@ -70,10 +70,8 @@ export function githubSprints(
     const { iterations } = await reader.read();
     const byStart = (a: BoardIteration, b: BoardIteration) =>
       a.startDate.localeCompare(b.startDate);
-    return [
-      ...iterations.filter((i) => i.completed).sort(byStart),
-      ...iterations.filter((i) => !i.completed).sort(byStart),
-    ].map((i) => asSprint(i, now));
+    // By start date alone: a past sprint GitHub has not yet marked completed still sorts with the past ones.
+    return [...iterations].sort(byStart).map((i) => asSprint(i, now));
   };
 
   const current = async () =>
