@@ -11,6 +11,7 @@ import { useBotsState } from '../bots/useBots';
 import { useDreamsState } from '../dreams/useDreams';
 import { navLine, waitingCount } from '../dreams/dreamWords';
 import { plural } from '../../../shared/text';
+import { hasSprints } from '../../../shared/trackers';
 
 const VENDORS = [
   { vendor: 'claude', name: 'Claude budget' },
@@ -52,7 +53,8 @@ export function HomeSide({ today }: { today: HomeStats | null }) {
     [
       {
         key: 'sprint',
-        name: 'Sprint',
+        // A GitHub project whose board has no sprints: the page lists its open issues.
+        name: connection && !hasSprints(connection) ? 'Issues' : 'Sprint',
         line: sprint,
         go: () => go({ kind: 'sprint' }),
       },

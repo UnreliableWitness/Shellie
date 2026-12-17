@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { WorkItemRef, WorkItemSummary } from '../../shared/types';
 import { api } from '../api';
 import { repoOfIssue, useGithubRepos } from '../hooks/useGithubRepos';
+import { hasSprints } from '../../shared/trackers';
 import { useStore } from '../store';
 import { StateDot, WorkItemTypeIcon } from './ui';
 
@@ -21,21 +22,22 @@ export function WorkItemPicker({
   /** For a GitHub issue, also its repository's id in Shellie. */
   onPick: (item: WorkItemRef, repoId?: string) => void;
 }) {
-  // A GitHub project has no sprints yet: its open issues, or those assigned to me.
-  const github = useStore(
-    (s) =>
-      s.connections.find((c) => c.id === connectionId)?.provider === 'github',
+  const connection = useStore((s) =>
+    s.connections.find((c) => c.id === connectionId),
   );
+  const github = connection?.provider === 'github';
+  // A GitHub project whose board has no sprints: its open issues, or those assigned to me.
+  const noSprints = !!connection && !hasSprints(connection);
   const go = useStore((s) => s.go);
   const githubRepos = useGithubRepos(connectionId, github);
   const [reason, setReason] = useState<string | null>(null);
   const [searchTry, setSearchTry] = useState(0);
   const [iterationTry, setIterationTry] = useState(0);
   const [sprint, setSprint] = useState<string | null | undefined>(
-    github ? null : undefined,
+    noSprints ? null : undefined,
   );
   const [scope, setScope] = useState<'sprint' | 'mine' | 'open'>(
-    github ? 'open' : 'sprint',
+    noSprints ? 'open' : 'sprint',
   );
   const [text, setText] = useState('');
   const [query, setQuery] = useState('');
@@ -53,7 +55,7 @@ export function WorkItemPicker({
 
   useEffect(() => {
     // The connections may load after the picker opened: the provider sets the scope until the person picks one.
-    if (github) {
+    if (noSprints) {
       setSprint(null);
       setNoSprintHint(false);
       if (!scopeChosen.current) setScope('open');
@@ -84,7 +86,7 @@ export function WorkItemPicker({
     return () => {
       live = false;
     };
-  }, [connectionId, iterationTry, github]);
+  }, [connectionId, iterationTry, noSprints]);
 
   useEffect(() => {
     const t = setTimeout(() => setQuery(text.trim()), DEBOUNCE_MS);
@@ -129,16 +131,7 @@ export function WorkItemPicker({
           onChange={(e) => setText(e.target.value)}
         />
         <div className="pivots" role="group" aria-label="Scope">
-          {github ? (
-            <button
-              type="button"
-              className="pivot"
-              aria-pressed={scope === 'open'}
-              onClick={() => choose('open')}
-            >
-              Open issues
-            </button>
-          ) : (
+          {!noSprints && (
             <button
               type="button"
               className="pivot"
@@ -147,6 +140,16 @@ export function WorkItemPicker({
               onClick={() => choose('sprint')}
             >
               Current sprint
+            </button>
+          )}
+          {github && (
+            <button
+              type="button"
+              className="pivot"
+              aria-pressed={scope === 'open'}
+              onClick={() => choose('open')}
+            >
+              Open issues
             </button>
           )}
           <button

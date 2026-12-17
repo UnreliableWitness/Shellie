@@ -68,6 +68,7 @@ import { usePlaceCommands } from './PlaceCommands';
 import { railTag } from './railTag';
 import { useNarrowWindow } from '../hooks/useNarrowWindow';
 import { modKey, WorkItemTypeIcon } from './ui';
+import { hasSprints } from '../../shared/trackers';
 
 const AVATAR = ['#0078d4', '#8764b8', '#038387', '#ca5010', '#498205'];
 const avatarColor = (name: string) =>
@@ -784,8 +785,8 @@ export function TaskNav() {
       {connections.length > 1 && <ProjectTile rail={rail} />}
       <NavItem
         icon={<ArrowSprint20Regular aria-hidden="true" />}
-        // A GitHub project has no sprints yet: its page lists the open issues.
-        label={connection?.provider === 'github' ? 'Issues' : 'Sprint'}
+        // A GitHub project whose board has no sprints: its page lists the open issues.
+        label={connection && !hasSprints(connection) ? 'Issues' : 'Sprint'}
         rail={rail}
         current={screen.kind === 'sprint'}
         onClick={() => go({ kind: 'sprint' })}

@@ -605,12 +605,21 @@
     display: none;
   }
 }
-/* A GitHub project's issues: no Remaining work and no Spent / est. */
-.grid.sprint-grid.is-github {
+/* A sprint without estimates (GitHub): no Remaining work. */
+.grid.sprint-grid.no-remaining {
+  --grid-cols: 24px minmax(0, 1fr) 120px 150px 130px 150px;
+}
+@container sprint (max-width: 930px) {
+  .grid.sprint-grid.no-remaining {
+    --grid-cols: 24px minmax(0, 1fr) 120px 130px 150px;
+  }
+}
+/* A GitHub project's open issues: no Remaining work and no Spent / est. */
+.grid.sprint-grid.no-remaining.no-time {
   --grid-cols: 24px minmax(0, 1fr) 120px 150px 150px;
 }
 @container sprint (max-width: 930px) {
-  .grid.sprint-grid.is-github {
+  .grid.sprint-grid.no-remaining.no-time {
     --grid-cols: 24px minmax(0, 1fr) 120px 150px;
   }
 }

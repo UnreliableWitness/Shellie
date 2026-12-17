@@ -144,6 +144,32 @@ describe('HomeSide', () => {
     expect(useStore.getState().screen).toEqual({ kind: 'week' });
   });
 
+  it('names the Sprint place Issues for a GitHub project without sprints', async () => {
+    installFakeApi({
+      'home:stats': (period) => stats({ period }),
+      'budget:get': () => budget(0, null),
+    });
+    useStore.setState({
+      connections: [
+        {
+          id: 'g1',
+          provider: 'github',
+          github: { owner: 'acme', ownerKind: 'user', board: null },
+        } as never,
+      ],
+      connectionId: 'g1',
+    });
+    render(<HomeSide today={stats({ period: 'today' })} />);
+    const places = await screen.findByRole('navigation', { name: 'Places' });
+    expect(
+      within(places).queryByRole('button', { name: /^Sprint/ }),
+    ).toBeNull();
+    await userEvent.click(
+      within(places).getByRole('button', { name: /^Issues/ }),
+    );
+    expect(useStore.getState().screen).toEqual({ kind: 'sprint' });
+  });
+
   it('lists the places as a plain list', async () => {
     installFakeApi({
       'home:stats': (period) => stats({ period }),

@@ -8,7 +8,8 @@ import { BrainsBand } from './project/BrainsBand';
 import { ProjectFacts } from './project/ProjectFacts';
 import { RecentlyFinished } from './project/RecentlyFinished';
 import { ReposBand } from './project/ReposBand';
-import { SprintBand } from './project/SprintBand';
+import { IssuesBand, SprintBand } from './project/SprintBand';
+import { hasSprints } from '../../shared/trackers';
 
 const host = (url: string): string => {
   try {
@@ -79,7 +80,11 @@ export function ProjectScreen() {
         {/* The work, wide; what the project knows and runs on, narrow. Under 1000 px one column. */}
         <div className="project-cols">
           <div className="project-col">
-            <SprintBand connection={connection} home={home} />
+            {hasSprints(connection) ? (
+              <SprintBand connection={connection} home={home} />
+            ) : (
+              <IssuesBand connection={connection} home={home} />
+            )}
             <RecentlyFinished connection={connection} />
           </div>
           <div className="project-col">

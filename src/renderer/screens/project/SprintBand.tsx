@@ -17,6 +17,81 @@ import { stateMeta, useWorkItemTypes } from '../../workItemTypes';
 
 const MY_ITEMS = 5;
 
+/** The project's token is refused or its server unreachable: say so, with the way to the token. */
+function NotConnected({
+  connection,
+  home,
+}: {
+  connection: Connection;
+  home: HomeConnection | undefined;
+}) {
+  const go = useStore((s) => s.go);
+  return (
+    <p className="project-warning" role="status">
+      Not connected: {home?.error ?? statusText(connection).text}.{' '}
+      <button
+        type="button"
+        onClick={() =>
+          go({
+            kind: 'settings',
+            scope: 'project',
+            connectionId: connection.id,
+            section: 'project-connection',
+          })
+        }
+      >
+        Update token
+      </button>
+    </p>
+  );
+}
+
+/** A GitHub project whose board has no iteration field: no sprint, the way to its open issues and to a board. */
+export function IssuesBand({
+  connection,
+  home,
+}: {
+  connection: Connection;
+  home: HomeConnection | undefined;
+}) {
+  const go = useStore((s) => s.go);
+  return (
+    <Band
+      title="Issues"
+      aside={
+        <button
+          type="button"
+          className="btn"
+          onClick={() => go({ kind: 'sprint' })}
+        >
+          Open issues
+        </button>
+      }
+    >
+      {chipState(home, connection) === 'error' && (
+        <NotConnected connection={connection} home={home} />
+      )}
+      <p className="muted">
+        This project has no board with an iteration field.{' '}
+        <button
+          type="button"
+          className="link"
+          onClick={() =>
+            go({
+              kind: 'settings',
+              scope: 'project',
+              connectionId: connection.id,
+              section: 'project-conn-board',
+            })
+          }
+        >
+          Pick a board
+        </button>
+      </p>
+    </Band>
+  );
+}
+
 /** The project's current sprint: whole-sprint counts from the Sprint page's fetch, my items from Home's snapshot. */
 export function SprintBand({
   connection,
@@ -99,22 +174,7 @@ export function SprintBand({
       }
     >
       {health === 'error' && (
-        <p className="project-warning" role="status">
-          Not connected: {home?.error ?? statusText(connection).text}.{' '}
-          <button
-            type="button"
-            onClick={() =>
-              go({
-                kind: 'settings',
-                scope: 'project',
-                connectionId: id,
-                section: 'project-connection',
-              })
-            }
-          >
-            Update token
-          </button>
-        </p>
+        <NotConnected connection={connection} home={home} />
       )}
       {iteration && totals ? (
         <>

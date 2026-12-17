@@ -82,6 +82,41 @@ describe('globalCommands', () => {
     expect(useStore.getState().screen.kind).toBe('sprint');
   });
 
+  it('names the Sprint place Issues for a GitHub project without sprints', () => {
+    const title = () => commands().find((c) => c.id === 'goto.sprint')?.title;
+    expect(title()).toBe('Sprint');
+    useStore.setState({
+      connections: [
+        {
+          ...connection('c1', 'Rome'),
+          provider: 'github',
+          github: { owner: 'acme', ownerKind: 'user', board: null },
+        } as Connection,
+      ],
+    });
+    expect(title()).toBe('Issues');
+    useStore.setState({
+      connections: [
+        {
+          ...connection('c1', 'Rome'),
+          provider: 'github',
+          github: {
+            owner: 'acme',
+            ownerKind: 'organization',
+            board: {
+              number: 3,
+              id: 'PVT',
+              title: 'Shellie Test',
+              statusFieldId: 'F_status',
+              iterationFieldId: 'F_iter',
+            },
+          },
+        } as Connection,
+      ],
+    });
+    expect(title()).toBe('Sprint');
+  });
+
   it('goes to the project’s bots', () => {
     commands()
       .find((c) => c.id === 'goto.bots')
