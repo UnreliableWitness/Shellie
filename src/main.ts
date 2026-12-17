@@ -73,7 +73,7 @@ import {
 } from './main/brain/share/keeper';
 import { onBrainGitIdle } from './main/brain/gitMutex';
 import { getInstallId } from './main/installId';
-import { startBrainScheduler } from './main/brain/scheduler';
+import { brainPasses, startBrainScheduler } from './main/brain/scheduler';
 import { createBrainAzure } from './main/brain/azure/service';
 import { azRunner } from './main/brain/azure/az';
 import { BotStore } from './main/bots/BotStore';
@@ -2301,16 +2301,20 @@ async function boot(): Promise<void> {
           ).catch((err) => console.error('[brain] lastDigestAt', err));
         },
         running: (id) => brainRunner.running(id),
-        picturePass: pictureHooks.picturePass,
-        passRunning: pictureHooks.passRunning,
-        bookPass: bookHooks.bookPass,
-        bookPassRunning: bookHooks.passRunning,
-        readsPass: readsHooks.readsPass,
-        readsPassRunning: readsHooks.passRunning,
-        tidyPass: tidyHooks.tidyPass,
-        tidyPassRunning: tidyHooks.passRunning,
-        ontologyPass: ontologyPass.ontologyPass,
-        ontologyPassRunning: ontologyPass.passRunning,
+        passes: brainPasses({
+          running: (id) => brainRunner.running(id),
+          picture: {
+            run: pictureHooks.picturePass,
+            running: pictureHooks.passRunning,
+          },
+          book: { run: bookHooks.bookPass, running: bookHooks.passRunning },
+          reads: { run: readsHooks.readsPass, running: readsHooks.passRunning },
+          tidy: { run: tidyHooks.tidyPass, running: tidyHooks.passRunning },
+          ontology: {
+            run: ontologyPass.ontologyPass,
+            running: ontologyPass.passRunning,
+          },
+        }),
         azurePass: brainAzure.pass,
         azurePassRunning: brainAzure.running,
         automatic: (id) => {
