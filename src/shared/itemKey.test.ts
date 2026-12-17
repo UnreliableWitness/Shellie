@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { itemKey, sameItem } from './itemKey';
+import { itemKey, keyOf, sameItem } from './itemKey';
 
 describe('itemKey', () => {
   it('is the id alone for Azure DevOps, whatever the place', () => {
@@ -40,5 +40,13 @@ describe('sameItem', () => {
         { id: '42', project: 'web' },
       ),
     ).toBe(true);
+  });
+});
+
+describe('keyOf', () => {
+  it('is place#id on GitHub and the bare id on Azure DevOps', () => {
+    expect(keyOf('github', { place: 'web', id: 4 })).toBe('web#4');
+    expect(keyOf('azure-devops', { place: 'web', id: 4 })).toBe('4');
+    expect(keyOf('github', { place: null, id: '4' })).toBe('4');
   });
 });

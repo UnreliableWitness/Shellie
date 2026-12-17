@@ -77,7 +77,12 @@ export function ProjectFacts({ connection }: { connection: Connection }) {
       ? stateMeta(types.types.get(type.toLowerCase()), state)?.category
       : undefined;
   const totals = sprint
-    ? sprintTotals({ items: sprint.rows.map((r) => r.item) }, {}, categoryOf)
+    ? sprintTotals(
+        { items: sprint.rows.map((r) => r.item) },
+        {},
+        categoryOf,
+        connection.provider,
+      )
     : null;
   const total = totals ? totals.todo + totals.doing + totals.done : 0;
   // The store's own task views (tasksOfProject keeps their type loose).

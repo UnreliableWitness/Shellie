@@ -345,6 +345,7 @@ function Row({
 function SprintGrid({
   rows,
   connectionId,
+  provider,
   collapsed,
   onToggle,
   label,
@@ -355,6 +356,7 @@ function SprintGrid({
   local: Record<string, LocalItemTime>;
   rows: SprintRow[];
   connectionId: string;
+  provider: TrackerProvider;
   collapsed: Set<string>;
   onToggle: (id: string) => void;
   label: string;
@@ -362,8 +364,6 @@ function SprintGrid({
   const tasks = useStore((s) => s.tasks);
   const repos = useStore((s) => s.repos);
   const connections = useStore((s) => s.connections);
-  const provider =
-    connections.find((c) => c.id === connectionId)?.provider ?? 'azure-devops';
   const linked = reposForConnection(repos, connectionId);
   const repoId = startRepoFor(repos, connections, connectionId)?.id ?? null;
   // Totals cover the whole sprint, so a filter never changes a parent's roll-up.
@@ -721,6 +721,7 @@ function SprintPage({ connection }: { connection: Connection }) {
                 allRows={rows}
                 local={local}
                 connectionId={connection.id}
+                provider={connection.provider}
                 collapsed={searching ? NONE_COLLAPSED : collapsed}
                 onToggle={toggle}
               />
@@ -745,6 +746,7 @@ function SprintPage({ connection }: { connection: Connection }) {
                 allRows={load.mine}
                 local={local}
                 connectionId={connection.id}
+                provider={connection.provider}
                 collapsed={collapsed}
                 onToggle={toggle}
               />

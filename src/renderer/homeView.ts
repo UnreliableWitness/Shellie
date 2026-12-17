@@ -59,7 +59,7 @@ export function upNext(
   repos: Pick<Repo, 'id' | 'connectionId'>[],
   categoryOf: CategoryOf,
   limit = 3,
-  providerOf: (connectionId: string) => TrackerProvider = () => 'azure-devops',
+  providerOf: (connectionId: string) => TrackerProvider | null,
 ): {
   connectionId: string;
   item: HomeItem;
@@ -71,7 +71,10 @@ export function upNext(
     end: string;
     sprint: { name: string; finishDate: string | null };
   }[] = [];
-  for (const c of snapshot?.connections ?? [])
+  for (const c of snapshot?.connections ?? []) {
+    // A connection removed since the snapshot has no tracker to key its items by: skip it.
+    const provider = providerOf(c.connectionId);
+    if (!provider) continue;
     for (const s of c.sprints)
       for (const item of s.items)
         if (
@@ -79,13 +82,7 @@ export function upNext(
             categoryOf(c.connectionId, item.type, item.state),
             item.state,
           ) === 'todo' &&
-          !taskForItem(
-            item,
-            c.connectionId,
-            providerOf(c.connectionId),
-            tasks,
-            repos,
-          )
+          !taskForItem(item, c.connectionId, provider, tasks, repos)
         )
           out.push({
             connectionId: c.connectionId,
@@ -93,6 +90,7 @@ export function upNext(
             end: s.finishDate ?? '9',
             sprint: { name: s.name, finishDate: s.finishDate },
           });
+  }
   return out
     .sort((a, b) => a.end.localeCompare(b.end))
     .slice(0, limit)
@@ -104,7 +102,7 @@ export function sprintTotals(
   sprint: Pick<HomeSprint, 'items'>,
   local: Record<string, LocalItemTime>,
   categoryOf: (type: string, state: string) => string | null | undefined,
-  provider: TrackerProvider = 'azure-devops',
+  provider: TrackerProvider,
 ): {
   todo: number;
   doing: number;

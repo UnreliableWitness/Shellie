@@ -71,8 +71,8 @@ export type HomeStatsInput = {
   ledger?: Iterable<CostRecord>;
   /** The connection of an organization and project: a task removed since still counts for its project. */
   connectionOf?: (organization: string, project: string) => string | null;
-  /** The tracker of a connection; Azure DevOps when not given. */
-  providerOf?: (connectionId: string) => TrackerProvider;
+  /** The tracker of a connection; null for one that is gone (its tasks then have no baseline). */
+  providerOf: (connectionId: string) => TrackerProvider | null;
 };
 
 /** A ledger record that counts as a task's billable cost. */
@@ -201,16 +201,13 @@ export function homeStats(d: HomeStatsInput): HomeStats {
     prsOpened +=
       (task.pullRequest ? 1 : 0) +
       task.extraWorkspaces.filter((w) => w.pullRequest).length;
+    const provider = connectionId ? d.providerOf(connectionId) : null;
     const hours =
-      connectionId && task.workItem
+      connectionId && provider && task.workItem
         ? d.time.baseline(
             baselineKey(
               connectionId,
-              itemKey(
-                d.providerOf?.(connectionId) ?? 'azure-devops',
-                task.workItem.project,
-                task.workItem.id,
-              ),
+              itemKey(provider, task.workItem.project, task.workItem.id),
             ),
           )
         : null;
