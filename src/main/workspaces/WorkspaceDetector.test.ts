@@ -170,7 +170,7 @@ async function setup(
     });
   const notices: string[] = [];
   const events: { name: string; props?: Record<string, unknown> }[] = [];
-  const connections = [
+  const connections: Connection[] = [
     connection('other', 'https://dev.azure.com/fabrikam', 'X'),
     connection('contoso', 'https://dev.azure.com/contoso', 'Web'),
   ];
@@ -196,7 +196,21 @@ async function setup(
     notices,
     events,
     taskNow,
+    connections,
   };
+}
+
+const githubConnection = (id: string, owner: string): Connection => ({
+  ...connection(id, `https://github.com/${owner}`, owner),
+  provider: 'github' as const,
+  github: { owner, ownerKind: 'organization', board: null },
+});
+
+/** Repo B with a GitHub origin URL, outside the scan set. */
+function repoOnGithub(name: string, url: string): string {
+  const b = makeRepo(name);
+  git(b, 'remote', 'add', 'origin', url);
+  return b;
 }
 
 /** Repo B with an Azure Repos origin URL (no push needed), outside the scan set. */
@@ -244,6 +258,37 @@ describe('WorkspaceDetector.scan', () => {
     expect((await env.detector.scan('t1')).added).toEqual([]);
     expect(env.taskNow().extraWorkspaces).toHaveLength(1);
     expect(env.notices).toHaveLength(1);
+  });
+
+  it("links a discovered GitHub repository to its owner's GitHub connection", async () => {
+    const env = await setup();
+    env.connections.push(githubConnection('gh-acme', 'acme'));
+    const b = repoOnGithub('b', 'git@github.com:acme/b.git');
+    const bWt = worktree(b, 'x');
+    env.log(
+      toolLine(env.homeWt, 'Edit', { file_path: path.join(bWt, 'n.md') }),
+    );
+    await env.detector.scan('t1');
+    expect(env.repos.list().find((r) => r.path === b)).toMatchObject({
+      connectionId: 'gh-acme',
+    });
+  });
+
+  it('leaves a GitHub repository unlinked when its owner has several connections and none links it', async () => {
+    const env = await setup();
+    env.connections.push(
+      githubConnection('gh-1', 'acme'),
+      githubConnection('gh-2', 'acme'),
+    );
+    const b = repoOnGithub('b', 'https://github.com/acme/b');
+    const bWt = worktree(b, 'x');
+    env.log(
+      toolLine(env.homeWt, 'Edit', { file_path: path.join(bWt, 'n.md') }),
+    );
+    await env.detector.scan('t1');
+    expect(env.repos.list().find((r) => r.path === b)).toMatchObject({
+      connectionId: null,
+    });
   });
 
   it('does not re-add a worktree after a fresh reader sees the same log again', async () => {

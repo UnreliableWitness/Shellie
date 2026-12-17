@@ -86,6 +86,44 @@ export function matchConnection<
   );
 }
 
+/**
+ * The connection a discovered repository links to: an Azure Repos remote by `matchConnection`; a GitHub remote to its
+ * owner's GitHub connection. Several connections of one owner: the one whose linked repos include this repository's
+ * name; else null (unlinked).
+ */
+export function connectionForRemote<
+  C extends Pick<
+    Connection,
+    'organizationUrl' | 'project' | 'provider' | 'id'
+  > & {
+    github?: { owner: string };
+  },
+>(
+  remoteUrl: string | null,
+  connections: C[],
+  linkedRepos: { name: string; connectionId: string | null }[],
+): C | null {
+  const azure = matchConnection(remoteUrl, connections);
+  if (azure) return azure;
+  const gh = remoteUrl ? parseGithubRemote(remoteUrl) : null;
+  if (!gh) return null;
+  const owners = connections.filter(
+    (c) =>
+      c.provider === 'github' &&
+      c.github?.owner.toLowerCase() === gh.owner.toLowerCase(),
+  );
+  if (owners.length <= 1) return owners[0] ?? null;
+  return (
+    owners.find((c) =>
+      linkedRepos.some(
+        (r) =>
+          r.connectionId === c.id &&
+          r.name.toLowerCase() === gh.name.toLowerCase(),
+      ),
+    ) ?? null
+  );
+}
+
 export function prAvailability(input: {
   remoteUrl: string | null;
   connectionOrgUrl: string | null;
