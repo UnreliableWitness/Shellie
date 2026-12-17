@@ -23,12 +23,11 @@ Nothing had merged since 2026-12-09. Three green, reviewed agent PRs (#494, #495
 ## What was verified
 
 - Unit tests under `tools/agents/` for every row of the decision tables: clearable and always-owner reasons, a failed verification never merging on the timer, an owner comment stopping the timer, an update with `main` keeping the result and the clock, the slot rule, answer validation, publish.
-- Task 0's spike: `tools/agents/verify-app.mjs` ran on a GitHub `macos-latest` runner from a throwaway branch (workflow run 50078917020, 2026-12-17) and printed `{"started":true,"errors":[],"evals":[{"expr":"document.title","value":"Shellie"}]}`.
+- Task 0's spike: `tools/agents/verify-app.mjs` ran on a GitHub `macos-latest` runner from a throwaway branch (workflow run 50078917020, 2026-12-17) and printed `{"started":true,"errors":[],"evals":[{"expr":"document.title","value":"Shellie"}]}`. Its final version (it now skips the splash window and DevTools targets, validates its arguments, reports a page that closes, and counts an error thrown in an IPC handler) ran there again with the same output (run 50088766067).
 - The workflow parses as YAML. `action-validator` and `actionlint` were not available, so the file was not linted further.
 
 ## Known gaps
 
-- The app helper ran on a GitHub macOS runner only before its later changes (it now skips the splash window and DevTools targets, validates its arguments, reports a page that closes, and counts an error thrown in an IPC handler). The later version has only run on a developer Mac.
 - Nothing has run for real: no verifier run, no verdict comment, no timer merge. The first shadow verdicts are the first real test. Read them, then change `verifier` to `live` (a one-line change).
 - The verifier's machine runs the PR's code and writes its own verdict, so a hostile change could forge a `pass`. This is the same trust as the fixer's machine. The read-only reviewer has read the diff first.
 - Windows is not checked. CI's Windows jobs are the only cover.
@@ -37,3 +36,11 @@ Nothing had merged since 2026-12-09. Three green, reviewed agent PRs (#494, #495
 - The verify job runs the PR head with `node_modules` installed from `main`. A branch parked for long can run with newer dependencies than its own lock file.
 - A forged usage-limit claim from the verify machine pauses the agents for an hour without counting an attempt. The fixer has the same weakness.
 - The review (not the verification) still carries over any commit shaped like GitHub's merge of `main`.
+
+## Open before `verifier: live`
+
+The last review of this change left three points. None can merge anything in `shadow`. Close them before the switch.
+
+- **A forged merge of `main` can still carry a `pass`.** A verification carries over a merge-shaped commit whose first parent is a head the poller asked GitHub to update. The fixer's machine runs PR code, and it could push such a commit itself after the poller's update, with any content. If CI is green on it, the PR merges as "verified". Fix: forget the recorded heads (`updatedFrom`) when a fix task is handed out, and check that the merge's second parent is on `main`.
+- **A person's commit made before the dated comment is not remembered.** The timer is switched off when a person's commit is the head while a timer exists. If the first `unsure` arrives on a person's commit, one dated "Merges by itself on" comment is posted and the next poll switches the timer off, without correcting that comment. If the person's commit was the head only before any timer existed, nothing is recorded, and a later bot commit can start a timer. Fix: give the decision the head's author, so no date is promised and the timer is off from the start.
+- **Read the first shadow verdicts.** Nothing has run for real.
