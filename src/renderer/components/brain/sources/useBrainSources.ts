@@ -44,20 +44,29 @@ export function useBrainSources(brain: BrainView | null, active: boolean) {
   const load = useCallback(() => {
     if (brainId === null || connectionId === null) return;
     const n = ++asked.current;
+    // A GitHub project's bots are not asked: the answer is already known.
+    const bots: Promise<Loaded<BotsView>> = noBots
+      ? Promise.resolve({ ok: false, why: BOTS_NOT_YET })
+      : api()
+          .invoke('bot:get', connectionId)
+          .then(
+            (value) => ({ ok: true, value }),
+            () => ({ ok: false }),
+          );
     void Promise.allSettled([
       api().invoke('brain:runs', brainId),
       api().invoke('dream:get', connectionId),
-      noBots
-        ? Promise.reject(new Error(BOTS_NOT_YET))
-        : api().invoke('bot:get', connectionId),
+      bots,
       api().invoke('brain:azure:status', brainId, false),
-    ]).then(([runs, dreams, bots, azure]) => {
+    ]).then(([runs, dreams, botsLoaded, azure]) => {
       if (n !== asked.current) return;
       setAnswers({
         brainId,
         runs: settled(runs),
         dreams: settled(dreams),
-        bots: noBots ? { ok: false, why: BOTS_NOT_YET } : settled(bots),
+        // `bots` never rejects.
+        bots:
+          botsLoaded.status === 'fulfilled' ? botsLoaded.value : { ok: false },
         azure: settled(azure),
       });
     });

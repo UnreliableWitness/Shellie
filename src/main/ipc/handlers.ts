@@ -215,7 +215,7 @@ import {
   type ConnectionStore,
 } from '../services/ConnectionStore';
 import {
-  organizationOf,
+  orgKeyOf,
   prAvailability,
   prDescription,
   prTitle,
@@ -1393,12 +1393,7 @@ export function createHandlers(s: Services): Handlers {
   ) => {
     const { connection, remotes, availability } = await prTargetOf(w.repoId);
     const taskConn = s.connections.find(taskConnectionId(task, s.repos.list()));
-    // An organization on Azure DevOps, an owner on GitHub (`https://github.com/<owner>`).
-    const orgOf = (c: Connection) =>
-      c.provider === 'github'
-        ? `github:${c.organizationUrl.toLowerCase()}`
-        : organizationOf(c.organizationUrl);
-    const taskOrg = taskConn ? orgOf(taskConn) : null;
+    const taskOrg = taskConn ? orgKeyOf(taskConn) : null;
     return {
       connection,
       availability,
@@ -1407,7 +1402,7 @@ export function createHandlers(s: Services): Handlers {
         Boolean(task.workItem) &&
         connection !== null &&
         taskOrg !== null &&
-        orgOf(connection) === taskOrg,
+        orgKeyOf(connection) === taskOrg,
     };
   };
 

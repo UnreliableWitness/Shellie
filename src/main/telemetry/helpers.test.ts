@@ -327,6 +327,49 @@ describe('changedKeys and sensitiveValues', () => {
     });
     expect(v).toEqual(expect.arrayContaining(['acme-labs', 'Secret Roadmap']));
   });
+  it("adds the repository of a GitHub task's issue, not an Azure DevOps task's project", () => {
+    const task = (
+      id: string,
+      o: { repoId?: string | null; connectionId?: string | null },
+      project: string,
+    ) => ({
+      name: '',
+      branch: `b-${id}`,
+      slug: id,
+      worktreePath: `/w/${id}`,
+      workItem: { title: `T ${id}`, project },
+      ...o,
+    });
+    const v = sensitiveValues({
+      repos: [{ id: 'r1', name: 'web', path: '/src/web', connectionId: 'g1' }],
+      tasks: [
+        task('a', { repoId: 'r1', connectionId: null }, 'not-added-repo'),
+        task('b', { repoId: null, connectionId: 'g1' }, 'other-repo'),
+        task('c', { repoId: null, connectionId: 'c1' }, 'Ado Project'),
+      ],
+      connections: [
+        {
+          id: 'g1',
+          name: 'W',
+          organizationUrl: 'https://github.com/acme',
+          project: 'Board',
+          user: null,
+          provider: 'github',
+        },
+        {
+          id: 'c1',
+          name: 'A',
+          organizationUrl: 'https://dev.azure.com/o',
+          project: 'P',
+          user: null,
+          provider: 'azure-devops',
+        },
+      ],
+    });
+    expect(v).toEqual(expect.arrayContaining(['not-added-repo', 'other-repo']));
+    expect(v).not.toContain('Ado Project');
+  });
+
   it('adds the project and repo of stored pull requests and extra values', () => {
     const v = sensitiveValues({
       repos: [],
