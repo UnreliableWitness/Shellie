@@ -3,6 +3,12 @@
 // full new review every time another PR merged.
 const MERGE_OF_MAIN = /^Merge branch 'main' into /;
 
+/** Whether a commit (GitHub's API shape) is GitHub's own merge of main into a PR branch. */
+export const isMergeOfMain = (c) =>
+  c?.parents?.length === 2 &&
+  MERGE_OF_MAIN.test(c.commit?.message ?? '') &&
+  c.commit?.committer?.name === 'GitHub';
+
 /**
  * @param {{ getCommit(sha: string): Promise<any> }} gh
  * @param {string} head the PR's head commit
@@ -14,11 +20,7 @@ export async function carriedReview(gh, head, reviews) {
   let sha = head;
   for (let i = 0; i < 10; i++) {
     const c = await gh.getCommit(sha);
-    const isMergeOfMain =
-      c?.parents?.length === 2 &&
-      MERGE_OF_MAIN.test(c.commit?.message ?? '') &&
-      c.commit?.committer?.name === 'GitHub';
-    if (!isMergeOfMain) return null;
+    if (!isMergeOfMain(c)) return null;
     sha = c.parents[0].sha;
     const review = reviews[sha];
     if (review) return review.verdict === 'error' ? null : { sha, review };
