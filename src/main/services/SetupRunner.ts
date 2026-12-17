@@ -319,6 +319,9 @@ export function insideDir(base: string, rel: string): string | null {
 }
 
 export class SetupRunner {
+  /** The state each task's work item was moved to by its setup. */
+  private readonly movedTo = new Map<string, string>();
+
   constructor(
     private readonly git: GitClient,
     private readonly platform: Platform,
@@ -332,6 +335,7 @@ export class SetupRunner {
     plan: SetupPlan,
     hooks: SetupHooks,
   ): Promise<{ ok: boolean; failedStep?: number }> {
+    const movedTo = this.movedTo;
     const steps = planSteps(plan);
     const from = hooks.fromStep ?? 0;
     if (from < 0 || from >= steps.length) {
@@ -343,8 +347,17 @@ export class SetupRunner {
       hooks.onEvent({ taskId: plan.taskId, ...e } as SetupEvent);
     const log = (line: string) => emit({ type: 'log', line });
 
-    // The state the update step moved the work item to in this run, for the task file written after it.
-    const moved: { to: string | null } = { to: null };
+    // The state the update step moved the work item to, for the task file written after it. Kept per task across
+    // retries: a retry from a later step skips the update step but its item has still moved.
+    if (from === 0) this.movedTo.delete(plan.taskId);
+    const moved = {
+      get to() {
+        return movedTo.get(plan.taskId) ?? null;
+      },
+      set to(state: string | null) {
+        if (state) movedTo.set(plan.taskId, state);
+      },
+    };
     for (let index = 0; index < steps.length; index++) {
       if (index < from) {
         emit({ type: 'step', index, status: 'done' });
