@@ -1587,6 +1587,23 @@ describe('handlers: work item on start', () => {
     expect(step?.status).toBe('done');
   });
 
+  it('keeps the old step wording and still starts when the states never arrive', async () => {
+    const hx = await harness();
+    const { client, update } = await connected(hx);
+    const states = await client.typeStates('Shellie', 'Task');
+    // The first read (the label) hangs; the run's own read answers.
+    vi.spyOn(client, 'typeStates').mockImplementationOnce(
+      () => new Promise(() => undefined),
+    );
+    vi.spyOn(client, 'typeStates').mockResolvedValue(states);
+    const { finished, state } = await createAndWait(hx);
+    expect(finished.ok).toBe(true);
+    expect(update).toHaveBeenCalled();
+    expect(
+      state?.steps.find((s) => s.def.kind === 'work-item')?.def.detail,
+    ).toBe('Move to In Progress');
+  }, 20_000);
+
   it('looks up the unique name for a connection saved before it was stored', async () => {
     const hx = await harness();
     const { c, update } = await connected(hx);

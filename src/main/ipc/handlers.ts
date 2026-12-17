@@ -2401,6 +2401,8 @@ export function createHandlers(s: Services): Handlers {
 
   /** The work item for task.md; undefined when there is none or Azure DevOps does not answer in time, so setup goes on. */
   const WORK_ITEM_DETAILS_TIMEOUT_MS = 8_000;
+  /** The whole read behind the setup step's label (item and states); past it the step keeps its old wording. */
+  const START_LABEL_TIMEOUT_MS = 3_000;
   const workItemDetails = async (
     task: Task,
     repo: Repo,
@@ -2640,25 +2642,29 @@ export function createHandlers(s: Services): Handlers {
     try {
       const connection = s.connections.get(connectionId);
       const client = s.trackers.tracker(connection.id);
-      const current = await withTimeout(
-        client.items.forStart(itemKeyOf(task, connection)),
-        WORK_ITEM_DETAILS_TIMEOUT_MS,
-        () => undefined,
-      );
-      if (!current) return undefined;
-      const states = await client.items.typeStates(
-        connection.project,
-        current.type,
-      );
       const user = connection.userUniqueName;
       if (startSettings.assignToMe && !user) return undefined;
-      return planStartUpdate(
-        current,
-        states,
-        startSettings,
-        user,
-        connection.provider,
-      ).detail;
+      // One budget for the whole read: a slow tracker never holds Start up for a label.
+      return await withTimeout(
+        (async () => {
+          const current = await client.items.forStart(
+            itemKeyOf(task, connection),
+          );
+          const states = await client.items.typeStates(
+            connection.project,
+            current.type,
+          );
+          return planStartUpdate(
+            current,
+            states,
+            startSettings,
+            user,
+            connection.provider,
+          ).detail;
+        })(),
+        START_LABEL_TIMEOUT_MS,
+        () => undefined,
+      );
     } catch {
       return undefined;
     }
