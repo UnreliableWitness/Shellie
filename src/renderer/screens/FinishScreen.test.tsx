@@ -1067,6 +1067,33 @@ describe('FinishScreen pull request failure with unpushed commits', () => {
     });
   });
 
+  it('Push runs in main with the project token, shows a failure, and re-checks after a good push', async () => {
+    let n = 0;
+    const { calls } = installFakeApi({
+      ...available,
+      'tasks:finishChecks': () => ({ ...clean, unpushed: n > 1 ? 0 : 3 }),
+      'tasks:pushBranch': () =>
+        n++ === 0
+          ? {
+              error: 'could not read Username for dev.azure.com',
+              auth: { host: 'dev.azure.com', connectionId: null, path: '/x' },
+            }
+          : { error: null },
+    });
+    render(<FinishScreen taskId="a" />);
+    await screen.findByText('3 commits not pushed');
+    await userEvent.click(screen.getByRole('button', { name: 'Push' }));
+    expect(
+      await screen.findByText(/could not read Username for dev.azure.com/),
+    ).toBeInTheDocument();
+    expect(calls.some((c) => c.channel === 'terminals:open')).toBe(false);
+    await userEvent.click(screen.getByRole('button', { name: 'Push' }));
+    expect(await screen.findByText('Nothing to push')).toBeInTheDocument();
+    expect(calls.filter((c) => c.channel === 'tasks:pushBranch')).toHaveLength(
+      2,
+    );
+  });
+
   it('Finish without PR finishes directly when the push went through', async () => {
     let checks = 0;
     let n = 0;

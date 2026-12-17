@@ -82,6 +82,7 @@ import type {
 import type { TrackerProvider } from './trackers';
 import type { TerminalFailure } from './terminalFailure';
 import type { ConfigSource, OverrideKey } from './repoConfig';
+import type { GitAuthHint } from './gitAuth';
 import type {
   AgentCommands,
   Connection,
@@ -592,6 +593,14 @@ export type Channels = {
     result: GitSummary;
   };
   'tasks:finishChecks': { args: [taskId: string]; result: FinishChecks };
+  /**
+   * Finish's Push button: pushes one workspace's branch (the home's when no workspace is named) with the project's
+   * token, as the pull request push does. A failure is the result, not a throw, so the page can show git's own text.
+   */
+  'tasks:pushBranch': {
+    args: [taskId: string, workspaceId?: string];
+    result: { error: string | null; auth?: GitAuthHint };
+  };
   /** The task's PR drafts (the "what changed and why" of each PR, #111) by workspace id; kept in main for the app session. */
   'prDrafts:get': {
     args: [taskId: string];

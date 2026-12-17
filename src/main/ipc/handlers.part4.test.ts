@@ -1635,6 +1635,44 @@ describe('handlers: finish every workspace of a task', () => {
     expect(rows?.find((r) => r.workspaceId === 'home')?.auth).toBeUndefined();
   });
 
+  it('pushes a workspace branch for the Push button through the authenticated git push', async () => {
+    const hx = await multiHarness([{ name: 'api' }]);
+    commitFile(hx.repos[0].wt, 'api.txt', 'a\n', 'API change');
+    hx.push.mockResolvedValue(undefined);
+    await expect(hx.h['tasks:pushBranch'](hx.t.id, hx.ids[0])).resolves.toEqual(
+      { error: null },
+    );
+    // GitClient.push adds the token header from the project's connection; nothing else goes in the arguments.
+    expect(hx.push).toHaveBeenCalledTimes(1);
+    expect(hx.push.mock.calls[0]).toEqual([
+      hx.repos[0].wt,
+      'origin',
+      ws(hx, hx.ids[0]).branch,
+    ]);
+    await hx.h['tasks:pushBranch'](hx.t.id);
+    expect(hx.push.mock.calls[1][0]).toBe(hx.t.worktreePath);
+  });
+
+  it('returns the push failure with where it could not sign in, without throwing', async () => {
+    const hx = await multiHarness([{ name: 'api' }]);
+    commitFile(hx.repos[0].wt, 'api.txt', 'a\n', 'API change');
+    const hint = {
+      host: 'dev.azure.com',
+      connectionId: hx.c.id,
+      path: hx.repos[0].wt,
+    };
+    hx.push.mockRejectedValue(
+      new GitAuthError('could not read Username', 'could not read', hint),
+    );
+    await expect(hx.h['tasks:pushBranch'](hx.t.id, hx.ids[0])).resolves.toEqual(
+      { error: 'could not read Username', auth: hint },
+    );
+    hx.push.mockRejectedValue(new Error('rejected'));
+    await expect(hx.h['tasks:pushBranch'](hx.t.id, hx.ids[0])).resolves.toEqual(
+      { error: 'rejected' },
+    );
+  });
+
   it('stops before cleanup when one PR fails, and a retry neither pushes again nor duplicates the PR', async () => {
     const hx = await multiHarness([{ name: 'api' }, { name: 'docs' }]);
     commitFile(hx.repos[0].wt, 'api.txt', 'a\n', 'API change');

@@ -4511,6 +4511,23 @@ export function createHandlers(s: Services): Handlers {
         workspaces: checks,
       };
     },
+    'tasks:pushBranch': async (taskId, workspaceId) => {
+      const task = taskById(taskId);
+      const w = taskWorkspaces(task).find(
+        (x) => x.id === (workspaceId ?? HOME_ID),
+      );
+      if (!w) throw new Error('This repo is not part of the task');
+      try {
+        // The same push as the pull request path: the project's token goes to git through its environment.
+        await pushIfNeeded(task, w, null, false);
+        return { error: null };
+      } catch (e) {
+        return {
+          error: errorMessage(e),
+          ...(e instanceof GitAuthError ? { auth: e.hint } : {}),
+        };
+      }
+    },
     'tasks:finishResults': async (taskId) => finishResults.get(taskId) ?? null,
     'tasks:retryCleanup': async (taskId) => {
       taskById(taskId);

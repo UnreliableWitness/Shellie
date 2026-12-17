@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   AGENT_TOOLS,
   formatDuration,
+  measuredTime,
   parseDuration,
   TOOL_LABEL,
 } from '../../shared/time';
@@ -40,7 +41,7 @@ export function TimeSpentSection({
   );
   const marks = [
     { key: 'measured', seconds: time.activeSeconds, label: 'measured' },
-    { key: 'real', seconds: time.realisticSeconds, label: 'you + agents' },
+    { key: 'real', seconds: measuredTime(time).both, label: 'you + agents' },
     {
       key: 'wall',
       seconds: time.wallClockSeconds,
@@ -56,23 +57,24 @@ export function TimeSpentSection({
   const invalid = parsed === null;
   const pct0 = (seconds: number) =>
     Math.min(100, Math.max(0, ((seconds - min) / span) * 100));
+  // Marks close together share one place on the track, but each keeps its own time: only equal times share a label.
   const groups: {
     key: string;
-    seconds: number;
     pct: number;
-    labels: string[];
+    entries: { seconds: number; labels: string[] }[];
   }[] = [];
   for (const m of [...marks].sort((x, y) => x.seconds - y.seconds)) {
     const last = groups[groups.length - 1];
     if (last && pct0(m.seconds) - last.pct < CLOSE) {
       last.key += `+${m.key}`;
-      last.labels.push(m.label);
+      const same = last.entries.find((e) => e.seconds === m.seconds);
+      if (same) same.labels.push(m.label);
+      else last.entries.push({ seconds: m.seconds, labels: [m.label] });
     } else {
       groups.push({
         key: m.key,
-        seconds: m.seconds,
         pct: pct0(m.seconds),
-        labels: [m.label],
+        entries: [{ seconds: m.seconds, labels: [m.label] }],
       });
     }
   }
@@ -111,8 +113,12 @@ export function TimeSpentSection({
               style={{ left: `${g.pct}%` }}
               data-key={g.key}
             >
-              <b>{formatDuration(g.seconds)}</b>
-              <span>{g.labels.join(' · ')}</span>
+              {g.entries.map((e) => (
+                <span key={e.seconds} className="time-entry">
+                  <b>{formatDuration(e.seconds)}</b>
+                  <span>{e.labels.join(' · ')}</span>
+                </span>
+              ))}
             </span>
           ))}
         </div>
