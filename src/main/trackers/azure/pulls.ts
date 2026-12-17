@@ -1,6 +1,5 @@
 import type { PullInfo, RepoRef } from '../../../shared/tracker';
 import {
-  AdoError,
   type AdoClient,
   type RawPolicyEvaluation,
   type RawPrStatus,
@@ -8,6 +7,7 @@ import {
 } from '../../services/AdoClient';
 import { prWebUrl } from '../../services/azureRepos';
 import type { PullsPart } from '../Tracker';
+import { TrackerError } from '../TrackerError';
 import { pickPr, toPrPulse } from './prPulse';
 
 /** Asks once and keeps the answer; a failed ask is dropped, so the next call asks again. */
@@ -57,7 +57,7 @@ export function azurePulls(
       return await use(id);
     } catch (e) {
       if (
-        e instanceof AdoError &&
+        e instanceof TrackerError &&
         e.kind === 'not-found' &&
         repoIds.get(key) === asked
       )

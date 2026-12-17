@@ -7,7 +7,7 @@ import {
   type SetupReport,
   type SetupState,
 } from '../../shared/setup';
-import { AdoError } from '../services/AdoClient';
+import { TrackerError } from '../trackers/TrackerError';
 import { TokenUnavailableError } from '../services/ConnectionStore';
 import {
   probeAgentSignIn,
@@ -23,7 +23,7 @@ export type SetupCheckDeps = ProbeDeps & {
   connections: () => { id: string; name: string; project: string }[];
   /**
    * A read-only call with the connection's token that writes nothing: resolves ok, or rejects. A rejected token
-   * (`AdoError` unauthorized, or `TokenUnavailableError`, as `withConnection` reads them) is refused, anything else
+   * (`TrackerError` unauthorized, or `TokenUnavailableError`, as `withConnection` reads them) is refused, anything else
    * unreachable.
    */
   verify: (connectionId: string) => Promise<void>;
@@ -88,7 +88,7 @@ export function createSetupCheck(d: SetupCheckDeps) {
       await d.verify(c.id);
     } catch (e) {
       state =
-        (e instanceof AdoError && e.kind === 'unauthorized') ||
+        (e instanceof TrackerError && e.kind === 'unauthorized') ||
         e instanceof TokenUnavailableError
           ? 'refused'
           : 'unreachable';

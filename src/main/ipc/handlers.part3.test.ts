@@ -8,6 +8,8 @@ import type { CreateTaskInput, Task } from '../../shared/types';
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
 import { type AdoServer } from '../test-helpers/adoServer';
 import { OFFICIAL_RATES } from '../pricing/officialRates';
+import { AdoClient } from '../services/AdoClient';
+import { TrackerError } from '../trackers/TrackerError';
 import { TaskStore } from '../services/TaskStore';
 import { NoopTelemetry, type Telemetry } from '../telemetry/AppInsightsClient';
 import { TerminalManager } from '../services/TerminalManager';
@@ -944,6 +946,27 @@ describe('handlers: work item robustness', () => {
     expect(broadcasts.some((b) => b.event === 'connections:changed')).toBe(
       true,
     );
+  });
+  it('a neutral TrackerError sets the connection status as an AdoError does', async () => {
+    const { h, server, connections } = await harness();
+    routeHealthyOrg(server);
+    const c = await h['connections:save']({
+      organizationUrl: `${server.url}/unreliablewitness`,
+      project: 'Shellie',
+      pat: 'p',
+    });
+    const spy = vi.spyOn(AdoClient.prototype, 'searchWorkItems');
+    spy.mockRejectedValueOnce(new TrackerError('unauthorized', 'no', 401));
+    await expect(
+      h['workItems:search'](c.id, { scope: 'mine', text: '' }),
+    ).rejects.toThrow('no');
+    expect(connections.get(c.id).status).toBe('unauthorized');
+    spy.mockRejectedValueOnce(new TrackerError('unreachable', 'down'));
+    await expect(
+      h['workItems:search'](c.id, { scope: 'mine', text: '' }),
+    ).rejects.toThrow('down');
+    expect(connections.get(c.id).status).toBe('unreachable');
+    spy.mockRestore();
   });
   it('sprint scope without a current iteration returns nothing and skips wiql', async () => {
     const { h, server } = await harness();

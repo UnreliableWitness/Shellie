@@ -208,6 +208,7 @@ import { workItemsCsv, type WorkItemTask } from '../ledger/workItemsCsv';
 import type { CostReportQuery } from '../../shared/costReport';
 import { workItemTasks } from '../ledger/workItemTasks';
 import { AdoClient, AdoError } from '../services/AdoClient';
+import { TrackerError } from '../trackers/TrackerError';
 import { readApmYmlTargets } from '../services/apmYml';
 import type { TrackerRegistry } from '../trackers/TrackerRegistry';
 import {
@@ -858,10 +859,10 @@ export function createHandlers(s: Services): Handlers {
       result = await run();
     } catch (e) {
       const status =
-        (e instanceof AdoError && e.kind === 'unauthorized') ||
+        (e instanceof TrackerError && e.kind === 'unauthorized') ||
         e instanceof TokenUnavailableError
           ? 'unauthorized'
-          : e instanceof AdoError && e.kind === 'unreachable'
+          : e instanceof TrackerError && e.kind === 'unreachable'
             ? 'unreachable'
             : null;
       if (status) {
