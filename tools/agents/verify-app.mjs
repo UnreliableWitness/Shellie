@@ -9,8 +9,10 @@ import { pathToFileURL } from 'node:url';
 
 const START_TIMEOUT_MS = 180_000;
 const NOISE = [/Electron Security Warning/i, /Autofill\.(enable|setAddresses)/];
-const ERRORISH =
-  /\b(uncaught|unhandled|exception|error|ENOENT|EACCES|failed)\b/i;
+// an uncaught exception, an unhandled rejection or a thrown Error from the app; Chromium's own
+// `[pid:time:ERROR:file.cc(1)] ...` log lines and words like "failed" alone do not count
+const REAL_ERROR =
+  /Uncaught|UnhandledPromiseRejection|Unhandled rejection|^\s*(\w+)?Error: /;
 
 /**
  * @param {string[]} argv
@@ -23,9 +25,17 @@ export function parseArgs(argv) {
     root: process.cwd(),
   };
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--seconds') out.seconds = Number(argv[++i]);
-    else if (argv[i] === '--eval') out.evals.push(argv[++i]);
-    else if (argv[i] === '--root') out.root = argv[++i];
+    const flag = argv[i];
+    if (flag !== '--seconds' && flag !== '--eval' && flag !== '--root')
+      continue;
+    const value = argv[i + 1];
+    if (value === undefined) continue; // a flag without a value is ignored
+    i++;
+    if (flag === '--seconds') {
+      const n = Number(value);
+      if (Number.isFinite(n) && n > 0) out.seconds = n;
+    } else if (flag === '--eval') out.evals.push(value);
+    else out.root = value;
   }
   return out;
 }
@@ -35,9 +45,12 @@ export function parseArgs(argv) {
  * @returns {boolean} true for a line that is a real error, false for known harmless noise
  */
 export function isRealError(line) {
-  if (NOISE.some((re) => re.test(line))) return false;
-  return ERRORISH.test(line);
+  if (isNoise(line)) return false;
+  return REAL_ERROR.test(line);
 }
+
+/** @param {string} line */
+const isNoise = (line) => NOISE.some((re) => re.test(line));
 
 /** @returns {Promise<number>} a free TCP port, found by binding port 0 */
 function freePort() {
@@ -56,12 +69,13 @@ const sleep = (/** @type {number} */ ms) =>
 
 /**
  * @param {number} port
- * @param {() => boolean} exited
- * @returns {Promise<string | null>} the page target's websocket url, or null on timeout
+ * @param {() => boolean} gone true once nothing of the app is left running
+ * @param {number} timeoutMs
+ * @returns {Promise<string | null>} the page target's websocket url, or null on timeout or when the app is gone
  */
-async function waitForPage(port, exited) {
-  const end = Date.now() + START_TIMEOUT_MS;
-  while (Date.now() < end && !exited()) {
+async function waitForPage(port, gone, timeoutMs) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end && !gone()) {
     try {
       const res = await fetch(`http://127.0.0.1:${port}/json`, {
         signal: AbortSignal.timeout(3000),
@@ -73,7 +87,8 @@ async function waitForPage(port, exited) {
         ) =>
           t.type === 'page' &&
           t.webSocketDebuggerUrl &&
-          !t.url?.startsWith('devtools://'),
+          !t.url?.startsWith('devtools://') &&
+          !t.url?.includes('splash.html'), // the splash window closes by itself
       );
       if (page) return page.webSocketDebuggerUrl;
     } catch {
@@ -92,19 +107,27 @@ const clip = (line) => line.slice(0, 500);
 
 /**
  * @param {{ seconds: number, evals: string[], root: string }} args
+ * @param {{ startTimeoutMs?: number }} [opts]
  * @returns {Promise<{ started: boolean, errors: string[], evals: { expr: string, value?: unknown, error?: string }[], note?: string }>}
  */
-export async function verifyApp({ seconds, evals, root }) {
-  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'shellie-verify-'));
+export async function verifyApp(
+  { seconds, evals, root },
+  { startTimeoutMs = START_TIMEOUT_MS } = {},
+) {
+  /** @type {string | undefined} */
+  let userData;
+  /** @type {string[]} */
+  const notes = [];
   /** @type {string[]} */
   const errors = [];
   /** @type {{ expr: string, value?: unknown, error?: string }[]} */
   const results = [];
   let child;
-  let exited = false;
+  let spawnFailed = false;
   let collecting = true; // our own shutdown makes Electron log errors; not the app's
   let ws;
   try {
+    userData = fs.mkdtempSync(path.join(os.tmpdir(), 'shellie-verify-'));
     const port = await freePort();
     child = spawn(
       'npm',
@@ -127,9 +150,8 @@ export async function verifyApp({ seconds, evals, root }) {
       },
     );
     let tail = '';
-    child.on('exit', () => (exited = true));
     child.on('error', (e) => {
-      exited = true;
+      spawnFailed = true;
       tail += e.message;
     });
     for (const stream of [child.stdout, child.stderr]) {
@@ -144,23 +166,54 @@ export async function verifyApp({ seconds, evals, root }) {
             if (isRealError(l)) errors.push(clip(l.trim()));
       });
     }
-    const url = await waitForPage(port, () => exited);
+    // npm may exit while Electron, its grandchild, is still starting: only give up when the whole group is gone
+    const gone = () => {
+      if (spawnFailed) return true;
+      try {
+        process.kill(-(child?.pid ?? 0), 0);
+        return false;
+      } catch {
+        return true;
+      }
+    };
+    const url = await waitForPage(port, gone, startTimeoutMs);
     if (!url) {
-      const note = exited
+      const note = gone()
         ? `the app exited before a window opened: ${tail.slice(-300)}`
-        : `no window within ${START_TIMEOUT_MS / 1000} s`;
+        : `no window within ${startTimeoutMs / 1000} s`;
       return { started: false, errors, evals: results, note };
     }
 
     ws = new WebSocket(url);
     await new Promise((resolve, reject) => {
-      setTimeout(() => reject(new Error('cdp connect timed out')), 20_000);
-      ws.onopen = resolve;
-      ws.onerror = () => reject(new Error('cdp connect failed'));
+      const timer = setTimeout(
+        () => reject(new Error('cdp connect timed out')),
+        20_000,
+      );
+      ws.onopen = () => {
+        clearTimeout(timer);
+        resolve(undefined);
+      };
+      ws.onerror = () => {
+        clearTimeout(timer);
+        reject(new Error('cdp connect failed'));
+      };
     });
     let nextId = 1;
     /** @type {Map<number, (m: any) => void>} */
     const pending = new Map();
+    let closed = false;
+    /** @type {() => void} */
+    let onClosed = () => {};
+    const closedSignal = new Promise((r) => (onClosed = () => r(undefined)));
+    ws.onclose = () => {
+      if (closed) return;
+      closed = true;
+      for (const resolve of pending.values())
+        resolve({ error: { message: 'the page closed' } });
+      pending.clear();
+      onClosed();
+    };
     ws.onmessage = (/** @type {MessageEvent} */ ev) => {
       const m = JSON.parse(String(ev.data));
       if (m.id && pending.has(m.id)) {
@@ -169,29 +222,46 @@ export async function verifyApp({ seconds, evals, root }) {
       } else if (m.method === 'Runtime.exceptionThrown') {
         const d = m.params.exceptionDetails;
         const text = d.exception?.description ?? d.text ?? 'exception';
-        if (!NOISE.some((re) => re.test(text)))
-          errors.push(clip(`Uncaught ${text}`));
+        if (!isNoise(text)) errors.push(clip(`Uncaught ${text}`));
       } else if (
         m.method === 'Log.entryAdded' &&
         m.params.entry.level === 'error'
       ) {
         const text = m.params.entry.text ?? '';
-        if (isRealError(text)) errors.push(clip(text));
+        if (!isNoise(text)) errors.push(clip(text));
       }
     };
     const send = (/** @type {string} */ method, params = {}) =>
       new Promise((resolve) => {
+        if (closed) return resolve({ error: { message: 'the page closed' } });
         const id = nextId++;
-        pending.set(id, resolve);
-        setTimeout(
-          () => resolve({ error: { message: `${method} timed out` } }),
-          20_000,
-        );
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          resolve({ error: { message: `${method} timed out` } });
+        }, 20_000);
+        pending.set(id, (m) => {
+          clearTimeout(timer);
+          resolve(m);
+        });
         ws.send(JSON.stringify({ id, method, params }));
       });
-    await send('Runtime.enable');
-    await send('Log.enable');
-    await sleep(seconds * 1000);
+    const enabled = /** @type {any[]} */ ([
+      await send('Runtime.enable'),
+      await send('Log.enable'),
+    ]);
+    if (enabled.some((r) => r.error))
+      notes.push('errors could not be collected from the page');
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let waitTimer;
+    await Promise.race([
+      new Promise((r) => (waitTimer = setTimeout(r, seconds * 1000))),
+      closedSignal,
+    ]);
+    clearTimeout(waitTimer);
+    if (closed) {
+      errors.push("The app's page closed during the check");
+      notes.push('the page went away before the check was over');
+    }
     for (const expr of evals) {
       const r = /** @type {any} */ (
         await send('Runtime.evaluate', {
@@ -210,7 +280,12 @@ export async function verifyApp({ seconds, evals, root }) {
         });
       else results.push({ expr, value: r.result.result.value });
     }
-    return { started: true, errors, evals: results };
+    return {
+      started: true,
+      errors,
+      evals: results,
+      ...(notes.length ? { note: notes.join('; ') } : {}),
+    };
   } catch (e) {
     return {
       started: false,
@@ -240,19 +315,19 @@ export async function verifyApp({ seconds, evals, root }) {
         // group already gone
       }
     }
-    fs.rmSync(userData, { recursive: true, force: true });
+    if (userData) fs.rmSync(userData, { recursive: true, force: true });
   }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const result = await verifyApp(parseArgs(process.argv.slice(2))).catch(
-    (e) => ({
+  const result = await Promise.resolve()
+    .then(() => verifyApp(parseArgs(process.argv.slice(2))))
+    .catch((e) => ({
       started: false,
       errors: [],
       evals: [],
       note: String(e?.message ?? e),
-    }),
-  );
+    }));
   console.log(JSON.stringify(result));
   process.exit(0);
 }
