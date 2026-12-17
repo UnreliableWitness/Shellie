@@ -2100,24 +2100,11 @@ export class AdoClient {
     );
   }
 
-  /** The names of the refs under a prefix (`shellie/bots/ci-fixer/`, without `refs/`), each without `refs/`. */
+  /**
+   * The refs under a prefix (`shellie/bots/ci-fixer/`, without `refs/`), each named without `refs/` and with who
+   * made it as Azure DevOps names them.
+   */
   async refsUnder(
-    project: string,
-    repositoryId: string,
-    prefix: string,
-  ): Promise<string[]> {
-    const data = await this.request<{ value?: Json[] }>(
-      `${repoPath(project, repositoryId)}/refs?filter=${encodeURIComponent(prefix)}&${API}`,
-      {},
-      { code: true },
-    );
-    return (data.value ?? []).flatMap((r) =>
-      str(r.name) ? [(str(r.name) as string).replace(/^refs\//, '')] : [],
-    );
-  }
-
-  /** The refs under a prefix (without `refs/`), each with who made it as Azure DevOps names them. */
-  async refsWithCreator(
     project: string,
     repositoryId: string,
     prefix: string,

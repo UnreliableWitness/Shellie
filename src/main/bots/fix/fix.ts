@@ -174,11 +174,13 @@ export async function lookBuilds(
       marks.set(
         b.repoId,
         new Set(
-          await d.tracker.marks.refsUnder(
-            o.adoProject,
-            b.repoId,
-            buildMarks(o.bot.id),
-          ),
+          (
+            await d.tracker.marks.refsUnder(
+              o.adoProject,
+              b.repoId,
+              buildMarks(o.bot.id),
+            )
+          ).map((r) => r.name),
         ),
       );
     if (

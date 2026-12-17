@@ -1,7 +1,13 @@
+import {
+  BOT_MARKS_PREFIX,
+  buildOfFixBranch,
+  parseBuildMark,
+} from '../../shared/botFix';
 import { blocksOf, type BotPage } from '../../shared/bots';
 import { PR_GENRE } from '../../shared/botPr';
 import { BOT_TAGS, customTags, KEEPER_TAGS } from '../../shared/botTags';
 import type { BotTeamDid, BotTeamWeek } from '../../shared/botView';
+import { mapLimit } from '../async';
 import type { BotPr } from '../services/AdoClient';
 import type {
   BuildsPart,
@@ -33,7 +39,7 @@ export const TEAM_WEEK_KEEP_MS = 5 * 60_000;
 
 type Reads = {
   pulls: Pick<PullsPart, 'open' | 'closed'>;
-  marks: Pick<MarksPart, 'prStatuses' | 'refsWithCreator' | 'markedItems'>;
+  marks: Pick<MarksPart, 'prStatuses' | 'refsUnder' | 'markedItems'>;
   repos: Pick<ReposPart, 'list'>;
   builds: Pick<BuildsPart, 'buildsByIds'>;
 };
@@ -44,21 +50,8 @@ const personOf = (description: string): string | null => {
   return m ? m[1].trim() : null;
 };
 
-const MARK = /^shellie\/bots\/([a-z][a-z0-9-]*)\/build-(\d+)$/;
-/** The branch an opened fix is pushed to names its build (`fixBranch`). */
-const FIX_BRANCH = /^bot\/ci-fix-(\d+)$/;
-
-/** Runs `fn` over `list`, a few at a time: a burst of requests at Azure DevOps helps nobody. */
-async function inTurns<T, R>(
-  list: T[],
-  fn: (x: T) => Promise<R>,
-  at = 5,
-): Promise<R[]> {
-  const out: R[] = [];
-  for (let i = 0; i < list.length; i += at)
-    out.push(...(await Promise.all(list.slice(i, i + at).map(fn))));
-  return out;
-}
+/** Requests at once: a burst of requests at Azure DevOps helps nobody. */
+const AT_ONCE = 5;
 
 export async function readTeamWeek(
   t: Reads,
@@ -98,7 +91,8 @@ export async function readTeamWeek(
         (b.closedAt ?? b.createdAt).localeCompare(a.closedAt ?? a.createdAt),
       );
     for (const p of prs)
-      if (FIX_BRANCH.test(p.source) && p.createdAt >= since)
+      // The branch an opened fix is pushed to names its build.
+      if (buildOfFixBranch(p.source) !== null && p.createdAt >= since)
         did.push({
           at: p.createdAt,
           botId: null,
@@ -109,10 +103,14 @@ export async function readTeamWeek(
         });
     const reviewed = o.bots.some((b) => blocksOf(b).starts === 'pull-request');
     if (!reviewed) return;
-    const statuses = await inTurns(prs.slice(0, PRS_READ), async (p) => ({
-      p,
-      s: await t.marks.prStatuses(o.adoProject, p.repoId, p.id),
-    }));
+    const statuses = await mapLimit(
+      prs.slice(0, PRS_READ),
+      AT_ONCE,
+      async (p) => ({
+        p,
+        s: await t.marks.prStatuses(o.adoProject, p.repoId, p.id),
+      }),
+    );
     for (const { p, s } of statuses)
       for (const x of s)
         if (
@@ -135,15 +133,15 @@ export async function readTeamWeek(
     await part('failed builds', async () => {
       const repos = (await t.repos.list(o.adoProject)).slice(0, REPOS_READ);
       const marks = (
-        await inTurns(repos, (r) =>
-          t.marks.refsWithCreator(o.adoProject, r.id, 'shellie/bots/'),
+        await mapLimit(repos, AT_ONCE, (r) =>
+          t.marks.refsUnder(o.adoProject, r.id, BOT_MARKS_PREFIX),
         )
       ).flat();
       // Build ids only grow: the newest marks first, so the week's are the ones kept when there are more than 100.
       const taken = marks
         .flatMap((m) => {
-          const x = MARK.exec(m.name);
-          return x ? [{ botId: x[1], build: Number(x[2]), by: m.creator }] : [];
+          const x = parseBuildMark(m.name);
+          return x ? [{ botId: x.botId, build: x.buildId, by: m.creator }] : [];
         })
         .sort((a, b) => b.build - a.build)
         .slice(0, BUILDS_READ);
@@ -173,8 +171,8 @@ export async function readTeamWeek(
       for (const f of did) {
         if (f.kind !== 'fix-opened') continue;
         const source = prs.find((p) => p.url === f.url)?.source ?? '';
-        const build = FIX_BRANCH.exec(source)?.[1];
-        f.botId = (build && markOf.get(Number(build))) || null;
+        const build = buildOfFixBranch(source);
+        f.botId = (build !== null && markOf.get(build)) || null;
       }
     });
 

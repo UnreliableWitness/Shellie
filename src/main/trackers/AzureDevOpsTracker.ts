@@ -64,7 +64,6 @@ export class AzureDevOpsTracker implements Tracker {
     createRef: (...a) => this.#client.createRef(...a),
     deleteRef: (...a) => this.#client.deleteRef(...a),
     refsUnder: (...a) => this.#client.refsUnder(...a),
-    refsWithCreator: (...a) => this.#client.refsWithCreator(...a),
   };
 
   readonly wiki: WikiPart = {

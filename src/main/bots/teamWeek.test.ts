@@ -85,7 +85,7 @@ const fake = (over: Record<string, unknown> = {}) => {
       asked.push('repos');
       return [{ id: 'r1', name: 'api', remoteUrl: '', defaultBranch: 'main' }];
     },
-    refsWithCreator: async () => {
+    refsUnder: async () => {
       asked.push('refs r1');
       return [
         { name: 'shellie/bots/ci-fixer/build-31', creator: 'Dries Hoebeke' },
@@ -203,7 +203,7 @@ describe('what the bots did on every computer this week', () => {
     const { t, asked } = fake({
       open: async () => many,
       'repos.list': async () => repos,
-      refsWithCreator: async (_p: string, repo: string) => {
+      refsUnder: async (_p: string, repo: string) => {
         refs.push(repo);
         return [];
       },
@@ -221,7 +221,7 @@ describe('what the bots did on every computer this week', () => {
   it('with more than 100 marks, the newest builds are the ones read', async () => {
     const asked: number[][] = [];
     const { t } = fake({
-      refsWithCreator: async () =>
+      refsUnder: async () =>
         Array.from({ length: 150 }, (_, i) => ({
           name: `shellie/bots/ci-fixer/build-${i + 1}`,
           creator: null,

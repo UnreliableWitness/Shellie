@@ -122,11 +122,13 @@ export async function lookMerged(
       marks.set(
         pr.repoId,
         new Set(
-          await d.tracker.marks.refsUnder(
-            o.adoProject,
-            pr.repoId,
-            mergedMarks(o.bot.id),
-          ),
+          (
+            await d.tracker.marks.refsUnder(
+              o.adoProject,
+              pr.repoId,
+              mergedMarks(o.bot.id),
+            )
+          ).map((r) => r.name),
         ),
       );
     if (

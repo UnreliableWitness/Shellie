@@ -292,11 +292,13 @@ describe.skipIf(!MODEL)('a real run of a bot that keeps the wiki', () => {
         });
         const run = store.run('real', 'real-wiki-1');
         const page = await tracker.wiki.wikiPage(PROJECT, wiki.id, pagePath);
-        const marks = await tracker.marks.refsUnder(
-          PROJECT,
-          repo.id,
-          mergedMarks('wiki-keeper'),
-        );
+        const marks = (
+          await tracker.marks.refsUnder(
+            PROJECT,
+            repo.id,
+            mergedMarks('wiki-keeper'),
+          )
+        ).map((r) => r.name);
         const again = await look();
         if (process.env.SHELLIE_REAL_BOT_OUT)
           fs.writeFileSync(

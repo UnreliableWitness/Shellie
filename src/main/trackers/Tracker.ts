@@ -144,7 +144,6 @@ export interface MarksPart {
   createRef: AdoClient['createRef'];
   deleteRef: AdoClient['deleteRef'];
   refsUnder: AdoClient['refsUnder'];
-  refsWithCreator: AdoClient['refsWithCreator'];
 }
 
 /** The wiki part of a tracker. */

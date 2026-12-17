@@ -1329,7 +1329,7 @@ describe('the Brain keeper on the screens', () => {
           closed: async () => all,
           'pulls.forBot': async (_p: string, id: number) =>
             all.find((p) => p.id === id) ?? null,
-          refsUnder: async () => marks,
+          refsUnder: async () => marks.map((name) => ({ name, creator: null })),
           deleteRef: async (_p: string, _r: string, name: string) => {
             deleted.push(name);
             marks = [];
@@ -1386,7 +1386,10 @@ describe('the Brain keeper on the screens', () => {
             { ...failed(33, 'theirs'), prId: 12, prAuthorId: 'id-of-stranger' },
           ],
           refsUnder: async () => [
-            buildMark('ci-fixer', 31).replace(/^refs\//, ''),
+            {
+              name: buildMark('ci-fixer', 31).replace(/^refs\//, ''),
+              creator: null,
+            },
           ],
         }),
       );

@@ -71,7 +71,6 @@ export const TRACKER_PARTS: Record<string, string[]> = {
     'createRef',
     'deleteRef',
     'refsUnder',
-    'refsWithCreator',
   ],
   wiki: ['wikis', 'wikiPages', 'wikiPage', 'saveWikiPage'],
   repos: ['probe', 'whoAmI', 'list', 'memberIds', 'myId', 'myTeams'],

@@ -150,7 +150,6 @@ export type BotHandlerDeps = {
       | 'deletePrStatus'
       | 'refsUnder'
       | 'deleteRef'
-      | 'refsWithCreator'
       | 'markedItems'
     >;
     pulls: Pick<PullsPart, 'open' | 'versions' | 'closed' | 'forBot'>;
@@ -789,6 +788,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           b.repoId,
           await t.marks
             .refsUnder(c.project, b.repoId, buildMarks(bot.id))
+            .then((refs) => refs.map((r) => r.name))
             .catch(() => []),
         );
       out.push({
@@ -890,6 +890,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           new Set(
             await t.marks
               .refsUnder(c.project, p.repoId, mergedMarks(bot.id))
+              .then((refs) => refs.map((r) => r.name))
               .catch(() => []),
           ),
         );

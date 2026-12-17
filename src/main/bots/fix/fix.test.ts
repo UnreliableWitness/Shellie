@@ -114,7 +114,8 @@ const deps = (person = 'Ada', over: Partial<FixDeps> = {}): FixDeps => {
         refsUnder: async (_p, _r, prefix) =>
           refs
             .map((r) => r.replace(/^refs\//, ''))
-            .filter((r) => r.startsWith(prefix)),
+            .filter((r) => r.startsWith(prefix))
+            .map((name) => ({ name, creator: null })),
       },
     },
     store,
