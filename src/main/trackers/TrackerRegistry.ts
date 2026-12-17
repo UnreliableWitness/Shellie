@@ -15,7 +15,7 @@ export class TrackerRegistry {
     private readonly connections: ConnectionStore,
     private readonly fetchImpl: typeof fetch = fetch,
     /** Names of the repositories added to Shellie for a connection. */
-    private readonly reposOf: (connectionId: string) => string[] = () => [],
+    private readonly reposOf: (connectionId: string) => Promise<string[]>,
   ) {}
 
   /** Home only, until the sprints part is neutral (step 3). */

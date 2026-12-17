@@ -156,7 +156,7 @@ export async function harness(
     repos,
     connections,
     secrets,
-    trackers: new TrackerRegistry(connections),
+    trackers: new TrackerRegistry(connections, fetch, async () => []),
     openExternal: async (url) => {
       opened.push(url);
     },

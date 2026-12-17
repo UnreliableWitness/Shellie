@@ -10,7 +10,7 @@ const scope: GitHubScope = {
   owner: 'acme',
   ownerKind: 'organization',
   board: null,
-  repos: () => [],
+  repos: async () => [],
 };
 const repo = { place: 'web', name: 'web' };
 

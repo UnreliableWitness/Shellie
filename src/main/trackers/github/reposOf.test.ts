@@ -1,0 +1,55 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { Repo } from '../../../shared/types';
+import { createReposOf } from './reposOf';
+
+const repo = (id: string, connectionId: string | null): Repo =>
+  ({ id, name: id, path: `/p/${id}`, connectionId }) as Repo;
+
+const setup = (remotes: Record<string, string | Error | null>) => {
+  const remoteUrl = vi.fn(async (path: string) => {
+    const r = remotes[path];
+    if (r instanceof Error) throw r;
+    return r ?? null;
+  });
+  const reposOf = createReposOf({
+    repos: () => [
+      repo('a', 'g1'),
+      repo('b', 'g1'),
+      repo('c', 'g2'),
+      repo('d', null),
+    ],
+    connection: (id) =>
+      id === 'g1' || id === 'g2'
+        ? ({ github: { owner: 'Acme' } } as never)
+        : undefined,
+    remoteUrl,
+  });
+  return { reposOf, remoteUrl };
+};
+
+describe('createReposOf', () => {
+  it('names the linked repositories whose remote is of the owner, any casing', async () => {
+    const { reposOf } = setup({
+      '/p/a': 'git@github.com:acme/web.git',
+      '/p/b': 'https://github.com/Other/api',
+      '/p/c': 'https://github.com/Acme/not-linked',
+    });
+    expect(await reposOf('g1')).toEqual(['web']);
+  });
+
+  it('is empty for an unknown connection', async () => {
+    const { reposOf } = setup({});
+    expect(await reposOf('nope')).toEqual([]);
+  });
+
+  it('reads each path once, and again after a failed read', async () => {
+    const { reposOf, remoteUrl } = setup({
+      '/p/a': 'https://github.com/Acme/web',
+      '/p/b': new Error('git'),
+    });
+    expect(await reposOf('g1')).toEqual(['web']);
+    expect(await reposOf('g1')).toEqual(['web']);
+    expect(remoteUrl.mock.calls.filter(([p]) => p === '/p/a')).toHaveLength(1);
+    expect(remoteUrl.mock.calls.filter(([p]) => p === '/p/b')).toHaveLength(2);
+  });
+});

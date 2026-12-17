@@ -85,7 +85,7 @@ function setup(
     owner: 'Acme',
     ownerKind: opts.kind ?? 'organization',
     board,
-    repos: () => ['app'],
+    repos: async () => ['app'],
   };
   const me = vi.fn().mockResolvedValue('Dries');
   return {

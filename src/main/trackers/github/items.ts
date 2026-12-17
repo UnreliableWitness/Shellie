@@ -14,7 +14,7 @@ export type GitHubScope = {
   ownerKind: 'organization' | 'user';
   board: GithubBoard | null;
   /** Names of the repositories added to Shellie for this connection. */
-  repos: () => string[];
+  repos: () => Promise<string[]>;
 };
 
 type RestIssue = {
@@ -140,7 +140,7 @@ export function githubItems(
 
   const part: ItemsPart = {
     async list(place, ids) {
-      const repo = scope.repos().find((r) => same(r, place));
+      const repo = (await scope.repos()).find((r) => same(r, place));
       if (!repo) return [];
       const found = await Promise.all(
         ids.map(async (id) => {
@@ -172,7 +172,7 @@ export function githubItems(
         items = (await reader.read()).issues.map(fromBoard);
       } else {
         const perRepo = await Promise.all(
-          scope.repos().map(async (repo) => {
+          (await scope.repos()).map(async (repo) => {
             const issues = await client.restAll<RestIssue>(
               `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues?state=open`,
             );

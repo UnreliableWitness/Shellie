@@ -152,6 +152,7 @@ import { LedgerService } from './main/ledger/LedgerService';
 import { LedgerStore } from './main/ledger/LedgerStore';
 import { createPlatform } from './main/platform';
 import { TrackerRegistry } from './main/trackers/TrackerRegistry';
+import { createReposOf } from './main/trackers/github/reposOf';
 import {
   claudeThemeFor,
   fixedScheme,
@@ -1697,7 +1698,15 @@ async function boot(): Promise<void> {
     });
     // One registry for the app and its bots: saving or removing a connection drops its client for both. With a
     // registry of their own the bots kept asking the organization a connection pointed at before it was saved.
-    const trackers = new TrackerRegistry(connections, timedFetch(telemetry));
+    const trackers = new TrackerRegistry(
+      connections,
+      timedFetch(telemetry),
+      createReposOf({
+        repos: () => store.state.repos,
+        connection: (id) => connections.list().find((c) => c.id === id),
+        remoteUrl: (p) => git.remoteUrl(p, 'origin'),
+      }),
+    );
     const botTrackers = trackers;
     // The project's team members, for the failed-build bots: read at most once an hour, shared by looks and tries.
     const botMemberCache = memberCache(Date.now);

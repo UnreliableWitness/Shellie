@@ -18,7 +18,7 @@ function setup(over: Partial<GitHubScope> = {}) {
     owner: 'Acme',
     ownerKind: 'organization',
     board: null,
-    repos: () => [],
+    repos: async () => [],
     ...over,
   };
   return {

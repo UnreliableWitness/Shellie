@@ -16,6 +16,7 @@ function registry(provider: 'azure-devops' | 'github', github = true) {
   return new TrackerRegistry(
     connections,
     (async () => new Response('{}')) as typeof fetch,
+    async () => [],
   );
 }
 
