@@ -123,6 +123,37 @@ describe('bot pages in a brain', () => {
     await readBotPages(noHead, brain);
     expect(reads).toBe(2);
   });
+  it('does not keep a read in which git failed', async () => {
+    await saveBot({ git, person }, brain, bot);
+    let failLs = true;
+    const flaky = {
+      run: (dir: string, args: string[]) =>
+        failLs && args.includes('ls-tree')
+          ? Promise.reject(new Error('EBUSY'))
+          : git.run(dir, args),
+    };
+    expect(await readBotPages(flaky, brain)).toEqual({ bots: [], broken: [] });
+    failLs = false;
+    expect(await readBotPages(flaky, brain)).toEqual({
+      bots: [bot],
+      broken: [],
+    });
+  });
+  it('does not keep a page whose show failed', async () => {
+    await saveBot({ git, person }, brain, bot);
+    let failShow = true;
+    const flaky = {
+      run: (dir: string, args: string[]) =>
+        failShow && args.includes('show')
+          ? Promise.reject(new Error('EBUSY'))
+          : git.run(dir, args),
+    };
+    expect((await readBotPages(flaky, brain)).broken).toEqual([
+      { id: 'triage', reason: 'unreadable' },
+    ]);
+    failShow = false;
+    expect((await readBotPages(flaky, brain)).bots).toEqual([bot]);
+  });
   it('refuses an id that could leave the folder', async () => {
     await expect(
       saveBot({ git, person }, brain, { ...bot, id: '../x' }),

@@ -43,6 +43,15 @@ export async function listBots(
   git: Pick<GitClient, 'run'>,
   brainDir: string,
 ): Promise<BotPageRead[]> {
+  return (await listBotsChecked(git, brainDir)).read;
+}
+
+/** `listBots`, and whether any git call failed: a failure shows as no bots or an 'unreadable' page. */
+async function listBotsChecked(
+  git: Pick<GitClient, 'run'>,
+  brainDir: string,
+): Promise<{ read: BotPageRead[]; failed: boolean }> {
+  let failed = false;
   const names = await git
     .run(brainDir, [
       ...LITERAL,
@@ -51,22 +60,29 @@ export async function listBots(
       'HEAD',
       `${BOTS_DIR}/`,
     ])
-    .catch(() => '');
+    .catch(() => {
+      failed = true;
+      return '';
+    });
   const out: BotPageRead[] = [];
   for (const file of names.split('\n').filter((n) => n.endsWith('.md'))) {
     const id = path.posix.basename(file, '.md');
     const text = await git
       .run(brainDir, [...LITERAL, 'show', `HEAD:${file}`])
-      .catch(() => null);
+      .catch(() => {
+        failed = true;
+        return null;
+      });
     out.push(
       text === null
         ? { ok: false, id, reason: 'unreadable' }
         : parseBotPage(id, text),
     );
   }
-  return out.sort((a, b) =>
+  out.sort((a, b) =>
     (a.ok ? a.bot.id : a.id).localeCompare(b.ok ? b.bot.id : b.id),
   );
+  return { read: out, failed };
 }
 
 export type BotPages = {
@@ -92,12 +108,12 @@ export async function readBotPages(
     .catch(() => '');
   const kept = readAt.get(brainDir);
   if (sha !== '' && kept?.sha === sha) return kept.pages;
-  const read = await listBots(git, brainDir);
+  const { read, failed } = await listBotsChecked(git, brainDir);
   const pages: BotPages = {
     bots: read.flatMap((p) => (p.ok ? [p.bot] : [])),
     broken: read.flatMap((p) => (p.ok ? [] : [{ id: p.id, reason: p.reason }])),
   };
-  if (sha === '') readAt.delete(brainDir);
+  if (sha === '' || failed) readAt.delete(brainDir);
   else readAt.set(brainDir, { sha, pages });
   return pages;
 }
