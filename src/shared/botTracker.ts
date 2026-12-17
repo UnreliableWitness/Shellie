@@ -141,6 +141,26 @@ export type BotPrStatus = {
   createdAt: string;
 };
 
+/**
+ * A bot's claim or mark on a pushed version of a pull request, as every tracker gives it back (`MarksPart.prMarks`).
+ *
+ *   checking  a computer's claim on the version; it counts for half an hour
+ *   checked   the bot's mark: the version is done
+ *   failed    one failed run; after `PR_FAILURES` the version is left alone
+ */
+export type BotPrMark = {
+  botId: string;
+  /** The version it is for; null when for none. */
+  version: number | null;
+  state: 'checking' | 'checked' | 'failed';
+  /** Whose computer put it there, when the tracker says. */
+  person: string | null;
+  /** ISO: when it was put there. */
+  at: string;
+  /** A claim's handle, as `prClaim` gave it and `prRelease` takes it; null for a mark. */
+  claim: string | null;
+};
+
 /** A build that failed, as a bot that starts on one needs it. */
 export type BotBuild = {
   id: number;

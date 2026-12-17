@@ -3,6 +3,7 @@ import { readyBot, BOT_KINDS, type BotPage } from '../../shared/bots';
 import type { BotPr, BotPrStatus } from '../../shared/botTracker';
 import { PRS_READ, readTeamWeek, REPOS_READ } from './teamWeek';
 import { inParts } from '../test-helpers/trackerParts';
+import { prMarksOf } from '../trackers/azure/prLock';
 
 const NOW = Date.parse('2026-12-07T12:00:00Z');
 const DAY = 24 * 60 * 60_000;
@@ -65,20 +66,24 @@ const fake = (over: Record<string, unknown> = {}) => {
       asked.push('closed');
       return [pr(9, { closedAt: iso(3) })];
     },
-    prStatuses: async (_p: string, _r: string, id: number) => {
+    prMarks: async (_p: string, _r: string, id: number) => {
       asked.push(`statuses ${id}`);
+      // The Azure DevOps statuses, as the tracker gives them back.
       return id === 12
-        ? [
-            status({
-              id: 1,
-              description: 'checking abc · Anna’s computer',
-              state: 'pending',
-            }),
-            status({ id: 2 }),
-            // Older than a week, and another kind's status: left out.
-            status({ id: 3, version: 1, createdAt: iso(9) }),
-            status({ id: 4, genre: 'other' }),
-          ]
+        ? prMarksOf(
+            [
+              status({
+                id: 1,
+                description: 'checking abc · Anna’s computer',
+                state: 'pending',
+              }),
+              status({ id: 2 }),
+              // Older than a week, and another kind's status: left out.
+              status({ id: 3, version: 1, createdAt: iso(9) }),
+              status({ id: 4, genre: 'other' }),
+            ],
+            null,
+          )
         : [];
     },
     'repos.list': async () => {

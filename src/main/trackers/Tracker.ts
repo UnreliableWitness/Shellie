@@ -5,7 +5,7 @@ import type {
   BotBuildStep,
   BotItem,
   BotPr,
-  BotPrStatus,
+  BotPrMark,
   BotPrVersion,
   BotWikiPage,
   ItemPullRequest,
@@ -271,29 +271,64 @@ export interface MarksPart {
   ): Promise<BotItem[]>;
   /** Items carrying any of `tags`, changed since `since`. */
   markedItems(place: string, tags: string[], since: string): Promise<BotItem[]>;
-  prStatuses(
+  /**
+   * The bots' claims and marks on a pull request: `botId`'s, or every bot's for null. Claims come in the order they
+   * rank: of those that are not stale, the first holds the version (`prState`).
+   */
+  prMarks(
     place: string,
     repositoryId: string,
     prId: number,
-  ): Promise<BotPrStatus[]>;
-  /** The new status's id. */
-  addPrStatus(
+    botId: string | null,
+  ): Promise<BotPrMark[]>;
+  /**
+   * One run per bot and version, across computers: claims the version when it is free (`isPrFree`), then reads
+   * back who holds it. The claim's handle when this computer holds it; null when the version was not free or
+   * another computer won.
+   */
+  prClaim(
     place: string,
     repositoryId: string,
     prId: number,
-    status: {
-      genre: string;
-      name: string;
-      state: 'pending' | 'succeeded' | 'notApplicable';
-      description: string;
+    claim: {
+      botId: string;
       version: number;
+      /** The version's commit, for a tracker that keeps claims by commit. */
+      head: string | null;
+      /** Six hex characters no other claim has. */
+      token: string;
+      person: string;
+      /** ISO: a claim put there before it is nobody's any more. */
+      staleBefore: string;
     },
-  ): Promise<number>;
-  deletePrStatus(
+  ): Promise<string | null>;
+  /** Takes a claim away; one that stays counts for half an hour and no longer. */
+  prRelease(
     place: string,
     repositoryId: string,
     prId: number,
-    statusId: number,
+    claim: string,
+  ): Promise<void>;
+  /** Puts the bot's mark on a version: `checked` when it is done, `failed` for one failed run. */
+  prMark(
+    place: string,
+    repositoryId: string,
+    prId: number,
+    mark: {
+      botId: string;
+      version: number;
+      head: string | null;
+      state: 'checked' | 'failed';
+      person: string;
+    },
+  ): Promise<void>;
+  /** Takes the bot's `failed` marks off a version, so it is read once more. */
+  prForgive(
+    place: string,
+    repositoryId: string,
+    prId: number,
+    botId: string,
+    version: number,
   ): Promise<void>;
   /** Makes a ref at `commit` once; false when it is there already. */
   createRef(

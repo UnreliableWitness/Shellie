@@ -2,15 +2,17 @@ import { linesOf } from '../../../shared/botCustom';
 import { randomBytes } from 'node:crypto';
 import { blocksOf, type BotPage, type BotRead } from '../../../shared/bots';
 import {
-  PR_GENRE,
   PR_LIMITS,
   isPrFinding,
+  isPrFree,
   isPrSummary,
   prKey,
   prQuietMs,
   prOfKey,
+  prState,
   renderPrFinding,
   renderPrSummary,
+  reviewedVersions,
   type PrFinding,
 } from '../../../shared/botPr';
 import type { ItemDetails } from '../../../shared/tracker';
@@ -36,13 +38,7 @@ import {
   type RunDeps,
 } from '../run/driver';
 import { STALE_CLAIM_MS } from '../run/itemLock';
-import {
-  prLock,
-  prState,
-  reviewedVersions,
-  isFree,
-  type PrWhere,
-} from './lock';
+import { prLock, type PrWhere } from './lock';
 import { FetchFailed, NOT_FETCHED, type PrFolder } from './prepare';
 import { prPrompt } from './prompt';
 import { checkPrReport, isPrReport } from './report';
@@ -75,7 +71,10 @@ export type PrDeps = RunDeps & {
       PullsPart,
       'open' | 'versions' | 'workItems' | 'threadTexts' | 'addThread'
     >;
-    marks: Pick<MarksPart, 'prStatuses' | 'addPrStatus' | 'deletePrStatus'>;
+    marks: Pick<
+      MarksPart,
+      'prMarks' | 'prClaim' | 'prRelease' | 'prMark' | 'prForgive'
+    >;
     items: Pick<ItemsPart, 'details'>;
   };
   /** The colleague's clone of a repository of the project, by its Azure DevOps name; null when there is none. */
@@ -131,15 +130,15 @@ export async function lookPrs(
     // Opened, or pushed to, after the bot's date.
     if (!version || !(Date.parse(version.createdAt) >= Date.parse(o.bot.since)))
       continue;
-    const statuses = await d.tracker.marks.prStatuses(
+    const marks = await d.tracker.marks.prMarks(
       o.place,
       pr.repoId,
       pr.id,
+      o.bot.id,
     );
     const w = { botId: o.bot.id, version: version.id };
-    if (!isQuiet(version, reviewedVersions(statuses, w).length, d.now()))
-      continue;
-    if (isFree(prState(statuses, w, staleBefore(d))))
+    if (!isQuiet(version, reviewedVersions(marks, w).length, d.now())) continue;
+    if (isPrFree(prState(marks, w, staleBefore(d))))
       out.push({
         itemId: prKey(pr.id),
         takeOver: false,
@@ -173,7 +172,7 @@ async function find(
   d: {
     tracker: {
       pulls: Pick<PullsPart, 'open' | 'versions'>;
-      marks: Pick<MarksPart, 'prStatuses'>;
+      marks: Pick<MarksPart, 'prMarks'>;
     };
   },
   o: Pick<BotJob, 'place' | 'itemId' | 'repo'> & { bot: Pick<BotPage, 'id'> },
@@ -191,10 +190,11 @@ async function find(
     repoId: pr.repoId,
     prId: pr.id,
     version: version.id,
+    head: version.head,
     botId: o.bot.id,
   };
   const reviewed = reviewedVersions(
-    await d.tracker.marks.prStatuses(o.place, pr.repoId, pr.id),
+    await d.tracker.marks.prMarks(o.place, pr.repoId, pr.id, o.bot.id),
     where,
   );
   const lastId = reviewed.at(-1);
@@ -417,7 +417,7 @@ function prPath(
           : null,
       async lost(f) {
         const state = await d.tracker.marks
-          .prStatuses(f.where.place, f.where.repoId, f.where.prId)
+          .prMarks(f.where.place, f.where.repoId, f.where.prId, f.where.botId)
           .then((x) => prState(x, f.where, staleBefore(d)))
           .catch(() => null);
         return state && !state.done && !state.claim
@@ -478,7 +478,7 @@ export async function forgivePr(
   d: {
     tracker: {
       pulls: Pick<PullsPart, 'open' | 'versions'>;
-      marks: Pick<MarksPart, 'prStatuses' | 'deletePrStatus'>;
+      marks: Pick<MarksPart, 'prMarks' | 'prForgive'>;
     };
   },
   o: { place: string; itemId: number; repo: string | null; botId: string },
@@ -486,14 +486,7 @@ export async function forgivePr(
   const f = await find(d, { ...o, bot: { id: o.botId } });
   if (!f) return;
   const { place, repoId, prId } = f.where;
-  for (const s of await d.tracker.marks.prStatuses(place, repoId, prId))
-    if (
-      s.genre === PR_GENRE &&
-      s.name === o.botId &&
-      s.version === f.version.id &&
-      s.description.startsWith('failed')
-    )
-      await d.tracker.marks.deletePrStatus(place, repoId, prId, s.id);
+  await d.tracker.marks.prForgive(place, repoId, prId, o.botId, f.version.id);
 }
 
 /** Posts what a try produced, when the pull request still has the version it read. */

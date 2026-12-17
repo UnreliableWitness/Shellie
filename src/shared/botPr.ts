@@ -1,6 +1,7 @@
 import { plain } from './botComment';
 import { buildOfKey, isBuildKey } from './botFix';
 import { bare, linesOf, paragraphs, said } from './botCustom';
+import type { BotPrMark } from './botTracker';
 
 /**
  * What a bot that starts on a pull request hands back, and what Shellie writes on the pull request from it. As
@@ -27,6 +28,64 @@ export const prQuietMs = (reviews: number): number =>
 
 /** The statuses a bot keeps on a pull request (its claim, its mark) carry this genre and the bot's id as name. */
 export const PR_GENRE = 'shellie-bot';
+
+/** Failed runs of a pull request's version after which the bots leave it alone. */
+export const PR_FAILURES = 3;
+
+export type PrState = {
+  done: boolean;
+  failures: number;
+  /** The claim that holds the version now: the first of the claims, in the order they rank, that is not stale. */
+  claim: BotPrMark | null;
+};
+
+/** What a bot's claims and marks (`prMarks`, in their order) say of one version of a pull request. */
+export function prState(
+  marks: BotPrMark[],
+  w: { botId: string; version: number },
+  /** ISO: a claim put there before it is nobody's any more. */
+  staleBefore: string,
+): PrState {
+  const own = marks.filter(
+    (m) => m.botId === w.botId && m.version === w.version,
+  );
+  const stale = Date.parse(staleBefore);
+  const claim = own.find(
+    (m) =>
+      m.state === 'checking' &&
+      // A claim without a readable time is taken as fresh: better to wait than to run twice.
+      !(Date.parse(m.at) < stale),
+  );
+  return {
+    done: own.some((m) => m.state === 'checked'),
+    failures: own.filter((m) => m.state === 'failed').length,
+    claim: claim ?? null,
+  };
+}
+
+/** Whether the version is free for this bot: not done, not held, not failed too often. */
+export const isPrFree = (s: PrState): boolean =>
+  !s.done && s.claim === null && s.failures < PR_FAILURES;
+
+/**
+ * The versions before `version` that carry the bot's mark, newest last: the reviews it already did of the pull
+ * request, as the tracker holds them, so every computer counts the same.
+ */
+export function reviewedVersions(
+  marks: BotPrMark[],
+  w: { botId: string; version: number },
+): number[] {
+  const done = new Set<number>();
+  for (const m of marks)
+    if (
+      m.botId === w.botId &&
+      m.version !== null &&
+      m.version < w.version &&
+      m.state === 'checked'
+    )
+      done.add(m.version);
+  return [...done].sort((a, b) => a - b);
+}
 
 /**
  * Pull requests and work items are both numbered from 1. Where the bots of a computer keep things by "the item's

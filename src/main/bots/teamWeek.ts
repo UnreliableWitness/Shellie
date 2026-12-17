@@ -1,5 +1,4 @@
 import { blocksOf, type BotPage } from '../../shared/bots';
-import { PR_GENRE } from '../../shared/botPr';
 import { BOT_TAGS, customTags, KEEPER_TAGS } from '../../shared/botTags';
 import type { BotTeamDid, BotTeamWeek } from '../../shared/botView';
 import type { BotPr } from '../../shared/botTracker';
@@ -15,7 +14,7 @@ import type {
  * Only when a person opens the view, never on a timer, and kept for a few minutes. The requests are bounded:
  *
  *   open pull requests (1) and pull requests closed this week (1)
- *   the statuses of at most `PRS_READ` of them (each 1): the reviewer's `checked` marks, and whose computer
+ *   the bots' marks on at most `PRS_READ` of them (each 1): the reviewer's `checked` marks, and whose computer
  *   the project's repositories (1), and the bots' build marks in at most `REPOS_READ` of them (each 1)
  *   the marked builds (1): their pipeline, number and date
  *   the work items the work item bots marked this week: one query and one read (2)
@@ -33,15 +32,9 @@ export const TEAM_WEEK_KEEP_MS = 5 * 60_000;
 
 type Reads = {
   pulls: Pick<PullsPart, 'open' | 'closed'>;
-  marks: Pick<MarksPart, 'prStatuses' | 'refsWithCreator' | 'markedItems'>;
+  marks: Pick<MarksPart, 'prMarks' | 'refsWithCreator' | 'markedItems'>;
   repos: Pick<ReposPart, 'list'>;
   builds: Pick<BuildsPart, 'buildsByIds'>;
-};
-
-/** "checked · Anna Peeters’s computer" gives "Anna Peeters". */
-const personOf = (description: string): string | null => {
-  const m = /·\s*(.+?)[’']s computer\s*$/.exec(description);
-  return m ? m[1].trim() : null;
 };
 
 const MARK = /^shellie\/bots\/([a-z][a-z0-9-]*)\/build-(\d+)$/;
@@ -111,23 +104,19 @@ export async function readTeamWeek(
         });
     const reviewed = o.bots.some((b) => blocksOf(b).starts === 'pull-request');
     if (!reviewed) return;
-    const statuses = await inTurns(prs.slice(0, PRS_READ), async (p) => ({
+    const marks = await inTurns(prs.slice(0, PRS_READ), async (p) => ({
       p,
-      s: await t.marks.prStatuses(o.place, p.repoId, p.id),
+      m: await t.marks.prMarks(o.place, p.repoId, p.id, null),
     }));
-    for (const { p, s } of statuses)
-      for (const x of s)
-        if (
-          x.genre === PR_GENRE &&
-          x.description.startsWith('checked') &&
-          x.createdAt >= since
-        )
+    for (const { p, m } of marks)
+      for (const x of m)
+        if (x.state === 'checked' && x.at >= since)
           did.push({
-            at: x.createdAt,
-            botId: x.name,
+            at: x.at,
+            botId: x.botId,
             kind: 'reviewed',
             what: `pull request ${p.id}${x.version !== null ? `, version ${x.version}` : ''}: ${p.title}`,
-            by: personOf(x.description),
+            by: x.person,
             url: p.url,
           });
   });

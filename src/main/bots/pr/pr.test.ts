@@ -29,6 +29,7 @@ import {
   type PrDeps,
 } from './pr';
 import { toItemDetails } from '../../trackers/azure/details';
+import { azurePrLock } from '../../trackers/azure/prLock';
 import { preparePr } from './prepare';
 import { checkPrReport } from './report';
 
@@ -122,8 +123,9 @@ const deps = (person = 'Ada', over: Partial<PrDeps> = {}): PrDeps => {
             comments: [],
           }),
       },
-      marks: {
-        prStatuses: async () => statuses.map((s) => ({ ...s })),
+      // The Azure DevOps lock over the statuses this test keeps.
+      marks: azurePrLock({
+        botPrStatuses: async () => statuses.map((s) => ({ ...s })),
         addPrStatus: async (_p, _r, _id, s) => {
           const id = (nextId += 1);
           statuses.push({
@@ -140,7 +142,7 @@ const deps = (person = 'Ada', over: Partial<PrDeps> = {}): PrDeps => {
         deletePrStatus: async (_p, _r, _id, statusId) => {
           statuses = statuses.filter((s) => s.id !== statusId);
         },
-      },
+      }),
     },
     store,
     clone: async (name) => (name === 'api' ? repo : null),

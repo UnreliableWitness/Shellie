@@ -40,6 +40,7 @@ import { BotCallFailed } from './opencodeBot';
 import type { Bots } from './startBots';
 import type { AskCall } from './ask/askBot';
 import { createDraftStore } from './ask/draftStore';
+import { prMarksOf } from '../trackers/azure/prLock';
 
 const MODEL = 'opencode/glm-5.3';
 const P = 'c1';
@@ -1255,9 +1256,12 @@ describe('the Brain keeper on the screens', () => {
             { id: 1, createdAt: '2026-12-05T08:00:00Z', head: 'a', base: null },
             { id: 2, createdAt: '2026-12-05T09:00:00Z', head: 'b', base: null },
           ],
-          prStatuses: async (_p: string, _r: string, id: number) =>
+          prMarks: async (_p: string, _r: string, id: number) =>
             // 9: the newest version was read. 10: only an earlier one.
-            [status('checked · Bo’s computer', id === 9 ? 2 : 1)],
+            prMarksOf(
+              [status('checked · Bo’s computer', id === 9 ? 2 : 1)],
+              'pr-reviewer',
+            ),
         }),
       );
     const items = h({ tracker })['bot:items'];

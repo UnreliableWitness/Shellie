@@ -11,6 +11,7 @@ import type {
   WikiPart,
 } from './Tracker';
 import { azureItems } from './azure/items';
+import { azurePrLock } from './azure/prLock';
 import { azurePulls } from './azure/pulls';
 import { azureRepos } from './azure/repos';
 
@@ -24,6 +25,23 @@ export class AzureDevOpsTracker implements Tracker {
     this.items = azureItems(client, organizationUrl);
     this.pulls = azurePulls(client, organizationUrl);
     this.repos = azureRepos(client);
+    this.marks = {
+      updateItemTags: (id, rev, tags) =>
+        client.updateWorkItemTags(id, rev, tags),
+      // Work item ids are the organization's: a key with a repository is never one of them.
+      botCandidates: (place, since, skip, tags) =>
+        client.botCandidates(place, since, skip && placeIds(skip), tags),
+      staleBotClaims: (...a) => client.staleBotClaims(...a),
+      keeperCandidates: (place, since, skip, tags) =>
+        client.keeperCandidates(place, since, skip && placeIds(skip), tags),
+      staleKeeperClaims: (...a) => client.staleKeeperClaims(...a),
+      markedItems: (...a) => client.markedItems(...a),
+      ...azurePrLock(client),
+      createRef: (...a) => client.createRef(...a),
+      deleteRef: (...a) => client.deleteRef(...a),
+      refsUnder: (...a) => client.refsUnder(...a),
+      refsWithCreator: (...a) => client.refsWithCreator(...a),
+    };
   }
 
   readonly items: ItemsPart;
@@ -52,25 +70,7 @@ export class AzureDevOpsTracker implements Tracker {
     buildsByIds: (...a) => this.#client.buildsByIds(...a),
   };
 
-  readonly marks: MarksPart = {
-    updateItemTags: (id, rev, tags) =>
-      this.#client.updateWorkItemTags(id, rev, tags),
-    // Work item ids are the organization's: a key with a repository is never one of them.
-    botCandidates: (place, since, skip, tags) =>
-      this.#client.botCandidates(place, since, skip && placeIds(skip), tags),
-    staleBotClaims: (...a) => this.#client.staleBotClaims(...a),
-    keeperCandidates: (place, since, skip, tags) =>
-      this.#client.keeperCandidates(place, since, skip && placeIds(skip), tags),
-    staleKeeperClaims: (...a) => this.#client.staleKeeperClaims(...a),
-    markedItems: (...a) => this.#client.markedItems(...a),
-    prStatuses: (...a) => this.#client.botPrStatuses(...a),
-    addPrStatus: (...a) => this.#client.addPrStatus(...a),
-    deletePrStatus: (...a) => this.#client.deletePrStatus(...a),
-    createRef: (...a) => this.#client.createRef(...a),
-    deleteRef: (...a) => this.#client.deleteRef(...a),
-    refsUnder: (...a) => this.#client.refsUnder(...a),
-    refsWithCreator: (...a) => this.#client.refsWithCreator(...a),
-  };
+  readonly marks: MarksPart;
 
   readonly wiki: WikiPart = {
     wikis: (...a) => this.#client.wikis(...a),

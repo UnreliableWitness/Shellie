@@ -7,10 +7,9 @@ import {
   type FixResult,
 } from '../../shared/botFix';
 import { STALE_CLAIM_MS } from './run/itemLock';
-import { isPrKey, prKey } from '../../shared/botPr';
+import { isPrKey, PR_FAILURES, prKey, prState } from '../../shared/botPr';
 import { mergedMark, mergedMarks, WIKI_LIMITS } from '../../shared/botWiki';
 import { trackerName } from '../../shared/trackers';
-import { PR_FAILURES, prState } from './pr/lock';
 import { forgivePr } from './pr/pr';
 import { forgiveMerged } from './merged/merged';
 import { notTheTeams } from './fix/fix';
@@ -147,8 +146,8 @@ export type BotHandlerDeps = {
       MarksPart,
       | 'botCandidates'
       | 'updateItemTags'
-      | 'prStatuses'
-      | 'deletePrStatus'
+      | 'prMarks'
+      | 'prForgive'
       | 'refsUnder'
       | 'deleteRef'
       | 'refsWithCreator'
@@ -840,7 +839,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           .catch(() => []);
         const version = Math.max(0, ...versions.map((v) => v.id));
         const state = prState(
-          await t.marks.prStatuses(c.project, p.repoId, p.id).catch(() => []),
+          await t.marks
+            .prMarks(c.project, p.repoId, p.id, bot.id)
+            .catch(() => []),
           { botId: bot.id, version },
           staleBefore,
         );

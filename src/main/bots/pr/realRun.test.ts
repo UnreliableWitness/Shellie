@@ -160,10 +160,8 @@ describe.skipIf(!MODEL)('a real Pull request reviewer run', () => {
       );
       const store = new BotStore(path.join(data, 'store'));
       await store.load();
-      const tracker = new AzureDevOpsTracker(
-        new AdoClient(ORG, async () => pat),
-        ORG,
-      );
+      const client = new AdoClient(ORG, async () => pat);
+      const tracker = new AzureDevOpsTracker(client, ORG);
       const reader = new OpenCodeReader(openCodeDbPath());
       const limit = botLimit({
         reader,
@@ -233,7 +231,7 @@ describe.skipIf(!MODEL)('a real Pull request reviewer run', () => {
         const run = store.run('real', 'real-pr-1');
         const threads = await tracker.pulls.threadTexts(PROJECT, repo.id, prId);
         const statuses = (
-          await tracker.marks.prStatuses(PROJECT, repo.id, prId)
+          await client.botPrStatuses(PROJECT, repo.id, prId)
         ).filter((s) => s.genre === PR_GENRE);
         const again = await lookPrs(deps, {
           place: PROJECT,
