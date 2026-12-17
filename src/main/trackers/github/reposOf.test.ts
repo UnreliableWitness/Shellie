@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Repo } from '../../../shared/types';
 import { githubRepoName } from './repoNames';
 import { createGithubReposOf, createReposOf } from './reposOf';
@@ -80,5 +80,36 @@ describe('createReposOf', () => {
         p === '/p/a' ? 'https://github.com/Acme/web' : null,
     });
     expect(await reposOf('g1')).toEqual([{ repoId: 'a', name: 'web' }]);
+  });
+
+  describe('a remote read that never settles', () => {
+    afterEach(() => vi.useRealTimers());
+    it('gives up after 10 seconds, like a failed read, and is tried again next time', async () => {
+      vi.useFakeTimers();
+      let stuck = true;
+      const remoteUrl = vi.fn((p: string) =>
+        p === '/p/a' && stuck
+          ? new Promise<string | null>(() => {})
+          : Promise.resolve(
+              p === '/p/a' ? 'https://github.com/Acme/web' : null,
+            ),
+      );
+      const reposOf = createGithubReposOf({
+        repos: () => [repo('a', 'g1')],
+        connection: () => ({ github: { owner: 'Acme' } }) as never,
+        remoteUrl,
+      });
+      const first = reposOf('g1');
+      await vi.advanceTimersByTimeAsync(9_999);
+      let settled = false;
+      void first.then(() => (settled = true));
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await first).toEqual([]);
+      stuck = false;
+      expect(await reposOf('g1')).toEqual([{ repoId: 'a', name: 'web' }]);
+      expect(remoteUrl).toHaveBeenCalledTimes(2);
+    });
   });
 });

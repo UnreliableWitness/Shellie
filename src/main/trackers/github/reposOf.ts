@@ -6,13 +6,25 @@ type Deps = {
   repos: () => Repo[];
   connection: (id: string) => Pick<Connection, 'github'> | undefined;
   remoteUrl: (path: string) => Promise<string | null>;
+  /** How long one remote read may take (a dead network drive never answers); default 10 s. */
+  timeoutMs?: number;
 };
+
+/** The read, or a rejection when it takes longer than `ms`: handled like a failed read. */
+function withTimeout<T>(read: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('remote read timed out')), ms);
+  });
+  return Promise.race([read, late]).finally(() => clearTimeout(timer));
+}
 
 /**
  * The repositories added to Shellie for a GitHub connection, with their names on GitHub: those linked to it whose
  * `origin` is a github.com repository of the connection's owner (any casing). A remote is read once per path for the
  * life of the process; a read that fails or finds no origin leaves the repository out and is tried again next time.
- * Each name read is also kept for the ledger (`githubRepoName`).
+ * A read that takes longer than `timeoutMs` gives up like a failed one. Each name read is also kept for the ledger
+ * (`githubRepoName`).
  */
 export function createGithubReposOf(
   deps: Deps,
@@ -22,7 +34,7 @@ export function createGithubReposOf(
     let url = remembered.get(path);
     if (url === undefined) {
       try {
-        url = await deps.remoteUrl(path);
+        url = await withTimeout(deps.remoteUrl(path), deps.timeoutMs ?? 10_000);
       } catch {
         return null;
       }
