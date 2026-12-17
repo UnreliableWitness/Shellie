@@ -295,6 +295,89 @@ describe('ProjectScope categories', () => {
     );
   });
 
+  it('a GitHub project shows its owner and board, and Change board saves with the stored token', async () => {
+    const board = {
+      number: 3,
+      id: 'PVT_3',
+      title: 'Shellie Test',
+      statusFieldId: 'F1',
+      iterationFieldId: null,
+    };
+    const gh: Connection = {
+      ...conn,
+      id: 'g1',
+      name: 'acme',
+      organizationUrl: 'https://github.com/acme',
+      project: 'Shellie Test',
+      provider: 'github',
+      github: { owner: 'acme', ownerKind: 'organization', board },
+    };
+    useStore.setState({ connections: [gh] });
+    const { calls } = installFakeApi({
+      'github:connect:cancel': () => undefined,
+      'github:connect:boards': () => ({ boards: [board], note: null }),
+      'github:connect:save': () => ({
+        ...gh,
+        github: { ...gh.github!, board: null },
+      }),
+    });
+    render(<ProjectScope connection={gh} active />);
+    const place = row('project-conn-board');
+    expect(place).toHaveTextContent('acme');
+    expect(place).toHaveTextContent('Shellie Test');
+    await userEvent.click(
+      within(place).getByRole('button', { name: 'Change board' }),
+    );
+    await within(place).findByRole('option', { name: 'Shellie Test' });
+    await userEvent.selectOptions(
+      within(place).getByLabelText('Board'),
+      'No board',
+    );
+    await userEvent.click(
+      within(place).getByRole('button', { name: 'Save board' }),
+    );
+    await waitFor(() =>
+      expect(
+        calls.find((c) => c.channel === 'github:connect:save')?.args[0],
+      ).toMatchObject({
+        auth: { connectionId: 'g1' },
+        owner: 'acme',
+        board: null,
+      }),
+    );
+  });
+
+  it('a GitHub project asks to authorise the token for single sign-on, with its link, not as a rejected token', async () => {
+    const gh: Connection = {
+      ...conn,
+      id: 'g1',
+      name: 'acme',
+      organizationUrl: 'https://github.com/acme',
+      provider: 'github',
+      github: { owner: 'acme', ownerKind: 'organization', board: null },
+    };
+    useStore.setState({ connections: [gh] });
+    installFakeApi({
+      'connections:verify': () => {
+        throw new Error(
+          'Authorise this token for acme: https://github.com/orgs/acme/sso',
+        );
+      },
+    });
+    render(<ProjectScope connection={gh} active />);
+    const status = row('project-conn-status');
+    await userEvent.click(
+      within(status).getByRole('button', { name: 'Verify' }),
+    );
+    expect(await within(status).findByRole('alert')).toHaveTextContent(
+      'Authorise this token for acme.',
+    );
+    expect(
+      within(status).getByRole('link', { name: /Open on GitHub/ }),
+    ).toHaveAttribute('href', 'https://github.com/orgs/acme/sso');
+    expect(useStore.getState().notices).toEqual([]);
+  });
+
   it('identity row shows who I am there', () => {
     installFakeApi();
     render(<ProjectScope connection={conn} active />);

@@ -1078,30 +1078,28 @@ describe('handlers: shell', () => {
     expect(opened).toHaveLength(2);
   });
 
-  it("opens Shellie's GitHub release pages and no other GitHub url (#132)", async () => {
+  it('opens any github.com page over https: issues, pull requests, sign-in, tokens, releases (#132)', async () => {
     const { h, opened } = await harness();
-    await h['shell:openExternal'](
-      'https://github.com/UnreliableWitness/Shellie/releases',
-    );
-    await h['shell:openExternal'](
+    const good = [
+      'https://github.com/acme/web/issues/4',
+      'https://github.com/acme/web/pull/12',
+      'https://github.com/login/device',
+      'https://github.com/settings/tokens/new?scopes=repo,project,workflow&description=Shellie',
       'https://github.com/UnreliableWitness/Shellie/releases/tag/v1.2.3',
-    );
+    ];
+    for (const url of good) await h['shell:openExternal'](url);
     for (const bad of [
-      'https://github.com/other/repo/releases',
-      'https://github.com/UnreliableWitness/Shellie-evil/releases',
-      'https://github.com/UnreliableWitness/Shellie/releases-evil',
-      'https://github.com/UnreliableWitness/Shellie/releases/../../../other/repo',
-      'https://github.com/UnreliableWitness/Shellie',
-      'http://github.com/UnreliableWitness/Shellie/releases',
-      'https://github.com.evil.example/UnreliableWitness/Shellie/releases',
-      'https://evil@github.com/UnreliableWitness/Shellie/releases',
-      'https://github.com:8443/UnreliableWitness/Shellie/releases',
+      'http://github.com/acme/web/issues/4',
+      'https://github.com.evil.example/acme/web',
+      'https://evilgithub.com/acme/web',
+      'https://evil@github.com/acme/web',
+      'https://user:pass@github.com/acme/web',
+      'https://github.com:8443/acme/web',
+      'https://gist.github.com/x',
+      'https://api.github.com/user',
     ])
       await expect(h['shell:openExternal'](bad)).rejects.toThrow(/not allowed/);
-    expect(opened).toEqual([
-      'https://github.com/UnreliableWitness/Shellie/releases',
-      'https://github.com/UnreliableWitness/Shellie/releases/tag/v1.2.3',
-    ]);
+    expect(opened).toEqual(good);
   });
 });
 

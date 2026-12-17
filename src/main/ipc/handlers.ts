@@ -120,7 +120,6 @@ import {
   UNSAVED_WORK,
 } from '../../shared/workspaces';
 import { plural } from '../../shared/text';
-import { UPDATE_REPO } from '../autoUpdate';
 import { pathExists } from '../fsRetry';
 import { folderPaths, toRel, worktreeRoot } from '../paths';
 import type { BudgetService } from '../budget/BudgetService';
@@ -887,6 +886,21 @@ export function createHandlers(s: Services): Handlers {
     typesKnown.delete(connectionId);
   };
 
+  /** A single sign-on refusal names the connection's owner and the page that authorises the token. */
+  const hinted = (connectionId: string, e: TrackerError): TrackerError => {
+    const owner = s.connections.find(connectionId)?.github?.owner;
+    if (e.hint !== 'sso' || !owner) return e;
+    const url =
+      /https:\/\/github\.com\/\S+/.exec(e.message)?.[0] ??
+      `https://github.com/orgs/${encodeURIComponent(owner)}/sso`;
+    return new TrackerError(
+      e.kind,
+      `Authorise this token for ${owner}: ${url}`,
+      e.status,
+      e.hint,
+    );
+  };
+
   /** Runs an Azure DevOps call for a connection; a rejected token flips the status so Settings and the footer turn red. */
   const withConnection = async <T>(
     connectionId: string,
@@ -896,6 +910,8 @@ export function createHandlers(s: Services): Handlers {
     try {
       result = await run();
     } catch (e) {
+      // Single sign-on or a missing scope: the token is fine, the connection keeps its status.
+      if (e instanceof TrackerError && e.hint) throw hinted(connectionId, e);
       const status =
         (e instanceof TrackerError && e.kind === 'unauthorized') ||
         e instanceof TokenUnavailableError
@@ -941,7 +957,11 @@ export function createHandlers(s: Services): Handlers {
       })),
     // Read only, unlike verifyConnection: the check never writes connections.json or broadcasts a change.
     verify: async (id) => {
-      await s.trackers.tracker(id).repos.whoAmI();
+      try {
+        await s.trackers.tracker(id).repos.whoAmI();
+      } catch (e) {
+        throw e instanceof TrackerError && e.hint ? hinted(id, e) : e;
+      }
     },
     now: () => Date.now(),
     // The Azure CLI is listed only for someone with a brain that reads Azure.
@@ -1088,13 +1108,10 @@ export function createHandlers(s: Services): Handlers {
     return verified;
   };
 
-  // Azure DevOps links, and Shellie's own GitHub release pages for the What's new card (#132); not all of GitHub.
-  const releasesPath = `/${UPDATE_REPO}/releases`.toLowerCase();
+  // Azure DevOps and github.com links: items, pull requests, sign-in and token pages, Shellie's own release pages (#132).
   const allowedExternal = (url: string): boolean => {
     try {
       const u = new URL(url);
-      // new URL() has already resolved any '..' segments in the path.
-      const path = u.pathname.toLowerCase();
       return (
         u.protocol === 'https:' &&
         !u.username &&
@@ -1102,8 +1119,7 @@ export function createHandlers(s: Services): Handlers {
         u.port === '' &&
         (u.hostname === 'dev.azure.com' ||
           u.hostname.endsWith('.visualstudio.com') ||
-          (u.hostname === 'github.com' &&
-            (path === releasesPath || path.startsWith(`${releasesPath}/`))))
+          u.hostname === 'github.com')
       );
     } catch {
       return false;

@@ -88,9 +88,18 @@ export function createSetupCheck(d: SetupCheckDeps) {
     const id: SetupCheckId = `ado:${c.id}`;
     const detail = `${c.name}/${c.project}`;
     let state: SetupState = 'ok';
+    let hint: SetupCheck['hint'];
     try {
       await d.verify(c.id);
     } catch (e) {
+      if (e instanceof TrackerError && e.hint) {
+        // "Authorise this token for acme: https://..." becomes the words and the link.
+        const url = /https:\/\/\S+/.exec(e.message)?.[0] ?? null;
+        const text = url
+          ? `${e.message.slice(0, e.message.indexOf(url)).replace(/[:\s]+$/, '')}.`
+          : e.message;
+        hint = { kind: e.hint, text, url };
+      }
       state =
         (e instanceof TrackerError && e.kind === 'unauthorized') ||
         e instanceof TokenUnavailableError
@@ -102,6 +111,7 @@ export function createSetupCheck(d: SetupCheckDeps) {
       state,
       detail,
       ...(c.provider === 'github' && { provider: 'github' as const }),
+      ...(hint && { hint }),
     };
   };
 

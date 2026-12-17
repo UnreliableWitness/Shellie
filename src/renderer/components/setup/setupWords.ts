@@ -34,7 +34,12 @@ function state(c: SetupCheck): string {
     case 'signed-out':
       return 'Signed out';
     case 'refused':
-      return 'Token refused';
+      // GitHub took the token but wants it authorised for single sign-on, or wants more scopes.
+      return c.hint?.kind === 'sso'
+        ? 'Not authorised'
+        : c.hint?.kind === 'scopes'
+          ? 'Missing scopes'
+          : 'Token refused';
     case 'unreachable':
       return 'Could not reach it';
     case 'unknown':

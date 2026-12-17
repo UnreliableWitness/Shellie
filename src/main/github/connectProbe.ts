@@ -33,10 +33,6 @@ fragment boards on ProjectV2Connection { nodes { number id title closed fields(f
   ... on ProjectV2SingleSelectField { id name }
   ... on ProjectV2IterationField { id name } } } } }`;
 
-/** A refusal by single sign-on, from a GraphQL error or a REST answer's `x-github-sso`. */
-const isSso = (e: TrackerError) =>
-  /saml/i.test(e.message) || e.message.startsWith('Authorise this token');
-
 export type ConnectProbe = {
   /** A client for the token, to check it before a save. */
   client: GitHubClient;
@@ -106,7 +102,7 @@ export function connectProbe(
           e.status === 401
         )
           throw e;
-        if (!isSso(e)) return { boards: [], note: e.message };
+        if (e.hint !== 'sso') return { boards: [], note: e.message };
         const url =
           /https:\/\/\S+/.exec(e.message)?.[0] ??
           `https://github.com/orgs/${encodeURIComponent(owner)}/sso`;

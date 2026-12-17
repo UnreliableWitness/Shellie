@@ -10,6 +10,7 @@ import {
 } from '../../../shared/setup';
 import { useStore } from '../../store';
 import { connectionSection } from '../GitAuthNotice';
+import { openLink } from '../connect/LinkedText';
 import { Loading } from '../ui/LoadState';
 import { IdentityForm } from './IdentityForm';
 import { ManualWay } from './ManualWay';
@@ -50,7 +51,22 @@ function useLineFix(
   onRun: (steps: SetupStep[]) => void,
 ): { action: ReactNode; below: ReactNode } {
   const go = useStore((s) => s.go);
-  if (!fix) return { action: null, below: null };
+  const hint = check.hint && (
+    <div className="setup-line-fix small">
+      <span>{check.hint.text}</span>
+      {check.hint.url && (
+        <a
+          href={check.hint.url}
+          className="link"
+          onClick={(e) => openLink(e, check.hint!.url!)}
+        >
+          Authorise on GitHub &#8599;
+        </a>
+      )}
+    </div>
+  );
+  // Single sign-on is fixed on GitHub's page, not with a new token.
+  if (!fix || check.hint?.kind === 'sso') return { action: null, below: hint };
   const problem = isProblem(check.state);
   const [first, ...rest] = fix.ways;
   const run = (wayId: string) => onRun([{ checkId: check.id, wayId }]);
@@ -58,6 +74,7 @@ function useLineFix(
     return { action: null, below: problem ? <IdentityForm /> : null };
   if (fix.kind === 'token')
     return {
+      below: hint,
       action: problem ? (
         <button
           type="button"
@@ -72,7 +89,6 @@ function useLineFix(
           {FIX_LABEL.token}
         </button>
       ) : null,
-      below: null,
     };
   // An installed agent whose sign-in is unknown may be signed in already: its sign-in stays under Other ways.
   const others = problem ? rest : fix.ways;

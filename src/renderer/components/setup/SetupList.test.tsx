@@ -141,6 +141,32 @@ describe('setupLine', () => {
       'GitHub: acme/Board',
       'Ready',
     ],
+    [
+      {
+        ...line('ado:g1', 'refused', false, 'acme/Board'),
+        provider: 'github',
+        hint: {
+          kind: 'sso',
+          text: 'Authorise this token for acme.',
+          url: null,
+        },
+      },
+      'GitHub: acme/Board',
+      'Not authorised',
+    ],
+    [
+      {
+        ...line('ado:g1', 'refused', false, 'acme/Board'),
+        provider: 'github',
+        hint: {
+          kind: 'scopes',
+          text: 'The token is missing these scopes: project.',
+          url: null,
+        },
+      },
+      'GitHub: acme/Board',
+      'Missing scopes',
+    ],
   ])('%o reads %s: %s', (check, title, state) => {
     const l = setupLine(check);
     expect(l.title).toBe(title);
@@ -156,6 +182,34 @@ describe('setupLine', () => {
 });
 
 describe('SetupList', () => {
+  it('a GitHub line refused by single sign-on says what to do, with its link, and offers no Update token', () => {
+    render(
+      <SetupList
+        report={report([
+          ...ALL_OK.checks,
+          {
+            ...line('ado:g1', 'refused', true, 'acme/Board'),
+            provider: 'github',
+            hint: {
+              kind: 'sso',
+              text: 'Authorise this token for acme.',
+              url: 'https://github.com/orgs/acme/sso',
+            },
+          },
+        ])}
+        checking={false}
+        onAgain={() => {}}
+      />,
+    );
+    const row = screen.getByRole('listitem', { name: 'GitHub: acme/Board' });
+    expect(row).toHaveTextContent('Authorise this token for acme.');
+    expect(within(row).queryByText('Token refused')).toBeNull();
+    expect(
+      within(row).getByRole('link', { name: /Authorise on GitHub/ }),
+    ).toHaveAttribute('href', 'https://github.com/orgs/acme/sso');
+    expect(within(row).queryByRole('button', { name: /token/i })).toBeNull();
+  });
+
   it('groups Needed and Optional, each line with its state', () => {
     render(
       <SetupList report={GIT_MISSING} checking={false} onAgain={() => {}} />,

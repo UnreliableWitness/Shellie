@@ -1364,6 +1364,41 @@ describe('handlers: connecting a GitHub project', () => {
     expect(t.hx.connections.get(c.id).status).toBe('unauthorized');
   });
 
+  it('asks to authorise the token for single sign-on, without marking it rejected', async () => {
+    const t = await setup();
+    const c = await t.h['github:connect:save']({
+      auth: { pat: 'ghp_x' },
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: null,
+      workItemOnStart: START,
+    });
+    const sso = fakeGithub({
+      'GET /user': {
+        status: 403,
+        body: {},
+        headers: {
+          'x-github-sso':
+            'required; url=https://github.com/orgs/acme/sso?authorization_request=abc',
+        },
+      },
+    });
+    const h = createHandlers({
+      ...t.hx.services,
+      trackers: new TrackerRegistry(
+        t.hx.connections,
+        sso.fetch,
+        async () => [],
+      ),
+    });
+    await expect(h['connections:verify'](c.id)).rejects.toMatchObject({
+      hint: 'sso',
+      message:
+        'Authorise this token for acme: https://github.com/orgs/acme/sso?authorization_request=abc',
+    });
+    expect(t.hx.connections.get(c.id).status).toBe('ok');
+  });
+
   it('verifies and probes a saved GitHub project through GitHub, not Azure DevOps', async () => {
     const t = await setup();
     const c = await t.h['github:connect:save']({

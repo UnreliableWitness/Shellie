@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Connection } from '../../shared/types';
@@ -106,7 +106,7 @@ describe('ConnectionsSection', () => {
     render(<ConnectionsSection />);
     expect(screen.getByRole('heading', { name: 'Projects' })).toBeTruthy();
     expect(screen.getByRole('radio', { name: /Azure DevOps/ })).toBeChecked();
-    expect(screen.getByRole('radio', { name: /GitHub/ })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: /GitHub/ })).toBeEnabled();
     expect(
       screen.getByText(
         'No projects yet. Add your organization and pick its projects with a personal access token.',
@@ -270,5 +270,69 @@ describe('ConnectionsSection', () => {
     expect(
       container.querySelector('#conn-c2')?.closest('.conn-group'),
     ).toContainElement(forms[0] as HTMLElement);
+  });
+  it('lists a GitHub project with its owner and board; Update token signs in and saves through GitHub', async () => {
+    const board = {
+      number: 3,
+      id: 'PVT_3',
+      title: 'Shellie Test',
+      statusFieldId: 'F1',
+      iterationFieldId: null,
+    };
+    const gh: Connection = {
+      ...ok,
+      id: 'g1',
+      name: 'acme',
+      organizationUrl: 'https://github.com/acme',
+      project: 'Shellie Test',
+      provider: 'github',
+      github: { owner: 'acme', ownerKind: 'organization', board },
+    };
+    const { calls } = installFakeApi({
+      'github:connect:cancel': () => undefined,
+      'github:connect:probe': () => ({
+        login: 'anna-x',
+        owners: [{ login: 'anna-x', kind: 'user' }],
+        missingScopes: [],
+      }),
+      'github:connect:save': () => gh,
+    });
+    useStore.setState({ connections: [ok, gh] });
+    render(<ConnectionsSection />);
+    const row = document.getElementById('conn-g1')!;
+    expect(row).toHaveTextContent('Shellie Test');
+    expect(row).toHaveTextContent('acme');
+    await userEvent.click(
+      within(row).getByRole('button', { name: 'Update token' }),
+    );
+    expect(
+      within(row).getByRole('button', { name: 'Sign in with GitHub' }),
+    ).toBeTruthy();
+    await userEvent.click(
+      within(row).getByRole('button', { name: 'or paste a token' }),
+    );
+    await userEvent.type(
+      within(row).getByLabelText('Personal access token'),
+      'ghp_new',
+    );
+    await userEvent.click(
+      within(row).getByRole('button', { name: 'Use token' }),
+    );
+    await userEvent.click(
+      await within(row).findByRole('button', { name: 'Save token' }),
+    );
+    await waitFor(() =>
+      expect(
+        calls.filter((c) => c.channel === 'github:connect:save')[0]?.args[0],
+      ).toMatchObject({
+        auth: { pat: 'ghp_new' },
+        owner: 'acme',
+        board,
+      }),
+    );
+    expect(calls.some((c) => c.channel === 'connections:save')).toBe(false);
+    await waitFor(() =>
+      expect(within(row).queryByLabelText('Personal access token')).toBeNull(),
+    );
   });
 });

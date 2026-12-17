@@ -102,6 +102,7 @@ describe('GitHubClient', () => {
     });
     const e = await fails(client.rest('GET', '/orgs/acme'));
     expect(e.kind).toBe('unauthorized');
+    expect(e.hint).toBe('sso');
     expect(e.message).toBe(
       'Authorise this token for the organization: https://github.com/orgs/acme/sso?authorization_request=abc',
     );
@@ -365,7 +366,9 @@ describe('GitHubClient', () => {
           ],
         },
       });
-      expect((await fails(client.graphql('q'))).kind).toBe('unauthorized');
+      const e = await fails(client.graphql('q'));
+      expect(e.kind).toBe('unauthorized');
+      expect(e.hint).toBe('sso');
     });
 
     it('maps other FORBIDDEN to http', async () => {
@@ -390,8 +393,28 @@ describe('GitHubClient', () => {
       });
       const e = await fails(client.graphql('q'));
       expect(e.kind).toBe('unauthorized');
+      expect(e.hint).toBe('scopes');
       expect(e.message).toBe(
         'Your token has not been granted the required scopes.',
+      );
+    });
+
+    it('names the scopes INSUFFICIENT_SCOPES asks for', async () => {
+      const { client } = make({
+        body: {
+          errors: [
+            {
+              type: 'INSUFFICIENT_SCOPES',
+              message:
+                "Your token has not been granted the required scopes to execute this query. The 'projectsV2' field requires one of the following scopes: ['read:project'], but your token has only been granted the: ['repo'] scopes.",
+            },
+          ],
+        },
+      });
+      const e = await fails(client.graphql('q'));
+      expect(e.hint).toBe('scopes');
+      expect(e.message).toBe(
+        'The token is missing these scopes: read:project. Make a token with them, then update it.',
       );
     });
 

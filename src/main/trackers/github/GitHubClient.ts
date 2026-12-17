@@ -167,6 +167,7 @@ export class GitHubClient {
             ? `Authorise this token for the organization: ${url}`
             : "Authorise this token for the organization in GitHub's token settings.",
           status,
+          'sso',
         );
       }
       const retryAfter = res.headers.get('retry-after');
@@ -220,10 +221,21 @@ function nextLink(header: string | null): string | null {
 function graphqlError(e: GraphqlError): TrackerError {
   const message = e.message || 'GitHub could not answer that request.';
   if (e.type === 'NOT_FOUND') return new TrackerError('not-found', message);
-  if (e.type === 'INSUFFICIENT_SCOPES')
-    return new TrackerError('unauthorized', message);
+  if (e.type === 'INSUFFICIENT_SCOPES') {
+    // "... requires one of the following scopes: ['read:project'], but your token has only been granted ..."
+    const wanted = /following scopes: \[([^\]]*)\]/.exec(message)?.[1];
+    const scopes = wanted?.match(/[\w:]+/g) ?? [];
+    return new TrackerError(
+      'unauthorized',
+      scopes.length > 0
+        ? `The token is missing these scopes: ${scopes.join(', ')}. Make a token with them, then update it.`
+        : message,
+      undefined,
+      'scopes',
+    );
+  }
   if (e.type === 'FORBIDDEN' && /saml/i.test(message))
-    return new TrackerError('unauthorized', message);
+    return new TrackerError('unauthorized', message, undefined, 'sso');
   return new TrackerError('http', message);
 }
 

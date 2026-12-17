@@ -24,6 +24,11 @@ export type SetupCheck = {
   detail: string | null;
   /** A connection's line for a GitHub project (an Azure DevOps one has none). */
   provider?: 'github';
+  /**
+   * Set on a refused connection whose token is fine but not enough: the organization's single sign-on wants it
+   * authorised (`url` goes there), or it lacks scopes. `text` says what to do.
+   */
+  hint?: { kind: 'sso' | 'scopes'; text: string; url: string | null };
   needed: boolean;
 };
 

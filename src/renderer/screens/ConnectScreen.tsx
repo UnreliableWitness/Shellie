@@ -6,6 +6,7 @@ import {
   ProviderPicker,
   type ProviderChoice,
 } from '../components/ProviderPicker';
+import { GithubConnect } from '../components/connect/GithubConnect';
 import { PageHeader, StepStrip } from '../components/ui';
 import { useActiveBrains } from '../hooks/useBrains';
 import { nextStep, stepsFrom } from '../onboardingState';
@@ -222,6 +223,16 @@ export function ConnectScreen() {
         notify,
       );
   };
+  /** A GitHub project is saved: the store learns of it before the next step is worked out. */
+  const githubSaved = async () => {
+    const list = await tryInvoke(
+      () => api().invoke('connections:list'),
+      notify,
+    );
+    if (list) setConnections(list);
+    finish();
+  };
+
   const copyScopes = () =>
     void navigator.clipboard
       .writeText(SCOPES.join(', '))
@@ -255,7 +266,9 @@ export function ConnectScreen() {
         <p className="muted">
           {existing
             ? `Projects of ${existing.organizationUrl}, with the token you already saved.`
-            : 'Each project you tick becomes a project in Shellie with its own page and settings; add more later in Settings › Projects.'}
+            : choice === 'github'
+              ? 'A GitHub project is an owner, you or one of your organizations, and if you like one of its Projects boards. Add more later in Settings › Projects.'
+              : 'Each project you tick becomes a project in Shellie with its own page and settings; add more later in Settings › Projects.'}
         </p>
         {!existing && <ProviderPicker value={choice} onChange={setChoice} />}
         {choice === 'none' && (
@@ -263,6 +276,12 @@ export function ConnectScreen() {
             Tasks start blank on a branch: no work item, nothing written back.
             You can connect a tracker later in Settings.
           </p>
+        )}
+        {choice === 'github' && (
+          <GithubConnect
+            mode={{ kind: 'new' }}
+            onSaved={() => void githubSaved()}
+          />
         )}
         {choice === 'azure-devops' && (
           <div className="card connect-form">
@@ -431,14 +450,16 @@ export function ConnectScreen() {
               project.
             </span>
           )}
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={!canContinue}
-            onClick={proceed}
-          >
-            Continue
-          </button>
+          {choice !== 'github' && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!canContinue}
+              onClick={proceed}
+            >
+              Continue
+            </button>
+          )}
         </div>
       </div>
     </div>

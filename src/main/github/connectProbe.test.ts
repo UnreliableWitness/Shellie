@@ -203,7 +203,7 @@ describe('connectProbe', () => {
     }));
     expect(await connectProbe('ghp_x', gh.fetch).boards('acme')).toEqual({
       boards: [],
-      note: "Your token has not been granted the required scopes to execute this query. The 'projectsV2' field requires one of the following scopes: ['read:project'].",
+      note: 'The token is missing these scopes: read:project. Make a token with them, then update it.',
     });
   });
 
