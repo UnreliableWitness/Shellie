@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import * as pty from 'node-pty';
 import { TerminalHostClient } from '../terminalHost/client';
 import { hostFiles } from '../terminalHost/endpoint';
@@ -61,6 +64,31 @@ export function inProcessTerminalHost(
       await s?.close();
       // The core's timers and ptys would outlive the test: shut it down.
       c?.connect(() => {}).receive({ t: 'shutdown' });
+    },
+  };
+}
+
+/**
+ * In-process terminal hosts, each in its own temp dir, for tests that only need a working host: `client()` gives a
+ * new host's client, `stopAll()` stops them all (ending their terminals) and removes the dirs.
+ */
+export function tempTerminalHosts() {
+  const hosts: {
+    host: ReturnType<typeof inProcessTerminalHost>;
+    dir: string;
+  }[] = [];
+  return {
+    client(): TerminalHostClient {
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'shellie-th-'));
+      const host = inProcessTerminalHost(dir);
+      hosts.push({ host, dir });
+      return host.client;
+    },
+    async stopAll(): Promise<void> {
+      for (const { host, dir } of hosts.splice(0)) {
+        await host.stop();
+        rmSync(dir, { recursive: true, force: true });
+      }
     },
   };
 }

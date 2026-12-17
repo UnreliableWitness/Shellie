@@ -115,9 +115,15 @@ export function ProposalCard({
           <span className="muted small">
             <span className="mono">{p.page}</span>
             {' · from '}
-            <a href={p.itemUrl} target="_blank" rel="noreferrer">
-              <ItemId id={p.itemId} /> {p.itemTitle}
-            </a>
+            {p.itemUrl ? (
+              <a href={p.itemUrl} target="_blank" rel="noreferrer">
+                <ItemId id={p.itemId} /> {p.itemTitle}
+              </a>
+            ) : (
+              <>
+                <ItemId id={p.itemId} /> {p.itemTitle}
+              </>
+            )}
             {' · '}
             {p.by.split(' ')[0]}&rsquo;s computer, {shortDate(p.at)}
           </span>
@@ -299,9 +305,15 @@ export function QuestionCard({
           <strong>{q.question}</strong>
           <span className="muted small">
             {'A question from '}
-            <a href={q.itemUrl} target="_blank" rel="noreferrer">
-              <ItemId id={q.itemId} /> {q.itemTitle}
-            </a>
+            {q.itemUrl ? (
+              <a href={q.itemUrl} target="_blank" rel="noreferrer">
+                <ItemId id={q.itemId} /> {q.itemTitle}
+              </a>
+            ) : (
+              <>
+                <ItemId id={q.itemId} /> {q.itemTitle}
+              </>
+            )}
             {' · '}
             {q.by.split(' ')[0]}&rsquo;s computer, {shortDate(q.at)}
           </span>

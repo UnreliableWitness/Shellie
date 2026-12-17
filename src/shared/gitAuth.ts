@@ -44,9 +44,12 @@ export function hostInText(text: string): string | null {
 export function gitAuthAdvice(
   hint: GitAuthHint,
   command: 'git fetch' | 'git push' = 'git fetch',
+  provider: 'azure-devops' | 'github' = 'azure-devops',
 ): string {
   if (hint.connectionId)
-    return `Git could not sign in to ${hint.host} with your Azure DevOps token. Update the token, then Retry.`;
+    return provider === 'github'
+      ? `Git could not sign in to ${hint.host} with your GitHub sign-in. Update the token, then Retry.`
+      : `Git could not sign in to ${hint.host} with your Azure DevOps token. Update the token, then Retry.`;
   return `Git could not sign in to ${hint.host}. Sign in once from a terminal (run \`${command}\` in ${hint.path}), then Retry.`;
 }
 

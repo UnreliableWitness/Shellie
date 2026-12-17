@@ -15,6 +15,8 @@ const STARTS = {
     'when a pull request is opened or gets new commits, once per pushed version, after nobody pushed for a while (10 minutes, then longer after each review)',
   'failed-build':
     'when a build of a main branch, or of a pull request by a member of the project’s team, fails, once per build',
+  'merged-pull-request':
+    'when a pull request is completed (merged), once per pull request',
 } as const;
 const READS = {
   brain: 'the team’s brain',
@@ -23,6 +25,7 @@ const READS = {
   'pull-requests':
     'pull requests (the one it starts on, or the merged ones of a closed work item)',
   'build-log': 'the log of the steps that failed',
+  wiki: 'the pages of the project’s wiki in Azure DevOps',
 } as const;
 const WRITES = {
   comment: 'one comment on the work item',
@@ -32,6 +35,7 @@ const WRITES = {
   fix: 'a fix: a change to the code that waits on the colleague’s computer for them to push, open as a pull request, or discard',
   proposal: 'one proposed change to a brain page, for a person to accept',
   question: 'one question, for a person to answer',
+  wiki: 'one change to one page of the project’s wiki in Azure DevOps (a passage replaced, a passage added at the end, or one new page)',
 } as const;
 
 const CAME = {
@@ -120,10 +124,11 @@ ${
 These parts can change too, when the ask needs it, but only to what is on this menu:`
 }
 
-- \`starts\`, exactly one: \`new-work-item\`, \`closed-work-item\`, \`pull-request\` (a pull request that is open and not a draft, once per pushed version), \`failed-build\` (a build of a repository's main branch, or of a pull request whose author is a member of the project's team in Azure DevOps, that failed, once per build; a pull request by anyone else is left alone).
+- \`starts\`, exactly one: \`new-work-item\`, \`closed-work-item\`, \`pull-request\` (a pull request that is open and not a draft, once per pushed version), \`failed-build\` (a build of a repository's main branch, or of a pull request whose author is a member of the project's team in Azure DevOps, that failed, once per build; a pull request by anyone else is left alone), \`merged-pull-request\` (a pull request that was completed, once per pull request).
 - A bot that starts on a work item: \`reads\` has \`work-items\` (always) and may have \`brain\`, \`repos\`, and \`pull-requests\` (only when it starts on a closed work item: the merged ones). \`writes\` has at least one of \`comment\`, \`tags\`.
 - A bot that starts on a pull request: \`reads\` has \`pull-requests\` (always: the change itself) and may have \`repos\` (the code as the pull request has it), \`brain\`, and \`work-items\` (the items the pull request is linked to). \`writes\` is exactly \`pr-comment\`: one summary and up to ten comments on lines of the change; a later version gets only what is new, three comments at most, or nothing. It reads a version only after the pull request was quiet for a while. It has no tags and never votes.
 - A bot that starts on a failed build: \`reads\` has \`build-log\` and \`repos\` (always: why it failed, and the code it failed on) and may have \`brain\`. \`writes\` is exactly \`fix\`: it may edit the code in a copy of the repository, and Shellie keeps that as one commit for a person to push or discard. It is the only bot that changes code, and nothing of it leaves the computer unseen. It has no tags.
+- A bot that starts on a merged pull request: \`reads\` has \`pull-requests\` and \`wiki\` (always: what the pull request brought to the target branch, and the pages of the project's wiki in Azure DevOps) and may have \`repos\` (the code as it is after the merge), \`brain\`, and \`work-items\` (the items the pull request is linked to). \`writes\` is exactly \`wiki\`: at most one change to one wiki page per pull request (a passage replaced, a passage added at the end, or one new page), and nothing when the wiki needs no change. It is the only bot that reads or changes the wiki, and the bot for keeping documentation true to what was merged. It has no tags and writes nothing on the pull request.
 - \`tags\`: when it writes tags, the 1 to ${BOT_TAGS_MAX} tags it may set, each at most 30 lower-case letters, digits and dashes, starting with a letter or a digit. Never a tag that starts with triag, brain-check, size- or risk-, or ends in -checking, -checked or -check-failed.
 
 Give the bot no more than the ask needs: every colleague must agree again before a bot that may do more runs for them. If the ask needs something that is not on the menu, ${o.make ? 'make no bot' : 'change nothing'} and answer that a bot cannot do that.`

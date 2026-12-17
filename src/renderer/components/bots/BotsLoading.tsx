@@ -1,7 +1,8 @@
 import { ChevronLeft16Regular } from '@fluentui/react-icons';
 import type { ReactNode } from 'react';
 import { PageHeader } from '../ui';
-import { useStore, type Screen } from '../../store';
+import { BOTS_NOT_YET, botsAvailable } from '../../../shared/bots';
+import { activeConnection, useStore, type Screen } from '../../store';
 
 /** The way back from a bot page: to the Bots page, a bot, or the project. */
 export function BotBack({ to, label }: { to: Screen; label: string }) {
@@ -25,11 +26,18 @@ export function BotsLoading(p: {
   /** No project is active: nothing will load, so say what is missing instead of "Loading". */
   noProject?: boolean;
 }) {
+  // A GitHub project has no bots yet: its bot pages say so instead of loading.
+  const notYet = useStore((s) => {
+    const c = activeConnection(s);
+    return c !== null && !botsAvailable(c);
+  });
   return (
     <div className="page">
       <PageHeader inline title={p.title} before={p.before} />
       <div className="page-body">
-        {p.noProject ? (
+        {notYet && !p.noProject ? (
+          <p>{BOTS_NOT_YET}</p>
+        ) : p.noProject ? (
           <>
             <p>Bots belong to a project. Add a project first.</p>
             <div className="actions">

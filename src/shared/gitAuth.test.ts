@@ -58,6 +58,18 @@ describe('gitAuthAdvice', () => {
     );
   });
 
+  it('names the GitHub sign-in for a GitHub connection', () => {
+    expect(
+      gitAuthAdvice(
+        { host: 'github.com', connectionId: 'g1', path: '/r' },
+        'git fetch',
+        'github',
+      ),
+    ).toBe(
+      'Git could not sign in to github.com with your GitHub sign-in. Update the token, then Retry.',
+    );
+  });
+
   it('asks for a sign-in from a terminal for other remotes', () => {
     expect(
       gitAuthAdvice({

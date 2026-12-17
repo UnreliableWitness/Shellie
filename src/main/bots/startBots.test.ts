@@ -13,7 +13,7 @@ let asked: string[];
 let bots: BotsAll;
 let tick: () => Promise<void>;
 
-const start = () =>
+const start = (over: Partial<Parameters<typeof startBots>[0]> = {}) =>
   startBots({
     userData: dir,
     installId: 'i1',
@@ -62,6 +62,7 @@ const start = () =>
       tick = fn;
       return () => undefined;
     },
+    ...over,
   });
 
 beforeEach(() => {
@@ -98,6 +99,32 @@ describe('starting bots', () => {
     await tick();
     expect(s.status('c1').wait).toBe('no-brain');
     expect(asked).toEqual(['brain']);
+  });
+  it('skips a GitHub project switched on: off, and nothing asked of anyone', async () => {
+    bots = {
+      projects: {
+        g1: {
+          ...defaultBots(),
+          enabled: true,
+          model: 'opencode/x',
+          testedModel: 'opencode/x',
+          accepted: { triage: botGrant('triage') },
+        },
+      },
+    };
+    const s = await start({
+      connections: () => [
+        {
+          id: 'g1',
+          organizationUrl: 'https://github.com/acme',
+          project: 'Roadmap',
+          provider: 'github',
+        } as never,
+      ],
+    });
+    await tick();
+    expect(s.status('g1').wait).toBe('off');
+    expect(asked).toEqual([]);
   });
   it('tells the ledger which run a session was, and the running one before its session is known', async () => {
     await store.load();

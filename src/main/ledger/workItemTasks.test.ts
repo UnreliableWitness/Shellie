@@ -20,12 +20,14 @@ const conn = {
   id: 'c1',
   organizationUrl: 'https://dev.azure.com/acme',
   project: 'Shop',
+  provider: 'azure-devops' as const,
 };
 const none = { 'claude-code': [], 'copilot-cli': [], opencode: [] };
 
 describe('workItemTasks', () => {
   const deps = {
     connectionOf: (t: Task) => (t.id === 'loose' ? null : conn),
+    repoName: () => 'web',
     active: (id: string): [number, number][] =>
       id === 't1' ? [[at(1), at(2)]] : [],
     agent: (id: string) => ({
@@ -94,6 +96,35 @@ describe('workItemTasks', () => {
         bookedSeconds: null,
         estimateHours: null,
       },
+    ]);
+  });
+
+  it('names the repository as the project for a GitHub task', () => {
+    const gh = {
+      id: 'g1',
+      organizationUrl: 'https://github.com/acme',
+      project: 'Roadmap',
+      provider: 'github' as const,
+    };
+    const rows = workItemTasks(
+      [
+        task({
+          id: 'issue',
+          workItem: {
+            id: '4',
+            type: 'Bug',
+            title: 'Login fails',
+            url: null,
+            project: 'web',
+          },
+        }),
+        task({ id: 'bare', workItem: null }),
+      ],
+      { ...deps, connectionOf: () => gh, repoName: () => 'api' },
+    );
+    expect(rows.map((r) => [r.organization, r.project])).toEqual([
+      ['https://github.com/acme', 'web'],
+      ['https://github.com/acme', 'api'],
     ]);
   });
 });

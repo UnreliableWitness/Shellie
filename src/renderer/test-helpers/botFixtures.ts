@@ -49,6 +49,7 @@ export const botRow = (over: Partial<BotRunRow> = {}): BotRunRow => ({
   shadow: false,
   pr: null,
   fix: null,
+  wiki: null,
   ...over,
 });
 
@@ -170,6 +171,24 @@ export const reviewerCard = (over: Partial<BotCard> = {}): BotCard => {
   };
 };
 
+export const wikiKeeperCard = (over: Partial<BotCard> = {}): BotCard => {
+  const ready = readyBot('wiki-keeper');
+  if (!ready?.blocks) throw new Error('The Wiki keeper is not ready-made');
+  return {
+    ...guardCard(),
+    bot: {
+      id: ready.id,
+      name: ready.name,
+      kind: 'custom',
+      since: '2026-12-16T09:00:00.000Z',
+      job: ready.job,
+      blocks: ready.blocks,
+    },
+    creature: ready.blocks.creature,
+    ...over,
+  };
+};
+
 export const fixerCard = (over: Partial<BotCard> = {}): BotCard => {
   const ready = readyBot('ci-fixer');
   if (!ready?.blocks) throw new Error('The CI fixer is not ready-made');
@@ -232,6 +251,7 @@ export const fixCard = (over: Partial<BotFixCard> = {}): BotFixCard => ({
 
 export const botRun = (over: Partial<BotRunDetail> = {}): BotRunDetail => ({
   ...botRow(),
+  wikiChange: null,
   model: MODEL,
   eur: 0.03,
   report: {

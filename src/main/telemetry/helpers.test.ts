@@ -14,6 +14,7 @@ import {
   sensitiveValues,
   telemetryOptedOut,
   timedFetch,
+  PrivateMessageError,
   trackHandlerFailures,
 } from './helpers';
 import { PerfStats } from './perf';
@@ -128,6 +129,35 @@ describe('trackHandlerFailures', () => {
     expect(await wrapped['repos:list']()).toEqual([]);
     expect(calls).toHaveLength(1);
     expect(calls[0][2]).toEqual({ source: 'ipc', channel: 'repos:add' });
+  });
+
+  it('sends the fixed sentence of an error whose message names things, never the message itself', async () => {
+    const { t, calls } = recorder();
+    const wrapped = trackHandlerFailures(
+      {
+        'brain:ontology:takeBack': async () => {
+          throw new PrivateMessageError(
+            'These changed since the ontology was accepted: Steering committee',
+            'Take back of the ontology refused.',
+          );
+        },
+      } as unknown as Handlers,
+      t,
+    );
+    // The person still reads the full sentence.
+    await expect(wrapped['brain:ontology:takeBack']('b1')).rejects.toThrow(
+      'These changed since the ontology was accepted: Steering committee',
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0][0]).toBe('exceptionParts');
+    expect(calls[0][1]).toMatchObject({
+      message: 'Take back of the ontology refused.',
+    });
+    expect(JSON.stringify(calls)).not.toContain('Steering');
+    expect(calls[0][2]).toEqual({
+      source: 'ipc',
+      channel: 'brain:ontology:takeBack',
+    });
   });
 
   it('adds why a stored token could not be read', async () => {
@@ -278,6 +308,68 @@ describe('changedKeys and sensitiveValues', () => {
     );
     expect(v).not.toContain('');
   });
+  it("adds a GitHub connection's owner and board title", () => {
+    const v = sensitiveValues({
+      repos: [],
+      tasks: [],
+      connections: [
+        {
+          name: 'Work',
+          organizationUrl: 'https://github.com/Acme-Labs',
+          project: 'Shown name',
+          user: null,
+          github: {
+            owner: 'acme-labs',
+            board: { title: 'Secret Roadmap' },
+          },
+        },
+      ],
+    });
+    expect(v).toEqual(expect.arrayContaining(['acme-labs', 'Secret Roadmap']));
+  });
+  it("adds the repository of a GitHub task's issue, not an Azure DevOps task's project", () => {
+    const task = (
+      id: string,
+      o: { repoId?: string | null; connectionId?: string | null },
+      project: string,
+    ) => ({
+      name: '',
+      branch: `b-${id}`,
+      slug: id,
+      worktreePath: `/w/${id}`,
+      workItem: { title: `T ${id}`, project },
+      ...o,
+    });
+    const v = sensitiveValues({
+      repos: [{ id: 'r1', name: 'web', path: '/src/web', connectionId: 'g1' }],
+      tasks: [
+        task('a', { repoId: 'r1', connectionId: null }, 'not-added-repo'),
+        task('b', { repoId: null, connectionId: 'g1' }, 'other-repo'),
+        task('c', { repoId: null, connectionId: 'c1' }, 'Ado Project'),
+      ],
+      connections: [
+        {
+          id: 'g1',
+          name: 'W',
+          organizationUrl: 'https://github.com/acme',
+          project: 'Board',
+          user: null,
+          provider: 'github',
+        },
+        {
+          id: 'c1',
+          name: 'A',
+          organizationUrl: 'https://dev.azure.com/o',
+          project: 'P',
+          user: null,
+          provider: 'azure-devops',
+        },
+      ],
+    });
+    expect(v).toEqual(expect.arrayContaining(['not-added-repo', 'other-repo']));
+    expect(v).not.toContain('Ado Project');
+  });
+
   it('adds the project and repo of stored pull requests and extra values', () => {
     const v = sensitiveValues({
       repos: [],

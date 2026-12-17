@@ -13,7 +13,7 @@ import type {
   RepoProblem,
 } from '../../../shared/githubApp';
 import type { TelemetryProps } from '../../../shared/telemetry';
-import type { FlowEnd } from './githubDeviceFlow';
+import type { FlowEnd } from '../../github/deviceFlow';
 import {
   TokenUnavailableError,
   type TokenCrypto,
@@ -280,7 +280,7 @@ type StartedFlow = {
 };
 
 export type GithubSignInDeps = {
-  flow: { start(): Promise<StartedFlow>; cancel(): void };
+  flow: { start(scope: string): Promise<StartedFlow>; cancel(): void };
   store: GithubAccess['store'] & Pick<GithubSignInStore, 'set'>;
   api: GithubApi;
   openExternal: (url: string) => Promise<void>;
@@ -323,7 +323,7 @@ export function createGithubSignIn(d: GithubSignInDeps): GithubSignIn {
     api: d.api,
     start: async () => {
       const mine = (current = { page: null as string | null });
-      const s = await d.flow.start();
+      const s = await d.flow.start('repo');
       // Cancelled, or started again, while GitHub was asked: no page opens, and nothing is waited for.
       if (mine !== current) throw new Error('The sign-in was cancelled');
       mine.page = s.verificationUri;

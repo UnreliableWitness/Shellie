@@ -1009,43 +1009,6 @@ describe('AdoClient.iconDataUrl', () => {
 });
 
 describe('AdoClient writes', () => {
-  it('lists enabled work item types with their field reference names', async () => {
-    server.route('GET', '/unreliablewitness/Shellie/_apis/wit/workitemtypes', {
-      body: {
-        value: [
-          {
-            name: 'Issue',
-            fields: [
-              { referenceName: 'System.Title' },
-              { referenceName: 'Custom.Cost' },
-            ],
-          },
-          { name: 'Old', isDisabled: true, fields: [] },
-        ],
-      },
-    });
-    expect(await client.workItemTypeFields('Shellie')).toEqual([
-      { type: 'Issue', fields: ['System.Title', 'Custom.Cost'] },
-    ]);
-  });
-  it('patches fields with a JSON Patch document', async () => {
-    server.route('PATCH', '/unreliablewitness/_apis/wit/workitems/7', {
-      body: { id: 7 },
-    });
-    await client.updateWorkItemFields(7, {
-      'Custom.Cost': 23.85,
-      'Custom.Tokens': 1200,
-    });
-    const req = server.requests.at(-1)!;
-    expect(req.path).toBe(
-      '/unreliablewitness/_apis/wit/workitems/7?api-version=7.1',
-    );
-    expect(JSON.parse(req.body)).toEqual([
-      { op: 'add', path: '/fields/Custom.Cost', value: 23.85 },
-      { op: 'add', path: '/fields/Custom.Tokens', value: 1200 },
-    ]);
-    expect(req.auth).toBe(authFor('secret-pat'));
-  });
   it('adds a markdown comment and returns its id', async () => {
     server.route(
       'POST',
@@ -1065,7 +1028,7 @@ describe('AdoClient writes', () => {
       body: {},
     });
     await expect(
-      client.updateWorkItemFields(7, { 'Custom.Cost': 1 }),
+      client.updateWorkItem(7, { state: 'Active' }),
     ).rejects.toMatchObject({
       kind: 'unauthorized',
       message:

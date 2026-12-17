@@ -7,6 +7,7 @@ import {
   slugify,
   taskSlug,
 } from './naming';
+import { toItemDetails } from '../main/trackers/azure/details';
 import type { Task, WorkItemDetails } from './types';
 
 const story = {
@@ -210,7 +211,7 @@ describe('renderTaskMd', () => {
   });
 
   it('adds the work item fields, description and comments in order', () => {
-    const md = renderTaskMd(task, {}, details());
+    const md = renderTaskMd(task, {}, toItemDetails(details()));
     const order = [
       renderTaskMd(task).trimEnd(),
       '## Work item',
@@ -254,7 +255,7 @@ describe('renderTaskMd', () => {
     const d = details();
     delete d.fields['Microsoft.VSTS.Common.AcceptanceCriteria'];
     d.fields['Microsoft.VSTS.TCM.ReproSteps'] = '<p>Click buy</p>';
-    const md = renderTaskMd(task, {}, d);
+    const md = renderTaskMd(task, {}, toItemDetails(d));
     expect(md).toContain('### Repro steps\n\nClick buy');
     expect(md).not.toContain('Microsoft.VSTS.TCM.ReproSteps');
   });
@@ -266,7 +267,7 @@ describe('renderTaskMd', () => {
       text: 'x'.repeat(1000),
       html: false,
     }));
-    const md = renderTaskMd(task, {}, details({ comments }));
+    const md = renderTaskMd(task, {}, toItemDetails(details({ comments })));
     expect(md.length).toBeLessThan(210_000);
     expect(md).toContain('### Ann, c299');
     expect(md).not.toContain('### Ann, c0\n');
@@ -350,16 +351,32 @@ describe('claudeContext and the brain', () => {
     slug: 'spike',
   };
   const brain = { name: 'Wiki', path: '/b' };
-  it('tells Claude to read the brain first, with or without a repo', () => {
+  it('tells Claude where the brain is and to use it when the work touches it, with or without a repo', () => {
     for (const task of [t, { ...t, repoId: null }]) {
       const text = claudeContext(task, undefined, brain);
       expect(text).toContain(
-        "The project's brain (Wiki) is at /b, read-only. Before answering questions about this project or starting work, read its index.md",
+        "The project's brain (Wiki) is at /b, read-only: what the project knows that the code does not say",
       );
+      expect(text).toContain(
+        'Do not read the brain up front: use it when the work or a question touches what a page covers, and then only the pages that matter. Cite the file paths',
+      );
+      // No brain agent was given: none is named.
+      expect(text).not.toContain('agent:');
+      expect(text).not.toContain('ask the');
       // The Windows start command quotes the prompt; these would break it.
       expect(text).not.toMatch(/["`]/);
     }
     expect(claudeContext(t, ['dev'], brain)).toContain('shellie run');
+  });
+  it('names the brain agent when the tab has one', () => {
+    const text = claudeContext(t, undefined, {
+      ...brain,
+      agent: 'shellie:brain',
+    });
+    expect(text).toContain(
+      'For a question the brain may answer, ask the shellie:brain agent: it reads the brain for you and answers with the file paths it used.',
+    );
+    expect(text).not.toMatch(/["`]/);
   });
   it('stays as it was without a brain', () => {
     expect(claudeContext(t, undefined, undefined)).toBe(claudeContext(t));

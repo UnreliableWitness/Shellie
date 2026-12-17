@@ -38,7 +38,6 @@ const conn: Connection = {
     assignToMe: true,
     stateOverrides: {},
   },
-  writeTimeToAdo: false,
 };
 
 const agentsDone = {
@@ -121,11 +120,8 @@ describe('ConnectScreen', () => {
         'Each project you tick becomes a project in Shellie with its own page and settings; add more later in Settings › Projects.',
       ),
     ).toBeTruthy();
-    expect(
-      screen.getByText(
-        'Writing time back to work items stays off until you turn it on per project.',
-      ),
-    ).toBeTruthy();
+    // The time write-back was removed: nothing says it can be turned on.
+    expect(document.body.textContent).not.toMatch(/Writing time back/);
     expect(document.body.textContent).not.toMatch(/cost/i);
   });
 
@@ -304,15 +300,83 @@ describe('ConnectScreen', () => {
     expect(container.querySelector('.page-body .pagehead')).toBeNull();
   });
 
-  it('shows GitHub as coming soon and not selectable', () => {
+  it('offers GitHub as a choice, with its own sign-in in place of the Azure DevOps fields', async () => {
     installFakeApi();
     render(<ConnectScreen />);
     const github = screen.getByRole('radio', { name: /GitHub/ });
-    expect(github).toBeDisabled();
-    expect(screen.getByText('Soon')).toBeTruthy();
-    expect(github.closest('[title]')?.getAttribute('title')).toBe(
-      'Issues, Projects iterations and pull requests come in a later release',
+    expect(github).toBeEnabled();
+    expect(screen.queryByText('Soon')).toBeNull();
+    expect(
+      screen.getByText('Issues, a Projects board and pull requests'),
+    ).toBeTruthy();
+    await userEvent.click(github);
+    expect(screen.queryByLabelText('Organization URL')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Sign in with GitHub' }),
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
+  });
+
+  it('opens with GitHub chosen when the screen asks for it', () => {
+    installFakeApi();
+    open('settings');
+    useStore.setState({
+      screen: { kind: 'connect', from: 'settings', provider: 'github' },
+    });
+    render(<ConnectScreen />);
+    expect(screen.getByRole('radio', { name: /GitHub/ })).toBeChecked();
+    expect(
+      screen.getByRole('button', { name: 'Sign in with GitHub' }),
+    ).toBeTruthy();
+  });
+
+  it('a first run can finish with only a GitHub project: Connect goes on to the next step', async () => {
+    useStore.setState({ settings: agentsDone });
+    const github: Connection = {
+      ...conn,
+      id: 'g1',
+      name: 'acme',
+      organizationUrl: 'https://github.com/acme',
+      project: 'acme',
+      provider: 'github',
+      github: { owner: 'acme', ownerKind: 'organization', board: null },
+    };
+    const { calls, tracked } = installFakeApi({
+      'github:connect:cancel': () => undefined,
+      'github:connect:probe': () => ({
+        login: 'anna-x',
+        owners: [{ login: 'anna-x', kind: 'user' }],
+        missingScopes: [],
+      }),
+      'github:connect:boards': () => ({ boards: [], note: null }),
+      'github:connect:save': () => github,
+      'connections:list': () => [github],
+    });
+    render(<ConnectScreen />);
+    await userEvent.click(screen.getByRole('radio', { name: /GitHub/ }));
+    await userEvent.click(
+      screen.getByRole('button', { name: 'or paste a token' }),
     );
+    await userEvent.type(
+      screen.getByLabelText('Personal access token'),
+      'ghp_x',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Use token' }));
+    await screen.findByText(/has no Projects boards/);
+    await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    await waitFor(() =>
+      expect(useStore.getState().screen).toEqual({
+        kind: 'add-repo',
+        from: 'get-started',
+      }),
+    );
+    expect(callsOf(calls, 'github:connect:save')).toHaveLength(1);
+    expect(useStore.getState().connections).toEqual([github]);
+    expect(tracked).toContainEqual({
+      type: 'event',
+      name: 'onboarding.step',
+      props: { step: 'connect', outcome: 'continued' },
+    });
   });
 
   it('adds a project with the stored token: no token field, the connected project marked', async () => {

@@ -78,6 +78,7 @@ export function channelOfJob(
     case 'settle':
       return 'settle';
     case 'retract':
+    case 'ontology':
       return 'other';
     default: {
       // A new job kind is a compile error here until it is given a channel.
@@ -146,4 +147,31 @@ export function sumCounts(runs: BrainRun[]): Record<string, number> {
     for (const [key, n] of Object.entries(run.counts))
       total[key] = (total[key] ?? 0) + n;
   return total;
+}
+
+/** The newest run of a channel (by `at`, whatever the order); a run whose `at` does not parse is ignored. */
+export function lastRun<T extends BrainRun>(
+  runs: T[],
+  channel: BrainRunChannel,
+): T | null {
+  let best: T | null = null;
+  let bestAt = -Infinity;
+  for (const run of runs) {
+    if (run.channel !== channel) continue;
+    const t = new Date(run.at).getTime();
+    if (!Number.isFinite(t) || t <= bestAt) continue;
+    best = run;
+    bestAt = t;
+  }
+  return best;
+}
+
+/** How many local days the log covers: from `since`'s day to today, both counted; 0 without a date. */
+export function recordedDays(since: string | null, now: Date): number {
+  if (since === null) return 0;
+  const t = new Date(since).getTime();
+  if (!Number.isFinite(t)) return 0;
+  // Day starts are built from the calendar date, so daylight-saving days hold.
+  const span = dayStart(now).getTime() - dayStart(new Date(t)).getTime();
+  return Math.max(0, Math.round(span / 86_400_000) + 1);
 }

@@ -1,7 +1,37 @@
-import type { IPty } from 'node-pty';
+import type { IPty, IPtyForkOptions, IWindowsPtyForkOptions } from 'node-pty';
 import { errorMessage } from '../../shared/errors';
-import { ptySpawnOptions, type PtyModule } from '../ptyHost/host';
 import type { HostTerminal, SessionFromHost, SessionToHost } from './protocol';
+
+/** The part of node-pty the host uses. */
+export type PtyModule = {
+  spawn(
+    file: string,
+    args: string[],
+    options: IPtyForkOptions | IWindowsPtyForkOptions,
+  ): IPty;
+};
+
+/** The options for a terminal's pty. */
+export function ptySpawnOptions(m: {
+  cols: number;
+  rows: number;
+  cwd: string;
+  env: Record<string, string>;
+}): IPtyForkOptions | IWindowsPtyForkOptions {
+  return {
+    name: 'xterm-256color',
+    cols: m.cols,
+    rows: m.rows,
+    cwd: m.cwd,
+    env: m.env,
+    // Windows: the bundled conpty.dll. The default (system ConPTY) kill path forks a helper with
+    // child_process.fork, which the RunAsNode fuse turns into a second Shellie.exe launch.
+    // node-pty is pinned to 1.2.0-beta.15 or later: 1.1.0 has a data race on its Windows pty handle
+    // list (microsoft/node-pty#921, fixed in 1.2.0-beta.13) that crashes the process with an access
+    // violation when one pty exits while another is spawned, resized or killed.
+    ...(process.platform === 'win32' ? { useConptyDll: true } : {}),
+  };
+}
 
 /** The raw output kept per terminal, for a client that attaches later. */
 const SCROLLBACK_CHARS = 200_000;

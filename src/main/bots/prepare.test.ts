@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { WorkItemDetails } from '../../shared/types';
+import { toItemDetails } from '../trackers/azure/details';
 import type { BotItem } from '../services/AdoClient';
 import { GitClient } from '../services/GitClient';
 import {
@@ -13,7 +13,7 @@ import {
 } from '../test-helpers/gitRepo';
 import { PR_DIFF_MAX, prepareRun } from './prepare';
 
-const item: WorkItemDetails = {
+const item = toItemDetails({
   fields: {
     'System.Title': 'Export fails for files over 2 GB',
     'System.WorkItemType': 'Issue',
@@ -30,7 +30,7 @@ const item: WorkItemDetails = {
       html: false,
     },
   ],
-};
+});
 const recent: BotItem[] = [
   {
     id: 412,
@@ -116,6 +116,42 @@ describe('preparing a run folder', () => {
       fs.existsSync(path.join(f.work, 'brain', 'wiki', 'picture.png')),
     ).toBe(false);
     expect(fs.existsSync(path.join(f.work, 'brain', 'brain'))).toBe(false);
+  });
+  describe('the brain beyond index and wiki', () => {
+    const CORE = `module: core
+version: 1
+types:
+  doc: { kind: page, description: A page., file: exports* }
+relations:
+  about: { from: any, to: any }
+`;
+    beforeEach(() => {
+      fs.mkdirSync(path.join(brain, 'ontology'));
+      fs.writeFileSync(path.join(brain, 'ontology', 'core.yaml'), CORE);
+    });
+    it('lays the modules and the pages closest to the item', async () => {
+      const f = await prep();
+      expect(read(f.work, 'brain', 'ontology', 'core.yaml')).toBe(CORE);
+      expect(read(f.work, 'brain', 'related.md')).toContain(
+        'brain/wiki/exports.md',
+      );
+      expect(f.brain).toEqual({ ontology: true, related: true });
+    });
+    it('leaves them out for a bot that may not read the brain', async () => {
+      const f = await prep({ noBrain: true });
+      expect(fs.readdirSync(path.join(f.work, 'brain'))).toEqual([]);
+      expect(f.brain).toEqual({ ontology: false, related: false });
+    });
+    it('is not a page a report may name', async () => {
+      const f = await prep();
+      expect(fs.existsSync(path.join(f.work, 'brain', 'related.md'))).toBe(
+        true,
+      );
+      expect(f.hasPage('related.md')).toBe(false);
+      expect(f.hasPage('Related.md')).toBe(false);
+      expect(f.pageText('related.md')).toBeNull();
+      expect(f.hasPage('wiki/exports.md')).toBe(true);
+    });
   });
   it('the repo is at origin, not at the local checkout', async () => {
     const other = path.join(path.dirname(repo), 'other');

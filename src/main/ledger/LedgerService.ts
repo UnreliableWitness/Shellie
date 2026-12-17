@@ -34,6 +34,8 @@ type LedgerServiceDeps = {
   /** The usage store's records: Copilot CLI requests and PR-summary runs enter the ledger from here. */
   usageRecords: () => UsageRecord[];
   context: () => AttributionContext;
+  /** Awaited before each pass reads the context: what the context needs read first (the GitHub names at launch). */
+  contextReady?: () => Promise<unknown>;
   isBillable: (taskId: string, sessionId: string) => boolean;
   /** Changes whenever `isBillable` may answer differently; without it every pass re-checks every stored record. */
   billableVersion?: () => number;
@@ -303,6 +305,7 @@ export class LedgerService {
 
   private async run() {
     await this.ready();
+    await this.d.contextReady?.();
     const store = this.d.store;
     const claude = await this.d.claude.read(this.cursors.claude);
     let oc: { records: BudgetRecord[]; cursor: number };

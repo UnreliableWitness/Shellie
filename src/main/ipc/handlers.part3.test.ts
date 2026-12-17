@@ -8,10 +8,11 @@ import type { CreateTaskInput, Task } from '../../shared/types';
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
 import { type AdoServer } from '../test-helpers/adoServer';
 import { OFFICIAL_RATES } from '../pricing/officialRates';
+import { AdoClient } from '../services/AdoClient';
+import { TrackerError } from '../trackers/TrackerError';
 import { TaskStore } from '../services/TaskStore';
 import { NoopTelemetry, type Telemetry } from '../telemetry/AppInsightsClient';
 import { TerminalManager } from '../services/TerminalManager';
-import { inProcessPtyHost } from '../test-helpers/ptyHost';
 import { makeRepo } from '../test-helpers/gitRepo';
 import {
   echoCmd,
@@ -31,6 +32,8 @@ import {
   harness,
   routeHealthyOrg,
   linkedTask,
+  terminalHosts,
+  telemetryEvents,
 } from './handlersHarness';
 
 describe('handlers: run terminal command', () => {
@@ -72,7 +75,7 @@ describe('handlers: after a relaunch', () => {
     await done;
     const shellId = store.state.tasks[0].terminals[0].id;
     terminals.killAllForTask(t.id);
-    const fresh = new TerminalManager(inProcessPtyHost());
+    const fresh = new TerminalManager(terminalHosts.client());
     allTerminals.push(fresh);
     const h2 = createHandlers({ ...services, terminals: fresh });
     expect(fresh.runningCount(t.id)).toBe(0);
@@ -240,11 +243,17 @@ describe('handlers: connections', () => {
     broadcasts.length = 0;
     const before = server.requests.length;
     const updated = await h['connections:update'](c.id, {
-      writeTimeToAdo: true,
+      workItemOnStart: {
+        moveToInProgress: true,
+        assignToMe: false,
+        stateOverrides: {},
+      },
     });
-    expect(updated.writeTimeToAdo).toBe(true);
+    expect(updated.workItemOnStart.assignToMe).toBe(false);
     expect(updated.status).toBe('ok');
-    expect((await h['connections:list']())[0].writeTimeToAdo).toBe(true);
+    expect((await h['connections:list']())[0].workItemOnStart.assignToMe).toBe(
+      false,
+    );
     expect(broadcasts.map((b) => b.event)).toContain('connections:changed');
     expect(server.requests.length).toBe(before);
   });
@@ -622,7 +631,11 @@ describe('handlers: connection robustness', () => {
       return { status: 401, body: {} };
     });
     await expect(
-      h['workItems:search'](c.id, { scope: 'mine', text: '' }),
+      h['workItems:search'](c.id, {
+        scope: 'mine',
+        text: '',
+        screen: 'picker',
+      }),
     ).rejects.toThrow(/rejected the token/);
   });
   it('an undecryptable stored token flips the status without a network call', async () => {
@@ -642,7 +655,11 @@ describe('handlers: connection robustness', () => {
     });
     broken = true;
     await expect(
-      h['workItems:search'](c.id, { scope: 'mine', text: '' }),
+      h['workItems:search'](c.id, {
+        scope: 'mine',
+        text: '',
+        screen: 'picker',
+      }),
     ).rejects.toThrow(/could not be decrypted/);
     expect((await h['connections:list']())[0].status).toBe('unauthorized');
     expect(server.requests).toHaveLength(0);
@@ -669,12 +686,77 @@ describe('handlers: work items', () => {
     const items = await h['workItems:search'](c.id, {
       scope: 'sprint',
       text: '',
+      screen: 'picker',
     });
     expect(items.map((i) => i.id)).toEqual(['5']);
     const wiql = server.requests.find((r) => r.method === 'POST');
     expect(JSON.parse(wiql!.body).query).toContain(
       "[System.IterationPath] = 'Shellie\\Sprint 1'",
     );
+  });
+  it('names the screen a search came from in its event, never the text', async () => {
+    const tel = telemetryEvents();
+    const { h, server } = await harness(fakeCrypto(), {
+      telemetry: tel.telemetry,
+    });
+    routeHealthyOrg(server);
+    const c = await h['connections:save']({
+      organizationUrl: `${server.url}/unreliablewitness`,
+      project: 'Shellie',
+      pat: 'p',
+    });
+    await h['workItems:search'](c.id, {
+      scope: 'mine',
+      text: 'login bug',
+      screen: 'issues',
+    });
+    expect(tel.named('workItems.search')).toEqual([
+      [
+        'workItems.search',
+        { scope: 'mine', hasText: true, screen: 'issues' },
+        undefined,
+      ],
+    ]);
+  });
+  describe('with a tracker that has no sprints', () => {
+    async function withoutSprints() {
+      const hx = await harness();
+      routeHealthyOrg(hx.server);
+      const c = await hx.h['connections:save']({
+        organizationUrl: `${hx.server.url}/unreliablewitness`,
+        project: 'Shellie',
+        pat: 'p',
+      });
+      const real = hx.services.trackers.tracker(c.id);
+      const bare = Object.create(real, { sprints: { value: null } });
+      vi.spyOn(hx.services.trackers, 'tracker').mockReturnValue(bare);
+      return { hx, id: c.id };
+    }
+    it('has no current iteration', async () => {
+      const { hx, id } = await withoutSprints();
+      expect(await hx.h['workItems:currentIteration'](id)).toBeNull();
+    });
+    it('finds nothing in a sprint scope', async () => {
+      const { hx, id } = await withoutSprints();
+      expect(
+        await hx.h['workItems:search'](id, {
+          scope: 'sprint',
+          text: '',
+          screen: 'picker',
+        }),
+      ).toEqual([]);
+    });
+    it('shows an empty sprint', async () => {
+      const { hx, id } = await withoutSprints();
+      expect(await hx.h['workItems:sprint'](id)).toEqual({
+        iteration: null,
+        rows: [],
+      });
+    });
+    it('lists no iterations', async () => {
+      const { hx, id } = await withoutSprints();
+      expect(await hx.h['workItems:iterations'](id)).toEqual([]);
+    });
   });
   it('a 401 during search marks the connection unauthorized and broadcasts', async () => {
     const { h, server, broadcasts } = await harness();
@@ -690,7 +772,11 @@ describe('handlers: work items', () => {
       body: {},
     });
     await expect(
-      h['workItems:search'](c.id, { scope: 'mine', text: '' }),
+      h['workItems:search'](c.id, {
+        scope: 'mine',
+        text: '',
+        screen: 'picker',
+      }),
     ).rejects.toThrow(/rejected the token/);
     expect((await h['connections:list']())[0].status).toBe('unauthorized');
     expect(broadcasts.some((b) => b.event === 'connections:changed')).toBe(
@@ -849,7 +935,7 @@ describe('handlers: sprint, types and live work items', () => {
         name: 'Task',
         color: '#a4880a',
         icon: `data:image/svg+xml;base64,${Buffer.from('<svg/>').toString('base64')}`,
-        states: [{ name: 'Done', color: '#339933', category: 'Completed' }],
+        states: [{ name: 'Done', color: '#339933', category: 'done' }],
       },
     ]);
     // The icon came from under the organization itself, so it carried the PAT.
@@ -917,6 +1003,22 @@ describe('handlers: sprint, types and live work items', () => {
     expect(await hx.h['workItems:get'](c.id, '5')).toBeNull();
     expect(await hx.h['workItems:get'](c.id, 'x')).toBeNull();
   });
+  it("asks for the item in the place the caller gives, else the connection's project", async () => {
+    const hx = await harness();
+    const c = await save(hx);
+    const list = vi.fn().mockResolvedValue([]);
+    const real = hx.services.trackers.tracker(c.id);
+    const fake = Object.create(real, {
+      items: { value: { ...real.items, list } },
+    });
+    vi.spyOn(hx.services.trackers, 'tracker').mockReturnValue(fake);
+    await hx.h['workItems:get'](c.id, '5', 'web');
+    expect(list).toHaveBeenLastCalledWith('web', [5]);
+    await hx.h['workItems:get'](c.id, '5', null);
+    expect(list).toHaveBeenLastCalledWith('Shellie', [5]);
+    await hx.h['workItems:get'](c.id, '5');
+    expect(list).toHaveBeenLastCalledWith('Shellie', [5]);
+  });
 });
 
 describe('handlers: work item robustness', () => {
@@ -930,7 +1032,11 @@ describe('handlers: work item robustness', () => {
     });
     await connections.setStatus(c.id, 'unreachable');
     broadcasts.length = 0;
-    await h['workItems:search'](c.id, { scope: 'mine', text: '' });
+    await h['workItems:search'](c.id, {
+      scope: 'mine',
+      text: '',
+      screen: 'picker',
+    });
     expect(connections.get(c.id)).toMatchObject({
       status: 'ok',
       user: 'Dries Hoebeke',
@@ -938,6 +1044,35 @@ describe('handlers: work item robustness', () => {
     expect(broadcasts.some((b) => b.event === 'connections:changed')).toBe(
       true,
     );
+  });
+  it('a neutral TrackerError sets the connection status as an AdoError does', async () => {
+    const { h, server, connections } = await harness();
+    routeHealthyOrg(server);
+    const c = await h['connections:save']({
+      organizationUrl: `${server.url}/unreliablewitness`,
+      project: 'Shellie',
+      pat: 'p',
+    });
+    const spy = vi.spyOn(AdoClient.prototype, 'searchWorkItems');
+    spy.mockRejectedValueOnce(new TrackerError('unauthorized', 'no', 401));
+    await expect(
+      h['workItems:search'](c.id, {
+        scope: 'mine',
+        text: '',
+        screen: 'picker',
+      }),
+    ).rejects.toThrow('no');
+    expect(connections.get(c.id).status).toBe('unauthorized');
+    spy.mockRejectedValueOnce(new TrackerError('unreachable', 'down'));
+    await expect(
+      h['workItems:search'](c.id, {
+        scope: 'mine',
+        text: '',
+        screen: 'picker',
+      }),
+    ).rejects.toThrow('down');
+    expect(connections.get(c.id).status).toBe('unreachable');
+    spy.mockRestore();
   });
   it('sprint scope without a current iteration returns nothing and skips wiql', async () => {
     const { h, server } = await harness();
@@ -954,7 +1089,11 @@ describe('handlers: work item robustness', () => {
     );
     server.requests.length = 0;
     expect(
-      await h['workItems:search'](c.id, { scope: 'sprint', text: '' }),
+      await h['workItems:search'](c.id, {
+        scope: 'sprint',
+        text: '',
+        screen: 'picker',
+      }),
     ).toEqual([]);
     expect(server.requests.some((r) => r.path.includes('/wiql'))).toBe(false);
   });
@@ -997,30 +1136,28 @@ describe('handlers: shell', () => {
     expect(opened).toHaveLength(2);
   });
 
-  it("opens Shellie's GitHub release pages and no other GitHub url (#132)", async () => {
+  it('opens any github.com page over https: issues, pull requests, sign-in, tokens, releases (#132)', async () => {
     const { h, opened } = await harness();
-    await h['shell:openExternal'](
-      'https://github.com/UnreliableWitness/Shellie/releases',
-    );
-    await h['shell:openExternal'](
+    const good = [
+      'https://github.com/acme/web/issues/4',
+      'https://github.com/acme/web/pull/12',
+      'https://github.com/login/device',
+      'https://github.com/settings/tokens/new?scopes=repo,project,workflow&description=Shellie',
       'https://github.com/UnreliableWitness/Shellie/releases/tag/v1.2.3',
-    );
+    ];
+    for (const url of good) await h['shell:openExternal'](url);
     for (const bad of [
-      'https://github.com/other/repo/releases',
-      'https://github.com/UnreliableWitness/Shellie-evil/releases',
-      'https://github.com/UnreliableWitness/Shellie/releases-evil',
-      'https://github.com/UnreliableWitness/Shellie/releases/../../../other/repo',
-      'https://github.com/UnreliableWitness/Shellie',
-      'http://github.com/UnreliableWitness/Shellie/releases',
-      'https://github.com.evil.example/UnreliableWitness/Shellie/releases',
-      'https://evil@github.com/UnreliableWitness/Shellie/releases',
-      'https://github.com:8443/UnreliableWitness/Shellie/releases',
+      'http://github.com/acme/web/issues/4',
+      'https://github.com.evil.example/acme/web',
+      'https://evilgithub.com/acme/web',
+      'https://evil@github.com/acme/web',
+      'https://user:pass@github.com/acme/web',
+      'https://github.com:8443/acme/web',
+      'https://gist.github.com/x',
+      'https://api.github.com/user',
     ])
       await expect(h['shell:openExternal'](bad)).rejects.toThrow(/not allowed/);
-    expect(opened).toEqual([
-      'https://github.com/UnreliableWitness/Shellie/releases',
-      'https://github.com/UnreliableWitness/Shellie/releases/tag/v1.2.3',
-    ]);
+    expect(opened).toEqual(good);
   });
 });
 
@@ -1209,6 +1346,31 @@ describe('handlers: usage', () => {
     expect(saved[1].text.trimEnd().split('\n').at(-1)).toMatch(/^Total,/);
   });
 
+  it('the cost report carries the time of a task that still exists, also with no AI request', async () => {
+    const hx = await harness(fakeCrypto());
+    const c = await hx.connections.save({
+      organizationUrl: 'https://dev.azure.com/contoso',
+      project: 'P',
+      pat: 'p',
+    });
+    await hx.h['repos:setConnection'](hx.added.id, c.id);
+    const done = hx.setupDone();
+    const t = await hx.h['tasks:create'](hx.input({ openShell: false }));
+    await done;
+    const now = Date.now();
+    await hx.services.time.addAgent(t.id, 'claude-code', [now - 60_000, now]);
+    const rep = await hx.h['cost:report']({
+      from: new Date(now - 3_600_000).toISOString(),
+      to: new Date(now + 3_600_000).toISOString(),
+      groupBy: 'task',
+      billableOnly: true,
+    });
+    expect(rep.totals.time?.agentSeconds['claude-code']).toBe(60);
+    expect(rep.rows).toHaveLength(1);
+    expect(rep.rows[0]).toMatchObject({ requests: 0, costEur: 0, tasks: 1 });
+    expect(rep.rows[0].time?.agentSeconds['claude-code']).toBe(60);
+  });
+
   it('gets the budget view for the asked vendor and month', async () => {
     const view = vi.fn((vendor: string, offset: number) => ({
       vendor,
@@ -1379,7 +1541,7 @@ describe('handlers: work item on start', () => {
     });
     await hx.connections.setStatus(c.id, 'ok', 'Dries Hoebeke', 'me@x.com');
     await hx.h['repos:setConnection'](hx.added.id, c.id);
-    const client = hx.services.trackers.client(c.id);
+    const client = hx.services.trackers.adoClient(c.id);
     vi.spyOn(client, 'workItemForStart').mockResolvedValue({
       type: 'Task',
       state: 'To Do',

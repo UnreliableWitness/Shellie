@@ -4,6 +4,8 @@ import {
   type LocalItemTime,
   type WeekRow,
 } from '../../shared/time';
+import { itemKey } from '../../shared/itemKey';
+import type { TrackerProvider } from '../../shared/trackers';
 import type { Task } from '../../shared/types';
 import type { AppSettings } from '../../shared/usage';
 import type { ActivityTracker } from './ActivityTracker';
@@ -25,6 +27,8 @@ type TimeDeps = {
   settings: () => AppSettings;
   /** The connection of the task's repo, null when the repo has none (or is gone). */
   connectionOf: (task: Task) => string | null;
+  /** The tracker of a connection: what makes two items of it the same item (`itemKey`). */
+  providerOf: (connectionId: string) => TrackerProvider | null;
   /** The name the Week page groups a task under: its Azure DevOps project, else its repo; null for neither. */
   projectOf: (task: Task) => string | null;
   tracker?: Pick<ActivityTracker, 'setTask'>;
@@ -33,9 +37,9 @@ type TimeDeps = {
   now?: () => number;
 };
 
-/** The baseline key of a work item: estimates are per connection, since ids repeat across organizations. */
-export const baselineKey = (connectionId: string, workItemId: string): string =>
-  `${connectionId}:${workItemId}`;
+/** The baseline key of a work item: estimates are per connection, since ids repeat across organizations. `key` is its `itemKey`. */
+export const baselineKey = (connectionId: string, key: string): string =>
+  `${connectionId}:${key}`;
 
 export function createTimeHandlers(d: TimeDeps): Pick<Handlers, TimeChannels> {
   const now = d.now ?? Date.now;
@@ -52,9 +56,15 @@ export function createTimeHandlers(d: TimeDeps): Pick<Handlers, TimeChannels> {
     'time:task': async (taskId) => {
       const task = d.task(taskId);
       const connectionId = d.connectionOf(task);
+      const provider = connectionId ? d.providerOf(connectionId) : null;
       const hours =
-        connectionId && task.workItem
-          ? d.time.baseline(baselineKey(connectionId, task.workItem.id))
+        connectionId && provider && task.workItem
+          ? d.time.baseline(
+              baselineKey(
+                connectionId,
+                itemKey(provider, task.workItem.project, task.workItem.id),
+              ),
+            )
           : null;
       return {
         ...summarize(task),
@@ -80,9 +90,11 @@ export function createTimeHandlers(d: TimeDeps): Pick<Handlers, TimeChannels> {
     },
     'time:sprint': async (connectionId) => {
       const out: Record<string, LocalItemTime> = {};
+      const provider = d.providerOf(connectionId);
+      if (!provider) return out;
       for (const task of d.tasks()) {
         if (!task.workItem || d.connectionOf(task) !== connectionId) continue;
-        const id = task.workItem.id;
+        const id = itemKey(provider, task.workItem.project, task.workItem.id);
         const s = summarize(task);
         // Booked once finished; a reopened task adds what was measured since the reopen.
         const spent = !s.booking

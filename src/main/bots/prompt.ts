@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { REPORT_LIMITS } from '../../shared/botComment';
+import { brainReading, NO_BRAIN_FILES, type BrainFiles } from './brainFolder';
 
 /**
  * What a Triage bot's agent is told. The team's job text is the middle; the rules around it are Shellie's and are
@@ -11,6 +12,8 @@ export function triagePrompt(o: {
   out: string;
   /** The repo folders that are there. */
   repos: string[];
+  /** What of the brain is there beyond `index.md` and `wiki/`. */
+  brain?: BrainFiles;
 }): string {
   const code =
     o.repos.length > 0
@@ -27,7 +30,7 @@ ${o.job.trim()}
 You are in a folder made for this one work item:
 
 - \`item.md\`: the work item to rate, with its comments.
-- \`brain/index.md\` and \`brain/wiki/\`: what the team knows and decided. Start at the index.
+${brainReading('brain/', o.brain ?? NO_BRAIN_FILES)}
 ${code}
 - \`items.md\`: the project's recent work items, open and closed, one line each.
 

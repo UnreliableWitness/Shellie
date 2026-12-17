@@ -1684,6 +1684,39 @@ describe('the quiet task bar', () => {
     });
   });
 
+  it('names GitHub in the task menu for a GitHub task', async () => {
+    const url = 'https://github.com/acme/webshop/issues/12';
+    setup(
+      {
+        connectionId: 'g1',
+        workItem: { ...task.workItem!, type: 'Issue', id: '12', url },
+      },
+      { 'shell:openExternal': () => undefined },
+    );
+    useStore.setState({
+      connections: [
+        {
+          id: 'g1',
+          name: 'acme',
+          organizationUrl: 'https://github.com/acme',
+          project: 'Shellie Test',
+          user: 'Anna',
+          status: 'ok',
+          checkedAt: null,
+          userUniqueName: 'anna-x',
+          provider: 'github',
+          workItemOnStart: {
+            moveToInProgress: true,
+            assignToMe: true,
+            stateOverrides: {},
+          },
+        },
+      ],
+    });
+    render(<Shell />);
+    expect(await taskMenuItem('Open Issue 12 on GitHub')).toBeInTheDocument();
+  });
+
   it('finishes from the task menu in Focus, where there is no nav', async () => {
     setup();
     useStore.setState({ focus: true });

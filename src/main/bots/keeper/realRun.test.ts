@@ -15,6 +15,7 @@ import {
   git as rawGit,
   makeRepo,
 } from '../../test-helpers/gitRepo';
+import { overlay } from '../../test-helpers/trackerParts';
 import { AzureDevOpsTracker } from '../../trackers/AzureDevOpsTracker';
 import { agentCall } from '../agentCall';
 import { BotStore } from '../BotStore';
@@ -68,11 +69,14 @@ describe.skipIf(!MODEL)('a real Brain keeper run', () => {
         if (!res.ok) throw new Error(`${res.status} ${url.split('?')[0]}`);
         return (await res.json()) as { id: number };
       };
-      const real = new AzureDevOpsTracker(new AdoClient(ORG, async () => pat));
+      const real = new AzureDevOpsTracker(
+        new AdoClient(ORG, async () => pat),
+        ORG,
+      );
       const out: Record<string, unknown> = {};
 
       // A pull request that is really linked and merged, read as the keeper reads it.
-      const linked = await real.itemPullRequests(PROJECT, PR_ITEM);
+      const linked = await real.items.pullRequests(PROJECT, PR_ITEM);
       out.linked = linked;
       expect(linked.length).toBeGreaterThan(0);
       expect(linked[0].merged).toBe(true);
@@ -166,27 +170,26 @@ describe.skipIf(!MODEL)('a real Brain keeper run', () => {
         limit: () => ({ kind: 'none' }),
         now: Date.now,
       });
-      const tracker = new Proxy(real, {
-        get: (target, key) =>
-          key === 'itemPullRequests'
-            ? async (_p: string, item: number) =>
-                item === id
-                  ? [
-                      {
-                        id: 9001,
-                        repo: 'shop',
-                        repoId: 'local',
-                        title: 'Reorder leaves out discontinued products',
-                        description:
-                          'Copies only orderable lines and returns the ones left out, so the confirm screen can show them.',
-                        merged: true,
-                        closedDate: new Date().toISOString(),
-                        base,
-                        head,
-                      },
-                    ]
-                  : []
-            : Reflect.get(target, key),
+      const tracker = overlay(real, {
+        items: {
+          pullRequests: async (_p: string, item: number) =>
+            item === id
+              ? [
+                  {
+                    id: 9001,
+                    repo: 'shop',
+                    repoId: 'local',
+                    title: 'Reorder leaves out discontinued products',
+                    description:
+                      'Copies only orderable lines and returns the ones left out, so the confirm screen can show them.',
+                    merged: true,
+                    closedDate: new Date().toISOString(),
+                    base,
+                    head,
+                  },
+                ]
+              : [],
+        },
       });
       const bot: BotPage = {
         id: 'keeper',
@@ -271,7 +274,7 @@ describe.skipIf(!MODEL)('a real Brain keeper run', () => {
           signal: new AbortController().signal,
         });
         const run = store.runs('real')[0];
-        const after = await real.itemForBot(PROJECT, id);
+        const after = await real.items.forBot(PROJECT, id);
         const file = await readKeeper(brain);
         Object.assign(out, {
           item: id,
@@ -308,7 +311,7 @@ describe.skipIf(!MODEL)('a real Brain keeper run', () => {
             process.env.SHELLIE_REAL_BOT_OUT,
             JSON.stringify(out, null, 2),
           );
-        const item = await real.itemForBot(PROJECT, id).catch(() => null);
+        const item = await real.items.forBot(PROJECT, id).catch(() => null);
         await patch(`/_apis/wit/workitems/${id}?api-version=7.1`, 'PATCH', [
           {
             op: 'add',

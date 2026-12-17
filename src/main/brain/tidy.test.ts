@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { findingKey, type BrainFinding } from '../../shared/brain';
+import { findingKey, TIDY_KINDS, type BrainFinding } from '../../shared/brain';
 import {
   countAttempt,
   EMPTY_TIDY,
@@ -45,6 +45,12 @@ describe('sortFindings', () => {
     );
     expect(out.fixable.map((x) => x.page)).toEqual(['wiki/a.md']);
     expect(out.setAside).toHaveLength(3);
+  });
+
+  it('never takes an ontology finding', () => {
+    expect(TIDY_KINDS.has('ontology')).toBe(false);
+    const out = sortFindings([f('ontology', 'wiki/a.md')], EMPTY_TIDY);
+    expect(out).toEqual({ fixable: [], setAside: [] });
   });
 
   it('takes only the kinds a tidy fixes', () => {

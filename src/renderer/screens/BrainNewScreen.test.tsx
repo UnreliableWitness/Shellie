@@ -23,7 +23,6 @@ const conn = (id: string, project: string): Connection => ({
     assignToMe: true,
     stateOverrides: {},
   },
-  writeTimeToAdo: false,
 });
 
 const settings = (): AppSettings => {

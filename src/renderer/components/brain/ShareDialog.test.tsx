@@ -21,7 +21,6 @@ const connection = {
     assignToMe: true,
     stateOverrides: {},
   },
-  writeTimeToAdo: false,
 };
 const company = {
   organizationUrl: 'https://dev.azure.com/acme',
@@ -56,6 +55,36 @@ describe('ShareDialog', () => {
     expect(
       screen.getByText(
         'Everything in Sources goes along. To keep one out, remove it first.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('offers no customer project for a GitHub project: its own repo is the way', async () => {
+    useStore.setState({
+      connections: [
+        {
+          ...connection,
+          organizationUrl: 'https://github.com/acme',
+          provider: 'github',
+        },
+      ],
+    });
+    setup();
+    render(
+      <ShareDialog brain={brainView()} onClose={vi.fn()} onSources={vi.fn()} />,
+    );
+    expect(
+      await screen.findByRole('radio', {
+        name: 'A repo I made (GitHub or another git host)',
+        checked: true,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('radio', { name: /This customer project/ }),
+    ).toBeNull();
+    expect(
+      screen.getByText(
+        'A GitHub project cannot hold a shared brain. Share it through a repo you made.',
       ),
     ).toBeInTheDocument();
   });

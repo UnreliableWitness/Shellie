@@ -130,6 +130,39 @@ describe('brainActivity', () => {
     ]);
   });
 
+  it('tells the ontology in words: proposed, accepted, tagged, dismissed, asked again, taken back; its record is housekeeping', async () => {
+    // In the app History showed none of them, though two batches had changed 21 pages.
+    await commit('Brain: ontology proposal', {
+      'brain/ontology-proposal.json': '{}',
+    });
+    await commit('Brain: ontology accepted', {
+      'ontology/acme.yaml': 'module: acme',
+    });
+    await commit('Brain: ontology record', { 'brain/ontology.json': '{}' });
+    await commit('Brain: ontology apply (15 pages)', {
+      'wiki/a.md': '---\ntitle: A\ntype: meeting\n---\n# A',
+    });
+    await commit('Brain: ontology apply (1 page)', {
+      'wiki/b.md': '---\ntitle: B\n---\n# B',
+    });
+    await commit('Brain: ontology taken back', { 'wiki/a.md': '# A' }, anna);
+    await commit('Brain: ontology asked again', {
+      'brain/ontology-proposal.json': '{"a":1}',
+    });
+    await commit('Brain: ontology dismissed', {
+      'brain/ontology-proposal.json': '{"b":1}',
+    });
+    expect((await lines()).slice(0, 7)).toEqual([
+      'You dismissed the ontology proposal',
+      'You asked for another ontology proposal',
+      'Anna took the ontology back [wiki/a.md]',
+      'You tagged 1 page against the ontology [+wiki/b.md]',
+      'You tagged 15 pages against the ontology [+wiki/a.md]',
+      'You accepted the ontology',
+      'You proposed an ontology for the brain',
+    ]);
+  });
+
   it('counts every commit of a local brain as this person', async () => {
     await commit('Brain: add source a.md', { 'sources/a.md': 'a' }, anna);
     expect((await lines(null))[0]).toBe('You added a.md');

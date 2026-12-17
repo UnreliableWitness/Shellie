@@ -1042,3 +1042,106 @@ describe('what the team view asks', () => {
     expect(query).toContain('[System.ChangedDate] >= ');
   });
 });
+
+describe('what a bot that keeps the wiki asks', () => {
+  const PAGES = `${ORG}/Shellie/_apis/wiki/wikis/w1/pages`;
+  it('a completed pull request carries the commit its merge left and the one it landed on', async () => {
+    server.route('GET', `${ORG}/Shellie/_apis/git/pullrequests/8`, {
+      body: {
+        pullRequestId: 8,
+        status: 'completed',
+        closedDate: '2026-12-16T10:00:00Z',
+        creationDate: '2026-12-15T10:00:00Z',
+        title: 'Retry',
+        sourceRefName: 'refs/heads/feature/retry',
+        targetRefName: 'refs/heads/main',
+        repository: { id: 'r1', name: 'api' },
+        lastMergeCommit: { commitId: 'a'.repeat(40) },
+        lastMergeTargetCommit: { commitId: 'b'.repeat(40) },
+      },
+    });
+    expect(await client.botPullRequest('Shellie', 8)).toMatchObject({
+      id: 8,
+      repo: 'api',
+      merged: { commit: 'a'.repeat(40), onto: 'b'.repeat(40) },
+    });
+    expect(await client.botPullRequest('Shellie', 99)).toBeNull();
+  });
+
+  it('a page comes with its text and ETag; a missing page is null', async () => {
+    server.route('GET', PAGES, (req) =>
+      req.path.includes('path=%2FUploads')
+        ? {
+            headers: { etag: '"abc"' },
+            body: {
+              path: '/Uploads',
+              content: '# Uploads\n',
+              remoteUrl: 'https://ado.example/wiki/Uploads',
+            },
+          }
+        : { status: 404, body: { message: 'WikiPageNotFoundException' } },
+    );
+    expect(await client.wikiPage('Shellie', 'w1', '/Uploads')).toEqual({
+      path: '/Uploads',
+      content: '# Uploads\n',
+      etag: '"abc"',
+      url: 'https://ado.example/wiki/Uploads',
+    });
+    expect(server.requests.at(-1)?.path).toContain('includeContent=true');
+    expect(await client.wikiPage('Shellie', 'w1', '/Nowhere')).toBeNull();
+  });
+
+  it('a save names the text it was made on, and says who in the page’s history', async () => {
+    let status = 200;
+    let message = '';
+    server.route('PUT', PAGES, () =>
+      status === 200
+        ? { body: { path: '/Uploads', remoteUrl: 'https://ado.example/w' } }
+        : { status, body: { message } },
+    );
+    const save = (etag: string | null) =>
+      client.saveWikiPage('Shellie', 'w1', '/Uploads', '# New\n', {
+        etag,
+        comment: 'Wiki keeper (Shellie bot) for pull request 8',
+      });
+    expect(await save('"abc"')).toEqual({
+      saved: true,
+      url: 'https://ado.example/w',
+    });
+    const req = server.requests.at(-1);
+    expect(req?.path).toContain('path=%2FUploads');
+    expect(req?.path).toContain(
+      `comment=${encodeURIComponent('Wiki keeper (Shellie bot) for pull request 8')}`,
+    );
+    expect(JSON.parse(req?.body ?? '')).toEqual({ content: '# New\n' });
+    // Someone saved the page meanwhile (412), or two saves landed at once (400): nothing was written.
+    status = 412;
+    message = 'WikiPageHasConflictsException';
+    expect(await save('"abc"')).toEqual({ saved: false });
+    status = 400;
+    expect(await save('"abc"')).toEqual({ saved: false });
+    // A new page where one already is.
+    status = 500;
+    message = "The page '/Uploads' already exists.";
+    expect(await save(null)).toEqual({ saved: false });
+    // Anything else is an error, as is a 400 on a new page.
+    message = 'Something broke';
+    await expect(save('"abc"')).rejects.toThrow(/500/);
+    status = 400;
+    await expect(save(null)).rejects.toThrow(/400/);
+  });
+
+  it('a token without the wiki scope is said in those words', async () => {
+    server.route('PUT', PAGES, { status: 403, body: {} });
+    server.route('GET', PAGES, { status: 401, body: {} });
+    await expect(
+      client.saveWikiPage('Shellie', 'w1', '/A', 'x', {
+        etag: null,
+        comment: 'c',
+      }),
+    ).rejects.toThrow('Wiki: Read & write');
+    await expect(client.wikiPage('Shellie', 'w1', '/A')).rejects.toThrow(
+      'needs Wiki: Read',
+    );
+  });
+});

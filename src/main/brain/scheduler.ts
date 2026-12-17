@@ -3,6 +3,7 @@ import {
   picturesReady,
   tidyReady,
   azureReady,
+  ontologyReady,
   writeReady,
   type Brain,
 } from '../../shared/brain';
@@ -34,6 +35,8 @@ function lastMonday(now: Date): Date {
  * A brain gets its Azure environments read when the last read on this computer is older than 24 h (a failed one: an
  * hour), from the second check on and only when nothing runs for it; the pass itself answers null, without asking
  * `az`, when the brain has no environments.
+ * A brain on templates v18 gets its ontology pass asked the same way when nothing runs for it (the pass itself decides
+ * whether a proposal is due or a back-fill is to be picked up again).
  * A shared brain gets none of this unless this machine is its keeper (`automatic`).
  * Checks at once and then every tick (default 15 min); returns the stop function.
  */
@@ -62,6 +65,10 @@ export function startBrainScheduler(d: {
   azurePass?: (id: string) => Promise<{ ok: boolean } | null>;
   /** Whether an Azure read of the brain runs (the button's or this one). */
   azurePassRunning?: (id: string) => boolean;
+  /** Queues the brain's ontology proposal or its next back-fill batch when one is due. Absent: no ontology passes. */
+  ontologyPass?: (id: string) => Promise<unknown>;
+  /** Whether an ontology job of the brain is queued, running or paused. */
+  ontologyPassRunning?: (id: string) => boolean;
   /** Whether this machine runs the brain's automatic work: a local brain, or a shared one it keeps. */
   automatic: (id: string) => boolean;
   now?: () => Date;
@@ -78,6 +85,7 @@ export function startBrainScheduler(d: {
   const readsPassing = new Set<string>();
   const tidying = new Set<string>();
   const azureReading = new Set<string>();
+  const ontologyPassing = new Set<string>();
   // brain id -> when its Azure read failed or was stopped this run (a stopped read is not kept on the record).
   const azureFailedAt = new Map<string, number>();
   // The picture pass converts originals again, and both passes read every page: they wait one tick, so they never weigh on the launch.
@@ -180,6 +188,20 @@ export function startBrainScheduler(d: {
           .tidyPass(b.id)
           .catch((e) => console.error('[brain] tidy pass failed', e))
           .finally(() => tidying.delete(b.id));
+      }
+      const ontology = d.ontologyPass;
+      if (
+        !launch &&
+        ontology &&
+        ontologyReady(b) &&
+        !d.running(b.id) &&
+        !ontologyPassing.has(b.id) &&
+        !d.ontologyPassRunning?.(b.id)
+      ) {
+        ontologyPassing.add(b.id);
+        void ontology(b.id)
+          .catch((e) => console.error('[brain] ontology pass failed', e))
+          .finally(() => ontologyPassing.delete(b.id));
       }
       const azure = d.azurePass;
       // An `at` that does not read counts as never read.

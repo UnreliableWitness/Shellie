@@ -12,8 +12,13 @@ export function useEstimateHours(
   workItemId: string | null,
   time: TaskTime | null,
   enabled = true,
+  project: string | null = null,
 ): number | null {
-  const item = useLiveWorkItem(enabled ? connectionId : null, workItemId);
+  const item = useLiveWorkItem(
+    enabled ? connectionId : null,
+    workItemId,
+    project,
+  );
   return (
     positive(item?.originalEstimate) ??
     positive(time?.estimate?.hours) ??

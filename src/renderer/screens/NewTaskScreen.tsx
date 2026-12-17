@@ -146,12 +146,16 @@ export function NewTaskScreen({
   const repo = repos.find((r) => r.id === repoId) ?? null;
   const connection = connectionOf(repoId);
   const connectionId = connection?.id ?? null;
+  // A GitHub issue must be picked, so the task knows its repository: no typed mode.
+  const github = connection?.provider === 'github';
   // A task without a repo has a name only, like Blank.
   const mode: Mode = noRepo
     ? 'blank'
     : rawMode === 'pick' && !connection
       ? 'typed'
-      : rawMode;
+      : rawMode === 'typed' && github
+        ? 'pick'
+        : rawMode;
 
   useEffect(() => {
     const repoChanged = lastRepo.current !== repoId;
@@ -423,7 +427,9 @@ export function NewTaskScreen({
     ...(connection && !noRepo
       ? [{ key: 'pick' as const, label: 'Work item' }]
       : []),
-    ...(noRepo ? [] : [{ key: 'typed' as const, label: 'Enter by hand' }]),
+    ...(noRepo || github
+      ? []
+      : [{ key: 'typed' as const, label: 'Enter by hand' }]),
     { key: 'blank', label: 'Blank' },
   ];
 
@@ -450,7 +456,13 @@ export function NewTaskScreen({
               key={connection.id}
               connectionId={connection.id}
               selectedId={picked?.id ?? null}
-              onPick={setPicked}
+              selectedProject={picked?.project ?? null}
+              onPick={(item, issueRepo) => {
+                setPicked(item);
+                // A GitHub issue starts in its own repository; the repo picker still allows another.
+                if (issueRepo && candidates.some((r) => r.id === issueRepo))
+                  setRepoId(issueRepo);
+              }}
             />
           ) : mode === 'typed' ? (
             <div className="form-stack">

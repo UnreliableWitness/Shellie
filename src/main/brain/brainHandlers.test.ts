@@ -47,6 +47,11 @@ import { SHARED_FACTS_MESSAGE } from './brainCommits';
 import { createBrainAzure, type BrainAzureDeps } from './azure/service';
 import type { AzureReadResult } from '../../shared/brainAzure';
 import { RunLog } from './runLog';
+import { onBrainGitIdle } from './gitMutex';
+import { NoopTelemetry } from '../telemetry/AppInsightsClient';
+import { trackHandlerFailures } from '../telemetry/helpers';
+import type { Handlers } from '../../shared/ipc';
+import { EMPTY_RECORD, readRecord } from './ontology/proposal';
 import type { CostRecord } from '../../shared/ledger';
 
 const NEW = {
@@ -185,8 +190,10 @@ describe('brain handlers', () => {
       },
       mirrorAuth: () => async () => ({}),
       tracker: () => ({
-        wikis: async () => [],
-        wikiPages: async () => pages,
+        wiki: {
+          wikis: async () => [],
+          wikiPages: async () => pages,
+        },
       }),
       connections: {
         get: () =>
@@ -238,6 +245,569 @@ describe('brain handlers', () => {
       { wiki: false, agent: 'claude' },
     ]);
     expect(remembered).toEqual(expect.arrayContaining(['Acme', v.path]));
+  });
+
+  it('offers no wiki import for a GitHub project, in words', async () => {
+    const asked: string[] = [];
+    h = createBrainHandlers({
+      ...deps,
+      tracker: () => {
+        asked.push('tracker');
+        return deps.tracker('c1');
+      },
+      connections: {
+        ...deps.connections,
+        get: () => ({
+          organizationUrl: 'https://github.com/acme',
+          project: 'Roadmap',
+          user: null,
+          provider: 'github',
+        }),
+      },
+    });
+    const only =
+      'A wiki can be read into a brain for Azure DevOps projects only.';
+    await expect(h['brain:wikis']('g1', 'Roadmap')).rejects.toThrow(only);
+    await expect(h['brain:wikiPages']('g1', 'Roadmap', 'w1')).rejects.toThrow(
+      only,
+    );
+    expect(asked).toEqual([]);
+  });
+
+  describe('brain:ontology:map', () => {
+    it('returns the map of a brain: its kinds, counts and no proposal yet', async () => {
+      const v = await h['brain:create'](NEW);
+      await fs.mkdir(path.join(v.path, 'wiki'), { recursive: true });
+      await fs.writeFile(
+        path.join(v.path, 'ontology', 'acme.yaml'),
+        'module: acme\nversion: 1\ntypes:\n  thing: { kind: page, description: A thing., file: thing-* }\n',
+      );
+      await fs.writeFile(
+        path.join(v.path, 'wiki', 'thing-a.md'),
+        '---\ntitle: A\n---\n\nBody\n',
+      );
+      const m = await h['brain:ontology:map'](v.id);
+      expect(m.kinds.find((k) => k.name === 'thing')).toMatchObject({
+        module: 'acme',
+        own: true,
+        count: 1,
+      });
+      expect(m.proposal).toBeNull();
+    });
+
+    it('returns an empty map for a brain without ontology/, and what loaded for a broken module', async () => {
+      const v = await h['brain:create'](NEW);
+      await fs.writeFile(
+        path.join(v.path, 'ontology', 'bad.yaml'),
+        'module: [',
+      );
+      const broken = await h['brain:ontology:map'](v.id);
+      expect(broken.kinds.length).toBeGreaterThan(0);
+      await fs.rm(path.join(v.path, 'ontology'), { recursive: true });
+      expect(await h['brain:ontology:map'](v.id)).toEqual({
+        kinds: [],
+        relations: [],
+        questions: [],
+        proposal: null,
+        proposalInvalid: null,
+        backfill: null,
+        canTakeBack: false,
+        proposeGaveUp: false,
+        proposedBefore: false,
+        keptHere: true,
+        keeper: null,
+      });
+    });
+  });
+
+  describe('the ontology as text', () => {
+    const TEXT =
+      'A widget is a page, in files named widget-*.\n  It must have an owner.';
+
+    it('reads, checks and saves the text, and asks for tagging', async () => {
+      const tagged: string[] = [];
+      h = createBrainHandlers({
+        ...deps,
+        ontology: {
+          queueBackfill: async () => {},
+          queueTagging: async (_id: string, which: string) => {
+            tagged.push(which);
+            return which === 'all' ? 0 : 2;
+          },
+        },
+      });
+      const v = await h['brain:create'](NEW);
+      await fs.mkdir(path.join(v.path, 'wiki'), { recursive: true });
+      await fs.writeFile(
+        path.join(v.path, 'wiki', 'widget-a.md'),
+        '---\ntitle: A\n---\n\nBody\n',
+      );
+      await git.run(v.path, ['add', '-A']);
+      await git.run(v.path, [
+        'commit',
+        '-q',
+        '-m',
+        'Brain: capture sources/a.md',
+      ]);
+
+      expect((await h['brain:ontology:text'](v.id)).own).toBe('');
+      const bad = await h['brain:ontology:check'](v.id, 'It is.', false);
+      expect('problems' in bad && bad.problems).toHaveLength(1);
+      const ok = await h['brain:ontology:check'](v.id, TEXT, false);
+      expect('map' in ok && ok.stopFitting).toBe(1);
+
+      await h['brain:ontology:save'](v.id, TEXT, false, 0);
+      expect((await git.run(v.path, ['log', '-1', '--format=%s'])).trim()).toBe(
+        'Brain: ontology edited',
+      );
+      expect((await h['brain:ontology:text'](v.id)).own).toBe(TEXT);
+      expect(events).toContainEqual([
+        'brain.ontology',
+        { action: 'edited', kinds: 1, relations: 0 },
+      ]);
+
+      await h['brain:ontology:tag'](v.id, 'unfit');
+      expect(tagged).toEqual(['unfit']);
+      expect(events).toContainEqual([
+        'brain.ontology',
+        { action: 'tagAsked', which: 'unfit' },
+      ]);
+      await expect(
+        h['brain:ontology:tag'](v.id, 'some' as 'all'),
+      ).rejects.toThrow();
+      // Nothing to tag is said, not passed over in silence, and not counted as asked.
+      const asked = events.length;
+      await expect(h['brain:ontology:tag'](v.id, 'all')).rejects.toThrow(
+        'There is nothing to tag',
+      );
+      expect(events).toHaveLength(asked);
+    });
+  });
+
+  describe('deciding on the ontology', () => {
+    const PROPOSAL = {
+      format: 1,
+      at: '2026-12-14T10:00:00Z',
+      pagesRead: 22,
+      questions: [],
+      candidates: [
+        {
+          name: 'vendor',
+          kind: 'page',
+          description: 'A vendor.',
+          count: 3,
+          pages: [],
+          examples: [],
+          sameAs: null,
+        },
+        {
+          name: 'meeting',
+          kind: 'page',
+          description: 'A meeting again.',
+          count: 1,
+          pages: [],
+          examples: [],
+          sameAs: null,
+        },
+      ],
+      relations: [],
+    };
+    let queued: string[];
+    const proposed = async () => {
+      const v = await h['brain:create'](NEW);
+      await fs.writeFile(
+        path.join(v.path, 'brain', 'ontology-proposal.json'),
+        JSON.stringify(PROPOSAL),
+      );
+      await git.run(v.path, ['add', '-A']);
+      await git.run(v.path, ['commit', '-q', '-m', 'Brain: ontology proposal']);
+      return v;
+    };
+    const subject = async (dir: string) =>
+      (await git.run(dir, ['log', '-1', '--format=%s'])).trim();
+    /** The waiting proposal's id, as the tab has it from the map. */
+    const idOf = async (id: string) =>
+      (await h['brain:ontology:map'](id)).proposal?.id ?? '';
+    beforeEach(() => {
+      queued = [];
+      h = createBrainHandlers({
+        ...deps,
+        ontology: {
+          queueBackfill: async (id) => {
+            queued.push(id);
+          },
+          queueTagging: async () => 0,
+        },
+      });
+    });
+
+    it('reading the map or the status starts no send of a shared brain (no git lock is taken)', async () => {
+      const v = await proposed();
+      // Accepted: the map reads which pages were added after the accept.
+      await h['brain:ontology:accept'](
+        v.id,
+        { vendor: 'keep' },
+        await idOf(v.id),
+      );
+      await new Promise((r) => setTimeout(r, 20));
+      const idle: string[] = [];
+      const stop = onBrainGitIdle((dir) => idle.push(dir));
+      try {
+        await h['brain:ontology:map'](v.id);
+        await h['brain:ontology:status'](v.id);
+        await new Promise((r) => setTimeout(r, 20));
+      } finally {
+        stop();
+      }
+      expect(idle).toEqual([]);
+    });
+
+    it('the map draws the waiting proposal, and one that cannot be read says why', async () => {
+      const v = await proposed();
+      const m = await h['brain:ontology:map'](v.id);
+      expect(m.proposal).toMatchObject({ at: PROPOSAL.at, pagesRead: 22 });
+      expect(m.proposal?.id).toMatch(/^[0-9a-f]{16}$/);
+      expect(m.kinds.find((k) => k.name === 'vendor')?.proposed).toBe(true);
+      expect(m.canTakeBack).toBe(false);
+      await fs.writeFile(
+        path.join(v.path, 'brain', 'ontology-proposal.json'),
+        '{ nope',
+      );
+      const bad = await h['brain:ontology:map'](v.id);
+      expect(bad.proposal).toBeNull();
+      expect(bad.proposalInvalid).toBe(
+        'The proposal Shellie wrote cannot be read. Propose again.',
+      );
+    });
+
+    it('accept writes the module, says what it left out, starts the back-fill and offers Take back', async () => {
+      const v = await proposed();
+      const r = await h['brain:ontology:accept'](
+        v.id,
+        { vendor: 'keep', meeting: 'keep' },
+        await idOf(v.id),
+      );
+      expect(r.skipped).toEqual([
+        { name: 'meeting', reason: 'A kind of that name is already there.' },
+      ]);
+      expect(await subject(v.path)).toBe('Brain: ontology accepted');
+      expect(queued).toEqual([v.id]);
+      expect(events).toContainEqual([
+        'brain.ontology',
+        { action: 'accepted', kept: 1, dropped: 1 },
+      ]);
+      const m = await h['brain:ontology:map'](v.id);
+      expect(m.canTakeBack).toBe(true);
+      expect(m.backfill).toMatchObject({ running: false, offered: 0 });
+      expect(m.kinds.find((k) => k.name === 'vendor')?.module).toBe('acme');
+
+      await h['brain:ontology:takeBack'](v.id);
+      expect(await subject(v.path)).toBe('Brain: ontology taken back');
+      expect(events).toContainEqual([
+        'brain.ontology',
+        { action: 'takenBack', pages: 0 },
+      ]);
+      expect((await h['brain:ontology:map'](v.id)).canTakeBack).toBe(false);
+      await expect(h['brain:ontology:takeBack'](v.id)).rejects.toThrow(
+        'There is no accepted ontology to take back.',
+      );
+    });
+
+    it('accept refuses a proposal other than the one decided on', async () => {
+      const v = await proposed();
+      await expect(
+        h['brain:ontology:accept'](
+          v.id,
+          { vendor: 'keep' },
+          '2026-12-13T08:00:00Z',
+        ),
+      ).rejects.toThrow(
+        'The proposal changed. Look at it again before you accept.',
+      );
+      expect(await subject(v.path)).toBe('Brain: ontology proposal');
+      expect(queued).toEqual([]);
+    });
+
+    it('status says what waits without the map: no proposal, a valid one, one that cannot be used, Take back', async () => {
+      const v = await h['brain:create'](NEW);
+      expect(await h['brain:ontology:status'](v.id)).toEqual({
+        proposalWaits: false,
+        proposalInvalid: null,
+        canTakeBack: false,
+        backfill: null,
+        proposeGaveUp: false,
+      });
+      await fs.writeFile(
+        path.join(v.path, 'brain', 'ontology-proposal.json'),
+        JSON.stringify(PROPOSAL),
+      );
+      await git.run(v.path, ['add', '-A']);
+      await git.run(v.path, ['commit', '-q', '-m', 'Brain: ontology proposal']);
+      expect(await h['brain:ontology:status'](v.id)).toMatchObject({
+        proposalWaits: true,
+        proposalInvalid: null,
+      });
+      await h['brain:ontology:accept'](
+        v.id,
+        { vendor: 'keep' },
+        await idOf(v.id),
+      );
+      expect(await h['brain:ontology:status'](v.id)).toEqual({
+        proposalWaits: false,
+        proposalInvalid: null,
+        canTakeBack: true,
+        backfill: { running: false, waitingUntil: null, unsure: [] },
+        proposeGaveUp: false,
+      });
+      await fs.writeFile(
+        path.join(v.path, 'brain', 'ontology-proposal.json'),
+        '{ nope',
+      );
+      expect(await h['brain:ontology:status'](v.id)).toMatchObject({
+        proposalWaits: false,
+        proposalInvalid:
+          'The proposal Shellie wrote cannot be read. Propose again.',
+      });
+    });
+
+    it('accept refuses nothing kept, and choices it cannot read', async () => {
+      const v = await proposed();
+      await expect(
+        h['brain:ontology:accept'](v.id, { vendor: 'drop' }, await idOf(v.id)),
+      ).rejects.toThrow('Keep at least one candidate Shellie can add.');
+      await expect(
+        h['brain:ontology:accept'](
+          v.id,
+          { vendor: 'maybe' } as unknown as Record<string, 'keep'>,
+          await idOf(v.id),
+        ),
+      ).rejects.toThrow('The choices could not be read.');
+      expect(queued).toEqual([]);
+    });
+
+    it('dismiss removes the proposal', async () => {
+      const v = await proposed();
+      await h['brain:ontology:dismiss'](v.id);
+      expect(await subject(v.path)).toBe('Brain: ontology dismissed');
+      expect(events).toContainEqual([
+        'brain.ontology',
+        { action: 'dismissed' },
+      ]);
+    });
+
+    it('proposeAgain leaves the waiting proposal in place and queues a proposal with the questions, even with the option off', async () => {
+      const v = await proposed();
+      await h['brain:update'](v.id, { options: { proposeOntology: false } });
+      const head = await subject(v.path);
+      await h['brain:ontology:proposeAgain'](v.id, [' Who owns it? ', '']);
+      // The new job writes its own over it; until then (or when it fails, is stopped or refused) it stays.
+      expect(await subject(v.path)).toBe(head);
+      expect(
+        JSON.parse(
+          await fs.readFile(
+            path.join(v.path, 'brain', 'ontology-proposal.json'),
+            'utf8',
+          ),
+        ),
+      ).toEqual(PROPOSAL);
+      expect(enqueued.at(-1)).toEqual([
+        v.id,
+        'ontology',
+        null,
+        { target: 'propose', input: '["Who owns it?"]', byHand: true },
+      ]);
+      await h['brain:ontology:proposeAgain'](v.id, []);
+      expect(enqueued.at(-1)?.[3]).toEqual({
+        target: 'propose',
+        byHand: true,
+      });
+    });
+
+    it('proposeAgain by a person clears the count of failed proposals, so Shellie proposes by itself again', async () => {
+      const v = await proposed();
+      await fs.writeFile(
+        path.join(v.path, 'brain', 'ontology.json'),
+        JSON.stringify({ ...EMPTY_RECORD, proposeFailures: 2 }),
+      );
+      await git.run(v.path, ['add', '-A']);
+      await git.run(v.path, ['commit', '-q', '-m', 'Brain: ontology record']);
+      expect((await h['brain:ontology:status'](v.id)).proposeGaveUp).toBe(true);
+      await h['brain:ontology:proposeAgain'](v.id, []);
+      expect((await readRecord(v.path)).proposeFailures).toBe(0);
+      expect((await h['brain:ontology:status'](v.id)).proposeGaveUp).toBe(
+        false,
+      );
+      expect((await git.run(v.path, ['status', '--porcelain'])).trim()).toBe(
+        '',
+      );
+    });
+
+    it('proposeAgain refuses unsafe questions, old skills, a busy ontology and a brain kept elsewhere', async () => {
+      const v = await proposed();
+      await expect(
+        h['brain:ontology:proposeAgain'](v.id, ['Who owns `x`?']),
+      ).rejects.toThrow('A question may not contain a backtick or an @.');
+      pending = [{ ...job(v.id, 'ontology', null), status: 'running' }];
+      await expect(h['brain:ontology:proposeAgain'](v.id, [])).rejects.toThrow(
+        'Shellie is working on the ontology; try again when that is done.',
+      );
+      await expect(h['brain:ontology:takeBack'](v.id)).rejects.toThrow(
+        'Shellie is working on the ontology',
+      );
+      await expect(
+        h['brain:ontology:accept'](v.id, { vendor: 'keep' }, await idOf(v.id)),
+      ).rejects.toThrow('Shellie is working on the ontology');
+      // A proposal being made would land on top of a dismissal.
+      await expect(h['brain:ontology:dismiss'](v.id)).rejects.toThrow(
+        'Shellie is working on the ontology',
+      );
+      pending = [];
+      await brains.patch(v.id, { templatesVersion: 17 });
+      await expect(h['brain:ontology:proposeAgain'](v.id, [])).rejects.toThrow(
+        'Update skills to propose an ontology',
+      );
+      await brains.patch(v.id, { templatesVersion: TEMPLATES_VERSION });
+      await writeOrigin(v.path, {
+        format: 1,
+        organizationUrl: 'https://dev.azure.com/org',
+        project: 'Default',
+        name: 'Acme',
+        keeper: { installId: 'someone-else', name: 'Dries' },
+        sharedAt: '2026-11-13T09:00:00.000Z',
+      });
+      await brains.patch(v.id, {
+        sharing: {
+          home: 'company',
+          remoteUrl: 'https://dev.azure.com/org/Default/_git/acme',
+          repositoryId: 'r',
+          homeOrganizationUrl: 'https://dev.azure.com/org',
+          homeProject: 'Default',
+          joinedAt: '2026-11-13T09:00:00.000Z',
+          lastPullAt: null,
+          lastPushAt: null,
+          status: 'ok',
+          heldFile: null,
+        },
+      });
+      await expect(h['brain:ontology:proposeAgain'](v.id, [])).rejects.toThrow(
+        "Dries's Shellie keeps this brain and proposes its ontology; ask there.",
+      );
+      expect(enqueued).toEqual([]);
+      // Any member may accept.
+      await h['brain:ontology:accept'](
+        v.id,
+        { vendor: 'keep' },
+        await idOf(v.id),
+      );
+      expect(queued).toEqual([v.id]);
+    });
+
+    it('a refused take back sends telemetry no page name; the person reads it whole', async () => {
+      const v = await proposed();
+      await h['brain:ontology:accept'](
+        v.id,
+        { vendor: 'keep' },
+        await idOf(v.id),
+      );
+      const page = path.join(v.path, 'wiki', 'steering-committee.md');
+      await fs.mkdir(path.dirname(page), { recursive: true });
+      await fs.writeFile(page, '---\ntitle: Steering committee\n---\n# S\n');
+      await git.run(v.path, ['add', '-A']);
+      await git.run(v.path, [
+        'commit',
+        '-q',
+        '-m',
+        'Brain: ontology apply (1 page)',
+      ]);
+      await fs.writeFile(page, '---\ntitle: Steering committee\n---\n# S2\n');
+      await git.run(v.path, ['commit', '-q', '-am', 'Edited by hand']);
+      const sent: unknown[] = [];
+      const wrapped = trackHandlerFailures(h as unknown as Handlers, {
+        ...NoopTelemetry,
+        exception: (e, props) =>
+          sent.push({
+            message: (e as Error).message,
+            stack: (e as Error).stack,
+            props,
+          }),
+        exceptionParts: (parts, props) => sent.push({ ...parts, props }),
+      });
+      await expect(wrapped['brain:ontology:takeBack'](v.id)).rejects.toThrow(
+        /These changed since the ontology was accepted: .*steering/i,
+      );
+      expect(sent).toHaveLength(1);
+      expect(JSON.stringify(sent)).not.toMatch(/steering/i);
+      expect(JSON.stringify(sent)).toContain('brain:ontology:takeBack');
+    });
+
+    it('continue starts the back-fill again', async () => {
+      const v = await h['brain:create'](NEW);
+      await h['brain:ontology:continue'](v.id);
+      expect(queued).toEqual([v.id]);
+    });
+
+    it('continue by hand ends the day’s wait after a failed batch before it queues the next', async () => {
+      const v = await h['brain:create'](NEW);
+      await fs.writeFile(
+        path.join(v.path, 'brain', 'ontology.json'),
+        JSON.stringify({
+          ...EMPTY_RECORD,
+          backfill: true,
+          failedAt: new Date().toISOString(),
+        }),
+      );
+      await git.run(v.path, ['add', '-A']);
+      await git.run(v.path, ['commit', '-q', '-m', 'Brain: ontology record']);
+      let waited: string | null = 'unread';
+      h = createBrainHandlers({
+        ...deps,
+        ontology: {
+          queueBackfill: async () => {
+            waited = (await readRecord(v.path)).failedAt;
+          },
+          queueTagging: async () => 0,
+        },
+      });
+      await h['brain:ontology:continue'](v.id);
+      expect(waited).toBeNull();
+      expect((await git.run(v.path, ['status', '--porcelain'])).trim()).toBe(
+        '',
+      );
+    });
+
+    it('the map says tagging while a batch is queued or running here, or between batches on the flag', async () => {
+      const v = await proposed();
+      await h['brain:ontology:accept'](
+        v.id,
+        { vendor: 'keep' },
+        await idOf(v.id),
+      );
+      const flag = async (backfill: boolean) =>
+        fs.writeFile(
+          path.join(v.path, 'brain', 'ontology.json'),
+          JSON.stringify({ ...(await readRecord(v.path)), backfill }),
+        );
+      // Between two batches: the next waits for the scheduler's next look.
+      await flag(true);
+      const m = await h['brain:ontology:map'](v.id);
+      expect(m.backfill).toMatchObject({ running: true });
+      expect(m.keptHere).toBe(true);
+      // Stopped: no flag, no batch here.
+      await flag(false);
+      expect((await h['brain:ontology:map'](v.id)).backfill?.running).toBe(
+        false,
+      );
+      pending = [
+        {
+          ...job(v.id, 'ontology', null),
+          status: 'queued',
+          target: 'apply',
+        },
+      ];
+      expect((await h['brain:ontology:map'](v.id)).backfill?.running).toBe(
+        true,
+      );
+    });
   });
 
   describe('Azure', () => {
@@ -1117,6 +1687,36 @@ describe('brain handlers', () => {
     expect(await h['brain:relevant'](v.id, 't9')).toEqual([
       'wiki/component-billing.md',
     ]);
+    // Nothing to count without the task's sessions; with them, what its agent read of this brain.
+    expect((await h['brain:taskUse'](v.id, 't9')).sessions).toBe(0);
+    const transcript = path.join(worktree, 'session.jsonl');
+    await fs.writeFile(
+      transcript,
+      JSON.stringify({
+        type: 'assistant',
+        message: {
+          content: [
+            {
+              type: 'tool_use',
+              id: 't1',
+              name: 'Read',
+              input: {
+                file_path: path.join(v.path, 'wiki', 'component-billing.md'),
+              },
+            },
+          ],
+        },
+      }),
+    );
+    const counting = createBrainHandlers({
+      ...deps,
+      claudeSessionFiles: (task) => (task.id === 't9' ? [transcript] : []),
+    });
+    expect(await counting['brain:taskUse'](v.id, 't9')).toMatchObject({
+      reads: 1,
+      files: ['wiki/component-billing.md'],
+      sessions: 1,
+    });
     await expect(
       h['brain:openSource'](v.id, 'wiki/account.md'),
     ).rejects.toThrow(/under sources/);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ConnectionSchema,
   ConnectionsFileSchema,
   SetupSummarySchema,
   StateSchema,
@@ -229,4 +230,18 @@ it('loads a summary saved before baseKnown existed as a known base', async () =>
       upstream: null,
     }).baseKnown,
   ).toBe(true);
+});
+
+it('drops writeTimeToAdo from a stored connection', () => {
+  const c = ConnectionSchema.parse({
+    id: 'c1',
+    name: 'Shellie',
+    organizationUrl: 'https://dev.azure.com/o',
+    project: 'Shellie',
+    user: null,
+    status: 'ok',
+    checkedAt: null,
+    writeTimeToAdo: true,
+  });
+  expect(c).not.toHaveProperty('writeTimeToAdo');
 });

@@ -68,6 +68,49 @@ export const COST_INFO = (
   </p>
 );
 
+export const PERSON_HOURS_INFO = (
+  <>
+    <p>
+      The time someone was active in the task in Shellie in the period: the
+      window in front, the task on screen, the computer not idle. Work on the
+      task outside Shellie is not in it.
+    </p>
+    <p>
+      Only known for tasks that still exist. A dash means not measured, which is
+      not zero.
+    </p>
+  </>
+);
+
+export const AGENT_HOURS_INFO = (
+  <>
+    <p>
+      The time the agents were working in the task&rsquo;s tabs: Claude Code,
+      Copilot CLI and OpenCode added together, so two agents working at once
+      count twice. OpenCode&rsquo;s part is an estimate.
+    </p>
+    <p>
+      Bots, dreams and the brain are not measured: they show a dash. The Summary
+      and Work items files have the hours per agent.
+    </p>
+  </>
+);
+
+export const TIME_INFO = (
+  <>
+    <p>
+      The hours of every task in the period and filters above: the time people
+      were active in their tasks in Shellie, and the time the agents were
+      working in them. The two are never added together.
+    </p>
+    <p>
+      With <b>Billable only</b> on, a task whose AI use is all marked not
+      billable is left out with its hours. Bots, dreams and the brain are not
+      measured.
+    </p>
+  </>
+);
+
 export const EXPORTS_INFO = (
   <>
     <p>
@@ -75,7 +118,7 @@ export const EXPORTS_INFO = (
     </p>
     <p>
       <b>Summary</b>: a line per task, bot and dream with its customer, project
-      and work item.
+      and work item, and a task&rsquo;s person hours and hours per agent.
     </p>
     <p>
       <b>Every request</b>: a line per request with its model, tokens, cost,

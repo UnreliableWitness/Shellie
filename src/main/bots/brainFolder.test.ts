@@ -1,0 +1,154 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { brainReading, placeBrain } from './brainFolder';
+import { toItemDetails } from '../trackers/azure/details';
+import { buildTexts } from './fix/prepare';
+import { pullRequestTexts } from './pr/prepare';
+import { workItemTexts } from './prepare';
+
+const CORE = `module: core
+version: 1
+types:
+  component: { kind: page, description: A component., file: component-* }
+relations:
+  about: { from: any, to: any }
+`;
+
+describe('placeBrain', () => {
+  let root: string;
+  let brainDir: string;
+  let dest: string;
+  beforeEach(async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'brain-folder-'));
+    brainDir = path.join(root, 'brain');
+    dest = path.join(root, 'dest');
+    await fs.mkdir(path.join(brainDir, 'wiki'), { recursive: true });
+    await fs.writeFile(path.join(brainDir, 'index.md'), '# Index\n');
+  });
+  afterEach(async () => {
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  const exists = (p: string) =>
+    fs.stat(p).then(
+      () => true,
+      () => false,
+    );
+
+  it('lays index, wiki, modules and the related list', async () => {
+    await fs.mkdir(path.join(brainDir, 'ontology'));
+    await fs.writeFile(path.join(brainDir, 'ontology', 'core.yaml'), CORE);
+    await fs.writeFile(
+      path.join(brainDir, 'wiki', 'component-billing.md'),
+      '---\ntitle: Billing\nsummary: Billing summary\n---\n\nBody\n',
+    );
+    const r = await placeBrain({
+      brainDir,
+      dest,
+      texts: ['Fix the billing export'],
+      prefix: 'brain/',
+    });
+    expect(r).toEqual({ ontology: true, related: true });
+    expect(await exists(path.join(dest, 'index.md'))).toBe(true);
+    expect(await exists(path.join(dest, 'wiki', 'component-billing.md'))).toBe(
+      true,
+    );
+    expect(await exists(path.join(dest, 'ontology', 'core.yaml'))).toBe(true);
+    const related = await fs.readFile(path.join(dest, 'related.md'), 'utf8');
+    expect(
+      related.startsWith('# The brain pages closest to this work\n\n'),
+    ).toBe(true);
+    expect(related).toContain('brain/wiki/component-billing.md');
+  });
+
+  it('writes nothing more when there are no modules and no matching page', async () => {
+    await fs.writeFile(
+      path.join(brainDir, 'wiki', 'other.md'),
+      '---\ntitle: Other\n---\n\nBody\n',
+    );
+    const r = await placeBrain({
+      brainDir,
+      dest,
+      texts: ['zebra giraffe'],
+      prefix: 'brain/',
+    });
+    expect(r).toEqual({ ontology: false, related: false });
+    expect(await exists(path.join(dest, 'index.md'))).toBe(true);
+    expect(await exists(path.join(dest, 'related.md'))).toBe(false);
+    expect(await exists(path.join(dest, 'ontology'))).toBe(false);
+  });
+});
+
+describe('brainReading', () => {
+  const base =
+    '- `brain/index.md` and `brain/wiki/`: what the team knows and decided.';
+  const start =
+    ' Start at `brain/related.md`: the pages closest to this work and what is connected to them. Then the index.';
+  const onto =
+    " The pages' front matter carries kinds and named connections; `brain/ontology/` says what each means.";
+  it('says what is there', () => {
+    expect(brainReading('brain/', { ontology: false, related: false })).toBe(
+      `${base} Start at the index.`,
+    );
+    expect(brainReading('brain/', { ontology: false, related: true })).toBe(
+      `${base}${start}`,
+    );
+    expect(brainReading('brain/', { ontology: true, related: false })).toBe(
+      `${base} Start at the index.${onto}`,
+    );
+    expect(brainReading('brain/', { ontology: true, related: true })).toBe(
+      `${base}${start}${onto}`,
+    );
+  });
+  it('fits the CI fixer: its own prefix, no index sentence', () => {
+    const p = '.shellie-build/brain/';
+    const b = `- \`${p}index.md\` and \`${p}wiki/\`: what the team knows and decided.`;
+    expect(brainReading(p, { ontology: false, related: false }, false)).toBe(b);
+    expect(brainReading(p, { ontology: false, related: true }, false)).toBe(
+      `${b} Start at \`${p}related.md\`: the pages closest to this work and what is connected to them.`,
+    );
+  });
+});
+
+describe('what describes the work to the list of pages', () => {
+  const details = (title: string, description = '') =>
+    toItemDetails({
+      fields: { 'System.Title': title, 'System.Description': description },
+      url: null,
+      links: [],
+      comments: [],
+    });
+
+  it('a work item: its title and its section, without the run folder heading', () => {
+    const texts = workItemTexts(details('Export stops', 'At midnight.'));
+    expect(texts[0]).toBe('Export stops');
+    expect(texts[1]).toContain('At midnight.');
+    expect(texts.join('\n')).not.toMatch(/^# Work item/m);
+  });
+
+  it('a pull request: title, description and the linked items’ titles, none of the file’s own words', () => {
+    const texts = pullRequestTexts(
+      { title: 'Retry uploads', description: 'Three tries.' },
+      [{ details: details('Uploads fail sometimes') }],
+    );
+    expect(texts).toEqual([
+      'Retry uploads',
+      'Three tries.',
+      'Uploads fail sometimes',
+    ]);
+    expect(pullRequestTexts({ title: 'T', description: '' }, [])).toEqual([
+      'T',
+      '',
+    ]);
+  });
+
+  it('a failed build: the pipeline, the failed steps and their issues', () => {
+    expect(
+      buildTexts({ pipeline: 'web-ci' }, [
+        { name: 'Run tests', issues: ['Upload retries 2, not 3'], lines: [] },
+        { name: 'Lint', issues: [], lines: ['x'] },
+      ]),
+    ).toEqual(['web-ci', 'Run tests', 'Upload retries 2, not 3', 'Lint']);
+  });
+});

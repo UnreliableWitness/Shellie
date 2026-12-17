@@ -77,7 +77,14 @@ beforeEach(() =>
   useStore.setState({
     repos: [repo],
     tasks: [],
-    connections: [{ id: 'c1', name: 'uw', project: 'Shellie' } as never],
+    connections: [
+      {
+        id: 'c1',
+        name: 'uw',
+        project: 'Shellie',
+        provider: 'azure-devops',
+      } as never,
+    ],
     screen: { kind: 'home' },
   }),
 );

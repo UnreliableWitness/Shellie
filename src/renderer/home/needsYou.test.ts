@@ -18,7 +18,10 @@ describe('needsYou', () => {
 
   it('says each kind of thing in words, with one way to deal with it', () => {
     const rows = needsYou({
-      refused: [{ id: 'c1', name: 'acme', project: 'Shop' }],
+      refused: [
+        { id: 'c1', name: 'acme', project: 'Shop' },
+        { id: 'g1', name: 'globex', project: 'Roadmap', github: true },
+      ],
       captureOff:
         'AI usage capture is off: port 4319 is taken by another program.',
       tasks: [
@@ -56,6 +59,12 @@ describe('needsYou', () => {
         'Azure DevOps refused the token for acme/Shop',
         'Update the token',
         { kind: 'settings', connectionId: 'c1' },
+      ],
+      [
+        'shellie',
+        'GitHub refused the token for globex/Roadmap',
+        'Update the token',
+        { kind: 'settings', connectionId: 'g1' },
       ],
       [
         'shellie',

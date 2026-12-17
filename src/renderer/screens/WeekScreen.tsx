@@ -444,9 +444,9 @@ function TimesheetView({ week }: { week: WeekTime }) {
       </div>
       <p className="muted week-note">
         Measured is what Shellie saw this week (you, and agents alone, overlap
-        once). Booked is what was written to the work item at Finish: a task's
-        whole time, counted in the week it was finished. Hours in quarters; the
-        totals add the rounded hours.
+        once). Booked is the time you chose at Finish: a task's whole time,
+        counted in the week it was finished. Hours in quarters; the totals add
+        the rounded hours.
       </p>
     </div>
   );

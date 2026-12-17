@@ -4,6 +4,7 @@ import type { Connection } from '../../shared/types';
 import type { RepoFacts, RepoInspection } from '../../shared/repoInspection';
 import { pathExists, readJson } from '../fsRetry';
 import { matchConnection, parseAzureReposRemote } from './azureRepos';
+import { parseGithubRemote } from '../trackers/github/remote';
 import type { GitClient } from './GitClient';
 import { configFileFor, DEFAULT_BRANCH_TEMPLATE } from './ShellieConfig';
 
@@ -121,17 +122,26 @@ export async function inspectRepo(
   if (url) {
     const azure = parseAzureReposRemote(url);
     const connection = azure ? matchConnection(url, deps.connections) : null;
-    const github =
-      /^(?:https?:\/\/(?:[^@/]+@)?|ssh:\/\/git@|git@)github\.com[:/]/i;
+    const gh = azure ? null : parseGithubRemote(url);
+    const owners = gh
+      ? deps.connections.filter(
+          (c) =>
+            c.provider === 'github' &&
+            c.github?.owner.toLowerCase() === gh.owner.toLowerCase(),
+        )
+      : [];
     remote = {
       url,
-      provider: azure
-        ? 'azure-devops'
-        : github.test(url.trim())
-          ? 'github'
-          : 'other',
-      connectionId: connection?.id ?? null,
+      provider: azure ? 'azure-devops' : gh ? 'github' : 'other',
+      connectionId: gh
+        ? owners.length === 1
+          ? owners[0].id
+          : null
+        : (connection?.id ?? null),
       project: connection?.project ?? null,
+      ...(gh
+        ? { candidates: owners.length > 1 ? owners.map((c) => c.id) : [] }
+        : {}),
     };
   }
 

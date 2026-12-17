@@ -29,7 +29,7 @@ describe('templates v4', () => {
     const schema = content('SCHEMA.md');
     expect(schema).toContain('`confidence`');
     expect(schema).toContain('Only a person writes it');
-    expect(schema).toContain('`lesson-*`');
+    expect(content('ontology/core.yaml')).toContain('file: lesson-*');
     expect(content('.claude/skills/capture/SKILL.md')).toContain(
       'never touch `verified`',
     );
@@ -186,7 +186,7 @@ describe('brain scaffold', () => {
   it('keeps each skill short, describes when to use it and ignores lock and mirror', () => {
     const files = templateFiles('Acme');
     const skills = files.filter((f) => f.path.endsWith('SKILL.md'));
-    expect(skills).toHaveLength(11);
+    expect(skills).toHaveLength(12);
     for (const s of skills) {
       expect(s.content.trimEnd().split('\n').length).toBeLessThanOrEqual(40);
       expect(s.content).toMatch(

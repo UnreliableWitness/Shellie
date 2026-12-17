@@ -10,6 +10,16 @@ import {
 } from '../../shared/costReport';
 import { readyBot } from '../../shared/bots';
 import { csvField } from '../../shared/csv';
+import { AGENT_TOOLS, type PeriodTime } from '../../shared/time';
+import {
+  addTime,
+  countedTasks,
+  noTime,
+  noUse,
+  seeUse,
+  worked,
+} from './taskTime';
+import type { WorkItemTask } from './workItemsCsv';
 
 /**
  * Names the report shows for task, brain, bot and dream ids (a bot not named here shows its ready-made name or its
@@ -217,6 +227,7 @@ const acc = (key: string, label: string): Acc => ({
   requests: 0,
   costEur: 0,
   unpriced: 0,
+  time: null,
   children: [],
   taskSet: new Set(),
   byKey: new Map(),
@@ -235,6 +246,7 @@ function finish(a: Acc): CostReportRow {
     requests: a.requests,
     costEur: round2(a.costEur),
     unpriced: a.unpriced,
+    time: a.time,
     children,
     ...(a.path ? { path: a.path } : {}),
   };
@@ -250,11 +262,17 @@ export const taken = (records: Iterable<CostRecord>, q: CostReportQuery) =>
  * The invoicing report: the period's records grouped from `groupBy` down to the task (customer → project → work
  * item → task), ranked by cost; totals with the billable and own work apart, what has no price, and the cost of
  * records not linked to a customer.
+ *
+ * `tasks` are the tasks that still exist with their time in the period (`workItemTasks`): each row carries the time
+ * of the tasks in it, never merged with cost or with each other's kind. A task that worked in the period without
+ * an AI request gets a row at 0, so the hours add up to the Work items file's; the tasks counted are the same
+ * (`countedTasks`).
  */
 export function costReport(
   records: Iterable<CostRecord>,
   q: CostReportQuery,
   names: ReportNames,
+  tasks: WorkItemTask[] = [],
 ): CostReport {
   const top = new Map<string, Acc>();
   const levels = LEVELS.slice(LEVELS.indexOf(q.groupBy));
@@ -272,8 +290,10 @@ export function costReport(
     CostKind,
     { costEur: number; requests: number; ids: Set<string> }
   >();
+  const use = noUse();
   for (const r of records) {
     if (r.at < q.from || r.at >= q.to) continue;
+    seeUse(use, r);
     if (r.billable) billableEur += r.costEur ?? 0;
     else ownWorkEur += r.costEur ?? 0;
     if (q.billableOnly && !r.billable) continue;
@@ -323,6 +343,45 @@ export function costReport(
       map = node.byKey;
     }
   }
+  let time: PeriodTime | null = null;
+  for (const t of countedTasks(use, q, tasks)) {
+    const path = pathOf({
+      ...taskPlace(t),
+      row: { key: t.taskId, label: names.tasks[t.taskId] ?? 'A task' },
+    });
+    // A task that did nothing in the period and has no request in it is not in the report.
+    if (!worked(t.time)) {
+      let at: Acc | undefined;
+      let map = top;
+      for (const level of levels) {
+        at = map.get(path[level].key);
+        if (!at) break;
+        map = at.byKey;
+      }
+      if (!at) continue;
+    }
+    addTime((time ??= noTime()), t.time);
+    let map = top;
+    for (const level of levels) {
+      const { key, label } = path[level];
+      let node = map.get(key);
+      if (!node) {
+        node = acc(key, label);
+        map.set(key, node);
+      }
+      node.taskSet.add(t.taskId);
+      addTime((node.time ??= noTime()), t.time);
+      if (level === 'task')
+        node.path ??= {
+          customer: path.customer.label,
+          project: path.project.label,
+          workItem: path.workItem.label,
+          task: path.task.label,
+          kind: 'person',
+        };
+      map = node.byKey;
+    }
+  }
   return {
     query: q,
     totals: {
@@ -347,6 +406,7 @@ export function costReport(
       notLinkedEur: round2(notLinkedEur),
       notLinkedRequests,
       notLinkedUnpriced,
+      time,
     },
     rows: [...top.values()]
       .map(finish)
@@ -357,7 +417,26 @@ export function costReport(
 export const line = (vs: (string | number | null)[]) =>
   vs.map(csvField).join(',');
 
-/** The summary CSV: a line per task (the report's leaves) with its customer, project and work item. */
+/** A line's hour cells in the CSV files: the person's and each agent's, never added; empty when not measured. */
+export const hourCells = (t: PeriodTime | null): string[] =>
+  t
+    ? [t.activeSeconds, ...AGENT_TOOLS.map((tool) => t.agentSeconds[tool])].map(
+        (s) => (s / 3600).toFixed(2),
+      )
+    : AGENT_TOOLS.map(() => '').concat('');
+
+/** The hour cells' column names, in `AGENT_TOOLS` order. */
+export const HOUR_COLUMNS = [
+  'person hours',
+  'Claude Code hours',
+  'Copilot CLI hours',
+  'OpenCode est. hours',
+];
+
+/**
+ * The summary CSV: a line per task (the report's leaves) with its customer, project and work item, and at the end
+ * its person and agent hours.
+ */
 export function reportCsv(rep: CostReport): string {
   const out = [
     line([
@@ -369,6 +448,7 @@ export function reportCsv(rep: CostReport): string {
       'cost EUR',
       'not priced',
       'kind',
+      ...HOUR_COLUMNS,
     ]),
   ];
   const walk = (row: CostReportRow) => {
@@ -383,6 +463,7 @@ export function reportCsv(rep: CostReport): string {
           row.costEur.toFixed(2),
           row.unpriced,
           row.path.kind,
+          ...hourCells(row.time),
         ]),
       );
     for (const c of row.children) walk(c);
@@ -400,6 +481,7 @@ export function reportCsv(rep: CostReport): string {
       t.notLinkedEur.toFixed(2),
       t.notLinkedUnpriced,
       '',
+      ...hourCells(null),
     ]),
   );
   out.push(
@@ -412,6 +494,7 @@ export function reportCsv(rep: CostReport): string {
       t.costEur.toFixed(2),
       t.unpriced.requests,
       '',
+      ...hourCells(t.time),
     ]),
   );
   return out.join('\n');

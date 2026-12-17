@@ -132,8 +132,23 @@ export function timedFetch(
 }
 
 /**
+ * An error whose message names what never leaves the machine (pages, kinds, a module file, a colleague): the person is
+ * shown `message`, telemetry gets `publicMessage`, a fixed sentence, in the message and in the stack.
+ */
+export class PrivateMessageError extends Error {
+  constructor(
+    message: string,
+    readonly publicMessage: string,
+    options?: { cause?: unknown },
+  ) {
+    super(message, options);
+  }
+}
+
+/**
  * Times every IPC call into `stats` under its channel (metric `ipc.ms`), and records a rejected one as an
- * exception tagged with its channel (never its arguments), then rethrows.
+ * exception tagged with its channel (never its arguments), then rethrows. A `PrivateMessageError` is recorded with its
+ * public sentence only.
  */
 export function trackHandlerFailures(
   handlers: Handlers,
@@ -153,6 +168,17 @@ export function trackHandlerFailures(
         return result;
       } catch (e) {
         stats.record('ipc.ms', channel, performance.now() - t0, 'failed');
+        if (e instanceof PrivateMessageError) {
+          telemetry.exceptionParts(
+            {
+              errorType: e.name,
+              message: e.publicMessage,
+              stack: e.stack?.split(e.message).join(e.publicMessage),
+            },
+            { source: 'ipc', channel },
+          );
+          throw e;
+        }
         telemetry.exception(
           e,
           e instanceof TokenUnavailableError && e.reason
@@ -199,20 +225,33 @@ export function changedKeys<T extends object>(before: T, after: T): string[] {
 
 /** Every value that could identify a customer, a repo or a person, for `scrub`. */
 export function sensitiveValues(src: {
-  repos: { name: string; path: string }[];
+  repos: {
+    name: string;
+    path: string;
+    id?: string;
+    connectionId?: string | null;
+  }[];
   tasks: {
     name: string;
     branch: string;
     slug: string;
     worktreePath: string;
-    workItem: { title: string } | null;
+    /** `project` is the item's repository on GitHub. */
+    workItem: { title: string; project?: string | null } | null;
     pullRequest?: { project: string; repo: string } | null;
+    /** The task's own connection, else its home repo's: tells a GitHub task. */
+    repoId?: string | null;
+    connectionId?: string | null;
   }[];
   connections: {
+    id?: string;
+    provider?: string;
     name: string;
     organizationUrl: string;
     project: string;
     user: string | null;
+    /** A GitHub connection's owner and board: the owner as typed, the board's title. */
+    github?: { owner: string; board: { title: string } | null };
   }[];
   /** Brains: their names and folders can name a customer. */
   brains?: { name: string; path: string }[];
@@ -223,9 +262,22 @@ export function sensitiveValues(src: {
   const out: string[] = [];
   for (const r of src.repos) out.push(r.name, r.path);
   for (const b of src.brains ?? []) out.push(b.name, b.path);
+  const github = new Set(
+    src.connections.flatMap((c) =>
+      c.provider === 'github' && c.id ? [c.id] : [],
+    ),
+  );
+  const repoConnection = new Map(
+    src.repos.map((r) => [r.id, r.connectionId ?? null]),
+  );
   for (const t of src.tasks) {
     out.push(t.name, t.branch, t.slug, t.worktreePath);
     if (t.workItem) out.push(t.workItem.title);
+    // A GitHub issue's repository may be one that is not added to Shellie.
+    const conn =
+      t.connectionId ?? (t.repoId ? repoConnection.get(t.repoId) : null);
+    if (t.workItem?.project && conn && github.has(conn))
+      out.push(t.workItem.project);
     if (t.pullRequest) out.push(t.pullRequest.project, t.pullRequest.repo);
   }
   for (const c of src.connections) {
@@ -233,6 +285,7 @@ export function sensitiveValues(src: {
     const org = c.organizationUrl.replace(/\/+$/, '').split('/').pop();
     if (org) out.push(org);
     if (c.user) out.push(c.user);
+    if (c.github) out.push(c.github.owner, c.github.board?.title ?? '');
   }
   if (src.username) out.push(src.username);
   out.push(...(src.extra ?? []));

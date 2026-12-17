@@ -4,6 +4,7 @@ import { isPrKey } from '../../shared/botPr';
 import {
   blocksOf,
   botAgentOf,
+  botsAvailable,
   botsOf,
   botsPlace,
   claudeModelOf,
@@ -16,11 +17,7 @@ import type { OpenCodeReader } from '../budget/openCode';
 import type { OpencodeModelList } from '../dreams/models';
 import type { BotRuns } from '../ledger/attribute';
 import type { Platform } from '../platform/Platform';
-import {
-  parseAzureReposRemote,
-  prWebUrl,
-  targetBranch,
-} from '../services/azureRepos';
+import { parseAzureReposRemote, targetBranch } from '../services/azureRepos';
 import type { GitClient } from '../services/GitClient';
 import type { runWithInput } from '../services/prSummary';
 import type { Tracker } from '../trackers/Tracker';
@@ -47,6 +44,13 @@ import { noteRun, readKeeper } from './keeper/store';
 import { listBots } from './pages';
 import { readTeamPause } from './teamPause';
 import { lookPrs, postPrTry, prItem, tryPr, type PrDeps } from './pr/pr';
+import {
+  lookMerged,
+  mergedItem,
+  postMergedTry,
+  tryMerged,
+  type MergedDeps,
+} from './merged/merged';
 import { preparePr } from './pr/prepare';
 import { discardFix, openFix, pushFix, type Acted } from './fix/act';
 import { fixItem, lookBuilds, tryFix, type FixDeps } from './fix/fix';
@@ -84,12 +88,17 @@ export function botRunsFor(store: BotStore, userData: string): BotRuns {
             bot: run.botId,
             // A run on a pull request or a failed build is about no work item: its cost carries the title only.
             itemId:
-              run.pr || run.fix || isPrKey(run.itemId) || isBuildKey(run.itemId)
+              run.pr ||
+              run.fix ||
+              run.wiki ||
+              isPrKey(run.itemId) ||
+              isBuildKey(run.itemId)
                 ? null
                 : run.itemId,
-            itemTitle: run.pr
-              ? `Pull request ${run.pr.id}: ${run.itemTitle}`
-              : run.itemTitle,
+            itemTitle:
+              (run.pr ?? run.wiki?.pr)
+                ? `Pull request ${(run.pr ?? run.wiki?.pr)?.id}: ${run.itemTitle}`
+                : run.itemTitle,
           }
         : null;
     },
@@ -288,8 +297,7 @@ export async function startBots(d: StartBotsDeps): Promise<
       // What the run reported itself (Claude Code does, when it ends); else OpenCode's database, by the minutes.
       usage: (since, until) =>
         reportedUse ?? limit.between(project, since, until),
-      workItemUrl: (id) =>
-        `${conn.organizationUrl}/${encodeURIComponent(conn.project)}/_workitems/edit/${id}`,
+      workItemUrl: (id) => t.items.link({ place: conn.project, id }),
       wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       random: Math.random,
       now: Date.now,
@@ -437,6 +445,30 @@ export async function startBots(d: StartBotsDeps): Promise<
     };
   };
 
+  /** A wiki bot's run: the pull request's folder as what landed, in a folder of its own, and the mark as its lock. */
+  const mergedDeps = (project: string): MergedDeps => {
+    const base = triageDeps(project);
+    const conn = connection(project);
+    const t = tracker(project);
+    if (!conn || !t)
+      throw new Error('The Azure DevOps connection is not there');
+    return {
+      ...base,
+      tracker: t,
+      clone: cloneOf(project),
+      prepare: (o) =>
+        preparePr(
+          { git: d.git },
+          {
+            root: path.join(botsDirOf(d.userData), project, 'merged'),
+            brainDir: d.brainOf(project)?.dir ?? null,
+            ...o,
+          },
+        ),
+      person: conn.user ?? 'Shellie',
+    };
+  };
+
   const scheduler = startBotScheduler({
     settings: () => d.settings.get().bots,
     noteSince: async (project, since) => {
@@ -463,7 +495,8 @@ export async function startBots(d: StartBotsDeps): Promise<
     store: d.store,
     project: (project) => {
       const conn = connection(project);
-      return conn
+      // A GitHub project has no bots yet: the scheduler sees it as off and never looks.
+      return conn && botsAvailable(conn)
         ? {
             adoProject: conn.project,
             brainDir: d.brainOf(project)?.dir ?? null,
@@ -498,6 +531,9 @@ export async function startBots(d: StartBotsDeps): Promise<
     pr: (job) => prItem(prDeps(job.project), job),
     tryPr: (job) => tryPr(prDeps(job.project), job),
     prLook: (o) => lookPrs(prDeps(o.project), o),
+    merged: (job) => mergedItem(mergedDeps(job.project), job),
+    tryMerged: (job) => tryMerged(mergedDeps(job.project), job),
+    mergedLook: (o) => lookMerged(mergedDeps(o.project), o),
     fix: (job) => fixItem(fixDeps(job.project), job),
     tryFix: (job) => tryFix(fixDeps(job.project), job),
     fixLook: (o) => lookBuilds(fixDeps(o.project), o),
@@ -543,8 +579,6 @@ export async function startBots(d: StartBotsDeps): Promise<
         tracker: t,
         store: d.store,
         clone: cloneOf(project),
-        prUrl: (repo: string, id: number) =>
-          prWebUrl(conn.organizationUrl, conn.project, repo, id),
       };
       const about = { project, adoProject: conn.project, runId };
       return what === 'push'
@@ -574,6 +608,11 @@ export async function startBots(d: StartBotsDeps): Promise<
               ok: false as const,
               reason: 'That bot is not in the brain',
             };
+          if (run.wiki !== undefined)
+            return postMergedTry(mergedDeps(project), {
+              ...about,
+              bot: page.bot,
+            });
           return onPr
             ? postPrTry(prDeps(project), { ...about, bot: page.bot })
             : postCustomTry(customDeps(project), {

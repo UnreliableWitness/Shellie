@@ -24,7 +24,6 @@ const conn: Connection = {
     assignToMe: true,
     stateOverrides: {},
   },
-  writeTimeToAdo: false,
 };
 
 const wiki: AdoWiki = {
@@ -148,6 +147,24 @@ describe('BrainsForConnection', () => {
     await waitFor(() => expect(screen.getByLabelText('Wiki')).toBeEnabled());
   });
 
+  it('offers no wiki for a GitHub project, and says why', async () => {
+    const gh: Connection = {
+      ...conn,
+      organizationUrl: 'https://github.com/acme',
+      provider: 'github',
+    };
+    useStore.setState({ connections: [gh] });
+    const { calls } = installFakeApi({ 'brain:wikis': () => [wiki] });
+    render(<BrainsForConnection connection={gh} />);
+    expect(
+      await screen.findByText(
+        'A wiki can be read into a brain for Azure DevOps projects only.',
+      ),
+    ).toBeVisible();
+    expect(screen.queryByLabelText('Wiki')).toBeNull();
+    expect(calls.some((c) => c.channel === 'brain:wikis')).toBe(false);
+  });
+
   it('picks a folder and shows a wikis error', async () => {
     const { calls } = installFakeApi({
       'brain:wikis': () => {
@@ -200,6 +217,25 @@ describe('BrainsForConnection', () => {
         calls.filter((c) => c.channel === 'brain:update')[1]?.args,
       ).toEqual(['b1', { options: { model: 'opus' } }]),
     );
+  });
+
+  it('the card no longer shows the Azure section and links to the Sources page', async () => {
+    const { calls } = installFakeApi({
+      'brain:list': () => [{ ...brain, templatesVersion: 99 } as BrainView],
+    });
+    render(<BrainsForConnection connection={conn} />);
+    expect(
+      await screen.findByText("Azure is on this brain's Sources page."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Azure' })).toBeNull();
+    expect(calls.map((c) => c.channel)).not.toContain('brain:azure:status');
+    await userEvent.click(screen.getByRole('button', { name: 'Open Sources' }));
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain',
+      brainId: 'b1',
+      focus: 'sources',
+      source: 'azure',
+    });
   });
 
   it('updates skills from the template diff', async () => {

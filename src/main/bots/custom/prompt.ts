@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { BotBlocks } from '../../../shared/bots';
 import { CUSTOM_LIMITS } from '../../../shared/botCustom';
+import { brainReading, NO_BRAIN_FILES, type BrainFiles } from '../brainFolder';
 
 /**
  * What a custom bot's agent is told. The team's job text is the middle; the rules around it are Shellie's, and what
@@ -17,6 +18,8 @@ export function customPrompt(o: {
   repos: string[];
   /** The pull requests whose file is there. */
   prs: number[];
+  /** What of the brain is there beyond `index.md` and `wiki/`. */
+  brain?: BrainFiles;
 }): string {
   const { reads, writes, tags } = o.blocks;
   const closed = o.blocks.starts === 'closed-work-item';
@@ -25,9 +28,7 @@ export function customPrompt(o: {
   const can = [
     `- \`item.md\`: the work item${closed ? ', now closed' : ''}, with its comments.`,
     ...(reads.includes('brain')
-      ? [
-          '- `brain/index.md` and `brain/wiki/`: what the team knows and decided. Start at the index.',
-        ]
+      ? [brainReading('brain/', o.brain ?? NO_BRAIN_FILES)]
       : []),
     ...(reads.includes('repos') && o.repos.length > 0
       ? [

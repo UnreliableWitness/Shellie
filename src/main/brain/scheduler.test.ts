@@ -525,6 +525,75 @@ describe('the one-time picture pass', () => {
     stop();
   });
 
+  it('asks the ontology pass from the second check on, once per brain per tick, only live v18 brains this computer runs, none in flight', async () => {
+    const ontologyPass = vi.fn(async (_id: string) => undefined);
+    // The pass itself reads the option: it gates the proposal, not a back-fill.
+    const off = { proposeOntology: false } as Brain['options'];
+    const stop = startBrainScheduler({
+      brains: () => [
+        brain({ id: 'on', templatesVersion: 18 }),
+        brain({ id: 'off', templatesVersion: 18, options: off }),
+        brain({ id: 'v17', templatesVersion: 17 }),
+        brain({ id: 'archived', templatesVersion: 18, archived: true }),
+        brain({ id: 'queued', templatesVersion: 18 }),
+        brain({ id: 'busy', templatesVersion: 18 }),
+        brain({ id: 'member', templatesVersion: 18 }),
+      ],
+      refresh: vi.fn(async () => undefined),
+      digest: vi.fn(),
+      running: (id) => id === 'busy',
+      picturePass: async () => undefined,
+      passRunning: () => false,
+      bookPass: async () => undefined,
+      bookPassRunning: () => false,
+      readsPass: async () => undefined,
+      readsPassRunning: () => false,
+      tidyPass: async () => undefined,
+      tidyPassRunning: () => false,
+      ontologyPass,
+      ontologyPassRunning: (id) => id === 'queued',
+      automatic: (id) => id !== 'member',
+      tick: 1000,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ontologyPass).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(ontologyPass.mock.calls.map((c) => c[0])).toEqual(['on', 'off']);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(ontologyPass).toHaveBeenCalledTimes(4);
+    stop();
+  });
+
+  it('does not ask the ontology pass again while one is in flight', async () => {
+    let settle = () => {};
+    const ontologyPass = vi.fn(() => new Promise<void>((r) => (settle = r)));
+    const stop = startBrainScheduler({
+      brains: () => [brain({ id: 'on', templatesVersion: 18 })],
+      refresh: vi.fn(async () => undefined),
+      digest: vi.fn(),
+      running: () => false,
+      picturePass: async () => undefined,
+      passRunning: () => false,
+      bookPass: async () => undefined,
+      bookPassRunning: () => false,
+      readsPass: async () => undefined,
+      readsPassRunning: () => false,
+      tidyPass: async () => undefined,
+      tidyPassRunning: () => false,
+      ontologyPass,
+      ontologyPassRunning: () => false,
+      automatic: () => true,
+      tick: 1000,
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(ontologyPass).toHaveBeenCalledTimes(1);
+    settle();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(ontologyPass).toHaveBeenCalledTimes(2);
+    stop();
+  });
+
   it('reads Azure from the second check on: a day after the last read, an hour after a failed one, only brains this computer runs, none in flight', async () => {
     let now = new Date(2026, 11, 12, 9, 0);
     const hoursAgo = (h: number) =>

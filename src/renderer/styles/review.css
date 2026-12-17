@@ -139,7 +139,7 @@
 }
 .review-file {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) auto auto auto 16px;
+  grid-template-columns: 16px minmax(0, 1fr) auto auto auto;
   align-items: center;
   gap: 6px;
   padding: 3px 12px;
@@ -173,9 +173,6 @@
   height: 20px;
   /* Hidden, not removed: it stays in the tab order and shows on hover or focus. */
   opacity: 0;
-}
-.review-file > input[type='checkbox'] {
-  grid-column: 6;
 }
 .review-file:hover > .review-discard,
 .review-file:focus-within > .review-discard,
@@ -416,24 +413,6 @@
 }
 .review-toolbar > :not(.review-path) {
   flex: none;
-}
-/* The viewed counter's thin bar. */
-.review-progress {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-.review-progress-bar {
-  width: 64px;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--line);
-  overflow: hidden;
-}
-.review-progress-bar > span {
-  display: block;
-  height: 100%;
-  background: var(--link);
 }
 .review-sep {
   width: 1px;

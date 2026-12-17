@@ -11,6 +11,7 @@ import {
   type BrainView,
   type BrainWiki,
 } from '../../../shared/brain';
+import { azureOnly } from '../../../shared/trackers';
 import type { Connection } from '../../../shared/types';
 import { errorMessage } from '../../../shared/errors';
 import { api } from '../../api';
@@ -27,7 +28,6 @@ import { useReaderStatus } from '../../components/PhoneSection';
 import { useBrains } from '../../hooks/useBrains';
 import { useStore } from '../../store';
 import { track } from '../../telemetry';
-import { BrainAzureSection } from './BrainAzureSection';
 
 type Action =
   | 'create'
@@ -226,13 +226,19 @@ export function CreateBrainForm({
           </button>
         ) : null}
       </div>
-      <WikiRootPicker
-        connectionId={connection.id}
-        project={settledProject}
-        value={wiki}
-        onChange={setWiki}
-        disabled={settledProject !== project.trim()}
-      />
+      {azureOnly(connection) ? (
+        <WikiRootPicker
+          connectionId={connection.id}
+          project={settledProject}
+          value={wiki}
+          onChange={setWiki}
+          disabled={settledProject !== project.trim()}
+        />
+      ) : (
+        <p className="small muted">
+          A wiki can be read into a brain for Azure DevOps projects only.
+        </p>
+      )}
       {error ? (
         <div className="conn-status-bad" role="alert">
           {error}
@@ -330,6 +336,7 @@ function OpenCodeModelControl({
 
 function BrainCard({ brain }: { brain: BrainView }) {
   const [phone] = useReaderStatus();
+  const go = useStore((s) => s.go);
   const id = useId();
   const [error, setError] = useState<string | null>(null);
   const [cap, setCap] = useState<string | null>(null);
@@ -404,7 +411,23 @@ function BrainCard({ brain }: { brain: BrainView }) {
           ? `${brain.wiki.wikiName}, ${brain.wiki.rootPath === '/' ? 'whole wiki' : brain.wiki.rootPath}`
           : 'No wiki'}
       </div>
-      <BrainAzureSection brain={brain} onUpdateSkills={showSkillsDiff} />
+      <div className="row small">
+        <span>Azure is on this brain&apos;s Sources page.</span>{' '}
+        <button
+          type="button"
+          className="link"
+          onClick={() =>
+            go({
+              kind: 'brain',
+              brainId: brain.id,
+              focus: 'sources',
+              source: 'azure',
+            })
+          }
+        >
+          Open Sources
+        </button>
+      </div>
       {TOGGLES.filter(
         // A switch that does nothing is not offered: until the skills are updated, or without a phone connected
         // (one that is on stays, so it can be switched off).

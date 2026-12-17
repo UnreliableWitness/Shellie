@@ -450,7 +450,6 @@ describe('NewTaskScreen', () => {
             assignToMe: true,
             stateOverrides: {},
           },
-          writeTimeToAdo: false,
         },
       ],
     });
@@ -503,7 +502,6 @@ describe('NewTaskScreen', () => {
         assignToMe: true,
         stateOverrides: {},
       },
-      writeTimeToAdo: false,
     };
     // webshop is linked to no project and was added first.
     useStore.setState({
@@ -577,7 +575,6 @@ describe('NewTaskScreen', () => {
             assignToMe: true,
             stateOverrides: {},
           },
-          writeTimeToAdo: false,
         },
       ],
     });
@@ -620,7 +617,6 @@ describe('NewTaskScreen', () => {
       assignToMe: true,
       stateOverrides: {},
     },
-    writeTimeToAdo: false,
   };
   const pickerApi = {
     'repos:config': () => config,
@@ -752,6 +748,62 @@ describe('NewTaskScreen', () => {
       await screen.findByRole('button', { name: /Save delivery address/ }),
     );
     await waitFor(() => expect(create).toBeEnabled());
+  });
+
+  it('a GitHub project offers no typed mode, and a picked issue moves to its own repository', async () => {
+    const { calls } = installFakeApi({
+      'repos:config': () => config,
+      'repos:githubNames': () => [
+        { repoId: 'r1', name: 'webshop' },
+        { repoId: 'r2', name: 'api' },
+      ],
+      'workItems:search': () => [
+        {
+          id: '7',
+          type: 'Issue',
+          title: 'Faster search',
+          state: 'Todo',
+          areaPath: '',
+          iterationPath: '',
+          assignedTo: null,
+          url: 'https://github.com/acme/api/issues/7',
+          project: 'api',
+          tags: [],
+        },
+      ],
+      'tasks:create': () => ({ id: 't9' }) as never,
+    });
+    useStore.setState({
+      repos: [
+        { ...webshop, connectionId: 'g1' },
+        { ...webshop, id: 'r2', name: 'api-folder', connectionId: 'g1' },
+      ],
+      connections: [
+        {
+          ...conn,
+          id: 'g1',
+          organizationUrl: 'https://github.com/acme',
+          project: 'Board',
+          provider: 'github' as const,
+        },
+      ],
+    });
+    render(<NewTaskScreen />);
+    expect(
+      screen.queryByRole('tab', { name: 'Enter by hand' }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      await screen.findByRole('button', { name: /Faster search/ }),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText('Repo')).toHaveValue('r2'),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Create task' }));
+    await waitFor(() =>
+      expect(
+        calls.find((c) => c.channel === 'tasks:create')?.args[0],
+      ).toMatchObject({ repoId: 'r2', workItem: { id: '7', project: 'api' } }),
+    );
   });
 
   it('shows what the task will do, live from the form', async () => {

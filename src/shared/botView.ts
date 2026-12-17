@@ -1,5 +1,6 @@
 import type { FixResult } from './botFix';
 import type { PrResult } from './botPr';
+import type { WikiChange, WikiRowResult } from './botWiki';
 import type { CustomResult } from './botCustom';
 import type { BotDraft } from './botAsk';
 import type { KeeperProposal, KeeperQuestion } from './botKeeper';
@@ -78,11 +79,12 @@ export type KeeperResult =
 /** A proposal that waits for an answer, with what the card needs beside it. */
 export type KeeperProposalView = KeeperProposal & {
   pageTitle: string | null;
-  itemUrl: string;
+  /** Null when the connection has no tracker to link with. */
+  itemUrl: string | null;
   /** Whether the change still fits the page as it is now; when not, it can only be declined. */
   fits: boolean;
 };
-export type KeeperQuestionView = KeeperQuestion & { itemUrl: string };
+export type KeeperQuestionView = KeeperQuestion & { itemUrl: string | null };
 
 /** A colleague's answer to a proposal or a question. */
 export type KeeperAnswer =
@@ -124,12 +126,16 @@ export type BotRunRow = {
   pr: PrResult | null;
   /** A run on a failed build (`itemId` is then its number under `buildKey`): the fix, without its diff; else null. */
   fix: Omit<FixResult, 'diff'> | null;
+  /** A run on a merged pull request (`itemId` is then its number under `prKey`): the wiki change, without its text; else null. */
+  wiki: WikiRowResult | null;
 };
 
 /** One run with everything kept of it. Nothing of this leaves the computer. */
 export type BotRunDetail = BotRunRow & {
   /** The fix's diff, cut. */
   fixDiff: string | null;
+  /** The wiki change with its passages. */
+  wikiChange: WikiChange | null;
   model: string;
   eur: number | null;
   report: (BotReport & { dropped: number }) | null;
@@ -328,5 +334,6 @@ export const BOT_REFUSALS = {
   notStarted: 'Bots have not started yet; try again in a moment',
   asking: 'An ask is already being worked on',
   noDraft: 'There is no draft',
+  fixed: 'What this bot is made of is fixed; only its name and job can change',
   changed: 'The bot changed since you read it. Read it again and tick.',
 } as const;

@@ -13,7 +13,9 @@ import type { GitClient } from '../services/GitClient';
 import { CREATED_MESSAGE } from './brainCommits';
 import { checkBrain, SHELLIE_FINDING_KINDS } from './check';
 import { listConflicts, readConflicts } from './conflicts';
-import { readPages } from './pages';
+import { loadOntology } from './ontology/modules';
+import { validateOntology, type OntologyCheck } from './ontology/validate';
+import { readPages, type WikiPage } from './pages';
 import { brainCoverage, pictureFindings } from './pictures';
 import { listSources } from './sources';
 import { readState } from './state';
@@ -131,6 +133,20 @@ function sumPictures(all: SourcePictures[]): PictureCounts {
   return sum;
 }
 
+/** The ontology's check of the pages; a load or check that throws counts as no ontology (Health never goes blank). */
+async function ontologyCheck(
+  brainDir: string,
+  pages: WikiPage[],
+): Promise<OntologyCheck | undefined> {
+  try {
+    const { ontology, problems } = await loadOntology(brainDir);
+    return validateOntology(ontology, problems, pages);
+  } catch (e) {
+    console.error('[brain] ontology check failed', e);
+    return undefined;
+  }
+}
+
 /** Shellie's own findings of the brain, computed now: what the tidy pass and the tidy job go by (no git, no pictures). */
 export async function ownFindings(
   brainDir: string,
@@ -173,15 +189,18 @@ export async function brainHealth(
     readTidy(brainDir),
     lastTidy(git, brainDir, now),
   ]);
-  const [own, pictures] = await Promise.all([
+  const ontology = await ontologyCheck(brainDir, pages);
+  const [checked, pictures] = await Promise.all([
     checkBrain(
-      { brainDir, pages, sources, indexMd, inFlight: busy },
+      { brainDir, pages, sources, indexMd, inFlight: busy, ontology },
       now,
     ).catch(() => []),
     // Directory listings and the source texts only: no picture is read.
     // Health only counts: no source is read for alt texts.
     brainCoverage(brainDir, pages, sources, { alt: false }).catch(() => []),
   ]);
+  // Ontology findings are report only: they are on their own, never in what a tidy or a person's list goes by.
+  const own = checked.filter((f) => f.kind !== 'ontology');
   const mirror = sources.filter((s) => s.path.startsWith('sources/wiki/'));
   return {
     state,
@@ -206,6 +225,7 @@ export async function brainHealth(
         (f) => !CONFLICT_KINDS.has(f.kind) || open.has(conflictIdOf(f)),
       ),
     ],
+    ontology: checked.filter((f) => f.kind === 'ontology'),
     pages: pages.length,
     uncaptured: sources.filter(
       (s) =>
