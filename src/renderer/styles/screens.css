@@ -631,6 +631,13 @@
   display: inline-flex;
   align-items: center;
 }
+/* Sprint picker, filter, Refresh and Collapse all do not fit beside the title and dates at 960 px: the shared inline
+   header would shrink the command bar under its unshrinkable buttons (they run past the page, which scrolls sideways)
+   and cut the title to "Spri…". Here the commands drop to their own row instead. */
+.page-sprint > .pagehead-inline .pagehead-title {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
 /* The filter box gives way first when the header row runs out of room. */
 .pagehead-inline .commandbar > .sprint-search {
   flex: 0 1 240px;

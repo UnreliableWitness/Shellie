@@ -291,6 +291,24 @@ describe('RepoScope categories', () => {
     expect(
       document.getElementById('repo-general-connection'),
     ).toHaveTextContent('Project');
+    expect(
+      document.getElementById('repo-general-connection'),
+    ).toHaveTextContent("The Azure DevOps project this repo's work items");
+  });
+
+  it('General says issues for a repo on a GitHub project', async () => {
+    installFakeApi({ 'repos:config': () => configResult() });
+    const linked: Repo = { ...webshop, connectionId: 'g1' };
+    useStore.setState({
+      repos: [linked],
+      connections: [{ ...conn, id: 'g1', provider: 'github' as const }],
+    });
+    render(<RepoScope repo={linked} active />);
+    const row = document.getElementById('repo-general-connection');
+    expect(row).toHaveTextContent(
+      "The GitHub project this repo's issues come from.",
+    );
+    expect(row).not.toHaveTextContent('Azure DevOps');
   });
 
   it('Create .shellie.yml shown only without a file', async () => {
