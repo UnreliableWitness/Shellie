@@ -1109,6 +1109,7 @@ function spawnInGroup(
       env: options.env,
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
     });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
