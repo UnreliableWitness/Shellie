@@ -138,13 +138,14 @@ import { HomeService } from '../home/HomeService';
 import { TaskPulseService } from '../pulse/TaskPulseService';
 import type { PulseSnapshot } from '../../shared/pulse';
 import {
+  openSprintItems,
   ReadingService,
   type ReadingWorkItem,
 } from '../reading/ReadingService';
-import { stateCategory } from '../../shared/home';
 import { itemKey } from '../../shared/itemKey';
 import {
   billableEurByTask,
+  costConnectionOf,
   ledgerEurByTask,
   homeStats,
 } from '../home/homeStats';
@@ -1257,19 +1258,12 @@ export function createHandlers(s: Services): Handlers {
           });
       }
       const snapshot = await home.get().catch(() => null);
-      for (const c of snapshot?.connections ?? [])
-        for (const sprint of c.sprints)
-          for (const item of sprint.items) {
-            // By the state's name: the type's metadata is not kept here.
-            const category = stateCategory(null, item.state);
-            if (category === 'done' || category === 'removed') continue;
-            out.push({
-              connectionId: c.connectionId,
-              project: item.project ?? c.project,
-              id: item.id,
-              title: item.title,
-            });
-          }
+      out.push(
+        ...openSprintItems(
+          snapshot,
+          (id) => s.connections.find(id)?.provider ?? null,
+        ),
+      );
       return out;
     },
     timing: (t) => tel.event('reading.listed', undefined, t),
@@ -5641,14 +5635,7 @@ export function createHandlers(s: Services): Handlers {
         time: s.time,
         ...(records ? { ledger: records } : {}),
         providerOf: providerOfConnectionOrNull,
-        connectionOf: (organization, project) =>
-          s.connections
-            .list()
-            .find(
-              (c) =>
-                c.organizationUrl.replace(/\/+$/, '') ===
-                  organization.replace(/\/+$/, '') && c.project === project,
-            )?.id ?? null,
+        connectionOf: costConnectionOf(s.connections.list(), s.repos.list()),
       });
     },
     'usage:task': async (taskId) => s.usage.summarize(taskId),

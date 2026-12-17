@@ -4,6 +4,9 @@
  * the same work links.
  */
 import type { Brain, BrainPageRow } from '../../shared/brain';
+import { stateCategory, type HomeSnapshot } from '../../shared/home';
+import type { TrackerProvider } from '../../shared/trackers';
+import { statusCategory } from '../trackers/github/states';
 import type { ReaderMarkSet } from '../../shared/reader';
 import type { ReadingBrain, ReadWork } from '../../shared/reading';
 import { chaptersOf } from '../brain/book';
@@ -21,6 +24,33 @@ export type ReadingWorkItem = {
   /** Its task's name, when it has one. */
   name?: string;
 };
+
+/**
+ * My items in Home's current sprints that are not finished. By the state's name, as the type's metadata is not kept
+ * here; a GitHub item also counts as finished when its name reads as a done board Status ("Done ✅").
+ */
+export function openSprintItems(
+  snapshot: HomeSnapshot | null,
+  providerOf: (connectionId: string) => TrackerProvider | null,
+): ReadingWorkItem[] {
+  const out: ReadingWorkItem[] = [];
+  for (const c of snapshot?.connections ?? []) {
+    const github = providerOf(c.connectionId) === 'github';
+    for (const sprint of c.sprints)
+      for (const item of sprint.items) {
+        const category = stateCategory(null, item.state);
+        if (category === 'done' || category === 'removed') continue;
+        if (github && statusCategory(item.state) === 'done') continue;
+        out.push({
+          connectionId: c.connectionId,
+          project: item.project ?? c.project,
+          id: item.id,
+          title: item.title,
+        });
+      }
+  }
+  return out;
+}
 
 type ReadingDeps = {
   brains: () => Brain[];

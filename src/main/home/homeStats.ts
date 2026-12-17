@@ -13,12 +13,13 @@ import {
   type Interval,
 } from '../../shared/time';
 import type { CostRecord } from '../../shared/ledger';
-import type { Repo, Task } from '../../shared/types';
+import type { Connection, Repo, Task } from '../../shared/types';
 import { type UsageRecord, type UsageTool } from '../../shared/usage';
 import { taskConnectionId } from '../../shared/workspaces';
 import { itemKey } from '../../shared/itemKey';
 import type { TrackerProvider } from '../../shared/trackers';
 import { baselineKey } from '../time/timeHandlers';
+import { repoNameOnGithub } from '../ledger/attribute';
 
 type UsageSource = HomeStatsInput['usage'];
 
@@ -97,6 +98,45 @@ export function ledgerEurByTask(
     out[r.attribution.taskId] = (out[r.attribution.taskId] ?? 0) + r.costEur;
   }
   return out;
+}
+
+const bare = (url: string) => url.replace(/\/+$/, '');
+
+/**
+ * The connection a cost record's organization and project belong to, for a task removed since. Azure DevOps: the
+ * connection of that organization and project. GitHub (organization `https://github.com/<owner>`, project the
+ * repository's name): the owner's connection that links that repository, else the one named by its own project,
+ * else the owner's only connection; null when it stays unclear.
+ */
+export function costConnectionOf(
+  connections: Pick<
+    Connection,
+    'id' | 'organizationUrl' | 'project' | 'provider'
+  >[],
+  repos: Pick<Repo, 'connectionId' | 'name' | 'path'>[],
+): (organization: string, project: string) => string | null {
+  return (organization, project) => {
+    const org = bare(organization);
+    const exact = (c: (typeof connections)[number]) =>
+      bare(c.organizationUrl) === org && c.project === project;
+    const owners = connections.filter(
+      (c) =>
+        c.provider === 'github' &&
+        bare(c.organizationUrl).toLowerCase() === org.toLowerCase(),
+    );
+    if (!owners.length) return connections.find(exact)?.id ?? null;
+    const name = project.toLowerCase();
+    const linking = owners.filter((c) =>
+      repos.some(
+        (r) =>
+          r.connectionId === c.id && repoNameOnGithub(r).toLowerCase() === name,
+      ),
+    );
+    if (linking.length === 1) return linking[0].id;
+    const named = owners.filter(exact);
+    if (named.length === 1) return named[0].id;
+    return owners.length === 1 ? owners[0].id : null;
+  };
 }
 
 /** The developer's own totals for this week or month, from local data only. */

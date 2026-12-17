@@ -131,37 +131,198 @@ describe('HomeService', () => {
     ]);
   });
 
-  it('leaves a GitHub connection out: no tracker, no status, no card', async () => {
+  describe('a GitHub connection', () => {
     const gh: Connection = {
       ...conn('g'),
       organizationUrl: 'https://github.com/acme',
+      project: 'Shellie Test',
       provider: 'github',
       github: { owner: 'acme', ownerKind: 'organization', board: null },
     };
-    const asked: string[] = [];
-    const through: string[] = [];
-    const withConnection = <T>(id: string, run: () => Promise<T>) => {
-      through.push(id);
-      return run();
+    const sprint2 = {
+      id: 'it2',
+      name: 'Sprint 2',
+      path: 'it2',
+      startDate: '2026-10-12',
+      finishDate: '2026-10-25',
     };
-    const { home, built } = service(
-      [conn('a'), gh],
-      { a: fakeClient() },
-      undefined,
-      {
-        tracker: (id) => {
-          asked.push(id);
-          return asTracker(fakeClient());
+    /** GitHub's tracker: the Azure DevOps-only reads throw, as the real stubs do. */
+    const githubClient = (over: Partial<HomeClient> = {}): HomeClient =>
+      fakeClient({
+        myId: async () => {
+          throw new Error('not on GitHub');
         },
-        withConnection,
-      },
-    );
-    const s = await home.refresh();
-    expect(s.connections.map((c) => c.connectionId)).toEqual(['a']);
-    expect(asked).toEqual(['a']);
-    expect(through.length).toBeGreaterThan(0);
-    expect(through.every((id) => id === 'a')).toBe(true);
-    expect(built[0]).toMatchObject({ connections: 1, failed: 0, failures: [] });
+        myTeams: async () => {
+          throw new Error('not on GitHub');
+        },
+        active: async () => {
+          throw new Error('not on GitHub');
+        },
+        current: async () => sprint2,
+        mine: async () => [
+          item(7, 'it2'),
+          item(8, 'it2', 'Closed'),
+          item(9, 'it1'),
+        ],
+        ...over,
+      });
+
+    it('shows beside an Azure DevOps one: its current sprint and my items, no team or pull request reads', async () => {
+      const asked: { current: unknown[]; mine: string[][] } = {
+        current: [],
+        mine: [],
+      };
+      const through: string[] = [];
+      const { home, built } = service(
+        [conn('a'), gh],
+        {
+          a: fakeClient(),
+          g: githubClient({
+            current: async (...args) => {
+              asked.current.push(args);
+              return sprint2;
+            },
+            mine: async (_p, sprints) => {
+              asked.mine.push(sprints.map((s) => s.path));
+              return [item(7, 'it2'), item(8, 'it2', 'Closed')];
+            },
+          }),
+        },
+        undefined,
+        {
+          withConnection: (id, run) => {
+            through.push(id);
+            return run();
+          },
+        },
+      );
+      const s = await home.refresh();
+      expect(s.connections.map((c) => c.connectionId)).toEqual(['a', 'g']);
+      const g = s.connections[1];
+      expect(g).toMatchObject({
+        connectionId: 'g',
+        name: 'g',
+        project: 'Shellie Test',
+        status: 'ok',
+        error: null,
+        sprintsError: null,
+        reviews: [],
+        teamReviews: [],
+        myPrs: [],
+        prsError: null,
+      });
+      expect(g.sprints).toEqual([
+        {
+          iterationId: 'it2',
+          name: 'Sprint 2',
+          path: 'it2',
+          startDate: '2026-10-12',
+          finishDate: '2026-10-25',
+          items: [item(7, 'it2'), item(8, 'it2', 'Closed')],
+        },
+      ]);
+      // No team: GitHub's current sprint is the board's.
+      expect(asked.current).toEqual([['Shellie Test']]);
+      expect(asked.mine).toEqual([['it2']]);
+      expect(through.filter((id) => id === 'g')).toHaveLength(2);
+      expect(built[0]).toMatchObject({
+        connections: 2,
+        failed: 0,
+        failures: [],
+      });
+    });
+
+    it('with no sprints part shows with no sprints and reads nothing', async () => {
+      const through: string[] = [];
+      const { home, built } = service([gh], {}, undefined, {
+        tracker: () => ({ ...asTracker(githubClient()), sprints: null }),
+        withConnection: (id, run) => {
+          through.push(id);
+          return run();
+        },
+      });
+      const g = (await home.refresh()).connections[0];
+      expect(g).toMatchObject({
+        status: 'ok',
+        sprints: [],
+        sprintsError: null,
+        prsError: null,
+      });
+      expect(through).toEqual([]);
+      expect(built[0].failures).toEqual([]);
+    });
+
+    it('between sprints shows no sprint and does not ask for my items', async () => {
+      let mineCalls = 0;
+      const { home } = service([gh], {
+        g: githubClient({
+          current: async () => null,
+          mine: async () => {
+            mineCalls++;
+            return [];
+          },
+        }),
+      });
+      const g = (await home.refresh()).connections[0];
+      expect(g).toMatchObject({
+        status: 'ok',
+        sprints: [],
+        sprintsError: null,
+      });
+      expect(mineCalls).toBe(0);
+    });
+
+    it('a failing board read sets the sprints error and keeps the earlier sprints', async () => {
+      let fail = false;
+      const { home, built } = service([gh], {
+        g: githubClient({
+          current: async () => {
+            if (fail) throw new Error('board read broke');
+            return sprint2;
+          },
+        }),
+      });
+      await home.refresh();
+      fail = true;
+      const g = (await home.refresh()).connections[0];
+      expect(g.status).toBe('ok');
+      expect(g.sprintsError).toBe('board read broke');
+      expect(g.sprints.map((s) => s.path)).toEqual(['it2']);
+      expect(built[1].failures).toEqual([{ kind: 'step' }]);
+    });
+
+    it('a hanging board read times out in GitHub’s name', async () => {
+      const { home } = service([gh], {
+        g: githubClient({ current: () => new Promise(() => undefined) }),
+      });
+      const g = (await home.refresh()).connections[0];
+      expect(g.status).toBe('error');
+      expect(g.error).toMatch(/^GitHub did not answer within/);
+    });
+  });
+
+  it('an Azure DevOps connection with no sprints part shows with no sprints and still reads its pull requests', async () => {
+    const { home } = service([conn('a')], {}, undefined, {
+      tracker: () => ({
+        ...asTracker(
+          fakeClient({
+            active: async (_p, c) =>
+              'creatorId' in c
+                ? [pr(5, { createdBy: { id: 'me', displayName: 'Me' } })]
+                : [],
+          }),
+        ),
+        sprints: null,
+      }),
+    });
+    const c = (await home.refresh()).connections[0];
+    expect(c).toMatchObject({
+      status: 'ok',
+      sprints: [],
+      sprintsError: null,
+      prsError: null,
+    });
+    expect(c.myPrs.map((p) => p.id)).toEqual([5]);
   });
 
   it('deduplicates iterations shared by two of my teams', async () => {

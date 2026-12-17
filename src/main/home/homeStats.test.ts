@@ -1,17 +1,25 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Interval } from '../../shared/time';
-import type { Task } from '../../shared/types';
+import type { Connection, Repo, Task } from '../../shared/types';
 import type { UsageRecord } from '../../shared/usage';
 import { priceBook } from '../pricing/priceBook';
 import type { CostRecord } from '../../shared/ledger';
 import {
+  forgetGithubRepoNames,
+  rememberGithubRepoName,
+} from '../trackers/github/repoNames';
+import {
   billableEurByTask,
+  costConnectionOf,
   homeStats,
   ledgerEurByTask,
   type HomeStatsInput,
 } from './homeStats';
 
-afterEach(() => priceBook.set({ own: [], usdToEur: 0.92 }));
+afterEach(() => {
+  priceBook.set({ own: [], usdToEur: 0.92 });
+  forgetGithubRepoNames();
+});
 
 const MON = new Date(2026, 9, 19, 12, 0); // Monday 19 Oct 2026, 12:00 local
 const at = (d: number, h: number) => new Date(2026, 9, d, h, 0).getTime();
@@ -383,5 +391,81 @@ describe('cost from the ledger', () => {
         to: new Date(2026, 9, 30).toISOString(),
       }),
     ).toEqual({ t1: 5 });
+  });
+
+  describe('the connection of a gone task’s cost', () => {
+    const ado = {
+      id: 'ado',
+      organizationUrl: 'https://dev.azure.com/x/',
+      project: 'P',
+      provider: 'azure-devops',
+    } as Connection;
+    const gh = (id: string, owner = 'acme'): Connection =>
+      ({
+        id,
+        organizationUrl: `https://github.com/${owner}`,
+        project: `Board ${id}`,
+        provider: 'github',
+        github: { owner, ownerKind: 'organization', board: null },
+      }) as Connection;
+    const repo = (id: string, connectionId: string, name: string): Repo =>
+      ({ id, connectionId, name, path: `/src/${id}` }) as Repo;
+
+    it('Azure DevOps: the organization and project, as before', () => {
+      const of = costConnectionOf([ado, gh('g1')], []);
+      expect(of('https://dev.azure.com/x', 'P')).toBe('ado');
+      expect(of('https://dev.azure.com/x', 'Q')).toBeNull();
+    });
+
+    it('GitHub: the only connection of the owner, whatever the repository', () => {
+      const of = costConnectionOf([ado, gh('g1'), gh('o', 'other')], []);
+      expect(of('https://github.com/acme', 'web')).toBe('g1');
+      expect(of('https://github.com/ACME/', 'web')).toBe('g1');
+      expect(of('https://github.com/nobody', 'web')).toBeNull();
+    });
+
+    it('GitHub: two connections of one owner split by their linked repositories', () => {
+      // The folder is "web-checkout", its name on GitHub is "web".
+      rememberGithubRepoName('/src/r1', 'web');
+      const of = costConnectionOf(
+        [gh('g1'), gh('g2')],
+        [repo('r1', 'g1', 'web-checkout'), repo('r2', 'g2', 'api')],
+      );
+      expect(of('https://github.com/acme', 'web')).toBe('g1');
+      expect(of('https://github.com/acme', 'API')).toBe('g2');
+      // Neither links it, and the owner has two: no guess.
+      expect(of('https://github.com/acme', 'docs')).toBeNull();
+      // A record named by the connection's own project (no repository known).
+      expect(of('https://github.com/acme', 'Board g2')).toBe('g2');
+    });
+
+    it('a gone task on a GitHub repository lands on its connection on Home', () => {
+      const r = rec({
+        costEur: 4,
+        attribution: {
+          level: 'task',
+          taskId: 'gone',
+          organization: 'https://github.com/acme',
+          project: 'api',
+          workItemId: 3,
+          workItemTitle: null,
+          workItemType: null,
+          repo: 'api',
+        },
+      });
+      const s = homeStats(
+        input({
+          tasks: [],
+          ledger: [r],
+          connectionOf: costConnectionOf(
+            [gh('g1'), gh('g2')],
+            [repo('r1', 'g1', 'web'), repo('r2', 'g2', 'api')],
+          ),
+        }),
+      );
+      expect(s.costByConnection).toEqual([
+        { connectionId: 'g2', costEur: 4, tasks: 1 },
+      ]);
+    });
   });
 });

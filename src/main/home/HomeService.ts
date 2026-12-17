@@ -7,13 +7,13 @@ import {
   type HomeSprint,
 } from '../../shared/home';
 import type { Connection, SprintIteration } from '../../shared/types';
-import { AdoError } from '../services/AdoClient';
 import { TokenUnavailableError } from '../services/ConnectionStore';
 import { JsonFileStore } from '../usage/JsonFileStore';
 import { toHomePr } from './homePr';
 import { errorMessage } from '../../shared/errors';
 import { withTimeout } from '../async';
 import type { PullsPart, ReposPart, SprintsPart } from '../trackers/Tracker';
+import { TrackerError } from '../trackers/TrackerError';
 
 /** What Home reads from a connection's tracker. */
 export type HomeTracker = {
@@ -98,8 +98,7 @@ export class HomeService {
     const failures: { kind: HomeFailureKind }[] = [];
     let list: Connection[] = [];
     try {
-      // Home reads Azure DevOps only until sprints are neutral (GitHub step 3): a GitHub project has no card yet.
-      list = this.d.connections().filter((c) => c.provider !== 'github');
+      list = this.d.connections();
     } catch (e) {
       console.error('[home] could not list the connections', e);
     }
@@ -155,7 +154,7 @@ export class HomeService {
       );
     } catch (e) {
       return fail(
-        e instanceof AdoError && e.kind === 'unauthorized'
+        e instanceof TrackerError && e.kind === 'unauthorized'
           ? 'unauthorized'
           : e instanceof TokenUnavailableError
             ? 'token'
@@ -165,7 +164,10 @@ export class HomeService {
     }
     return (
       fetched ??
-      fail('timeout', `Azure DevOps did not answer within ${ms / 1000} s`)
+      fail(
+        'timeout',
+        `${c.provider === 'github' ? 'GitHub' : 'Azure DevOps'} did not answer within ${ms / 1000} s`,
+      )
     );
   }
 
@@ -198,6 +200,8 @@ export class HomeService {
     const tracker = this.d.tracker(c.id);
     const call: Call = (run) =>
       this.d.withConnection ? this.d.withConnection(c.id, run) : run();
+    if (c.provider === 'github')
+      return this.fetchGithub(c, prev, tracker, call);
     // Teams load alongside me but pass through `call` only once me succeeded, so a failing me
     // still fails the connection alone and the status updates keep their order.
     const meCall = call(() => tracker.repos.myId());
@@ -242,6 +246,43 @@ export class HomeService {
           : (prev?.teamReviews ?? []),
       myPrs: prs.status === 'fulfilled' ? prs.value.myPrs : (prev?.myPrs ?? []),
       prsError: prs.status === 'rejected' ? errorMessage(prs.reason) : null,
+    };
+  }
+
+  /**
+   * A GitHub project: the board's current sprint and my items in it. GitHub has no teams, and Home's pull request
+   * lists are Azure DevOps reads, so they stay empty; a failing board read only sets the sprints error.
+   */
+  private async fetchGithub(
+    c: Connection,
+    prev: HomeConnection | null,
+    tracker: HomeTracker,
+    call: Call,
+  ): Promise<HomeConnection> {
+    const part = tracker.sprints;
+    let sprints: HomeSprint[] | null = [];
+    let sprintsError: string | null = null;
+    if (part)
+      try {
+        const current = await call(() => part.current(c.project));
+        sprints = current ? await this.sprints(c, part, call, [current]) : [];
+      } catch (e) {
+        sprints = null;
+        sprintsError = errorMessage(e);
+      }
+    return {
+      connectionId: c.id,
+      name: c.name,
+      project: c.project,
+      status: 'ok',
+      error: null,
+      fetchedAt: this.now().toISOString(),
+      sprints: sprints ?? prev?.sprints ?? [],
+      sprintsError,
+      reviews: [],
+      teamReviews: [],
+      myPrs: [],
+      prsError: null,
     };
   }
 
