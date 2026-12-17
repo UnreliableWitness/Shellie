@@ -41,7 +41,7 @@ import {
   type KeeperDeps,
 } from './keeper/keeper';
 import { noteRun, readKeeper } from './keeper/store';
-import { listBots } from './pages';
+import { listBots, readBotPages } from './pages';
 import { readTeamPause } from './teamPause';
 import { lookPrs, postPrTry, prItem, tryPr, type PrDeps } from './pr/pr';
 import {
@@ -504,7 +504,7 @@ export async function startBots(d: StartBotsDeps): Promise<
           }
         : null;
     },
-    listBots: (brainDir) => listBots(d.git, brainDir),
+    readPages: (brainDir) => readBotPages(d.git, brainDir),
     teamPaused: async (brainDir) =>
       (await readTeamPause(d.git, brainDir)) !== null,
     tracker,

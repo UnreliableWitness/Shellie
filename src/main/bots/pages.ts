@@ -69,6 +69,39 @@ export async function listBots(
   );
 }
 
+export type BotPages = {
+  bots: BotPage[];
+  /** Bot pages that cannot be run, and why. */
+  broken: { id: string; reason: 'unreadable' | 'newer-shellie' }[];
+};
+
+/** Per brain, the pages as last read and the HEAD they were read at. */
+const readAt = new Map<string, { sha: string; pages: BotPages }>();
+
+/**
+ * The brain's bot pages, split into the ones that can run and the broken ones. Read once per HEAD: the scheduler's
+ * every minute and each screen cost one `rev-parse` while nothing was committed. Callers must not change the result.
+ */
+export async function readBotPages(
+  git: Pick<GitClient, 'run'>,
+  brainDir: string,
+): Promise<BotPages> {
+  const sha = await git
+    .run(brainDir, ['rev-parse', '--verify', '-q', 'HEAD'])
+    .then((out) => out.trim())
+    .catch(() => '');
+  const kept = readAt.get(brainDir);
+  if (sha !== '' && kept?.sha === sha) return kept.pages;
+  const read = await listBots(git, brainDir);
+  const pages: BotPages = {
+    bots: read.flatMap((p) => (p.ok ? [p.bot] : [])),
+    broken: read.flatMap((p) => (p.ok ? [] : [{ id: p.id, reason: p.reason }])),
+  };
+  if (sha === '') readAt.delete(brainDir);
+  else readAt.set(brainDir, { sha, pages });
+  return pages;
+}
+
 type Change = { files: { rel: string; text: string }[]; message: string };
 
 /**
