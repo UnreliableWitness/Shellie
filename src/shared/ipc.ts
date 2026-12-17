@@ -598,8 +598,13 @@ export type Channels = {
    * token, as the pull request push does. A failure is the result, not a throw, so the page can show git's own text.
    */
   'tasks:pushBranch': {
-    args: [taskId: string, workspaceId?: string];
-    result: { error: string | null; auth?: GitAuthHint };
+    args: [taskId: string, workspaceId?: string, confirmLeak?: boolean];
+    result: {
+      error: string | null;
+      auth?: GitAuthHint;
+      /** Main refused the push for a stored secret (`found`) or because it could not look (`unchecked`). */
+      leak?: 'found' | 'unchecked';
+    };
   };
   /** The task's PR drafts (the "what changed and why" of each PR, #111) by workspace id; kept in main for the app session. */
   'prDrafts:get': {

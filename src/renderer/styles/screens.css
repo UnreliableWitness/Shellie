@@ -851,9 +851,9 @@
 .week-col {
   position: relative;
   display: flex;
-  flex-direction: column;
-  /* The cards stand on the bottom edge, where the scale reads 0. */
-  justify-content: flex-end;
+  /* The cards stand on the bottom edge, where the scale reads 0, the earliest work nearest it (a time axis reads upward). */
+  flex-direction: column-reverse;
+  justify-content: flex-start;
   box-sizing: content-box;
   border-top: 1px solid var(--line-strong);
   border-bottom: 1px solid var(--line-strong);
@@ -968,7 +968,7 @@
 .week-card[data-booked='true'] {
   background-image: repeating-linear-gradient(
     135deg,
-    rgb(255 255 255 / 0.32) 0 5px,
+    color-mix(in srgb, var(--on-accent) 32%, transparent) 0 5px,
     transparent 5px 10px
   );
   opacity: 0.8;

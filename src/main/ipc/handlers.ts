@@ -104,6 +104,7 @@ import type {
 } from '../../shared/types';
 import { EnvironmentSchema } from '../../shared/types';
 import { appliedStartSettings, startOf } from '../../shared/startSettings';
+import type { StartSettings } from '../../shared/types';
 import {
   buildSetupSummary,
   setupAgents,
@@ -2626,6 +2627,43 @@ export function createHandlers(s: Services): Handlers {
     };
   };
 
+  /** What the work item step will do, by the rule Start uses; undefined when the item or its states are not known. */
+  const startUpdateDetail = async (
+    task: Task,
+    repo: Repo,
+    startSettings: StartSettings,
+  ): Promise<string | undefined> => {
+    const connectionId = taskConnectionId(task, [repo]);
+    if (!task.workItem || !connectionId) return undefined;
+    if (!startSettings.moveToInProgress && !startSettings.assignToMe)
+      return undefined;
+    try {
+      const connection = s.connections.get(connectionId);
+      const client = s.trackers.tracker(connection.id);
+      const current = await withTimeout(
+        client.items.forStart(itemKeyOf(task, connection)),
+        WORK_ITEM_DETAILS_TIMEOUT_MS,
+        () => undefined,
+      );
+      if (!current) return undefined;
+      const states = await client.items.typeStates(
+        connection.project,
+        current.type,
+      );
+      const user = connection.userUniqueName;
+      if (startSettings.assignToMe && !user) return undefined;
+      return planStartUpdate(
+        current,
+        states,
+        startSettings,
+        user,
+        connection.provider,
+      ).detail;
+    } catch {
+      return undefined;
+    }
+  };
+
   const buildPlan = async (task: Task): Promise<SetupPlan> => {
     if (task.repoId === null) return noRepoPlan(task);
     const repo = s.repos.get(task.repoId);
@@ -2647,6 +2685,9 @@ export function createHandlers(s: Services): Handlers {
         }
       }),
     );
+    const updateDetail = reopening
+      ? undefined
+      : await startUpdateDetail(task, repo, startSettings);
     const taskMdOf = (d: ItemDetails | undefined = details) =>
       renderTaskMd(task, repoPaths, d);
     return {
@@ -2672,6 +2713,7 @@ export function createHandlers(s: Services): Handlers {
         taskMdOf(details && withItemState(details, state)),
       startTerminalsLabel:
         defs.length > 0 ? defs.map((d) => d.label).join(', ') : null,
+      ...(updateDetail ? { updateDetail } : {}),
       // A reopened task leaves its work item alone.
       updateWorkItem:
         !reopening &&
@@ -4511,7 +4553,7 @@ export function createHandlers(s: Services): Handlers {
         workspaces: checks,
       };
     },
-    'tasks:pushBranch': async (taskId, workspaceId) => {
+    'tasks:pushBranch': async (taskId, workspaceId, confirmLeak) => {
       const task = taskById(taskId);
       const w = taskWorkspaces(task).find(
         (x) => x.id === (workspaceId ?? HOME_ID),
@@ -4519,11 +4561,12 @@ export function createHandlers(s: Services): Handlers {
       if (!w) throw new Error('This repo is not part of the task');
       try {
         // The same push as the pull request path: the project's token goes to git through its environment.
-        await pushIfNeeded(task, w, null, false);
+        await pushIfNeeded(task, w, null, confirmLeak === true);
         return { error: null };
       } catch (e) {
         return {
           error: errorMessage(e),
+          ...(e instanceof LeakError ? { leak: e.kind } : {}),
           ...(e instanceof GitAuthError ? { auth: e.hint } : {}),
         };
       }

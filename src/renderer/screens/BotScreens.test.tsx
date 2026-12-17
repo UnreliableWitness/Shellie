@@ -1,7 +1,13 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { botGrant, botSeen, defaultBots, NEW_BOT } from '../../shared/bots';
+import {
+  botDoes,
+  botGrant,
+  botSeen,
+  defaultBots,
+  NEW_BOT,
+} from '../../shared/bots';
 import type { BotAskRow } from '../../shared/botAsk';
 import type {
   BotPick,
@@ -129,8 +135,15 @@ describe('the Bots band on the project page', () => {
             bot: {
               id: 'late',
               name: 'Late reminder',
-              kind: 'triage',
+              kind: 'custom',
               since: '2026-12-03T09:00:00.000Z',
+              blocks: {
+                starts: 'new-work-item',
+                reads: ['work-items'],
+                writes: ['comment'],
+                tags: [],
+                creature: 'angler',
+              },
               job: 'Remind the owner of a work item that waits too long.\n\nMore words.',
             },
           }),
@@ -138,12 +151,13 @@ describe('the Bots band on the project page', () => {
       }),
     );
     band();
-    expect(await screen.findByText(/^Rate every new work item/)).toBeVisible();
-    expect(screen.getByText(/^When a work item is closed/)).toBeVisible();
+    // The same words as the Bots page: the ready-made bots' `does` line, a custom bot's first sentence.
+    expect(await screen.findByText(botDoes(botCard().bot))).toBeVisible();
+    expect(screen.getByText(botDoes(keeperCard().bot))).toBeVisible();
     expect(
       screen.getByText('Remind the owner of a work item that waits too long.'),
     ).toBeVisible();
-    expect(screen.queryByText(/^Looks at each new work item/)).toBeNull();
+    expect(screen.queryByText(/^Rate every new work item/)).toBeNull();
   });
 
   it('a bot that runs here: chip, week, Open, Try it, and who is working', async () => {

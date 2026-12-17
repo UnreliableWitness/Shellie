@@ -247,6 +247,7 @@ function finish(a: Acc): CostReportRow {
     costEur: round2(a.costEur),
     unpriced: a.unpriced,
     time: a.time,
+    ...(a.bookedSeconds ? { bookedSeconds: a.bookedSeconds } : {}),
     children,
     ...(a.path ? { path: a.path } : {}),
   };
@@ -371,6 +372,8 @@ export function costReport(
       }
       node.taskSet.add(t.taskId);
       addTime((node.time ??= noTime()), t.time);
+      if (t.bookedSeconds)
+        node.bookedSeconds = (node.bookedSeconds ?? 0) + t.bookedSeconds;
       if (level === 'task')
         node.path ??= {
           customer: path.customer.label,

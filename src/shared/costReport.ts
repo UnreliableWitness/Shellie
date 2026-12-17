@@ -56,6 +56,8 @@ export type CostReportRow = {
    * has none (a bot's run, a dream, the brain, a removed task): not measured, which is not zero.
    */
   time: PeriodTime | null;
+  /** Hours booked by hand at Finish in the period, of the tasks in the row; absent when none booked. */
+  bookedSeconds?: number;
   children: CostReportRow[];
   /** On a task row: its customer, project, work item and task names (the summary CSV). */
   path?: {

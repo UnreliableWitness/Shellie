@@ -131,6 +131,13 @@ describe('planSteps', () => {
       planSteps(plan('/r', { updateWorkItem: false })).map((s) => s.kind),
     ).not.toContain('work-item');
   });
+
+  it('words the work item step by what Start will do when the item is known', () => {
+    const step = planSteps(
+      plan('/r', { updateWorkItem: true, updateDetail: 'Already in progress' }),
+    ).find((s) => s.kind === 'work-item');
+    expect(step?.detail).toBe('Already in progress');
+  });
 });
 
 describe('SetupRunner: work item step', () => {

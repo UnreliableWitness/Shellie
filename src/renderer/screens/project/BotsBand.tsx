@@ -1,4 +1,4 @@
-import { BOTS_NOT_YET } from '../../../shared/bots';
+import { BOTS_NOT_YET, botDoes } from '../../../shared/bots';
 import type { Connection } from '../../../shared/types';
 import { BotAvatar } from '../../components/bots/BotAvatar';
 import { BotStateLine } from '../../components/bots/BotBits';
@@ -7,12 +7,6 @@ import { useBotActions } from '../../components/bots/useBotActions';
 import { useBotsState, useBotTeam } from '../../components/bots/useBots';
 import { Band } from '../../components/home/Band';
 import { useStore } from '../../store';
-
-/** A bot's own description: the first line of its job, kept short. */
-const jobBlurb = (job: string): string => {
-  const line = job.trim().split('\n')[0].trim();
-  return line.length > 140 ? `${line.slice(0, 139)}…` : line;
-};
 
 /** The project's bots among its brains and repositories: the front door to the bot pages. */
 export function BotsBand({ connection }: { connection: Connection }) {
@@ -65,7 +59,7 @@ export function BotsBand({ connection }: { connection: Connection }) {
                     {BOT_CHIP[b.state]}
                   </span>
                 </span>
-                <span className="muted small">{jobBlurb(b.bot.job)}</span>
+                <span className="muted small">{botDoes(b.bot)}</span>
                 <span className="muted small">{weekWords(b.week, b.bot)}</span>
                 <span className="project-links">
                   <button

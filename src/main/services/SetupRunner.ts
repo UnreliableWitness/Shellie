@@ -46,6 +46,8 @@ export type SetupPlan = {
   /** `apm install --target` targets, when the repo has an apm.yml. */
   apmTargets?: string[];
   updateWorkItem: boolean;
+  /** What the work item step will do, from the same rule as Start; absent when the item's state is not known. */
+  updateDetail?: string;
   /** Reopening a finished task: the worktree is made again for its branch (see Task.reopen). */
   restore?: { from: string | null };
   /** Reopen: skip the home's worktree, copy, task-file and command steps (home dropped, or its worktree kept). */
@@ -117,7 +119,7 @@ export function planSteps(plan: SetupPlan): SetupStepDef[] {
     steps.push({
       kind: 'work-item',
       label: 'Update work item',
-      detail: 'Move to In Progress',
+      detail: plan.updateDetail ?? 'Move to In Progress',
     });
   if (!plan.skipHome) {
     if (plan.copy.length > 0 || plan.copyAgentConfig)
