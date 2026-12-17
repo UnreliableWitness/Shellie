@@ -24,64 +24,112 @@ const KEEPER_WAIT_MS = 60 * 60 * 1000;
 const INSTALL_EMAIL = /^(.+)@install\.shellie$/;
 const LOST = /^Lost: ([0-9a-f]{40}) (.+)$/;
 const REDONE = /^Redone: ([0-9a-f]{40})$/;
-const START = '\x01';
-const FIELD = '\x1f';
+/** Merge and redone commits read in one call: bounds the output to this many bodies. */
+const PAGE = 500;
+/** Ids named in one call: bounds the command line (Windows allows 32k characters; 100 ids are about 4k). */
+const BATCH = 100;
+
+/** For reading the history the same way everywhere: no replaced objects, no signature lines, UTF-8 out. */
+const READ = [
+  '--no-replace-objects',
+  '-c',
+  'log.showSignature=false',
+  '-c',
+  'i18n.logOutputEncoding=UTF-8',
+];
 
 /**
  * The losses in the history of `line` nobody has redone, oldest first (by the lost commit's date, then its id, so
- * every machine gives one order). One git call reads the whole history. A line that names a commit that is missing,
- * is no job's or is no install's is skipped.
+ * every machine gives one order). Nothing read grows with the whole history: git picks the merge and redone commits
+ * (bodies read `pageSize` at a time), then the named commits that are still open are read in batches of ids, with
+ * no bodies. A named commit that is missing, outside the line's history, no job's or no install's is skipped.
  */
 export async function openLosses(
   git: GitRun,
   dir: string,
   line: string,
+  pageSize = PAGE,
 ): Promise<Loss[]> {
-  const out = await git.run(dir, [
-    '--no-replace-objects',
-    '-c',
-    'log.showSignature=false',
-    '-c',
-    'i18n.logOutputEncoding=UTF-8',
-    'log',
-    `--format=${START}%H${FIELD}%ae${FIELD}%ct${FIELD}%s${FIELD}%b`,
-    line,
-  ]);
-  type Info = { email: string; at: number; subject: string };
-  const info = new Map<string, Info>();
   const paths = new Map<string, Set<string>>();
   const redone = new Set<string>();
-  for (const chunk of out.split(START)) {
-    if (!chunk) continue;
-    const [id, email, at, subject, ...rest] = chunk.split(FIELD);
-    info.set(id, { email, at: Number(at), subject: subject.trim() });
-    const kind = subject.trim();
-    if (kind !== MERGE_MESSAGE && kind !== REDONE_MESSAGE) continue;
-    for (const l of rest.join(FIELD).split('\n')) {
-      const text = l.replace(/\r$/, '');
-      if (kind === MERGE_MESSAGE) {
-        const m = LOST.exec(text);
-        if (m) paths.set(m[1], (paths.get(m[1]) ?? new Set()).add(m[2]));
-      } else {
-        const m = REDONE.exec(text.trim());
-        if (m) redone.add(m[1]);
+  for (let skip = 0; ; skip += pageSize) {
+    // at most `pageSize` records, each one message of a merge or redone commit
+    const out = await git.run(dir, [
+      ...READ,
+      'log',
+      '-z',
+      '--format=%H%x00%s%x00%b',
+      '--fixed-strings',
+      `--grep=${MERGE_MESSAGE}`,
+      `--grep=${REDONE_MESSAGE}`,
+      `--max-count=${pageSize}`,
+      `--skip=${skip}`,
+      line,
+      '--',
+    ]);
+    const fields = out.split('\0');
+    let records = 0;
+    for (let i = 0; i + 2 < fields.length; i += 3) {
+      records++;
+      const subject = fields[i + 1].trim();
+      for (const l of fields[i + 2].split('\n')) {
+        const text = l.replace(/\r$/, '');
+        if (subject === MERGE_MESSAGE) {
+          const m = LOST.exec(text);
+          if (m) paths.set(m[1], (paths.get(m[1]) ?? new Set()).add(m[2]));
+        } else if (subject === REDONE_MESSAGE) {
+          const m = REDONE.exec(text.trim());
+          if (m) redone.add(m[1]);
+        }
       }
     }
+    if (records < pageSize) break;
   }
+  const open = [...paths.keys()].filter((c) => !redone.has(c));
   const found: (Loss & { at: number })[] = [];
-  for (const [commit, set] of paths) {
-    if (redone.has(commit)) continue;
-    const c = info.get(commit);
-    const job = c ? parseJobSubject(c.subject) : null;
-    const install = c ? INSTALL_EMAIL.exec(c.email)?.[1] : undefined;
-    if (!c || !job || !install) continue;
-    found.push({
-      commit,
-      paths: [...set].sort(),
-      installId: install,
-      job,
-      at: c.at,
-    });
+  for (let i = 0; i < open.length; i += BATCH) {
+    const ids = open.slice(i, i + BATCH);
+    const missing = ['--ignore-missing', '--no-walk=unsorted'];
+    // those named that git has and the line's history lacks: not ours to redo
+    const outside = new Set(
+      (
+        await git.run(dir, [
+          ...READ,
+          'rev-list',
+          ...missing,
+          ...ids,
+          '--not',
+          line,
+          '--',
+        ])
+      )
+        .split('\n')
+        .map((x) => x.trim()),
+    );
+    // at most BATCH records, with no body
+    const out = await git.run(dir, [
+      ...READ,
+      'log',
+      '-z',
+      ...missing,
+      '--format=%H%x00%ae%x00%ct%x00%s',
+      ...ids,
+      '--',
+    ]);
+    const fields = out.split('\0');
+    for (let j = 0; j + 3 < fields.length; j += 4) {
+      const [commit, email, at, subject] = fields.slice(j, j + 4);
+      const job = parseJobSubject(subject);
+      const install = INSTALL_EMAIL.exec(email)?.[1];
+      if (outside.has(commit) || !job || !install) continue;
+      found.push({
+        commit,
+        paths: [...(paths.get(commit) ?? [])].sort(),
+        installId: install,
+        job,
+        at: Number(at),
+      });
+    }
   }
   found.sort((a, b) => a.at - b.at || (a.commit < b.commit ? -1 : 1));
   return found.map(({ at: _at, ...l }) => l);
@@ -132,6 +180,9 @@ export async function commitRedone(
   commits: string[],
 ): Promise<void> {
   if (!commits.length) return;
+  for (const c of commits)
+    if (!/^[0-9a-f]{40}$/.test(c))
+      throw new Error(`Redone: not a commit id: ${c}`);
   const head = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
   const message = `${REDONE_MESSAGE}\n\n${commits.map((c) => `Redone: ${c}`).join('\n')}\n`;
   const made = (

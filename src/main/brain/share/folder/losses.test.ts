@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitClient } from '../../../services/GitClient';
 import { MERGE_MESSAGE, REDONE_MESSAGE } from '../../brainCommits';
 import { commitRedone, dueLosses, openLosses, type Loss } from './losses';
+import type { GitRun } from '../gitUtil';
 import type { FolderRecord } from './record';
 
 // real git, many subprocesses per test: slow under load and on the Windows runner
@@ -29,6 +30,7 @@ async function commit(
       'commit',
       '-q',
       '--allow-empty',
+      '--cleanup=verbatim',
       '-m',
       body ? `${subject}\n\n${body}` : subject,
     ],
@@ -147,11 +149,146 @@ describe('openLosses', () => {
   });
 });
 
+describe('openLosses, reading little', () => {
+  type Call = string[];
+  const recording = (): { run: GitRun; calls: Call[] } => {
+    const calls: Call[] = [];
+    return {
+      calls,
+      run: {
+        run: (cwd, args, opts) => {
+          calls.push(args);
+          return git.run(cwd, args, opts);
+        },
+      },
+    };
+  };
+  const job = (n: number) =>
+    commit('anna', T0 + n, `Brain: capture sources/notes/n${n}.md`);
+
+  it('never reads the bodies of all commits, and a large body of an ordinary commit is not read', async () => {
+    const j = await job(10);
+    await commit(
+      'bob',
+      T0 + 11,
+      'Brain: ingest sources/x.md',
+      'x'.repeat(300_000),
+    );
+    await commit('merge', T0 + 20, MERGE_MESSAGE, `Lost: ${j} wiki/a.md`);
+    const r = recording();
+    expect((await openLosses(r.run, dir, 'HEAD')).map((l) => l.commit)).toEqual(
+      [j],
+    );
+    const bodyReads = r.calls.filter((a) => a.some((x) => x.includes('%b')));
+    expect(bodyReads.length).toBeGreaterThan(0);
+    for (const a of bodyReads) {
+      expect(a).toContain('--fixed-strings');
+      expect(a).toContain(`--grep=${MERGE_MESSAGE}`);
+      expect(a).toContain(`--grep=${REDONE_MESSAGE}`);
+      expect(a.some((x) => x.startsWith('--max-count='))).toBe(true);
+    }
+  });
+
+  it('gives the same losses when the merges come in several pages', async () => {
+    const jobs: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const j = await job(10 + i);
+      jobs.push(j);
+      await commit(
+        'merge',
+        T0 + 100 + i,
+        MERGE_MESSAGE,
+        `Lost: ${j} wiki/p${i}.md`,
+      );
+    }
+    await commitRedone(git, dir, [jobs[2]]);
+    const whole = await openLosses(git, dir, 'HEAD');
+    const r = recording();
+    const paged = await openLosses(r.run, dir, 'HEAD', 2);
+    expect(paged).toEqual(whole);
+    expect(paged.map((l) => l.commit)).toEqual([
+      jobs[0],
+      jobs[1],
+      jobs[3],
+      jobs[4],
+    ]);
+    expect(
+      r.calls.filter((a) => a.some((x) => x.startsWith('--skip='))).length,
+    ).toBeGreaterThan(1);
+  });
+
+  it('keeps a loss whose named commit is not in the line’s history out', async () => {
+    const base = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
+    await git.run(dir, ['checkout', '-q', '-b', 'other']);
+    const outside = await commit(
+      'anna',
+      T0 + 5,
+      'Brain: capture sources/notes/o.md',
+    );
+    await git.run(dir, ['checkout', '-q', 'main']);
+    expect(await git.run(dir, ['rev-parse', 'HEAD'])).toContain(base);
+    await commit('merge', T0 + 20, MERGE_MESSAGE, `Lost: ${outside} wiki/o.md`);
+    expect(await openLosses(git, dir, 'HEAD')).toEqual([]);
+  });
+
+  it('orders equal dates by id', async () => {
+    const a = await job(10);
+    const b = await commit(
+      'anna',
+      T0 + 10,
+      'Brain: capture sources/notes/same.md',
+    );
+    await commit(
+      'merge',
+      T0 + 20,
+      MERGE_MESSAGE,
+      `Lost: ${a} wiki/a.md\nLost: ${b} wiki/b.md`,
+    );
+    const got = (await openLosses(git, dir, 'HEAD')).map((l) => l.commit);
+    expect(got).toEqual([a, b].sort());
+  });
+
+  it('ignores Redone in a merge commit and Lost in a redone commit', async () => {
+    const j = await job(10);
+    await commit(
+      'merge',
+      T0 + 20,
+      MERGE_MESSAGE,
+      `Lost: ${j} wiki/a.md\nRedone: ${j}`,
+    );
+    expect(await openLosses(git, dir, 'HEAD')).toHaveLength(1);
+    const k = await job(30);
+    await commit('me', T0 + 40, REDONE_MESSAGE, `Lost: ${k} wiki/k.md`);
+    expect((await openLosses(git, dir, 'HEAD')).map((l) => l.commit)).toEqual([
+      j,
+    ]);
+  });
+
+  it('keeps a path that ends in a space, and skips a malformed line beside a good one', async () => {
+    const j = await job(10);
+    await commit(
+      'merge',
+      T0 + 20,
+      MERGE_MESSAGE,
+      `Lost: ${j.slice(0, 10)} wiki/short.md\nLost: ${j} wiki/trailing \nLost:  \nLost: ${j}`,
+    );
+    const [l] = await openLosses(git, dir, 'HEAD');
+    expect(l.paths).toEqual(['wiki/trailing ']);
+  });
+});
+
 describe('commitRedone', () => {
   it('does nothing for an empty list', async () => {
     const before = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
     await commitRedone(git, dir, []);
     expect((await git.run(dir, ['rev-parse', 'HEAD'])).trim()).toBe(before);
+  });
+
+  it('refuses an id that is not 40 hex', async () => {
+    await expect(commitRedone(git, dir, ['abc'])).rejects.toThrow();
+    await expect(
+      commitRedone(git, dir, ['c'.repeat(40) + '\nx']),
+    ).rejects.toThrow();
   });
 
   it('leaves staged and changed files of a person alone', async () => {
@@ -208,6 +345,7 @@ describe('dueLosses', () => {
 
   it('never runs another install’s for a member', () => {
     const a = dueLosses([theirs], { installId: 'me', keeper: false }, empty, t);
+    expect(a.due).toEqual([]);
     const b = dueLosses(
       [theirs],
       { installId: 'me', keeper: false },
