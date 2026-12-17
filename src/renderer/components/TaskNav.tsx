@@ -629,7 +629,8 @@ function ProjectTile({ rail }: { rail: boolean }) {
 }
 
 const NAV_STEP = 16;
-const PULSE_AUTH_NOTE = 'PR status unavailable: check the Azure DevOps token';
+const pulseAuthNote = (provider: 'azure-devops' | 'github' | undefined) =>
+  `PR status unavailable: check ${provider === 'github' ? 'your GitHub sign-in' : 'the Azure DevOps token'}`;
 
 /** The drag handle on the nav's right edge (#160): drag, arrow keys, double-click resets. */
 function NavResize({
@@ -899,7 +900,9 @@ export function TaskNav() {
         )}
         {!rail && pulse?.error === 'auth' && (
           <div className="nav-status nav-status-note">
-            <span className="nav-status-text">{PULSE_AUTH_NOTE}</span>
+            <span className="nav-status-text">
+              {pulseAuthNote(connection?.provider)}
+            </span>
           </div>
         )}
         {!narrow && (

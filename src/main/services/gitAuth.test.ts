@@ -246,3 +246,81 @@ describe('brain home sign-in', () => {
     );
   });
 });
+
+describe('createGitAuth for github.com', () => {
+  const gh = (id: string, owner: string) => ({
+    id,
+    organizationUrl: `https://github.com/${owner}`,
+    project: 'Board',
+    provider: 'github' as const,
+    github: {
+      owner,
+      ownerKind: 'organization' as const,
+      board: {
+        number: 1,
+        id: 'b',
+        title: 'Board',
+        statusFieldId: null,
+        iterationFieldId: null,
+      },
+    },
+  });
+  const make = (connections: ReturnType<typeof gh>[], own: string | null) => {
+    const asked: string[] = [];
+    const auth = createGitAuth({
+      connections: () => connections,
+      token: async (id) => {
+        asked.push(id);
+        return `tok-${id}`;
+      },
+      connectionIdFor: () => own,
+      base: {},
+    });
+    return { auth, asked };
+  };
+  const header = (id: string) =>
+    `Authorization: Basic ${Buffer.from(`x-access-token:tok-${id}`).toString('base64')}`;
+  const url = 'https://github.com/Acme/web.git';
+
+  it('signs in with the token of the connection of that owner, in any casing', async () => {
+    const { auth } = make([gh('g1', 'acme')], null);
+    const r = await auth({ cwd: '/r', remote: 'origin', url });
+    expect(r.connectionId).toBe('g1');
+    expect(r.env).toEqual({
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'http.https://github.com/Acme/.extraHeader',
+      GIT_CONFIG_VALUE_0: header('g1'),
+    });
+  });
+
+  it('prefers the connection of the cwd own repository among two with one owner', async () => {
+    const { auth, asked } = make([gh('g1', 'Acme'), gh('g2', 'ACME')], 'g2');
+    const r = await auth({ cwd: '/r', remote: 'origin', url });
+    expect(r.connectionId).toBe('g2');
+    expect(asked).toEqual(['g2']);
+  });
+
+  it('takes the first when the own connection is not a candidate', async () => {
+    const { auth } = make([gh('g1', 'Acme'), gh('g2', 'Acme')], 'other');
+    expect(
+      (await auth({ cwd: '/r', remote: 'origin', url })).connectionId,
+    ).toBe('g1');
+  });
+
+  it('gives no header without a GitHub connection of that owner', async () => {
+    const { auth, asked } = make([gh('g1', 'Other')], null);
+    const r = await auth({ cwd: '/r', remote: 'origin', url });
+    expect(r).toEqual({ env: {}, connectionId: null });
+    expect(asked).toEqual([]);
+  });
+
+  it('gives no header to an ssh remote', async () => {
+    const { auth } = make([gh('g1', 'Acme')], null);
+    const r = await auth({
+      cwd: '/r',
+      remote: 'origin',
+      url: 'git@github.com:Acme/web.git',
+    });
+    expect(r).toEqual({ env: {}, connectionId: null });
+  });
+});
