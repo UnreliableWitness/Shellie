@@ -3,6 +3,9 @@
 botLogin: shellie-agents[bot]
 botUserId: 348169834 # the bot user's id, for its git commit email
 maxOpenAgentPrs: 3 # agent PRs open at once (1 until 2026-10-26)
+maxOpenAgentPrsTotal: 8 # all open agent PRs, parked ones included (since 2026-12-17)
+verifier: shadow # off | shadow | live: the verifier agent tests parked PRs (since 2026-12-17)
+silentMergeHours: 48 # hours a verified parked PR waits before it merges itself, 0 = never (since 2026-12-17)
 maxImplementAttempts: 2
 maxFixRounds: 3
 maxTriagePerRun: 5
@@ -20,6 +23,7 @@ models:
   health: claude-sonnet-5-5
   simplify: claude-opus-5-5
   garden: claude-sonnet-5-5
+  verify: claude-opus-5-5 # since 2026-12-17
 maxTurns: # --max-turns per run
   triage: 30
   implement: 150
@@ -28,6 +32,7 @@ maxTurns: # --max-turns per run
   health: 30
   simplify: 40
   garden: 30
+  verify: 80 # since 2026-12-17
 maxIssuesPerDay: # the nightly agent's two passes (since 2026-11-10)
   health: 3
   simplify: 2

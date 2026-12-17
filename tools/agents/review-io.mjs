@@ -4,8 +4,24 @@ import { defang } from './state.mjs';
 
 const TAGS = /<(\/?)(issue|spec|pull-request|files)\b/gi;
 const data = (text) => String(text ?? '').replace(TAGS, '&lt;$1$2');
-const SEVERITIES = ['critical', 'important', 'minor'];
+export const SEVERITIES = ['critical', 'important', 'minor'];
 const str = (v) => typeof v === 'string' && v.trim().length > 0;
+
+/**
+ * @param {any[]} findings
+ * @returns {string | null} what is wrong with the first bad finding, or null
+ */
+export function findingsError(findings) {
+  for (const f of findings) {
+    if (!str(f?.file) || !Number.isInteger(f.line) || f.line < 1)
+      return 'a finding needs a file and a line';
+    if (!SEVERITIES.includes(f.severity))
+      return `bad severity ${String(f.severity)}`;
+    if (!str(f.problem) || !str(f.scenario))
+      return 'a finding needs a problem and a scenario';
+  }
+  return null;
+}
 
 /**
  * @param {unknown} x the reviewer's answer
@@ -19,14 +35,8 @@ export function validateReview(x) {
   if (!str(o.summary)) return bad('summary missing');
   if (!['low', 'high'].includes(o.risk)) return bad('bad risk');
   if (!Array.isArray(o.findings)) return bad('findings missing');
-  for (const f of o.findings) {
-    if (!str(f?.file) || !Number.isInteger(f.line) || f.line < 1)
-      return bad('a finding needs a file and a line');
-    if (!SEVERITIES.includes(f.severity))
-      return bad(`bad severity ${String(f.severity)}`);
-    if (!str(f.problem) || !str(f.scenario))
-      return bad('a finding needs a problem and a scenario');
-  }
+  const bad2 = findingsError(o.findings);
+  if (bad2) return bad(bad2);
   const verdict = o.findings.some((f) => f.severity !== 'minor')
     ? 'changes'
     : 'approve';
@@ -64,13 +74,15 @@ export function buildReviewPrompt({ issue, spec, pr, files }) {
   ].join('\n');
 }
 
-const label = {
+export const SEVERITY_LABEL = {
   critical: '**Critical**',
   important: '**Important**',
   minor: '**Minor**',
 };
 const findingText = (f) =>
-  defang(`${label[f.severity]}: ${f.problem}\n\n*When:* ${f.scenario}`);
+  defang(
+    `${SEVERITY_LABEL[f.severity]}: ${f.problem}\n\n*When:* ${f.scenario}`,
+  );
 const head = (r) =>
   [
     `### Agent review: ${r.verdict === 'changes' ? 'Changes needed' : 'No blocking findings'}`,

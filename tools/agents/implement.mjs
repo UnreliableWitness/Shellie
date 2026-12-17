@@ -113,9 +113,15 @@ export async function runPick({
 
   const issues = await gh.listOpenIssues();
   const pulls = await gh.listOpenPulls();
-  const openAgentPrs = pulls.filter(
+  const agentPrs = pulls.filter(
     (p) =>
       p.user?.login === bot && p.labels?.some((l) => l.name === 'agent-pr'),
+  );
+  const openAgentPrs = agentPrs.length;
+  const parkedAgentPrs = agentPrs.filter((p) =>
+    p.labels.some(
+      (l) => l.name === 'agent:awaits-owner' || l.name === 'agent:hold-merge',
+    ),
   ).length;
   const humanBranches = (await gh.listBranches()).filter((b) =>
     b.startsWith('issues/'),
@@ -169,9 +175,23 @@ export async function runPick({
     humanBranches,
     humanPrTitles,
     openAgentPrs,
+    parkedAgentPrs,
     config,
     rank,
   });
+  // the activity issue says why nothing is picked while the total limit holds, and drops the note afterwards
+  const notPicking =
+    reason === 'pr-limit-total'
+      ? `Not picking: ${openAgentPrs} agent PRs are open, ${parkedAgentPrs} wait for you`
+      : undefined;
+  if (notPicking !== own.notPicking) {
+    const { notPicking: _old, ...rest } = own;
+    own = notPicking ? { ...rest, notPicking } : rest;
+    await saveActivity(gh, store, own, {
+      now,
+      maxPerDay: config.maxAgentRunsPerDay,
+    });
+  }
   if (!pick) {
     summary(`Nothing to implement (${reason}).`);
     return null;

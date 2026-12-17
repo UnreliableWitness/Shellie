@@ -6,7 +6,7 @@ Agents triage GitHub issues, implement them as pull requests and review those PR
 |---|---|---|
 | Triage (stage 1) | `agents-triage.yml` | reads new issues and either asks the reporter questions or posts a fix spec |
 | Implement (stage 2) | `agents-implement.yml` | takes one `agent:ready` issue (bugs first) and opens a PR with the fix |
-| PR (stages 2-3) | `agents-pr.yml` | reviews each new commit of an agent PR; then fixes red CI, review findings, your comments and conflicts; merges in `full` mode |
+| PR (stages 2-3) | `agents-pr.yml` | reviews each new commit of an agent PR; then fixes red CI, review findings, your comments and conflicts; tests a parked PR with the verifier; merges in `full` mode |
 | Notify (stage 3) | `agents-notify.yml` | every 30 min: tells the reporter which release has the fix |
 | Nightly | `agents-nightly.yml` | once a night (03:27 UTC): files issues for problems in App Insights telemetry and for simpler code in the day's merges ([below](#the-nightly-agent)) |
 
@@ -48,7 +48,7 @@ Branch protection on `main` comes in a later stage; its steps will be listed her
 | unset or `off` | Nothing. The workflow does not even start a runner. This is the kill switch. |
 | `shadow` | The agent triages, but nothing is written to issues; decisions go to the run's summary (Actions › Agents · triage › a run). An unchanged issue is looked at once. |
 | `triage` | Live: questions, status comments and labels on issues. |
-| `implement` | Triage, implementer, reviewer, fixer and notifier. **Nothing merges by itself**: a PR that is green and reviewed gets `agent:awaits-owner` and a comment, and you merge it. |
+| `implement` | Triage, implementer, reviewer, fixer and notifier. **Nothing merges by itself**: a PR that is green and reviewed gets `agent:awaits-owner` and a comment, and you merge it. The verifier still runs, but the silent-merge timer does not. |
 | `full` | Everything, and the agents merge a PR themselves when it meets the merge rule below. |
 
 Run a poller by hand: Actions › Agents · triage (or · implement, · PR, · notify) › Run workflow.
@@ -85,7 +85,7 @@ They leave alone any issue that is assigned to someone, or that has a branch `is
 
 ## How an issue becomes a PR
 
-1. **Pick** (a small Linux job with the app's token): the oldest `agent:ready` issue, bugs before chores before features, while fewer than 3 agent PRs are open (`maxOpenAgentPrs`). After publishing a PR it starts the next implementation at once, so up to 3 issues are worked on side by side. It adds `claude-working` (the lock) and notes the attempt in the status comment.
+1. **Pick** (a small Linux job with the app's token): the oldest `agent:ready` issue, bugs before chores before features, while fewer than 3 agent PRs are open (`maxOpenAgentPrs`). A PR that waits for you (`agent:awaits-owner` or `agent:hold-merge`) does not count against that limit, so parked PRs do not stop new work. A second limit, `maxOpenAgentPrsTotal` (8), counts every open agent PR, parked ones too. When that limit is what stops the pick, the Agent activity issue says so: "Not picking: 8 agent PRs are open, 6 wait for you". That line appears and clears one triage run late, because triage renders that issue's body. After publishing a PR it starts the next implementation at once, so up to 3 issues are worked on side by side. It adds `claude-working` (the lock) and notes the attempt in the status comment.
 2. **Implement** (a macOS job with only your Claude token, no GitHub token): Claude Code (Opus) writes a failing test, the fix, a change note in `docs/changes/`, runs `npm test`, typecheck and lint, and commits on `agent/issues/<n>-<slug>`. The job packs the branch into a git bundle.
 3. **Publish** (a fresh Linux job with the app's token): checks the bundle itself: one branch, starting from the `main` commit pick saw, at most 50 commits, no change to the agents' own files, workflows, release or signing. Then it pushes and opens the PR (`Fixes #n`, labels `agent-pr`, `kind:*`, `risk:*`). Touching owner-only files (dependencies, the updater, secrets, cost, migrations), more than 400 changed lines, or failing checks make it `risk:high` and are listed in the PR under "Agent checks".
 
@@ -105,12 +105,20 @@ Every 15 minutes, after the review, the PR poller looks at each agent PR and doe
 - **Re-runs** a red CI's failed jobs once per commit before anything else (no Claude, so a flaky test costs no fix round). The decide job uses the workflow's own token for this.
 - **Fixes**: when CI is red, the review found something critical or important, you commented on the PR (you or another trusted person), or the PR conflicts with `main`. A fix runs like the implementer: a macOS job with only the Claude token (Sonnet) gets the review findings, the end of the failing CI log and your comments, commits on the PR branch, and a fresh job checks the commits (they must build on the PR head: no history rewrite, no protected paths) and pushes them. Then CI and the reviewer run again. After 3 fix rounds it stops: `agent:hold-merge` on the PR, `agent:needs-owner` on the issue.
 - **Updates the branch** with `main` when `main` has moved on and the PR could otherwise merge (GitHub's update-branch, no agent; CI and the review then run again on the new commit).
-- **Merges** (only in `full` mode), squash, when all of these hold for the newest commit: the three CI checks are green (`test (macos-latest)`, `test (windows-latest)`, `windows-installer`), the agent review found nothing blocking, `main`'s last CI run is green, no `agent:hold-merge` or `agent:stop`, and either it is a low-risk change (bug, chore or feature, since 2026-10-26) of at most 400 changed lines touching no owner-only file, or **you approved it** (an Approve review on that commit). One merge per poll.
+- **Verifies** a PR that is held only for reasons the verifier can clear (see below). The newest commit needs green CI and a review with nothing blocking, and no hold, stop or Request changes. A verifier agent (Opus, macOS, Claude token only, no GitHub token) runs the tests, tries what the PR was held for, and starts the app. It answers `pass`, `fail` or `unsure`, and the poller posts that on the PR. One verification per poll. It counts as one agent run in the daily budget, the same counter as the fixer. The verifier shares this workflow's queue with the review, the fixer and merges: while one verification runs (up to 100 minutes), nothing else in the workflow happens, and held PRs are verified one after another. See [the verifier](#the-verifier).
+- **Merges** (only in `full` mode), squash, when all of these hold for the newest commit: the three CI checks are green (`test (macos-latest)`, `test (windows-latest)`, `windows-installer`), the agent review found nothing blocking, `main`'s last CI run is green, no `agent:hold-merge` or `agent:stop`, and one of these is true:
+  - it is a low-risk change (bug, chore or feature, since 2026-10-26) of at most 400 changed lines touching no owner-only file;
+  - **you approved it** (an Approve review on that commit);
+  - **the verifier passed it** for that commit (or for the commit it was carried over from), and everything it was held for can be cleared by the verifier;
+  - **the waiting time ran out** (see below).
+  One merge per poll. Every merge by the verifier or the timer says why in a comment on the PR: "Merged: the verifier's checks passed on `<commit>`." or "Merged: nobody objected for 48 hours. The verifier's open question was: …".
 - **Asks you** otherwise (`agent:awaits-owner` and one comment per commit and set of reasons saying why: high risk, size, an owner-only file, your Request changes, or `implement` mode). While `main`'s CI is red or still running, a PR that could merge just waits.
 
 **What you can do on an agent PR:** comment (the fixer acts on it), **Request changes** (the text goes to the fixer, and nothing merges until your latest review is an Approve), **Approve** (lets the agents merge in `full` mode what only you may merge; never past a red `main` or `agent:hold-merge`), push commits yourself, or close it. When the fixer has given up (`agent:hold-merge`), taking that label off lets it start over with 3 new rounds. A fix that changed nothing is retried after an hour, not on the next poll.
 
-Owner-only files, which never merge without your approval: dependencies (`package.json`, `package-lock.json`), the updater, secrets, cost, migrations, `forge.config.mts`, `.claude/`, `scripts/`, `.npmrc`, `.mcp.json`, the vite and vitest configs, and `CLAUDE.md` (agents write change notes to `docs/changes/` instead).
+**What the verifier or the timer can clear, and what stays yours.** They clear `high risk` and size. They also clear owner-only files that are test files under `src/` (`*.test.ts`, `*.test.tsx`, `*.test.mjs`, and files under a `test-helpers/` folder). A test-looking file anywhere else, such as under `scripts/` or `.claude/`, counts as any other owner-only file. Any other owner-only file is yours, always: the PR is never sent to the verifier, the timer does not apply, and it waits for your Approve.
+
+Owner-only files, which never merge without your approval (test files under `src/` excepted, as above): dependencies (`package.json`, `package-lock.json`), the updater, secrets, cost, migrations, `forge.config.mts`, `.claude/`, `scripts/`, `.npmrc`, `.mcp.json`, the vite and vitest configs, and `CLAUDE.md` (agents write change notes to `docs/changes/` instead).
 
 **Dependabot PRs** (#193, `.github/dependabot.yml`): npm and GitHub Actions, weekly version updates (minor and patch grouped into one PR per ecosystem, each major on its own) plus security updates as soon as an advisory is out. Version updates only offer a release once it is 7 days old (14 for an npm major; `cooldown`), so a hijacked version is usually caught and pulled before it reaches Shellie; security updates skip that wait. The same poller handles every open PR whose author is exactly `dependabot[bot]` on a branch of this repo (never judged by the branch name), with no agent review and no fixer: CI is the gate. It **merges** (full mode, squash, sha pinned, one merge per poll for all PRs together) a patch or minor update when the three CI checks are green, `main` is green, and there is no `agent:hold-merge`, `agent:stop` or Request changes from you. The update type comes from the commits' metadata (`update-type: version-update:semver-*`), else from the "from 1.2.3 to 1.2.4" versions in the title and body (a 0.x minor bump counts as major). It **asks you** (`agent:awaits-owner`, one comment per commit and reasons) for a major or unknown update, a GitHub Actions bump (it changes `.github/workflows/`), and CI that is still red after one re-run of its failed jobs; your Approve on that commit lets it merge, never past red CI. A conflict is left for Dependabot to rebase; a branch behind `main` is updated. Merged updates that change `package.json` or `package-lock.json` ship with the next scheduled release, which installed apps download by themselves. Dependabot alerts and security updates are switched on in Settings › Code security (not in a file).
 
@@ -121,6 +129,38 @@ If you merge an agent PR yourself, or close it, the agents notice: a merge goes 
 **Release notice:** when a published release contains the merge, the notifier comments on the issue ("Fixed in **vX.Y.Z** … Shellie updates itself within about half an hour"), labels it `agent:released` and closes it. If no release has it 26 hours after the merge (a scheduled release was missed: it failed, or `main` was red), it tells you once with `agent:needs-owner`. A merge that changes no app files (tests, docs, tooling) is closed at once: there is no version for it.
 
 **Still broken:** a comment from a trusted person on a released issue (closed in the last 30 days) reopens it, and triage looks at it again.
+
+## The verifier
+
+Spec: `docs/superpowers/specs/2026-12-17-agent-pr-verifier-design.md`. Change note: `docs/changes/2026-12-17-agent-pr-verifier.md`.
+
+Why it exists: green, reviewed PRs that the reviewer raised to high risk waited for you, filled the PR slots and stopped new work for eight days. Now a parked PR gets a real test, and one nobody looks at merges after a waiting time.
+
+**The verifier** (`verify` and `publish-verify` in `agents-pr.yml`, `tools/agents/verify.mjs`, the skill `.claude/skills/sdlc-verify/`):
+
+- It runs on the PR's head commit on macOS, with only the Claude token. It has no edit tool and cannot commit or push. It is told to change no tracked file, and nothing it writes leaves the machine except its answer file. A fresh job with the App token checks the answer and posts it.
+- It runs `npm test`, typecheck and lint, tests each reason the PR is held for with throwaway scripts or tests, and starts the app (`tools/agents/verify-app.mjs`) to see that it starts without errors. It does not check Windows. CI's Windows jobs are the only cover there.
+- **`pass`**: every reason the PR is held for was answered and passed. The reasons count as cleared for that commit and the PR goes on to the normal merge path (update the branch, wait for a green `main`, squash merge), with the reason "verified".
+- **`fail`**: the findings go to the fixer like review findings and use a fix round. The new commit is reviewed and verified again. After a `fail` the timer is off for that PR for good, also in shadow mode. A later `pass` still merges it. A later `unsure` waits for your Approve.
+- **`unsure`**: the PR gets `agent:awaits-owner` and a comment with the verifier's question and the date the timer merges it.
+- **A run with no judgement** (timeout, crash, a bad answer file) is tried once more. After two such runs the result is "could not run", and nothing was checked. The comment says so in its first line, also when it names a merge date. The timer may still merge such a PR. A usage limit pauses the agents and is not counted as a try.
+- **A `fail` with a finding that does not validate** stays a `fail`: that finding is dropped and the valid ones are kept. A `fail` with no blocking finding left waits for you ("the verification failed without blocking findings"), and the timer does not apply. A late `fail` for a commit that already has another result replaces it.
+- **Carrying over.** A verification carries over only the poller's own "update the branch with main": the poller records each head it asks GitHub to update. Your own Update branch click, or any other commit, means a new verification. CI and the review still run on the new commit. (The review still carries over any GitHub-made merge of `main`, as before.)
+- **Your Approve** of the head commit is the final word: a stored `fail` does not send that commit to the fixer, and the PR merges in `full` mode when nothing else stands in the way.
+
+**The silent-merge timer.** A PR on `agent:awaits-owner` whose result for the head commit is `unsure` merges by itself when `silentMergeHours` (48) have passed since the poller posted the comment that names the merge date. It must also be held only for reasons the verifier can clear, never have had a `fail`, and meet the usual merge conditions (green CI, review not blocking, green `main`, no hold or stop label). The timer runs only in `full` mode. In `implement` mode an `unsure` PR waits for you, with no date and no clock. The clock belongs to the PR: the poller's own update with `main` does not restart it. A fix commit does, and so does your own Update branch click (it means a new verification).
+
+What switches the timer off for that PR for good, once the dated comment is posted: a comment, or a review with text, from you or another trusted person; or a commit by a person (not the bot, and not GitHub's own merge of `main`) that is the head of the branch. A review without text does not. A person's commit from before the dated comment is not remembered (see the change note's list of what is open before `live`). A comment still goes to the fixer, a new commit is still verified, and a `pass` still merges it. Request changes holds the PR until your Approve, as before, and `agent:hold-merge` holds it too. `silentMergeHours: 0` turns the timer off for every PR.
+
+**Switching the verifier on** (`verifier` in `.github/agents/config.yml`: `off`, `shadow` or `live`; the code default is `off`, the file says `shadow`):
+
+- `off`: nothing is verified and nothing merges on the timer.
+- `shadow`: the verifier runs and posts its verdict. Nothing merges because of it and the timer does not run. Read a few verdicts and compare them with your own reading of the PR.
+- `live`: as described above. Going live is a one-line change to the config.
+
+At the switch from `shadow` to `live`, results stored in shadow are kept. A stored `pass` for the current head merges on the first live poll. A stored `unsure` gets its comment with the merge date on the first live poll, and the 48 hours start there, so nothing merges on the timer without 48 hours of dated warning. The slot rule needs no switch and applies at once.
+
+The verifier is no Windows check, and a hostile change could in theory write its own verdict, which is the same trust the fixer's machine has. The read-only reviewer has read the diff first.
 
 ## The project board
 
@@ -165,7 +205,7 @@ node tools/agents/nightly.mjs --dry-run /tmp/telemetry.json
 
 ## Limits
 
-`.github/agents/config.yml`: at most 5 issues triaged per run, one agent PR open at a time, one review per run, 30 agent runs a day across all agents (an implementation is one run, but a big one: Opus, up to 150 turns), `--max-turns` per agent. On a usage-limit error every agent pauses for an hour. Each poller keeps its own block on the Agent activity issue (triage in the body, the others in a comment each) and reads all of them for the cap and the pause.
+`.github/agents/config.yml`: at most 5 issues triaged per run, 3 agent PRs open at a time that are not waiting for you (`maxOpenAgentPrs`) and 8 in all (`maxOpenAgentPrsTotal`), `verifier: off | shadow | live`, `silentMergeHours: 48` (0 = no timer), one review per run, 30 agent runs a day across all agents, verifications included (an implementation is one run, but a big one: Opus, up to 150 turns), `--max-turns` per agent (`models.verify` is Opus and `maxTurns.verify` is 80). On a usage-limit error every agent pauses for an hour. Each poller keeps its own block on the Agent activity issue (triage in the body, the others in a comment each) and reads all of them for the cap and the pause.
 
 The **Agent activity** issue (label `agent:activity`) is their bookkeeping: runs today, whether they are paused and until when, and open issues per label. Do not edit its hidden block by hand.
 

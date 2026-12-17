@@ -222,6 +222,56 @@ describe('runPick', () => {
     expect(await runPick(pickOpts(gh) as never)).toBeNull();
   });
 
+  const addPrs = (
+    gh: ReturnType<typeof fakeGitHub>,
+    n: number,
+    parked: number,
+    from = 7,
+  ) => {
+    for (let i = 0; i < n; i++)
+      gh.pulls.push({
+        number: from + i,
+        title: 'x',
+        body: '',
+        head: { ref: `agent/issues/${from + i}-x` },
+        user: { login: bot },
+        labels: [
+          { name: 'agent-pr' },
+          ...(i < parked ? [{ name: 'agent:awaits-owner' }] : []),
+        ],
+      });
+  };
+  const noteOf = (gh: ReturnType<typeof fakeGitHub>) =>
+    parseStatus(gh.comments[900].at(-1)!.body)?.notPicking;
+
+  it('picks while the open agent PRs all wait for the owner', async () => {
+    const gh = fakeGitHub([readyIssue(1)]);
+    addPrs(gh, 3, 3);
+    expect((await runPick(pickOpts(gh) as never))?.issue).toBe(1);
+  });
+
+  it('says why it does not pick at the total limit, and drops the note after', async () => {
+    const gh = fakeGitHub([readyIssue(1)]);
+    addPrs(gh, 8, 6);
+    expect(await runPick(pickOpts(gh) as never)).toBeNull();
+    expect(noteOf(gh)).toBe(
+      'Not picking: 8 agent PRs are open, 6 wait for you',
+    );
+    gh.pulls.length = 0;
+    expect((await runPick(pickOpts(gh) as never))?.issue).toBe(1);
+    expect(noteOf(gh)).toBeUndefined();
+  });
+
+  it('clears the note when the total limit no longer stops it, even if nothing is ready', async () => {
+    const gh = fakeGitHub([readyIssue(1)]);
+    addPrs(gh, 8, 6);
+    await runPick(pickOpts(gh) as never);
+    gh.pulls.length = 0;
+    gh.issues.length = 0;
+    expect(await runPick(pickOpts(gh) as never)).toBeNull();
+    expect(noteOf(gh)).toBeUndefined();
+  });
+
   it('releases a lock left behind more than three hours ago', async () => {
     const stale = readyIssue(
       3,
