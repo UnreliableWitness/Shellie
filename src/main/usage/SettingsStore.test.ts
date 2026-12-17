@@ -301,6 +301,21 @@ describe('SettingsStore', () => {
     expect(s.get().showSplash).toBe(false);
     expect(s.get().receiverPort).toBe(4500);
   });
+  it('a stale whole-object save cannot clear agentsCheckedAt, so the tabs are never pre-ticked twice', async () => {
+    const s = new SettingsStore(file());
+    await s.load();
+    const stale = s.get();
+    await s.save({
+      ...stale,
+      onboarding: {
+        ...stale.onboarding,
+        agentsCheckedAt: '2026-12-17T10:00:00.000Z',
+      },
+    });
+    await s.save({ ...stale, showSplash: false });
+    expect(s.get().showSplash).toBe(false);
+    expect(s.get().onboarding.agentsCheckedAt).toBe('2026-12-17T10:00:00.000Z');
+  });
   describe('dreaming is written only through updateDreaming', () => {
     const on = (s: SettingsStore) =>
       s.updateDreamingOf('p1', (d) => ({

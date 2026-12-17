@@ -101,6 +101,46 @@ describe('AgentsSection', () => {
     );
   });
 
+  it('keeps a tab turned off across opens, also when the first detection failed', async () => {
+    let stored: AppSettings = {
+      ...defaultSettings(),
+      defaultTerminals: {
+        claude: false,
+        copilot: false,
+        opencode: false,
+        shell: true,
+      },
+    };
+    let detects = 0;
+    installFakeApi({
+      'settings:get': () => stored,
+      'settings:save': (s: AppSettings) => (stored = s),
+      'agents:detect': () => {
+        if (detects++ === 0) throw new Error('probe failed');
+        return {
+          checkedAt: '2026-10-22T10:00:00.000Z',
+          agents: {
+            claude: { found: true, version: '2.1.307', path: '/bin/claude' },
+            copilot: { found: false, version: null, path: null },
+            opencode: { found: false, version: null, path: null },
+          },
+          shell: { label: 'zsh' },
+        };
+      },
+    });
+    const first = render(<AgentsSection />);
+    await screen.findByRole('checkbox', { name: /Claude Code/ });
+    await waitFor(() =>
+      expect(stored.onboarding.agentsCheckedAt).not.toBeNull(),
+    );
+    first.unmount();
+    render(<AgentsSection />);
+    expect(
+      await screen.findByRole('checkbox', { name: /Claude Code/ }),
+    ).not.toBeChecked();
+    expect(stored.defaultTerminals.claude).toBe(false);
+  });
+
   it('does not save on open once it has been checked', async () => {
     const { calls } = installFakeApi(
       settingsWith('2026-10-22T09:00:00.000Z', {

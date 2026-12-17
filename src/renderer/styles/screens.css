@@ -1450,6 +1450,12 @@
   flex-direction: column;
   gap: 2px;
 }
+.conn-group-head .conn-group-url {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* Get started (first run) and its Home band. `.page-body` is a flex column, so the grid needs the extra class. */
 .page-body.get-started {

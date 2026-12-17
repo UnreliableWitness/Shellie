@@ -97,7 +97,12 @@ function OrganizationGroup({ connections }: { connections: Connection[] }) {
           <span style={{ fontWeight: 600 }}>
             {organizationName(first.organizationUrl)}
           </span>
-          <span className="mono small muted">{first.organizationUrl}</span>
+          <span
+            className="mono small muted conn-group-url"
+            title={first.organizationUrl}
+          >
+            {first.organizationUrl}
+          </span>
         </div>
         {/* A GitHub owner's projects each keep their own token, and another board is a new project. */}
         {!github && (

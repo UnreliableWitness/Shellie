@@ -52,7 +52,16 @@ export class SettingsStore {
       // Taken before `fn` runs: a caller that changes the draft in place cannot get past this.
       const dreaming = structuredClone(cur.dreaming);
       const bots = structuredClone(cur.bots);
-      return { ...fn(cur), dreaming, bots };
+      const next = fn(cur);
+      // Once set it stays: a stale whole-object save must not make Agents pre-tick the tabs again.
+      const agentsCheckedAt =
+        cur.onboarding.agentsCheckedAt ?? next.onboarding.agentsCheckedAt;
+      return {
+        ...next,
+        onboarding: { ...next.onboarding, agentsCheckedAt },
+        dreaming,
+        bots,
+      };
     });
     // Every cost store reads its prices from the book.
     priceBook.set(saved.prices);
