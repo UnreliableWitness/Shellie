@@ -211,6 +211,11 @@ export async function listPageFiles(brainDir: string): Promise<string[]> {
   return found;
 }
 
+/** Drops the pages kept for a brain folder that is gone for good (a scratch worktree of the line). */
+export function forgetPages(brainDir: string): void {
+  parsedPages.forget(path.join(brainDir, 'wiki'));
+}
+
 /** Every `wiki/**\/*.md` page, sorted by path. A missing wiki/ is an empty list. A page that did not change since the last read is not read again. */
 export async function readPages(brainDir: string): Promise<WikiPage[]> {
   const root = path.join(brainDir, 'wiki');

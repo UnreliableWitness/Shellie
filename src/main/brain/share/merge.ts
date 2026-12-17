@@ -10,6 +10,7 @@ import { isAzureFile } from '../../../shared/brainAzure';
 import { OntologyRecordSchema } from '../../../shared/brainOntology';
 import { MembersSchema, SharedFactsSchema } from '../../../shared/brainShare';
 import {
+  DREAM_PREFIX,
   isOntologyApply,
   isPersonFree,
   MERGE_MESSAGE,
@@ -24,7 +25,7 @@ import { hasOwnModule } from '../ontology/modules';
 import { mergeRecord, RECORD_FILE, writeRecord } from '../ontology/proposal';
 import { pathExists } from '../../fsRetry';
 import { absPath } from '../paths';
-import { REDACTED } from '../scrub';
+import { REDACTED, redactValues } from '../scrub';
 import { mergeTidy, TIDY_FILE, type TidyFile } from '../tidy';
 import { renderSource, sha256, slugify, sourceFileName } from '../sourceFile';
 import { isAncestor, isRecord, type GitRun } from './gitUtil';
@@ -95,6 +96,7 @@ export async function mergeServer(
       base,
       theirsId,
       now,
+      o.recordLosses ?? false,
     );
     // Shellie owns index.md: rebuilt from the merged pages, whichever side it came from.
     if (await rebuildIndex(dir, 'Brain'))
@@ -231,6 +233,13 @@ type Conflict = {
   dir: string;
   /** The merge base. */
   base: string;
+  /** The other side's commit (the server, or the line so far). */
+  theirs: string;
+  /**
+   * The merge records its losses (the folder's line): our commits are those the other side lacks, a lost dream
+   * change is kept as a note, and what the other side loses to a scrub of ours is recorded too.
+   */
+  record: boolean;
   now: Date;
   stages: Set<number>;
   stage: (n: 1 | 2 | 3) => Promise<string | null>;
@@ -274,6 +283,7 @@ async function resolveConflicts(
   base: string,
   theirsId: string,
   now: Date,
+  record: boolean,
 ): Promise<{ rerun: JobRef[]; notes: string[]; lost: Loss[] }> {
   const rerun: JobRef[] = [];
   const notes: string[] = [];
@@ -304,6 +314,8 @@ async function resolveConflicts(
       git,
       dir,
       base,
+      theirs: theirsId,
+      record,
       now,
       stages,
       stage: (n) =>
@@ -390,17 +402,7 @@ function isOwnModule(p: string): boolean {
  */
 async function resolveOwnModule(p: string, c: Conflict): Promise<void> {
   const ours = await c.stage(2);
-  const subjects = (
-    await c.git.run(c.dir, [
-      ...RAW,
-      'log',
-      '--no-merges',
-      `${c.base}..HEAD`,
-      '--format=%s',
-      '--',
-      p,
-    ])
-  ).split('\n');
+  const subjects = (await commitsOn(c, ourRange(c), p)).map((x) => x.subject);
   await c.take('theirs');
   if (ours !== null && subjects.includes(ONTOLOGY_EDITED_MESSAGE))
     c.notes.push(await writeLocalNote(c.git, c.dir, p, ours, c.now));
@@ -414,38 +416,22 @@ async function resolveOwnModule(p: string, c: Conflict): Promise<void> {
 async function resolvePage(p: string, c: Conflict): Promise<void> {
   const { git, dir } = c;
   const ours = await c.stage(2);
-  const log = (
-    await git.run(dir, [
-      ...RAW,
-      'log',
-      '--no-merges',
-      `${c.base}..HEAD`,
-      '--format=%H %s',
-      '--',
-      p,
-    ])
-  )
-    .split('\n')
-    .filter(Boolean)
-    .map((l) => ({
-      id: l.slice(0, l.indexOf(' ')),
-      subject: l.slice(l.indexOf(' ') + 1),
-    }));
+  const log = await commitsOn(c, ourRange(c), p);
   // A scrub took a value out here: a server page that still holds it would bring it back, so ours stays.
   const scrubs = log.filter((x) => x.subject === SCRUB_MESSAGE);
   const theirs = scrubs.length ? await c.stage(3) : null;
-  if (
-    theirs !== null &&
-    (
-      await scrubbedValues(
-        git,
-        dir,
-        scrubs.map((x) => x.id),
-        p,
-      )
-    ).some((v) => theirs.includes(v))
-  ) {
+  const values =
+    theirs === null
+      ? []
+      : await scrubbedValues(
+          git,
+          dir,
+          scrubs.map((x) => x.id),
+          p,
+        );
+  if (theirs !== null && values.some((v) => theirs.includes(v))) {
     await c.take('ours');
+    if (c.record) await recordTheirLoss(p, c, theirs, values);
     return;
   }
   await c.take('theirs');
@@ -454,7 +440,7 @@ async function resolvePage(p: string, c: Conflict): Promise<void> {
   let outsideEdit = false;
   for (const { id, subject } of log) {
     const job = parseJobSubject(subject);
-    if (!job) outsideEdit ||= !isPersonFree(subject);
+    if (!job) outsideEdit ||= keepsText(c, subject);
     else {
       c.lost.push({ commit: id, path: p });
       if (!c.rerun.some((r) => sameJob(r, job))) c.rerun.push(job);
@@ -462,6 +448,73 @@ async function resolvePage(p: string, c: Conflict): Promise<void> {
   }
   if (outsideEdit && ours !== null)
     c.notes.push(await writeLocalNote(git, dir, p, ours, c.now));
+}
+
+/**
+ * Our commits on a page: from the merge base, or, when losses are recorded, every one the other side lacks. With
+ * criss-cross merges the one base git picks leaves commits both sides have in `base..HEAD`, which lost nothing.
+ */
+const ourRange = (c: Conflict): string[] =>
+  c.record ? ['HEAD', '--not', c.theirs] : [`${c.base}..HEAD`];
+
+/** The commits of `range` that changed `p`, merges left out, newest first. */
+async function commitsOn(
+  c: Conflict,
+  range: string[],
+  p: string,
+): Promise<{ id: string; subject: string }[]> {
+  const out = await c.git.run(c.dir, [
+    ...RAW,
+    'log',
+    '--no-merges',
+    '--format=%H %s',
+    ...range,
+    '--',
+    p,
+  ]);
+  return out
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => ({
+      id: l.slice(0, l.indexOf(' ')),
+      subject: l.slice(l.indexOf(' ') + 1),
+    }));
+}
+
+/**
+ * Whether a commit that is no job's holds text that must be kept as a note when it loses: an outside edit, and when
+ * losses are recorded also a dream's change, which no job can make again.
+ */
+const keepsText = (c: Conflict, subject: string): boolean =>
+  !isPersonFree(subject) || (c.record && subject.startsWith(DREAM_PREFIX));
+
+/**
+ * Our scrub kept our page, so the other side's changes to it are lost: its job commits are named, its tags offered
+ * again, and an outside edit's text kept as a note with every scrubbed value taken out as the scrub takes it out.
+ */
+async function recordTheirLoss(
+  p: string,
+  c: Conflict,
+  theirs: string,
+  values: string[],
+): Promise<void> {
+  const log = await commitsOn(c, [c.theirs, '--not', 'HEAD'], p);
+  if (log.some((x) => isOntologyApply(x.subject))) c.retag.push(p);
+  let text = false;
+  for (const { id, subject } of log) {
+    if (parseJobSubject(subject)) c.lost.push({ commit: id, path: p });
+    else text ||= keepsText(c, subject);
+  }
+  if (text)
+    c.notes.push(
+      await writeLocalNote(
+        c.git,
+        c.dir,
+        p,
+        redactValues(theirs, values),
+        c.now,
+      ),
+    );
 }
 
 const sameJob = (a: JobRef, b: JobRef) =>

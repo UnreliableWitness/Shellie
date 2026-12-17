@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { removeTree } from '../../../fsRetry';
+import { forgetPages } from '../../pages';
 import { GitError } from '../../../services/GitClient';
 import { headOf, type GitRun } from '../gitUtil';
 import { mergeServer } from '../merge';
@@ -185,6 +186,8 @@ function lineGit(git: GitRun, s: Scratch, at: number): GitRun {
   const config = pinned(s);
   const date = `@${at} +0000`;
   const env: Record<string, string> = {
+    // every path the merge names is a file's own name, never a pattern
+    GIT_LITERAL_PATHSPECS: '1',
     GIT_CONFIG_GLOBAL: s.emptyFile,
     GIT_CONFIG_NOSYSTEM: '1',
     // `-c` settings a parent process handed down
@@ -213,7 +216,12 @@ function lineGit(git: GitRun, s: Scratch, at: number): GitRun {
   };
   return {
     run: (cwd, args, o = {}) =>
-      git.run(cwd, args, { ...o, env: { ...o.env, ...env } }),
+      // none of the app's own GIT_ variables (GIT_DIR, GIT_INDEX_FILE, GIT_GLOB_PATHSPECS…) reaches the line's git
+      git.run(cwd, args, {
+        ...o,
+        env: { ...o.env, ...env },
+        withoutGitEnv: true,
+      }),
   };
 }
 
@@ -250,6 +258,7 @@ async function mergeAll(
       });
       line = await headOf(git, wt);
     } finally {
+      forgetPages(wt);
       await git
         .run(b.dir, ['worktree', 'remove', '--force', '--force', wt])
         .catch(() => undefined);

@@ -518,3 +518,269 @@ describe('computeLine', () => {
     expect(merges()).toBeGreaterThan(before);
   });
 });
+
+describe('computeLine records every loss, and only losses', () => {
+  /** A merge of `other` into `into` (both commits), made with a fixed identity and date; its id. */
+  async function mergeOf(into: string, other: string, at: number) {
+    await git.run(dir, ['checkout', '-q', '--detach', into]);
+    const when = `@${at} +0000`;
+    await git.run(
+      dir,
+      ['merge', '-q', '--no-ff', '-m', 'Brain: merge from colleagues', other],
+      {
+        env: {
+          GIT_AUTHOR_NAME: 'x',
+          GIT_AUTHOR_EMAIL: 'x@install.shellie',
+          GIT_COMMITTER_NAME: 'x',
+          GIT_COMMITTER_EMAIL: 'x@install.shellie',
+          GIT_AUTHOR_DATE: when,
+          GIT_COMMITTER_DATE: when,
+        },
+      },
+    );
+    const id = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
+    await git.run(dir, ['checkout', '-q', 'main']);
+    return id;
+  }
+  /** A head of `steps` on top of `from` instead of the root. */
+  async function headOn(from: string, steps: Step[]) {
+    const saved = root;
+    root = from;
+    try {
+      return await makeHead(dir, steps);
+    } finally {
+      root = saved;
+    }
+  }
+  const lostLines = async (line: string) =>
+    (await message(dir, line))
+      .split('\n')
+      .filter((l) => l.startsWith('Lost: '));
+  const notesIn = async (line: string) =>
+    (
+      await git
+        .run(dir, [
+          '-c',
+          'core.quotepath=off',
+          'ls-tree',
+          '--name-only',
+          `${line}:sources/notes`,
+        ])
+        .catch(() => '')
+    )
+      .split('\n')
+      .filter(Boolean);
+
+  it('names only commits the other side lacks, also when the heads share two merges crosswise', async () => {
+    const page = (l1: string, l2: string, l3: string) => ({
+      'wiki/p.md': PAGE('P', [l1, l2, l3]),
+    });
+    await git.run(dir, ['checkout', '-q', 'main']);
+    await fs.writeFile(path.join(dir, 'wiki/p.md'), PAGE('P', ['1', '2', '3']));
+    await git.run(dir, ['add', '-A']);
+    await git.run(dir, ['commit', '-q', '-m', 'Brain: shared']);
+    root = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
+    // A: a job's change to the first line; B: a hand edit of the last
+    const a = await makeHead(dir, [
+      {
+        who: 'anna',
+        at: T0 + 1,
+        subject: 'Brain: capture sources/a.md',
+        files: page('A', '2', '3'),
+      },
+    ]);
+    const b = await makeHead(dir, [
+      {
+        who: 'bert',
+        at: T0 + 2,
+        subject: 'my words',
+        files: page('1', '2', 'B'),
+      },
+    ]);
+    const m1 = await mergeOf(b, a, T0 + 3);
+    const m2 = await mergeOf(a, b, T0 + 4);
+    const p = await headOn(m1, [
+      {
+        who: 'carl',
+        at: T0 + 5,
+        subject: 'Brain: capture sources/p.md',
+        files: page('A', 'P', 'B'),
+      },
+    ]);
+    const q = await headOn(m2, [
+      {
+        who: 'dana',
+        at: T0 + 6,
+        subject: 'Brain: capture sources/q.md',
+        files: page('A', 'Q', 'B'),
+      },
+    ]);
+    for (const h of [a, b])
+      await git.run(dir, ['update-ref', '-d', `refs/shellie/heads/${h}`]);
+
+    const line = await computeLine(brainOf(dir));
+    const lost = await lostLines(line!);
+    expect(lost).toHaveLength(1);
+    expect([`Lost: ${p} wiki/p.md`, `Lost: ${q} wiki/p.md`]).toContain(lost[0]);
+    expect(await notesIn(line!)).toEqual([]);
+  });
+
+  describe('when a scrub keeps our page', () => {
+    const SECRET = 'SECRET123';
+    beforeEach(async () => {
+      await git.run(dir, ['checkout', '-q', 'main']);
+      await fs.writeFile(
+        path.join(dir, 'wiki/s.md'),
+        PAGE('S', ['first', `token ${SECRET} here`, 'last']),
+      );
+      await git.run(dir, ['add', '-A']);
+      await git.run(dir, ['commit', '-q', '-m', 'Brain: shared']);
+      root = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
+    });
+    /** The weaker head: a scrub of the value. */
+    const scrubHead = () =>
+      makeHead(dir, [
+        {
+          who: 'carl',
+          at: T0 + 15,
+          subject: 'Brain: scrub',
+          files: {
+            'wiki/s.md': PAGE('S', ['first', 'token REDACTED here', 'last']),
+          },
+        },
+      ]);
+
+    it("names the line's job commits that lost the page", async () => {
+      const job = await commitLater('Brain: capture sources/t.md');
+      await scrubHead();
+      const line = await computeLine(brainOf(dir));
+      expect(await show(dir, line!, 'wiki/s.md')).toContain(
+        'token REDACTED here',
+      );
+      expect(await lostLines(line!)).toEqual([`Lost: ${job} wiki/s.md`]);
+    });
+
+    it("keeps the line's hand edit as a note with the value taken out", async () => {
+      await commitLater('my words');
+      await scrubHead();
+      const line = await computeLine(brainOf(dir));
+      const notes = await notesIn(line!);
+      expect(notes).toEqual(['2026-12-17-s-local.md']);
+      const note = await show(dir, line!, `sources/notes/${notes[0]}`);
+      expect(note).toContain('token REDACTED here, said anna');
+      expect(await lostLines(line!)).toEqual([]);
+    });
+
+    it('leaves the value nowhere in the merge', async () => {
+      await commitLater('my words');
+      await scrubHead();
+      const line = await computeLine(brainOf(dir));
+      const found = await git
+        .run(dir, [
+          'grep',
+          '-l',
+          '-e',
+          SECRET,
+          '-e',
+          Buffer.from(SECRET).toString('base64'),
+          line!,
+        ])
+        .catch(() => '');
+      expect(found).toBe('');
+      const names = await git.run(dir, [
+        '-c',
+        'core.quotepath=off',
+        'ls-tree',
+        '-r',
+        '--name-only',
+        line!,
+      ]);
+      expect(names).not.toContain(SECRET);
+      expect(await message(dir, line!)).not.toContain(SECRET);
+    });
+
+    /** The stronger head: anna changes the line with the value (keeping it), bert something else. */
+    async function commitLater(subject: string) {
+      const h = await makeHead(dir, [
+        {
+          who: 'anna',
+          at: T0 + 10,
+          subject,
+          files: {
+            'wiki/s.md': PAGE('S', [
+              'first',
+              `token ${SECRET} here, said anna`,
+              'last',
+            ]),
+          },
+        },
+        { who: 'bert', at: T0 + 20 },
+      ]);
+      return (await git.run(dir, ['rev-parse', `${h}~1`])).trim();
+    }
+  });
+
+  it("keeps a dream's lost change to a page as a note", async () => {
+    await makeHead(dir, [
+      {
+        who: 'anna',
+        at: T0 + 10,
+        files: { 'wiki/x.md': PAGE('X', ['one', 'anna', 'three']) },
+      },
+      { who: 'bert', at: T0 + 20 },
+    ]);
+    await makeHead(dir, [
+      {
+        who: 'carl',
+        at: T0 + 15,
+        subject: 'Brain: dream: 2026-12-17-1',
+        files: { 'wiki/x.md': PAGE('X', ['one', 'dreamt', 'three']) },
+      },
+    ]);
+    const line = await computeLine(brainOf(dir));
+    expect(await notesIn(line!)).toEqual(['2026-12-17-x-local.md']);
+    expect(
+      await show(dir, line!, 'sources/notes/2026-12-17-x-local.md'),
+    ).toContain('dreamt');
+    expect(await lostLines(line!)).toEqual([]);
+  });
+
+  it("is not steered by the app's own GIT_ variables", async () => {
+    await makeHead(dir, [
+      { who: 'anna', at: T0 + 1, files: { 'wiki/a.md': PAGE('A', ['anna']) } },
+    ]);
+    await makeHead(dir, [
+      { who: 'bert', at: T0 + 2, files: { 'wiki/z.md': PAGE('Z', ['bert']) } },
+    ]);
+    const clean = await computeLine(brainOf(await cloneBrain(dir, 'clean')));
+    const keys = [
+      'GIT_DIR',
+      'GIT_INDEX_FILE',
+      'GIT_ICASE_PATHSPECS',
+      'GIT_GLOB_PATHSPECS',
+    ];
+    const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+    process.env.GIT_DIR = path.join(tmp, 'nowhere');
+    process.env.GIT_INDEX_FILE = path.join(tmp, 'no-index');
+    process.env.GIT_ICASE_PATHSPECS = '1';
+    process.env.GIT_GLOB_PATHSPECS = '1';
+    // The app's other git calls (reading the heads) are kept clear of them; the line's own must clear them itself.
+    const steered: GitRun = {
+      run: (cwd, args, o = {}) =>
+        git.run(
+          cwd,
+          args,
+          o.env?.GIT_CONFIG_NOSYSTEM ? o : { ...o, withoutGitEnv: true },
+        ),
+    };
+    let line: string | null;
+    try {
+      line = await computeLine(brainOf(dir, steered));
+    } finally {
+      for (const [k, v] of Object.entries(saved))
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+    }
+    expect(line).toBe(clean);
+  });
+});

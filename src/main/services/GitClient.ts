@@ -107,6 +107,10 @@ export function splitRemoteRef(
   return { remote: ref.slice(0, slash), branch: ref.slice(slash + 1) };
 }
 
+/** `env` without its `GIT_` variables (any case: Windows names are not case-sensitive). */
+const withoutGit = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(env).filter(([k]) => !/^GIT_/i.test(k)));
+
 /** Thin wrapper over the git CLI. Every method takes the directory to run in. */
 export class GitClient {
   readonly pushTimeoutMs: number;
@@ -182,6 +186,8 @@ export class GitClient {
        * helpers it started (index-pack reading a file) go too. Windows kills the whole tree anyway.
        */
       ownGroup?: boolean;
+      /** The app's own `GIT_` variables (GIT_DIR, GIT_INDEX_FILE…) are not passed on; `env` still is. */
+      withoutGitEnv?: boolean;
     } = {},
   ): Promise<string> {
     if (opts.timed === false) return this.runGit(cwd, args, opts);
@@ -198,12 +204,17 @@ export class GitClient {
       env?: Record<string, string>;
       onStderr?: (text: string) => void;
       ownGroup?: boolean;
+      withoutGitEnv?: boolean;
     },
   ): Promise<string> {
     try {
       const options = {
         cwd,
-        env: { ...process.env, ...opts.env, GIT_TERMINAL_PROMPT: '0' },
+        env: {
+          ...(opts.withoutGitEnv ? withoutGit(process.env) : process.env),
+          ...opts.env,
+          GIT_TERMINAL_PROMPT: '0',
+        },
         maxBuffer: 16 * 1024 * 1024,
         windowsHide: true,
       };
