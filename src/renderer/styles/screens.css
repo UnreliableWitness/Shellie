@@ -1552,6 +1552,12 @@
   flex: 1;
   min-width: 0;
 }
+.step-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
 .step-mark {
   flex: none;
   width: 20px;
