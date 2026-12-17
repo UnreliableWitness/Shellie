@@ -155,6 +155,23 @@ describe('TimeSpentSection', () => {
     expect(document.querySelectorAll('.time-mark')).toHaveLength(2);
   });
 
+  it('shows the same you + agents time as the Usage tab when it sits close to the measured time', () => {
+    // 3h 30m you, 4h with the agents' own work: the marks sit close together but are not the same number.
+    const close = {
+      ...time,
+      activeSeconds: 12600,
+      realisticSeconds: 14400,
+      wallClockSeconds: 34200,
+    };
+    render(<Harness initial={12600} timeOverride={close} />);
+    expect(screen.getByText('3h 30m').nextSibling).toHaveTextContent(
+      'measured',
+    );
+    expect(screen.getByText('4h').nextSibling).toHaveTextContent(
+      'you + agents',
+    );
+  });
+
   it('shows a single mark when all three values are equal', () => {
     render(
       <Harness

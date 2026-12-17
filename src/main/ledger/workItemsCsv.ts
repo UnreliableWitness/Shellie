@@ -21,10 +21,10 @@ import {
 import {
   addTime,
   countedTasks,
+  didWork,
   noTime,
   noUse,
   seeUse,
-  worked,
 } from './taskTime';
 
 /** A task that still exists, with its time in the report's period, for the Work items export. */
@@ -160,12 +160,7 @@ export function workItemsCsv(
   for (const t of countedTasks(use, q, tasks)) {
     const place = taskPlace(t);
     // A task that did nothing in the period is not on the line: not counted, and it makes no time known.
-    if (
-      !worked(t.time) &&
-      t.bookedSeconds === null &&
-      !lines.get(keyOf(place))?.tasks.has(t.taskId)
-    )
-      continue;
+    if (!didWork(t) && !lines.get(keyOf(place))?.tasks.has(t.taskId)) continue;
     const l = lineOf(place);
     l.tasks.add(t.taskId);
     addTime((l.time ??= noTime()), t.time);

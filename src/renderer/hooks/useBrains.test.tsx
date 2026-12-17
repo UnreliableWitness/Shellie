@@ -1,8 +1,11 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { brainJobKey, NO_PROGRESS } from '../../shared/askProgress';
 import type { BrainView } from '../../shared/brain';
+import { useStore } from '../store';
+import { brainJob, brainView } from '../test-helpers/brainFixture';
 import { installFakeApi } from '../test-helpers/fakeApi';
-import { useActiveBrainsLoaded, useBrains } from './useBrains';
+import { useActiveBrainsLoaded, useBrainState, useBrains } from './useBrains';
 
 function Names({ name }: { name: string }) {
   const brains = useBrains();
@@ -58,6 +61,32 @@ describe('useBrains', () => {
     render(<Active />);
     await waitFor(() =>
       expect(screen.getByTestId('active')).not.toHaveTextContent('loading'),
+    );
+  });
+});
+
+function One() {
+  const { brain } = useBrainState('b1');
+  return <span data-testid="one">{brain?.name ?? 'none'}</span>;
+}
+
+describe('useBrainState', () => {
+  it("forgets the steps of the brain's jobs that ended", async () => {
+    useStore.setState({ askProgress: {} });
+    useStore.getState().setAskProgress(brainJobKey('done'), NO_PROGRESS);
+    useStore.getState().setAskProgress(brainJobKey('run'), NO_PROGRESS);
+    const b1 = brainView({
+      jobs: [
+        brainJob({ id: 'done', status: 'done' }),
+        brainJob({ id: 'run', status: 'running' }),
+      ],
+    });
+    installFakeApi({ 'brain:list': () => [b1], 'brain:get': () => b1 });
+    render(<One />);
+    await waitFor(() =>
+      expect(Object.keys(useStore.getState().askProgress)).toEqual([
+        brainJobKey('run'),
+      ]),
     );
   });
 });

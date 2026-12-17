@@ -1,6 +1,11 @@
 import { Failed } from './ui/LoadState';
 import { TOOL_COLOR } from '../../shared/agentTools';
-import { AGENT_TOOLS, formatDuration, TOOL_LABEL } from '../../shared/time';
+import {
+  AGENT_TOOLS,
+  formatDuration,
+  measuredTime,
+  TOOL_LABEL,
+} from '../../shared/time';
 import { api, tryInvoke } from '../api';
 import { useEstimateHours } from '../hooks/useEstimateHours';
 import { useTaskTime } from '../hooks/useTaskTime';
@@ -43,10 +48,10 @@ export function TimePanel({ taskId }: { taskId: string }) {
   const estimateSeconds = estimateHours ? estimateHours * 3600 : 0;
   const estPct = estimateSeconds > 0 ? (shown / estimateSeconds) * 100 : 0;
 
-  const you = time?.activeSeconds ?? 0;
-  const both = Math.max(you, time?.realisticSeconds ?? 0);
+  const { you, both, alone } = time
+    ? measuredTime(time)
+    : { you: 0, both: 0, alone: 0 };
   const wall = time?.wallClockSeconds ?? 0;
-  const alone = both - you;
   const rest = Math.max(0, wall - both);
   // Work outside working hours can make you + agents longer than the wall clock; the bar then spans that.
   const scale = Math.max(wall, both);

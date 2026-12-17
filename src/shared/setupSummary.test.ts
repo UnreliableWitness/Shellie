@@ -4,6 +4,7 @@ import {
   inProgressState,
   setupAgents,
 } from './setupSummary';
+import type { TrackerProvider } from './trackers';
 import type { StartSettings, WorkItemTypeMeta } from './types';
 
 const bug: WorkItemTypeMeta = {
@@ -109,5 +110,118 @@ describe('buildSetupSummary', () => {
       'claude',
       'opencode',
     ]);
+  });
+});
+
+describe('buildSetupSummary: what Start will really change', () => {
+  const doneBug: WorkItemTypeMeta = {
+    ...bug,
+    states: [...bug.states, { name: 'Closed', category: 'done', color: null }],
+  };
+  const board: WorkItemTypeMeta = {
+    name: 'Issue',
+    color: null,
+    icon: null,
+    states: [
+      { name: 'Todo', category: 'todo', color: null },
+      { name: 'In Progress', category: 'doing', color: null },
+      { name: 'Done', category: 'done', color: null },
+    ],
+  };
+  const change = (
+    state: string,
+    assignedTo: string | null,
+    over: {
+      type?: WorkItemTypeMeta;
+      provider?: TrackerProvider;
+      start?: StartSettings;
+    } = {},
+  ) => {
+    const type = over.type ?? doneBug;
+    return buildSetupSummary({
+      repoId: 'r1',
+      branch: 'b',
+      base: 'origin/main',
+      config: { copy: [], run: {} },
+      copy: false,
+      commands: [],
+      tabs: [],
+      agents: [],
+      workItem: {
+        id: '1',
+        title: 'X',
+        type: type.name,
+        url: null,
+        project: null,
+      },
+      current: { state, assignedTo },
+      provider: over.provider,
+      start: over.start ?? start({}),
+      startSource: 'default',
+      project: null,
+      types: [type],
+      editor: { default: null, repos: {} },
+      brain: null,
+    }).workItem;
+  };
+
+  it('moves and assigns a new, unassigned item', () => {
+    expect(change('New', null)).toMatchObject({ move: 'Active', assign: true });
+  });
+
+  it('does not promise a move for an item already in progress', () => {
+    expect(change('Active', null)).toMatchObject({ move: null, assign: true });
+  });
+
+  it('does not promise an assignment for an item that has an assignee', () => {
+    expect(change('New', 'me@x.com')).toMatchObject({
+      move: 'Active',
+      assign: false,
+    });
+  });
+
+  it('promises nothing for an item in progress and assigned', () => {
+    expect(change('Active', 'me@x.com')).toMatchObject({
+      move: null,
+      assign: false,
+    });
+  });
+
+  it('does not move a Done item, as Start does not', () => {
+    expect(change('Closed', null)).toMatchObject({ move: null, assign: true });
+  });
+
+  it('names the board option on a GitHub project', () => {
+    expect(
+      change('Todo', null, { type: board, provider: 'github' }),
+    ).toMatchObject({ move: 'In Progress', assign: true });
+    expect(
+      change('Todo', null, {
+        type: board,
+        provider: 'github',
+        start: start({ Issue: 'Todo' }),
+      }),
+    ).toMatchObject({ move: 'Todo' });
+  });
+
+  it('keeps the settings-only wording when the item is not known', () => {
+    const w = buildSetupSummary({
+      repoId: 'r1',
+      branch: 'b',
+      base: 'o',
+      config: { copy: [], run: {} },
+      copy: false,
+      commands: [],
+      tabs: [],
+      agents: [],
+      workItem: { id: '1', title: 'X', type: 'Bug', url: null, project: null },
+      start: start({}),
+      startSource: 'default',
+      project: null,
+      types: [bug],
+      editor: { default: null, repos: {} },
+      brain: null,
+    }).workItem;
+    expect(w).toMatchObject({ move: 'Active', assign: true });
   });
 });

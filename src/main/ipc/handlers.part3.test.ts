@@ -14,7 +14,6 @@ import { TrackerError } from '../trackers/TrackerError';
 import { TaskStore } from '../services/TaskStore';
 import { NoopTelemetry, type Telemetry } from '../telemetry/AppInsightsClient';
 import { TerminalManager } from '../services/TerminalManager';
-import { inProcessPtyHost } from '../test-helpers/ptyHost';
 import { makeRepo } from '../test-helpers/gitRepo';
 import {
   echoCmd,
@@ -34,6 +33,7 @@ import {
   harness,
   routeHealthyOrg,
   linkedTask,
+  terminalHosts,
   telemetryEvents,
 } from './handlersHarness';
 
@@ -76,7 +76,7 @@ describe('handlers: after a relaunch', () => {
     await done;
     const shellId = store.state.tasks[0].terminals[0].id;
     terminals.killAllForTask(t.id);
-    const fresh = new TerminalManager(inProcessPtyHost());
+    const fresh = new TerminalManager(terminalHosts.client());
     allTerminals.push(fresh);
     const h2 = createHandlers({ ...services, terminals: fresh });
     expect(fresh.runningCount(t.id)).toBe(0);
@@ -1587,6 +1587,23 @@ describe('handlers: work item on start', () => {
     ]);
     expect(step?.status).toBe('done');
   });
+
+  it('keeps the old step wording and still starts when the states never arrive', async () => {
+    const hx = await harness();
+    const { client, update } = await connected(hx);
+    const states = await client.typeStates('Shellie', 'Task');
+    // The first read (the label) hangs; the run's own read answers.
+    vi.spyOn(client, 'typeStates').mockImplementationOnce(
+      () => new Promise(() => undefined),
+    );
+    vi.spyOn(client, 'typeStates').mockResolvedValue(states);
+    const { finished, state } = await createAndWait(hx);
+    expect(finished.ok).toBe(true);
+    expect(update).toHaveBeenCalled();
+    expect(
+      state?.steps.find((s) => s.def.kind === 'work-item')?.def.detail,
+    ).toBe('Move to In Progress');
+  }, 20_000);
 
   it('looks up the unique name for a connection saved before it was stored', async () => {
     const hx = await harness();

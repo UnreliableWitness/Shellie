@@ -15,7 +15,11 @@ import {
   HOME_ID,
   UNSAVED_WORK,
 } from '../../shared/workspaces';
-import { gitAuthHintFromText, remoteHost } from '../../shared/gitAuth';
+import {
+  gitAuthHintFromText,
+  remoteHost,
+  type GitAuthHint,
+} from '../../shared/gitAuth';
 import { LEAK_IN_BRANCH, LEAK_UNCHECKED } from '../../shared/secrets';
 import { api, tryInvoke } from '../api';
 import { GitAuthNotice } from '../components/GitAuthNotice';
@@ -341,6 +345,9 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
     readPrChoice(task?.repoId ?? ''),
   );
   const [finishError, setFinishError] = useState<string | null>(null);
+  /** The workspace whose Push is running, and how the last push failed. */
+  const [pushing, setPushing] = useState<string | null>(null);
+  const [pushFailure, setPushFailure] = useState<PushFailure | null>(null);
   /** Main refused to delete work the checks did not show (done since the page loaded, #244). */
   const [unsavedError, setUnsavedError] = useState<string | null>(null);
   // Finish waits for the PR availability, else a stored yes would be sent as no.
@@ -351,6 +358,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
   const [results, setResults] = useState<FinishRowResult[] | null>(null);
   /** Single repo: ticked after main refused the push for a stored secret, so the next Finish pushes anyway. */
   const [confirmLeak, setConfirmLeak] = useState(false);
+  const [pushConfirm, setPushConfirm] = useState(false);
   /** Several repos: the same, per workspace whose row was refused. */
   const [confirmRows, setConfirmRows] = useState<Choices>({});
   /** Why main refused the single-repo push, read from its error. */
@@ -569,6 +577,37 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
       notify,
     );
     if (opened && stillHere()) openTask(taskId);
+  };
+
+  /** The Push button: main pushes with the project's token; a failure stays on the page, git's text and sign-in help. */
+  const pushBranch = async (workspaceId?: string) => {
+    const key = workspaceId ?? HOME_ID;
+    setPushing(key);
+    // Only once ticked under a refusal of this same workspace's push.
+    const confirmed =
+      pushFailure?.workspaceId === key &&
+      pushFailure.leak !== undefined &&
+      pushConfirm;
+    const r = await tryInvoke(
+      () =>
+        api().invoke(
+          'tasks:pushBranch',
+          taskId,
+          workspaceId,
+          confirmed ? true : undefined,
+        ),
+      notify,
+    );
+    if (!stillHere()) return;
+    setPushing(null);
+    if (!r) return;
+    setPushFailure(
+      r.error === null
+        ? null
+        : { workspaceId: key, error: r.error, auth: r.auth, leak: r.leak },
+    );
+    setPushConfirm(false);
+    if (r.error === null) await loadChecks(stillHere);
   };
 
   /** The commit terminal, for the task's own repo or one of its others: what every Commit button runs. */
@@ -854,8 +893,12 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
                 action={actionOf(c, rowChoice, taskBranch)}
                 otherBranch={foreign(c, taskBranch)}
                 onToggle={(on) => setRow(c.workspaceId, on)}
-                openGit={openGit}
                 onCommit={() => void commit(c.workspaceId)}
+                pushing={pushing !== null}
+                onPush={() => void pushBranch(c.workspaceId)}
+                pushFailure={pushFailure}
+                pushConfirm={pushConfirm}
+                onPushConfirm={setPushConfirm}
                 result={results?.find((r) => r.workspaceId === c.workspaceId)}
                 confirmLeak={confirmRows[c.workspaceId] ?? false}
                 onConfirmLeak={(on) =>
@@ -914,15 +957,21 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
                   <button
                     type="button"
                     className="btn btn-warn btn-sm"
-                    onClick={() =>
-                      openGit('git push', `git push -u origin ${task.branch}`)
-                    }
+                    disabled={pushing !== null}
+                    onClick={() => void pushBranch()}
                   >
                     Push
                   </button>
                 }
               >
                 <div className="title">{`${plural(checks.unpushed, 'commit')} not pushed`}</div>
+                <PushFailureNotice
+                  failure={pushFailure}
+                  workspaceId={HOME_ID}
+                  confirm={pushConfirm}
+                  onConfirm={setPushConfirm}
+                  disabled={pushing !== null}
+                />
               </Check>
             ) : checks.unpushed > 0 ? (
               <Check tone="ok" glyph={G.UP}>
@@ -1228,14 +1277,62 @@ function Check({
   );
 }
 
+/** How the last Push button push failed: git's own text, and where it could not sign in. */
+type PushFailure = {
+  workspaceId: string;
+  error: string;
+  auth?: GitAuthHint;
+  leak?: 'found' | 'unchecked';
+};
+
+function PushFailureNotice({
+  failure,
+  workspaceId,
+  confirm,
+  onConfirm,
+  disabled,
+}: {
+  failure: PushFailure | null;
+  workspaceId: string;
+  confirm: boolean;
+  onConfirm: (on: boolean) => void;
+  disabled: boolean;
+}) {
+  if (!failure || failure.workspaceId !== workspaceId) return null;
+  return (
+    <>
+      <div
+        className="small text-warn"
+        role="alert"
+      >{`Not pushed: ${failure.error}`}</div>
+      {failure.auth && <GitAuthNotice hint={failure.auth} command="git push" />}
+      {failure.leak && (
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={confirm}
+            disabled={disabled}
+            onChange={(e) => onConfirm(e.target.checked)}
+          />
+          {pushAnyway(failure.leak)}
+        </label>
+      )}
+    </>
+  );
+}
+
 /** One repo of a task on the Finish page: what it holds and what Finish will do with it. */
 function WorkspaceRow({
   check: c,
   on,
   action,
   onToggle,
-  openGit,
   onCommit,
+  pushing,
+  onPush,
+  pushFailure,
+  pushConfirm,
+  onPushConfirm,
   result,
   busy,
   onRemove,
@@ -1250,9 +1347,14 @@ function WorkspaceRow({
   /** Not on the task's branch: kept as is, never removed; push or PR only when ticked. */
   otherBranch: boolean;
   onToggle: (on: boolean) => void;
-  openGit: (label: string, command: string, workspaceId?: string) => void;
   /** Opens the commit terminal for this repo: the row's Commit and the foot's are the same action. */
   onCommit: () => void;
+  /** A push is running (any row's): its button waits. */
+  pushing: boolean;
+  onPush: () => void;
+  pushFailure: PushFailure | null;
+  pushConfirm: boolean;
+  onPushConfirm: (on: boolean) => void;
   /** What the last Finish did with this row, when it stopped before cleanup. */
   result?: FinishRowResult;
   busy: boolean;
@@ -1357,19 +1459,21 @@ function WorkspaceRow({
                 <button
                   type="button"
                   className="btn btn-warn btn-sm"
-                  onClick={() =>
-                    openGit(
-                      'git push',
-                      `git push -u origin ${c.branch}`,
-                      c.workspaceId,
-                    )
-                  }
+                  disabled={pushing}
+                  onClick={onPush}
                 >
                   Push
                 </button>
               }
             >
               <div className="title">{`${plural(c.unpushed, 'commit')} not pushed`}</div>
+              <PushFailureNotice
+                failure={pushFailure}
+                workspaceId={c.workspaceId}
+                confirm={pushConfirm}
+                onConfirm={onPushConfirm}
+                disabled={pushing}
+              />
             </Check>
           )}
           {!(otherBranch && noChanges(c)) && (

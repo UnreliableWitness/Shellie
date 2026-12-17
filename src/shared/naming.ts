@@ -95,6 +95,19 @@ export function workItemSection(
   return out;
 }
 
+/** The item's details with its State line set to `state`, for a file written after Start moved the item. */
+export function withItemState(
+  details: ItemDetails,
+  state: string,
+): ItemDetails {
+  return {
+    ...details,
+    headline: details.headline.map((h) =>
+      h.label === 'State' ? { ...h, value: state } : h,
+    ),
+  };
+}
+
 /** The task file; `details`, when Azure DevOps answered at setup, adds the whole work item and its comments. */
 export function renderTaskMd(
   task: Task,

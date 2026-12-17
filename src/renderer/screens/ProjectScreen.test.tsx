@@ -327,6 +327,24 @@ describe('Project page', () => {
     });
   });
 
+  it('more than five of my items: the rest wait behind Show all', async () => {
+    const snapshot = home();
+    snapshot.connections[0].sprints[0].items = [1, 2, 3, 4, 5, 6, 7].map((n) =>
+      item(100 + n, 'Task', `Later item ${n}`),
+    );
+    fake({ 'home:get': () => snapshot });
+    render(<Shell />);
+    const s = await band('Sprint');
+    await within(s).findByText(/Later item 1$/);
+    expect(within(s).queryByText(/Later item 6$/)).toBeNull();
+    await userEvent.click(
+      within(s).getByRole('button', { name: 'Show all 7' }),
+    );
+    expect(within(s).getByText(/Later item 6$/)).toBeInTheDocument();
+    expect(within(s).getByText(/Later item 7$/)).toBeInTheDocument();
+    expect(within(s).queryByRole('button', { name: 'Show all 7' })).toBeNull();
+  });
+
   it('brains band links to the brain screen with a focus', async () => {
     const source = (path: string) => ({
       path,

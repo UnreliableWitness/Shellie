@@ -20,9 +20,10 @@ export type AskProgress = {
 
 export const NO_PROGRESS: AskProgress = { steps: [], earlier: 0, text: '' };
 
-/** The key of a task's question to its brain, and of a dream's ask, in `ask:progress`. */
+/** The key of a task's question to its brain, of a dream's ask, and of a running brain job, in `ask:progress`. */
 export const brainAskKey = (taskId: string) => `brain:${taskId}`;
 export const dreamAskKey = (repoId: string) => `dream:${repoId}`;
+export const brainJobKey = (jobId: string) => `brain-job:${jobId}`;
 /** The key of one proposal's asks: what is on screen, what ended unseen, what waits to be asked next. */
 export const dreamThreadKey = (repoId: string, proposalId: string) =>
   `dream:${repoId}:${proposalId}`;

@@ -1,4 +1,4 @@
-import { BOTS_NOT_YET } from '../../../shared/bots';
+import { BOTS_NOT_YET, botDoes } from '../../../shared/bots';
 import type { Connection } from '../../../shared/types';
 import { BotAvatar } from '../../components/bots/BotAvatar';
 import { BotStateLine } from '../../components/bots/BotBits';
@@ -59,9 +59,7 @@ export function BotsBand({ connection }: { connection: Connection }) {
                     {BOT_CHIP[b.state]}
                   </span>
                 </span>
-                <span className="muted small">
-                  Looks at each new work item and says what it found
-                </span>
+                <span className="muted small">{botDoes(b.bot)}</span>
                 <span className="muted small">{weekWords(b.week, b.bot)}</span>
                 <span className="project-links">
                   <button

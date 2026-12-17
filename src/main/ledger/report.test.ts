@@ -542,6 +542,25 @@ describe('costReport: time', () => {
     ]);
   });
 
+  it('counts a task with only booked time, as the Work items file does', () => {
+    const booked: WorkItemTask = {
+      ...wt('t2', 'acme', 'Shop', 11, time(0, 0)),
+      bookedSeconds: 3600,
+    };
+    const rep = costReport(
+      [r(task('t1', 'acme', 'Shop', 8), 2)],
+      { ...q, groupBy: 'workItem' },
+      tn,
+      [wt('t1', 'acme', 'Shop', 8, time(600, 60)), booked],
+    );
+    expect(rep.rows.map((x) => x.label)).toHaveLength(2);
+    // The booked hours travel with the row, so the page can show why the task counts.
+    expect(rep.rows.map((x) => x.bookedSeconds)).toContain(3600);
+    expect(rep.rows.filter((x) => x.bookedSeconds === undefined)).toHaveLength(
+      1,
+    );
+  });
+
   it('has no time on a row without a task that still exists', () => {
     const rep = costReport(
       [

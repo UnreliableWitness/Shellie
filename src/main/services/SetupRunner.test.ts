@@ -131,6 +131,13 @@ describe('planSteps', () => {
       planSteps(plan('/r', { updateWorkItem: false })).map((s) => s.kind),
     ).not.toContain('work-item');
   });
+
+  it('words the work item step by what Start will do when the item is known', () => {
+    const step = planSteps(
+      plan('/r', { updateWorkItem: true, updateDetail: 'Already in progress' }),
+    ).find((s) => s.kind === 'work-item');
+    expect(step?.detail).toBe('Already in progress');
+  });
 });
 
 describe('SetupRunner: work item step', () => {
@@ -150,6 +157,86 @@ describe('SetupRunner: work item step', () => {
       status: 'done',
       detail: 'New → Doing',
     });
+  });
+
+  it('writes task.md with the new state when the update moved the item', async () => {
+    const repo = makeRepo();
+    const p = plan(repo, {
+      updateWorkItem: true,
+      taskMd: 'State: To Do\n',
+      taskMdMovedTo: (state) => `State: ${state}\n`,
+    });
+    const result = await runner.run(p, {
+      onEvent: collect().onEvent,
+      startTerminals: async () => {},
+      updateWorkItem: async () => ({
+        detail: 'To Do → Doing',
+        warn: false,
+        state: 'Doing',
+      }),
+    });
+    expect(result).toEqual({ ok: true });
+    expect(
+      readFileSync(path.join(p.worktreePath, '.shellie', 'task.md'), 'utf8'),
+    ).toBe('State: Doing\n');
+  });
+
+  it('keeps the moved state when a retry starts after the work-item step', async () => {
+    const repo = makeRepo();
+    const p = plan(repo, {
+      updateWorkItem: true,
+      taskMd: 'State: To Do\n',
+      taskMdMovedTo: (state) => `State: ${state}\n`,
+    });
+    const hooks = {
+      onEvent: collect().onEvent,
+      startTerminals: async () => {},
+    };
+    const first = await runner.run(p, {
+      ...hooks,
+      updateWorkItem: async () => ({
+        detail: 'To Do → Doing',
+        warn: false,
+        state: 'Doing',
+      }),
+    });
+    expect(first.ok).toBe(true);
+    const taskFile = path.join(p.worktreePath, '.shellie', 'task.md');
+    writeFileSync(taskFile, 'gone');
+    const stepOf = planSteps(p).findIndex((s) => s.kind === 'task-file');
+    const retry = await runner.run(p, {
+      ...hooks,
+      fromStep: stepOf,
+      updateWorkItem: async () => {
+        throw new Error('must not run again');
+      },
+    });
+    expect(retry.ok).toBe(true);
+    expect(readFileSync(taskFile, 'utf8')).toBe('State: Doing\n');
+  });
+
+  it('writes task.md with the old state when the update failed or changed nothing', async () => {
+    for (const hook of [
+      async () => ({ detail: 'Already in progress', warn: false }),
+      async () => {
+        throw new Error('unreachable');
+      },
+    ]) {
+      const repo = makeRepo();
+      const p = plan(repo, {
+        updateWorkItem: true,
+        taskMd: 'State: To Do\n',
+        taskMdMovedTo: (state) => `State: ${state}\n`,
+      });
+      await runner.run(p, {
+        onEvent: collect().onEvent,
+        startTerminals: async () => {},
+        updateWorkItem: hook,
+      });
+      expect(
+        readFileSync(path.join(p.worktreePath, '.shellie', 'task.md'), 'utf8'),
+      ).toBe('State: To Do\n');
+    }
   });
 
   it('ends as warn when the hook says so, and the later steps still run', async () => {

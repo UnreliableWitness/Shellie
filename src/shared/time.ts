@@ -80,6 +80,18 @@ export type TaskTime = {
   estimate: { hours: number; source: 'original' | 'baseline' | 'live' } | null;
 };
 
+/**
+ * A task's measured time, the one number Usage and Finish both show: you in Shellie, you + agents (the agents' own
+ * work counts even when you were away), and the part the agents did alone.
+ */
+export function measuredTime(
+  t: Pick<TaskTime, 'activeSeconds' | 'realisticSeconds'>,
+): { you: number; both: number; alone: number } {
+  const you = t.activeSeconds;
+  const both = Math.max(you, t.realisticSeconds);
+  return { you, both, alone: both - you };
+}
+
 /** Local time of one work item, summed over its tasks on one connection (Sprint page). */
 export type LocalItemTime = {
   /** Booked seconds of finished tasks, measured active seconds of open ones (a reopened task adds what was measured since). */
