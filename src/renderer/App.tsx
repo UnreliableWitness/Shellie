@@ -52,7 +52,13 @@ function Page() {
     case 'home':
       return <HomeScreen />;
     case 'brain-new':
-      return <BrainNewScreen />;
+      return (
+        <BrainNewScreen
+          key={`${screen.way ?? ''}/${screen.connectionId ?? ''}`}
+          way={screen.way}
+          connectionId={screen.connectionId}
+        />
+      );
     case 'get-started':
       return <GetStartedScreen />;
     case 'agents':
@@ -124,6 +130,7 @@ function Page() {
           key={screen.link}
           link={screen.link}
           via={screen.via ?? 'link'}
+          from={screen.from}
         />
       );
     case 'task':
