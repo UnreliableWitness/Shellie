@@ -505,3 +505,73 @@ describe('githubItems.update', () => {
     expect(noBoard.client.graphql).not.toHaveBeenCalled();
   });
 });
+
+describe('githubItems review points', () => {
+  const key = { place: 'app', id: 1 };
+
+  it('two searches at once share one board read, and a failed read is retried', async () => {
+    const { client, items } = setup();
+    client.graphql.mockResolvedValue(boardPage([issueNode(1)]));
+    await Promise.all([search(items, 'open'), search(items, 'open')]);
+    expect(client.graphql).toHaveBeenCalledTimes(1);
+
+    const again = setup();
+    again.client.graphql
+      .mockRejectedValueOnce(new TrackerError('http', 'boom'))
+      .mockResolvedValueOnce(boardPage([issueNode(1)]));
+    await expect(search(again.items, 'open')).rejects.toThrow('boom');
+    expect(await search(again.items, 'open')).toHaveLength(1);
+    expect(again.client.graphql).toHaveBeenCalledTimes(2);
+  });
+
+  it('an assignee-only update drops the board cache', async () => {
+    const { client, items } = setup();
+    client.graphql.mockResolvedValue(boardPage([issueNode(1)]));
+    client.rest.mockResolvedValue({});
+    await search(items, 'open');
+    await items.update(key, { assignedTo: 'dries' });
+    await search(items, 'open');
+    expect(client.graphql).toHaveBeenCalledTimes(2);
+  });
+
+  it('an unknown state changes nothing, not even the assignee', async () => {
+    const { client, items } = setup();
+    client.graphql.mockResolvedValue(boardPage([]));
+    await expect(
+      items.update(key, { assignedTo: 'dries', state: 'Nope' }),
+    ).rejects.toMatchObject({ kind: 'conflict' });
+    expect(client.rest).not.toHaveBeenCalled();
+  });
+
+  it('a missing issue is not-found, not a TypeError', async () => {
+    for (const missing of [
+      { repository: null },
+      { repository: { issue: null } },
+    ]) {
+      const { client, items } = setup();
+      client.graphql.mockImplementation(async (q: string) =>
+        q.includes('projectItems') ? missing : boardPage([]),
+      );
+      await expect(items.update(key, { state: 'Done' })).rejects.toMatchObject({
+        kind: 'not-found',
+        message: 'This issue is no longer on GitHub.',
+      });
+    }
+  });
+
+  it('types swallows a refused issue types query but not an unreachable one', async () => {
+    for (const kind of ['unauthorized', 'http', 'not-found'] as const) {
+      const { client, items } = setup({ board: null });
+      client.graphql.mockRejectedValue(new TrackerError(kind, 'no'));
+      expect((await items.types('')).map((t) => t.name)).toEqual([
+        'Issue',
+        'Bug',
+      ]);
+    }
+    const { client, items } = setup({ board: null });
+    client.graphql.mockRejectedValue(new TrackerError('unreachable', 'down'));
+    await expect(items.types('')).rejects.toMatchObject({
+      kind: 'unreachable',
+    });
+  });
+});

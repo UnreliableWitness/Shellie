@@ -60,7 +60,7 @@ type Root = {
 } | null;
 
 const FIELDS = `__typename ... on ProjectV2SingleSelectField{ id name options{ id name } } ... on ProjectV2IterationField{ id name }`;
-const ITEMS = `id content{ __typename ... on Issue{ number title url state stateReason repository{ name owner{ login } } assignees(first:5){nodes{login}} labels(first:20){nodes{name}} issueType{ name } } } fieldValues(first:20){ nodes{ __typename ... on ProjectV2ItemFieldSingleSelectValue{ name optionId field{ ... on ProjectV2SingleSelectField{ id name } } } } }`;
+const ITEMS = `id content{ __typename ... on Issue{ number title url state repository{ name owner{ login } } assignees(first:5){nodes{login}} labels(first:20){nodes{name}} issueType{ name } } } fieldValues(first:20){ nodes{ __typename ... on ProjectV2ItemFieldSingleSelectValue{ name optionId field{ ... on ProjectV2SingleSelectField{ id name } } } } }`;
 
 export function boardQuery(kind: 'organization' | 'user'): string {
   return `query($login:String!,$number:Int!,$after:String){ ${kind}(login:$login){ projectV2(number:$number){ id title fields(first:20){ nodes{ ${FIELDS} } } items(first:100,after:$after){ pageInfo{ hasNextPage endCursor } nodes{ ${ITEMS} } } } } }`;
@@ -71,6 +71,7 @@ const TTL_MS = 30_000;
 
 /** Reads a board's open issues, paged, and keeps the read for 30 seconds. */
 export class BoardReader {
+  private inflight: Promise<BoardRead> | null = null;
   private cached: { at: number; read: BoardRead } | null = null;
 
   constructor(
@@ -83,14 +84,28 @@ export class BoardReader {
 
   drop(): void {
     this.cached = null;
+    this.inflight = null;
   }
 
-  async read(): Promise<BoardRead> {
+  read(): Promise<BoardRead> {
     if (this.cached && this.now() - this.cached.at < TTL_MS)
-      return this.cached.read;
-    const read = await this.fetch();
-    this.cached = { at: this.now(), read };
-    return read;
+      return Promise.resolve(this.cached.read);
+    if (this.inflight) return this.inflight;
+    const run = this.fetch().then(
+      (read) => {
+        this.cached = { at: this.now(), read };
+        return read;
+      },
+      (e: unknown) => {
+        throw e;
+      },
+    );
+    const clear = () => {
+      if (this.inflight === run) this.inflight = null;
+    };
+    run.then(clear, clear);
+    this.inflight = run;
+    return run;
   }
 
   private async fetch(): Promise<BoardRead> {

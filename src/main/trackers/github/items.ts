@@ -124,7 +124,9 @@ export function githubItems(
       `query($owner:String!,$name:String!,$number:Int!){ repository(owner:$owner,name:$name){ issue(number:$number){ id projectItems(first:20){ nodes{ id project{ id } } } } } }`,
       { owner, name: key.place, number: key.id },
     );
-    const issue = data.repository.issue;
+    const issue = data.repository?.issue;
+    if (!issue)
+      throw new TrackerError('not-found', 'This issue is no longer on GitHub.');
     const on = issue.projectItems.nodes.find((n) => n.project.id === projectId);
     if (on) return on.id;
     const added = await client.graphql<{
@@ -211,7 +213,7 @@ export function githubItems(
             if (!names.some((x) => same(x, n.name))) names.push(n.name);
         } catch (e) {
           // A token that may not read issue types is not an error.
-          if (!(e instanceof TrackerError)) throw e;
+          if (!(e instanceof TrackerError) || e.kind === 'unreachable') throw e;
         }
       }
       const states = await part.typeStates('', 'Issue');
@@ -297,18 +299,22 @@ export function githubItems(
     },
 
     async update(key, change) {
-      if (change.assignedTo)
-        await client.rest('POST', `${path(key)}/assignees`, {
-          assignees: [change.assignedTo],
-        });
-      if (change.state === undefined || !reader || !statusFieldId) return;
-      const read = await reader.read();
-      const option = read.options.find((o) => o.name === change.state);
-      if (!option)
+      const board = change.state !== undefined && reader && statusFieldId;
+      // Check the status first, so a conflict changes nothing.
+      const read = board ? await reader.read() : null;
+      const option = read && read.options.find((o) => o.name === change.state);
+      if (read && !option)
         throw new TrackerError(
           'conflict',
           `The board has no status "${change.state}".`,
         );
+      if (change.assignedTo) {
+        await client.rest('POST', `${path(key)}/assignees`, {
+          assignees: [change.assignedTo],
+        });
+        reader?.drop();
+      }
+      if (!read || !option || !statusFieldId) return;
       const item = await itemId(key, read.projectId);
       await client.graphql(
         `mutation($projectId:ID!,$itemId:ID!,$fieldId:ID!,$optionId:String!){ updateProjectV2ItemFieldValue(input:{projectId:$projectId,itemId:$itemId,fieldId:$fieldId,value:{singleSelectOptionId:$optionId}}){ projectV2Item{ id } } }`,
@@ -319,7 +325,7 @@ export function githubItems(
           optionId: option.id,
         },
       );
-      reader.drop();
+      reader?.drop();
     },
 
     async estimate(key) {
