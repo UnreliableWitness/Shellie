@@ -20,6 +20,7 @@ import {
   ItemFailure,
   runBot,
   SetupFailure,
+  setupReason,
   tryBot,
   type BotJob,
   type BotPath,
@@ -396,7 +397,9 @@ function fixPath(
       // Without it Shellie cannot tell whether the fix edits the check itself.
       const pipelineFile = await d.tracker.builds
         .pipelineFile(job.place, b.pipelineId)
-        .catch(() => {
+        .catch((e: unknown) => {
+          // The request limit, the sign-in or the network: a setup failure, never the build's.
+          if (setupReason(e) !== null) throw e;
           throw new ItemFailure(
             'The pipeline’s own file could not be looked up',
           );

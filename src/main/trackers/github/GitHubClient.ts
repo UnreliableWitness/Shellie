@@ -2,6 +2,9 @@ import { TrackerError, TrackerRateLimited } from '../TrackerError';
 
 const API = 'https://api.github.com';
 const TIMEOUT_MS = 15_000;
+/** A job's log can be large: it gets longer to arrive, and only its end is kept (where a failure is). */
+const DOWNLOAD_TIMEOUT_MS = 120_000;
+export const DOWNLOAD_MAX_BYTES = 4 * 1024 * 1024;
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
@@ -66,14 +69,14 @@ export class GitHubClient {
       try {
         // The address carries its own access: the token stays with GitHub's API.
         file = await this.fetchImpl(at, {
-          signal: AbortSignal.timeout(TIMEOUT_MS),
+          signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
           headers: { 'User-Agent': 'Shellie' },
         });
       } catch {
         throw unreachable();
       }
       if (!file.ok) throw this.httpError(file, undefined);
-      return file.text().catch(() => {
+      return tail(file, DOWNLOAD_MAX_BYTES).catch(() => {
         throw unreachable();
       });
     }
@@ -283,4 +286,36 @@ function unreachable(): TrackerError {
     'unreachable',
     'Could not reach GitHub. Check your connection and try again.',
   );
+}
+
+/**
+ * The last `max` bytes of a body, from the start of a line: read as it comes, so a large log is never held whole.
+ */
+async function tail(res: Response, max: number): Promise<string> {
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  let cut = false;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    size += value.byteLength;
+    while (chunks.length > 1 && size - chunks[0].byteLength >= max) {
+      size -= chunks[0].byteLength;
+      chunks.shift();
+      cut = true;
+    }
+  }
+  let bytes = Buffer.concat(chunks);
+  if (bytes.byteLength > max) {
+    bytes = bytes.subarray(bytes.byteLength - max);
+    cut = true;
+  }
+  const text = bytes.toString('utf8');
+  if (!cut) return text;
+  // The first line was cut through: it starts after the first line break.
+  const nl = text.indexOf('\n');
+  return nl === -1 ? text : text.slice(nl + 1);
 }

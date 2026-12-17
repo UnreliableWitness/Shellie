@@ -114,11 +114,22 @@ export const KEEPER_OPS = tagOps(KEEPER_TAGS);
 export const { claimMark, withClaim, withoutClaim, claimIs } = TRIAGE_OPS;
 
 /**
- * Whether a tag is one computer's claim mark of any kind: Triage's `triaging-3fa9c1`, the keeper's
- * `brain-checking-3fa9c1`, a custom bot's `scope-guard-checking-3fa9c1`. Each is made for one claim only.
+ * Whether a tag is one computer's claim mark under one of `claims`, the exact claim tags of bot kinds: Triage's
+ * `triaging-3fa9c1`, the keeper's `brain-checking-3fa9c1`, a custom bot's `scope-guard-checking-3fa9c1`. Each is
+ * made for one claim only. A person's `double-checking-abcdef` is none, unless `double-checking` is a bot's claim.
  */
-export const isClaimMark = (tag: string): boolean =>
-  /^(triaging|.+-checking)-[0-9a-f]{6}$/i.test(tag.trim());
+export function isClaimMark(tag: string, claims: Iterable<string>): boolean {
+  const m = /^(.+)-[0-9a-f]{6}$/i.exec(tag.trim());
+  if (!m) return false;
+  for (const c of claims) if (same(m[1], c)) return true;
+  return false;
+}
+
+/** The claim tags of the built-in kinds. A custom bot's (`<id>-checking`) is known by the bot's id. */
+export const KIND_CLAIMS: readonly string[] = [
+  BOT_TAGS.claim,
+  KEEPER_TAGS.claim,
+];
 
 /** The tags of a triaged item. A size or risk that is already there was set by a person and stays. */
 export function withTriage(

@@ -13,6 +13,7 @@ import {
   type BotsAll,
   type BotsSettings,
 } from '../../shared/bots';
+import { trackerName } from '../../shared/trackers';
 import type { Connection, Repo } from '../../shared/types';
 import type { OpenCodeReader } from '../budget/openCode';
 import type { OpencodeModelList } from '../dreams/models';
@@ -581,6 +582,7 @@ export async function startBots(d: StartBotsDeps): Promise<
         tracker: t,
         store: d.store,
         clone: cloneOf(project),
+        trackerName: trackerName(conn),
       };
       const about = { project, place: conn.project, runId };
       return what === 'push'

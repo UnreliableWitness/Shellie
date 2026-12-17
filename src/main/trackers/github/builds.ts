@@ -42,16 +42,12 @@ const ANNOTATIONS_MAX = 20;
 /**
  * The events whose runs are builds. A pull request's (`pull_request`; the team rule applies to its author) or a
  * branch's, started by what the repository's own people do. Every other event is left out: an issue, a comment or
- * another workflow can start a run on the main branch whose log an outsider wrote, and `pull_request_target` runs
- * the base branch's code, not the pull request's.
+ * another workflow can start a run on the main branch whose log an outsider wrote, a `schedule` run is mostly a
+ * sweep over outsiders' issues (stale, triage) that echoes them into its log, and `pull_request_target` runs the
+ * base branch's code, not the pull request's.
  */
 const PR_EVENTS = new Set(['pull_request']);
-const BRANCH_EVENTS = new Set([
-  'push',
-  'schedule',
-  'workflow_dispatch',
-  'merge_group',
-]);
+const BRANCH_EVENTS = new Set(['push', 'workflow_dispatch', 'merge_group']);
 
 const repoPath = (owner: string, repo: string) =>
   `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;

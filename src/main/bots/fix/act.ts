@@ -25,6 +25,8 @@ export type ActDeps = {
   tracker: { pulls: Pick<PullsPart, 'createForBot' | 'link'> };
   store: BotStore;
   clone: (repo: string) => Promise<string | null>;
+  /** Where the colleague deletes a branch Shellie could not take back (`trackerName`); Azure DevOps when not given. */
+  trackerName?: string;
 };
 export type Acted = { ok: true } | { ok: false; reason: string };
 
@@ -145,7 +147,7 @@ export async function openFix(
         ok: false,
         reason: back
           ? why
-          : `${why}. The branch ${branch} was pushed and could not be taken back: delete it in Azure DevOps.`,
+          : `${why}. The branch ${branch} was pushed and could not be taken back: delete it in ${d.trackerName ?? 'Azure DevOps'}.`,
       };
     }
     await set(d, o.project, o.runId, fix, {

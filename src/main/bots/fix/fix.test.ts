@@ -11,7 +11,10 @@ import {
 } from '../../../shared/botFix';
 import type { BotBuild } from '../../../shared/botTracker';
 import { GitClient } from '../../services/GitClient';
-import { TrackerTeamUnread } from '../../trackers/TrackerError';
+import {
+  TrackerRateLimited,
+  TrackerTeamUnread,
+} from '../../trackers/TrackerError';
 import {
   addOrigin,
   cleanupTempRepos,
@@ -523,6 +526,15 @@ describe('a run on a failed build', () => {
       reason: 'The pipeline’s own file could not be looked up',
     });
     expect(store.runs('c1').every((x) => !x.fix?.commit)).toBe(true);
+    refs = [];
+    d.tracker.builds.pipelineFile = async () => {
+      throw new TrackerRateLimited('GitHub’s request limit was reached');
+    };
+    expect(await fixItem(d, job())).toMatchObject({
+      outcome: 'failed',
+      kind: 'setup',
+      reason: 'GitHub’s request limit was reached',
+    });
   });
 
   it('is not made for a branch that moved since the build', async () => {
@@ -691,6 +703,40 @@ describe('what the colleague does with a fix', () => {
       git(origin, 'rev-parse', '--verify', 'refs/heads/bot/ci-fix-31'),
     ).toThrow();
     expect(store.run('c1', f.runId)?.fix?.state).toBe('waiting');
+  });
+
+  it('names the tracker where a branch it could not take back is deleted', async () => {
+    const f = await made({
+      branch: 'main',
+      prId: null,
+      commit: git(repo, 'rev-parse', 'main').trim(),
+    });
+    const real = new GitClient();
+    const a: ActDeps = {
+      ...act(),
+      trackerName: 'GitHub',
+      git: {
+        run: (...x: Parameters<GitClient['run']>) => real.run(...x),
+        fetch: (...x: Parameters<GitClient['fetch']>) => real.fetch(...x),
+        push: (cwd, remote, refspec, ...rest) =>
+          refspec.startsWith(':')
+            ? Promise.reject(new Error('no'))
+            : real.push(cwd, remote, refspec, ...rest),
+      },
+    };
+    a.tracker.pulls.createForBot = async () => {
+      throw new Error('GitHub said no');
+    };
+    const r = await openFix(a, {
+      project: 'c1',
+      place: 'Shellie',
+      runId: f.runId,
+    });
+    expect(r).toEqual({
+      ok: false,
+      reason:
+        'GitHub said no. The branch bot/ci-fix-31 was pushed and could not be taken back: delete it in GitHub.',
+    });
   });
 
   it('opens a pull request for a main branch’s build', async () => {

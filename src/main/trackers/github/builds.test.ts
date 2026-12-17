@@ -149,7 +149,7 @@ describe('githubBuilds.failedBuilds', () => {
     });
   });
 
-  it('takes a branch’s runs of push, schedule, dispatch and merge queue only, a pull request’s of pull_request only', async () => {
+  it('takes a branch’s runs of push, dispatch and merge queue only, a pull request’s of pull_request only', async () => {
     const on = (
       id: number,
       event: string,
@@ -161,9 +161,10 @@ describe('githubBuilds.failedBuilds', () => {
           body: {
             workflow_runs: [
               on(2001, 'push'),
-              on(2002, 'schedule'),
               on(2003, 'workflow_dispatch'),
               on(2004, 'merge_group'),
+              // A scheduled sweep (stale issues, triage) reads outsiders' issue titles and bodies into its log.
+              on(2002, 'schedule'),
               // Started by an outsider's issue or comment, or by another workflow, on the main branch.
               on(2005, 'issues', { actor: { login: 'stranger' } }),
               on(2006, 'issue_comment', { actor: { login: 'stranger' } }),
@@ -185,7 +186,7 @@ describe('githubBuilds.failedBuilds', () => {
     );
     expect(
       (await builds.failedBuilds('S', '2026-12-10T00:00:00Z')).map((b) => b.id),
-    ).toEqual([2001, 2002, 2003, 2004]);
+    ).toEqual([2001, 2003, 2004]);
   });
 
   it('asks nothing without repositories', async () => {

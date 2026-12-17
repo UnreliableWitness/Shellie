@@ -754,7 +754,7 @@ describe('githubItems for bots', () => {
     expect(calls).toHaveLength(1);
   });
 
-  it('gives the open and merged pull requests linked to an issue, each once', async () => {
+  it('gives the open and merged pull requests of the project’s repositories linked to an issue, each once', async () => {
     const pull = (n: number, over: Record<string, unknown> = {}) => ({
       __typename: 'PullRequest',
       number: n,
@@ -798,6 +798,14 @@ describe('githubItems for bots', () => {
                     {
                       source: pull(11, {
                         repository: { name: 'x', owner: { login: 'other' } },
+                      }),
+                    },
+                    {
+                      source: pull(13, {
+                        repository: {
+                          name: 'not-added',
+                          owner: { login: 'acme' },
+                        },
                       }),
                     },
                     { source: { __typename: 'Issue', number: 12 } },

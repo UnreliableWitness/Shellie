@@ -1380,7 +1380,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     },
 
     'bot:ask': async (project, botId, askText, quoteText) => {
-      connectionOf(project);
+      const c = connectionOf(project);
       const s = settingsOf(project);
       const model = s.model;
       if (!model || s.testedModel !== model)
@@ -1474,6 +1474,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
                   quote,
                   earlier: draft.asks,
                   runs: runsFor(project, botId),
+                  trackerName: trackerName(c),
                   model,
                   signal: abort.signal,
                 },

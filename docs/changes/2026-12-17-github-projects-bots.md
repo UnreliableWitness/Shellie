@@ -16,7 +16,7 @@ Item marks are labels (`src/main/trackers/github/marks.ts`):
 - The marks have the names of the Azure DevOps tags (`triaging`, `triaged`, ...). A missing label is created first.
 - The item's revision on GitHub is its `updated_at`. A write reads the issue right before it and answers `moved` when `updated_at` changed. Then it replaces the label set.
 - GitHub cannot test and write in one call. So the item lock waits 3 seconds (`claimSettleMs`) before it reads its claim back. By then a later write has landed. Since the label set is replaced whole, only the computer that wrote last finds its own mark.
-- A claim mark (`triaging-3fa9c1`) is made for one claim. When a write takes it off the issue, the label is deleted from the repository too, so they do not pile up.
+- A claim mark (`triaging-3fa9c1`) is made for one claim. When a write takes it off the issue, the label is deleted from the repository too, so they do not pile up. Only a mark under an exact claim tag counts: `triaging`, `brain-checking`, or a custom bot's `<id>-checking` that is on the issue beside its mark. A person's look-alike label (`double-checking-abcdef`) stays.
 - An issue that moved to another repository counts as gone.
 
 Searches:
@@ -24,7 +24,7 @@ Searches:
 - Candidates and stale claims come from GitHub search across the project's repositories (`repo:o/r is:issue created:>=... -label:...`), with the filters the Azure DevOps queries use.
 - Stale claims use `updated:<` plus a client filter on `updated_at`, like Azure DevOps's ChangedDate.
 - The keeper's "closed" means closed as completed. Not planned and duplicates count as removed.
-- Pull requests in other owners' repositories are left out.
+- The pull requests linked to an issue count only from the project's repositories. Another owner's, or a repository of the same owner that is not in the project, is left out, so its description never reaches the Brain keeper's brief.
 
 The pull request lock (`src/main/trackers/github/prLock.ts`, `refs.ts`):
 
@@ -32,7 +32,8 @@ The pull request lock (`src/main/trackers/github/prLock.ts`, `refs.ts`):
 - A claim is the ref `refs/shellie/bots/<bot>/pr-<repo>-<n>-<sha>`. Creating it is atomic: a second create answers 422 "Reference already exists", and that means the claim was lost. The ref points at a tag object. Its tagger is the person's computer and its date is the claim time.
 - The result is a commit status with context `shellie-bot/<bot>` on the head commit ("checked, Ann's computer"). Releasing a claim deletes the ref.
 - A ref older than half an hour is stale. A takeover makes a new numbered ref (`-2`), so it stays atomic. A release never deletes a newer holder's ref.
-- "Try again" (forgive) writes a pending status "given back", because no other GitHub state means "not done, not failed". Failures are counted in the status description ("failed N"), because GraphQL gives only the newest status per context.
+- "Try again" (forgive) writes an error status "given back", so that no check hangs as pending. It stays red until the bot's next mark.
+- A bot's failed run shows on the pull request's head commit as a red `shellie-bot/<bot>` check ("failed N · Ann's computer"). On a public repository anyone sees it, with the colleague's name. Failures are counted in the status description ("failed N"), because GraphQL gives only the newest status per context.
 - Neutral pure functions live in `src/shared/botPr.ts`.
 
 Pull request reads and versions (`src/main/trackers/github/pulls.ts`):
@@ -47,8 +48,9 @@ Builds are GitHub Actions runs (`src/main/trackers/github/builds.ts`):
 
 - Failed runs since a time. "Newest" is the newest run of that workflow on that branch. Failed jobs, their failed steps and a job's log come with it. The number reads `#<run_number>`.
 - The pipeline file is the workflow's path (the fixer compares paths, and `.github/` stays protected).
-- Only some events count as builds of the team: `push`, `schedule`, `workflow_dispatch` and `merge_group`. `pull_request` runs count only for pull request builds. Why: the logs of other runs are controlled by outsiders, and a log goes into an agent's brief. A run from a fork's pull request must not become a fix task.
-- A job's log is fetched without the token on the redirect. GitHub answers with a redirect to a signed address, and the token must not follow it.
+- Only some events count as builds of the team: `push`, `workflow_dispatch` and `merge_group`. `pull_request` runs count only for pull request builds. Why: the logs of other runs are controlled by outsiders, and a log goes into an agent's brief. A run from a fork's pull request must not become a fix task. A `schedule` run is left out too: it is mostly a sweep over outsiders' issues (stale, triage) that echoes them into its log.
+- A job's log is fetched without the token on the redirect. GitHub answers with a redirect to a signed address, and the token must not follow it. The log gets two minutes to arrive, and only its last 4 MB are kept, from a whole line.
+- A rate limit or an unreachable GitHub while the CI fixer looks up the workflow's file is a setup failure (the scheduler backs off), not a failure of the build.
 - The repository behind a run id is remembered, else probed once per repository.
 
 Ref marks (build and merged-pull-request marks):
@@ -101,7 +103,7 @@ Home's pull request lists:
 - `prClaim` returns the claim's handle, and `prRelease` takes it. A release by token would need a read first on Azure DevOps. `prForgive` is a fifth member. `head` travels in `prClaim` and `prMark`. `prMarks` filters by bot on the provider side and returns only bot marks.
 - `GitHubTracker.ts` was wired in the issue task already, so the marks code was not dead.
 - An item's `state` on GitHub is Open or Closed, not the board's Status. This avoids a board read on every bot read.
-- Versions: failures counted in the status description; forgive is a pending "given back"; takeover uses numbered refs, not a patch or delete and create.
+- Versions: failures counted in the status description; forgive is an error status "given back"; takeover uses numbered refs, not a patch or delete and create.
 - `addThread` falls back to a file comment on a 422 instead of failing the run.
 - A GitHub pull request in a merge of several rebased commits has a base that covers only the last commit.
 - `pipelineFile` returns the path, not the content.

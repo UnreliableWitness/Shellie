@@ -3,6 +3,7 @@ import {
   formatTags,
   hasTag,
   isClaimMark,
+  KIND_CLAIMS,
   parseTags,
   riskOf,
   sizeOf,
@@ -90,10 +91,11 @@ describe('bot tags', () => {
     expect(formatTags([])).toBe('');
   });
 
-  it('knows a claim mark of every kind', () => {
-    expect(isClaimMark('triaging-3fa9c1')).toBe(true);
-    expect(isClaimMark('Brain-Checking-3FA9C1')).toBe(true);
-    expect(isClaimMark('scope-guard-checking-0a0b0c')).toBe(true);
+  it('knows a claim mark only under the exact claim tags it is given', () => {
+    const claims = [...KIND_CLAIMS, 'scope-guard-checking'];
+    expect(isClaimMark('triaging-3fa9c1', claims)).toBe(true);
+    expect(isClaimMark('Brain-Checking-3FA9C1', claims)).toBe(true);
+    expect(isClaimMark('scope-guard-checking-0a0b0c', claims)).toBe(true);
     for (const t of [
       'triaging',
       'brain-checking',
@@ -101,7 +103,9 @@ describe('bot tags', () => {
       'triaging-3fa9c',
       'triaging-xyz123',
       'size-l',
+      // A person's label shaped like a custom bot's mark, of no bot.
+      'double-checking-abcdef',
     ])
-      expect(isClaimMark(t)).toBe(false);
+      expect(isClaimMark(t, claims)).toBe(false);
   });
 });

@@ -599,11 +599,20 @@ export function githubItems(
       ];
       const seen = new Set<string>();
       const out: ItemPullRequest[] = [];
+      const project = new Set(
+        (await scope.repos()).map((r) => r.toLowerCase()),
+      );
       for (const p of linked) {
         if (p.__typename !== 'PullRequest' || typeof p.number !== 'number')
           continue;
-        // Only the owner's repositories: a mention from elsewhere is nothing a bot here can read.
-        if (!p.repository || !same(p.repository.owner.login, owner)) continue;
+        // Only the project's repositories: a pull request elsewhere, even of the same owner, is nothing a bot here
+        // reads (its description would reach a brief, its code not).
+        if (
+          !p.repository ||
+          !same(p.repository.owner.login, owner) ||
+          !project.has(p.repository.name.toLowerCase())
+        )
+          continue;
         // Open and merged; one closed without merging is no evidence of anything.
         const merged = p.merged === true;
         if (!merged && p.state !== 'OPEN') continue;

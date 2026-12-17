@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TrackerError, TrackerRateLimited } from '../TrackerError';
-import { GitHubClient } from './GitHubClient';
+import { DOWNLOAD_MAX_BYTES, GitHubClient } from './GitHubClient';
 
 type Reply = {
   status?: number;
@@ -279,6 +279,21 @@ describe('GitHubClient', () => {
       expect(first[1]?.headers).toMatchObject({ Authorization: 'Bearer tok' });
       expect(second[0]).toBe('https://logs.example/job/5?sig=x');
       expect(second[1]?.headers).not.toHaveProperty('Authorization');
+    });
+
+    it('keeps only the end of a large log, from a whole line, with a longer wait', async () => {
+      const line = `${'x'.repeat(99)}\n`;
+      const big = `first\n${line.repeat(DOWNLOAD_MAX_BYTES / 100 + 10)}last`;
+      const { client, fetchImpl } = make(
+        { status: 302, headers: { location: 'https://logs.example/5' } },
+        { raw: big },
+      );
+      const got = await client.download('/x');
+      expect(Buffer.byteLength(got)).toBeLessThanOrEqual(DOWNLOAD_MAX_BYTES);
+      expect(got.startsWith('x'.repeat(99))).toBe(true);
+      expect(got.endsWith('\nlast')).toBe(true);
+      expect(got).not.toContain('first');
+      expect(fetchImpl.mock.calls[1][1]?.signal).toBeInstanceOf(AbortSignal);
     });
 
     it('gives a text answered at once', async () => {

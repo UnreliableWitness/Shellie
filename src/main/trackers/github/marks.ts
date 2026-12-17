@@ -3,6 +3,7 @@ import {
   hasTag,
   isClaimMark,
   KEEPER_TAGS,
+  KIND_CLAIMS,
 } from '../../../shared/botTags';
 import { jobKey, type BotItem } from '../../../shared/botTracker';
 import type { MarksPart } from '../Tracker';
@@ -123,9 +124,15 @@ export function githubMarks(
           return 'gone';
         throw e;
       }
-      // A claim mark is made for one claim: once it is off the issue, it comes off the repository too.
+      // A claim mark is made for one claim: once it is off the issue, it comes off the repository too. A custom
+      // bot's claim tag (`<id>-checking`) is known by being on the issue with its mark, before or after the write:
+      // a claim puts both on and its end takes both off. A label of a person's that looks alike stays.
+      const claims = [
+        ...KIND_CLAIMS,
+        ...[...now.has, ...tags].filter((l) => /-checking$/i.test(l.trim())),
+      ];
       for (const name of now.has.filter(
-        (l) => isClaimMark(l) && !hasTag(tags, l),
+        (l) => isClaimMark(l, claims) && !hasTag(tags, l),
       )) {
         try {
           await client.rest(

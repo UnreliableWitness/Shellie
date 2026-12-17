@@ -197,6 +197,28 @@ describe('githubMarks.updateItemTags', () => {
     ]);
   });
 
+  it('deletes a custom bot’s claim mark with its claim tag, never a person’s look-alike label', async () => {
+    const { marks, calls } = make({
+      'GET /repos/acme/web/issues/3': {
+        body: ghIssue('web', 3, {
+          labels: [
+            { name: 'scope-guard-checking' },
+            { name: 'scope-guard-checking-0a0b0c' },
+            { name: 'double-checking-abcdef' },
+          ],
+        }),
+      },
+      'PUT /repos/acme/web/issues/3/labels': { body: [] },
+      'DELETE /repos/acme/web/labels/scope-guard-checking-0a0b0c': {
+        status: 204,
+      },
+    });
+    await marks.updateItemTags(3, Date.parse(UPDATED), [], 'web');
+    expect(
+      calls.filter((c) => c.method === 'DELETE').map((c) => c.path),
+    ).toEqual(['/repos/acme/web/labels/scope-guard-checking-0a0b0c']);
+  });
+
   it('keeps a claim mark that stays on, and asks the lock to settle', async () => {
     const { marks, calls } = make({
       'GET /repos/acme/web/issues/3': {
