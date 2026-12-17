@@ -712,6 +712,22 @@ describe('Project page for a GitHub project', () => {
     expect(await facts()).toContain('Sprint');
   });
 
+  it("lists my issues as repo#number, two repositories' #3 apart", async () => {
+    const snapshot = home();
+    snapshot.connections[0].sprints[0].items = [
+      { ...items[0], id: '3', title: 'Save address', project: 'webshop' },
+      { ...items[0], id: '3', title: 'Faster API', project: 'api' },
+    ];
+    fake({ 'home:get': () => snapshot });
+    useStore.setState({ connections: [gh('F_iter'), other] });
+    render(<Shell />);
+    const s = await band('Sprint');
+    expect(
+      await within(s).findByText('webshop#3 Save address'),
+    ).toBeInTheDocument();
+    expect(within(s).getByText('api#3 Faster API')).toBeInTheDocument();
+  });
+
   it('without sprints, says Issues, reads no sprint and leads to the open issues', async () => {
     const a = fake();
     useStore.setState({ connections: [gh(null), other] });

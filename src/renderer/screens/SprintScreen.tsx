@@ -121,33 +121,42 @@ const asRows = (items: WorkItemSummary[]): SprintRow[] =>
     hasChildren: false,
   }));
 
+/** A row's key: its `itemKey` (the id for Azure DevOps, repo#number for GitHub), as `parentId` names it. */
+const rowKey = (provider: TrackerProvider, r: SprintRow) =>
+  itemKey(provider, r.item.project, r.item.id);
+
 /**
- * Rows whose ID, title or assignee match every word of the query, with their parents so the tree still reads.
- * An empty query keeps every row.
+ * Rows whose ID (or repo#number), title or assignee match every word of the query, with their parents so the
+ * tree still reads. An empty query keeps every row.
  */
-export function filterRows(rows: SprintRow[], query: string): SprintRow[] {
+export function filterRows(
+  rows: SprintRow[],
+  query: string,
+  provider: TrackerProvider,
+): SprintRow[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return rows;
-  const byId = new Map(rows.map((r) => [r.item.id, r]));
+  const byKey = new Map(rows.map((r) => [rowKey(provider, r), r]));
   const keep = new Set<string>();
   for (const r of rows) {
     const text =
-      `${r.item.id} ${r.item.title} ${r.item.assignedTo ?? ''}`.toLowerCase();
+      `${rowKey(provider, r)} ${r.item.id} ${r.item.title} ${r.item.assignedTo ?? ''}`.toLowerCase();
     if (!words.every((w) => text.includes(w))) continue;
     for (
       let at: SprintRow | undefined = r;
-      at && !keep.has(at.item.id);
-      at = at.parentId ? byId.get(at.parentId) : undefined
+      at && !keep.has(rowKey(provider, at));
+      at = at.parentId ? byKey.get(at.parentId) : undefined
     )
-      keep.add(at.item.id);
+      keep.add(rowKey(provider, at));
   }
-  return rows.filter((r) => keep.has(r.item.id));
+  return rows.filter((r) => keep.has(rowKey(provider, r)));
 }
 
-/** Hides the rows under a collapsed parent. */
+/** Hides the rows under a collapsed parent; `collapsed` holds row keys. */
 export function visibleRows(
   rows: SprintRow[],
   collapsed: Set<string>,
+  provider: TrackerProvider,
 ): SprintRow[] {
   const out: SprintRow[] = [];
   let hideBelow: number | null = null;
@@ -155,7 +164,8 @@ export function visibleRows(
     if (hideBelow !== null && r.depth > hideBelow) continue;
     hideBelow = null;
     out.push(r);
-    if (r.hasChildren && collapsed.has(r.item.id)) hideBelow = r.depth;
+    if (r.hasChildren && collapsed.has(rowKey(provider, r)))
+      hideBelow = r.depth;
   }
   return out;
 }
@@ -439,8 +449,9 @@ function SprintGrid({
     () => sprintTime(allRows, local, provider),
     [allRows, local, provider],
   );
-  const shown = visibleRows(rows, collapsed).map((r) => ({
+  const shown = visibleRows(rows, collapsed, provider).map((r) => ({
     row: r,
+    key: rowKey(provider, r),
     task: taskFor(r.item, connectionId, provider, tasks, repos),
   }));
   // One ledger read for every shown task, not one per row.
@@ -480,9 +491,9 @@ function SprintGrid({
         </span>
       </div>
       <div role="rowgroup" className="grid-body">
-        {shown.map(({ row: r, task }) => (
+        {shown.map(({ row: r, key, task }) => (
           <Row
-            key={github ? `${r.item.project}#${r.item.id}` : r.item.id}
+            key={key}
             row={r}
             github={github}
             columns={columns}
@@ -493,10 +504,10 @@ function SprintGrid({
             cost={task ? (costs[task.id] ?? 0) : 0}
             repoId={issueRepo(r.item.project)}
             chooseRepo={linked.length > 1}
-            collapsed={collapsed.has(r.item.id)}
-            onToggle={() => onToggle(r.item.id)}
-            timeCell={times.get(r.item.id)}
-            localTime={local[itemKey(provider, r.item.project, r.item.id)]}
+            collapsed={collapsed.has(key)}
+            onToggle={() => onToggle(key)}
+            timeCell={times.get(key)}
+            localTime={local[key]}
           />
         ))}
       </div>
@@ -686,7 +697,9 @@ function SprintPage({ connection }: { connection: Connection }) {
 
   const rows = load.status === 'ok' ? load.rows : [];
   const searching = query.trim() !== '';
-  const parents = rows.filter((r) => r.hasChildren).map((r) => r.item.id);
+  const parents = rows
+    .filter((r) => r.hasChildren)
+    .map((r) => rowKey(connection.provider, r));
   const allCollapsed =
     parents.length > 0 && parents.every((id) => collapsed.has(id));
   const toggle = (id: string) => {
@@ -823,7 +836,7 @@ function SprintPage({ connection }: { connection: Connection }) {
               <Backlog
                 query={query}
                 label={`${load.iteration.name} backlog`}
-                rows={filterRows(rows, query)}
+                rows={filterRows(rows, query, connection.provider)}
                 allRows={rows}
                 local={local}
                 connectionId={connection.id}
@@ -859,7 +872,7 @@ function SprintPage({ connection }: { connection: Connection }) {
               <Backlog
                 query={query}
                 label="Open issues"
-                rows={filterRows(rows, query)}
+                rows={filterRows(rows, query, connection.provider)}
                 allRows={rows}
                 local={local}
                 connectionId={connection.id}
@@ -885,7 +898,7 @@ function SprintPage({ connection }: { connection: Connection }) {
               <Backlog
                 query={query}
                 label="Assigned to me"
-                rows={filterRows(load.mine, query)}
+                rows={filterRows(load.mine, query, connection.provider)}
                 allRows={load.mine}
                 local={local}
                 connectionId={connection.id}

@@ -180,11 +180,11 @@ describe('githubSprints', () => {
       ]),
     ).toEqual([
       ['app#10', 0, null, true],
-      ['app#11', 1, '10', false],
+      ['app#11', 1, 'app#10', false],
       ['app#12', 0, null, false],
       ['web#10', 0, null, true],
-      ['app#13', 1, '10', false],
-      ['web#14', 1, '10', false],
+      ['app#13', 1, 'web#10', false],
+      ['web#14', 1, 'web#10', false],
     ]);
   });
 

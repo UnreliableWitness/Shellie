@@ -47,18 +47,11 @@ export class GitHubTracker implements Tracker {
     const reader = scope.board
       ? new BoardReader(client, scope.owner, scope.ownerKind, scope.board)
       : null;
-    const sprints =
+    this.items = githubItems(client, scope, me, reader);
+    this.sprints =
       reader && scope.board?.iterationFieldId
         ? githubSprints(reader, me)
         : null;
-    this.sprints = sprints;
-    this.items = githubItems(
-      client,
-      scope,
-      me,
-      reader,
-      sprints ? () => sprints.current('') : undefined,
-    );
     this.pulls = githubPulls(client, scope, me);
     this.repos = githubRepos(client, scope);
   }

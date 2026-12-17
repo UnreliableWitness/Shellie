@@ -80,8 +80,6 @@ export function githubItems(
   reader: BoardReader | null = scope.board
     ? new BoardReader(client, scope.owner, scope.ownerKind, scope.board)
     : null,
-  /** The board's current sprint, when the board has sprints; without it the 'sprint' scope is empty. */
-  currentSprint?: () => Promise<{ id: string } | null>,
 ): ItemsPart {
   const { owner } = scope;
   const statusFieldId = scope.board?.statusFieldId ?? null;
@@ -173,14 +171,10 @@ export function githubItems(
         }));
     },
 
-    async search({ scope: which, text }) {
-      // The open issues in the current sprint: none without sprints or between them.
-      let sprintId: string | null = null;
-      if (which === 'sprint') {
-        const current = reader ? await currentSprint?.() : null;
-        if (!current) return [];
-        sprintId = current.id;
-      }
+    async search({ scope: which, text, iterationPath }) {
+      // The open issues in the current sprint, whose path is its iteration id; none without a board or a sprint.
+      const sprintId = which === 'sprint' ? iterationPath : null;
+      if (which === 'sprint' && (!reader || !sprintId)) return [];
       // Each item with all its assignees, for 'mine'.
       let found: { item: WorkItemSummary; assignees: string[] }[];
       if (reader) {

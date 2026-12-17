@@ -10,6 +10,7 @@ import type {
 } from '../../../shared/types';
 import type { SprintsPart } from '../Tracker';
 import type { BoardIssue, BoardIteration, BoardReader } from './board';
+import { itemKey } from '../../../shared/itemKey';
 import { fromBoard } from './items';
 import { issueCategory, statusCategory } from './states';
 
@@ -97,10 +98,12 @@ export function githubSprints(
       relations,
       items.map((item, k) => ({ ...item, id: String(k) })),
     );
+    const keyAt = (k: string) =>
+      itemKey('github', items[Number(k)].project, items[Number(k)].id);
     return tree.map((r) => ({
       ...r,
       item: items[Number(r.item.id)],
-      parentId: r.parentId === null ? null : items[Number(r.parentId)].id,
+      parentId: r.parentId === null ? null : keyAt(r.parentId),
     }));
   };
 

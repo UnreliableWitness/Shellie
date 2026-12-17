@@ -11,6 +11,7 @@ import { eur, sprintDates } from '../../format';
 import { useSprint } from '../../hooks/useSprint';
 import { useTaskCosts } from '../../hooks/useTaskCosts';
 import { chipState, sprintTotals, taskForItem } from '../../homeView';
+import { itemKey } from '../../../shared/itemKey';
 import { useStore } from '../../store';
 import { taskStatusOf } from '../../taskStatus';
 import { stateMeta, useWorkItemTypes } from '../../workItemTypes';
@@ -137,11 +138,13 @@ export function SprintBand({
   // The AI cost of this project's tasks whose work item is in the sprint.
   const sprintTaskIds = useMemo(() => {
     if (!sprint) return [];
-    const inSprint = new Set(sprint.rows.map((r) => r.item.id));
+    const key = (w: { id: string; project: string | null }) =>
+      itemKey(connection.provider, w.project, w.id);
+    const inSprint = new Set(sprint.rows.map((r) => key(r.item)));
     return projectTasks(tasks, repos, id, new Date())
-      .filter((t) => t.workItem && inSprint.has(t.workItem.id))
+      .filter((t) => t.workItem && inSprint.has(key(t.workItem)))
       .map((t) => t.id);
-  }, [sprint, tasks, repos, id]);
+  }, [sprint, tasks, repos, id, connection.provider]);
   // Cost inside the sprint's days (Azure DevOps gives them as midnight UTC: read as local calendar days).
   const it = sprint?.iteration ?? null;
   const sprintRange = useMemo(() => {
@@ -220,10 +223,16 @@ export function SprintBand({
                 );
                 const status = task && taskStatusOf(task);
                 return (
-                  <li key={w.id} className="project-row">
+                  <li
+                    key={itemKey(connection.provider, w.project, w.id)}
+                    className="project-row"
+                  >
                     <WorkItemTypeIcon type={w.type} connectionId={id} />
                     <span className="project-row-title">
-                      #{w.id} {w.title}
+                      {connection.provider === 'github'
+                        ? `${w.project ?? ''}#${w.id}`
+                        : `#${w.id}`}{' '}
+                      {w.title}
                     </span>
                     <StateDot state={w.state} type={w.type} connectionId={id} />
                     {task && status ? (

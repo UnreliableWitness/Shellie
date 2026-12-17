@@ -76,7 +76,6 @@ function setup(
   opts: {
     board?: GithubBoard | null;
     kind?: 'organization' | 'user';
-    currentSprint?: () => Promise<{ id: string } | null>;
   } = {},
 ) {
   const board = opts.board === undefined ? BOARD : opts.board;
@@ -95,13 +94,7 @@ function setup(
   return {
     client,
     me,
-    items: githubItems(
-      client as unknown as GitHubClient,
-      scope,
-      me,
-      undefined,
-      opts.currentSprint,
-    ),
+    items: githubItems(client as unknown as GitHubClient, scope, me),
   };
 }
 
@@ -109,7 +102,8 @@ const search = (
   items: ReturnType<typeof setup>['items'],
   scope: 'mine' | 'open' | 'sprint',
   text = '',
-) => items.search({ place: '', scope, text, iterationPath: null });
+  iterationPath: string | null = null,
+) => items.search({ place: '', scope, text, iterationPath });
 
 describe('githubItems.search with a board', () => {
   it('leaves out drafts, pull requests, other owners and closed issues', async () => {
@@ -184,7 +178,6 @@ describe('githubItems.search with a board', () => {
   it("'sprint' keeps the open issues in the current sprint, filtered on text", async () => {
     const { client, items } = setup({
       board: { ...BOARD, iterationFieldId: 'F_iter' },
-      currentSprint: async () => ({ id: 'it2' }),
     });
     const inSprint = (
       number: number,
@@ -215,19 +208,17 @@ describe('githubItems.search with a board', () => {
         inSprint(5, 'it2', { title: 'Fix login' }),
       ]),
     );
-    expect((await search(items, 'sprint')).map((i) => i.id)).toEqual([
-      '1',
-      '5',
-    ]);
-    expect((await search(items, 'sprint', 'login')).map((i) => i.id)).toEqual([
-      '5',
-    ]);
+    expect((await search(items, 'sprint', '', 'it2')).map((i) => i.id)).toEqual(
+      ['1', '5'],
+    );
+    expect(
+      (await search(items, 'sprint', 'login', 'it2')).map((i) => i.id),
+    ).toEqual(['5']);
   });
 
   it("'sprint' is empty between sprints", async () => {
     const { client, items } = setup({
       board: { ...BOARD, iterationFieldId: 'F_iter' },
-      currentSprint: async () => null,
     });
     client.graphql.mockResolvedValue(boardPage([issueNode(1)]));
     expect(await search(items, 'sprint')).toEqual([]);

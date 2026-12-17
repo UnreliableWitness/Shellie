@@ -5,7 +5,7 @@ import {
   type HomeSnapshot,
   type HomeSprint,
 } from '../shared/home';
-import { sameItem } from '../shared/itemKey';
+import { itemKey, sameItem } from '../shared/itemKey';
 import { sprintTime } from '../shared/sprintTime';
 import type { LocalItemTime } from '../shared/time';
 import type { TrackerProvider } from '../shared/trackers';
@@ -134,7 +134,7 @@ export function sprintTotals(
     if (c === 'todo') todo++;
     else if (c === 'done') done++;
     else doing++;
-    const cell = cells.get(i.id);
+    const cell = cells.get(itemKey(provider, i.project, i.id));
     spent += cell?.spentSeconds ?? 0;
     if (cell?.estimateHours != null) {
       estimate += cell.estimateHours;

@@ -202,6 +202,31 @@ describe('sprintTotals', () => {
   });
 });
 
+describe('sprintTotals for GitHub', () => {
+  it("counts two repositories' #3 each once", () => {
+    const t = (spentSeconds: number) => ({
+      spentSeconds,
+      measuredSeconds: spentSeconds,
+      agentSeconds: 0,
+      booked: false,
+      baselineHours: null,
+    });
+    const totals = sprintTotals(
+      {
+        items: [
+          { ...hi('3'), project: 'webshop' },
+          { ...hi('3'), project: 'api' },
+        ],
+      },
+      { 'webshop#3': t(100), 'api#3': t(200) },
+      () => undefined,
+      'github',
+    );
+    expect(totals.spentSeconds).toBe(300);
+    expect(totals.todo).toBe(2);
+  });
+});
+
 describe('a GitHub sprint on Home', () => {
   // The board's Status options are the type metadata; a closed issue reads "Closed" or "Removed", an issue with
   // no Status "Open".
