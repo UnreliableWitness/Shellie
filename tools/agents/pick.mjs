@@ -8,12 +8,19 @@ const KIND_ORDER = ['bug', 'chore', 'feature'];
 /**
  * @param {{ issue: any, status: any }[]} candidates open issues with their status block (null without one)
  * @param {{ trusted: any, botLogin: string, now: Date, humanBranches: string[], humanPrTitles: string[],
- *   openAgentPrs: number, config: { maxOpenAgentPrs: number, maxImplementAttempts: number },
+ *   openAgentPrs: number, parkedAgentPrs?: number,
+ *   config: { maxOpenAgentPrs: number, maxOpenAgentPrsTotal: number, maxImplementAttempts: number },
  *   rank?: Map<number, number> }} ctx rank: issue number to its position on the project board
  * @returns {{ pick?: { issue: any, status: any }, reason: string }}
  */
 export function pickForImplement(candidates, ctx) {
-  if (ctx.openAgentPrs >= ctx.config.maxOpenAgentPrs)
+  // agent PRs waiting for the owner do not count against the implementer's own limit, only against the total
+  if (ctx.openAgentPrs >= ctx.config.maxOpenAgentPrsTotal)
+    return { reason: 'pr-limit-total' };
+  if (
+    ctx.openAgentPrs - (ctx.parkedAgentPrs ?? 0) >=
+    ctx.config.maxOpenAgentPrs
+  )
     return { reason: 'pr-limit' };
   const has = (issue, name) => issue.labels.some((l) => l.name === name);
   const eligible = candidates.filter(({ issue, status }) => {

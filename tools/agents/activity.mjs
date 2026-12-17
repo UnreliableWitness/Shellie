@@ -54,6 +54,7 @@ export function renderActivity(a, counts, now, maxPerDay, shown = a) {
     '',
     `- Agent runs today: ${shown.runsByDay[day(now)] ?? 0} of ${maxPerDay}`,
     `- ${paused ? `**Paused for a usage limit until ${shown.pausedUntil}**` : 'Not paused'}`,
+    ...(shown.notPicking ? [`- ${shown.notPicking}`] : []),
     '',
     '| Label | Open issues |',
     '|---|---|',
@@ -71,11 +72,17 @@ export function renderActivity(a, counts, now, maxPerDay, shown = a) {
 export function mergeActivity(blocks) {
   const runsByDay = {};
   let pausedUntil;
+  let notPicking;
   for (const b of blocks) {
+    if (b.poller === 'implement' && b.notPicking) notPicking = b.notPicking;
     for (const [d, n] of Object.entries(b.runsByDay ?? {}))
       runsByDay[d] = (runsByDay[d] ?? 0) + n;
     if (b.pausedUntil && (!pausedUntil || b.pausedUntil > pausedUntil))
       pausedUntil = b.pausedUntil;
   }
-  return { runsByDay, ...(pausedUntil ? { pausedUntil } : {}) };
+  return {
+    runsByDay,
+    ...(pausedUntil ? { pausedUntil } : {}),
+    ...(notPicking ? { notPicking } : {}),
+  };
 }
