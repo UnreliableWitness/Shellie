@@ -74,14 +74,17 @@ export async function headsOf(b: FolderBrain): Promise<string[]> {
   return [...new Set(lines(out))].sort();
 }
 
-/** The brain's own commits no head holds; merges are left out, as joining heads is not news. */
-export async function unsentOf(b: FolderBrain): Promise<string[]> {
+/** The brain's own commits up to `tip` no head holds; merges are left out, as joining heads is not news. */
+export async function unsentOf(
+  b: FolderBrain,
+  tip = 'HEAD',
+): Promise<string[]> {
   const heads = await headsOf(b);
   return lines(
     await b.git.run(b.dir, [
       'rev-list',
       '--no-merges',
-      'HEAD',
+      tip,
       ...(heads.length ? ['--not', ...heads] : []),
     ]),
   );

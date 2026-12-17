@@ -275,6 +275,13 @@ describe('change files', () => {
     expect(await unsentOf(a)).toEqual([]);
   });
 
+  it('unsent up to a given commit, not HEAD', async () => {
+    const a = await brain('a');
+    const first = await commit(a.dir, 'wiki/a.md', 'a');
+    await commit(a.dir, 'wiki/b.md', 'b');
+    expect(await unsentOf(a, first)).toEqual([first]);
+  });
+
   it('a root check that fails is not foreign', async () => {
     const a = await brain('a');
     const b = await brain('b');
