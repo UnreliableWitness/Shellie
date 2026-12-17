@@ -175,7 +175,6 @@ beforeEach(() => {
           assignToMe: true,
           stateOverrides: {},
         },
-        writeTimeToAdo: false,
       },
     ],
   });
@@ -373,6 +372,27 @@ describe('UsagePanel', () => {
     expect(
       screen.queryByRole('button', { name: 'Write to work item' }),
     ).toBeNull();
+  });
+
+  it('names the project tracker cost is never written to', async () => {
+    installFakeApi({ 'usage:task': () => usage });
+    const { unmount } = render(<UsagePanel taskId="t1" />);
+    expect(
+      await screen.findByText(
+        /Nothing about cost is written to Azure DevOps\./,
+      ),
+    ).toBeInTheDocument();
+    unmount();
+    useStore.setState((st) => ({
+      connections: st.connections.map((c) => ({
+        ...c,
+        provider: 'github' as const,
+      })),
+    }));
+    render(<UsagePanel taskId="t1" />);
+    expect(
+      await screen.findByText(/Nothing about cost is written to GitHub\./),
+    ).toBeInTheDocument();
   });
 
   it('says the task was not found', () => {

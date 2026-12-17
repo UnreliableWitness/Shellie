@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from 'react';
 import {
   bookReady,
+  ontologyReady,
   tidyReady,
   writeReady,
   type BrainOptions,
@@ -15,7 +16,11 @@ import { keeperElsewhere } from './sharing';
 
 type Switchable = Extract<
   keyof BrainOptions,
-  'syncAfterRefresh' | 'weeklyDigest' | 'writeLongReads' | 'tidyByItself'
+  | 'syncAfterRefresh'
+  | 'weeklyDigest'
+  | 'writeLongReads'
+  | 'tidyByItself'
+  | 'proposeOntology'
 >;
 
 /** One line of the card: what runs, its tag, and when (or a switch). */
@@ -72,13 +77,15 @@ export function AutoRuns({ brain }: { brain: BrainView }) {
     void tryInvoke(() => api().invoke('brain:resumeQueue', brain.id), notify);
   };
   const elsewhere = keeperElsewhere(brain);
-  const toggleRow = (key: Switchable, label: string) =>
+  /** A switch, or on a colleague's shared brain where it runs; `help` says when it runs, as the fixed rows do. */
+  const toggleRow = (key: Switchable, label: string, help?: string) =>
     elsewhere ? (
       <Row label={label} tag={o[key] ? 'on' : 'off'}>
         Runs on {elsewhere}&apos;s Shellie
       </Row>
     ) : (
       <Row label={label} tag={o[key] ? 'on' : 'off'}>
+        {help && <>{help} </>}
         <label className="switch">
           <input
             type="checkbox"
@@ -124,6 +131,12 @@ export function AutoRuns({ brain }: { brain: BrainView }) {
         )}
         {writeReady(brain) && toggleRow('writeLongReads', 'Write long reads')}
         {tidyReady(brain) && toggleRow('tidyByItself', 'Tidy by itself')}
+        {ontologyReady(brain) &&
+          toggleRow(
+            'proposeOntology',
+            'Propose an ontology',
+            'from 20 pages, and again after 15 more changed',
+          )}
         <Row label="Daily token cap">
           {h
             ? `${h.tokensToday.toLocaleString('en-US')} of ${o.dailyTokenCap.toLocaleString('en-US')} tokens · ${eur(h.costEurToday)} today`

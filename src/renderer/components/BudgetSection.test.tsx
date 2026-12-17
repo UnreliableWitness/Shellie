@@ -15,7 +15,6 @@ const alertsOn = { at80: true, forecastOver: true, at100: true };
 const base: AppSettings = {
   version: 1,
   receiverPort: 4319,
-  writeTimeToAdo: false,
   idleMinutes: 5,
   workHours: { start: '09:00', end: '17:00', days: [1, 2, 3, 4, 5] },
   showSplash: true,

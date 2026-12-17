@@ -160,7 +160,7 @@ export async function harness(
     repos,
     connections,
     secrets,
-    trackers: new TrackerRegistry(connections),
+    trackers: new TrackerRegistry(connections, fetch, async () => []),
     openExternal: async (url) => {
       opened.push(url);
     },
@@ -316,6 +316,7 @@ export async function brainServices() {
       held: () => false,
       release: () => undefined,
       stopJob: () => false,
+      markByHand: () => false,
     },
     ledgerToday: () => ({ tokens: 0, costEur: 0 }),
     userData,

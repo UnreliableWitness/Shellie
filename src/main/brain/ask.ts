@@ -16,6 +16,7 @@ import {
   type AskOutcome,
 } from '../../shared/brainAsk';
 import { NO_PROGRESS, type AskProgress } from '../../shared/askProgress';
+import type { BrainRunOutcome } from '../../shared/brainRuns';
 import {
   claudeEvent,
   claudeStreamResult,
@@ -25,8 +26,10 @@ import {
 } from '../ask/steps';
 import { parseJsonc } from '../jsonc';
 import { programMissing } from '../services/prSummary';
+import { askGiven } from './askGiven';
 import { opencodeFailure, type BrainJobDeps } from './jobs';
 import { opencodeResultWithSession } from './opencodeResult';
+import { recordRun, type RunRecorder } from './runRecorder';
 import { brainOpencodePermission } from './templates';
 
 /** The only tools an ask run has on Claude Code: it can read the brain and nothing else. */
@@ -209,6 +212,10 @@ export type BrainAsksDeps = BrainRunDeps & {
   progress?: (key: string, p: AskProgress) => void;
   /** The folder's state (its commit and uncommitted changes) as one string, to tell whether a question left it as it was. */
   snapshot: (brainDir: string) => Promise<string>;
+  /** The brain's run log (createRunRecorder); absent in tests that log no runs. */
+  runs?: Pick<RunRecorder, 'record'>;
+  /** What a conversation's first question is given before the agent starts (askGiven); tests pass their own. */
+  given?: (brainDir: string) => Promise<string>;
 };
 
 /**
@@ -231,13 +238,28 @@ export class BrainAsks {
   ): Promise<AskOutcome> {
     const d = this.deps;
     if (this.running.has(key)) throw new Error('A question is already running');
+    // Held is not a run: the brain is not ready to be asked at all.
     if (!d.ready(brainId))
       return { ok: false, refused: 'held', message: d.heldReason(brainId) };
-    if (d.tokensToday(brainId) >= d.cap(brainId))
+    const since = d.now();
+    /** A question in the brain's run log: it only reads, so an answer changed nothing. */
+    const logRun = (outcome: BrainRunOutcome, sessionId: string | null) =>
+      recordRun(d.runs, {
+        brainId,
+        channel: 'ask',
+        outcome,
+        startedAt: new Date(since).toISOString(),
+        sessionId,
+        byHand: true,
+        // Refused at the budget, the agent never started.
+        agent: outcome !== 'waited',
+      });
+    if (d.tokensToday(brainId) >= d.cap(brainId)) {
+      logRun('waited', null);
       return { ok: false, refused: 'cap', message: ASK_CAP_MESSAGE };
+    }
     const stop = new AbortController();
     this.running.set(key, stop);
-    const since = d.now();
     const agent = d.agent(brainId);
     const opencode = agent === 'opencode';
     // A session is the agent's own: after the brain changed agents the follow-up is a new conversation.
@@ -260,6 +282,11 @@ export class BrainAsks {
       d.progress?.(key, NO_PROGRESS);
       const log = progressLog((p) => d.progress?.(key, p));
       quiet = () => log.stop();
+      // The index, read here: a conversation's first question need not spend a round trip on it.
+      const given = resume ? '' : await (d.given ?? askGiven)(cwd);
+      if (stop.signal.aborted) throw new Error('stopped');
+      if (given) log.step({ kind: 'read', label: 'index.md' });
+      const asked = given ? `${question}\n\n${given}` : question;
       let resultLine: string | null = null;
       const onLine = (line: string) => {
         // After Stop nothing more is said of the run.
@@ -293,7 +320,7 @@ export class BrainAsks {
             ),
             {
               ...o,
-              input: askPrompt('opencode', question),
+              input: askPrompt('opencode', asked),
               env: {
                 ...d.env(brainId),
                 OPENCODE_CONFIG_CONTENT: JSON.stringify({
@@ -313,7 +340,7 @@ export class BrainAsks {
             null,
             askClaudeFlags(d.model(brainId), resume),
           ),
-          { ...o, input: askPrompt('claude', question), env: d.env(brainId) },
+          { ...o, input: askPrompt('claude', asked), env: d.env(brainId) },
         );
         found = claudeStreamResult(
           resultLine === null ? stdout : `${stdout}\n${resultLine}`,
@@ -331,6 +358,7 @@ export class BrainAsks {
         costEur = null;
       }
       const after = await d.snapshot(cwd).catch(() => null);
+      logRun('nothing', found.sessionId);
       return {
         ok: true,
         answer: {
@@ -346,6 +374,8 @@ export class BrainAsks {
         },
       };
     } catch (e) {
+      // The session it continued, if any: what the failed run cost is on it.
+      logRun(stop.signal.aborted ? 'stopped' : 'failed', resume);
       if (stop.signal.aborted)
         return {
           ok: false,

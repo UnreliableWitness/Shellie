@@ -115,7 +115,7 @@ function useStepActions(brains: BrainView[]) {
 
 const TITLES: Record<OnboardingStep, string> = {
   agents: 'This computer',
-  connect: 'Connect Azure DevOps',
+  connect: 'Connect your project',
   repository: 'Add a repository',
   brain: 'A brain for your project',
 };
@@ -168,7 +168,7 @@ export function StepCards({ band }: { band?: boolean }) {
         ? `Connected to ${list(connections.map((c) => `${c.name}/${c.project}`))}.`
         : steps.connect === 'done'
           ? 'No tracker: tasks start blank, on a branch.'
-          : 'Shellie reads your sprint, moves the work item when a task starts and opens draft pull requests. GitHub later.',
+          : 'Shellie reads your sprint or board, moves the work item when a task starts and opens draft pull requests, on Azure DevOps or GitHub.',
     repository: repos.length ? (
       `Added ${list(repos.map((r) => r.name))}.`
     ) : (

@@ -6,12 +6,32 @@ import { useStore } from '../store';
 import { connectionSection } from './GitAuthNotice';
 import { errorMessage } from '../../shared/errors';
 import { ProviderPicker, type ProviderChoice } from './ProviderPicker';
+import { GithubConnect } from './connect/GithubConnect';
+import { useGithubForm } from './connect/useGithubForm';
 import { SettingRow, SettingsCategory } from './settings/SettingRow';
 
-/** One project of an organization: its name opens its Project scope (Verify, Remove and the rest live there). */
-function ConnectionRow({ connection }: { connection: Connection }) {
+/**
+ * One project of an organization: its name opens its Project scope (Verify, Remove and the rest live there). A GitHub
+ * project shows its board and owner, and has its own Update token (a sign-in is used for one save).
+ */
+function ConnectionRow({
+  connection,
+  asked,
+}: {
+  connection: Connection;
+  /** Settings was opened at this project's token ("Update token" on a git sign-in failure). */
+  asked: boolean;
+}) {
   const go = useStore((s) => s.go);
   const status = statusText(connection);
+  const github = connection.github;
+  const [updating, setUpdating] = useGithubForm(`token:${connection.id}`);
+  // Opened at this project's token: its form starts open.
+  useEffect(() => {
+    if (asked && github) setUpdating(true);
+    // Once, when the page opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return (
     <div className="list-row" id={connectionSection(connection.id)}>
       <div className="grow">
@@ -27,18 +47,39 @@ function ConnectionRow({ connection }: { connection: Connection }) {
             })
           }
         >
-          {connection.project}
+          {github ? (github.board?.title ?? 'No board') : connection.project}
         </button>
-        <span className="small muted">{connection.name}</span>
+        <span className="small muted">
+          {github ? github.owner : connection.name}
+        </span>
         <span className={status.ok ? 'conn-status-ok' : 'conn-status-bad'}>
           {status.text}
         </span>
       </div>
+      {github && (
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          onClick={() => setUpdating(true)}
+          disabled={updating}
+        >
+          Update token
+        </button>
+      )}
+      {updating && (
+        <div style={{ flexBasis: '100%' }}>
+          <GithubConnect
+            mode={{ kind: 'token', connection }}
+            onSaved={() => setUpdating(false)}
+            onCancel={() => setUpdating(false)}
+          />
+        </div>
+      )}
     </div>
   );
 }
 
-/** One organization: its connections (one per project), Add a project and one Update token for all of them. */
+/** One organization (or GitHub owner): its connections (one per project); for Azure DevOps, Add a project and one Update token for all of them. */
 function OrganizationGroup({ connections }: { connections: Connection[] }) {
   const go = useStore((s) => s.go);
   // Opened from a git sign-in failure ("Update token"), the group starts with its token form open.
@@ -48,6 +89,7 @@ function OrganizationGroup({ connections }: { connections: Connection[] }) {
   const asked = connections.some((c) => section === connectionSection(c.id));
   const [updating, setUpdating] = useState(asked);
   const first = connections[0];
+  const github = first.provider === 'github';
   return (
     <div className="conn-group">
       <div className="conn-group-head">
@@ -57,32 +99,45 @@ function OrganizationGroup({ connections }: { connections: Connection[] }) {
           </span>
           <span className="mono small muted">{first.organizationUrl}</span>
         </div>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          onClick={() =>
-            go({ kind: 'connect', from: 'settings', connectionId: first.id })
-          }
-        >
-          Add a project
-        </button>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          onClick={() => setUpdating(true)}
-          disabled={updating}
-        >
-          Update token
-        </button>
+        {/* A GitHub owner's projects each keep their own token, and another board is a new project. */}
+        {!github && (
+          <>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() =>
+                go({
+                  kind: 'connect',
+                  from: 'settings',
+                  connectionId: first.id,
+                })
+              }
+            >
+              Add a project
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setUpdating(true)}
+              disabled={updating}
+            >
+              Update token
+            </button>
+          </>
+        )}
       </div>
-      {updating && (
+      {updating && !github && (
         <UpdateTokenForm
           connections={connections}
           onDone={() => setUpdating(false)}
         />
       )}
       {connections.map((c) => (
-        <ConnectionRow key={c.id} connection={c} />
+        <ConnectionRow
+          key={c.id}
+          connection={c}
+          asked={section === connectionSection(c.id)}
+        />
       ))}
     </div>
   );
@@ -188,6 +243,8 @@ export function ConnectionsSection() {
   const notify = useStore((s) => s.notify);
   const go = useStore((s) => s.go);
   const [noTracker, setNoTracker] = useState(false);
+  // The card shown for "a tracker": the kind of the first project, until another card is clicked.
+  const [picked, setPicked] = useState<ProviderChoice | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -202,6 +259,7 @@ export function ConnectionsSection() {
 
   const choose = async (value: ProviderChoice) => {
     const none = value === 'none';
+    if (!none) setPicked(value);
     if (none === noTracker) return;
     const saved = await tryInvoke(
       () =>
@@ -213,6 +271,7 @@ export function ConnectionsSection() {
     if (saved) setNoTracker(none);
   };
 
+  const shown = picked ?? connections[0]?.provider ?? 'azure-devops';
   const groups = new Map<string, Connection[]>();
   for (const c of connections) {
     const key = `${c.provider} ${c.organizationUrl}`;
@@ -228,7 +287,13 @@ export function ConnectionsSection() {
           <button
             type="button"
             className="btn"
-            onClick={() => go({ kind: 'connect', from: 'settings' })}
+            onClick={() =>
+              go({
+                kind: 'connect',
+                from: 'settings',
+                ...(shown === 'github' && { provider: 'github' }),
+              })
+            }
           >
             Add project&hellip;
           </button>
@@ -245,15 +310,15 @@ export function ConnectionsSection() {
         onReset={() => void choose('azure-devops')}
       >
         <ProviderPicker
-          value={noTracker ? 'none' : 'azure-devops'}
+          value={noTracker ? 'none' : shown}
           onChange={(v) => void choose(v)}
         />
       </SettingRow>
       <SettingRow
         id="user-conn-ado"
         category="Projects"
-        title="Azure DevOps"
-        description="Organizations and projects Shellie reads work items from, with their personal access token."
+        title="Azure DevOps and GitHub"
+        description="Azure DevOps organizations and GitHub owners Shellie reads work items from, with their tokens."
         keywords={[
           'organization',
           'project',
@@ -262,6 +327,8 @@ export function ConnectionsSection() {
           'Update token',
           'Add a project',
           'Connections',
+          'board',
+          'owner',
         ]}
       >
         <div className="list">

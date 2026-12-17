@@ -1,6 +1,6 @@
 import { buildMark } from '../../../shared/botFix';
 import type { BotBuild } from '../../services/AdoClient';
-import type { Tracker } from '../../trackers/Tracker';
+import type { MarksPart } from '../../trackers/Tracker';
 import type { Lock } from '../run/lock';
 
 /**
@@ -11,7 +11,7 @@ import type { Lock } from '../run/lock';
  * the commit this computer wrote (`2026-12-06-bots-review-fixes.md`, T4).
  */
 export function buildLock(d: {
-  tracker: Pick<Tracker, 'createRef' | 'deleteRef'>;
+  tracker: { marks: Pick<MarksPart, 'createRef' | 'deleteRef'> };
   adoProject: string;
   botId: string;
 }): Lock<BotBuild> {
@@ -20,11 +20,18 @@ export function buildLock(d: {
     async claim(b) {
       const mark = buildMark(d.botId, b.id);
       // Of the computers that try, one makes it.
-      if (!(await d.tracker.createRef(d.adoProject, b.repoId, mark, b.commit)))
+      if (
+        !(await d.tracker.marks.createRef(
+          d.adoProject,
+          b.repoId,
+          mark,
+          b.commit,
+        ))
+      )
         return null;
       return {
         release: async () => {
-          await d.tracker
+          await d.tracker.marks
             .deleteRef(d.adoProject, b.repoId, mark, b.commit)
             .catch(() => false);
         },

@@ -111,9 +111,10 @@ function Page() {
     case 'brain':
       return (
         <BrainScreen
-          key={`${screen.brainId}:${screen.focus ?? ''}`}
+          key={`${screen.brainId}:${screen.focus ?? ''}:${screen.source ?? ''}`}
           brainId={screen.brainId}
           focus={screen.focus}
+          source={screen.source}
           open={screen.open}
         />
       );

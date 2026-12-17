@@ -62,11 +62,28 @@ export type BrainAction =
   | 'sync'
   | 'help'
   | 'option'
-  /** The Read or Add view chosen. */
+  /** The Read, Add, Explore, History, Sources or Ontology view chosen. */
   | 'view-read'
   | 'view-add'
   | 'view-explore'
   | 'view-history'
+  | 'view-sources'
+  | 'view-ontology'
+  /**
+   * The Ontology map: a kind looked inside (a second click, Enter or Look inside), a question chosen (never its
+   * text), a page opened from inside a kind, the tab opened from a Health finding on a module file.
+   */
+  | 'ontology-kind'
+  | 'ontology-edit-save'
+  | 'ontology-tag'
+  | 'ontology-show-file'
+  | 'ontology-add-to-kind'
+  | 'ontology-question'
+  | 'ontology-open-page'
+  | 'ontology-from-health'
+  /** The Sources page: Refresh all, and a step of a source's panel (with `step` and `source`, fixed ids). */
+  | 'sources-refresh-all'
+  | 'sources-action'
   /** Pictures: a re-evaluation queued (source panel or Health), a drop accepted with Fine, I know. */
   | 'reevaluate'
   | 'accept-drop'
@@ -169,7 +186,7 @@ export const trackSettle = (p: {
 }) => track('brain.screen.action', { action: 'settle', ...p });
 
 /** Where the Settle view was opened from. */
-export const trackSettleOpen = (from: 'add' | 'health' | 'read') =>
+export const trackSettleOpen = (from: 'add' | 'health' | 'read' | 'sources') =>
   track('brain.screen.action', { action: 'settle-open', from });
 
 /** A long read or a letter opened in the reader. */

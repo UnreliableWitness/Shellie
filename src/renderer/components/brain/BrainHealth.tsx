@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   CONFLICT_KINDS,
   conflictIdOf,
+  ontologyReady,
   picturesReady,
   tidyReady,
   type BrainFinding,
@@ -10,12 +11,13 @@ import {
   type BrainView,
   type PictureCounts,
 } from '../../../shared/brain';
+import type { OntologyStatus } from '../../../shared/brainOntologyMap';
 import { errorMessage } from '../../../shared/errors';
 import { api, tryInvoke } from '../../api';
 import { dateTime } from '../../format';
 import { useStore } from '../../store';
 import { trackBrain } from './brainActions';
-import { findingSentence, tidyCount } from './findingWords';
+import { findingSentence, pageName, tidyCount } from './findingWords';
 import { keeperElsewhere, SHARED_WARNING } from './sharing';
 import { interpreted, picturesJobComing } from './SourcePictures';
 import { plural } from '../../../shared/text';
@@ -49,10 +51,19 @@ export function BrainHealth({
   onOpen,
   onSettle,
   onHistory,
+  onOntology,
+  ontology = null,
+  onOntologyChanged,
 }: {
   brain: BrainView;
+  /** The ontology's status (`brain:ontology:status`): the pages tagging was unsure about, and whether Take back can run. */
+  ontology?: OntologyStatus | null;
+  /** Reads the status again after Take back. */
+  onOntologyChanged?: () => void;
   /** Opens a source in Read (a picture finding's Open source). */
   onOpen?: (path: string) => void;
+  /** Opens the Ontology tab: for a finding on a module file (which Read cannot show), or at the kind `page` does not fit. */
+  onOntology?: (page?: string) => void;
   /** Opens the Settle view at a contradiction or scope change. */
   onSettle?: (conflictId: string) => void;
   /** Opens History (a tidy's What changed). */
@@ -94,12 +105,21 @@ export function BrainHealth({
     h.tidy.fixable.length > 0 ||
     h.tidy.last !== null ||
     tidyJob(brain) !== null;
+  const unsure =
+    ontologyReady(brain) && ontology?.backfill ? ontology.backfill.unsure : [];
+  const canTakeBack = ontologyReady(brain) && !!ontology?.canTakeBack;
+  // An accepted ontology that can be taken back is no finding: Health still has nothing to do.
   const quiet =
-    !tidying && findings.length === 0 && h.tidy.setAside.length === 0;
+    !tidying &&
+    findings.length === 0 &&
+    h.tidy.setAside.length === 0 &&
+    unsure.length === 0;
 
   return (
     <section className="brain-card" aria-labelledby="brain-health-h">
-      <h2 id="brain-health-h">Health</h2>
+      <h2 id="brain-health-h" tabIndex={-1}>
+        Health
+      </h2>
       {h.stateError && <p className="brain-error small">{h.stateError}</p>}
       {h.queueHeld && (
         <p className="small">
@@ -217,6 +237,22 @@ export function BrainHealth({
           {findings.length - shown.length} more not shown
         </p>
       )}
+      {ontologyReady(brain) && h.ontology.length > 0 && (
+        <OntologyFindings
+          findings={h.ontology}
+          onOpen={onOpen}
+          onOntology={onOntology}
+        />
+      )}
+      {(unsure.length > 0 || canTakeBack) && (
+        <OntologyTagging
+          brainId={brain.id}
+          unsure={unsure}
+          canTakeBack={canTakeBack}
+          onOpen={onOpen}
+          onChanged={onOntologyChanged}
+        />
+      )}
       {h.tidy.setAside.length > 0 && (
         <SetAside brainId={brain.id} findings={h.tidy.setAside} />
       )}
@@ -233,6 +269,223 @@ const PENDING: ReadonlySet<BrainJob['status']> = new Set([
 /** The tidy that is queued, running or paused; null when none is. `jobs` is newest first. */
 const tidyJob = (brain: BrainView): BrainJob | null =>
   brain.jobs.find((j) => j.kind === 'tidy' && PENDING.has(j.status)) ?? null;
+
+/** `ontology/<name>.yaml`: a module file, brain-relative with forward slashes. */
+const isModuleFile = (path: string) => /^ontology\/[^/]+\.yaml$/.test(path);
+
+/** What does not fit the ontology, apart from Needs you: one row per page (or module file), its details under it. */
+function OntologyFindings({
+  findings,
+  onOpen,
+  onOntology,
+}: {
+  findings: BrainFinding[];
+  onOpen?: (path: string) => void;
+  onOntology?: (page?: string) => void;
+}) {
+  const byPage = new Map<string, BrainFinding[]>();
+  for (const f of findings)
+    byPage.set(f.page, [...(byPage.get(f.page) ?? []), f]);
+  const pages = [...byPage.entries()];
+  return (
+    <>
+      <h3 id="brain-ontology-h">
+        Doesn&apos;t fit the ontology · {findings.length}
+      </h3>
+      <ul
+        className="list brain-findings is-ontology"
+        aria-label="Health: doesn't fit the ontology"
+      >
+        {pages.slice(0, MAX_SHOWN).map(([page, found]) => {
+          // A module file is not a page Read shows: its row opens the Ontology tab.
+          const open = isModuleFile(page)
+            ? onOntology && (() => onOntology())
+            : onOpen &&
+              (() => {
+                trackBrain('open-page');
+                onOpen(page);
+              });
+          return (
+            <li key={page} className="list-row">
+              <div className="grow">
+                {open ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    aria-label={`Open ${page}`}
+                    onClick={open}
+                  >
+                    {pageName(page)}
+                  </button>
+                ) : (
+                  <strong className="small">{pageName(page)}</strong>
+                )}
+                {onOntology && !isModuleFile(page) && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    aria-label={`Open the kind of ${page}`}
+                    onClick={() => onOntology(page)}
+                  >
+                    Open its kind
+                  </button>
+                )}
+                <ul className="small">
+                  {found.map((f, i) => (
+                    <li key={i}>{f.detail}</li>
+                  ))}
+                </ul>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {pages.length > MAX_SHOWN && (
+        <p className="muted small">{pages.length - MAX_SHOWN} more not shown</p>
+      )}
+    </>
+  );
+}
+
+/**
+ * What tagging the pages against the brain's own ontology left: the pages Shellie was unsure about, with why, each
+ * opening its page; and Take back of the latest accept and its tags, asked once in place.
+ */
+function OntologyTagging({
+  brainId,
+  unsure,
+  canTakeBack,
+  onOpen,
+  onChanged,
+}: {
+  brainId: string;
+  unsure: { page: string; reason: string }[];
+  canTakeBack: boolean;
+  onOpen?: (path: string) => void;
+  onChanged?: () => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  // Where the focus goes once a step of Take back has rendered: the answer that takes it back, the button that asked,
+  // or Health's heading once it is done (the line goes when the status is read again).
+  const focusNext = useRef<'confirm' | 'ask' | 'heading' | null>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const askRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const to = focusNext.current;
+    if (!to) return;
+    focusNext.current = null;
+    if (to === 'confirm') confirmRef.current?.focus();
+    else if (to === 'ask') askRef.current?.focus();
+    else document.getElementById('brain-health-h')?.focus();
+  });
+  const takeBack = async () => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await api().invoke('brain:ontology:takeBack', brainId);
+      focusNext.current = 'heading';
+      setAsking(false);
+    } catch (e) {
+      setProblem(errorMessage(e));
+    } finally {
+      setBusy(false);
+      onChanged?.();
+    }
+  };
+  return (
+    <>
+      {unsure.length > 0 && (
+        <>
+          <h3>Not tagged, Shellie was unsure · {unsure.length}</h3>
+          <ul
+            className="list brain-findings is-ontology"
+            aria-label="Health: not tagged, Shellie was unsure"
+          >
+            {unsure.slice(0, MAX_SHOWN).map((u) => (
+              <li key={u.page} className="list-row">
+                <div className="grow">
+                  {onOpen ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      aria-label={`Open ${u.page}`}
+                      onClick={() => {
+                        trackBrain('open-page');
+                        onOpen(u.page);
+                      }}
+                    >
+                      {pageName(u.page)}
+                    </button>
+                  ) : (
+                    <strong className="small">{pageName(u.page)}</strong>
+                  )}
+                  <div className="small">{u.reason}</div>
+                </div>
+              </li>
+            ))}
+          </ul>
+          {unsure.length > MAX_SHOWN && (
+            <p className="muted small">
+              {unsure.length - MAX_SHOWN} more not shown
+            </p>
+          )}
+        </>
+      )}
+      {canTakeBack && (
+        <div className="brain-tidy-line small">
+          {asking ? (
+            <>
+              <span>Take back the ontology and the tags Shellie added?</span>
+              <button
+                ref={confirmRef}
+                type="button"
+                className="btn btn-sm"
+                disabled={busy}
+                onClick={() => void takeBack()}
+              >
+                Take back
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  focusNext.current = 'ask';
+                  setAsking(false);
+                  setProblem(null);
+                }}
+              >
+                Keep
+              </button>
+            </>
+          ) : (
+            <>
+              <span>This brain’s own ontology was accepted</span>
+              <button
+                ref={askRef}
+                type="button"
+                className="btn btn-ghost btn-sm"
+                aria-label="Take back the ontology"
+                onClick={() => {
+                  focusNext.current = 'confirm';
+                  setAsking(true);
+                }}
+              >
+                Take back
+              </button>
+            </>
+          )}
+          {problem && (
+            <span className="brain-error small" role="alert">
+              {problem}
+            </span>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
 
 /** A folded list of findings in plain words. */
 function Sentences({

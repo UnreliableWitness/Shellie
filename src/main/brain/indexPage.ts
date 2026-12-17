@@ -1,8 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { clip } from '../../shared/text';
+import {
+  AZURE_DIR,
+  AZURE_OVERVIEW,
+  environmentSlug,
+} from '../../shared/brainAzure';
+import { clip, plural } from '../../shared/text';
 import { writeAtomic } from '../fsRetry';
+import { readAzureConfig } from './azure/config';
+import { parseOverview } from './azure/render';
 import { readPages, type WikiPage } from './pages';
 
 const SUMMARY_LENGTH = 160;
@@ -24,7 +31,7 @@ const datePrefix = (name: string) => name.replace(/\d{4}-.*$/, '');
  * One line of plain text: links and images reduced to their text (a page-relative link would be broken at the
  * root), brackets and backslashes dropped so the line cannot break the index's own link.
  */
-const oneLine = (s: string) =>
+export const oneLine = (s: string) =>
   s
     .replace(/!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
     .replace(/\[([^\]]*)\]\[[^\]]*\]/g, '$1')
@@ -38,9 +45,14 @@ export function pageTitle(p: WikiPage): string {
   );
 }
 
-export function pageSummary(p: WikiPage): string {
+/** A page's summary (or first line) as one line, cut; '' when it has none. The Brain tab and an agent's brief use it. */
+export function pageSummaryOrEmpty(p: WikiPage): string {
   const s = oneLine(p.summary ?? p.firstLine ?? '');
-  return s ? clip(s, SUMMARY_LENGTH) : '(no summary)';
+  return s ? clip(s, SUMMARY_LENGTH) : '';
+}
+
+export function pageSummary(p: WikiPage): string {
+  return pageSummaryOrEmpty(p) || '(no summary)';
 }
 
 /** The page path as a link destination: `#`, `?`, `%`, `<` and `>` encoded, angle brackets around spaces or parens. */
@@ -94,11 +106,37 @@ export function indexIntro(existing: string | null): {
   return { title: lines[at].replace(/^# /, '').trim(), intro };
 }
 
-/** index.md from the pages' frontmatter: top-level pages, then one section per subfolder. */
+/** The heading of index.md's list of Azure environments; a task's context looks for it. */
+export const AZURE_INDEX_HEADING =
+  '## Azure (read from Azure, not written by anyone)';
+
+/** An environment Shellie read from Azure, as index.md lists it: `overview` is its overview's path in the brain. */
+type AzureEntry = {
+  name: string;
+  overview: string;
+  resources: number;
+  /** The overview says its last read could not refresh it. */
+  notRefreshed: boolean;
+  /** Still in `brain/azure.json`: read again. A folder left from a removed or renamed environment is not. */
+  live: boolean;
+};
+
+const azureLine = (e: AzureEntry) =>
+  `- [${oneLine(e.name) || path.posix.basename(path.posix.dirname(e.overview))}](${linkPath(e.overview)}): ${
+    e.live
+      ? `${plural(e.resources, 'resource')}${e.notRefreshed ? ', not refreshed' : ''}`
+      : 'no longer read'
+  }`;
+
+/**
+ * index.md from the pages' frontmatter: top-level pages, then one section per subfolder, then the Azure environments
+ * when the brain has any.
+ */
 export function renderIndex(
   title: string,
   intro: string[],
   pages: WikiPage[],
+  azure: AzureEntry[] = [],
 ): string {
   const out = [`# ${title}`, ''];
   if (intro.length) out.push(...intro, '');
@@ -119,12 +157,48 @@ export function renderIndex(
     out.push(`## ${folder}`, '');
     out.push(...folders.get(folder)!.sort(pageOrder).map(line), '');
   }
+  if (azure.length)
+    out.push(AZURE_INDEX_HEADING, '', ...azure.map(azureLine), '');
   return `${out.join('\n').replace(/\n+$/, '')}\n`;
 }
 
 /**
- * Rewrites index.md from the pages when the result differs from the file; true when it wrote. A brain without a
- * wiki/ folder is left alone.
+ * The environments under sources/azure/ whose overview.md Shellie wrote, by folder name; live when `brain/azure.json`
+ * still has an environment for the folder.
+ */
+async function azureEntries(brainDir: string): Promise<AzureEntry[]> {
+  const root = path.join(brainDir, AZURE_DIR);
+  const dirs = await fs.readdir(root, { withFileTypes: true }).catch(() => []);
+  if (!dirs.length) return [];
+  const chosen = new Set(
+    (await readAzureConfig(brainDir)).environments.map((e) =>
+      environmentSlug(e.name),
+    ),
+  );
+  const out: AzureEntry[] = [];
+  for (const d of dirs
+    .filter((e) => e.isDirectory())
+    .map((e) => e.name)
+    .sort()) {
+    const text = await fs
+      .readFile(path.join(root, d, AZURE_OVERVIEW), 'utf8')
+      .catch(() => null);
+    const parsed = text === null ? null : parseOverview(text);
+    if (parsed)
+      out.push({
+        name: parsed.name,
+        overview: `${AZURE_DIR}/${d}/${AZURE_OVERVIEW}`,
+        resources: parsed.resources,
+        notRefreshed: parsed.notRefreshed,
+        live: chosen.has(d),
+      });
+  }
+  return out;
+}
+
+/**
+ * Rewrites index.md from the pages (and the Azure environments) when the result differs from the file; true when it
+ * wrote. A brain without a wiki/ folder is left alone.
  */
 export async function rebuildIndex(
   brainDir: string,
@@ -138,8 +212,11 @@ export async function rebuildIndex(
   const file = path.join(brainDir, 'index.md');
   const existing = await fs.readFile(file, 'utf8').catch(() => null);
   const { title, intro } = indexIntro(existing);
-  const pages = await readPages(brainDir);
-  const next = renderIndex(title ?? `${brainName} brain`, intro, pages);
+  const [pages, azure] = await Promise.all([
+    readPages(brainDir),
+    azureEntries(brainDir),
+  ]);
+  const next = renderIndex(title ?? `${brainName} brain`, intro, pages, azure);
   if (existing !== null && existing.replace(/\r\n/g, '\n') === next)
     return false;
   // Unique per write: two rebuilds at once (a Health read and a job start) must not share a temp file.

@@ -23,7 +23,6 @@ const conn: Connection = {
     assignToMe: true,
     stateOverrides: {},
   },
-  writeTimeToAdo: false,
 };
 
 const settings = (patch: Partial<AppSettings>): AppSettings => ({
@@ -133,7 +132,7 @@ describe('UserScope rows', () => {
     );
     expect(screen.getByLabelText('New personal access token')).toBeVisible();
     expect(document.getElementById('conn-c1')).toBeVisible();
-    expect(row('Projects: Azure DevOps')).toContainElement(
+    expect(row('Projects: Azure DevOps and GitHub')).toContainElement(
       document.getElementById('conn-c1'),
     );
   });
@@ -142,7 +141,7 @@ describe('UserScope rows', () => {
     installFakeApi();
     useStore.setState({ connections: [conn] });
     render(<SettingsScreen />);
-    const projects = row('Projects: Azure DevOps');
+    const projects = row('Projects: Azure DevOps and GitHub');
     expect(projects).toHaveTextContent('Connected as Dries Hoebeke');
     expect(
       within(projects).queryByRole('button', { name: 'Verify' }),

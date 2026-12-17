@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { activityText } from '../../shared/brainShare';
 import { GitClient } from '../services/GitClient';
 import { brainActivity, forgetBrainActivity } from './activity';
+import type { AzResource } from './azure/az';
+import { renderResource } from './azure/render';
 import {
+  AZURE_MESSAGE,
   INDEX_MESSAGE,
   JOIN_MESSAGE,
   MERGE_MESSAGE,
@@ -127,6 +130,39 @@ describe('brainActivity', () => {
     ]);
   });
 
+  it('tells the ontology in words: proposed, accepted, tagged, dismissed, asked again, taken back; its record is housekeeping', async () => {
+    // In the app History showed none of them, though two batches had changed 21 pages.
+    await commit('Brain: ontology proposal', {
+      'brain/ontology-proposal.json': '{}',
+    });
+    await commit('Brain: ontology accepted', {
+      'ontology/acme.yaml': 'module: acme',
+    });
+    await commit('Brain: ontology record', { 'brain/ontology.json': '{}' });
+    await commit('Brain: ontology apply (15 pages)', {
+      'wiki/a.md': '---\ntitle: A\ntype: meeting\n---\n# A',
+    });
+    await commit('Brain: ontology apply (1 page)', {
+      'wiki/b.md': '---\ntitle: B\n---\n# B',
+    });
+    await commit('Brain: ontology taken back', { 'wiki/a.md': '# A' }, anna);
+    await commit('Brain: ontology asked again', {
+      'brain/ontology-proposal.json': '{"a":1}',
+    });
+    await commit('Brain: ontology dismissed', {
+      'brain/ontology-proposal.json': '{"b":1}',
+    });
+    expect((await lines()).slice(0, 7)).toEqual([
+      'You dismissed the ontology proposal',
+      'You asked for another ontology proposal',
+      'Anna took the ontology back [wiki/a.md]',
+      'You tagged 1 page against the ontology [+wiki/b.md]',
+      'You tagged 15 pages against the ontology [+wiki/a.md]',
+      'You accepted the ontology',
+      'You proposed an ontology for the brain',
+    ]);
+  });
+
   it('counts every commit of a local brain as this person', async () => {
     await commit('Brain: add source a.md', { 'sources/a.md': 'a' }, anna);
     expect((await lines(null))[0]).toBe('You added a.md');
@@ -139,6 +175,100 @@ describe('brainActivity', () => {
     const [e] = await brainActivity(git, dir, { installId: 'me' });
     expect(e.pages).toHaveLength(6);
     expect(e.morePages).toBe(3);
+  });
+
+  describe('an Azure read', () => {
+    const res = (name: string): AzResource => ({
+      id: `/subscriptions/s/resourceGroups/rg/providers/Microsoft.App/containerApps/${name}`,
+      name,
+      type: 'Microsoft.App/containerApps',
+      location: 'westeurope',
+      tags: {},
+    });
+    const file = (name: string, signIn: string) =>
+      renderResource({
+        res: res(name),
+        environment: 'Prod',
+        group: 'rg',
+        lines: [{ label: 'Sign-in', text: signIn }],
+        props: { name },
+        kept: [],
+      });
+    const overview = (at: string) =>
+      `# Azure: Prod\n\nRead on ${at}\n\n## Resources\n\nNo resources.\n`;
+    const ON = 'Easy Auth on, Entra ID';
+
+    it('is its own kind, with what changed in plain words', async () => {
+      await commit(AZURE_MESSAGE, {
+        'sources/azure/prod/overview.md': overview('2026-12-10 09:00 UTC'),
+        'sources/azure/prod/containerapps-ca-a.md': file('ca-a', ON),
+      });
+      await commit(AZURE_MESSAGE, {
+        'sources/azure/prod/overview.md': overview('2026-12-11 09:00 UTC'),
+        'sources/azure/prod/containerapps-ca-a.md': file('ca-a', 'off'),
+        'sources/azure/prod/containerapps-ca-b.md': file('ca-b', ON),
+      });
+      await commit(AZURE_MESSAGE, {
+        'sources/azure/prod/overview.md': overview('2026-12-12 09:00 UTC'),
+      });
+      const entries = await brainActivity(git, dir, { installId: 'me' });
+      expect(
+        entries.slice(0, 3).map((e) => [e.kind, activityText(e), e.lines]),
+      ).toEqual([
+        ['azure', 'checked Azure, nothing changed', []],
+        [
+          'azure',
+          'read Azure',
+          ['Prod: 1 new resource', 'Prod: sign-in turned off on ca-a'],
+        ],
+        ['azure', 'read Azure', ['Prod: 1 new resource']],
+      ]);
+      expect(entries[0].pages).toEqual([]);
+    });
+
+    it('says only "read Azure" when the changes cannot be read, and tries again next time', async () => {
+      await commit(AZURE_MESSAGE, {
+        'sources/azure/prod/overview.md': overview('2026-12-10 09:00 UTC'),
+        'sources/azure/prod/containerapps-ca-a.md': file('ca-a', ON),
+      });
+      const real = git.run.bind(git);
+      const run = vi
+        .spyOn(git, 'run')
+        .mockImplementation((cwd, args, opts) =>
+          args.includes('show')
+            ? Promise.reject(new Error('no show'))
+            : real(cwd, args, opts),
+        );
+      const [e] = await brainActivity(git, dir, { installId: 'me' });
+      expect(e.kind).toBe('azure');
+      expect(e.lines).toBeUndefined();
+      expect(activityText(e)).toBe('read Azure');
+      run.mockRestore();
+      // HEAD moves: the log is read again, and the failed show was not kept.
+      await commit('Brain: add source a.md', { 'sources/a.md': 'a' });
+      const [, again] = await brainActivity(git, dir, { installId: 'me' });
+      expect(again.lines).toEqual(['Prod: 1 new resource']);
+    });
+
+    it('lists no changes of a read that touched more than 400 files', async () => {
+      const files: Record<string, string> = {
+        'sources/azure/prod/overview.md': overview('2026-12-10 09:00 UTC'),
+      };
+      for (let i = 0; i < 400; i++)
+        files[`sources/azure/prod/containerapps-ca-${i}.md`] = file(
+          `ca-${i}`,
+          ON,
+        );
+      await commit(AZURE_MESSAGE, files);
+      const run = vi.spyOn(git, 'run');
+      const [e] = await brainActivity(git, dir, { installId: 'me' });
+      expect(e.kind).toBe('azure');
+      expect(e.lines).toEqual(['401 files changed, too many to list']);
+      expect(run.mock.calls.some(([, args]) => args.includes('show'))).toBe(
+        false,
+      );
+      run.mockRestore();
+    });
   });
 
   it('reads the log again only when HEAD moved or the person reading changed', async () => {

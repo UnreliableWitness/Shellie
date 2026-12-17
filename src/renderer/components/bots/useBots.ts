@@ -5,6 +5,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { botsAvailable } from '../../../shared/bots';
 import type { BotsView, BotTeam } from '../../../shared/botView';
 import { api } from '../../api';
 import { activeConnection, useStore } from '../../store';
@@ -150,24 +151,31 @@ export function useBotsState(of?: string): {
   failed: boolean;
   retry: () => void;
   project: string | null;
+  /** The project has no bots yet (a GitHub project): nothing is asked, and the screens say so. */
+  notYet: boolean;
 } {
   const active = useBotProject();
   const project = of ?? active;
+  const notYet = useStore((s) => {
+    const c = s.connections.find((x) => x.id === project);
+    return c !== undefined && !botsAvailable(c);
+  });
+  const asked = notYet ? null : project;
   const subscribe = useMemo(
-    () => (project === null ? noProject : subscribeTo(project)),
-    [project],
+    () => (asked === null ? noProject : subscribeTo(asked)),
+    [asked],
   );
   const current = useCallback(
-    () => (project === null ? EMPTY : (entries.get(project)?.state ?? EMPTY)),
-    [project],
+    () => (asked === null ? EMPTY : (entries.get(asked)?.state ?? EMPTY)),
+    [asked],
   );
-  const s = useSyncExternalStore(subscribe, project === null ? empty : current);
+  const s = useSyncExternalStore(subscribe, asked === null ? empty : current);
   const retry = useCallback(() => {
-    if (project === null) return;
-    set(entryOf(project), EMPTY);
-    load(project);
-  }, [project]);
-  return { ...s, retry, project };
+    if (asked === null) return;
+    set(entryOf(asked), EMPTY);
+    load(asked);
+  }, [asked]);
+  return { ...s, retry, project, notYet };
 }
 
 /** The view alone; null while loading, when it could not be loaded, or without a project. */

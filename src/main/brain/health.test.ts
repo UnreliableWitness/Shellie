@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CostRecord } from '../../shared/ledger';
 import { GitClient } from '../services/GitClient';
 import {
@@ -75,6 +75,19 @@ describe('brainHealth', () => {
     expect(h.uncaptured).toBe(1);
     expect(h.mirrorPages).toBe(1);
     expect(h.queuePaused).toBe('cap');
+  });
+
+  it('never counts or lists a file under sources/azure/ as not captured', async () => {
+    // A file there that looks like a source (written by hand): still Shellie's read of Azure, never captured.
+    await write(
+      'sources/azure/prod/notes.md',
+      '---\ntitle: Notes\nsource_url: notes\ningested_at: 2026-11-03T09:00:00.000Z\ncontent_type: note\nsha256: x\n---\n\nNotes\n',
+    );
+    await write('sources/azure/prod/overview.md', '# Azure: prod\n');
+    await commit('Brain: Azure read');
+    const h = await brainHealth(dir, git, today, false);
+    expect(h.uncaptured).toBe(0);
+    expect(h.findings.some((f) => f.kind === 'uncaptured')).toBe(false);
   });
 
   it('a raised conflict shows in Health findings, once, until settled', async () => {
@@ -380,6 +393,31 @@ describe('brainHealth', () => {
     expect(found.map((f) => [f.kind, f.page, f.detail])).toEqual([
       ['frontmatter', 'wiki/bare.md', 'no frontmatter'],
     ]);
+  });
+
+  it('puts ontology findings in their own list, never in findings or the tidy split', async () => {
+    await write('ontology/bad.yaml', 'module: [unclosed\n');
+    const h = await brainHealth(dir, git, today, false);
+    expect(h.ontology.map((f) => [f.kind, f.page])).toEqual([
+      ['ontology', 'ontology/bad.yaml'],
+    ]);
+    expect(h.findings.some((f) => f.kind === 'ontology')).toBe(false);
+    expect(
+      [...h.tidy.fixable, ...h.tidy.setAside].some(
+        (f) => f.kind === 'ontology',
+      ),
+    ).toBe(false);
+  });
+
+  it('counts an ontology that cannot be read as no ontology', async () => {
+    await fs.rm(path.join(dir, 'ontology'), { recursive: true, force: true });
+    await fs.writeFile(path.join(dir, 'ontology'), 'not a folder');
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const h = await brainHealth(dir, git, today, false);
+    expect(h.ontology).toEqual([]);
+    expect(h.pages).toBeGreaterThanOrEqual(0);
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
   });
 
   it('reports a broken state file without failing', async () => {

@@ -45,6 +45,20 @@ describe('parsePage', () => {
     expect(p.lastUpdated?.slice(0, 10)).toBe('2026-11-03');
   });
 
+  it('keeps the parsed front matter and the type field', () => {
+    const p = parsePage(
+      'wiki/a.md',
+      '---\ntitle: A\ntype: meeting\nrisks:\n  - id: r\n---\n',
+    );
+    expect(p.type).toBe('meeting');
+    expect(p.data).toMatchObject({ risks: [{ id: 'r' }] });
+    expect(parsePage('wiki/a.md', '# A\n')).toMatchObject({
+      data: null,
+      type: null,
+    });
+    expect(parsePage('wiki/a.md', '---\ntype: 5\n---\n').type).toBeNull();
+  });
+
   it('is tolerant: no frontmatter, broken YAML, a string sources field, a quoted date', () => {
     expect(parsePage('wiki/a.md', '# A\n\nBody\n')).toMatchObject({
       hasFrontmatter: false,

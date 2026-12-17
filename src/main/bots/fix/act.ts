@@ -6,7 +6,7 @@ import {
   type FixResult,
 } from '../../../shared/botFix';
 import type { GitClient } from '../../services/GitClient';
-import type { Tracker } from '../../trackers/Tracker';
+import type { PullsPart } from '../../trackers/Tracker';
 import type { BotStore } from '../BotStore';
 import { sha } from '../prepare';
 
@@ -22,10 +22,9 @@ import { sha } from '../prepare';
  */
 export type ActDeps = {
   git: Pick<GitClient, 'run' | 'fetch' | 'push'>;
-  tracker: Pick<Tracker, 'createPullRequest'>;
+  tracker: { pulls: Pick<PullsPart, 'createForBot' | 'link'> };
   store: BotStore;
   clone: (repo: string) => Promise<string | null>;
-  prUrl: (repo: string, id: number) => string;
 };
 export type Acted = { ok: true } | { ok: false; reason: string };
 
@@ -125,7 +124,7 @@ export async function openFix(
     );
     let pr: { pullRequestId: number };
     try {
-      pr = await d.tracker.createPullRequest(o.adoProject, fix.repoId, {
+      pr = await d.tracker.pulls.createForBot(o.adoProject, fix.repoId, {
         source: branch,
         target: fix.branch,
         title: `Fix build ${fix.buildNumber}: ${fix.step}`,
@@ -151,7 +150,10 @@ export async function openFix(
     }
     await set(d, o.project, o.runId, fix, {
       state: 'opened',
-      opened: d.prUrl(fix.repo, pr.pullRequestId),
+      opened: d.tracker.pulls.link(
+        { place: o.adoProject, name: fix.repo },
+        pr.pullRequestId,
+      ),
     });
     await forget(d, r.repoPath, o.runId);
     return { ok: true };

@@ -1,0 +1,30 @@
+{
+  "value": [
+    {
+      "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders-dev/providers/Microsoft.App/containerApps/ca-orders-api/authConfigs/current",
+      "name": "current",
+      "properties": {
+        "encryptionSettings": {},
+        "globalValidation": { "unauthenticatedClientAction": "Return401" },
+        "httpSettings": { "requireHttps": true },
+        "identityProviders": {
+          "azureActiveDirectory": {
+            "registration": {
+              "clientId": "bbbbbbbb-0000-0000-0000-000000000002",
+              "clientSecretSettingName": "microsoft-provider-authentication-secret",
+              "openIdIssuer": "https://sts.windows.net/00000000-0000-0000-0000-000000000000/v2.0"
+            },
+            "validation": { "allowedAudiences": ["api://ca-orders-api"] }
+          }
+        },
+        "login": { "preserveUrlFragmentsForLogins": false },
+        "platform": { "enabled": true }
+      },
+      "systemData": {
+        "createdAt": "2026-11-01T10:00:00Z",
+        "lastModifiedAt": "2026-12-01T10:00:00Z"
+      },
+      "type": "Microsoft.App/containerApps/authConfigs"
+    }
+  ]
+}

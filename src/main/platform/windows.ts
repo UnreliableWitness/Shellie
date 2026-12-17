@@ -212,6 +212,8 @@ export function windowsPlatform(
           return winget('Git.Git');
         case 'node':
           return winget('OpenJS.NodeJS.LTS');
+        case 'az':
+          return winget('Microsoft.AzureCLI');
         case 'claude':
           return [
             scriptWay('irm https://claude.ai/install.ps1 | iex'),

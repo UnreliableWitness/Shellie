@@ -7,18 +7,22 @@ import type {
   SourcePictures,
 } from '../../shared/brain';
 import { CONFLICT_KINDS, conflictIdOf, TIDY_KINDS } from '../../shared/brain';
+import { isAzureFile } from '../../shared/brainAzure';
 import type { CostRecord } from '../../shared/ledger';
 import type { GitClient } from '../services/GitClient';
 import { CREATED_MESSAGE } from './brainCommits';
 import { checkBrain, SHELLIE_FINDING_KINDS } from './check';
 import { listConflicts, readConflicts } from './conflicts';
-import { readPages } from './pages';
+import { loadOntology } from './ontology/modules';
+import { validateOntology, type OntologyCheck } from './ontology/validate';
+import { readPages, type WikiPage } from './pages';
 import { brainCoverage, pictureFindings } from './pictures';
 import { listSources } from './sources';
 import { readState } from './state';
 import { lastTidy } from './takeBack';
 import { readTidy, sortFindings } from './tidy';
 import { tokensOf } from '../../shared/budget';
+import { dayStart } from '../../shared/time';
 
 /** Commits Shellie makes in a brain: 'Brain: …', and the scaffold's first one. */
 const isBrainCommit = (subject: string) =>
@@ -129,6 +133,20 @@ function sumPictures(all: SourcePictures[]): PictureCounts {
   return sum;
 }
 
+/** The ontology's check of the pages; a load or check that throws counts as no ontology (Health never goes blank). */
+async function ontologyCheck(
+  brainDir: string,
+  pages: WikiPage[],
+): Promise<OntologyCheck | undefined> {
+  try {
+    const { ontology, problems } = await loadOntology(brainDir);
+    return validateOntology(ontology, problems, pages);
+  } catch (e) {
+    console.error('[brain] ontology check failed', e);
+    return undefined;
+  }
+}
+
 /** Shellie's own findings of the brain, computed now: what the tidy pass and the tidy job go by (no git, no pictures). */
 export async function ownFindings(
   brainDir: string,
@@ -171,15 +189,18 @@ export async function brainHealth(
     readTidy(brainDir),
     lastTidy(git, brainDir, now),
   ]);
-  const [own, pictures] = await Promise.all([
+  const ontology = await ontologyCheck(brainDir, pages);
+  const [checked, pictures] = await Promise.all([
     checkBrain(
-      { brainDir, pages, sources, indexMd, inFlight: busy },
+      { brainDir, pages, sources, indexMd, inFlight: busy, ontology },
       now,
     ).catch(() => []),
     // Directory listings and the source texts only: no picture is read.
     // Health only counts: no source is read for alt texts.
     brainCoverage(brainDir, pages, sources, { alt: false }).catch(() => []),
   ]);
+  // Ontology findings are report only: they are on their own, never in what a tidy or a person's list goes by.
+  const own = checked.filter((f) => f.kind !== 'ontology');
   const mirror = sources.filter((s) => s.path.startsWith('sources/wiki/'));
   return {
     state,
@@ -204,11 +225,13 @@ export async function brainHealth(
         (f) => !CONFLICT_KINDS.has(f.kind) || open.has(conflictIdOf(f)),
       ),
     ],
+    ontology: checked.filter((f) => f.kind === 'ontology'),
     pages: pages.length,
     uncaptured: sources.filter(
       (s) =>
         !s.captured &&
         !s.path.startsWith('sources/wiki/') &&
+        !isAzureFile(s.path) &&
         !answers.has(s.path),
     ).length,
     mirrorPages: mirror.length,
@@ -228,16 +251,8 @@ export function ledgerToday(
   now: Date = new Date(),
 ): { tokens: number; costEur: number } {
   // The local day's bounds, once: each record is then one parse and two comparisons.
-  const start = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-  ).getTime();
-  const end = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate() + 1,
-  ).getTime();
+  const start = dayStart(now).getTime();
+  const end = dayStart(now, 1).getTime();
   let tokens = 0;
   let costEur = 0;
   for (const r of records) {

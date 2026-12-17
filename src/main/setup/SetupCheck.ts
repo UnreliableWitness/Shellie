@@ -7,10 +7,12 @@ import {
   type SetupReport,
   type SetupState,
 } from '../../shared/setup';
-import { AdoError } from '../services/AdoClient';
+import type { TrackerProvider } from '../../shared/trackers';
+import { TrackerError } from '../trackers/TrackerError';
 import { TokenUnavailableError } from '../services/ConnectionStore';
 import {
   probeAgentSignIn,
+  probeAz,
   probeGit,
   probeGitIdentity,
   probeNode,
@@ -19,13 +21,20 @@ import {
 
 export type SetupCheckDeps = ProbeDeps & {
   detect: () => Promise<AgentsDetected>;
-  connections: () => { id: string; name: string; project: string }[];
+  connections: () => {
+    id: string;
+    name: string;
+    project: string;
+    provider?: TrackerProvider;
+  }[];
   /**
    * A read-only call with the connection's token that writes nothing: resolves ok, or rejects. A rejected token
-   * (`AdoError` unauthorized, or `TokenUnavailableError`, as `withConnection` reads them) is refused, anything else
+   * (`TrackerError` unauthorized, or `TokenUnavailableError`, as `withConnection` reads them) is refused, anything else
    * unreachable.
    */
   verify: (connectionId: string) => Promise<void>;
+  /** Whether a live brain has Azure environments: only then is the Azure CLI listed. Absent: never listed. */
+  azure?: () => Promise<boolean>;
   now: () => number;
   onChanged: (r: SetupReport) => void;
   event: (
@@ -73,30 +82,51 @@ export function createSetupCheck(d: SetupCheckDeps) {
     return { id, state: s.state, detail } as Line;
   };
 
-  const adoLine = async (c: {
-    id: string;
-    name: string;
-    project: string;
-  }): Promise<Line> => {
+  const adoLine = async (
+    c: ReturnType<SetupCheckDeps['connections']>[number],
+  ): Promise<Line> => {
     const id: SetupCheckId = `ado:${c.id}`;
     const detail = `${c.name}/${c.project}`;
     let state: SetupState = 'ok';
+    let hint: SetupCheck['hint'];
     try {
       await d.verify(c.id);
     } catch (e) {
+      if (e instanceof TrackerError && e.hint) {
+        // "Authorise this token for acme: https://..." becomes the words and the link.
+        const url = /https:\/\/\S+/.exec(e.message)?.[0] ?? null;
+        const text = url
+          ? `${e.message.slice(0, e.message.indexOf(url)).replace(/[:\s]+$/, '')}.`
+          : e.message;
+        hint = { kind: e.hint, text, url };
+      }
       state =
-        (e instanceof AdoError && e.kind === 'unauthorized') ||
+        (e instanceof TrackerError && e.kind === 'unauthorized') ||
         e instanceof TokenUnavailableError
           ? 'refused'
           : 'unreachable';
     }
-    return { id, state, detail };
+    return {
+      id,
+      state,
+      detail,
+      ...(c.provider === 'github' && { provider: 'github' as const }),
+      ...(hint && { hint }),
+    };
   };
 
   const gitIdentityLine = (git: Line): Promise<Line | null> => {
     const path = git.state === 'ok' ? d.findGit() : null;
     if (!path) return Promise.resolve(null);
     return safe('git-identity', () => probeGitIdentity(d, path));
+  };
+
+  /** The Azure CLI's line, or null for someone with no brain that reads Azure (it is never a problem for them). */
+  const azLine = async (): Promise<Line | null> => {
+    const wanted = await (d.azure?.() ?? Promise.resolve(false)).catch(
+      () => false,
+    );
+    return wanted ? safe('az', () => probeAz(d)) : null;
   };
 
   const finish = (lines: Line[]): SetupReport => ({
@@ -119,14 +149,22 @@ export function createSetupCheck(d: SetupCheckDeps) {
         return [];
       }
     })().map((c) => safe(`ado:${c.id}`, () => adoLine(c)));
-    const [g, i, a, n, c] = await Promise.all([
+    const [g, i, a, n, c, az] = await Promise.all([
       git,
       identity,
       Promise.all(agents),
       node,
       Promise.all(connections),
+      azLine(),
     ]);
-    const report = finish([g, ...(i ? [i] : []), ...a, n, ...c]);
+    const report = finish([
+      g,
+      ...(i ? [i] : []),
+      ...a,
+      n,
+      ...c,
+      ...(az ? [az] : []),
+    ]);
     cached = report;
     d.onChanged(report);
     sendEvent(report);
@@ -181,6 +219,8 @@ export function createSetupCheck(d: SetupCheckDeps) {
       changes.push([id, git ? await gitIdentityLine(git) : null]);
     } else if (id === 'node') {
       changes.push([id, await safe(id, () => probeNode(d))]);
+    } else if (id === 'az') {
+      changes.push([id, await azLine()]);
     } else if (id.startsWith('ado:')) {
       let list: ReturnType<typeof d.connections> = [];
       try {

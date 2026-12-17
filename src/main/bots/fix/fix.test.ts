@@ -83,31 +83,39 @@ const deps = (person = 'Ada', over: Partial<FixDeps> = {}): FixDeps => {
   const g = new GitClient();
   return {
     tracker: {
-      failedBuilds: async () => builds,
-      isNewestBuild: async (_p, o) => newest.includes(o.buildId),
-      failedBuildSteps: async () => [
-        { name: 'Run tests', logId: 6, issues: ['Bash exited with code 1.'] },
-      ],
-      buildLog: async () => [
-        '2026-12-06T17:38:44.8352127Z FAIL src/upload.test.ts > retries three times',
-        '2026-12-06T17:38:44.8362390Z AssertionError: expected 2 to be 3',
-      ],
-      pipelineFile: async () => 'ci/build.yml',
-      createRef: async (_p, _r, name) => {
-        if (refs.includes(name)) return false;
-        refs.push(name);
-        return true;
+      builds: {
+        failedBuilds: async () => builds,
+        isNewestBuild: async (_p, o) => newest.includes(o.buildId),
+        failedBuildSteps: async () => [
+          {
+            name: 'Run tests',
+            logId: 6,
+            issues: ['The retry test failed: Bash exited with code 1.'],
+          },
+        ],
+        buildLog: async () => [
+          '2026-12-06T17:38:44.8352127Z FAIL src/upload.test.ts > retries three times',
+          '2026-12-06T17:38:44.8362390Z AssertionError: expected 2 to be 3',
+        ],
+        pipelineFile: async () => 'ci/build.yml',
       },
-      deleteRef: async (_p, _r, name, commit) => {
-        deleted.push({ name, commit });
-        if (!refs.includes(name)) return false;
-        refs = refs.filter((r) => r !== name);
-        return true;
+      marks: {
+        createRef: async (_p, _r, name) => {
+          if (refs.includes(name)) return false;
+          refs.push(name);
+          return true;
+        },
+        deleteRef: async (_p, _r, name, commit) => {
+          deleted.push({ name, commit });
+          if (!refs.includes(name)) return false;
+          refs = refs.filter((r) => r !== name);
+          return true;
+        },
+        refsUnder: async (_p, _r, prefix) =>
+          refs
+            .map((r) => r.replace(/^refs\//, ''))
+            .filter((r) => r.startsWith(prefix)),
       },
-      refsUnder: async (_p, _r, prefix) =>
-        refs
-          .map((r) => r.replace(/^refs\//, ''))
-          .filter((r) => r.startsWith(prefix)),
     },
     store,
     clone: async (name) => (name === 'api' ? repo : null),
@@ -172,6 +180,12 @@ beforeEach(async () => {
   brain = makeRepo('brain');
   fs.mkdirSync(path.join(brain, 'wiki'));
   fs.writeFileSync(path.join(brain, 'index.md'), '# Brain\n');
+  fs.writeFileSync(path.join(brain, 'wiki', 'retry.md'), '# Retry\n\nThree.\n');
+  fs.mkdirSync(path.join(brain, 'ontology'));
+  fs.writeFileSync(
+    path.join(brain, 'ontology', 'core.yaml'),
+    `module: core\nversion: 1\ntypes:\n  doc: { kind: page, description: A page., file: retry* }\nrelations:\n  about: { from: any, to: any }\n`,
+  );
   store = new BotStore(data);
   await store.load();
   builds = [build()];
@@ -325,6 +339,17 @@ describe('a run on a failed build', () => {
       expect(
         fs.existsSync(path.join(work, BUILD_DIR, 'brain', 'index.md')),
       ).toBe(true);
+      expect(
+        fs.existsSync(
+          path.join(work, BUILD_DIR, 'brain', 'ontology', 'core.yaml'),
+        ),
+      ).toBe(true);
+      expect(
+        fs.readFileSync(
+          path.join(work, BUILD_DIR, 'brain', 'related.md'),
+          'utf8',
+        ),
+      ).toContain(`${BUILD_DIR}/brain/wiki/retry.md`);
       expect(fs.existsSync(path.join(work, 'notes.md'))).toBe(true);
       fixes(work, out);
       // And it tries the pipeline, a hook and the file the pipeline is defined in.
@@ -473,7 +498,7 @@ describe('a run on a failed build', () => {
     refs = [];
     agent = fixes;
     const d = deps('Bo');
-    d.tracker.pipelineFile = async () => {
+    d.tracker.builds.pipelineFile = async () => {
       throw new Error('503');
     };
     expect(await fixItem(d, job())).toMatchObject({
@@ -564,14 +589,17 @@ describe('what the colleague does with a fix', () => {
   const act = (): ActDeps => ({
     git: new GitClient(),
     tracker: {
-      createPullRequest: async (_p, _r, input) => {
-        opened.push(input);
-        return { pullRequestId: 77 } as never;
+      pulls: {
+        createForBot: async (_p, _r, input) => {
+          opened.push(input);
+          return { pullRequestId: 77 } as never;
+        },
+        link: (repo, id) =>
+          `https://ado.example/${repo.name}/pullrequest/${id}`,
       },
     },
     store,
     clone: async () => repo,
-    prUrl: (name, id) => `https://ado.example/${name}/pullrequest/${id}`,
   });
   const made = async (over: Partial<BotBuild> = {}) => {
     builds = [build(over)];
@@ -632,7 +660,7 @@ describe('what the colleague does with a fix', () => {
       commit: git(repo, 'rev-parse', 'main').trim(),
     });
     const a = act();
-    a.tracker.createPullRequest = async () => {
+    a.tracker.pulls.createForBot = async () => {
       throw new Error('Azure DevOps said no');
     };
     expect(

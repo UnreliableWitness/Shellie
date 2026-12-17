@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ontology: one list, the text, what it means</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+button{font:inherit}
+button:focus-visible{outline:2px solid #6cb8f6;outline-offset:2px}
+</style>
+</helmet>
+<div style="position: relative; width: 1440px; height: 900px; background: #201f1e; color: rgba(255,255,255,0.9); font-family: 'Segoe UI', system-ui, sans-serif; font-size: 14px; overflow: hidden; display: flex">
+<div style="width: 200px; box-sizing: border-box; background: #1b1a19; border-right: 1px solid rgba(255,255,255,0.08); padding-top: 56px; flex: none">
+<div style="padding: 8px 16px; color: rgba(255,255,255,0.65)">Home</div>
+<div style="padding: 8px 16px; color: rgba(255,255,255,0.65)">Sprint</div>
+<div style="padding: 8px 16px; background: rgba(255,255,255,0.08)">ERP sync brain</div>
+<div style="padding: 8px 16px; color: rgba(255,255,255,0.65)">Bots</div>
+</div>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<div style="height: 56px; box-sizing: border-box; padding: 0 24px; display: flex; align-items: center; gap: 22px; border-bottom: 1px solid rgba(255,255,255,0.08); flex: none">
+<span style="font-size: 18px; font-weight: 600; margin-right: 10px">ERP sync brain</span>
+<span style="color: rgba(255,255,255,0.65)">Read</span><span style="color: rgba(255,255,255,0.65)">Add</span><span style="color: rgba(255,255,255,0.65)">Explore</span><span style="color: rgba(255,255,255,0.65)">History</span><span style="color: rgba(255,255,255,0.65)">Sources</span>
+<span style="font-weight: 600; border-bottom: 2px solid #6cb8f6; line-height: 54px">Ontology</span>
+<span style="color: rgba(255,255,255,0.65)">Health</span>
+</div>
+<div style="padding: 14px 24px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid rgba(255,255,255,0.08); flex: none">
+<div style="flex: 1; padding: 10px 14px; border: 1px solid #6cb8f6; border-radius: 6px; background: rgba(108,184,246,0.08)"><div style="font-weight: 600">1 · Describe</div><div style="font-size: 12.5px; color: rgba(255,255,255,0.7); margin-top: 2px">You write in plain sentences which kinds of things this brain holds and how they connect.</div></div>
+<span aria-hidden="true" style="color: rgba(255,255,255,0.5)">→</span>
+<div style="flex: 1; padding: 10px 14px; border: 1px solid rgba(255,255,255,0.16); border-radius: 6px"><div style="font-weight: 600">2 · Check <span style="font-weight: 400; color: #f2a03d; font-size: 12.5px">2 pages don’t fit</span></div><div style="font-size: 12.5px; color: rgba(255,255,255,0.7); margin-top: 2px">Shellie compares every page with the text. No AI, instant.</div></div>
+<span aria-hidden="true" style="color: rgba(255,255,255,0.5)">→</span>
+<div style="flex: 1; padding: 10px 14px; border: 1px solid rgba(255,255,255,0.16); border-radius: 6px"><div style="font-weight: 600">3 · Tag <span style="font-weight: 400; color: rgba(255,255,255,0.7); font-size: 12.5px">19 of 21 pages done</span></div><div style="font-size: 12.5px; color: rgba(255,255,255,0.7); margin-top: 2px">The agent fills in what pages lack. From then on it writes new pages this way.</div></div>
+</div>
+<div style="flex: 1; min-height: 0; display: flex">
+<div style="width: 270px; flex: none; box-sizing: border-box; border-right: 1px solid rgba(255,255,255,0.08); padding: 16px 12px; display: flex; flex-direction: column; gap: 4px">
+<div style="padding: 0 8px 6px; font-size: 12px; letter-spacing: 0.04em; color: rgba(255,255,255,0.7)">KINDS IN THIS BRAIN</div>
+<sc-for list="{{ kinds }}" as="k" hint-placeholder-count="8">
+<button onClick="{{ k.pick }}" aria-pressed="{{ k.on }}" style="height: 36px; padding: 0 8px; display: flex; align-items: center; gap: 8px; border: 0; border-radius: 4px; background: {{ k.bg }}; color: rgba(255,255,255,0.9); text-align: left; cursor: pointer">
+<span style="flex: 1">{{ k.name }}</span>
+<span style="font-size: 11.5px; color: {{ k.tagColor }}">{{ k.tag }}</span>
+<span style="width: 26px; text-align: right; color: rgba(255,255,255,0.7); font-size: 13px">{{ k.count }}</span>
+</button>
+</sc-for>
+<div style="margin-top: 10px; padding: 8px; font-size: 13px; color: rgba(255,255,255,0.7); border-top: 1px solid rgba(255,255,255,0.08)">▸ Built in, not used here yet · 6<div style="font-size: 12px; margin-top: 4px">scope, subject, glossary, digest, question, request</div></div>
+<div style="padding: 8px; font-size: 13px; color: rgba(255,255,255,0.7)">▸ Relations · 6</div>
+<span style="flex: 1"></span>
+<button style="height: 36px; border: 1px dashed rgba(255,255,255,0.3); border-radius: 4px; background: transparent; color: #ffffff; cursor: pointer">+ New kind</button>
+</div>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid rgba(255,255,255,0.08)">
+<div style="height: 40px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 12px; border-bottom: 1px solid rgba(255,255,255,0.08); font-size: 13px">
+<span style="padding: 6px 10px; border-radius: 4px; background: {{ ownTab }}">This brain’s own · yours</span>
+<span style="padding: 6px 10px; border-radius: 4px; background: {{ coreTab }}; color: rgba(255,255,255,0.8)">Built in · read only</span>
+<span style="flex: 1"></span>
+<span style="color: rgba(255,255,255,0.7)">{{ saveNote }}</span>
+</div>
+<pre style="flex: 1; margin: 0; padding: 16px 20px; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 15px; line-height: 26px; color: #e6e3de; white-space: pre-wrap; overflow: hidden">{{ code }}</pre>
+<sc-if value="{{ hasProblem }}" hint-placeholder-val="{{ true }}">
+<div style="margin: 0 16px 12px; padding: 10px 12px; border: 1px solid rgba(242,160,61,0.5); border-radius: 6px; font-size: 13px; color: #f2a03d">{{ problem }}</div>
+</sc-if>
+<div style="flex: none; padding: 12px 16px; display: flex; gap: 10px; align-items: center; border-top: 1px solid rgba(255,255,255,0.08)">
+<button style="height: 36px; padding: 0 16px; border: 0; border-radius: 4px; background: #0a6fc2; color: #ffffff; cursor: pointer">Save</button>
+<button style="height: 36px; padding: 0 14px; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px; background: transparent; color: #ffffff; cursor: pointer">Think it through with Shellie</button>
+<span style="flex: 1"></span>
+<span style="font-size: 12.5px; color: rgba(255,255,255,0.7)">The right side follows what you type, before you save.</span>
+</div>
+</div>
+<div style="width: 400px; flex: none; box-sizing: border-box; padding: 20px 22px; display: flex; flex-direction: column; gap: 14px">
+<div style="font-size: 12px; letter-spacing: 0.04em; color: rgba(255,255,255,0.7)">WHAT SHELLIE MAKES OF IT</div>
+<div style="font-size: 18px; font-weight: 600">{{ title }}</div>
+<sc-for list="{{ says }}" as="s" hint-placeholder-count="4">
+<div style="display: flex; gap: 10px; line-height: 20px"><span aria-hidden="true" style="color: #6cb8f6">•</span><span>{{ s }}</span></div>
+</sc-for>
+<div style="margin-top: 8px; font-size: 12px; letter-spacing: 0.04em; color: rgba(255,255,255,0.7)">IN THIS BRAIN NOW</div>
+<div>{{ nowLine }}</div>
+<sc-for list="{{ pages }}" as="p" hint-placeholder-count="3">
+<div style="padding: 10px 12px; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; background: #2b2a28"><div>{{ p.name }}</div><div style="font-size: 12.5px; margin-top: 2px; color: {{ p.color }}">{{ p.note }}</div></div>
+</sc-for>
+<span style="flex: 1"></span>
+<div style="font-size: 12px; color: rgba(255,255,255,0.6)">Sample data. Click a kind on the left.</div>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const sel = (this.state && this.state.sel) || 'mapping';
+const list = [
+['decision','built in','6'],['meeting','built in','5'],['component','built in','4'],['mapping','yours','3'],['lesson','built in','2'],['account','built in','1'],['action','fact in a page','14'],['risk','fact in a page','5']];
+const kinds = list.map((k) => ({ name: k[0], tag: k[1], count: k[2], on: k[0] === sel, bg: k[0] === sel ? 'rgba(108,184,246,0.18)' : 'transparent', tagColor: k[1] === 'yours' ? '#9fd0fa' : 'rgba(255,255,255,0.6)', pick: () => this.setState({ sel: k[0] }) }));
+const d = {
+mapping: { own: true, title: 'mapping · your own kind', saveNote: 'edited, not saved',
+code: 'A mapping is a page, in files named mapping-…\n  How one ERP field becomes a field in the shop.\n  It must have a source and a target.\n  It has a status: draft, agreed or live.\n  It is decided by one decision.\n  It is part of one component.\n  It usually has an owner.\n\nQuestion: Which mappings have no decision?',
+problem: 'Line 7, “It usually has an owner”: I don’t know “usually”. Write “It may have an owner” or “It must have an owner”.',
+says: ['6 of 7 lines understood, 1 needs your word (below).', 'Each line is a rule Shellie checks without AI, and the agents follow when they write.', 'Kept for the agents as ontology/erp-sync.yaml · Show the file'],
+nowLine: '3 pages are mappings. 1 does not fit yet.',
+pages: [['mapping-customer-number','fits','rgba(255,255,255,0.7)'],['mapping-vat-code','fits','rgba(255,255,255,0.7)'],['mapping-delivery-address','no decision named · status missing','#f2a03d']] },
+decision: { own: false, title: 'decision · built in', saveNote: 'read only',
+code: '# Built in: the same in every brain, read only.\n\nA decision is a page, in files named decision-…\n  One decision, its context and who took it.\n  It may be decided in one meeting.\n  It may replace other decisions.',
+problem: 'To ask more of decisions in this brain, write it in your own text, for example: “A decision must also have an owner.”',
+says: ['Built in, so you cannot change these lines.', 'Nothing here is a must, so no page can fail on it.', 'Your own text can add to it with “A decision must also …”.'],
+nowLine: '6 pages are decisions. All fit.',
+pages: [['decision-sync-nightly','decided in meeting-2026-11-03','rgba(255,255,255,0.7)'],['decision-vat-rounding','replaces decision-vat-truncate','rgba(255,255,255,0.7)']] },
+action: { own: false, title: 'action · built in, a fact inside a page', saveNote: 'read only',
+code: '# Built in: the same in every brain, read only.\n\nAn action is a fact inside any page, in its “actions” list.\n  Something somebody is to do.\n  It must have a text.\n  It has a status: open or done.\n  It may be owned by one role (plain text).',
+problem: '',
+says: ['A fact is not a page of its own: it is one line in a list at the top of a page.', 'Built in, so you cannot change these lines.'],
+nowLine: '14 actions stand in 7 pages. 9 are open.',
+pages: [['meeting-2026-11-03','4 actions · 3 open','rgba(255,255,255,0.7)'],['component-order-export','2 actions · 2 open','rgba(255,255,255,0.7)']] } };
+const v = d[sel] || { own: false, title: sel + ' · built in', saveNote: 'read only', code: '# core.yaml\ntypes:\n  ' + sel + ':\n    kind: page\n    file: ' + sel + '-*', problem: '', says: ['A ' + sel + ' is a page whose file is named ' + sel + '-…'], nowLine: 'All pages of this kind fit.', pages: [] };
+return { kinds, title: v.title, code: v.code, saveNote: v.saveNote, hasProblem: !!v.problem, problem: v.problem, says: v.says, nowLine: v.nowLine,
+pages: v.pages.map((p) => ({ name: p[0], note: p[1], color: p[2] })),
+ownTab: v.own ? 'rgba(255,255,255,0.1)' : 'transparent', coreTab: v.own ? 'transparent' : 'rgba(255,255,255,0.1)' };
+}
+}
+</script>
+</body>
+</html>

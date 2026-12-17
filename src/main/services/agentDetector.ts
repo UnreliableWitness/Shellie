@@ -11,16 +11,18 @@ import type { Command, Platform } from '../platform/Platform';
 export type ProbeRunner = (
   cmd: Command,
   timeoutMs: number,
-) => Promise<{ code: number; stdout: string }>;
+  opts?: { signal?: AbortSignal; maxBuffer?: number },
+) => Promise<{ code: number; stdout: string; stderr?: string }>;
 
 const PROBE_TIMEOUT_MS = 5000;
 
 /**
  * Runs a command to completion. A non-zero exit resolves with its code, and a timeout resolves with code -1 and
- * the output printed before the kill (the path line of a probe whose `--version` hangs); only a spawn failure
- * rejects.
+ * the output printed before the kill (the path line of a probe whose `--version` hangs); only a spawn failure,
+ * an aborted `signal` or more output than `maxBuffer` rejects. `stderr` is returned too, for callers that read it. `maxBuffer` raises Node's
+ * 1 MB limit on the output.
  */
-export const runProbe: ProbeRunner = (cmd, timeoutMs) =>
+export const runProbe: ProbeRunner = (cmd, timeoutMs, opts) =>
   new Promise((resolve, reject) => {
     execFile(
       cmd.command,
@@ -29,14 +31,19 @@ export const runProbe: ProbeRunner = (cmd, timeoutMs) =>
         timeout: timeoutMs,
         windowsHide: true,
         env: { ...process.env, ...cmd.env },
+        signal: opts?.signal,
+        ...(opts?.maxBuffer ? { maxBuffer: opts.maxBuffer } : {}),
       },
-      (err, stdout) => {
-        if (!err) return resolve({ code: 0, stdout });
+      (err, stdout, stderr) => {
+        const errOut = String(stderr ?? '');
+        if (!err) return resolve({ code: 0, stdout, stderr: errOut });
         const e = err as NodeJS.ErrnoException & { killed?: boolean };
+        // More output than `maxBuffer`: the child is killed too, but it is no timeout.
+        if (e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return reject(err);
         const out = String(stdout ?? '');
-        if (e.killed) return resolve({ code: -1, stdout: out });
+        if (e.killed) return resolve({ code: -1, stdout: out, stderr: errOut });
         if (typeof e.code !== 'number') return reject(err);
-        resolve({ code: e.code, stdout: out });
+        resolve({ code: e.code, stdout: out, stderr: errOut });
       },
     );
   });

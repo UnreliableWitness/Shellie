@@ -16,6 +16,8 @@ import type { CostRecord } from '../../shared/ledger';
 import type { Repo, Task } from '../../shared/types';
 import { type UsageRecord, type UsageTool } from '../../shared/usage';
 import { taskConnectionId } from '../../shared/workspaces';
+import { itemKey } from '../../shared/itemKey';
+import type { TrackerProvider } from '../../shared/trackers';
 import { baselineKey } from '../time/timeHandlers';
 
 type UsageSource = HomeStatsInput['usage'];
@@ -69,6 +71,8 @@ export type HomeStatsInput = {
   ledger?: Iterable<CostRecord>;
   /** The connection of an organization and project: a task removed since still counts for its project. */
   connectionOf?: (organization: string, project: string) => string | null;
+  /** The tracker of a connection; null for one that is gone (its tasks then have no baseline). */
+  providerOf: (connectionId: string) => TrackerProvider | null;
 };
 
 /** A ledger record that counts as a task's billable cost. */
@@ -153,11 +157,16 @@ export function homeStats(d: HomeStatsInput): HomeStats {
     for (const r of d.ledger) {
       if (r.at < lo || r.at >= hi) continue;
       const a = r.attribution;
-      // A bot's run is billable AI cost on this computer too (owner, 2026-12-07).
-      if (a.level === 'bot' && r.billable && r.costEur !== null) {
+      // A bot's run is billable AI cost on this computer too (owner, 2026-12-07), and so is a dream, on its
+      // project (owner, 2026-12-12).
+      if (
+        (a.level === 'bot' || a.level === 'dream') &&
+        r.billable &&
+        r.costEur !== null
+      ) {
         add(
           null,
-          a.organization ? connectionOf(a.organization, a.project) : null,
+          a.organization ? connectionOf(a.organization, a.project ?? '') : null,
           r.tool as UsageTool,
           r.costEur,
         );
@@ -192,9 +201,15 @@ export function homeStats(d: HomeStatsInput): HomeStats {
     prsOpened +=
       (task.pullRequest ? 1 : 0) +
       task.extraWorkspaces.filter((w) => w.pullRequest).length;
+    const provider = connectionId ? d.providerOf(connectionId) : null;
     const hours =
-      connectionId && task.workItem
-        ? d.time.baseline(baselineKey(connectionId, task.workItem.id))
+      connectionId && provider && task.workItem
+        ? d.time.baseline(
+            baselineKey(
+              connectionId,
+              itemKey(provider, task.workItem.project, task.workItem.id),
+            ),
+          )
         : null;
     if (task.time && hours !== null && hours > 0) {
       booked += task.time.bookedSeconds;

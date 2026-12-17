@@ -17,6 +17,7 @@ import {
   botRow,
   botRun,
   reviewerCard,
+  wikiKeeperCard,
   fixerCard,
   fixCard,
   botFix,
@@ -155,6 +156,34 @@ describe('the Bots band on the project page', () => {
     expect(
       await screen.findByText('The project’s bots could not be read.'),
     ).toBeVisible();
+  });
+});
+
+describe('a GitHub project', () => {
+  const github = () => {
+    const c = {
+      ...activateProject(),
+      organizationUrl: 'https://github.com/acme',
+      provider: 'github' as const,
+    };
+    useStore.setState({ connections: [c] });
+    return c;
+  };
+  const NOT_YET = 'Bots for GitHub projects come in a later release.';
+
+  it('the Bots page says bots come later, and asks nothing', async () => {
+    github();
+    const api = open(botsOff());
+    render(<BotsScreen />);
+    expect(await screen.findByText(NOT_YET)).toBeVisible();
+    expect(api.calls.filter((c) => c.channel.startsWith('bot:'))).toEqual([]);
+  });
+
+  it('the Bots band says so too', async () => {
+    const api = open(botsOff());
+    render(<BotsBand connection={github()} />);
+    expect(await screen.findByText(NOT_YET)).toBeVisible();
+    expect(api.calls.filter((c) => c.channel.startsWith('bot:'))).toEqual([]);
   });
 });
 
@@ -3005,6 +3034,172 @@ describe('a bot that starts on a pull request', () => {
   });
 });
 
+describe('a bot that starts on a merged pull request', () => {
+  const CHANGE = {
+    page: '/Uploads',
+    kind: 'replace' as const,
+    find: 'An upload is sent once.',
+    text: 'An upload is sent up to three times.',
+    why: 'Pull request 8 made it three tries.',
+  };
+  const withWikiKeeper = (over: Partial<BotsView> = {}) =>
+    botsView({ bots: [botCard(), wikiKeeperCard()], addable: [], ...over });
+  const wikiRun = (over: Parameters<typeof botRun>[0] = {}) =>
+    botRun({
+      id: 'w1',
+      botId: 'wiki-keeper',
+      itemId: prKey(8),
+      itemTitle: 'Retry uploads three times',
+      size: null,
+      risk: null,
+      report: null,
+      custom: { nothing: false, tags: [] },
+      comment: CHANGE.why,
+      wiki: {
+        pr: { id: 8, repo: 'api', url: 'https://ado.example/pr/8' },
+        wiki: { id: 'w', name: 'Fenix.wiki' },
+        change: { page: CHANGE.page, kind: CHANGE.kind, why: CHANGE.why },
+        url: 'https://ado.example/wiki/Uploads',
+      },
+      wikiChange: CHANGE,
+      ...over,
+    });
+
+  it('says on its page what starts it, the one change it may make and what it cannot', async () => {
+    open(withWikiKeeper(), botTeam());
+    render(<BotScreen botId="wiki-keeper" />);
+    expect(
+      await screen.findByText(/A pull request in .* is completed/),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/One change to one page of the project’s wiki/),
+    ).toBeVisible();
+    expect(screen.getByText('Delete, move or rename a page')).toBeVisible();
+    expect(
+      screen.getByText(/Wiki: Read & write, Code: Read & write/),
+    ).toBeVisible();
+    expect(screen.queryByText(/wiki-keeper-checked/)).toBeNull();
+  });
+
+  it('is tried on a merged pull request, and what it would change shows before anything is saved', async () => {
+    const picks: BotPick[] = [
+      {
+        id: prKey(8),
+        title: 'Retry uploads three times',
+        type: 'api',
+        state: 'new',
+        changedAt: '2026-12-16T09:00:00.000Z',
+        by: 'Anna Peeters',
+        size: null,
+        risk: null,
+      },
+    ];
+    const api = open(
+      withWikiKeeper({
+        tried: { itemId: prKey(8), runId: 'w1', reason: null },
+      }),
+      botTeam(),
+      {
+        'bot:items': () => picks,
+        'bot:run': () => ({
+          run: wikiRun({ outcome: 'tried', posted: false }),
+          bot: wikiKeeperCard().bot,
+          itemUrl: 'https://ado.example/pr/8',
+        }),
+        'bot:postTry': () => ({ ok: true }),
+      },
+    );
+    render(<BotTryScreen botId="wiki-keeper" />);
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Try Wiki keeper on a merged pull request',
+      }),
+    ).toBeVisible();
+    expect(
+      await screen.findByText(/^api · merged .* · not read$/),
+    ).toBeVisible();
+    expect(await screen.findByText('/Uploads')).toBeVisible();
+    expect(screen.getByText(CHANGE.why)).toBeVisible();
+    // The passage as it was and as it will be, word by word.
+    expect(screen.getByLabelText('What would change')).toHaveTextContent(
+      'An upload is sent once.up to three times.',
+    );
+    expect(screen.getByText('Nothing was saved')).toBeVisible();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Save it in the wiki' }),
+    );
+    expect(callsOf(api.calls, 'bot:postTry')).toEqual([['w1']]);
+  });
+
+  it('a run that saved reads as the change, with a way to the page', async () => {
+    const api = open(withWikiKeeper(), botTeam(), {
+      'bot:run': () => ({
+        run: wikiRun(),
+        bot: wikiKeeperCard().bot,
+        itemUrl: 'https://ado.example/pr/8',
+      }),
+      'shell:openExternal': () => undefined,
+    });
+    render(<BotRunScreen runId="w1" />);
+    expect(
+      await screen.findByText('What it changed in the wiki'),
+    ).toBeVisible();
+    expect(screen.getByText(/Saved in the wiki/)).toBeVisible();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Open the page' }),
+    );
+    expect(
+      api.calls.filter((c) => c.channel === 'shell:openExternal').at(-1)?.args,
+    ).toEqual(['https://ado.example/wiki/Uploads']);
+    expect(
+      screen.queryByRole('button', { name: 'Save it in the wiki' }),
+    ).toBeNull();
+  });
+
+  it('a run in shadow can be saved by a person, and one that found nothing says so', async () => {
+    let run = wikiRun({ outcome: 'tried', posted: false, shadow: true });
+    open(withWikiKeeper(), botTeam(), {
+      'bot:run': () => ({
+        run,
+        bot: wikiKeeperCard().bot,
+        itemUrl: 'https://ado.example/pr/8',
+      }),
+    });
+    const first = render(<BotRunScreen runId="w1" />);
+    expect(
+      await screen.findByText('What it would change in the wiki'),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Save it in the wiki' }),
+    ).toBeEnabled();
+    expect(
+      screen.getByText(/The bot is in shadow, so it saved nothing/),
+    ).toBeVisible();
+    first.unmount();
+    run = wikiRun({
+      comment: null,
+      custom: { nothing: true, tags: [] },
+      wiki: { ...wikiRun().wiki!, change: null, url: null },
+      wikiChange: null,
+    });
+    render(<BotRunScreen runId="w1" />);
+    expect(
+      await screen.findByText('Nothing to change in the wiki'),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: 'Save it in the wiki' }),
+    ).toBeNull();
+  });
+
+  it('in the list of runs says what it changed', async () => {
+    open(withWikiKeeper({ runs: [wikiRun()] }), botTeam());
+    render(<BotsScreen />);
+    expect(
+      await screen.findByText('A change to the wiki page /Uploads'),
+    ).toBeVisible();
+  });
+});
+
 describe('a bot that starts on a failed build', () => {
   const withFixer = (over: Partial<BotsView> = {}) =>
     botsView({ bots: [botCard(), fixerCard()], addable: [], ...over });
@@ -3319,9 +3514,13 @@ describe('making a bot', () => {
     const box = await screen.findByRole('textbox', {
       name: 'What should it do?',
     });
+    // Nothing to add yet, and the page says what is missing.
     expect(
-      screen.queryByRole('button', { name: 'Add to the crew' }),
-    ).toBeNull();
+      screen.getByRole('button', { name: 'Add to the crew' }),
+    ).toBeDisabled();
+    const todo = within(screen.getByRole('status', { name: 'Still to do' }));
+    expect(todo.getByText('Give the bot a name')).toBeVisible();
+    expect(todo.getByText('Write what the bot should do')).toBeVisible();
     await userEvent.type(box, 'Find duplicates{Enter}');
     await waitFor(() =>
       expect(asked).toEqual([[PROJECT_ID, NEW_BOT, 'Find duplicates', null]]),
@@ -3354,9 +3553,12 @@ describe('making a bot', () => {
       await screen.findByRole('heading', { name: 'Duplicate finder' }),
     ).toBeVisible();
     expect(screen.getByText('Not in the crew yet')).toBeVisible();
-    expect(
-      screen.getByText('Look for an item that asks the same.'),
-    ).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'The job' })).toHaveValue(
+      'Look for an item that asks the same.',
+    );
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue(
+      'Duplicate finder',
+    );
     const may = within(screen.getByLabelText('What it may do'));
     expect(may.getByText('duplicate')).toBeVisible();
     // Its mark is named after the id it will get.
@@ -3382,6 +3584,135 @@ describe('making a bot', () => {
       }),
     );
     expect(added).toEqual([[PROJECT_ID]]);
+  });
+
+  it('shows the whole menu: what a start always has is ticked and fixed, what it cannot have says why', async () => {
+    open(botsView({ making: blank() }));
+    render(<BotMakeScreen />);
+    const form = within(await screen.findByRole('form', { name: 'The bot' }));
+    expect(form.getByRole('radio', { name: /^A new work item/ })).toBeChecked();
+    for (const start of [
+      /^A closed work item/,
+      /^A pull request/,
+      /^A failed build/,
+    ])
+      expect(form.getByRole('radio', { name: start })).toBeEnabled();
+    const items = form.getByRole('checkbox', { name: /^Work items/ });
+    expect(items).toBeChecked();
+    expect(items).toBeDisabled();
+    expect(form.getByRole('checkbox', { name: /^The brain/ })).toBeEnabled();
+    const log = form.getByRole('checkbox', { name: /^The build log/ });
+    expect(log).toBeDisabled();
+    expect(log).not.toBeChecked();
+    expect(
+      form.getAllByText('Only for a bot that starts on a failed build').length,
+    ).toBe(2);
+    expect(form.getByRole('checkbox', { name: /^A comment/ })).toBeChecked();
+  });
+
+  it('keeps what is filled in by hand as the draft, and a new start takes its own parts', async () => {
+    const edits: unknown[][] = [];
+    open(botsView({ making: blank() }), botTeam(), {
+      'bot:draftEdit': (...a: unknown[]) => {
+        edits.push(a);
+      },
+    });
+    render(<BotMakeScreen />);
+    const form = within(await screen.findByRole('form', { name: 'The bot' }));
+    await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'Wiki');
+    await userEvent.click(form.getByRole('checkbox', { name: /^The brain/ }));
+    await userEvent.click(form.getByRole('radio', { name: /^A pull request/ }));
+    // A pull request bot reads the pull request and writes on it; the comment on a work item went.
+    expect(
+      form.getByRole('checkbox', { name: /^Pull requests/ }),
+    ).toBeChecked();
+    expect(
+      form.getByRole('checkbox', { name: /^Comments on the pull request/ }),
+    ).toBeChecked();
+    expect(
+      form.getByRole('checkbox', { name: /^A comment/ }),
+    ).not.toBeChecked();
+    expect(await screen.findByRole('heading', { name: 'Wiki' })).toBeVisible();
+    // The rail says what the colleagues will read, from the form as it is.
+    expect(
+      within(screen.getByLabelText('What it may do')).getByText(
+        'One summary on the pull request',
+      ),
+    ).toBeVisible();
+    await waitFor(() => expect(edits.length).toBeGreaterThan(0));
+    expect(edits.at(-1)).toEqual([
+      PROJECT_ID,
+      NEW_BOT,
+      {
+        name: 'Wiki',
+        job: '',
+        blocks: {
+          starts: 'pull-request',
+          reads: ['brain', 'work-items', 'pull-requests'],
+          writes: ['pr-comment'],
+          tags: [],
+          creature: 'angler',
+        },
+      },
+    ]);
+  });
+
+  it('names its tags on the form, and says so when none is named', async () => {
+    const edits: unknown[][] = [];
+    open(botsView({ making: drafted() }), botTeam(), {
+      'bot:draftEdit': (...a: unknown[]) => {
+        edits.push(a);
+      },
+    });
+    render(<BotMakeScreen />);
+    const form = within(await screen.findByRole('form', { name: 'The bot' }));
+    await userEvent.type(
+      form.getByRole('textbox', { name: 'A tag the bot may set' }),
+      'Needs Review{Enter}',
+    );
+    expect(
+      within(form.getByRole('list', { name: 'The tags it may set' }))
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual(['duplicate×', 'needs-review×']);
+    await userEvent.click(
+      form.getByRole('button', { name: 'Remove the tag duplicate' }),
+    );
+    await userEvent.click(
+      form.getByRole('button', { name: 'Remove the tag needs-review' }),
+    );
+    expect(form.getByText('Name the tags the bot may set')).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Add to the crew' }),
+    ).toBeDisabled();
+  });
+
+  it('says how it runs: the model, the shadow start and what a failed run leaves', async () => {
+    open(botsView({ making: blank() }));
+    render(<BotMakeScreen />);
+    const how = within(await screen.findByLabelText('How it runs'));
+    expect(how.getByText('Runs with')).toBeVisible();
+    expect(how.getByText('Starts in shadow')).toBeVisible();
+    expect(how.getByText('When a run goes wrong')).toBeVisible();
+    await userEvent.click(how.getByRole('button', { name: 'Change setup' }));
+    expect(went()).toEqual({ kind: 'bot-setup' });
+  });
+
+  it('takes over what an ask changed, when nothing typed is on its way', async () => {
+    let now = botsView({ making: blank() });
+    const api = installFakeApi({
+      'bot:get': () => now,
+      'bot:team': () => botTeam(),
+    });
+    render(<BotMakeScreen />);
+    await screen.findByRole('form', { name: 'The bot' });
+    now = botsView({ making: drafted() });
+    act(() => api.emit('bot:changed', {}));
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue(
+        'Duplicate finder',
+      ),
+    );
   });
 
   it('the try screen tries the bot that is being made', async () => {

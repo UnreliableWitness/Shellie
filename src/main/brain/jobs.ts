@@ -28,6 +28,7 @@ import {
   progressLog,
 } from '../ask/steps';
 import { jobSubject } from './brainCommits';
+import { NOTHING_TO_REEVALUATE, NOTHING_TO_TIDY } from './jobResults';
 import { opencodeResultWithSession } from './opencodeResult';
 import { acquireLock, releaseLock, writeState } from './state';
 import { brainOpencodePermission } from './templates';
@@ -36,6 +37,9 @@ const MAX_JOBS = 50;
 const JOB_TIMEOUT_MS = 600_000;
 /** A long read is read from many pages and written in one go: it gets twice the time of another job. */
 const WRITE_TIMEOUT_MS = 1_200_000;
+
+/** What a brain job can do: read, search, write and edit files, and run the git commands its settings allow. */
+export const JOB_TOOLS = 'Read,Glob,Grep,Write,Edit,Bash';
 
 function brainJobFlags(model: BrainModel): string[] {
   return [
@@ -48,6 +52,11 @@ function brainJobFlags(model: BrainModel): string[] {
     model,
     '--permission-mode',
     'acceptEdits',
+    // The tools a skill uses and no others: every tool a run has is described to the model on each request, and the
+    // full set costs about 16,000 tokens a request more than these six (measured 2026-12-16). Bash is for the git
+    // commands the brain's settings allow.
+    '--tools',
+    JOB_TOOLS,
     '--strict-mcp-config',
   ];
 }
@@ -152,6 +161,10 @@ export type BrainJobDeps = {
   promptFor?: (job: BrainJob) => Promise<string | null | undefined>;
   /** Called once per finished job (done or failed); a throw is logged, never breaks the queue. */
   afterJob?: (job: BrainJob) => void;
+  /** Called each time a job is paused at the daily budget; a throw is logged, never breaks the queue. */
+  waited?: (job: BrainJob) => void;
+  /** Called when a finished job is turned to failed (`fail`); a throw is logged. */
+  failedAfter?: (job: BrainJob) => void;
   /**
    * Puts the brain's folder back as its last commit left it: what a stopped job had written is not kept (the next
    * job's beforeJob would otherwise commit it as an outside edit). Runs with the lock held. Absent: nothing is done.
@@ -185,9 +198,11 @@ type Lane = {
 const prompt = (j: BrainJob) =>
   isBookJob(j)
     ? '/sync book'
-    : j.source
-      ? `/${j.kind} ${j.source}`
-      : `/${j.kind}`;
+    : j.kind === 'ontology'
+      ? `/ontology ${j.target ?? 'propose'}${j.input ? ` ${j.input}` : ''}`
+      : j.source
+        ? `/${j.kind} ${j.source}`
+        : `/${j.kind}`;
 
 /** Runs the brain's skills headless, one job at a time per brain (brains in parallel). */
 export class BrainJobRunner {
@@ -285,12 +300,18 @@ export class BrainJobRunner {
       background?: boolean;
       model?: string | null;
       conflict?: string;
-      /** What a write job writes about (`writeTarget`). */
+      /** What a write job writes about (`writeTarget`); an ontology job's mode (`propose`, `apply`). */
       target?: string;
+      /** An ontology job's argument after its mode (`BrainJob.input`). */
+      input?: string;
       /** Runs before every job already queued (a job run again after a clash with a colleague's change). */
       front?: boolean;
       /** How many times this job has run again after a clash. */
       replays?: number;
+      /** Why it was queued (`BrainJob.cause`). */
+      cause?: 'refresh';
+      /** A person's own action queued it (`BrainJob.byHand`); left out, Shellie did. */
+      byHand?: boolean;
     },
   ): BrainJob {
     const withSource = SOURCE_JOB_KINDS.has(kind);
@@ -305,7 +326,10 @@ export class BrainJobRunner {
     );
     if (opts?.conflict) job.conflict = opts.conflict;
     if (opts?.target) job.target = opts.target;
+    if (opts?.input) job.input = opts.input;
     if (opts?.replays) job.replays = opts.replays;
+    if (opts?.cause) job.cause = opts.cause;
+    if (opts?.byHand) job.byHand = true;
     // A pictures job queued by hand replaces a background one still waiting for the same source: one run, not two.
     if (kind === 'pictures' && !job.background) {
       const gone = l.queue.filter(
@@ -354,6 +378,23 @@ export class BrainJobRunner {
     return true;
   }
 
+  /**
+   * Marks a waiting or running job by hand (`BrainJob.byHand`): a person asked for a job that was already pending, so
+   * nothing new was queued. False when the job is not waiting or running.
+   */
+  markByHand(brainId: string, jobId: string): boolean {
+    const job = this.lane(brainId).list.find((j) => j.id === jobId);
+    if (
+      !job ||
+      (job.status !== 'queued' &&
+        job.status !== 'paused' &&
+        job.status !== 'running')
+    )
+      return false;
+    job.byHand = true;
+    return true;
+  }
+
   /** Marks a finished job failed with `error` (a job that clashed too often to run again); false when it is not one. */
   fail(brainId: string, jobId: string, error: string): boolean {
     const job = this.lane(brainId).list.find((j) => j.id === jobId);
@@ -362,6 +403,11 @@ export class BrainJobRunner {
     job.status = 'failed';
     job.error = error;
     this.changed(brainId);
+    try {
+      this.deps.failedAfter?.(job);
+    } catch (e) {
+      console.error('brain failedAfter failed', e);
+    }
     return true;
   }
 
@@ -492,11 +538,17 @@ export class BrainJobRunner {
         job.status = 'paused';
         l.paused = true;
         this.changed(brainId);
+        try {
+          d.waited?.(job);
+        } catch (e) {
+          console.error('brain waited failed', e);
+        }
         return;
       }
     } catch (e) {
       job.status = 'failed';
       job.error = errorMessage(e);
+      job.failedIn = 'start';
       job.endedAt = this.now().toISOString();
       done();
       this.changed(brainId);
@@ -531,6 +583,8 @@ export class BrainJobRunner {
     let heldBack = false;
     // The agent was started: from here the folder can hold its work.
     let agentRan = false;
+    // Its run ended and its output is being kept (the commit and its checks).
+    let keeping = false;
     try {
       job.status = 'running';
       job.startedAt = this.now().toISOString();
@@ -545,7 +599,7 @@ export class BrainJobRunner {
         if (input === null) {
           // Nothing for the agent to do: nothing changed, so there is nothing to commit.
           job.result =
-            job.kind === 'tidy' ? 'Nothing to tidy' : 'Nothing to re-evaluate';
+            job.kind === 'tidy' ? NOTHING_TO_TIDY : NOTHING_TO_REEVALUATE;
         } else {
           agentRan = true;
           await this.runSkill(
@@ -557,6 +611,7 @@ export class BrainJobRunner {
             // Its result is being kept from here: a Stop now would say nothing was changed while it was.
             () => {
               l.stop = null;
+              keeping = true;
             },
           );
         }
@@ -579,14 +634,15 @@ export class BrainJobRunner {
       } else {
         job.status = 'failed';
         job.error = errorMessage(e);
-        // A tidy runs unattended and what it changes can be taken back: half a tidy would instead be committed
-        // by the next job as a hand edit, with no Take back.
-        if (job.kind === 'tidy' && agentRan)
+        job.failedIn = keeping ? 'output' : agentRan ? 'agent' : 'start';
+        // A tidy or an ontology job runs unattended and what it changes can be taken back: half of one would
+        // instead be committed by the next job as a hand edit, with no Take back.
+        if ((job.kind === 'tidy' || job.kind === 'ontology') && agentRan)
           await d
             .discard?.(brainId)
             .catch((err: unknown) =>
               console.error(
-                '[brain] a failed tidy’s output could not be put back',
+                `[brain] a failed ${job.kind}’s output could not be put back`,
                 err,
               ),
             );

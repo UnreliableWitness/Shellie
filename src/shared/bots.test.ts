@@ -333,7 +333,7 @@ describe('a bot made of blocks', () => {
   it('a block this Shellie does not have needs a newer Shellie', () => {
     const newer: Record<string, string | null>[] = [
       { starts: 'deploy' },
-      { reads: 'brain, work-items, wiki' },
+      { reads: 'brain, work-items, mail' },
       { writes: 'comment, fields' },
       { creature: 'whale' },
     ];

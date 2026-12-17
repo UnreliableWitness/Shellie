@@ -136,10 +136,9 @@ describe('FinishScreen', () => {
     ).toBeInTheDocument();
   });
 
-  it('marks only real risks amber: not viewed and running terminals are plain rows', async () => {
+  it('marks only real risks amber: running terminals are a plain row', async () => {
     installFakeApi({
       'tasks:finishChecks': () => dirty,
-      'review:summary': () => ({ files: 5, notViewed: 2, unresolved: 0 }),
     });
     render(<FinishScreen taskId="a" />);
     const rowOf = (text: string) => screen.getByText(text).closest('.check');
@@ -148,9 +147,6 @@ describe('FinishScreen', () => {
     expect(rowOf('2 commits not pushed')).toHaveClass('check-warn');
     expect(rowOf('2 terminals still running')).toHaveClass('check-info');
     expect(rowOf('2 terminals still running')).not.toHaveClass('check-warn');
-    expect(await screen.findByText('2 files not viewed')).toBeInTheDocument();
-    expect(rowOf('2 files not viewed')).toHaveClass('check-info');
-    expect(rowOf('2 files not viewed')).not.toHaveClass('check-warn');
   });
 
   it('with uncommitted changes the foot offers Commit before Discard', async () => {
@@ -938,7 +934,6 @@ describe('FinishScreen push that cannot sign in', () => {
       assignToMe: true,
       stateOverrides: {},
     },
-    writeTimeToAdo: false,
   };
 
   it('says to update the token and opens Settings at the connection', async () => {
@@ -1212,8 +1207,6 @@ describe('FinishScreen pull request failure with unpushed commits', () => {
             wallClockSeconds: 7200,
             agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
             bookedAt: 'then',
-            writtenHours: 0,
-            syncError: null,
           },
         }),
       });
@@ -2088,50 +2081,13 @@ describe('FinishScreen with several repos', () => {
 });
 
 describe('FinishScreen review reminder', () => {
-  it('shows files not viewed and unresolved comments, and opens Changes', async () => {
-    installFakeApi({
-      'tasks:finishChecks': () => clean,
-      'review:summary': () => ({ files: 5, notViewed: 2, unresolved: 1 }),
-    });
-    render(<FinishScreen taskId="a" />);
-    expect(
-      await screen.findByText('2 files not viewed · 1 comment unresolved'),
-    ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
-    expect(useStore.getState().activeTab('a')).toBe(CHANGES_TAB);
-    expect(useStore.getState().screen.kind).toBe('task');
-  });
-
-  it('says when the review could not be read, so missing comments are not taken for none', async () => {
-    let fail = true;
-    installFakeApi({
-      'tasks:finishChecks': () => clean,
-      'review:summary': () =>
-        fail
-          ? Promise.reject(new Error('x'))
-          : { files: 5, notViewed: 0, unresolved: 2 },
-    });
-    render(<FinishScreen taskId="a" />);
-    expect(
-      await screen.findByText(
-        'Your review notes could not be read, so unresolved comments may be missing here.',
-      ),
-    ).toBeInTheDocument();
-    fail = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(
-      await screen.findByText('2 comments unresolved'),
-    ).toBeInTheDocument();
-  });
-
-  it('stays hidden when everything is viewed and resolved', async () => {
-    installFakeApi({
-      'tasks:finishChecks': () => clean,
-      'review:summary': () => ({ files: 5, notViewed: 0, unresolved: 0 }),
-    });
+  it('has no review row: no viewed count, no comment count, no question to main', async () => {
+    const { calls } = installFakeApi({ 'tasks:finishChecks': () => clean });
     render(<FinishScreen taskId="a" />);
     await screen.findByText('No uncommitted changes');
-    expect(screen.queryByText(/not viewed/)).toBeNull();
+    expect(screen.queryByText(/not viewed|unresolved/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Review changes' })).toBeNull();
+    expect(calls.some((c) => c.channel.startsWith('review:'))).toBe(false);
   });
 
   it('finishes a task without a repo without git, keeping its folder unless ticked (#225)', async () => {

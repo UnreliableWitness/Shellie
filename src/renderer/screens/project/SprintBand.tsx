@@ -43,10 +43,15 @@ export function SprintBand({
   /** A finished or removed item: no task to start for it. */
   const completed = (type: string, state: string) => {
     const c = stateCategory(categoryOf(type, state), state);
-    return c === 'Completed' || c === 'Removed';
+    return c === 'done' || c === 'removed';
   };
   const totals = sprint
-    ? sprintTotals({ items: sprint.rows.map((r) => r.item) }, {}, categoryOf)
+    ? sprintTotals(
+        { items: sprint.rows.map((r) => r.item) },
+        {},
+        categoryOf,
+        connection.provider,
+      )
     : null;
   const total = totals ? totals.todo + totals.doing + totals.done : 0;
   const mySprint = iteration
@@ -146,7 +151,13 @@ export function SprintBand({
           ) : (
             <ul className="project-list">
               {mine.slice(0, MY_ITEMS).map((w) => {
-                const task = taskForItem(w.id, id, tasks, repos);
+                const task = taskForItem(
+                  w,
+                  id,
+                  connection.provider,
+                  tasks,
+                  repos,
+                );
                 const status = task && taskStatusOf(task);
                 return (
                   <li key={w.id} className="project-row">

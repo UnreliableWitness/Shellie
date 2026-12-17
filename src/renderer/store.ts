@@ -21,6 +21,7 @@ import type {
   TaskView,
   WorkItemRef,
 } from '../shared/types';
+import type { TrackerProvider } from '../shared/trackers';
 import { taskConnectionId } from '../shared/workspaces';
 import { api, onSettingsSaved } from './api';
 import { firstScreen } from './onboardingState';
@@ -31,6 +32,7 @@ import {
   type ComposerDraft,
 } from './components/brain/composer/draftStorage';
 import type { RepoFold } from './review/repoGroups';
+import type { SourceId } from './components/brain/sources/sourcesModel';
 import { track, trackScreen } from './telemetry';
 import {
   clampNavWidth,
@@ -198,8 +200,13 @@ export type Screen =
   | {
       kind: 'brain';
       brainId: string;
-      /** Where the page puts the cursor on open: the Ask box, the Wiki tab or the drop zone; `explore` opens its Explore view. */
-      focus?: 'ask' | 'wiki' | 'drop' | 'explore';
+      /**
+       * Where the page puts the cursor on open: the Ask box, the Wiki tab or the drop zone; `explore` opens its Explore
+       * view, `sources` its Sources view, `ontology` its Ontology view.
+       */
+      focus?: 'ask' | 'wiki' | 'drop' | 'explore' | 'sources' | 'ontology';
+      /** With `focus: 'sources'`: the source selected on open. */
+      source?: SourceId;
       /** A page, long read or letter to open in the Read view; another `n` opens it again. */
       open?: { path: string; n: number };
     }
@@ -223,8 +230,16 @@ export type Screen =
       folder?: string;
       connectionId?: string;
     }
-  /** With `connectionId`, adds projects to that connection's organization with its stored token. */
-  | { kind: 'connect'; from: 'settings' | 'get-started'; connectionId?: string }
+  /**
+   * With `connectionId`, adds projects to that connection's organization with its stored token. `provider` is the
+   * tracker chosen before the page opened (Settings' picker); Azure DevOps without it.
+   */
+  | {
+      kind: 'connect';
+      from: 'settings' | 'get-started';
+      connectionId?: string;
+      provider?: 'azure-devops' | 'github';
+    }
   /**
    * `section` is the id of a settings category (or row) to scroll to on open; `repoId` opens the
    * Repository scope on that repo; `scope` picks the tab when neither decides it.
@@ -1145,6 +1160,16 @@ export const useTaskConnectionId = (
         )
       : null,
   );
+
+/** The tracker of a task's project; null when it has none or the project is gone. */
+export const useTaskProvider = (
+  task: { repoId: string | null; connectionId?: string | null } | null,
+): TrackerProvider | null => {
+  const id = useTaskConnectionId(task);
+  return useStore((s) =>
+    id ? (s.connections.find((c) => c.id === id)?.provider ?? null) : null,
+  );
+};
 
 type ConnectionState = Pick<
   Store,

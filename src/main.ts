@@ -1,3 +1,4 @@
+import { dreamKey } from './shared/ledger';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, promises as fs, writeFileSync } from 'node:fs';
@@ -39,6 +40,7 @@ import type { TerminalsOnQuit, UsageEvent } from './shared/usage';
 import type { Task } from './shared/types';
 import type { PulseSnapshot } from './shared/pulse';
 import { connectionProject, taskBrainOf } from './main/brain/context';
+import { brainAgentPlugin } from './main/brain/taskAgent';
 import { brainAskKey, dreamAskKey } from './shared/askProgress';
 import { AskThreadStore } from './main/brain/askThreads';
 import { agentReady, brainTaskId, type Brain } from './shared/brain';
@@ -48,7 +50,7 @@ import { BrainStore } from './main/brain/BrainStore';
 import { BrainJobRunner, brainJobEnv } from './main/brain/jobs';
 import { BrainAsks, type BrainRunDeps } from './main/brain/ask';
 import { brainCostSince, ledgerToday, ownFindings } from './main/brain/health';
-import { jobTelemetry } from './main/brain/brainTelemetry';
+import { jobTelemetry, ontologyJobProps } from './main/brain/brainTelemetry';
 import { broadcastEvent, jobEvents } from './main/brain/brainEvents';
 import { createRasterizer } from './main/brain/convert/raster';
 import { createBookHooks } from './main/brain/bookPass';
@@ -56,6 +58,10 @@ import { createReadsHooks } from './main/brain/readsHooks';
 import { saveConflicts } from './main/brain/conflicts';
 import { createSettleHooks } from './main/brain/settleHooks';
 import { createTidyHooks } from './main/brain/tidyHooks';
+import { createOntologyHooks } from './main/brain/ontology/hooks';
+import { createOntologyPass } from './main/brain/ontology/pass';
+import { RunLog } from './main/brain/runLog';
+import { createRunRecorder } from './main/brain/runRecorder';
 import { saveTidy } from './main/brain/tidy';
 import { createPictureHooks } from './main/brain/pictures';
 import { BrainHomeStore } from './main/brain/share/BrainHomeStore';
@@ -68,6 +74,8 @@ import {
 import { onBrainGitIdle } from './main/brain/gitMutex';
 import { getInstallId } from './main/installId';
 import { startBrainScheduler } from './main/brain/scheduler';
+import { createBrainAzure } from './main/brain/azure/service';
+import { azRunner } from './main/brain/azure/az';
 import { BotStore } from './main/bots/BotStore';
 import { testClaudeBot } from './main/bots/claudeBot';
 import {
@@ -144,6 +152,7 @@ import { LedgerService } from './main/ledger/LedgerService';
 import { LedgerStore } from './main/ledger/LedgerStore';
 import { createPlatform } from './main/platform';
 import { TrackerRegistry } from './main/trackers/TrackerRegistry';
+import { createGithubReposOf } from './main/trackers/github/reposOf';
 import {
   claudeThemeFor,
   fixedScheme,
@@ -165,7 +174,8 @@ import {
   RepoTokenStore,
   type RepoSignInDeps,
 } from './main/brain/share/repoSignIn';
-import { GithubDeviceFlow } from './main/brain/share/githubDeviceFlow';
+import { GithubDeviceFlow } from './main/github/deviceFlow';
+import { createConnectSignIn } from './main/github/connectSignIn';
 import {
   createGithubSignIn,
   githubApi,
@@ -926,6 +936,21 @@ async function boot(): Promise<void> {
           event: (n, p) => telemetry.event(n, p),
         })
       : undefined;
+    // Connecting a GitHub project: the same app's device flow with the project scopes; its token is held in
+    // memory until the project is saved, and never stored on its own.
+    const githubConnect = githubClientId
+      ? createConnectSignIn({
+          flow: new GithubDeviceFlow({
+            clientId: githubClientId,
+            fetch: (...a) => fetch(...a),
+            now: Date.now,
+            sleep,
+          }),
+          login: (token) => githubCalls.login(token),
+          openExternal: openLink,
+          broadcast: (state) => broadcast('github:connect:state', state),
+        })
+      : undefined;
     const repoSignIn: RepoSignInDeps = {
       gh: ghCli(platform),
       tokens: repoTokens,
@@ -1278,7 +1303,22 @@ async function boot(): Promise<void> {
       send: (c, records) => sendRecords(c, records, costServerFetch),
       hello: (c) => hello(c, costServerFetch),
     });
+    // One reader of the GitHub remotes for the app (each read once a run): the trackers, the handlers, the ledger.
+    const githubReposOf = createGithubReposOf({
+      repos: () => store.state.repos,
+      connection: (id) => connections.list().find((c) => c.id === id),
+      remoteUrl: (p) => git.remoteUrl(p, 'origin'),
+    });
+    // A task's record is attributed once, when it is written: the ledger's first pass waits for the GitHub names,
+    // so a record names its repository as GitHub does, not by Shellie's folder name.
+    const githubNamesRead = Promise.all(
+      connections
+        .list()
+        .filter((c) => c.provider === 'github')
+        .map((c) => githubReposOf(c.id).catch(() => [])),
+    );
     const ledger = new LedgerService({
+      contextReady: () => githubNamesRead,
       store: ledgerStore,
       claude: new ClaudeTranscriptReader(claudeProjectsDir()),
       openCode: openCodeRemote.reader(openCodeDbPath()),
@@ -1379,8 +1419,31 @@ async function boot(): Promise<void> {
       git,
       tokensToday: (id) => brainToday(id).tokens,
     });
-    // Shared brains: pull before each job and every 15 minutes, push after each brain commit.
+    // The brain's run log, in Shellie's data folder (never the brain's, so it makes no commit).
+    const runLog = new RunLog({ dir: path.join(userData, 'brain-runs') });
+    // A run of a brain no longer in the store is dropped: a deleted brain's log does not come back.
+    const brainRuns = createRunRecorder({
+      log: runLog,
+      known: (id) => brains.get(id) !== undefined,
+    });
+    // Whose machine this is: a shared brain's automatic work runs on its keeper's.
     const installIdHere = await getInstallId(userData);
+    // Ontology jobs: the tree noted before a run, the checks and the commit after it, and the pass that queues
+    // a proposal or the next back-fill batch.
+    const ontologyHooks = createOntologyHooks({
+      git,
+      brainDir: (id) => brainOf(id).path,
+    });
+    const ontologyPass = createOntologyPass({
+      brains,
+      runner: () => brainRunner,
+      git,
+      automatic: (id) => {
+        const b = brains.get(id);
+        return !!b && isAutomatic(b, installIdHere);
+      },
+    });
+    // Shared brains: pull before each job and every 15 minutes, push after each brain commit.
     const brainSync = new BrainSync({
       brains,
       git,
@@ -1394,6 +1457,7 @@ async function boot(): Promise<void> {
       signInEnded: (brain) =>
         signInEnded({ store: githubStore, api: githubCalls }, brain),
       event: (name, props) => telemetry.event(name, props),
+      runs: brainRuns,
     });
     const stopSyncListener = onBrainGitIdle((dir) => brainSync.afterGit(dir));
     // What a job and a question from a task share: how the brain's agent is run, and when it may not be.
@@ -1447,13 +1511,19 @@ async function boot(): Promise<void> {
         brainCostSince(ledgerStore.values(), id, since),
       snapshot: async (dir) =>
         `${await git.run(dir, ['rev-parse', 'HEAD'])}\n${await git.run(dir, ['status', '--porcelain'])}`,
+      runs: brainRuns,
     });
     const brainRunner = new BrainJobRunner({
       ...brainRunDeps,
-      discard: (id) => discardJobOutput(git, brainOf(id).path),
+      discard: async (id) => {
+        await ontologyHooks.discard(id);
+        await discardJobOutput(git, brainOf(id).path);
+      },
       progress: (brainId, jobId, p) =>
         broadcast('brain:jobProgress', { brainId, jobId, ...p }),
       commit: async (id, message, job) => {
+        // Its own checks and its own files: never the runner's output paths.
+        if (job.kind === 'ontology') return ontologyHooks.commit(job, message);
         const b = brainOf(id);
         // Before the commit, so what a long read was written from is part of it.
         await readsHooks.stamp(job);
@@ -1472,8 +1542,11 @@ async function boot(): Promise<void> {
             ? readsHooks.promptFor(j)
             : j.kind === 'tidy'
               ? tidyHooks.promptFor(j)
-              : pictureHooks.promptFor(j),
+              : j.kind === 'ontology'
+                ? ontologyHooks.promptFor(j)
+                : pictureHooks.promptFor(j),
       afterJob: (j) => {
+        brainRuns.job(j);
         pictureHooks.afterJob(j);
         bookHooks.afterJob(j);
         readsHooks.afterJob(j);
@@ -1483,8 +1556,17 @@ async function boot(): Promise<void> {
         void tidyHooks
           .afterJob(j)
           .catch((err) => console.error('[brain] tidy record', err));
+        ontologyHooks.afterJob(j);
+        const ontologyEvent = ontologyJobProps(j);
+        if (ontologyEvent) telemetry.event('brain.ontology', ontologyEvent);
+        void ontologyPass
+          .afterJob(j)
+          .catch((err) => console.error('[brain] ontology record', err));
         runnerEvents.ended(j);
       },
+      waited: (j) => brainRuns.waited(j),
+      // A finished job failed by the shared-brain sync (it clashed too often): its run ends failed.
+      failedAfter: (j) => brainRuns.job(j),
       onChange: (brainId, jobs) => {
         brainJobEvents(jobs);
         runnerEvents.changed(brainId);
@@ -1512,6 +1594,23 @@ async function boot(): Promise<void> {
       brainRunner.stop();
     };
     /** The settings file Claude Code tabs start with (the theme, and a tab's deny rules); null when it could not be written. */
+    /**
+     * Whether the installed Claude Code knows `--plugin-dir` (the brain agent of a task's tab), read from its own
+     * help once, a few seconds after the start and in the helper process. Until it says yes, tabs start without it.
+     */
+    let claudeKnowsPluginDir = false;
+    setTimeout(() => {
+      ptyHost
+        .run(platform.claudeCommand(null, ['--help']), {
+          cwd: userData,
+          input: '',
+          timeoutMs: 30_000,
+        })
+        .then((help) => {
+          claudeKnowsPluginDir = help.includes('--plugin-dir');
+        })
+        .catch(() => undefined);
+    }, 5_000);
     const claudeSettings = (deny?: string[]): string | null => {
       try {
         return claudeSettingsFile(path.join(userData, 'claude'), {
@@ -1598,6 +1697,7 @@ async function boot(): Promise<void> {
     // Dreams' IPC: reads answer at once; changes to the dream store wait for the scheduler (the store loads with it).
     const dreamApi = createDreamHandlers({
       brainOf: dreamBrainOf,
+      runs: brainRuns,
       settings,
       store: dreamStore,
       scheduler: () => dreams,
@@ -1629,7 +1729,11 @@ async function boot(): Promise<void> {
     });
     // One registry for the app and its bots: saving or removing a connection drops its client for both. With a
     // registry of their own the bots kept asking the organization a connection pointed at before it was saved.
-    const trackers = new TrackerRegistry(connections, timedFetch(telemetry));
+    const trackers = new TrackerRegistry(
+      connections,
+      timedFetch(telemetry),
+      async (id) => (await githubReposOf(id)).map((r) => r.name),
+    );
     const botTrackers = trackers;
     // The project's team members, for the failed-build bots: read at most once an hour, shared by looks and tries.
     const botMemberCache = memberCache(Date.now);
@@ -1637,7 +1741,7 @@ async function boot(): Promise<void> {
       botMemberCache(connectionId, async () => {
         const conn = connections.list().find((c) => c.id === connectionId);
         if (!conn) throw new Error('The project is not in Shellie any more');
-        return botTrackers.tracker(connectionId).teamMemberIds(conn.project);
+        return botTrackers.tracker(connectionId).repos.memberIds(conn.project);
       });
     const botUse = botLimit({
       reader: openCodeSessions,
@@ -1653,6 +1757,7 @@ async function boot(): Promise<void> {
     const botUsage = botUse.usage;
     const botApi = createBotHandlers({
       store: botStore,
+      runs: brainRuns,
       settings,
       bots: () => bots,
       drafts: createDraftStore(botsDirOf(userData)),
@@ -1702,9 +1807,23 @@ async function boot(): Promise<void> {
       progress: (p) => broadcast('bot:progress', p),
       now: Date.now,
     });
+    // Azure environments in brains: the section's channels and the daily read. A shared brain sends a read's commit
+    // by itself once its git writes are quiet (onBrainGitIdle), as after a refresh; no AI run follows a read.
+    const brainAzure = createBrainAzure({
+      brains,
+      git,
+      run: azRunner(platform),
+      jobRunning: (id) => brainRunner.running(id),
+      changed: (brainId) => broadcast('brain:changed', { brainId }),
+      progress: (id, progress) =>
+        broadcast('brain:azure:progress', { id, progress }),
+      event: (name, props) => telemetry.event(name, props),
+      runs: brainRuns,
+    });
     /** The tasks as the last `tasks:changed` left them, to tell which repos' tasks changed. */
     const tasksSeen: Parameters<typeof changedTaskRepos>[0] = new Map();
     const handlers = createHandlers({
+      githubReposOf,
       markUpdateRestart: (on) => (updateRestart = on),
       dreams: dreamApi,
       bots: botApi.handlers,
@@ -1729,6 +1848,10 @@ async function boot(): Promise<void> {
         runner: brainRunner,
         asks: brainAsks,
         askThreads,
+        azure: brainAzure,
+        runs: brainRuns,
+        runLog,
+        ontology: ontologyPass,
         ledgerToday: brainToday,
         userData,
         installId: installIdHere,
@@ -1743,6 +1866,19 @@ async function boot(): Promise<void> {
       budget,
       ledgerRecords: () => ledgerStore.values(),
       ledgerReady: () => ledger.ready(),
+      ledgerLookup: () => ledger.lookup(),
+      dreamNames: () => {
+        // A dream's id is unique in its repo only: named by the repo's name with it (`dreamKey`).
+        const repoNames = new Map(repos.list().map((r) => [r.id, r.name]));
+        return Object.fromEntries(
+          dreamStore.journal().flatMap((e) => {
+            const repo = repoNames.get(e.repoId) ?? e.repoName;
+            return e.closed?.taskName && repo !== undefined
+              ? [[dreamKey(repo, e.dreamId), e.closed.taskName]]
+              : [];
+          }),
+        );
+      },
       costServer: {
         store: costServer,
         sender,
@@ -1754,6 +1890,19 @@ async function boot(): Promise<void> {
       },
       colorScheme: scheme,
       claudeThemeSettings: claudeSettings,
+      brainAgentPlugin: (b) => {
+        // An older Claude Code that does not know the flag would not start at all: no agent until it is known.
+        if (!claudeKnowsPluginDir) return null;
+        try {
+          return brainAgentPlugin(
+            path.join(userData, 'claude', 'brain-agents'),
+            b,
+          );
+        } catch (e) {
+          console.error('[terminals] could not write the brain agent', e);
+          return null;
+        }
+      },
       opencodeSessionTexts: (dirs, since) =>
         openCodeSessions.sessionTexts(dirs, since),
       opencodeLatestSession: (dirs, since) =>
@@ -1839,6 +1988,7 @@ async function boot(): Promise<void> {
       connections,
       secrets,
       trackers,
+      githubConnect,
       telemetry,
       rememberSensitive: (values) => {
         for (const v of values) learned.add(v);
@@ -1933,6 +2083,7 @@ async function boot(): Promise<void> {
             ctx.denyPaths,
             ctx.brainDir,
             ctx.worktrees,
+            ctx.brainAgent,
           );
           if (content) env.OPENCODE_CONFIG_CONTENT = content;
           else if (
@@ -2137,7 +2288,7 @@ async function boot(): Promise<void> {
       stopBrainSync = brainSync.start();
       stopBrainScheduler = startBrainScheduler({
         brains: () => brains.list(),
-        refresh: (id) => handlers['brain:refresh'](id),
+        refresh: (id) => handlers['brain:refresh'](id, true),
         digest: (id) => {
           brainRunner.enqueue(id, 'digest');
           const at = new Date();
@@ -2158,6 +2309,10 @@ async function boot(): Promise<void> {
         readsPassRunning: readsHooks.passRunning,
         tidyPass: tidyHooks.tidyPass,
         tidyPassRunning: tidyHooks.passRunning,
+        ontologyPass: ontologyPass.ontologyPass,
+        ontologyPassRunning: ontologyPass.passRunning,
+        azurePass: brainAzure.pass,
+        azurePassRunning: brainAzure.running,
         automatic: (id) => {
           const b = brains.get(id);
           return !!b && isAutomatic(b, installIdHere);

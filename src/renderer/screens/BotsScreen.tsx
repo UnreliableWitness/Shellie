@@ -1,5 +1,6 @@
 import { fixSaid, isBuildKey } from '../../shared/botFix';
 import { itemName, prSaid } from '../../shared/botPr';
+import { wikiSaid } from '../../shared/botWiki';
 import { useMemo, useState } from 'react';
 import { blocksOf, botDoes, NEW_BOT, readyBot } from '../../shared/bots';
 import type { BotsView, BotTeam } from '../../shared/botView';
@@ -76,12 +77,14 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
           : r.custom
             ? r.fix
               ? fixSaid(r.fix)
-              : r.pr
-                ? prSaid({
-                    nothing: r.custom.nothing,
-                    findings: r.pr.findings.length,
-                  })
-                : customSaid(r.custom)
+              : r.wiki
+                ? wikiSaid(r.wiki.change)
+                : r.pr
+                  ? prSaid({
+                      nothing: r.custom.nothing,
+                      findings: r.pr.findings.length,
+                    })
+                  : customSaid(r.custom)
             : null
         : outcomeWords({ ...r, triage: isTriage(r.botId) }),
     done: r.outcome === 'posted',

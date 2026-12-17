@@ -28,6 +28,7 @@ import {
   tryPr,
   type PrDeps,
 } from './pr';
+import { toItemDetails } from '../../trackers/azure/details';
 import { preparePr } from './prepare';
 import { checkPrReport } from './report';
 
@@ -88,49 +89,56 @@ const deps = (person = 'Ada', over: Partial<PrDeps> = {}): PrDeps => {
   let n = 0;
   return {
     tracker: {
-      openPullRequests: async () => prs,
-      pullRequestVersions: async () => versions,
-      pullRequestWorkItems: async () => [12],
-      itemDetails: async (id) => ({
-        url: `https://ado.example/items/${id}`,
-        fields: { 'System.Title': 'Uploads fail sometimes' },
-        links: [],
-        comments: [],
-      }),
-      prStatuses: async () => statuses.map((s) => ({ ...s })),
-      addPrStatus: async (_p, _r, _id, s) => {
-        const id = (nextId += 1);
-        statuses.push({
-          id,
-          genre: s.genre,
-          name: s.name,
-          state: s.state,
-          description: s.description,
-          version: s.version,
-          createdAt: new Date(NOW).toISOString(),
-        });
-        return id;
+      pulls: {
+        open: async () => prs,
+        versions: async () => versions,
+        workItems: async () => [12],
+        threadTexts: async () =>
+          threads.map((t) => ({
+            id: t.id,
+            text: t.text,
+            file: t.file,
+            line: t.line ?? null,
+          })),
+        addThread: async (_p, _r, _id, t) => {
+          const id = (nextId += 1);
+          threads.push({
+            id,
+            text: t.content,
+            file: t.at?.file ?? null,
+            line: t.at?.line ?? null,
+            body: t,
+          });
+          return id;
+        },
       },
-      deletePrStatus: async (_p, _r, _id, statusId) => {
-        statuses = statuses.filter((s) => s.id !== statusId);
+      items: {
+        details: async (id) =>
+          toItemDetails({
+            url: `https://ado.example/items/${id}`,
+            fields: { 'System.Title': 'Uploads fail sometimes' },
+            links: [],
+            comments: [],
+          }),
       },
-      prThreadTexts: async () =>
-        threads.map((t) => ({
-          id: t.id,
-          text: t.text,
-          file: t.file,
-          line: t.line ?? null,
-        })),
-      addPrThread: async (_p, _r, _id, t) => {
-        const id = (nextId += 1);
-        threads.push({
-          id,
-          text: t.content,
-          file: t.at?.file ?? null,
-          line: t.at?.line ?? null,
-          body: t,
-        });
-        return id;
+      marks: {
+        prStatuses: async () => statuses.map((s) => ({ ...s })),
+        addPrStatus: async (_p, _r, _id, s) => {
+          const id = (nextId += 1);
+          statuses.push({
+            id,
+            genre: s.genre,
+            name: s.name,
+            state: s.state,
+            description: s.description,
+            version: s.version,
+            createdAt: new Date(NOW).toISOString(),
+          });
+          return id;
+        },
+        deletePrStatus: async (_p, _r, _id, statusId) => {
+          statuses = statuses.filter((s) => s.id !== statusId);
+        },
       },
     },
     store,
@@ -204,6 +212,11 @@ beforeEach(async () => {
   fs.mkdirSync(path.join(brain, 'wiki'));
   fs.writeFileSync(path.join(brain, 'index.md'), '# Brain\n');
   fs.writeFileSync(path.join(brain, 'wiki', 'retry.md'), '# Retry\n\nThree.\n');
+  fs.mkdirSync(path.join(brain, 'ontology'));
+  fs.writeFileSync(
+    path.join(brain, 'ontology', 'core.yaml'),
+    `module: core\nversion: 1\ntypes:\n  doc: { kind: page, description: A page., file: retry* }\nrelations:\n  about: { from: any, to: any }\n`,
+  );
   store = new BotStore(data);
   await store.load();
   prs = [pr()];
@@ -463,6 +476,14 @@ describe('a run on a pull request', () => {
       true,
     );
     expect(
+      fs.existsSync(path.join(work, 'brain', 'ontology', 'core.yaml')),
+    ).toBe(true);
+    expect(
+      fs.readFileSync(path.join(work, 'brain', 'related.md'), 'utf8'),
+    ).toContain('brain/wiki/retry.md');
+    expect(prompts[0]).toContain('`brain/related.md`');
+    expect(prompts[0]).toContain('`brain/ontology/`');
+    expect(
       fs.readFileSync(path.join(work, 'items', '12.md'), 'utf8'),
     ).toContain('Uploads fail sometimes');
     expect(
@@ -558,8 +579,8 @@ describe('a run on a pull request', () => {
   it('a post that broke off halfway is finished by the next run, each comment once', async () => {
     let calls = 0;
     const breaking = deps('Ada');
-    const add = breaking.tracker.addPrThread;
-    breaking.tracker.addPrThread = async (...a) => {
+    const add = breaking.tracker.pulls.addThread;
+    breaking.tracker.pulls.addThread = async (...a) => {
       if ((calls += 1) === 2) throw new Error('503');
       return add(...a);
     };

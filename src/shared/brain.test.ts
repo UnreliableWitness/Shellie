@@ -8,6 +8,8 @@ import {
   findingKey,
   TIDY_KINDS,
   tidyReady,
+  azureReady,
+  ontologyReady,
   askPrompt,
   brainIdOf,
   brainTaskId,
@@ -21,6 +23,11 @@ import {
 } from './brain';
 
 describe('brain shared types', () => {
+  it('knows the ontology from templates v18', () => {
+    expect(ontologyReady({ templatesVersion: 17 })).toBe(false);
+    expect(ontologyReady({ templatesVersion: 18 })).toBe(true);
+  });
+
   it("'dream' parses as a source type and is no document", () => {
     expect(SourceTypeSchema.parse('dream')).toBe('dream');
     expect(DOCUMENT_SOURCE_TYPES.has('dream')).toBe(false);
@@ -56,6 +63,7 @@ describe('brain shared types', () => {
       weeklyDigest: false,
       writeLongReads: false,
       tidyByItself: true,
+      proposeOntology: true,
       sendToPhone: false,
       dailyTokenCap: 500000,
       openBrainTerminalOnStart: false,
@@ -135,6 +143,13 @@ describe('findingKey', () => {
     expect(findingKey(a)).not.toBe(
       findingKey({ ...a, detail: 'y.md does not exist' }),
     );
+  });
+});
+
+describe('azure', () => {
+  it('needs skills v17: older skills fold sources/azure/ into wiki pages', () => {
+    expect(azureReady({ templatesVersion: 16 })).toBe(false);
+    expect(azureReady({ templatesVersion: 17 })).toBe(true);
   });
 });
 

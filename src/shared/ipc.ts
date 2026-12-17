@@ -1,4 +1,4 @@
-import type { CostReport, CostReportQuery } from './costReport';
+import type { CostExport, CostReport, CostReportQuery } from './costReport';
 import type { GithubSignInState } from './githubApp';
 import type { AskProgress, DreamAskEnded } from './askProgress';
 import type {
@@ -22,7 +22,20 @@ import type {
   SourcePictures,
   SourceType,
 } from './brain';
+import type { BrainUse } from './brainUse';
 import type { AskOutcome, AskThread } from './brainAsk';
+import type {
+  AzureConfig,
+  AzureProgress,
+  AzureReadResult,
+  AzureStatus,
+} from './brainAzure';
+import type {
+  OntologyMap,
+  OntologyStatus,
+  OntologyText,
+} from './brainOntologyMap';
+import type { SentenceProblem } from './ontologySentences';
 import type {
   BrainActivityEntry,
   BrainHome,
@@ -31,6 +44,7 @@ import type {
   JoinPreview,
   ShareStep,
 } from './brainShare';
+import type { BrainRunsView } from './brainRuns';
 import type { ColorScheme } from './theme';
 import type {
   DreamFileDiff,
@@ -39,6 +53,7 @@ import type {
   DreamView,
   DreamWait,
 } from './dreams';
+import type { BotText } from './botAsk';
 import type { BotsSettings } from './bots';
 import type {
   BotPick,
@@ -71,6 +86,7 @@ import type {
   AgentCommands,
   Connection,
   ConnectionInput,
+  GithubBoard,
   ConnectionPatch,
   CreateTaskInput,
   DiscardChecks,
@@ -137,16 +153,38 @@ import type {
   ReviewFiles,
   ReviewScope,
   ReviewState,
-  ReviewSummary,
 } from './review';
 
 export type RestartOptions = { withoutProjectConfig?: boolean };
 
 /** Request/response channels. `args` is the tuple the renderer passes; `result` is what main resolves. */
+/**
+ * The token a GitHub connect call uses: the device flow's (held in main), one the person typed, or a saved
+ * connection's.
+ */
+export type GithubAuth =
+  | { signIn: true }
+  | { pat: string }
+  | { connectionId: string };
+
+export type GithubOwner = { login: string; kind: 'organization' | 'user' };
+
+/** How the connect screen's sign-in stands. Never carries the token. */
+export type GithubConnectState = {
+  state: 'idle' | 'waiting' | 'signed-in' | 'expired' | 'denied' | 'failed';
+  login: string | null;
+  message: string | null;
+};
+
 export type Channels = {
   'repos:list': { args: []; result: Repo[] };
   /** What Shellie finds in a folder and the `.shellie.yml` it would write; throws when it is not a git repository. */
   'repos:inspect': { args: [folder: string]; result: RepoInspection };
+  /** The repositories added for a GitHub project, with their names on GitHub (what an issue's `project` names); empty for Azure DevOps. */
+  'repos:githubNames': {
+    args: [connectionId: string];
+    result: { repoId: string; name: string }[];
+  };
   'repos:add': {
     args: [
       folder: string,
@@ -273,6 +311,51 @@ export type Channels = {
     ];
     result: Connection[];
   };
+  /**
+   * Connecting a GitHub project. `start` asks GitHub a code for the device flow (scopes repo, project, workflow)
+   * and opens nothing; how it goes arrives as `github:connect:state` events. The token stays in main.
+   */
+  'github:connect:start': {
+    args: [];
+    result: { userCode: string; verificationUri: string };
+  };
+  /** Stops the sign-in and drops its token. */
+  'github:connect:cancel': { args: []; result: void };
+  /** Opens GitHub's device page (https://github.com/login/device). */
+  'github:connect:openPage': { args: []; result: void };
+  /** Who the token is, the owners it can connect (the user first) and the scopes it lacks. */
+  'github:connect:probe': {
+    args: [auth: GithubAuth];
+    result: {
+      login: string;
+      owners: GithubOwner[];
+      missingScopes: string[];
+    };
+  };
+  /** The owner's open boards; `note` says why there are none GitHub would show (single sign-on, a refusal). */
+  'github:connect:boards': {
+    args: [auth: GithubAuth, owner: string];
+    result: { boards: GithubBoard[]; note: string | null };
+  };
+  /**
+   * Checks the token and saves the project. With `connectionId` the stored token is kept (changing the board);
+   * with `tokenFor` the new token replaces that project's (Update token). Otherwise a new project, refused for an
+   * owner and board another project already has.
+   */
+  'github:connect:save': {
+    args: [
+      input: {
+        auth: GithubAuth;
+        /** Update token: the project whose token this replaces. */
+        tokenFor?: string;
+        owner: string;
+        ownerKind: 'organization' | 'user';
+        board: GithubBoard | null;
+        workItemOnStart: StartSettings;
+      },
+    ];
+    result: Connection;
+  };
   'repos:setConnection': {
     args: [repoId: string, connectionId: string | null];
     result: Repo;
@@ -357,7 +440,8 @@ export type Channels = {
   };
   /** One work item, live; null when it is gone or unreadable. */
   'workItems:get': {
-    args: [connectionId: string, id: string];
+    /** `project` is the item's place (its Azure DevOps project or GitHub repository); the connection's own when null. */
+    args: [connectionId: string, id: string, project?: string | null];
     result: SprintItem | null;
   };
   'shell:openExternal': { args: [url: string]; result: void };
@@ -451,12 +535,8 @@ export type Channels = {
     ];
     result: FileContent;
   };
-  /** Viewed files and comments, with comments located again in the current files. */
+  /** The comments, located again in the current files. */
   'review:state': { args: [taskId: string]; result: ReviewState };
-  'review:setViewed': {
-    args: [taskId: string, key: string, hash: string | null];
-    result: ReviewState;
-  };
   'review:addComment': {
     args: [taskId: string, input: NewReviewComment];
     result: ReviewState;
@@ -477,7 +557,6 @@ export type Channels = {
     args: [taskId: string, ids: string[]];
     result: ReviewState;
   };
-  'review:summary': { args: [taskId: string]; result: ReviewSummary };
   /** Discards one listed file's changes in the scope (`all` or `uncommitted`): restored to the scope's base side, or deleted when new there. */
   'review:discard': {
     args: [
@@ -685,9 +764,12 @@ export type Channels = {
   'rates:list': { args: []; result: { rates: Rate[]; officialAsOf: string } };
   /** The Cost page's report from the ledger. */
   'cost:report': { args: [query: CostReportQuery]; result: CostReport };
-  /** Saves the report as CSV through a save dialog; the path, or null when cancelled. */
+  /**
+   * Saves the report as CSV through a save dialog; the path, or null when cancelled. `workItems` is the file a
+   * business calculates from: a line per work item with person time, agent time and AI cost by kind.
+   */
   'cost:saveCsv': {
-    args: [query: CostReportQuery, kind: 'summary' | 'requests'];
+    args: [query: CostReportQuery, kind: CostExport];
     result: { path: string } | null;
   };
   /** The models the ledger holds requests of without a price, most first. */
@@ -712,8 +794,6 @@ export type Channels = {
   /** The task on screen, for active time (null: no task page is showing). */
   'time:focus': { args: [taskId: string | null]; result: void };
   'time:task': { args: [taskId: string]; result: TaskTime };
-  /** Writes a done task's booked time to its work item again (Retry on the Done page); throws when time writing is off or the write fails. */
-  'time:sync': { args: [taskId: string]; result: void };
   /** The task's time as CSV text. */
   'time:exportCsv': { args: [taskId: string]; result: string };
   /** Local time per work item id, over every task of the item on repos linked to the connection. */
@@ -817,6 +897,14 @@ export type Channels = {
     result: string[];
   };
   /**
+   * How much the task's agent used the brain so far, counted from the task's Claude Code sessions (files it read
+   * itself, searches in the brain's folder, questions to the brain agent). OpenCode sessions are not counted.
+   */
+  'brain:taskUse': {
+    args: [brainId: string, taskId: string];
+    result: BrainUse;
+  };
+  /**
    * Asks the brain from a task: a headless, read-only run of the brain's agent, outside the job queue. `resume`
    * continues that session (a follow-up). A refusal (the daily cap, held jobs) and a failed, timed-out or stopped run
    * resolve with `ok: false`; one question per task at a time.
@@ -918,7 +1006,93 @@ export type Channels = {
     result: { path: string };
   };
   /** Mirrors the wiki; queues a sync when `syncAfterRefresh` is on and pages changed. */
-  'brain:refresh': { args: [brainId: string]; result: RefreshResult };
+  /** `background`: the scheduler or a task being set up, not the Refresh button (the run log tells them apart). */
+  'brain:refresh': {
+    args: [brainId: string, background?: boolean];
+    result: RefreshResult;
+  };
+  /**
+   * The Azure section: `az` here and signed in (asked at most once a minute; for a brain with no environments only when
+   * `askAz`), the environments, the last read, a read's progress.
+   */
+  'brain:azure:status': {
+    args: [brainId: string, askAz?: boolean];
+    result: AzureStatus;
+  };
+  /** What the Ontology tab draws: the modules, the validator's result, a waiting proposal, the back-fill, Take back. */
+  'brain:ontology:map': { args: [brainId: string]; result: OntologyMap };
+  /** The ontology's state without reading pages: a waiting proposal, Take back, the back-fill's unsure pages. */
+  /** The ontology as text: the brain's own module as sentences, the others to read, and the own file as it is. */
+  'brain:ontology:text': { args: [brainId: string]; result: OntologyText };
+  /** A draft of the own text judged against the pages, nothing written: its problems, or the tab's data for it. */
+  'brain:ontology:check': {
+    args: [brainId: string, text: string, asYaml: boolean];
+    result:
+      | { problems: SentenceProblem[] }
+      | { map: OntologyMap; stopFitting: number };
+  };
+  /**
+   * Saves the own text (or, with `asYaml`, the file itself) in one commit that Take back can put back. `version` is
+   * the module's version the edit started from (`OntologyText.version`): a module changed since is not overwritten.
+   */
+  'brain:ontology:save': {
+    args: [brainId: string, text: string, asYaml: boolean, version: number];
+    result: void;
+  };
+  /** Tags pages against the ontology on a person's word: those that do not fit, or all of them. */
+  'brain:ontology:tag': {
+    args: [brainId: string, which: 'unfit' | 'all'];
+    result: void;
+  };
+  'brain:ontology:status': { args: [brainId: string]; result: OntologyStatus };
+  /**
+   * Accepts the waiting proposal (the one made at `at`) with a choice per candidate: Shellie writes or extends the brain's own module, removes
+   * the proposal and starts tagging the pages. `skipped`: what was kept but could not be added, with why. Throws with
+   * one sentence when nothing kept can be added.
+   */
+  'brain:ontology:accept': {
+    args: [
+      brainId: string,
+      decisions: Record<string, 'keep' | 'drop' | 'same'>,
+      /** The id of the proposal decided on (the map's `proposal.id`): refused when the one waiting is another. */
+      id: string,
+    ];
+    result: { skipped: { name: string; reason: string }[] };
+  };
+  /** Dismisses the waiting proposal. */
+  'brain:ontology:dismiss': { args: [brainId: string]; result: void };
+  /**
+   * Removes the waiting proposal and asks for another, with the person's questions (at most 5, 200 characters each);
+   * on a shared brain only on the computer that keeps it.
+   */
+  'brain:ontology:proposeAgain': {
+    args: [brainId: string, questions: string[]];
+    result: void;
+  };
+  /** Puts back the latest accepted ontology and the pages tagged after it; throws with the reason when it cannot. */
+  'brain:ontology:takeBack': { args: [brainId: string]; result: void };
+  /** Continues tagging the pages against the brain's own module after it was stopped. */
+  'brain:ontology:continue': { args: [brainId: string]; result: void };
+  /** The environment folders of `sources/azure/` that hold an overview, by slug. Files only: never runs `az`. */
+  'brain:azure:overviews': { args: [brainId: string]; result: string[] };
+  /** What the signed-in `az` can see: its subscriptions, and the resource groups of one when given. */
+  'brain:azure:choices': {
+    args: [brainId: string, subscriptionId: string | null];
+    result: { subscriptions: { id: string; name: string }[]; groups: string[] };
+  };
+  /** Saves the environments to `brain/azure.json` and commits it alone (`Brain: Azure environments`). */
+  'brain:azure:save': {
+    args: [brainId: string, config: AzureConfig];
+    result: AzureStatus;
+  };
+  /**
+   * Reads the environments from Azure into `sources/azure/` (one commit, only when something changed; no AI run
+   * after it). One read per brain at a time: a second call gets the running one. A stopped read answers not ok with
+   * no problem, and is not kept as the last read.
+   */
+  'brain:azure:read': { args: [brainId: string]; result: AzureReadResult };
+  /** Stops the brain's running Azure read; nothing of it is written. */
+  'brain:azure:stop': { args: [brainId: string]; result: void };
   'brain:run': {
     args: [
       brainId: string,
@@ -969,6 +1143,8 @@ export type Channels = {
   'brain:joinLink': { args: [brainId: string]; result: string };
   /** The brain's history, newest first: who added, wrote or changed what (read from its git log). */
   'brain:activity': { args: [brainId: string]; result: BrainActivityEntry[] };
+  /** The brain's runs on this computer (its run log, 90 days), oldest first, with what each cost; `since`: the first run's time. */
+  'brain:runs': { args: [brainId: string]; result: BrainRunsView };
   /** Makes a shared brain local again; its folder, history and origin.json stay. */
   'brain:stopSharing': { args: [brainId: string]; result: void };
   /**
@@ -1181,6 +1357,14 @@ export type Channels = {
   'bot:askStop': { args: [connectionId: string]; result: void };
   'bot:askUndo': { args: [connectionId: string, botId: string]; result: void };
   'bot:askRedo': { args: [connectionId: string, botId: string]; result: void };
+  /**
+   * Keeps what a person changed by hand on a bot's form as the bot's draft on this computer, like an ask's change.
+   * Only for a bot made of blocks (also the one being made, `NEW_BOT`).
+   */
+  'bot:draftEdit': {
+    args: [connectionId: string, botId: string, text: BotText];
+    result: void;
+  };
   /** Writes the draft to the bot's page in the brain: the team has it from then on. */
   'bot:draftSave': {
     args: [connectionId: string, botId: string];
@@ -1373,6 +1557,7 @@ export type Events = {
   'tasks:changed': TaskView[];
   'repos:changed': Repo[];
   'connections:changed': Connection[];
+  'github:connect:state': GithubConnectState;
   /** The setup check ran or one line was probed again. */
   'setup:changed': SetupReport;
   /** The fix runner started a step, or a step ended. */
@@ -1420,6 +1605,8 @@ export type Events = {
   'window:fullScreen': boolean;
   /** A brain's store entry, jobs, state, files or mirror changed; the renderer fetches `brain:get` again. */
   'brain:changed': { brainId: string };
+  /** A brain's Azure read in progress: the environment and how far; null when it ended. */
+  'brain:azure:progress': { id: string; progress: AzureProgress | null };
   /** A share in progress: its step, and how far the upload is when git says so. */
   'brain:shareProgress': {
     brainId: string;

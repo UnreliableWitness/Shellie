@@ -118,30 +118,26 @@ export function periodRange(
   return { from: start.getTime(), to: now.getTime() };
 }
 
-type StateCategory = 'Proposed' | 'InProgress' | 'Completed' | 'Removed';
-const CATEGORIES: StateCategory[] = [
-  'Proposed',
-  'InProgress',
-  'Completed',
-  'Removed',
-];
-const BY_NAME: Record<string, StateCategory> = {
-  new: 'Proposed',
-  'to do': 'Proposed',
-  proposed: 'Proposed',
-  approved: 'Proposed',
-  done: 'Completed',
-  closed: 'Completed',
-  completed: 'Completed',
-  removed: 'Removed',
+type HomeCategory = 'todo' | 'doing' | 'done' | 'removed';
+const CATEGORIES: HomeCategory[] = ['todo', 'doing', 'done', 'removed'];
+const BY_NAME: Record<string, HomeCategory> = {
+  new: 'todo',
+  'to do': 'todo',
+  proposed: 'todo',
+  approved: 'todo',
+  done: 'done',
+  closed: 'done',
+  completed: 'done',
+  removed: 'removed',
 };
 
-/** The state's category from the type metadata, else a guess from common state names, else InProgress. ADO's `Resolved` category counts as InProgress. */
+/** The state's category from the type metadata, else a guess from common state names, else doing. A state in review counts as doing. */
 export function stateCategory(
   fromMeta: string | null | undefined,
   state: string,
-): StateCategory {
+): HomeCategory {
+  if (fromMeta === 'review') return 'doing';
   if (fromMeta && (CATEGORIES as string[]).includes(fromMeta))
-    return fromMeta as StateCategory;
-  return BY_NAME[state.toLowerCase()] ?? 'InProgress';
+    return fromMeta as HomeCategory;
+  return BY_NAME[state.toLowerCase()] ?? 'doing';
 }

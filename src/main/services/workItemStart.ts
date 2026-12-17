@@ -1,5 +1,7 @@
 /** What starting a task changes on its work item. Pure: the caller reads the item and its states, and writes the plan. */
 
+import type { StateCategory } from '../../shared/tracker';
+import type { TrackerProvider } from '../../shared/trackers';
 import type { StartSettings } from '../../shared/types';
 
 export type { StartSettings };
@@ -18,28 +20,37 @@ const ARROW = String.fromCharCode(0x2192);
 
 export function planStartUpdate(
   current: StartCurrent,
-  states: { name: string; category: string | null }[],
+  states: { name: string; category: StateCategory | null }[],
   settings: StartSettings,
   user: string | null,
+  provider: TrackerProvider,
 ): StartPlan {
+  const github = provider === 'github';
+  // A GitHub issue not on the board reads `Open`: it has not started.
   const category =
-    states.find((s) => s.name === current.state)?.category ?? null;
+    states.find((s) => s.name === current.state)?.category ??
+    (github && current.state === 'Open' ? 'todo' : null);
   const assignTo =
     settings.assignToMe && user && !current.assignedTo ? user : null;
   let state: string | null = null;
   let note: string | null = null;
   if (settings.moveToInProgress) {
-    if (category === 'Proposed') {
+    if (category === 'todo') {
       const override = settings.stateOverrides[current.type];
-      const target =
-        (override &&
-          states.find(
-            (s) => s.name === override && s.category === 'InProgress',
-          )) ||
-        states.find((s) => s.category === 'InProgress');
+      const target = github
+        ? // Any board option but done may be chosen; else "In Progress" by name, else the first doing one.
+          (override &&
+            states.find((s) => s.name === override && s.category !== 'done')) ||
+          states.find((s) => s.name.trim().toLowerCase() === 'in progress') ||
+          states.find((s) => s.category === 'doing')
+        : (override &&
+            states.find(
+              (s) => s.name === override && s.category === 'doing',
+            )) ||
+          states.find((s) => s.category === 'doing');
       if (target) state = target.name;
       else note = `No In Progress state for ${current.type}`;
-    } else if (category === 'InProgress') note = 'Already in progress';
+    } else if (category === 'doing') note = 'Already in progress';
     else note = `No change (${current.state})`;
   }
   const parts: string[] = [];

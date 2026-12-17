@@ -5,6 +5,7 @@ import type {
   BrainPageRow,
   BrainSourceRow,
 } from '../../../shared/brain';
+import { isAzureFile } from '../../../shared/brainAzure';
 import { errorMessage } from '../../../shared/errors';
 import { plural } from '../../../shared/text';
 import { api } from '../../api';
@@ -339,7 +340,9 @@ export function BrainPage({
           {text !== null &&
             !row &&
             source &&
-            !path.startsWith('sources/wiki/') && (
+            !path.startsWith('sources/wiki/') &&
+            // Shellie's own read of Azure, not a person's source: the Azure section in Settings decides it.
+            !isAzureFile(path) && (
               <SourceBar
                 path={path}
                 shared={shared}

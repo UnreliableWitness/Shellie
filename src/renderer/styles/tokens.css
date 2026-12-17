@@ -101,6 +101,9 @@
   --font-read: 'Sitka Text', 'Iowan Old Style', Georgia, Cambria, serif;
   --radius: 2px;
   --radius-card: 4px;
+  /* The Ontology tab: what is the brain's own, and what does not fit. */
+  --ontology-own: #b79bf5;
+  --ontology-missing: #f2a03d;
 }
 
 /* Azure DevOps light theme: chosen by Settings → Appearance through nativeTheme (spec 2026-10-20). */
@@ -185,6 +188,8 @@
       0 1.6px 3.6px rgba(0, 0, 0, 0.13), 0 0.3px 0.9px rgba(0, 0, 0, 0.11);
     --shadow-2:
       0 6.4px 14.4px rgba(0, 0, 0, 0.13), 0 1.2px 3.6px rgba(0, 0, 0, 0.11);
+    --ontology-own: #8764b8;
+    --ontology-missing: #8a5300;
   }
 }
 

@@ -37,8 +37,13 @@ const hashOf = (r: CostRecord): string =>
  */
 export class LedgerStore {
   private readonly byId = new Map<string, CostRecord>();
-  /** Hash of each record's current version, kept so dirty() only compares strings. */
+  /**
+   * Hash of each record's current version, kept so dirty() only compares strings. A load does not fill
+   * these: `prepareHashes` does afterwards, and `hash` works out one that is asked for sooner.
+   */
   private readonly hashes = new Map<string, string>();
+  /** Counts the loads, so hashing that is still running stops when the next load starts. */
+  private loads = 0;
   private sent: Record<string, string> = {};
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -59,7 +64,34 @@ export class LedgerStore {
     return result;
   }
 
+  /** The hash of the stored version of `id`, worked out on first use. */
+  private hash(id: string): string | undefined {
+    const known = this.hashes.get(id);
+    if (known !== undefined) return known;
+    const r = this.byId.get(id);
+    if (!r) return undefined;
+    const hash = hashOf(r);
+    this.hashes.set(id, hash);
+    return hash;
+  }
+
+  /**
+   * Hashes every record a little at a time, for whoever loaded the store to start once its own loading is done.
+   * Hashing was the slow part of a load (0.27 s of 0.37 s for 83,000 records) and only sending to the cost
+   * server needs every hash, so the first figures on screen do not wait for it.
+   */
+  async prepareHashes(): Promise<void> {
+    const load = this.loads;
+    let n = 0;
+    for (const id of [...this.byId.keys()]) {
+      if (n++ % 500 === 0) await tick();
+      if (load !== this.loads) return;
+      this.hash(id);
+    }
+  }
+
   async load(): Promise<void> {
+    this.loads++;
     this.byId.clear();
     this.hashes.clear();
     for (const f of await monthFiles(this.dir)) {
@@ -85,12 +117,6 @@ export class LedgerStore {
         const month = f.slice('records-'.length, -'.jsonl'.length);
         await this.serial(() => this.rewrite(month, [...live.values()]));
       }
-    }
-    // Hashing is the slow part of a load (tens of thousands of records): yield between batches too.
-    let n = 0;
-    for (const r of this.byId.values()) {
-      if (++n % 2000 === 0) await tick();
-      this.hashes.set(r.id, hashOf(r));
     }
     try {
       const raw = JSON.parse(
@@ -132,7 +158,7 @@ export class LedgerStore {
       const hashes = new Map<string, string>();
       for (const r of recs) {
         const hash = hashOf(r);
-        if ((hashes.get(r.id) ?? this.hashes.get(r.id)) === hash) continue;
+        if ((hashes.get(r.id) ?? this.hash(r.id)) === hash) continue;
         changed.set(r.id, r);
         hashes.set(r.id, hash);
       }
@@ -156,9 +182,7 @@ export class LedgerStore {
   /** Records whose current version the server has not accepted, oldest first. */
   dirty(limit: number): CostRecord[] {
     return this.all()
-      .filter(
-        (r) => !isLocalOnly(r) && this.sent[r.id] !== this.hashes.get(r.id),
-      )
+      .filter((r) => !isLocalOnly(r) && this.sent[r.id] !== this.hash(r.id))
       .sort((a, b) =>
         a.at < b.at
           ? -1
@@ -176,8 +200,8 @@ export class LedgerStore {
   /** How many records dirty() would return, without sorting them. */
   dirtyCount(): number {
     let n = 0;
-    for (const [id, h] of this.hashes)
-      if (this.sent[id] !== h && !isLocalOnly(this.byId.get(id))) n++;
+    for (const [id, r] of this.byId)
+      if (!isLocalOnly(r) && this.sent[id] !== this.hash(id)) n++;
     return n;
   }
 

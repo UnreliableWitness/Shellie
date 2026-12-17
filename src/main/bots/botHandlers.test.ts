@@ -1,5 +1,6 @@
 import { buildKey, buildMark } from '../../shared/botFix';
 import { prKey } from '../../shared/botPr';
+import { mergedMark } from '../../shared/botWiki';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +18,7 @@ import {
   type BotsSettings,
 } from '../../shared/bots';
 import { BOT_REFUSALS } from '../../shared/botView';
+import type { RunInput } from '../brain/runRecorder';
 import type { Connection } from '../../shared/types';
 import { AdoClient } from '../services/AdoClient';
 import { GitClient } from '../services/GitClient';
@@ -24,6 +26,7 @@ import { adoItems, type AdoItems } from '../test-helpers/adoItems';
 import { startAdoServer, type AdoServer } from '../test-helpers/adoServer';
 import { cleanupTempRepos, git, makeRepo } from '../test-helpers/gitRepo';
 import { AzureDevOpsTracker } from '../trackers/AzureDevOpsTracker';
+import { inParts, overlay } from '../test-helpers/trackerParts';
 import {
   createBotHandlers,
   modelCost,
@@ -146,7 +149,10 @@ const deps = (over: Partial<BotHandlerDeps> = {}): BotHandlerDeps => ({
   installId: 'install-me',
   connection: (id) => (id === P ? connection : null),
   tracker: () =>
-    new AzureDevOpsTracker(new AdoClient(server.url, async () => 'pat')),
+    new AzureDevOpsTracker(
+      new AdoClient(server.url, async () => 'pat'),
+      connection.organizationUrl,
+    ),
   brainOf: () =>
     brain ? { id: 'b1', name: 'Fenix', dir: brain, shared: true } : null,
   usage: () => ({ day: '2026-12-05', tokens: 41_200, eur: 0.1 }),
@@ -473,14 +479,17 @@ describe('what the team’s bots did this week', () => {
     let reads = 0;
     const real = deps().tracker(P)!;
     const tracker = () =>
-      Object.assign(Object.create(real) as typeof real, {
-        openPullRequests: async () => [],
-        closedPullRequests: async () => [],
-        markedItems: async () => {
-          reads += 1;
-          return [];
-        },
-      });
+      overlay(
+        real,
+        inParts({
+          open: async () => [],
+          closed: async () => [],
+          markedItems: async () => {
+            reads += 1;
+            return [];
+          },
+        }),
+      );
     let now = NOW;
     const handlers = h({ tracker, now: () => now });
     expect(await handlers['bot:teamWeek'](P)).toEqual({
@@ -735,6 +744,23 @@ describe('the view', () => {
     await expect(h()['bot:get']('gone')).rejects.toThrow(
       'The project is not in Shellie any more',
     );
+  });
+  it('a GitHub project has no bots yet, and the handlers say so', async () => {
+    const gh = {
+      ...connection,
+      id: 'g1',
+      organizationUrl: 'https://github.com/acme',
+      provider: 'github',
+    } as Connection;
+    const handlers = h({ connection: (id) => (id === 'g1' ? gh : null) });
+    for (const call of [
+      () => handlers['bot:get']('g1'),
+      () => handlers['bot:add']('g1'),
+      () => handlers['bot:switchOn']('g1', {}),
+    ])
+      await expect(call()).rejects.toThrow(
+        'Bots for GitHub projects come in a later release.',
+      );
   });
   it('before the scheduler started the view still opens', async () => {
     const v = await h({ bots: () => null })['bot:get'](P);
@@ -993,7 +1019,7 @@ describe('what Azure DevOps knows', () => {
   });
   it('fails when Azure DevOps cannot be asked', async () => {
     await expect(h({ tracker: () => null })['bot:team'](P)).rejects.toThrow(
-      'The Azure DevOps connection is not there',
+      'The connection is not there',
     );
   });
   it('items to try: recent ones, by words, by number', async () => {
@@ -1110,6 +1136,7 @@ describe('the Brain keeper on the screens', () => {
       'scope-guard',
       'ci-fixer',
       'pr-reviewer',
+      'wiki-keeper',
     ]);
     await h()['bot:add'](P, 'keeper');
     expect(page('keeper')).toMatchObject({
@@ -1128,6 +1155,7 @@ describe('the Brain keeper on the screens', () => {
       'scope-guard',
       'ci-fixer',
       'pr-reviewer',
+      'wiki-keeper',
     ]);
     expect(v.bots[0].keeper).toEqual({
       checked: 0,
@@ -1159,7 +1187,13 @@ describe('the Brain keeper on the screens', () => {
       },
     });
     let v = await h()['bot:get'](P);
-    expect(v.addable).toEqual(['triage', 'keeper', 'ci-fixer', 'pr-reviewer']);
+    expect(v.addable).toEqual([
+      'triage',
+      'keeper',
+      'ci-fixer',
+      'pr-reviewer',
+      'wiki-keeper',
+    ]);
     expect(v.bots[0]).toMatchObject({
       creature: 'puffer',
       state: 'needs-tick',
@@ -1213,19 +1247,19 @@ describe('the Brain keeper on the screens', () => {
       createdAt: new Date(NOW).toISOString(),
     });
     const tracker = () =>
-      Object.assign(Object.create(real) as typeof real, {
-        openPullRequests: async () => [
-          pr(9, 'Retry uploads'),
-          pr(10, 'Fix typo'),
-        ],
-        pullRequestVersions: async () => [
-          { id: 1, createdAt: '2026-12-05T08:00:00Z', head: 'a', base: null },
-          { id: 2, createdAt: '2026-12-05T09:00:00Z', head: 'b', base: null },
-        ],
-        prStatuses: async (_p: string, _r: string, id: number) =>
-          // 9: the newest version was read. 10: only an earlier one.
-          [status('checked · Bo’s computer', id === 9 ? 2 : 1)],
-      });
+      overlay(
+        real,
+        inParts({
+          open: async () => [pr(9, 'Retry uploads'), pr(10, 'Fix typo')],
+          versions: async () => [
+            { id: 1, createdAt: '2026-12-05T08:00:00Z', head: 'a', base: null },
+            { id: 2, createdAt: '2026-12-05T09:00:00Z', head: 'b', base: null },
+          ],
+          prStatuses: async (_p: string, _r: string, id: number) =>
+            // 9: the newest version was read. 10: only an earlier one.
+            [status('checked · Bo’s computer', id === 9 ? 2 : 1)],
+        }),
+      );
     const items = h({ tracker })['bot:items'];
     expect(await items(P, '', 'pr-reviewer')).toEqual([
       expect.objectContaining({
@@ -1251,6 +1285,78 @@ describe('the Brain keeper on the screens', () => {
     expect(store.skippedItems(P, 3_600_000)).toEqual([]);
   });
 
+  it('a bot that keeps the wiki is tried on merged pull requests, and Try again takes its mark off', async () => {
+    set({ enabled: true });
+    await h()['bot:add'](P, 'wiki-keeper');
+    expect(page('wiki-keeper')).toMatchObject({
+      ok: true,
+      bot: {
+        blocks: {
+          starts: 'merged-pull-request',
+          reads: ['pull-requests', 'wiki', 'repos', 'brain'],
+          writes: ['wiki'],
+        },
+      },
+    });
+    const real = deps().tracker(P)!;
+    const merged = (id: number, title: string, commit: string | null) => ({
+      id,
+      repo: 'api',
+      repoId: 'r1',
+      title,
+      description: '',
+      author: 'Anna Peeters',
+      source: 'f',
+      target: 'main',
+      isDraft: false,
+      createdAt: '2026-12-05T08:00:00Z',
+      closedAt: '2026-12-06T08:00:00Z',
+      ...(commit ? { merged: { commit, onto: null } } : {}),
+      url: `https://ado.example/pr/${id}`,
+    });
+    let marks = [mergedMark('wiki-keeper', 8).replace(/^refs\//, '')];
+    const deleted: string[] = [];
+    const all = [
+      merged(8, 'Retry uploads', 'a'.repeat(40)),
+      merged(7, 'Fix typo', 'b'.repeat(40)),
+      // Abandoned: nothing was merged.
+      merged(6, 'Dropped', null),
+    ];
+    const tracker = () =>
+      overlay(
+        real,
+        inParts({
+          closed: async () => all,
+          'pulls.forBot': async (_p: string, id: number) =>
+            all.find((p) => p.id === id) ?? null,
+          refsUnder: async () => marks,
+          deleteRef: async (_p: string, _r: string, name: string) => {
+            deleted.push(name);
+            marks = [];
+            return true;
+          },
+        }),
+      );
+    const items = h({ tracker })['bot:items'];
+    expect(await items(P, '', 'wiki-keeper')).toEqual([
+      expect.objectContaining({
+        id: prKey(8),
+        title: 'Retry uploads',
+        type: 'api',
+        state: 'triaged',
+        changedAt: '2026-12-06T08:00:00Z',
+      }),
+      expect.objectContaining({ id: prKey(7), state: 'new' }),
+    ]);
+    expect((await items(P, 'typo', 'wiki-keeper')).map((i) => i.id)).toEqual([
+      prKey(7),
+    ]);
+    await store.itemFailed(P, prKey(8));
+    await h({ tracker })['bot:retry'](P, prKey(8), 'wiki-keeper');
+    expect(deleted).toEqual([mergedMark('wiki-keeper', 8)]);
+    expect(store.skippedItems(P, 3_600_000)).toEqual([]);
+  });
+
   it('a failed-build bot is tried on failed builds, its fix waits in the view, and the colleague decides', async () => {
     set({ enabled: true });
     await h()['bot:add'](P, 'ci-fixer');
@@ -1270,17 +1376,20 @@ describe('the Brain keeper on the screens', () => {
       url: `https://ado.example/build/${id}`,
     });
     const tracker = () =>
-      Object.assign(Object.create(real) as typeof real, {
-        failedBuilds: async () => [
-          failed(31, 'main'),
-          failed(32, 'feature/x'),
-          // A pull request by someone outside the team: a try may take it, a real run would not.
-          { ...failed(33, 'theirs'), prId: 12, prAuthorId: 'id-of-stranger' },
-        ],
-        refsUnder: async () => [
-          buildMark('ci-fixer', 31).replace(/^refs\//, ''),
-        ],
-      });
+      overlay(
+        real,
+        inParts({
+          failedBuilds: async () => [
+            failed(31, 'main'),
+            failed(32, 'feature/x'),
+            // A pull request by someone outside the team: a try may take it, a real run would not.
+            { ...failed(33, 'theirs'), prId: 12, prAuthorId: 'id-of-stranger' },
+          ],
+          refsUnder: async () => [
+            buildMark('ci-fixer', 31).replace(/^refs\//, ''),
+          ],
+        }),
+      );
     const items = h({
       tracker,
       teamMembers: async () => new Set(['id-of-ada']),
@@ -1399,6 +1508,20 @@ describe('the Brain keeper on the screens', () => {
     expect((await h()['bot:get'](P)).proposals[0].fits).toBe(false);
   });
 
+  it('a connection without a tracker gives no link, and the view still shows', async () => {
+    await note(proposal(), true);
+    for (const tracker of [
+      () => null,
+      () => {
+        throw new Error('GitHub connections are not supported yet');
+      },
+    ]) {
+      const v = await h({ tracker })['bot:get'](P);
+      expect(v.proposals).toMatchObject([{ id: 'p1', itemUrl: null }]);
+      expect(v.questions).toMatchObject([{ id: 'q1', itemUrl: null }]);
+    }
+  });
+
   it('accepting changes the page in the colleague’s name and sends the brain on', async () => {
     await note(proposal());
     expect(await h()['bot:proposal'](P, 'p1', { accept: true })).toBe('ok');
@@ -1442,6 +1565,58 @@ describe('the Brain keeper on the screens', () => {
       accepted: 1,
       declined: 1,
     });
+  });
+
+  it('logs an accepted proposal as a keeper run that changed the brain, a declined one as nothing, once each', async () => {
+    const recorded: RunInput[] = [];
+    const runs = { record: (r: RunInput) => recorded.push(r) };
+    await note(proposal());
+    await note(proposal({ id: 'p2', section: 'Other', itemId: 8, prs: [] }));
+    expect(await h({ runs })['bot:proposal'](P, 'p1', { accept: true })).toBe(
+      'ok',
+    );
+    // Stale, then answered already: no run.
+    expect(await h({ runs })['bot:proposal'](P, 'p2', { accept: true })).toBe(
+      'stale',
+    );
+    expect(await h({ runs })['bot:proposal'](P, 'p1', { accept: false })).toBe(
+      'answered',
+    );
+    expect(await h({ runs })['bot:proposal'](P, 'p2', { accept: false })).toBe(
+      'ok',
+    );
+    expect(recorded).toEqual([
+      {
+        brainId: 'b1',
+        channel: 'keeper',
+        outcome: 'changed',
+        startedAt: new Date(NOW).toISOString(),
+        byHand: true,
+        counts: { accepted: 1 },
+      },
+      expect.objectContaining({
+        brainId: 'b1',
+        channel: 'keeper',
+        outcome: 'nothing',
+        counts: { declined: 1 },
+      }),
+    ]);
+  });
+
+  it('a record that throws does not fail an answer to a proposal', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await note(proposal());
+    const runs = {
+      record: () => {
+        throw new Error('disk full');
+      },
+    };
+    expect(await h({ runs })['bot:proposal'](P, 'p1', { accept: true })).toBe(
+      'ok',
+    );
+    expect(sent).toEqual(['b1']);
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
   });
 
   it('a question is answered or set aside, once', async () => {
@@ -1995,6 +2170,165 @@ describe('asking for a change to a bot', () => {
       ['d2', false],
       ['d1', true],
     ]);
+  });
+});
+
+describe('making a bot by hand', () => {
+  const BLOCKS = {
+    starts: 'closed-work-item' as const,
+    reads: ['work-items' as const, 'brain' as const],
+    writes: ['comment' as const],
+    tags: [],
+    creature: 'crab' as const,
+  };
+  const start = async () => {
+    const a = api();
+    await a.handlers['bot:add'](P);
+    return a;
+  };
+  const making = async (a: ReturnType<typeof api>) =>
+    (await a.handlers['bot:get'](P)).making!;
+
+  it('keeps what the form holds as the draft, with no model and no agent', async () => {
+    const a = await start();
+    await a.handlers['bot:draftEdit'](P, NEW_BOT, {
+      name: 'Closer',
+      job: '',
+      blocks: BLOCKS,
+    });
+    expect(await making(a)).toMatchObject({
+      asId: 'closer',
+      bot: { name: 'Closer', job: '', blocks: BLOCKS },
+      draft: { text: { name: 'Closer' } },
+    });
+    // Unfinished: it is kept, and it cannot join the crew yet.
+    await expect(a.handlers['bot:addMade'](P)).rejects.toThrow(
+      'The job cannot be empty',
+    );
+    await a.handlers['bot:draftEdit'](P, NEW_BOT, {
+      name: 'Closer',
+      job: 'Say what was learned.',
+      blocks: BLOCKS,
+    });
+    await expect(a.handlers['bot:addMade'](P)).resolves.toBe('closer');
+    expect(page('closer')).toMatchObject({
+      ok: true,
+      bot: {
+        id: 'closer',
+        kind: 'custom',
+        job: 'Say what was learned.',
+        shadow: true,
+        blocks: { ...BLOCKS, reads: expect.arrayContaining(BLOCKS.reads) },
+      },
+    });
+  });
+
+  it('typing is one change among the asks: Undo takes all of it back', async () => {
+    const a = await start();
+    for (const name of ['C', 'Cl', 'Closer'])
+      await a.handlers['bot:draftEdit'](P, NEW_BOT, {
+        name,
+        job: '',
+        blocks: BLOCKS,
+      });
+    const draft = (await making(a)).draft!;
+    expect(draft.asks).toHaveLength(1);
+    expect(draft.asks[0]).toMatchObject({
+      ask: 'Edited by hand',
+      hand: true,
+      outcome: 'changed',
+      before: { name: '' },
+      after: { name: 'Closer' },
+    });
+    await a.handlers['bot:askUndo'](P, NEW_BOT);
+    expect(await making(a)).toMatchObject({
+      bot: { name: '' },
+      draft: { text: null },
+    });
+    await a.handlers['bot:askRedo'](P, NEW_BOT);
+    expect((await making(a)).bot.name).toBe('Closer');
+  });
+
+  it('an edit back to the blank bot leaves no draft, and the same text twice changes nothing', async () => {
+    const a = await start();
+    const blank = (await making(a)).bot;
+    await a.handlers['bot:draftEdit'](P, NEW_BOT, {
+      name: 'X',
+      job: '',
+      blocks: blank.blocks,
+    });
+    await a.handlers['bot:draftEdit'](P, NEW_BOT, {
+      name: 'X',
+      job: '',
+      blocks: blank.blocks,
+    });
+    expect((await making(a)).draft!.asks).toHaveLength(1);
+    await a.handlers['bot:draftEdit'](P, NEW_BOT, {
+      name: '',
+      job: '',
+      blocks: blank.blocks,
+    });
+    expect((await making(a)).draft).toMatchObject({ text: null });
+  });
+
+  it('keeps blocks that cannot run yet, and refuses them at the crew’s door', async () => {
+    const a = await start();
+    await a.handlers['bot:draftEdit'](P, NEW_BOT, {
+      name: 'Tagger',
+      job: 'Tag it.',
+      blocks: { ...BLOCKS, writes: ['tags'], tags: [] },
+    });
+    expect((await making(a)).bot.blocks?.writes).toEqual(['tags']);
+    await expect(a.handlers['bot:addMade'](P)).rejects.toThrow(
+      'It writes tags and names none',
+    );
+  });
+
+  it('takes the menu’s values only, and no form for Triage', async () => {
+    const a = await start();
+    await expect(
+      a.handlers['bot:draftEdit'](P, NEW_BOT, {
+        name: 'X',
+        job: '',
+        blocks: { ...BLOCKS, writes: ['merge'] },
+      } as never),
+    ).rejects.toThrow('This cannot be kept as a bot');
+    await expect(
+      a.handlers['bot:draftEdit'](P, NEW_BOT, {
+        name: 'X',
+        job: '',
+        blocks: { ...BLOCKS, writes: ['proposal'] },
+      } as never),
+    ).rejects.toThrow('This cannot be kept as a bot');
+    await expect(
+      a.handlers['bot:draftEdit'](P, 'triage', {
+        name: 'X',
+        job: 'y',
+        blocks: BLOCKS,
+      }),
+    ).rejects.toThrow('What this bot is made of is fixed');
+  });
+
+  it('a custom bot of the crew keeps its face when its form is edited', async () => {
+    const a = await start();
+    await a.handlers['bot:draftEdit'](P, NEW_BOT, {
+      name: 'Closer',
+      job: 'Say what was learned.',
+      blocks: BLOCKS,
+    });
+    await a.handlers['bot:addMade'](P);
+    await a.handlers['bot:draftEdit'](P, 'closer', {
+      name: 'Closer',
+      job: 'Say it briefly.',
+      blocks: { ...BLOCKS, creature: 'jelly' },
+    });
+    const card = (await a.handlers['bot:get'](P)).bots.find(
+      (c) => c.bot.id === 'closer',
+    )!;
+    expect(card.draft?.text).toMatchObject({
+      job: 'Say it briefly.',
+      blocks: { creature: 'crab' },
+    });
   });
 });
 

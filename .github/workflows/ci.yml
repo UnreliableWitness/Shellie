@@ -292,7 +292,11 @@ jobs:
           }
           $assets = @($setup.FullName, $releases) + @($nupkgs | ForEach-Object FullName)
           $title = if ($env:SIGN -eq 'true') { "Shellie $env:TAG" } else { "Shellie $env:TAG (unsigned)" }
-          gh release create $env:TAG @assets --title $title --generate-notes --target $env:GITHUB_SHA
+          # The downloads first, above the generated notes. No bullets: What's new reads bullets as changes.
+          $base = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG"
+          $signed = if ($env:SIGN -eq 'true') { ', signed by Hoebeke, Dries' } else { ', not signed' }
+          $notes = "**Download:** [Shellie for Windows]($base/Shellie-Setup.exe)$signed · [Shellie for macOS (Apple Silicon)]($base/Shellie.dmg)"
+          gh release create $env:TAG @assets --title $title --notes $notes --generate-notes --target $env:GITHUB_SHA
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "tag=$env:TAG" >> $env:GITHUB_OUTPUT
 
@@ -300,7 +304,9 @@ jobs:
     # Adds the signed, notarized Apple Silicon build to the release windows-release just made. It runs
     # after that release and only reads its tag, so a failure here never blocks or changes the Windows
     # release. Without all Apple secrets the build is unsigned and stays a run artifact only.
-    if: needs.windows-release.outputs.tag != ''
+    # always(): on a v* tag pushed by hand release-needed is skipped, and a skipped job further up would
+    # otherwise skip this one too (v1.183.0 came out without the macOS build).
+    if: always() && needs.windows-release.result == 'success' && needs.windows-release.outputs.tag != ''
     needs: windows-release
     concurrency:
       group: macos-release

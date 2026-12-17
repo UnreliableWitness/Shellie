@@ -124,7 +124,7 @@ beforeEach(() => {
       },
     ],
   };
-  state = { version: 1, viewed: {}, comments: [] };
+  state = { version: 1, comments: [] };
 });
 
 function mount(over: FakeHandlers = {}) {
@@ -145,12 +145,6 @@ function installApi(over: FakeHandlers = {}) {
       beforeSize: 1,
       afterSize: 1,
     }),
-    'review:setViewed': (_t, key, hash) => {
-      state = { ...state, viewed: { ...state.viewed } };
-      if (hash) state.viewed[key] = hash;
-      else delete state.viewed[key];
-      return state;
-    },
     ...over,
   });
   return api;
@@ -167,7 +161,8 @@ describe('ChangesTab', () => {
     expect((await screen.findByTestId('after')).textContent).toBe(
       'new src/a.ts',
     );
-    expect(screen.getByText('0 / 3 viewed')).toBeTruthy();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByText(/viewed/)).toBeNull();
   });
 
   it('keeps the diff options in the View menu and shows no comment controls without comments', async () => {
@@ -184,11 +179,7 @@ describe('ChangesTab', () => {
     expect(screen.queryByText(/open comment/)).toBeNull();
     expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Open in / })).toBeNull();
-    expect(
-      screen
-        .getByRole('progressbar', { name: 'Viewed' })
-        .getAttribute('aria-valuemax'),
-    ).toBe('3');
+    expect(screen.queryByRole('progressbar')).toBeNull();
   });
 
   it('shows a new file inline over the full width, and a modified one side by side', async () => {
@@ -213,28 +204,6 @@ describe('ChangesTab', () => {
         .getByRole('menuitemcheckbox', { name: /Side by side/ })
         .getAttribute('aria-checked'),
     ).toBe('true');
-  });
-
-  it('marks a file viewed, and shows it changed since when its hash moves', async () => {
-    const api = mount();
-    fireEvent.click(
-      await screen.findByRole('checkbox', { name: 'Viewed src/a.ts' }),
-    );
-    await screen.findByText('1 / 3 viewed');
-    expect(
-      api.calls.find((c) => c.channel === 'review:setViewed')?.args,
-    ).toEqual(['t1', 'home:src/a.ts', 'h1']);
-    files = {
-      repos: [
-        {
-          ...files.repos[0],
-          files: [file('src/a.ts', 'h9'), ...files.repos[0].files.slice(1)],
-        },
-      ],
-    };
-    act(() => api.emit('review:changed', { taskId: 't1' }));
-    await screen.findByText('Changed since viewed');
-    expect(screen.getByText('0 / 3 viewed')).toBeTruthy();
   });
 
   it('shows another file when clicked, and reloads the open file on a change', async () => {
@@ -1074,8 +1043,8 @@ describe('ChangesTab with several repos', () => {
     waitFor(() => expect(screen.getByTestId('after').textContent).toBe(text));
   const tree = () => screen.getByRole('tree', { name: 'Changed files' });
   const page = () => screen.getByRole('region', { name: 'Changes' });
-  const viewedLabel = () =>
-    screen.getByText(/ viewed/, { selector: '.review-head span' }).textContent;
+  const filterLabel = () =>
+    screen.getByRole('button', { name: /^Repos: / }).getAttribute('aria-label');
 
   beforeEach(() => {
     files = {
@@ -1108,19 +1077,11 @@ describe('ChangesTab with several repos', () => {
     const web = within(tree()).getByRole('group', { name: 'web' });
     expect(within(web).getByText('2 files')).toBeTruthy();
     expect(within(web).getByText('● 2 uncommitted')).toBeTruthy();
-    expect(within(web).getByLabelText('0 of 2 viewed in web')).toBeTruthy();
     expect(web.querySelector('.repo-mark')?.getAttribute('data-color')).toBe(
       '1',
     );
     const shared = within(tree()).getByRole('group', { name: 'shared' });
     expect(within(shared).getByText('No changes · not in Finish')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Repos: all' }));
-    // A repo without changes has no count: not 0, not "all viewed".
-    expect(
-      within(screen.getByRole('menu', { name: 'Repos' }))
-        .getByRole('menuitemradio', { name: 'shared' })
-        .querySelector('.review-repo-count')?.textContent,
-    ).toBe('');
     expect(shared.querySelector('.repo-mark')?.getAttribute('data-color')).toBe(
       '3',
     );
@@ -1136,24 +1097,18 @@ describe('ChangesTab with several repos', () => {
     expect(within(shared).getByText('No changes')).toBeTruthy();
   });
 
-  it('folds a repo by hand, and folds it by itself once every file is viewed', async () => {
+  it('folds a repo by hand only', async () => {
     mountMulti();
     await after('new web1.ts');
     fireEvent.click(within(tree()).getByRole('treeitem', { name: 'api' }));
     expect(within(tree()).queryByText('api1.cs')).toBeNull();
-    fireEvent.click(within(tree()).getByRole('treeitem', { name: 'api' }));
-    expect(within(tree()).getByText('api1.cs')).toBeTruthy();
-
-    fireEvent.click(screen.getByLabelText('Viewed web1.ts'));
-    fireEvent.click(screen.getByLabelText('Viewed web2.ts'));
-    await waitFor(() =>
-      expect(within(tree()).queryByText('web2.ts')).toBeNull(),
-    );
     expect(
       within(tree())
-        .getByRole('treeitem', { name: 'web' })
+        .getByRole('treeitem', { name: 'api' })
         .getAttribute('aria-expanded'),
     ).toBe('false');
+    fireEvent.click(within(tree()).getByRole('treeitem', { name: 'api' }));
+    expect(within(tree()).getByText('api1.cs')).toBeTruthy();
   });
 
   it('opens a folded repo when j walks into it', async () => {
@@ -1167,38 +1122,34 @@ describe('ChangesTab with several repos', () => {
     expect(within(tree()).getByText('api1.cs')).toBeTruthy();
   });
 
-  it('narrows the tree, j and the counter to one repo with a chip or a key', async () => {
+  it('narrows the tree and j to one repo with a chip or a key', async () => {
     mountMulti();
     await after('new web1.ts');
-    expect(viewedLabel()).toBe('0 / 3 viewed');
+    expect(filterLabel()).toBe('Repos: all');
     fireEvent.click(screen.getByRole('button', { name: 'Repos: all' }));
     fireEvent.click(screen.getByRole('menuitemradio', { name: /^api/ }));
     expect(screen.getByRole('button', { name: 'Repos: api' })).toBeTruthy();
     await after('new api1.cs');
     expect(within(tree()).queryByText('web1.ts')).toBeNull();
-    expect(viewedLabel()).toBe('0 / 1 viewed in api');
+    expect(filterLabel()).toBe('Repos: api');
     fireEvent.keyDown(page(), { key: 'j' });
     await after('new api1.cs');
 
     fireEvent.keyDown(page(), { key: '0' });
-    await waitFor(() => expect(viewedLabel()).toBe('0 / 3 viewed'));
+    await waitFor(() => expect(filterLabel()).toBe('Repos: all'));
     expect(screen.getByTestId('after').textContent).toBe('new api1.cs');
     fireEvent.keyDown(page(), { key: '1' });
     await after('new web1.ts');
-    expect(viewedLabel()).toBe('0 / 2 viewed in web');
+    expect(filterLabel()).toBe('Repos: web');
   });
 
-  it('opens the first file not viewed yet of the repo it narrows to', async () => {
-    state = {
-      ...state,
-      viewed: { 'home:web1.ts': 'h-home-web1.ts' },
-    };
+  it('opens the first file of the repo it narrows to', async () => {
     mountMulti();
     await after('new web1.ts');
     fireEvent.keyDown(page(), { key: '2' });
     await after('new api1.cs');
     fireEvent.keyDown(page(), { key: '1' });
-    await after('new web2.ts');
+    await after('new web1.ts');
   });
 
   it('ignores the digit keys while typing a comment', async () => {
@@ -1207,7 +1158,7 @@ describe('ChangesTab with several repos', () => {
     fireEvent.click(screen.getByRole('button', { name: 'add on line 2' }));
     const box = await screen.findByRole('textbox');
     fireEvent.keyDown(box, { key: '2' });
-    expect(viewedLabel()).toBe('0 / 3 viewed');
+    expect(filterLabel()).toBe('Repos: all');
   });
 
   it('shows the repo in the breadcrumb and narrows to it on a click', async () => {
@@ -1218,7 +1169,7 @@ describe('ChangesTab with several repos', () => {
       'web › web1.ts',
     );
     fireEvent.click(crumb);
-    await waitFor(() => expect(viewedLabel()).toBe('0 / 2 viewed in web'));
+    await waitFor(() => expect(filterLabel()).toBe('Repos: web'));
   });
 
   it('narrows to the repo of a picked commit and locks the other chips', async () => {
@@ -1239,7 +1190,7 @@ describe('ChangesTab with several repos', () => {
     expect(item(/^web/).getAttribute('aria-checked')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: 'All changes' }));
     await waitFor(() => expect(item(/^api/).disabled).toBe(false));
-    expect(viewedLabel()).toBe('0 / 2 viewed in web');
+    expect(filterLabel()).toBe('Repos: web');
   });
 
   it("narrows to a comment's repo when it is opened from the list", async () => {
@@ -1250,18 +1201,18 @@ describe('ChangesTab with several repos', () => {
     mountMulti();
     await after('new web1.ts');
     fireEvent.keyDown(page(), { key: '1' });
-    await waitFor(() => expect(viewedLabel()).toBe('0 / 2 viewed in web'));
+    await waitFor(() => expect(filterLabel()).toBe('Repos: web'));
     fireEvent.click(screen.getByRole('tab', { name: 'Comments (1)' }));
     fireEvent.click(screen.getByRole('listitem'));
     await after('new api1.cs');
-    expect(viewedLabel()).toBe('0 / 1 viewed in api');
+    expect(filterLabel()).toBe('Repos: api');
   });
 
   it('falls back to all repos when the filtered repo leaves the task', async () => {
     mountMulti();
     await after('new web1.ts');
     fireEvent.keyDown(page(), { key: '2' });
-    await waitFor(() => expect(viewedLabel()).toBe('0 / 1 viewed in api'));
+    await waitFor(() => expect(filterLabel()).toBe('Repos: api'));
     cleanup();
     files = { repos: [files.repos[0], files.repos[2]] };
     installApi();
@@ -1278,7 +1229,7 @@ describe('ChangesTab with several repos', () => {
         }
       />,
     );
-    await waitFor(() => expect(viewedLabel()).toBe('0 / 2 viewed'));
+    await waitFor(() => expect(filterLabel()).toBe('Repos: all'));
   });
 
   it('shows no chips, headers or colors for a single-repo task', async () => {

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { brainReading, NO_BRAIN_FILES, type BrainFiles } from '../brainFolder';
 import { KEEPER_LIMITS } from './report';
 
 /**
@@ -13,6 +14,8 @@ export function keeperPrompt(o: {
   repos: string[];
   /** The pull requests laid in `prs/`. */
   prs: number[];
+  /** What of the brain is there beyond `index.md` and `wiki/`. */
+  brain?: BrainFiles;
 }): string {
   const code =
     o.repos.length > 0
@@ -34,7 +37,7 @@ You are in a folder made for this one work item:
 
 - \`item.md\`: the closed work item, with its comments.
 ${prs}
-- \`brain/index.md\` and \`brain/wiki/\`: what the team knows and decided. Start at the index.
+${brainReading('brain/', o.brain ?? NO_BRAIN_FILES)}
 ${code}
 - \`items.md\`: the project's recent work items, one line each.
 

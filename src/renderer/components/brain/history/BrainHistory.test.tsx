@@ -40,4 +40,35 @@ describe('BrainHistory', () => {
     await userEvent.click(buttons[0]);
     expect(onTakeBack).toHaveBeenCalledWith('tidy1');
   });
+
+  it('shows what an Azure read changed in plain words under its entry', () => {
+    render(
+      <BrainHistory
+        entries={[
+          entry({
+            id: 'az1',
+            kind: 'azure',
+            subject: null,
+            lines: [
+              'dev: sign-in turned off on ca-orders-api',
+              'dev: 1 new resource',
+            ],
+          }),
+        ]}
+        failed={false}
+        onRetry={() => undefined}
+        fresh={new Set()}
+        titles={new Map()}
+        shared={false}
+        onOpenPage={() => undefined}
+      />,
+    );
+    const list = screen.getByRole('list', { name: 'What the read changed' });
+    expect(
+      Array.from(list.querySelectorAll('li')).map((li) => li.textContent),
+    ).toEqual([
+      'dev: sign-in turned off on ca-orders-api',
+      'dev: 1 new resource',
+    ]);
+  });
 });

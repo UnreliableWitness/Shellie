@@ -59,7 +59,7 @@ export interface Platform {
    * `node22`: the Node check's version is 22 or later (Copilot's npm way needs it). Empty when none can run.
    */
   installWays(
-    check: 'git' | 'node' | AgentId,
+    check: 'git' | 'node' | 'az' | AgentId,
     has: {
       winget: boolean;
       brew: boolean;

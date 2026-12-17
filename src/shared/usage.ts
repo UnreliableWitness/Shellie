@@ -100,7 +100,7 @@ const OnboardingSchema = z.object({
 export const AppSettingsSchema = z.object({
   version: z.literal(1),
   receiverPort: z.number().int().min(1024).max(65535),
-  /** Legacy: moved to the connection (`Connection.writeTimeToAdo`); read once by the boot migration, then absent. */
+  /** Legacy: the time write-back to Azure DevOps is gone; the boot migration only removes this from the settings file. */
   writeTimeToAdo: z.boolean().optional(),
   /** Minutes without input before a terminal stops counting as active. */
   idleMinutes: z.number().int().min(1).max(60).default(5),

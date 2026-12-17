@@ -89,8 +89,6 @@ describe('TimePanel', () => {
           wallClockSeconds: 20000,
           agentSeconds: time.agentSeconds,
           bookedAt: '2026-10-16T10:00:00Z',
-          writtenHours: 0,
-          syncError: null,
         },
       }),
     });

@@ -4,24 +4,15 @@ import {
   type PulseSnapshot,
 } from '../../shared/pulse';
 import type { PullRequestRef } from '../../shared/types';
-import { AdoError, type AdoClient } from '../services/AdoClient';
+import { TrackerError } from '../trackers/TrackerError';
 import { JsonFileStore } from '../usage/JsonFileStore';
-import { pickPr, toPrPulse } from './prPulse';
+import type { PullsPart } from '../trackers/Tracker';
 
 type PulseTarget = {
   connectionId: string;
   project: string;
   repo: string;
 };
-export type PulseClient = Pick<
-  AdoClient,
-  | 'me'
-  | 'repositoryId'
-  | 'pullRequestsForBranch'
-  | 'policyEvaluations'
-  | 'pullRequestStatuses'
-  | 'pullRequestThreads'
->;
 type PulseError = 'auth' | 'network' | 'not-found';
 export type PulseDeps = {
   file: string;
@@ -36,7 +27,8 @@ export type PulseDeps = {
   }[];
   /** Where the repo's PRs go; asked once per repo per refresh. */
   target: (repoId: string) => Promise<PulseTarget | null>;
-  client: (connectionId: string) => PulseClient;
+  /** The pulls part of a connection's tracker. */
+  pulls: (connectionId: string) => Pick<PullsPart, 'pulse'>;
   /** Saves a found PR on the workspace when it differs from `stored`. */
   link: (
     taskId: string,
@@ -73,7 +65,7 @@ function essence(s: PulseSnapshot): string {
 }
 
 function kindOf(e: unknown): PulseError {
-  if (e instanceof AdoError) {
+  if (e instanceof TrackerError) {
     if (e.kind === 'unauthorized') return 'auth';
     if (e.kind === 'not-found') return 'not-found';
   }
@@ -86,7 +78,6 @@ export class TaskPulseService {
   private loaded: Promise<unknown> | null = null;
   private running: Promise<PulseSnapshot> | null = null;
   private last: number | null = null;
-  private readonly repoIds = new Map<string, Promise<string>>();
 
   constructor(private readonly d: PulseDeps) {
     this.store = new JsonFileStore<PulseSnapshot>(
@@ -121,28 +112,12 @@ export class TaskPulseService {
     return this.d.now?.() ?? new Date();
   }
 
-  private repositoryId(
-    connectionId: string,
-    client: PulseClient,
-    t: PulseTarget,
-  ): Promise<string> {
-    const key = JSON.stringify([connectionId, t.project, t.repo]);
-    let p = this.repoIds.get(key);
-    if (!p) {
-      p = client.repositoryId(t.project, t.repo);
-      this.repoIds.set(key, p);
-      p.catch(() => this.repoIds.delete(key));
-    }
-    return p;
-  }
-
   private async build(): Promise<PulseSnapshot> {
     await this.load();
     const started = Date.now();
     const prev = this.store.value;
     const list = this.d.workspaces();
     const errors: PulseError[] = [];
-    const meOf = new Map<string, Promise<string>>();
     const targetOf = new Map<string, Promise<PulseTarget | null>>();
     const tasks: Record<string, PrPulse[]> = {};
     let auth = false;
@@ -160,78 +135,39 @@ export class TaskPulseService {
         }
         const t = await target;
         if (!t) return null;
-        const client = this.d.client(t.connectionId);
-        let me = meOf.get(t.connectionId);
-        if (!me) {
-          me = client.me();
-          me.catch(() => undefined);
-          meOf.set(t.connectionId, me);
-        }
-        const repositoryId = await this.repositoryId(t.connectionId, client, t);
-        const found = pickPr(
-          await client.pullRequestsForBranch(t.project, repositoryId, w.branch),
+        const { pull, pulse } = await this.d.pulls(t.connectionId).pulse(
+          { place: t.project, name: t.repo },
+          w.branch,
           w.openedAt,
+          // Read before the lookups, so checkedAt can be a few milliseconds earlier than the answers.
+          this.now(),
         );
-        let evaluations: Awaited<ReturnType<PulseClient['policyEvaluations']>> =
-          [];
-        let statuses: Awaited<ReturnType<PulseClient['pullRequestStatuses']>> =
-          [];
-        let threads: Awaited<ReturnType<PulseClient['pullRequestThreads']>> =
-          [];
-        if (found) {
-          // The task list reads CI, review and comments only for active PRs.
-          if (found.status === 'active') {
-            [evaluations, statuses, threads] = await Promise.all([
-              client.policyEvaluations(
-                t.project,
-                found.projectId,
-                found.pullRequestId,
-              ),
-              client.pullRequestStatuses(
-                t.project,
-                repositoryId,
-                found.pullRequestId,
-              ),
-              client.pullRequestThreads(
-                t.project,
-                repositoryId,
-                found.pullRequestId,
-              ),
-            ]);
-          }
-          const s = w.stored;
-          if (
-            !s ||
-            s.id !== found.pullRequestId ||
-            s.status !== found.status ||
-            s.isDraft !== found.isDraft ||
-            s.url !== found.webUrl
-          ) {
-            const ref: PullRequestRef = {
-              id: found.pullRequestId,
-              url: found.webUrl,
-              repositoryId,
-              project: t.project,
-              repo: t.repo,
-              status: found.status,
-              isDraft: found.isDraft,
-            };
-            await this.d
-              .link(w.taskId, w.workspaceId, ref)
-              .catch((e: unknown) =>
-                console.error('[pulse] could not link the PR', e),
-              );
-          }
+        // A failed pulse (who is signed in included) throws before this, so the link waits for the next refresh.
+        const s = w.stored;
+        if (
+          pull &&
+          (!s ||
+            s.id !== pull.id ||
+            s.status !== pull.status ||
+            s.isDraft !== pull.isDraft ||
+            s.url !== pull.url)
+        ) {
+          const ref: PullRequestRef = {
+            id: pull.id,
+            url: pull.url,
+            repositoryId: pull.repositoryId,
+            project: t.project,
+            repo: t.repo,
+            status: pull.status,
+            isDraft: pull.isDraft,
+          };
+          await this.d
+            .link(w.taskId, w.workspaceId, ref)
+            .catch((e: unknown) =>
+              console.error('[pulse] could not link the PR', e),
+            );
         }
-        return toPrPulse({
-          workspaceId: w.workspaceId,
-          pr: found,
-          evaluations,
-          statuses,
-          threads,
-          me: await me,
-          now: this.now(),
-        });
+        return { workspaceId: w.workspaceId, ...pulse };
       } catch (e) {
         const kind = kindOf(e);
         errors.push(kind);

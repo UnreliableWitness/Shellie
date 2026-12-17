@@ -57,7 +57,6 @@ const conn: Connection = {
     assignToMe: true,
     stateOverrides: {},
   },
-  writeTimeToAdo: false,
 };
 
 const found = (claude: boolean, opencode: boolean) => ({
@@ -104,7 +103,7 @@ describe('Get started page', () => {
     installFakeApi({ 'agents:detect': () => detected });
     render(<Shell />);
     expect(
-      within(card('Connect Azure DevOps')).getByRole('button', {
+      within(card('Connect your project')).getByRole('button', {
         name: 'Connect',
       }),
     ).toHaveClass('btn-primary');
@@ -179,7 +178,7 @@ describe('Get started page', () => {
     installFakeApi();
     render(<Shell />);
     await userEvent.click(
-      within(card('Connect Azure DevOps')).getByRole('button', {
+      within(card('Connect your project')).getByRole('button', {
         name: 'Connect',
       }),
     );
@@ -214,14 +213,14 @@ describe('Get started texts', () => {
     ).toBeTruthy();
     for (const title of [
       'This computer',
-      'Connect Azure DevOps',
+      'Connect your project',
       'Add a repository',
       BRAIN,
     ])
       expect(card(title)).toBeTruthy();
     expect(
-      within(card('Connect Azure DevOps')).getByText(
-        'Shellie reads your sprint, moves the work item when a task starts and opens draft pull requests. GitHub later.',
+      within(card('Connect your project')).getByText(
+        'Shellie reads your sprint or board, moves the work item when a task starts and opens draft pull requests, on Azure DevOps or GitHub.',
       ),
     ).toBeTruthy();
     // No connection yet: the brain has no project to build on, so its button connects one.

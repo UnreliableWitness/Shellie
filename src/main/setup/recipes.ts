@@ -6,8 +6,9 @@ import {
   type SetupReport,
   type SetupWay,
 } from '../../shared/setup';
+import { AZ_INSTALL_URL } from '../../shared/brainAzure';
 import type { Platform } from '../platform/Platform';
-import { signInWay } from '../platform/setupWays';
+import { azSignInWay, signInWay } from '../platform/setupWays';
 
 export type Installers = {
   winget: boolean;
@@ -18,9 +19,10 @@ export type Installers = {
 };
 
 /** The vendors' own pages, for when no way can run here (read 2026-12-12). */
-export const MANUAL_URLS: Record<'git' | 'node' | AgentId, string> = {
+export const MANUAL_URLS: Record<'git' | 'node' | 'az' | AgentId, string> = {
   git: 'https://git-scm.com/downloads',
   node: 'https://nodejs.org/en/download',
+  az: AZ_INSTALL_URL,
   claude: 'https://code.claude.com/docs/en/setup',
   opencode: 'https://opencode.ai/docs/',
   copilot:
@@ -38,7 +40,7 @@ function fixFor(
     ways: SetupWay[] = [],
     manualUrl: string | null = null,
   ): SetupFix => ({ checkId: id, kind, ways, manualUrl });
-  const install = (check: 'git' | 'node' | AgentId) =>
+  const install = (check: 'git' | 'node' | 'az' | AgentId) =>
     fix('install', platform.installWays(check, has), MANUAL_URLS[check]);
   if (isAgentKind(id)) {
     const signIn = signInWay(id);
@@ -51,6 +53,10 @@ function fixFor(
   if (!isProblem(c.state)) return null;
   if (id === 'git-identity') return fix('identity');
   if (id.startsWith('ado:')) return fix('token');
+  if (id === 'az')
+    return c.state === 'signed-out'
+      ? fix('sign-in', [azSignInWay])
+      : install(id);
   if (id === 'git' || id === 'node')
     return c.state === 'signed-out' ? fix('sign-in') : install(id);
   return null;

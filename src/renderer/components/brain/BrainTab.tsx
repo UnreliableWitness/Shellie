@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { picturesReady, type BrainView } from '../../../shared/brain';
 import { ASK_SUGGESTIONS } from '../../../shared/brainAsk';
+import {
+  brainUseWords,
+  useTokens,
+  type BrainUse,
+} from '../../../shared/brainUse';
 import type { TerminalDef } from '../../../shared/types';
 import { api } from '../../api';
 import { useBrainChanged } from '../../hooks/useBrains';
@@ -15,6 +20,7 @@ import { openBrainTerminal, trackBrain } from './brainActions';
 import { BrainPage } from './BrainPage';
 import { BrainSearch } from './BrainSearch';
 import { useBrainPages } from './BrainWiki';
+import { HelpTip } from '../ui/HelpTip';
 import { PageCard, PageSections } from './PageCards';
 import { AddedNotes, PendingFiles } from './PendingFiles';
 import { useBrainDrop } from './useBrainDrop';
@@ -78,6 +84,21 @@ export function BrainTab({
   }, [brain.id, taskId]);
   useEffect(loadRelevant, [loadRelevant]);
   useBrainChanged(brain.id, loadRelevant);
+  // How much the task's agent used the brain so far; read when the tab opens, not kept up to date while it shows.
+  const [use, setUse] = useState<BrainUse | null>(null);
+  useEffect(() => {
+    let gone = false;
+    api()
+      .invoke('brain:taskUse', brain.id, taskId)
+      .then(
+        (u) => !gone && setUse(u),
+        () => undefined,
+      );
+    return () => {
+      gone = true;
+    };
+  }, [brain.id, taskId]);
+  const used = use && brainUseWords(use);
   const open = useCallback(
     (path: string, anchor?: string) => nav.open(path, anchor),
     [nav],
@@ -326,6 +347,33 @@ export function BrainTab({
               </div>
             </div>
           </section>
+
+          {use && use.sessions > 0 && (
+            <p className="brain-guide-foot brain-guide-use muted small">
+              {used
+                ? `So far this task's agent ${used}, about ${useTokens(use).toLocaleString('en-US')} tokens into its conversation.`
+                : "This task's agent has not used the brain yet."}{' '}
+              <HelpTip label="what this counts">
+                <p>
+                  Counted from this task's Claude Code sessions when you open
+                  this tab: the brain files the agent read itself, the searches
+                  it ran in the brain's folder and the questions it handed to
+                  the brain agent, a helper that reads the brain and gives back
+                  a short answer.
+                </p>
+                <p>
+                  The tokens are what came back into the task's conversation
+                  from all of that, at four characters a token. What the brain
+                  agent read to answer is not in it: that stays out of the
+                  task's conversation, which is the point of asking it.
+                </p>
+                <p>
+                  Not counted: OpenCode and Copilot sessions, and what you asked
+                  on this tab yourself.
+                </p>
+              </HelpTip>
+            </p>
+          )}
 
           <p className="brain-guide-foot muted small">
             Prefer to work with the brain's agent yourself?{' '}
