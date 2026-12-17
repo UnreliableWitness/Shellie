@@ -85,6 +85,8 @@ function setup(
     dreamsDir?: string;
     /** The bots folder and its runs, as main passes them. */
     bots?: Parameters<typeof attributionContext>[6];
+    /** What a pass waits for before it reads the context, as main passes it. */
+    contextReady?: () => Promise<unknown>;
   } = {},
 ) {
   const state = {
@@ -141,6 +143,7 @@ function setup(
     developer: () => state.developer,
     ...(o.versioned ? { billableVersion: () => state.billableVersion } : {}),
     version: '9.9.0',
+    ...(o.contextReady ? { contextReady: o.contextReady } : {}),
     toUsage,
     changed,
     telemetry,
@@ -169,6 +172,24 @@ describe('LedgerService', () => {
   afterEach(() => {
     botCostSending.on = true;
   });
+  it('waits for what the context needs read first before it attributes a record', async () => {
+    let release!: () => void;
+    const read = new Promise<void>((r) => {
+      release = r;
+    });
+    const s = setup({
+      claude: [[rec({ id: 'cc:1' })]],
+      contextReady: () => read,
+    });
+    const pass = s.svc.pass();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(s.claudeRead).not.toHaveBeenCalled();
+    expect(s.store.get('cc:1')).toBeUndefined();
+    release();
+    await pass;
+    expect(s.store.get('cc:1')).toBeDefined();
+  });
+
   it('never sends a dream record: the setup test call and a dream under a symlinked user data folder', async () => {
     const real = path.join(await fs.realpath(dir), 'real');
     await fs.mkdir(path.join(real, 'dreams'), { recursive: true });

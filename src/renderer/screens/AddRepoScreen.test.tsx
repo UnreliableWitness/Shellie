@@ -332,10 +332,17 @@ describe('AddRepoScreen', () => {
       );
     });
 
-    it('with none: not linked, says what to do, and is added without a project', async () => {
-      useStore.setState({ connections: [] });
-      open('settings');
+    it('with none, opened from an Azure DevOps project: linked to that project (Azure Boards, code on GitHub)', async () => {
       useStore.setState({
+        connections: [
+          {
+            id: 'c1',
+            name: 'org',
+            organizationUrl: 'https://dev.azure.com/org',
+            project: 'Shellie',
+            provider: 'azure-devops',
+          } as Connection,
+        ],
         screen: {
           kind: 'add-repo',
           from: 'settings',
@@ -343,6 +350,23 @@ describe('AddRepoScreen', () => {
           connectionId: 'c1',
         },
       });
+      const { calls } = installFakeApi({
+        'repos:inspect': () => ghInspection(null),
+        'repos:add': () => ({}) as never,
+      });
+      render(<AddRepoScreen folder="/src/webshop" />);
+      expect(await screen.findByText('Linked to project Shellie')).toBeTruthy();
+      expect(screen.queryByText(/^Not linked/)).toBeNull();
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Add repository' }),
+      );
+      await waitFor(() =>
+        expect(addCall(calls)?.args[1]).toMatchObject({ connectionId: 'c1' }),
+      );
+    });
+
+    it('with none and no project it was opened from: not linked, says what to do', async () => {
+      useStore.setState({ connections: [] });
       const { calls } = installFakeApi({
         'repos:inspect': () => ghInspection(null),
         'repos:add': () => ({}) as never,

@@ -45,11 +45,27 @@ const githubCandidates = (
       )
     : [];
 
+/**
+ * The project a GitHub remote is added to: its owner's GitHub project, the one chosen when there are several, else
+ * the project Add repo was opened from (Azure Boards with the code on GitHub), else none.
+ */
+function githubLink(
+  found: RepoInspection,
+  connections: Connection[],
+  chosen: string | null,
+  opener: string | undefined,
+): string | null {
+  if (found.remote?.connectionId) return found.remote.connectionId;
+  if (githubCandidates(found, connections).length > 1) return chosen;
+  return opener ?? null;
+}
+
 /** What the Remote row says about the project the repository is linked to. */
 function remoteNote(
   found: RepoInspection,
   connections: Connection[],
   pick: { value: string | null; onChange: (id: string) => void },
+  opener: string | undefined,
 ): { note?: React.ReactNode; linked?: boolean } {
   const remote = found.remote;
   if (!remote) return { note: 'tasks work without a tracker' };
@@ -58,13 +74,13 @@ function remoteNote(
       ? { note: `Linked to project ${remote.project ?? ''}`, linked: true }
       : { note: 'Not linked: add a connection for this organization' };
   if (remote.provider !== 'github') return {};
-  if (remote.connectionId) {
-    const project = connections.find(
-      (c) => c.id === remote.connectionId,
-    )?.project;
+  const candidates = githubCandidates(found, connections);
+  const linkedTo =
+    candidates.length > 1 ? null : githubLink(found, connections, null, opener);
+  if (linkedTo) {
+    const project = connections.find((c) => c.id === linkedTo)?.project;
     return { note: `Linked to project ${project ?? ''}`, linked: true };
   }
-  const candidates = githubCandidates(found, connections);
   if (candidates.length > 1)
     return {
       note: (
@@ -246,13 +262,9 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
         api().invoke('repos:add', found.folder, {
           ...(hasProposal && write ? { writeConfig: text } : {}),
           baseBranch: found.baseBranch,
-          // A GitHub remote links only to a GitHub project of its owner.
           connectionId:
             found.remote?.provider === 'github'
-              ? (found.remote.connectionId ??
-                (githubCandidates(found, connections).length > 1
-                  ? linkTo
-                  : null))
+              ? githubLink(found, connections, linkTo, opener)
               : (found.remote?.connectionId ?? opener ?? null),
         }),
       notify,
@@ -319,10 +331,12 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
             {found && (
               <Facts
                 found={found}
-                remote={remoteNote(found, connections, {
-                  value: linkTo,
-                  onChange: setLinkTo,
-                })}
+                remote={remoteNote(
+                  found,
+                  connections,
+                  { value: linkTo, onChange: setLinkTo },
+                  opener,
+                )}
               />
             )}
             {found && (found.secretsFound ?? 0) > 0 && (

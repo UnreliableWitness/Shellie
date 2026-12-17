@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Connection, WorkItemSummary } from '../../shared/types';
@@ -259,6 +259,29 @@ describe('WorkItemPicker for a GitHub project', () => {
       expect(
         calls.filter((c) => c.channel === 'workItems:search').at(-1)?.args,
       ).toEqual(['g1', { scope: 'mine', text: '' }]),
+    );
+  });
+
+  it('turns to open issues when the connection is known to be GitHub only after it opened', async () => {
+    useStore.setState({ connections: [] });
+    const { calls } = installFakeApi({
+      'workItems:currentIteration': () => ({ path: 'p', name: 'S' }),
+      'workItems:search': () => [],
+    });
+    render(
+      <WorkItemPicker connectionId="g1" selectedId={null} onPick={() => {}} />,
+    );
+    await waitFor(() =>
+      expect(calls.some((c) => c.channel === 'workItems:search')).toBe(true),
+    );
+    act(() => useStore.setState({ connections: [gh] }));
+    expect(
+      await screen.findByRole('button', { name: 'Open issues' }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() =>
+      expect(
+        calls.filter((c) => c.channel === 'workItems:search').at(-1)?.args,
+      ).toEqual(['g1', { scope: 'open', text: '' }]),
     );
   });
 

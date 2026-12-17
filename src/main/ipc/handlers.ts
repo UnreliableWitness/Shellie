@@ -98,7 +98,7 @@ import type {
   WorkspaceCheck,
 } from '../../shared/types';
 import { EnvironmentSchema } from '../../shared/types';
-import { effectiveStartSettings, startOf } from '../../shared/startSettings';
+import { appliedStartSettings, startOf } from '../../shared/startSettings';
 import {
   buildSetupSummary,
   setupAgents,
@@ -335,6 +335,10 @@ import {
 import { throttleByKey } from './throttleByKey';
 
 export type Services = {
+  /** The repositories of a GitHub project with their names on GitHub; main shares its one reader (absent in tests). */
+  githubReposOf?: (
+    connectionId: string,
+  ) => Promise<{ repoId: string; name: string }[]>;
   /** The `dream:*` handlers and what `tasks:create` asks about a task from a dream (main); absent in most tests. */
   dreams?: DreamApi;
   /** The `bot:*` channels; absent in tests that do not care: every call fails. */
@@ -731,11 +735,13 @@ export function createHandlers(s: Services): Handlers {
   const tel = s.telemetry ?? NoopTelemetry;
   const dreams = s.dreams ?? noDreams();
   /** The repositories of a GitHub project with their names on GitHub, read from their remotes. */
-  const githubReposOf = createGithubReposOf({
-    repos: () => s.repos.list(),
-    connection: (id) => s.connections.find(id) ?? undefined,
-    remoteUrl: (p) => s.git.remoteUrl(p, 'origin'),
-  });
+  const githubReposOf =
+    s.githubReposOf ??
+    createGithubReposOf({
+      repos: () => s.repos.list(),
+      connection: (id) => s.connections.find(id) ?? undefined,
+      remoteUrl: (p) => s.git.remoteUrl(p, 'origin'),
+    });
   let agentsCache: AgentsDetected | null = null;
   /** The `opencode models` list, shared while it runs; dropped again when it gave none, so the next call retries. */
   let opencodeModelsRun: Promise<string[] | null> | null = null;
@@ -1520,7 +1526,7 @@ export function createHandlers(s: Services): Handlers {
 
   /** The start settings for a task's work item: its repo's own, else those of the project the work item is in. */
   const startSettingsFor = (task: Task, repo: Repo) =>
-    effectiveStartSettings(
+    appliedStartSettings(
       repo,
       s.connections.find(taskConnectionId(task, [repo])),
     );

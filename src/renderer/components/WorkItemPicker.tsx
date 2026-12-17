@@ -44,9 +44,22 @@ export function WorkItemPicker({
   const [loading, setLoading] = useState(false);
   const [noSprintHint, setNoSprintHint] = useState(false);
   const seq = useRef(0);
+  /** The person picked a scope: the provider no longer sets it. */
+  const scopeChosen = useRef(false);
+  const choose = (next: 'sprint' | 'mine' | 'open') => {
+    scopeChosen.current = true;
+    setScope(next);
+  };
 
   useEffect(() => {
-    if (github) return;
+    // The connections may load after the picker opened: the provider sets the scope until the person picks one.
+    if (github) {
+      setSprint(null);
+      setNoSprintHint(false);
+      if (!scopeChosen.current) setScope('open');
+      return;
+    }
+    if (!scopeChosen.current) setScope((s) => (s === 'open' ? 'sprint' : s));
     let live = true;
     setSprint(undefined);
     setNoSprintHint(false);
@@ -117,7 +130,7 @@ export function WorkItemPicker({
               type="button"
               className="pivot"
               aria-pressed={scope === 'open'}
-              onClick={() => setScope('open')}
+              onClick={() => choose('open')}
             >
               Open issues
             </button>
@@ -127,7 +140,7 @@ export function WorkItemPicker({
               className="pivot"
               aria-pressed={scope === 'sprint'}
               disabled={sprint === null}
-              onClick={() => setScope('sprint')}
+              onClick={() => choose('sprint')}
             >
               Current sprint
             </button>
@@ -136,7 +149,7 @@ export function WorkItemPicker({
             type="button"
             className="pivot"
             aria-pressed={scope === 'mine'}
-            onClick={() => setScope('mine')}
+            onClick={() => choose('mine')}
           >
             Assigned to me
           </button>
