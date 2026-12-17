@@ -182,6 +182,30 @@ describe('setupLine', () => {
 });
 
 describe('SetupList', () => {
+  it('a hint whose address is not on github.com shows no link', () => {
+    render(
+      <SetupList
+        report={report([
+          ...ALL_OK.checks,
+          {
+            ...line('ado:g1', 'refused', true, 'acme/Board'),
+            provider: 'github',
+            hint: {
+              kind: 'sso',
+              text: 'Authorise this token for acme.',
+              url: 'https://evil.example/sso',
+            },
+          },
+        ])}
+        checking={false}
+        onAgain={() => {}}
+      />,
+    );
+    const row = screen.getByRole('listitem', { name: 'GitHub: acme/Board' });
+    expect(row).toHaveTextContent('Authorise this token for acme.');
+    expect(within(row).queryByRole('link')).toBeNull();
+  });
+
   it('a GitHub line refused by single sign-on says what to do, with its link, and offers no Update token', () => {
     render(
       <SetupList

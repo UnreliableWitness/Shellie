@@ -8,6 +8,7 @@ import {
 } from '../../../components/ConnectionsSection';
 import { GithubConnect } from '../../../components/connect/GithubConnect';
 import { LinkedText } from '../../../components/connect/LinkedText';
+import { useGithubForm } from '../../../components/connect/useGithubForm';
 import {
   SettingRow,
   SettingsCategory,
@@ -31,7 +32,13 @@ export function ConnectionCategory({
   const connections = useStore((s) => s.connections);
   const [busy, setBusy] = useState(false);
   const [updating, setUpdating] = useState(false);
-  const [changingBoard, setChangingBoard] = useState(false);
+  // A GitHub project's forms share main's one sign-in: one open at a time, also across Settings.
+  const [updatingGithub, setUpdatingGithub] = useGithubForm(
+    `token:${connection.id}`,
+  );
+  const [changingBoard, setChangingBoard] = useGithubForm(
+    `board:${connection.id}`,
+  );
   // A GitHub refusal that is not a bad token (single sign-on, a missing scope) says what to do, with its link.
   const [problem, setProblem] = useState<string | null>(null);
   const status = statusText(connection);
@@ -146,13 +153,13 @@ export function ConnectionCategory({
         }
         keywords={['personal access token', 'PAT', 'Update token']}
       >
-        {updating && github ? (
+        {github && updatingGithub ? (
           <GithubConnect
             mode={{ kind: 'token', connection }}
-            onSaved={() => setUpdating(false)}
-            onCancel={() => setUpdating(false)}
+            onSaved={() => setUpdatingGithub(false)}
+            onCancel={() => setUpdatingGithub(false)}
           />
-        ) : updating ? (
+        ) : !github && updating ? (
           <UpdateTokenForm
             connections={siblings}
             onDone={() => setUpdating(false)}
@@ -161,7 +168,9 @@ export function ConnectionCategory({
           <button
             type="button"
             className="btn"
-            onClick={() => setUpdating(true)}
+            onClick={() =>
+              github ? setUpdatingGithub(true) : setUpdating(true)
+            }
           >
             Update token
           </button>

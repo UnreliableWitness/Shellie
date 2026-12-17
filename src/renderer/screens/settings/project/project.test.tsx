@@ -347,6 +347,40 @@ describe('ProjectScope categories', () => {
     );
   });
 
+  it('a GitHub project keeps one connect form open: Change board closes Update token', async () => {
+    const gh: Connection = {
+      ...conn,
+      id: 'g1',
+      name: 'acme',
+      organizationUrl: 'https://github.com/acme',
+      provider: 'github',
+      github: { owner: 'acme', ownerKind: 'organization', board: null },
+    };
+    useStore.setState({ connections: [gh] });
+    installFakeApi({
+      'github:connect:cancel': () => undefined,
+      'github:connect:boards': () => ({ boards: [], note: null }),
+    });
+    render(<ProjectScope connection={gh} active />);
+    const token = row('project-conn-token');
+    await userEvent.click(
+      within(token).getByRole('button', { name: 'Update token' }),
+    );
+    expect(within(token).getByText('Sign in with GitHub')).toBeTruthy();
+    await userEvent.click(
+      within(row('project-conn-board')).getByRole('button', {
+        name: 'Change board',
+      }),
+    );
+    expect(within(token).queryByText('Sign in with GitHub')).toBeNull();
+    expect(
+      within(token).getByRole('button', { name: 'Update token' }),
+    ).toBeTruthy();
+    expect(
+      await within(row('project-conn-board')).findByLabelText('Board'),
+    ).toBeTruthy();
+  });
+
   it('a GitHub project asks to authorise the token for single sign-on, with its link, not as a rejected token', async () => {
     const gh: Connection = {
       ...conn,

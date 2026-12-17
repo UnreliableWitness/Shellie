@@ -5225,7 +5225,7 @@ export function createHandlers(s: Services): Handlers {
       const owner = input.owner.trim();
       if (!/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(owner))
         throw new Error('Choose the GitHub owner from the list.');
-      const { token } = await githubProbe(auth);
+      const { token, probe } = await githubProbe(auth);
       const ofOwner = (c: Connection) =>
         c.provider === 'github' &&
         c.github?.owner.toLowerCase() === owner.toLowerCase();
@@ -5247,6 +5247,17 @@ export function createHandlers(s: Services): Handlers {
               ofOwner(c) &&
               (c.github?.board?.number ?? null) === (board?.number ?? null),
           )?.id;
+        // Another account's token would save, then fail on every call: it must reach the project's owner.
+        if (id) {
+          const { owners } = await probe.owners();
+          if (
+            !owners.some((o) => o.login.toLowerCase() === owner.toLowerCase())
+          )
+            throw new TrackerError(
+              'unauthorized',
+              `This token cannot reach ${owner}. Sign in as an account that can.`,
+            );
+        }
       }
       const saved = await saveConnection(
         {

@@ -10,7 +10,7 @@ import {
 } from '../../../shared/setup';
 import { useStore } from '../../store';
 import { connectionSection } from '../GitAuthNotice';
-import { openLink } from '../connect/LinkedText';
+import { githubUrl, openLink } from '../connect/LinkedText';
 import { Loading } from '../ui/LoadState';
 import { IdentityForm } from './IdentityForm';
 import { ManualWay } from './ManualWay';
@@ -51,14 +51,15 @@ function useLineFix(
   onRun: (steps: SetupStep[]) => void,
 ): { action: ReactNode; below: ReactNode } {
   const go = useStore((s) => s.go);
+  const hintUrl = githubUrl(check.hint?.url);
   const hint = check.hint && (
     <div className="setup-line-fix small">
       <span>{check.hint.text}</span>
-      {check.hint.url && (
+      {hintUrl && (
         <a
-          href={check.hint.url}
+          href={hintUrl}
           className="link"
-          onClick={(e) => openLink(e, check.hint!.url!)}
+          onClick={(e) => openLink(e, hintUrl)}
         >
           Authorise on GitHub &#8599;
         </a>

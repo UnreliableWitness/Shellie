@@ -65,7 +65,7 @@ export function GithubSignInStep({
   const shown = note ?? error;
   const alert = shown && (
     <p className="connect-error" role="alert">
-      {pat ? shown.split(pat).join('***') : shown}
+      {shown}
     </p>
   );
 

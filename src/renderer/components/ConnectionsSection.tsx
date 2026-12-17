@@ -7,6 +7,7 @@ import { connectionSection } from './GitAuthNotice';
 import { errorMessage } from '../../shared/errors';
 import { ProviderPicker, type ProviderChoice } from './ProviderPicker';
 import { GithubConnect } from './connect/GithubConnect';
+import { useGithubForm } from './connect/useGithubForm';
 import { SettingRow, SettingsCategory } from './settings/SettingRow';
 
 /**
@@ -24,7 +25,13 @@ function ConnectionRow({
   const go = useStore((s) => s.go);
   const status = statusText(connection);
   const github = connection.github;
-  const [updating, setUpdating] = useState(asked && !!github);
+  const [updating, setUpdating] = useGithubForm(`token:${connection.id}`);
+  // Opened at this project's token: its form starts open.
+  useEffect(() => {
+    if (asked && github) setUpdating(true);
+    // Once, when the page opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return (
     <div className="list-row" id={connectionSection(connection.id)}>
       <div className="grow">

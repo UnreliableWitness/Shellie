@@ -8,9 +8,26 @@ export function openLink(e: React.MouseEvent, url: string) {
     .catch(() => undefined);
 }
 
+/** The address if it is a github.com page over https (no credentials, no port), else null. */
+export function githubUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' &&
+      u.hostname === 'github.com' &&
+      !u.username &&
+      !u.password &&
+      u.port === ''
+      ? url
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * A message from main that may end in a page to open ("Authorise this token for acme: https://…"): the words,
- * then the address as a link.
+ * then a github.com address as a link.
  */
 export function LinkedText({
   text,
@@ -19,7 +36,8 @@ export function LinkedText({
   text: string;
   label?: string;
 }) {
-  const url = /https:\/\/\S+/.exec(text)?.[0];
+  const url = githubUrl(/https:\/\/\S+/.exec(text)?.[0]);
+  // Only a GitHub page becomes a link; any other address stays text.
   if (!url) return <>{text}</>;
   const before = text.slice(0, text.indexOf(url)).replace(/[:\s]+$/, '');
   return (

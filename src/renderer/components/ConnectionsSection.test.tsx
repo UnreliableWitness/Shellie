@@ -335,4 +335,32 @@ describe('ConnectionsSection', () => {
       expect(within(row).queryByLabelText('Personal access token')).toBeNull(),
     );
   });
+  it('keeps one GitHub connect form open at a time', async () => {
+    const gh = (id: string, owner: string): Connection => ({
+      ...ok,
+      id,
+      name: owner,
+      organizationUrl: `https://github.com/${owner}`,
+      project: owner,
+      provider: 'github',
+      github: { owner, ownerKind: 'organization', board: null },
+    });
+    installFakeApi({ 'github:connect:cancel': () => undefined });
+    useStore.setState({ connections: [gh('g1', 'acme'), gh('g2', 'globex')] });
+    render(<ConnectionsSection />);
+    const first = document.getElementById('conn-g1')!;
+    const second = document.getElementById('conn-g2')!;
+    await userEvent.click(
+      within(first).getByRole('button', { name: 'Update token' }),
+    );
+    expect(within(first).getByText('Sign in with GitHub')).toBeTruthy();
+    await userEvent.click(
+      within(second).getByRole('button', { name: 'Update token' }),
+    );
+    expect(within(second).getByText('Sign in with GitHub')).toBeTruthy();
+    expect(within(first).queryByText('Sign in with GitHub')).toBeNull();
+    expect(
+      within(first).getByRole('button', { name: 'Update token' }),
+    ).toBeEnabled();
+  });
 });

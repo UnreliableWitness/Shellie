@@ -1364,6 +1364,49 @@ describe('handlers: connecting a GitHub project', () => {
     expect(t.hx.connections.get(c.id).status).toBe('unauthorized');
   });
 
+  it('Update token refuses a token that cannot reach the project owner', async () => {
+    const t = await setup('gho_other');
+    const kept = await t.hx.connections.save({
+      organizationUrl: 'https://github.com/globex',
+      project: 'globex',
+      pat: 'ghp_kept',
+      provider: 'github',
+      github: { owner: 'globex', ownerKind: 'organization', board: null },
+    });
+    for (const auth of [{ pat: 'ghp_x' }, { signIn: true as const }])
+      await expect(
+        t.h['github:connect:save']({
+          auth,
+          owner: 'globex',
+          ownerKind: 'organization',
+          board: null,
+          workItemOnStart: START,
+        }),
+      ).rejects.toMatchObject({
+        name: 'TrackerError',
+        kind: 'unauthorized',
+        message:
+          'This token cannot reach globex. Sign in as an account that can.',
+      });
+    expect(await t.hx.connections.token(kept.id)).toBe('ghp_kept');
+    // An owner the token reaches is updated as before.
+    const acme = await t.h['github:connect:save']({
+      auth: { pat: 'ghp_x' },
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: null,
+      workItemOnStart: START,
+    });
+    const again = await t.h['github:connect:save']({
+      auth: { pat: 'ghp_y' },
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: null,
+      workItemOnStart: START,
+    });
+    expect(again.id).toBe(acme.id);
+  });
+
   it('asks to authorise the token for single sign-on, without marking it rejected', async () => {
     const t = await setup();
     const c = await t.h['github:connect:save']({
