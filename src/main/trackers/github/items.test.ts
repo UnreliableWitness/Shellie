@@ -1,0 +1,577 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { GithubBoard } from '../../../shared/types';
+import { TrackerError } from '../TrackerError';
+import type { GitHubClient } from './GitHubClient';
+import { githubItems, type GitHubScope } from './items';
+
+const BOARD: GithubBoard = {
+  number: 3,
+  id: 'PVT_board',
+  title: 'Shellie Test',
+  statusFieldId: 'F_status',
+  iterationFieldId: null,
+};
+
+const issueNode = (
+  number: number,
+  extra: Record<string, unknown> = {},
+  status: string | null = 'Todo',
+  owner = 'Acme',
+) => ({
+  id: `item${number}`,
+  content: {
+    __typename: 'Issue',
+    number,
+    title: `Issue ${number}`,
+    url: `https://github.com/${owner}/app/issues/${number}`,
+    state: 'OPEN',
+    repository: { name: 'app', owner: { login: owner } },
+    assignees: { nodes: [] },
+    labels: { nodes: [] },
+    issueType: null,
+    ...extra,
+  },
+  fieldValues: {
+    nodes: status
+      ? [
+          {
+            __typename: 'ProjectV2ItemFieldSingleSelectValue',
+            name: status,
+            optionId: 'o',
+            field: { id: 'F_status', name: 'Status' },
+          },
+        ]
+      : [],
+  },
+});
+
+const boardPage = (nodes: unknown[], next: string | null = null) => ({
+  organization: {
+    projectV2: {
+      id: 'PVT_board',
+      title: 'Shellie Test',
+      fields: {
+        nodes: [
+          {
+            __typename: 'ProjectV2SingleSelectField',
+            id: 'F_status',
+            name: 'Status',
+            options: [
+              { id: 'o1', name: 'Todo' },
+              { id: 'o2', name: 'In Progress' },
+              { id: 'o3', name: 'Done' },
+            ],
+          },
+        ],
+      },
+      items: {
+        pageInfo: { hasNextPage: next !== null, endCursor: next },
+        nodes,
+      },
+    },
+  },
+});
+
+function setup(
+  opts: { board?: GithubBoard | null; kind?: 'organization' | 'user' } = {},
+) {
+  const board = opts.board === undefined ? BOARD : opts.board;
+  const client = {
+    rest: vi.fn(),
+    restAll: vi.fn(),
+    graphql: vi.fn(),
+  };
+  const scope: GitHubScope = {
+    owner: 'Acme',
+    ownerKind: opts.kind ?? 'organization',
+    board,
+    repos: async () => ['app'],
+  };
+  const me = vi.fn().mockResolvedValue('Dries');
+  return {
+    client,
+    me,
+    items: githubItems(client as unknown as GitHubClient, scope, me),
+  };
+}
+
+const search = (
+  items: ReturnType<typeof setup>['items'],
+  scope: 'mine' | 'open' | 'sprint',
+  text = '',
+) => items.search({ place: '', scope, text, iterationPath: null });
+
+describe('githubItems.search with a board', () => {
+  it('leaves out drafts, pull requests, other owners and closed issues', async () => {
+    const { client, items } = setup();
+    client.graphql.mockResolvedValue(
+      boardPage([
+        issueNode(1),
+        {
+          id: 'd',
+          content: { __typename: 'DraftIssue' },
+          fieldValues: { nodes: [] },
+        },
+        {
+          id: 'p',
+          content: { __typename: 'PullRequest' },
+          fieldValues: { nodes: [] },
+        },
+        issueNode(4, {}, 'Todo', 'Other'),
+        issueNode(5, { state: 'CLOSED' }),
+        { id: 'n', content: null, fieldValues: { nodes: [] } },
+      ]),
+    );
+    const found = await search(items, 'open');
+    expect(found.map((i) => i.id)).toEqual(['1']);
+    expect(found[0]).toMatchObject({
+      project: 'app',
+      state: 'Todo',
+      areaPath: '',
+      iterationPath: '',
+      assignedTo: null,
+    });
+  });
+
+  it('pages the board with the cursor', async () => {
+    const { client, items } = setup();
+    client.graphql
+      .mockResolvedValueOnce(boardPage([issueNode(1)], 'CUR'))
+      .mockResolvedValueOnce(boardPage([issueNode(2)]));
+    const found = await search(items, 'open');
+    expect(found.map((i) => i.id)).toEqual(['1', '2']);
+    expect(client.graphql.mock.calls[1][1]).toMatchObject({ after: 'CUR' });
+  });
+
+  it('keeps the read for 30 seconds', async () => {
+    const { client, items } = setup();
+    client.graphql.mockResolvedValue(boardPage([issueNode(1)]));
+    await search(items, 'open');
+    await search(items, 'open');
+    expect(client.graphql).toHaveBeenCalledTimes(1);
+  });
+
+  it("'mine' keeps issues assigned to me in any casing, 'open' keeps all", async () => {
+    const { client, items } = setup();
+    client.graphql.mockResolvedValue(
+      boardPage([
+        issueNode(1, { assignees: { nodes: [{ login: 'dries' }] } }),
+        issueNode(2),
+      ]),
+    );
+    expect((await search(items, 'mine')).map((i) => i.id)).toEqual(['1']);
+    expect((await search(items, 'open')).map((i) => i.id)).toEqual(['1', '2']);
+    expect(await search(items, 'sprint')).toEqual([]);
+  });
+
+  it('filters on title and number, any casing', async () => {
+    const { client, items } = setup();
+    client.graphql.mockResolvedValue(
+      boardPage([issueNode(1, { title: 'Fix LOGIN' }), issueNode(22)]),
+    );
+    expect((await search(items, 'open', 'login')).map((i) => i.id)).toEqual([
+      '1',
+    ]);
+    expect((await search(items, 'open', '22')).map((i) => i.id)).toEqual([
+      '22',
+    ]);
+  });
+
+  it('types an item by issue type, then bug label, then Issue', async () => {
+    const { client, items } = setup();
+    client.graphql.mockResolvedValue(
+      boardPage([
+        issueNode(1, {
+          issueType: { name: 'Task' },
+          labels: { nodes: [{ name: 'bug' }] },
+        }),
+        issueNode(2, { labels: { nodes: [{ name: 'BUG' }] } }),
+        issueNode(3),
+      ]),
+    );
+    const found = await search(items, 'open');
+    expect(found.map((i) => i.type)).toEqual(['Task', 'Bug', 'Issue']);
+    expect(found[1].tags).toEqual(['BUG']);
+  });
+
+  it('uses the user root for a user owner', async () => {
+    const { client, items } = setup({ kind: 'user' });
+    client.graphql.mockResolvedValue({
+      user: boardPage([issueNode(1)]).organization,
+    });
+    expect(await search(items, 'open')).toHaveLength(1);
+    expect(client.graphql.mock.calls[0][0]).toContain('user(login');
+  });
+});
+
+describe('githubItems.search without a board', () => {
+  it('reads each repository and drops pull requests', async () => {
+    const { client, items } = setup({ board: null });
+    client.restAll.mockResolvedValue([
+      {
+        number: 7,
+        title: 'Seven',
+        html_url: 'https://github.com/Acme/app/issues/7',
+        state: 'open',
+        assignees: [{ login: 'dries' }],
+        labels: [{ name: 'bug' }],
+      },
+      {
+        number: 8,
+        title: 'A pull',
+        html_url: 'u',
+        state: 'open',
+        pull_request: {},
+      },
+    ]);
+    const found = await search(items, 'mine');
+    expect(client.restAll).toHaveBeenCalledWith(
+      '/repos/Acme/app/issues?state=open',
+    );
+    expect(found).toEqual([
+      expect.objectContaining({
+        id: '7',
+        type: 'Bug',
+        state: 'Open',
+        project: 'app',
+        assignedTo: 'dries',
+        tags: ['bug'],
+      }),
+    ]);
+  });
+});
+
+describe('githubItems other methods', () => {
+  it('list answers for a known repository with null estimates', async () => {
+    const { client, items } = setup({ board: null });
+    client.rest.mockImplementation(async (_m: string, p: string) => {
+      if (p.endsWith('/9')) throw new TrackerError('not-found', 'nope');
+      return { number: 7, title: 'Seven', html_url: 'u', state: 'open' };
+    });
+    const got = await items.list('APP', [7, 9]);
+    expect(got).toEqual([
+      expect.objectContaining({
+        id: '7',
+        remainingWork: null,
+        originalEstimate: null,
+        completedWork: null,
+      }),
+    ]);
+    expect(await items.list('other', [7])).toEqual([]);
+  });
+
+  it('types lists Issue, Bug and the organization issue types with board states', async () => {
+    const { client, items } = setup();
+    client.graphql.mockImplementation(async (q: string) =>
+      q.includes('issueTypes')
+        ? {
+            organization: {
+              issueTypes: { nodes: [{ name: 'Task' }, { name: 'Bug' }] },
+            },
+          }
+        : boardPage([]),
+    );
+    const types = await items.types('');
+    expect(types.map((t) => t.name)).toEqual(['Issue', 'Bug', 'Task']);
+    expect(types[0]).toMatchObject({ color: null, iconUrl: null });
+    expect(types[0].states).toEqual([
+      { name: 'Todo', color: null, category: 'todo' },
+      { name: 'In Progress', color: null, category: 'doing' },
+      { name: 'Done', color: null, category: 'done' },
+    ]);
+  });
+
+  it('types survives a refused issue types query and has Open/Closed without a board', async () => {
+    const { client, items } = setup({ board: null });
+    client.graphql.mockRejectedValue(new TrackerError('unauthorized', 'no'));
+    const types = await items.types('');
+    expect(types.map((t) => t.name)).toEqual(['Issue', 'Bug']);
+    expect(types[0].states.map((s) => [s.name, s.category])).toEqual([
+      ['Open', 'todo'],
+      ['Closed', 'done'],
+    ]);
+  });
+
+  it('typeStates is empty without a board', async () => {
+    const { items } = setup({ board: null });
+    expect(await items.typeStates('app', 'Issue')).toEqual([]);
+  });
+
+  it('forStart answers type, board state and assignee', async () => {
+    const { client, items } = setup();
+    client.rest.mockResolvedValue({
+      number: 1,
+      title: 't',
+      html_url: 'u',
+      state: 'open',
+      assignees: [{ login: 'x' }],
+      labels: [{ name: 'bug' }],
+    });
+    client.graphql.mockResolvedValue(
+      boardPage([issueNode(1, {}, 'In Progress')]),
+    );
+    expect(await items.forStart({ place: 'app', id: 1 })).toEqual({
+      type: 'Bug',
+      state: 'In Progress',
+      assignedTo: 'x',
+    });
+    expect(await items.forStart({ place: 'app', id: 99 })).toMatchObject({
+      state: 'Open',
+    });
+  });
+
+  it('details for an empty body has no texts, and shows what is set', async () => {
+    const { client, items } = setup({ board: null });
+    client.rest.mockResolvedValue({
+      number: 1,
+      title: 'T',
+      html_url: 'https://github.com/Acme/app/issues/1',
+      state: 'open',
+      body: '',
+      labels: [],
+    });
+    client.restAll.mockResolvedValue([
+      { user: { login: 'a' }, created_at: '2026-12-01T00:00:00Z', body: 'hi' },
+    ]);
+    const d = await items.details({ place: 'app', id: 1 });
+    expect(d.texts).toEqual([]);
+    expect(d.headline.map((h) => h.label)).toEqual(['Title', 'Type', 'State']);
+    expect(d.place).toBe('app');
+    expect(d.comments).toEqual([
+      {
+        author: 'a',
+        createdDate: '2026-12-01T00:00:00Z',
+        text: 'hi',
+        html: false,
+      },
+    ]);
+  });
+
+  it('details with a body, assignee, labels and milestone', async () => {
+    const { client, items } = setup({ board: null });
+    client.rest.mockResolvedValue({
+      number: 1,
+      title: 'T',
+      html_url: 'u',
+      state: 'open',
+      body: '# Hello',
+      assignees: [{ login: 'a' }],
+      labels: [{ name: 'x' }, { name: 'y' }],
+      milestone: { title: 'M1' },
+    });
+    client.restAll.mockResolvedValue([]);
+    const d = await items.details({ place: 'app', id: 1 });
+    expect(d.texts).toEqual([{ label: 'Description', text: '# Hello' }]);
+    expect(d.headline.slice(3)).toEqual([
+      { label: 'Assigned to', value: 'a' },
+      { label: 'Labels', value: 'x, y' },
+      { label: 'Milestone', value: 'M1' },
+    ]);
+  });
+
+  it('estimate, comments, addComment and link', async () => {
+    const { client, items } = setup({ board: null });
+    client.rest.mockImplementation(async (m: string) =>
+      m === 'POST'
+        ? { id: 55 }
+        : { number: 1, title: 't', html_url: 'u', state: 'open' },
+    );
+    client.restAll.mockResolvedValue([
+      { user: { login: 'a' }, created_at: 'd', body: 'b' },
+    ]);
+    const key = { place: 'app', id: 1 };
+    expect(await items.estimate(key)).toEqual({
+      type: 'Issue',
+      originalEstimate: null,
+      remainingWork: null,
+      completedWork: null,
+    });
+    expect(await items.comments(key)).toEqual([
+      { author: 'a', createdDate: 'd', text: 'b' },
+    ]);
+    expect(await items.addComment(key, 'yo')).toEqual({ id: 55 });
+    expect(client.rest).toHaveBeenCalledWith(
+      'POST',
+      '/repos/Acme/app/issues/1/comments',
+      {
+        body: 'yo',
+      },
+    );
+    expect(items.link(key)).toBe('https://github.com/Acme/app/issues/1');
+  });
+
+  it('bot reads are not there yet', async () => {
+    const { items } = setup();
+    await expect(
+      (items.forBot as unknown as () => Promise<unknown>)(),
+    ).rejects.toThrow(/later release/);
+  });
+});
+
+describe('githubItems.update', () => {
+  const key = { place: 'app', id: 1 };
+
+  it('adds an assignee', async () => {
+    const { client, items } = setup({ board: null });
+    client.rest.mockResolvedValue({});
+    await items.update(key, { assignedTo: 'dries' });
+    expect(client.rest).toHaveBeenCalledWith(
+      'POST',
+      '/repos/Acme/app/issues/1/assignees',
+      {
+        assignees: ['dries'],
+      },
+    );
+  });
+
+  it('adds the issue to the board before moving it', async () => {
+    const { client, items } = setup();
+    const calls: string[] = [];
+    client.graphql.mockImplementation(async (q: string) => {
+      if (q.includes('projectItems')) {
+        calls.push('find');
+        return {
+          repository: { issue: { id: 'I1', projectItems: { nodes: [] } } },
+        };
+      }
+      if (q.includes('addProjectV2ItemById')) {
+        calls.push('add');
+        return { addProjectV2ItemById: { item: { id: 'NEW' } } };
+      }
+      if (q.includes('updateProjectV2ItemFieldValue')) {
+        calls.push('move');
+        return {};
+      }
+      calls.push('board');
+      return boardPage([]);
+    });
+    await items.update(key, { state: 'In Progress' });
+    expect(calls).toEqual(['board', 'find', 'add', 'move']);
+    const move = client.graphql.mock.calls.find((c) =>
+      c[0].includes('updateProjectV2ItemFieldValue'),
+    )!;
+    expect(move[1]).toEqual({
+      projectId: 'PVT_board',
+      itemId: 'NEW',
+      fieldId: 'F_status',
+      optionId: 'o2',
+    });
+  });
+
+  it('moves an issue already on the board without adding it, then drops the cache', async () => {
+    const { client, items } = setup();
+    client.graphql.mockImplementation(async (q: string) => {
+      if (q.includes('projectItems'))
+        return {
+          repository: {
+            issue: {
+              id: 'I1',
+              projectItems: {
+                nodes: [{ id: 'EXIST', project: { id: 'PVT_board' } }],
+              },
+            },
+          },
+        };
+      if (q.includes('updateProjectV2ItemFieldValue')) return {};
+      return boardPage([]);
+    });
+    await items.update(key, { state: 'Done' });
+    expect(
+      client.graphql.mock.calls.some((c) =>
+        c[0].includes('addProjectV2ItemById'),
+      ),
+    ).toBe(false);
+    const before = client.graphql.mock.calls.length;
+    await search(items, 'open');
+    expect(client.graphql.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it('refuses an unknown status with a conflict and changes nothing', async () => {
+    const { client, items } = setup();
+    client.graphql.mockResolvedValue(boardPage([]));
+    await expect(items.update(key, { state: 'Nope' })).rejects.toMatchObject({
+      kind: 'conflict',
+      message: 'The board has no status "Nope".',
+    });
+    expect(client.graphql).toHaveBeenCalledTimes(1);
+  });
+
+  it('makes no GraphQL call without a Status field', async () => {
+    const noStatus = setup({ board: { ...BOARD, statusFieldId: null } });
+    await noStatus.items.update(key, { state: 'Done' });
+    const noBoard = setup({ board: null });
+    await noBoard.items.update(key, { state: 'Done' });
+    expect(noStatus.client.graphql).not.toHaveBeenCalled();
+    expect(noBoard.client.graphql).not.toHaveBeenCalled();
+  });
+});
+
+describe('githubItems review points', () => {
+  const key = { place: 'app', id: 1 };
+
+  it('two searches at once share one board read, and a failed read is retried', async () => {
+    const { client, items } = setup();
+    client.graphql.mockResolvedValue(boardPage([issueNode(1)]));
+    await Promise.all([search(items, 'open'), search(items, 'open')]);
+    expect(client.graphql).toHaveBeenCalledTimes(1);
+
+    const again = setup();
+    again.client.graphql
+      .mockRejectedValueOnce(new TrackerError('http', 'boom'))
+      .mockResolvedValueOnce(boardPage([issueNode(1)]));
+    await expect(search(again.items, 'open')).rejects.toThrow('boom');
+    expect(await search(again.items, 'open')).toHaveLength(1);
+    expect(again.client.graphql).toHaveBeenCalledTimes(2);
+  });
+
+  it('an assignee-only update drops the board cache', async () => {
+    const { client, items } = setup();
+    client.graphql.mockResolvedValue(boardPage([issueNode(1)]));
+    client.rest.mockResolvedValue({});
+    await search(items, 'open');
+    await items.update(key, { assignedTo: 'dries' });
+    await search(items, 'open');
+    expect(client.graphql).toHaveBeenCalledTimes(2);
+  });
+
+  it('an unknown state changes nothing, not even the assignee', async () => {
+    const { client, items } = setup();
+    client.graphql.mockResolvedValue(boardPage([]));
+    await expect(
+      items.update(key, { assignedTo: 'dries', state: 'Nope' }),
+    ).rejects.toMatchObject({ kind: 'conflict' });
+    expect(client.rest).not.toHaveBeenCalled();
+  });
+
+  it('a missing issue is not-found, not a TypeError', async () => {
+    for (const missing of [
+      { repository: null },
+      { repository: { issue: null } },
+    ]) {
+      const { client, items } = setup();
+      client.graphql.mockImplementation(async (q: string) =>
+        q.includes('projectItems') ? missing : boardPage([]),
+      );
+      await expect(items.update(key, { state: 'Done' })).rejects.toMatchObject({
+        kind: 'not-found',
+        message: 'This issue is no longer on GitHub.',
+      });
+    }
+  });
+
+  it('types swallows a refused issue types query but not an unreachable one', async () => {
+    for (const kind of ['unauthorized', 'http', 'not-found'] as const) {
+      const { client, items } = setup({ board: null });
+      client.graphql.mockRejectedValue(new TrackerError(kind, 'no'));
+      expect((await items.types('')).map((t) => t.name)).toEqual([
+        'Issue',
+        'Bug',
+      ]);
+    }
+    const { client, items } = setup({ board: null });
+    client.graphql.mockRejectedValue(new TrackerError('unreachable', 'down'));
+    await expect(items.types('')).rejects.toMatchObject({
+      kind: 'unreachable',
+    });
+  });
+});

@@ -22,6 +22,8 @@ import {
   newBotId,
   starterBlocks,
   botsOf,
+  BOTS_NOT_YET,
+  botsAvailable,
   botsPlace,
   claudeModelOf,
   computerLimitOf,
@@ -280,6 +282,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
   const connectionOf = (project: string): Connection => {
     const c = d.connection(project);
     if (!c) throw new Error('The project is not in Shellie any more');
+    if (!botsAvailable(c)) throw new Error(BOTS_NOT_YET);
     return c;
   };
   const writer = (c: Connection) => ({
@@ -288,7 +291,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
   });
   const trackerOf = (project: string) => {
     const t = d.tracker(project);
-    if (!t) throw new Error('The Azure DevOps connection is not there');
+    if (!t) throw new Error('The connection is not there');
     return t;
   };
   // A link is only a convenience: a connection without a tracker gives none, and never fails a view.

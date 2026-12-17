@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PulseSnapshot } from '../../shared/pulse';
 import type { PullRequestRef } from '../../shared/types';
+import { TrackerError } from '../trackers/TrackerError';
 import {
   AdoError,
   type AdoClient,
@@ -378,6 +379,22 @@ describe('TaskPulseService', () => {
     expect(snap.tasks.t1[0].pr?.id).toBe(7);
     expect(snap.error).toBeNull();
     expect(onRefreshed.mock.calls.at(-1)![0].errors).toEqual(['not-found']);
+  });
+
+  it('classifies a neutral TrackerError like an AdoError', async () => {
+    let fail: unknown = new TrackerError('unauthorized', 'nope', 401);
+    const { svc, onRefreshed } = setup(
+      {},
+      {
+        pullRequestsForBranch: async () => {
+          throw fail;
+        },
+      },
+    );
+    expect((await svc.refresh()).error).toBe('auth');
+    fail = new TrackerError('http', 'odd', 500);
+    await svc.refresh();
+    expect(onRefreshed.mock.calls.at(-1)![0].errors).toEqual(['network']);
   });
 
   it('keeps the previous pulse on an auth error and clears it on success', async () => {

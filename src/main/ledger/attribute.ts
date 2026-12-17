@@ -5,7 +5,7 @@ import { tokensOf } from '../../shared/budget';
 import type { Attribution, CostRecord } from '../../shared/ledger';
 import { LEVEL_RANK } from '../../shared/ledger';
 import { brainIdOf } from '../../shared/brain';
-import type { Connection, Repo, Task } from '../../shared/types';
+import type { Connection, Repo, Task, WorkItemRef } from '../../shared/types';
 import { taskWorkspaces } from '../../shared/workspaces';
 import { isInside } from '../paths';
 import { tabSessionIds } from '../sessions/taskTabs';
@@ -76,6 +76,20 @@ export type BotRuns = {
   triedOf?: (sessionId: string) => boolean | null;
 };
 
+/**
+ * The project a cost record or a work item row names. Azure DevOps: the connection's project. GitHub: the work
+ * item's repository, else `repoName` (the task's first workspace, the record's repo), else the connection's project
+ * (the board's title or the owner). The record format is the same for both.
+ */
+export function costProject(
+  conn: Pick<Connection, 'provider' | 'project'>,
+  workItem: Pick<WorkItemRef, 'project'> | null | undefined,
+  repoName: string,
+): string {
+  if (conn.provider !== 'github') return conn.project;
+  return workItem?.project || repoName || conn.project;
+}
+
 /** A work item's id as the ledger keeps it: a safe whole number, else none. */
 export const workItemNumber = (id: string | undefined): number | null => {
   const n = Number(id);
@@ -117,7 +131,7 @@ export function attributionContext(
             level: 'task',
             taskId: t.id,
             organization: conn.organizationUrl,
-            project: conn.project,
+            project: costProject(conn, t.workItem, homeRepo),
             workItemId: workItemNumber(t.workItem?.id),
             workItemTitle: t.workItem?.title ?? null,
             workItemType: t.workItem?.type ?? null,
@@ -138,7 +152,7 @@ export function attributionContext(
     return {
       name: r.name,
       organization: conn?.organizationUrl ?? null,
-      project: conn?.project ?? null,
+      project: conn ? costProject(conn, null, r.name) : null,
       paths: [
         r.path,
         ...tasks.flatMap((t) =>
@@ -176,7 +190,7 @@ export function attributionContext(
           {
             name: r.name,
             organization: conn?.organizationUrl ?? null,
-            project: conn?.project ?? null,
+            project: conn ? costProject(conn, null, r.name) : null,
           },
         ];
       }),

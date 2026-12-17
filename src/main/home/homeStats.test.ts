@@ -52,6 +52,7 @@ function input(over: Partial<HomeStatsInput> = {}): HomeStatsInput {
     now: MON,
     tasks: [],
     repos: [{ id: 'r1', connectionId: 'c1' }],
+    providerOf: () => 'azure-devops',
     usage: { records: () => [], isBillable: () => true },
     time: {
       activeIntervals: (id) => active[id] ?? [],

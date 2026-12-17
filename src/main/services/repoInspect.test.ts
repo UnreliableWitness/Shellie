@@ -159,6 +159,64 @@ describe('inspectRepo', () => {
     expect(other.remote?.provider).toBe('other');
   });
 
+  it('links a GitHub remote to the one connection of its owner, any casing', async () => {
+    const gh = (id: string, owner: string) =>
+      conn({
+        id,
+        provider: 'github',
+        organizationUrl: `https://github.com/${owner}`,
+        github: {
+          owner,
+          ownerKind: 'user',
+          board: {
+            number: 1,
+            id: 'b',
+            title: 'Board',
+            statusFieldId: null,
+            iterationFieldId: null,
+          },
+        },
+      });
+    const r = await inspectRepo(withRemote('git@github.com:Me/thing.git'), {
+      git: deps.git,
+      connections: [conn(), gh('g1', 'me')],
+    });
+    expect(r.remote).toMatchObject({
+      provider: 'github',
+      connectionId: 'g1',
+      candidates: [],
+    });
+  });
+
+  it('lists the candidates when several connections have the owner', async () => {
+    const gh = (id: string) =>
+      conn({
+        id,
+        provider: 'github',
+        organizationUrl: 'https://github.com/me',
+        github: {
+          owner: 'me',
+          ownerKind: 'user',
+          board: {
+            number: 1,
+            id: 'b',
+            title: 'Board',
+            statusFieldId: null,
+            iterationFieldId: null,
+          },
+        },
+      });
+    const r = await inspectRepo(withRemote('https://github.com/me/thing'), {
+      git: deps.git,
+      connections: [gh('g1'), gh('g2')],
+    });
+    expect(r.remote).toMatchObject({
+      provider: 'github',
+      connectionId: null,
+      candidates: ['g1', 'g2'],
+    });
+  });
+
   it('has no remote without origin', async () => {
     expect((await inspectRepo(makeRepo(), deps)).remote).toBeNull();
   });

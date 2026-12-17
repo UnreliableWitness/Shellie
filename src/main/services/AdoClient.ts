@@ -19,22 +19,16 @@ import {
   type KindTags,
   parseTags,
 } from '../../shared/botTags';
+import { TrackerError, type TrackerErrorKind } from '../trackers/TrackerError';
 
-type AdoErrorKind =
-  | 'unauthorized'
-  | 'not-found'
-  | 'unreachable'
-  | 'conflict'
-  | 'http';
-
-export class AdoError extends Error {
+export class AdoError extends TrackerError {
   constructor(
-    public readonly kind: AdoErrorKind,
+    kind: TrackerErrorKind,
     public readonly path: string,
     message: string,
-    public readonly status?: number,
+    status?: number,
   ) {
-    super(message);
+    super(kind, message, status);
     this.name = 'AdoError';
   }
 }

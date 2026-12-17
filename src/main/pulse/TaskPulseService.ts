@@ -4,7 +4,7 @@ import {
   type PulseSnapshot,
 } from '../../shared/pulse';
 import type { PullRequestRef } from '../../shared/types';
-import { AdoError } from '../services/AdoClient';
+import { TrackerError } from '../trackers/TrackerError';
 import { JsonFileStore } from '../usage/JsonFileStore';
 import type { PullsPart } from '../trackers/Tracker';
 
@@ -65,7 +65,7 @@ function essence(s: PulseSnapshot): string {
 }
 
 function kindOf(e: unknown): PulseError {
-  if (e instanceof AdoError) {
+  if (e instanceof TrackerError) {
     if (e.kind === 'unauthorized') return 'auth';
     if (e.kind === 'not-found') return 'not-found';
   }

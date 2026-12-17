@@ -185,6 +185,7 @@ describe('DoneTaskPage', () => {
     expect(calls.find((c) => c.channel === 'workItems:get')?.args).toEqual([
       'c1',
       '1',
+      null,
     ]);
     expect(document.body.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
     expect(

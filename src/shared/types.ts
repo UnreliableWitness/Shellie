@@ -15,7 +15,7 @@ export const WorkItemRefSchema = z.object({
   type: z.string().min(1),
   title: z.string().min(1),
   url: z.string().nullable().default(null),
-  /** The Azure DevOps project the item lives in; null on refs from before it was stored, or typed by hand. */
+  /** The place the item lives in, the Azure DevOps project or the GitHub repository; null on refs from before it was stored, or typed by hand. */
   project: z.string().nullable().default(null),
 });
 export type WorkItemRef = z.infer<typeof WorkItemRefSchema>;
@@ -569,6 +569,23 @@ const ConnectionStatusSchema = z.enum([
 ]);
 export type ConnectionStatus = z.infer<typeof ConnectionStatusSchema>;
 
+/** The GitHub Projects v2 board a connection is bound to. */
+export const GithubBoardSchema = z.object({
+  number: z.number().int(),
+  id: z.string(),
+  title: z.string(),
+  statusFieldId: z.string().nullable(),
+  iterationFieldId: z.string().nullable(),
+});
+export type GithubBoard = z.infer<typeof GithubBoardSchema>;
+/** What a GitHub connection adds: the owner (organization or user) and, optionally, a board. */
+export const GithubConnectionSchema = z.object({
+  owner: z.string().min(1),
+  ownerKind: z.enum(['organization', 'user']),
+  board: GithubBoardSchema.nullable(),
+});
+export type GithubConnection = z.infer<typeof GithubConnectionSchema>;
+
 export const ConnectionSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -587,6 +604,8 @@ export const ConnectionSchema = z.object({
   }),
   /** The repo New task and Start begin on; absent, or no longer one of the project's repos, means the first added (see `startRepoFor`). */
   defaultRepoId: z.string().min(1).optional(),
+  /** Set for a GitHub connection: the owner and board. */
+  github: GithubConnectionSchema.optional(),
 });
 export type Connection = z.infer<typeof ConnectionSchema>;
 /** The settings of a connection the user changes in Settings > Project, saved without its token. A null `defaultRepoId` clears it. */
@@ -611,6 +630,7 @@ export type ConnectionInput = {
   pat: string;
   provider?: TrackerProvider;
   workItemOnStart?: StartSettings;
+  github?: GithubConnection;
 };
 
 export type Iteration = { path: string; name: string };
@@ -636,7 +656,7 @@ export type WorkItemSummary = {
   iterationPath: string;
   assignedTo: string | null;
   url: string;
-  /** The Azure DevOps project the item lives in. */
+  /** The place the item lives in: the Azure DevOps project, or the GitHub repository's name. */
   project: string | null;
   /** The item's tags as people and bots set them, in Azure DevOps's order. */
   tags: string[];

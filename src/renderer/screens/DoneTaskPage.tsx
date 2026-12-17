@@ -267,7 +267,11 @@ export function DoneTaskPage({ task }: { task: TaskView }) {
   const { time } = useTaskTime(task.id);
   const booking = time?.booking ?? null;
   const wi = task.workItem;
-  const live = useLiveWorkItem(connectionId, wi?.id ?? null);
+  const live = useLiveWorkItem(
+    connectionId,
+    wi?.id ?? null,
+    wi?.project ?? null,
+  );
   const workspaces = taskWorkspaces(task);
   const noRepo = hasNoRepo(task);
   // Every repo the task had, dropped ones included: those show as "no changes, removed".

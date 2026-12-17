@@ -11,6 +11,7 @@ import {
   type BrainView,
   type BrainWiki,
 } from '../../../shared/brain';
+import { azureOnly } from '../../../shared/trackers';
 import type { Connection } from '../../../shared/types';
 import { errorMessage } from '../../../shared/errors';
 import { api } from '../../api';
@@ -225,13 +226,19 @@ export function CreateBrainForm({
           </button>
         ) : null}
       </div>
-      <WikiRootPicker
-        connectionId={connection.id}
-        project={settledProject}
-        value={wiki}
-        onChange={setWiki}
-        disabled={settledProject !== project.trim()}
-      />
+      {azureOnly(connection) ? (
+        <WikiRootPicker
+          connectionId={connection.id}
+          project={settledProject}
+          value={wiki}
+          onChange={setWiki}
+          disabled={settledProject !== project.trim()}
+        />
+      ) : (
+        <p className="small muted">
+          A wiki can be read into a brain for Azure DevOps projects only.
+        </p>
+      )}
       {error ? (
         <div className="conn-status-bad" role="alert">
           {error}

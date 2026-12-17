@@ -8,6 +8,8 @@ import type { CreateTaskInput, Task } from '../../shared/types';
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
 import { type AdoServer } from '../test-helpers/adoServer';
 import { OFFICIAL_RATES } from '../pricing/officialRates';
+import { AdoClient } from '../services/AdoClient';
+import { TrackerError } from '../trackers/TrackerError';
 import { TaskStore } from '../services/TaskStore';
 import { NoopTelemetry, type Telemetry } from '../telemetry/AppInsightsClient';
 import { TerminalManager } from '../services/TerminalManager';
@@ -682,6 +684,42 @@ describe('handlers: work items', () => {
       "[System.IterationPath] = 'Shellie\\Sprint 1'",
     );
   });
+  describe('with a tracker that has no sprints', () => {
+    async function withoutSprints() {
+      const hx = await harness();
+      routeHealthyOrg(hx.server);
+      const c = await hx.h['connections:save']({
+        organizationUrl: `${hx.server.url}/unreliablewitness`,
+        project: 'Shellie',
+        pat: 'p',
+      });
+      const real = hx.services.trackers.tracker(c.id);
+      const bare = Object.create(real, { sprints: { value: null } });
+      vi.spyOn(hx.services.trackers, 'tracker').mockReturnValue(bare);
+      return { hx, id: c.id };
+    }
+    it('has no current iteration', async () => {
+      const { hx, id } = await withoutSprints();
+      expect(await hx.h['workItems:currentIteration'](id)).toBeNull();
+    });
+    it('finds nothing in a sprint scope', async () => {
+      const { hx, id } = await withoutSprints();
+      expect(
+        await hx.h['workItems:search'](id, { scope: 'sprint', text: '' }),
+      ).toEqual([]);
+    });
+    it('shows an empty sprint', async () => {
+      const { hx, id } = await withoutSprints();
+      expect(await hx.h['workItems:sprint'](id)).toEqual({
+        iteration: null,
+        rows: [],
+      });
+    });
+    it('lists no iterations', async () => {
+      const { hx, id } = await withoutSprints();
+      expect(await hx.h['workItems:iterations'](id)).toEqual([]);
+    });
+  });
   it('a 401 during search marks the connection unauthorized and broadcasts', async () => {
     const { h, server, broadcasts } = await harness();
     routeHealthyOrg(server);
@@ -923,6 +961,22 @@ describe('handlers: sprint, types and live work items', () => {
     expect(await hx.h['workItems:get'](c.id, '5')).toBeNull();
     expect(await hx.h['workItems:get'](c.id, 'x')).toBeNull();
   });
+  it("asks for the item in the place the caller gives, else the connection's project", async () => {
+    const hx = await harness();
+    const c = await save(hx);
+    const list = vi.fn().mockResolvedValue([]);
+    const real = hx.services.trackers.tracker(c.id);
+    const fake = Object.create(real, {
+      items: { value: { ...real.items, list } },
+    });
+    vi.spyOn(hx.services.trackers, 'tracker').mockReturnValue(fake);
+    await hx.h['workItems:get'](c.id, '5', 'web');
+    expect(list).toHaveBeenLastCalledWith('web', [5]);
+    await hx.h['workItems:get'](c.id, '5', null);
+    expect(list).toHaveBeenLastCalledWith('Shellie', [5]);
+    await hx.h['workItems:get'](c.id, '5');
+    expect(list).toHaveBeenLastCalledWith('Shellie', [5]);
+  });
 });
 
 describe('handlers: work item robustness', () => {
@@ -944,6 +998,27 @@ describe('handlers: work item robustness', () => {
     expect(broadcasts.some((b) => b.event === 'connections:changed')).toBe(
       true,
     );
+  });
+  it('a neutral TrackerError sets the connection status as an AdoError does', async () => {
+    const { h, server, connections } = await harness();
+    routeHealthyOrg(server);
+    const c = await h['connections:save']({
+      organizationUrl: `${server.url}/unreliablewitness`,
+      project: 'Shellie',
+      pat: 'p',
+    });
+    const spy = vi.spyOn(AdoClient.prototype, 'searchWorkItems');
+    spy.mockRejectedValueOnce(new TrackerError('unauthorized', 'no', 401));
+    await expect(
+      h['workItems:search'](c.id, { scope: 'mine', text: '' }),
+    ).rejects.toThrow('no');
+    expect(connections.get(c.id).status).toBe('unauthorized');
+    spy.mockRejectedValueOnce(new TrackerError('unreachable', 'down'));
+    await expect(
+      h['workItems:search'](c.id, { scope: 'mine', text: '' }),
+    ).rejects.toThrow('down');
+    expect(connections.get(c.id).status).toBe('unreachable');
+    spy.mockRestore();
   });
   it('sprint scope without a current iteration returns nothing and skips wiql', async () => {
     const { h, server } = await harness();

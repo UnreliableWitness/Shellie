@@ -3,6 +3,7 @@ import type { AgentsDetected } from '../../shared/agents';
 import type { SetupReport } from '../../shared/setup';
 import type { Platform } from '../platform/Platform';
 import { AdoError } from '../services/AdoClient';
+import { TrackerError } from '../trackers/TrackerError';
 import { TokenUnavailableError } from '../services/ConnectionStore';
 import { createSetupCheck, type SetupCheckDeps } from './SetupCheck';
 
@@ -197,19 +198,27 @@ describe('createSetupCheck', () => {
       if (id === 'b') throw new TokenUnavailableError('no keychain');
       if (id === 'c') throw new AdoError('unreachable', '/x', 'ENOTFOUND');
       if (id === 'e') throw Object.assign(new Error('no'), { status: 401 });
+      if (id === 'f') throw new TrackerError('unauthorized', 'no', 401);
     };
     const { svc } = setup({
       verify,
       connections: () =>
-        ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, name: id, project: 'P' })),
+        ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({
+          id,
+          name: id,
+          project: 'P',
+        })),
     });
     const r = await svc.check();
-    expect(['a', 'b', 'c', 'd', 'e'].map((i) => state(r, `ado:${i}`))).toEqual([
+    expect(
+      ['a', 'b', 'c', 'd', 'e', 'f'].map((i) => state(r, `ado:${i}`)),
+    ).toEqual([
       'refused',
       'refused',
       'unreachable',
       'ok',
       'unreachable',
+      'refused',
     ]);
   });
 

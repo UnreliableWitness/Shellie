@@ -371,7 +371,8 @@ export type Channels = {
   };
   /** One work item, live; null when it is gone or unreadable. */
   'workItems:get': {
-    args: [connectionId: string, id: string];
+    /** `project` is the item's place (its Azure DevOps project or GitHub repository); the connection's own when null. */
+    args: [connectionId: string, id: string, project?: string | null];
     result: SprintItem | null;
   };
   'shell:openExternal': { args: [url: string]; result: void };

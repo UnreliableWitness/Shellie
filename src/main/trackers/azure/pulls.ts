@@ -1,6 +1,5 @@
 import type { PullInfo, RepoRef } from '../../../shared/tracker';
 import {
-  AdoError,
   type AdoClient,
   type RawPolicyEvaluation,
   type RawPrStatus,
@@ -8,6 +7,7 @@ import {
 } from '../../services/AdoClient';
 import { prWebUrl } from '../../services/azureRepos';
 import type { PullsPart } from '../Tracker';
+import { TrackerError } from '../TrackerError';
 import { pickPr, toPrPulse } from './prPulse';
 
 /** Asks once and keeps the answer; a failed ask is dropped, so the next call asks again. */
@@ -57,7 +57,7 @@ export function azurePulls(
       return await use(id);
     } catch (e) {
       if (
-        e instanceof AdoError &&
+        e instanceof TrackerError &&
         e.kind === 'not-found' &&
         repoIds.get(key) === asked
       )
@@ -88,8 +88,27 @@ export function azurePulls(
       }),
     create: (repo, input) =>
       withRepositoryId(repo, async (id) =>
-        info(repo, id, await client.createPullRequest(repo.place, id, input)),
+        info(
+          repo,
+          id,
+          await client.createPullRequest(repo.place, id, {
+            source: input.source,
+            target: input.target,
+            title: input.title,
+            description: input.description,
+            workItemId: input.item?.id ?? null,
+            isDraft: input.isDraft,
+          }),
+        ),
       ),
+    state: async (repo, pull) => {
+      const raw = await client.pullRequest(
+        repo.place,
+        pull.repositoryId,
+        pull.id,
+      );
+      return { status: raw.status, isDraft: raw.isDraft };
+    },
     pulse: async (repo, branch, openedAt, now) => {
       const who = me();
       who.catch(() => undefined);

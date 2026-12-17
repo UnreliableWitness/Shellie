@@ -1,7 +1,9 @@
 /** Azure Repos remotes, PR availability and PR text. Pure: no I/O. */
 
 import { ENVIRONMENT_LABEL, type Environment } from '../../shared/secrets';
+import type { TrackerProvider } from '../../shared/trackers';
 import type { Connection } from '../../shared/types';
+import { parseGithubRemote } from '../trackers/github/remote';
 import { splitRemoteRef } from './GitClient';
 
 type AzureRepoRef = { org: string; project: string; repo: string };
@@ -56,6 +58,18 @@ export function organizationOf(orgUrl: string): string | null {
   return null;
 }
 
+/**
+ * What makes two connections one organization: the Azure DevOps organization (`organizationOf`), or a GitHub owner's
+ * address, lower-cased and without a trailing `/`. A GitHub and an Azure DevOps connection never share a key.
+ */
+export function orgKeyOf(
+  c: Pick<Connection, 'organizationUrl'> & { provider?: TrackerProvider },
+): string | null {
+  return c.provider === 'github'
+    ? `github:${c.organizationUrl.trim().replace(/\/+$/, '').toLowerCase()}`
+    : organizationOf(c.organizationUrl);
+}
+
 /** The connection for a remote: same organization as the Azure Repos URL, preferring the same project; null for other hosts. */
 export function matchConnection<
   C extends Pick<Connection, 'organizationUrl' | 'project'>,
@@ -75,6 +89,8 @@ export function matchConnection<
 export function prAvailability(input: {
   remoteUrl: string | null;
   connectionOrgUrl: string | null;
+  /** The connection's tracker: a GitHub project's pull requests go to its own repositories on github.com. */
+  provider?: TrackerProvider;
 }): PrAvailability {
   const no = (reason: string): PrAvailability => ({
     available: false,
@@ -83,6 +99,23 @@ export function prAvailability(input: {
   });
   if (!input.connectionOrgUrl)
     return no('this repo has no Azure DevOps connection');
+  if (input.provider === 'github') {
+    // The place of a GitHub repository is the repository itself: project and repo are both its name.
+    const remote = input.remoteUrl ? parseGithubRemote(input.remoteUrl) : null;
+    if (!remote) return no('origin is not a GitHub repository');
+    const owner = input.connectionOrgUrl.replace(/\/+$/, '').split('/').pop();
+    if (owner?.toLowerCase() !== remote.owner.toLowerCase())
+      return no('origin belongs to another GitHub owner');
+    return {
+      available: true,
+      reason: null,
+      target: {
+        org: remote.owner.toLowerCase(),
+        project: remote.name,
+        repo: remote.name,
+      },
+    };
+  }
   const target = input.remoteUrl
     ? parseAzureReposRemote(input.remoteUrl)
     : null;

@@ -202,8 +202,7 @@ export function UpNextBand({ snapshot }: { snapshot: HomeSnapshot | null }) {
     },
     5,
     (connectionId) =>
-      connections.find((c) => c.id === connectionId)?.provider ??
-      'azure-devops',
+      connections.find((c) => c.id === connectionId)?.provider ?? null,
   );
   if (next.length === 0) return null;
   // The soonest sprint's name and how long it has left.

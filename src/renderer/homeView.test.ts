@@ -84,13 +84,18 @@ const repos = [{ id: 'r1', connectionId: 'c1' }] as Repo[];
 const noMeta = () => undefined;
 
 describe('upNext', () => {
+  it('skips a connection that is gone instead of guessing its tracker', () => {
+    const s = snap([hi('1')]);
+    expect(upNext(s, [], repos, noMeta, 3, () => null)).toEqual([]);
+  });
+
   it('takes not-started items, at most three', () => {
     const s = snap([hi('1'), hi('2', 'Doing'), hi('3'), hi('4'), hi('5')]);
-    expect(upNext(s, [], repos, noMeta).map((u) => u.item.id)).toEqual([
-      '1',
-      '3',
-      '4',
-    ]);
+    expect(
+      upNext(s, [], repos, noMeta, 3, () => 'azure-devops').map(
+        (u) => u.item.id,
+      ),
+    ).toEqual(['1', '3', '4']);
   });
   it('drops an item once it has a task', () => {
     const s = snap([hi('1'), hi('3')]);
@@ -103,9 +108,11 @@ describe('upNext', () => {
         status: 'setting-up',
       },
     ] as TaskView[];
-    expect(upNext(s, tasks, repos, noMeta).map((u) => u.item.id)).toEqual([
-      '3',
-    ]);
+    expect(
+      upNext(s, tasks, repos, noMeta, 3, () => 'azure-devops').map(
+        (u) => u.item.id,
+      ),
+    ).toEqual(['3']);
   });
   it('an item with the same id on another connection still counts', () => {
     const s = snap([hi('1')]);
@@ -118,12 +125,32 @@ describe('upNext', () => {
         status: 'ready',
       },
     ] as TaskView[];
-    expect(upNext(s, tasks, repos, noMeta)).toHaveLength(1);
+    expect(
+      upNext(s, tasks, repos, noMeta, 3, () => 'azure-devops'),
+    ).toHaveLength(1);
   });
   it('uses the type metadata category', () => {
     const s = snap([hi('1', 'Approved by PO')]);
-    expect(upNext(s, [], repos, () => 'todo')).toHaveLength(1);
-    expect(upNext(s, [], repos, () => 'doing')).toHaveLength(0);
+    expect(
+      upNext(
+        s,
+        [],
+        repos,
+        () => 'todo',
+        3,
+        () => 'azure-devops',
+      ),
+    ).toHaveLength(1);
+    expect(
+      upNext(
+        s,
+        [],
+        repos,
+        () => 'doing',
+        3,
+        () => 'azure-devops',
+      ),
+    ).toHaveLength(0);
   });
 });
 
@@ -142,7 +169,9 @@ describe('sprintTotals', () => {
     ],
   };
   it('counts my items by state category, without removed ones', () => {
-    expect(sprintTotals(sprint, {}, () => undefined)).toMatchObject({
+    expect(
+      sprintTotals(sprint, {}, () => undefined, 'azure-devops'),
+    ).toMatchObject({
       todo: 1,
       doing: 1,
       done: 1,
@@ -158,14 +187,18 @@ describe('sprintTotals', () => {
         baselineHours: null,
       },
     };
-    expect(sprintTotals(sprint, local, () => undefined)).toMatchObject({
+    expect(
+      sprintTotals(sprint, local, () => undefined, 'azure-devops'),
+    ).toMatchObject({
       spentSeconds: 3600 + 3600,
       estimateHours: 6,
     });
   });
   it('has no estimate when no item has one', () => {
     const bare = { ...sprint, items: [hi('9')] };
-    expect(sprintTotals(bare, {}, () => undefined).estimateHours).toBeNull();
+    expect(
+      sprintTotals(bare, {}, () => undefined, 'azure-devops').estimateHours,
+    ).toBeNull();
   });
 });
 

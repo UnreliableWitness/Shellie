@@ -8,6 +8,7 @@ import {
   type ConnectionStatus,
   type ConnectionsFile,
 } from '../../shared/types';
+import type { TrackerProvider } from '../../shared/trackers';
 import { JsonFileStore } from '../usage/JsonFileStore';
 
 /** Encrypts tokens at rest. safeCrypto adapts Electron safeStorage; tests pass a fake. */
@@ -72,6 +73,30 @@ export function normalizeOrganizationUrl(
   throw new Error('Use a dev.azure.com or visualstudio.com organization URL');
 }
 
+/** `https://github.com/<owner>`, from anything a user is likely to paste; the owner keeps the spelling given. */
+export function normalizeGithubAddress(input: string): string {
+  let text = input.trim();
+  if (text.length === 0)
+    throw new Error(
+      'Enter the GitHub address, e.g. https://github.com/<owner>',
+    );
+  if (!/^https?:\/\//i.test(text)) text = `https://${text}`;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new Error(`"${input.trim()}" is not a valid address`);
+  }
+  if (url.hostname.toLowerCase() !== 'github.com')
+    throw new Error(
+      'Use a github.com address, e.g. https://github.com/<owner>',
+    );
+  const owner = url.pathname.split('/').filter(Boolean)[0];
+  if (!owner)
+    throw new Error('The address needs the owner: https://github.com/<owner>');
+  return `https://github.com/${owner}`;
+}
+
 export function organizationSlug(organizationUrl: string): string {
   const url = new URL(organizationUrl);
   if (
@@ -107,14 +132,29 @@ export class ConnectionStore {
     return this.store.value;
   }
 
-  normalizeUrl(input: string): string {
-    return normalizeOrganizationUrl(input, this.opts);
+  normalizeUrl(input: string, provider?: TrackerProvider): string {
+    return provider === 'github'
+      ? normalizeGithubAddress(input)
+      : normalizeOrganizationUrl(input, this.opts);
   }
 
   /** Everything save() rejects up front, so callers can fail before any network call. */
   async assertCanSave(input: ConnectionInput): Promise<void> {
-    this.normalizeUrl(input.organizationUrl);
-    if (input.project.trim().length === 0)
+    const github = input.provider === 'github';
+    this.normalizeUrl(input.organizationUrl, input.provider);
+    if (github) {
+      if (!input.github) throw new Error('Choose the GitHub owner');
+      const owner = input.github.owner.toLowerCase();
+      const number = input.github.board?.number ?? null;
+      const taken = this.current.connections.some(
+        (c) =>
+          c.id !== input.id &&
+          c.provider === 'github' &&
+          c.github?.owner.toLowerCase() === owner &&
+          (c.github.board?.number ?? null) === number,
+      );
+      if (taken) throw new Error('This project is already connected.');
+    } else if (input.project.trim().length === 0)
       throw new Error('Enter the project name');
     if (input.pat.trim().length === 0)
       throw new Error('Enter a personal access token');
@@ -131,7 +171,7 @@ export class ConnectionStore {
     this.undecryptable.clear();
     for (const c of this.current.connections) {
       try {
-        c.organizationUrl = this.normalizeUrl(c.organizationUrl);
+        c.organizationUrl = this.normalizeUrl(c.organizationUrl, c.provider);
       } catch {
         this.invalidUrls.add(c.id);
         c.status = 'unauthorized';
@@ -156,8 +196,13 @@ export class ConnectionStore {
 
   async save(input: ConnectionInput): Promise<Connection> {
     await this.assertCanSave(input);
-    const organizationUrl = this.normalizeUrl(input.organizationUrl);
-    const project = input.project.trim();
+    const github = input.provider === 'github' ? input.github : undefined;
+    const organizationUrl = github
+      ? `https://github.com/${github.owner}`
+      : this.normalizeUrl(input.organizationUrl, input.provider);
+    const project = github
+      ? (github.board?.title ?? github.owner)
+      : input.project.trim();
     const pat = input.pat.trim();
     const tokenCiphertext = (await this.crypto.encrypt(pat)).toString('base64');
     const existing = input.id
@@ -182,6 +227,7 @@ export class ConnectionStore {
         input.workItemOnStart ?? existing?.workItemOnStart ?? {},
       ),
       ...(existing?.defaultRepoId && { defaultRepoId: existing.defaultRepoId }),
+      ...(github && { github }),
       tokenCiphertext,
     };
     await this.update((f) => {
@@ -285,5 +331,6 @@ function strip(c: Stored): Connection {
     provider: c.provider,
     workItemOnStart: c.workItemOnStart,
     ...(c.defaultRepoId && { defaultRepoId: c.defaultRepoId }),
+    ...(c.github && { github: c.github }),
   };
 }

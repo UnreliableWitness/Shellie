@@ -4,6 +4,7 @@ import { isPrKey } from '../../shared/botPr';
 import {
   blocksOf,
   botAgentOf,
+  botsAvailable,
   botsOf,
   botsPlace,
   claudeModelOf,
@@ -494,7 +495,8 @@ export async function startBots(d: StartBotsDeps): Promise<
     store: d.store,
     project: (project) => {
       const conn = connection(project);
-      return conn
+      // A GitHub project has no bots yet: the scheduler sees it as off and never looks.
+      return conn && botsAvailable(conn)
         ? {
             adoProject: conn.project,
             brainDir: d.brainOf(project)?.dir ?? null,

@@ -159,6 +159,34 @@ describe('the Bots band on the project page', () => {
   });
 });
 
+describe('a GitHub project', () => {
+  const github = () => {
+    const c = {
+      ...activateProject(),
+      organizationUrl: 'https://github.com/acme',
+      provider: 'github' as const,
+    };
+    useStore.setState({ connections: [c] });
+    return c;
+  };
+  const NOT_YET = 'Bots for GitHub projects come in a later release.';
+
+  it('the Bots page says bots come later, and asks nothing', async () => {
+    github();
+    const api = open(botsOff());
+    render(<BotsScreen />);
+    expect(await screen.findByText(NOT_YET)).toBeVisible();
+    expect(api.calls.filter((c) => c.channel.startsWith('bot:'))).toEqual([]);
+  });
+
+  it('the Bots band says so too', async () => {
+    const api = open(botsOff());
+    render(<BotsBand connection={github()} />);
+    expect(await screen.findByText(NOT_YET)).toBeVisible();
+    expect(api.calls.filter((c) => c.channel.startsWith('bot:'))).toEqual([]);
+  });
+});
+
 describe('the Bots page', () => {
   it('the four facts, nothing waiting, the bot and the runs of every computer', async () => {
     open(

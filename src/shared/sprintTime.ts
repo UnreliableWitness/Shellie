@@ -23,7 +23,7 @@ const add = (a: number | null, b: number | null): number | null =>
 export function sprintTime(
   rows: SprintRow[],
   local: Record<string, LocalItemTime>,
-  provider: TrackerProvider = 'azure-devops',
+  provider: TrackerProvider,
 ): Map<string, SprintTimeCell> {
   const cells = new Map<string, SprintTimeCell>();
   for (const { item } of rows) {

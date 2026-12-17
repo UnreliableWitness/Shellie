@@ -10,8 +10,13 @@ export function azureItems(
 ): ItemsPart {
   return {
     list: (...a) => client.workItems(...a),
-    search: ({ place, ...rest }) =>
-      client.searchWorkItems({ project: place, ...rest }),
+    // Azure DevOps is never asked for 'open'; it answers like 'mine'.
+    search: ({ place, scope, ...rest }) =>
+      client.searchWorkItems({
+        project: place,
+        scope: scope === 'open' ? 'mine' : scope,
+        ...rest,
+      }),
     types: async (place) =>
       (await client.workItemTypes(place)).map((t) => ({
         ...t,

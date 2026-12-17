@@ -37,8 +37,8 @@ export type SourceAction =
   | 'update-skills'
   | 'open-settings'
   | 'none';
-/** An input that failed to load is `{ ok: false }`. */
-export type Loaded<T> = { ok: true; value: T } | { ok: false };
+/** An input that failed to load is `{ ok: false }`; with `why` when it is not there on purpose (said instead). */
+export type Loaded<T> = { ok: true; value: T } | { ok: false; why?: string };
 export type SourcesInput = {
   brain: BrainView;
   /** Lesson pages counted from the brain's files. */
@@ -627,7 +627,10 @@ function keeperRow(input: SourcesInput, log: Log): SourceRow {
     sub: 'Brain keeper · proposes page changes',
     action: { button: 'Open bots', action: 'open-bots' },
   };
-  if (!input.bots.ok) return unread(row);
+  if (!input.bots.ok)
+    return input.bots.why
+      ? { ...row, tone: 'off', state: input.bots.why, action: null }
+      : unread(row);
   const bots = input.bots.value;
   // The project's bots (bot:get) are this brain's when their brain is this one; the keeper is a bot of kind keeper.
   if (

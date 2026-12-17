@@ -208,6 +208,7 @@ import { workItemsCsv, type WorkItemTask } from '../ledger/workItemsCsv';
 import type { CostReportQuery } from '../../shared/costReport';
 import { workItemTasks } from '../ledger/workItemTasks';
 import { AdoClient, AdoError } from '../services/AdoClient';
+import { TrackerError } from '../trackers/TrackerError';
 import { readApmYmlTargets } from '../services/apmYml';
 import type { TrackerRegistry } from '../trackers/TrackerRegistry';
 import {
@@ -215,7 +216,7 @@ import {
   type ConnectionStore,
 } from '../services/ConnectionStore';
 import {
-  organizationOf,
+  orgKeyOf,
   prAvailability,
   prDescription,
   prTitle,
@@ -581,6 +582,36 @@ export type Services = {
   whatsNew?: { get(): Promise<WhatsNew | null> };
 };
 
+/**
+ * The key of a task's work item: its own project is the place. Azure DevOps falls back to the connection's
+ * project; a GitHub issue without a repository has no place to look in.
+ */
+export const itemKeyOf = (
+  task: Task,
+  connection: Pick<Connection, 'provider' | 'project'>,
+): ItemKey => {
+  const own = task.workItem!.project;
+  if (connection.provider === 'github' && !own)
+    throw new TrackerError(
+      'http',
+      "This task's issue has no repository. Pick the issue again.",
+    );
+  return { place: own ?? connection.project, id: Number(task.workItem!.id) };
+};
+
+/** `itemKeyOf`, or null for a task whose item has no place (a GitHub issue typed by hand). */
+const closesKey = (
+  task: Task,
+  connection: Pick<Connection, 'provider' | 'project'>,
+): ItemKey | null => {
+  try {
+    return itemKeyOf(task, connection);
+  } catch (e) {
+    if (e instanceof TrackerError) return null;
+    throw e;
+  }
+};
+
 /** The task's open periods with a new one starting now (reopen). A task from before time tracking keeps creation to finish as its first. */
 function withOpenPeriod(task: Task): Task['openPeriods'] {
   const now = new Date().toISOString();
@@ -858,10 +889,10 @@ export function createHandlers(s: Services): Handlers {
       result = await run();
     } catch (e) {
       const status =
-        (e instanceof AdoError && e.kind === 'unauthorized') ||
+        (e instanceof TrackerError && e.kind === 'unauthorized') ||
         e instanceof TokenUnavailableError
           ? 'unauthorized'
-          : e instanceof AdoError && e.kind === 'unreachable'
+          : e instanceof TrackerError && e.kind === 'unreachable'
             ? 'unreachable'
             : null;
       if (status) {
@@ -1272,7 +1303,7 @@ export function createHandlers(s: Services): Handlers {
     return left;
   };
 
-  /** Where a repo's pull requests go: its connection and `origin` parsed as Azure Repos. */
+  /** Where a repo's pull requests go: its connection and `origin` parsed as an Azure Repos or GitHub remote. */
   const prTargetOf = async (repoId: string) => {
     const repo = s.repos.get(repoId);
     const connection = repo.connectionId
@@ -1285,6 +1316,7 @@ export function createHandlers(s: Services): Handlers {
     const availability = prAvailability({
       remoteUrl,
       connectionOrgUrl: connection?.organizationUrl ?? null,
+      provider: connection?.provider,
     });
     // ADO 404 messages and git push errors name them; they may differ from the connection and folder names.
     if (availability.target)
@@ -1357,7 +1389,7 @@ export function createHandlers(s: Services): Handlers {
           ),
           title: dreamPrTitle(ready.kept.map((p) => p.title)),
           description: dreamPrDescription(ready.kept, PR_DESCRIPTION_MAX),
-          workItemId: null,
+          item: null,
           // The owner reviewed the proposals in Shellie, and a dream has no Finish page to publish from.
           isDraft: false,
         }));
@@ -1379,7 +1411,7 @@ export function createHandlers(s: Services): Handlers {
   ) => {
     const { connection, remotes, availability } = await prTargetOf(w.repoId);
     const taskConn = s.connections.find(taskConnectionId(task, s.repos.list()));
-    const taskOrg = taskConn ? organizationOf(taskConn.organizationUrl) : null;
+    const taskOrg = taskConn ? orgKeyOf(taskConn) : null;
     return {
       connection,
       availability,
@@ -1388,13 +1420,13 @@ export function createHandlers(s: Services): Handlers {
         Boolean(task.workItem) &&
         connection !== null &&
         taskOrg !== null &&
-        organizationOf(connection.organizationUrl) === taskOrg,
+        orgKeyOf(connection) === taskOrg,
     };
   };
 
-  /** The tracker of a connection; Azure DevOps for one that is gone. */
-  const providerOfConnection = (id: string) =>
-    s.connections.find(id)?.provider ?? 'azure-devops';
+  /** The tracker of a connection; null for one that is gone, so callers skip that entry and never guess Azure DevOps. */
+  const providerOfConnectionOrNull = (id: string) =>
+    s.connections.find(id)?.provider ?? null;
 
   /** The connection and project of the task's work item (its own, else its home repo's), null when there is none. */
   const adoTarget = (
@@ -1406,12 +1438,6 @@ export function createHandlers(s: Services): Handlers {
       ? { connectionId, project }
       : null;
   };
-
-  /** The key of a task's work item: its own project is the place, else `project` (the connection's). */
-  const itemKeyOf = (task: Task, project: string): ItemKey => ({
-    place: task.workItem!.project ?? project,
-    id: Number(task.workItem!.id),
-  });
 
   /** The start settings for a task's work item: its repo's own, else those of the project the work item is in. */
   const startSettingsFor = (task: Task, repo: Repo) =>
@@ -1449,26 +1475,27 @@ export function createHandlers(s: Services): Handlers {
     }
   };
 
-  /** The estimate baseline of a work item, from its live fields when a task starts on it. Never throws. */
+  /**
+   * The estimate baseline of a work item, from its live fields when a task starts on it. Never throws. A GitHub issue
+   * has no hours fields, so a GitHub task has no baseline.
+   */
   const recordBaseline = async (task: Task) => {
     const target = adoTarget(task);
     if (!task.workItem || !target) return;
     try {
+      const connection = s.connections.get(target.connectionId);
+      const provider = connection.provider;
+      if (provider === 'github') return;
       const e = await withConnection(target.connectionId, () =>
         s.trackers
           .tracker(target.connectionId)
-          .items.estimate(itemKeyOf(task, target.project)),
+          .items.estimate(itemKeyOf(task, connection)),
       );
       if (e.originalEstimate === null && e.remainingWork !== null)
         await s.time.recordBaseline(
           baselineKey(
             target.connectionId,
-            itemKey(
-              s.connections.find(target.connectionId)?.provider ??
-                'azure-devops',
-              task.workItem.project,
-              task.workItem.id,
-            ),
+            itemKey(provider, task.workItem.project, task.workItem.id),
           ),
           e.remainingWork + (e.completedWork ?? 0),
         );
@@ -2026,6 +2053,7 @@ export function createHandlers(s: Services): Handlers {
     return workItemTasks(s.store.state.tasks, {
       connectionOf: (t) =>
         s.connections.find(taskConnectionId(t, repos)) ?? null,
+      repoName: (t) => repos.find((r) => r.id === t.repoId)?.name ?? '',
       active: (id) => s.time.activeIntervals(id),
       agent: (id) => s.time.agentIntervals(id),
       baseline: (key) => s.time.baseline(key),
@@ -2290,7 +2318,7 @@ export function createHandlers(s: Services): Handlers {
       return await withTimeout(
         s.trackers
           .tracker(connection.id)
-          .items.details(itemKeyOf(task, connection.project))
+          .items.details(itemKeyOf(task, connection))
           .then((d) =>
             d.headline.length + d.texts.length + d.other.length > 0
               ? d
@@ -2669,7 +2697,7 @@ export function createHandlers(s: Services): Handlers {
             );
             const startSettings = startSettingsFor(task, repo);
             const client = s.trackers.tracker(connection.id);
-            const key = itemKeyOf(task, connection.project);
+            const key = itemKeyOf(task, connection);
             const current = await client.items.forStart(key);
             const states = await client.items.typeStates(
               connection.project,
@@ -3511,8 +3539,10 @@ export function createHandlers(s: Services): Handlers {
           summary: prSummary,
           environment: task.environment,
         }),
-        workItemId:
-          task.workItem && c.linksWorkItem ? Number(task.workItem.id) : null,
+        // The item's place is its own (its repository on GitHub), not the pull request target's.
+        // An issue typed by hand has no repository: the pull request is made without its Closes line.
+        item:
+          task.workItem && c.linksWorkItem ? closesKey(task, connection) : null,
       });
     const pr =
       existing ??
@@ -4027,7 +4057,7 @@ export function createHandlers(s: Services): Handlers {
       task: taskById,
       settings: () => s.settings.get(),
       connectionOf: (task) => taskConnectionId(task, s.repos.list()),
-      providerOf: providerOfConnection,
+      providerOf: providerOfConnectionOrNull,
       projectOf: (task) => {
         const repos = s.repos.list();
         const id = taskConnectionId(task, repos);
@@ -5269,7 +5299,7 @@ export function createHandlers(s: Services): Handlers {
       try {
         const raw = await s.trackers
           .tracker(connectionId)
-          .pulls.get(pr.project, pr.repositoryId, pr.id);
+          .pulls.state({ place: pr.project, name: pr.repo }, pr);
         const next = { ...pr, status: raw.status, isDraft: raw.isDraft };
         await patchWorkspace(taskId, w.id, { pullRequest: next });
         return next;
@@ -5279,9 +5309,10 @@ export function createHandlers(s: Services): Handlers {
     },
     'workItems:currentIteration': async (connectionId) => {
       const c = s.connections.get(connectionId);
-      return withConnection(connectionId, () =>
-        s.trackers.tracker(connectionId).sprints.currentIteration(c.project),
-      );
+      return withConnection(connectionId, async () => {
+        const sprints = s.trackers.tracker(connectionId).sprints;
+        return sprints ? sprints.currentIteration(c.project) : null;
+      });
     },
     'workItems:search': async (connectionId, search) => {
       const c = s.connections.get(connectionId);
@@ -5292,7 +5323,7 @@ export function createHandlers(s: Services): Handlers {
       return withConnection(connectionId, async () => {
         const client = s.trackers.tracker(connectionId);
         const iteration =
-          search.scope === 'sprint'
+          search.scope === 'sprint' && client.sprints
             ? await client.sprints.currentIteration(c.project)
             : null;
         if (search.scope === 'sprint' && !iteration) return [];
@@ -5306,17 +5337,19 @@ export function createHandlers(s: Services): Handlers {
     },
     'workItems:sprint': async (connectionId, iterationId, team) => {
       const c = s.connections.get(connectionId);
-      return withConnection(connectionId, () =>
-        s.trackers
-          .tracker(connectionId)
-          .sprints.iteration(c.project, iterationId, team),
-      );
+      return withConnection(connectionId, async () => {
+        const sprints = s.trackers.tracker(connectionId).sprints;
+        return sprints
+          ? sprints.iteration(c.project, iterationId, team)
+          : { iteration: null, rows: [] };
+      });
     },
     'workItems:iterations': async (connectionId) => {
       const c = s.connections.get(connectionId);
-      return withConnection(connectionId, () =>
-        s.trackers.tracker(connectionId).sprints.allIterations(c.project),
-      );
+      return withConnection(connectionId, async () => {
+        const sprints = s.trackers.tracker(connectionId).sprints;
+        return sprints ? sprints.allIterations(c.project) : [];
+      });
     },
     'workItems:types': async (connectionId) => {
       const c = s.connections.get(connectionId);
@@ -5348,12 +5381,12 @@ export function createHandlers(s: Services): Handlers {
       }
       return hit;
     },
-    'workItems:get': async (connectionId, id) => {
+    'workItems:get': async (connectionId, id, project) => {
       const c = s.connections.get(connectionId);
       const n = Number(id);
       if (!Number.isInteger(n) || n < 1) return null;
       const [item] = await withConnection(connectionId, () =>
-        s.trackers.tracker(connectionId).items.list(c.project, [n]),
+        s.trackers.tracker(connectionId).items.list(project ?? c.project, [n]),
       );
       return item ?? null;
     },
@@ -5435,7 +5468,7 @@ export function createHandlers(s: Services): Handlers {
         usage: s.usage,
         time: s.time,
         ...(records ? { ledger: records } : {}),
-        providerOf: providerOfConnection,
+        providerOf: providerOfConnectionOrNull,
         connectionOf: (organization, project) =>
           s.connections
             .list()

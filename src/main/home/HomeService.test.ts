@@ -117,6 +117,39 @@ describe('HomeService', () => {
     ]);
   });
 
+  it('leaves a GitHub connection out: no client, no status, no card', async () => {
+    const gh: Connection = {
+      ...conn('g'),
+      organizationUrl: 'https://github.com/acme',
+      provider: 'github',
+      github: { owner: 'acme', ownerKind: 'organization', board: null },
+    };
+    const asked: string[] = [];
+    const through: string[] = [];
+    const withConnection = <T>(id: string, run: () => Promise<T>) => {
+      through.push(id);
+      return run();
+    };
+    const { home, built } = service(
+      [conn('a'), gh],
+      { a: fakeClient() },
+      undefined,
+      {
+        client: (id) => {
+          asked.push(id);
+          return fakeClient();
+        },
+        withConnection,
+      },
+    );
+    const s = await home.refresh();
+    expect(s.connections.map((c) => c.connectionId)).toEqual(['a']);
+    expect(asked).toEqual(['a']);
+    expect(through.length).toBeGreaterThan(0);
+    expect(through.every((id) => id === 'a')).toBe(true);
+    expect(built[0]).toMatchObject({ connections: 1, failed: 0, failures: [] });
+  });
+
   it('deduplicates iterations shared by two of my teams', async () => {
     const calls: string[] = [];
     const { home } = service([conn('a')], {
