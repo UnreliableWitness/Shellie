@@ -3,11 +3,18 @@
 // full new review every time another PR merged.
 const MERGE_OF_MAIN = /^Merge branch 'main' into /;
 
-/** Whether a commit (GitHub's API shape) is GitHub's own merge of main into a PR branch. */
+/**
+ * Whether a commit (GitHub's API shape) is GitHub's own merge of main into a PR branch. The parents, message and
+ * committer name are free text any machine can write; GitHub's signature (verified, committed by web-flow with
+ * GitHub's own email) is not.
+ */
 export const isMergeOfMain = (c) =>
   c?.parents?.length === 2 &&
   MERGE_OF_MAIN.test(c.commit?.message ?? '') &&
-  c.commit?.committer?.name === 'GitHub';
+  c.commit?.committer?.name === 'GitHub' &&
+  c.commit?.committer?.email === 'noreply@github.com' &&
+  c.commit?.verification?.verified === true &&
+  c.committer?.login === 'web-flow';
 
 /**
  * @param {{ getCommit(sha: string): Promise<any> }} gh

@@ -35,7 +35,7 @@ Nothing had merged since 2026-12-09. Three green, reviewed agent PRs (#494, #495
 - The "Not picking" line on the Agent activity issue is one triage run late.
 - The verify job runs the PR head with `node_modules` installed from `main`. A branch parked for long can run with newer dependencies than its own lock file.
 - A forged usage-limit claim from the verify machine pauses the agents for an hour without counting an attempt. The fixer has the same weakness.
-- The review (not the verification) still carries over any commit shaped like GitHub's merge of `main`.
+- The review carried over any commit shaped like GitHub's merge of `main`. Closed: only a merge GitHub made and signed carries a review or a verification now, see `docs/changes/2026-12-17-verifier-before-live.md`.
 - A person's commit that came and went before the verifier first touched the PR (no result, no running verification, no timer) is not remembered, so a later bot commit can still start a timer. That commit was part of the head the verifier then reviewed and verified.
 
 ## Open before `verifier: live`

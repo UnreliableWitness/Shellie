@@ -767,11 +767,14 @@ describe('runDecide: a red main', () => {
 });
 
 describe('runDecide: a review carries over a merge of main', () => {
+  // GitHub's own merge: signed by GitHub, committed by web-flow
   const mergeOfMain = (first: string) => ({
     parents: [{ sha: first }, { sha: 'main9' }],
+    committer: { login: 'web-flow' },
     commit: {
       message: "Merge branch 'main' into agent/issues/4-breaks",
-      committer: { name: 'GitHub' },
+      committer: { name: 'GitHub', email: 'noreply@github.com' },
+      verification: { verified: true, reason: 'valid' },
     },
   });
   it('reuses the approval of the last reviewed commit when only merges of main came after it', async () => {
@@ -1114,12 +1117,15 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
     expect(runsToday(gh)).toBe(0);
   });
 
+  // GitHub's own merge: signed by GitHub, committed by web-flow
   const mergeOfMain = (first: string) => ({
     parents: [{ sha: first }, { sha: 'main9' }],
     author: { login: 'UnreliableWitness' },
+    committer: { login: 'web-flow' },
     commit: {
       message: "Merge branch 'main' into agent/issues/4-breaks",
-      committer: { name: 'GitHub' },
+      committer: { name: 'GitHub', email: 'noreply@github.com' },
+      verification: { verified: true, reason: 'valid' },
     },
   });
 
@@ -1453,6 +1459,49 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
     expect(s.verify.x1).toBeUndefined();
     expect(r.verify).toMatchObject({ pr: 9, headSha: 'x1' });
     expect(merges(gh)).toEqual([]);
+  });
+
+  /** Shaped like GitHub's merge of main in every free-text field, but not signed by GitHub. */
+  const unsignedMerge = (first: string, author = bot) => ({
+    parents: [{ sha: first }, { sha: 'main9' }],
+    author: { login: author },
+    committer: { login: author },
+    commit: {
+      message: "Merge branch 'main' into agent/issues/4-breaks",
+      committer: { name: 'GitHub', email: 'noreply@github.com' },
+    },
+  });
+
+  it('carries neither the review nor the verification over a merge GitHub did not sign: it waits for a fresh review', async () => {
+    const gh = held();
+    gh.pr.head.sha = 'x1';
+    setState(gh, 9, {
+      reviews: { h1: { verdict: 'approve', items: [] } },
+      verify: { h1: pass() },
+      // the poller did update h1, and main9 is on main: only the signature tells the commits apart
+      updatedFrom: ['h1'],
+    });
+    gh.commits = { x1: unsignedMerge('h1') };
+    const lines: string[] = [];
+    const r = await runDecide({
+      ...vopts(gh),
+      summary: (l: string) => lines.push(l),
+    } as never);
+    const s = statusOf(gh, 9);
+    expect(s.reviews.x1).toBeUndefined();
+    expect(s.verify.x1).toBeUndefined();
+    expect(s.updatedFrom).toEqual(['h1']);
+    expect(r).toEqual(NOTHING);
+    expect(lines).toContain('PR #9: wait (review-pending)');
+    expect(merges(gh)).toEqual([]);
+  });
+
+  it('counts an unsigned merge-shaped head by a person as their commit: the timer is switched off', async () => {
+    const gh = held();
+    setState(gh, 9, { verify: { h0: unsure() } });
+    gh.commits = { h1: unsignedMerge('h0', 'UnreliableWitness') };
+    await runDecide(vopts(gh) as never);
+    expect(statusOf(gh, 9).timerOff).toBe('owner');
   });
 
   it('carries over an update the poller made only once', async () => {
