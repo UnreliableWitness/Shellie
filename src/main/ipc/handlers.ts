@@ -5179,9 +5179,10 @@ export function createHandlers(s: Services): Handlers {
         try {
           projects = await client.projects();
         } catch (e) {
-          if (
-            !(e instanceof AdoError && (e.status === 401 || e.status === 403))
-          )
+          if (!(
+            e instanceof AdoError &&
+            (e.status === 401 || e.status === 403)
+          ))
             throw e;
           canListProjects = false;
         }
