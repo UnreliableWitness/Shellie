@@ -1020,6 +1020,27 @@ describe('decidePr: the verifier and the silent-merge timer', () => {
         ).action,
       ).toBe('awaits-owner');
     });
+    it('promises no date and never merges on the timer while a person wrote the head commit', () => {
+      const d = withVerifier('live', unsure, { headAuthorIsHuman: true });
+      expect(d).toEqual({
+        action: 'awaits-owner',
+        reasons: ['high risk'],
+        question: 'Does the splash still close?',
+      });
+      expect(d).not.toHaveProperty('timerHours');
+      // a timer that already ran out, and timerOff not (yet) set: still no merge
+      const ranOut = withVerifier(
+        'live',
+        { ...unsure, ...timer(49) },
+        { headAuthorIsHuman: true },
+      );
+      expect(ranOut.action).not.toBe('merge');
+      expect(ranOut).not.toHaveProperty('timerHours');
+      // missing means false: the timer runs as before
+      expect(withVerifier('live', { ...unsure, ...timer(49) }, {}).action).toBe(
+        'merge',
+      );
+    });
     it('counts an unparsable start as not run out', () => {
       expect(
         withVerifier('live', {

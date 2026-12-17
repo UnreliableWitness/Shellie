@@ -4,8 +4,9 @@
  * @param {{ pr: any, prState: any, checks: { state: 'pending' | 'green' | 'red', failed: string[] }, mainGreen: boolean,
  *   mode: string, config: any, ownerApproved: boolean, trustedComments: { id: number, at: string, author: string, body: string }[],
  *   paths: { denied: string[], ownerOnly: string[], ownerOnlyTests?: string[] }, lines: number, behindMain: boolean,
- *   ownerChangesRequested: boolean, now: Date }} o
+ *   ownerChangesRequested: boolean, headAuthorIsHuman?: boolean, now: Date }} o
  *   behindMain: main has commits the PR lacks (GitHub reports `behind` only under strict branch protection)
+ *   headAuthorIsHuman: a person wrote the head commit: no silent-merge timer for this decision; missing = false
  *   paths.ownerOnlyTests: the test files among paths.ownerOnly (a verification may clear those); missing = none
  * @returns {{ action: 'wait' | 'rerun' | 'fix' | 'give-up' | 'update-branch' | 'merge' | 'awaits-owner' | 'verify',
  *   reason?: string, reasons?: string[], timerHours?: number, question?: string,
@@ -26,6 +27,7 @@ export function decidePr({
   lines,
   behindMain,
   ownerChangesRequested,
+  headAuthorIsHuman = false,
   now,
 }) {
   const has = (name) => pr.labels.some((l) => l.name === name);
@@ -144,8 +146,8 @@ export function decidePr({
     else if (v.verdict === 'unsure') {
       const hours = Number(config.silentMergeHours);
       const timer = prState.timer;
-      // a PR that ever failed verification, or where the owner stepped in, never merges on the timer; the timer
-      // exists only in full mode
+      // a PR that ever failed verification, or where the owner stepped in, never merges on the timer; while a
+      // person's commit is the head, no date is promised and nothing merges on it; the timer exists only in full mode
       const everFailed = Object.values(prState.verify ?? {}).some(
         (r) => r?.verdict === 'fail',
       );
@@ -154,7 +156,11 @@ export function decidePr({
         hours > 0 &&
         !prState.timerOff &&
         !everFailed &&
-        !ownerStepped({ timer, trustedComments, headAuthorIsHuman: false });
+        !ownerStepped({
+          timer,
+          trustedComments,
+          headAuthorIsHuman: !!headAuthorIsHuman,
+        });
       const verifiedSha = v.carriedFrom ?? sha;
       // an unparsable startedAt gives NaN, and NaN >= x is false: not run out
       const ranOut =

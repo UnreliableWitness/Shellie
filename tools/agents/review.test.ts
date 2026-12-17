@@ -353,9 +353,11 @@ describe('runReview', () => {
     gh.pr.head.sha = 'sha2';
     gh.commits.sha2 = {
       parents: [{ sha: 'sha1' }, { sha: 'main9' }],
+      committer: { login: 'web-flow' },
       commit: {
         message: "Merge branch 'main' into agent/issues/4-breaks",
-        committer: { name: 'GitHub' },
+        committer: { name: 'GitHub', email: 'noreply@github.com' },
+        verification: { verified: true, reason: 'valid' },
       },
     };
     await runReview(d.o as never);
