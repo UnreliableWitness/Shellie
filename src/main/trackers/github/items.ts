@@ -42,30 +42,18 @@ function typeOf(issueType: string | null, labels: string[]): string {
 const same = (a: string, b: string): boolean =>
   a.toLowerCase() === b.toLowerCase();
 
-/** The items part for GitHub. The place of an item is its repository's name. */
-export function githubItems(
-  client: GitHubClient,
-  scope: GitHubScope,
-  me: () => Promise<string>,
-): ItemsPart {
-  const { owner } = scope;
-  const reader = scope.board
-    ? new BoardReader(client, owner, scope.ownerKind, scope.board)
-    : null;
-  const statusFieldId = scope.board?.statusFieldId ?? null;
-  const path = (key: ItemKey) =>
-    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(key.place)}/issues/${key.id}`;
-
-  const summary = (i: {
-    number: number;
-    title: string;
-    url: string;
-    repo: string;
-    assignees: string[];
-    labels: string[];
-    issueType: string | null;
-    state: string;
-  }): WorkItemSummary => ({
+/** An issue as Shellie lists work items: its number as the id, its repository as the place. */
+function summary(i: {
+  number: number;
+  title: string;
+  url: string;
+  repo: string;
+  assignees: string[];
+  labels: string[];
+  issueType: string | null;
+  state: string;
+}): WorkItemSummary {
+  return {
     id: String(i.number),
     type: typeOf(i.issueType, i.labels),
     title: i.title,
@@ -76,10 +64,27 @@ export function githubItems(
     url: i.url,
     project: i.repo,
     tags: i.labels,
-  });
+  };
+}
 
-  const fromBoard = (b: BoardIssue): WorkItemSummary =>
-    summary({ ...b, state: b.status ?? 'Open' });
+/** A board issue as a work item; its state is its Status, "Open" without one. */
+export const fromBoard = (b: BoardIssue): WorkItemSummary =>
+  summary({ ...b, state: b.status ?? 'Open' });
+
+/** The items part for GitHub. The place of an item is its repository's name. */
+export function githubItems(
+  client: GitHubClient,
+  scope: GitHubScope,
+  me: () => Promise<string>,
+  /** The connection's shared board read; made here when not given. */
+  reader: BoardReader | null = scope.board
+    ? new BoardReader(client, scope.owner, scope.ownerKind, scope.board)
+    : null,
+): ItemsPart {
+  const { owner } = scope;
+  const statusFieldId = scope.board?.statusFieldId ?? null;
+  const path = (key: ItemKey) =>
+    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(key.place)}/issues/${key.id}`;
 
   const fromRest = (
     repo: string,
