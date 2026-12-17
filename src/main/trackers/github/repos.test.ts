@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { TrackerError, TrackerRateLimited } from '../TrackerError';
+import {
+  TrackerError,
+  TrackerRateLimited,
+  TrackerTeamUnread,
+} from '../TrackerError';
 import type { GitHubClient } from './GitHubClient';
 import type { GitHubScope } from './items';
 import { githubRepos } from './repos';
@@ -116,6 +120,10 @@ describe('githubRepos', () => {
         'Must have push access to view repository collaborators.',
         403,
       ),
+    );
+    await expect(repos.memberIds('')).rejects.toBeInstanceOf(TrackerTeamUnread);
+    client.restAll.mockRejectedValueOnce(
+      new TrackerError('http', 'Must have push access.', 403),
     );
     await expect(repos.memberIds('')).rejects.toThrow(
       'GitHub did not list the repository’s collaborators, so nobody counts as team.',

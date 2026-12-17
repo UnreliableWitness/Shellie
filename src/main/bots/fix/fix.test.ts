@@ -11,6 +11,7 @@ import {
 } from '../../../shared/botFix';
 import type { BotBuild } from '../../../shared/botTracker';
 import { GitClient } from '../../services/GitClient';
+import { TrackerTeamUnread } from '../../trackers/TrackerError';
 import {
   addOrigin,
   cleanupTempRepos,
@@ -24,6 +25,7 @@ import {
   fixItem,
   lookBuilds,
   MEMBERS_UNREAD,
+  membersNote,
   tryFix,
   type FixDeps,
 } from './fix';
@@ -302,6 +304,20 @@ describe('looking for failed builds', () => {
       found: [{ itemId: buildKey(32), takeOver: false }],
       note: MEMBERS_UNREAD,
     });
+  });
+
+  it('says the tracker’s own reason when it gave one', async () => {
+    team = new TrackerTeamUnread(
+      'GitHub did not list the repository’s collaborators, so nobody counts as team.',
+      403,
+    );
+    builds = [build(), build({ id: 32, branch: 'main', prId: null })];
+    expect(await looked()).toEqual({
+      found: [{ itemId: buildKey(32), takeOver: false }],
+      note: 'GitHub did not list the repository’s collaborators, so nobody counts as team.',
+    });
+    expect(membersNote(new Error('x'))).toBe(MEMBERS_UNREAD);
+    expect(membersNote(null)).toBe(MEMBERS_UNREAD);
   });
 
   it('leaves another branch’s, a marked one, an older one, one without a clone, and one this computer left', async () => {

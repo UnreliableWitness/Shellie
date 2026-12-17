@@ -33,3 +33,13 @@ export class TrackerRateLimited extends TrackerError {
     super('http', message, status);
   }
 }
+
+/**
+ * The tracker would not say who the team is, for a reason worth showing as it is (GitHub lists a repository's
+ * collaborators only to someone with push access). Nobody counts as team; the message says why.
+ */
+export class TrackerTeamUnread extends TrackerError {
+  constructor(message: string, status?: number) {
+    super('http', message, status);
+  }
+}

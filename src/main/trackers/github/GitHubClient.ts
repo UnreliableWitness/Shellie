@@ -55,6 +55,7 @@ export class GitHubClient {
     const res = await this.send(`${API}${path}`, 'GET', undefined, 'manual');
     if (res.status >= 300 && res.status < 400) {
       const at = res.headers.get('location');
+      await res.body?.cancel().catch(() => undefined);
       if (!at?.startsWith('https://'))
         throw new TrackerError(
           'http',

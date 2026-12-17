@@ -14,6 +14,7 @@ import {
   type BotFound,
 } from '../../../shared/botTracker';
 import type { BuildsPart, MarksPart } from '../../trackers/Tracker';
+import { TrackerTeamUnread } from '../../trackers/TrackerError';
 import { FetchFailed, NOT_FETCHED } from '../pr/prepare';
 import {
   ItemFailure,
@@ -98,6 +99,13 @@ export type FixDeps = RunDeps & {
 export const MEMBERS_UNREAD =
   'the team’s members could not be read (or there are none), so builds of pull requests are left alone';
 
+/**
+ * Why pull requests' builds are left alone, given what reading the team gave: the tracker's own reason when it named
+ * one (`TrackerTeamUnread`, GitHub without push access), else `MEMBERS_UNREAD`.
+ */
+export const membersNote = (e: unknown): string =>
+  e instanceof TrackerTeamUnread ? e.message : MEMBERS_UNREAD;
+
 /** What a look found, and why it left some of the work alone when that is worth saying. */
 export type Looked = {
   found: BotFound[];
@@ -147,8 +155,15 @@ export async function lookBuilds(
   const out: BotFound[] = [];
   // Read once a look, and only when a pull request's build is there. Unreadable: no pull request's build is taken.
   let team: Set<string> | null | undefined;
+  let unread: unknown = null;
   const members = async (): Promise<Set<string> | null> => {
-    if (team === undefined) team = teamIds(await d.members().catch(() => null));
+    if (team === undefined)
+      team = teamIds(
+        await d.members().catch((e: unknown) => {
+          unread = e;
+          return null;
+        }),
+      );
     return team;
   };
   const clones = new Map<string, { path: string; main: string } | null>();
@@ -200,7 +215,9 @@ export async function lookBuilds(
       continue;
     out.push({ itemId: buildKey(b.id), takeOver: false });
   }
-  return team === null ? { found: out, note: MEMBERS_UNREAD } : { found: out };
+  return team === null
+    ? { found: out, note: membersNote(unread) }
+    : { found: out };
 }
 
 /** Whether a real run would leave this build alone: a pull request's build by someone outside the project's teams. */

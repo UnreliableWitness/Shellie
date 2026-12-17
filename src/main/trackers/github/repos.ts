@@ -1,5 +1,9 @@
 import type { ReposPart } from '../Tracker';
-import { TrackerError, TrackerRateLimited } from '../TrackerError';
+import {
+  TrackerError,
+  TrackerRateLimited,
+  TrackerTeamUnread,
+} from '../TrackerError';
 import { notYet } from './notYet';
 import type { GitHubClient } from './GitHubClient';
 import type { GitHubScope } from './items';
@@ -77,8 +81,7 @@ export function githubRepos(
             e.kind === 'http' &&
             e.status === 403
           )
-            throw new TrackerError(
-              'http',
+            throw new TrackerTeamUnread(
               'GitHub did not list the repository’s collaborators, so nobody counts as team.',
               403,
             );

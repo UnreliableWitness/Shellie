@@ -149,6 +149,45 @@ describe('githubBuilds.failedBuilds', () => {
     });
   });
 
+  it('takes a branch’s runs of push, schedule, dispatch and merge queue only, a pull request’s of pull_request only', async () => {
+    const on = (
+      id: number,
+      event: string,
+      over: Record<string, unknown> = {},
+    ) => run(id, 'web', { event, workflow_id: id, ...over });
+    const { builds } = make(
+      {
+        [FAILED('web')]: {
+          body: {
+            workflow_runs: [
+              on(2001, 'push'),
+              on(2002, 'schedule'),
+              on(2003, 'workflow_dispatch'),
+              on(2004, 'merge_group'),
+              // Started by an outsider's issue or comment, or by another workflow, on the main branch.
+              on(2005, 'issues', { actor: { login: 'stranger' } }),
+              on(2006, 'issue_comment', { actor: { login: 'stranger' } }),
+              on(2007, 'workflow_run'),
+              on(2008, 'pull_request_review'),
+              on(2009, 'release'),
+              // Runs the base branch's code for a pull request.
+              on(2010, 'pull_request_target', {
+                pull_requests: [{ number: 5 }],
+              }),
+            ],
+          },
+        },
+        'GET /repos/acme/web/pulls/5': {
+          body: { state: 'open', user: { login: 'Ann' } },
+        },
+      },
+      ['web'],
+    );
+    expect(
+      (await builds.failedBuilds('S', '2026-12-10T00:00:00Z')).map((b) => b.id),
+    ).toEqual([2001, 2002, 2003, 2004]);
+  });
+
   it('asks nothing without repositories', async () => {
     const { builds, calls } = make({}, []);
     expect(await builds.failedBuilds('S', '2026-12-10T00:00:00Z')).toEqual([]);
@@ -284,7 +323,8 @@ describe('githubBuilds reads of one run', () => {
         logId: 502,
         issues: ['Process completed with exit code 1.'],
       },
-      { name: 'test: Unit', logId: 502, issues: [] },
+      // The job's log is read once.
+      { name: 'test: Unit', logId: null, issues: [] },
     ]);
   });
 
@@ -339,7 +379,7 @@ describe('githubBuilds.buildsByIds', () => {
         body: { workflow_runs: [run(1003, 'web'), run(1004, 'web')] },
       },
       [FAILED('api')]: { body: { workflow_runs: [run(1006, 'api')] } },
-      'GET /repos/acme/web/actions/runs/1004': { body: run(1004, 'web') },
+      'GET /repos/acme/web/actions/runs/1007': { body: run(1007, 'web') },
     });
     expect(await builds.buildsByIds('S', [1006, 1003, 1999, -1, 1.5])).toEqual([
       {
@@ -357,13 +397,16 @@ describe('githubBuilds.buildsByIds', () => {
         url: 'https://github.com/acme/web/actions/runs/1003',
       },
     ]);
-    // Now known: read in its own repository, no list.
+    // One read a repository, and a run known from before that is not among them is asked for in its repository.
+    await builds.failedBuildSteps('S', 1007).catch(() => undefined);
     const before = calls.length;
-    expect(await builds.buildsByIds('S', [1004])).toEqual([
-      expect.objectContaining({ id: 1004 }),
-    ]);
+    expect(
+      (await builds.buildsByIds('S', [1004, 1007])).map((b) => b.id),
+    ).toEqual([1004, 1007]);
     expect(calls.slice(before).map((c) => c.path)).toEqual([
-      '/repos/acme/web/actions/runs/1004',
+      '/repos/acme/web/actions/runs?status=failure&per_page=100',
+      '/repos/acme/api/actions/runs?status=failure&per_page=100',
+      '/repos/acme/web/actions/runs/1007',
     ]);
   });
 

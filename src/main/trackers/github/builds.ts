@@ -39,8 +39,19 @@ const KNOWN_MAX = 2000;
 /** Failure messages GitHub kept for a job that the fixer reads. */
 const ANNOTATIONS_MAX = 20;
 
-/** Pull request events: their runs are a pull request's builds. */
-const PR_EVENTS = new Set(['pull_request', 'pull_request_target']);
+/**
+ * The events whose runs are builds. A pull request's (`pull_request`; the team rule applies to its author) or a
+ * branch's, started by what the repository's own people do. Every other event is left out: an issue, a comment or
+ * another workflow can start a run on the main branch whose log an outsider wrote, and `pull_request_target` runs
+ * the base branch's code, not the pull request's.
+ */
+const PR_EVENTS = new Set(['pull_request']);
+const BRANCH_EVENTS = new Set([
+  'push',
+  'schedule',
+  'workflow_dispatch',
+  'merge_group',
+]);
 
 const repoPath = (owner: string, repo: string) =>
   `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
@@ -166,6 +177,7 @@ export function githubBuilds(
           continue;
         remember(run);
         const isPr = PR_EVENTS.has(run.event);
+        if (!isPr && !BRANCH_EVENTS.has(run.event)) continue;
         const prId = isPr ? (run.pull_requests?.[0]?.number ?? null) : null;
         // A fork's pull request names no pull request here, and its branch is not in this repository.
         if (isPr && prId === null) continue;
@@ -219,7 +231,7 @@ export function githubBuilds(
         pr
           ? PR_EVENTS.has(r.event) &&
             r.pull_requests?.some((p) => p.number === Number(pr[1]))
-          : !PR_EVENTS.has(r.event),
+          : BRANCH_EVENTS.has(r.event),
       );
       return newest?.id === o.buildId;
     },
@@ -265,8 +277,13 @@ export function githubBuilds(
           steps.length > 0
             ? steps.map((s) => `${job.name}: ${s.name}`)
             : [job.name];
+        // The job's log once, with its first failed step: the others are in it.
         names.forEach((name, i) =>
-          out.push({ name, logId: job.id, issues: i === 0 ? issues : [] }),
+          out.push({
+            name,
+            logId: i === 0 ? job.id : null,
+            issues: i === 0 ? issues : [],
+          }),
         );
       }
       return out;
@@ -298,8 +315,9 @@ export function githubBuilds(
     },
 
     /**
-     * Runs by their ids (at most 100). A run read before is asked for in its repository; the others are looked for
-     * among each repository's newest failed runs (marks are made on failed runs), and left out when not there.
+     * Runs by their ids (at most 100), looked for among each repository's newest failed runs (marks are made on
+     * failed runs): one read a repository. A run read before that is not among them is asked for in its repository;
+     * the others are left out.
      */
     async buildsByIds(_place, ids) {
       const wanted = new Set(
@@ -307,13 +325,11 @@ export function githubBuilds(
       );
       if (wanted.size === 0) return [];
       const runs = new Map<number, RestRun>();
-      const unknown = [...wanted].filter((id) => !known.has(id));
-      if (unknown.length > 0)
-        for (const repo of await scope.repos())
-          for (const r of await failedRuns(repo)) {
-            remember(r);
-            if (wanted.has(r.id)) runs.set(r.id, r);
-          }
+      for (const repo of await scope.repos())
+        for (const r of await failedRuns(repo)) {
+          remember(r);
+          if (wanted.has(r.id)) runs.set(r.id, r);
+        }
       for (const id of wanted) {
         const k = known.get(id);
         if (runs.has(id) || !k) continue;
